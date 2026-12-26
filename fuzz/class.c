@@ -6,6 +6,7 @@
 #define CvmSink CvmCellSink
 #include "encode.h"
 #undef CvmSink
+#include "engine.h"
 #include "program.h"
 
 typedef struct {
@@ -100,6 +101,9 @@ int LLVMFuzzerTestOneInput(const unsigned char *data, size_t size)
     Input in;
     CvmClass *image;
     CvmWorker *worker;
+    CvmEntry entry;
+    CvmLimits limits;
+    CvmSlot state[3];
     CvmRequest q;
     Outcome first, next;
     size_t i;
@@ -108,7 +112,28 @@ int LLVMFuzzerTestOneInput(const unsigned char *data, size_t size)
     if (!engine) PROMISE(!cvm_engine_create(CVM_ABI_VERSION,CVM_ENGINE_TABLES,&engine),
                          "an engine is created");
     program_build(&p,&in,1);
-    PROMISE(!cvm_class_compile(engine,p.code,p.words,p.hints,p.hint_count,&p.entry,1,&image),
+    memset(&entry,0,sizeof entry);
+    entry.kind = CVM_EXTERNAL;
+    entry.selector = small(1);
+    entry.pc = p.pc;
+    entry.count = p.builtin_count;
+    memcpy(entry.builtins,p.builtins,sizeof p.builtins);
+    memset(&limits,0,sizeof limits);
+    limits.segments = SEGMENTS;
+    limits.stack = p.stack;
+    limits.cells = p.cells_each;
+    limits.calldata = CALLDATA;
+    limits.steps = MAX_STEPS+1;
+    limits.writes = limits.events = 4;
+    limits.cache_pairs = p.small_cache ? 8 : 0;
+    limits.dict_keys = p.dict_keys;
+    limits.dict_accesses = p.dict_accesses;
+    limits.gates = p.gates;
+    for (i = 0; i < 3; ++i) {
+        state[i].key = p.keys[i];
+        state[i].value = p.values[i];
+    }
+    PROMISE(!cvm_class_compile(engine,p.code,p.words,p.hints,p.hint_count,&entry,1,&image),
             "a generated class compiles");
     memset(&q,0,sizeof q);
     q.caller = small(3);
@@ -117,14 +142,16 @@ int LLVMFuzzerTestOneInput(const unsigned char *data, size_t size)
     q.steps = p.steps+1;
     q.args = p.calldata;
     q.count = p.cells;
-    q.state = p.state;
+    q.state = state;
     q.slots = 3;
     q.points = p.points;
     q.pairs = 2;
     memset(&first,0,sizeof first);
     for (i = 0; i < 3; ++i) {
-        p.limits.flags = flags[i];
-        PROMISE(!cvm_worker_create(image,CVM_EXTERNAL,&p.entry.selector,p.profile,&p.limits,&worker),
+        limits.flags = flags[i];
+        PROMISE(!cvm_worker_create(image,CVM_EXTERNAL,&entry.selector,
+                                   p.test_prices ? CVM_PROFILE_TEST_222 : CVM_PROFILE_LEAF,
+                                   &limits,&worker),
                 "a worker is created");
         next = execute(worker,&q);
         if (!i) first = next;
