@@ -1,0 +1,7 @@
+{"case":"compression","unit":"ns/block","c":89.8,"perseverance":164.2}
+{"case":"vm_opcode","unit":"ns/instruction","c":175.9,"perseverance":1080.5}
+{"case":"pedersen","unit":"ns/hash","c":11863.1,"types_core":32595.8}
+{"case":"poseidon_permutation","unit":"ns/permutation","c":6233.4,"types_core":10187.2}
+{"case":"one_message_of_2000_felts","unit":"ns/block","c":131.7,"types_core":200.6,"blake2s_simd_without_encoding":103.3}
+{"case":"trie_pairs","unit":"ns/pair","c_batch":31.1,"c_one_at_a_time":140.7,"types_core":439.7,"blake2s_simd_without_encoding":40.0}
+{"case":"256_messages_of_mixed_length","unit":"ns/block","c_batch":44.2,"types_core":226.2}

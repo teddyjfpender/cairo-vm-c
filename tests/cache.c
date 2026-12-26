@@ -1,0 +1,297 @@
+#include <assert.h>
+#include <string.h>
+#include "ec.h"
+#include "curve_constants.h"
+
+static void run(Cvm *v, const Felt pair[2])
+{
+    CvmAddr a = {2,0}, stop;
+    CvmValue x, y;
+    Felt result;
+    cvm_reset(v);
+    assert(!cvm_size(v,2));
+    x.kind = CVM_FELT;
+    x.as.f = pair[0];
+    assert(!cvm_write(v,a,x));
+    ++a.off;
+    x.as.f = pair[1];
+    assert(!cvm_write(v,a,x));
+    ++a.off;
+    assert(!cvm_deduce(v,a,&y));
+    assert(cvm_pedersen(&result,pair));
+    assert(y.kind == CVM_FELT && !memcmp(&y.as.f,&result,sizeof result));
+    assert(!cvm_write(v,a,y));
+    assert(!cvm_validate(v,2,&stop) && stop.off == 3);
+}
+
+static CvmValue compute(Cvm *v, long seg, size_t index, const Felt pair[2])
+{
+    CvmAddr a;
+    CvmValue x, y;
+    Felt expected;
+    a.seg = seg;
+    a.off = 3*index;
+    x.kind = CVM_FELT;
+    x.as.f = pair[0];
+    assert(!cvm_write(v,a,x));
+    ++a.off;
+    x.as.f = pair[1];
+    assert(!cvm_write(v,a,x));
+    ++a.off;
+    assert(!cvm_deduce(v,a,&y));
+    assert(cvm_pedersen(&expected,pair));
+    assert(y.kind == CVM_FELT && !memcmp(&y.as.f,&expected,sizeof expected));
+    return y;
+}
+
+static void local_results(CvmProgram *program)
+{
+    Felt pair[2] = {{{0,0,0,0}}, {{1,0,0,0}}};
+    size_t caps[4] = {1,0,99,3};
+    CvmAddr a = {2,2}, stop;
+    CvmValue expected, wrong;
+    Cvm *v;
+    v = cvm_new(program,caps,4,0);
+    assert(v && !cvm_bind(v,2,CVM_PEDERSEN) && !cvm_bind(v,3,CVM_PEDERSEN));
+
+    /* Two segments share an instance index. A high-limb difference
+     * in either operand must yield a new result. */
+    expected = compute(v,2,0,pair);
+    assert(!cvm_write(v,a,expected));
+    pair[1].limb[3] = 1;
+    compute(v,3,0,pair);
+    assert(!cvm_validate(v,2,&stop) && stop.off == 3);
+    cvm_reset(v);
+    compute(v,2,0,pair);
+    pair[0].limb[3] = 1;
+    compute(v,3,0,pair);
+
+    /* A supplied but wrong value cannot replace a computed output. */
+    pair[0].limb[3] = 0;
+    expected = compute(v,2,0,pair);
+    wrong = expected;
+    wrong.as.f.limb[0] ^= 1;
+    assert(!cvm_write(v,a,wrong));
+    assert(cvm_validate(v,2,&stop) == CVM_BUILTIN);
+    cvm_reset(v);
+    /* Equal first limbs do not suffice for reuse. Vary both inputs,
+       repeat row zero at row three, then supply a wrong repeated output. */
+    memset(pair,0,sizeof pair);
+    compute(v,2,0,pair);
+    pair[0].limb[3] = 1;
+    compute(v,2,1,pair);
+    pair[0].limb[3] = 0;
+    pair[1].limb[3] = 1;
+    compute(v,2,2,pair);
+    pair[1].limb[3] = 0;
+    expected = compute(v,2,3,pair);
+    assert(!cvm_validate(v,2,&stop) && stop.off == 12);
+    a.off = 11;
+    wrong = expected;
+    wrong.as.f.limb[0] ^= 1;
+    assert(!cvm_write(v,a,wrong));
+    assert(cvm_validate(v,2,&stop) == CVM_BUILTIN);
+    cvm_reset(v);
+
+    /* Last memoized index and the first index outside the prefix. */
+    compute(v,2,31,pair);
+    pair[1].limb[2] = 1;
+    compute(v,2,32,pair);
+    assert(cvm_validate(v,2,&stop) == CVM_MISSING);
+    cvm_free(v);
+}
+
+/* The first row chooses the cached high digit. Cover every signed
+ * difference, including both endpoints and a change to the left key. */
+static void prefixes(Cvm *v, CvmPedersenTable *table)
+{
+    Felt pair[2] = {{{123,4,5,6}}, {{0,0,0,0}}};
+    CvmAddr stop;
+    int i, j;
+
+    cvm_use_table(v,table);
+    for (i = 0; i < 9; ++i) {
+        cvm_reset(v);
+        pair[1].limb[3] = (unsigned long)i << 56;
+        pair[1].limb[0] = 0;
+        compute(v,2,0,pair);
+        for (j = 0; j < 9; ++j) {
+            pair[1].limb[3] = (unsigned long)j << 56;
+            pair[1].limb[0] = 1;
+            compute(v,2,1+j,pair);
+        }
+        pair[0].limb[3] ^= 1;
+        compute(v,2,10,pair);
+        assert(!cvm_validate(v,2,&stop) && stop.off == 33);
+    }
+    cvm_reset(v);
+    cvm_use_table(v,NULL);
+}
+
+/* A rejected indirect step may request a builtin candidate exactly once.
+ * For Pedersen the destination aliases the pointer supplying op0, so it
+ * contradicts the felt output. EC_OP fails on coincident input points. */
+static void rejected_probe(CvmBuiltin kind)
+{
+    static const Felt code[2] = {
+        {{0x480080027fff7fffUL,0,0,0}}, {{0x480080057fff8000UL,0,0,0}}
+    };
+    size_t caps[3] = {1,2,7};
+    CvmRegs r = {{0,0},1,1};
+    CvmAddr a = {1,0};
+    CvmValue x = {CVM_PTR,{{{0,0,0,0}}}};
+    CvmProgram *p;
+    CvmCache *cache;
+    CvmBases *tables;
+    Cvm *v;
+    size_t n, hits, misses, built;
+    int ec, fast, i;
+    ec = kind == CVM_EC_OP;
+    p = cvm_program(code+ec,1);
+    v = cvm_new(p,caps,3,0);
+    assert(p && v && !cvm_bind(v,2,kind));
+    x.as.p.seg = 2;
+    assert(!cvm_write(v,a,x));
+    a.seg = 2;
+    x.kind = CVM_FELT;
+    for (; a.off < (ec ? 5UL : 2UL); ++a.off) {
+        x.as.f = bases[0][a.off%2];
+        if (a.off == 4) x.as.f = beta;
+        assert(!cvm_write(v,a,x));
+    }
+    cvm_start(v,r);
+    for (fast = 0; fast <= 1; ++fast) {
+        cache = cvm_cache_new(1);
+        tables = cvm_bases_new(1);
+        assert(cache && tables);
+        cvm_use_cache(v,cache);
+        cvm_use_curve(v,NULL,tables);
+        for (i = 0; i < 4; ++i) {
+            assert(cvm_run(v,1,NULL,NULL,&n,fast) == (ec ? CVM_BUILTIN : CVM_ASSERT));
+            assert(!n && !cvm_read(v,a).kind && !cvm_regs(v).pc.off);
+            cvm_cache_stats(cache,&hits,&misses);
+            cvm_bases_stats(tables,&n,&built);
+            assert(hits == (ec ? 0 : (size_t)i) && misses == (size_t)!ec);
+            assert(built == (size_t)(ec && i >= 2) && n == (size_t)(ec && i == 3));
+        }
+        cvm_use_cache(v,NULL);
+        cvm_use_curve(v,NULL,NULL);
+        cvm_cache_free(cache);
+        cvm_bases_free(tables);
+    }
+    cvm_free(v);
+    cvm_program_free(p);
+}
+
+int main(void)
+{
+    Felt pair[2] = {{{0,0,0,0}}, {{1,0,0,0}}};
+    size_t caps[3] = {1,0,33};
+    size_t hits, misses, left, right;
+    unsigned long state = 218;
+    CvmProgram *p;
+    CvmCache *cache;
+    CvmPedersenTable *table;
+    int i, j;
+    Cvm *v;
+    p = cvm_program(pair,1);
+    assert(p);
+    local_results(p);
+    rejected_probe(CVM_PEDERSEN);
+    rejected_probe(CVM_EC_OP);
+    v = cvm_new(p,caps,3,0);
+    assert(v && !cvm_bind(v,2,CVM_PEDERSEN));
+    assert(!cvm_cache_new(0) && !cvm_cache_new(3));
+    cache = cvm_cache_new(1);
+    assert(cache);
+    cvm_use_cache(v,cache);
+    run(v,pair);
+    run(v,pair);
+    /* Force every key into slot zero and change high limbs independently. */
+    pair[1].limb[3] = 1;
+    run(v,pair);
+    pair[0].limb[2] = 1;
+    run(v,pair);
+    cvm_cache_stats(cache,&hits,&misses);
+    assert(hits == 5 && misses == 3);
+    cvm_cache_clear(cache);
+    cvm_cache_stats(cache,&hits,&misses);
+    assert(!hits && !misses);
+    table = cvm_pedersen_table_new();
+    assert(table);
+    /* A one-entry pair cache forces misses under the same selector.
+     * Exercise prefix reuse before installing the component tables. */
+    prefixes(v,table);
+    cvm_cache_clear(cache);
+    assert(cvm_cache_components(cache,0) && cvm_cache_components(cache,3));
+    assert(cvm_cache_components(cache,(size_t)1 << 63));
+    assert(!cvm_cache_components(cache,1));
+    assert(cvm_cache_components(cache,1));
+    cvm_use_table(v,table);
+    /* Only one entry per side. Vary one side at a time, then reverse
+     * roles so a key seen on the opposite side cannot be mistaken. */
+    memset(pair,0,sizeof pair);
+    run(v,pair);
+    pair[1].limb[0] = 23;
+    run(v,pair);
+    pair[0].limb[0] = 23;
+    run(v,pair);
+    pair[1].limb[0] = 0;
+    run(v,pair);
+    cvm_cache_component_hits(cache,&left,&right);
+    assert(left == 2 && right == 1);
+    cvm_cache_clear(cache);
+    cvm_cache_component_hits(cache,&left,&right);
+    assert(!left && !right);
+    run(v,pair);
+    cvm_cache_component_hits(cache,&left,&right);
+    assert(!left && !right);
+    cvm_cache_stats(cache,&hits,&misses);
+    assert(hits == 1 && misses == 1);
+    for (i = 0; i <= 8; ++i)
+        for (j = 0; j <= 8; ++j) {
+            pair[0].limb[3] = (unsigned long)i << 56;
+            pair[1].limb[3] = (unsigned long)j << 56;
+            run(v,pair);
+        }
+    /* Full-width keys, alternating which component gets reused. */
+    for (i = 0; i < 64; ++i) {
+        for (j = 0; j < 4; ++j) {
+            state = state * 6364136223846793005UL + 1;
+            pair[i%2].limb[j] = state;
+        }
+        pair[i%2].limb[3] >>= 5;
+        run(v,pair);
+    }
+    cvm_use_table(v,NULL);
+    cvm_cache_clear(cache);
+    run(v,pair);
+    cvm_cache_component_hits(cache,&left,&right);
+    assert(!left && !right);
+    cvm_use_cache(v,NULL);
+    cvm_cache_free(cache);
+    prefixes(v,table);
+    cvm_pedersen_table_free(table);
+
+    /* The immutable public prefix also works with both component caches. */
+    table = cvm_pedersen_table_for_prefix(pair);
+    cache = cvm_cache_new(8);
+    assert(table && cache && !cvm_cache_components(cache,8));
+    cvm_use_table(v,table);
+    cvm_use_cache(v,cache);
+    run(v,pair);
+    pair[1].limb[3] ^= 1;
+    run(v,pair);
+    pair[0].limb[3] ^= 1;
+    run(v,pair);
+    cvm_cache_component_hits(cache,&left,&right);
+    assert(left == 1 && right == 1);
+    cvm_use_table(v,NULL);
+    cvm_use_cache(v,NULL);
+    cvm_cache_free(cache);
+    cvm_pedersen_table_free(table);
+    run(v,pair);
+    cvm_free(v);
+    cvm_program_free(p);
+    return 0;
+}

@@ -1,0 +1,46 @@
+[
+  {
+    "previous": {
+      "kind": "payments",
+      "transactions": 128,
+      "steps": 49920,
+      "receipts_sha256": "236873221e2629c2bb0a6e83f51d508c12e5cacb37f2f046c873f6e15502e0d9",
+      "ir": 39942346,
+      "product": 19901742,
+      "equation": 2218368,
+      "syscall": 432132
+    },
+    "current": {
+      "kind": "payments",
+      "transactions": 128,
+      "steps": 49920,
+      "receipts_sha256": "236873221e2629c2bb0a6e83f51d508c12e5cacb37f2f046c873f6e15502e0d9",
+      "ir": 32431134,
+      "product": 15021671,
+      "equation": 958720,
+      "syscall": 431654
+    }
+  },
+  {
+    "previous": {
+      "kind": "double",
+      "transactions": 32,
+      "steps": 1569496,
+      "receipts_sha256": "bca6964a24700ab5d3bca9cddbfb35101ce8cdd42e9cb3f2ba057a3acbc9fa03",
+      "ir": 506198972,
+      "product": 51799209,
+      "equation": 80848344,
+      "syscall": 3475572
+    },
+    "current": {
+      "kind": "double",
+      "transactions": 32,
+      "steps": 1569496,
+      "receipts_sha256": "bca6964a24700ab5d3bca9cddbfb35101ce8cdd42e9cb3f2ba057a3acbc9fa03",
+      "ir": 439037434,
+      "product": 39923168,
+      "equation": 46409536,
+      "syscall": 3565609
+    }
+  }
+]

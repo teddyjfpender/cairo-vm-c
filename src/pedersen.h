@@ -1,0 +1,22 @@
+#ifndef CVM_PEDERSEN_INTERNAL_H
+#define CVM_PEDERSEN_INTERNAL_H
+
+#include "curve.h"
+
+/* The left component includes the shift point. The right component
+ * contributes only its own two bases. Z = 0 is a legitimate component. */
+typedef struct { Felt x, y, z; } CvmPoint;
+void cvm_pedersen_part(CvmPoint *p, const Felt *x, int side,
+                       const CvmPedersenTable *table);
+void cvm_pedersen_combine(Felt *out, const CvmPoint *a, const CvmPoint *b);
+
+/* Retain the contribution of the last left operand in one VM frame.
+ * The shift point also includes the high digit of the right operand. */
+typedef struct {
+    Felt key;
+    CvmPoint partial;
+    int high, valid;
+} PedersenPrefix;
+int cvm_pedersen_memo(Felt *out, const Felt in[2],
+                      const CvmPedersenTable *table, PedersenPrefix *prefix);
+#endif

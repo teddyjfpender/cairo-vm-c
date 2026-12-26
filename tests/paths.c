@@ -1,0 +1,136 @@
+/* Differentially exercise guards and deoptimisation on partial stacks.
+ * No dependence on Lean or on dynamic program generation at test time. */
+#include <assert.h>
+#include <stdio.h>
+#include "internal.h"
+
+static CvmWord seed = 218;
+static CvmWord next_word(void)
+{
+    seed ^= seed << 13;
+    seed ^= seed >> 7;
+    seed ^= seed << 17;
+    return seed;
+}
+
+static CvmWord coordinate(void)
+{
+    CvmWord x;
+    x = next_word();
+    switch (x & 15) {
+    case 0: return ULONG_MAX;
+    case 1: return ULONG_MAX-2;
+    case 2: return 0;
+    case 3: return 8;
+    default: return (x >> 8)%12;
+    }
+}
+
+static CvmValue value(void)
+{
+    CvmValue x = { CVM_FELT, {{{0,0,0,0}}} };
+    CvmWord k;
+    k = next_word();
+    if (k%3 == 0) {
+        x.kind = CVM_PTR;
+        x.as.p.seg = (long)((k >> 3)%5);
+        x.as.p.off = coordinate();
+    } else if (k%3 == 1) x.as.f.limb[0] = k;
+    return x;
+}
+
+static int same_regs(CvmRegs a, CvmRegs b)
+{
+    return SAME(a.pc,b.pc) && a.ap == b.ap && a.fp == b.fp;
+}
+
+static void compare(Cvm *a, Cvm *b)
+{
+    CvmRegs r, ta[4], tb[4];
+    CvmValue x, y;
+    CvmAddr at, stop;
+    const CvmAddr *end;
+    CvmError e1, e2;
+    int assigned, trace;
+    size_t size, n, m;
+    cvm_reset(a);
+    cvm_reset(b);
+    cvm_assigned_only(a,0);
+    cvm_assigned_only(b,0);
+    for (at.seg = 1; at.seg < 3; ++at.seg) {
+        size = next_word()%14;
+        for (at.off = 0; at.off < size; ++at.off) {
+            if (next_word()%6 == 0) continue;
+            x = value();
+            assert(!cvm_write(a,at,x));
+            assert(!cvm_write(b,at,x));
+        }
+    }
+    r.pc.seg = 0;
+    r.pc.off = 0;
+    r.ap = next_word()%3 ? cvm_size(a,1) : coordinate();
+    r.fp = next_word()%2 ? r.ap : coordinate();
+    cvm_start(a,r);
+    cvm_start(b,r);
+    assigned = next_word()%3 == 0;
+    cvm_assigned_only(a,assigned);
+    cvm_assigned_only(b,assigned);
+    trace = next_word() & 1;
+    stop.seg = 0;
+    stop.off = next_word()%5;
+    end = next_word()%3 ? NULL : &stop;
+    e1 = cvm_run(a,4,end,trace ? ta : NULL,&n,0);
+    e2 = cvm_run(b,4,end,trace ? tb : NULL,&m,1);
+    assert(e1 == e2 && n == m && same_regs(cvm_regs(a),cvm_regs(b)));
+    if (trace) while (n) {
+        --n;
+        assert(same_regs(ta[n],tb[n]));
+    }
+    for (at.seg = 0; at.seg < 3; ++at.seg) {
+        assert(cvm_size(a,at.seg) == cvm_size(b,at.seg));
+        for (at.off = 0; at.off < cvm_size(a,at.seg); ++at.off) {
+            x = cvm_read(a,at);
+            y = cvm_read(b,at);
+            assert(cvm_equal(&x,&y));
+        }
+    }
+}
+
+int main(void)
+{
+    static const CvmWord insns[] = {
+        0x48127fff7fff8000UL, 0x48307fff7ffe8000UL, 0x480680017fff8000UL,
+        0x484480017fff8000UL, 0x482680017ffe8000UL, 0x480a80017fff8000UL,
+        0x40027fff7fff8000UL, 0x400080007fff7ffeUL, 0x480280017fff8000UL,
+        0x480080007fff8000UL, 0x020680017fff7fffUL, 0x020780017fff7ffeUL,
+        0x0a0680017fff8000UL, 0x040780017fff7fffUL, 0x010780017fff7fffUL,
+        0x208b7fff7fff7ffeUL, 0x1104800180018000UL,
+        0x40307ffe7fff7ffdUL, 0x404480017ffe7ffdUL, 0x48307ffe7fff7ffdUL,
+        0x482480017ffe7ffdUL, 0x482980017ffe7ffbUL, 0x483080017ffe8000UL,
+        0x40317fff7ffe8001UL, 0x4824800180008000UL, 0x4030800080008000UL
+    };
+    Felt words[8] = {{{0,0,0,0}}};
+    size_t caps[] = {16,16,16};
+    size_t i, j, k, w;
+    CvmProgram *p;
+    Cvm *a, *b;
+    for (i = 0; i < sizeof insns/sizeof *insns; ++i) {
+        w = (insns[i] >> 50) & 1 ? 2 : 1;
+        for (k = 0; k < 4; ++k) {
+            for (j = 0; j < 8; ++j)
+                words[j].limb[0] = j%w ? (k == 3 ? ULONG_MAX : k) : insns[i];
+            p = cvm_program(words,8);
+            if (!p || !p->plan[0].kind) fprintf(stderr,"plan %lu %lu %lx\n",(unsigned long)i,(unsigned long)k,insns[i]);
+            assert(p && p->plan[0].kind != CVM_PLAIN);
+            a = cvm_new(p,caps,3,0);
+            b = cvm_new(p,caps,3,0);
+            assert(a && b);
+            for (j = 0; j < 300; ++j) compare(a,b);
+            cvm_free(a);
+            cvm_free(b);
+            cvm_program_free(p);
+        }
+    }
+    puts("31200 execution prefixes agree on registers, memory and verdict");
+    return 0;
+}

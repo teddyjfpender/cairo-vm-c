@@ -1,0 +1,18 @@
+[package]
+name = "cvm-perseverance-curve"
+version = "0.1.0"
+edition = "2021"
+publish = false
+default-run = "cvm-perseverance-curve"
+
+# Build with the cairo-vm copy of a Perseverance checkout. See README.md.
+[dependencies]
+cairo-vm = "=4.0.0"
+starknet-types-core = { version = "0.2.4", features = ["hash"] }
+blake2s_simd = "=1.0.5"
+
+[profile.release]
+lto = "fat"
+codegen-units = 1
+
+[workspace]

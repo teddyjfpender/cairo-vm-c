@@ -1,0 +1,239 @@
+#include <string.h>
+#include "internal.h"
+#include "poseidon.h"
+#include "keccak.h"
+#include "modulo.h"
+
+typedef struct { unsigned inputs, width; } Layout;
+static const Layout layouts[] = {
+    {0,0}, {1,1}, {1,1}, {1,1}, {2,5}, {2,3}, {3,6}, {5,7}, {8,16}, {3,3}, {2,2}, {7,7}, {7,7}
+};
+
+void cvm_use_table(Cvm *v, const CvmPedersenTable *table)
+{
+    v->table = table;
+}
+
+CvmError cvm_bind(Cvm *v, long seg, CvmBuiltin kind)
+{
+    Segment *s;
+    CvmValue zero = {CVM_FELT, {{{0,0,0,0}}}};
+    if (seg < 2 || (size_t)seg >= v->count) return CVM_ADDRESS;
+    s = v->segments+seg;
+    if (kind < CVM_OUTPUT || kind > CVM_MUL_MOD ||
+        s->used || s->builtin || s->arena_info) return CVM_BUILTIN;
+    if (kind == CVM_ARENA) {
+        if (seg < 3 || s[-1].builtin || s[-1].used || s[-1].arena_info)
+            return CVM_BUILTIN;
+        if (s->cap < 3) return CVM_LIMIT;
+        s[-1].arena_info = 1;
+        s->data[0].kind = CVM_PTR;
+        s->data[0].as.p.seg = seg-1;
+        s->data[0].as.p.off = 0;
+        s->data[1] = s->data[2] = zero;
+        s->used = 3;
+    }
+    s->builtin = kind;
+    return CVM_OK;
+}
+
+CvmError cvm_signatures(Cvm *v, long seg, const CvmSignature *s, size_t n)
+{
+    if (seg < 2 || (size_t)seg >= v->count) return CVM_ADDRESS;
+    if (v->segments[seg].builtin != CVM_ECDSA || (!s && n) ||
+        n > v->segments[seg].cap/2) return CVM_BUILTIN;
+    v->segments[seg].signatures = s;
+    v->segments[seg].signature_count = n;
+    return CVM_OK;
+}
+
+CvmError cvm_validate_value(CvmBuiltin kind, const CvmValue *x)
+{
+    if (kind == CVM_RANGE128 || kind == CVM_RANGE96) {
+        if (x->kind != CVM_FELT || x->as.f.limb[3] || x->as.f.limb[2] ||
+            (kind == CVM_RANGE96 && x->as.f.limb[1] >> 32)) return CVM_BUILTIN;
+    }
+    return CVM_OK;
+}
+
+/* An explicit cross-frame result cache owns its own accounting. Otherwise
+ * remember only results we computed here. A supplied output must still be
+ * compared against that result by cvm_validate. */
+static int pedersen(const Cvm *v, size_t index, Felt *out, const Felt in[2])
+{
+    PairResult *pair, *other;
+    CvmWord bit;
+    size_t i;
+    if (v->cache || index >= CVM_PAIRS) return cvm_hash_pair(v,out,in);
+    pair = v->pairs->slots + index;
+    bit = 1UL << index;
+    if ((v->pairs->valid & bit) && !memcmp(pair->input,in,sizeof pair->input)) {
+        *out = pair->output;
+        return 1;
+    }
+    /* A second row may repeat a storage key within the same frame.
+       Look only in earlier computed slots of this bounded prefix. */
+    for (i = 0; i < index; ++i) {
+        other = v->pairs->slots + i;
+        if ((v->pairs->valid & (1UL << i)) &&
+            !memcmp(other->input,in,sizeof other->input)) {
+            *out = other->output;
+            *pair = *other;
+            v->pairs->valid |= bit;
+            return 1;
+        }
+    }
+    if (!cvm_pedersen_memo(out,in,v->table,&v->pairs->prefix)) return 0;
+    /* Copy by value. GCC 14 with ASan and AVX-512 otherwise lowers
+       a 64-byte memcpy here to an aligned load from the stack. */
+    pair->input[0] = in[0];
+    pair->input[1] = in[1];
+    pair->output = *out;
+    v->pairs->valid |= bit;
+    return 1;
+}
+
+static CvmError instance(const Cvm *v, const Segment *s, size_t base,
+                         Felt out[8], int validating)
+{
+    Felt in[8];
+    Layout l;
+    const CvmValue *cell;
+    InstanceResult *last;
+    unsigned i;
+    int valid;
+    l = layouts[s->builtin];
+    /* Follow Lean's left-to-right input checks. A missing later cell
+     * must not mask an earlier type or Keccak width violation. */
+    if (base > s->used) return CVM_MISSING;
+    for (i = 0; i < l.inputs; ++i) {
+        if (i >= s->used-base) return CVM_MISSING;
+        cell = &s->data[base+i];
+        if (!cell->kind) return CVM_MISSING;
+        if (cell->kind != CVM_FELT) {
+            /* These two deduction contracts report no candidate for
+             * a non-felt input. A final instance still fails validation. */
+            if (s->builtin == CVM_BITWISE || s->builtin == CVM_PEDERSEN)
+                return CVM_MISSING;
+            return CVM_BUILTIN;
+        }
+        in[i] = cell->as.f;
+        if (s->builtin == CVM_KECCAK && (in[i].limb[3] >> 8))
+            return CVM_BUILTIN;
+    }
+    /* Both coordinates (or multiple words) may be requested independently
+     * and then checked at the stop pointer. Cache only computed outputs.
+     * The caller still checks each supplied cell against the expected word. */
+    last = NULL;
+    if (s->builtin == CVM_EC_OP || s->builtin == CVM_KECCAK ||
+        s->builtin == CVM_POSEIDON) {
+        last = v->results + ((base/l.width) % CVM_RESULTS);
+        if (last->kind == s->builtin &&
+            !memcmp(in,last->input,l.inputs*sizeof(Felt))) {
+            memcpy(out,last->output,(l.width-l.inputs)*sizeof(Felt));
+            return CVM_OK;
+        }
+        /* Validation visits rows in ascending order. On a miss avoid
+         * evicting a later computed output before it can be verified.
+         * This matters for segments larger than CVM_RESULTS and for
+         * multiple builtin kinds sharing the same slot. */
+        if (validating && last->kind != CVM_NONE) last = NULL;
+    }
+    switch (s->builtin) {
+    case CVM_ECDSA:
+        if (base/2 >= s->signature_count) return CVM_MISSING;
+        valid = cvm_ecdsa(in,in+1,&s->signatures[base/2].r,
+                          &s->signatures[base/2].s);
+        break;
+    case CVM_BITWISE:
+        if ((in[0].limb[3] | in[1].limb[3]) >> 59) return CVM_BUILTIN;
+        for (i = 0; i < 4; ++i) {
+            out[0].limb[i] = in[0].limb[i] & in[1].limb[i];
+            out[1].limb[i] = in[0].limb[i] ^ in[1].limb[i];
+            out[2].limb[i] = in[0].limb[i] | in[1].limb[i];
+        }
+        return CVM_OK;
+    case CVM_POSEIDON: valid = cvm_poseidon(out,in); break;
+    case CVM_PEDERSEN: valid = pedersen(v,base/l.width,out,in); break;
+    case CVM_EC_OP: valid = cvm_ec_op_fast(out,in,v->curve,v->bases); break;
+    case CVM_KECCAK: valid = cvm_keccak(out,in); break;
+    default: return CVM_BUILTIN;
+    }
+    if (!valid) return CVM_BUILTIN;
+    if (last) {
+        memcpy(last->input,in,l.inputs*sizeof(Felt));
+        memcpy(last->output,out,(l.width-l.inputs)*sizeof(Felt));
+        last->kind = s->builtin;
+    }
+    return CVM_OK;
+}
+
+CvmError cvm_deduce(const Cvm *v, CvmAddr a, CvmValue *r)
+{
+    const Segment *s;
+    Layout l;
+    size_t pos;
+    Felt out[8];
+    if ((unsigned long)a.seg >= v->count) return CVM_ADDRESS;
+    s = v->segments+a.seg;
+    l = layouts[s->builtin];
+    if (l.width == l.inputs) return CVM_MISSING;
+    pos = a.off % l.width;
+    if (pos < l.inputs) return CVM_MISSING;
+    if (a.off >= s->cap) return CVM_LIMIT;
+    TRY(instance(v,s,a.off-pos,out,0));
+    r->kind = CVM_FELT;
+    r->as.f = out[pos-l.inputs];
+    return CVM_OK;
+}
+
+CvmError cvm_validate(const Cvm *v, long seg, CvmAddr *stop)
+{
+    const Segment *s;
+    Layout l;
+    size_t base, i;
+    CvmValue x;
+    Felt out[8];
+    if (seg < 2 || (size_t)seg >= v->count) return CVM_ADDRESS;
+    s = v->segments+seg;
+    l = layouts[s->builtin];
+    if (!l.width) return CVM_BUILTIN;
+    base = 0;
+    if (s->builtin == CVM_OUTPUT) base = s->used;
+    if (s->builtin == CVM_RANGE128 || s->builtin == CVM_RANGE96) {
+        /* A range cell is its own complete instance. Check it directly
+         * without copying a field value into the general builtin path. */
+        for (; base < s->used; ++base) {
+            if (!s->data[base].kind) return CVM_MISSING;
+            TRY(cvm_validate_value(s->builtin,s->data+base));
+        }
+    }
+    if (s->builtin == CVM_ADD_MOD || s->builtin == CVM_MUL_MOD) {
+        if (!cvm_mod_segment(v,seg,s->builtin == CVM_MUL_MOD)) return CVM_BUILTIN;
+        base = s->used;
+    }
+    if (s->builtin == CVM_ARENA) base = 3 + (s->used-3+2)/3*3;
+    for (; base < s->used; base += l.width) {
+        TRY(instance(v,s,base,out,1));
+        for (i = l.inputs; i < l.width && base+i < s->used; ++i) {
+            if (!s->data[base+i].kind) continue;
+            x.kind = CVM_FELT;
+            x.as.f = out[i-l.inputs];
+            if (!cvm_equal(s->data+base+i, &x)) return CVM_BUILTIN;
+        }
+    }
+    if (base > s->cap) return CVM_LIMIT;
+    stop->seg = seg;
+    stop->off = base;
+    return CVM_OK;
+}
+
+CvmError cvm_validate_final(const Cvm *v, long seg, size_t capacity, CvmAddr *stop)
+{
+    CvmAddr end;
+    TRY(cvm_validate(v,seg,&end));
+    if (end.off > capacity || (v->segments[seg].builtin == CVM_OUTPUT &&
+        v->segments[seg].used != capacity)) return CVM_BUILTIN;
+    *stop = end;
+    return CVM_OK;
+}

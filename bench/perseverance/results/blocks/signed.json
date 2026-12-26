@@ -1,0 +1,98 @@
+{
+  "profile": "signed-swaps/v1",
+  "traders": 32,
+  "routes": 8,
+  "hops": 2,
+  "clock": "CLOCK_THREAD_CPUTIME_ID",
+  "cpu": 4,
+  "unit": "ns",
+  "columns": [
+    "c_total",
+    "c_validate",
+    "rust_total",
+    "rust_validate"
+  ],
+  "samples": [
+    [
+      47745452,
+      9084405,
+      152947620,
+      14412313
+    ],
+    [
+      41337226,
+      8533114,
+      152045206,
+      15206602
+    ],
+    [
+      44870243,
+      9091087,
+      184498818,
+      12069689
+    ],
+    [
+      46258964,
+      9265704,
+      170600490,
+      12127317
+    ],
+    [
+      47937086,
+      9551123,
+      153301850,
+      10180744
+    ],
+    [
+      45409807,
+      9657716,
+      161356152,
+      11351495
+    ]
+  ],
+  "median_ratio": 3.615749672819198,
+  "digests": {
+    "transactions": "3a42f52dbbce075bb7d3d5d790ad5be07f785a473fe4a827467fcc8be827bad2",
+    "controls": "79cee0420c4fa8f2bc4edea8e6e92fb5bcd79cf244984216cd0709077d20e08b",
+    "initial": "eb57a6b26d69e380513c530ba916ba87e6fd003205e26792cfbc73f881b1a210",
+    "final": "220fce6eff84c61560b3dd8bab03c6d67728f6f89c949c8b5a1f38d2102bec33",
+    "classes": {
+      "Account": "fe2d2fa9f483e982c950b9ebbd5e1cf9b1dab184ae41f6157b05745ab9112181",
+      "Core": "16be0a70277caeaf75d48aacc3ca0feb9dd5ad723e4879c0380391a767744412",
+      "Positions": "996409a9daffbbd1b4c1513709b04a872bf86740746a507d285f64ec37ca0171",
+      "OwnedNFT": "ab3eb169b9e1feae1eb8642770709334ca41da75f9f1bc80882512439a3e6b64",
+      "Router": "08318dee748d834dc3038bd79bd502aedd3d0281d80dad813b7f782ecb2b5ee8",
+      "ERC20": "f6911aea58ae64a6c4764e88a3b4cb753eb13b294fbb6a0aa2f8128c33c827b8"
+    },
+    "constants": "10b3e75f1413fb232525a7ee58375bc0e7b867a12828d9574ec84b05d7e3c6d3",
+    "c": "d5b013c998ae38c97af0112b54b9688480df320d5e9af7151562acefb6004a78",
+    "rust": "8089648073e4e8e8dc0143dd1ae4771b6eb519008f4e81bebc3ba5fd4132f599"
+  },
+  "flags": [
+    "clang-19",
+    "-Iinclude",
+    "-O3 -march=native -DCVM_USE_INT128",
+    "-std=c89 -pedantic-errors -Wall -Wextra -Werror"
+  ],
+  "journal": "e94e9e460f306a16a6d695177f6cca8ba1a1719e2a49a4bc743533a73b47d18a",
+  "totals": {
+    "steps": 814280,
+    "validation_steps": 23016,
+    "frames": 672,
+    "events": 256,
+    "writes": 1408,
+    "syscalls": 4944
+  },
+  "c_cache": {
+    "entries": 512,
+    "hits": 4802,
+    "misses": 478
+  },
+  "rust_cache": {
+    "bytes": 57344,
+    "entries": 512,
+    "hits": 1622,
+    "misses": 1018,
+    "replacements": 741
+  }
+}

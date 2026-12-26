@@ -1,0 +1,261 @@
+#include <stdlib.h>
+#include <string.h>
+#include "internal.h"
+
+static const CvmValue empty = {0, {{{0,0,0,0}}}};
+
+const char *cvm_error(CvmError code)
+{
+    static const char *const names[] = {
+        "ok", "invalid_instruction", "invalid_operand", "invalid_address",
+        "missing_cell", "conflicting_write", "assertion_failed", "arithmetic",
+        "unsupported_extension", "resource_limit", "invalid_builtin",
+        "invalid_hint", "wrong_program"
+    };
+    return (unsigned)code < sizeof names / sizeof *names ? names[code] : "unknown";
+}
+
+void cvm_program_free(CvmProgram *p)
+{
+    if (!p) return;
+    free(p->plan);
+    free(p->image);
+    free(p);
+}
+
+CvmProgram *cvm_program(const Felt *code, size_t n)
+{
+    CvmProgram *p;
+    size_t i;
+    if (!code || n == 0 || n > (size_t)-1 / sizeof(CvmValue)) return NULL;
+    p = calloc(1, sizeof *p);
+    if (!p) return NULL;
+    p->image = calloc(n, sizeof *p->image);
+    p->plan = calloc(n, sizeof *p->plan);
+    if (!p->image || !p->plan) {
+        cvm_program_free(p);
+        return NULL;
+    }
+    p->count = n;
+    for (i = 0; i < n; ++i) {
+        if (!felt_valid(&code[i])) {
+            cvm_program_free(p);
+            return NULL;
+        }
+        p->image[i].kind = CVM_FELT;
+        p->image[i].as.f = code[i];
+        /* A word can be data or an instruction. Delay faults until fetch. */
+        p->plan[i].valid = !(code[i].limb[2] | code[i].limb[3]) &&
+            cvm_decode(&p->plan[i].insn, code[i].limb[0], code[i].limb[1]);
+    }
+    cvm_prepare(p);
+    return p;
+}
+
+/* Keep the owning pointer outside Segment, whose rows borrow slices.
+ * C89 permits converting between a struct and its first member. */
+typedef struct {
+    Cvm vm;
+    InstanceResult slots[CVM_RESULTS];
+    PairMemo pairs;
+    CvmValue *cells;
+} Storage;
+
+void cvm_free(Cvm *v)
+{
+    if (!v) return;
+    cvm_temp_release(v);
+    cvm_dict_release(v);
+    free(v->undo);
+    free(((Storage *)v)->cells);
+    free(v->segments);
+    free(v);
+}
+
+Cvm *cvm_new(const CvmProgram *p, const size_t *caps, size_t n, unsigned ext)
+{
+    Storage *space;
+    size_t i, cap, total, limit;
+    Cvm *v;
+    if (!p || !caps || n < 2 || n > (size_t)-1 / sizeof(Segment) ||
+        ext > 7 || caps[0] < p->count) return NULL;
+    space = calloc(1, sizeof *space);
+    if (!space) return NULL;
+    v = &space->vm;
+    v->results = space->slots;
+    v->pairs = &space->pairs;
+    v->segments = calloc(n, sizeof *v->segments);
+    if (!v->segments) { free(v); return NULL; }
+    v->program = p;
+    v->count = n;
+    v->extensions = ext;
+    v->segments[0].used = p->count;
+    /* One zeroed reservation for all mutable cells. Preserve the cap
+     * for each segment and charge only the suffix for segment zero.
+     * Stagger large, power-of-two segments so their leading words do
+     * not all conflict in the same cache sets. */
+    limit = (size_t)-1 / sizeof(CvmValue);
+    total = 0;
+    for (i = 0; i < n; ++i) {
+        cap = caps[i] - v->segments[i].used;
+        if (cap > limit-total) { cvm_free(v); return NULL; }
+        total += cap;
+        if (cap >= 256) {
+            if (limit-total < 2) { cvm_free(v); return NULL; }
+            total += 2;
+        }
+    }
+    if (total) {
+        space->cells = calloc(total,sizeof *space->cells);
+        if (!space->cells) { cvm_free(v); return NULL; }
+    }
+    total = 0;
+    for (i = 0; i < n; ++i) {
+        v->segments[i].cap = caps[i];
+        cap = caps[i] - v->segments[i].used;
+        if (!cap) continue;
+        v->segments[i].data = space->cells + total;
+        total += cap + (cap >= 256 ? 2 : 0);
+    }
+    return v;
+}
+
+CvmRegs cvm_regs(const Cvm *v) { return v->r; }
+void cvm_start(Cvm *v, CvmRegs r) { v->r = r; }
+void cvm_require_v4(Cvm *v, int enabled) { v->strict_v4 = enabled != 0; }
+void cvm_assigned_only(Cvm *v, int enabled) { v->assigned_only = enabled != 0; }
+
+size_t cvm_size(const Cvm *v, long seg)
+{
+    const Segment *s;
+    if ((size_t)seg < v->count) return v->segments[seg].used;
+    s = cvm_temp_segment(v,seg);
+    return s ? s->used : 0;
+}
+
+/* Caller has already checked the segment index. Avoid copying a 40-byte
+ * cell to answer assignment and conflict queries. Segment zero owns only
+ * the suffix following the immutable image. */
+static const CvmValue *existing(const Cvm *v, const Segment *s, CvmAddr a)
+{
+    if (a.off >= s->used) return &empty;
+    if (!a.seg) {
+        if (a.off < v->program->count) return v->program->image + a.off;
+        a.off -= v->program->count;
+    }
+    return s->data + a.off;
+}
+
+CvmValue cvm_read(const Cvm *v, CvmAddr a)
+{
+    const Segment *s;
+    if ((size_t)a.seg < v->count) return *existing(v,v->segments+a.seg,a);
+    s = cvm_temp_segment(v,a.seg);
+    return s ? *existing(v,s,a) : empty;
+}
+
+int cvm_equal(const CvmValue *x, const CvmValue *y)
+{
+    if (x->kind != y->kind) return 0;
+    if (x->kind == CVM_PTR) return SAME(x->as.p, y->as.p);
+    if (x->kind == CVM_EMPTY) return 1;
+    return !((x->as.f.limb[0] ^ y->as.f.limb[0]) |
+             (x->as.f.limb[1] ^ y->as.f.limb[1]) |
+             (x->as.f.limb[2] ^ y->as.f.limb[2]) |
+             (x->as.f.limb[3] ^ y->as.f.limb[3]));
+}
+
+static CvmError check(const Cvm *v, CvmAddr a, const CvmValue *x, Segment **fresh)
+{
+    const CvmValue *prev;
+    Segment *s;
+    s = (size_t)a.seg < v->count ? v->segments+a.seg : cvm_temp_segment(v,a.seg);
+    if (!s) return CVM_ADDRESS;
+    prev = existing(v,s,a);
+    if (v->assigned_only && !prev->kind) return CVM_MISSING;
+    if (a.off >= s->cap) return CVM_LIMIT;
+    if (x->kind != CVM_PTR && (x->kind != CVM_FELT || !felt_valid(&x->as.f)))
+        return CVM_OPERAND;
+    if (s->builtin) TRY(cvm_validate_value(s->builtin,x));
+    if (prev->kind) return cvm_equal(prev,x) ? CVM_OK : CVM_CONFLICT;
+    if (fresh) *fresh = s;
+    return CVM_OK;
+}
+
+CvmError cvm_check(const Cvm *v, CvmAddr a, const CvmValue *x)
+{
+    return check(v,a,x,NULL);
+}
+
+/* Called only after checking all proposed writes, including aliases. */
+static void put(Cvm *v, CvmAddr a, const CvmValue *x)
+{
+    Segment *s = a.seg < 0 ? cvm_temp_segment(v,a.seg) : v->segments+a.seg;
+    if (a.off >= s->used) s->used = a.off + 1;
+    if (!a.seg) {
+        if (a.off < v->program->count) return;
+        a.off -= v->program->count;
+    }
+    s->data[a.off] = *x;
+}
+
+void cvm_put(Cvm *v, CvmAddr a, CvmValue x)
+{
+    put(v,a,&x);
+}
+
+CvmError cvm_write(Cvm *v, CvmAddr a, CvmValue x)
+{
+    Segment *fresh = NULL;
+    TRY(check(v,a,&x,&fresh));
+    /* Equal writes are true no-ops. A fresh address has already been
+     * resolved, even for a temporary segment or the program suffix. */
+    if (fresh) {
+        if (a.off >= fresh->used) fresh->used = a.off+1;
+        if (!a.seg) a.off -= v->program->count;
+        fresh->data[a.off] = x;
+    }
+    return CVM_OK;
+}
+
+void cvm_reset(Cvm *v)
+{
+    size_t i, initial;
+    Segment *s;
+    memset(&v->r,0,sizeof v->r);
+    v->excluded_arc = 0;
+    v->constant_next.seg = 0;
+    v->constant_next.off = 0;
+    if (v->temps) cvm_temp_reset(v);
+    cvm_dict_clear(v);
+    v->point_index = 0;
+    v->pairs->valid = 0;
+    v->pairs->prefix.valid = 0;
+    for (i = 0; i < CVM_RESULTS; ++i) v->results[i].kind = CVM_NONE;
+    for (i = 0; i < v->count; ++i) {
+        s = v->segments+i;
+        /* Keep untouched reservations read-only. Unused ECDSA segments
+         * may still have registered signatures that must be dropped. */
+        if (!s->used && !s->signatures && !s->signature_count) continue;
+        initial = i == 0 ? v->program->count : s->builtin == CVM_ARENA ? 3 : 0;
+        if (s->used > initial)
+            memset(s->data + (i ? initial : 0),0,(s->used-initial)*sizeof *s->data);
+        s->used = initial;
+        s->signatures = NULL;
+        s->signature_count = 0;
+    }
+}
+
+CvmError cvm_attach(Cvm *v, const CvmModule *m)
+{
+    size_t i;
+    if (m) {
+        if (!m->dispatch || !m->image || m->count != v->program->count)
+            return CVM_IDENTITY;
+        for (i = 0; i < m->count; ++i)
+            if (memcmp(m->image+i,&v->program->image[i].as.f,sizeof(Felt)))
+                return CVM_IDENTITY;
+    }
+    v->module = m;
+    return CVM_OK;
+}

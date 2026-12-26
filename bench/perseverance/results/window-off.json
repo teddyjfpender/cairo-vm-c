@@ -1,0 +1,3872 @@
+{
+  "profile": "live-window/v3",
+  "clock": "CLOCK_THREAD_CPUTIME_ID",
+  "unit": "ns",
+  "scope": "native CPU, builtin deduction and hints between syscall callbacks",
+  "excluded": "installation, host callbacks, final validation, receipts, trie and transport",
+  "gas": "bounded Sierra and CairoSteps, pre-fee L1, BLOB and L2 derived live",
+  "visible_call_resources": 3340,
+  "prepayment": {
+    "external": [],
+    "modes": {
+      "steps": 324,
+      "sierra": 49,
+      "mixed": 1
+    },
+    "vectors": 374,
+    "sha256": "85e239f4ca0d5490b5f1e2a026b5eebe835268c743f44479d3a41234f0432eea",
+    "totals": {
+      "l1_gas": 0,
+      "l2_gas": 1745175571,
+      "l1_data_gas": 155968
+    }
+  },
+  "cache": "off",
+  "cpu": 6,
+  "c_flags": [
+    "clang-19",
+    "-Iinclude",
+    "-O3 -march=native -DCVM_USE_INT128",
+    "-std=c89 -pedantic-errors -Wall -Wextra -Werror"
+  ],
+  "meter_sha256": "424d6e214b14885eeafa7ff61b0dc084d164af3618210013540937b3b30d4324",
+  "c_sha256": "d5b013c998ae38c97af0112b54b9688480df320d5e9af7151562acefb6004a78",
+  "rust_sha256": "8089648073e4e8e8dc0143dd1ae4771b6eb519008f4e81bebc3ba5fd4132f599",
+  "archives": {
+    "execution": "4b20af9c74d04c52fe3cc40aaab3e0af9d5d36cab135aa7478713f4ae9e5a41d",
+    "modern": "b3fad33878181f949c7ead5799ddb420bee7831aecffd5b6620a0f2943665ac0"
+  },
+  "constants": "10b3e75f1413fb232525a7ee58375bc0e7b867a12828d9574ec84b05d7e3c6d3",
+  "openings": "cbf239e88de22670d04e64d2e423c938e92c159f42cb6320e947ead918845838",
+  "totals": {
+    "events": 1525,
+    "transactions": 374,
+    "deployments": 4,
+    "reverts": 95,
+    "discarded": 497,
+    "discarded_steps": 484793,
+    "steps": 4113856,
+    "frames": 3837,
+    "syscalls": 28468
+  },
+  "syscalls": {
+    "GetExecutionInfo": 3981,
+    "StorageRead": 13396,
+    "CallContract": 2687,
+    "StorageWrite": 6742,
+    "EmitEvent": 1630,
+    "LibraryCall": 24,
+    "Deploy": 4,
+    "GetBlockHash": 4
+  },
+  "columns": [
+    "c",
+    "perseverance"
+  ],
+  "samples": [
+    [
+      604844231,
+      1405008563
+    ]
+  ],
+  "blocks": [
+    {
+      "evidence": {
+        "block": 20061000,
+        "steps": 14476,
+        "frames": 17,
+        "transactions": 4,
+        "journal_sha256": "79180cc0084fb01a7de8600a74b1878111f12004e95423ffca0bc538952fd097",
+        "c_cache": null,
+        "rust_cache": null
+      },
+      "roots": {
+        "block": 20061000,
+        "final_root": "0x16c703ffec4933d5ac270c2780a3ec2e7032bcd2e5b531ef6d89dcf02efde43",
+        "transaction_roots": [
+          [
+            "0x4c8d37fdeeffb28eafbb5d645cbae4b71931f47770c81da50cc14ac0bc6ae47",
+            "0x4ce9b0e02ff930997c2f0e436071a6d9673c0f87dc463cc3d2400348c521ed4"
+          ],
+          [
+            "0x4ce9b0e02ff930997c2f0e436071a6d9673c0f87dc463cc3d2400348c521ed4",
+            "0x59442e74c9cff4a8826e6b8a4ffbd32859f24e69a274ac02e34f7d2a34cd363"
+          ],
+          [
+            "0x59442e74c9cff4a8826e6b8a4ffbd32859f24e69a274ac02e34f7d2a34cd363",
+            "0x7a389b1c01c449710934bb0e4fe1a85ed2365c02c2a8ab007b4edd7c0dd9d61"
+          ],
+          [
+            "0x7a389b1c01c449710934bb0e4fe1a85ed2365c02c2a8ab007b4edd7c0dd9d61",
+            "0x2bd0f2450147c6dbe4969ca6216a7dca45fe28631388453a59192ed517f0172"
+          ]
+        ]
+      },
+      "samples": [
+        [
+          4248192,
+          7400142
+        ]
+      ]
+    },
+    {
+      "evidence": {
+        "block": 20061001,
+        "steps": 1718,
+        "frames": 4,
+        "transactions": 1,
+        "journal_sha256": "6e02c9c748e63ee1ef3f743c66d31b191e1a780bb89478cb0aa2962a4550345f",
+        "c_cache": null,
+        "rust_cache": null
+      },
+      "roots": {
+        "block": 20061001,
+        "final_root": "0x70a9b2d975eed7105affcd67aea269583031ab889f86fbbafc7a33a98dfff74",
+        "transaction_roots": [
+          [
+            "0x430aee927394790c0cdba30945296d07bcb2c865ba764779ef752730faa7980",
+            "0x70a9b2d975eed7105affcd67aea269583031ab889f86fbbafc7a33a98dfff74"
+          ]
+        ]
+      },
+      "samples": [
+        [
+          556209,
+          926740
+        ]
+      ]
+    },
+    {
+      "evidence": {
+        "block": 20061002,
+        "steps": 1718,
+        "frames": 4,
+        "transactions": 1,
+        "journal_sha256": "ce1467c3b163237e0f9b240cbb8031bb9e6bb3358bfb646651c6b1251e5fd4e0",
+        "c_cache": null,
+        "rust_cache": null
+      },
+      "roots": {
+        "block": 20061002,
+        "final_root": "0x59ae28ee8d91814ccb97dcaadc3a444bed0a8855f7061bde2725c513a8fea95",
+        "transaction_roots": [
+          [
+            "0x408208168174b56342e523a640f301373a5bde5849d64921148230ca6d60629",
+            "0x59ae28ee8d91814ccb97dcaadc3a444bed0a8855f7061bde2725c513a8fea95"
+          ]
+        ]
+      },
+      "samples": [
+        [
+          484458,
+          953390
+        ]
+      ]
+    },
+    {
+      "evidence": {
+        "block": 20061003,
+        "steps": 6068,
+        "frames": 9,
+        "transactions": 2,
+        "journal_sha256": "db8607f8e43635ca4bc069bbe13f7b5c38064420b99adf8a03efc5a9c1195dda",
+        "c_cache": null,
+        "rust_cache": null
+      },
+      "roots": {
+        "block": 20061003,
+        "final_root": "0x45ab02b46c9a0907a851795525edb7fd0b34f8457cc2b28278b43b069499e90",
+        "transaction_roots": [
+          [
+            "0x68bdfce5c0ae23ee2baab26cbd809c9a9d7f05fdf78ae88a3f6a8f38ecdd024",
+            "0x1449fb7b76c94e74c377b80a4e21a6b0c326cc26d66b981d577764dfa5b3b2f"
+          ],
+          [
+            "0x1449fb7b76c94e74c377b80a4e21a6b0c326cc26d66b981d577764dfa5b3b2f",
+            "0x45ab02b46c9a0907a851795525edb7fd0b34f8457cc2b28278b43b069499e90"
+          ]
+        ]
+      },
+      "samples": [
+        [
+          1192014,
+          2280155
+        ]
+      ]
+    },
+    {
+      "evidence": {
+        "block": 20061004,
+        "steps": 1718,
+        "frames": 4,
+        "transactions": 1,
+        "journal_sha256": "4b73dd82e3c3f0114f5a9ef817f5519eec6ade35a3c5f40b9b09dc038282bb16",
+        "c_cache": null,
+        "rust_cache": null
+      },
+      "roots": {
+        "block": 20061004,
+        "final_root": "0x43a309c0aff87809c14fa1685a89d5f44b98c88c11f4d8896ecc511bffcac61",
+        "transaction_roots": [
+          [
+            "0x6a30a4a22416fde50e1b14ae4becda72de79d6d40de9fef130893c651e02e86",
+            "0x43a309c0aff87809c14fa1685a89d5f44b98c88c11f4d8896ecc511bffcac61"
+          ]
+        ]
+      },
+      "samples": [
+        [
+          428600,
+          1113610
+        ]
+      ]
+    },
+    {
+      "evidence": {
+        "block": 20061005,
+        "steps": 1718,
+        "frames": 4,
+        "transactions": 1,
+        "journal_sha256": "8d4541d62d3ba3656428664c62452ce3c0037e4c26192d089601725483b36336",
+        "c_cache": null,
+        "rust_cache": null
+      },
+      "roots": {
+        "block": 20061005,
+        "final_root": "0x201c1b9289c739043b715c7195add3880879fd6c95649542cb791f8bc8974a5",
+        "transaction_roots": [
+          [
+            "0xad059f34c963f1c60549c2873a00d9a07f43fae2fc37673507f94cb9561bc0",
+            "0x201c1b9289c739043b715c7195add3880879fd6c95649542cb791f8bc8974a5"
+          ]
+        ]
+      },
+      "samples": [
+        [
+          432961,
+          758500
+        ]
+      ]
+    },
+    {
+      "evidence": {
+        "block": 20061006,
+        "steps": 7834,
+        "frames": 13,
+        "transactions": 3,
+        "journal_sha256": "a7293d2b1e86b28f22f9d10bb95041124d0ea49ded6e5e980b99a6073a91a4ba",
+        "c_cache": null,
+        "rust_cache": null
+      },
+      "roots": {
+        "block": 20061006,
+        "final_root": "0x62fcaf990f60becf6a8a73cc4de5bbd1bc254a23d047feccf1ea88e9cbe933d",
+        "transaction_roots": [
+          [
+            "0x9722db22fbdfe3a460ad12c0601ccdc16702f219b689294e97fb13afbde2ce",
+            "0x7a000ee91cc90d8fd4f70ae7071336b553c4d329c6f7a9070da508257f46f4b"
+          ],
+          [
+            "0x7a000ee91cc90d8fd4f70ae7071336b553c4d329c6f7a9070da508257f46f4b",
+            "0x371a1317108a7e3ea5f2ee1e7b539270ba3ec4d83edc4bf0d6b691aee7cbf4a"
+          ],
+          [
+            "0x371a1317108a7e3ea5f2ee1e7b539270ba3ec4d83edc4bf0d6b691aee7cbf4a",
+            "0x62fcaf990f60becf6a8a73cc4de5bbd1bc254a23d047feccf1ea88e9cbe933d"
+          ]
+        ]
+      },
+      "samples": [
+        [
+          1900429,
+          3533454
+        ]
+      ]
+    },
+    {
+      "evidence": {
+        "block": 20061007,
+        "steps": 129421,
+        "frames": 91,
+        "transactions": 2,
+        "journal_sha256": "2e683ce04d8534661961addd2cb33a45ec4376a6beafd0efacd9791b68f7ffce",
+        "c_cache": null,
+        "rust_cache": null
+      },
+      "roots": {
+        "block": 20061007,
+        "final_root": "0x168948f7e69ceb12640ee5af0e7a36fa30bb120bdab7e256fa9244da9ccbc34",
+        "transaction_roots": [
+          [
+            "0x509f13b953f8e363fb138e7409a433e792210db324a31d22ddd7b64253f9aca",
+            "0x71926611e45229b2d8303fd4e539e45df4dedfaf316087908262292bbd4fa95"
+          ],
+          [
+            "0x71926611e45229b2d8303fd4e539e45df4dedfaf316087908262292bbd4fa95",
+            "0x41d34217243b447e492d90965875a85efa62ffe2622f39721f7a00eee04024"
+          ]
+        ]
+      },
+      "samples": [
+        [
+          33493646,
+          59866769
+        ]
+      ]
+    },
+    {
+      "evidence": {
+        "block": 20061008,
+        "steps": 1718,
+        "frames": 4,
+        "transactions": 1,
+        "journal_sha256": "62d9d8a914b4de84791c7990d100590e88304beffc0e762f506a0369388d9972",
+        "c_cache": null,
+        "rust_cache": null
+      },
+      "roots": {
+        "block": 20061008,
+        "final_root": "0x21d2bc68d908f22110f0645a8099cc13ea1c72359a414c19e9f4189dcc7eb3e",
+        "transaction_roots": [
+          [
+            "0x4a960bcc5197ce8536a975cac2a08154d80484cc258a1d45ec68bb75cd754e4",
+            "0x21d2bc68d908f22110f0645a8099cc13ea1c72359a414c19e9f4189dcc7eb3e"
+          ]
+        ]
+      },
+      "samples": [
+        [
+          502938,
+          902794
+        ]
+      ]
+    },
+    {
+      "evidence": {
+        "block": 20061009,
+        "steps": 17899,
+        "frames": 19,
+        "transactions": 3,
+        "journal_sha256": "7dc3b60ce438843c79ca01ace942b5679f28a6a5b07201b1eb95bd097043d1a5",
+        "c_cache": null,
+        "rust_cache": null
+      },
+      "roots": {
+        "block": 20061009,
+        "final_root": "0x6f61d3432bfc4840c9b9acba92e59530a7b9533aff38e09bc33327b3d0793da",
+        "transaction_roots": [
+          [
+            "0x5b13a513393bfd9999e7285faa31cab198b0760e83b49bd22715f60a5a0c258",
+            "0x484dc17bf9691c226bf99d249808ecffdc7dff37b8941686cb633ba7717856f"
+          ],
+          [
+            "0x484dc17bf9691c226bf99d249808ecffdc7dff37b8941686cb633ba7717856f",
+            "0x58575a7d0244085e10993d3449a58c58c60c3d219d605c2ba9310fab2916ded"
+          ],
+          [
+            "0x58575a7d0244085e10993d3449a58c58c60c3d219d605c2ba9310fab2916ded",
+            "0x6f61d3432bfc4840c9b9acba92e59530a7b9533aff38e09bc33327b3d0793da"
+          ]
+        ]
+      },
+      "samples": [
+        [
+          3254356,
+          6488146
+        ]
+      ]
+    },
+    {
+      "evidence": {
+        "block": 20061010,
+        "steps": 52127,
+        "frames": 78,
+        "transactions": 5,
+        "journal_sha256": "1ac6f98653a20639b923ea3569151796a748c117cb98d78cb95e950f44063d33",
+        "c_cache": null,
+        "rust_cache": null
+      },
+      "roots": {
+        "block": 20061010,
+        "final_root": "0x35609929efb695df221ad2be47625b82b402acf2d35462663f0a3549665450c",
+        "transaction_roots": [
+          [
+            "0x50e82e13487204d324b9faf067c4d9a2aae24c8673b73c9895470b9bc7af416",
+            "0x2688a2d3e9ecfaa15705ffd2dccf02c2c1ca0596187b29475ed623e37d8ab32"
+          ],
+          [
+            "0x2688a2d3e9ecfaa15705ffd2dccf02c2c1ca0596187b29475ed623e37d8ab32",
+            "0x490a0608d17d4b9a5024091ad4acb09ccf82961c11437893b8b22307fc7b0ad"
+          ],
+          [
+            "0x490a0608d17d4b9a5024091ad4acb09ccf82961c11437893b8b22307fc7b0ad",
+            "0x3b9158fe75d782b9770af994819834dbc4960724e68ef073f97f94db97ed833"
+          ],
+          [
+            "0x3b9158fe75d782b9770af994819834dbc4960724e68ef073f97f94db97ed833",
+            "0x2ed252fbfdbc7ec6edb945bf4bdc8b1ca608beadd228e6ab233944fd0d2367c"
+          ],
+          [
+            "0x2ed252fbfdbc7ec6edb945bf4bdc8b1ca608beadd228e6ab233944fd0d2367c",
+            "0x4afd3d1ccf1ef52ae3476afd590de6130c0c901a6c05d21eae745a176c615d5"
+          ]
+        ]
+      },
+      "samples": [
+        [
+          12519458,
+          17023730
+        ]
+      ]
+    },
+    {
+      "evidence": {
+        "block": 20061011,
+        "steps": 18145,
+        "frames": 29,
+        "transactions": 2,
+        "journal_sha256": "60afaa69f0b567c7ff971c8d1a253dde1a54a7de5d721c36cef1338deb1c2928",
+        "c_cache": null,
+        "rust_cache": null
+      },
+      "roots": {
+        "block": 20061011,
+        "final_root": "0x25be3b84eaf433fbbcbb9b9d82c595709cb020afa3b81a911c732dfa44e4836",
+        "transaction_roots": [
+          [
+            "0x3823a63fdfbd600522798ac2148fc597bf0ed7262ac9a156e93c70e9a001002",
+            "0x68c97b85e1e35185829abd385599a503ae4fcb1a8d3a27a0fdf5ac7c36c2c8a"
+          ],
+          [
+            "0x68c97b85e1e35185829abd385599a503ae4fcb1a8d3a27a0fdf5ac7c36c2c8a",
+            "0x1421d716879fee7bab4cfc19b39b2d4b54e7c8cd5c789fdc6324da978b0a563"
+          ]
+        ]
+      },
+      "samples": [
+        [
+          4223950,
+          6486421
+        ]
+      ]
+    },
+    {
+      "evidence": {
+        "block": 20061012,
+        "steps": 147279,
+        "frames": 169,
+        "transactions": 9,
+        "journal_sha256": "23fb4640b0b3016650f55178b18616d042a15ff38b5081b3ba6eff25b2007743",
+        "c_cache": null,
+        "rust_cache": null
+      },
+      "roots": {
+        "block": 20061012,
+        "final_root": "0x4d47ae3f03fa7a2a2f2df6ba4598087e43cf75e0088d4079641099456dce329",
+        "transaction_roots": [
+          [
+            "0x394dc3a8d018aaf223f4455b571e12bcc622273ebeebe74a7e92d3503787c41",
+            "0x606c94c1db303cbe45b5b9bb5e6f0c4cc0ac2d4ce2639d602d54adf84fbfd34"
+          ],
+          [
+            "0x606c94c1db303cbe45b5b9bb5e6f0c4cc0ac2d4ce2639d602d54adf84fbfd34",
+            "0x16bebaa4b5718230b9664521939e784602bb8bebb3ce49633cd29f1570f3fa8"
+          ],
+          [
+            "0x16bebaa4b5718230b9664521939e784602bb8bebb3ce49633cd29f1570f3fa8",
+            "0x106dcc580a1b86aa5d8afe6ba9f02ce002340f65d6c3cfc8f3d2888db82b952"
+          ],
+          [
+            "0x106dcc580a1b86aa5d8afe6ba9f02ce002340f65d6c3cfc8f3d2888db82b952",
+            "0xf12301fb07ac406a30120ca5af3d036dff9fb0a2b36a4aa06066a0d173b165"
+          ],
+          [
+            "0xf12301fb07ac406a30120ca5af3d036dff9fb0a2b36a4aa06066a0d173b165",
+            "0x30e8f18f23ef0666d74fc0e0fb2c7bdc8b7786d0bf82f3e80d249f6436c39b1"
+          ],
+          [
+            "0x30e8f18f23ef0666d74fc0e0fb2c7bdc8b7786d0bf82f3e80d249f6436c39b1",
+            "0x5b4a6dbad8c1884bc63acbe113b325711c4a14959f65ac8412910ff77a4334"
+          ],
+          [
+            "0x5b4a6dbad8c1884bc63acbe113b325711c4a14959f65ac8412910ff77a4334",
+            "0x68cec6983f438610fbfd3bd55525e80fb5711b6d44e9981c053917d09197715"
+          ],
+          [
+            "0x68cec6983f438610fbfd3bd55525e80fb5711b6d44e9981c053917d09197715",
+            "0x39a02dd336cf03213f78c8cd804406602a2ce600f4a9703b5d3dc8a6fced127"
+          ],
+          [
+            "0x39a02dd336cf03213f78c8cd804406602a2ce600f4a9703b5d3dc8a6fced127",
+            "0x2ef11a343a07ba4ee01d6404ba9631f920dbeb3d48c6fe03129534b3590f86f"
+          ]
+        ]
+      },
+      "samples": [
+        [
+          23243397,
+          42360911
+        ]
+      ]
+    },
+    {
+      "evidence": {
+        "block": 20061013,
+        "steps": 124009,
+        "frames": 170,
+        "transactions": 9,
+        "journal_sha256": "a68754af8b41914ba2075b543244ac65cb7302113e7b9ac3f88470ca580df5d1",
+        "c_cache": null,
+        "rust_cache": null
+      },
+      "roots": {
+        "block": 20061013,
+        "final_root": "0x165137cd78723d0c8134f9b05e04c99cbd7cf622cad3a5866f7b5af85d1bcf6",
+        "transaction_roots": [
+          [
+            "0x6e3f9ac80905b8b274571ab1c8b1c1c21c5c793099129074aea9deefdc432fd",
+            "0x3f407c6c4875d957b272ed8b2e535c0a2d276d562433fcfca5c07fd9f04cfc2"
+          ],
+          [
+            "0x3f407c6c4875d957b272ed8b2e535c0a2d276d562433fcfca5c07fd9f04cfc2",
+            "0x9563d5e2821e520a0e79aa9620365095a1b8d66b36bce94307db9cdcf7c275"
+          ],
+          [
+            "0x9563d5e2821e520a0e79aa9620365095a1b8d66b36bce94307db9cdcf7c275",
+            "0x5b5802e9b7bb6d6bfd15308a4979d6218566b56873c051adc0d296007387e85"
+          ],
+          [
+            "0x5b5802e9b7bb6d6bfd15308a4979d6218566b56873c051adc0d296007387e85",
+            "0x6a59d52f5d88fcb525cf1f601d36fe40ed5c9f0b99acd7f80113335c491e5f7"
+          ],
+          [
+            "0x6a59d52f5d88fcb525cf1f601d36fe40ed5c9f0b99acd7f80113335c491e5f7",
+            "0x2303019b35d78f83a828dfc75b74ab78e7196bc5fee1a140138c541148de340"
+          ],
+          [
+            "0x2303019b35d78f83a828dfc75b74ab78e7196bc5fee1a140138c541148de340",
+            "0x706925dbccbc72c25cbf2e6a300334e6c5512d77684ddabaaab97b0cf22d6a8"
+          ],
+          [
+            "0x706925dbccbc72c25cbf2e6a300334e6c5512d77684ddabaaab97b0cf22d6a8",
+            "0x1b564058e77d02c9defe8e476b941ef5ca15509c3941df347375c0a5f3e598e"
+          ],
+          [
+            "0x1b564058e77d02c9defe8e476b941ef5ca15509c3941df347375c0a5f3e598e",
+            "0x6213e768b652284cc7311175e4e284841701c6b9b3bc4c37f1b232c411443e7"
+          ],
+          [
+            "0x6213e768b652284cc7311175e4e284841701c6b9b3bc4c37f1b232c411443e7",
+            "0x6a6dbc19f9627905a7b0fc9c06b25d10ba0c52bf69b903f56ab487bfdce716e"
+          ]
+        ]
+      },
+      "samples": [
+        [
+          16158331,
+          36096269
+        ]
+      ]
+    },
+    {
+      "evidence": {
+        "block": 20061014,
+        "steps": 59117,
+        "frames": 80,
+        "transactions": 5,
+        "journal_sha256": "df87ddf573fa7eac8c1b7b10aa54e07c52a4d2ec4b14413a487a447186d1511c",
+        "c_cache": null,
+        "rust_cache": null
+      },
+      "roots": {
+        "block": 20061014,
+        "final_root": "0x7543151aec5445f649a527ef2b0c107c5576a4ee568567f118386e79dfc94df",
+        "transaction_roots": [
+          [
+            "0x6d83527758dc5e2193f07ece24656ed34ff70ace50a273313fd8ad5d0c1399e",
+            "0x63da73e056bebedd5b4037a4e25330dca8e935fba774de094e60ed4f6947e19"
+          ],
+          [
+            "0x63da73e056bebedd5b4037a4e25330dca8e935fba774de094e60ed4f6947e19",
+            "0x75fdd2a61981f61a2cc6ee2b35d23f97290a4cf858f9ea667670ece3791b1de"
+          ],
+          [
+            "0x75fdd2a61981f61a2cc6ee2b35d23f97290a4cf858f9ea667670ece3791b1de",
+            "0x35b551086f48ce6a33fb353405e77fdfe380f6bfbfa62675ab7b573a518787d"
+          ],
+          [
+            "0x35b551086f48ce6a33fb353405e77fdfe380f6bfbfa62675ab7b573a518787d",
+            "0x531b11921bd29b5160da7f5394f8d0d7d5df92f89ab833401716b54e7b4f9b3"
+          ],
+          [
+            "0x531b11921bd29b5160da7f5394f8d0d7d5df92f89ab833401716b54e7b4f9b3",
+            "0x4fa8a611324d521b471de474ca8cc902c79752dc2c463892a3749e057898961"
+          ]
+        ]
+      },
+      "samples": [
+        [
+          6131650,
+          14358952
+        ]
+      ]
+    },
+    {
+      "evidence": {
+        "block": 20061015,
+        "steps": 6068,
+        "frames": 9,
+        "transactions": 2,
+        "journal_sha256": "28ad18fac318a128b35491a260ff404e8285491975e399d100729a5c3e401510",
+        "c_cache": null,
+        "rust_cache": null
+      },
+      "roots": {
+        "block": 20061015,
+        "final_root": "0x2d6989c765de24720db843a07b20de9c7821f902a5fe04e89ef13ad8d9df53d",
+        "transaction_roots": [
+          [
+            "0x5f5a71a7e673b4cc73015130521b2a60dc8a94ce0987bc51d8f0f24678c8412",
+            "0x57a584dd372c821a71fef0acb8f6d9473425abb3ba4af0883f0bdd2549213e7"
+          ],
+          [
+            "0x57a584dd372c821a71fef0acb8f6d9473425abb3ba4af0883f0bdd2549213e7",
+            "0x2d6989c765de24720db843a07b20de9c7821f902a5fe04e89ef13ad8d9df53d"
+          ]
+        ]
+      },
+      "samples": [
+        [
+          999528,
+          2038093
+        ]
+      ]
+    },
+    {
+      "evidence": {
+        "block": 20061016,
+        "steps": 85404,
+        "frames": 78,
+        "transactions": 5,
+        "journal_sha256": "02ee2d88e521ae3ea6aeb84a3900e8879a48154abc26325250341bb0496a9aec",
+        "c_cache": null,
+        "rust_cache": null
+      },
+      "roots": {
+        "block": 20061016,
+        "final_root": "0x670a58a447b8970ae2874a8404c3aa8c37e3b36047ec0be578918abd94470ce",
+        "transaction_roots": [
+          [
+            "0x3ce5924c0464d0c5d0f3a8a1eeb507ec944d3a4bb031f189c515053a524d389",
+            "0x3fc3d3f2c8e0766d5923a0cc0bf9c70eca3a2c443090024e6bc79e554a9aebe"
+          ],
+          [
+            "0x3fc3d3f2c8e0766d5923a0cc0bf9c70eca3a2c443090024e6bc79e554a9aebe",
+            "0x52afd2452e34533fd4e3d3d429b90fd4a2234d179b490c492b08f10233c3469"
+          ],
+          [
+            "0x52afd2452e34533fd4e3d3d429b90fd4a2234d179b490c492b08f10233c3469",
+            "0x10cff400466c055d6644094b9b8344ab9237f6a6104db6562ccef3b0d299e1d"
+          ],
+          [
+            "0x10cff400466c055d6644094b9b8344ab9237f6a6104db6562ccef3b0d299e1d",
+            "0x3e75558706c14e19de9be04b31eee637d0bdcbddfd28368e881c3c2a3903ef5"
+          ],
+          [
+            "0x3e75558706c14e19de9be04b31eee637d0bdcbddfd28368e881c3c2a3903ef5",
+            "0x477bbd48ed96eebfb7fcffbd21cd94e7cd9fb3daa43ff4653d37707c2bcf807"
+          ]
+        ]
+      },
+      "samples": [
+        [
+          9667377,
+          25173924
+        ]
+      ]
+    },
+    {
+      "evidence": {
+        "block": 20061017,
+        "steps": 1718,
+        "frames": 4,
+        "transactions": 1,
+        "journal_sha256": "f22078f98aa2871101f13a9c64345a99d9542cf6b0c7bcf3eb64021c9c73acbd",
+        "c_cache": null,
+        "rust_cache": null
+      },
+      "roots": {
+        "block": 20061017,
+        "final_root": "0x1c07f7bd3c89eb15b367f75299b8e4f7d227b6db5abe51ae783891896aac79f",
+        "transaction_roots": [
+          [
+            "0x3102a62f43f1770f37f4ba387eaa25ccfee01afa7dcbbe7b5fc10f303a930a8",
+            "0x1c07f7bd3c89eb15b367f75299b8e4f7d227b6db5abe51ae783891896aac79f"
+          ]
+        ]
+      },
+      "samples": [
+        [
+          442075,
+          852781
+        ]
+      ]
+    },
+    {
+      "evidence": {
+        "block": 20061018,
+        "steps": 1718,
+        "frames": 4,
+        "transactions": 1,
+        "journal_sha256": "39518a48217a9da6898f2987af059aa18f485a0634720eab270abaa166ef7601",
+        "c_cache": null,
+        "rust_cache": null
+      },
+      "roots": {
+        "block": 20061018,
+        "final_root": "0x41cde18f9378afc43e2a393938ff6ad56e62f813269161345ce53f90885a030",
+        "transaction_roots": [
+          [
+            "0x67f33f2f2e19db3f4f5aba805586e8259c38039e0f1a2f3a64cf7e7547994e4",
+            "0x41cde18f9378afc43e2a393938ff6ad56e62f813269161345ce53f90885a030"
+          ]
+        ]
+      },
+      "samples": [
+        [
+          392164,
+          743679
+        ]
+      ]
+    },
+    {
+      "evidence": {
+        "block": 20061019,
+        "steps": 16249,
+        "frames": 14,
+        "transactions": 3,
+        "journal_sha256": "8c6092d85154a5a1f0e7b02c274158bd96f9a16ec1d7c4e59b9375b2eb72cfb4",
+        "c_cache": null,
+        "rust_cache": null
+      },
+      "roots": {
+        "block": 20061019,
+        "final_root": "0x4f913eef130d5f02d8d8510a61f891bddb2ce931633e72ebbc4aa66792665a6",
+        "transaction_roots": [
+          [
+            "0x22e4370c7f46e948533ecd360e28aab30be95b8e3c5bcd40b51aecb544c83a3",
+            "0x5ad10f8a211458f985fcaa8bace4a061bfdec7b0f72876ccc89646b36caf59f"
+          ],
+          [
+            "0x5ad10f8a211458f985fcaa8bace4a061bfdec7b0f72876ccc89646b36caf59f",
+            "0x5f205fefee4e44e194c57cbea80a8b0412f5f7f38aea1fce49c1a91c745cf71"
+          ],
+          [
+            "0x5f205fefee4e44e194c57cbea80a8b0412f5f7f38aea1fce49c1a91c745cf71",
+            "0x58f72bb4bf05ec5382e3903ac08afe90db55c8cb8af4d70247d6a8a1ac9925c"
+          ]
+        ]
+      },
+      "samples": [
+        [
+          1986308,
+          4772139
+        ]
+      ]
+    },
+    {
+      "evidence": {
+        "block": 20061020,
+        "steps": 3484,
+        "frames": 8,
+        "transactions": 2,
+        "journal_sha256": "3ca680229760143f2483ef76df140823c9e848b5b58ac708de63c780e3eabfa5",
+        "c_cache": null,
+        "rust_cache": null
+      },
+      "roots": {
+        "block": 20061020,
+        "final_root": "0x442a3ab08f4f174306faa0a1c96d5367a479ef46a797a5386890ca58fe607f6",
+        "transaction_roots": [
+          [
+            "0x230115cf3b517df2d25e6843dec68a09e2792b9f5b1131f27947c99991d4bf",
+            "0x49c5646b897bf24f0a6d03d9234ea3315065bfb7ad7a44f564c3d32af1c44c2"
+          ],
+          [
+            "0x49c5646b897bf24f0a6d03d9234ea3315065bfb7ad7a44f564c3d32af1c44c2",
+            "0x442a3ab08f4f174306faa0a1c96d5367a479ef46a797a5386890ca58fe607f6"
+          ]
+        ]
+      },
+      "samples": [
+        [
+          1439553,
+          2472662
+        ]
+      ]
+    },
+    {
+      "evidence": {
+        "block": 20061021,
+        "steps": 1718,
+        "frames": 4,
+        "transactions": 1,
+        "journal_sha256": "6bb53980e8ee81d2eee952f6a8346f306698a9b9d96f26ffacba0445a2efaa79",
+        "c_cache": null,
+        "rust_cache": null
+      },
+      "roots": {
+        "block": 20061021,
+        "final_root": "0x1d4c0f61a1b15ad9e5159f802f47d3d39a71478198cec1e2df4bbf1a65bc294",
+        "transaction_roots": [
+          [
+            "0x13600144300f3d88483882b72f5b9a3781d7ef7cfaf6342951837ef1f9613d3",
+            "0x1d4c0f61a1b15ad9e5159f802f47d3d39a71478198cec1e2df4bbf1a65bc294"
+          ]
+        ]
+      },
+      "samples": [
+        [
+          416573,
+          834804
+        ]
+      ]
+    },
+    {
+      "evidence": {
+        "block": 20061022,
+        "steps": 309326,
+        "frames": 99,
+        "transactions": 3,
+        "journal_sha256": "0c040ea360e7ed7a742279e329e54b47603722ddc924bb2310d786928cad05f4",
+        "c_cache": null,
+        "rust_cache": null
+      },
+      "roots": {
+        "block": 20061022,
+        "final_root": "0x22cf91cd3599beb78d0adc2e3819a5661df2b094d3e56bae689a773589c5aa",
+        "transaction_roots": [
+          [
+            "0x72374795e39bea1667c60f2abc48b025ec561bddc0181d595f0c9fa3f211262",
+            "0x3bf0115f7623ce6415c070455891395109c3bd25dda982b7d5d877ad2161ef5"
+          ],
+          [
+            "0x3bf0115f7623ce6415c070455891395109c3bd25dda982b7d5d877ad2161ef5",
+            "0x5ec90f3cda8376883706ec1dfffe75bb96b4e3dc6d456a655bb89020e4b9957"
+          ],
+          [
+            "0x5ec90f3cda8376883706ec1dfffe75bb96b4e3dc6d456a655bb89020e4b9957",
+            "0x22cf91cd3599beb78d0adc2e3819a5661df2b094d3e56bae689a773589c5aa"
+          ]
+        ]
+      },
+      "samples": [
+        [
+          26014491,
+          91935759
+        ]
+      ]
+    },
+    {
+      "evidence": {
+        "block": 20061023,
+        "steps": 20400,
+        "frames": 25,
+        "transactions": 2,
+        "journal_sha256": "d938d9f18cb2ad713e83b5db5ce949909039d86bfb864e88dfee75cb633d1d45",
+        "c_cache": null,
+        "rust_cache": null
+      },
+      "roots": {
+        "block": 20061023,
+        "final_root": "0x47281a3b94eeace545b164d4ed3e3150d780687fbb9eca02fe620670465aeab",
+        "transaction_roots": [
+          [
+            "0x47ac9e29e21b4fa3cc4b8978043265683c3dee41852d0eafc6efcd3837ca6e7",
+            "0x11e34ab3ecd26bc9ae0879a8f5b69c225e958a90487598c38865502b6990fc4"
+          ],
+          [
+            "0x11e34ab3ecd26bc9ae0879a8f5b69c225e958a90487598c38865502b6990fc4",
+            "0x47281a3b94eeace545b164d4ed3e3150d780687fbb9eca02fe620670465aeab"
+          ]
+        ]
+      },
+      "samples": [
+        [
+          16974096,
+          8096874
+        ]
+      ]
+    },
+    {
+      "evidence": {
+        "block": 20061024,
+        "steps": 6068,
+        "frames": 9,
+        "transactions": 2,
+        "journal_sha256": "c4ceb37f9bd5d08504f6cf82cbe6c0292c023bcf3aef9b2f31e1e7f02fe89bea",
+        "c_cache": null,
+        "rust_cache": null
+      },
+      "roots": {
+        "block": 20061024,
+        "final_root": "0x1773eba838d93bce154db825fa19b579f5cf6297dca34f67e2d7be83cd9e22a",
+        "transaction_roots": [
+          [
+            "0x32d8b842cb23a09f88502bfc40a1fbce69b493e7d1de62f6f258d4b6b5a9cba",
+            "0x751ef6269683179b1fbdc276c0cf5d2c90e436dea5c4cfa88f7db862dcc5547"
+          ],
+          [
+            "0x751ef6269683179b1fbdc276c0cf5d2c90e436dea5c4cfa88f7db862dcc5547",
+            "0x1773eba838d93bce154db825fa19b579f5cf6297dca34f67e2d7be83cd9e22a"
+          ]
+        ]
+      },
+      "samples": [
+        [
+          1401173,
+          2279379
+        ]
+      ]
+    },
+    {
+      "evidence": {
+        "block": 20061025,
+        "steps": 15548,
+        "frames": 21,
+        "transactions": 2,
+        "journal_sha256": "eb3762e08b86db5e4453178e9dc0c6725c74acc0e70ce71305d236cc00ec7273",
+        "c_cache": null,
+        "rust_cache": null
+      },
+      "roots": {
+        "block": 20061025,
+        "final_root": "0x18aeef07c4e3543c44720b61952753d215d7138801ba23b37b445713f42ad5f",
+        "transaction_roots": [
+          [
+            "0x4db334a90a733123986cb2a418fb0d48ca162b26af56643ca71b86208d3dda",
+            "0x54ab844dd38b1de04aafc2eee804e401b4aa3fe94a810151126e027c23c40c6"
+          ],
+          [
+            "0x54ab844dd38b1de04aafc2eee804e401b4aa3fe94a810151126e027c23c40c6",
+            "0x18aeef07c4e3543c44720b61952753d215d7138801ba23b37b445713f42ad5f"
+          ]
+        ]
+      },
+      "samples": [
+        [
+          3682783,
+          6426233
+        ]
+      ]
+    },
+    {
+      "evidence": {
+        "block": 20061026,
+        "steps": 57567,
+        "frames": 76,
+        "transactions": 4,
+        "journal_sha256": "5860afaaf12afe206866b9fb0959692f5749d05a178b1f4bc317fcab237c16c1",
+        "c_cache": null,
+        "rust_cache": null
+      },
+      "roots": {
+        "block": 20061026,
+        "final_root": "0x1b3714706e9b171256a79f54f2000adcdb4dc39749ee78b41ebe70a0b6cc22f",
+        "transaction_roots": [
+          [
+            "0x5c04382412975e956831fec128ba7a229798200feaf10f8cf5f6a86414db059",
+            "0x200d72cd998f5542422b472fa3209989bd8555ac9418e9245a6578c30d4eb99"
+          ],
+          [
+            "0x200d72cd998f5542422b472fa3209989bd8555ac9418e9245a6578c30d4eb99",
+            "0x2385f1d1872edba0cdc3b48fccf19a387348df0c1f99c990b107fc77d78d024"
+          ],
+          [
+            "0x2385f1d1872edba0cdc3b48fccf19a387348df0c1f99c990b107fc77d78d024",
+            "0x7c5ece105fea82b5ba1d0b3d009ad7945b9582579e21f20cf11769ba6cc2f8f"
+          ],
+          [
+            "0x7c5ece105fea82b5ba1d0b3d009ad7945b9582579e21f20cf11769ba6cc2f8f",
+            "0x766b365c62b64317f3eafad91ff67e031918dc43ef1b9a5875b6f945dd1d4d6"
+          ]
+        ]
+      },
+      "samples": [
+        [
+          8859031,
+          20203017
+        ]
+      ]
+    },
+    {
+      "evidence": {
+        "block": 20061027,
+        "steps": 6068,
+        "frames": 9,
+        "transactions": 2,
+        "journal_sha256": "e8e09278a8d5f0b9ad68f8685d3cf58fae6bdcfb8703adf075d9c2125cbb2ace",
+        "c_cache": null,
+        "rust_cache": null
+      },
+      "roots": {
+        "block": 20061027,
+        "final_root": "0x5d7c540e6dfcd7deaf18fc760f359369fc2f6ad6de76963a388bab14356b55b",
+        "transaction_roots": [
+          [
+            "0x20df87ef8d90e5ab8c6e6348b1d9d92fde4aea402e6e0f7fd907d5c74ce7920",
+            "0x491b53474cedddf97c1e263dca437912987114e00d96dbefacd408aecd2774"
+          ],
+          [
+            "0x491b53474cedddf97c1e263dca437912987114e00d96dbefacd408aecd2774",
+            "0x5d7c540e6dfcd7deaf18fc760f359369fc2f6ad6de76963a388bab14356b55b"
+          ]
+        ]
+      },
+      "samples": [
+        [
+          1141809,
+          2326776
+        ]
+      ]
+    },
+    {
+      "evidence": {
+        "block": 20061028,
+        "steps": 1718,
+        "frames": 4,
+        "transactions": 1,
+        "journal_sha256": "6ade6d9590c1b822c42ffc4a082476f56bf0b4b7d87ccffbe878f22488baaa73",
+        "c_cache": null,
+        "rust_cache": null
+      },
+      "roots": {
+        "block": 20061028,
+        "final_root": "0x569056bf5d62b1372de2f24cd445196298d247d02f213f19f05e56bb0b3d0e3",
+        "transaction_roots": [
+          [
+            "0x46f2dbeab0ecff1db14cce9132e88a9aa82269ef98d0152f96d60b89d07fd22",
+            "0x569056bf5d62b1372de2f24cd445196298d247d02f213f19f05e56bb0b3d0e3"
+          ]
+        ]
+      },
+      "samples": [
+        [
+          518081,
+          826450
+        ]
+      ]
+    },
+    {
+      "evidence": {
+        "block": 20061029,
+        "steps": 35961,
+        "frames": 43,
+        "transactions": 2,
+        "journal_sha256": "eaa229d8c9364b6358371aa91c397521ee3cef0255b88dc26d129c2e06a47f80",
+        "c_cache": null,
+        "rust_cache": null
+      },
+      "roots": {
+        "block": 20061029,
+        "final_root": "0x17a4ff2446b41a6917520856dfc88ffad2dadd15decc4d4a62fb9ab9e499dc8",
+        "transaction_roots": [
+          [
+            "0x4ab0a54197985736704bd5fb5a0674a0f818c4185796ff7eb9cdc37f07139f",
+            "0x2876e857bff9089cd616d857501828821120ed07b606fe42bcf065eefe85318"
+          ],
+          [
+            "0x2876e857bff9089cd616d857501828821120ed07b606fe42bcf065eefe85318",
+            "0x17a4ff2446b41a6917520856dfc88ffad2dadd15decc4d4a62fb9ab9e499dc8"
+          ]
+        ]
+      },
+      "samples": [
+        [
+          3747212,
+          10165360
+        ]
+      ]
+    },
+    {
+      "evidence": {
+        "block": 20061030,
+        "steps": 1718,
+        "frames": 4,
+        "transactions": 1,
+        "journal_sha256": "d832fa6dbb22f8767a31b22bcb363593a8b308e80e91af50e32e754a549031df",
+        "c_cache": null,
+        "rust_cache": null
+      },
+      "roots": {
+        "block": 20061030,
+        "final_root": "0x373c858e658394f7ec6083956ea624a81137c276e970744866db92f9970309c",
+        "transaction_roots": [
+          [
+            "0x769467f0850a70171ac2ff5dc25a9d6154517c1722452a01bd1b1c8cbc6e647",
+            "0x373c858e658394f7ec6083956ea624a81137c276e970744866db92f9970309c"
+          ]
+        ]
+      },
+      "samples": [
+        [
+          638692,
+          907831
+        ]
+      ]
+    },
+    {
+      "evidence": {
+        "block": 20061031,
+        "steps": 6133,
+        "frames": 9,
+        "transactions": 2,
+        "journal_sha256": "bbbf0f6ac0e6b704f47727389d9d95e8e8ce344d1b2084a12fb6b7ddcce41ce5",
+        "c_cache": null,
+        "rust_cache": null
+      },
+      "roots": {
+        "block": 20061031,
+        "final_root": "0x6ad7092a57805b035b741e80eb1568a6a24c2f839042774211acd4f571be46e",
+        "transaction_roots": [
+          [
+            "0x148bcb789c3ba0a4e3db87d009d965483d2e304b0cc553a4a1a42b8ce73616c",
+            "0x5809949b6ceb34679b7bbaab882af826884ee502f15987b24d0158f37820eb8"
+          ],
+          [
+            "0x5809949b6ceb34679b7bbaab882af826884ee502f15987b24d0158f37820eb8",
+            "0x6ad7092a57805b035b741e80eb1568a6a24c2f839042774211acd4f571be46e"
+          ]
+        ]
+      },
+      "samples": [
+        [
+          1041783,
+          2221929
+        ]
+      ]
+    },
+    {
+      "evidence": {
+        "block": 20061032,
+        "steps": 110641,
+        "frames": 70,
+        "transactions": 2,
+        "journal_sha256": "81d38dca6789f52fad28db19e62e69a74f38b2f2d44cae63093c2e6b7b64f987",
+        "c_cache": null,
+        "rust_cache": null
+      },
+      "roots": {
+        "block": 20061032,
+        "final_root": "0x26e08d4ecbaf111c05f90b189bedb53637632ba54fc081ebff62ae9b918fee0",
+        "transaction_roots": [
+          [
+            "0xabb98336385a3a993b8c3bfd99bd4da8582a815be4369798ad4a490e5a21ef",
+            "0x7cb5cd3f42466da4672dfd7c941c43252c6486c2ef471c9f106f7b253ad5fa3"
+          ],
+          [
+            "0x7cb5cd3f42466da4672dfd7c941c43252c6486c2ef471c9f106f7b253ad5fa3",
+            "0x337302f51e058cd5f497c7978d5b1651b9603281c46922b98310e7190c8120c"
+          ]
+        ]
+      },
+      "samples": [
+        [
+          23440754,
+          51397400
+        ]
+      ]
+    },
+    {
+      "evidence": {
+        "block": 20061033,
+        "steps": 1718,
+        "frames": 4,
+        "transactions": 1,
+        "journal_sha256": "0ebc7d25e9fa1de55e40a7115e9de504066c3c37138dca67e8a2e627cde2a19b",
+        "c_cache": null,
+        "rust_cache": null
+      },
+      "roots": {
+        "block": 20061033,
+        "final_root": "0x7c7a0c30d7a6110fc9a689241ea1b0a71e68ac1b5f361c89d9e1345822f863f",
+        "transaction_roots": [
+          [
+            "0x66f533085497475bcfdb83738a489d7c5597b9756d9d8d35c69fa9b1db7b955",
+            "0x7c7a0c30d7a6110fc9a689241ea1b0a71e68ac1b5f361c89d9e1345822f863f"
+          ]
+        ]
+      },
+      "samples": [
+        [
+          659083,
+          936893
+        ]
+      ]
+    },
+    {
+      "evidence": {
+        "block": 20061034,
+        "steps": 7834,
+        "frames": 13,
+        "transactions": 3,
+        "journal_sha256": "de9ad8f7ec21184495845b635607a02bfd1eadd85dd55de685bef3acc9ab3bfb",
+        "c_cache": null,
+        "rust_cache": null
+      },
+      "roots": {
+        "block": 20061034,
+        "final_root": "0x206799e426b11e5044293041d3b991f61f8083232f2260339b075b9829d0ed",
+        "transaction_roots": [
+          [
+            "0x3738de70999de43b51b33c1eaea8c1039ccf1bd5aa0980e8f71dae463f3205b",
+            "0x5f31d91dd04dfdef28d59fefdaa9ebb43ceefa3a1f36ccff3faf51fb144e5cd"
+          ],
+          [
+            "0x5f31d91dd04dfdef28d59fefdaa9ebb43ceefa3a1f36ccff3faf51fb144e5cd",
+            "0x4e80084347530000fdccf57cd019018f7c88c90f430a093ffa5d1c8a3a475a3"
+          ],
+          [
+            "0x4e80084347530000fdccf57cd019018f7c88c90f430a093ffa5d1c8a3a475a3",
+            "0x206799e426b11e5044293041d3b991f61f8083232f2260339b075b9829d0ed"
+          ]
+        ]
+      },
+      "samples": [
+        [
+          1992329,
+          3959779
+        ]
+      ]
+    },
+    {
+      "evidence": {
+        "block": 20061035,
+        "steps": 144464,
+        "frames": 110,
+        "transactions": 2,
+        "journal_sha256": "0e81b7855c8ed61d58b803cca56dcdf0545b5b63a1cedb66f37549b168eb2bd7",
+        "c_cache": null,
+        "rust_cache": null
+      },
+      "roots": {
+        "block": 20061035,
+        "final_root": "0x5a3f8152ea308770d62b96af476a7d4d2f1741cfaf35a91bb26b06dd182405a",
+        "transaction_roots": [
+          [
+            "0x5ee397017f248f540e021f2e0bea721e324e81d5b00e332e61582985ca8c71d",
+            "0x2b3a0f6657f2c5b39621900e3f0fc5ac9bed0269bd26090ee543673baa5ae71"
+          ],
+          [
+            "0x2b3a0f6657f2c5b39621900e3f0fc5ac9bed0269bd26090ee543673baa5ae71",
+            "0x27e15f6fd63ae99fb062169cba931a3d4236f9463c230f1c1c4e0b3bfde83c4"
+          ]
+        ]
+      },
+      "samples": [
+        [
+          23533758,
+          51307485
+        ]
+      ]
+    },
+    {
+      "evidence": {
+        "block": 20061036,
+        "steps": 57148,
+        "frames": 56,
+        "transactions": 3,
+        "journal_sha256": "eb08ff898e1bbb0c2b47b999bfb86880cf260ff03be3923d2f48c041b5b03363",
+        "c_cache": null,
+        "rust_cache": null
+      },
+      "roots": {
+        "block": 20061036,
+        "final_root": "0x3407760bf9028cddd1d3facf2b31c916d5176c643c3c18eca33c1a915bac2d7",
+        "transaction_roots": [
+          [
+            "0x11e04299a9e4520f60ef37148c65fd094d35b02e4155883e9bed569a53ac33d",
+            "0x5c850747e9962c42f109065fc94d42cdfe8aea723b8a295d375923e069fc20b"
+          ],
+          [
+            "0x5c850747e9962c42f109065fc94d42cdfe8aea723b8a295d375923e069fc20b",
+            "0x72a1ba69811848cbf2e83ecc1046724dfee599fe331e3f388db5c99c176082e"
+          ],
+          [
+            "0x72a1ba69811848cbf2e83ecc1046724dfee599fe331e3f388db5c99c176082e",
+            "0x3407760bf9028cddd1d3facf2b31c916d5176c643c3c18eca33c1a915bac2d7"
+          ]
+        ]
+      },
+      "samples": [
+        [
+          10043617,
+          22425229
+        ]
+      ]
+    },
+    {
+      "evidence": {
+        "block": 20061037,
+        "steps": 1718,
+        "frames": 4,
+        "transactions": 1,
+        "journal_sha256": "9714c235c3fca5761b92f8b9bfc5d906984d734a2e27376742ec92427f9c3c39",
+        "c_cache": null,
+        "rust_cache": null
+      },
+      "roots": {
+        "block": 20061037,
+        "final_root": "0x2f0a6597f798f95a68c9a514c9627007a206fb76c16129d0f44b6af1faa5c16",
+        "transaction_roots": [
+          [
+            "0x1ae3b6d556477fc14eb79173891cbccc9b92f63554858428052aebb8e2fd6e4",
+            "0x2f0a6597f798f95a68c9a514c9627007a206fb76c16129d0f44b6af1faa5c16"
+          ]
+        ]
+      },
+      "samples": [
+        [
+          569848,
+          1123673
+        ]
+      ]
+    },
+    {
+      "evidence": {
+        "block": 20061038,
+        "steps": 169774,
+        "frames": 176,
+        "transactions": 22,
+        "journal_sha256": "f0b3b0f4917379b8f3a803fb33d2b77f3501d812da9c51df56b920dc2dc8ce3d",
+        "c_cache": null,
+        "rust_cache": null
+      },
+      "roots": {
+        "block": 20061038,
+        "final_root": "0x59eac7df603bb7cba42406d8f44d22e53345207556962979c0818bfc30cc2a7",
+        "transaction_roots": [
+          [
+            "0x66be5c3ed0d269f243dad990db2600f7d29e74672fe078f8ffc90a2916abf3d",
+            "0x755605be318f7f64ccc711adeba4fd8fa61030857d3951ec1dd1238e1a9560b"
+          ],
+          [
+            "0x755605be318f7f64ccc711adeba4fd8fa61030857d3951ec1dd1238e1a9560b",
+            "0x5fd450ad45ca8450234b798ff6e39601652b3b6c763c69a97fd9d11636b9577"
+          ],
+          [
+            "0x5fd450ad45ca8450234b798ff6e39601652b3b6c763c69a97fd9d11636b9577",
+            "0x7ea9cdd940a5837c5e260034c8f4d566ef3841093bb7f4d9e8b7046354f89f8"
+          ],
+          [
+            "0x7ea9cdd940a5837c5e260034c8f4d566ef3841093bb7f4d9e8b7046354f89f8",
+            "0x4eed920acfd49690d245760fc06416ceab8dfa68660c09e47ef8ca1789a7b08"
+          ],
+          [
+            "0x4eed920acfd49690d245760fc06416ceab8dfa68660c09e47ef8ca1789a7b08",
+            "0x4c4f33486e1e17cda3e49cdb52b70acceb472134642c1c460f57d7b0962f34b"
+          ],
+          [
+            "0x4c4f33486e1e17cda3e49cdb52b70acceb472134642c1c460f57d7b0962f34b",
+            "0x39cf8287c37eb0c7318f32999debae186a39b7e74d50b5c0ac958594f066877"
+          ],
+          [
+            "0x39cf8287c37eb0c7318f32999debae186a39b7e74d50b5c0ac958594f066877",
+            "0x1fe316271b2178d4fa7d81bd89c942832c0871ad0affba17cb5fd0f7a1a7a9e"
+          ],
+          [
+            "0x1fe316271b2178d4fa7d81bd89c942832c0871ad0affba17cb5fd0f7a1a7a9e",
+            "0x9d788f38db688b42f2a6e56eb45f809a4b2bbf8ab699172d3f388a5288b5a8"
+          ],
+          [
+            "0x9d788f38db688b42f2a6e56eb45f809a4b2bbf8ab699172d3f388a5288b5a8",
+            "0x41a7c03066d1513d8cf5bccf9ae3dcc29728e734fb4db86920eab8d5707ffa3"
+          ],
+          [
+            "0x41a7c03066d1513d8cf5bccf9ae3dcc29728e734fb4db86920eab8d5707ffa3",
+            "0x5b5211cb5d38a86c9d2da2df956241731935f97d497ed3ad5e1f47d0bd29ea1"
+          ],
+          [
+            "0x5b5211cb5d38a86c9d2da2df956241731935f97d497ed3ad5e1f47d0bd29ea1",
+            "0x3b9a9150da21804555c067511931b8544025fabaa22667ec05a3f05df518fec"
+          ],
+          [
+            "0x3b9a9150da21804555c067511931b8544025fabaa22667ec05a3f05df518fec",
+            "0x7cebcbe27c7e4f1e017b8e7c0941439912a01a00eb190bdc6adf598141fe564"
+          ],
+          [
+            "0x7cebcbe27c7e4f1e017b8e7c0941439912a01a00eb190bdc6adf598141fe564",
+            "0x2afebeed270d55dca57564de6b0399f0a19f5c106f0d648729ad77405a2602"
+          ],
+          [
+            "0x2afebeed270d55dca57564de6b0399f0a19f5c106f0d648729ad77405a2602",
+            "0x5b039b7027017d3424ad432fa0d5752ea2c4d50fcef62bfb8f67198565fac09"
+          ],
+          [
+            "0x5b039b7027017d3424ad432fa0d5752ea2c4d50fcef62bfb8f67198565fac09",
+            "0x1d7af523b418191c20aaf679199bef496c7555c83607e6728736e6a4daec9fd"
+          ],
+          [
+            "0x1d7af523b418191c20aaf679199bef496c7555c83607e6728736e6a4daec9fd",
+            "0x217a55831167b751bf8dc2b8757c542f23fbbe3f5a25661938822d22a43dc66"
+          ],
+          [
+            "0x217a55831167b751bf8dc2b8757c542f23fbbe3f5a25661938822d22a43dc66",
+            "0x135e12dee905b82b6d0203e8cbe28f62528eb997002902924bdc368e9843af6"
+          ],
+          [
+            "0x135e12dee905b82b6d0203e8cbe28f62528eb997002902924bdc368e9843af6",
+            "0x523f6dcd151385f8a0e4ea6c4b0cfe171b88029130447a357a27f55ea3e1845"
+          ],
+          [
+            "0x523f6dcd151385f8a0e4ea6c4b0cfe171b88029130447a357a27f55ea3e1845",
+            "0x17ae34b25560acd265a78da5ac71e1623915fd6a4e4b5d18a28bff40755310c"
+          ],
+          [
+            "0x17ae34b25560acd265a78da5ac71e1623915fd6a4e4b5d18a28bff40755310c",
+            "0x4de0db2b525f5ae5b67614196c5f387c3834973c1a7a60c850b8dd6714fed2a"
+          ],
+          [
+            "0x4de0db2b525f5ae5b67614196c5f387c3834973c1a7a60c850b8dd6714fed2a",
+            "0x41318e0a216fd193675082b31b2ce677243833741e04894c5f100438f4a2af8"
+          ],
+          [
+            "0x41318e0a216fd193675082b31b2ce677243833741e04894c5f100438f4a2af8",
+            "0x67729fee01c7cf22a2511bc7c7959df772161516fe4c932e213beb120f328eb"
+          ]
+        ]
+      },
+      "samples": [
+        [
+          25886206,
+          62873358
+        ]
+      ]
+    },
+    {
+      "evidence": {
+        "block": 20061039,
+        "steps": 6068,
+        "frames": 9,
+        "transactions": 2,
+        "journal_sha256": "7995bfad33cfb43501dd5425365f6402b839024c5b4294455d3176bf4f3acde6",
+        "c_cache": null,
+        "rust_cache": null
+      },
+      "roots": {
+        "block": 20061039,
+        "final_root": "0x3db373f1ab64320303430480462f815528d62a60bbf46c651f0e815dbe67597",
+        "transaction_roots": [
+          [
+            "0x508726b9333744fa1c4f53e39f01a6f269002955207869dfcbc36e4daef819e",
+            "0x6b46dac69ec3a1b4e45ac595a54c20d5952911ea4b7eac1724e6c5661579936"
+          ],
+          [
+            "0x6b46dac69ec3a1b4e45ac595a54c20d5952911ea4b7eac1724e6c5661579936",
+            "0x3db373f1ab64320303430480462f815528d62a60bbf46c651f0e815dbe67597"
+          ]
+        ]
+      },
+      "samples": [
+        [
+          1877826,
+          3629254
+        ]
+      ]
+    },
+    {
+      "evidence": {
+        "block": 20061040,
+        "steps": 1718,
+        "frames": 4,
+        "transactions": 1,
+        "journal_sha256": "adc92000885e4ee4affcd73ae32ebed9d117b7f85d9a2881a945a88267029a68",
+        "c_cache": null,
+        "rust_cache": null
+      },
+      "roots": {
+        "block": 20061040,
+        "final_root": "0x93438327a29a26de844c49376521d37ab7448c985763d6d1cb3c68a1bda704",
+        "transaction_roots": [
+          [
+            "0x2e4e114853bad344e10c547804ffe94a70610894a1e8b308ece42bf3f5aa253",
+            "0x93438327a29a26de844c49376521d37ab7448c985763d6d1cb3c68a1bda704"
+          ]
+        ]
+      },
+      "samples": [
+        [
+          575655,
+          1165852
+        ]
+      ]
+    },
+    {
+      "evidence": {
+        "block": 20061041,
+        "steps": 1718,
+        "frames": 4,
+        "transactions": 1,
+        "journal_sha256": "803d6bb6572243531af2305d579a5e52c05027115cfa826a53db38cba79d964e",
+        "c_cache": null,
+        "rust_cache": null
+      },
+      "roots": {
+        "block": 20061041,
+        "final_root": "0x1eb44799f8e5ebd1b0d192beaabcfb9419051ed835dcd002a346c3376c53489",
+        "transaction_roots": [
+          [
+            "0x6278cdbd2c12d34f47751c27e40196aefa893b033f2debc61d238f340d702e8",
+            "0x1eb44799f8e5ebd1b0d192beaabcfb9419051ed835dcd002a346c3376c53489"
+          ]
+        ]
+      },
+      "samples": [
+        [
+          670148,
+          1266447
+        ]
+      ]
+    },
+    {
+      "evidence": {
+        "block": 20061042,
+        "steps": 43297,
+        "frames": 44,
+        "transactions": 7,
+        "journal_sha256": "dbae9a90bcdf6170ec92e0c645a21d151a1e68a462b623cd6b2f4af2878c78b4",
+        "c_cache": null,
+        "rust_cache": null
+      },
+      "roots": {
+        "block": 20061042,
+        "final_root": "0xa11ca42d36cd3c586f23b7fdef43c569dc2e78d9b4bfa5cf15d4a12fc66e42",
+        "transaction_roots": [
+          [
+            "0x7dd243fcd355d1741c5ed7324a3e43e3c9e51dcfed68136bf1773597fbcc7f7",
+            "0x66790f935c9584b61a1e01c1f83e89a219c9f1686740eaba364dfc368a5af45"
+          ],
+          [
+            "0x66790f935c9584b61a1e01c1f83e89a219c9f1686740eaba364dfc368a5af45",
+            "0x3dddafb99208ebb2fa8826c25e46d77c9c601c5f29cd1149b1ec8581d55092"
+          ],
+          [
+            "0x3dddafb99208ebb2fa8826c25e46d77c9c601c5f29cd1149b1ec8581d55092",
+            "0x1f397bd8827f69139b4c2296fbb140bb94b7447cfbbfbcd98cd3942d8edef71"
+          ],
+          [
+            "0x1f397bd8827f69139b4c2296fbb140bb94b7447cfbbfbcd98cd3942d8edef71",
+            "0x5b143fb05ef888978801a8d2d8246a43c3d8f159a84a88ea90c11f6d529a8d4"
+          ],
+          [
+            "0x5b143fb05ef888978801a8d2d8246a43c3d8f159a84a88ea90c11f6d529a8d4",
+            "0x25b66e93e57570f1aa99e2f426be0f415ee9aec3bb690983a0a9b00ae84ecf3"
+          ],
+          [
+            "0x25b66e93e57570f1aa99e2f426be0f415ee9aec3bb690983a0a9b00ae84ecf3",
+            "0xdb2fc58be98d5a0c901dff9c87850bdc1b260cc99043f13b47ceb77631b17e"
+          ],
+          [
+            "0xdb2fc58be98d5a0c901dff9c87850bdc1b260cc99043f13b47ceb77631b17e",
+            "0xa11ca42d36cd3c586f23b7fdef43c569dc2e78d9b4bfa5cf15d4a12fc66e42"
+          ]
+        ]
+      },
+      "samples": [
+        [
+          10790056,
+          17339325
+        ]
+      ]
+    },
+    {
+      "evidence": {
+        "block": 20061043,
+        "steps": 4631,
+        "frames": 8,
+        "transactions": 2,
+        "journal_sha256": "b49489708b827d0465862dce5b1bed44a817e6ccc92d0a33ad6828892d63da56",
+        "c_cache": null,
+        "rust_cache": null
+      },
+      "roots": {
+        "block": 20061043,
+        "final_root": "0x3e4513fee1e71a22f9f2fc649d393f33d7249a621b78234930571d2b9883d1f",
+        "transaction_roots": [
+          [
+            "0x301b62a70cd775b894ffa4d0ad2b2e3c5db90153144d299d7ae4ee06b5e3743",
+            "0x7f5e6a3d9087966978d2d15fd3d34b497318f36c175111f180694c0bec608df"
+          ],
+          [
+            "0x7f5e6a3d9087966978d2d15fd3d34b497318f36c175111f180694c0bec608df",
+            "0x3e4513fee1e71a22f9f2fc649d393f33d7249a621b78234930571d2b9883d1f"
+          ]
+        ]
+      },
+      "samples": [
+        [
+          886272,
+          1770616
+        ]
+      ]
+    },
+    {
+      "evidence": {
+        "block": 20061044,
+        "steps": 1718,
+        "frames": 4,
+        "transactions": 1,
+        "journal_sha256": "26a9a851392e25c63842cb325ed41c3d3ee7c5e7cce0156fd59aa4043fb160d5",
+        "c_cache": null,
+        "rust_cache": null
+      },
+      "roots": {
+        "block": 20061044,
+        "final_root": "0x711fa262afda43f970e50a2e46f1aaecc3dc4bf2cf3a981c61a39bdccd069b5",
+        "transaction_roots": [
+          [
+            "0x59128ef7ded24e6f0ae2c46e59f6ffbae072abe37b15d82954bcb7d1fa5ed28",
+            "0x711fa262afda43f970e50a2e46f1aaecc3dc4bf2cf3a981c61a39bdccd069b5"
+          ]
+        ]
+      },
+      "samples": [
+        [
+          417760,
+          802974
+        ]
+      ]
+    },
+    {
+      "evidence": {
+        "block": 20061045,
+        "steps": 1718,
+        "frames": 4,
+        "transactions": 1,
+        "journal_sha256": "5b6f239143ec8205ccd1c6c642e69ee7cc1e603e3036c4310fbcc6d2342b2fc6",
+        "c_cache": null,
+        "rust_cache": null
+      },
+      "roots": {
+        "block": 20061045,
+        "final_root": "0x70cfac75585219cfd37681169001619dfe636526206da5ee6a327dc6a00e5a6",
+        "transaction_roots": [
+          [
+            "0x1e3ca6eb7601a4cb6de534a07be953d13915bea949ff6aceefc7f15c504b3d2",
+            "0x70cfac75585219cfd37681169001619dfe636526206da5ee6a327dc6a00e5a6"
+          ]
+        ]
+      },
+      "samples": [
+        [
+          454186,
+          856737
+        ]
+      ]
+    },
+    {
+      "evidence": {
+        "block": 20061046,
+        "steps": 1718,
+        "frames": 4,
+        "transactions": 1,
+        "journal_sha256": "020648751b7feb6195343214a939851fd7c755e48cd87beaf6d7fd76c7f38c08",
+        "c_cache": null,
+        "rust_cache": null
+      },
+      "roots": {
+        "block": 20061046,
+        "final_root": "0x19f7b16f794bce3f2320cc023758307378048aa1cbd12788b24a884925483b2",
+        "transaction_roots": [
+          [
+            "0x58afcd9b3e4f12362028f03f95e4d3b71b023f74a6f278f75fce49271815617",
+            "0x19f7b16f794bce3f2320cc023758307378048aa1cbd12788b24a884925483b2"
+          ]
+        ]
+      },
+      "samples": [
+        [
+          393917,
+          805298
+        ]
+      ]
+    },
+    {
+      "evidence": {
+        "block": 20061047,
+        "steps": 6068,
+        "frames": 9,
+        "transactions": 2,
+        "journal_sha256": "1ac61d96294799024f21580df9aff8470988ffcb025c74bb98396282e64e4be9",
+        "c_cache": null,
+        "rust_cache": null
+      },
+      "roots": {
+        "block": 20061047,
+        "final_root": "0x459551de55c8f674581bb638c8d1019d6e9ab884a224ad90d5d416a1065767f",
+        "transaction_roots": [
+          [
+            "0x1e2ed4ba2ec67c1521f2ddd79415205e72718f69a685db6cb53fbb21b4d55c4",
+            "0x7721604c6154b6e491e6fe2598bae8acaa9f6a8537192e6a57a17ec22dd6509"
+          ],
+          [
+            "0x7721604c6154b6e491e6fe2598bae8acaa9f6a8537192e6a57a17ec22dd6509",
+            "0x459551de55c8f674581bb638c8d1019d6e9ab884a224ad90d5d416a1065767f"
+          ]
+        ]
+      },
+      "samples": [
+        [
+          914602,
+          1930855
+        ]
+      ]
+    },
+    {
+      "evidence": {
+        "block": 20061048,
+        "steps": 11827,
+        "frames": 16,
+        "transactions": 4,
+        "journal_sha256": "7988a56cb0134314cd76ac77716cd9558073120ec59c18b03137fc6a5f4e6d62",
+        "c_cache": null,
+        "rust_cache": null
+      },
+      "roots": {
+        "block": 20061048,
+        "final_root": "0x2b0e11254e6a369a18524b0a86178ddb72ae495a63ff47598a7d1a8e6a0af4a",
+        "transaction_roots": [
+          [
+            "0x33bb22884faf67aa2b9a47be24cc86586ce1035d5ff245c92c1ab3656fc68d3",
+            "0xdcd9c9db28564817672281a1db913cd30bb6499a8b69444da8166e542bc696"
+          ],
+          [
+            "0xdcd9c9db28564817672281a1db913cd30bb6499a8b69444da8166e542bc696",
+            "0x716af324413565015c799e393d610686559de01036be0a72f4832d289c84112"
+          ],
+          [
+            "0x716af324413565015c799e393d610686559de01036be0a72f4832d289c84112",
+            "0x5ce0f19f3cbdb15d249233ac38a05e56786e75e7de5dc3e8f455af577569441"
+          ],
+          [
+            "0x5ce0f19f3cbdb15d249233ac38a05e56786e75e7de5dc3e8f455af577569441",
+            "0x40a39c0a41df936540aefefd0843e55e3fb63cde9f4f1742df1a7d04b857702"
+          ]
+        ]
+      },
+      "samples": [
+        [
+          3935070,
+          6552803
+        ]
+      ]
+    },
+    {
+      "evidence": {
+        "block": 20061049,
+        "steps": 1718,
+        "frames": 4,
+        "transactions": 1,
+        "journal_sha256": "af6c70e564ff6032151c2331d5815e9659ae08c7382177b4341bbdd7123a2492",
+        "c_cache": null,
+        "rust_cache": null
+      },
+      "roots": {
+        "block": 20061049,
+        "final_root": "0x3c7b81718d5f257e3d091e71240234d0fbd8e78a8e3a439e556bf36794e1df",
+        "transaction_roots": [
+          [
+            "0x7231a69e427332302b6cc0da6b4915f17fcfd63ef6ff4cb342949d307c06125",
+            "0x3c7b81718d5f257e3d091e71240234d0fbd8e78a8e3a439e556bf36794e1df"
+          ]
+        ]
+      },
+      "samples": [
+        [
+          480370,
+          857706
+        ]
+      ]
+    },
+    {
+      "evidence": {
+        "block": 20061050,
+        "steps": 1718,
+        "frames": 4,
+        "transactions": 1,
+        "journal_sha256": "213c35cbfe21b07f4314b388594dd425f3b90663ebb5a0ce73ab36a8e461e71f",
+        "c_cache": null,
+        "rust_cache": null
+      },
+      "roots": {
+        "block": 20061050,
+        "final_root": "0x242ca8beaa19bd0a894dc253b70d234f3b7bb98cdaff0022ec4bb9d97745cd7",
+        "transaction_roots": [
+          [
+            "0x6dfb2de4bc7fa3457bcf7e6b3dbbcddfb688b56b7070f49af33605e316121a2",
+            "0x242ca8beaa19bd0a894dc253b70d234f3b7bb98cdaff0022ec4bb9d97745cd7"
+          ]
+        ]
+      },
+      "samples": [
+        [
+          404762,
+          760544
+        ]
+      ]
+    },
+    {
+      "evidence": {
+        "block": 20061051,
+        "steps": 6068,
+        "frames": 9,
+        "transactions": 2,
+        "journal_sha256": "59b7f709af2e1cad7172017ac0776e41ba550c413251721c721ff58113008985",
+        "c_cache": null,
+        "rust_cache": null
+      },
+      "roots": {
+        "block": 20061051,
+        "final_root": "0x5bf853b2a5f36d8ee70dd720fcf238c3f669ad07693c3336dc0e9c6c3134100",
+        "transaction_roots": [
+          [
+            "0x65c3e4eba4927f51ebde9f3d07667e2960fb36d0afb2d48804a6f3a174d1ad1",
+            "0x51216aeaeb0e4359703fcac7dd766d7b224d6666782edd7012da343846d8072"
+          ],
+          [
+            "0x51216aeaeb0e4359703fcac7dd766d7b224d6666782edd7012da343846d8072",
+            "0x5bf853b2a5f36d8ee70dd720fcf238c3f669ad07693c3336dc0e9c6c3134100"
+          ]
+        ]
+      },
+      "samples": [
+        [
+          979250,
+          1988899
+        ]
+      ]
+    },
+    {
+      "evidence": {
+        "block": 20061052,
+        "steps": 109195,
+        "frames": 112,
+        "transactions": 15,
+        "journal_sha256": "01c63f6f08e4b98c0d1d4eac9b38d428f27159954c02b27e2729fd66d0d7cd4b",
+        "c_cache": null,
+        "rust_cache": null
+      },
+      "roots": {
+        "block": 20061052,
+        "final_root": "0x138e40d62a147db63fd7582d6a30193752183b10809ca7d3f5c358be8edbfa3",
+        "transaction_roots": [
+          [
+            "0x1510d3daa770f4494fc66f8a38e0d1e94a60d9cad2accaced0b4490582795e1",
+            "0x49909cbbc99d89a09bceff27838aac899c9c740fdb90c6217a8c40828b28a41"
+          ],
+          [
+            "0x49909cbbc99d89a09bceff27838aac899c9c740fdb90c6217a8c40828b28a41",
+            "0x1b5cd580977598ce75ac66b76e1b70c2aba07d4945c9c06734514243c76dcb3"
+          ],
+          [
+            "0x1b5cd580977598ce75ac66b76e1b70c2aba07d4945c9c06734514243c76dcb3",
+            "0xff97848169efa8a53ff88843352f1875f1b601537b06e249d10840a93ca468"
+          ],
+          [
+            "0xff97848169efa8a53ff88843352f1875f1b601537b06e249d10840a93ca468",
+            "0x7a7941fcafa86fec2f7e6d5d555b4503e78695c67f58bf2dd85938683c1b9a4"
+          ],
+          [
+            "0x7a7941fcafa86fec2f7e6d5d555b4503e78695c67f58bf2dd85938683c1b9a4",
+            "0x6e1cc8e3953821e70d1f4899d5a97a32af5e6d00f037eb4a992f241aef5fdb1"
+          ],
+          [
+            "0x6e1cc8e3953821e70d1f4899d5a97a32af5e6d00f037eb4a992f241aef5fdb1",
+            "0x313743439520e287726b1e164f47aa27d2d77103867cb4c733d4f6964cd0339"
+          ],
+          [
+            "0x313743439520e287726b1e164f47aa27d2d77103867cb4c733d4f6964cd0339",
+            "0x5dd1a32c0837dc9767ef3d8033598436c52409dc7ce4e5cb51a0595c50499ff"
+          ],
+          [
+            "0x5dd1a32c0837dc9767ef3d8033598436c52409dc7ce4e5cb51a0595c50499ff",
+            "0xb16f02da191f823d2d6c33bc0506ff1b2f0ed3d17c7b9fbdfa341e0573b48f"
+          ],
+          [
+            "0xb16f02da191f823d2d6c33bc0506ff1b2f0ed3d17c7b9fbdfa341e0573b48f",
+            "0x7bde20cf33739946e1f5d3979434c014d3db5def12dc38f86edb1426b23a340"
+          ],
+          [
+            "0x7bde20cf33739946e1f5d3979434c014d3db5def12dc38f86edb1426b23a340",
+            "0xf289650dd766db0ca53f773a1023d90d4cbf91b0bf0bfff7aef356fc4f83e5"
+          ],
+          [
+            "0xf289650dd766db0ca53f773a1023d90d4cbf91b0bf0bfff7aef356fc4f83e5",
+            "0x5740ef0efdbb9ac86883eaa27e372182a424ac9818a14bca1942c558175e89d"
+          ],
+          [
+            "0x5740ef0efdbb9ac86883eaa27e372182a424ac9818a14bca1942c558175e89d",
+            "0x22662b4d1df5847131125e93237bc18d70c99ef2aa40d0fb3e4c7a7f632e6a5"
+          ],
+          [
+            "0x22662b4d1df5847131125e93237bc18d70c99ef2aa40d0fb3e4c7a7f632e6a5",
+            "0x6853b4b9ce069fc4f2ac0125309da51b8c5ab5f06eca807e9b63a5f2afc2370"
+          ],
+          [
+            "0x6853b4b9ce069fc4f2ac0125309da51b8c5ab5f06eca807e9b63a5f2afc2370",
+            "0x517793d025ebdc526975d3e99dbc4614bfb6f812a207e9f70bf46d2e3d07f0e"
+          ],
+          [
+            "0x517793d025ebdc526975d3e99dbc4614bfb6f812a207e9f70bf46d2e3d07f0e",
+            "0x138e40d62a147db63fd7582d6a30193752183b10809ca7d3f5c358be8edbfa3"
+          ]
+        ]
+      },
+      "samples": [
+        [
+          36223089,
+          35356195
+        ]
+      ]
+    },
+    {
+      "evidence": {
+        "block": 20061053,
+        "steps": 18070,
+        "frames": 14,
+        "transactions": 2,
+        "journal_sha256": "01a8fd06e3a710e8c77ef3b41a9bce8005bce888a05c409b30ea4e8056de059e",
+        "c_cache": null,
+        "rust_cache": null
+      },
+      "roots": {
+        "block": 20061053,
+        "final_root": "0x2500716800e9a5ab3db61ba99f7c5e0adbb672ebb523e5b84fff48db5c07fc9",
+        "transaction_roots": [
+          [
+            "0x481c9ab1fcd5d203d8a511e447f8ec5813831c70b8c5aaa3d6c76a162dc7eef",
+            "0x295aa4920893063de6ca959444e1f636afa7ac85ce091e1a6804e78e2382b6c"
+          ],
+          [
+            "0x295aa4920893063de6ca959444e1f636afa7ac85ce091e1a6804e78e2382b6c",
+            "0x2500716800e9a5ab3db61ba99f7c5e0adbb672ebb523e5b84fff48db5c07fc9"
+          ]
+        ]
+      },
+      "samples": [
+        [
+          2210836,
+          7202250
+        ]
+      ]
+    },
+    {
+      "evidence": {
+        "block": 20061054,
+        "steps": 6068,
+        "frames": 9,
+        "transactions": 2,
+        "journal_sha256": "612551c436d00991359268fd977b95f5e530d5452f72e9a5a46f12468e21bead",
+        "c_cache": null,
+        "rust_cache": null
+      },
+      "roots": {
+        "block": 20061054,
+        "final_root": "0xd106b35bd1dc09f1a6c4ebf5cd67479960abed2b84aac1a747b9c0e6609ded",
+        "transaction_roots": [
+          [
+            "0x176d3b492b100399dd9cea313fdc3556f2906c9f36d39c969a962082e4d92c1",
+            "0x55b76b9f86f9714d6ce4acc3baeaea9d5252624a80dc746c39238e636828ae"
+          ],
+          [
+            "0x55b76b9f86f9714d6ce4acc3baeaea9d5252624a80dc746c39238e636828ae",
+            "0xd106b35bd1dc09f1a6c4ebf5cd67479960abed2b84aac1a747b9c0e6609ded"
+          ]
+        ]
+      },
+      "samples": [
+        [
+          1059239,
+          1996966
+        ]
+      ]
+    },
+    {
+      "evidence": {
+        "block": 20061055,
+        "steps": 135721,
+        "frames": 106,
+        "transactions": 3,
+        "journal_sha256": "b3209a25b7e697f6e49573d31a2d0dcfff28e5df324c245c58fb333fc7a6e82a",
+        "c_cache": null,
+        "rust_cache": null
+      },
+      "roots": {
+        "block": 20061055,
+        "final_root": "0x1f18312398fda5a907350abe1809bb1d04026869920f93a8348a15ef5580448",
+        "transaction_roots": [
+          [
+            "0x5950255504a29eb58b0545c148709f0df000c58d2470c8812ec5dfe0b59d2cd",
+            "0x39401829dfadcb7e088758c719f3f62f13ed7a782a53008f00f68d139c488a6"
+          ],
+          [
+            "0x39401829dfadcb7e088758c719f3f62f13ed7a782a53008f00f68d139c488a6",
+            "0x679de5cd57e45d88fcf48172c058af85770871cdb4161b453f529f659e9828d"
+          ],
+          [
+            "0x679de5cd57e45d88fcf48172c058af85770871cdb4161b453f529f659e9828d",
+            "0x5e568e010c302693838644e542fa6176964c34aeac591e6bbafea8b30abe568"
+          ]
+        ]
+      },
+      "samples": [
+        [
+          23249764,
+          63803042
+        ]
+      ]
+    },
+    {
+      "evidence": {
+        "block": 20061056,
+        "steps": 1718,
+        "frames": 4,
+        "transactions": 1,
+        "journal_sha256": "e32ec7fa4b0d567d274678ce40a1169dd5197ff08348d20f69e5cb1d1fd1eb40",
+        "c_cache": null,
+        "rust_cache": null
+      },
+      "roots": {
+        "block": 20061056,
+        "final_root": "0x432295f41b1c5f4a94fab5deb6596a5fe769474c1cb8e933ae41c966343c0ff",
+        "transaction_roots": [
+          [
+            "0x6d8c786f79a2912c5ef282afa719f295168ee6d0f14f5e35ae7eb7a6b6eaddd",
+            "0x432295f41b1c5f4a94fab5deb6596a5fe769474c1cb8e933ae41c966343c0ff"
+          ]
+        ]
+      },
+      "samples": [
+        [
+          478764,
+          1018359
+        ]
+      ]
+    },
+    {
+      "evidence": {
+        "block": 20061057,
+        "steps": 18064,
+        "frames": 24,
+        "transactions": 3,
+        "journal_sha256": "ab9391c48c5778d44275cb24fb1ca4c8bcdcbdc8146f15b089e1e2a70e09c049",
+        "c_cache": null,
+        "rust_cache": null
+      },
+      "roots": {
+        "block": 20061057,
+        "final_root": "0x1c0ea6e7acaa2dab74e9df91f43a1cf4e88127c11e74a232635ce814073e915",
+        "transaction_roots": [
+          [
+            "0x26bffbf59c15430b3393d50ddb514ea5235c497745232d790bbec730cab15e4",
+            "0xc3e43d8f8315ee77fc76d9b49e8bf2f501ced10c3e3b4de51c685d71c1dd9e"
+          ],
+          [
+            "0xc3e43d8f8315ee77fc76d9b49e8bf2f501ced10c3e3b4de51c685d71c1dd9e",
+            "0x14189497e7dbde1fc373c607f51bae9f3c0aeffae851f5615313e7d05bb4bc9"
+          ],
+          [
+            "0x14189497e7dbde1fc373c607f51bae9f3c0aeffae851f5615313e7d05bb4bc9",
+            "0x482298495ac71f725a8a37767f2a3be1337417920222693d0b29cfadc6716f5"
+          ]
+        ]
+      },
+      "samples": [
+        [
+          2215675,
+          4860648
+        ]
+      ]
+    },
+    {
+      "evidence": {
+        "block": 20061058,
+        "steps": 1718,
+        "frames": 4,
+        "transactions": 1,
+        "journal_sha256": "9cc4e21c648f2d881bc5f05814b3719c191e04f74889580e9e9c992bf9e18a77",
+        "c_cache": null,
+        "rust_cache": null
+      },
+      "roots": {
+        "block": 20061058,
+        "final_root": "0xefe5dda285faca5ca76b7fd59cf68237efe942fb710d2c3a3e1a21d374e34c",
+        "transaction_roots": [
+          [
+            "0x4323c69f27bc5ce6417bda6a99fff47931a696925a8a7df5e4132d6a9ffda04",
+            "0xefe5dda285faca5ca76b7fd59cf68237efe942fb710d2c3a3e1a21d374e34c"
+          ]
+        ]
+      },
+      "samples": [
+        [
+          529018,
+          942793
+        ]
+      ]
+    },
+    {
+      "evidence": {
+        "block": 20061059,
+        "steps": 139460,
+        "frames": 169,
+        "transactions": 2,
+        "journal_sha256": "0fc4179621ecd6ee0b6636f452d6d2a865efe4ac3547dae24686975f88374875",
+        "c_cache": null,
+        "rust_cache": null
+      },
+      "roots": {
+        "block": 20061059,
+        "final_root": "0x711db848081eb704dfeb6deb498928b9739cc35b46651b0a070822ad74a1696",
+        "transaction_roots": [
+          [
+            "0x36c5ab187b2482b422f1f71b1b5959dfa12bc6d6c5330a995b43397635261e2",
+            "0x4e46f074670c0284682fc386ffc53fcb2e095d23327280dc9544a0b67d5c3e3"
+          ],
+          [
+            "0x4e46f074670c0284682fc386ffc53fcb2e095d23327280dc9544a0b67d5c3e3",
+            "0x8d2515848274bfa6a137b3f37651b2660e42c57b993d8019c139558d6e0881"
+          ]
+        ]
+      },
+      "samples": [
+        [
+          12348955,
+          35637112
+        ]
+      ]
+    },
+    {
+      "evidence": {
+        "block": 20061060,
+        "steps": 1718,
+        "frames": 4,
+        "transactions": 1,
+        "journal_sha256": "1287914101bf810ab7a5f3204f03dc800b4677c20e6023748e97641181cf0ef5",
+        "c_cache": null,
+        "rust_cache": null
+      },
+      "roots": {
+        "block": 20061060,
+        "final_root": "0x186328591c7aee362f1707c251486e02a7ab34339db555ec45b1cc8067957ce",
+        "transaction_roots": [
+          [
+            "0x2b649de8eb8fafee1883288ef43d54dc6e67d655d705fed3b70b52f2a085a79",
+            "0x186328591c7aee362f1707c251486e02a7ab34339db555ec45b1cc8067957ce"
+          ]
+        ]
+      },
+      "samples": [
+        [
+          461346,
+          863572
+        ]
+      ]
+    },
+    {
+      "evidence": {
+        "block": 20061061,
+        "steps": 3484,
+        "frames": 8,
+        "transactions": 2,
+        "journal_sha256": "6cbb7828f403238363a993b6ed1e6b6e92ba1dea66b786ca5a9256289105dbed",
+        "c_cache": null,
+        "rust_cache": null
+      },
+      "roots": {
+        "block": 20061061,
+        "final_root": "0xf108c5b0277511ce3f3a5a4f0ba39a3ae300799bb3f5e246ee09b32185979",
+        "transaction_roots": [
+          [
+            "0x2bad475a1cdeabf5d7e790c5edf1c1b397bcc9ddcf539a54de898cfc6cf2f3f",
+            "0x478daf1662967a172fd1f90aa9625738a05b895f0b7bddf8efc334d6ce95f01"
+          ],
+          [
+            "0x478daf1662967a172fd1f90aa9625738a05b895f0b7bddf8efc334d6ce95f01",
+            "0xf108c5b0277511ce3f3a5a4f0ba39a3ae300799bb3f5e246ee09b32185979"
+          ]
+        ]
+      },
+      "samples": [
+        [
+          962823,
+          1972900
+        ]
+      ]
+    },
+    {
+      "evidence": {
+        "block": 20061062,
+        "steps": 6068,
+        "frames": 9,
+        "transactions": 2,
+        "journal_sha256": "963f2e6054a97272ab5c65dfa1931c67d39a0bd1cea40ea6602d09258f5be7f4",
+        "c_cache": null,
+        "rust_cache": null
+      },
+      "roots": {
+        "block": 20061062,
+        "final_root": "0x630dc2ed5917764900e839ab7212a7627ece4ca5b0ed9cf700db522a4806d69",
+        "transaction_roots": [
+          [
+            "0x2c6abba20265b32a0b34d742c9320d24c00d42e339f479992844cf6276e521f",
+            "0x7ca9ae7320dc39a4de8c55344ca470fa67a6489d40281b1bcf3dbf1f24ca2f9"
+          ],
+          [
+            "0x7ca9ae7320dc39a4de8c55344ca470fa67a6489d40281b1bcf3dbf1f24ca2f9",
+            "0x630dc2ed5917764900e839ab7212a7627ece4ca5b0ed9cf700db522a4806d69"
+          ]
+        ]
+      },
+      "samples": [
+        [
+          871509,
+          1838280
+        ]
+      ]
+    },
+    {
+      "evidence": {
+        "block": 20061063,
+        "steps": 1718,
+        "frames": 4,
+        "transactions": 1,
+        "journal_sha256": "230402df9d38e10c5ebafc3e60d160f726cbbddf923029e92702e4157f1add2a",
+        "c_cache": null,
+        "rust_cache": null
+      },
+      "roots": {
+        "block": 20061063,
+        "final_root": "0x2cbce1ba337a85f7e107688829e8daf172efd987a555ebeeb2855f6cfdd7fa8",
+        "transaction_roots": [
+          [
+            "0x7826227c8b30f13aa153902e2e6f354e4c88dc4c99264640468353406a758cd",
+            "0x2cbce1ba337a85f7e107688829e8daf172efd987a555ebeeb2855f6cfdd7fa8"
+          ]
+        ]
+      },
+      "samples": [
+        [
+          498552,
+          807163
+        ]
+      ]
+    },
+    {
+      "evidence": {
+        "block": 20061064,
+        "steps": 1718,
+        "frames": 4,
+        "transactions": 1,
+        "journal_sha256": "cc450934d60356ff974c0b5660b12c5b4c2a3b10ae8fdc87934ee9913def9af2",
+        "c_cache": null,
+        "rust_cache": null
+      },
+      "roots": {
+        "block": 20061064,
+        "final_root": "0x1e95533f86735d31b5e8d1afa9b57823d0a1d37ea79f40d1234b14786e6af86",
+        "transaction_roots": [
+          [
+            "0x24b2f152082dd1aea87ea624038d16503d21c6240e8baae685c75f654f8faa5",
+            "0x1e95533f86735d31b5e8d1afa9b57823d0a1d37ea79f40d1234b14786e6af86"
+          ]
+        ]
+      },
+      "samples": [
+        [
+          416098,
+          807873
+        ]
+      ]
+    },
+    {
+      "evidence": {
+        "block": 20061065,
+        "steps": 1718,
+        "frames": 4,
+        "transactions": 1,
+        "journal_sha256": "ba3b5682acff72fbebb2a4585bf5a82b649946dc01a98daaf134c4d6003ddfea",
+        "c_cache": null,
+        "rust_cache": null
+      },
+      "roots": {
+        "block": 20061065,
+        "final_root": "0x20227e8761b96b9b5e6cb631a0ad0d074b76e4a82db8466148f43137f07909d",
+        "transaction_roots": [
+          [
+            "0x53482ef9b93d33118cebb932abe2b4d98dae95711eaa76611e071d8c76963f9",
+            "0x20227e8761b96b9b5e6cb631a0ad0d074b76e4a82db8466148f43137f07909d"
+          ]
+        ]
+      },
+      "samples": [
+        [
+          400146,
+          819146
+        ]
+      ]
+    },
+    {
+      "evidence": {
+        "block": 20061066,
+        "steps": 24085,
+        "frames": 30,
+        "transactions": 3,
+        "journal_sha256": "d06534498384ec7c4f63f3b55edd4b315cadba37ac7ff46c60676ba0fd9a112d",
+        "c_cache": null,
+        "rust_cache": null
+      },
+      "roots": {
+        "block": 20061066,
+        "final_root": "0x76881fc8265b79227011d319199e78ecdcfe068e34a71b0bc91da4cc5b3ee47",
+        "transaction_roots": [
+          [
+            "0x1908f74061b9fdfd49d35cec903402fb35bffbdbe01f481c1c3228afb4123b3",
+            "0x32b616fe87fb982a403e3af4dcec38b43b7b239c289c10a6718b10013a5308f"
+          ],
+          [
+            "0x32b616fe87fb982a403e3af4dcec38b43b7b239c289c10a6718b10013a5308f",
+            "0x4ece17ef246a310ed658afeff454e6bba9fc88280ef964f35238e6685c1b752"
+          ],
+          [
+            "0x4ece17ef246a310ed658afeff454e6bba9fc88280ef964f35238e6685c1b752",
+            "0x76881fc8265b79227011d319199e78ecdcfe068e34a71b0bc91da4cc5b3ee47"
+          ]
+        ]
+      },
+      "samples": [
+        [
+          4214411,
+          10266533
+        ]
+      ]
+    },
+    {
+      "evidence": {
+        "block": 20061067,
+        "steps": 74851,
+        "frames": 67,
+        "transactions": 8,
+        "journal_sha256": "2c6289c670a844374ad8d5a7e00005eb6904752faaa51d188041bd0d2d02fe01",
+        "c_cache": null,
+        "rust_cache": null
+      },
+      "roots": {
+        "block": 20061067,
+        "final_root": "0x356c8de1187989e5f92c4d343a2974f22a759d2cbfdc694797de26a33eb622b",
+        "transaction_roots": [
+          [
+            "0x63bde3bcae9b7fe841185b2e83134d025570f822eb3465cf8622ecd1b5741b6",
+            "0x1b5ae73ba9400265ba253773555a8c108843f6a7644a2b112c77e7b1475dee7"
+          ],
+          [
+            "0x1b5ae73ba9400265ba253773555a8c108843f6a7644a2b112c77e7b1475dee7",
+            "0x3bea78ca7a92d5d4b773d6b9449dc47c41774448875b3c5bad2282fb874edb4"
+          ],
+          [
+            "0x3bea78ca7a92d5d4b773d6b9449dc47c41774448875b3c5bad2282fb874edb4",
+            "0x735d91f0ff0aaa3543fb25ae56efd1526b5ee8638700ea39cbdf13f6c1d3f5b"
+          ],
+          [
+            "0x735d91f0ff0aaa3543fb25ae56efd1526b5ee8638700ea39cbdf13f6c1d3f5b",
+            "0x4ec23759da62c4043c73c1ad02a3332c7db7d4c3ef9c370884135e71d62afa6"
+          ],
+          [
+            "0x4ec23759da62c4043c73c1ad02a3332c7db7d4c3ef9c370884135e71d62afa6",
+            "0x1c2a1c122b1ed6313f5f29c264db9d0bc8a4d316c878d53bf07b644385d41a5"
+          ],
+          [
+            "0x1c2a1c122b1ed6313f5f29c264db9d0bc8a4d316c878d53bf07b644385d41a5",
+            "0x6fa907cef69198dd2a5a01ccfbc54e6b1fe72958d92733bb09cab7a147c157d"
+          ],
+          [
+            "0x6fa907cef69198dd2a5a01ccfbc54e6b1fe72958d92733bb09cab7a147c157d",
+            "0x1278db883ae495c9b80b5ea43480fd426e899795b0330c1bd771d7ee77e028c"
+          ],
+          [
+            "0x1278db883ae495c9b80b5ea43480fd426e899795b0330c1bd771d7ee77e028c",
+            "0x7382ce2fc6f6457c0b7edbbe0e8f2cbab40cecc8eb1c562e02ed90321d1225b"
+          ]
+        ]
+      },
+      "samples": [
+        [
+          9288527,
+          27203943
+        ]
+      ]
+    },
+    {
+      "evidence": {
+        "block": 20061068,
+        "steps": 48417,
+        "frames": 53,
+        "transactions": 5,
+        "journal_sha256": "a0e8c7a9d19c4593f1783d126b77c42a7428e30f730482f7eff446b1b83b9ee0",
+        "c_cache": null,
+        "rust_cache": null
+      },
+      "roots": {
+        "block": 20061068,
+        "final_root": "0x59b92304b941e4bf7ad155893e9604f4f7e269ddc855c434ae4560ddef14b94",
+        "transaction_roots": [
+          [
+            "0x61652cc1f2d3e3be2271aa1b7bfd373b86207c1646ba663ec65de8047b57a3e",
+            "0x5f1d501c98d3282bc5391ba4f43c7faa15ab151d2336a39ac01ecabcff7f08a"
+          ],
+          [
+            "0x5f1d501c98d3282bc5391ba4f43c7faa15ab151d2336a39ac01ecabcff7f08a",
+            "0x60d19e3580c45042767d4f7d834b25b2d854f8b5c179f70a655a64d072bf150"
+          ],
+          [
+            "0x60d19e3580c45042767d4f7d834b25b2d854f8b5c179f70a655a64d072bf150",
+            "0x6f8f7c645e95b2a04c46ea4a1173d78af3230d5c486c0f3c00a24732dfa3099"
+          ],
+          [
+            "0x6f8f7c645e95b2a04c46ea4a1173d78af3230d5c486c0f3c00a24732dfa3099",
+            "0x8c1879129e727187a1663b4962c6a1008f833a7cdd96ed26208d39e80ba1c9"
+          ],
+          [
+            "0x8c1879129e727187a1663b4962c6a1008f833a7cdd96ed26208d39e80ba1c9",
+            "0x59b92304b941e4bf7ad155893e9604f4f7e269ddc855c434ae4560ddef14b94"
+          ]
+        ]
+      },
+      "samples": [
+        [
+          5140449,
+          13801430
+        ]
+      ]
+    },
+    {
+      "evidence": {
+        "block": 20061069,
+        "steps": 1718,
+        "frames": 4,
+        "transactions": 1,
+        "journal_sha256": "52d01c008bf48becb7d86420946d494aad5cf6e3c147c2371e9afb01845b719a",
+        "c_cache": null,
+        "rust_cache": null
+      },
+      "roots": {
+        "block": 20061069,
+        "final_root": "0x2d8e4c5812eb338c766f7f01d757d69f064d7ebd873e7af39af56e24e31fab9",
+        "transaction_roots": [
+          [
+            "0x56d8743f34a415d138d4600537ebb5cb0d0e4ec4b84485e8de0ab49d74ca660",
+            "0x2d8e4c5812eb338c766f7f01d757d69f064d7ebd873e7af39af56e24e31fab9"
+          ]
+        ]
+      },
+      "samples": [
+        [
+          578436,
+          1055554
+        ]
+      ]
+    },
+    {
+      "evidence": {
+        "block": 20061070,
+        "steps": 18812,
+        "frames": 22,
+        "transactions": 2,
+        "journal_sha256": "584731364e3c5ba1ffe7c9c5ab91d3a83669b4b798f4944d12defe8ea41212a1",
+        "c_cache": null,
+        "rust_cache": null
+      },
+      "roots": {
+        "block": 20061070,
+        "final_root": "0x5f7bcaa10c0246680cab3d430d077560b5dc4d0b9c6b532cf836a8fb586e0ae",
+        "transaction_roots": [
+          [
+            "0x145d9a675cee308c35b5410430b34c2fabff95fb6b22ef8329a380fa0836eaf",
+            "0x3a17abe1b02428517df9de8ea648a7ca2584e9f1f094989d432049b724d4cae"
+          ],
+          [
+            "0x3a17abe1b02428517df9de8ea648a7ca2584e9f1f094989d432049b724d4cae",
+            "0x516ec5f90840785b6e269f17875334f9456030ab3c481ad1c59ab791b00c9fd"
+          ]
+        ]
+      },
+      "samples": [
+        [
+          2897732,
+          7882300
+        ]
+      ]
+    },
+    {
+      "evidence": {
+        "block": 20061071,
+        "steps": 1718,
+        "frames": 4,
+        "transactions": 1,
+        "journal_sha256": "242b32a6747c70fe77ce07c0e43be99d6700278b444518d180c81bd98db0358a",
+        "c_cache": null,
+        "rust_cache": null
+      },
+      "roots": {
+        "block": 20061071,
+        "final_root": "0x296be91a04d765b0a0a0f9d42495de72b93d0fa878857ae0893afbd9901cc16",
+        "transaction_roots": [
+          [
+            "0x28c4e518dc4ac7ebc5192326804eead72addc7858bfd1c9d80240c2b687b234",
+            "0x296be91a04d765b0a0a0f9d42495de72b93d0fa878857ae0893afbd9901cc16"
+          ]
+        ]
+      },
+      "samples": [
+        [
+          751506,
+          923306
+        ]
+      ]
+    },
+    {
+      "evidence": {
+        "block": 20061072,
+        "steps": 47545,
+        "frames": 18,
+        "transactions": 3,
+        "journal_sha256": "fadd1f63430bf4f3245249541168e3c2c3ec5110c7f50514f8bdb262ca48a2e0",
+        "c_cache": null,
+        "rust_cache": null
+      },
+      "roots": {
+        "block": 20061072,
+        "final_root": "0x61fe8dde0a34d9a5d5e803cf6f2876ec64f9fdf1b53f5b99ee00e7fff67ebbf",
+        "transaction_roots": [
+          [
+            "0x4107785472b54e62ef6258311b8fd546af67d60037700868ae362f8c1745635",
+            "0x73d59af41f20bf51b220b286e1cfa7455d03fe2eb36f2571e61d7f4d2b05e56"
+          ],
+          [
+            "0x73d59af41f20bf51b220b286e1cfa7455d03fe2eb36f2571e61d7f4d2b05e56",
+            "0x24ccbab082ca9be7b6b48f85914209351a8fbaf14257c18c28cc7c3ff659d8a"
+          ],
+          [
+            "0x24ccbab082ca9be7b6b48f85914209351a8fbaf14257c18c28cc7c3ff659d8a",
+            "0x61fe8dde0a34d9a5d5e803cf6f2876ec64f9fdf1b53f5b99ee00e7fff67ebbf"
+          ]
+        ]
+      },
+      "samples": [
+        [
+          6472688,
+          10257557
+        ]
+      ]
+    },
+    {
+      "evidence": {
+        "block": 20061073,
+        "steps": 10397,
+        "frames": 16,
+        "transactions": 4,
+        "journal_sha256": "1b2e80a770da5c99ff767c1f69f057158cf8cb5fecba8ae9ccd02bc125f065de",
+        "c_cache": null,
+        "rust_cache": null
+      },
+      "roots": {
+        "block": 20061073,
+        "final_root": "0x15ec50243dbe04f9c4e36ab8614d46b3a5dc544b74871c7009689a8b0e52ae8",
+        "transaction_roots": [
+          [
+            "0x6eb69b3e7f683f39230b0289bdce1a755a1c4f9f086b3a0e0020844169cdc40",
+            "0xe0269f00f1e6044475b34151add3f90c83875ada5a184738ad5634168ae8c6"
+          ],
+          [
+            "0xe0269f00f1e6044475b34151add3f90c83875ada5a184738ad5634168ae8c6",
+            "0x459df8938e03bffc09aa73ad71b02a06b3a5e04004acdefe4848d671a6767bd"
+          ],
+          [
+            "0x459df8938e03bffc09aa73ad71b02a06b3a5e04004acdefe4848d671a6767bd",
+            "0x411f44e133246f0e5f6807c24ff252b7ec3d37366c64ec97775ed73ed13b2af"
+          ],
+          [
+            "0x411f44e133246f0e5f6807c24ff252b7ec3d37366c64ec97775ed73ed13b2af",
+            "0x15ec50243dbe04f9c4e36ab8614d46b3a5dc544b74871c7009689a8b0e52ae8"
+          ]
+        ]
+      },
+      "samples": [
+        [
+          3121622,
+          5732952
+        ]
+      ]
+    },
+    {
+      "evidence": {
+        "block": 20061074,
+        "steps": 79626,
+        "frames": 87,
+        "transactions": 12,
+        "journal_sha256": "73e845232a561883ce8db810d0f941c89a028f9c3583643cc8052d0b251f5c7e",
+        "c_cache": null,
+        "rust_cache": null
+      },
+      "roots": {
+        "block": 20061074,
+        "final_root": "0x48ddde78dcddb142184cc980ba13d78d49762fd62f59e0a4100d5cbc7f152dc",
+        "transaction_roots": [
+          [
+            "0x52f2f1c6d7d5d2cb4086eebc742a8b84648b4a268f31d587c67e846b913e88b",
+            "0x43ee1035de808c5c833ae6313d00b0107d2da39661a274047b02ead1361af53"
+          ],
+          [
+            "0x43ee1035de808c5c833ae6313d00b0107d2da39661a274047b02ead1361af53",
+            "0x5f887e0686f14521bc073f892b8fe31b9534be375ec2077f2f7d288e8318621"
+          ],
+          [
+            "0x5f887e0686f14521bc073f892b8fe31b9534be375ec2077f2f7d288e8318621",
+            "0x55e93d63c680c513889399d179a4a91f62639ad3dc482185270a8bf842e9222"
+          ],
+          [
+            "0x55e93d63c680c513889399d179a4a91f62639ad3dc482185270a8bf842e9222",
+            "0x259c6945b9621e64d5e2eceecbac1360405f8879322123024ecf185c5a4f53d"
+          ],
+          [
+            "0x259c6945b9621e64d5e2eceecbac1360405f8879322123024ecf185c5a4f53d",
+            "0x5948e0ef6c98f296a9f00959ae26510f33e390381e32144efbd44bfa49e49fb"
+          ],
+          [
+            "0x5948e0ef6c98f296a9f00959ae26510f33e390381e32144efbd44bfa49e49fb",
+            "0x3bede7517338ee0f011121619a09a5354b651564e88ebec44c010f8884e088e"
+          ],
+          [
+            "0x3bede7517338ee0f011121619a09a5354b651564e88ebec44c010f8884e088e",
+            "0x6ddbf40fab08664c0d528f46ec11b39e4d4d3211990fed504b5d44b3659f5e8"
+          ],
+          [
+            "0x6ddbf40fab08664c0d528f46ec11b39e4d4d3211990fed504b5d44b3659f5e8",
+            "0x4eccaba95fa193d722751e1f4a20cf286bd2f17fea5d878b1876a902669b389"
+          ],
+          [
+            "0x4eccaba95fa193d722751e1f4a20cf286bd2f17fea5d878b1876a902669b389",
+            "0x6aa93b7d7cd6058a5b247e61c593808ba6fd79463eb814007a13c697cae47d7"
+          ],
+          [
+            "0x6aa93b7d7cd6058a5b247e61c593808ba6fd79463eb814007a13c697cae47d7",
+            "0x199cb87ee10549ef066acae0041ba35390a6459d360cfc419320316920d3e62"
+          ],
+          [
+            "0x199cb87ee10549ef066acae0041ba35390a6459d360cfc419320316920d3e62",
+            "0x1917a24e8a8b68b86adba21927374f9918a5ee5980c0474a1182e100036479e"
+          ],
+          [
+            "0x1917a24e8a8b68b86adba21927374f9918a5ee5980c0474a1182e100036479e",
+            "0x48ddde78dcddb142184cc980ba13d78d49762fd62f59e0a4100d5cbc7f152dc"
+          ]
+        ]
+      },
+      "samples": [
+        [
+          10043603,
+          24435063
+        ]
+      ]
+    },
+    {
+      "evidence": {
+        "block": 20061075,
+        "steps": 6068,
+        "frames": 9,
+        "transactions": 2,
+        "journal_sha256": "e82d093c60bf8ade6a643c4ccd0c7ad28f330adbb9bcfd463b3234c7af1b3ad4",
+        "c_cache": null,
+        "rust_cache": null
+      },
+      "roots": {
+        "block": 20061075,
+        "final_root": "0x6a1281d50bdeb30a53f2caf6ab10f7b075a4a9a6ac5606bc866fde840126d72",
+        "transaction_roots": [
+          [
+            "0x10fda4ec4a6c5d617d3412ac3332b6f648c461ea9e386b4c7b161d9bc4c1946",
+            "0x27e5a7fed97f03c013122e59fdcd487476d223becf4c7b7bf4a39db418751ff"
+          ],
+          [
+            "0x27e5a7fed97f03c013122e59fdcd487476d223becf4c7b7bf4a39db418751ff",
+            "0x6a1281d50bdeb30a53f2caf6ab10f7b075a4a9a6ac5606bc866fde840126d72"
+          ]
+        ]
+      },
+      "samples": [
+        [
+          1115930,
+          2806477
+        ]
+      ]
+    },
+    {
+      "evidence": {
+        "block": 20061076,
+        "steps": 1718,
+        "frames": 4,
+        "transactions": 1,
+        "journal_sha256": "fcc2b8404bc2b732b17b21e1d311d8451463036104e983013c0a0748c4d9cd29",
+        "c_cache": null,
+        "rust_cache": null
+      },
+      "roots": {
+        "block": 20061076,
+        "final_root": "0x6c06d22a41e89546cd0ae46a4aa54bf95a64e36605e20b565ea8a20bac9299f",
+        "transaction_roots": [
+          [
+            "0x5807e9fe3eabe908d8b07e7c557db3a39639c2ba1e744a4d13dd560a9a9d0bb",
+            "0x6c06d22a41e89546cd0ae46a4aa54bf95a64e36605e20b565ea8a20bac9299f"
+          ]
+        ]
+      },
+      "samples": [
+        [
+          458311,
+          1339673
+        ]
+      ]
+    },
+    {
+      "evidence": {
+        "block": 20061077,
+        "steps": 1718,
+        "frames": 4,
+        "transactions": 1,
+        "journal_sha256": "fc6a52fd410125740d1cc5ad21ed741ec6596a70f89d761ba7861163e44ea98d",
+        "c_cache": null,
+        "rust_cache": null
+      },
+      "roots": {
+        "block": 20061077,
+        "final_root": "0x58dbc014d6887d80cf8f5b992ab45dc5b285908fee09afa2d842f9a2e87d089",
+        "transaction_roots": [
+          [
+            "0x4f94296222959b0f237d7be923cb3ffe5681812692c836626a48fb188f866ff",
+            "0x58dbc014d6887d80cf8f5b992ab45dc5b285908fee09afa2d842f9a2e87d089"
+          ]
+        ]
+      },
+      "samples": [
+        [
+          445744,
+          942308
+        ]
+      ]
+    },
+    {
+      "evidence": {
+        "block": 20061078,
+        "steps": 4651,
+        "frames": 8,
+        "transactions": 2,
+        "journal_sha256": "dd01d45d945cc1d9371c30d8589b483f031cc44e5c89eb4ead5a5b39c2224826",
+        "c_cache": null,
+        "rust_cache": null
+      },
+      "roots": {
+        "block": 20061078,
+        "final_root": "0x223d8a03d3870e4ef2eb4e64bfc9146d0ca6656110aa401f0bb5d4fda06a12a",
+        "transaction_roots": [
+          [
+            "0x6e6e31b7eb93cc6f956a4eb0a0fa574b6c8ccdce550ca7f3745a0ca1ba34438",
+            "0x446a08601caec0cb9f0a62d0cd9aa2aeb04caa9290a29c4214e4a49e1dc240d"
+          ],
+          [
+            "0x446a08601caec0cb9f0a62d0cd9aa2aeb04caa9290a29c4214e4a49e1dc240d",
+            "0x223d8a03d3870e4ef2eb4e64bfc9146d0ca6656110aa401f0bb5d4fda06a12a"
+          ]
+        ]
+      },
+      "samples": [
+        [
+          1450843,
+          2273892
+        ]
+      ]
+    },
+    {
+      "evidence": {
+        "block": 20061079,
+        "steps": 72857,
+        "frames": 76,
+        "transactions": 6,
+        "journal_sha256": "07cf7622ec599f10ca0fd6c72563979d1fa39fcb341bb3df5fe04a8ac0352560",
+        "c_cache": null,
+        "rust_cache": null
+      },
+      "roots": {
+        "block": 20061079,
+        "final_root": "0x5eeca9eb6055dbaa363f2e0be4fb278c540578c746fdde5c63942a8b91236a9",
+        "transaction_roots": [
+          [
+            "0x37d407b13a879d3ef3450e5b6dce2d36dde6e773098c0db6242b6ea9d02ead8",
+            "0x4a56724104c4b1b5b1a3ca6ddd7f56e584a7b4cdf0c6bff6a0d81ca7dc1b774"
+          ],
+          [
+            "0x4a56724104c4b1b5b1a3ca6ddd7f56e584a7b4cdf0c6bff6a0d81ca7dc1b774",
+            "0x57b0d1be4c25f37b10c620396a7afbb96777e667693bf11571d8964cc41db71"
+          ],
+          [
+            "0x57b0d1be4c25f37b10c620396a7afbb96777e667693bf11571d8964cc41db71",
+            "0x74c1514f9685ed01b615caef9f71c069a4ee015e0a0492add8af32d00c89083"
+          ],
+          [
+            "0x74c1514f9685ed01b615caef9f71c069a4ee015e0a0492add8af32d00c89083",
+            "0x2b229b835f618abdcca163eca7c2c59f70d4aa0ff3d8ed061c738652703ff9"
+          ],
+          [
+            "0x2b229b835f618abdcca163eca7c2c59f70d4aa0ff3d8ed061c738652703ff9",
+            "0x6c6ea3d2f00dbb28bd1ac56fb21e574ae5b87972eac87f0857a9982bd9b3832"
+          ],
+          [
+            "0x6c6ea3d2f00dbb28bd1ac56fb21e574ae5b87972eac87f0857a9982bd9b3832",
+            "0x5eeca9eb6055dbaa363f2e0be4fb278c540578c746fdde5c63942a8b91236a9"
+          ]
+        ]
+      },
+      "samples": [
+        [
+          8536017,
+          23059613
+        ]
+      ]
+    },
+    {
+      "evidence": {
+        "block": 20061080,
+        "steps": 7053,
+        "frames": 8,
+        "transactions": 2,
+        "journal_sha256": "3a7e519e03ae78fca82b8388b9c7752cdcc6fa9cd8871d470235b279e4ed2770",
+        "c_cache": null,
+        "rust_cache": null
+      },
+      "roots": {
+        "block": 20061080,
+        "final_root": "0x3bc4d44552c6df338d4d97639f5c4e147e7e3a6881aeeacef32714733b8d2e8",
+        "transaction_roots": [
+          [
+            "0x3fd682ab5e3d82289436b30fa7d45d91463b6ca81d1df2fa22fe752d683c325",
+            "0x783ad446b9ebd327713339b43b662cbce0db13cacc435475c3bbed363964b96"
+          ],
+          [
+            "0x783ad446b9ebd327713339b43b662cbce0db13cacc435475c3bbed363964b96",
+            "0x3bc4d44552c6df338d4d97639f5c4e147e7e3a6881aeeacef32714733b8d2e8"
+          ]
+        ]
+      },
+      "samples": [
+        [
+          2172431,
+          3985471
+        ]
+      ]
+    },
+    {
+      "evidence": {
+        "block": 20061081,
+        "steps": 31018,
+        "frames": 22,
+        "transactions": 2,
+        "journal_sha256": "ae1fd49dc421b71df580ec180592f75c644690ac3f7b73de5135c46a68ec0761",
+        "c_cache": null,
+        "rust_cache": null
+      },
+      "roots": {
+        "block": 20061081,
+        "final_root": "0x474b372b4c900a3241cf16f3cc49498af027ae5e19384a462aa5e6f4e99b002",
+        "transaction_roots": [
+          [
+            "0x7de8fd54991c20fea967bfedb66d84068746e18acf256829357ab9a925061a9",
+            "0x7cc879c4247b1fca829bf8a9f604a33b2c84e9489b98d4c2c64c7895f5afba7"
+          ],
+          [
+            "0x7cc879c4247b1fca829bf8a9f604a33b2c84e9489b98d4c2c64c7895f5afba7",
+            "0x474b372b4c900a3241cf16f3cc49498af027ae5e19384a462aa5e6f4e99b002"
+          ]
+        ]
+      },
+      "samples": [
+        [
+          3296708,
+          9094464
+        ]
+      ]
+    },
+    {
+      "evidence": {
+        "block": 20061082,
+        "steps": 1718,
+        "frames": 4,
+        "transactions": 1,
+        "journal_sha256": "a44267150c81698356a4b4ead83ca1ec3061be6e69e1240bf13e2c4f1c2f46ba",
+        "c_cache": null,
+        "rust_cache": null
+      },
+      "roots": {
+        "block": 20061082,
+        "final_root": "0x598da3ba4d186d943cea40a5f399d7134493fbc486d8a0c82a512028da15186",
+        "transaction_roots": [
+          [
+            "0x7aa63bf62c9ce469f25fd5a70ca805281c3267f4e65ed373933f57d8dc4a367",
+            "0x598da3ba4d186d943cea40a5f399d7134493fbc486d8a0c82a512028da15186"
+          ]
+        ]
+      },
+      "samples": [
+        [
+          441348,
+          872547
+        ]
+      ]
+    },
+    {
+      "evidence": {
+        "block": 20061083,
+        "steps": 6068,
+        "frames": 9,
+        "transactions": 2,
+        "journal_sha256": "490b2147d612ebe71b1fde3dd55749b865ebd049283a67f8412a01486e985d58",
+        "c_cache": null,
+        "rust_cache": null
+      },
+      "roots": {
+        "block": 20061083,
+        "final_root": "0x7ad092a6f4fa4ead7a0fca1d03fa8d9fbd55f3e84450e6532fd62a5cfa6df69",
+        "transaction_roots": [
+          [
+            "0x58492af60eb6d34efdb212c5661c18432d37c91613370542d2bc9ffb0cf725b",
+            "0x61cfbd9120a804a41cfd025b7858405a6cd8d956a2475c7b9a6e09f9bf62e73"
+          ],
+          [
+            "0x61cfbd9120a804a41cfd025b7858405a6cd8d956a2475c7b9a6e09f9bf62e73",
+            "0x7ad092a6f4fa4ead7a0fca1d03fa8d9fbd55f3e84450e6532fd62a5cfa6df69"
+          ]
+        ]
+      },
+      "samples": [
+        [
+          1080219,
+          1951404
+        ]
+      ]
+    },
+    {
+      "evidence": {
+        "block": 20061084,
+        "steps": 18274,
+        "frames": 21,
+        "transactions": 2,
+        "journal_sha256": "c941c910b272f6544876b794fc5d5cca21cf0774fbffba535a881d2c9b1b4939",
+        "c_cache": null,
+        "rust_cache": null
+      },
+      "roots": {
+        "block": 20061084,
+        "final_root": "0x67a66f908aa52a1a8909007e2d40e510df2f3407cd7ac9b79f98b20019a8fca",
+        "transaction_roots": [
+          [
+            "0x4746b81607127ba9e8b1ebacaafa70bad867e83a25c5f05fee8f7b9a5136b23",
+            "0x5245c454ac5ee4bb9b910bd9ffad59c0558f7663b12af2f693645e13938540d"
+          ],
+          [
+            "0x5245c454ac5ee4bb9b910bd9ffad59c0558f7663b12af2f693645e13938540d",
+            "0x67a66f908aa52a1a8909007e2d40e510df2f3407cd7ac9b79f98b20019a8fca"
+          ]
+        ]
+      },
+      "samples": [
+        [
+          2322386,
+          5834140
+        ]
+      ]
+    },
+    {
+      "evidence": {
+        "block": 20061085,
+        "steps": 3484,
+        "frames": 8,
+        "transactions": 2,
+        "journal_sha256": "d6be44719127eaabd80e567b82cc44f22fbc058ae84c0f3564ef77fb8f62cfc8",
+        "c_cache": null,
+        "rust_cache": null
+      },
+      "roots": {
+        "block": 20061085,
+        "final_root": "0x6eda44a61e47e40b8851608f9e2595284eddbf74ddbf75574d1effe4847a5a4",
+        "transaction_roots": [
+          [
+            "0x7f880820dfb4492ac042c9e61956dc8cfe4058d2e43552c3aece88a288988f8",
+            "0x5b8dc7dfbccb304e89fc958f177dac62e7ec528257e21661972cf6b6b11a06e"
+          ],
+          [
+            "0x5b8dc7dfbccb304e89fc958f177dac62e7ec528257e21661972cf6b6b11a06e",
+            "0x6eda44a61e47e40b8851608f9e2595284eddbf74ddbf75574d1effe4847a5a4"
+          ]
+        ]
+      },
+      "samples": [
+        [
+          1127096,
+          2158200
+        ]
+      ]
+    },
+    {
+      "evidence": {
+        "block": 20061086,
+        "steps": 36147,
+        "frames": 36,
+        "transactions": 4,
+        "journal_sha256": "3269bf286127df287fdf2cabd23787a3420de5b02dc02a70ee889f61cbf1b653",
+        "c_cache": null,
+        "rust_cache": null
+      },
+      "roots": {
+        "block": 20061086,
+        "final_root": "0x1d3d4f7d0d1a5e4733edcdaa1254a8b64240d1e47478048efcbf86a6ecc486d",
+        "transaction_roots": [
+          [
+            "0x249b764e95c8d0c670b2f8068b144f15175c33b13260c62b439d69ef9aaf926",
+            "0x14cc566d14349db8598c2cce1a06030a3a4cd33acdcb9b0b78828c5c164407b"
+          ],
+          [
+            "0x14cc566d14349db8598c2cce1a06030a3a4cd33acdcb9b0b78828c5c164407b",
+            "0x1493664cc18ecbc807a9865bf0b034b03fabf6c4dcb7e7734ebe0a6bd6375ac"
+          ],
+          [
+            "0x1493664cc18ecbc807a9865bf0b034b03fabf6c4dcb7e7734ebe0a6bd6375ac",
+            "0x1e0b75f2d4eaf6650ae8e30b6673964839deb2076a1f7ae354ade365f731b3d"
+          ],
+          [
+            "0x1e0b75f2d4eaf6650ae8e30b6673964839deb2076a1f7ae354ade365f731b3d",
+            "0x1d3d4f7d0d1a5e4733edcdaa1254a8b64240d1e47478048efcbf86a6ecc486d"
+          ]
+        ]
+      },
+      "samples": [
+        [
+          4193908,
+          10121812
+        ]
+      ]
+    },
+    {
+      "evidence": {
+        "block": 20061087,
+        "steps": 44610,
+        "frames": 44,
+        "transactions": 6,
+        "journal_sha256": "4dcd544b16c0321267dee66b241cce023e3f64c52d7e8c88316ced23f11ec25d",
+        "c_cache": null,
+        "rust_cache": null
+      },
+      "roots": {
+        "block": 20061087,
+        "final_root": "0x3af6f1220ffe3e4dbee0907a3141b7275240b52c0f033f7caf483080b31ecc0",
+        "transaction_roots": [
+          [
+            "0x2c823d64fd932c9ee39626537d61bb2dfc199f2b52f3aa61148248ebc3aecf8",
+            "0x471ba35e43efad93a6cc6298190e1c744705fb74ae2b104cf422f8347b46ff4"
+          ],
+          [
+            "0x471ba35e43efad93a6cc6298190e1c744705fb74ae2b104cf422f8347b46ff4",
+            "0x5f2b5d3eca22633ed91cf0266f5747c18577dbb1f528cd452820d2d99d79b93"
+          ],
+          [
+            "0x5f2b5d3eca22633ed91cf0266f5747c18577dbb1f528cd452820d2d99d79b93",
+            "0x1ab1e46f45c6478b838f84eacd1c6d9a5e9aadb4ca56508d508827ba2586a17"
+          ],
+          [
+            "0x1ab1e46f45c6478b838f84eacd1c6d9a5e9aadb4ca56508d508827ba2586a17",
+            "0x76a6dfa4ccbc5c605a9897af5fcdc57a9af72dc18223d427d2dd4532be28171"
+          ],
+          [
+            "0x76a6dfa4ccbc5c605a9897af5fcdc57a9af72dc18223d427d2dd4532be28171",
+            "0x4504919853a810d1084d60f409428a1b56134256d40d8c5279c0691d7cf7b86"
+          ],
+          [
+            "0x4504919853a810d1084d60f409428a1b56134256d40d8c5279c0691d7cf7b86",
+            "0x5951da50572dbc9e6b145540d851f11a4c2c5fc93df6d92a8ef1828d0810bcb"
+          ]
+        ]
+      },
+      "samples": [
+        [
+          5385537,
+          12416869
+        ]
+      ]
+    },
+    {
+      "evidence": {
+        "block": 20061088,
+        "steps": 87472,
+        "frames": 110,
+        "transactions": 11,
+        "journal_sha256": "2269613a5f1d9a90c3ee30cf6cdc8602878bd20b228c9f321081415c1abee5f7",
+        "c_cache": null,
+        "rust_cache": null
+      },
+      "roots": {
+        "block": 20061088,
+        "final_root": "0x33d8f0d0e548442480087da039cea7fd21d3fe1a8834b29b126f42093986fa0",
+        "transaction_roots": [
+          [
+            "0x3a5ba46d9c7cff1d3a82d4c65c1ee7a8d1da154220bc55747a10733022056d6",
+            "0x65f1e304c67d55a65b20800bbf0b4f6eccbd3faeb8429210cc0cf4f97e9264e"
+          ],
+          [
+            "0x65f1e304c67d55a65b20800bbf0b4f6eccbd3faeb8429210cc0cf4f97e9264e",
+            "0x43ed259ece71e231376b7075735ead5e43675b73fb09eceb26a7ee52c8bc8fd"
+          ],
+          [
+            "0x43ed259ece71e231376b7075735ead5e43675b73fb09eceb26a7ee52c8bc8fd",
+            "0x1e4facb30766657e15380bcbd43166d0a6145211a6715ccb9fd4ddf91c9adfc"
+          ],
+          [
+            "0x1e4facb30766657e15380bcbd43166d0a6145211a6715ccb9fd4ddf91c9adfc",
+            "0x7af4d31750562d13a2c1fe5a23ef7c74f03ebf79412da03e17dfdea89750c3c"
+          ],
+          [
+            "0x7af4d31750562d13a2c1fe5a23ef7c74f03ebf79412da03e17dfdea89750c3c",
+            "0x1d4803cbdf63c0b6911df44e8ebb12dc6ca46e73eb7bb9aaec06e3e7511834b"
+          ],
+          [
+            "0x1d4803cbdf63c0b6911df44e8ebb12dc6ca46e73eb7bb9aaec06e3e7511834b",
+            "0x7d3ce626455fe71f77b904694b5ccb031084c5aca47aff9628f9b14db7299d0"
+          ],
+          [
+            "0x7d3ce626455fe71f77b904694b5ccb031084c5aca47aff9628f9b14db7299d0",
+            "0x1c8d0ab4997df0686e6aa8552342b83364d44b9253977e4805ed8b1a8b1323b"
+          ],
+          [
+            "0x1c8d0ab4997df0686e6aa8552342b83364d44b9253977e4805ed8b1a8b1323b",
+            "0x412fb7a948807dd4d4adab29d37372ec763f1241dc7d5f4ead93c11a0d89568"
+          ],
+          [
+            "0x412fb7a948807dd4d4adab29d37372ec763f1241dc7d5f4ead93c11a0d89568",
+            "0x69125dbaf7324a033892ad79408ee7c1bd675079b50e6281cf4e4f2dfff7512"
+          ],
+          [
+            "0x69125dbaf7324a033892ad79408ee7c1bd675079b50e6281cf4e4f2dfff7512",
+            "0x4bc0e846e3e8335bdee3440728ae0653c06f1fd93cd69d6e6494db7b97a3354"
+          ],
+          [
+            "0x4bc0e846e3e8335bdee3440728ae0653c06f1fd93cd69d6e6494db7b97a3354",
+            "0x6dbba9a5b28811bebee1e2873b2e4e81789de40609aefc63793a69947acc1e0"
+          ]
+        ]
+      },
+      "samples": [
+        [
+          13902383,
+          41605799
+        ]
+      ]
+    },
+    {
+      "evidence": {
+        "block": 20061089,
+        "steps": 380314,
+        "frames": 280,
+        "transactions": 24,
+        "journal_sha256": "f8c9053d3e143a00b5b04f3a1568cbc24b0dee8dc60297f3b54e448be4d3aa45",
+        "c_cache": null,
+        "rust_cache": null
+      },
+      "roots": {
+        "block": 20061089,
+        "final_root": "0x7416f96c1fd2b88c2dda24349ae52a118702c748856e9cf847440ac63ec5fac",
+        "transaction_roots": [
+          [
+            "0x64c2c774b202ae90229c479fdcbe285753a889d13430d9316f4208e35385755",
+            "0x545e2ab709eae3019227f2253ca363f2c353aa17638a5276b0d7a87d5066d96"
+          ],
+          [
+            "0x545e2ab709eae3019227f2253ca363f2c353aa17638a5276b0d7a87d5066d96",
+            "0x4bec0be08c146d7875a9388d23dda511d38888f45614f78a0a10d3c940e781a"
+          ],
+          [
+            "0x4bec0be08c146d7875a9388d23dda511d38888f45614f78a0a10d3c940e781a",
+            "0x7d3220ea775338934b64f54461f163713d3950cafa8d8b403f54eeb5c974193"
+          ],
+          [
+            "0x7d3220ea775338934b64f54461f163713d3950cafa8d8b403f54eeb5c974193",
+            "0x635712c94cc82d57e52908e9edf3ab616e181e87a5e0db03db2e58a81539485"
+          ],
+          [
+            "0x635712c94cc82d57e52908e9edf3ab616e181e87a5e0db03db2e58a81539485",
+            "0x6a19ad27a706e12ce5a87a20e898d2b272adf14be4c179ee0ce7e995660ff6"
+          ],
+          [
+            "0x6a19ad27a706e12ce5a87a20e898d2b272adf14be4c179ee0ce7e995660ff6",
+            "0x6218ba09a5da5458963dd845ce489096c7eed380fe5ff6fe934844c92b1012c"
+          ],
+          [
+            "0x6218ba09a5da5458963dd845ce489096c7eed380fe5ff6fe934844c92b1012c",
+            "0x52be4455bdc0f78678cdda276200326b881959512d27bbed3cb6195a7d4eae6"
+          ],
+          [
+            "0x52be4455bdc0f78678cdda276200326b881959512d27bbed3cb6195a7d4eae6",
+            "0x606823b233b9e68be3d6e18deb044ae30eff5b54a08ff11205567e64368bd01"
+          ],
+          [
+            "0x606823b233b9e68be3d6e18deb044ae30eff5b54a08ff11205567e64368bd01",
+            "0x17e737eca3cd7053317dc9168aa5a795ae5df223fdc590c7dcead60f12ef8b9"
+          ],
+          [
+            "0x17e737eca3cd7053317dc9168aa5a795ae5df223fdc590c7dcead60f12ef8b9",
+            "0x17a9822c5042f878f62261ef528eb733ba22819444c694506d3410b631b2dcb"
+          ],
+          [
+            "0x17a9822c5042f878f62261ef528eb733ba22819444c694506d3410b631b2dcb",
+            "0x67f7b6af3a120b698758641d736464979ad653a09954cf25c524c45796f3385"
+          ],
+          [
+            "0x67f7b6af3a120b698758641d736464979ad653a09954cf25c524c45796f3385",
+            "0x29c10200732c88515c90c1e608a8fd2eb478278451f37d2fae31ef95464570a"
+          ],
+          [
+            "0x29c10200732c88515c90c1e608a8fd2eb478278451f37d2fae31ef95464570a",
+            "0x542e35c4358ab80c0fd828cfc8bb7365f284ceb67e72f636f0c837c14d12dc"
+          ],
+          [
+            "0x542e35c4358ab80c0fd828cfc8bb7365f284ceb67e72f636f0c837c14d12dc",
+            "0x12d4b38e4b3efa86e9d0852337300dccc841f6311d20c9e181e1b6c6fd830ac"
+          ],
+          [
+            "0x12d4b38e4b3efa86e9d0852337300dccc841f6311d20c9e181e1b6c6fd830ac",
+            "0x25166e64782b6458bba788d3b54477056cb1cbb3c0beeff14cc0398346826a8"
+          ],
+          [
+            "0x25166e64782b6458bba788d3b54477056cb1cbb3c0beeff14cc0398346826a8",
+            "0x776516f4bdc207651c75ae788cb830945196b1e27fd157a3ce9babbd6289e49"
+          ],
+          [
+            "0x776516f4bdc207651c75ae788cb830945196b1e27fd157a3ce9babbd6289e49",
+            "0x741aa847839a980f9392d4624f5b93ceda8b220eded623fb137ff7ad0a4295d"
+          ],
+          [
+            "0x741aa847839a980f9392d4624f5b93ceda8b220eded623fb137ff7ad0a4295d",
+            "0x65c2443c94e89e1b31acdea55f0d3cf1be6f7353f02da3e67241c736f6e69a7"
+          ],
+          [
+            "0x65c2443c94e89e1b31acdea55f0d3cf1be6f7353f02da3e67241c736f6e69a7",
+            "0x232baa7850793a402b907f2e4c5b6d56bc659fb9fe9e28ac26ed7c63cc6e497"
+          ],
+          [
+            "0x232baa7850793a402b907f2e4c5b6d56bc659fb9fe9e28ac26ed7c63cc6e497",
+            "0x703a18fe68fdfd57a47acd446feca0751921b24fa8e1ff33ad27c8644bd5f96"
+          ],
+          [
+            "0x703a18fe68fdfd57a47acd446feca0751921b24fa8e1ff33ad27c8644bd5f96",
+            "0x43a94e79a3f04db4dc6e3a15042757d44fe87884f58cbb1b3b53ecfe080642a"
+          ],
+          [
+            "0x43a94e79a3f04db4dc6e3a15042757d44fe87884f58cbb1b3b53ecfe080642a",
+            "0x214e8c5fb35fa035f299c2bb12ae6dc44021cf916934e8e19c8040f2b5e18f1"
+          ],
+          [
+            "0x214e8c5fb35fa035f299c2bb12ae6dc44021cf916934e8e19c8040f2b5e18f1",
+            "0x11b23f11da16d0cc8b4c4a4fd379a5b743b308d6dfa88c301379e8de94a6f88"
+          ],
+          [
+            "0x11b23f11da16d0cc8b4c4a4fd379a5b743b308d6dfa88c301379e8de94a6f88",
+            "0x59b1b17fe5719fd8b37e75bb56c8b016026b15cb40a296bb9654f7c869cb585"
+          ]
+        ]
+      },
+      "samples": [
+        [
+          40252875,
+          132011671
+        ]
+      ]
+    },
+    {
+      "evidence": {
+        "block": 20061090,
+        "steps": 33202,
+        "frames": 19,
+        "transactions": 3,
+        "journal_sha256": "5adffe72b740efb3419ae008526d250d9c1daa16cc9f944a641b39cce00ab7e6",
+        "c_cache": null,
+        "rust_cache": null
+      },
+      "roots": {
+        "block": 20061090,
+        "final_root": "0x26b5064ab51c17516b300597ca1a75202f06d112d3cce786ef93257fdd378b6",
+        "transaction_roots": [
+          [
+            "0x1e3c3bb4fc83264a35c01a3e035e0931a8fff2223bfa41c663a769e6853f32c",
+            "0xcf071bc016dd7a096f0708d41d98bf1bf508c96bc5be432574c2a828586ad1"
+          ],
+          [
+            "0xcf071bc016dd7a096f0708d41d98bf1bf508c96bc5be432574c2a828586ad1",
+            "0x793c2145d19def62c77cf19820f8efa0bf1743daa805908395db197c3028320"
+          ],
+          [
+            "0x793c2145d19def62c77cf19820f8efa0bf1743daa805908395db197c3028320",
+            "0x26b5064ab51c17516b300597ca1a75202f06d112d3cce786ef93257fdd378b6"
+          ]
+        ]
+      },
+      "samples": [
+        [
+          5318588,
+          10147371
+        ]
+      ]
+    },
+    {
+      "evidence": {
+        "block": 20061091,
+        "steps": 76532,
+        "frames": 50,
+        "transactions": 5,
+        "journal_sha256": "bcb819208062a00fe4ee9a1258dc615e6028d4f35a18a19627008805e973b535",
+        "c_cache": null,
+        "rust_cache": null
+      },
+      "roots": {
+        "block": 20061091,
+        "final_root": "0x79926b97982a6f157860b38a7511143f02488e6e34250dec2cfc42c5971ac03",
+        "transaction_roots": [
+          [
+            "0x6dbb6643e9ebc35c87b0fac6bb1811e149f9f4eccac760a2c78f8cbbf69faf5",
+            "0x35af3d87a9add6da279b6f66eaf40234d47ee9d89014da9f30a1474731342ed"
+          ],
+          [
+            "0x35af3d87a9add6da279b6f66eaf40234d47ee9d89014da9f30a1474731342ed",
+            "0x78672e877ff860bdd1688c369eae3278d93ddb792ad01fda330c249a3054436"
+          ],
+          [
+            "0x78672e877ff860bdd1688c369eae3278d93ddb792ad01fda330c249a3054436",
+            "0x346e4adfa9e2759ed6738341ffe8c04803b04fff305d1114bdda6656f8c2c34"
+          ],
+          [
+            "0x346e4adfa9e2759ed6738341ffe8c04803b04fff305d1114bdda6656f8c2c34",
+            "0x71c709377de6713e57fd02d2497472ca492b94f6293f05dbc6dc47becf7aeaa"
+          ],
+          [
+            "0x71c709377de6713e57fd02d2497472ca492b94f6293f05dbc6dc47becf7aeaa",
+            "0x79926b97982a6f157860b38a7511143f02488e6e34250dec2cfc42c5971ac03"
+          ]
+        ]
+      },
+      "samples": [
+        [
+          7411141,
+          22542816
+        ]
+      ]
+    },
+    {
+      "evidence": {
+        "block": 20061092,
+        "steps": 90606,
+        "frames": 45,
+        "transactions": 5,
+        "journal_sha256": "00ce75e4c827dcb8bc56550d404bf675fcbb47a460bc8539f51aa6837bfa57b4",
+        "c_cache": null,
+        "rust_cache": null
+      },
+      "roots": {
+        "block": 20061092,
+        "final_root": "0x7b95cc293e1aaf3f77a54e79717c4b575ead0399b12887ea11f7348542dcdd8",
+        "transaction_roots": [
+          [
+            "0x1bed076fd9e2b64f07098c533bedf64bfc420affe9a95266533be2763779775",
+            "0x29ba4171b1f099ad575beb5772c66f5341b781e57da432a4905c1d87209ae07"
+          ],
+          [
+            "0x29ba4171b1f099ad575beb5772c66f5341b781e57da432a4905c1d87209ae07",
+            "0x4e37d85f406ac1a60281209eaa17b9d5af36dc8199537a017234c0e7c981fff"
+          ],
+          [
+            "0x4e37d85f406ac1a60281209eaa17b9d5af36dc8199537a017234c0e7c981fff",
+            "0x172eb0e0832a34f227ad52dc267fb2f2652213f0e5fdb6a020ee8e8f2d835c"
+          ],
+          [
+            "0x172eb0e0832a34f227ad52dc267fb2f2652213f0e5fdb6a020ee8e8f2d835c",
+            "0x41caabab0dbd88a0ecb48003be35b3076b31b4c2b733bac78c1653c27287078"
+          ],
+          [
+            "0x41caabab0dbd88a0ecb48003be35b3076b31b4c2b733bac78c1653c27287078",
+            "0x7b95cc293e1aaf3f77a54e79717c4b575ead0399b12887ea11f7348542dcdd8"
+          ]
+        ]
+      },
+      "samples": [
+        [
+          7824741,
+          22175199
+        ]
+      ]
+    },
+    {
+      "evidence": {
+        "block": 20061093,
+        "steps": 1718,
+        "frames": 4,
+        "transactions": 1,
+        "journal_sha256": "4d99b475e133776a6092a39fa9d5b0b5e25768eedd45534da5d5187eb74f9ae8",
+        "c_cache": null,
+        "rust_cache": null
+      },
+      "roots": {
+        "block": 20061093,
+        "final_root": "0x4e8fd9367d6c3b69938308bf3e375539ac11acef155d24d0df0e2978c265dff",
+        "transaction_roots": [
+          [
+            "0x341f942f1bfd864ed5b6e0c01f1cb9553c039de75bcb866d8280a4172566389",
+            "0x4e8fd9367d6c3b69938308bf3e375539ac11acef155d24d0df0e2978c265dff"
+          ]
+        ]
+      },
+      "samples": [
+        [
+          554884,
+          1005537
+        ]
+      ]
+    },
+    {
+      "evidence": {
+        "block": 20061094,
+        "steps": 12489,
+        "frames": 17,
+        "transactions": 2,
+        "journal_sha256": "b298862a928ba71d4282aa57ae21291f5791025240a72a2bc752de4c05ca0c87",
+        "c_cache": null,
+        "rust_cache": null
+      },
+      "roots": {
+        "block": 20061094,
+        "final_root": "0x50c538e97db5da1db22a3853cd4831cbb67a2927ae7ef2a3451ba4afaf3aa5b",
+        "transaction_roots": [
+          [
+            "0x508b960986769d9962053e3ea7f3dd367bcb43a9a47bc1bbea86da539c5ebba",
+            "0x4ad8db0e85cf5c8b74a76163bf0f1fe70f40b715c1f0c05568337e7ae15e0da"
+          ],
+          [
+            "0x4ad8db0e85cf5c8b74a76163bf0f1fe70f40b715c1f0c05568337e7ae15e0da",
+            "0x297d1e336558e24afe3def6a9d32245985372e754cecd75c5ba88a87e747b72"
+          ]
+        ]
+      },
+      "samples": [
+        [
+          2672741,
+          4835898
+        ]
+      ]
+    },
+    {
+      "evidence": {
+        "block": 20061095,
+        "steps": 68557,
+        "frames": 72,
+        "transactions": 8,
+        "journal_sha256": "a588179983dde41f380ecfc58efa801d4c55e9764e6ceffb570e94502a2067ef",
+        "c_cache": null,
+        "rust_cache": null
+      },
+      "roots": {
+        "block": 20061095,
+        "final_root": "0x2b2fa0240071d0ffa87551392204c2f0fa21386b9a5f86c3f338af8f06fab47",
+        "transaction_roots": [
+          [
+            "0x7fbc60f2c37f19324ea179803361ed1e97de96d1b7e77d34d0dc008be101f7",
+            "0x18b563a353cb3a1605f533d5c396da607a246f90abcb4b577bb659ddf129702"
+          ],
+          [
+            "0x18b563a353cb3a1605f533d5c396da607a246f90abcb4b577bb659ddf129702",
+            "0x53f0805a939068f0a29fd0652a2f60da69aee456545b829d3dc3cfaf9e4aa38"
+          ],
+          [
+            "0x53f0805a939068f0a29fd0652a2f60da69aee456545b829d3dc3cfaf9e4aa38",
+            "0x66af1809a46d59dc8de6daa07f4e5044ca47d1b5d474a962b4f4e1739ad8cf8"
+          ],
+          [
+            "0x66af1809a46d59dc8de6daa07f4e5044ca47d1b5d474a962b4f4e1739ad8cf8",
+            "0x655187122dbedbe183935fabb16aa946286db09b3a452a2792d7e3b9f29d692"
+          ],
+          [
+            "0x655187122dbedbe183935fabb16aa946286db09b3a452a2792d7e3b9f29d692",
+            "0x6ba1dfb3e355445ead98ad67e8f193fd8c872779309a9293a6bbb34ba9181d7"
+          ],
+          [
+            "0x6ba1dfb3e355445ead98ad67e8f193fd8c872779309a9293a6bbb34ba9181d7",
+            "0x5c0e94d374de3a5d14f2d26afa5843a723f9fba044314e0b62c7139349f420c"
+          ],
+          [
+            "0x5c0e94d374de3a5d14f2d26afa5843a723f9fba044314e0b62c7139349f420c",
+            "0x8d3e886bdf613a03f66baf2cbde09bb9534a805508ae8bb521a01b3bee3f8c"
+          ],
+          [
+            "0x8d3e886bdf613a03f66baf2cbde09bb9534a805508ae8bb521a01b3bee3f8c",
+            "0x2b2fa0240071d0ffa87551392204c2f0fa21386b9a5f86c3f338af8f06fab47"
+          ]
+        ]
+      },
+      "samples": [
+        [
+          8223788,
+          48847139
+        ]
+      ]
+    },
+    {
+      "evidence": {
+        "block": 20061096,
+        "steps": 60676,
+        "frames": 44,
+        "transactions": 6,
+        "journal_sha256": "c3c6d2f98b98ffed6e7fa172d7ddfdc0e8b51a2451ac3f58b2c3e680fac32c6c",
+        "c_cache": null,
+        "rust_cache": null
+      },
+      "roots": {
+        "block": 20061096,
+        "final_root": "0x57a6e842ce072d76f341974d8544d851184abb8b7fd796619dbacda4ab66199",
+        "transaction_roots": [
+          [
+            "0x7bcd70a7bf805ec97a4d109afde2947459da521087c78bea32bca3d5b95f834",
+            "0x3560186c581abbca0224c0286d50b104e3750286cbb3c331935b96bd8946295"
+          ],
+          [
+            "0x3560186c581abbca0224c0286d50b104e3750286cbb3c331935b96bd8946295",
+            "0x7a0c1aff8927a7f602bc35b57a95b4ac9f80dba3e6f258ade7f6b2b6e1b52e6"
+          ],
+          [
+            "0x7a0c1aff8927a7f602bc35b57a95b4ac9f80dba3e6f258ade7f6b2b6e1b52e6",
+            "0x45dce8fca8101f8cf59135a34a58e09c859ca87561a6f06a673497bbe4f31fb"
+          ],
+          [
+            "0x45dce8fca8101f8cf59135a34a58e09c859ca87561a6f06a673497bbe4f31fb",
+            "0x1381a0c64d32ccd6ae363ca9419952ae6c420c6f0a01fc492291a22989844a5"
+          ],
+          [
+            "0x1381a0c64d32ccd6ae363ca9419952ae6c420c6f0a01fc492291a22989844a5",
+            "0x6a5b5dd20e0fb9430d97fc292665f0f2b5d56850a949e1ae94ba8eab1db3bc7"
+          ],
+          [
+            "0x6a5b5dd20e0fb9430d97fc292665f0f2b5d56850a949e1ae94ba8eab1db3bc7",
+            "0x57a6e842ce072d76f341974d8544d851184abb8b7fd796619dbacda4ab66199"
+          ]
+        ]
+      },
+      "samples": [
+        [
+          7441053,
+          16498135
+        ]
+      ]
+    },
+    {
+      "evidence": {
+        "block": 20061097,
+        "steps": 140283,
+        "frames": 137,
+        "transactions": 12,
+        "journal_sha256": "85fbae32e862c3d2e78d8eb2bfd385396f07da282f2ddcbe6141307ff1fe1b97",
+        "c_cache": null,
+        "rust_cache": null
+      },
+      "roots": {
+        "block": 20061097,
+        "final_root": "0x42c87a131ba4e3aaf30cbdc4facb8392f32cf8e63db20cd993ffee3b0b2a2d2",
+        "transaction_roots": [
+          [
+            "0x2045488759eb39ff02164271daaa89e719c303ac36ef641a83d0a05758f4352",
+            "0x210b59650065c359e6dd109d07b299a2d87444b89729e5e5c705bce25c8777c"
+          ],
+          [
+            "0x210b59650065c359e6dd109d07b299a2d87444b89729e5e5c705bce25c8777c",
+            "0x489a0741f454bfa2d61888546739948d3b61c43ee4a0af2e6452596ed31b52f"
+          ],
+          [
+            "0x489a0741f454bfa2d61888546739948d3b61c43ee4a0af2e6452596ed31b52f",
+            "0x69742afd00269370f63cee269bdc02dc7fad4c6f146c5fd042d6d2f173a491b"
+          ],
+          [
+            "0x69742afd00269370f63cee269bdc02dc7fad4c6f146c5fd042d6d2f173a491b",
+            "0x44adf6681d7e43eeabe0f34609929b7c4c3384a9eaf549de8ee31329443a349"
+          ],
+          [
+            "0x44adf6681d7e43eeabe0f34609929b7c4c3384a9eaf549de8ee31329443a349",
+            "0x64d16770773753cb4968e0ecfaf1433d2d38ea3e8153c5c941890483f82064a"
+          ],
+          [
+            "0x64d16770773753cb4968e0ecfaf1433d2d38ea3e8153c5c941890483f82064a",
+            "0x345c2c1f3f1f2784ffc0dc7327a276774e82774860fb4e74eea450246027238"
+          ],
+          [
+            "0x345c2c1f3f1f2784ffc0dc7327a276774e82774860fb4e74eea450246027238",
+            "0x22150de2b8d67afd8e5036d23516168f89e237edfc5778d2a090eb2615d29c3"
+          ],
+          [
+            "0x22150de2b8d67afd8e5036d23516168f89e237edfc5778d2a090eb2615d29c3",
+            "0x32299ab8d35c76b3cd8a9c6a4f7178f6287efba3c7ef5b2f71441176c9dc7c9"
+          ],
+          [
+            "0x32299ab8d35c76b3cd8a9c6a4f7178f6287efba3c7ef5b2f71441176c9dc7c9",
+            "0x43a9df0dd4609fc116dbe6b11ea73b219eff276ad039fec8f6200e3ef62f798"
+          ],
+          [
+            "0x43a9df0dd4609fc116dbe6b11ea73b219eff276ad039fec8f6200e3ef62f798",
+            "0x47ef65088878e6e54ed20052e8dcc50f2a854b65f7b16ab44fdea09ec80db9a"
+          ],
+          [
+            "0x47ef65088878e6e54ed20052e8dcc50f2a854b65f7b16ab44fdea09ec80db9a",
+            "0x438139efdd98ea38d7afe5aaf1019bbc9f0d679b5f4e0e059d764dd723d293b"
+          ],
+          [
+            "0x438139efdd98ea38d7afe5aaf1019bbc9f0d679b5f4e0e059d764dd723d293b",
+            "0x42c87a131ba4e3aaf30cbdc4facb8392f32cf8e63db20cd993ffee3b0b2a2d2"
+          ]
+        ]
+      },
+      "samples": [
+        [
+          14995690,
+          37435696
+        ]
+      ]
+    },
+    {
+      "evidence": {
+        "block": 20061098,
+        "steps": 233472,
+        "frames": 175,
+        "transactions": 19,
+        "journal_sha256": "39b241f402090cab241b661124b32e787c00d43c49baafbdde57a4cdab37aa41",
+        "c_cache": null,
+        "rust_cache": null
+      },
+      "roots": {
+        "block": 20061098,
+        "final_root": "0x746e30182931c256c9d03e38f4566dc6b42b81ea992af7d4b0734fd7338a27",
+        "transaction_roots": [
+          [
+            "0x3c6da06406d8f9766e4a72fbd729255dbc11493cd6c550268a8f309120f2dfa",
+            "0x6ef47b2ed6860e55890c38b5ede9196e9a72767ca0cc0a71b1a89df5d0a5d5a"
+          ],
+          [
+            "0x6ef47b2ed6860e55890c38b5ede9196e9a72767ca0cc0a71b1a89df5d0a5d5a",
+            "0x538ffb9f2883c1d899acd4d258e9d4862a4988f9279f62f63427833ce9f3b89"
+          ],
+          [
+            "0x538ffb9f2883c1d899acd4d258e9d4862a4988f9279f62f63427833ce9f3b89",
+            "0x73175e42e9fef2339fa6bb8f2d0ee9c24dfff2ce069d0ebd1e484640c6c0295"
+          ],
+          [
+            "0x73175e42e9fef2339fa6bb8f2d0ee9c24dfff2ce069d0ebd1e484640c6c0295",
+            "0x65b6c28227680a239bac2dd69abb8bdbc8e4a582228c6630f173262b8dfdd45"
+          ],
+          [
+            "0x65b6c28227680a239bac2dd69abb8bdbc8e4a582228c6630f173262b8dfdd45",
+            "0x3d409db1be29edc4d38af3169d774578d7d2d0fcf4e6b0a3e15a8bfbf993956"
+          ],
+          [
+            "0x3d409db1be29edc4d38af3169d774578d7d2d0fcf4e6b0a3e15a8bfbf993956",
+            "0x7c0b102f9c9eb654e99b5e8a4d56ede9e17285dd2f4c1ad6a40cde96ec8d55a"
+          ],
+          [
+            "0x7c0b102f9c9eb654e99b5e8a4d56ede9e17285dd2f4c1ad6a40cde96ec8d55a",
+            "0x3ac274cac14d3f96566241cfcda11df890a02295aca87300683cea465821865"
+          ],
+          [
+            "0x3ac274cac14d3f96566241cfcda11df890a02295aca87300683cea465821865",
+            "0x2e229f1841637b75089f6e62a03b6616c6770d99ca0a336c1b8439ace507962"
+          ],
+          [
+            "0x2e229f1841637b75089f6e62a03b6616c6770d99ca0a336c1b8439ace507962",
+            "0x1de39460a469c7775f1819c582f0ff1812b0a1a16bfea58164ace5dad34ae75"
+          ],
+          [
+            "0x1de39460a469c7775f1819c582f0ff1812b0a1a16bfea58164ace5dad34ae75",
+            "0x6d807ebc1ca256bb6bf350e2e8f927492fb1d2f44c5bdfbc187bc3b3407fa66"
+          ],
+          [
+            "0x6d807ebc1ca256bb6bf350e2e8f927492fb1d2f44c5bdfbc187bc3b3407fa66",
+            "0x32e59941d37ec894fd4222a19534a12409d94980c6dc9ad04623061782529ab"
+          ],
+          [
+            "0x32e59941d37ec894fd4222a19534a12409d94980c6dc9ad04623061782529ab",
+            "0x40298479f0f75d1d3a27d098b9aa5ae75528bb86122d56e511cf128a34c2d08"
+          ],
+          [
+            "0x40298479f0f75d1d3a27d098b9aa5ae75528bb86122d56e511cf128a34c2d08",
+            "0x584b7b8c4fd6beb209413191e7ba8c77041eeee293cc849cd1571178d031a85"
+          ],
+          [
+            "0x584b7b8c4fd6beb209413191e7ba8c77041eeee293cc849cd1571178d031a85",
+            "0x198748e5fa051e8bae807ef2104e4241b26e1084c84fc0c8931e15cab1bec40"
+          ],
+          [
+            "0x198748e5fa051e8bae807ef2104e4241b26e1084c84fc0c8931e15cab1bec40",
+            "0x1598cf4dce3e9aa35828a5c3fdc86219ae2aec4bb27ef05feb8b3ef83b93bae"
+          ],
+          [
+            "0x1598cf4dce3e9aa35828a5c3fdc86219ae2aec4bb27ef05feb8b3ef83b93bae",
+            "0x6eecd176ee455b8f65cd52fcad705bac084deb2f2fb466f71d61529eed0b448"
+          ],
+          [
+            "0x6eecd176ee455b8f65cd52fcad705bac084deb2f2fb466f71d61529eed0b448",
+            "0x7234a68b634125b36f22100effb096b6eb2d3ff7dc42bd0359d3de2dc626a5"
+          ],
+          [
+            "0x7234a68b634125b36f22100effb096b6eb2d3ff7dc42bd0359d3de2dc626a5",
+            "0x2abc0d84ae46ff94dab3de440beb4297f89fcb168e68d0d8853a32253d71103"
+          ],
+          [
+            "0x2abc0d84ae46ff94dab3de440beb4297f89fcb168e68d0d8853a32253d71103",
+            "0x57e95f5e263ca5d3a4ebe46b2c0336aad74e3475e760506ad82000e981fe446"
+          ]
+        ]
+      },
+      "samples": [
+        [
+          22058891,
+          62142566
+        ]
+      ]
+    },
+    {
+      "evidence": {
+        "block": 20061099,
+        "steps": 194431,
+        "frames": 184,
+        "transactions": 24,
+        "journal_sha256": "db0d755551350cb6e799980b91fc99e5baf8b74f496f98368f4ea67eb0f57e01",
+        "c_cache": null,
+        "rust_cache": null
+      },
+      "roots": {
+        "block": 20061099,
+        "final_root": "0x79aa40da8f9137d1225175322016328723d5b3dae2b584b9c107c491f45777c",
+        "transaction_roots": [
+          [
+            "0x4af66e5d818c1fce901bff8c81e3a93d7b48a3dca2f7bf1b84fd7ea2c9e29a8",
+            "0xd40629976bc9cf9f733f3449fea1c963bde80b7e6e153d048ca78e6a2ec85a"
+          ],
+          [
+            "0xd40629976bc9cf9f733f3449fea1c963bde80b7e6e153d048ca78e6a2ec85a",
+            "0x122906cb63219edd83fd227b762c1c30ff2ed9dc80234ff888b8d8035014a26"
+          ],
+          [
+            "0x122906cb63219edd83fd227b762c1c30ff2ed9dc80234ff888b8d8035014a26",
+            "0x7c47be47c7f59f3ecec44ea59757aeed772bcf25a8d2cfca8ff3e9e8b8fd663"
+          ],
+          [
+            "0x7c47be47c7f59f3ecec44ea59757aeed772bcf25a8d2cfca8ff3e9e8b8fd663",
+            "0x754c9d008059de70d6d1f7d6882d801d491a316c9d869595ecae46829fefc48"
+          ],
+          [
+            "0x754c9d008059de70d6d1f7d6882d801d491a316c9d869595ecae46829fefc48",
+            "0x26694ae8692c428dbb0ba7c92003d6d3bb782b757dd1041360215e8e3825f56"
+          ],
+          [
+            "0x26694ae8692c428dbb0ba7c92003d6d3bb782b757dd1041360215e8e3825f56",
+            "0x71bf2b28e01fc664f2b5f0c310f4c3abf6439b83b37d6f023ad7268b0502870"
+          ],
+          [
+            "0x71bf2b28e01fc664f2b5f0c310f4c3abf6439b83b37d6f023ad7268b0502870",
+            "0x7de071d2887f9a59f5ef3354340a8c815d454c4c67d18d0016ddcd837332c46"
+          ],
+          [
+            "0x7de071d2887f9a59f5ef3354340a8c815d454c4c67d18d0016ddcd837332c46",
+            "0x393b63d156b13968016f3fa9a8949d2c398fa65b1bd6b7839ce3ae770f3137d"
+          ],
+          [
+            "0x393b63d156b13968016f3fa9a8949d2c398fa65b1bd6b7839ce3ae770f3137d",
+            "0x7b9776b206457adb77e2df0399dcdf68e9fc30f4f0fcf27d45a8f22637eb6b4"
+          ],
+          [
+            "0x7b9776b206457adb77e2df0399dcdf68e9fc30f4f0fcf27d45a8f22637eb6b4",
+            "0x36f398a7e17882f1e16f082d97ad9273b8551c6c3a018464030282a5c3ac8f1"
+          ],
+          [
+            "0x36f398a7e17882f1e16f082d97ad9273b8551c6c3a018464030282a5c3ac8f1",
+            "0x1a075679bba5c2ee3f34c6ec792ae5d5b0f3ebac4febe5c44fb9e734623ce27"
+          ],
+          [
+            "0x1a075679bba5c2ee3f34c6ec792ae5d5b0f3ebac4febe5c44fb9e734623ce27",
+            "0x29ad1e4165fa00a38dccc4ceb10844bc0c104cbd4e53c8aaabd7cce8dabca99"
+          ],
+          [
+            "0x29ad1e4165fa00a38dccc4ceb10844bc0c104cbd4e53c8aaabd7cce8dabca99",
+            "0x12ad8f2b972b1221026e782e854b5db49a83c3d59a5164c962b192853df6216"
+          ],
+          [
+            "0x12ad8f2b972b1221026e782e854b5db49a83c3d59a5164c962b192853df6216",
+            "0x23b09c2ac5971987ec5bc026295d9e6b1133e59985984a768aefae4e34b7011"
+          ],
+          [
+            "0x23b09c2ac5971987ec5bc026295d9e6b1133e59985984a768aefae4e34b7011",
+            "0x7e84956b0d40c24ee22c57900d31ac38d79904c64302df99e00e6e59136593c"
+          ],
+          [
+            "0x7e84956b0d40c24ee22c57900d31ac38d79904c64302df99e00e6e59136593c",
+            "0x56cea013fc677b61c1e2d61c8d6806ea042d6e1b4c284385091fc096c5c8876"
+          ],
+          [
+            "0x56cea013fc677b61c1e2d61c8d6806ea042d6e1b4c284385091fc096c5c8876",
+            "0x22ce096f7d04efb2e791f45f45281eba154953a05f95b88adb5c00265e3ca04"
+          ],
+          [
+            "0x22ce096f7d04efb2e791f45f45281eba154953a05f95b88adb5c00265e3ca04",
+            "0x1ceaf9dc5dc4615667b2a059c18de58451785286fb86b1000ba0c76b4eee334"
+          ],
+          [
+            "0x1ceaf9dc5dc4615667b2a059c18de58451785286fb86b1000ba0c76b4eee334",
+            "0x19a6601389b7b55b0c9b95bb6c620c5a148f9bb1493e61d263d6f5a6229e5e2"
+          ],
+          [
+            "0x19a6601389b7b55b0c9b95bb6c620c5a148f9bb1493e61d263d6f5a6229e5e2",
+            "0x68360833dd8b790a7c3e8795e0cf577ad84ea3dfcdeaaacc6d3586ebc9e9bad"
+          ],
+          [
+            "0x68360833dd8b790a7c3e8795e0cf577ad84ea3dfcdeaaacc6d3586ebc9e9bad",
+            "0x2f09faf1035ec57c6698b65d5dfe15a9f778889a884bd14b5fd70a7cb58a100"
+          ],
+          [
+            "0x2f09faf1035ec57c6698b65d5dfe15a9f778889a884bd14b5fd70a7cb58a100",
+            "0x494cddf81e9aa575de3d65bf46c4a381fae7265293e984a474bd774564694a5"
+          ],
+          [
+            "0x494cddf81e9aa575de3d65bf46c4a381fae7265293e984a474bd774564694a5",
+            "0x656bad21586c2b291cdc33b982548a0ea6a13218bd27c51ec595652bd83d62e"
+          ],
+          [
+            "0x656bad21586c2b291cdc33b982548a0ea6a13218bd27c51ec595652bd83d62e",
+            "0x79aa40da8f9137d1225175322016328723d5b3dae2b584b9c107c491f45777c"
+          ]
+        ]
+      },
+      "samples": [
+        [
+          20687403,
+          52840129
+        ]
+      ]
+    }
+  ],
+  "paired_median": 2.3229262857927466,
+  "journal_sha256": "b8928275bd897d8070dbc58208b935b1d1523b33770b4268c54730af5fcf8e0e"
+}

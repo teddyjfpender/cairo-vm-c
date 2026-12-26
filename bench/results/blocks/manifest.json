@@ -1,0 +1,81 @@
+{
+  "previous": "733e3a14c1bdbbc95a561642b0c3405bf9358751",
+  "engine": "4ec0fb8d7e392234e36731cb55d77376cf836c47",
+  "rustc": "1.101.0 (4fe83d837 2026-12-22)",
+  "assigned_sha256": "06856b2bb45249663c20f16b5951511c96bfdb1ac7239a18c1e9b28d70cb2906",
+  "meter_sha256": "eb347d92209fa64451652681a643de363b9fea33fb8c7307c4b8df98ecb07eb1",
+  "callgrind": "3.24.0",
+  "witnesses": [
+    {
+      "kind": "payments",
+      "transactions": 128,
+      "calls": 128,
+      "steps": 49920,
+      "receipts_sha256": "236873221e2629c2bb0a6e83f51d508c12e5cacb37f2f046c873f6e15502e0d9",
+      "streams": {
+        "requests.jsonl": "9583096f1a564000afc904a2552692cd1dbcf8451cff4b6a16e4e10597af7c97",
+        "traced.jsonl": "9c79ff64dfc639bc9b48aac6756a3697fe3bb174ffe2eef0e0867f4223317173"
+      }
+    },
+    {
+      "kind": "mixed",
+      "transactions": 8,
+      "calls": 44,
+      "steps": 51472,
+      "receipts_sha256": "53f04589fe6bc559f75abae687dd9d198b9761f48425920f49d564e760ec9cb4",
+      "streams": {
+        "requests.jsonl": "ab31023fc0a608384731f68ff265efaa1684329f19ace514055e8cfbfe51fa77",
+        "traced.jsonl": "8bcfb7864b36ac4849e1fa218ef2c9a5877805b76474cfc91937e7d6ebde83ef"
+      }
+    },
+    {
+      "kind": "swaps",
+      "transactions": 32,
+      "calls": 608,
+      "steps": 750496,
+      "receipts_sha256": "1cc9644604a566d0d1a6998bcf401395185fc66a94aeecb1b29429d7a3a7e1c1",
+      "streams": {
+        "requests.jsonl": "56254ba1f3eef83ee48fe15c8166e58c42d5da0584cbc76dcc791ca4143250f3",
+        "traced.jsonl": "29f4f49996f2c0c21e80738f31ac23686ecb14de9631d02074d4540341056782"
+      }
+    },
+    {
+      "kind": "double",
+      "transactions": 8,
+      "calls": 312,
+      "steps": 397568,
+      "receipts_sha256": "2416855a57ac68e27643af885b0ab0f6f8af1f9e42429101f664345ef2cd33a9",
+      "streams": {
+        "requests.jsonl": "ebee787d8b684e552e2fc3165d0f87f0786c733db9023ef209a15bca5c502915",
+        "traced.jsonl": "eb708042b6caea383f5af8e8e967e23e230fd4cda0aa9fcc670edb847a838351"
+      }
+    }
+  ],
+  "heap_receipts": {
+    "8": {
+      "payments": "185cb3ce7af8245d1cfbeb629df7f387d32057c463382fb8a736b0b549eb1b8b",
+      "mixed": "53f04589fe6bc559f75abae687dd9d198b9761f48425920f49d564e760ec9cb4",
+      "swaps": "434e9dbcba34df6cde270b524bb142a91ba3e2c4058091c79edd75de0d8d614e",
+      "hot": "d29e0a1b9876246e5c8ddd669def709868f9c29debc51894ea37f4a4e5ce3938",
+      "account": "c3b65fad1269c485558481a0890a7788acbe4f8e0773b9e522589228e11bcdb0",
+      "double": "2416855a57ac68e27643af885b0ab0f6f8af1f9e42429101f664345ef2cd33a9"
+    },
+    "128": {
+      "payments": "236873221e2629c2bb0a6e83f51d508c12e5cacb37f2f046c873f6e15502e0d9",
+      "mixed": "b09a0462f59dcd82b1861091b50ca3587b6c5269660a798c93fa9e52a3880b1e",
+      "swaps": "ac11e0f4d3e2b7a1d6cd3b97b759a5bf579d511cd134fdebd16a93cdede0e753",
+      "hot": "0ab0a124b3128e41b650fd8aa44e1132eb5f6ed54ba8ebebedece0b53c9b53ad",
+      "account": "68b6b00f5b31eeaa5904ae1d80d94dd21e2a5e9dc07b9588fdca2f93b0b415b2",
+      "double": "b4e1fa37e94553706442ccb45d4a0bcc0b10ac89b3d7b35f5dbfbf7549e29ccf"
+    }
+  },
+  "sha256": {
+    "confirm.json": "c5a1f1aa278156905ba49430191a9c017dfce47b69abe257c86424f054b76143",
+    "discarded.json": "d8b4c9594815c9731fae16248e36647660b879784843146ca952a3296f225d6a",
+    "instructions.json": "75e44ba10c8649a041c59f1041165b397b0a882daaedd887095f30b9760a4e46",
+    "legacy.json": "89c8326e7c18854dd437f29f93e3ae0980b3e8fd11da346c9f065e8b9b5aa8f9",
+    "scaling.json": "abd904ce00cdf903b751efd600434d66672dc0ddb4eda00b4d4430de682f28bf",
+    "unshared.json": "595e89e491f11c33b5ccd23b9d974cb71bc77ab676218b47fbddb40dc46bccc2",
+    "visible.json": "8c14a48ada1e41f3ea2c55b10c5f702e95db41e645c11396a2e7994153340070"
+  }
+}

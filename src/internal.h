@@ -1,0 +1,145 @@
+#ifndef CVM_INTERNAL_H
+#define CVM_INTERNAL_H
+
+#include "cvm.h"
+#include "builtin.h"
+#include "aot.h"
+#include "pedersen.h"
+#include "hints.h"
+#include "qm31.h"
+#include "ec.h"
+CvmError cvm_blake(const Cvm *v, const CvmValue *x, int last,
+                   CvmAddr *dst, unsigned out[8]);
+void cvm_blake_store(Cvm *v, CvmAddr a, const unsigned words[8]);
+
+typedef struct {
+    CvmValue *data;
+    size_t cap, used;
+    CvmBuiltin builtin;
+    int arena_info;
+    const CvmSignature *signatures;
+    size_t signature_count;
+} Segment;
+
+typedef struct {
+    CvmInsn insn;
+    unsigned char valid, kind;
+    /* APPEND and grouped INDIRECT store spans, jumps store targets. */
+    size_t argument;
+} Plan;
+
+enum { CVM_PLAIN, CVM_APPEND, CVM_CALL, CVM_RET, CVM_JUMP, CVM_BRANCH,
+       CVM_ADVANCE, CVM_INDIRECT, CVM_EQUATION };
+
+struct CvmProgram {
+    size_t count;
+    CvmValue *image;
+    Plan *plan;
+};
+
+/* Refinements of Plan.kind used only with this exact hint table. */
+enum {
+    OP_AP = CVM_EQUATION+1, OP_FP, OP_CONSTANT, OP_BUMP, OP_ARITH, OP_HINT, OP_REPEAT
+};
+
+/* Per-hint tags. Zero selects the generic path. Other rows use their
+ * simple CvmHintKind, LE for LE_ADDR, or an exact immediate case here. */
+enum { Q_LT128 = CVM_HINT_COUNT, Q_DIV64, Q_DIV128 };
+
+struct CvmHints {
+    const CvmProgram *program;
+    size_t *bounds;
+    CvmHint *hints;
+    unsigned char *ops;
+    unsigned char *direct;
+};
+
+struct CvmModule {
+    const Felt *image;
+    size_t count;
+    size_t (*dispatch)(Cvm *v, size_t remain, const CvmAddr *stop,
+                       const CvmHints *hints);
+};
+
+typedef struct CvmDictScope CvmDictScope;
+typedef struct { CvmAddr addr; size_t used; } CvmUndo;
+
+/* One small, direct-mapped cache per active VM. Entries only hold
+ * results of pure multi-output builtins from the current run. */
+#define CVM_RESULTS 8
+typedef struct {
+    CvmBuiltin kind;
+    Felt input[8], output[8];
+} InstanceResult;
+
+/* Keep the first 32 Pedersen instances across deduction and validation.
+ * One validity bit per entry, scoped to this VM run. The index selects a
+ * candidate only. Both full inputs must match, even across segments. */
+#define CVM_PAIRS 32
+typedef struct {
+    Felt input[2], output;
+} PairResult;
+typedef struct {
+    CvmWord valid;
+    PairResult slots[CVM_PAIRS];
+    PedersenPrefix prefix;
+} PairMemo;
+
+struct Cvm {
+    CvmRegs r;
+    const CvmProgram *program;
+    Segment *segments;
+    size_t count;
+    unsigned extensions;
+    int strict_v4;
+    int assigned_only;
+    const CvmPedersenTable *table;
+    CvmCache *cache;
+    const CvmCurveTable *curve;
+    CvmBases *bases;
+    const CvmModule *module;
+    InstanceResult *results;
+    PairMemo *pairs;
+    /* Per-run Cairo 1 hint scope. Zero denotes absent in both fields. */
+    int excluded_arc;
+    CvmAddr constant_next;
+    CvmDictScope *dict;
+    CvmUndo *undo;
+    size_t circuit_cap;
+    const Felt *points;
+    size_t point_count, point_index;
+    struct CvmTemps *temps;
+    size_t temp_count;
+};
+
+#define FITS_WORD(f) (!((f).limb[1] | (f).limb[2] | (f).limb[3]))
+#define SAME(a,b) ((a).seg == (b).seg && (a).off == (b).off)
+#define TRY(action) do { CvmError err_ = (action); if (err_ != CVM_OK) return err_; } while (0)
+
+int cvm_pack96(CvmWord out[6], const Felt w[4]);
+int cvm_mod_eval(int mul, CvmWord x[6], const CvmWord p[6],
+                 const CvmWord a[6], const CvmWord b[6]);
+Segment *cvm_temp_segment(const Cvm *v, long seg);
+void cvm_temp_release(Cvm *v);
+void cvm_temp_reset(Cvm *v);
+void cvm_dict_release(Cvm *v);
+void cvm_dict_clear(Cvm *v);
+CvmError cvm_dict_execute(Cvm *v, CvmHintKind kind, CvmHost *host,
+                          const CvmValue *args, const CvmAddr *dst);
+CvmError cvm_hint_commit(Cvm *v, const CvmAddr *at, const CvmValue *out, int n);
+int cvm_hash_pair(const Cvm *v, Felt *out, const Felt in[2]);
+CvmError cvm_validate_value(CvmBuiltin kind, const CvmValue *x);
+void cvm_prepare(CvmProgram *p);
+int cvm_divrem_n(CvmWord *q, CvmWord *r, const CvmWord *a, int words,
+                 const CvmWord *b, int width);
+void cvm_nat_mul(CvmWord *product, const CvmWord *a, const CvmWord *b, int words);
+int cvm_divrem(CvmWord *q, CvmWord *r, const CvmWord *a, int n, const CvmWord *b);
+void cvm_wide(Felt *lo, Felt *hi, const Felt *a, const Felt *b);
+int cvm_equal(const CvmValue *x, const CvmValue *y);
+CvmError cvm_check(const Cvm *v, CvmAddr a, const CvmValue *x);
+void cvm_repeat(CvmValue *dst, const CvmValue *src, size_t n);
+void cvm_put(Cvm *v, CvmAddr a, CvmValue x);
+CvmError cvm_operands_at(const Cvm *v, const CvmRegs *before,
+                         const CvmInsn *d, CvmAddr out[3]);
+CvmError cvm_execute(Cvm *v, const CvmInsn *d);
+#endif

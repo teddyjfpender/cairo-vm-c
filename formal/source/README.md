@@ -1,0 +1,134 @@
+# What the C source checks establish
+
+`make check-source` invokes the source checkers directly. `make check-assurance`
+also runs the native tests, heap and Rust binding checks, Lean audit, Quint
+traces and bounded symbolic checks. Run from `cairo-vm-c` on Linux LP64.
+The source targets are independent of Lake and of the block fixtures.
+
+| Tool tested | Installation | Use |
+| --- | --- | --- |
+| [VeriFast 26.10](https://github.com/verifast/verifast/releases/tag/26.10) | Linux x86-64 archive | Check separation contracts and link definitions |
+| [CBMC 6.11.0](https://github.com/diffblue/cbmc/releases/tag/cbmc-6.11.0) | Ubuntu 22.04 x86-64 release | Compile and check the production functions under symbolic input |
+| Z3 5.5.0 | `z3-solver==5.5.0.0` | Solve portable multiplication queries emitted by CBMC |
+| Lean 4.23.0-rc2 | [Repository pin](../../lean-toolchain) | Generate the typed hint image and prove arithmetic and execution properties |
+
+The executable names can be overridden with `VERIFAST`, `CBMC`, `Z3` and
+`LEAN`. Keep memory checks serial by default. Set `SOURCE_JOBS` only if
+there is enough memory for multiple transfer formulas.
+
+## How to read a result
+
+[The heap driver](verify_heap.py) requires named functions in the production
+files, a nonempty proof and successful linking. [The CBMC driver](verify_c.py)
+requires successful safety and unwinding checks and the expected assertion
+IDs. The [hint driver](hint.py) additionally asks for witness traces reaching
+29 cover points. [Fast dispatch helpers](fast_hint.py) add 16 reachable
+cover points, including both PC 6 backends and partial range prefixes. The [portable driver](portable.py) requires all four named
+result assertions and checks the whole SMT violation formula for each of
+nine partitions. A failed tool invocation is a failure of the gate.
+
+These are separate proof systems. VeriFast checks C contracts under ownership
+and input preconditions. CBMC checks concrete C translation units within the
+listed bounds. Lean checks mathematical statements. The mapping between the
+Lean definitions, Quint state and C contracts is reviewed manually.
+The C checks use `CVM_PORTABLE_CARRY` where needed to select standard C
+instead of compiler intrinsics. The ABI, compiler and solver implementations
+are part of the trusted base.
+
+## Memory
+
+| Source entry | Quantification and observation |
+| --- | --- |
+| [cvm_write, cvm_check, cvm_read](store.c) | One immutable word, one suffix slot, one stack, builtin and temporary slot each. Negative, program, stack, builtin and invalid segments are separate partitions. Symbolic LP64 offsets, tags, full payloads, assigned-only mode and builtin selector. Every result checks the error priority, observed cell, other cells, image and extents. |
+| [flatten and resolve](rules.c) | Two temporary segments, two candidate mutable destinations, all signed segments and unsigned offsets, capacities and lengths. Compare with direct substitution, including cycles, missing paths, builtin and metadata targets, overflow, aliasing and stored pointers. |
+| [Permanent pointer pass](interval.c) | One slot in each of four segments including the program suffix. Check preflight errors, exact interval, absence of early mutations and post-commit pointers including arbitrary new installations into holes. |
+| [cvm_temp_finish](transfer.c) | Four permanent and four temporary cells in the [Quint domain](../Memory.qnt). All eleven choices per slot, all nine base pairs, direct paths and both chain directions where offsets permit. Check exact result, post-transfer reads, used lengths and restoration after conflicts. |
+| [cvm_copy_limit](copy.c) | Every LP64 PC, halt, span and budget for width one or two with a nonoverflowing validated span and PC different from halt. The result is safe, maximal and nonempty when work is possible. |
+| [cvm_append](append.c) | Enter through the real append guard for a supported copy with two old stack slots, arbitrary FP and signed FP displacement, an immediate or AP[-1] feedback. Check zero through six free slots, budgets of one through six after clipping, the assigned-only and missing-source exits, every destination and exact register publication. |
+| [cvm_repeat](../../src/repeat.c) | Arbitrary length with writable, disjoint, fresh space and a readable source. The [opaque cell](opaque/cvm.h) permits whole-cell assignment only. The proof establishes termination, exact output and preservation of the source. Entry guards and concrete union layout require separate justification. |
+| [cvm_ranges, cvm_relocate_cell, cvm_relocate_regs and cvm_relocate_memory](export.c) | Three segments, two image words, two suffix slots, two stack slots, holes, arbitrary LP64 widths and pointers, all four felt limbs. Check key bounds separately from pointer bounds, every output rank, callback count and first error including a failing sink. |
+
+[Memory.lean](../Memory.lean) uses the real write-once Store. `walk_exact`
+requires a terminating raw walk and the local equations for a flattened
+table. The finite witness matters because a zero-offset cycle can satisfy
+the equations alone. `walk_row` transports both addresses and stored
+pointers. `compatible_iff` and `graph` characterize admission and observable
+contents. These statements do not prove the C allocation, path compression
+or undo implementation correct for arbitrary heap sizes.
+
+[Move.lean](../Move.lean) models the mutation phase on raw cell and extent
+maps. `simulate` keeps the first error (the Lean conflict carries the
+address and the C result only its error code) and handles a failed pointer
+resolution anywhere in the input stream. `atomic_failure` proves reverse
+undo restores every initial cell and every used length. `relocate_all`
+links the success and conflict outcomes to `Store.writeMany` after
+translating keys and values, including equal aliases and fresh writes
+into existing holes. These results allow arbitrary row counts. The
+preconditions include preflight of permanent pointers, a valid table,
+representable destinations and correct initial extents. The row stream
+omits holes. Relating the actual C loops, allocations and capacities to
+these maps for arbitrary sizes is still open.
+
+In the separate strict v4 environment, the
+[registered feedback theorem](../../tools/lean_repeat.lean) proves
+successful execution for arbitrary AP[-1] copy prefixes. See the
+[dispatcher checks](../../docs/loop.md) for the preconditions and the
+distinction between static plan counts and executed instructions.
+
+## Parsed C copy to the strict CPU
+
+`make check-source-copy` uses the configured C compiler to syntax-check and
+preprocess [repeat.c](../../src/repeat.c) with the actual C89 headers,
+`CPPFLAGS`, `CFLAGS`, warning flags and `-fPIC`. When running the strict
+driver directly, export the same flags as for the intended build. It
+defaults to the Makefile's C89 profile with `-O3`.
+[The driver](../../tests/lean_axioms.py) tokenizes the complete function
+from its signature to EOF, rejects unsupported characters and stages the
+tokens beside [the restricted parser and semantics](../../tools/lean_repeat_source.lean).
+Lean checks the input with kernel reduction. `CFill.source_fill` proves
+termination and the exact output for arbitrary lengths and initial object
+contents in bounds. It includes the load before the loop and unchanged
+cells outside the destination. As separate negative controls, changing
+the index to zero, reading the destination, or setting the limit to zero
+each failed `CFill.parsed`.
+
+The [strict audit](../../docs/loop.md) adds
+[`CRepeat.source_registered`](../../tools/lean_repeat_refinement.lean).
+Given an initial stack decoding and the append guards, this composes the
+parsed kernel execution with the registered Cairo steps. Every final
+read must agree, including gaps and cells outside the destination.
+The register rows and final registers are those required of the caller.
+There is no assumption that the C loop returns the right answer.
+
+This is a small whole-object subset of C, with an LP64 count, a single
+allocated stack, live readable source and writable destinations.
+The preprocessor, tokenizer, object semantics and initial correspondence
+are trusted. It does not formalize ABI layout, indeterminate padding,
+the C compiler, the full append and dispatch callers or pointer allocation.
+It is specific to the AP[-1] case of this optimization. A bounded C check
+covers the surrounding append guards. The full strict audit is separate
+from the standalone source target.
+
+## Dictionaries, calls and hints
+
+- [Dictionary checks](../Dict.md) cover the unbounded byte histogram and
+  scatter kernel. The general sort, entry and cursor checks have finite
+  heaps. The model of an accepted Cairo history enforces linear ownership.
+  Executing a tracker hint alone does not establish that property.
+- [Call checks](../Calls.md) cover journal restoration and gas arithmetic,
+  plus two storage buckets and three writes under all 16 alias and exit
+  combinations. The host is opt-in. Storage lookup, syscall packet parsing,
+  returned bytes and arbitrary recursion remain outside the kernel proof.
+- [Hint checks](../Hints.md) cover a particular 13-word Cairo image,
+  the constrained witness, the optimized proposal, PC 6 multiplication
+  and the [specialized guards](fast_hint.c) at PCs 0 through 7. Entry to
+  those helpers is by a harness. The outer dispatch is native-tested.
+  Generic fallback and arbitrary Cairo hints are outside the theorem.
+
+For mutation testing the gate automatically rejects seven broken versions
+of the call kernel. Separate one-off controls also rejected wrong export
+keys, ignored base errors, a dropped high limb, a swallowed sink failure,
+a wrong portable word product and removal of C assertions using `-DNDEBUG`.
+The proof summaries are scoped to these interfaces. There is no complete
+source-to-Lean theorem for the entire mutable VM, scheduler, all builtins
+and hints, host and AIR.

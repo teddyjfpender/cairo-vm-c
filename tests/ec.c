@@ -1,0 +1,428 @@
+/* Compare the table paths with cvm_ec_op and felt_sqrt, which other
+ * tests check against Lean parameters and independent arithmetic. */
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include "ec.h"
+#include "curve.h"
+#include "extra.h"
+#include "../src/residue.h"
+
+#define CHECK(c) do { if (!(c)) { \
+    printf("ec: line %d failed: %s\n", __LINE__, #c); exit(1); } } while (0)
+
+static const Felt zero = {{0,0,0,0}}, one = {{1,0,0,0}};
+static const Felt last = {{0,0,0,HIGH}};
+static const Felt generator[2] = {
+    {{0x3d723d8bc943cfcaUL,0xdeacfd9b0d1819e0UL,0x7beced415a40f0c7UL,0x01ef15c18599971bUL}},
+    {{0x2873000c36e8dc1fUL,0xde53ecd11abe43a3UL,0xb7be4801df46ec62UL,0x005668060aa49730UL}}
+};
+static Word seed = 0x686218UL;
+
+static Word word(void)
+{
+    Word z;
+    z = seed += 0x9e3779b97f4a7c15UL;
+    z = (z ^ (z >> 30))*0xbf58476d1ce4e5b9UL;
+    z = (z ^ (z >> 27))*0x94d049bb133111ebUL;
+    return z ^ (z >> 31);
+}
+
+static Felt felt(void)
+{
+    Felt a;
+    int i;
+    do {
+        for (i = 0; i < 4; ++i) a.limb[i] = word();
+        a.limb[3] >>= 4;
+    } while (!felt_valid(&a));
+    return a;
+}
+
+static int equal(const Felt *a, const Felt *b, int n)
+{
+    return !memcmp(a,b,(size_t)n*sizeof *a);
+}
+
+/* Affine sum with slope of a tangent when both points coincide. */
+static void sum(Felt out[2], const Felt a[2], const Felt b[2])
+{
+    Felt s, t, x;
+    if (equal(a,b,2)) {
+        felt_mul(&t,a,a);
+        felt_add(&s,&t,&t);
+        felt_add(&s,&s,&t);
+        felt_add(&s,&s,&one);
+        felt_add(&t,a+1,a+1);
+    } else {
+        felt_sub(&s,b+1,a+1);
+        felt_sub(&t,b,a);
+    }
+    CHECK(felt_div(&s,&s,&t));
+    felt_mul(&x,&s,&s);
+    felt_sub(&x,&x,a);
+    felt_sub(&x,&x,b);
+    felt_sub(&t,a,&x);
+    felt_mul(&t,&t,&s);
+    felt_sub(&t,&t,a+1);
+    out[0] = x;
+    out[1] = t;
+}
+
+static void step(Felt p[2])
+{
+    Felt q[2];
+    sum(q,p,generator);
+    p[0] = q[0];
+    p[1] = q[1];
+}
+
+static int bit(const Felt *m, int i)
+{
+    return (int)((m->limb[i/64] >> (i%64)) & 1);
+}
+
+/* P = sign*2^i Q - (m mod 2^i) Q meets 2^i Q at step i. */
+static int collide(Felt in[5], int i, int sign)
+{
+    Felt pow[2], low[2], t[2];
+    int j, have;
+    pow[0] = in[2];
+    pow[1] = in[3];
+    have = 0;
+    for (j = 0; j < i; ++j) {
+        if (bit(in+4,j)) {
+            if (have) sum(low,low,pow);
+            else {
+                low[0] = pow[0];
+                low[1] = pow[1];
+            }
+            have = 1;
+        }
+        t[0] = pow[0];
+        t[1] = pow[1];
+        sum(pow,t,t);
+    }
+    if (sign) felt_neg(pow+1,pow+1);
+    if (have) {
+        felt_neg(low+1,low+1);
+        if (equal(low,pow,1)) return 0;
+        sum(pow,pow,low);
+    }
+    in[0] = pow[0];
+    in[1] = pow[1];
+    return 1;
+}
+
+static int compare(const Felt in[5], const CvmCurveTable *t, CvmBases *b)
+{
+    Felt want[2], got[2];
+    int ok;
+    want[0] = want[1] = got[0] = got[1] = last;
+    ok = cvm_ec_op(want,in);
+    CHECK(cvm_ec_op_fast(got,in,t,b) == ok);
+    CHECK(equal(want,got,2));
+    return ok;
+}
+
+#ifdef CVM_USE_INT128
+/* Compare the exact raw output on native and C kernels, including
+ * aliasing and carries across all limbs. High-word stress patterns
+ * intentionally extend beyond the field formulas' normal range. */
+static void raw_kernel(void)
+{
+    static const Word edge[] = {0,1,2,HIGH-1,HIGH,~0UL,1UL<<63,(1UL<<63)-1};
+    Fe a, b, ref, t;
+    Word saved;
+    int i, j;
+
+    saved = seed;
+    for (i = 0; i < 32768; ++i) {
+        for (j = 0; j < 4; ++j) {
+            a.limb[j] = i < 64 ? edge[i&7] : i < 16384 ? edge[word()&7] : word();
+            b.limb[j] = i < 64 ? edge[i>>3] : i < 16384 ? edge[word()&7] : word();
+        }
+        fe_mul_c(&ref,&a,&b);
+        t = a;
+        fe_mul(&t,&t,&b);
+        CHECK(equal(&ref,&t,1));
+        t = b;
+        fe_mul(&t,&a,&t);
+        CHECK(equal(&ref,&t,1));
+        fe_mul_c(&ref,&a,&a);
+        t = a;
+        fe_sqr(&t,&t);
+        CHECK(equal(&ref,&t,1));
+        t = a;
+        fe_mul(&t,&t,&t);
+        CHECK(equal(&ref,&t,1));
+    }
+    seed = saved;
+}
+#endif
+
+static void kernel(void)
+{
+    static const Word edge[] = {0,1,2,HIGH-1,HIGH,~0UL,1UL<<63,(1UL<<63)-1};
+    Felt a, b, x, y, z;
+    Fe u, v, w;
+    int i, j, k;
+    for (i = 0; i < 40000; ++i) {
+        a = felt();
+        b = i < 4 ? last : felt();
+        if (i < 2) a = last;
+        if (i > 20000) for (j = 0; j < 4; ++j) {
+            a.limb[j] = edge[word()&7];
+            b.limb[j] = edge[word()&7];
+        }
+        if (!felt_valid(&a) || !felt_valid(&b)) continue;
+        fe_in(&u,&a);
+        fe_in(&v,&b);
+        /* Unreduced operands: u <9, v <10. */
+        for (k = 0; k < 3; ++k) {
+            fe_add(&u,&u,&u);
+            felt_add(&a,&a,&a);
+        }
+        fe_sub(&v,&v,&u,9);
+        felt_sub(&b,&b,&a);
+        fe_mul(&w,&u,&v); fe_tidy(&w); fe_out(&x,&w);
+        felt_mul(&y,&a,&b);
+        CHECK(equal(&x,&y,1));
+        fe_sqr(&w,&v); fe_tidy(&w); fe_out(&x,&w);
+        felt_mul(&y,&b,&b);
+        CHECK(equal(&x,&y,1));
+        fe_tidy(&v); fe_out(&x,&v);
+        CHECK(equal(&x,&b,1));
+        fe_in(&w,&b);
+        fe_unique(&v); fe_unique(&w);
+        CHECK(equal(&v,&w,1));
+        fe_sub(&w,&w,&v,2);
+        CHECK(fe_zero(&w));
+        fe_add(&w,&w,&fe_one);
+        CHECK(!fe_zero(&w));
+        fe_out(&z,&w);
+        CHECK(equal(&z,&one,1));
+    }
+#ifdef CVM_USE_INT128
+    /* Raw limbs at the top of the range. a*2^-256 via fe_out. */
+    for (i = 0; i < 20000; ++i) {
+        for (j = 0; j < 4; ++j) {
+            u.limb[j] = edge[word()&7];
+            v.limb[j] = i&1 ? word() : edge[word()&7];
+        }
+        u.limb[3] >>= 3;                /* <4.1 */
+        v.limb[3] >>= 2;                /* <8.1 */
+        fe_mul(&w,&u,&v); fe_out(&x,&w);
+        fe_out(&a,&u); fe_out(&b,&v);
+        felt_mul(&y,&a,&b);
+        CHECK(equal(&x,&y,1));
+        fe_sqr(&w,&v); fe_out(&x,&w);
+        felt_mul(&y,&b,&b);
+        CHECK(equal(&x,&y,1));
+        w = v;
+        w.limb[3] = v.limb[3] | (word() << 60);
+        u = w;
+        fe_tidy(&u);
+        CHECK((u.limb[3] >> 60) <= 1);  /* below 2p */
+        fe_out(&x,&u); fe_out(&y,&w);
+        CHECK(equal(&x,&y,1));
+    }
+#endif
+}
+
+static void walks(const CvmCurveTable *t)
+{
+    static const Word low[] = {0,1,2,3,15,16,17,0xffffUL,~0UL};
+    CvmBases *b;
+    Felt in[5], p[2], key[2], q[2], out[2], want[2];
+    size_t hits, built;
+    int i, j, path, sign, rejected, sizes;
+    b = cvm_bases_new(4);
+    CHECK(b);
+    /* Small multiples of G would collide with it. Start far away. */
+    q[0] = generator[0];
+    q[1] = generator[1];
+    for (i = 0; i < 9; ++i) step(q);
+    in[0] = q[0];
+    in[1] = q[1];
+    in[2] = generator[0];
+    in[3] = generator[1];
+    in[4] = felt();
+    CHECK(cvm_ec_op(p,in));
+    in[4] = felt();
+    CHECK(cvm_ec_op(key,in));
+    for (path = 0; path < 3; ++path) {
+        /* 0 fresh, 1 tabled, 2 generator */
+        in[2] = path == 2 ? generator[0] : key[0];
+        in[3] = path == 2 ? generator[1] : key[1];
+        for (i = 0; i < 700; ++i) {
+            step(p);
+            in[0] = p[0];
+            in[1] = p[1];
+            if (i&1) felt_neg(in+1,in+1);
+            in[4] = felt();
+            if (i < 9) {
+                in[4] = zero;
+                in[4].limb[0] = low[i];
+            } else if (i < 9+252) {
+                in[4] = zero;
+                in[4].limb[(i-9)/64] = 1UL << ((i-9)%64);
+                if (!felt_valid(in+4)) in[4] = last;
+            } else if (i < 300) in[4] = last;
+            CHECK(compare(in,t,path == 1 ? b : NULL));
+        }
+        rejected = 0;
+        for (i = 0; i < 251; ++i) for (sign = 0; sign < 2; ++sign)
+            for (sizes = 0; sizes < 2; ++sizes) {
+                in[4] = felt();
+                in[4].limb[3] |= 0x0400000000000000UL;
+                /* The colliding bit itself set, then clear. */
+                j = i/64;
+                if (sizes) in[4].limb[j] |= 1UL << (i%64);
+                else if (i < 250) in[4].limb[j] &= ~(1UL << (i%64));
+                if (!felt_valid(in+4) || !collide(in,i,sign)) continue;
+                CHECK(!compare(in,t,path == 1 ? b : NULL));
+                ++rejected;
+            }
+        CHECK(rejected > 950);
+        /* Not on the curve, either point. Not a field element. */
+        for (i = 0; i < 5; ++i) {
+            in[0] = p[0];
+            in[1] = p[1];
+            in[4] = felt();
+            q[0] = in[i];
+            if (i < 4) felt_add(in+i,in+i,&one);
+            else in[4].limb[3] = HIGH+1;
+            CHECK(!compare(in,t,path == 1 ? b : NULL));
+            in[i] = q[0];
+        }
+    }
+    cvm_bases_stats(b,&hits,&built);
+    CHECK(built == 1 && hits > 1600);
+    /* A table on the third use exactly, and output over input. */
+    cvm_bases_free(b);
+    CHECK((b = cvm_bases_new(4)));
+    in[0] = p[0];
+    in[1] = p[1];
+    for (i = 0; i < 5; ++i) {
+        in[4] = felt();
+        in[2] = key[0];
+        in[3] = key[1];
+        CHECK(compare(in,t,b));
+        cvm_bases_stats(b,&hits,&built);
+        CHECK(built == (size_t)(i >= 2) && hits == (size_t)(i > 2 ? i-2 : 0));
+    }
+    CHECK(cvm_ec_op(want,in));
+    CHECK(cvm_ec_op_fast(in+2,in,t,b) && equal(want,in+2,2));
+    /* -Q has the x of a cached Q and needs its own table. */
+    for (i = 0; i < 6; ++i) {
+        in[2] = key[0];
+        felt_neg(in+3,key+1);
+        in[4] = felt();
+        CHECK(compare(in,t,b));
+    }
+    cvm_bases_stats(b,&hits,&built);
+    CHECK(built == 2 && hits == 3+3);
+    /* Many more keys than tables, repeats, and one hot key. */
+    q[0] = key[0];
+    q[1] = key[1];
+    for (i = 0; i < 40; ++i) {
+        step(q);
+        for (j = 0; j < 5; ++j) {
+            in[2] = q[0];
+            in[3] = q[1];
+            in[4] = felt();
+            CHECK(compare(in,t,b));
+            in[2] = key[0];
+            in[3] = key[1];
+            CHECK(compare(in,t,b));
+        }
+    }
+    cvm_bases_stats(b,&hits,&built);
+    /* When all entries are recent, second chance may drop the hot key.
+       It then returns on its third use. */
+    CHECK(built >= 42 && built <= 42+40 && hits >= 40*2+100);
+    /* Collisions must also survive replacement. */
+    for (i = 0; i < 60; ++i) {
+        in[2] = q[0];
+        in[3] = q[1];
+        in[4] = felt();
+        if (collide(in,i,i&1)) CHECK(!compare(in,t,b));
+    }
+    CHECK(cvm_ec_op_fast(out,in,NULL,NULL) == cvm_ec_op(want,in));
+    cvm_bases_free(b);
+    cvm_bases_free(NULL);
+    CHECK(!cvm_bases_new(0) && !cvm_bases_new((size_t)-1));
+}
+
+static void root(const Felt *x, const CvmCurveTable *t, int *none)
+{
+    Felt a, b;
+    int ok;
+    a = b = last;
+    ok = felt_sqrt(&a,x);
+    CHECK(cvm_sqrt_fast(&b,x,t) == ok && equal(&a,&b,1));
+    *none += !ok;
+    a = b = last;
+    ok = cvm_field_sqrt(&a,x);
+    CHECK(ok && cvm_field_sqrt_fast(&b,x,t) && equal(&a,&b,1));
+}
+
+static void roots(const CvmCurveTable *t)
+{
+    Felt x, y, g;
+    int i, none;
+    none = 0;
+    for (i = 0; i < 3000; ++i) {
+        x = felt();
+        root(&x,t,&none);
+        felt_mul(&y,&x,&x);
+        root(&y,t,&none);
+        x = zero;
+        x.limb[(i/64)%4] = 1UL << (i%64);
+        if (i < 252 && felt_valid(&x)) {
+            root(&x,t,&none);
+            felt_sub(&x,&x,&one);
+            root(&x,t,&none);
+            felt_neg(&x,&x);
+            root(&x,t,&none);
+        }
+    }
+    /* The whole tower of 2-power roots of one and its neighbours. */
+    g.limb[0] = 3;
+    g.limb[1] = g.limb[2] = g.limb[3] = 0;
+    x = one;
+    for (i = 59; i >= 0; --i) {
+        felt_mul(&x,&x,&x);
+        if ((((1UL << 59)+17) >> i) & 1) felt_mul(&x,&x,&g);
+    }
+    for (i = 0; i <= 192; ++i) {
+        root(&x,t,&none);
+        y = felt();
+        felt_mul(&y,&y,&y);
+        felt_mul(&y,&y,&x);
+        root(&y,t,&none);
+        felt_mul(&x,&x,&x);
+    }
+    CHECK(equal(&x,&one,1));
+    CHECK(none > 1300 && none < 2000);
+    x.limb[3] = ~0UL;
+    CHECK(!cvm_field_sqrt_fast(&y,&x,t));
+}
+
+int main(void)
+{
+    CvmCurveTable *t;
+#ifdef CVM_USE_INT128
+    raw_kernel();
+#endif
+    kernel();
+    t = cvm_curve_table_new();
+    CHECK(t);
+    walks(t);
+    roots(t);
+    cvm_curve_table_free(t);
+    cvm_curve_table_free(NULL);
+    puts("ec: kernel bounds, fresh, tabled and generator walks, 3 x 250 collision bits, replacement and roots passed");
+    return 0;
+}

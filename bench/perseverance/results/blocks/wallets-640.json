@@ -1,0 +1,341 @@
+{
+  "seed": 218,
+  "mode": "unique",
+  "payments": 640,
+  "samples": 11,
+  "asset": "OpenZeppelin",
+  "cache_entries": 512,
+  "peer": {
+    "engine": "perseverance",
+    "loop": "run_until_pc",
+    "pedersen_budget": 65536
+  },
+  "Rust": {
+    "wall_ns": [
+      58423845,
+      58186171,
+      69075162,
+      57507349,
+      63600334,
+      58114264,
+      58830197,
+      58796851,
+      59672145,
+      60628370,
+      59029244
+    ],
+    "process_ns": [
+      58567728,
+      58341067,
+      69237680,
+      57614610,
+      63749346,
+      58270236,
+      58986231,
+      58948393,
+      59812801,
+      60780741,
+      59179686
+    ]
+  },
+  "Rust_with_load": {
+    "wall_ns": [
+      58928683,
+      58691134,
+      69584032,
+      57978845,
+      64118959,
+      58621972,
+      59327020,
+      59350926,
+      60215620,
+      61150748,
+      59526004
+    ],
+    "process_ns": [
+      58929107,
+      58691663,
+      69584576,
+      57945773,
+      64119474,
+      58622490,
+      59327599,
+      59351395,
+      60208953,
+      61151074,
+      59526535
+    ]
+  },
+  "C": {
+    "wall_ns": [
+      14264600,
+      14745177,
+      17049671,
+      14250920,
+      14713461,
+      14422392,
+      14017006,
+      14300032,
+      14122881,
+      14660473,
+      15077847
+    ],
+    "process_ns": [
+      14259541,
+      14740647,
+      16147823,
+      14245069,
+      14707357,
+      14414401,
+      14010589,
+      14293531,
+      14105241,
+      14655800,
+      15058751
+    ]
+  },
+  "C_fresh": {
+    "wall_ns": [
+      14122761,
+      14419387,
+      14123682,
+      14142950,
+      14855070,
+      14424605,
+      14145234,
+      16405443,
+      14359389,
+      18472147,
+      13917348
+    ],
+    "process_ns": [
+      14117379,
+      14413850,
+      14119331,
+      14136898,
+      14848958,
+      14418927,
+      14140192,
+      16386957,
+      14353440,
+      18467525,
+      13912463
+    ]
+  },
+  "C_public_selector": {
+    "wall_ns": [
+      11095131,
+      11085408,
+      11220947,
+      10980502,
+      11431027,
+      11130805,
+      11271541,
+      11451056,
+      11758979,
+      10966902,
+      11161138
+    ],
+    "process_ns": [
+      11090983,
+      11079435,
+      11215878,
+      10975942,
+      11406342,
+      11124753,
+      11265512,
+      11445841,
+      11753829,
+      10960608,
+      11155609
+    ]
+  },
+  "batches": [
+    {
+      "rust_cache": {
+        "bytes": 57344,
+        "entries": 512,
+        "hits": 1280,
+        "misses": 1280,
+        "replacements": 808
+      },
+      "steps": 249600,
+      "wallets": 1280,
+      "digest": "98355cbe2ef8ff43c4885068d9b5be7a65e90cac97ebdd4a3d9a69cf719fbf74",
+      "cache_hits_misses": [
+        3834,
+        1286
+      ]
+    },
+    {
+      "rust_cache": {
+        "bytes": 57344,
+        "entries": 512,
+        "hits": 1280,
+        "misses": 1280,
+        "replacements": 807
+      },
+      "steps": 249600,
+      "wallets": 1280,
+      "digest": "4e23b0639fa94771121afb152328115d3388e0faa338fa6e6925cfd9ce7461e3",
+      "cache_hits_misses": [
+        3836,
+        1284
+      ]
+    },
+    {
+      "rust_cache": {
+        "bytes": 57344,
+        "entries": 512,
+        "hits": 1280,
+        "misses": 1280,
+        "replacements": 811
+      },
+      "steps": 249600,
+      "wallets": 1280,
+      "digest": "0eaeffd894851e9fdb7c35d40bdf1b6fc46c005259c0ad10e348ec2a08bf9a9b",
+      "cache_hits_misses": [
+        3838,
+        1282
+      ]
+    },
+    {
+      "rust_cache": {
+        "bytes": 57344,
+        "entries": 512,
+        "hits": 1280,
+        "misses": 1280,
+        "replacements": 815
+      },
+      "steps": 249600,
+      "wallets": 1280,
+      "digest": "42d3cfd838b88fb8b45125b44fe7c26aca8bc2c04fdd4cdf72684b8b44fe0e47",
+      "cache_hits_misses": [
+        3836,
+        1284
+      ]
+    },
+    {
+      "rust_cache": {
+        "bytes": 57344,
+        "entries": 512,
+        "hits": 1280,
+        "misses": 1280,
+        "replacements": 807
+      },
+      "steps": 249600,
+      "wallets": 1280,
+      "digest": "52da83fd0198a20e7402166991e4485746891fff6dbc27ba7b33365c50c479bc",
+      "cache_hits_misses": [
+        3838,
+        1282
+      ]
+    },
+    {
+      "rust_cache": {
+        "bytes": 57344,
+        "entries": 512,
+        "hits": 1280,
+        "misses": 1280,
+        "replacements": 811
+      },
+      "steps": 249600,
+      "wallets": 1280,
+      "digest": "dfa323c2860fdab8b18ab14a0c1e13e4eeb83b1b4e581907d725be9b523fa270",
+      "cache_hits_misses": [
+        3836,
+        1284
+      ]
+    },
+    {
+      "rust_cache": {
+        "bytes": 57344,
+        "entries": 512,
+        "hits": 1280,
+        "misses": 1280,
+        "replacements": 810
+      },
+      "steps": 249600,
+      "wallets": 1280,
+      "digest": "b5b947bef60d6a9cfae024f9653ccbbb75d3ec00a715585098e35d2d615eebf8",
+      "cache_hits_misses": [
+        3838,
+        1282
+      ]
+    },
+    {
+      "rust_cache": {
+        "bytes": 57344,
+        "entries": 512,
+        "hits": 1280,
+        "misses": 1280,
+        "replacements": 808
+      },
+      "steps": 249600,
+      "wallets": 1280,
+      "digest": "1fba9e915b1eedbcc9c9b7c2171171d7c43d5033fbcfa968521c05af541e6319",
+      "cache_hits_misses": [
+        3836,
+        1284
+      ]
+    },
+    {
+      "rust_cache": {
+        "bytes": 57344,
+        "entries": 512,
+        "hits": 1280,
+        "misses": 1280,
+        "replacements": 815
+      },
+      "steps": 249600,
+      "wallets": 1280,
+      "digest": "db1910758df593150540d54fddb5969031e5189806fb1d06fb579769b9125856",
+      "cache_hits_misses": [
+        3838,
+        1282
+      ]
+    },
+    {
+      "rust_cache": {
+        "bytes": 57344,
+        "entries": 512,
+        "hits": 1280,
+        "misses": 1280,
+        "replacements": 796
+      },
+      "steps": 249600,
+      "wallets": 1280,
+      "digest": "487130ac27080427a85d1f09ab8f6c59d75d897c7c869bf51dca0ccc64629135",
+      "cache_hits_misses": [
+        3838,
+        1282
+      ]
+    },
+    {
+      "rust_cache": {
+        "bytes": 57344,
+        "entries": 512,
+        "hits": 1280,
+        "misses": 1280,
+        "replacements": 810
+      },
+      "steps": 249600,
+      "wallets": 1280,
+      "digest": "0a972307bd26ed133c13aed4122a7694166b8e9ecd563fe6e2b3a376b2539b19",
+      "cache_hits_misses": [
+        3839,
+        1281
+      ]
+    }
+  ],
+  "table_setup": {
+    "C": {
+      "process_ns": 9568296,
+      "wall_ns": 9573080
+    },
+    "C_public_selector": {
+      "process_ns": 9879489,
+      "wall_ns": 9880453
+    }
+  }
+}

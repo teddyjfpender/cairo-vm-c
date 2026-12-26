@@ -1,0 +1,177 @@
+#include <stdlib.h>
+#include <string.h>
+#include "internal.h"
+#include "pedersen.h"
+
+/* Small result cache with eight adjacent probes. The index is only a prediction.
+ * On a hit compare *both full canonical inputs* before returning. */
+typedef struct {
+    CvmWord generation;
+    Felt pair[2];
+    Felt output;
+} Entry;
+
+typedef struct {
+    Felt key;
+    CvmPoint point;
+    CvmWord generation;
+} Part;
+
+struct CvmCache {
+    Part *parts;
+    CvmWord generation;
+    size_t part_mask;
+    size_t part_hits[2];
+    size_t mask, hits, misses;
+    Entry *entries;
+};
+
+CvmCache *cvm_cache_new(size_t n)
+{
+    CvmCache *cache;
+    if (!n || (n & (n-1)) || n > (size_t)-1/sizeof(Entry)) return NULL;
+    cache = calloc(1,sizeof *cache);
+    if (!cache) return NULL;
+    cache->generation = 1;
+    cache->mask = n-1;
+    cache->entries = calloc(n,sizeof(Entry));
+    if (!cache->entries) {
+        free(cache);
+        return NULL;
+    }
+    return cache;
+}
+
+void cvm_cache_free(CvmCache *cache)
+{
+    if (cache) {
+        free(cache->entries);
+        free(cache->parts);
+    }
+    free(cache);
+}
+
+void cvm_cache_clear(CvmCache *cache)
+{
+    /* Logically invalidate both tables in constant time. Zero marks
+     * an empty slot. A wraparound clears any old generation tags. */
+    if (!++cache->generation) {
+        memset(cache->entries,0,(cache->mask+1)*sizeof(Entry));
+        if (cache->parts)
+            memset(cache->parts,0,2*(cache->part_mask+1)*sizeof(Part));
+        cache->generation = 1;
+    }
+    cache->hits = cache->misses = 0;
+    cache->part_hits[0] = cache->part_hits[1] = 0;
+}
+
+void cvm_use_cache(Cvm *v, CvmCache *cache)
+{
+    v->cache = cache;
+}
+
+void cvm_cache_stats(const CvmCache *cache, size_t *hits, size_t *misses)
+{
+    *hits = cache->hits;
+    *misses = cache->misses;
+}
+
+CvmError cvm_cache_components(CvmCache *cache, size_t n)
+{
+    if (!cache || cache->parts) return CVM_HINT;
+    if (!n || (n & (n-1)) || n > (size_t)-1/(2*sizeof(Part))) return CVM_LIMIT;
+    cache->parts = calloc(2*n,sizeof(Part));
+    if (!cache->parts) return CVM_LIMIT;
+    cache->part_mask = n-1;
+    return CVM_OK;
+}
+
+/* Keep the side in the table selection, so equal x values in different
+ * roles never collide. A slot prediction alone never validates a point. */
+static const CvmPoint *lookup_part(CvmCache *cache, const Felt *x, int side,
+                                   const CvmPedersenTable *table)
+{
+    Part *entries, *p;
+    CvmWord k;
+    size_t j, slot, mask;
+
+    mask = cache->part_mask;
+    entries = cache->parts + side*(mask+1);
+    k = x->limb[0] ^ x->limb[1] ^ x->limb[2] ^ x->limb[3];
+    k *= 0x9e3779b97f4a7c15UL;
+    slot = (k ^ (k >> 32)) & mask;
+    for (j = 0; j < 4 && j <= mask; ++j) {
+        p = entries + ((slot+j) & mask);
+        if (p->generation != cache->generation) {
+            slot = (slot+j) & mask;
+            break;
+        }
+        if (!memcmp(&p->key,x,sizeof *x)) {
+            ++cache->part_hits[side];
+            return &p->point;
+        }
+    }
+    p = entries + slot;
+    cvm_pedersen_part(&p->point,x,side,table);
+    p->key = *x;
+    p->generation = cache->generation;
+    return &p->point;
+}
+
+void cvm_cache_component_hits(const CvmCache *cache, size_t *left, size_t *right)
+{
+    *left = cache->part_hits[0];
+    *right = cache->part_hits[1];
+}
+
+int cvm_hash_pair(const Cvm *v, Felt *out, const Felt in[2])
+{
+    CvmCache *cache;
+    Entry *e;
+    CvmWord k;
+    size_t j, slot;
+    int i;
+    Felt result;
+    const CvmPoint *a, *b;
+    cache = v->cache;
+    if (!cache)
+        return cvm_pedersen_memo(out,in,v->table,&v->pairs->prefix);
+    k = 0;
+    for (i = 0; i < 4; ++i) {
+        k ^= in[0].limb[i];
+        k = (k << 19) | (k >> 45);
+        k += in[1].limb[i];
+        k *= 0x9e3779b97f4a7c15UL;
+    }
+    slot = (k ^ (k >> 32)) & cache->mask;
+    for (j = 0; j < 8 && j <= cache->mask; ++j) {
+        e = cache->entries + ((slot+j) & cache->mask);
+        if (e->generation != cache->generation) {
+            slot = (slot+j) & cache->mask;
+            break;
+        }
+        if (!memcmp(e->pair,in,sizeof e->pair)) {
+            ++cache->hits;
+            *out = e->output;
+            return 1;
+        }
+    }
+    e = cache->entries + slot;
+    ++cache->misses;
+    if (cache->parts && v->table) {
+        if (!felt_valid(in) || !felt_valid(in+1)) return 0;
+        a = lookup_part(cache,in,0,v->table);
+        b = lookup_part(cache,in+1,1,v->table);
+        cvm_pedersen_combine(&result,a,b);
+    } else {
+        /* A miss need not discard the frame-local prefix optimization.
+         * Distinct addresses under the same public selector can reuse
+         * the left contribution. cvm_reset invalidates that prefix. */
+        if (!cvm_pedersen_memo(&result,in,v->table,&v->pairs->prefix))
+            return 0;
+    }
+    memcpy(e->pair,in,sizeof e->pair);
+    e->output = *out = result;
+    e->generation = cache->generation;
+    return 1;
+}

@@ -1,0 +1,5 @@
+  {"case":"fresh","unit":"ns/call","c_reference":121663,"c_tables":63204,"c_tables_p95":66914,"perseverance":104231,"perseverance_p95":110081,"reference_over_tables":1.94,"perseverance_over_tables":1.65}
+  {"case":"generator","unit":"ns/call","c_reference":124209,"c_tables":18850,"c_tables_p95":19819,"perseverance":25085,"perseverance_p95":26505,"reference_over_tables":6.53,"perseverance_over_tables":1.33}
+  {"case":"known_key","unit":"ns/call","c_reference":124090,"c_tables":24660,"c_tables_p95":25689,"perseverance":33635,"perseverance_p95":34971,"reference_over_tables":5.05,"perseverance_over_tables":1.37}
+  {"case":"sqrt_residue","unit":"ns/call","c_reference":53087,"c_tables":7324,"c_tables_p95":7561,"perseverance":17820,"perseverance_p95":18434,"reference_over_tables":7.22,"perseverance_over_tables":2.43}
+  {"case":"sqrt_nonresidue","unit":"ns/call","c_reference":59741,"c_tables":10038,"c_tables_p95":10280,"perseverance":25254,"perseverance_p95":25996,"reference_over_tables":6.05,"perseverance_over_tables":2.51}

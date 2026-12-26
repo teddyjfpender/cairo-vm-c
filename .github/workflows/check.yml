@@ -1,0 +1,26 @@
+name: check
+on:
+  push:
+    branches: [main]
+  pull_request:
+permissions:
+  contents: read
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        cc: [gcc, clang]
+    steps:
+      - uses: actions/checkout@v4
+      - run: make -j4 CC=${{ matrix.cc }} all cli example
+      - run: make CC=${{ matrix.cc }} check
+      - run: make CC=${{ matrix.cc }} check-heap
+      - run: make check-results
+      - run: make CC=${{ matrix.cc }} check-bindings
+      - run: make CC=${{ matrix.cc }} sanitize

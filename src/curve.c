@@ -1,0 +1,848 @@
+/* Public VM operations on the curve of CairoVM.Builtin.Pedersen.
+   (X,Y,Z) represents (X/Z^2,Y/Z^3). Z=0 denotes infinity. */
+#include <stdlib.h>
+#include <string.h>
+#include "curve.h"
+#include "pedersen.h"
+#include "curve_constants.h"
+#include "jacobian.h"
+
+typedef CvmPoint Point;
+
+static const Felt zero = {{0, 0, 0, 0}};
+static const Felt one = {{1, 0, 0, 0}};
+
+static int is_zero(const Felt *a)
+{
+    return !(a->limb[0] | a->limb[1] | a->limb[2] | a->limb[3]);
+}
+
+static int is_one(const Felt *a)
+{
+    return a->limb[0] == 1 && !(a->limb[1] | a->limb[2] | a->limb[3]);
+}
+
+static int on_curve(const Felt in[2])
+{
+    Felt a, b;
+
+    felt_mul(&a, in, in);
+    felt_add(&a, &a, &one);
+    felt_mul(&a, &a, in);
+    felt_add(&a, &a, &beta);
+    felt_mul(&b, in+1, in+1);
+    felt_sub(&a, &a, &b);
+    return is_zero(&a);
+}
+
+int cvm_on_curve(const Felt xy[2])
+{
+    return felt_valid(xy) && felt_valid(xy+1) && on_curve(xy);
+}
+
+static void load(Point *p, const Felt in[2])
+{
+    p->x = in[0];
+    p->y = in[1];
+    p->z = one;
+}
+
+static int affine(const Point *p, Felt *x, Felt *y)
+{
+    Felt iz, iz2;
+
+    if (!y) {
+        felt_mul(&iz2, &p->z, &p->z);
+        return felt_div(x, &p->x, &iz2);
+    }
+    if (!felt_div(&iz, &one, &p->z))
+        return 0;
+    felt_mul(&iz2, &iz, &iz);
+    felt_mul(x, &p->x, &iz2);
+    felt_mul(&iz2, &iz2, &iz);
+    felt_mul(y, &p->y, &iz2);
+    return 1;
+}
+
+static void twice_z(Point *p, const Felt *z2)
+{
+    Felt s, m, t, y2;
+
+    if (is_zero(&p->z))
+        return;
+    /* s = 4*x*y^2, m = 3*x^2 + z^4. */
+    felt_mul(&y2, &p->y, &p->y);
+    felt_mul(&s, &p->x, &y2);
+    felt_add(&s, &s, &s);
+    felt_add(&s, &s, &s);
+    felt_mul(&t, &p->x, &p->x);
+    felt_add(&m, &t, &t);
+    felt_add(&m, &m, &t);
+    if (z2)
+        felt_mul(&t, z2, z2);
+    else {
+        felt_mul(&t, &p->z, &p->z);
+        felt_mul(&t, &t, &t);
+    }
+    felt_add(&m, &m, &t);
+    /* (m^2 - 2*s, m*(s - x') - 8*y^4, 2*y*z). */
+    felt_mul(&p->z, &p->y, &p->z);
+    felt_add(&p->z, &p->z, &p->z);
+    felt_mul(&p->x, &m, &m);
+    felt_add(&t, &s, &s);
+    felt_sub(&p->x, &p->x, &t);
+    felt_sub(&s, &s, &p->x);
+    felt_mul(&p->y, &m, &s);
+    felt_mul(&t, &y2, &y2);
+    felt_add(&t, &t, &t);
+    felt_add(&t, &t, &t);
+    felt_add(&t, &t, &t);
+    felt_sub(&p->y, &p->y, &t);
+}
+
+static void twice(Point *p)
+{
+    twice_z(p, NULL);
+}
+
+/* EC_OP supplies checked[0] = p.z^2 and receives checked[1] = q.z^2.
+   It compares affine x even on zero bits. Other callers pass NULL and
+   use the total group law. */
+static int accumulate(Point *p, const Point *q, Felt checked[2], int bit)
+{
+    Felt zz1, zz2, u1, u2, h, s1, s2, d, hh, hhh, v, t;
+    int mixed;
+
+    if (is_zero(&p->z) || is_zero(&q->z)) {
+        if (checked)
+            return 0;
+        if (is_zero(&p->z))
+            *p = *q;
+        return 1;
+    }
+    mixed = is_one(&q->z);
+    if (checked)
+        zz1 = checked[0];
+    else
+        felt_mul(&zz1, &p->z, &p->z);
+    felt_mul(&u2, &q->x, &zz1);
+    if (mixed) {
+        u1 = p->x;
+        if (checked)
+            checked[1] = one;
+    } else {
+        felt_mul(&zz2, &q->z, &q->z);
+        if (checked)
+            checked[1] = zz2;
+        felt_mul(&u1, &p->x, &zz2);
+    }
+    felt_sub(&h, &u2, &u1);
+    if (checked && is_zero(&h))
+        return 0;
+    if (!bit)
+        return 1;
+    felt_mul(&s2, &q->y, &zz1);
+    felt_mul(&s2, &s2, &p->z);
+    if (mixed)
+        s1 = p->y;
+    else {
+        felt_mul(&s1, &p->y, &zz2);
+        felt_mul(&s1, &s1, &q->z);
+    }
+    felt_sub(&d, &s2, &s1);
+    if (is_zero(&h)) {
+        if (is_zero(&d))
+            twice(p);
+        else
+            p->z = zero;
+        return 1;
+    }
+    /* Common denominator z' = z1*z2*h. */
+    felt_mul(&hh, &h, &h);
+    felt_mul(&hhh, &hh, &h);
+    felt_mul(&v, &u1, &hh);
+    felt_mul(&p->x, &d, &d);
+    felt_sub(&p->x, &p->x, &hhh);
+    felt_add(&t, &v, &v);
+    felt_sub(&p->x, &p->x, &t);
+    felt_sub(&t, &v, &p->x);
+    felt_mul(&p->y, &d, &t);
+    felt_mul(&t, &s1, &hhh);
+    felt_sub(&p->y, &p->y, &t);
+    felt_mul(&p->z, &p->z, &h);
+    if (!mixed)
+        felt_mul(&p->z, &p->z, &q->z);
+    return 1;
+}
+
+static int bit(const Felt *a, int i)
+{
+    return (int)((a->limb[i / 64] >> (i % 64)) & 1);
+}
+
+int cvm_ec_op(Felt out[2], const Felt in[5])
+{
+    Point p, q;
+    Felt z2[2];
+    int i, n, add;
+
+    for (i = 0; i < 5; ++i)
+        if (!felt_valid(in + i))
+            return 0;
+    if (!on_curve(in) || !on_curve(in + 2))
+        return 0;
+    load(&p, in);
+    load(&q, in + 2);
+    n = 252;
+    while (n && !bit(&in[4], n - 1))
+        --n;
+    /* p starts in affine form. Its denominator changes only on set
+       bits. The square used to check q is also needed by doubling. */
+    z2[0] = one;
+    for (i = 0; i < n; ++i) {
+        add = bit(&in[4], i);
+        if (!accumulate(&p, &q, z2, add))
+            return 0;
+        if (i + 1 < n) {
+            if (add)
+                felt_mul(z2, &p.z, &p.z);
+            twice_z(&q, z2+1);
+        }
+    }
+    return affine(&p, out, out + 1);
+}
+
+static void add_base(Point *sum, int index)
+{
+    Point q;
+
+    load(&q, bases[index]);
+    accumulate(sum, &q, NULL, 1);
+}
+
+int cvm_pedersen(Felt *out, const Felt in[2])
+{
+    Point sum;
+    int i;
+
+    if (!felt_valid(in) || !felt_valid(in + 1))
+        return 0;
+    /* Joint Horner evaluation of four scalars. Their respective bits
+       come from the low 248 and high 4 bits of each input. */
+    sum.z = zero;
+    for (i = 247; i >= 0; --i) {
+        twice(&sum);
+        if (bit(in, i))
+            add_base(&sum, 1);
+        if (bit(in + 1, i))
+            add_base(&sum, 3);
+        if (i < 4) {
+            if (bit(in, i + 248))
+                add_base(&sum, 2);
+            if (bit(in + 1, i + 248))
+                add_base(&sum, 4);
+        }
+    }
+    add_base(&sum, 0);
+    if (!affine(&sum, out, 0))
+        *out = zero;
+    return 1;
+}
+
+/* Table size versus throughput. Split only the low 248 bits into
+   windows. The remaining four bits select a different base. */
+#ifndef CVM_PEDERSEN_BITS
+#define CVM_PEDERSEN_BITS 11
+#endif
+#if CVM_PEDERSEN_BITS < 8 || CVM_PEDERSEN_BITS > 14
+#error "CVM_PEDERSEN_BITS must be between 8 and 14"
+#endif
+#define FULL_ROWS (248 / CVM_PEDERSEN_BITS)
+#define RADIX (1 << CVM_PEDERSEN_BITS)
+#define ROW_LEN (RADIX / 2)
+#define TAIL_LEN (1 << (248 % CVM_PEDERSEN_BITS))
+
+typedef struct { Felt xy[2]; } Entry;
+
+/* Window entries are residues of residue.h in builds with 128-bit products. */
+static void entry(Point *q, const Felt xy[2])
+{
+#ifdef CVM_USE_INT128
+    fe_out(&q->x, xy);
+    fe_out(&q->y, xy+1);
+    q->z = one;
+#else
+    load(q, xy);
+#endif
+}
+
+struct CvmPedersenTable {
+    Entry low[2][FULL_ROWS*ROW_LEN + TAIL_LEN];
+    Point high[9][9], right[9];
+    Felt key;
+    Point selected[9];
+    int prepared;
+};
+
+/* Start with D = P and the first multiple P. In each stage add
+   D = m*P to the first m entries, producing exactly the next m.
+   The last pair is a doubling. For all other pairs the two x
+   coordinates differ. Use the unfilled half of the row as scratch
+   to share a single field inversion across the m denominators.
+   count is a power of two. After a full row the next base is
+   2*count*P = RADIX*P. The tail needs no next base. */
+static int prepare_row(Entry *row, int count, Point *base, int advance)
+{
+    const Felt *d, *a;
+    Felt *dst;
+    Felt product, inv, slope, tmp;
+    int m, i;
+
+    row[0].xy[0] = base->x;
+    row[0].xy[1] = base->y;
+    for (m = 1; m < count; m *= 2) {
+        d = row[m-1].xy;
+        product = one;
+        for (i = 0; i < m; ++i) {
+            dst = row[m+i].xy;
+            if (i == m-1)
+                felt_add(dst, d+1, d+1);
+            else
+                felt_sub(dst, d, row[i].xy);
+            dst[1] = product;
+            felt_mul(&product, &product, dst);
+        }
+        /* Fail closed on a zero denominator. */
+        if (!felt_div(&product, &one, &product))
+            return 0;
+        while (i > 0) {
+            --i;
+            a = row[i].xy;
+            dst = row[m+i].xy;
+            felt_mul(&inv, &product, dst+1);
+            felt_mul(&product, &product, dst);
+            if (i == m-1) {
+                felt_mul(&tmp, d, d);
+                felt_add(&slope, &tmp, &tmp);
+                felt_add(&slope, &slope, &tmp);
+                felt_add(&slope, &slope, &one);
+            } else
+                felt_sub(&slope, d+1, a+1);
+            felt_mul(&slope, &slope, &inv);
+            felt_mul(dst, &slope, &slope);
+            felt_sub(dst, dst, d);
+            felt_sub(dst, dst, a);
+            felt_sub(&tmp, a, dst);
+            felt_mul(dst+1, &slope, &tmp);
+            felt_sub(dst+1, dst+1, a+1);
+        }
+    }
+    if (advance) {
+        load(base, row[count-1].xy);
+        twice(base);
+        if (!affine(base, &base->x, &base->y))
+            return 0;
+        base->z = one;
+    }
+    return 1;
+}
+
+CvmPedersenTable *cvm_pedersen_table_new(void)
+{
+    CvmPedersenTable *table;
+    Point base, p, q, r;
+    int j, i;
+
+    table = malloc(sizeof *table);
+    if (!table)
+        return NULL;
+    table->prepared = 0;
+    for (j = 0; j < 2; ++j) {
+        load(&base, bases[2*j + 1]);
+        for (i = 0; i < FULL_ROWS; ++i)
+            if (!prepare_row(table->low[j] + i*ROW_LEN, ROW_LEN, &base, 1))
+                goto failed;
+        if (!prepare_row(table->low[j] + FULL_ROWS*ROW_LEN,
+                         TAIL_LEN, &base, 0))
+            goto failed;
+    }
+
+    /* For canonical inputs the upper four-bit scalars are in 0..8.
+       Fold both into the shift point, once. */
+    load(&base, bases[0]);
+    load(&q, bases[2]);
+    load(&r, bases[4]);
+    p.x = p.y = p.z = zero;
+    for (i = 0; i <= 8; ++i) {
+        table->right[i] = p;
+        accumulate(&p, &r, NULL, 1);
+    }
+    for (i = 0; i <= 8; ++i) {
+        p = base;
+        for (j = 0; j <= 8; ++j) {
+            table->high[i][j] = p;
+            accumulate(&p, &r, NULL, 1);
+        }
+        accumulate(&base, &q, NULL, 1);
+    }
+#ifdef CVM_USE_INT128
+    /* The window entries are kept as residues for windows(). */
+    for (j = 0; j < 2; ++j)
+        for (i = 0; i < FULL_ROWS*ROW_LEN + TAIL_LEN; ++i) {
+            fe_in(table->low[j][i].xy, table->low[j][i].xy);
+            fe_in(table->low[j][i].xy+1, table->low[j][i].xy+1);
+        }
+#endif
+    return table;
+failed:
+    free(table);
+    return NULL;
+}
+
+void cvm_pedersen_table_free(CvmPedersenTable *table)
+{
+    free(table);
+}
+
+static int digit(const Felt *x, int start)
+{
+    int index, shift;
+    unsigned long d;
+
+    index = start / 64;
+    shift = start % 64;
+    d = x->limb[index] >> shift;
+    if (shift + CVM_PEDERSEN_BITS > 64 && index < 3)
+        d |= x->limb[index+1] << (64-shift);
+    return (int)(d & (RADIX-1));
+}
+
+/* Signed radix digits cut the fixed-base table roughly in half.
+   Each original digit plus the incoming carry equals its signed
+   digit plus RADIX times its outgoing carry. Thus the final carry
+   belongs to the base for bit FULL_ROWS*BITS, even when that bit
+   is 248. It must never spill into the independent high base. */
+static void add_windows(Point *p, const Felt *x, int side,
+                        const CvmPedersenTable *table)
+{
+    Point q;
+    int i, d, carry;
+
+    carry = 0;
+    for (i = 0; i < FULL_ROWS; ++i) {
+        d = digit(x, i*CVM_PEDERSEN_BITS) + carry;
+        carry = d > ROW_LEN;
+        if (carry)
+            d = RADIX - d;
+        if (d) {
+            entry(&q, table->low[side][i*ROW_LEN + d-1].xy);
+            if (carry)
+                felt_neg(&q.y, &q.y);
+            accumulate(p, &q, NULL, 1);
+        }
+    }
+    d = (digit(x,FULL_ROWS*CVM_PEDERSEN_BITS) & (TAIL_LEN-1)) + carry;
+    if (d) {
+        entry(&q, table->low[side][FULL_ROWS*ROW_LEN + d-1].xy);
+        accumulate(p, &q, NULL, 1);
+    }
+}
+
+#ifdef CVM_USE_INT128
+/* The same sums as add_windows with residue arithmetic. Return 0 on a
+   shared x, where the caller starts again with the complete formulas. */
+static int windows(Jacobian *p, const Felt *x, int side,
+                   const CvmPedersenTable *table, int finite)
+{
+    static const Fe none = {{0, 0, 0, 0}};
+    const Entry *e;
+    Affine q;
+    Fe h;
+    int offsets[FULL_ROWS+1], i, d, carry, count;
+
+    /* Decode first so independent table reads can overlap the point
+       additions. Each nonzero digit contributes one signed, one-based
+       entry index. The tail includes any carry from the last full row.
+       Only public inputs index this immutable table. */
+    count = 0;
+    carry = 0;
+    for (i = 0; i <= FULL_ROWS; ++i) {
+        d = digit(x, i*CVM_PEDERSEN_BITS);
+        if (i == FULL_ROWS)
+            d &= TAIL_LEN-1;
+        d += carry;
+        carry = i < FULL_ROWS && d > ROW_LEN;
+        if (carry)
+            d = RADIX - d;
+        if (!d)
+            continue;
+        d += i*ROW_LEN;
+        offsets[count++] = carry ? -d : d;
+#if defined(__GNUC__)
+        __builtin_prefetch(table->low[side]+(d-1));
+#endif
+    }
+    for (i = 0; i < count; ++i) {
+        d = offsets[i];
+        carry = d < 0;
+        if (carry)
+            d = -d;
+        e = table->low[side]+(d-1);
+        q.x = e->xy[0];
+        q.y = e->xy[1];
+        if (carry)
+            fe_sub(&q.y, &none, &q.y, 2);
+        /* A right component with high digit zero starts at infinity.
+           Its first nonzero signed digit supplies the entire point. */
+        if (!finite) {
+            jacobian(p, &q);
+            finite = 1;
+            continue;
+        }
+        gap(&h, p, &q);
+        if (fe_zero(&h))
+            return 0;
+        join(p, &q, &h);
+    }
+    return finite;
+}
+
+static int to_residues(Jacobian *r, const Point *p)
+{
+    if (is_zero(&p->z))
+        return 0;
+    fe_in(&r->x, &p->x);
+    fe_in(&r->y, &p->y);
+    fe_in(&r->z, &p->z);
+    fe_sqr(&r->zz, &r->z);
+    return 1;
+}
+
+static void from_residues(Point *r, Jacobian *p)
+{
+    fe_tidy(&p->y);
+    fe_out(&r->x, &p->x);
+    fe_out(&r->y, &p->y);
+    fe_out(&r->z, &p->z);
+}
+#endif
+
+void cvm_pedersen_part(CvmPoint *p, const Felt *x, int side,
+                       const CvmPedersenTable *table)
+{
+    int high;
+#ifdef CVM_USE_INT128
+    Jacobian fast;
+#endif
+
+    if (!side && table->prepared && !memcmp(x, &table->key, sizeof *x)) {
+        *p = table->selected[0];
+        return;
+    }
+    high = (int)(x->limb[3] >> 56);
+    *p = side ? table->right[high] : table->high[high][0];
+#ifdef CVM_USE_INT128
+    /* The component cache stores ordinary coordinates. Convert once
+       per miss, with the complete formulas below for shared x or a
+       zero component. No partially updated point reaches the cache. */
+    if (windows(&fast, x, side, table, to_residues(&fast, p))) {
+        from_residues(p, &fast);
+        return;
+    }
+#endif
+    add_windows(p, x, side, table);
+}
+
+void cvm_pedersen_combine(Felt *out, const CvmPoint *a, const CvmPoint *b)
+{
+    Point p;
+
+    p = *a;
+    accumulate(&p, b, NULL, 1);
+    if (!affine(&p, out, NULL))
+        *out = zero;
+}
+
+/* A class may have a public, fixed storage selector. Precompute its
+   contribution with each possible high digit of the right operand.
+   A different selector always takes the general path. */
+CvmPedersenTable *cvm_pedersen_table_for_prefix(const Felt *left)
+{
+    CvmPedersenTable *table;
+    int i;
+
+    if (!left || !felt_valid(left))
+        return NULL;
+    table = cvm_pedersen_table_new();
+    if (!table)
+        return NULL;
+    table->key = *left;
+    cvm_pedersen_part(table->selected, left, 0, table);
+    for (i = 1; i <= 8; ++i) {
+        table->selected[i] = table->selected[0];
+        accumulate(table->selected+i, table->right+i, NULL, 1);
+    }
+    table->prepared = 1;
+    return table;
+}
+
+int cvm_pedersen_memo(Felt *out, const Felt in[2],
+                      const CvmPedersenTable *table, PedersenPrefix *prefix)
+{
+    Point p, q;
+    int high, delta;
+#ifdef CVM_USE_INT128
+    Jacobian fast;
+#endif
+
+    if (!table)
+        return cvm_pedersen(out, in);
+    if (!felt_valid(in) || !felt_valid(in+1))
+        return 0;
+    high = (int)(in[1].limb[3] >> 56);
+    if (table->prepared && !memcmp(in, &table->key, sizeof *in)) {
+        p = table->selected[high];
+    } else if (prefix && prefix->valid &&
+               !memcmp(in, &prefix->key, sizeof *in)) {
+        /* The stored point already contains prefix->high times the
+           fourth base. Adjust by the signed difference in high digits.
+           The lower 248 bits of the right operand are still processed. */
+        p = prefix->partial;
+        delta = high - prefix->high;
+        if (delta) {
+            q = table->right[delta > 0 ? delta : -delta];
+            if (delta < 0)
+                felt_neg(&q.y, &q.y);
+            accumulate(&p, &q, NULL, 1);
+        }
+    } else {
+        p = table->high[in[0].limb[3] >> 56][high];
+#ifdef CVM_USE_INT128
+        if (!to_residues(&fast, &p) || !windows(&fast, in, 0, table, 1))
+            return cvm_pedersen(out, in);
+        if (prefix)
+            from_residues(&p, &fast);
+        else
+            goto right;
+#else
+        add_windows(&p, in, 0, table);
+#endif
+        if (prefix) {
+            prefix->partial = p;
+            prefix->key = in[0];
+            prefix->high = high;
+            prefix->valid = 1;
+        }
+    }
+#ifdef CVM_USE_INT128
+    if (!to_residues(&fast, &p))
+        return cvm_pedersen(out, in);
+right:
+    if (!windows(&fast, in+1, 1, table, 1))
+        return cvm_pedersen(out, in);
+    /* Both residues are below 2p. The common Montgomery factor
+       cancels in the quotient, so only canonicalization is needed. */
+    fe_unique(&fast.x);
+    fe_unique(&fast.zz);
+    if (!felt_div(out, &fast.x, &fast.zz))
+        *out = zero;
+#else
+    add_windows(&p, in+1, 1, table);
+    if (!affine(&p, out, NULL))
+        *out = zero;
+#endif
+    return 1;
+}
+
+int cvm_pedersen_fast(Felt *out, const Felt in[2], const CvmPedersenTable *table)
+{
+    return cvm_pedersen_memo(out, in, table, NULL);
+}
+
+/* Public signature checks. Parameters from CairoVM.Builtin.Ecdsa. */
+static const Felt order = {{
+    0x1e66a241adc64d2fUL, 0xb781126dcae7b232UL,
+    0xffffffffffffffffUL, 0x0800000000000010UL
+}};
+static const Felt generator[2] = {
+    {{0x3d723d8bc943cfcaUL, 0xdeacfd9b0d1819e0UL,
+      0x7beced415a40f0c7UL, 0x01ef15c18599971bUL}},
+    {{0x2873000c36e8dc1fUL, 0xde53ecd11abe43a3UL,
+      0xb7be4801df46ec62UL, 0x005668060aa49730UL}}
+};
+
+static int cmp(const Felt *a, const Felt *b)
+{
+    int i;
+
+    for (i = 3; i >= 0; --i)
+        if (a->limb[i] != b->limb[i])
+            return a->limb[i] < b->limb[i] ? -1 : 1;
+    return 0;
+}
+
+/* The public key encodes only the x coordinate. */
+static int lift(Point *p, const Felt *x)
+{
+    Felt a;
+
+    felt_mul(&a, x, x);
+    felt_add(&a, &a, &one);
+    felt_mul(&a, &a, x);
+    felt_add(&a, &a, &beta);
+    if (!felt_sqrt(&p->y, &a)) return 0;
+    p->x = *x;
+    p->z = one;
+    return 1;
+}
+
+/* Scalars use group order, which differs from the Cairo field modulus.
+   Every operand here is below order. A sum before reduction fits 253 bits. */
+static void scalar_add(Felt *a, const Felt *b)
+{
+    unsigned long c, d, s;
+    int i;
+
+    c = 0;
+    for (i = 0; i < 4; ++i) {
+        s = a->limb[i] + b->limb[i];
+        d = (s < a->limb[i]) | (s + c < s);
+        a->limb[i] = s + c;
+        c = d;
+    }
+    if (cmp(a, &order) >= 0) {
+        /* The unreduced sum can exceed the field modulus. */
+        c = 0;
+        for (i = 0; i < 4; ++i) {
+            s = a->limb[i] - order.limb[i];
+            d = (a->limb[i] < order.limb[i]) | (s < c);
+            a->limb[i] = s - c;
+            c = d;
+        }
+    }
+}
+
+static void scalar_mul(Felt *res, const Felt *a, const Felt *b)
+{
+    int i;
+
+    *res = zero;
+    for (i = 251; i >= 0; --i) {
+        scalar_add(res, res);
+        if (bit(b, i))
+            scalar_add(res, a);
+    }
+}
+
+static void halve(Felt *x)
+{
+    int i;
+
+    for (i = 0; i < 3; ++i)
+        x->limb[i] = (x->limb[i] >> 1) | (x->limb[i+1] << 63);
+    x->limb[3] >>= 1;
+}
+
+/* Preserve a*s = u (mod order) while dividing the even integer u. */
+static void halve_pair(Felt *u, Felt *a, const Felt *half_order)
+{
+    while (!(u->limb[0] & 1)) {
+        int odd;
+
+        odd = (int)(a->limb[0] & 1);
+        halve(u);
+        halve(a);
+        if (odd)
+            felt_add(a, a, half_order);
+    }
+}
+
+static void scalar_sub(Felt *a, const Felt *b)
+{
+    if (cmp(a, b) >= 0)
+        felt_sub(a, a, b);
+    else {
+        felt_sub(a, b, a);
+        felt_sub(a, &order, a);
+    }
+}
+
+static int inverse(Felt *w, const Felt *s)
+{
+    Felt u, v, x, y, half_order, check;
+    int d;
+
+    u = *s;
+    v = order;
+    x = one;
+    y = zero;
+    half_order = order;
+    halve(&half_order);
+    felt_add(&half_order, &half_order, &one);
+    while (!is_one(&u) && !is_one(&v)) {
+        halve_pair(&u, &x, &half_order);
+        halve_pair(&v, &y, &half_order);
+        d = cmp(&u, &v);
+        if (d == 0)
+            break;
+        if (d > 0) {
+            felt_sub(&u, &u, &v);
+            scalar_sub(&x, &y);
+        } else {
+            felt_sub(&v, &v, &u);
+            scalar_sub(&y, &x);
+        }
+    }
+    *w = is_one(&u) ? x : y;
+    scalar_mul(&check, w, s);
+    return is_one(&check);
+}
+
+static void term(Point *out, const Point *base, const Felt *n, const Felt *w)
+{
+    Felt k;
+    int i;
+
+    scalar_mul(&k, n, w);
+    out->x = out->y = out->z = zero;
+    for (i = 251; i >= 0; --i) {
+        twice(out);
+        if (bit(&k, i))
+            accumulate(out, base, NULL, 1);
+    }
+}
+
+static int x_matches(const Point *p, const Felt *r)
+{
+    Felt t;
+
+    felt_mul(&t, &p->z, &p->z);
+    felt_mul(&t, &t, r);
+    return cmp(&p->x, &t) == 0;
+}
+
+int cvm_ecdsa(const Felt *key, const Felt *msg, const Felt *r, const Felt *s)
+{
+    Point pub, g, a, b, sum;
+    Felt w;
+
+    if (!felt_valid(key) || ((r->limb[3] | s->limb[3] | msg->limb[3]) >> 59)
+        || is_zero(r) || is_zero(s))
+        return 0;
+    if (!lift(&pub, key) || !inverse(&w, s) || is_zero(&w) || (w.limb[3] >> 59))
+        return 0;
+    load(&g, generator);
+    term(&a, &g, msg, &w);
+    term(&b, &pub, r, &w);
+    sum = a;
+    accumulate(&sum, &b, NULL, 1);
+    /* The Lean verifier checks the sum before the difference and rejects
+       an infinite result on either branch that it actually evaluates. */
+    if (is_zero(&sum.z))
+        return 0;
+    if (x_matches(&sum, r))
+        return 1;
+    felt_neg(&b.y, &b.y);
+    accumulate(&a, &b, NULL, 1);
+    return !is_zero(&a.z) && x_matches(&a, r);
+}

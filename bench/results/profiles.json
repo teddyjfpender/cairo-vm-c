@@ -1,0 +1,51 @@
+{
+  "environment": "native/manifest.json",
+  "samples": 20,
+  "training": {
+    "traders": 9,
+    "routes": 8,
+    "alternate": true,
+    "component_cache": 512
+  },
+  "release_source": "a8e87020d275212fec85cd0871f51a7f9699f03c",
+  "rust_use": "-Ctarget-cpu=native -Cprofile-use=<merged profile>",
+  "c_use": "-fprofile-use=<profile directory> -fprofile-partial-training",
+  "profiles": {
+    "pgo-c89.json": {
+      "source": "b1aa0d1022001f1d4c86920b90ae3b304a9533f9",
+      "c_sha256": "afeb4ed741dd807ace136d0d51104aa7a74b13c4535ad59cf3926caef760e05b",
+      "rust_sha256": "76fb044873606693c0453196399a153db7ea03f7e2f9e7c79da5215375f2d94f",
+      "merged_profile_sha256": "376ba4981d4b10ba095a197300dfcafc899437b882363c9d4797bcf119fce216",
+      "flags": [
+        "-Iinclude",
+        "-O3 -march=native -flto=2 -fno-semantic-interposition",
+        "-std=c89 -pedantic-errors -Wall -Wextra -Werror"
+      ],
+      "start": "Sat Dec 26 12:37:10 UTC 2026",
+      "end": "Sat Dec 26 12:37:42 UTC 2026"
+    },
+    "pgo-wide.json": {
+      "source": "4301d579d907d71fdf6532fc4872409edfaf46c2",
+      "c_sha256": "e3017598acdd98b298010e102c235cddf34364a178b7a0772afd5fc7dd386f8c",
+      "rust_sha256": "76fb044873606693c0453196399a153db7ea03f7e2f9e7c79da5215375f2d94f",
+      "merged_profile_sha256": "376ba4981d4b10ba095a197300dfcafc899437b882363c9d4797bcf119fce216",
+      "flags": [
+        "-Iinclude",
+        "-O3 -march=native -flto=2 -fno-semantic-interposition -DCVM_USE_INT128",
+        "-std=c89 -pedantic-errors -Wall -Wextra -Werror"
+      ],
+      "start": "Sat Dec 26 12:36:35 UTC 2026",
+      "end": "Sat Dec 26 12:37:00 UTC 2026"
+    }
+  },
+  "sha256": {
+    "archived-ir.json": "0a45eb0f826adb8c3a93aa335f13964aa050a78581c59b25b7662bdca82e462d",
+    "cpu-ir.json": "eeede558a2413a89762f36c40d5d01ae9f0f7f20239dc6a26a4b19320fc29749",
+    "native/manifest.json": "a5bebd91a1f79fb30150730ae489c183fbf2f734b9edfa01fefbeca3da365185",
+    "pgo-c89.json": "09aed96079864ac0fd276b096ceb41dd5bcb31ecfd21ad35067acc57930fdd8c",
+    "pgo-wide.json": "de80255dee31e1f371799df19076973b0baf26608abac51b25e10f07abd8c681",
+    "portable/manifest.json": "5f2f0e78577b76b116eee2c70223135279b1e6236f7b0368f1122a8b4ab7f406",
+    "strict/manifest.json": "b1abeb93e831e5a1162c4ebffe81a169c1d39124d0e3fea9f00b1e22e1ffc708"
+  },
+  "strict_source": "a96d80bd151f9966a8cec2e4d5ae03ee8aca3dc0"
+}

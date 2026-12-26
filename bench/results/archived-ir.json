@@ -1,0 +1,30 @@
+{
+  "steps_by_frame": {
+    "strk": 371,
+    "eth": 371,
+    "fee": 371,
+    "ekubo-read": 221,
+    "ekubo-swap": 7755
+  },
+  "library_sha256": "f28cf0b55f35ed187184c5e52d59c82613598f6c05a6d7f56cd0ef61dd1a2205",
+  "probe_sha256": "459e1a959731b7e6a39b5e4e8e181eb0987e4dbf5e1e6b730ff8b4a0e8979ff5",
+  "valgrind": "valgrind-3.24.0",
+  "assigned": {
+    "symbol": "cvm_run",
+    "ir": 1120620,
+    "steps": 9089,
+    "ir_per_step": 123.29409175926945
+  },
+  "deduction": {
+    "symbol": "cvm_run",
+    "ir": 1924668,
+    "steps": 9089,
+    "ir_per_step": 211.75794916932557
+  },
+  "entry": {
+    "symbol": "cvm_frame",
+    "ir": 12109451,
+    "steps": 9089,
+    "ir_per_step": 1332.3193970733855
+  }
+}
