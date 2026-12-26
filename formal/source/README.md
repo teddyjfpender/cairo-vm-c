@@ -1,20 +1,18 @@
 # What the C source checks establish
 
-`make check-source` invokes the source checkers directly. `make check-assurance`
-also runs the native tests, heap and Rust binding checks, Lean audit, Quint
-traces and bounded symbolic checks. Run from `cairo-vm-c` on Linux LP64.
-The source targets are independent of Lake and of the block fixtures.
+The details behind the [map of the proofs](../README.md), for the checks that read
+the C files. `make check-source` runs all of them on Linux x86-64. Each table names
+its own target. None of them needs the private Lean model.
 
 | Tool tested | Installation | Use |
 | --- | --- | --- |
 | [VeriFast 26.10](https://github.com/verifast/verifast/releases/tag/26.10) | Linux x86-64 archive | Check separation contracts and link definitions |
-| [CBMC 6.11.0](https://github.com/diffblue/cbmc/releases/tag/cbmc-6.11.0) | Ubuntu 22.04 x86-64 release | Compile and check the production functions under symbolic input |
-| Z3 5.5.0 | `z3-solver==5.5.0.0` | Solve portable multiplication queries emitted by CBMC |
+| [CBMC 6.11.0](https://github.com/diffblue/cbmc/releases/tag/cbmc-6.11.0) | Ubuntu 24.04 x86-64 release | Compile and check the production functions under symbolic input |
+| Z3 5.5.0 | `z3_solver-5.5.0.0` wheel | Solve portable multiplication queries emitted by CBMC |
 | Lean 4.23.0-rc2 | [Repository pin](../../lean-toolchain) | Generate the typed hint image and prove arithmetic and execution properties |
 
-The executable names can be overridden with `VERIFAST`, `CBMC`, `Z3` and
-`LEAN`. Keep memory checks serial by default. Set `SOURCE_JOBS` only if
-there is enough memory for multiple transfer formulas.
+`make proof-tools` fetches these versions. The memory checks run one after
+another. `SOURCE_JOBS=2` runs two at a time and needs 1.1 GB for each.
 
 ## How to read a result
 
@@ -22,7 +20,7 @@ there is enough memory for multiple transfer formulas.
 files, a nonempty proof and successful linking. [The CBMC driver](verify_c.py)
 requires successful safety and unwinding checks and the expected assertion
 IDs. The [hint driver](hint.py) additionally asks for witness traces reaching
-29 cover points. [Fast dispatch helpers](fast_hint.py) add 16 reachable
+35 cover points. [Fast dispatch helpers](fast_hint.py) add 16 reachable
 cover points, including both PC 6 backends and partial range prefixes. The [portable driver](portable.py) requires all four named
 result assertions and checks the whole SMT violation formula for each of
 nine partitions. A failed tool invocation is a failure of the gate.
@@ -36,6 +34,10 @@ instead of compiler intrinsics. The ABI, compiler and solver implementations
 are part of the trusted base.
 
 ## Memory
+
+The rows from `cvm_copy_limit` to `cvm_repeat` belong to `make check-source-copy`,
+the others to `make check-source-memory`. The Lean theorems are checked by
+`make check-formal-store`, which needs the private model.
 
 | Source entry | Quantification and observation |
 | --- | --- |
@@ -107,7 +109,7 @@ are trusted. It does not formalize ABI layout, indeterminate padding,
 the C compiler, the full append and dispatch callers or pointer allocation.
 It is specific to the AP[-1] case of this optimization. A bounded C check
 covers the surrounding append guards. The full strict audit is separate
-from the standalone source target.
+from the standalone source target and needs the private model.
 
 ## Dictionaries, calls and hints
 
@@ -122,7 +124,8 @@ from the standalone source target.
 - [Hint checks](../Hints.md) cover a particular 13-word Cairo image,
   the constrained witness, the optimized proposal, PC 6 multiplication
   and the [specialized guards](fast_hint.c) at PCs 0 through 7. Entry to
-  those helpers is by a harness. The outer dispatch is native-tested.
+  those helpers is by a harness. [admit.c](admit.c) proves what these
+  checks assume about an operand of the fast path. The outer dispatch is native-tested.
   Generic fallback and arbitrary Cairo hints are outside the theorem.
 
 For mutation testing the gate automatically rejects seven broken versions

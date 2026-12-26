@@ -142,15 +142,14 @@ CairoSteps accounting, L3 rules, actual delivery, arbitrary syscalls,
 authentication, validation, fees, class replacement, deployment, and
 sequencer or proof-system acceptance are outside the claim.
 
-From `cairo-vm-c/`, the following commands reproduce the call checks.
+## Run it
 
 ```sh
-lean formal/Calls.lean
-verifast -target Linux64 -c -I include -I bench/contracts formal/source/calls_verifast.c
-python3 -B formal/source/calls_mutants.py
-cbmc -Iinclude -Ibench/contracts formal/source/calls_cbmc.c --function nested --unwind 4 --unwinding-assertions --unsigned-overflow-check
-quint run formal/Calls.qnt --backend=typescript --invariant=inv --max-samples=500 --max-steps=24 --seed=0xb
-make build/libcvm.a
-cc -std=c89 -O3 -Iinclude -Ibench/contracts formal/calls.c bench/contracts/routes.c build/libcvm.a -o build/formal-calls
-python3 -B formal/calls.py build/formal-calls
+make check-source-calls   # VeriFast, CBMC and the seven broken versions
+make check-formal-lean    # Calls.lean and Journal.lean, with the other theorems
+make check-quint          # the model, and its paths replayed on the C host
+make verify-quint         # bounded search
 ```
+
+The [Makefile](../Makefile) names the C files under proof once, as `CALL_HOST` and
+`CALL_KERNEL`.

@@ -51,10 +51,8 @@ is made about an honest prover.
 
 ## Source verification
 
-From `cairo-vm-c`, run `python3 -B formal/source/hint.py` with CBMC 6.11.0
-and the repository Lean toolchain on PATH, or set `CBMC` and `LEAN` to
-their executables. The [driver](source/hint.py) generates a fresh image
-header in a temporary directory. It uses the x86-64 LP64 model and
+`make check-source-hints` runs both drivers of this section. The
+[first](source/hint.py) generates a fresh image header in a temporary directory. It uses the x86-64 LP64 model and
 `-DCVM_PORTABLE_CARRY` to select the portable
 carry and borrow code. CBMC does not implement the compiler-specific
 `__builtin_addcl` and `__builtin_subcl` alternatives. The driver requires
@@ -62,8 +60,16 @@ all assertions, including safety and unwinding assertions, to succeed.
 The second run requires every explicit cover point to be reachable,
 including successful proposals, overflow guards and hostile inputs.
 The loop limits 14 and 34 cover fixed-size arrays and limb loops.
-The two explicit domain restrictions are the segment allocation bound
-for `slot_guard` and the arithmetic cases for `proposal` below.
+
+Three assumptions limit the inputs:
+
+- `slot_guard` assumes the segment size that `cvm_new` enforces.
+- `slot_guard` and `input_guard` assume that an operand was checked when the
+  hint table was built. The handler no longer checks it at run time.
+  `admission` proves this of `prepare_direct`, for every hint a caller can
+  pass. [cpu.c](../src/cpu.c) calls the handler with the tag of the same row.
+- `proposal` leaves out divisors that need general long division. A caller
+  can pass them, so that case is **not** covered here, only by the tests.
 
 The [harness](source/hint.c) compiles the same [inline handler](../src/quick.h)
 and [arithmetic](../src/hint_word.h) used by the VM. An observer records
@@ -73,6 +79,8 @@ to the production implementation. The checks compose at these interfaces.
 | Entry point | Source property |
 |---|---|
 | `decode_image` | For the exact image, `cvm_decode` and `cvm_supported` accept all 11 instructions, consume all 13 words and match every signed offset, flag and immediate against a separate projection of the typed program. |
+| `admission` | [prepare_direct](source/admit.c) grants the fast path only to a dereference with a register selector of 0 or 1 and a 16-bit offset, or to a canonical immediate. The tag names the hint's own operation. |
+| `tagged` | An immediate divisor 2^64 or 2^128 skips the numeric kernel. For every dividend it gets the same quotient and remainder. |
 | `slot_guard` | For all capacities allowed by `cvm_new`, arbitrary register values, selectors and offsets, the combined guard requires AP and FP below 2^63 and matches a signed 128-bit address calculation. |
 | `input_guard`, `alias_guard` | A symbolic expression on a one-cell stack selects exactly a canonical immediate or an available direct felt. Coincident destinations in a valid 5 / 3 call force an atomic fallback. |
 | `arithmetic` | For all pairs of four-limb inputs, the numeric guard is exact. Outputs are zero-extended unsigned division and remainder or the bit slices for divisors 2^64, 2^123 and 2^128. |
@@ -83,9 +91,9 @@ to the production implementation. The checks compose at these interfaces.
 
 ### Fast class runner
 
-`python3 -B formal/source/fast_hint.py` checks the [specialized helpers](source/fast_hint.c)
+The [second driver](source/fast_hint.py) checks the [specialized helpers](source/fast_hint.c)
 in [cpu.c](../src/cpu.c) and [specialize.h](../src/specialize.h). The harness
-uses the same Lean-generated words and calls `cvm_decode` and `cvm_prepare`.
+uses the same Lean-generated words and calls `cvm_decode`, `cvm_prepare` and `cvm_hints`.
 It asserts that the plan selects the expected instruction kinds and the
 two-write span at PC 4. CBMC checks unwinding at 15 and the driver
 separately requires 16 reachable cover points across four runs.
@@ -184,15 +192,9 @@ in `CvmHint.program`. Running Lean exports the words checked by
 `CvmHint.image_exact` directly into the C fixture.
 
 ```sh
-# From cairo-vm-c
-make build/libcvm.a
-lean --run formal/Hints.lean build/hint_image.h
-cc -O3 -std=c89 -pedantic-errors -Wall -Wextra -Werror -Iinclude -Ibuild \
-  formal/hints.c build/libcvm.a -o build/test-hints-formal
-build/test-hints-formal
-quint test formal/Hints.qnt --backend=typescript
-quint run formal/Hints.qnt --backend=typescript --invariant=inv --max-samples=5000 --max-steps=5 --seed=222
-build/test-hints-formal --bench
+make check-formal-lean     # the theorems, the image, and the C tests on it
+make check-quint           # the model
+build/formal-hints --bench
 ```
 
 ## Focused measurement

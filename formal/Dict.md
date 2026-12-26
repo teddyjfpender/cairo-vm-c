@@ -44,17 +44,17 @@ The source checks do not prove the entire VM wrapper, allocation, arbitrary AVL 
 
 Two mutation controls were run on separate scratch copies. Removing the counter increment in `dict_slot` broke its VeriFast postcondition. Returning the raw index difference instead of the difference minus one in `squash` produced a CBMC counterexample to the output assertion in `check_cursor`.
 
-## Reproduction from cairo-vm-c
+## Run it
 
 ```sh
-make all
-python3 -B tests/dict.py
-lean formal/Dict.lean
-verifast -target Linux64 -c -I include -I src formal/source/dict_verifast.c
-CBMC=cbmc python3 -B formal/source/dict.py
-quint typecheck formal/Dict.qnt
-quint test --backend=typescript formal/Dict.qnt
-quint run --backend=typescript --invariant=inv --max-samples=3000 --max-steps=16 --seed=222 formal/Dict.qnt
+make check-source-dict    # VeriFast and CBMC
+make check-formal-lean    # Dict.lean and DictScatter.lean, with the other theorems
+make check-quint          # the model, and the comparison with an independent sort
+```
+
+The speed comparison below was made in the repository where this code was written:
+
+```sh
 git show 145f5e062e90846724f171cc9437d8e52f79c3dd:cairo-vm-c/src/dict.c > build/dict-base.c
 cc -std=c89 -pedantic-errors -Wall -Wextra -Werror -O3 -fPIC -Iinclude -Isrc formal/dict.c build/dict-base.c build/libcvm.a -o build/dict-base
 cc -std=c89 -pedantic-errors -Wall -Wextra -Werror -O3 -fPIC -Iinclude -Isrc formal/dict.c src/dict.c build/libcvm.a -o build/dict-new
