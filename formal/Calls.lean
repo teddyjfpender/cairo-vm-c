@@ -1,6 +1,6 @@
 import Std
 
-/-! The reversible suffix in bench/contracts/routes.c. A slot index denotes
+/-! The undo journal of src/journal.h. A slot index denotes
 one probed bucket. None represents unoccupied. Only the prior state of that
 bucket is saved by each write. The proof assumes successful allocations,
 correct key resolution and well-formed before-images. -/
