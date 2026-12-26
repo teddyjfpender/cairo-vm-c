@@ -1,0 +1,448 @@
+//! What Starknet's own implementation says about the contract in ../src: the
+//! prices of two rule tables, and for each case what the contract is shown and
+//! what it costs. ../../starknet.c reads the output and runs the same cases.
+use blockifier::{
+    blockifier_versioned_constants::{SyscallGasCost, VersionedConstants},
+    bouncer::BouncerConfig,
+    context::{BlockContext, ChainInfo, FeeTokenAddresses, TransactionContext},
+    execution::{
+        call_info::CallInfo,
+        common_hints::ExecutionMode,
+        contract_class::{CompiledClassV1, RunnableCompiledClass},
+        entry_point::{
+            CallEntryPoint, CallType, EntryPointExecutionContext, SierraGasRevertTracker,
+        },
+    },
+    state::{cached_state::CachedState, errors::StateError, state_api::{StateReader, StateResult}},
+    transaction::objects::{
+        CommonAccountFields, CurrentTransactionInfo, DeprecatedTransactionInfo, TransactionInfo,
+    },
+};
+use starknet_api::{
+    abi::abi_utils::selector_from_name,
+    block::{BlockInfo, BlockNumber, BlockTimestamp, StarknetVersion},
+    contract_class::{EntryPointType, SierraVersion},
+    core::{ChainId, ClassHash, CompiledClassHash, ContractAddress, Nonce},
+    data_availability::DataAvailabilityMode,
+    execution_resources::GasAmount,
+    state::StorageKey,
+    transaction::{
+        fields::{
+            AccountDeploymentData, AllResourceBounds, Calldata, Fee, PaymasterData, ProofFacts,
+            ResourceBounds, Tip, TransactionSignature, ValidResourceBounds,
+        },
+        TransactionHash, TransactionVersion,
+    },
+    versioned_constants_logic::VersionedConstantsTrait,
+};
+use starknet_types_core::felt::Felt;
+use std::{collections::HashMap, sync::Arc};
+
+const CLASS: u64 = 0xc1a55;
+const CONTRACT: u64 = 0x100;
+const OTHER: u64 = 0x200;
+/// Accounts of the classes that Starknet shows another transaction.
+const BOUND: u64 = 0x300;
+const DATA_GAS: u64 = 0x400;
+const GAS: u64 = 1_000_000_000;
+
+fn felt(n: impl Into<Felt>) -> Felt {
+    n.into()
+}
+
+fn address(n: impl Into<Felt>) -> ContractAddress {
+    ContractAddress::try_from(n.into()).unwrap()
+}
+
+/// A state with four contracts of the one class, and the hashes of old blocks.
+struct World {
+    classes: HashMap<ClassHash, RunnableCompiledClass>,
+    contracts: HashMap<ContractAddress, ClassHash>,
+}
+
+impl StateReader for World {
+    fn get_storage_at(&self, contract: ContractAddress, key: StorageKey) -> StateResult<Felt> {
+        let blocks = contract == address(1u64);
+        Ok(if blocks { **key + felt(5000u64) } else { Felt::ZERO })
+    }
+    fn get_nonce_at(&self, _: ContractAddress) -> StateResult<Nonce> {
+        Ok(Nonce::default())
+    }
+    fn get_class_hash_at(&self, contract: ContractAddress) -> StateResult<ClassHash> {
+        Ok(self.contracts.get(&contract).copied().unwrap_or_default())
+    }
+    fn get_compiled_class(&self, hash: ClassHash) -> StateResult<RunnableCompiledClass> {
+        self.classes.get(&hash).cloned().ok_or(StateError::UndeclaredClassHash(hash))
+    }
+    fn get_compiled_class_hash(&self, _: ClassHash) -> StateResult<CompiledClassHash> {
+        Ok(CompiledClassHash::default())
+    }
+}
+
+fn world(rules: &VersionedConstants, by_gas: bool) -> World {
+    let casm = std::fs::read_to_string(std::env::args().nth(1).expect("class file")).unwrap();
+    // A class compiled before Sierra 1.7 is metered by steps.
+    let sierra = if by_gas { SierraVersion::new(1, 7, 0) } else { SierraVersion::new(1, 0, 0) };
+    let class = RunnableCompiledClass::V1(
+        CompiledClassV1::try_from_json_string(&casm, sierra).unwrap(),
+    );
+    let hashes = [
+        ClassHash(felt(CLASS)),
+        rules.os_constants.v1_bound_accounts_cairo1[0],
+        rules.os_constants.data_gas_accounts[0],
+    ];
+    World {
+        classes: hashes.iter().map(|h| (*h, class.clone())).collect(),
+        contracts: [(CONTRACT, 0), (OTHER, 0), (BOUND, 1), (DATA_GAS, 2)]
+            .map(|(at, class)| (address(at), hashes[class]))
+            .into(),
+    }
+}
+
+/// The real rules of 0.14.4, and the same with a prime for every price.
+fn rules(primes: bool) -> VersionedConstants {
+    let version = StarknetVersion::V0_14_4;
+    if !primes {
+        return VersionedConstants::get(&version).unwrap().clone();
+    }
+    let mut raw: serde_json::Value =
+        serde_json::from_str(VersionedConstants::json_str(&version).unwrap()).unwrap();
+    let mut prime = (20_000u64..).filter(|n| (2..200).all(|d| n % d != 0));
+    let constants = &mut raw["os_constants"];
+    for name in ["pedersen", "bitwise", "ecop", "poseidon", "add_mod", "mul_mod", "blake"] {
+        constants["builtin_gas_costs"][name] = prime.next().unwrap().into();
+    }
+    let costs = raw["os_resources"]["execute_syscalls"]
+        .as_object()
+        .unwrap()
+        .keys()
+        .map(|name| (name.clone(), prime.next().unwrap().into()))
+        .collect();
+    raw["os_constants"]["syscall_gas_costs"] = serde_json::Value::Object(costs);
+    let file = std::env::temp_dir().join(format!("primes-{}.json", std::process::id()));
+    std::fs::write(&file, raw.to_string()).unwrap();
+    let rules = VersionedConstants::from_path(&file).unwrap();
+    std::fs::remove_file(file).unwrap();
+    rules
+}
+
+fn print_rules(rules: &VersionedConstants) {
+    let costs = &rules.os_constants.gas_costs;
+    let s = &costs.syscalls;
+    let price = |name: &str, cost: &SyscallGasCost, item: u64| {
+        println!("syscall {name} {} {item}", cost.get_syscall_cost(0));
+    };
+    let two = |name: &str, cost: &SyscallGasCost| price(name, cost, cost.linear_syscall_cost());
+    two("CallContract", &s.call_contract);
+    two("Deploy", &s.deploy);
+    two("EmitEvent", &s.emit_event);
+    two("GetBlockHash", &s.get_block_hash);
+    two("GetClassHashAt", &s.get_class_hash_at);
+    two("GetExecutionInfo", &s.get_execution_info);
+    price("Keccak", &s.keccak, s.keccak_round.get_syscall_cost(0));
+    two("LibraryCall", &s.library_call);
+    two("MetaTxV0", &s.meta_tx_v0);
+    two("ReplaceClass", &s.replace_class);
+    two("Secp256k1Add", &s.secp256k1_add);
+    two("Secp256k1GetPointFromX", &s.secp256k1_get_point_from_x);
+    two("Secp256k1GetXy", &s.secp256k1_get_xy);
+    two("Secp256k1Mul", &s.secp256k1_mul);
+    two("Secp256k1New", &s.secp256k1_new);
+    two("Secp256r1Add", &s.secp256r1_add);
+    two("Secp256r1GetPointFromX", &s.secp256r1_get_point_from_x);
+    two("Secp256r1GetXy", &s.secp256r1_get_xy);
+    two("Secp256r1Mul", &s.secp256r1_mul);
+    two("Secp256r1New", &s.secp256r1_new);
+    two("SendMessageToL1", &s.send_message_to_l1);
+    two("Sha256ProcessBlock", &s.sha256_process_block);
+    two("Sha512ProcessBlock", &s.sha512_process_block);
+    two("StorageRead", &s.storage_read);
+    two("StorageWrite", &s.storage_write);
+    let b = &costs.builtins;
+    println!("prepaid {}", costs.base.syscall_base_gas_cost);
+    println!("entry {}", costs.base.entry_point_initial_budget);
+    println!("steps_call_gas {}", costs.base.default_initial_gas_cost);
+    println!("pedersen {}", b.pedersen);
+    println!("bitwise {}", b.bitwise);
+    println!("ec_op {}", b.ecop);
+    println!("poseidon {}", b.poseidon);
+    println!("add_mod {}", b.add_mod);
+    println!("mul_mod {}", b.mul_mod);
+    println!("blake {}", b.blake);
+    println!("max_depth {}", rules.max_recursion_depth);
+    println!("max_event_keys {}", rules.tx_event_limits.max_keys_length);
+    println!("max_event_data {}", rules.tx_event_limits.max_data_length);
+    println!("max_events {}", rules.tx_event_limits.max_n_emitted_events);
+    println!("block_hash_lag {}", rules.os_constants.stored_block_hash_buffer);
+    println!("validate_block_unit {}", rules.get_validate_block_number_rounding());
+    println!("validate_time_unit {}", rules.get_validate_timestamp_rounding());
+    println!("call_execute {}", 1 + u8::from(rules.block_direct_execute_call));
+    println!("validate_deploy {}", 1 + u8::from(rules.disable_deploy_in_validation_mode));
+}
+
+/// Every field has a value of its own, as far as its type allows.
+fn common(version: u64, only_query: bool, account: u64, empty: bool) -> CommonAccountFields {
+    let signature = if empty { vec![] } else { vec![felt(71u64), felt(72u64), felt(73u64)] };
+    CommonAccountFields {
+        transaction_hash: TransactionHash(felt(0x7a5)),
+        version: TransactionVersion(felt(version)),
+        signature: TransactionSignature(Arc::new(signature)),
+        nonce: Nonce(felt(34u64)),
+        sender_address: address(account),
+        only_query,
+    }
+}
+
+fn old(version: u64, only_query: bool, account: u64, empty: bool) -> TransactionInfo {
+    TransactionInfo::Deprecated(DeprecatedTransactionInfo {
+        common_fields: common(version, only_query, account, empty),
+        max_fee: Fee(if empty { 0 } else { 32 }),
+    })
+}
+
+fn new(only_query: bool, account: u64, empty: bool) -> TransactionInfo {
+    let some = |x: &[u64]| if empty { vec![] } else { x.iter().map(|n| felt(*n)).collect() };
+    let bound = |amount: u64, price: u128| ResourceBounds {
+        max_amount: GasAmount(amount),
+        max_price_per_unit: price.into(),
+    };
+    TransactionInfo::Current(CurrentTransactionInfo {
+        common_fields: common(3, only_query, account, empty),
+        // Before Starknet 0.13.4 there was only a bound for L1 gas.
+        resource_bounds: if empty {
+            ValidResourceBounds::L1Gas(bound(50, 60))
+        } else {
+            ValidResourceBounds::AllResources(AllResourceBounds {
+                l1_gas: bound(50, 60),
+                l2_gas: bound(51, 61),
+                l1_data_gas: bound(52, 62),
+            })
+        },
+        tip: Tip(if empty { 0 } else { 35 }),
+        nonce_data_availability_mode: DataAvailabilityMode::L2,
+        fee_data_availability_mode: DataAvailabilityMode::L1,
+        paymaster_data: PaymasterData(some(&[81, 82])),
+        account_deployment_data: AccountDeploymentData(some(&[91, 92, 93, 94])),
+        proof_facts: ProofFacts(Arc::new(some(&[95]))),
+    })
+}
+
+fn print_felts(name: &str, data: &[Felt]) {
+    print!("{name} {}", data.len());
+    for x in data {
+        print!(" {x:#x}");
+    }
+    println!();
+}
+
+/// What the caller of the C VM has to say about this transaction. The classes
+/// that are shown something else get a second one: version 1, or two bounds.
+fn print_tx(tx: &TransactionInfo, chain: Felt, version_one: bool, two_bounds: bool) {
+    let mut version = tx.signed_version().0;
+    if version_one {
+        version -= felt(2u64);
+    }
+    println!("version {version:#x}");
+    println!("account {:#x}", **tx.sender_address());
+    println!("max_fee {:#x}", felt(tx.max_fee_for_execution_info_syscall().0));
+    print_felts("signature", &tx.signature().0);
+    println!("hash {:#x}", tx.transaction_hash().0);
+    println!("chain {chain:#x}");
+    println!("nonce {:#x}", tx.nonce().0);
+    let TransactionInfo::Current(new) = tx else {
+        println!("old");
+        return;
+    };
+    println!("new");
+    let name = |s: &str| Felt::from_bytes_be_slice(s.as_bytes());
+    let bound = |s: &str, b: &ResourceBounds| {
+        [name(s), felt(b.max_amount.0), felt(b.max_price_per_unit.0)]
+    };
+    let bounds = match &new.resource_bounds {
+        ValidResourceBounds::L1Gas(b) => {
+            vec![bound("L1_GAS", b), bound("L2_GAS", &ResourceBounds::default())]
+        }
+        ValidResourceBounds::AllResources(b) => vec![
+            bound("L1_GAS", &b.l1_gas),
+            bound("L2_GAS", &b.l2_gas),
+            bound("L1_DATA", &b.l1_data_gas),
+        ],
+    };
+    let shown = if two_bounds { 2 } else { bounds.len() };
+    print_felts("bounds", &bounds[..shown].concat());
+    println!("tip {:#x}", felt(new.tip.0));
+    print_felts("paymaster", &new.paymaster_data.0);
+    println!("nonce_da_mode {:#x}", Felt::from(new.nonce_data_availability_mode));
+    println!("fee_da_mode {:#x}", Felt::from(new.fee_data_availability_mode));
+    print_felts("deployment", &new.account_deployment_data.0);
+    print_felts("proof_facts", &new.proof_facts.0);
+}
+
+struct Case<'a> {
+    name: &'a str,
+    tx: TransactionInfo,
+    validate: bool,
+    handler: bool,
+    contract: u64,
+    entry: &'a str,
+    data: Vec<Felt>,
+}
+
+fn run(case: &Case, rules: &VersionedConstants, block: &BlockInfo, by_gas: bool) -> CallInfo {
+    let chain = ChainInfo {
+        chain_id: ChainId::Other("SN_TEST".into()),
+        fee_token_addresses: FeeTokenAddresses {
+            strk_fee_token_address: address(2u64),
+            eth_fee_token_address: address(3u64),
+        },
+        is_l3: false,
+    };
+    let block = BlockContext::new(block.clone(), chain, rules.clone(), BouncerConfig::max());
+    let tx = TransactionContext { block_context: Arc::new(block), tx_info: case.tx.clone() };
+    let mode = if case.validate { ExecutionMode::Validate } else { ExecutionMode::Execute };
+    let mut gas = if by_gas { GAS } else { rules.infinite_gas_for_vm_mode() };
+    let tracker = SierraGasRevertTracker::new(GasAmount(gas));
+    let mut context = EntryPointExecutionContext::new(Arc::new(tx), mode, false, tracker);
+    let call = CallEntryPoint {
+        class_hash: None,
+        code_address: None,
+        entry_point_type: if case.handler {
+            EntryPointType::L1Handler
+        } else {
+            EntryPointType::External
+        },
+        entry_point_selector: selector_from_name(case.entry),
+        calldata: Calldata(Arc::new(case.data.clone())),
+        storage_address: address(case.contract),
+        caller_address: address(if case.handler { 0 } else { 0x77u64 }),
+        call_type: CallType::Call,
+        initial_gas: gas,
+    };
+    let mut state = CachedState::new(world(rules, by_gas));
+    call.execute(&mut state, &mut context, &mut gas).expect("the call has a result")
+}
+
+fn print_case(case: &Case, rules: &VersionedConstants, block: &BlockInfo) {
+    println!("case {}", case.name);
+    println!("mode {}", 1 + u8::from(case.validate));
+    println!("kind {}", if case.handler { 3 } else { 1 });
+    println!("contract {:#x}", case.contract);
+    println!("caller {:#x}", if case.handler { 0 } else { 0x77 });
+    println!("selector {:#x}", selector_from_name(case.entry).0);
+    print_felts("data", &case.data);
+    let chain = Felt::from_bytes_be_slice(b"SN_TEST");
+    print_tx(&case.tx, chain, false, false);
+    if case.contract >= BOUND && matches!(case.tx, TransactionInfo::Current(_)) {
+        println!("instead");
+        print_tx(&case.tx, chain, case.contract == BOUND, case.contract == DATA_GAS);
+    } else {
+        println!("same");
+    }
+    let info = run(case, rules, block, true);
+    println!("gas {GAS} {}", info.execution.gas_consumed);
+    println!("failed {}", u8::from(info.execution.failed));
+    print_felts("result", &info.execution.retdata.0);
+    // Without what Blockifier adds for the work of the OS in each syscall.
+    let info = run(case, rules, block, false);
+    let mut own = info.resources.vm_resources.clone();
+    for call in info.iter() {
+        own -= &rules.get_additional_os_syscall_resources(&call.syscalls_usage);
+    }
+    let own = own.filter_unused_builtins();
+    println!("steps {} {}", own.n_steps, own.n_memory_holes);
+    println!("builtins {}", own.builtin_instance_counter.len());
+    for (name, count) in &own.builtin_instance_counter {
+        println!("{} {count}", name.to_str());
+    }
+    println!("by_steps {}", u8::from(info.execution.failed));
+    print_felts("result", &info.execution.retdata.0);
+}
+
+fn main() {
+    let block = BlockInfo {
+        block_number: BlockNumber(1234),
+        block_timestamp: BlockTimestamp(1_700_003_599),
+        starknet_version: StarknetVersion::V0_14_4,
+        sequencer_address: address(0x5e9u64),
+        ..Default::default()
+    };
+    let execute = selector_from_name("__execute__").0;
+    let info = selector_from_name("info").0;
+    let mut cases = vec![];
+    let mut add = |name, tx, validate, handler, contract, entry, data: Vec<Felt>| {
+        cases.push(Case { name, tx, validate, handler, contract, entry, data });
+    };
+    let none = || vec![felt(0u64)];
+    // The account sees itself, in every kind of transaction.
+    for (name, tx) in [
+        ("invoke_0", old(0, false, CONTRACT, false)),
+        ("invoke_1", old(1, false, CONTRACT, false)),
+        ("invoke_1_empty", old(1, false, CONTRACT, true)),
+        ("declare_2", old(2, false, CONTRACT, false)),
+        ("invoke_3", new(false, CONTRACT, false)),
+        ("invoke_3_empty", new(false, CONTRACT, true)),
+        ("simulated_0", old(0, true, CONTRACT, false)),
+        ("simulated_1", old(1, true, CONTRACT, false)),
+        ("simulated_3", new(true, CONTRACT, false)),
+    ] {
+        add(name, tx.clone(), true, false, CONTRACT, "__validate__", none());
+        add(name, tx, false, false, CONTRACT, "__execute__", none());
+    }
+    for (name, contract) in [("bound_account", BOUND), ("data_gas_account", DATA_GAS)] {
+        for tx in [new(false, contract, false), new(true, contract, false), old(1, false, contract, false)] {
+            // Version 1 is shown only if the tip is small enough.
+            let tx = match tx {
+                TransactionInfo::Current(mut new) => {
+                    new.tip = Tip(0);
+                    TransactionInfo::Current(new)
+                }
+                old => old,
+            };
+            add(name, tx.clone(), true, false, contract, "__validate__", none());
+            add(name, tx, false, false, contract, "__execute__", none());
+        }
+    }
+    let mut handled = common(0, false, CONTRACT, true);
+    handled.nonce = Nonce(felt(34u64));
+    let handled = TransactionInfo::Deprecated(DeprecatedTransactionInfo {
+        common_fields: handled,
+        max_fee: Fee(0),
+    });
+    add("l1_handler", handled, false, true, CONTRACT, "handle", vec![felt(9u64)]);
+    // Calls of other contracts, by all kinds of transactions.
+    for tx in [
+        old(1, false, CONTRACT, false),
+        old(1, true, CONTRACT, false),
+        new(false, CONTRACT, false),
+        new(true, CONTRACT, false),
+    ] {
+        let to = |n: u64| vec![felt(n), info];
+        add("nested_call", tx.clone(), false, false, CONTRACT, "call", to(OTHER));
+        add("library_call", tx.clone(), false, false, CONTRACT, "library", to(CLASS));
+        let signed = vec![felt(OTHER), felt(2u64), felt(61u64), felt(62u64)];
+        add("meta_tx_v0", tx.clone(), false, false, CONTRACT, "meta", signed);
+        // Starknet does not allow this one.
+        let direct = vec![felt(OTHER), execute];
+        add("direct_execute", tx, false, false, CONTRACT, "call", direct);
+    }
+    let tx = || new(false, CONTRACT, false);
+    for number in [0u64, 1224, 1225] {
+        add("block_hash", tx(), false, false, CONTRACT, "block_hash", vec![felt(number)]);
+    }
+    for entry in ["pedersen", "bitwise", "ec_op", "poseidon", "add_mod", "mul_mod", "blake"] {
+        for n in [1u64, 5] {
+            add(entry, tx(), false, false, CONTRACT, entry, vec![felt(n)]);
+        }
+    }
+    println!("# Made by tests/starknet/reference. tests/starknet/README.md explains it.");
+    for (name, primes) in [("starknet_0_14_4", false), ("primes", true)] {
+        let rules = rules(primes);
+        println!("rules {name}");
+        print_rules(&rules);
+        println!("block 1234 1700003599 0x5e9");
+        println!("cases {}", cases.len());
+        for case in &cases {
+            print_case(case, &rules, &block);
+        }
+    }
+}

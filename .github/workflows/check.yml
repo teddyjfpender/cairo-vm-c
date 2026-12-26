@@ -32,6 +32,28 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: make -j4 check-c CFLAGS="-O3 -DCVM_USE_INT128"
+  # The compiled contract and the answers in tests/starknet come from there.
+  starknet:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    env:
+      SCARB_SHA256: 02673e255c621aaf32cdaf21ebb65c44ce9dc9fa8ef11cf69c8f27d8e06d7fff
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install 1.97.1 --profile minimal && rustup default 1.97.1
+      - uses: actions/cache@v4
+        with:
+          path: build/reference
+          key: starknet-1.97.1-${{ hashFiles('tests/starknet/reference/**') }}
+      - name: Install Scarb 2.19.0
+        run: |
+          name=scarb-v2.19.0-x86_64-unknown-linux-gnu
+          curl -fsSL -o scarb.tar.gz \
+            "https://github.com/software-mansion/scarb/releases/download/v2.19.0/$name.tar.gz"
+          echo "$SCARB_SHA256  scarb.tar.gz" | sha256sum --check
+          mkdir -p build && tar -xzf scarb.tar.gz -C build
+          echo "SCARB=$PWD/build/$name/bin/scarb" >> "$GITHUB_ENV"
+      - run: make check-starknet
   # Instructions per step of the class loop, against the base of the change.
   speed:
     if: github.event_name == 'pull_request'

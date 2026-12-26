@@ -37,12 +37,15 @@ build/test-engine build/test-calls build/test-given: build/test-%: tests/%.c tes
 	$(CC) $(CPPFLAGS) -Iexamples $(CFLAGS) $(WARN) $< $(ENGINE_TEST) -o $@
 build/test-syscalls: tests/syscalls.c bench/contracts/window_meter.c tests/contract.h tests/shown.h examples/starknet_0_14_4.h $(ENGINE_TEST)
 	$(CC) $(CPPFLAGS) -Iexamples -Isrc $(CFLAGS) $(WARN) $< bench/contracts/window_meter.c $(ENGINE_TEST) -o $@
+build/starknet: tests/starknet.c examples/starknet_0_14_4.h build/libcvm.a
+	$(CC) $(CPPFLAGS) -Iexamples $(CFLAGS) $(WARN) $< build/libcvm.a -o $@
 check-c: $(TESTS)
 	@set -e; for t in $(TESTS); do echo "$$t"; ./$$t; done
 check: export FIELD_FLAGS = $(CFLAGS)
-check: all check-c cli
+check: all check-c cli build/starknet
 	python3 -B tests/report.py
 	CC="$(CC)" python3 -B tests/host_doc.py
+	python3 -B tests/starknet.py
 	python3 -B tests/field.py
 	python3 -B tests/montgomery.py
 	python3 -B tests/natural.py
@@ -241,6 +244,21 @@ build/window-clock.so: bench/contracts/window_clock.c build/libcvm.so $(HDR)
 check-bindings: build/libcvm.a
 	cargo test --offline --manifest-path bindings/rust/Cargo.toml
 	cargo run --offline --manifest-path bindings/rust/Cargo.toml --example echo
+
+# Compile the contract of tests/starknet and ask Starknet's implementation again.
+SCARB ?= scarb
+STARKNET = tests/starknet
+.PHONY: starknet-reference check-starknet update-starknet
+starknet-reference: | build
+	cd $(STARKNET) && SCARB_TARGET_DIR="$(CURDIR)/build/scarb" "$(SCARB)" build
+	cp build/scarb/dev/given_Given.compiled_contract_class.json build/given.casm.json
+	CARGO_TARGET_DIR=build/reference cargo run --locked \
+		--manifest-path $(STARKNET)/reference/Cargo.toml -- build/given.casm.json > build/expected.txt
+check-starknet: starknet-reference
+	cmp build/given.casm.json $(STARKNET)/given.casm.json
+	diff build/expected.txt $(STARKNET)/expected.txt
+update-starknet: starknet-reference
+	cp build/given.casm.json build/expected.txt $(STARKNET)
 
 # Optional standalone sampling process on Linux x86-64 with GCC or Clang.
 build/sample.so: bench/contracts/sample.c | build
