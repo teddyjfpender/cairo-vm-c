@@ -36,8 +36,8 @@ list of choices and runs each instruction in the VM as soon as it is chosen.
 It knows all registers and cells at that point, so the next operand exists
 and has the right width. A few choices are wrong on purpose. Without any
 guidance, 2000 such programs run 130 steps each and reach 47% of the lines
-of `src/` without the host. 2000 programs of random words run no step and
-reach 8%.
+of `src/`, which also holds the host that `diff` does not use. 2000 programs
+of random words run no step and reach 8%.
 
 ## When something fails
 

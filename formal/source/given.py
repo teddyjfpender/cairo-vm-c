@@ -1,4 +1,5 @@
 """Prove what given.c says, then plant faults that each proof must reject."""
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import redirect_stdout
 from io import StringIO
 from itertools import product
@@ -11,6 +12,7 @@ from verify_c import reach, run, verify
 
 ROOT = Path(__file__).resolve().parents[2]
 SOURCES = ["rules", "info", "state", "store", "cpu", "decode", "felt", "engine"]
+WRITER = ["info"]                       # all that the writer calls
 CHECKS = ["--bounds-check", "--pointer-check", "--signed-overflow-check", "--pointer-overflow-check",
           "--unwinding-assertions"]
 WRAP = "--unsigned-overflow-check"      # not where cpu.c subtracts by adding
@@ -51,8 +53,9 @@ SHOWN += [["-DFRESH=1", f"-DLENGTHS={{{','.join(map(str, n))}}}"] for n in produ
 
 
 def command(name, loops):
+    files = WRITER if name in ("shown", "sizes") else SOURCES
     return ["--64", "-DCVM_PORTABLE_CARRY", "-Iinclude", "-Isrc", "formal/source/given.c",
-            *(f"src/{s}.c" for s in SOURCES), "--function", name, *loops, *CHECKS,
+            *(f"src/{s}.c" for s in files), "--function", name, *loops, *CHECKS,
             "--slice-formula", "--drop-unused-functions", "--verbosity", "6"]
 
 
@@ -61,9 +64,11 @@ def prove(name):
     args = command(name, options)
     start = time.time()
     if name == "shown":
-        with redirect_stdout(StringIO()):
-            for shape in SHOWN:
-                verify(f"given shown {' '.join(shape)}", {name: count}, [*args, *shape])
+        def one(shape):
+            verify(f"given shown {' '.join(shape)}", {name: count}, [*args, *shape])
+        jobs = int(os.environ.get("SOURCE_JOBS", "1"))
+        with redirect_stdout(StringIO()), ThreadPoolExecutor(jobs) as pool:
+            list(pool.map(one, SHOWN))
         print(f"given shown: {count} assertions in {len(SHOWN)} shapes", flush=True)
         args += ["-DFRESH=1", "-DLENGTHS={1,2,1,2,1}"]      # where the faults are planted
     else:
