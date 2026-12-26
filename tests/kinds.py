@@ -541,7 +541,7 @@ def loading():
             ({'TestLessThan': {**less, 'more': imm(1)}}, 'its arguments are not lhs rhs dst'),
             ({'TestLessThan': {**less, 'dst': {'register': 'PC', 'offset': 0}}}, 'dst is malformed'),
             ({'TestLessThan': {**less, 'dst': {'register': 'AP', 'offset': 32768}}}, 'dst is malformed'),
-            ({'TestLessThan': {**less, 'lhs': imm(2*P)}}, 'lhs is malformed'),
+            ({'TestLessThan': {**less, 'lhs': {'Immediate': 5}}}, 'lhs is malformed'),
             ({'TestLessThan': {**less, 'rhs': {'Cell': 1}}}, 'rhs is malformed'),
             ({**good, 'AssertAllKeysUsed': {}}, 'hint at 7'), (5, 'hint at 7')):
         try:
@@ -550,6 +550,9 @@ def loading():
             assert text in str(error), error
         else:
             raise AssertionError(item_)
+    for x, n in (('-0x1', P-1), (hex(2*P + 3), 3), (hex(-P), 0), (hex(P-1), P-1)):
+        hint = casm.translate(0, {'TestLessThan': {**less, 'lhs': {'Immediate': x}}})
+        assert int(hint.args[0].imm) == n
     # Numbers that no row has, and operands that the grammar of CASM lacks.
     for kind in (-1, 9, len(HINTS)+1, 999, 1000+len(REFUSED), 2**31-1, -2**31):
         assert casm.refused(casm.Hint(0, kind)), kind

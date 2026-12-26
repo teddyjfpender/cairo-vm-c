@@ -58,6 +58,7 @@ check: all check-c cli
 	python3 -B tests/proof.py
 	python3 -B tests/hints.py
 	python3 -B tests/kinds.py
+	python3 -B tests/classes.py
 	python3 -B tests/quick.py
 	python3 -B tests/branches.py
 	python3 -B tests/extra.py
@@ -240,8 +241,8 @@ build/window-clock.so: bench/contracts/window_clock.c build/libcvm.so $(HDR)
 
 .PHONY: check-bindings
 check-bindings: build/libcvm.a
-	cargo test --offline --manifest-path bindings/rust/Cargo.toml
-	cargo run --offline --manifest-path bindings/rust/Cargo.toml --example echo
+	cargo test --locked $(CARGOFLAGS) --all-features --manifest-path bindings/rust/Cargo.toml
+	cargo run --locked $(CARGOFLAGS) --manifest-path bindings/rust/Cargo.toml --example echo
 
 # Optional standalone sampling process on Linux x86-64 with GCC or Clang.
 build/sample.so: bench/contracts/sample.c | build

@@ -60,6 +60,7 @@ def read_table():
 
 
 HINTS = read_table()
+UNKNOWN = refused(Hint(kind=9)).decode()        # CVM_NO_HINT
 
 
 def offset(n):
@@ -75,8 +76,7 @@ def ref(r):
 
 
 def imm(x):
-    n = int(x, 16)
-    return Felt.parse(str(n + P if n < 0 else n))
+    return Felt.parse(str(int(x, 16) % P))      # of any size and sign
 
 
 def expression(expr):
@@ -113,7 +113,7 @@ def translate(pc, item):
         raise ValueError(f'hint at {pc}: neither a name nor a name with arguments')
     (name, args), = item.items()
     if name not in HINTS:
-        raise HintError(name, pc, 'this library does not know the hint. A newer one may')
+        raise HintError(name, pc, UNKNOWN)
     for row in HINTS[name]:
         if row.refused:
             raise HintError(name, pc, row.refused)

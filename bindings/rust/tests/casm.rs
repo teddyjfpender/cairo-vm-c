@@ -1,0 +1,245 @@
+//! The files of tests/classes, as the compilers wrote them, load and run.
+use cairo_vm_c::{casm, raw::*};
+use serde_json::{json, Value};
+use std::{ffi::CStr, fs, path::Path, ptr};
+
+fn read(name: &str) -> Value {
+    let path = Path::new("../../tests/classes").join(name);
+    serde_json::from_str(&fs::read_to_string(path).unwrap()).unwrap()
+}
+
+fn felt(x: &Value) -> Felt {
+    let digits = x.as_str().unwrap().strip_prefix("0x").unwrap();
+    let mut out = Felt::default();
+    for (i, digit) in digits.chars().rev().enumerate() {
+        out.limb[i / 16] |= u64::from(digit.to_digit(16).unwrap()) << (4 * (i % 16));
+    }
+    out
+}
+
+fn entries(contract: &Value) -> Vec<CvmEntry> {
+    let external = contract["entry_points_by_type"]["EXTERNAL"]
+        .as_array()
+        .unwrap();
+    let entry = |x: &Value| {
+        assert_eq!(x["builtins"], json!(["range_check", "segment_arena"]));
+        let mut out = CvmEntry {
+            kind: CVM_EXTERNAL,
+            selector: felt(&x["selector"]),
+            pc: x["offset"].as_u64().unwrap() as _,
+            count: 2,
+            ..Default::default()
+        };
+        out.builtins[..2].copy_from_slice(&[CVM_RANGE128, CVM_ARENA]);
+        out
+    };
+    external.iter().map(entry).collect()
+}
+
+#[test]
+fn classes_of_every_compiler_run() {
+    // The compilers count on an entry charge of 10,000 gas before the first step.
+    let prices = [CvmPrice::default(); CVM_SYS_COUNT];
+    let rules = CvmRules {
+        syscalls: prices.as_ptr(),
+        syscall_count: prices.len(),
+        entry: 10_000,
+        max_depth: 1,
+        ..Default::default()
+    };
+    let host = CvmCallbacks::default();
+    let (mut engine, mut worker) = (ptr::null_mut(), ptr::null_mut());
+    // SAFETY: room for both results, and the version of this header.
+    unsafe {
+        assert_eq!(cvm_engine_create(CVM_ABI_VERSION, 0, &mut engine), CVM_OK);
+        assert_eq!(cvm_worker_create(engine, ptr::null(), &mut worker), CVM_OK);
+    }
+    let expected = read("expected.json");
+    let mut strings = 0;
+    for (name, rows) in expected.as_object().unwrap() {
+        let contract = read(name);
+        let code: Vec<Felt> = contract["bytecode"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(felt)
+            .collect();
+        let hints = casm::hints(&contract["hints"]).unwrap();
+        strings += contract["hints"].to_string().matches("[\"").count();
+        let entries = entries(&contract);
+        let (mut class, mut wrong) = (ptr::null_mut(), CvmClassError::default());
+        // SAFETY: vectors with their lengths, and room for both answers.
+        let made = unsafe {
+            cvm_class_compile(
+                engine,
+                code.as_ptr(),
+                code.len(),
+                hints.as_ptr(),
+                hints.len(),
+                entries.as_ptr(),
+                entries.len(),
+                &mut class,
+                &mut wrong,
+            )
+        };
+        assert_eq!(made, CVM_OK, "{name}");
+        for row in rows.as_array().unwrap() {
+            let args: Vec<Felt> = row["args"].as_array().unwrap().iter().map(felt).collect();
+            let gas = row["gas"].as_u64().unwrap();
+            let mut request = CvmRequest {
+                rules: &rules,
+                host: &host,
+                kind: CVM_EXTERNAL,
+                selector: felt(&row["selector"]),
+                args: args.as_ptr(),
+                count: args.len(),
+                gas: gas + rules.entry,
+                ..Default::default()
+            };
+            request.code.image = class;
+            let mut receipt = CvmReceipt::default();
+            // SAFETY: everything the request points to is alive, and what the
+            // receipt points to is read before the next call.
+            let (status, result, steps) = unsafe {
+                let status = cvm_worker_call(worker, &request, &mut receipt);
+                let result = (0..receipt.result_count).map(|i| (*receipt.result.add(i)).limb);
+                (
+                    status,
+                    result.collect::<Vec<_>>(),
+                    (*cvm_call_at(worker, 0)).own.steps,
+                )
+            };
+            if row.get("rejected_at").is_some() {
+                assert_eq!(status, CVM_ENDED, "{name} {row}");
+                assert_eq!(receipt.failure.reason, CVM_WHY_VM, "{name} {row}");
+                continue;
+            }
+            let failed = row["failed"].as_bool().unwrap();
+            assert_eq!(
+                status,
+                if failed { CVM_PANICKED } else { CVM_RETURNED },
+                "{name} {row}"
+            );
+            let want = row["result"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|x| felt(x).limb);
+            assert_eq!(result, want.collect::<Vec<_>>(), "{name} {row}");
+            assert_eq!(Some(steps), row["steps"].as_u64(), "{name} {row}");
+            let left = row["gas_left"].as_u64().unwrap();
+            assert_eq!(receipt.gas_used, gas + rules.entry - left, "{name} {row}");
+        }
+        // SAFETY: no call runs.
+        unsafe { cvm_class_destroy(class) };
+    }
+    assert_eq!(
+        strings, 6,
+        "two compilers wrote three hints without arguments"
+    );
+    // SAFETY: made above, and used no more.
+    unsafe {
+        cvm_worker_destroy(worker);
+        cvm_engine_destroy(engine);
+    }
+}
+
+#[test]
+fn a_refused_hint_has_its_name_place_and_reason() {
+    // Every refused line of the table.
+    let mut refused = 0;
+    // SAFETY: constant rows and texts of the library, and NULL behind the last.
+    for row in (0..).map_while(|i| unsafe { cvm_hint_info(i).as_ref() }) {
+        if row.refused.is_null() {
+            continue;
+        }
+        let [name, reason] =
+            [row.name, row.refused].map(|s| unsafe { CStr::from_ptr(s) }.to_str().unwrap());
+        let error = casm::hints(&json!([[0, []], [7, [{ name: { "x": 1 } }]]]))
+            .err()
+            .unwrap();
+        assert_eq!((&*error.name, error.pc), (name, 7));
+        if name != "Uint256DivMod" {
+            assert_eq!(error.to_string(), format!("hint {name} at 7: {reason}"));
+        }
+        refused += 1;
+    }
+    assert_eq!(refused, 30);
+    let ap = json!({ "register": "AP", "offset": 0 });
+    let less = |lhs: Value, dst: Value| {
+        json!({ "TestLessThan":
+        { "lhs": lhs, "rhs": { "Immediate": "0x5" }, "dst": dst } })
+    };
+    let good = less(json!({ "Deref": ap }), ap.clone());
+    assert_eq!(casm::hints(&json!([[3, [good]]])).unwrap()[0].pc, 3);
+    for (hint, text) in [
+        (
+            json!("Unheard"),
+            "hint Unheard at 3: this library does not know the hint",
+        ),
+        (
+            json!("AllocSegment"),
+            "hint AllocSegment at 3: its arguments are not \"dst\"",
+        ),
+        (json!(5), "hint (none) at 3: neither a name"),
+        (
+            json!({ "TestLessThan": 5 }),
+            "hint TestLessThan at 3: neither a name",
+        ),
+        (
+            less(json!({ "Immediate": "5" }), ap.clone()),
+            "argument lhs is malformed",
+        ),
+        (
+            less(json!({ "Deref": 1 }), ap.clone()),
+            "argument lhs is malformed",
+        ),
+        (
+            less(
+                json!({ "Deref": ap }),
+                json!({ "register": "AP", "offset": 32768 }),
+            ),
+            "argument dst is malformed",
+        ),
+        (
+            json!({ "SystemCall": { "system": { "Immediate": "0x1" } } }),
+            "hint SystemCall at 3: a pointer input is neither",
+        ),
+    ] {
+        let error = casm::hints(&json!([[3, [hint]]]))
+            .err()
+            .unwrap()
+            .to_string();
+        assert!(error.contains(text), "{error}");
+    }
+    for table in [
+        json!({}),
+        json!([5]),
+        json!([["3", []]]),
+        json!([[3, "SystemCall"]]),
+    ] {
+        assert!(casm::hints(&table)
+            .err()
+            .unwrap()
+            .reason
+            .contains("no list"));
+    }
+}
+
+#[test]
+fn immediates_are_reduced_modulo_the_prime() {
+    let prime = "800000000000011000000000000000000000000000000000000000000000001";
+    for (text, limb) in [
+        ("0x0".to_string(), [0; 4]),
+        (format!("0x{prime}"), [0; 4]),
+        (format!("-0x{prime}"), [0; 4]),
+        // Sixteen times the prime plus five.
+        (format!("0x{prime}5"), [5, 0, 0, 0]),
+        ("-0x1".to_string(), [0, 0, 0, 0x0800_0000_0000_0011]),
+    ] {
+        let ap = json!({ "register": "AP", "offset": 0 });
+        let hint = json!({ "AllocConstantSize": { "size": { "Immediate": text }, "dst": ap } });
+        let hints = casm::hints(&json!([[0, [hint]]])).unwrap();
+        assert_eq!(hints[0].args[0].imm.limb, limb, "{text}");
+    }
+}

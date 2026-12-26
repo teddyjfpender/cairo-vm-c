@@ -9,6 +9,9 @@
 
 #define ONLY_TESTS "only the test runners of Cairo have this hint, no network does"
 #define ONLY_PROGRAMS "this hint is for Cairo programs outside a contract"
+#define UNKNOWN "this library does not know the hint. If the compiler is newer than " \
+    "the library, update the library. If it is older than Cairo 1.0.0-alpha.6, " \
+    "compile the contract with a newer one"
 #define OLD_DIVISION "before Cairo 2.1 this hint had other arguments and only " \
     "experimental libfuncs used it. Compile the contract with a newer compiler"
 #define OLD_DICTIONARY "only compilers before Cairo 1.0.0-alpha.6 wrote this hint. " \
@@ -145,7 +148,7 @@ const char *cvm_hint_refused(const CvmHint *h)
     if (!h) return "there is no hint";
     if (h->kind == CVM_NO_HINT || (unsigned)h->kind >= CVM_HINT_COUNT) {
         row = find(h->kind);
-        return row ? row->refused : "this library does not know the hint. A newer one may";
+        return row ? row->refused : UNKNOWN;
     }
     shape = shapes+h->kind;
     for (i = 0; i < shape->inputs; ++i) {

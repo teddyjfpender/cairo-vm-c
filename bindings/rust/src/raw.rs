@@ -49,6 +49,10 @@ macro_rules! constants {
     };
 }
 
+// One constant for each kind of hint and `HINT_KINDS`, all of them with their
+// names. build.rs reads them from include/hint.def.
+include!(concat!(env!("OUT_DIR"), "/hint_kinds.rs"));
+
 pub type CvmError = c_int;
 pub type CvmBuiltin = c_int;
 pub type CvmExprKind = c_int;
@@ -85,6 +89,20 @@ structs! {
         kind: CvmHintKind,
         args: [CvmExpr; 6],
         out: [CvmRef; 6],
+    }
+    pub struct CvmHintInfo {
+        name: *const c_char,
+        inputs: *const c_char,
+        outputs: *const c_char,
+        kind: CvmHintKind,
+        refused: *const c_char,
+    }
+    pub struct CvmClassError {
+        what: *const c_char,
+        index: usize,
+        pc: u64,
+        name: *const c_char,
+        reason: *const c_char,
     }
     pub struct CvmEntry {
         selector: Felt,
@@ -388,6 +406,7 @@ constants! {
     CVM_WORKER_TRACE: u64 = 1,
     CVM_WORKER_CHECKED: u64 = 2,
     CVM_NO_CALL: usize = usize::MAX,
+    CVM_NO_HINT: CvmHintKind = 9,
     CVM_EMPTY: c_int = 0,
     CVM_FELT: c_int = 1,
     CVM_PTR: c_int = 2,
@@ -424,37 +443,6 @@ constants! {
     CVM_MUL_IMM: CvmExprKind = 4,
     CVM_ADD_REF: CvmExprKind = 5,
     CVM_MUL_REF: CvmExprKind = 6,
-    CVM_ALLOC: CvmHintKind = 0,
-    CVM_LT: CvmHintKind = 1,
-    CVM_LE: CvmHintKind = 2,
-    CVM_SPLIT: CvmHintKind = 3,
-    CVM_DIVMOD: CvmHintKind = 4,
-    CVM_WIDE: CvmHintKind = 5,
-    CVM_DIV256: CvmHintKind = 6,
-    CVM_DIV512: CvmHintKind = 7,
-    CVM_SYSCALL: CvmHintKind = 8,
-    CVM_UNKNOWN: CvmHintKind = 9,
-    CVM_SQRT: CvmHintKind = 10,
-    CVM_SQRT256: CvmHintKind = 11,
-    CVM_LE_ADDR: CvmHintKind = 12,
-    CVM_FIELD_SQRT: CvmHintKind = 13,
-    CVM_ARCS: CvmHintKind = 14,
-    CVM_ARC_FIRST: CvmHintKind = 15,
-    CVM_ARC_SECOND: CvmHintKind = 16,
-    CVM_ALLOC_CONST: CvmHintKind = 17,
-    CVM_DICT_ALLOC: CvmHintKind = 18,
-    CVM_DICT_INIT: CvmHintKind = 19,
-    CVM_DICT_UPDATE: CvmHintKind = 20,
-    CVM_DICT_INDEX: CvmHintKind = 21,
-    CVM_DICT_SQUASH: CvmHintKind = 22,
-    CVM_DICT_ACCESS: CvmHintKind = 23,
-    CVM_DICT_SKIP: CvmHintKind = 24,
-    CVM_DICT_DELTA: CvmHintKind = 25,
-    CVM_DICT_CONTINUE: CvmHintKind = 26,
-    CVM_DICT_NEXT: CvmHintKind = 27,
-    CVM_U256_INV: CvmHintKind = 28,
-    CVM_CIRCUIT: CvmHintKind = 29,
-    CVM_POINT: CvmHintKind = 30,
     CVM_EXTERNAL: u64 = 1,
     CVM_CONSTRUCTOR: u64 = 2,
     CVM_L1_HANDLER: u64 = 3,
@@ -559,7 +547,10 @@ unsafe extern "C" {
         entries: *const CvmEntry,
         count: usize,
         out: *mut *mut CvmClass,
+        wrong: *mut CvmClassError,
     ) -> CvmError;
+    pub fn cvm_hint_info(i: usize) -> *const CvmHintInfo;
+    pub fn cvm_hint_refused(hint: *const CvmHint) -> *const c_char;
     pub fn cvm_class_destroy(image: *mut CvmClass);
     pub fn cvm_deploy_address(
         context: *mut c_void,

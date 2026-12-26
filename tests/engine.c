@@ -245,7 +245,7 @@ static void refusals(const CvmEngine *e, const CvmEntry *entry)
     assert(!cvm_hint_info((size_t)-1));
     h.kind = CVM_NO_HINT;
     h.pc = 2;
-    refused_hint(e,entry,1,&h,NULL,"this library does not know the hint. A newer one may");
+    refused_hint(e,entry,1,&h,NULL,cvm_hint_refused(&h));
     h.kind = CVM_LT;
     h.args[1].kind = CVM_DEREF;
     h.args[1].a.offset = 32768;

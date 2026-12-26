@@ -5,4 +5,15 @@ edition = "2021"
 license = "Apache-2.0"
 publish = false
 
+[features]
+# Read the hints of a compiled class (CASM JSON). See src/casm.rs.
+casm = ["dep:serde_json"]
+
+[dependencies]
+serde_json = { version = "1.0.140", optional = true }
+
+[[test]]
+name = "casm"
+required-features = ["casm"]
+
 [workspace]

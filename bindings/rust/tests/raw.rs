@@ -33,7 +33,7 @@ fn layouts_match_the_header() {
             .unwrap();
         }
     }
-    for (name, value) in CONSTANTS {
+    for (name, value) in CONSTANTS.iter().chain(HINT_KINDS) {
         writeln!(
             c,
             "typedef char is_{name}[(CvmWord){name} == {value}UL ? 1 : -1];"
