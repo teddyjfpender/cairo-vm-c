@@ -13,39 +13,52 @@ typedef struct {
     Felt imm;
 } CvmExpr;
 
+/* One number for each row of hint.def, so CVM_ALLOC is 0. Handing over a
+ * refused kind is no mistake: cvm_class_compile answers with its reason. */
+#define CVM_ROW(number, kind, name, inputs, outputs) , kind = number
+#define CVM_REFUSE(number, kind, name, reason) , kind = number
+#define CVM_RESERVE(number)
 typedef enum {
-    CVM_ALLOC, CVM_LT, CVM_LE, CVM_SPLIT, CVM_DIVMOD, CVM_WIDE,
-    CVM_DIV256, CVM_DIV512, CVM_SYSCALL, CVM_UNKNOWN,
-    CVM_SQRT, CVM_SQRT256, CVM_LE_ADDR, CVM_FIELD_SQRT,
-    CVM_ARCS, CVM_ARC_FIRST, CVM_ARC_SECOND, CVM_ALLOC_CONST,
-    CVM_DICT_ALLOC, CVM_DICT_INIT, CVM_DICT_UPDATE, CVM_DICT_INDEX,
-    CVM_DICT_SQUASH, CVM_DICT_ACCESS, CVM_DICT_SKIP, CVM_DICT_DELTA,
-    CVM_DICT_CONTINUE, CVM_DICT_NEXT,
-    CVM_U256_INV, CVM_CIRCUIT, CVM_POINT, CVM_HINT_COUNT
+    CVM_NO_HINT = 9             /* the number of no hint, always refused */
+#include "hint.def"
 } CvmHintKind;
 
+/* 1 + the highest number that the library runs. */
+#define CVM_ROW(number, kind, name, inputs, outputs) + 1
+#define CVM_REFUSE(number, kind, name, reason)
+#define CVM_RESERVE(number) + 1
+enum { CVM_HINT_COUNT = 0
+#include "hint.def"
+};
+
+#define CVM_HINT_OPERANDS 6
 typedef struct {
     size_t pc;
     CvmHintKind kind;
-    CvmExpr args[6];
-    CvmRef out[6];
+    CvmExpr args[CVM_HINT_OPERANDS];
+    CvmRef out[CVM_HINT_OPERANDS];
 } CvmHint;
 
-/* In order: AllocSegment(dst), LT/LE(lhs,rhs => dst),
- * LinearSplit(value,scalar,max_x => x,y), DivMod(lhs,rhs => q,r),
- * WideMul128(lhs,rhs => low,high), Uint{256,512}DivMod(dividend limbs,
- * divisor limbs => quotient limbs, remainder limbs), SystemCall(ptr).
- * SquareRoot(value => dst), Uint256SquareRoot(value_low,value_high =>
- * sqrt0,sqrt1,remainder_low,remainder_high,sqrt_mul_2_minus_remainder_ge_u128),
- * LE_ADDR(lhs,rhs => dst), FieldSqrt(val => sqrt),
- * ARCS(range_check_ptr,a,b), ARC_FIRST and ARC_SECOND (=> skip),
- * AllocConstantSize(size => dst). The last four use per-VM scope,
- * cleared by cvm_reset. Each fresh segment advances next_segment.
- * Dictionary hints need cvm_dict_reserve. Their operand order follows
- * tools/casm.py and cairo-lang-casm 2.19.0. InitSquashData takes
- * (dict_accesses, ptr_diff, n_accesses => big_keys, first_key).
- * Integer limbs are base 2^128 and least significant first, except
- * sqrt0 and sqrt1 which are base 2^64. LE and LE_ADDR accept pointers. */
+/* What a loader of CASM files needs to know about a hint. */
+typedef struct {
+    const char *name;           /* as in the file */
+    const char *inputs;         /* the names of args and of out, in order and */
+    const char *outputs;        /*   with a space between two */
+    CvmHintKind kind;
+    const char *refused;        /* NULL, or why no class with it can load */
+} CvmHintInfo;
+
+/* Row i of the table, or NULL behind the last. Two rows can share a name. Take
+ * the first whose arguments are those of the file, or that is refused. */
+const CvmHintInfo *cvm_hint_info(size_t i);
+/* NULL if this library can run the hint, else what is wrong with it: a refused
+ * or unknown kind, or an operand that no compiler writes. */
+const char *cvm_hint_refused(const CvmHint *hint);
+
+/* Dictionary hints need cvm_dict_reserve and EvalCircuit needs
+ * cvm_circuit_reserve. The arc and squash hints and AllocConstantSize keep
+ * state in the VM, cleared by cvm_reset. A fresh segment advances
+ * next_segment. */
 typedef struct CvmHints CvmHints;
 /* Callbacks may read and write memory, but must preserve the calling
  * VM's registers and configuration. Nested calls use a separate VM. */
@@ -63,7 +76,8 @@ typedef struct {
 CvmError cvm_hint_points(Cvm *v, const Felt *xy, size_t count);
 
 /* Build once per class, free after the last execution. The index is
- * bound to the immutable program object and cannot outlive it. */
+ * bound to the immutable program object and cannot outlive it. NULL if a
+ * hint is refused, lies outside the program or is not in order of pc. */
 CvmHints *cvm_hints(const CvmProgram *program, const CvmHint *hints, size_t n);
 void cvm_hints_free(CvmHints *h);
 CvmError cvm_hint(Cvm *v, const CvmHint *hint, CvmHost *host);

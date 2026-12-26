@@ -57,6 +57,7 @@ check: all check-c cli
 	python3 -B tests/cli.py
 	python3 -B tests/proof.py
 	python3 -B tests/hints.py
+	python3 -B tests/kinds.py
 	python3 -B tests/quick.py
 	python3 -B tests/branches.py
 	python3 -B tests/extra.py

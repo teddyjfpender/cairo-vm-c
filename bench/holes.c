@@ -34,7 +34,7 @@ int main(int argc, char **argv)
     memset(&entry,0,sizeof entry);
     entry.kind = CVM_EXTERNAL;
     if (cvm_engine_create(CVM_ABI_VERSION,0,&engine) ||
-        cvm_class_compile(engine,code,15,NULL,0,&entry,1,&image) ||
+        cvm_class_compile(engine,code,15,NULL,0,&entry,1,&image,NULL) ||
         cvm_worker_create(engine,NULL,&worker)) return 1;
     memset(&call,0,sizeof call);
     call.rules = &starknet_0_14_4;

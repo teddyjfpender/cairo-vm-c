@@ -39,12 +39,24 @@ CvmWord cvm_abi_version(void);
  * Another major version, or a newer minor one, gives CVM_EXTENSION. */
 CvmError cvm_engine_create(CvmWord version, CvmWord flags, CvmEngine **out);
 void cvm_engine_destroy(CvmEngine *engine);
+/* What cvm_class_compile did not accept. The texts are constants. */
+typedef struct {
+    const char *what;           /* "code", "entry" or "hint", else NULL */
+    size_t index;               /* of the word, entry or hint */
+    CvmWord pc;                 /* its place in the code */
+    const char *name;           /* of a hint as in the CASM file, or NULL */
+    const char *reason;
+} CvmClassError;
+
 /* Copy and compile unmodified CASM words, hints in order of pc and distinct
  * (kind, selector) entries. An error means that this library cannot run the
- * class. It does not check the class hash. */
+ * class, and wrong says why. wrong may be NULL. A class with a hint that the
+ * library does not run fails here and never in a transaction. This does not
+ * check the class hash. hints.h has the table to translate hints with. */
 CvmError cvm_class_compile(const CvmEngine *engine, const Felt *code, size_t words,
                            const CvmHint *hints, size_t hint_count,
-                           const CvmEntry *entries, size_t count, CvmClass **out);
+                           const CvmEntry *entries, size_t count,
+                           CvmClass **out, CvmClassError *wrong);
 void cvm_class_destroy(CvmClass *image);
 /* An engine and its classes never change, so threads may share them. Destroy
  * workers and classes before their engine. Every destroy accepts NULL. Every

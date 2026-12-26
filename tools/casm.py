@@ -1,5 +1,6 @@
 """Decode CASM JSON into typed C operands once. No execution of source text."""
 import ctypes as c
+from typing import NamedTuple
 
 from vm import Addr, Felt, P, Ptr, Regs, Word, bind, natural
 
@@ -16,6 +17,11 @@ class Hint(c.Structure):
     _fields_ = [('pc', Word), ('kind', c.c_int), ('args', Expr * 6), ('out', Ref * 6)]
 
 
+class Info(c.Structure):
+    _fields_ = [('name', c.c_char_p), ('inputs', c.c_char_p), ('outputs', c.c_char_p),
+                ('kind', c.c_int), ('refused', c.c_char_p)]
+
+
 class Host(c.Structure):
     _fields_ = [('next_segment', Word), ('syscall', Ptr), ('context', Ptr)]
 
@@ -29,42 +35,31 @@ points = bind('hint_points', c.c_int, Ptr, c.POINTER(Felt), Word)
 run = bind('run_hinted', c.c_int, Ptr, Ptr, c.POINTER(Host), Word, c.POINTER(Addr),
            c.POINTER(Regs), c.POINTER(Word), c.c_int)
 
-KINDS = {
-    'AllocSegment': (0, '', 'dst'),
-    'TestLessThan': (1, 'lhs rhs', 'dst'),
-    'TestLessThanOrEqual': (2, 'lhs rhs', 'dst'),
-    'LinearSplit': (3, 'value scalar max_x', 'x y'),
-    'DivMod': (4, 'lhs rhs', 'quotient remainder'),
-    'WideMul128': (5, 'lhs rhs', 'low high'),
-    'Uint256DivMod': (6, 'dividend0 dividend1 divisor0 divisor1',
-                      'quotient0 quotient1 remainder0 remainder1'),
-    'Uint512DivModByUint256': (7, 'dividend0 dividend1 dividend2 dividend3 divisor0 divisor1',
-                              'quotient0 quotient1 quotient2 quotient3 remainder0 remainder1'),
-    'SystemCall': (8, 'system', ''),
-    # Tag 9 marks a deferred unknown hint.
-    'SquareRoot': (10, 'value', 'dst'),
-    'Uint256SquareRoot': (11, 'value_low value_high',
-                          'sqrt0 sqrt1 remainder_low remainder_high sqrt_mul_2_minus_remainder_ge_u128'),
-    'TestLessThanOrEqualAddress': (12, 'lhs rhs', 'dst'),
-    'FieldSqrt': (13, 'val', 'sqrt'),
-    'AssertLeFindSmallArcs': (14, 'range_check_ptr a b', ''),
-    'AssertLeIsFirstArcExcluded': (15, '', 'skip_exclude_a_flag'),
-    'AssertLeIsSecondArcExcluded': (16, '', 'skip_exclude_b_minus_a'),
-    'AllocConstantSize': (17, 'size', 'dst'),
-    'AllocFelt252Dict': (18, 'segment_arena_ptr', ''),
-    'Felt252DictEntryInit': (19, 'dict_ptr key', ''),
-    'Felt252DictEntryUpdate': (20, 'dict_ptr value', ''),
-    'GetSegmentArenaIndex': (21, 'dict_end_ptr', 'dict_index'),
-    'InitSquashData': (22, 'dict_accesses ptr_diff n_accesses', 'big_keys first_key'),
-    'GetCurrentAccessIndex': (23, 'range_check_ptr', ''),
-    'ShouldSkipSquashLoop': (24, '', 'should_skip_loop'),
-    'GetCurrentAccessDelta': (25, '', 'index_delta_minus1'),
-    'ShouldContinueSquashLoop': (26, '', 'should_continue'),
-    'GetNextDictKey': (27, '', 'next_key'),
-    'U256InvModN': (28, 'b0 b1 n0 n1', 'g0_or_no_inv g1_option s_or_r0 s_or_r1 t_or_k0 t_or_k1'),
-    'EvalCircuit': (29, 'n_add_mods add_mod_builtin n_mul_mods mul_mod_builtin', ''),
-    'RandomEcPoint': (30, '', 'x y'),
-}
+info = bind('hint_info', c.POINTER(Info), Word)
+refused = bind('hint_refused', c.c_char_p, c.POINTER(Hint))
+
+
+class Row(NamedTuple):
+    """One row of include/hint.def, as the library has it."""
+    kind: int
+    inputs: list
+    outputs: list
+    refused: str
+
+
+def read_table():
+    table = {}
+    i = 0
+    while row := info(i):
+        row = row.contents
+        table.setdefault(row.name.decode(), []).append(Row(
+            row.kind, row.inputs.decode().split(), row.outputs.decode().split(),
+            row.refused.decode() if row.refused else ''))
+        i += 1
+    return table
+
+
+HINTS = read_table()
 
 
 def offset(n):
@@ -103,25 +98,46 @@ def expression(expr):
     raise ValueError('unknown expression')
 
 
-def translate(pc, item, defer_unknown=False):
+class HintError(ValueError):
+    """A hint that no class can have. The text names it, its place and why."""
+
+    def __init__(self, name, pc, why):
+        super().__init__(f'hint {name} at {pc}: {why}')
+
+
+def translate(pc, item):
+    """One hint of a CASM file. One without arguments is a plain string."""
+    if isinstance(item, str):
+        item = {item: {}}
+    if not isinstance(item, dict) or len(item) != 1:
+        raise ValueError(f'hint at {pc}: neither a name nor a name with arguments')
     (name, args), = item.items()
-    if defer_unknown and name not in KINDS:
-        # Preserve the PC. Reaching this hint will reject execution in C.
-        return Hint(natural(pc), 9)
-    tag, inputs, outputs = KINDS[name]
-    if set(args) != set(inputs.split() + outputs.split()):
-        raise ValueError('bad arguments for ' + name)
-    row = Hint(natural(pc), tag)
-    for i, key in enumerate(inputs.split()):
-        row.args[i] = expression(args[key])
-    for i, key in enumerate(outputs.split()):
-        row.out[i] = ref(args[key])
-    return row
+    if name not in HINTS:
+        raise HintError(name, pc, 'this library does not know the hint. A newer one may')
+    for row in HINTS[name]:
+        if row.refused:
+            raise HintError(name, pc, row.refused)
+        if isinstance(args, dict) and set(args) == set(row.inputs + row.outputs):
+            break
+    else:
+        raise HintError(name, pc, 'its arguments are not ' +
+                        (' '.join(row.inputs + row.outputs) or 'empty'))
+    out = Hint(natural(pc), row.kind)
+    try:
+        for i, key in enumerate(row.inputs):
+            out.args[i] = expression(args[key])
+        for i, key in enumerate(row.outputs):
+            out.out[i] = ref(args[key])
+    except (AttributeError, KeyError, TypeError, ValueError) as error:
+        raise HintError(name, pc, f'argument {key} is malformed') from error
+    if why := refused(out):
+        raise HintError(name, pc, why.decode())
+    return out
 
 
-def compile_hints(program, table, defer_unknown=False):
-    rows = [translate(pc, item, defer_unknown) for pc, items in table for item in items]
+def compile_hints(program, table):
+    rows = [translate(pc, item) for pc, items in table for item in items]
     result = hints(program, (Hint * len(rows))(*rows), len(rows))
     if not result:
-        raise ValueError('invalid hint index')
+        raise ValueError('a hint lies outside the program, or they are not in order of pc')
     return result

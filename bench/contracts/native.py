@@ -81,7 +81,7 @@ class Native:
         try:
             self.p = vm.program(code, len(code))
             check(self.p, 'program')
-            self.h = casm.compile_hints(self.p, contract['hints'], defer_unknown=True)
+            self.h = casm.compile_hints(self.p, contract['hints'])
             self.v = vm.new(self.p, (Word * len(caps))(*caps), len(caps), 0)
             check(self.v, 'allocation')
             vm.require_v4(self.v, True)

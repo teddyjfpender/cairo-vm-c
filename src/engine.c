@@ -69,41 +69,84 @@ static int rank(CvmBuiltin b)
     return (unsigned)b < sizeof ranks ? ranks[b] : 0;
 }
 
-static CvmError check_entry(const CvmEntry *entries, size_t i, size_t words)
+static CvmError refuse(CvmClassError *wrong, const char *what, size_t index,
+                       CvmWord pc, const char *reason, CvmError error)
+{
+    wrong->what = what;
+    wrong->index = index;
+    wrong->pc = pc;
+    wrong->reason = reason;
+    return error;
+}
+
+static CvmError check_entry(const CvmEntry *entries, size_t i, size_t words,
+                            CvmClassError *wrong)
 {
     const CvmEntry *e;
+    const char *reason;
+    CvmError error;
     size_t j;
     e = entries+i;
-    if (!felt_valid(&e->selector) || e->pc >= words || e->kind < CVM_EXTERNAL ||
-        e->kind > CVM_L1_HANDLER) return CVM_OPERAND;
-    if (e->count > CVM_ENTRY_BUILTINS) return CVM_LIMIT;
-    for (j = 0; j < i; ++j)
-        if (entries[j].kind == e->kind && cvm_same(&entries[j].selector,&e->selector))
-            return CVM_IDENTITY;
-    for (j = 0; j < e->count; ++j)
-        if (!rank(e->builtins[j]) || (j && rank(e->builtins[j]) <= rank(e->builtins[j-1])))
-            return CVM_BUILTIN;
-    return CVM_OK;
+    error = CVM_OPERAND;
+    if (e->pc >= words) reason = "it lies outside the code";
+    else if (!felt_valid(&e->selector)) reason = "its selector is not a felt";
+    else if (e->kind < CVM_EXTERNAL || e->kind > CVM_L1_HANDLER)
+        reason = "it is not external, constructor or l1_handler";
+    else if (e->count > CVM_ENTRY_BUILTINS) {
+        reason = "it has too many builtins";
+        error = CVM_LIMIT;
+    } else {
+        for (j = 0; j < i; ++j)
+            if (entries[j].kind == e->kind && cvm_same(&entries[j].selector,&e->selector))
+                return refuse(wrong,"entry",i,e->pc,
+                              "an earlier entry has its kind and selector",CVM_IDENTITY);
+        for (j = 0; j < e->count; ++j)
+            if (!rank(e->builtins[j]) ||
+                (j && rank(e->builtins[j]) <= rank(e->builtins[j-1])))
+                return refuse(wrong,"entry",i,e->pc,"its builtins are unknown to "
+                              "contracts or not in Starknet's order",CVM_BUILTIN);
+        return CVM_OK;
+    }
+    return refuse(wrong,"entry",i,e->pc,reason,error);
+}
+
+static CvmError check_hint(const CvmHint *hints, size_t i, size_t words,
+                           CvmClassError *wrong)
+{
+    const char *reason;
+    reason = cvm_hint_refused(hints+i);
+    if (!reason && hints[i].pc >= words) reason = "it lies outside the code";
+    if (!reason && i && hints[i].pc < hints[i-1].pc)
+        reason = "the hints are not in order of pc";
+    if (!reason) return CVM_OK;
+    wrong->name = cvm_hint_name(hints[i].kind);
+    return refuse(wrong,"hint",i,hints[i].pc,reason,CVM_HINT);
 }
 
 CvmError cvm_class_compile(const CvmEngine *e, const Felt *code, size_t words,
                            const CvmHint *hints, size_t hint_count,
-                           const CvmEntry *entries, size_t count, CvmClass **out)
+                           const CvmEntry *entries, size_t count,
+                           CvmClass **out, CvmClassError *wrong)
 {
+    CvmClassError unused;
     CvmClass *c;
     Felt *image;
     size_t i;
+    if (!wrong) wrong = &unused;
+    memset(wrong,0,sizeof *wrong);
+    wrong->reason = "a required argument is missing";
     if (!out) return CVM_OPERAND;
     *out = NULL;
     if (!e || !words || !code || !entries || !count || (hint_count && !hints))
         return CVM_OPERAND;
+    wrong->reason = "the class is too large, or there is no memory for it";
     if (words > 0x7ffffffeUL || count > (size_t)-1/sizeof *entries ||
         hint_count > (size_t)-1/sizeof *hints) return CVM_LIMIT;
-    for (i = 0; i < count; ++i) TRY(check_entry(entries,i,words));
-    for (i = 0; i < words; ++i) if (!felt_valid(code+i)) return CVM_OPERAND;
-    for (i = 0; i < hint_count; ++i)
-        if (hints[i].kind == CVM_UNKNOWN || (unsigned)hints[i].kind >= CVM_HINT_COUNT ||
-            hints[i].pc >= words || (i && hints[i].pc < hints[i-1].pc)) return CVM_HINT;
+    for (i = 0; i < count; ++i) TRY(check_entry(entries,i,words,wrong));
+    for (i = 0; i < words; ++i)
+        if (!felt_valid(code+i))
+            return refuse(wrong,"code",i,i,"the word is not a felt",CVM_OPERAND);
+    for (i = 0; i < hint_count; ++i) TRY(check_hint(hints,i,words,wrong));
     c = calloc(1,sizeof *c);
     if (!c) return CVM_LIMIT;
     c->engine = e;
@@ -121,6 +164,7 @@ CvmError cvm_class_compile(const CvmEngine *e, const Felt *code, size_t words,
         return CVM_LIMIT;
     }
     memcpy(c->entries,entries,count*sizeof *entries);
+    wrong->reason = NULL;
     *out = c;
     return CVM_OK;
 }

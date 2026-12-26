@@ -82,7 +82,7 @@ class Image:
         self.length = len(words)
         self.program = vm.program(code, len(words))
         check(self.program, "program allocation")
-        self.hints = casm.compile_hints(self.program, value["hints"], defer_unknown=True)
+        self.hints = casm.compile_hints(self.program, value["hints"])
 
     def close(self):
         casm.release(self.hints)

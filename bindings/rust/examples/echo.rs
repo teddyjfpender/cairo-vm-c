@@ -50,6 +50,7 @@ fn main() {
             &entry,
             1,
             &mut class,
+            ptr::null_mut(),
         );
         assert_eq!(made, CVM_OK);
         assert_eq!(cvm_worker_create(engine, ptr::null(), &mut worker), CVM_OK);

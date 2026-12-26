@@ -89,8 +89,8 @@ def dispatch():
 
     def check(name, args, results, alias=False):
         base = vm.size(handle, 1)
-        _, inputs, outputs = casm.KINDS[name]
-        src, dst = inputs.split(), outputs.split()
+        _, inputs, outputs, _ = casm.HINTS[name][0]
+        src, dst = inputs, outputs
         assert len(src) == len(args)
         assert results is None or len(dst) == len(results)
         for i, x in enumerate(args):

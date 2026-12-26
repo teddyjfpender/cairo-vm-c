@@ -37,23 +37,23 @@ static CvmValue ptr(CvmAddr a)
 
 static CvmError start(Cvm *vm, CvmAddr base, size_t n, size_t out)
 {
-    CvmValue args[3];
+    CvmValue count;
     CvmAddr dst[2];
     dst[0] = at(1, out);
     dst[1] = at(1, out+1);
-    args[0] = ptr(base);
-    args[1] = num(3*n);
-    args[2] = num(n);
-    return cvm_dict_execute(vm, CVM_DICT_SQUASH, NULL, args, dst);
+    count = num(n);
+    return cvm_dict_squash(vm, base, &count.as.f, dst);
 }
 
-static void expect(Cvm *vm, CvmHintKind op, size_t out, CvmValue expected)
+static CvmError no_more(Cvm *vm, CvmAddr dst) { return cvm_squash_more(vm, dst, 0); }
+static CvmError more_of(Cvm *vm, CvmAddr dst) { return cvm_squash_more(vm, dst, 1); }
+
+static void expect(Cvm *vm, CvmError (*op)(Cvm *, CvmAddr), size_t out, CvmValue expected)
 {
     CvmAddr dst;
-    CvmValue x, arg;
+    CvmValue x;
     dst = at(1, out);
-    arg = ptr(dst);
-    CHECK(cvm_dict_execute(vm, op, NULL, &arg, &dst) == CVM_OK);
+    CHECK(op(vm, dst) == CVM_OK);
     x = cvm_read(vm, dst);
     CHECK(cvm_equal(&x, &expected));
 }
@@ -89,18 +89,16 @@ static void load_keys(Cvm *vm, size_t n)
 static void reject_replacement(Cvm *vm)
 {
     size_t i;
-    CvmValue args[3];
+    CvmValue count;
     CvmAddr dst[2];
     for (i = 0; i < 128; ++i)
         CHECK(cvm_write(vm, at(3, 3*i), num(200 - i)) == CVM_OK);
     CHECK(cvm_write(vm, at(1, 3), num(99)) == CVM_OK);
     CHECK(start(vm, at(3, 0), 128, 2) == CVM_CONFLICT);
     CHECK(!cvm_read(vm, at(1, 2)).kind);
-    args[0] = ptr(at(3, 0));
-    args[1] = num(384);
-    args[2] = num(128);
+    count = num(128);
     dst[0] = dst[1] = at(1, 2);
-    CHECK(cvm_dict_execute(vm, CVM_DICT_SQUASH, NULL, args, dst) == CVM_CONFLICT);
+    CHECK(cvm_dict_squash(vm, at(3, 0), &count.as.f, dst) == CVM_CONFLICT);
     CHECK(!cvm_read(vm, at(1, 2)).kind);
 }
 
@@ -123,17 +121,17 @@ static void verify(Cvm *vm, size_t n)
     for (i = 0; i < n; ++i) {
         if (i == n/2 && n >= 128) reject_replacement(vm);
         x = order[i];
-        expect(vm, CVM_DICT_ACCESS, out++, num(x));
+        expect(vm, cvm_squash_access, out++, num(x));
         y = i+1 < n ? order[i+1] : x;
         more = y != x && cvm_equal(&keys[x], &keys[y]);
-        expect(vm, CVM_DICT_SKIP, out++, num(!more));
-        expect(vm, CVM_DICT_CONTINUE, out++, num(more));
-        if (more) expect(vm, CVM_DICT_DELTA, out++, num(y-x-1));
-        else if (i+1 < n) expect(vm, CVM_DICT_NEXT, out++, keys[y]);
+        expect(vm, no_more, out++, num(!more));
+        expect(vm, more_of, out++, num(more));
+        if (more) expect(vm, cvm_squash_delta, out++, num(y-x-1));
+        else if (i+1 < n) expect(vm, cvm_squash_next, out++, keys[y]);
     }
     dst = at(1, out);
-    CHECK(cvm_dict_execute(vm, CVM_DICT_NEXT, NULL, NULL, &dst) == CVM_HINT);
-    CHECK(cvm_dict_execute(vm, CVM_DICT_DELTA, NULL, NULL, &dst) == CVM_HINT);
+    CHECK(cvm_squash_next(vm, dst) == CVM_HINT);
+    CHECK(cvm_squash_delta(vm, dst) == CVM_HINT);
 }
 
 static void boundaries(Cvm *vm)
@@ -156,18 +154,18 @@ static void boundaries(Cvm *vm)
     /* Cross from immutable code (key 0) to mutable segment-zero suffix. */
     CHECK(cvm_write(vm, at(0, 3), num(13)) == CVM_OK);
     CHECK(start(vm, at(0, 0), 2, 0) == CVM_OK);
-    expect(vm, CVM_DICT_NEXT, 2, num(13));
+    expect(vm, cvm_squash_next, 2, num(13));
     cvm_reset(vm);
     CHECK(cvm_temp_reserve(vm, tmp, 1) == CVM_OK);
     CHECK(cvm_write(vm, at(-1, 0), num(2)) == CVM_OK);
     CHECK(cvm_write(vm, at(-1, 3), num(1)) == CVM_OK);
     CHECK(start(vm, at(-1, 0), 2, 0) == CVM_OK);
-    expect(vm, CVM_DICT_ACCESS, 2, num(1));
+    expect(vm, cvm_squash_access, 2, num(1));
     rule = at(2, 2);
     CHECK(cvm_temp_finish(vm, &rule, 1) == CVM_OK);
     CHECK(start(vm, at(-1, 0), 2, 0) == CVM_HINT);
     CHECK(start(vm, rule, 2, 0) == CVM_OK);
-    expect(vm, CVM_DICT_NEXT, 3, num(2));
+    expect(vm, cvm_squash_next, 3, num(2));
 }
 
 static void workload(size_t n, int mode)

@@ -101,7 +101,7 @@ static CvmError lifecycle(void)
     write_script();
     rc = cvm_engine_create(CVM_ABI_VERSION,0,&e);
     if (!rc) rc = cvm_class_compile(e,script.code,script.n,script.hints,script.hint_count,
-                                    script.entries,script.entry_count,&c);
+                                    script.entries,script.entry_count,&c,NULL);
     if (!rc) rc = cvm_worker_create(e,&limits,&w);
     if (!rc) {
         /* The class has its own copy of everything. */
@@ -196,10 +196,80 @@ static CvmError compile(const CvmEngine *e, const CvmHint *h, size_t hints,
 {
     CvmClass *c;
     CvmError rc;
-    rc = cvm_class_compile(e,script.code,script.n,h,hints,entries,n,&c);
+    rc = cvm_class_compile(e,script.code,script.n,h,hints,entries,n,&c,NULL);
     assert(!rc == (c != NULL));
     cvm_class_destroy(c);
     return rc;
+}
+
+/* Hint number i of three is wrong. The other two are fine. */
+static void refused_hint(const CvmEngine *e, const CvmEntry *entry, size_t i,
+                         const CvmHint *bad, const char *name, const char *reason)
+{
+    CvmHint h[3];
+    CvmClassError wrong;
+    CvmClass *c;
+    size_t j;
+    memset(h,0,sizeof h);
+    for (j = 0; j < 3; ++j) h[j].pc = j+1;
+    h[i] = *bad;
+    assert(cvm_class_compile(e,script.code,script.n,h,3,entry,1,&c,&wrong) == CVM_HINT);
+    assert(!c && !strcmp(wrong.what,"hint") && wrong.index == i && wrong.pc == bad->pc);
+    assert(name ? wrong.name && !strcmp(wrong.name,name) : !wrong.name);
+    assert(!strcmp(wrong.reason,reason));
+}
+
+/* Every refused hint of the table is refused by its name, at its place. So are
+ * numbers without a row and operands that no compiler writes. */
+static void refusals(const CvmEngine *e, const CvmEntry *entry)
+{
+    const CvmHintInfo *row;
+    CvmHint h;
+    CvmEntry other[2];
+    CvmClassError wrong;
+    CvmClass *c;
+    Felt code;
+    size_t i, served, refused;
+    memset(&h,0,sizeof h);
+    h.pc = 2;
+    served = refused = 0;
+    for (i = 0; (row = cvm_hint_info(i)) != NULL; ++i) {
+        h.kind = row->kind;
+        if (row->refused) refused_hint(e,entry,refused%3,&h,row->name,row->refused);
+        if (row->refused) ++refused;
+        else ++served;
+        /* refused_hint expects index and pc to agree with the order. */
+        h.pc = refused%3+1;
+    }
+    assert(served == CVM_HINT_COUNT-1 && refused >= 30);
+    assert(!cvm_hint_info((size_t)-1));
+    h.kind = CVM_NO_HINT;
+    h.pc = 2;
+    refused_hint(e,entry,1,&h,NULL,"this library does not know the hint. A newer one may");
+    h.kind = CVM_LT;
+    h.args[1].kind = CVM_DEREF;
+    h.args[1].a.offset = 32768;
+    refused_hint(e,entry,1,&h,"TestLessThan","an input is not one that a compiler writes");
+    h.kind = CVM_ALLOC;
+    h.pc = 0;
+    refused_hint(e,entry,1,&h,"AllocSegment","the hints are not in order of pc");
+    h.pc = script.n;
+    refused_hint(e,entry,2,&h,"AllocSegment","it lies outside the code");
+
+    other[0] = other[1] = *entry;
+    assert(cvm_class_compile(e,script.code,script.n,NULL,0,other,2,&c,&wrong) == CVM_IDENTITY);
+    assert(!strcmp(wrong.what,"entry") && wrong.index == 1 && !wrong.name && wrong.reason);
+    other[0].pc = script.n;
+    assert(cvm_class_compile(e,script.code,script.n,NULL,0,other,1,&c,&wrong) == CVM_OPERAND);
+    assert(!strcmp(wrong.what,"entry") && !wrong.index && wrong.pc == script.n);
+    memset(&code,255,sizeof code);
+    assert(cvm_class_compile(e,&code,1,NULL,0,entry,1,&c,&wrong) == CVM_OPERAND);
+    assert(!strcmp(wrong.what,"code") && !wrong.index && wrong.reason);
+    assert(cvm_class_compile(e,NULL,1,NULL,0,entry,1,&c,&wrong) == CVM_OPERAND);
+    assert(!wrong.what && wrong.reason);
+    assert(!cvm_class_compile(e,script.code,script.n,NULL,0,entry,1,&c,&wrong));
+    assert(c && !wrong.what && !wrong.reason);
+    cvm_class_destroy(c);
 }
 
 static void bad_inputs(void)
@@ -222,8 +292,7 @@ static void bad_inputs(void)
     entries[0].kind = entries[1].kind = CVM_EXTERNAL;
     assert(!compile(e,NULL,0,entries,1));
     assert(compile(e,NULL,0,entries,2) == CVM_IDENTITY);
-    h.kind = CVM_UNKNOWN;
-    assert(compile(e,&h,1,entries,1) == CVM_HINT);
+    refusals(e,entries);
     entries[0].count = 13;
     assert(compile(e,NULL,0,entries,1) == CVM_LIMIT);
     /* Builtins must come in Starknet's order, once, and be ones it has. */

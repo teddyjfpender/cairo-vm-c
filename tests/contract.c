@@ -247,7 +247,7 @@ void close_world(World *w)
 void place(World *w, int i, const Script *s)
 {
     assert(!cvm_class_compile(w->engine,s->code,s->n,s->hints,s->hint_count,
-                              s->entries,s->entry_count,w->classes+i));
+                              s->entries,s->entry_count,w->classes+i,NULL));
     w->placed[i] = i;
 }
 
