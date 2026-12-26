@@ -1,0 +1,28 @@
+# Fails when a change makes a call of the public benchmark need over 2% more
+# instructions than bench/public/baseline.json. Counts are steady on a shared
+# machine, times are not.
+name: speed
+on:
+  pull_request:
+permissions:
+  contents: read
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  instructions:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends valgrind
+      - run: make -j4 all
+      - run: make check-speed
+      # When a change is worth its cost, commit this file with it.
+      - if: failure()
+        run: make check-speed UPDATE=1
+      - if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: new-baseline
+          path: bench/public/baseline.json

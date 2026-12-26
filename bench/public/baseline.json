@@ -1,0 +1,19 @@
+{
+  "compiler": "cc (Ubuntu 13.3.0-6ubuntu2~24.04.1) 13.3.0",
+  "instructions": {
+    "portable": {
+      "arithmetic": 4238969,
+      "dictionary": 3186298,
+      "transfer": 270523,
+      "hashes": 77432258,
+      "signature": 6149924
+    },
+    "tuned": {
+      "arithmetic": 4076392,
+      "dictionary": 3207141,
+      "transfer": 135824,
+      "hashes": 25460363,
+      "signature": 1716223
+    }
+  }
+}
