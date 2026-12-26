@@ -100,7 +100,8 @@ example: build/example build/echo
 	./build/example
 
 # Run separately from other targets as this changes the build flags.
-SANFLAGS ?= -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer -no-pie
+# Clang rejects the linker flag -no-pie under -Werror when it only compiles.
+SANFLAGS ?= -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer -no-pie -Wno-unused-command-line-argument
 sanitize:
 	UBSAN_OPTIONS=halt_on_error=1 $(MAKE) check-c example CFLAGS="$(SANFLAGS)"
 
