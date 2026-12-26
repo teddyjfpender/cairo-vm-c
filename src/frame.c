@@ -1,11 +1,10 @@
 #include <string.h>
 #include "internal.h"
-#include "frame_internal.h"
+#include "frame.h"
 
 typedef struct {
     CvmHost host;
     CvmFrame *f;
-    int testing;
     CvmAddr system;
 } Context;
 
@@ -32,7 +31,7 @@ static int compare(const Felt *a, const Felt *b)
     return 0;
 }
 
-static CvmError lookup(CvmFrame *f, const Felt *key, Felt *value, int sparse)
+static CvmError lookup(CvmFrame *f, const Felt *key, Felt *value)
 {
     size_t lo, hi, i;
     int cmp;
@@ -53,9 +52,7 @@ static CvmError lookup(CvmFrame *f, const Felt *key, Felt *value, int sparse)
         if (cmp > 0) lo = i+1;
         else hi = i;
     }
-    if (!sparse) return CVM_MISSING;
-    *value = num(0).as.f;
-    return CVM_OK;
+    return CVM_MISSING;
 }
 
 static CvmError span(const Cvm *v, const CvmValue *args, CvmSpan *r)
@@ -82,30 +79,6 @@ static CvmError info(Context *c, Cvm *v, CvmValue *out)
     CvmValue x;
     size_t i, next;
     next = c->host.next_segment;
-    if (c->testing) {
-        /* Cairo 2.22 runner, empty spans for signature, resource bounds,
-         * paymaster, deployment data and proof facts. Block and transaction
-         * fields are zero. ExecutionInfo starts at offset 22. */
-        if (next >= v->count) return CVM_LIMIT;
-        if (v->segments[next].used || v->segments[next].builtin) return CVM_HINT;
-        for (i = 0; i < 22; ++i) {
-            x = (i == 3 || i == 4 || i == 8 || i == 9 || i == 11 ||
-                 i == 12 || (i >= 15 && i <= 18)) ? ptr(next,0) : num(0);
-            TRY(cvm_write(v,ptr(next,i).as.p,x));
-        }
-        *out = ptr(next,22);
-        TRY(cvm_write(v,ptr(next,22).as.p,ptr(next,19)));
-        TRY(cvm_write(v,ptr(next,23).as.p,ptr(next,0)));
-        x.kind = CVM_FELT;
-        x.as.f = c->f->caller;
-        TRY(cvm_write(v,ptr(next,24).as.p,x));
-        x.as.f = c->f->contract;
-        TRY(cvm_write(v,ptr(next,25).as.p,x));
-        x.as.f = c->f->selector;
-        TRY(cvm_write(v,ptr(next,26).as.p,x));
-        ++c->host.next_segment;
-        return CVM_OK;
-    }
     if (next > v->count || v->count-next < 3) return CVM_LIMIT;
     for (i = next; i < next+3; ++i)
         if (v->segments[i].used || v->segments[i].builtin ||
@@ -148,7 +121,7 @@ static CvmError failure(Context *c, Cvm *v, CvmWord gas, CvmValue *response,
     return CVM_OK;
 }
 
-enum { INFO, READ, WRITE, EMIT, LIBRARY };
+enum { INFO, READ, WRITE, EMIT };
 
 /* Big-endian ASCII selector packed into two little-endian limbs. */
 static int selector(const CvmValue *x)
@@ -161,13 +134,12 @@ static int selector(const CvmValue *x)
     if (w[0] == 0x7261676552656164UL && w[1] == 0x53746fUL) return READ;
     if (w[0] == 0x6167655772697465UL && w[1] == 0x53746f72UL) return WRITE;
     if (w[0] == 0x6d69744576656e74UL && w[1] == 0x45UL) return EMIT;
-    if (w[0] == 0x7261727943616c6cUL && w[1] == 0x4c6962UL) return LIBRARY;
     return -1;
 }
 
 static CvmError syscall(void *ctx, Cvm *v, CvmAddr a)
 {
-    static const int widths[] = {2,4,5,6,6};
+    static const int widths[] = {2,4,5,6};
     CvmSpan args;
     CvmValue response[4];
     const CvmValue *x;
@@ -176,7 +148,7 @@ static CvmError syscall(void *ctx, Cvm *v, CvmAddr a)
     Context *c;
     CvmFrame *f;
     CvmEvent *e;
-    int op, n, i, domain;
+    int op, n, i;
     c = ctx;
     f = c->f;
     if (!SAME(c->system,a) || a.off > (CvmWord)-1-8) return CVM_HINT;
@@ -186,45 +158,28 @@ static CvmError syscall(void *ctx, Cvm *v, CvmAddr a)
     if (a.off >= system->used) return CVM_HINT;
     x = system->data+a.off;
     op = selector(x);
-    if (op < 0 || (op == LIBRARY && !c->testing)) return CVM_HINT;
+    if (op < 0) return CVM_HINT;
     if ((size_t)widths[op] > system->used-a.off) return CVM_MISSING;
     for (i = 1; i < widths[op]; ++i)
         if (!x[i].kind) return CVM_MISSING;
     a.off += widths[op];
     if (x[1].kind != CVM_FELT || !FITS_WORD(x[1].as.f)) return CVM_HINT;
     cost = op == INFO ? f->info_cost : op == READ ? f->read_cost :
-        op == WRITE ? f->write_cost : op == LIBRARY ? 61000 : f->emit_cost;
-    domain = 0;
+        op == WRITE ? f->write_cost : f->emit_cost;
     if (op == READ || op == WRITE) {
-        if (x[2].kind != CVM_FELT ||
+        if (x[2].kind != CVM_FELT || !FITS_WORD(x[2].as.f) || x[2].as.f.limb[0] ||
             x[3].kind != CVM_FELT || (op == WRITE && x[4].kind != CVM_FELT))
             return CVM_HINT;
-        domain = !FITS_WORD(x[2].as.f) || x[2].as.f.limb[0];
-        if (domain && !c->testing) return CVM_HINT;
     } else if (op == EMIT && x[1].as.f.limb[0] < cost) {
         TRY(span(v,x+2,&args));
-        TRY(span(v,x+4,&args));
-    } else if (op == LIBRARY) {
-        if (x[2].kind != CVM_FELT || x[3].kind != CVM_FELT) return CVM_HINT;
         TRY(span(v,x+4,&args));
     }
     response[0] = num(x[1].as.f.limb[0]-cost);
     response[1] = num(0);
     n = 2;
     if (x[1].as.f.limb[0] < cost) {
-        /* No storage effect. The testing runner uses "Syscall out of gas". */
-        TRY(failure(c,v,x[1].as.f.limb[0],response,c->testing ?
-                    "0x53797363616c6c206f7574206f6620676173" : "0x4f7574206f6620676173"));
-        n = 4;
-    } else if (domain) {
-        /* Unsupported address domain, after charging the syscall. */
-        TRY(failure(c,v,x[1].as.f.limb[0]-cost,response,
-                    "0x556e737570706f72746564206164647265737320646f6d61696e"));
-        n = 4;
-    } else if (op == LIBRARY) {
-        /* Testing profile has an empty registry: CLASS_HASH_NOT_DECLARED. */
-        TRY(failure(c,v,x[1].as.f.limb[0]-cost,response,
-                    "0x434c4153535f484153485f4e4f545f4445434c41524544"));
+        /* No storage effect. */
+        TRY(failure(c,v,x[1].as.f.limb[0],response,"0x4f7574206f6620676173"));
         n = 4;
     } else if (op == INFO) {
         TRY(info(c,v,response+2));
@@ -238,13 +193,13 @@ static CvmError syscall(void *ctx, Cvm *v, CvmAddr a)
     } else {
         if (op == READ) {
             response[2].kind = CVM_FELT;
-            TRY(lookup(f,&x[3].as.f,&response[2].as.f,c->testing));
+            TRY(lookup(f,&x[3].as.f,&response[2].as.f));
             ++n;
         } else {
             if (f->write_count == f->write_capacity) return CVM_LIMIT;
             /* A write must also be covered by the supplied prestate.
              * Its previous value does not form part of the response. */
-            TRY(lookup(f,&x[3].as.f,&response[2].as.f,c->testing));
+            TRY(lookup(f,&x[3].as.f,&response[2].as.f));
             f->writes[f->write_count].key = x[3].as.f;
             f->writes[f->write_count++].value = x[4].as.f;
         }
@@ -305,8 +260,7 @@ static CvmError entry(const Cvm *v, const CvmFrame *f, CvmWord *gas)
 }
 
 static CvmError execute(Cvm *v, CvmFrame *f, const CvmHints *h, size_t budget,
-                        CvmRegs *trace, size_t *done, int fast,
-                        int testing, int *panicked)
+                        CvmRegs *trace, size_t *done, int fast)
 {
     Context c;
     CvmAddr a, end;
@@ -324,7 +278,6 @@ static CvmError execute(Cvm *v, CvmFrame *f, const CvmHints *h, size_t budget,
     c.host.context = &c;
     c.system = f->system;
     c.f = f;
-    c.testing = testing;
     cvm_reset(v);
     for (i = 0; i < f->seed_count; ++i)
         TRY(cvm_write(v,f->seeds[i].at,f->seeds[i].value));
@@ -350,36 +303,26 @@ static CvmError execute(Cvm *v, CvmFrame *f, const CvmHints *h, size_t budget,
     }
     for (i = 0; i < 5; ++i, ++a.off) x[i] = cvm_read(v,a);
     if (x[2].kind != CVM_FELT || !FITS_WORD(x[2].as.f) ||
-        x[2].as.f.limb[0] > 1 || (!panicked && x[2].as.f.limb[0]) ||
+        x[2].as.f.limb[0] ||
         x[0].kind != CVM_FELT || !FITS_WORD(x[0].as.f) ||
-        (!panicked && x[0].as.f.limb[0] > gas) ||
+        x[0].as.f.limb[0] > gas ||
         x[1].kind != CVM_PTR || !SAME(x[1].as.p,c.system)) return CVM_HINT;
     TRY(span(v,x+3,&f->result));
-    if (panicked) *panicked = (int)x[2].as.f.limb[0];
     f->gas_left = x[0].as.f.limb[0];
     return CVM_OK;
 }
 
-CvmError cvm_frame_run(Cvm *v, CvmFrame *f, const CvmHints *h, size_t budget,
-                       CvmRegs *trace, size_t *done, int fast,
-                       int testing, int *panicked)
+CvmError cvm_frame(Cvm *v, CvmFrame *f, const CvmHints *h, size_t budget,
+                   CvmRegs *trace, size_t *done, int fast)
 {
     CvmError err;
     *done = 0;
     f->write_count = f->event_count = f->calls = 0;
-    if (panicked) *panicked = 0;
-    err = execute(v,f,h,budget,trace,done,fast,testing,panicked);
-    if (panicked && *panicked) f->write_count = f->event_count = 0;
+    err = execute(v,f,h,budget,trace,done,fast);
     if (err) {
         f->write_count = f->event_count = f->calls = 0;
         f->gas_left = 0;
         memset(&f->result,0,sizeof f->result);
     }
     return err;
-}
-
-CvmError cvm_frame(Cvm *v, CvmFrame *f, const CvmHints *h, size_t budget,
-                   CvmRegs *trace, size_t *done, int fast)
-{
-    return cvm_frame_run(v,f,h,budget,trace,done,fast,0,NULL);
 }

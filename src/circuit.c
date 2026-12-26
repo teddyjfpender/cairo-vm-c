@@ -210,6 +210,11 @@ typedef struct {
     size_t changes;
 } Circuit;
 
+size_t cvm_circuit_bytes(size_t gates)
+{
+    return gates*CELLS_PER_GATE*sizeof(CvmUndo);
+}
+
 CvmError cvm_circuit_reserve(Cvm *v, size_t gates)
 {
     if (!v || v->undo) return CVM_HINT;

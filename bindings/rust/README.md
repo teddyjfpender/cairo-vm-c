@@ -1,43 +1,19 @@
-# Rust embedding for Cairo VM C
+# The Cairo VM in C, from Rust
 
-This crate wraps [ABI 1](../../include/engine.h). It links the local
-`build/libcvm.a` and has no third-party Rust dependencies. Build the
-archive from the same checkout with a native LP64 compiler. From
-`cairo-vm-c/`, run
+`cairo_vm_c::raw` is [include/engine.h](../../include/engine.h), name for name. [docs/host.md](../../docs/host.md) explains the interface: the
+life of a call, callbacks, statuses and receipts. The crate has no dependencies and links `build/libcvm.a` of this checkout.
 
 ```sh
 make build/libcvm.a
-cargo test --offline --manifest-path bindings/rust/Cargo.toml
-cargo run --offline --manifest-path bindings/rust/Cargo.toml --example echo
+cargo run --manifest-path bindings/rust/Cargo.toml --example echo
 ```
 
-The [example](examples/echo.rs) returns the calldata. The
-[integration tests](tests/embedding.rs) show a typed syscall hint, a
-storage write followed by a read and event, a panic and a retry after
-step exhaustion. The layout test uses `cc` or the executable in `CC`
-to compare Rust layouts with the C headers.
+[examples/echo.rs](examples/echo.rs) compiles a contract and calls it. [tests/raw.rs](tests/raw.rs) adds a storage callback, and lets the C compiler
+check the size, every field offset and every constant of the Rust side against the headers. `make check-bindings` runs both.
 
-## Ownership and results
+Everything in `raw` is unsafe to call. Keep to these rules:
 
-- The engine and class are immutable. They can be shared by reference
-  among scoped threads. Create an independent worker in each thread.
-  Dropping a handle frees its C resources. Rust enforces the ownership order.
-- Pass the original CASM words and sorted typed hints to `Engine::compile`.
-  Both are copied. Input felts are four low-to-high 64-bit limbs.
-  `Limits` fields are element counts. Set `cache_pairs` only for public
-  data, and call `reset` at a block boundary to invalidate cached results.
-- `Worker::execute` takes a gross gas amount and borrows request slices for
-  the call. The C engine enforces the selected profile and resource limits.
-  `Err` carries a C status code and completed prefix length. On `Ok`, check
-  `Outcome` before consuming the result. A panic has a payload and no
-  journal. Successful writes and events still require a host commit decision.
-- Receipts, trace rows and memory views borrow the worker. Copy any data
-  needed after its next mutation. `receipt.witness()` gives access while
-  reading a receipt. `worker.witness()` can also inspect a failed execution
-  prefix. Some input failures occur before any witness exists. Memory can
-  include provisional cells from a failed call.
-
-The wrapper assumes the linked C implementation obeys its ABI. The Rust
-types guard handle lifetimes and slice lengths. They do not verify contract
-logic, native code or transaction admission. Execution profiles and syscall
-coverage are described in the [embedding guide](../../docs/embedding.md).
+- Start every struct from `Default`: zero is the default or "none".
+- What a receipt points to belongs to the worker. Copy what you need before its next call.
+- No panic may leave a callback. Catch it, return `CVM_HOST_FAIL`, and raise it again after `cvm_worker_call`.
+- An engine and its classes may be shared by threads. A worker is for one thread at a time.

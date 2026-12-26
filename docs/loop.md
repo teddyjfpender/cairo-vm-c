@@ -44,7 +44,7 @@ for width in single mixed; do
     signed_cpu --slices "$width" --compare "$work/signed"
     window_cpu --slices "$width" --compare "$work/window"
 done
-make CC=clang-19 CFLAGS="-O3 -march=native -DCVM_USE_INT128 -DCVM_AUDIT_LOOP" \
+make CC=clang-19 CFLAGS="-O3 -march=native -DCVM_USE_INT128" \
     all build/routes.so build/window-meter.so
 signed_cpu --observe-class --compare "$work/signed"
 window_cpu --observe-class --compare "$work/window"
@@ -81,11 +81,11 @@ digests together. An incomplete or reordered stream fails the digest gate.
 3. `--compare` runs the live, untraced class dispatcher on fresh input and
    compares the final registers, exact count, every segment and the host
    evidence. `--trace-fast` checks every row again through the separate
-   traced fast dispatcher. `--observe-class` uses a diagnostic build to
-   check the register rows of the grouped loop itself, including the
-   interior steps of append and indirect runs. It requires the test-only
-   symbol. The regular build passes a constant null observer and is checked
-   again without instrumentation. These comparisons never drive C from
+   traced fast dispatcher. `--observe-class` checks the register rows of
+   the grouped loop itself, including the interior steps of append and
+   indirect runs. It runs the copy of the loop that also marks touched
+   cells for hole counting (`src/touch.c`, from the same source file). The
+   normal loop passes a constant null observer and is checked again. These comparisons never drive C from
    expected memory.
    `--slices single` repeatedly gives the production loop exactly one
    instruction of fuel. It checks every resumption register row against

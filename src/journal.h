@@ -1,11 +1,9 @@
-#ifndef CVM_ROUTE_JOURNAL_H
-#define CVM_ROUTE_JOURNAL_H
-/* Private C89 journal and Sierra call policy. VeriFast checks the contracts
- * on these definitions directly. See formal/Calls.md for the boundary. */
-#include <stddef.h>
-#include "route_slot.h"
-typedef struct { RouteSlot slot; int used; int dirty; } Bucket;
-typedef struct { size_t index; Felt value; int used; } Undo;
+#ifndef CVM_JOURNAL_H
+#define CVM_JOURNAL_H
+/* State changes, and how a failed call takes them back. Private. VeriFast
+ * checks the contracts on these definitions directly. formal/Calls.md has the
+ * boundary. */
+#include "slot.h"
 
 /*@
 predicate bucket(Bucket *b; int used, list<unsigned long> value) =
@@ -31,7 +29,7 @@ lemma void four(unsigned long *p)
     close ulongs(p,4,_);
 }
 @*/
-static void route_value(Felt *dst, const Felt *src)
+static void copy_value(Felt *dst, const Felt *src)
 /*@ requires ulongs(dst->limb,4,?old) &*& ulongs(src->limb,4,?v); @*/
 /*@ ensures ulongs(dst->limb,4,v) &*& ulongs(src->limb,4,v); @*/
 {
@@ -51,9 +49,9 @@ static void record_before(Bucket *p, Undo *u, size_t i, const Felt *v)
     /*@ open history(u,_,_,_); @*/
     u->index = i;
     u->used = p->used;
-    route_value(&u->value,&p->slot.value);
+    copy_value(&u->value,&p->slot.value);
     p->used = 1;
-    route_value(&p->slot.value,v);
+    copy_value(&p->slot.value,v);
     /*@ close bucket(p,1,x); @*/
     /*@ close history(u,i,live,before); @*/
 }
@@ -64,7 +62,7 @@ static void restore_row(Bucket *p, Undo *u)
 {
     /*@ open bucket(p,_,_); @*/
     /*@ open history(u,_,_,_); @*/
-    route_value(&p->slot.value,&u->value);
+    copy_value(&p->slot.value,&u->value);
     p->used = u->used;
     /*@ close bucket(p,x,v); @*/
     /*@ close history(u,i,x,v); @*/
@@ -157,66 +155,29 @@ static void undo_rows(Bucket *data, Undo *base, size_t start, size_t end)
     }
 }
 
-typedef struct { size_t written; size_t emitted; size_t returned; size_t consumed; size_t sent; } Mark;
-
-static Mark checkpoint(size_t w, size_t e, size_t r, size_t c, size_t s)
+static Mark checkpoint(size_t w, size_t e, size_t s)
 /*@ requires true; @*/
-/*@ ensures result.written == w && result.emitted == e && result.returned == r &&
-          result.consumed == c && result.sent == s; @*/
+/*@ ensures result.written == w && result.emitted == e && result.sent == s; @*/
 {
     Mark m;
     m.written = w;
     m.emitted = e;
-    m.returned = r;
-    m.consumed = c;
     m.sent = s;
     return m;
 }
 
 static void restore_effects(Bucket *data, Undo *base, size_t *written, size_t *events,
-                            size_t *returns, size_t *words, size_t *sent, Mark m)
-/*@ requires *written |-> ?n &*& *events |-> ?e &*& *returns |-> ?r &*& *words |-> ?w &*&
-      (sent == 0 ? m.sent == 0 : *sent |-> ?s &*& m.sent <= s) &*&
-      m.emitted <= e &*& m.returned <= r &*& m.consumed <= w &*&
+                            size_t *sent, Mark m)
+/*@ requires *written |-> ?n &*& *events |-> ?e &*& *sent |-> ?s &*&
+      m.emitted <= e &*& m.sent <= s &*&
       cells(data,?limit,?slots) &*& logrows(base,limit,m.written,n,?rows); @*/
-/*@ ensures *written |-> m.written &*& *events |-> m.emitted &*& *returns |-> m.returned &*&
-      *words |-> m.consumed &*& (sent == 0 ? emp : *sent |-> m.sent) &*&
+/*@ ensures *written |-> m.written &*& *events |-> m.emitted &*& *sent |-> m.sent &*&
       cells(data,limit,undo_all(rows,slots)) &*& logrows(base,limit,m.written,n,rows); @*/
 {
     undo_rows(data,base,m.written,*written);
     *written = m.written;
     *events = m.emitted;
-    *returns = m.returned;
-    *words = m.consumed;
-    if (sent) *sent = m.sent;
-}
-
-/* 0: syscall OOG, 1: entry OOG, 2: entered. Child precharge is the
- * extra 10,000. In either failure case gas is the counter returned. */
-static int route_budget(unsigned long request, unsigned long *gas)
-/*@ requires *gas |-> _; @*/
-/*@ ensures *gas |-> ?amount &*&
-       (request < 81360 ? result == 0 && amount == request :
-        request < 91360 ? result == 1 && amount+81360 == request :
-        result == 2 && amount+91360 == request); @*/
-{
-    if (request < 81360) {
-        *gas = request;
-        return 0;
-    }
-    if (request < 91360) {
-        *gas = request-81360;
-        return 1;
-    }
-    *gas = request-91360;
-    return 2;
-}
-
-static int valid_counter(unsigned long raw, unsigned long left)
-/*@ requires true; @*/
-/*@ ensures result == (left <= raw+10000 ? 1 : 0); @*/
-{
-    return left <= raw || left-raw <= 10000;
+    *sent = m.sent;
 }
 
 /*@
@@ -244,7 +205,7 @@ lemma void replace_previous(int i, list<cell> xs, cell v)
 /* Pair a write with the exact preimage of this slot. The last
  * conjunct is the inductive conservation law for arbitrary suffixes. */
 static void journal_store(Bucket *data, Undo *base, size_t *cursor, size_t i, const Felt *v)
-/*@ requires *cursor |-> ?prior &*& prior < 512 &*& cells(data,?limit,?slots) &*& i < limit &*& logrows(base,limit,?lo,prior,?rows) &*&
+/*@ requires *cursor |-> ?prior &*& prior < 0x7fffffff &*& cells(data,?limit,?slots) &*& i < limit &*& logrows(base,limit,?lo,prior,?rows) &*&
     pointer_within_limits(base+prior) == true &*& history(base+prior,_,_,_) &*& ulongs(v->limb,4,?x); @*/
 /*@ ensures *cursor |-> prior+1 &*& cells(data,limit,update(i,cell(1,x),slots)) &*&
       logrows(base,limit,lo,prior+1,cons(row(i,nth(i,slots)),rows)) &*& ulongs(v->limb,4,x) &*&
@@ -262,39 +223,28 @@ static void journal_store(Bucket *data, Undo *base, size_t *cursor, size_t i, co
     *cursor = n+1;
 }
 
-/* Catch a contract panic only. A CPU assertion is fatal. A successful
- * child keeps its entire suffix. No work or gas counter is writable here. */
-static int catch_child(int assertion, int *panic, size_t *count, Mark m, Bucket *data,
-                       Undo *base, size_t *written, size_t *events, size_t *returns,
-                       size_t *words, size_t *sent)
-/*@ requires *panic |-> ?p &*& *count |-> ?c &*&
-      *written |-> ?n &*& *events |-> ?e &*& *returns |-> ?r &*& *words |-> ?w &*&
-      *sent |-> ?s &*& m.sent <= s &*& m.emitted <= e &*& m.returned <= r &*& m.consumed <= w &*&
+/* The end of a call. A failed one drops its writes, events and messages, a
+ * successful one keeps its whole suffix. No gas or work counter is writable
+ * here: what a failed call spent stays spent. */
+static int close_call(int failed, Mark m, Bucket *data, Undo *base,
+                      size_t *written, size_t *events, size_t *sent)
+/*@ requires *written |-> ?n &*& *events |-> ?e &*& *sent |-> ?s &*&
+      m.emitted <= e &*& m.sent <= s &*&
       cells(data,?limit,?slots) &*& logrows(base,limit,m.written,n,?rows); @*/
 /*@ ensures logrows(base,limit,m.written,n,rows) &*&
-    (assertion != 0 && p != 0 ?
-      result == 1 &*& *panic |-> 0 &*& *count |-> 0 &*& *written |-> m.written &*&
-      *events |-> m.emitted &*& *returns |-> m.returned &*& *words |-> m.consumed &*&
+    (failed != 0 ?
+      result == 1 &*& *written |-> m.written &*& *events |-> m.emitted &*&
       *sent |-> m.sent &*& cells(data,limit,undo_all(rows,slots))
     :
-      result == 0 &*& *panic |-> p &*& *count |-> c &*& *written |-> n &*& *events |-> e &*&
-      *returns |-> r &*& *words |-> w &*& *sent |-> s &*& cells(data,limit,slots)); @*/
+      result == 0 &*& *written |-> n &*& *events |-> e &*& *sent |-> s &*&
+      cells(data,limit,slots)); @*/
 {
-    if (!assertion || !*panic) return 0;
-    restore_effects(data,base,written,events,returns,words,sent,m);
-    *panic = 0;
-    *count = 0;
+    if (!failed) return 0;
+    restore_effects(data,base,written,events,sent,m);
     return 1;
 }
 
-static unsigned long message_debit(size_t n)
-/*@ requires n <= 96; @*/
-/*@ ensures result == (127 + 6*n)*100 + 70 - 10000; @*/
-{
-    return 2770 + 600*n;
-}
-
-/* Publication indices are separate for events, messages and returns. */
+/* The next free place of a list with room for cap items. */
 static int reserve_item(size_t *cursor, size_t cap, size_t *index)
 /*@ requires *cursor |-> ?old &*& *index |-> ?prev; @*/
 /*@ ensures old < cap ?

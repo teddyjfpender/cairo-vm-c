@@ -156,28 +156,28 @@ def run(binary, state, fault=None):
     entries = scripts(history)
     image, hints, pcs = assemble(entries, fault)
     cap = 1 if fault == "capacity" else 32
-    # Legacy runs must still reject the new message before opening any child.
-    first = next((o["kind"] for o in entries[0] if o["kind"] in ("call", "send", "pre", "lowCall")), None)
-    legacy = int(first == "send")
-    data = [len(image), len(hints), len(pcs), 990000, cap, legacy,
+    data = [len(image), len(hints), len(pcs), 990000, cap,
             *map(hex, image), *(v for pair in hints for v in pair), *pcs]
     got = subprocess.check_output([binary], input=" ".join(map(str, data)), text=True)
     failed = state["failed"]
     panic = int(0 in failed)
     results = sum(o["kind"] == "return" and not (failed & o["inside"]) for o in history)
-    status = "assertion_failed" if panic else "ok"
+    status, reason = "panicked" if panic else "returned", 0
     gas = state["gas"]
     slots = state["storage"]
     calls = len(entries)
     syscalls = sum(o["kind"] not in ("tick", "lowTick", "return", "fail") for o in history)
     if fault:
-        status, calls, syscalls = {
-            "address": ("invalid_address", 1, 2), "capacity": ("resource_limit", 2, 5),
-            "refund": ("invalid_hint", 2, 0), "assert": ("assertion_failed", 3, 10)
+        # CvmReason: a malformed argument, a full list of messages, a program
+        # that gives back more than its entry charge, a failed assertion. The
+        # syscall that stops everything is counted, and so is an open call.
+        status, reason, calls, syscalls = {
+            "address": ("ended", 4, 1, 3), "capacity": ("unsupported", 11, 2, 7),
+            "refund": ("unsupported", 17, 2, 1), "assert": ("ended", 1, 3, 13)
         }[fault]
-        panic = results = gas = 0
+        results = gas = 0
         slots = {(a,k): 5 if (a,k)==(1,0) else 0 for a in (1,2) for k in (0,1)}
-    rows = [f"{status} {panic} {gas} {calls} {results} {syscalls}"]
+    rows = [f"{status} {reason} {gas} {calls} {results} {syscalls}"]
     rows.extend(f"slot {a} {k} {v}" for (a,k),v in sorted(slots.items()))
     if not fault:
         for o in history:

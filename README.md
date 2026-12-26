@@ -17,7 +17,7 @@ A CPU replay with supplied witnesses, a contract entry from calldata, and a
 complete signed transaction are different measurements.
 
 [Execution order, Lean proofs and Quint tests](formal/README.md) ·
-[Embedding from C or Rust](docs/embedding.md) ·
+[Using it from C or Rust](docs/host.md) ·
 [Checking the CPU loop in Lean](docs/loop.md) ·
 [CPU timings and gap to 10×](bench/perseverance/results/loop.md) ·
 [Live mainnet checks](bench/perseverance/results/window.md) ·
@@ -340,8 +340,8 @@ STRK gives 22 (21 failures). Both stock and tuned Rust agree with Python
 and C. Bisection catches an extra STRK failure after the last syscall.
 A raw starting counter of 1 and 3,211 left is valid because the caller
 already paid the 10,000 entry budget. The caller spent 6,790 of 10,001.
-Both success and panic can refund entry cost. The [embedding API](docs/embedding.md)
-takes a gross amount and rejects a smaller budget before starting the VM.
+Both success and panic can refund entry cost. The [embedding interface](docs/host.md)
+takes a gross amount and answers a smaller budget with `Out of gas`.
 This distinction concerns call entry, independently of transaction admission.
 
 ## Limits

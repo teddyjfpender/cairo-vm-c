@@ -55,6 +55,11 @@ void cvm_dict_clear(Cvm *v)
     d->pos = d->length = 0;
 }
 
+size_t cvm_dict_bytes(size_t keys, size_t accesses)
+{
+    return keys*sizeof(Node)+2*accesses*sizeof(Access);
+}
+
 CvmError cvm_dict_reserve(Cvm *v, size_t keys, size_t accesses)
 {
     CvmDictScope *d;

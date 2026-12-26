@@ -4,10 +4,10 @@ CFLAGS ?= -O3
 WARN = -std=c89 -pedantic-errors -Wall -Wextra -Werror
 CPPFLAGS += -Iinclude
 SRC = src/decode.c src/felt.c src/store.c src/repeat.c src/cpu.c src/blake.c src/opcode.c src/qm31.c src/poseidon.c src/plan.c src/curve.c src/keccak.c src/builtin.c src/natural.c src/hints.c src/frame.c src/modulo.c src/cache.c src/runner.c src/relocate.c src/temporary.c src/extra.c src/encode.c src/dict.c src/circuit.c
-SRC += src/proof.c src/ec.c src/engine.c
+SRC += src/proof.c src/ec.c src/touch.c src/sha2.c src/engine.c src/state.c src/call.c src/syscall.c
 HDR = $(wildcard include/*.h src/*.h)
 OBJ = $(SRC:src/%.c=build/%.o)
-TESTS = build/test-decode build/test-store build/test-builtin build/test-cache build/test-paths build/test-span build/test-fixed build/test-aot build/test-runner build/test-pie build/test-routes build/test-frame build/test-proof build/test-block build/test-ec build/test-engine build/test-clock
+TESTS = build/test-decode build/test-store build/test-builtin build/test-cache build/test-paths build/test-span build/test-fixed build/test-aot build/test-runner build/test-pie build/test-routes build/test-frame build/test-proof build/test-block build/test-ec build/test-engine build/test-calls build/test-syscalls build/test-clock
 TESTS += build/formal-memory build/formal-dict
 
 .PHONY: all clean check FORCE example check-lean check-rust check-c sanitize
@@ -32,11 +32,17 @@ build/test-clock: tests/clock.c build/libcvm.a bench/contracts/window_clock.c
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARN) $< build/libcvm.a -o $@
 build/test-%: tests/%.c build/libcvm.a
 	$(CC) $(CPPFLAGS) -Isrc $(CFLAGS) $(WARN) $^ -o $@
+ENGINE_TEST = tests/contract.c build/libcvm.a
+build/test-engine build/test-calls: build/test-%: tests/%.c tests/contract.h examples/starknet_0_14_4.h $(ENGINE_TEST)
+	$(CC) $(CPPFLAGS) -Iexamples $(CFLAGS) $(WARN) $< $(ENGINE_TEST) -o $@
+build/test-syscalls: tests/syscalls.c bench/contracts/window_meter.c tests/contract.h examples/starknet_0_14_4.h $(ENGINE_TEST)
+	$(CC) $(CPPFLAGS) -Iexamples -Isrc $(CFLAGS) $(WARN) $< bench/contracts/window_meter.c $(ENGINE_TEST) -o $@
 check-c: $(TESTS)
 	@set -e; for t in $(TESTS); do echo "$$t"; ./$$t; done
 check: export FIELD_FLAGS = $(CFLAGS)
 check: all check-c cli
 	python3 -B tests/report.py
+	CC="$(CC)" python3 -B tests/host_doc.py
 	python3 -B tests/field.py
 	python3 -B tests/montgomery.py
 	python3 -B tests/natural.py
@@ -84,7 +90,7 @@ build/cvm_pair.c: build/emit
 build/test-aot: tests/aot.c build/cvm_pair.c build/cvm_block.c build/libcvm.a
 	$(CC) $(CPPFLAGS) -Isrc $(CFLAGS) $(WARN) $^ -o $@
 
-ROUTE_HEADERS = bench/contracts/routes.h bench/contracts/route_journal.h bench/contracts/route_slot.h
+ROUTE_HEADERS = bench/contracts/routes.h src/journal.h src/slot.h src/gas.h
 build/routes.so: bench/contracts/routes.c $(ROUTE_HEADERS) build/libcvm.a
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARN) -shared -fPIC bench/contracts/routes.c build/libcvm.a -o $@
 
@@ -93,8 +99,8 @@ build/test-routes: bench/contracts/test_routes.c bench/contracts/routes.c $(ROUT
 
 build/example: examples/basic.c build/libcvm.a
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARN) $^ -o $@
-build/echo: examples/echo.c build/libcvm.a
-	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARN) $^ -o $@
+build/echo: examples/echo.c examples/starknet_0_14_4.h build/libcvm.a
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARN) $< build/libcvm.a -o $@
 example: build/example build/echo
 	./build/echo
 	./build/example
@@ -132,8 +138,12 @@ build/test-heap: tests/heap.c bench/heap.c build/libcvm.a
 build/heap-routes.so: bench/contracts/routes.c $(ROUTE_HEADERS) bench/heap.c build/libcvm.a
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARN) -fPIC -shared bench/contracts/routes.c bench/heap.c build/libcvm.a $(WRAP) -o $@
 .PHONY: check-heap
-build/test-engine-heap: tests/engine.c build/libcvm.a
-	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARN) -DFAIL_HEAP $^ $(WRAP) -o $@
+build/test-engine-heap: tests/engine.c tests/contract.h examples/starknet_0_14_4.h $(ENGINE_TEST)
+	$(CC) $(CPPFLAGS) -Iexamples $(CFLAGS) $(WARN) -DFAIL_HEAP $< $(ENGINE_TEST) $(WRAP) -o $@
+# Fifty nested calls, among much else, on a stack of 512 KiB.
+.PHONY: check-stack
+check-stack: build/test-calls
+	ulimit -s 512 && ./build/test-calls
 check-heap: build/test-heap build/test-engine-heap
 	./build/test-engine-heap
 	./build/test-heap
@@ -166,6 +176,21 @@ build/count.so: bench/contracts/count.c build/libcvm.so
 # No observer field or callback in the timed host.
 build/capture-routes.so: bench/contracts/routes.c $(ROUTE_HEADERS) build/libcvm.a
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARN) -DCVM_CAPTURE -shared -fPIC bench/contracts/routes.c build/libcvm.a -o $@
+
+# Instructions per step of the class loop, compared with the commit BASE, and
+# the price of counting holes. Needs valgrind. bench/steps.py explains it.
+.PHONY: speed-check
+build/holes: bench/holes.c examples/starknet_0_14_4.h build/libcvm.a
+	$(CC) $(CPPFLAGS) -Iexamples $(CFLAGS) $(WARN) $< build/libcvm.a -o $@
+build/steps: bench/steps.c build/libcvm.a
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARN) $^ -o $@
+speed-check: build/steps build/holes
+	@test -n "$(BASE)" || { echo 'set BASE to the commit to compare with' >&2; exit 2; }
+	rm -rf build/base && mkdir -p build/base
+	git archive $(BASE) | tar -x -C build/base
+	$(MAKE) -C build/base build/libcvm.a CC="$(CC)" CFLAGS="$(CFLAGS)"
+	$(CC) -Ibuild/base/include $(CFLAGS) $(WARN) bench/steps.c build/base/build/libcvm.a -o build/base/steps
+	python3 -B bench/steps.py build/base/steps build/steps build/holes
 
 # This audit needs only Python and the checked-in observations.
 .PHONY: check-results
@@ -212,16 +237,10 @@ build/window-meter.so: bench/contracts/window_meter.c build/libcvm.so $(HDR)
 build/window-clock.so: bench/contracts/window_clock.c build/libcvm.so $(HDR)
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARN) -fPIC -shared $< -Lbuild -lcvm -Wl,-rpath,'$$ORIGIN' -o $@
 
-.PHONY: check-bindings check-metered
+.PHONY: check-bindings
 check-bindings: build/libcvm.a
 	cargo test --offline --manifest-path bindings/rust/Cargo.toml
 	cargo run --offline --manifest-path bindings/rust/Cargo.toml --example echo
-
-check-metered: all
-	@test -n "$(LEAN238)" && test -n "$(HC)" && test -n "$(CLASSES)" && test -n "$(SCARB)" || \
-		{ echo 'Set LEAN238, HC, CLASSES and SCARB (see docs/embedding.md)' >&2; exit 2; }
-	python3 -B tests/metered.py --linked "$(LEAN238)/tests/metered/linked.py" \
-		--hc "$(HC)" --classes "$(CLASSES)" --scarb "$(SCARB)"
 
 # Optional standalone sampling process on Linux x86-64 with GCC or Clang.
 build/sample.so: bench/contracts/sample.c | build
@@ -253,8 +272,8 @@ check-quint:
 	done
 build/formal-hints: formal/hints.c build/libcvm.a check-formal-lean
 	$(CC) $(CPPFLAGS) -Ibuild $(CFLAGS) $(WARN) $< build/libcvm.a -o $@
-build/formal-calls: formal/calls.c bench/contracts/routes.c $(ROUTE_HEADERS) build/libcvm.a
-	$(CC) $(CPPFLAGS) -Ibench/contracts $(CFLAGS) $(WARN) $< bench/contracts/routes.c build/libcvm.a -o $@
+build/formal-calls: formal/calls.c examples/starknet_0_14_4.h build/libcvm.a
+	$(CC) $(CPPFLAGS) -Iexamples $(CFLAGS) $(WARN) $< build/libcvm.a -o $@
 build/formal-%: formal/%.c build/libcvm.a
 	$(CC) $(CPPFLAGS) -Isrc $(CFLAGS) $(WARN) $^ -o $@
 check-formal: all check-quint build/formal-memory build/formal-dict build/formal-hints build/formal-calls

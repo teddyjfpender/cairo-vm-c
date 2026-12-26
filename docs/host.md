@@ -1,21 +1,21 @@
 # Embedding interface 2
 
 [include/engine.h](../include/engine.h) runs one Starknet entry point and everything it calls. It decodes syscalls, charges gas, keeps the call stack
-and undoes failed calls. Your program, the *host*, answers typed questions about its state and gets one receipt. It replaces [interface
-1](#moving-from-1).
+and undoes failed calls. Your program, the *host*, answers typed questions about its state and gets one receipt. Start with
+[examples/echo.c](../examples/echo.c), which `make example` runs. [Rust](../bindings/rust/README.md) sees the same interface.
 
 ## Concepts
 
 - **Engine**: tables shared by everything. **Class**: compiled code. Neither changes, so threads share them.
 - **Worker**: the memory for one running transaction call. One per thread. It works for any class.
-- **Rules**: a constant table of prices and protocol limits, for example `examples/starknet_0_14_4.h`. The core knows no version.
+- **Rules**: a constant table of prices and protocol limits, for example [examples/starknet_0_14_4.h](../examples/starknet_0_14_4.h). The library itself knows no version.
 - **Callbacks**: the questions the library cannot answer itself. All but the ones you need may be NULL.
 - **Request** and **receipt**: one call in, one result out. Nothing is ever written to your state.
 
 ## Life of a call
 
 1. `cvm_worker_call` checks the request and rules. A mistake gives `CVM_BAD_REQUEST` and nothing runs.
-2. A call starts in this order: depth, class of the address (not asked for the outermost call), class code, entry point, entry charge. An unknown
+2. A call starts in this order: class of the address (not asked for the outermost call), depth, class code, entry point, entry charge. An unknown
    entry point panics with `ENTRYPOINT_NOT_FOUND`; less gas than the entry charge panics with `Out of gas`. Both use 0 gas.
 3. The machine for this depth is cleared, bound to the class and run. It gets its gas minus the entry charge.
 4. At a syscall the library counts it, reads the whole request, compares the gas in the packet with the price, charges, acts and writes the answer. A
@@ -40,14 +40,15 @@ and undoes failed calls. Your program, the *host*, answers typed questions about
 | `CVM_BAD_REQUEST` | Wrong use | Fix the calling code |
 
 Whenever the library is not certain what Starknet would do, it answers `CVM_UNSUPPORTED`, never a contract failure. `failure.reason` is precise;
-`cvm_status_text` and `cvm_reason_text` say what to do. After the last four the receipt has only `status`, `failure` and the call records without
-counts, for an error trace.
+`cvm_status_text` and `cvm_reason_text` say what to do. After the last four the receipt has only `status`, `failure` and the call records, for an
+error trace. In those records the counts of calls that were still open are not complete.
 
 Limits come in two kinds. Protocol limits give `CVM_ENDED`: depth and events (`CvmRules`), steps of all steps-metered calls together
 (`request.steps`). Limits of this library give `CVM_UNSUPPORTED`: steps of all calls, memory, records and segment sizes (`CvmLimits`). Gas is neither:
 `Out of gas` is a failure that a caller can catch.
 
-If a constructor called by Deploy fails for any reason, the transaction ends, as in Starknet; an outermost constructor panics normally. A Cairo error
+If a constructor called by Deploy fails for any reason, the transaction ends, as in Starknet; an outermost constructor panics normally. Constructors are
+found by their kind, whatever their selector. A class without one deploys only without arguments. A Cairo error
 at any depth (failed assertion, bad address, wrong builtin) also ends the transaction.
 
 A gas-metered class pays with the Sierra gas counter. A steps-metered one (Starknet: Sierra older than 1.7.0) starts with `rules.steps_call_gas`,
@@ -63,8 +64,8 @@ costs its caller no gas and takes its steps from `request.steps`; every call bel
 | `class_code` | First use of a class hash, also by Deploy and ReplaceClass | Image, metering, `tx` or NULL | Undeclared: ends |
 | `block_hash` | GetBlockHash after the lag check | Hash | not allowed |
 | `deploy_address` | Deploy | Address; `cvm_deploy_address` has Starknet's formula | not allowed |
-| `meta_tx` | MetaTxV0 | The hash of the version 0 invoke. `info` already has version 0, account, signature, nonce 0, fee 0, chain id | not allowed |
-| `secp` | A curve syscall except GetXy, and except New at infinity | Point | Not on the curve, or no such x |
+| `meta_tx` | MetaTxV0 | The hash of the version 0 invoke. `info` already has the version (0, or 2^128 if `tx` has that simulation bit), account, signature and chain id; nonce and fee are 0 | not allowed |
+| `secp` | A curve syscall except GetXy, and except New at infinity. Coordinates were checked to be below the prime | Point | Not on the curve, or no such x |
 | `witness` | A call that ran has ended, successfully or not | Nothing. For tests and debuggers | not allowed |
 
 - Every callback gets `context` first and returns `CVM_HOST_OK`, `NONE`, `CANNOT` or `FAIL`. `CANNOT` gives `CVM_UNSUPPORTED`; `FAIL`, any other
@@ -80,7 +81,7 @@ costs its caller no gas and takes its steps from `request.steps`; every call bel
 A packet is `[selector, gas, request...]` and the answer `[gas left, 0, answer...]` or `[gas left, 1, start, end]` with the failure words. The
 selector is the name as a short string. *Price* is Starknet 0.14.4's full price, base + item × count; the debit is the price minus `syscall_prepaid`
 (10,000), which compiled code has already paid. All syscalls answer `Out of gas` with the gas unchanged when the debit is not covered; the last
-columns list what else can go wrong.
+columns list what else can go wrong. Only the four syscalls with a second price below may have one in the rules.
 
 | Syscall | Request → answer | Price | Caller can catch | Ends the transaction |
 | --- | --- | ---: | --- | --- |
@@ -96,7 +97,7 @@ columns list what else can go wrong.
 | GetExecutionInfo | → pointer | 11,240 | | |
 | SendMessageToL1 | to, payload span → | 12,770 + 600 per felt | | to ≥ 2^160, unless `CVM_L1_ADDRESS_ANY_FELT` |
 | MetaTxV0 | address, selector, args span, signature span → result span | 168,550 + 4,850 per argument | child's words; `Invalid argument` if not `__execute__` | as CallContract; validating |
-| Keccak | span of 64-bit words → low, high | 10,000 + 165,137 per round | `Invalid input length` unless a multiple of 17; `Out of gas` for the rounds after the base was charged | word ≥ 2^64 |
+| Keccak | span of 64-bit words → low, high | 10,000 + 165,137 per round | `Invalid input length` unless a multiple of 17; `Out of gas` for the rounds after the base was charged | word ≥ 2^64, checked before the length |
 | Sha256ProcessBlock | state pointer, block pointer (16) → state pointer (8) | 839,995 | | word ≥ 2^32 |
 | Sha512ProcessBlock | same with 64-bit words | 2,413,810 | | word ≥ 2^64 |
 | Secp256k1New / r1 | x, y (each low, high) → 0, point or 1, 0 | 46,950 / 59,830 | `Invalid argument` if x or y ≥ prime | half ≥ 2^128 |
@@ -107,10 +108,12 @@ columns list what else can go wrong.
 
 - GetExecutionInfo versions 1, 2 and 3 have one selector: each struct is a prefix of the next, so the library always builds the longest, once per
   call: `{block, tx, caller, contract, selector}`, `{number, timestamp, sequencer}` and `{version, account, max_fee, signature span, hash, chain_id,
-  nonce, bounds span, tip, paymaster span, nonce_da_mode, fee_da_mode, deployment span, proof_facts span}`. While validating, the host passes the
-  rounded block number and timestamp and sequencer 0.
+  nonce, bounds span, tip, paymaster span, nonce_da_mode, fee_da_mode, deployment span, proof_facts span}`. While validating, the library shows the
+  contract block number and timestamp rounded down to `validate_block_unit` and `validate_time_unit`, and sequencer 0. The host always passes the
+  real block, which the lag check needs.
 - Bad pointers and spans end the transaction; two equal felts are an empty span. LibraryCall keeps caller and contract and changes only the class. A
   constructor's caller is the deployer. MetaTxV0's caller is 0. Deploy without a constructor makes a call record with 0 steps and no entry charge.
+- Curve points are pointers without memory behind them. A contract can pass on only those that it got in the same call and for the same curve.
 - An unknown selector, or one whose base price is 0, gives `CVM_UNSUPPORTED`. `CVM_VALIDATE` turns on the rules marked validating; Deploy also needs
   `CVM_NO_VALIDATE_DEPLOY`.
 
@@ -120,22 +123,22 @@ columns list what else can go wrong.
 | --- | --- |
 | `gas_used`, `gas_left` | Gas given minus the final counter; the sum is `request.gas`. 0 used if the outermost call is steps-metered |
 | `steps` | Cairo instructions executed, without anything for the Starknet OS |
-| `builtins[k]` | Used cells of the builtin's segment, divided by cells per instance and rounded up: range_check and range_check96 1, pedersen 3, bitwise 5, poseidon 6, ec_op, add_mod and mul_mod 7. Segment arena: cells beyond the 3 initial ones, divided by 3 |
+| `builtins[k]` | Used cells of the builtin's segment, divided by cells per instance and rounded up: range_check and range_check96 1, pedersen 3, bitwise 5, poseidon 6, ec_op, add_mod and mul_mod 7. range_check96 cells that a failed circuit left empty count, up to the pointer that the program returns. Segment arena: cells beyond the 3 initial ones, divided by 3 |
 | `blakes` | Blake2s instructions executed |
 | `holes` | Over all segments that are no builtin and have a touched cell: cells up to the last written one that were not touched. See below |
 | `syscalls[k].count` | Requests with this selector, also those that got a failure answer. Keccak: successful ones only |
 | `syscalls[k].items` | Arguments, payload felts or Keccak rounds, for requests that passed the gas check |
 | `own` / `total` / `by_steps` | One call without its children / all calls that ran, undone ones too / the steps-metered ones among them |
-| `accesses` | Every read, write, class lookup (CallContract, MetaTxV0, GetClassHashAt), deployment, class change and block hash, over the whole tree in order. Undone entries stay, with `undone` 1, because fees and block limits count them. `apply` is 1 for the changes that the host has to make, in order |
+| `accesses` | Every read, write, GetClassHashAt, deployment, class change and block hash, over the whole tree in order. Undone entries stay, with `undone` 1, because fees and block limits count them. Contracts that were only called are in the call records. `apply` is 1 for the changes that the host has to make, in order |
 | `events`, `messages` | Only those that no failure dropped, in order: the index is Starknet's order number |
 | `cvm_call_at(i)` | All calls in order of their start, a parent before its children. `result` holds the call's own words, without `ENTRYPOINT_FAILED`. A call that failed before its first step has 0 `gas_used` |
-| `failure.gas_left` | `request.gas`, then the counter right after the charge of each syscall by a gas-metered call: the basis for the fee of an ended transaction |
+| `failure.gas_left` | `request.gas`, then the counter right after the charge of each syscall by a gas-metered call: the basis for the fee of an ended transaction. The entry charge alone does not move it |
 | `failure.steps` | Steps taken from `request.steps` |
-| `failure.call`, `depth`, `pc`, `class_hash`, `contract`, `syscall` | The innermost open call and where it stood |
+| `failure.call`, `depth`, `pc`, `class_hash`, `contract`, `syscall` | The innermost open call and where it stood. `call` is `CVM_NO_CALL` if none was open |
 
-**Holes.** Touched are: dst, op0, op1 and the instruction word of every step; what Blake and the add_mod and mul_mod builtins write; the program with
+**Holes.** Touched are: dst, op0, op1 and the instruction word of every step; what Blake writes; the program with
 its trailer; the entry arguments, but not the saved frame pointer and stop address; builtin prices; calldata; execution info; results of successful
-nested calls. Failure words and SHA states are touched only if the program reads them. Marking costs time, so gas-metered calls count holes only with
+nested calls. A segment arena is a builtin, its info segment is not. Failure words and SHA states are touched only if the program reads them. Marking costs time, so gas-metered calls count holes only with
 `CVM_COUNT_HOLES`; without it `holes` is 0. Steps-metered calls always count, since their fee needs it. Marking lives in a second copy of the loop,
 compiled from the same source, so the normal loop has no test for it.
 
@@ -179,9 +182,9 @@ int shop_went_on(const CvmWorker *worker, const CvmReceipt *r)
     const CvmCall *bank = cvm_call_at(worker,1);
     return r->status == CVM_RETURNED && r->calls == 2 &&
         bank->parent == 0 && bank->status == CVM_PANICKED && bank->result_count == 1 &&
-        r->access_count == 3 &&                     /* class lookup, two writes */
-        r->accesses[1].call == 1 && r->accesses[1].undone && !r->accesses[1].apply &&
-        r->accesses[2].call == 0 && r->accesses[2].apply;
+        r->access_count == 2 &&                     /* one write of each */
+        r->accesses[0].call == 1 && r->accesses[0].undone && !r->accesses[0].apply &&
+        r->accesses[1].call == 0 && r->accesses[1].apply;
 }
 ```
 
@@ -232,18 +235,22 @@ and block limits, all from the receipt; its state, state diff and proofs; the te
 it uses only the bytes that header had and takes missing fields as zero. Fields are added only at the end of structs passed by pointer; a struct in an
 array or inside another struct never changes within a major version.
 
-## Notes for the implementation
+## Memory and speed
 
-- Move `journal_store`, `undo_rows`, the checkpoints, `route_budget` and `message_debit` with their annotations from `bench/contracts/route_journal.h`
-  into `src/`; the benchmark then uses the library. Check every length before copying.
-- Keep one machine per depth, made when that depth is first reached and bound to each class in turn: only the end of segment 0 depends on the class.
-  After warm-up nothing is allocated. Calls recurse on the C stack: depth 50 must fit in 512 KiB.
-- Prices must be below 2^32, `base` zero or at least `syscall_prepaid`, and builtin prices at most 16, so that no sum overflows; else `CVM_WHY_RULES`.
-- Random point i: x = Blake2s(seed, i, try) cut to 251 bits, first try on the curve, y the smaller root. A zero seed is `CVM_WHY_SEED`.
-- Curve points: one segment per curve and call, 6 cells per point, never written. Accept only pointers that were handed out.
-- Machine errors INSTRUCTION, OPERAND, ADDRESS, MISSING, CONFLICT, ASSERT and MATH are `CVM_ENDED`; every other one is `CVM_UNSUPPORTED`.
+- A worker makes one machine per depth when that depth is first reached and binds it to each class in turn. After that no call allocates anything,
+  unless a deeper one comes.
+- Each machine reserves address space for its limits, about 57 MB with the defaults, but only the cells that calls touch become real memory.
+  `CvmLimits.bytes` bounds the sum: fifty depths fit in the default of 2^32. `CVM_WORKER_TRACE` reserves a register row for each of `steps`, so
+  lower `steps` with it.
+- Calls recurse on the C stack: 50 deep fit in 512 KiB. `make check-stack` runs that.
+- `make speed-check BASE=<commit>` compares the instructions of a fixed workload with an older commit, and with hole counting on.
+- A random curve point is the first x on the curve among the Starknet Blake2s hashes of (seed low half, seed high half, number of the point,
+  attempt), with the smaller root as y. A zero seed gives `CVM_WHY_SEED` when a contract asks for one.
+- Machine errors `INSTRUCTION`, `OPERAND`, `ADDRESS`, `MISSING`, `CONFLICT`, `ASSERT` and `MATH` end the transaction, as they would on any Cairo VM.
+  Every other one is `CVM_UNSUPPORTED`.
 
 ## Moving from 1
 
 `cvm_execute_call` is `cvm_worker_call`, `state` is `storage`, `writes` is `accesses`, `cvm_result_word` is `receipt.result`, `cvm_witness_export` is
-`witness`, `points` is `seed`, `cvm_worker_reset` is destroy and create. Profiles are rules tables; the 2.22 test profile moves into the tests.
+`witness`, `points` is `seed`, `cvm_worker_reset` is destroy and create. Profiles are rules tables. The profile of the Cairo 2.22 test runner is gone:
+it was no protocol version.

@@ -1,39 +1,8 @@
 #include <stdlib.h>
 #include <string.h>
-#include "engine.h"
-#include "internal.h"
-#include "frame_internal.h"
+#include "worker.h"
 #include "circuit.h"
 #include "dict.h"
-
-struct CvmEngine {
-    CvmPedersenTable *pedersen;
-    CvmCurveTable *curve;
-};
-
-struct CvmClass {
-    const CvmEngine *engine;
-    CvmProgram *program;
-    CvmHints *hints;
-    CvmEntry *entries;
-    size_t count;
-};
-
-struct CvmWorker {
-    const CvmClass *image;
-    const CvmEntry *entry;
-    Cvm *vm;
-    CvmCache *cache;
-    CvmLimits limits;
-    CvmSeed *seeds;
-    CvmSlot *writes;
-    CvmEvent *events;
-    CvmRegs *trace;
-    CvmWitness witness;
-    CvmSpan result;
-    int testing;
-    size_t arena;
-};
 
 CvmWord cvm_abi_version(void) { return CVM_ABI_VERSION; }
 
@@ -50,7 +19,8 @@ CvmError cvm_engine_create(CvmWord version, CvmWord flags, CvmEngine **out)
     CvmEngine *e;
     if (!out) return CVM_OPERAND;
     *out = NULL;
-    if (version != CVM_ABI_VERSION || (flags & ~CVM_ENGINE_TABLES) ||
+    if (version >> 16 != CVM_ABI_VERSION >> 16 || version > CVM_ABI_VERSION ||
+        (flags & ~CVM_ENGINE_TABLES) ||
         sizeof(size_t) != 8 || sizeof(int) != 4 || sizeof(CvmError) != 4 ||
         sizeof(CvmBuiltin) != 4 || sizeof(CvmHintKind) != 4 ||
         sizeof(CvmExprKind) != 4) return CVM_EXTENSION;
@@ -61,6 +31,7 @@ CvmError cvm_engine_create(CvmWord version, CvmWord flags, CvmEngine **out)
         cvm_engine_destroy(e);
         return CVM_LIMIT;
     }
+    cvm_syscall_names(e->names);
     *out = e;
     return CVM_OK;
 }
@@ -74,29 +45,44 @@ void cvm_class_destroy(CvmClass *c)
     free(c);
 }
 
-static int same_felt(const Felt *a, const Felt *b)
+int cvm_same(const Felt *a, const Felt *b)
 {
-    return !memcmp(a->limb,b->limb,sizeof a->limb);
+    return !((a->limb[0] ^ b->limb[0]) | (a->limb[1] ^ b->limb[1]) |
+             (a->limb[2] ^ b->limb[2]) | (a->limb[3] ^ b->limb[3]));
+}
+
+void cvm_text(Felt *out, const char *s)
+{
+    int i;
+    memset(out,0,sizeof *out);
+    for (; *s; ++s) {
+        for (i = 3; i; --i) out->limb[i] = out->limb[i] << 8 | out->limb[i-1] >> 56;
+        out->limb[0] = out->limb[0] << 8 | (unsigned char)*s;
+    }
+}
+
+/* The order in which Starknet hands builtins to an entry point. Zero for a
+ * builtin that contracts do not have. */
+static int rank(CvmBuiltin b)
+{
+    static const unsigned char ranks[] = {0,0,2,7,3,1,5,4,0,6,0,8,9};
+    return (unsigned)b < sizeof ranks ? ranks[b] : 0;
 }
 
 static CvmError check_entry(const CvmEntry *entries, size_t i, size_t words)
 {
     const CvmEntry *e;
-    size_t j, k;
-    CvmBuiltin b;
+    size_t j;
     e = entries+i;
     if (!felt_valid(&e->selector) || e->pc >= words || e->kind < CVM_EXTERNAL ||
         e->kind > CVM_L1_HANDLER) return CVM_OPERAND;
     if (e->count > CVM_ENTRY_BUILTINS) return CVM_LIMIT;
     for (j = 0; j < i; ++j)
-        if (entries[j].kind == e->kind && same_felt(&entries[j].selector,&e->selector))
+        if (entries[j].kind == e->kind && cvm_same(&entries[j].selector,&e->selector))
             return CVM_IDENTITY;
-    for (j = 0; j < e->count; ++j) {
-        b = e->builtins[j];
-        if (b < CVM_RANGE128 || b > CVM_MUL_MOD || b == CVM_ECDSA)
+    for (j = 0; j < e->count; ++j)
+        if (!rank(e->builtins[j]) || (j && rank(e->builtins[j]) <= rank(e->builtins[j-1])))
             return CVM_BUILTIN;
-        for (k = 0; k < j; ++k) if (e->builtins[k] == b) return CVM_BUILTIN;
-    }
     return CVM_OK;
 }
 
@@ -111,7 +97,7 @@ CvmError cvm_class_compile(const CvmEngine *e, const Felt *code, size_t words,
     *out = NULL;
     if (!e || !words || !code || !entries || !count || (hint_count && !hints))
         return CVM_OPERAND;
-    if (words >= (size_t)-1/sizeof(CvmValue) || count > (size_t)-1/sizeof *entries ||
+    if (words > 0x7ffffffeUL || count > (size_t)-1/sizeof *entries ||
         hint_count > (size_t)-1/sizeof *hints) return CVM_LIMIT;
     for (i = 0; i < count; ++i) TRY(check_entry(entries,i,words));
     for (i = 0; i < words; ++i) if (!felt_valid(code+i)) return CVM_OPERAND;
@@ -139,241 +125,232 @@ CvmError cvm_class_compile(const CvmEngine *e, const Felt *code, size_t words,
     return CVM_OK;
 }
 
+/* ---- Workers ------------------------------------------------------------ */
+
+static void free_machine(Machine *m)
+{
+    if (!m) return;
+    cvm_free(m->vm);
+    free(m->rows);
+    free(m->touch.seen);
+    free(m->touch.count);
+    free(m->touch.whole);
+    free(m);
+}
+
 void cvm_worker_destroy(CvmWorker *w)
 {
+    size_t i;
     if (!w) return;
-    cvm_free(w->vm);
+    for (i = 0; i < CVM_DEPTHS; ++i) free_machine(w->machines[i]);
     cvm_cache_free(w->cache);
-    free(w->trace);
+    free(w->caps);
+    free(w->table);
+    free(w->taken);
+    free(w->undo);
+    free(w->accesses);
     free(w->events);
-    free(w->writes);
-    free(w->seeds);
+    free(w->messages);
+    free(w->words);
+    free(w->classes);
+    free(w->points);
+    free(w->calls);
+    free(w->counts);
     free(w);
 }
 
-/* Frame segments 2..n+1 are positional. Keep arena metadata after
- * the stop segment so it never displaces another builtin or ABI word. */
-static void bind_arena(Cvm *v, size_t index, size_t info)
+/* Builtin segments come first, whatever class runs, so any of them fits. */
+static size_t reserve_caps(CvmWorker *w, size_t count)
 {
-    Segment *s;
-    s = v->segments+index;
-    s->builtin = CVM_ARENA;
-    v->segments[info].arena_info = 1;
-    s->data[0].kind = CVM_PTR;
-    s->data[0].as.p.seg = (long)info;
-    s->data[1].kind = s->data[2].kind = CVM_FELT;
-    s->used = 3;
+    size_t i, wide, total;
+    const CvmLimits *l;
+    l = &w->limits;
+    wide = l->builtin_cells > l->cells ? l->builtin_cells : l->cells;
+    w->caps[0] = count+1;
+    w->caps[1] = l->stack;
+    total = 3+l->stack;
+    for (i = 2; i < l->segments; ++i) {
+        w->caps[i] = i < CVM_CONTRACT_BUILTINS+2 ? wide : l->cells;
+        total += 2+w->caps[i];
+    }
+    return total;
 }
 
-static CvmError reserve(CvmWorker *w)
+Machine *cvm_machine(CvmWorker *w, const CvmProgram *p, size_t depth)
 {
     const CvmLimits *l;
-    const CvmEngine *e;
-    size_t *caps, i, n;
-    n = w->entry->count;
+    Machine *m;
+    size_t cells;
+    if (w->machines[depth]) return w->machines[depth];
     l = &w->limits;
-    e = w->image->engine;
-    for (i = 0; i < n; ++i) if (w->entry->builtins[i] == CVM_ARENA) w->arena = 1;
-    if (l->segments < n+7+w->arena || l->stack < n+6 || l->cells < 7 ||
-        l->segments > (size_t)-1/sizeof *caps ||
-        l->calldata > (size_t)-1/sizeof *w->seeds-26 ||
-        l->writes > (size_t)-1/sizeof *w->writes ||
-        l->events > (size_t)-1/sizeof *w->events ||
-        l->steps > (size_t)-1/sizeof *w->trace) return CVM_LIMIT;
-    caps = malloc(l->segments*sizeof *caps);
-    if (!caps) return CVM_LIMIT;
-    caps[0] = w->image->program->count+1;
-    caps[1] = l->stack;
-    for (i = 2; i < l->segments; ++i) caps[i] = l->cells;
-    caps[n+4] = l->calldata;
-    w->vm = cvm_new(w->image->program,caps,l->segments,7);
-    free(caps);
-    if (!w->vm) return CVM_LIMIT;
-    cvm_require_v4(w->vm,1);
-    cvm_use_table(w->vm,e->pedersen);
-    cvm_use_curve(w->vm,e->curve,NULL);
-    if (l->cache_pairs) {
-        if (l->cache_pairs & (l->cache_pairs-1)) return CVM_OPERAND;
-        w->cache = cvm_cache_new(l->cache_pairs);
-        if (!w->cache) return CVM_LIMIT;
-        cvm_use_cache(w->vm,w->cache);
+    if (w->machine_bytes > l->bytes-w->bytes) return NULL;
+    m = calloc(1,sizeof *m);
+    if (!m) return NULL;
+    cells = reserve_caps(w,p->count);
+    m->vm = cvm_new(p,w->caps,l->segments,7);
+    m->rows = malloc(w->row_count*sizeof *m->rows);
+    m->touch.seen = calloc(cells,1);
+    m->touch.count = calloc(l->segments,sizeof *m->touch.count);
+    m->touch.whole = calloc(l->segments,1);
+    if (!m->vm || !m->rows || !m->touch.seen || !m->touch.count || !m->touch.whole ||
+        cvm_dict_reserve(m->vm,l->dict_keys,l->dict_accesses) ||
+        cvm_circuit_reserve(m->vm,l->gates)) {
+        free_machine(m);
+        return NULL;
     }
-    for (i = 0; i < n; ++i) {
-        if (w->entry->builtins[i] == CVM_ARENA) bind_arena(w->vm,i+2,n+7);
-        else TRY(cvm_bind(w->vm,(long)i+2,w->entry->builtins[i]));
-    }
-    if (l->dict_keys || l->dict_accesses)
-        TRY(cvm_dict_reserve(w->vm,l->dict_keys,l->dict_accesses));
-    if (l->gates) TRY(cvm_circuit_reserve(w->vm,l->gates));
-    w->seeds = calloc(l->calldata+n+14,sizeof *w->seeds);
-    if (!w->seeds) return CVM_LIMIT;
-    if (l->writes && !(w->writes = calloc(l->writes,sizeof *w->writes))) return CVM_LIMIT;
-    if (l->events && !(w->events = calloc(l->events,sizeof *w->events))) return CVM_LIMIT;
-    if ((l->flags & CVM_WORKER_TRACE) && l->steps &&
-        !(w->trace = malloc(l->steps*sizeof *w->trace))) return CVM_LIMIT;
-    return CVM_OK;
+    cvm_require_v4(m->vm,1);
+    cvm_use_table(m->vm,w->engine->pedersen);
+    cvm_use_curve(m->vm,w->engine->curve,NULL);
+    cvm_use_cache(m->vm,w->cache);
+    w->bytes += w->machine_bytes;
+    return w->machines[depth] = m;
 }
 
-CvmError cvm_worker_create(const CvmClass *c, CvmWord kind, const Felt *selector,
-                           CvmWord profile, const CvmLimits *l, CvmWorker **out)
+/* Zero selects the default. Bounds keep every sum and product in range. */
+static int choose(size_t *limit, size_t standard, size_t least, size_t most)
 {
+    if (!*limit) *limit = standard;
+    return *limit >= least && *limit <= most;
+}
+
+CvmError cvm_worker_create(const CvmEngine *e, const CvmLimits *limits, CvmWorker **out)
+{
+    static const CvmLimits zeros;
+    const size_t many = 0x7fffffff;
+    CvmLimits *l;
     CvmWorker *w;
-    CvmError rc;
-    size_t i;
     if (!out) return CVM_OPERAND;
     *out = NULL;
-    if (!c || !l || !selector || !felt_valid(selector)) return CVM_OPERAND;
-    if ((l->flags & ~(CVM_WORKER_TRACE | CVM_WORKER_CHECKED)) ||
-        (profile != CVM_PROFILE_LEAF && profile != CVM_PROFILE_TEST_222))
-        return CVM_EXTENSION;
-    for (i = 0; i < c->count; ++i)
-        if (c->entries[i].kind == kind && same_felt(&c->entries[i].selector,selector)) break;
-    if (i == c->count) return CVM_IDENTITY;
+    if (!e) return CVM_OPERAND;
     w = calloc(1,sizeof *w);
     if (!w) return CVM_LIMIT;
-    w->image = c;
-    w->entry = c->entries+i;
-    w->limits = *l;
-    w->testing = profile == CVM_PROFILE_TEST_222;
-    rc = reserve(w);
-    if (rc) { cvm_worker_destroy(w); return rc; }
+    l = &w->limits;
+    *l = limits ? *limits : zeros;
+    w->engine = e;
+    if ((l->flags & ~(CVM_WORKER_TRACE | CVM_WORKER_CHECKED)) ||
+        !choose(&l->bytes,(size_t)1 << 32,1,(size_t)-1) ||
+        !choose(&l->steps,(size_t)1 << 24,1,many) || !choose(&l->calls,1024,1,many) ||
+        !choose(&l->words,(size_t)1 << 20,1,many) || !choose(&l->accesses,16384,1,many) ||
+        !choose(&l->events,1024,1,many) || !choose(&l->messages,1024,1,many) ||
+        !choose(&l->points,4096,1,many) ||
+        !choose(&l->segments,128,CVM_CONTRACT_BUILTINS+8,1UL << 20) ||
+        !choose(&l->stack,65536,64,many) || !choose(&l->cells,8192,64,many) ||
+        !choose(&l->builtin_cells,32768,64,many) ||
+        !choose(&l->dict_keys,4096,1,many) || !choose(&l->dict_accesses,16384,1,many) ||
+        !choose(&l->gates,4096,1,many) || !choose(&l->cache_pairs,4096,1,many) ||
+        (l->cache_pairs & (l->cache_pairs-1))) {
+        free(w);
+        return CVM_OPERAND;
+    }
+    w->row_count = l->flags & CVM_WORKER_TRACE ? l->steps : 4096;
+    w->table_size = 64;
+    while (w->table_size < 2*(l->accesses+2*l->calls+2)) w->table_size *= 2;
+    w->caps = malloc(l->segments*sizeof *w->caps);
+    w->table = calloc(w->table_size,sizeof *w->table);
+    w->taken = malloc(w->table_size/2*sizeof *w->taken);
+    w->undo = malloc(l->accesses*sizeof *w->undo);
+    w->accesses = malloc(l->accesses*sizeof *w->accesses);
+    w->events = malloc(l->events*sizeof *w->events);
+    w->messages = malloc(l->messages*sizeof *w->messages);
+    w->words = malloc(l->words*sizeof *w->words);
+    w->classes = malloc((l->calls+1)*sizeof *w->classes);
+    w->points = malloc(l->points*sizeof *w->points);
+    w->calls = malloc(l->calls*sizeof *w->calls);
+    w->counts = malloc((l->calls+2)*sizeof *w->counts);
+    w->cache = cvm_cache_new(l->cache_pairs);
+    if (!w->caps || !w->table || !w->taken || !w->undo || !w->accesses || !w->events ||
+        !w->messages || !w->words || !w->classes || !w->points || !w->calls ||
+        !w->counts || !w->cache) {
+        cvm_worker_destroy(w);
+        return CVM_LIMIT;
+    }
+    w->machine_bytes = reserve_caps(w,0)*(sizeof(CvmValue)+1)+w->row_count*sizeof(CvmRegs)+
+        cvm_dict_bytes(l->dict_keys,l->dict_accesses)+cvm_circuit_bytes(l->gates);
     *out = w;
     return CVM_OK;
 }
 
-void cvm_worker_reset(CvmWorker *w)
+/* Pedersen hash of the prefix, deployer, salt, class and hash of the
+ * arguments, modulo 2^251 - 256. A hash of n felts folds them from zero and
+ * then takes n. */
+int cvm_deploy_address(void *context, const CvmDeploy *d, Felt *contract)
 {
-    if (!w) return;
-    cvm_reset(w->vm);
-    if (w->cache) cvm_cache_clear(w->cache);
-    w->witness.memory = NULL;
-}
-
-static void seed(CvmSeed *s, size_t seg, size_t off, long target, CvmWord value)
-{
-    s->at.seg = (long)seg;
-    s->at.off = off;
-    if (target < 0) {
-        s->value.kind = CVM_FELT;
-        s->value.as.f.limb[0] = value;
-    } else {
-        s->value.kind = CVM_PTR;
-        s->value.as.p.seg = target;
-        s->value.as.p.off = value;
+    static const Felt bound = {{0xffffffffffffff00UL,~0UL,~0UL,0x07ffffffffffffffUL}};
+    static const Felt zero = {{0,0,0,0}};
+    Felt pair[2], parts[6];
+    size_t i, k;
+    (void)context;
+    if (!d || !contract || (d->count && !d->args)) return CVM_HOST_FAIL;
+    pair[0] = zero;
+    for (i = 0; i <= d->count; ++i) {
+        pair[1] = zero;
+        if (i < d->count) pair[1] = d->args[i];
+        else pair[1].limb[0] = d->count;
+        if (!cvm_pedersen(pair,pair)) return CVM_HOST_FAIL;
     }
-}
-
-static int increasing(const Felt *a, const Felt *b)
-{
-    int i;
-    for (i = 3; i >= 0; --i)
-        if (a->limb[i] != b->limb[i]) return a->limb[i] < b->limb[i];
-    return 0;
-}
-
-static CvmError prepare(CvmWorker *w, const CvmRequest *r, CvmFrame *f)
-{
-    static const CvmWord prices[] = {4050,583,4085,491,230,604,3334};
-    CvmSeed *s;
-    size_t i, n;
-    if (r->gas < CVM_PRECHARGE || !felt_valid(&r->caller) || !felt_valid(&r->contract) ||
-        (r->count && !r->args) || (r->slots && !r->state) || (r->pairs && !r->points))
-        return CVM_OPERAND;
-    if (r->steps > w->limits.steps || r->count > w->limits.calldata ||
-        r->slots > (size_t)-1/sizeof *r->state ||
-        r->pairs > (size_t)-1/2/sizeof *r->points) return CVM_LIMIT;
-    for (i = 0; i < r->slots; ++i)
-        if (!felt_valid(&r->state[i].key) || !felt_valid(&r->state[i].value) ||
-            (i && !increasing(&r->state[i-1].key,&r->state[i].key))) return CVM_OPERAND;
-    n = w->entry->count;
-    s = w->seeds;
-    for (i = 0; i < n; ++i)
-        seed(s++,1,i,(long)i+2,w->entry->builtins[i] == CVM_ARENA ? 3 : 0);
-    seed(s++,1,n,-1,r->gas-CVM_PRECHARGE);
-    seed(s++,1,n+1,(long)n+3,0);
-    seed(s++,1,n+2,(long)n+4,0);
-    seed(s++,1,n+3,(long)n+4,r->count);
-    seed(s++,1,n+4,(long)n+5,0);
-    seed(s++,1,n+5,(long)n+6,0);
-    seed(s++,0,w->image->program->count,(long)n+2,0);
-    for (i = 0; i < (w->testing ? 7U : 6U); ++i) seed(s++,n+2,i,-1,prices[i]);
-    for (i = 0; i < r->count; ++i) {
-        if (!felt_valid(r->args+i)) return CVM_OPERAND;
-        seed(s,n+4,i,-1,0);
-        s++->value.as.f = r->args[i];
+    parts[4] = pair[0];
+    cvm_text(parts,"STARKNET_CONTRACT_ADDRESS");
+    parts[1] = d->deployer;
+    parts[2] = d->salt;
+    parts[3] = d->class_hash;
+    parts[5] = zero;
+    parts[5].limb[0] = 5;
+    pair[0] = zero;
+    for (i = 0; i < 6; ++i) {
+        pair[1] = parts[i];
+        if (!cvm_pedersen(pair,pair)) return CVM_HOST_FAIL;
     }
-    f->seeds = w->seeds;
-    f->seed_count = (size_t)(s-w->seeds);
-    f->initial.pc.off = w->entry->pc;
-    f->initial.ap = f->initial.fp = n+6;
-    f->next_segment = n+7+w->arena;
-    f->system.seg = (long)n+3;
-    f->stop.seg = (long)n+6;
-    f->builtin_count = n;
-    f->info_cost = w->testing ? 1000 : 1240;
-    f->read_cost = w->testing ? 5000 : 14070;
-    f->write_cost = w->testing ? 5000 : 49970;
-    f->emit_cost = w->testing ? 1000 : 0;
-    f->state = r->state;
-    f->state_count = r->slots;
-    f->caller = r->caller;
-    f->contract = r->contract;
-    f->selector = w->entry->selector;
-    f->writes = w->writes;
-    f->write_capacity = w->limits.writes;
-    f->events = w->events;
-    f->event_capacity = w->limits.events;
-    return cvm_hint_points(w->vm,r->points,r->pairs);
+    for (k = 3; k && pair[0].limb[k] == bound.limb[k]; --k) ;
+    if (pair[0].limb[k] >= bound.limb[k]) felt_sub(pair,pair,&bound);
+    *contract = pair[0];
+    return CVM_HOST_OK;
 }
 
-CvmError cvm_execute_call(CvmWorker *w, const CvmRequest *r, CvmReceipt *out)
+/* ---- Text --------------------------------------------------------------- */
+
+const char *cvm_status_text(CvmStatus status)
 {
-    CvmFrame f;
-    CvmError rc;
-    int panic;
-    if (w) w->witness.memory = NULL;
-    if (!out) return CVM_OPERAND;
-    memset(out,0,sizeof *out);
-    if (!w || !r) return CVM_OPERAND;
-    memset(&f,0,sizeof f);
-    TRY(prepare(w,r,&f));
-    rc = cvm_frame_run(w->vm,&f,w->image->hints,r->steps,w->trace,&out->steps,
-                       !(w->limits.flags & CVM_WORKER_CHECKED),w->testing,&panic);
-    (void)cvm_hint_points(w->vm,NULL,0);
-    if (!rc && f.gas_left > r->gas) rc = CVM_HINT;
-    w->witness.memory = w->vm;
-    w->witness.trace = w->trace;
-    w->witness.rows = w->trace ? out->steps : 0;
-    w->witness.segments = w->limits.segments;
-    w->witness.steps = out->steps;
-    w->witness.final_regs = cvm_regs(w->vm);
-    w->witness.error = rc;
-    w->witness.panicked = !rc && panic;
-    if (rc) return rc;
-    out->syscalls = f.calls;
-    out->gas_left = f.gas_left;
-    out->panicked = panic;
-    out->result = w->result = f.result;
-    out->written = f.write_count;
-    out->writes = f.write_count ? w->writes : NULL;
-    out->emitted = f.event_count;
-    out->events = f.event_count ? w->events : NULL;
-    return CVM_OK;
+    static const char *const text[] = {
+        "The call succeeded. Apply the accesses marked apply, in order.",
+        "The contract failed. result has its reason. Change nothing and charge the fee "
+            "from the receipt.",
+        "A protocol rule ended the transaction. Change nothing and charge the fee from "
+            "failure.",
+        "This library gives no verdict on the call. Run it on your other VM.",
+        "One of your callbacks failed. Look for the cause there. The call can be repeated.",
+        "Nothing ran because the request is wrong. Fix the code that calls this library."
+    };
+    return (unsigned)status < sizeof text/sizeof *text ? text[status] : "Unknown status.";
 }
 
-CvmError cvm_result_word(const CvmWorker *w, size_t i, Felt *out)
+const char *cvm_reason_text(CvmReason reason)
 {
-    CvmAddr a;
-    if (!w || !out || !w->witness.memory || w->witness.error) return CVM_OPERAND;
-    a = w->result.begin;
-    if (i >= w->result.end.off-a.off) return CVM_ADDRESS;
-    a.off += i;
-    *out = cvm_read(w->vm,a).as.f;
-    return CVM_OK;
-}
-
-CvmError cvm_witness_export(const CvmWorker *w, CvmSink sink, void *ctx)
-{
-    if (!w || !sink || !w->witness.memory) return CVM_OPERAND;
-    return sink(ctx,&w->witness);
+    static const char *const text[] = {
+        "Nothing stopped the call.",
+        "A Cairo instruction failed. failure.error says how and failure.pc where.",
+        "The steps-metered calls used up request.steps.",
+        "The calls are nested deeper than rules.max_depth.",
+        "A contract made a syscall with malformed arguments.",
+        "An event is too large, or there are too many events.",
+        "A contract called an address where nothing is deployed.",
+        "The class is not declared.",
+        "Deploy would use an address that already has a contract.",
+        "The constructor failed, or there is none to take the arguments.",
+        "A contract made a syscall that is forbidden during validation.",
+        "The call needs more than the CvmLimits of this worker, or memory ran out. Raise "
+            "the limits or use your other VM.",
+        "The contract needs a callback that you left NULL. Provide it or use your other VM.",
+        "Your callback answered CVM_HOST_CANNOT. Use your other VM.",
+        "The rules have no price for this syscall, or it is unknown. Update the rules or the "
+            "library, or use your other VM.",
+        "The library cannot serve a hint or builtin of this class. Use your other VM.",
+        "The contract needs a random point. Fill request.seed with fresh random bytes.",
+        "The program did not return the way compiled contracts do. Use your other VM.",
+        "A callback returned CVM_HOST_FAIL, an unknown code, or an answer out of range.",
+        "A field of the request is missing, malformed or unknown to this version.",
+        "The rules are missing or have a value out of range. Start from "
+            "examples/starknet_0_14_4.h.",
+        "The worker is already running a call. Use another worker inside a callback."
+    };
+    return (unsigned)reason < sizeof text/sizeof *text ? text[reason] : "Unknown reason.";
 }

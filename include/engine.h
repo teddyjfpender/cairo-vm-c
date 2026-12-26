@@ -66,9 +66,10 @@ typedef enum {
     CVM_SYS_COUNT               /* grows with minor versions: for loops only */
 } CvmSys;
 
-/* Full gas price of a syscall: base + item * items, where an item is one
- * calldata felt, payload felt or Keccak round. A base of zero means that the
- * protocol version does not have the syscall. */
+/* Full gas price of a syscall: base + item * items. Four syscalls have items:
+ * the arguments of Deploy and MetaTxV0, the payload of SendMessageToL1 and the
+ * rounds of Keccak. A base of zero means that the protocol version does not
+ * have the syscall. */
 typedef struct { CvmWord base, item; } CvmPrice;
 
 #define CVM_NO_DIRECT_EXECUTE 1UL     /* CallContract may not call __execute__ */
@@ -84,9 +85,11 @@ typedef struct {
     CvmWord steps_call_gas;     /* gas counter a steps-metered call starts with */
     const CvmWord *builtins;    /* pedersen, bitwise, ec_op, poseidon, add_mod, */
     size_t builtin_count;       /*   mul_mod, blake: prices that programs read */
-    CvmWord max_depth;          /* the outermost call has depth 1 */
+    CvmWord max_depth;          /* the outermost call has depth 1, up to 256 */
     CvmWord max_event_keys, max_event_data, max_events;
     CvmWord block_hash_lag;     /* newest readable block is current - lag */
+    CvmWord validate_block_unit;    /* while validating, contracts see the */
+    CvmWord validate_time_unit;     /*   block rounded down to these */
     CvmWord flags;
 } CvmRules;
 
@@ -226,7 +229,7 @@ typedef struct {
     size_t count;
     CvmWord gas;                /* before the entry charge */
     CvmWord steps;              /* for all steps-metered calls together */
-    const CvmBlockInfo *block;  /* NULL: zeros */
+    const CvmBlockInfo *block;  /* the real one, also to validate. NULL: zeros */
     const CvmTxInfo *tx;        /* NULL: zeros */
     CvmWord flags;
     unsigned char seed[32];     /* random points: nobody may predict it */
@@ -290,7 +293,7 @@ typedef struct {
 enum {
     CVM_ACCESS_READ,            /* contract, key, value */
     CVM_ACCESS_WRITE,           /* contract, key, new value */
-    CVM_ACCESS_CLASS_HASH,      /* contract, value = class or zero */
+    CVM_ACCESS_CLASS_HASH,      /* GetClassHashAt: contract, value = class or zero */
     CVM_ACCESS_DEPLOY,          /* contract, value = class */
     CVM_ACCESS_REPLACE,         /* contract, value = new class */
     CVM_ACCESS_BLOCK_HASH       /* key = block number, value = hash */
@@ -334,7 +337,7 @@ typedef struct {
     CvmWord gas_given, gas_used;
     CvmStatus status;           /* receipt.status if still open at a stop */
     int undone;                 /* this call or an enclosing one failed */
-    CvmWord pc;                 /* offset of its last instruction */
+    CvmWord pc;                 /* where an open call stands, otherwise 0 */
     const Felt *result;         /* returned words, or its own failure words */
     size_t result_count;
     CvmResources own;           /* without the calls it made */
@@ -345,7 +348,7 @@ typedef struct {
 typedef struct {
     CvmReason reason;
     CvmError error;             /* for CVM_WHY_VM, WHY_HINT and WHY_LIMIT */
-    size_t call;                /* index of the innermost open call */
+    size_t call;                /* the innermost open call, or CVM_NO_CALL */
     CvmWord depth, pc;
     Felt class_hash, contract;
     Felt syscall;               /* its selector, zero if outside a syscall */
@@ -379,16 +382,18 @@ typedef struct {
 /* What one worker may use. Zero selects the default in brackets. Going over
  * a limit gives CVM_UNSUPPORTED, never a contract failure. */
 typedef struct {
-    size_t bytes;               /* memory of all machines together [2^30] */
+    size_t bytes;               /* address space for the memory of all depths. Only
+                                 *   what calls touch becomes real memory [2^32] */
     size_t steps;               /* all calls of one request [2^24] */
     size_t calls;               /* call records [1024] */
     size_t words;               /* felts kept for the receipt [2^20] */
     size_t accesses;            /* log entries [16384] */
     size_t events, messages;    /* [1024], [1024] */
+    size_t points;              /* secp points of the open calls [4096] */
     /* Per call: */
     size_t segments;            /* [128] */
     size_t stack;               /* cells of the execution segment [65536] */
-    size_t cells;               /* cells of every other plain segment [4096] */
+    size_t cells;               /* cells of every other plain segment [8192] */
     size_t builtin_cells;       /* cells of each builtin segment [32768] */
     size_t dict_keys, dict_accesses;    /* [4096], [16384] */
     size_t gates;               /* of one arithmetic circuit [4096] */

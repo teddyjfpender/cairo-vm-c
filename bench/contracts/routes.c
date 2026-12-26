@@ -1,7 +1,8 @@
 /* Bounded host for serial contract calls over one local state. */
 #include "routes.h"
-#include "route_journal.h"
 #include "../../src/internal.h"
+#include "../../src/journal.h"
+#include "../../src/gas.h"
 #include <stdlib.h>
 #include <string.h>
 
@@ -52,7 +53,6 @@ struct RouteVM {
     CvmWord panic_gas;
     int panicked;
     RouteReceipt log;
-    RouteMessages *messages; /* Non-NULL only inside route_execute_effects. */
     Instance machines[MAX_MACHINES];
 #ifdef CVM_CAPTURE
     int (*observe)(const Cvm *, const RouteContract *, const RouteEntry *, size_t, size_t);
@@ -120,8 +120,8 @@ static CvmError store(RouteVM *r, const RouteSlot *slot)
     /* Linear probing never changes the key of an occupied slot. Saving
      * its prior value and presence suffices even on repeated writes.
      * A newly occupied slot always starts with value zero. */
-    if (!b->dirty) {
-        b->dirty = 1;
+    if (!b->mark) {
+        b->mark = 1;
         r->changes[r->changed++] = i;
     }
     if (!b->used) {
@@ -155,7 +155,9 @@ RouteVM *route_new(const RouteContract *contracts, size_t count,
             free(r);
             return NULL;
         }
-        r->data[j].slot = slots[i];
+        r->data[j].slot.address = slots[i].address;
+        r->data[j].slot.key = slots[i].key;
+        r->data[j].slot.value = slots[i].value;
         r->data[j].used = 1;
     }
     memcpy(r->original,r->data,sizeof r->data);
@@ -331,41 +333,6 @@ static CvmError span(Cvm *v, CvmValue first, CvmValue last,
 }
 
 static CvmError invoke(RouteVM *, const RouteCall *, size_t, CvmWord, Result *);
-static Resolved *resolve(RouteVM *, const RouteCall *);
-static CvmError out_of_gas(Frame *, Cvm *, CvmWord, CvmValue *);
-
-/* The compiler has already paid the syscall base. Success and panic
- * both return the child's checked counter, including any entry refund. */
-static CvmError sierra_child(Frame *f, const RouteCall *child, int stage, CvmWord gas,
-                            Result *result, CvmValue *failed)
-{
-    static const Felt marker = {{0x545f4641494c4544UL,0x4e545259504f494eUL,0x45,0}};
-    static const Felt exhausted = {{0x74206f6620676173UL,0x4f75UL,0,0}};
-    CvmError error;
-    RouteVM *r;
-    Mark m;
-    r = f->vm;
-    if (stage == 1) {
-        /* The handler ran but pre-execution failed. Unknown targets
-         * are outside this bounded profile, even at insufficient gas. */
-        if (!resolve(r,child)) return CVM_MISSING;
-        result->values[0] = exhausted;
-        result->count = 1;
-        result->gas = gas;
-    } else {
-        m = checkpoint(r->log.written,r->log.emitted,r->log.returned,
-                       r->consumed,r->messages->count);
-        error = invoke(r,child,f->depth+1,gas,result);
-        if (!catch_child(error == CVM_ASSERT,&r->panicked,&r->panic_count,m,
-                         r->data,r->undo,&r->log.written,&r->log.emitted,&r->log.returned,
-                         &r->consumed,&r->messages->count)) return error;
-    }
-    if (result->count >= MAX_VALUES) return CVM_LIMIT;
-    result->values[result->count++] = marker;
-    *failed = number(1);
-    return CVM_OK;
-}
-
 static CvmError call_contract(Frame *f, Cvm *v, const CvmValue *x, CvmValue *out)
 {
     Felt args[MAX_VALUES];
@@ -378,16 +345,7 @@ static CvmError call_contract(Frame *f, Cvm *v, const CvmValue *x, CvmValue *out
     child.selector = x[3].as.f;
     child.args = args;
     TRY(span(v,x[4],x[5],args,MAX_VALUES,&child.count));
-    if (f->vm->messages) {
-        CvmWord gas = 0;
-        int stage;
-        if (child.address.limb[3] >> 59) return CVM_ADDRESS;
-        stage = route_budget(x[1].as.f.limb[0],&gas);
-        if (!stage) return out_of_gas(f,v,gas,out);
-        TRY(sierra_child(f,&child,stage,gas,&result,out+1));
-    } else {
-        TRY(invoke(f->vm,&child,f->depth+1,x[1].as.f.limb[0],&result));
-    }
+    TRY(invoke(f->vm,&child,f->depth+1,x[1].as.f.limb[0],&result));
     seg = f->host.next_segment++;
     if (seg >= MAX_SEGMENTS || cvm_size(v,(long)seg)) return CVM_LIMIT;
     for (i = 0; i < result.count; ++i)
@@ -460,35 +418,6 @@ static CvmError emit(Frame *f, Cvm *v, const CvmValue *x)
     return CVM_OK;
 }
 
-static CvmError send_l1(Frame *f, Cvm *v, const CvmValue *x, CvmValue *out,
-                        size_t *count)
-{
-    RouteMessages *log;
-    RouteMessage *item;
-    Felt payload[ROUTE_EVENT_CELLS];
-    CvmWord gas, debit;
-    size_t n, i = 0;
-    log = f->vm->messages;
-    if (x[2].kind != CVM_FELT) return CVM_HINT;
-    TRY(span(v,x[3],x[4],payload,ROUTE_EVENT_CELLS,&n));
-    gas = x[1].as.f.limb[0];
-    debit = message_debit(n);
-    if (gas < debit) {
-        *count = 4;
-        return out_of_gas(f,v,gas,out);
-    }
-    /* L2 to Ethereum. The L3 destination rule is different. */
-    if (x[2].as.f.limb[3] || x[2].as.f.limb[2] >> 32) return CVM_ADDRESS;
-    if (!reserve_item(&log->count,log->capacity,&i)) return CVM_LIMIT;
-    item = &log->data[i];
-    item->from = f->call->address;
-    item->to = x[2].as.f;
-    item->count = n;
-    memcpy(item->payload,payload,n*sizeof *payload);
-    out[0] = number(gas-debit);
-    return CVM_OK;
-}
-
 static CvmError syscall(void *ctx, Cvm *v, CvmAddr a)
 {
     Frame *f;
@@ -497,8 +426,8 @@ static CvmError syscall(void *ctx, Cvm *v, CvmAddr a)
     CvmValue out[4], partial[6];
     RouteSlot slot;
     size_t i, n, count;
-    CvmWord low, high, cost;
-    enum { INFO, READ, WRITE, EVENT, CALL, SEND } op;
+    CvmWord low, high, gas, price;
+    enum { INFO, READ, WRITE, EVENT, CALL } op;
 
     f = ctx;
     /* The request is in the non-program system segment. Nested calls
@@ -519,10 +448,8 @@ static CvmError syscall(void *ctx, Cvm *v, CvmAddr a)
     else if (low == 0x6167655772697465UL && high == 0x53746f72UL) op = WRITE;
     else if (low == 0x6d69744576656e74UL && high == 0x45UL) op = EVENT;
     else if (low == 0x436f6e7472616374UL && high == 0x43616c6cUL) op = CALL;
-    else if (low == 0x73616765546f4c31UL && high == 0x53656e644d6573UL &&
-             f->vm->messages) op = SEND;
     else return CVM_HINT;
-    n = op == INFO ? 2 : op == READ ? 4 : (op == WRITE || op == SEND) ? 5 : 6;
+    n = op == INFO ? 2 : op == READ ? 4 : op == WRITE ? 5 : 6;
     /* A malformed/truncated packet follows normal missing-cell
      * diagnostics, including errors from earlier operands. */
     if (system->used-a.off < n) {
@@ -530,10 +457,11 @@ static CvmError syscall(void *ctx, Cvm *v, CvmAddr a)
         memcpy(partial,x,(system->used-a.off)*sizeof *x);
         x = partial;
     }
-    cost = op == INFO ? 1240 : op == READ ? 14070 : op == WRITE ? 49970 : 0;
+    price = op == INFO ? 11240 : op == READ ? 24070 : op == WRITE ? 59970 : 10000;
     if (!word(x[1])) return CVM_HINT;
     a.off += n;
-    if (x[1].as.f.limb[0] < cost) {
+    gas = x[1].as.f.limb[0];
+    if (!charge(&gas,syscall_debit(price,0,10000,0))) {
         /* Blockifier answers with unchanged gas, a failure flag and the
          * single word 'Out of gas' in a new segment. The request has no
          * other effect. The contract decides what to do with it. */
@@ -544,7 +472,7 @@ static CvmError syscall(void *ctx, Cvm *v, CvmAddr a)
         count = 4;
         goto respond;
     }
-    out[0] = number(x[1].as.f.limb[0]-cost);
+    out[0] = number(gas);
     out[1] = number(0);
     count = 2;
     if (op == INFO) {
@@ -555,8 +483,6 @@ static CvmError syscall(void *ctx, Cvm *v, CvmAddr a)
         count = 4;
     } else if (op == EVENT) {
         TRY(emit(f,v,x));
-    } else if (op == SEND) {
-        TRY(send_l1(f,v,x,out,&count));
     } else {
         if (!word(x[2]) || x[2].as.f.limb[0] || x[3].kind != CVM_FELT)
             return CVM_HINT;
@@ -662,7 +588,7 @@ static CvmError run(Frame *f, Cvm *v, const RouteContract *contract,
     x = cvm_read(v,address(1,ap-5));
     /* Both branches can refund part of the entry precharge. Bound the
      * counter by the gross amount without wrapping at ULONG_MAX. */
-    if (!word(x) || !valid_counter(gas,x.as.f.limb[0])) return CVM_HINT;
+    if (!word(x) || !valid_counter(gas,10000,x.as.f.limb[0])) return CVM_HINT;
     out->gas = x.as.f.limb[0];
     x = cvm_read(v,address(1,ap-4));
     if (x.kind != CVM_PTR || !same(x.as.p,f->system)) return CVM_HINT;
@@ -762,7 +688,8 @@ CvmError route_execute(RouteVM *r, const RouteCall *calls, size_t count,
     CvmError error;
     Result result;
     size_t i;
-    static const Mark origin = {0,0,0,0,0};
+    size_t sent = 0;
+    const Mark origin = checkpoint(0,0,0);
     if (r) r->panicked = r->panic_count = 0;
     if (!receipt) return CVM_OPERAND;
     memset(receipt,0,sizeof *receipt);
@@ -778,30 +705,12 @@ CvmError route_execute(RouteVM *r, const RouteCall *calls, size_t count,
         if (error) {
             /* Includes writes made by the failing frame, its children,
              * and earlier successful calls in this same transaction. */
-            restore_effects(r->data,r->undo,&r->log.written,&r->log.emitted,
-                            &r->log.returned,&r->consumed,
-                            r->messages ? &r->messages->count : NULL,origin);
+            (void)close_call(1,origin,r->data,r->undo,&r->log.written,
+                             &r->log.emitted,&sent);
+            r->log.returned = r->consumed = 0;
             break;
         }
     }
     *receipt = r->log;
-    return error;
-}
-
-CvmError route_execute_effects(RouteVM *r, const RouteCall *calls, size_t count,
-                               RouteReceipt *receipt, RouteMessages *messages)
-{
-    CvmError error;
-    if (messages) messages->count = 0;
-    if (!r || !messages || r->gas > ULONG_MAX-10000 ||
-        (messages->capacity && !messages->data) ||
-        messages->capacity > (size_t)-1/sizeof *messages->data) {
-        if (receipt) memset(receipt,0,sizeof *receipt);
-        if (r) r->panicked = r->panic_count = 0;
-        return CVM_OPERAND;
-    }
-    r->messages = messages;
-    error = route_execute(r,calls,count,receipt);
-    r->messages = NULL;
     return error;
 }

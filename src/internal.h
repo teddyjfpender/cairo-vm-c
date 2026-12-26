@@ -110,6 +110,10 @@ struct Cvm {
     size_t point_count, point_index;
     struct CvmTemps *temps;
     size_t temp_count;
+    /* Points on demand for RandomEcPoint, instead of the array above. */
+    int (*draw)(void *context, Felt xy[2]);
+    void *draw_context;
+    size_t blakes;              /* Blake2s instructions since the last reset */
 };
 
 #define FITS_WORD(f) (!((f).limb[1] | (f).limb[2] | (f).limb[3]))
@@ -119,11 +123,25 @@ struct Cvm {
 int cvm_pack96(CvmWord out[6], const Felt w[4]);
 int cvm_mod_eval(int mul, CvmWord x[6], const CvmWord p[6],
                  const CvmWord a[6], const CvmWord b[6]);
+/* A machine can serve one program after another. cvm_clear forgets everything
+ * that the last one left while that program still exists. cvm_shape then binds
+ * the next one. Its segments must fit in what cvm_new reserved. */
+void cvm_clear(Cvm *v);
+CvmError cvm_shape(Cvm *v, const CvmProgram *p, const size_t *caps);
+/* cvm_run_hinted with the fast class loop and the registers before each step.
+ * rows has room for budget entries, *done of them are valid. */
+CvmError cvm_observe_hinted(Cvm *v, const CvmHints *h, CvmHost *host,
+                            size_t budget, const CvmAddr *stop, CvmRegs *rows,
+                            size_t *done);
+void cvm_keccak_f(unsigned long lanes[25]);
 Segment *cvm_temp_segment(const Cvm *v, long seg);
 void cvm_temp_release(Cvm *v);
 void cvm_temp_reset(Cvm *v);
 void cvm_dict_release(Cvm *v);
 void cvm_dict_clear(Cvm *v);
+/* What the reservations of dict.h and circuit.h take. */
+size_t cvm_dict_bytes(size_t keys, size_t accesses);
+size_t cvm_circuit_bytes(size_t gates);
 CvmError cvm_dict_execute(Cvm *v, CvmHintKind kind, CvmHost *host,
                           const CvmValue *args, const CvmAddr *dst);
 CvmError cvm_hint_commit(Cvm *v, const CvmAddr *at, const CvmValue *out, int n);

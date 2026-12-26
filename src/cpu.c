@@ -1,4 +1,3 @@
-#include "copy_limit.h"
 #include "internal.h"
 #include "quick.h"
 
@@ -196,6 +195,7 @@ static CvmError blake_step(Cvm *v, const CvmInsn *d, Value x[3])
     next = v->r;
     TRY(update(&next,d,x,x+1));
     cvm_blake_store(v,dst,out);
+    ++v->blakes;
     v->r = next;
     return CVM_OK;
 }
@@ -253,68 +253,7 @@ CvmError cvm_step(Cvm *v)
 
 #include "assigned.h"
 
-/* The plan proves that every step reads the same op0 slot and targets
- * the next offset. A fresh non-stack destination cannot overwrite that
- * pointer or any stack input. The hint at entry has already run. */
-static size_t indirect_run(Cvm *v, const Plan *plan, size_t budget,
-                           const CvmAddr *stop, const CvmHints *h,
-                           CvmRegs *rows)
-{
-    const CvmInsn *d;
-    const CvmValue *x;
-    CvmAddr a;
-    Segment *s, *t;
-    size_t ap, fp, pc, i, j, n;
-    int range;
-    CvmValue *out;
-    ap = v->r.ap;
-    fp = v->r.fp;
-    if (v->module || v->assigned_only || (ap | fp) > ULONG_MAX/2) return 0;
-    s = v->segments+1;
-    d = &plan->insn;
-    i = (d->op0_fp ? fp : ap) + (size_t)d->op0;
-    if (i >= s->used || s->data[i].kind != CVM_PTR) return 0;
-    a = s->data[i].as.p;
-    if (a.seg < 2 || (size_t)a.seg >= v->count || a.off > ULONG_MAX/2) return 0;
-    t = v->segments+a.seg;
-    range = t->builtin == CVM_RANGE128;
-    if ((!range && t->builtin != CVM_NONE) || a.off+(size_t)d->op1 != t->used)
-        return 0;
-    pc = v->r.pc.off;
-    n = plan->argument;
-    if (n > budget) n = budget;
-    if (n > t->cap-t->used) n = t->cap-t->used;
-    /* The span is inside the immutable image. A stop behind PC
-     * wraps beyond any such span (CGuards.distance). */
-    if (stop && !stop->seg && stop->off-pc < n)
-        n = stop->off-pc;
-    if (!n) return 0;
-    out = t->data+t->used;
-    /* An increasing sequence of signed 16-bit op1 offsets has at most
-     * 65536 steps, so AP and positive dst offsets cannot wrap here. */
-    for (i = 0; i < n; ++i) {
-        /* CGuards.barriers. The hint at i == 0 has already run. */
-        if (h && i && h->ops[pc+i] == OP_HINT) break;
-        d = &plan[i].insn;
-        j = (d->dst_fp ? fp : ap) + (size_t)d->dst;
-        if (j >= s->used) break;
-        x = s->data+j;
-        if (range) {
-            if (x->kind != CVM_FELT || (x->as.f.limb[3] | x->as.f.limb[2])) break;
-        } else if (!x->kind) break;
-        if (rows && i) {
-            rows[i] = v->r;
-            rows[i].pc.off = pc+i;
-            rows[i].ap = ap;
-        }
-        out[i] = *x;
-        ap += d->ap == 2;
-    }
-    t->used += i;
-    v->r.pc.off += i;
-    v->r.ap = ap;
-    return i;
-}
+#include "class_loop.h"
 
 static CvmError drive(Cvm *v, size_t budget, const CvmAddr *stop,
                       CvmRegs *trace, size_t *done, int fast,
@@ -377,196 +316,6 @@ CvmError cvm_run(Cvm *v, size_t budget, const CvmAddr *stop,
     return drive(v,budget,stop,trace,done,fast,NULL,NULL);
 }
 
-/* Only the untraced mutable class runner uses the hint-specific plan.
- * A successful hint is never reissued if the following instruction has
- * to fall back. Generated modules retain their own dispatch priority. */
-static CvmError run_class(Cvm *v, const CvmHints *h, CvmHost *host,
-                          size_t budget, const CvmAddr *stop, size_t *done,
-                          CvmRegs *rows)
-{
-    const CvmProgram *p;
-    const Plan *z;
-    const CvmInsn *d;
-    Segment *s;
-    Value *mem, *x, *dst;
-    const Value *src;
-    CvmError err;
-    size_t pc, ap, fp, i, j, n, end, limit, off, halt;
-    int op;
-    p = v->program;
-    s = v->segments+1;
-    mem = s->data;
-    halt = stop && !stop->seg ? stop->off : (size_t)-1;
-    err = CVM_OK;
-    for (n = 0; n < budget; ++n) {
-        pc = v->r.pc.off;
-        if (v->r.pc.seg || pc >= p->count) {
-            if (stop && SAME(*stop,v->r.pc)) break;
-            if (rows) rows[n] = v->r;
-            err = cvm_step(v);
-            if (err) break;
-            continue;
-        }
-        if (pc == halt) break;
-        if (rows) rows[n] = v->r;
-        z = p->plan+pc;
-        d = &z->insn;
-        op = h->ops[pc];
-        if (op == OP_HINT) {
-            end = h->bounds[pc+1];
-            for (i = h->bounds[pc]; i < end; ++i) {
-                if (simple_hint(v,h->hints+i,h->direct[i])) continue;
-                /* A syscall can observe the completed prefix. */
-                if (h->hints[i].kind == CVM_SYSCALL) *done = n;
-                err = cvm_hint(v,h->hints+i,host);
-                if (err) break;
-                /* A syscall may update the host-owned stop through
-                 * its context. Apply it from the next fetch, as in drive. */
-                if (stop && h->hints[i].kind == CVM_SYSCALL)
-                    halt = stop->seg ? (size_t)-1 : stop->off;
-                if (v->r.pc.seg || v->r.pc.off != pc || v->assigned_only) {
-                    err = CVM_HINT;
-                    break;
-                }
-            }
-            if (err) break;
-            op = z->kind;
-        }
-        if (v->module) {
-            if (!z->valid) { err = CVM_INSTRUCTION; break; }
-            i = v->module->dispatch(v,budget-n,stop,h);
-            if (i) {
-                n += i-1;
-                continue;
-            }
-            op = z->kind;
-        }
-        ap = v->r.ap;
-        fp = v->r.fp;
-        /* OP_HINT has already resolved to a base kind. Keep append
-         * groups out of the control-transfer switch. A failed first
-         * guard still permits inverse deduction in cvm_equation. */
-        if (op >= OP_AP) { /* CGuards.resolved */
-            if (ap < s->used || ap >= s->cap || !cvm_frame_ready(s,fp)) goto equation;
-            /* Copies need [fp-1]. Requiring it for the whole group
-             * also bounds both register bases by the stack capacity.
-             * Negative wrap therefore always fails the < AP test.
-             * A source may be an output of the immediately prior step. */
-            limit = s->cap;
-            if (budget-n < limit-ap) limit = ap+(budget-n);
-            do {
-                d = &p->plan[pc].insn;
-                if (rows && ap != v->r.ap) {
-                    i = n+(ap-v->r.ap);
-                    rows[i] = v->r;
-                    rows[i].pc.off = pc;
-                    rows[i].ap = ap;
-                }
-                dst = mem+ap;
-                if (op <= OP_CONSTANT) {
-                    if (op == OP_CONSTANT) {
-                        src = p->image+pc+1;
-                        pc += 2;
-                    } else {
-                        i = (op == OP_AP ? ap : fp) + (size_t)d->op1;
-                        if (i >= ap || !mem[i].kind) break;
-                        src = mem+i;
-                        ++pc;
-                    }
-                    *dst = *src;
-                } else {
-                    i = (d->op0_fp ? fp : ap) + (size_t)d->op0;
-                    if (i >= ap || !mem[i].kind) break;
-                    x = mem+i;
-                    if (op == OP_BUMP && x->kind == CVM_PTR) {
-                        off = p->image[pc+1].as.f.limb[0];
-                        if (off > ULONG_MAX-x->as.p.off) break;
-                        dst->kind = CVM_PTR;
-                        dst->as.p.seg = x->as.p.seg;
-                        dst->as.p.off = x->as.p.off+off;
-                        pc += 2;
-                    } else {
-                        if (d->source == 1) src = p->image+pc+1;
-                        else {
-                            j = (d->source == 2 ? fp : ap) + (size_t)d->op1;
-                            if (j >= ap || !mem[j].kind) break;
-                            src = mem+j;
-                        }
-                        if (!cvm_result(dst,x,src,d->res)) break;
-                        pc += 1+(d->source == 1);
-                    }
-                }
-                ++ap;
-                op = h->ops[pc];
-            } while ((op >= OP_AP && op <= OP_ARITH) && ap < limit && pc != halt);
-            /* A first-step miss leaves d at this instruction. On a
-             * later miss, publish only the successful prefix and resume
-             * from the untouched instruction on the next iteration. */
-            if (ap == v->r.ap) goto equation;
-            n += ap-v->r.ap-1;
-            s->used = v->r.ap = ap;
-            v->r.pc.off = pc;
-            continue;
-        }
-        switch (op) {
-        case OP_REPEAT:
-            /* Reuse the unhinted append guards and publish only a
-             * completed prefix. A halt inside immediate data is skipped. */
-            i = cvm_copy_limit(pc,halt,z->argument,budget-n,d->source == 1);
-            i = cvm_append(v,d,i);
-            if (i) {
-                /* Check the committed prefix, including a capacity cut.
-                 * Immediate data takes a word but never a trace row. */
-                if (rows) for (j = 1; j < i; ++j) {
-                    rows[n+j] = rows[n];
-                    rows[n+j].pc.off = pc+j*(1+(d->source == 1));
-                    rows[n+j].ap += j;
-                }
-                n += i-1;
-                continue;
-            }
-            break;
-        case CVM_CALL:
-            if (cvm_call(v,z->argument)) continue;
-            break;
-        case CVM_RET:
-            if (cvm_ret(v)) continue;
-            break;
-        case CVM_BRANCH:
-            if (cvm_branch(v,d,z->argument)) continue;
-            break;
-        case CVM_ADVANCE:
-            if (cvm_advance(v,z->argument)) continue;
-            break;
-        case CVM_JUMP:
-            if (cvm_jump(v,z->argument)) continue;
-            break;
-        case CVM_INDIRECT:
-            if (z->argument) {
-                i = indirect_run(v,z,budget-n,stop,h,rows ? rows+n : NULL);
-                if (i) {
-                    n += i-1;
-                    continue;
-                }
-            }
-            if (cvm_indirect(v,d)) continue;
-            break;
-        case CVM_EQUATION:
-        case CVM_APPEND:
-equation:
-            if (cvm_equation(v,d)) continue;
-            break;
-        default:
-            if (!z->valid) err = CVM_INSTRUCTION;
-        }
-        if (err) break;
-        err = cvm_execute(v,d);
-        if (err) break;
-    }
-    *done = n;
-    return err;
-}
-
 CvmError cvm_run_hinted(Cvm *v, const CvmHints *h, CvmHost *host,
                         size_t budget, const CvmAddr *stop, CvmRegs *trace,
                         size_t *done, int fast)
@@ -577,18 +326,3 @@ CvmError cvm_run_hinted(Cvm *v, const CvmHints *h, CvmHost *host,
         return run_class(v,h,host,budget,stop,done,NULL);
     return drive(v,budget,stop,trace,done,fast,h,host);
 }
-
-#ifdef CVM_AUDIT_LOOP
-/* Test-only entry. Observe the grouped loop without routing to drive.
- * The caller provides budget scratch rows. Only the first *done rows
- * are committed. All production call sites pass a constant NULL. */
-CvmError cvm_observe_hinted(Cvm *v, const CvmHints *h, CvmHost *host,
-                            size_t budget, const CvmAddr *stop, CvmRegs *rows,
-                            size_t *done)
-{
-    *done = 0;
-    if (!h || h->program != v->program) return CVM_IDENTITY;
-    if (!rows || !host || v->module || v->assigned_only) return CVM_HINT;
-    return run_class(v,h,host,budget,stop,done,rows);
-}
-#endif

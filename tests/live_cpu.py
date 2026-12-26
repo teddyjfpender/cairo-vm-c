@@ -213,7 +213,7 @@ def main():
     trace = p.add_mutually_exclusive_group()
     trace.add_argument("--trace-fast", action="store_true", help="also compare the fast traced run")
     trace.add_argument("--observe-class", action="store_true",
-                       help="observe each step of the grouped class loop with CVM_AUDIT_LOOP")
+                       help="observe each step of the grouped class loop")
     trace.add_argument("--slices", choices=["single", "mixed"],
                        help="resume the uninstrumented class loop with one or varying steps per call")
     p.add_argument("--constants", type=Path, required=True)

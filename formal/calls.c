@@ -1,6 +1,8 @@
-/* Execute a small CASM image and syscall hints compiled by calls.py.
- * The test protocol carries no expected observations into the host. */
-#include "routes.h"
+/* Run a small CASM image and syscall hints compiled by calls.py through the
+ * embedding interface, and print what the receipt says. The test protocol
+ * carries no expected observations into this program. */
+#include "engine.h"
+#include "starknet_0_14_4.h"
 #include <stdio.h>
 #include <string.h>
 #define CHECK(p) do { if (!(p)) { fprintf(stderr,"calls.c:%d: %s\n",__LINE__,#p); return 2; } } while (0)
@@ -12,128 +14,131 @@ static Felt num(CvmWord n)
     return x;
 }
 
-static int print_num(Felt x)
+static int print_num(const Felt *x)
 {
-    if (x.limb[1] || x.limb[2] || x.limb[3]) return 0;
-    printf(" %lu",x.limb[0]);
+    if (x->limb[1] || x->limb[2] || x->limb[3]) return 0;
+    printf(" %lu",x->limb[0]);
     return 1;
+}
+
+/* Contract 1 has 5 in slot 0, everything else is empty. */
+static CvmWord before(CvmWord contract, CvmWord key)
+{
+    return contract == 1 && key == 0 ? 5 : 0;
+}
+
+static int storage(void *context, const Felt *contract, const Felt *key, Felt *value)
+{
+    (void)context;
+    *value = num(before(contract->limb[0],key->limb[0]));
+    return CVM_HOST_OK;
+}
+
+/* Contracts 1 and 2 have the same class. */
+static int class_hash(void *context, const Felt *contract, Felt *hash)
+{
+    (void)context;
+    if (contract->limb[0] == 1 || contract->limb[0] == 2) *hash = num(100);
+    return CVM_HOST_OK;
 }
 
 int main(void)
 {
-    Felt words[4096], args[16];
-    CvmHint ops[64];
-    RouteEntry entries[16];
-    RouteContract classes[2];
-    RouteCall call;
-    RouteSlot seed, key;
-    RouteVM *vm;
-    RouteReceipt log;
-    RouteMessage messages[32];
-    RouteMessages out;
-    RouteMessages invalid;
-    CvmProgram *program;
-    CvmHints *hints;
-    CvmError error;
-    size_t i, n, h, k, pass;
-    CvmWord available, gas, sender;
-    int panic, legacy;
+    static const char *const names[] = {"returned", "panicked", "ended", "unsupported"};
+    static Felt words[4096], args[16];
+    static CvmHint ops[64];
+    static CvmEntry entries[16];
+    CvmLimits limits;
+    CvmCallbacks host;
+    CvmRequest call;
+    CvmReceipt r;
+    CvmEngine *engine;
+    CvmClass *image;
+    CvmWorker *worker;
+    const CvmCall *c;
+    const CvmAccess *a;
+    size_t i, j, n, h, k, pass, returned, syscalls;
+    CvmWord raw, contract, value;
     char hex[80];
 
-    CHECK(scanf("%lu %lu %lu %lu %lu %d",&n,&h,&k,&available,&out.capacity,&legacy)==6);
-    CHECK(n && n<=4096 && h<=64 && k && k<=16 && out.capacity<=32);
-    out.data = messages;
-    for (i=0; i<n; ++i) {
-        CHECK(scanf("%79s",hex)==1 && felt_parse(words+i,hex));
-    }
-    program = cvm_program(words,n);
-    CHECK(program);
-    memset(ops,0,sizeof ops);
-    for (i=0; i<h; ++i) {
-        CHECK(scanf("%lu %lu",&ops[i].pc,&ops[i].args[0].imm.limb[0])==2);
+    memset(&limits,0,sizeof limits);
+    memset(&host,0,sizeof host);
+    memset(&call,0,sizeof call);
+    CHECK(scanf("%lu %lu %lu %lu %lu",&n,&h,&k,&raw,&limits.messages) == 5);
+    CHECK(n && n <= 4096 && h <= 64 && k && k <= 16);
+    for (i = 0; i < n; ++i)
+        CHECK(scanf("%79s",hex) == 1 && felt_parse(words+i,hex));
+    for (i = 0; i < h; ++i) {
+        CHECK(scanf("%lu %lu",&ops[i].pc,&ops[i].args[0].imm.limb[0]) == 2);
         ops[i].kind = CVM_SYSCALL;
         ops[i].args[0].kind = CVM_ADD_IMM;
         ops[i].args[0].a.fp = 1;
         ops[i].args[0].a.offset = -5;
     }
-    hints = cvm_hints(program,ops,h);
-    CHECK(hints);
-    memset(entries,0,sizeof entries);
-    for (i=0; i<k; ++i) {
-        CHECK(scanf("%lu",&entries[i].pc)==1 && entries[i].pc<n);
+    for (i = 0; i < k; ++i) {
+        CHECK(scanf("%lu",&entries[i].pc) == 1 && entries[i].pc < n);
+        entries[i].kind = CVM_EXTERNAL;
         entries[i].selector = num(i);
     }
-    for (i=0; i<2; ++i) {
-        classes[i].address = num(i+1);
-        classes[i].code = program;
-        classes[i].hints = hints;
-        classes[i].length = n;
-        classes[i].entries = entries;
-        classes[i].count = k;
-    }
-    seed.address = num(1);
-    seed.key = num(0);
-    seed.value = num(5);
-    vm = route_new(classes,2,&seed,1,NULL,NULL);
-    CHECK(vm);
-    memset(&call,0,sizeof call);
-    call.address = seed.address;
+    CHECK(!cvm_engine_create(CVM_ABI_VERSION,0,&engine));
+    CHECK(!cvm_class_compile(engine,words,n,ops,h,entries,k,&image));
+    CHECK(!cvm_worker_create(engine,&limits,&worker));
+    host.storage = storage;
+    host.class_hash = class_hash;
+    call.rules = &starknet_0_14_4;
+    call.host = &host;
+    call.code.image = image;
+    call.class_hash = num(100);
+    call.kind = CVM_EXTERNAL;
+    call.contract = num(1);
+    for (i = 0; i < 16; ++i) args[i] = num(i);
     call.args = args;
     call.count = 16;
-    for (i=0; i<16; ++i) args[i] = num(i);
-    invalid.data = NULL;
-    invalid.capacity = 1;
-    CHECK(route_execute_effects(vm,&call,1,&log,&invalid)==CVM_OPERAND && !invalid.count);
-    invalid.data = messages;
-    invalid.capacity = (size_t)-1;
-    CHECK(route_execute_effects(vm,&call,1,&log,&invalid)==CVM_OPERAND && !invalid.count);
-    route_gas_exact(vm,ULONG_MAX-9999);
-    CHECK(route_execute_effects(vm,&call,1,&log,&out)==CVM_OPERAND && !out.count);
-    route_gas_exact(vm,available);
-    for (pass=0; pass<2; ++pass) {
-        if (legacy) {
-            CHECK(route_execute(vm,&call,1,&log)==CVM_HINT);
-            CHECK(!log.written && !log.emitted && !log.returned);
+    /* The model counts from the first instruction, after the entry charge. */
+    call.gas = raw+starknet_0_14_4.entry;
+    for (pass = 0; pass < 2; ++pass) {
+        cvm_worker_call(worker,&call,&r);
+        CHECK(r.status <= CVM_UNSUPPORTED);
+        returned = syscalls = 0;
+        for (i = 0; i < r.calls; ++i) {
+            c = cvm_call_at(worker,i);
+            returned += c->status == CVM_RETURNED && !c->undone;
+            for (j = 0; j < c->own.syscall_count; ++j) syscalls += c->own.syscalls[j].count;
         }
-        error = route_execute_effects(vm,&call,1,&log,&out);
-        gas = 0;
-        panic = route_panic_gas(vm,&gas);
-        if (error == CVM_OK) {
-            CHECK(!panic && log.returned && !log.results[log.returned-1].count);
-            gas = log.results[log.returned-1].gas;
-        } else CHECK(!log.returned && !log.written && !log.emitted && !out.count);
-        printf("%s %d %lu %lu %lu %lu\n",cvm_error(error),panic,gas,log.calls,log.returned,log.syscalls);
-        for (sender=1; sender<=2; ++sender) for (i=0; i<2; ++i) {
-            key.address = num(sender);
-            key.key = num(i);
-            CHECK(route_read(vm,&key)==CVM_OK);
-            printf("slot %lu %lu",sender,i);
-            CHECK(print_num(key.value));
-            puts("");
+        printf("%s %d %lu %lu %lu %lu\n",names[r.status],(int)r.failure.reason,r.gas_left,
+               r.calls,returned,syscalls);
+        for (contract = 1; contract <= 2; ++contract) for (j = 0; j < 2; ++j) {
+            value = before(contract,j);
+            for (i = 0; i < r.access_count; ++i) {
+                a = r.accesses+i;
+                if (a->apply && a->contract.limb[0] == contract && a->key.limb[0] == j)
+                    value = a->value.limb[0];
+            }
+            printf("slot %lu %lu %lu\n",contract,j,value);
         }
-        for (i=0; i<log.written; ++i) {
+        for (i = 0; i < r.access_count; ++i) {
+            a = r.accesses+i;
+            if (!a->apply) continue;
             printf("write");
-            CHECK(print_num(log.writes[i].address) && print_num(log.writes[i].key) &&
-                  print_num(log.writes[i].value));
+            CHECK(print_num(&a->contract) && print_num(&a->key) && print_num(&a->value));
             puts("");
         }
-        for (i=0; i<log.emitted; ++i) {
-            CHECK(log.events[i].keys==1 && log.events[i].total==1);
+        for (i = 0; i < r.event_count; ++i) {
+            CHECK(r.events[i].key_count == 1 && !r.events[i].data_count);
             printf("emit");
-            CHECK(print_num(log.events[i].address) && print_num(log.events[i].cells[0]));
+            CHECK(print_num(&r.events[i].contract) && print_num(r.events[i].keys));
             puts("");
         }
-        for (i=0; i<out.count; ++i) {
-            CHECK(messages[i].count==1);
+        for (i = 0; i < r.message_count; ++i) {
+            CHECK(r.messages[i].count == 1);
             printf("send");
-            CHECK(print_num(messages[i].from) && print_num(messages[i].to) &&
-                  print_num(messages[i].payload[0]));
+            CHECK(print_num(&r.messages[i].contract) && print_num(&r.messages[i].to) &&
+                  print_num(r.messages[i].payload));
             puts("");
         }
-        route_rewind(vm);
     }
-    route_free(vm);
-    cvm_hints_free(hints);
-    cvm_program_free(program);
+    cvm_worker_destroy(worker);
+    cvm_class_destroy(image);
+    cvm_engine_destroy(engine);
     return 0;
 }

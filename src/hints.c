@@ -346,10 +346,16 @@ CvmError cvm_hint_points(Cvm *v, const Felt *xy, size_t count)
 static CvmError point_witness(Cvm *v, const CvmAddr at[2])
 {
     const Felt *xy;
+    Felt drawn[2];
     CvmValue out[2];
 
-    if (v->point_index >= v->point_count) return CVM_HINT;
-    xy = v->points + 2*v->point_index;
+    if (v->draw) {
+        if (!v->draw(v->draw_context,drawn)) return CVM_HINT;
+        xy = drawn;
+    } else {
+        if (v->point_index >= v->point_count) return CVM_HINT;
+        xy = v->points + 2*v->point_index;
+    }
     if (!cvm_on_curve(xy)) return CVM_HINT;
     out[0].kind = out[1].kind = CVM_FELT;
     out[0].as.f = xy[0];

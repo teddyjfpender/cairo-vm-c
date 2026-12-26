@@ -1,0 +1,586 @@
+//! include/engine.h, name for name. That header explains every item.
+//!
+//! Enums are plain integers here, so that an unexpected value from C is never
+//! an invalid Rust value. Start every struct from `Default`, which is all zero.
+#![allow(non_camel_case_types)]
+use std::ffi::{c_char, c_int, c_long, c_void};
+
+/// Opaque: only pointers to them exist.
+#[repr(C)]
+pub struct Cvm([u8; 0]);
+#[repr(C)]
+pub struct CvmEngine([u8; 0]);
+#[repr(C)]
+pub struct CvmClass([u8; 0]);
+#[repr(C)]
+pub struct CvmWorker([u8; 0]);
+
+/// Name, size and (field, offset) of each struct, for the layout test.
+pub type Layout = (&'static str, usize, &'static [(&'static str, usize)]);
+
+macro_rules! structs {
+    ($($(#[$meta:meta])* pub struct $name:ident { $($field:ident: $ty:ty,)* })*) => {
+        $(
+            $(#[$meta])*
+            #[repr(C)]
+            #[derive(Clone, Copy)]
+            pub struct $name { $(pub $field: $ty,)* }
+            impl Default for $name {
+                fn default() -> Self {
+                    // SAFETY: integers, raw pointers, optional functions and
+                    // arrays of them. All zero is a valid value of each.
+                    unsafe { std::mem::zeroed() }
+                }
+            }
+        )*
+        pub const LAYOUTS: &[Layout] = &[$((
+            stringify!($name),
+            size_of::<$name>(),
+            &[$((stringify!($field), std::mem::offset_of!($name, $field)),)*],
+        ),)*];
+    };
+}
+
+macro_rules! constants {
+    ($($name:ident: $ty:ty = $value:expr,)*) => {
+        $(pub const $name: $ty = $value;)*
+        /// Every constant above with its value, for the layout test.
+        pub const CONSTANTS: &[(&str, u64)] = &[$((stringify!($name), $name as u64),)*];
+    };
+}
+
+pub type CvmError = c_int;
+pub type CvmBuiltin = c_int;
+pub type CvmExprKind = c_int;
+pub type CvmHintKind = c_int;
+pub type CvmStatus = c_int;
+pub type CvmReason = c_int;
+
+structs! {
+    /// A felt below the field prime, least significant limb first.
+    pub struct Felt {
+        limb: [u64; 4],
+    }
+    pub struct CvmAddr {
+        seg: c_long,
+        off: u64,
+    }
+    pub struct CvmRegs {
+        pc: CvmAddr,
+        ap: u64,
+        fp: u64,
+    }
+    pub struct CvmRef {
+        fp: c_int,
+        offset: c_int,
+    }
+    pub struct CvmExpr {
+        kind: CvmExprKind,
+        a: CvmRef,
+        b: CvmRef,
+        imm: Felt,
+    }
+    pub struct CvmHint {
+        pc: usize,
+        kind: CvmHintKind,
+        args: [CvmExpr; 6],
+        out: [CvmRef; 6],
+    }
+    pub struct CvmEntry {
+        selector: Felt,
+        kind: u64,
+        pc: u64,
+        count: u64,
+        builtins: [CvmBuiltin; CVM_ENTRY_BUILTINS],
+    }
+    pub struct CvmPrice {
+        base: u64,
+        item: u64,
+    }
+    pub struct CvmRules {
+        syscalls: *const CvmPrice,
+        syscall_count: usize,
+        syscall_prepaid: u64,
+        entry: u64,
+        steps_call_gas: u64,
+        builtins: *const u64,
+        builtin_count: usize,
+        max_depth: u64,
+        max_event_keys: u64,
+        max_event_data: u64,
+        max_events: u64,
+        block_hash_lag: u64,
+        validate_block_unit: u64,
+        validate_time_unit: u64,
+        flags: u64,
+    }
+    pub struct CvmBlockInfo {
+        number: u64,
+        timestamp: u64,
+        sequencer: Felt,
+    }
+    pub struct CvmBound {
+        resource: Felt,
+        max_amount: Felt,
+        max_price: Felt,
+    }
+    pub struct CvmTxInfo {
+        version: Felt,
+        account: Felt,
+        max_fee: Felt,
+        signature: *const Felt,
+        signature_count: usize,
+        hash: Felt,
+        chain_id: Felt,
+        nonce: Felt,
+        bounds: *const CvmBound,
+        bound_count: usize,
+        tip: Felt,
+        paymaster: *const Felt,
+        paymaster_count: usize,
+        nonce_da_mode: Felt,
+        fee_da_mode: Felt,
+        deployment: *const Felt,
+        deployment_count: usize,
+        proof_facts: *const Felt,
+        proof_fact_count: usize,
+    }
+    pub struct CvmCode {
+        image: *const CvmClass,
+        metering: u64,
+        tx: *const CvmTxInfo,
+    }
+    pub struct CvmDeploy {
+        deployer: Felt,
+        class_hash: Felt,
+        salt: Felt,
+        args: *const Felt,
+        count: usize,
+    }
+    pub struct CvmMetaTx {
+        contract: Felt,
+        selector: Felt,
+        args: *const Felt,
+        count: usize,
+        signature: *const Felt,
+        signature_count: usize,
+    }
+    pub struct CvmU256 {
+        limb: [u64; 4],
+    }
+    pub struct CvmSecpPoint {
+        x: CvmU256,
+        y: CvmU256,
+    }
+    pub struct CvmSecp {
+        curve: c_int,
+        op: c_int,
+        a: CvmSecpPoint,
+        b: CvmSecpPoint,
+        scalar: CvmU256,
+        odd: c_int,
+    }
+    pub struct CvmWitness {
+        call: usize,
+        memory: *const Cvm,
+        trace: *const CvmRegs,
+        rows: usize,
+        segments: usize,
+        steps: usize,
+        final_regs: CvmRegs,
+        error: CvmError,
+        panicked: c_int,
+    }
+    pub struct CvmCallbacks {
+        context: *mut c_void,
+        storage: Option<
+            unsafe extern "C" fn(
+                context: *mut c_void,
+                contract: *const Felt,
+                key: *const Felt,
+                value: *mut Felt,
+            ) -> c_int,
+        >,
+        class_hash: Option<
+            unsafe extern "C" fn(
+                context: *mut c_void,
+                contract: *const Felt,
+                class_hash: *mut Felt,
+            ) -> c_int,
+        >,
+        class_code: Option<
+            unsafe extern "C" fn(
+                context: *mut c_void,
+                class_hash: *const Felt,
+                code: *mut CvmCode,
+            ) -> c_int,
+        >,
+        block_hash: Option<
+            unsafe extern "C" fn(
+                context: *mut c_void,
+                number: u64,
+                hash: *mut Felt,
+            ) -> c_int,
+        >,
+        deploy_address: Option<
+            unsafe extern "C" fn(
+                context: *mut c_void,
+                deploy: *const CvmDeploy,
+                contract: *mut Felt,
+            ) -> c_int,
+        >,
+        meta_tx: Option<
+            unsafe extern "C" fn(
+                context: *mut c_void,
+                meta: *const CvmMetaTx,
+                info: *mut CvmTxInfo,
+            ) -> c_int,
+        >,
+        secp: Option<
+            unsafe extern "C" fn(
+                context: *mut c_void,
+                secp: *const CvmSecp,
+                out: *mut CvmSecpPoint,
+            ) -> c_int,
+        >,
+        witness: Option<
+            unsafe extern "C" fn(
+                context: *mut c_void,
+                witness: *const CvmWitness,
+            ) -> c_int,
+        >,
+    }
+    pub struct CvmRequest {
+        rules: *const CvmRules,
+        host: *const CvmCallbacks,
+        code: CvmCode,
+        class_hash: Felt,
+        kind: u64,
+        selector: Felt,
+        caller: Felt,
+        contract: Felt,
+        args: *const Felt,
+        count: usize,
+        gas: u64,
+        steps: u64,
+        block: *const CvmBlockInfo,
+        tx: *const CvmTxInfo,
+        flags: u64,
+        seed: [u8; 32],
+    }
+    pub struct CvmUsage {
+        count: u64,
+        items: u64,
+    }
+    pub struct CvmResources {
+        steps: u64,
+        holes: u64,
+        blakes: u64,
+        builtins: *const u64,
+        builtin_count: usize,
+        syscalls: *const CvmUsage,
+        syscall_count: usize,
+    }
+    pub struct CvmAccess {
+        kind: u64,
+        call: usize,
+        contract: Felt,
+        key: Felt,
+        value: Felt,
+        undone: c_int,
+        apply: c_int,
+    }
+    pub struct CvmEmitted {
+        call: usize,
+        contract: Felt,
+        keys: *const Felt,
+        data: *const Felt,
+        key_count: usize,
+        data_count: usize,
+    }
+    pub struct CvmSent {
+        call: usize,
+        contract: Felt,
+        to: Felt,
+        payload: *const Felt,
+        count: usize,
+    }
+    pub struct CvmCall {
+        parent: usize,
+        depth: u64,
+        kind: u64,
+        via: u64,
+        caller: Felt,
+        contract: Felt,
+        class_hash: Felt,
+        selector: Felt,
+        args: *const Felt,
+        count: usize,
+        metering: u64,
+        gas_given: u64,
+        gas_used: u64,
+        status: CvmStatus,
+        undone: c_int,
+        pc: u64,
+        result: *const Felt,
+        result_count: usize,
+        own: CvmResources,
+    }
+    pub struct CvmFailure {
+        reason: CvmReason,
+        error: CvmError,
+        call: usize,
+        depth: u64,
+        pc: u64,
+        class_hash: Felt,
+        contract: Felt,
+        syscall: Felt,
+        gas_left: u64,
+        steps: u64,
+    }
+    pub struct CvmReceipt {
+        status: CvmStatus,
+        failure: CvmFailure,
+        gas_used: u64,
+        gas_left: u64,
+        result: *const Felt,
+        result_count: usize,
+        total: CvmResources,
+        by_steps: CvmResources,
+        calls: usize,
+        accesses: *const CvmAccess,
+        access_count: usize,
+        events: *const CvmEmitted,
+        event_count: usize,
+        messages: *const CvmSent,
+        message_count: usize,
+    }
+    pub struct CvmLimits {
+        bytes: usize,
+        steps: usize,
+        calls: usize,
+        words: usize,
+        accesses: usize,
+        events: usize,
+        messages: usize,
+        points: usize,
+        segments: usize,
+        stack: usize,
+        cells: usize,
+        builtin_cells: usize,
+        dict_keys: usize,
+        dict_accesses: usize,
+        gates: usize,
+        cache_pairs: usize,
+        flags: u64,
+    }
+}
+
+constants! {
+    CVM_ABI_VERSION: u64 = 0x20000,
+    CVM_ENTRY_BUILTINS: usize = 12,
+    CVM_ENGINE_TABLES: u64 = 1,
+    CVM_NO_DIRECT_EXECUTE: u64 = 1,
+    CVM_NO_VALIDATE_DEPLOY: u64 = 2,
+    CVM_L1_ADDRESS_ANY_FELT: u64 = 4,
+    CVM_VALIDATE: u64 = 1,
+    CVM_COUNT_HOLES: u64 = 2,
+    CVM_WORKER_TRACE: u64 = 1,
+    CVM_WORKER_CHECKED: u64 = 2,
+    CVM_NO_CALL: usize = usize::MAX,
+    CVM_EMPTY: c_int = 0,
+    CVM_FELT: c_int = 1,
+    CVM_PTR: c_int = 2,
+    CVM_OK: CvmError = 0,
+    CVM_INSTRUCTION: CvmError = 1,
+    CVM_OPERAND: CvmError = 2,
+    CVM_ADDRESS: CvmError = 3,
+    CVM_MISSING: CvmError = 4,
+    CVM_CONFLICT: CvmError = 5,
+    CVM_ASSERT: CvmError = 6,
+    CVM_MATH: CvmError = 7,
+    CVM_EXTENSION: CvmError = 8,
+    CVM_LIMIT: CvmError = 9,
+    CVM_BUILTIN: CvmError = 10,
+    CVM_HINT: CvmError = 11,
+    CVM_IDENTITY: CvmError = 12,
+    CVM_NONE: CvmBuiltin = 0,
+    CVM_OUTPUT: CvmBuiltin = 1,
+    CVM_RANGE128: CvmBuiltin = 2,
+    CVM_RANGE96: CvmBuiltin = 3,
+    CVM_BITWISE: CvmBuiltin = 4,
+    CVM_PEDERSEN: CvmBuiltin = 5,
+    CVM_POSEIDON: CvmBuiltin = 6,
+    CVM_EC_OP: CvmBuiltin = 7,
+    CVM_KECCAK: CvmBuiltin = 8,
+    CVM_ARENA: CvmBuiltin = 9,
+    CVM_ECDSA: CvmBuiltin = 10,
+    CVM_ADD_MOD: CvmBuiltin = 11,
+    CVM_MUL_MOD: CvmBuiltin = 12,
+    CVM_IMM: CvmExprKind = 0,
+    CVM_DEREF: CvmExprKind = 1,
+    CVM_DOUBLE: CvmExprKind = 2,
+    CVM_ADD_IMM: CvmExprKind = 3,
+    CVM_MUL_IMM: CvmExprKind = 4,
+    CVM_ADD_REF: CvmExprKind = 5,
+    CVM_MUL_REF: CvmExprKind = 6,
+    CVM_ALLOC: CvmHintKind = 0,
+    CVM_LT: CvmHintKind = 1,
+    CVM_LE: CvmHintKind = 2,
+    CVM_SPLIT: CvmHintKind = 3,
+    CVM_DIVMOD: CvmHintKind = 4,
+    CVM_WIDE: CvmHintKind = 5,
+    CVM_DIV256: CvmHintKind = 6,
+    CVM_DIV512: CvmHintKind = 7,
+    CVM_SYSCALL: CvmHintKind = 8,
+    CVM_UNKNOWN: CvmHintKind = 9,
+    CVM_SQRT: CvmHintKind = 10,
+    CVM_SQRT256: CvmHintKind = 11,
+    CVM_LE_ADDR: CvmHintKind = 12,
+    CVM_FIELD_SQRT: CvmHintKind = 13,
+    CVM_ARCS: CvmHintKind = 14,
+    CVM_ARC_FIRST: CvmHintKind = 15,
+    CVM_ARC_SECOND: CvmHintKind = 16,
+    CVM_ALLOC_CONST: CvmHintKind = 17,
+    CVM_DICT_ALLOC: CvmHintKind = 18,
+    CVM_DICT_INIT: CvmHintKind = 19,
+    CVM_DICT_UPDATE: CvmHintKind = 20,
+    CVM_DICT_INDEX: CvmHintKind = 21,
+    CVM_DICT_SQUASH: CvmHintKind = 22,
+    CVM_DICT_ACCESS: CvmHintKind = 23,
+    CVM_DICT_SKIP: CvmHintKind = 24,
+    CVM_DICT_DELTA: CvmHintKind = 25,
+    CVM_DICT_CONTINUE: CvmHintKind = 26,
+    CVM_DICT_NEXT: CvmHintKind = 27,
+    CVM_U256_INV: CvmHintKind = 28,
+    CVM_CIRCUIT: CvmHintKind = 29,
+    CVM_POINT: CvmHintKind = 30,
+    CVM_EXTERNAL: u64 = 1,
+    CVM_CONSTRUCTOR: u64 = 2,
+    CVM_L1_HANDLER: u64 = 3,
+    CVM_SYS_CALL_CONTRACT: usize = 0,
+    CVM_SYS_DEPLOY: usize = 1,
+    CVM_SYS_EMIT_EVENT: usize = 2,
+    CVM_SYS_GET_BLOCK_HASH: usize = 3,
+    CVM_SYS_GET_CLASS_HASH_AT: usize = 4,
+    CVM_SYS_GET_EXECUTION_INFO: usize = 5,
+    CVM_SYS_KECCAK: usize = 6,
+    CVM_SYS_LIBRARY_CALL: usize = 7,
+    CVM_SYS_META_TX_V0: usize = 8,
+    CVM_SYS_REPLACE_CLASS: usize = 9,
+    CVM_SYS_SECP256K1_ADD: usize = 10,
+    CVM_SYS_SECP256K1_GET_POINT_FROM_X: usize = 11,
+    CVM_SYS_SECP256K1_GET_XY: usize = 12,
+    CVM_SYS_SECP256K1_MUL: usize = 13,
+    CVM_SYS_SECP256K1_NEW: usize = 14,
+    CVM_SYS_SECP256R1_ADD: usize = 15,
+    CVM_SYS_SECP256R1_GET_POINT_FROM_X: usize = 16,
+    CVM_SYS_SECP256R1_GET_XY: usize = 17,
+    CVM_SYS_SECP256R1_MUL: usize = 18,
+    CVM_SYS_SECP256R1_NEW: usize = 19,
+    CVM_SYS_SEND_MESSAGE_TO_L1: usize = 20,
+    CVM_SYS_SHA256_PROCESS_BLOCK: usize = 21,
+    CVM_SYS_SHA512_PROCESS_BLOCK: usize = 22,
+    CVM_SYS_STORAGE_READ: usize = 23,
+    CVM_SYS_STORAGE_WRITE: usize = 24,
+    CVM_SYS_COUNT: usize = 25,
+    CVM_HOST_OK: c_int = 0,
+    CVM_HOST_NONE: c_int = 1,
+    CVM_HOST_CANNOT: c_int = 2,
+    CVM_HOST_FAIL: c_int = 3,
+    CVM_BY_GAS: u64 = 0,
+    CVM_BY_STEPS: u64 = 1,
+    CVM_SECP256K1: c_int = 0,
+    CVM_SECP256R1: c_int = 1,
+    CVM_SECP_NEW: c_int = 0,
+    CVM_SECP_FROM_X: c_int = 1,
+    CVM_SECP_ADD: c_int = 2,
+    CVM_SECP_MUL: c_int = 3,
+    CVM_RETURNED: CvmStatus = 0,
+    CVM_PANICKED: CvmStatus = 1,
+    CVM_ENDED: CvmStatus = 2,
+    CVM_UNSUPPORTED: CvmStatus = 3,
+    CVM_HOST_FAILED: CvmStatus = 4,
+    CVM_BAD_REQUEST: CvmStatus = 5,
+    CVM_WHY_NOTHING: CvmReason = 0,
+    CVM_WHY_VM: CvmReason = 1,
+    CVM_WHY_STEPS: CvmReason = 2,
+    CVM_WHY_DEPTH: CvmReason = 3,
+    CVM_WHY_ARGUMENT: CvmReason = 4,
+    CVM_WHY_EVENT: CvmReason = 5,
+    CVM_WHY_NO_CONTRACT: CvmReason = 6,
+    CVM_WHY_NO_CLASS: CvmReason = 7,
+    CVM_WHY_ADDRESS_TAKEN: CvmReason = 8,
+    CVM_WHY_CONSTRUCTOR: CvmReason = 9,
+    CVM_WHY_VALIDATE: CvmReason = 10,
+    CVM_WHY_LIMIT: CvmReason = 11,
+    CVM_WHY_NO_CALLBACK: CvmReason = 12,
+    CVM_WHY_HOST_CANNOT: CvmReason = 13,
+    CVM_WHY_SYSCALL: CvmReason = 14,
+    CVM_WHY_HINT: CvmReason = 15,
+    CVM_WHY_SEED: CvmReason = 16,
+    CVM_WHY_RETURN: CvmReason = 17,
+    CVM_WHY_HOST_FAIL: CvmReason = 18,
+    CVM_WHY_REQUEST: CvmReason = 19,
+    CVM_WHY_RULES: CvmReason = 20,
+    CVM_WHY_BUSY: CvmReason = 21,
+    CVM_ACCESS_READ: u64 = 0,
+    CVM_ACCESS_WRITE: u64 = 1,
+    CVM_ACCESS_CLASS_HASH: u64 = 2,
+    CVM_ACCESS_DEPLOY: u64 = 3,
+    CVM_ACCESS_REPLACE: u64 = 4,
+    CVM_ACCESS_BLOCK_HASH: u64 = 5,
+}
+
+/// A tagged memory cell: 0 empty, 1 felt, 2 pointer (`CvmAddr` in the first limbs).
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct CvmValue {
+    pub kind: c_int,
+    pub data: CvmPayload,
+}
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub union CvmPayload {
+    pub f: Felt,
+    pub p: CvmAddr,
+}
+
+unsafe extern "C" {
+    pub fn cvm_abi_version() -> u64;
+    pub fn cvm_engine_create(version: u64, flags: u64, out: *mut *mut CvmEngine) -> CvmError;
+    pub fn cvm_engine_destroy(engine: *mut CvmEngine);
+    pub fn cvm_class_compile(
+        engine: *const CvmEngine,
+        code: *const Felt,
+        words: usize,
+        hints: *const CvmHint,
+        hint_count: usize,
+        entries: *const CvmEntry,
+        count: usize,
+        out: *mut *mut CvmClass,
+    ) -> CvmError;
+    pub fn cvm_class_destroy(image: *mut CvmClass);
+    pub fn cvm_deploy_address(
+        context: *mut c_void,
+        deploy: *const CvmDeploy,
+        contract: *mut Felt,
+    ) -> c_int;
+    pub fn cvm_status_text(status: CvmStatus) -> *const c_char;
+    pub fn cvm_reason_text(reason: CvmReason) -> *const c_char;
+    pub fn cvm_worker_create(
+        engine: *const CvmEngine,
+        limits: *const CvmLimits,
+        out: *mut *mut CvmWorker,
+    ) -> CvmError;
+    pub fn cvm_worker_destroy(worker: *mut CvmWorker);
+    pub fn cvm_worker_call(
+        worker: *mut CvmWorker,
+        request: *const CvmRequest,
+        receipt: *mut CvmReceipt,
+    ) -> CvmStatus;
+    pub fn cvm_call_at(worker: *const CvmWorker, i: usize) -> *const CvmCall;
+    /// For witnesses: a cell of a segment, and the number of its cells.
+    pub fn cvm_read(vm: *const Cvm, a: CvmAddr) -> CvmValue;
+    pub fn cvm_size(vm: *const Cvm, segment: c_long) -> usize;
+}

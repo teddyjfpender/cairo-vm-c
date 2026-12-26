@@ -1,0 +1,637 @@
+/* Calls inside calls: results, gas, undo, limits and records. */
+#include "contract.h"
+
+enum { WRITE_PANIC = 1, CATCH, CHAIN, LIBRARY, PEEK, RETURN, FOREVER };
+
+/* Slot := value, one event and one message, all naming value. */
+static void leave_traces(Script *s, CvmWord slot, CvmWord value)
+{
+    ask(s,"StorageWrite");
+    word(s,0); word(s,slot); word(s,value);
+    answer(s,5,0);
+    ask(s,"EmitEvent");
+    args(s,value,value+1); args(s,0,0);
+    answer(s,6,0);
+    ask(s,"SendMessageToL1");
+    word(s,99); args(s,value,value+1);
+    answer(s,5,0);
+}
+/* Their price: 49,970 + 0 + 2,770 + 600. */
+#define TRACES 53340UL
+#define ENTRY 10000UL
+#define CALL 81360UL            /* 91,360 less the prepaid 10,000 */
+#define LIBRARY_CALL 78660UL
+
+static size_t call(Script *s, const char *name, CvmWord target, CvmWord selector)
+{
+    ask(s,name);
+    word(s,target); word(s,selector); args(s,0,16);
+    return answer(s,6,2);
+}
+
+/* Contracts 1 and 2 share this script. */
+static void shop_and_bank(Script *s)
+{
+    size_t r;
+    memset(s,0,sizeof *s);
+    entry(s,CVM_EXTERNAL,num(WRITE_PANIC));
+    leave_traces(s,1,8);
+    leave(s,1,ARGS,3,5);
+    entry(s,CVM_EXTERNAL,num(CATCH));
+    leave_traces(s,1,7);
+    r = call(s,"CallContract",2,WRITE_PANIC);
+    leave_traces(s,2,9);
+    leave(s,0,SPAN,r+2,0);
+}
+
+/* A writes, calls B, which writes and panics. A catches, writes and returns
+ * what it was told. */
+static void caught(void)
+{
+    static Script s;
+    World w;
+    const CvmCall *a, *b;
+    const CvmReceipt *r;
+    open_world(&w,NULL);
+    shop_and_bank(&s);
+    place(&w,0,&s);
+    place(&w,1,&s);
+    assert(run(&w,0,num(CATCH)) == CVM_RETURNED);
+    r = &w.r;
+    assert(is(&w,CVM_RETURNED,CVM_WHY_NOTHING));
+    assert(r->result_count == 3 && same(r->result,num(3)) && same(r->result+1,num(4)) &&
+           same(r->result+2,text("ENTRYPOINT_FAILED")));
+    /* The spent gas of the failed call stays spent. */
+    assert(r->gas_used == ENTRY+TRACES+CALL+(ENTRY+TRACES)+TRACES);
+    assert(r->gas_left == w.call.gas-r->gas_used);
+    assert(r->calls == 2);
+    a = cvm_call_at(w.worker,0);
+    b = cvm_call_at(w.worker,1);
+    assert(!cvm_call_at(w.worker,2));
+    assert(a->parent == CVM_NO_CALL && a->depth == 1 && a->status == CVM_RETURNED && !a->undone);
+    assert(b->parent == 0 && b->depth == 2 && b->status == CVM_PANICKED && b->undone);
+    assert(b->via == CVM_SYS_CALL_CONTRACT && same(&b->caller,num(1)) &&
+           same(&b->contract,num(2)) && same(&b->class_hash,num(101)) &&
+           same(&b->selector,num(WRITE_PANIC)) && b->count == 16 && same(b->args+15,num(15)));
+    assert(b->result_count == 2 && same(b->result+1,num(4)));
+    assert(b->gas_given == w.call.gas-ENTRY-TRACES-CALL && b->gas_used == ENTRY+TRACES);
+    /* Three writes happened, the one of B is undone. */
+    assert(r->access_count == 3);
+    assert(r->accesses[0].kind == CVM_ACCESS_WRITE && r->accesses[0].apply &&
+           same(&r->accesses[0].contract,num(1)) && same(&r->accesses[0].value,num(7)));
+    assert(r->accesses[1].call == 1 && r->accesses[1].undone && !r->accesses[1].apply &&
+           same(&r->accesses[1].contract,num(2)));
+    assert(r->accesses[2].call == 0 && r->accesses[2].apply && same(&r->accesses[2].key,num(2)));
+    assert(r->event_count == 2 && same(r->events[0].keys,num(7)) && same(r->events[1].keys,num(9)));
+    assert(r->events[1].key_count == 1 && !r->events[1].data_count &&
+           same(&r->events[1].contract,num(1)));
+    assert(r->message_count == 2 && same(r->messages[0].payload,num(7)) &&
+           same(r->messages[1].payload,num(9)) && same(&r->messages[1].to,num(99)) &&
+           r->messages[1].count == 1);
+    /* Work of the failed call counts. */
+    assert(r->total.syscalls[CVM_SYS_STORAGE_WRITE].count == 3);
+    assert(r->total.syscalls[CVM_SYS_SEND_MESSAGE_TO_L1].items == 3);
+    assert(a->own.syscalls[CVM_SYS_CALL_CONTRACT].count == 1 &&
+           !b->own.syscalls[CVM_SYS_CALL_CONTRACT].count);
+    assert(r->total.steps == a->own.steps+b->own.steps && !r->by_steps.steps);
+    assert(w.asked[0] == 0 && w.asked[1] == 1 && w.asked[2] == 1 && w.witnesses == 2);
+    /* The outermost call panics: nothing survives. */
+    assert(run(&w,1,num(WRITE_PANIC)) == CVM_PANICKED);
+    assert(is(&w,CVM_PANICKED,CVM_WHY_NOTHING));
+    assert(r->result_count == 2 && same(r->result,num(3)) && r->gas_used == ENTRY+TRACES);
+    assert(!r->event_count && !r->message_count && r->access_count == 1 &&
+           r->accesses[0].undone && !r->accesses[0].apply);
+    close_world(&w);
+}
+
+/* Contract 1+d writes 10+d to its slot 0, calls contract 2+d and returns or
+ * panics as bit d says. The deepest of the four has no one to call. Compare
+ * the outcome with a tree walk that knows nothing of journals. */
+static void chains(void)
+{
+    static Script s;
+    World w;
+    CvmLimits limits;
+    CvmWord gas;
+    unsigned fails, d, live[4], kept;
+    size_t cell[4];
+    const CvmCall *c;
+    size_t i;
+    memset(&limits,0,sizeof limits);
+    limits.flags = CVM_WORKER_CHECKED;
+    for (fails = 0; fails < 32; ++fails) {
+        /* Bit 4 repeats everything on the plain reference loop. */
+        open_world(&w,fails & 16 ? &limits : NULL);
+        for (d = 0; d < 4; ++d) {
+            memset(&s,0,sizeof s);
+            entry(&s,CVM_EXTERNAL,num(CHAIN));
+            ask(&s,"StorageWrite");
+            word(&s,0); word(&s,0); word(&s,10+d);
+            answer(&s,5,0);
+            if (d < 3) call(&s,"CallContract",d+2,CHAIN);
+            ask(&s,"StorageRead");
+            word(&s,0); word(&s,0);
+            cell[d] = answer(&s,4,1);
+            ask(&s,"EmitEvent");
+            args(&s,d,d+1); args(&s,0,0);
+            answer(&s,6,0);
+            leave(&s,(int)(fails >> d & 1),SYSTEM,cell[d]+2,cell[d]+3);
+            place(&w,(int)d,&s);
+        }
+        run(&w,0,num(CHAIN));
+        assert(is(&w,fails & 1 ? CVM_PANICKED : CVM_RETURNED,CVM_WHY_NOTHING));
+        /* Its own write is there after the child, failed or not. */
+        assert(w.r.result_count == 1 && same(w.r.result,num(10)));
+        gas = 0;
+        for (d = 4; d-- > 0;) gas += ENTRY+49970+14070+(d < 3 ? CALL : 0);
+        assert(w.r.gas_used == gas && w.r.calls == 4);
+        kept = 0;
+        for (d = 0; d < 4; ++d) {
+            live[d] = !(fails >> d & 1) && (!d || live[d-1]);
+            kept += live[d];
+            c = cvm_call_at(w.worker,d);
+            assert(c->depth == d+1 && c->undone == !live[d]);
+            assert(c->status == (fails >> d & 1 ? CVM_PANICKED : CVM_RETURNED));
+            assert(c->result_count == 1 && same(c->result,num(10+d)));
+        }
+        assert(w.r.event_count == kept && w.r.access_count == 8);
+        /* The deepest call emits first. */
+        for (i = 0; i < kept; ++i) assert(same(w.r.events[i].keys,num(kept-1-i)));
+        for (i = 0; i < 8; ++i) {
+            d = (unsigned)w.r.accesses[i].contract.limb[0]-1;
+            assert(w.r.accesses[i].undone == !live[d]);
+            assert(w.r.accesses[i].apply == (live[d] && w.r.accesses[i].kind == CVM_ACCESS_WRITE));
+        }
+        assert(!w.asked[0]);    /* every slot was written before it was read */
+        close_world(&w);
+    }
+}
+
+/* A library call keeps caller and contract and changes the class. */
+static void library(void)
+{
+    static Script s, lib;
+    World w;
+    const CvmCall *c;
+    size_t r;
+    open_world(&w,NULL);
+    memset(&s,0,sizeof s);
+    memset(&lib,0,sizeof lib);
+    entry(&s,CVM_EXTERNAL,num(LIBRARY));
+    r = call(&s,"LibraryCall",101,PEEK);
+    leave(&s,0,SPAN,r+2,0);
+    entry(&lib,CVM_EXTERNAL,num(PEEK));
+    ask(&lib,"StorageRead");
+    word(&lib,0); word(&lib,3);
+    r = answer(&lib,4,1);
+    ask(&lib,"StorageWrite");
+    word(&lib,0); word(&lib,4); word(&lib,44);
+    answer(&lib,5,0);
+    leave(&lib,0,SYSTEM,r+2,r+3);
+    place(&w,0,&s);
+    place(&w,1,&lib);
+    assert(run(&w,0,num(LIBRARY)) == CVM_RETURNED);
+    assert(w.r.result_count == 1 && same(w.r.result,num(1003)));
+    assert(w.r.gas_used == ENTRY+LIBRARY_CALL+ENTRY+14070+49970);
+    c = cvm_call_at(w.worker,1);
+    assert(same(&c->contract,num(1)) && same(&c->caller,num(77)) &&
+           same(&c->class_hash,num(101)) && c->via == CVM_SYS_LIBRARY_CALL);
+    assert(w.r.accesses[1].apply && same(&w.r.accesses[1].contract,num(1)));
+    assert(!w.asked[1] && w.asked[2] == 1);
+    close_world(&w);
+}
+
+/* A call into each of the ways not to run. */
+static void refused(void)
+{
+    static Script s;
+    World w;
+    size_t r;
+    CvmWord need;
+    open_world(&w,NULL);
+    memset(&s,0,sizeof s);
+    entry(&s,CVM_EXTERNAL,num(1));      /* no such entry point */
+    r = call(&s,"CallContract",1,55);
+    leave(&s,0,SPAN,r+2,0);
+    entry(&s,CVM_EXTERNAL,num(2));      /* nothing deployed */
+    call(&s,"CallContract",9,1);
+    leave(&s,0,ARGS,0,0);
+    entry(&s,CVM_EXTERNAL,num(3));      /* undeclared class */
+    call(&s,"LibraryCall",105,1);
+    leave(&s,0,ARGS,0,0);
+    entry(&s,CVM_EXTERNAL,num(4));      /* calls something that returns */
+    r = call(&s,"CallContract",1,RETURN);
+    leave(&s,0,SPAN,r+2,0);
+    entry(&s,CVM_EXTERNAL,num(RETURN));
+    leave(&s,0,ARGS,5,6);
+    entry(&s,CVM_EXTERNAL,num(FOREVER));
+    call(&s,"CallContract",1,FOREVER);
+    leave(&s,0,ARGS,0,0);
+    place(&w,0,&s);
+    assert(run(&w,0,num(1)) == CVM_RETURNED);
+    assert(w.r.result_count == 2 && same(w.r.result,text("ENTRYPOINT_NOT_FOUND")) &&
+           same(w.r.result+1,text("ENTRYPOINT_FAILED")));
+    assert(w.r.gas_used == ENTRY+CALL && w.r.calls == 2);
+    assert(!cvm_call_at(w.worker,1)->gas_used && !cvm_call_at(w.worker,1)->own.steps);
+    run(&w,0,num(2));
+    assert(is(&w,CVM_ENDED,CVM_WHY_NO_CONTRACT));
+    assert(w.r.failure.call == 0 && w.r.failure.depth == 1 &&
+           same(&w.r.failure.syscall,text("CallContract")) && same(&w.r.failure.contract,num(1)));
+    assert(w.r.failure.gas_left == w.call.gas-ENTRY-CALL);
+    run(&w,0,num(3));
+    assert(is(&w,CVM_ENDED,CVM_WHY_NO_CLASS));
+    /* Just enough for the caller, the syscall and the entry of the callee, then
+     * one less, which fails in the callee, and one less than the syscall. */
+    need = ENTRY+CALL+ENTRY;
+    w.call.gas = need;
+    assert(run(&w,0,num(4)) == CVM_RETURNED && !w.r.gas_left);
+    assert(w.r.result_count == 1 && same(w.r.result,num(5)));
+    w.call.gas = need-1;
+    assert(run(&w,0,num(4)) == CVM_RETURNED);
+    assert(w.r.gas_used == ENTRY+CALL && w.r.calls == 2);
+    assert(w.r.result_count == 2 && same(w.r.result,text("Out of gas")) &&
+           same(w.r.result+1,text("ENTRYPOINT_FAILED")));
+    w.call.gas = ENTRY+CALL-1;
+    assert(run(&w,0,num(4)) == CVM_RETURNED);
+    assert(w.r.gas_used == ENTRY && w.r.calls == 1);
+    assert(w.r.result_count == 1 && same(w.r.result,text("Out of gas")));
+    /* The outermost call has the same two rules. */
+    w.call.gas = ENTRY-1;
+    assert(run(&w,0,num(RETURN)) == CVM_PANICKED && !w.r.gas_used);
+    assert(w.r.result_count == 1 && same(w.r.result,text("Out of gas")));
+    w.call.gas = 1000000000;
+    assert(run(&w,0,num(56)) == CVM_PANICKED && !w.r.gas_used);
+    assert(same(w.r.result,text("ENTRYPOINT_NOT_FOUND")));
+    /* Fifty calls deep is fine, the next one ends the transaction. */
+    run(&w,0,num(FOREVER));
+    assert(is(&w,CVM_ENDED,CVM_WHY_DEPTH));
+    assert(w.r.calls == 50 && w.r.failure.depth == 50 && w.r.failure.call == 49);
+    assert(cvm_call_at(w.worker,49)->status == CVM_ENDED && cvm_call_at(w.worker,0)->pc);
+    close_world(&w);
+}
+
+static size_t deploy(Script *s, CvmWord class_hash, CvmWord salt, CvmWord n, CvmWord zero)
+{
+    ask(s,"Deploy");
+    word(s,class_hash); word(s,salt); args(s,0,n); word(s,zero);
+    return answer(s,7,3);
+}
+
+static void deploys(void)
+{
+    static Script s, child, bare, bad;
+    World w;
+    const CvmCall *c;
+    size_t r;
+    open_world(&w,NULL);
+    memset(&s,0,sizeof s);
+    memset(&child,0,sizeof child);
+    memset(&bare,0,sizeof bare);
+    memset(&bad,0,sizeof bad);
+    entry(&child,CVM_CONSTRUCTOR,hex("0x28ffe4ff0f226a9107253e17a904099aa4f63a02a5621de0576e5aa71bc5194"));
+    ask(&child,"StorageWrite");
+    word(&child,0); word(&child,1); word(&child,5);
+    answer(&child,5,0);
+    leave(&child,0,ARGS,1,3);
+    entry(&child,CVM_EXTERNAL,num(PEEK));
+    ask(&child,"StorageRead");
+    word(&child,0); word(&child,1);
+    r = answer(&child,4,1);
+    leave(&child,0,SYSTEM,r+2,r+3);
+    entry(&bare,CVM_EXTERNAL,num(PEEK));
+    leave(&bare,0,ARGS,0,0);
+    entry(&bad,CVM_CONSTRUCTOR,num(0));
+    leave(&bad,1,ARGS,0,0);
+    /* Deploy at 200, call the new contract, return what it stored. */
+    entry(&s,CVM_EXTERNAL,num(1));
+    deploy(&s,101,200,3,0);
+    r = call(&s,"CallContract",200,PEEK);
+    leave(&s,0,SPAN,r+2,0);
+    entry(&s,CVM_EXTERNAL,num(2));      /* the result of the constructor */
+    r = deploy(&s,101,200,3,1);
+    leave(&s,0,SPAN,r+3,0);
+    entry(&s,CVM_EXTERNAL,num(3));      /* no constructor */
+    r = deploy(&s,102,201,0,0);
+    leave(&s,0,SYSTEM,r+2,r+3);
+    entry(&s,CVM_EXTERNAL,num(4));      /* no constructor, but arguments */
+    deploy(&s,102,201,1,0);
+    leave(&s,0,ARGS,0,0);
+    entry(&s,CVM_EXTERNAL,num(5));      /* the constructor panics */
+    deploy(&s,103,201,0,0);
+    leave(&s,0,ARGS,0,0);
+    entry(&s,CVM_EXTERNAL,num(6));      /* twice */
+    deploy(&s,102,201,0,0);
+    deploy(&s,102,201,0,0);
+    leave(&s,0,ARGS,0,0);
+    entry(&s,CVM_EXTERNAL,num(7));      /* at an old contract */
+    deploy(&s,102,2,0,0);
+    leave(&s,0,ARGS,0,0);
+    entry(&s,CVM_EXTERNAL,num(8));      /* undeclared class */
+    deploy(&s,107,201,0,0);
+    leave(&s,0,ARGS,0,0);
+    entry(&s,CVM_EXTERNAL,num(9));      /* neither zero nor one */
+    deploy(&s,102,201,0,2);
+    leave(&s,0,ARGS,0,0);
+    place(&w,0,&s);
+    place(&w,1,&child);
+    place(&w,2,&bare);
+    place(&w,3,&bad);
+    assert(run(&w,0,num(1)) == CVM_RETURNED);
+    assert(w.r.result_count == 1 && same(w.r.result,num(5)));
+    /* 137,120 and three arguments of 4,850. */
+    assert(w.r.gas_used == ENTRY+137120+3*4850+ENTRY+49970+CALL+ENTRY+14070);
+    c = cvm_call_at(w.worker,1);
+    assert(c->kind == CVM_CONSTRUCTOR && same(&c->caller,num(1)) && same(&c->contract,num(200)) &&
+           c->via == CVM_SYS_DEPLOY && c->count == 3 &&
+           same(&c->selector,hex("0x28ffe4ff0f226a9107253e17a904099aa4f63a02a5621de0576e5aa71bc5194")));
+    assert(w.r.access_count == 3 && w.r.accesses[0].kind == CVM_ACCESS_DEPLOY &&
+           w.r.accesses[0].apply && same(&w.r.accesses[0].contract,num(200)) &&
+           same(&w.r.accesses[0].value,num(101)) && w.r.accesses[1].apply);
+    assert(w.r.total.syscalls[CVM_SYS_DEPLOY].count == 1 &&
+           w.r.total.syscalls[CVM_SYS_DEPLOY].items == 3);
+    assert(run(&w,0,num(2)) == CVM_RETURNED && w.r.result_count == 2 && same(w.r.result,num(1)));
+    assert(same(&cvm_call_at(w.worker,1)->caller,num(1)));
+    assert(run(&w,0,num(3)) == CVM_RETURNED && same(w.r.result,num(201)));
+    assert(w.r.gas_used == ENTRY+137120 && w.r.calls == 2 &&
+           !cvm_call_at(w.worker,1)->own.steps);
+    run(&w,0,num(4));
+    assert(is(&w,CVM_ENDED,CVM_WHY_CONSTRUCTOR) && w.r.failure.call == 0);
+    run(&w,0,num(5));
+    assert(is(&w,CVM_ENDED,CVM_WHY_CONSTRUCTOR));
+    assert(cvm_call_at(w.worker,1)->status == CVM_PANICKED &&
+           cvm_call_at(w.worker,0)->status == CVM_ENDED && !w.r.accesses);
+    run(&w,0,num(6));
+    assert(is(&w,CVM_ENDED,CVM_WHY_ADDRESS_TAKEN));
+    run(&w,0,num(7));
+    assert(is(&w,CVM_ENDED,CVM_WHY_ADDRESS_TAKEN));
+    run(&w,0,num(8));
+    assert(is(&w,CVM_ENDED,CVM_WHY_NO_CLASS));
+    run(&w,0,num(9));
+    assert(is(&w,CVM_ENDED,CVM_WHY_ARGUMENT));
+    w.call.flags = CVM_VALIDATE;
+    run(&w,0,num(3));
+    assert(is(&w,CVM_ENDED,CVM_WHY_VALIDATE));
+    w.call.flags = 0;
+    /* An outermost constructor panics like any call, and may be missing. */
+    w.call.kind = CVM_CONSTRUCTOR;
+    assert(run(&w,3,num(0)) == CVM_PANICKED && w.r.gas_used == ENTRY);
+    run(&w,2,num(0));
+    assert(is(&w,CVM_ENDED,CVM_WHY_CONSTRUCTOR) && w.r.failure.call == CVM_NO_CALL);
+    w.call.count = 0;
+    assert(run(&w,2,num(0)) == CVM_RETURNED && !w.r.gas_used && w.r.calls == 1);
+    close_world(&w);
+}
+
+/* A class change is seen by later calls and undone with its call. */
+static void class_changes(void)
+{
+    static Script s, next;
+    World w;
+    size_t r;
+    int i;
+    open_world(&w,NULL);
+    memset(&s,0,sizeof s);
+    memset(&next,0,sizeof next);
+    for (i = 0; i < 2; ++i) {
+        entry(&s,CVM_EXTERNAL,num(1+(CvmWord)i));       /* change, then return or panic */
+        ask(&s,"ReplaceClass");
+        word(&s,101);
+        answer(&s,3,0);
+        leave(&s,i,ARGS,0,0);
+        entry(&s,CVM_EXTERNAL,num(3+(CvmWord)i));
+        call(&s,"CallContract",1,1+(CvmWord)i);
+        r = call(&s,"CallContract",1,RETURN);
+        leave(&s,0,SPAN,r+2,0);
+    }
+    entry(&s,CVM_EXTERNAL,num(RETURN));
+    leave(&s,0,ARGS,1,2);
+    entry(&s,CVM_EXTERNAL,num(9));
+    ask(&s,"ReplaceClass");
+    word(&s,107);
+    answer(&s,3,0);
+    leave(&s,0,ARGS,0,0);
+    entry(&next,CVM_EXTERNAL,num(RETURN));
+    leave(&next,0,ARGS,2,3);
+    place(&w,0,&s);
+    place(&w,1,&next);
+    assert(run(&w,0,num(3)) == CVM_RETURNED && same(w.r.result,num(2)));
+    assert(w.r.accesses[0].kind == CVM_ACCESS_REPLACE && w.r.accesses[0].apply);
+    assert(same(&cvm_call_at(w.worker,2)->class_hash,num(101)));
+    assert(run(&w,0,num(4)) == CVM_RETURNED && same(w.r.result,num(1)));
+    assert(w.r.accesses[0].undone && !w.r.accesses[0].apply);
+    /* Asked once, although the change in between was undone. */
+    assert(w.asked[1] == 1 && w.asked[2] == 1);
+    run(&w,0,num(9));
+    assert(is(&w,CVM_ENDED,CVM_WHY_NO_CLASS));
+    close_world(&w);
+}
+
+/* Steps-metered classes take steps from one budget and cost no gas. */
+static void steps_metered(void)
+{
+    static Script s;
+    World w;
+    const CvmCall *c;
+    CvmWord steps, inner;
+    size_t r;
+    open_world(&w,NULL);
+    memset(&s,0,sizeof s);
+    entry(&s,CVM_EXTERNAL,num(1));
+    call(&s,"CallContract",2,RETURN);
+    r = call(&s,"CallContract",3,RETURN);
+    leave(&s,0,SPAN,r+2,0);
+    entry(&s,CVM_EXTERNAL,num(RETURN));
+    leave(&s,0,ARGS,4,5);
+    place(&w,0,&s);
+    place(&w,1,&s);
+    place(&w,2,&s);
+    w.metering[1] = CVM_BY_STEPS;
+    assert(run(&w,0,num(1)) == CVM_RETURNED);
+    assert(w.r.gas_used == ENTRY+CALL+0+CALL+ENTRY);
+    c = cvm_call_at(w.worker,1);
+    assert(c->metering == CVM_BY_STEPS && c->gas_given == 10000000000UL && !c->gas_used);
+    assert(cvm_call_at(w.worker,2)->metering == CVM_BY_GAS);
+    assert(w.r.by_steps.steps == c->own.steps && w.r.total.steps > c->own.steps);
+    inner = c->own.steps;
+    w.call.steps = inner;
+    assert(run(&w,0,num(1)) == CVM_RETURNED);
+    w.call.steps = inner-1;
+    run(&w,0,num(1));
+    assert(is(&w,CVM_ENDED,CVM_WHY_STEPS));
+    assert(w.r.failure.steps == inner-1 && w.r.failure.depth == 2);
+    assert(w.r.failure.gas_left == w.call.gas-ENTRY-CALL);
+    /* Metered by steps at the top: so is everything below. */
+    w.metering[0] = CVM_BY_STEPS;
+    w.call.steps = 1000000;
+    w.call.gas = 0;
+    assert(run(&w,0,num(1)) == CVM_RETURNED && !w.r.gas_used && !w.r.gas_left);
+    assert(cvm_call_at(w.worker,2)->metering == CVM_BY_STEPS);
+    steps = w.r.total.steps;
+    assert(w.r.by_steps.steps == steps);
+    w.call.steps = steps;
+    assert(run(&w,0,num(1)) == CVM_RETURNED);
+    w.call.steps = steps-1;
+    run(&w,0,num(1));
+    assert(is(&w,CVM_ENDED,CVM_WHY_STEPS) && w.r.failure.steps == steps-1);
+    close_world(&w);
+}
+
+/* Answers of the host that are errors or make no sense, at depth one. */
+static int bad_storage(void *data, const Felt *contract, const Felt *key, Felt *value)
+{
+    (void)data; (void)contract; (void)key;
+    memset(value,0xff,sizeof *value);
+    return CVM_HOST_OK;
+}
+
+static int bad_class(void *data, const Felt *hash, CvmCode *code)
+{
+    (void)data; (void)hash; (void)code;
+    return CVM_HOST_OK;         /* but no image */
+}
+
+static int bad_address(void *data, const CvmDeploy *d, Felt *contract)
+{
+    (void)data; (void)d;
+    memset(contract,0,sizeof *contract);
+    contract->limb[3] = 1UL << 59;      /* 2^251 */
+    return CVM_HOST_OK;
+}
+
+static int busy_storage(void *data, const Felt *contract, const Felt *key, Felt *value)
+{
+    World *w = data;
+    CvmReceipt r;
+    (void)contract; (void)key;
+    assert(cvm_worker_call(w->worker,&w->call,&r) == CVM_BAD_REQUEST);
+    assert(r.failure.reason == CVM_WHY_BUSY);
+    *value = num(6);
+    return CVM_HOST_OK;
+}
+
+static void hosts(void)
+{
+    static const struct { int code; CvmStatus status; CvmReason why; } codes[] = {
+        {CVM_HOST_NONE, CVM_HOST_FAILED, CVM_WHY_HOST_FAIL},
+        {CVM_HOST_CANNOT, CVM_UNSUPPORTED, CVM_WHY_HOST_CANNOT},
+        {CVM_HOST_FAIL, CVM_HOST_FAILED, CVM_WHY_HOST_FAIL},
+        {17, CVM_HOST_FAILED, CVM_WHY_HOST_FAIL}
+    };
+    static Script s;
+    World w;
+    CvmCallbacks good;
+    size_t i, r;
+    open_world(&w,NULL);
+    memset(&s,0,sizeof s);
+    entry(&s,CVM_EXTERNAL,num(1));
+    ask(&s,"StorageRead");
+    word(&s,0); word(&s,1);
+    r = answer(&s,4,1);
+    leave(&s,0,SYSTEM,r+2,r+3);
+    entry(&s,CVM_EXTERNAL,num(2));
+    call(&s,"CallContract",3,1);
+    leave(&s,0,ARGS,0,0);
+    entry(&s,CVM_EXTERNAL,num(3));
+    call(&s,"LibraryCall",103,1);
+    leave(&s,0,ARGS,0,0);
+    entry(&s,CVM_EXTERNAL,num(4));
+    deploy(&s,100,300,0,0);
+    leave(&s,0,ARGS,0,0);
+    place(&w,0,&s);
+    for (i = 0; i < 4; ++i) {
+        w.code = codes[i].code;
+        run(&w,0,num(1));
+        assert(is(&w,codes[i].status,codes[i].why) && w.asked[0] == 1);
+        run(&w,0,num(2));
+        assert(is(&w,codes[i].status,codes[i].why) && w.asked[1] == 1);
+        run(&w,0,num(4));
+        assert(is(&w,codes[i].status,codes[i].why) && w.asked[4] == 1);
+        if (!i) continue;       /* NONE is an answer to this question */
+        run(&w,0,num(3));
+        assert(is(&w,codes[i].status,codes[i].why) && w.asked[2] == 1);
+    }
+    w.code = CVM_HOST_OK;
+    good = w.host;
+    w.host.storage = bad_storage;
+    run(&w,0,num(1));
+    assert(is(&w,CVM_HOST_FAILED,CVM_WHY_HOST_FAIL));
+    w.host.class_code = bad_class;
+    run(&w,0,num(3));
+    assert(is(&w,CVM_HOST_FAILED,CVM_WHY_HOST_FAIL));
+    w.host.deploy_address = bad_address;
+    run(&w,0,num(4));
+    assert(is(&w,CVM_HOST_FAILED,CVM_WHY_HOST_FAIL));
+    w.host.storage = busy_storage;
+    assert(run(&w,0,num(1)) == CVM_RETURNED && same(w.r.result,num(6)));
+    memset(&w.host,0,sizeof w.host);
+    for (i = 1; i <= 4; ++i) {
+        run(&w,0,num(i));
+        assert(is(&w,CVM_UNSUPPORTED,CVM_WHY_NO_CALLBACK));
+    }
+    w.host = good;
+    assert(run(&w,0,num(1)) == CVM_RETURNED && same(w.r.result,num(1001)));
+    close_world(&w);
+}
+
+/* Every limit of the library stops the call without a verdict, and the worker
+ * goes on. Each needs one more than it is given. */
+static void limits(void)
+{
+    static Script s;
+    size_t at[7];
+    CvmLimits l;
+    World w;
+    int i;
+    size_t *field;
+    memset(&s,0,sizeof s);
+    entry(&s,CVM_EXTERNAL,num(CATCH));
+    leave_traces(&s,1,7);
+    leave_traces(&s,2,9);
+    call(&s,"CallContract",1,RETURN);
+    leave(&s,0,ARGS,0,0);
+    entry(&s,CVM_EXTERNAL,num(RETURN));
+    leave(&s,0,ARGS,0,0);
+    /* steps, calls, words, accesses, events, messages, bytes: just enough is
+     * found by the program, not by the code under test. */
+    at[0] = 0;
+    for (i = 0; i < 7; ++i) {
+        memset(&l,0,sizeof l);
+        l.steps = 1000;
+        l.segments = 17;
+        l.stack = l.cells = l.builtin_cells = 256;
+        field = i == 0 ? &l.steps : i == 1 ? &l.calls : i == 2 ? &l.words :
+            i == 3 ? &l.accesses : i == 4 ? &l.events : i == 5 ? &l.messages : &l.bytes;
+        /* 16 arguments twice, two events and two messages of one felt. */
+        at[1] = 2; at[2] = 36; at[3] = 2; at[4] = 2; at[5] = 2; at[6] = 0;
+        if (i && at[i]) *field = at[i];
+        open_world(&w,&l);
+        place(&w,0,&s);
+        assert(run(&w,0,num(CATCH)) == CVM_RETURNED);
+        if (!i) at[0] = w.r.total.steps;
+        close_world(&w);
+        *field = at[i]-1;
+        if (i == 6) *field = 1000;
+        open_world(&w,&l);
+        place(&w,0,&s);
+        run(&w,0,num(CATCH));
+        assert(is(&w,CVM_UNSUPPORTED,CVM_WHY_LIMIT));
+        w.call.count = 0;
+        if (i < 6) assert(run(&w,0,num(RETURN)) == CVM_RETURNED);
+        close_world(&w);
+    }
+}
+
+int main(void)
+{
+    caught();
+    chains();
+    library();
+    refused();
+    deploys();
+    class_changes();
+    steps_metered();
+    hosts();
+    limits();
+    puts("nested calls, undo, deployment, metering, host answers and limits");
+    return 0;
+}

@@ -21,6 +21,25 @@ jobs:
       - run: make -j4 CC=${{ matrix.cc }} all cli example
       - run: make CC=${{ matrix.cc }} check
       - run: make CC=${{ matrix.cc }} check-heap
+      - run: make CC=${{ matrix.cc }} check-stack
       - run: make check-results
       - run: make CC=${{ matrix.cc }} check-bindings
       - run: make CC=${{ matrix.cc }} sanitize
+  # The other build, with a compiler's 128-bit integers.
+  wide:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - run: make -j4 check-c CFLAGS="-O3 -DCVM_USE_INT128"
+  # Instructions per step of the class loop, against the base of the change.
+  speed:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends valgrind
+      - run: make -j4 speed-check BASE=${{ github.event.pull_request.base.sha }}

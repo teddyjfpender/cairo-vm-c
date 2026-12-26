@@ -1,4 +1,5 @@
 /* CairoVM.Builtin.Keccak. This is the raw permutation. */
+#include "internal.h"
 #include "keccak.h"
 
 typedef unsigned long Lane;
@@ -20,7 +21,7 @@ static Lane rot(Lane x, int count)
     return (x << count) | (x >> (64-count));
 }
 
-static void permute(Lane a[25])
+void cvm_keccak_f(Lane a[25])
 {
     Lane c[5], d[5], b[25];
     int x, y, round;
@@ -84,7 +85,7 @@ int cvm_keccak(Felt out[8], const Felt in[8])
         }
         a[3*i+3] |= in[i].limb[3] << shift;
     }
-    permute(a);
+    cvm_keccak_f(a);
     for (i = 0; i < 8; ++i) {
         shift = 8*i;
         for (j = 0; j < 3; ++j) {

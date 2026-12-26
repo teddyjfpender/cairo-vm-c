@@ -1,88 +1,8 @@
-#include "engine.h"
-#include <string.h>
-#include <assert.h>
-#include <stdio.h>
-
-static const CvmWord program[] = {
-    0x480a7ffa7fff8000UL, 0x480a7ffb7fff8000UL,
-    0x480680017fff8000UL, 0, 0x480a7ffc7fff8000UL,
-    0x480a7ffd7fff8000UL, 0x208b7fff7fff7ffeUL
-};
-static CvmLimits limits = {12,48,32,4,12,2,2,8,4,4,4,CVM_WORKER_TRACE};
-
-static CvmError view(void *ctx, const CvmWitness *v)
-{
-    size_t *steps;
-    steps = ctx;
-    assert(v->memory && v->rows == *steps && v->steps == *steps);
-    assert(v->segments == limits.segments);
-    if (*steps == 6) {
-        assert(v->final_regs.pc.seg == 6 && v->final_regs.fp == 0);
-        assert(v->trace[5].pc.off == 6);
-        assert(cvm_size(v->memory,1) == 11);
-        assert(!v->error && !v->panicked);
-    } else assert(v->error == CVM_LIMIT);
-    return CVM_OK;
-}
-
-static CvmError reject(void *ctx, const CvmWitness *v)
-{
-    (void)ctx;
-    (void)v;
-    return CVM_IDENTITY;
-}
-
-static void execute(CvmWorker *w)
-{
-    CvmRequest r;
-    CvmReceipt out;
-    CvmSlot state[2];
-    Felt data = {{42,0,0,0}}, x;
-    size_t i;
-    memset(&r,0,sizeof r);
-    r.args = &data;
-    r.count = 1;
-    r.gas = 11000;
-    for (i = 0; i < 6; ++i) {
-        r.steps = i;
-        assert(cvm_execute_call(w,&r,&out) == CVM_LIMIT);
-        assert(!out.gas_left && !out.panicked && !out.writes && !out.events);
-        assert(!cvm_witness_export(w,view,&i));
-        assert(cvm_result_word(w,0,&x) == CVM_OPERAND);
-    }
-    r.steps = 6;
-    for (i = 0; i < 256; ++i) {
-        data.limb[0] = i;
-        assert(!cvm_execute_call(w,&r,&out) && !out.panicked);
-        assert(out.gas_left == 1000 && out.steps == 6 && !out.syscalls);
-        assert(!cvm_witness_export(w,view,&out.steps));
-        assert(!cvm_result_word(w,0,&x) && x.limb[0] == i);
-        assert(cvm_result_word(w,1,&x) == CVM_ADDRESS);
-    }
-    assert(cvm_witness_export(w,reject,NULL) == CVM_IDENTITY);
-    cvm_worker_reset(w);
-    assert(cvm_witness_export(w,view,&out.steps) == CVM_OPERAND);
-    assert(cvm_result_word(w,0,&x) == CVM_OPERAND);
-    r.gas = 9999;
-    assert(cvm_execute_call(w,&r,&out) == CVM_OPERAND && !out.steps);
-    r.gas = 10000;
-    assert(!cvm_execute_call(w,&r,&out) && !out.gas_left);
-    r.count = (size_t)-1;
-    assert(cvm_execute_call(w,&r,&out) == CVM_LIMIT && !out.steps);
-    assert(cvm_witness_export(w,view,&out.steps) == CVM_OPERAND);
-    r.count = 1;
-    data.limb[3] = (CvmWord)-1;
-    assert(cvm_execute_call(w,&r,&out) == CVM_OPERAND);
-    data.limb[3] = 0;
-    memset(state,0,sizeof state);
-    r.state = state;
-    r.slots = 2;
-    assert(cvm_execute_call(w,&r,&out) == CVM_OPERAND);
-    state[0].key.limb[0] = 2;
-    assert(cvm_execute_call(w,&r,&out) == CVM_OPERAND);
-    state[1].key.limb[0] = 3;
-    assert(!cvm_execute_call(w,&r,&out));
-}
+/* The life of engines, classes and workers: bad inputs, failed allocations and
+ * a worker that needs no heap once it is warm. */
+#include "contract.h"
+#include "starknet_0_14_4.h"
+#include <stdlib.h>
 
 #ifdef FAIL_HEAP
 static size_t calls, live, fault, allocations;
@@ -128,33 +48,98 @@ void __wrap_free(void *p)
 }
 #endif
 
+enum { LEAF = 1, FAMILY };
+static Script script;
+
+/* FAMILY writes, emits, sends and calls LEAF. LEAF answers its arguments. */
+static void write_script(void)
+{
+    size_t r;
+    memset(&script,0,sizeof script);
+    entry(&script,CVM_EXTERNAL,num(LEAF));
+    ask(&script,"StorageRead");
+    word(&script,0); word(&script,1);
+    answer(&script,4,1);
+    leave(&script,0,ARGS,0,1);
+    entry(&script,CVM_EXTERNAL,num(FAMILY));
+    ask(&script,"StorageWrite");
+    word(&script,0); word(&script,1); word(&script,9);
+    answer(&script,5,0);
+    ask(&script,"EmitEvent");
+    args(&script,0,1); args(&script,0,1);
+    answer(&script,6,0);
+    ask(&script,"SendMessageToL1");
+    word(&script,3); args(&script,0,1);
+    answer(&script,5,0);
+    ask(&script,"CallContract");
+    word(&script,1); word(&script,LEAF); args(&script,0,1);
+    r = answer(&script,6,2);
+    leave(&script,0,SPAN,r+2,0);
+}
+
+static int zero_storage(void *context, const Felt *contract, const Felt *key, Felt *value)
+{
+    (void)context; (void)contract; (void)key; (void)value;
+    return CVM_HOST_OK;
+}
+
 static CvmError lifecycle(void)
 {
+    static const CvmLimits limits = {0,1000,8,256,8,4,4,4,20,128,64,64,8,8,8,8,0};
     CvmEngine *e = NULL;
     CvmClass *c = NULL;
     CvmWorker *w = NULL;
-    CvmEntry entry;
-    CvmHint h;
+    CvmCallbacks host;
+    CvmRequest r;
+    CvmReceipt out;
     CvmError rc;
-    Felt code[7];
+    Felt x;
     size_t i;
-    memset(&h,0,sizeof h);
-    memset(code,0,sizeof code);
-    memset(&entry,0,sizeof entry);
-    for (i = 0; i < 7; ++i) code[i].limb[0] = program[i];
-    entry.kind = CVM_EXTERNAL;
-    rc = cvm_engine_create(1,0,&e);
-    if (!rc) rc = cvm_class_compile(e,code,7,NULL,0,&entry,1,&c);
-    if (!rc) rc = cvm_worker_create(c,1,&entry.selector,1,&limits,&w);
-    if (!rc) {
-        memset(code,0,sizeof code);
-        memset(&entry,0,sizeof entry);
 #ifdef FAIL_HEAP
-        i = calls;
+    size_t warm = 0;
 #endif
-        execute(w);
+    write_script();
+    rc = cvm_engine_create(CVM_ABI_VERSION,0,&e);
+    if (!rc) rc = cvm_class_compile(e,script.code,script.n,script.hints,script.hint_count,
+                                    script.entries,script.entry_count,&c);
+    if (!rc) rc = cvm_worker_create(e,&limits,&w);
+    if (!rc) {
+        /* The class has its own copy of everything. */
+        memset(&script,0xff,sizeof script);
+        memset(&host,0,sizeof host);
+        host.storage = zero_storage;
+        memset(&r,0,sizeof r);
+        r.rules = &starknet_0_14_4;
+        r.host = &host;
+        r.code.image = c;
+        r.class_hash = num(100);
+        r.contract = num(1);
+        r.kind = CVM_EXTERNAL;
+        r.selector = num(FAMILY);
+        r.args = &x;
+        r.count = 1;
+        r.gas = 200000;
+        for (i = 0; i < 64; ++i) {
+            x = num(i);
+            host.class_hash = NULL;
+            cvm_worker_call(w,&r,&out);
+            assert(out.status == CVM_UNSUPPORTED);
+            if (out.failure.reason == CVM_WHY_LIMIT) {
+                rc = CVM_LIMIT;         /* no memory for the first machine */
+                break;
+            }
+            assert(out.failure.reason == CVM_WHY_NO_CALLBACK);
+            r.selector = num(LEAF);
+            assert(cvm_worker_call(w,&r,&out) == CVM_RETURNED);
+            assert(out.result_count == 1 && same(out.result,num(i)));
+            assert(out.gas_used == 10000+14070 && out.access_count == 1);
+            r.selector = num(FAMILY);
 #ifdef FAIL_HEAP
-        assert(calls == i);
+            if (!i) warm = calls;
+#endif
+        }
+#ifdef FAIL_HEAP
+        assert(rc || calls == warm);
 #endif
     }
     cvm_worker_destroy(w);
@@ -163,83 +148,265 @@ static CvmError lifecycle(void)
     return rc;
 }
 
+/* The same with a nested call, whose machine is made on the first use. */
+static CvmError family(void)
+{
+    World w;
+    size_t i;
+    CvmError rc;
+#ifdef FAIL_HEAP
+    size_t warm, hold;
+    /* Only the machines may fail to be made here. */
+    hold = fault;
+    fault = 0;
+#endif
+    open_world(&w,NULL);
+    write_script();
+    place(&w,0,&script);
+#ifdef FAIL_HEAP
+    allocations = 0;
+    fault = hold;
+#endif
+    w.call.count = 1;
+    rc = CVM_OK;
+    if (run(&w,0,num(FAMILY)) != CVM_RETURNED) {
+        assert(is(&w,CVM_UNSUPPORTED,CVM_WHY_LIMIT));
+        rc = CVM_LIMIT;
+        /* Memory is back: the same worker works again. */
+        assert(run(&w,0,num(FAMILY)) == CVM_RETURNED);
+    }
+#ifdef FAIL_HEAP
+    warm = calls;
+#endif
+    for (i = 0; i < 64; ++i) {
+        w.pool[0] = num(i);
+        assert(run(&w,0,num(FAMILY)) == CVM_RETURNED && same(w.r.result,num(i)));
+        assert(w.r.calls == 2 && w.r.event_count == 1 && w.r.message_count == 1);
+    }
+#ifdef FAIL_HEAP
+    assert(calls == warm);
+#endif
+    close_world(&w);
+    return rc;
+}
+
 #ifndef FAIL_HEAP
+static CvmError compile(const CvmEngine *e, const CvmHint *h, size_t hints,
+                        const CvmEntry *entries, size_t n)
+{
+    CvmClass *c;
+    CvmError rc;
+    rc = cvm_class_compile(e,script.code,script.n,h,hints,entries,n,&c);
+    assert(!rc == (c != NULL));
+    cvm_class_destroy(c);
+    return rc;
+}
+
 static void bad_inputs(void)
 {
-    CvmEngine *e;
-    CvmClass *c;
+    CvmEngine *e, *other;
     CvmWorker *w;
     CvmEntry entries[2];
     CvmHint h;
     CvmLimits l;
-    CvmRequest r;
-    CvmReceipt out;
-    Felt code[8];
     size_t i;
-    assert(cvm_abi_version() == 1);
-    assert(cvm_engine_create(2,0,&e) == CVM_EXTENSION && !e);
-    assert(cvm_engine_create(1,2,&e) == CVM_EXTENSION && !e);
-    assert(!cvm_engine_create(1,1,&e));
+    assert(cvm_abi_version() == CVM_ABI_VERSION && CVM_ABI_VERSION == 0x20000UL);
+    assert(cvm_engine_create(1,0,&e) == CVM_EXTENSION && !e);
+    assert(cvm_engine_create(CVM_ABI_VERSION+1,0,&e) == CVM_EXTENSION && !e);
+    assert(cvm_engine_create(CVM_ABI_VERSION,2,&e) == CVM_EXTENSION && !e);
+    assert(!cvm_engine_create(CVM_ABI_VERSION,CVM_ENGINE_TABLES,&e));
+    assert(!cvm_engine_create(CVM_ABI_VERSION,0,&other));
+    write_script();
     memset(entries,0,sizeof entries);
-    memset(code,0,sizeof code);
     memset(&h,0,sizeof h);
     entries[0].kind = entries[1].kind = CVM_EXTERNAL;
-    assert(cvm_class_compile(e,code,7,NULL,0,entries,2,&c) == CVM_IDENTITY && !c);
+    assert(!compile(e,NULL,0,entries,1));
+    assert(compile(e,NULL,0,entries,2) == CVM_IDENTITY);
     h.kind = CVM_UNKNOWN;
-    assert(cvm_class_compile(e,code,7,&h,1,entries,1,&c) == CVM_HINT && !c);
+    assert(compile(e,&h,1,entries,1) == CVM_HINT);
     entries[0].count = 13;
-    assert(cvm_class_compile(e,code,7,NULL,0,entries,1,&c) == CVM_LIMIT && !c);
-    entries[0].count = 0;
-    /* Return a constant, even with zero gas after precharge. */
-    code[0].limb[0] = program[2];
-    for (i = 1; i < 7; ++i) code[i+1].limb[0] = program[i];
-    memset(&r,0,sizeof r);
-    r.steps = 6;
-    r.gas = 10000;
-    for (i = 0; i < 3; ++i) {
-        code[1].limb[0] = i == 2 ? 10001 : 10000;
-        code[4].limb[0] = i != 0;
-        assert(!cvm_class_compile(e,code,8,NULL,0,entries,1,&c));
-        l = limits;
-        assert(cvm_worker_create(c,2,&entries[0].selector,1,&l,&w) == CVM_IDENTITY && !w);
-        assert(cvm_worker_create(c,1,&entries[0].selector,3,&l,&w) == CVM_EXTENSION && !w);
-        l.calldata = (size_t)-1;
-        assert(cvm_worker_create(c,1,&entries[0].selector,1,&l,&w) == CVM_LIMIT && !w);
-        assert(!cvm_worker_create(c,1,&entries[0].selector,2,&limits,&w));
-        if (i == 2) {
-            assert(cvm_execute_call(w,&r,&out) == CVM_HINT && !out.panicked && !out.gas_left);
-        } else {
-            assert(!cvm_execute_call(w,&r,&out) && out.panicked == (int)i);
-            assert(out.gas_left == 10000);
+    assert(compile(e,NULL,0,entries,1) == CVM_LIMIT);
+    /* Builtins must come in Starknet's order, once, and be ones it has. */
+    entries[0].count = 2;
+    entries[0].builtins[0] = CVM_PEDERSEN;
+    entries[0].builtins[1] = CVM_RANGE128;
+    assert(!compile(e,NULL,0,entries,1));
+    entries[0].builtins[1] = CVM_PEDERSEN;
+    assert(compile(e,NULL,0,entries,1) == CVM_BUILTIN);
+    entries[0].builtins[0] = CVM_RANGE128;
+    assert(compile(e,NULL,0,entries,1) == CVM_BUILTIN);
+    entries[0].count = 1;
+    entries[0].builtins[0] = CVM_ECDSA;
+    assert(compile(e,NULL,0,entries,1) == CVM_BUILTIN);
+    entries[0].builtins[0] = CVM_KECCAK;
+    assert(compile(e,NULL,0,entries,1) == CVM_BUILTIN);
+    entries[0].builtins[0] = (CvmBuiltin)99;
+    assert(compile(e,NULL,0,entries,1) == CVM_BUILTIN);
+
+    assert(cvm_worker_create(NULL,NULL,&w) == CVM_OPERAND && !w);
+    for (i = 0; i < 8; ++i) {
+        memset(&l,0,sizeof l);
+        switch (i) {
+        case 0: l.flags = 4; break;
+        case 1: l.cache_pairs = 3; break;
+        case 2: l.segments = 16; break;
+        case 3: l.stack = 63; break;
+        case 4: l.cells = (size_t)-1; break;
+        case 5: l.calls = 0x80000000UL; break;
+        case 6: l.accesses = (size_t)-1; break;
+        case 7: l.steps = (size_t)-1; break;
         }
-        cvm_worker_destroy(w);
-        cvm_class_destroy(c);
+        assert(cvm_worker_create(e,&l,&w) == CVM_OPERAND && !w);
     }
+    cvm_engine_destroy(other);
     cvm_engine_destroy(e);
+    cvm_engine_destroy(NULL);
+    cvm_class_destroy(NULL);
+    cvm_worker_destroy(NULL);
+}
+
+static int refused(World *w, CvmReason why)
+{
+    run(w,0,num(LEAF));
+    return is(w,CVM_BAD_REQUEST,why) && !w->r.calls && !w->r.result &&
+        !w->witnesses && w->r.failure.call == CVM_NO_CALL;
+}
+
+/* A bad request runs nothing and the worker stays usable. */
+static void bad_requests(void)
+{
+    static const Felt huge = {{~0UL,~0UL,~0UL,~0UL}};
+    World w, v;
+    CvmRules mine;
+    CvmPrice prices[CVM_SYS_COUNT];
+    CvmBlockInfo block;
+    CvmTxInfo tx;
+    CvmRequest good;
+    CvmReceipt out;
+    CvmClass *theirs;
+    size_t i;
+    open_world(&w,NULL);
+    open_world(&v,NULL);
+    write_script();
+    place(&w,0,&script);
+    place(&v,0,&script);
+    assert(cvm_worker_call(w.worker,&w.call,NULL) == CVM_BAD_REQUEST);
+    assert(cvm_worker_call(w.worker,NULL,&out) == CVM_BAD_REQUEST);
+    assert(cvm_worker_call(NULL,&w.call,&out) == CVM_BAD_REQUEST);
+    assert(out.failure.reason == CVM_WHY_REQUEST);
+    memset(&block,0,sizeof block);
+    memset(&tx,0,sizeof tx);
+    good = w.call;
+    for (i = 0; i < 10; ++i) {
+        w.call = good;
+        switch (i) {
+        case 0: w.call.kind = 0; break;
+        case 1: w.call.kind = 4; break;
+        case 2: w.call.flags = 4; break;
+        case 3: w.call.caller = huge; break;
+        case 4: w.pool[15] = huge; break;
+        case 5: w.call.args = NULL; break;
+        case 6: w.metering[0] = 2; break;
+        case 7: block.sequencer = huge; w.call.block = &block; break;
+        case 8: tx.nonce = huge; w.call.tx = &tx; break;
+        case 9: tx.nonce = num(0); tx.signature_count = 1; w.call.tx = &tx; break;
+        }
+        assert(refused(&w,CVM_WHY_REQUEST));
+        w.metering[0] = 0;
+        w.pool[15] = num(15);
+    }
+    w.call = good;
+    theirs = w.classes[0];              /* a class of another engine, and none */
+    w.classes[0] = v.classes[0];
+    assert(refused(&w,CVM_WHY_REQUEST));
+    w.classes[0] = NULL;
+    assert(refused(&w,CVM_WHY_REQUEST));
+    w.classes[0] = theirs;
+    w.call.rules = NULL;
+    assert(refused(&w,CVM_WHY_RULES));
+    w.call.rules = &mine;
+    for (i = 0; i < 9; ++i) {
+        mine = starknet_0_14_4;
+        memcpy(prices,mine.syscalls,sizeof prices);
+        mine.syscalls = prices;
+        switch (i) {
+        case 0: mine.max_depth = 0; break;
+        case 1: mine.max_depth = 257; break;
+        case 2: mine.flags = 8; break;
+        case 3: mine.syscalls = NULL; break;
+        case 4: mine.syscall_count = CVM_SYS_COUNT+1; break;
+        case 5: mine.builtins = NULL; break;
+        case 6: prices[CVM_SYS_STORAGE_READ].base = 9999; break;
+        case 7: prices[CVM_SYS_STORAGE_READ].item = 1; break;
+        case 8: mine.entry = 1UL << 32; break;
+        }
+        assert(refused(&w,CVM_WHY_RULES));
+    }
+    w.call = good;
+    assert(run(&w,0,num(LEAF)) == CVM_RETURNED);
+    assert(!cvm_call_at(NULL,0) && !cvm_call_at(w.worker,1));
+    for (i = 0; i < 6; ++i) assert(strlen(cvm_status_text((CvmStatus)i)) > 20);
+    for (i = 0; i <= CVM_WHY_BUSY; ++i) assert(strlen(cvm_reason_text((CvmReason)i)) > 20);
+    assert(cvm_status_text((CvmStatus)6) && cvm_reason_text((CvmReason)99));
+    assert(!strcmp(cvm_reason_text(CVM_WHY_BUSY),"The worker is already running a call. "
+                   "Use another worker inside a callback."));
+    close_world(&w);
+    close_world(&v);
+}
+
+/* Worked out in Python from the Pedersen points and the documented formula.
+ * The first case is the one in the tests of starknet_api. */
+static void addresses(void)
+{
+    CvmDeploy d;
+    Felt data[3], at;
+    memset(&d,0,sizeof d);
+    data[0] = num(60);
+    data[1] = num(70);
+    data[2] = hex("0x800000000000011000000000000000000000000000000000000000000000000");
+    d.class_hash = num(0x110);
+    d.salt = num(1337);
+    d.args = data;
+    d.count = 3;
+    assert(cvm_deploy_address(NULL,&d,&at) == CVM_HOST_OK);
+    assert(same(&at,hex("0x1f1738f1b5858801d5e4fc7c8f7a540cab9b611b66dab5fa3cab48d388e0058")));
+    memset(&d,0,sizeof d);
+    d.deployer = num(0x1234);
+    d.class_hash = num(0x110);
+    d.salt = num(5);
+    assert(cvm_deploy_address(NULL,&d,&at) == CVM_HOST_OK);
+    assert(same(&at,hex("0x114b9409542c6e50ee34871bc89c229cc3c9626e9ecf07c0b253f88c8ba9944")));
+    d.count = 1;
+    assert(cvm_deploy_address(NULL,&d,&at) == CVM_HOST_FAIL);
 }
 #endif
 
 int main(void)
 {
 #ifdef FAIL_HEAP
+    CvmError (*const stories[2])(void) = {lifecycle, family};
     CvmError rc;
-    size_t failures;
+    size_t failures, i;
     failures = 0;
-    for (fault = 1; fault <= 100; ++fault) {
-        calls = allocations = 0;
-        rc = lifecycle();
-        assert(!live);
-        if (!rc) break;
-        assert(rc == CVM_LIMIT);
-        ++failures;
+    for (i = 0; i < 2; ++i) {
+        for (fault = 1; fault <= 200; ++fault) {
+            calls = allocations = 0;
+            rc = stories[i]();
+            assert(!live);
+            if (!rc) break;
+            assert(rc == CVM_LIMIT);
+            ++failures;
+        }
+        assert(fault >= 10 && fault <= 200);
     }
-    assert(failures >= 15 && fault <= 100);
     printf("engine: %lu forced allocation failures, zero warm heap calls\n",
            (CvmWord)failures);
 #else
-    assert(!lifecycle());
+    assert(!lifecycle() && !family());
     bad_inputs();
-    puts("engine: admission, exact prefixes, return bounds, retries and witness export passed");
+    bad_requests();
+    addresses();
+    puts("engine: life cycle, bad classes, limits, rules and requests, addresses");
 #endif
     return 0;
 }

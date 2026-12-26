@@ -22,14 +22,21 @@ static int is_one(const Felt *a)
     return a->limb[0] == 1 && !(a->limb[1] | a->limb[2] | a->limb[3]);
 }
 
+void cvm_curve_square(Felt *out, const Felt *x)
+{
+    Felt a;
+
+    felt_mul(&a, x, x);
+    felt_add(&a, &a, &one);
+    felt_mul(&a, &a, x);
+    felt_add(out, &a, &beta);
+}
+
 static int on_curve(const Felt in[2])
 {
     Felt a, b;
 
-    felt_mul(&a, in, in);
-    felt_add(&a, &a, &one);
-    felt_mul(&a, &a, in);
-    felt_add(&a, &a, &beta);
+    cvm_curve_square(&a, in);
     felt_mul(&b, in+1, in+1);
     felt_sub(&a, &a, &b);
     return is_zero(&a);
