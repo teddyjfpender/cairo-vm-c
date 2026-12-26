@@ -1,4 +1,4 @@
-"""Replay Quint ITF steps and the repository Lean Store oracle on the C VM."""
+"""Replay Quint ITF steps on the C VM. With --store: the table that Memory.lean writes."""
 import ctypes as c
 import json
 import os
@@ -108,8 +108,7 @@ if __name__ == '__main__':
     v = vm.new(p, (vm.Word*3)(1, 4, 4), 3, 0)
     try:
         check(v and reserve(v, (vm.Word*2)(2, 2), 2) == 0, 'allocation failure')
-        lean(v)
-        quint(v)
+        (lean if '--store' in sys.argv[1:] else quint)(v)
     finally:
         vm.free(v)
         vm.release(p)

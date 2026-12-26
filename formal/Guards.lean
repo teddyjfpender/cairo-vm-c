@@ -59,3 +59,10 @@ theorem select (ap fp : Nat) (i : Fin 2) :
   rcases this with rfl|rfl <;> rfl
 
 end CGuards
+
+#print axioms CGuards.frame
+#print axioms CGuards.frame_index
+#print axioms CGuards.resolved
+#print axioms CGuards.distance
+#print axioms CGuards.barriers
+#print axioms CGuards.select

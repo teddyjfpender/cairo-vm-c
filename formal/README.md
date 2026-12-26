@@ -1,138 +1,96 @@
-# Checking execution order in the C VM
+# What is proven, and what is not
 
-The layer matters. In Cairo, assigning a different value to an occupied
-cell is an error. Updating a dictionary appends an access record in fresh
-memory. Reverting a Starknet call restores the host's storage and visible
-outputs. It never erases instructions from a Cairo execution trace.
+Parts of this VM are fast because they skip work: a check that cannot fail, a
+copy done in one go, a sort that is not needed. This folder holds the evidence
+that those shortcuts are safe. It covers selected parts, not the whole VM.
 
-| Boundary | What to check before keeping an optimization | Executable evidence |
-| --- | --- | --- |
-| [Segmented memory](Memory.qnt) | Equal writes are idempotent. Translate both addresses and stored pointers before checking collisions. Stop a fused copy before any observable instruction boundary. | [Lean Store proofs](Memory.lean), [C prefix tests](memory.c) and [trace replay](memory.py) |
-| [Cairo 1 felt dictionary](Dict.md) | A sealed history closes each entry exactly once. Squash covers every access in key order and preserves chronological order for ties. | [Cursor model](Dict.qnt), [ownership and sort proofs](Dict.lean), [independent C sort comparison](dict.c) |
-| [Starknet call host](Calls.md) | A failed subtree drops its storage effects, events and L1 messages. Gas spent remains spent. A caller can catch the failure. | [Nested calls](Calls.qnt), [undo and exit proofs](Calls.lean), [Quint traces compiled to CASM](calls.py) |
-| [Cairo 2.19.0 u64_safe_divmod](Hints.md) | Arbitrary quotient and remainder proposals can pass only if they are correct. The same holds after replacing the honest witness generator. | [Attacker choices](Hints.qnt), [typed CASM projection and image](Hints.lean), [native injections](hints.c) |
+Everything below marked public runs in
+[CI](https://github.com/teddyjfpender/cairo-vm-c/actions/workflows/proofs.yml)
+on every pull request that touches the code, on `main` and every night. You can
+repeat it from a clean checkout.
 
-The dictionary model includes reads, explicit finalization and the supported
-zero-default destructor. The C tracker generates witnesses. Cairo's ownership
-rules and squash checks enforce the stronger contract. The call model extends
-Perseverance #1181
-for the 0.14.4 Sierra execution phase. Its C implementation is opt-in via
-`route_execute_effects` in the benchmark host. It does not cover admission,
-fees or all syscalls. Each linked note gives the source mapping and limits.
+## Run it
 
-## Run the checks
-
-Use the repository's [Lean pin](../lean-toolchain), Python 3.10+,
-Node with Quint 0.35.1, and an LP64 C89 toolchain. Run from `cairo-vm-c/`.
-Set `LEAN` and `QUINT` to executable names on PATH or absolute paths.
-[Source checks and proof boundaries](source/README.md) describe the
-additional VeriFast, CBMC and Z3 dependencies and the required inputs.
+On Linux x86-64 with a C compiler, Python 3.10, `make`, `zstd` and `dpkg`:
 
 ```sh
-npm install --prefix "$PWD/build/quint" @informalsystems/quint@0.35.1
-export PATH="$PWD/build/quint/node_modules/.bin:$PATH"
-make -j4 check check-formal check-heap check-bindings
-# Symbolic checking, tested with JDK 21 and Apalache 0.62.4
-JAVA_TOOL_OPTIONS="-Xmx1500m -XX:ActiveProcessorCount=2" make verify-quint
-make check-source
-# Or run all the above checks after setup
-JAVA_TOOL_OPTIONS="-Xmx1500m -XX:ActiveProcessorCount=2" make check-assurance
+make proof-tools          # fetches the pinned tools into build/tools, about 1 GB
+make check-source-hints   # any command from the table
 ```
 
-`check` includes native memory and dictionary regressions without Lean or
-Quint. `check-formal` compiles the actual Store (`CairoVM/Memory/Store.lean` in cairo-vm-lean)
-and its two dependencies, regenerates the memory oracle and hint image, and
-[checks every named theorem](audit.py) with warnings as errors. It is
-independent of the full repository build and upstream submodules.
-`check-heap` needs GNU ld on Linux and `check-bindings` needs Rust.
+[toolchain.py](toolchain.py) holds each version and its SHA-256. `make proof-tools
+TOOLS="cbmc lean"` fetches only some. Elsewhere, install the same versions and set
+`LEAN`, `QUINT`, `CBMC`, `VERIFAST` or `Z3` to the program. A missing tool or another
+version stops with a message that names it. `verify-quint` also needs Java, tested with 21.
 
-| Model | Directed Quint tests | Apalache bound in transitions | Additional observations in C |
-| --- | ---: | ---: | --- |
-| Memory | 3 | 3 | 128 ITF traces, 1,090 operations, 12,288 Lean comparisons |
-| [Rule flattening](Rules.qnt) | 4 | 3 | 3,000 rule graphs and two arbitrary LP64 rows in CBMC |
-| Dictionary | 14 | 8 | 1,092 short key lists and 29 boundary cases |
-| Calls | 13 | 4 | 13 directed and 61 completed random traces plus four negative controls, each run twice |
-| Hints | 4 | 5 | 61,440 proposals per engine, boundaries and four deliberately weakened programs |
+## The map
 
-Quint also simulates 1,000 traces per model at up to 24 transitions with
-the TypeScript backend and seed 222. Override with `FORMAL_SAMPLES`.
-Symbolic checks quantify over the finite choices at the listed depths.
-Five transitions cover proposal and all four checks in the hint model.
-Longer scenarios such as the caught grandchild are directed tests. Neither
-sampling nor bounded checking proves unbounded execution.
+"Any" means proven for every input of that kind. A number is a bound: beyond it
+the check says nothing.
 
-The audit checks 61 named results, including [transfer and undo](Move.lean), [sorted dictionary replay](DictScatter.lean)
-and [nested journal restoration](Journal.lean). `CvmHint.image_exact` is axiom-free.
-`CMemory.chain`, `CMemory.walk_exact`, `CMemory.walk_row` and
-`CDict.closed_once` use only `propext`. The others use a subset of
-`propext`, `Classical.choice` and `Quot.sound`. The [source checks](source/README.md)
-establish C contracts. The [strict copy refinement](../tools/lean_repeat_refinement.lean)
-additionally relates a parsed C loop to the registered CPU. The other
-contract translations, all caller obligations and the link to complete
-CPU, runner and AIR semantics remain open.
+| Claim | Tool | Bounds | Public | Run, time in CI | Not proven |
+| --- | --- | --- | --- | --- | --- |
+| The rules behind the shortcuts hold: undoing nested calls, dictionary order, the division hint, the product columns, the bounds guards of the main loop. [50 named theorems](audit.py) | Lean | Any size | Yes | `make check-formal-lean`, 20 s | That the C code follows these rules. The match is made by reading |
+| Five [models](Models.md) keep their rules, and the C code gives the same result on recorded paths | Quint | Tests, 1,000 random paths of 24 steps each | Yes | `make check-quint`, 45 s | Samples are not proof |
+| No path in the models breaks the rules | Apalache | 3 to 8 steps in small worlds | Yes | `make verify-quint`, 2 min | Longer paths, the C code |
+| [`cvm_repeat`](../src/repeat.c) copies exactly the right cells and stops | VeriFast, Lean | Any length | Yes | `make check-source-copy`, 14 s | The guards before it have bounds: 6 steps, 6 free cells, checked with CBMC |
+| A failed call [restores storage and outputs](Calls.md), and entry gas is charged to the unit | VeriFast, CBMC | Any number of writes. With CBMC, 3 writes to 2 slots | Yes | `make check-source-calls`, 3 s | Storage lookup, parsing of syscalls, recursion, the gas used inside the child |
+| Dictionary [witnesses](Dict.md): the fast sort of small keys, and the bookkeeping of one entry | VeriFast, CBMC | Sort of byte keys: any length. The rest: 2 to 4 rows, 1 key in the tree | Yes | `make check-source-dict`, 11 s | The general sort and the tree beyond that size, allocation |
+| The division [hint](Hints.md) proposes the right numbers, and only an operand that was checked in advance takes the fast path | CBMC, Lean | Any one-word division, any number divided by 2^64, 2^123 or 2^128. One 13-word program | Yes | `make check-source-hints`, 40 s | Other divisors, other hints, the main loop around the hint |
+| Reads, writes, moves of temporary memory and export do what the memory rules say, errors included | CBMC | Reads and writes: 1 cell per segment, any address and value. Moves: 4 + 4 cells with 11 choices each | Yes | `make check-source-memory`, 5 min | Larger memories, allocation |
+| Multiplying one word by two words is exact, in both builds | CBMC, Z3, Lean | Any value | Yes | `make check-source-product`, 1 min | The full 4 by 4 limb product, the compiler's carry instructions |
+| Moving temporary memory equals writing it in Lean's memory model, and a failed move changes nothing. 17 named theorems, and 12,288 cases compared with C | Lean | Any size for the theorems | **No** | `make check-formal-store`, 5 s | That the C loops follow the theorem at any size |
 
-## Temporary memory and write-once behavior
+`make check-formal` runs the first two rows, `make check-source` the C source
+checks one after another, `make check-assurance` all public rows and the ordinary
+tests. The most memory any solver process used in CI is 1.1 GB. Apalache runs
+beside it with a heap of 1.5 GB.
 
-The [optional C interface](../include/temporary.h) implements the total,
-pointer-only case of Rules and Transfer (`CairoVM/Memory/Relocation.lean` in cairo-vm-lean).
-Compare the [pinned Rust relocation loop](https://github.com/starkware-libs/cairo-vm/blob/9a6db011e52ccc4d21ffaad391cb6bd0e61bf1fb/vm/src/vm/vm_memory/memory.rs#L391-L450).
-The runner continues to use ordinary segments unless the caller opts in.
+The last row needs `cairo-vm-lean`, a Lean model of the Cairo VM that is not public.
+Set `CAIRO_VM_LEAN` to its checkout. The same goes for `make check-lean`, which
+relates the arithmetic and the main loop to that model.
+Without the model you cannot repeat these, so read them as a statement, not as evidence.
 
-1. Call `cvm_temp_reserve` once with the capacities for segments −1, −2,
-   and so on. Execution uses raw segmented coordinates. No rule is active yet.
-2. After execution, call `cvm_temp_finish` with one destination for each
-   source at offset zero. Chains must end at a positive ordinary mutable
-   segment. Program, builtin and arena metadata targets, retained negative
-   segments, integer destinations and mid-run rules are outside this API.
-3. [The transfer](../src/temporary.c) flattens chains with path compression,
-   bounds even the one-past-end increment and preflights permanent pointers.
-   It skips holes and records only newly installed cells while moving the
-   temporary segments in reverse order. Aliased values may coincide after
-   translation. On a conflict it restores cells and used extents in reverse.
-   The caller can retry. Permanent pointers change only on success.
-4. Finalize or export after success. Code and trace PCs must be permanent.
-   Only memory moves. Do not resume with stale handles. Reset reopens the
-   reserved segments. The transfer needs no allocation after setup.
+## What none of this covers
 
-Preflight records the first and last permanent segments containing a
-negative pointer. A successful move only installs translated pointers in
-holes. The commit pass can therefore skip every segment outside that
-interval, including all permanent memory if no pointer needs fixing.
-`CMemory.span_covers` proves inclusion for arbitrary ordered hits and
-`skip_rescan` proves equality with a full patch for every occupied cell
-under that preflight and insertion contract.
+- **The whole VM.** There is no proof that the complete VM equals the Cairo
+  specification. The other builtins, hash functions, elliptic curves, the main
+  loop and most hints rest on the [tests](../README.md) and comparisons with the Rust VM.
+- **The step between tools.** Lean, Quint and the C checkers do not read each
+  other's files. Where a Lean theorem is used to justify C code, a person matched the two.
+  Two links are mechanical: the 13-word division program is exported from Lean into the
+  C checks, and the copy loop is parsed from the C file.
+- **Compiler and hardware.** The checks read C for 64-bit Linux. They use the
+  standard C path for carries (`CVM_PORTABLE_CARRY`), not the compiler intrinsics
+  or the optional assembly. The compiler and the provers themselves are trusted.
+- **Your host.** Storage, syscalls, fees and transaction rules belong to the caller.
 
-`CMemory.chain` accounts for a link offset. For host-valid translated
-bindings, `compatible_iff` gives the exact pairwise acceptance condition in
-Quint. `graph`, `conflicting_alias` and `reorder` determine the final read
-view and exclude conflicting aliases regardless of scan order. The first
-diagnostic can depend on order. For any terminating raw walk, `walk_exact` proves
-agreement with the flattened table under local link equations.
-`walk_row` applies this to both the cell key and its stored pointer.
-[The chain tests](chains.py) separately exercise flattening on eight-segment
-graphs, including 2,206 cycles and 600 conflicts. The Lean oracle enumerates
-six cells with four choices and three mappings. C uses an extra hop on the
-same cases and checks every cell and extent, including 9,324 rejected moves.
+## Can these checks fail?
 
-## Faster copies and export
+A check that cannot go red proves nothing, so each tool was given a planted
+mistake in CI. All ten runs failed for the intended reason.
 
-For identical supported `ASSERT_EQ` copies, an immediate or a fixed FP
-operand stays constant. With AP[-1], the previous result is the next input.
-`CMemory.snapshot` proves that reading once and filling the destination
-prefix has the same Store result as rereading for every step. It includes
-pointers and failure results. [The class plan](../src/hints.c) selects runs
-of at least four copies only if the hint counters agree across the span.
-`CMemory.repeat_guard` uses their monotonicity to show that [the dispatch
-limit](../src/cpu.c) cannot skip a hint, exceed the budget or step through
-a halt PC. An immediate is data. A halt inside that data is never visited.
-The shared [append helper](../src/specialize.h) checks the dummy operand,
-operand availability, capacity and freshness. Traced runs retain single steps.
+| Mistake | Caught by |
+| --- | --- |
+| One wrong offset in the division program | Lean, `image_exact` is false |
+| A theorem that leans on an extra axiom | The axiom audit |
+| A move that ignores a conflict, in the model | A Quint test, and Apalache with a counterexample |
+| A failed call that keeps its events, in C | The replay of Quint paths |
+| A running sum that adds 1 instead of the count | VeriFast |
+| A hint offset one past the limit; a missing test for a zero divisor | CBMC |
+| A dropped carry in the portable multiplication | Z3 |
+| An archive with another checksum | `make proof-tools` |
 
-[Export](../src/relocate.c) walks the program image and the segment suffix
-directly, skips holes and passes scratch values to the sink. `CMemory.suffix`
-proves the offset and host bounds under a checked segment layout. Native
-tests compare all cells and registers across 210 direct copy prefixes and
-[test the hinted path](../tests/quick.py) at stops, hints, gaps and faults.
+Two controls run every time: the CBMC hint checks must reach 51 marked
+situations, so they cannot pass on an empty case, and VeriFast must reject
+[seven broken versions](source/calls_mutants.py) of the call code.
 
-See [measurements and reproduction](Measurements.md) for the time spent in
-each operation and the separate 100-block comparison.
+## Read more
+
+| Page | For |
+| --- | --- |
+| [Models.md](Models.md) | What each Quint model asks, and its limits |
+| [Memory.md](Memory.md) | Temporary memory, fast copies and export |
+| [Dict.md](Dict.md), [Calls.md](Calls.md), [Hints.md](Hints.md) | Dictionaries, nested calls, the division hint |
+| [source/README.md](source/README.md) | Every C function that is checked, with its exact bounds |
+| [Measurements.md](Measurements.md) | What the shortcuts gain in speed |

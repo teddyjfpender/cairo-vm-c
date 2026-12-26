@@ -80,9 +80,10 @@ read here, but not be repeated without access. The stock Rust baseline of
 
 `make check`, `check-bindings`, `check-heap` and `check-results` need only this
 repository. The constants and vectors that they compare with come from the Lean
-model and are kept in [tests/vectors](tests/vectors). `check-lean`,
-`check-rust` and `check-formal` also need a checkout of cairo-vm-lean. Set
-`CAIRO_VM_LEAN` to its path.
+model and are kept in [tests/vectors](tests/vectors). The proofs in
+[formal](formal/README.md) run from this repository too, except
+`check-formal-store`. That target, `check-lean` and `check-rust` need a checkout
+of cairo-vm-lean. Set `CAIRO_VM_LEAN` to its path.
 
 ## Standalone C89 command
 
@@ -289,8 +290,8 @@ python3 -B bench/compare.py --engine ref fast aot --steps 500004 --samples 11 --
 | Test | What it checks |
 | --- | --- |
 | `make check` | Integer and affine models, generated constants, negative inputs, prefixes, fast fallback, builtins, hints, ABI, exports and rollback |
-| [`make check-formal`](formal/README.md) | Audit 26 additional theorems, check four Quint models, replay traces and compare Lean-generated memory and CASM fixtures against C |
-| `make verify-quint` | Run bounded symbolic checks with Apalache |
+| [`make check-formal`](formal/README.md) | Audit 50 theorems, check five Quint models and replay their paths on the C code |
+| [`make verify-quint`, `make check-source`](formal/README.md) | Search the models with Apalache, and prove properties of the C files with VeriFast, CBMC and Z3 |
 | [tools/lean_fast.lean](tools/lean_fast.lean) | Proves the stack address guard, no-carry addition prefix, bounded short product, high-column folds and final signed reduction in their mathematical models |
 | [tests/lean_axioms.py](tests/lean_axioms.py) | Asks Lean for the dependencies of the listed historical and strict v4 theorems in their separate environments and fails on missing results or axioms beyond `propext`, `Classical.choice` and `Quot.sound` |
 | `tests/lean.py` | Calls the repository's Lean dispatcher on the same initial states, compares registers, assigned cells and failure observations |

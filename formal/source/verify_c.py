@@ -5,30 +5,50 @@ import subprocess
 import sys
 
 
+def run(label, args):
+    command = [os.environ.get("CBMC", "cbmc"), *args, "--json-ui"]
+    done = subprocess.run(command, stdout=subprocess.PIPE, text=True)
+    if done.returncode < 0:
+        raise SystemExit(f"{label}: CBMC was stopped by signal {-done.returncode}, often for lack of memory")
+    try:
+        return done.returncode, json.loads(done.stdout)
+    except json.JSONDecodeError:
+        raise SystemExit(f"{label}: CBMC gave no result, exit {done.returncode}\n"
+                         f"{' '.join(command)}\n{done.stdout[-1200:]}")
+
+
 def verify(label, counts, args):
     """Check every property and the exact assertion IDs in the harness functions."""
     if not counts or any(n <= 0 for n in counts.values()):
         raise ValueError("Specify positive assertion counts")
     expected = {f"{fn}.assertion.{i}" for fn, n in counts.items() for i in range(1, n + 1)}
-    command = [os.environ.get("CBMC", "cbmc"), *args, "--json-ui"]
-    run = subprocess.run(command, stdout=subprocess.PIPE, text=True)
-    if run.returncode < 0:
-        raise RuntimeError(f"{label} CBMC terminated by signal {-run.returncode}")
-    try:
-        rows = json.loads(run.stdout)
-    except json.JSONDecodeError as exc:
-        raise RuntimeError((command, run.returncode, run.stdout[-1200:])) from exc
+    code, rows = run(label, args)
     checks = [p for row in rows for p in row.get("result", [])]
-    failed = [p["property"] for p in checks if p["status"] != "SUCCESS"]
     assertions = [p["property"] for p in checks if ".assertion." in p["property"]]
     statuses = [row["cProverStatus"] for row in rows if "cProverStatus" in row]
-    if (run.returncode or statuses != ["success"] or failed
-            or sorted(assertions) != sorted(expected)):
-        errors = [r["messageText"] for r in rows if r.get("messageType") == "ERROR"]
-        raise RuntimeError((command, run.returncode, statuses, failed, errors,
-                            "expected assertions", sorted(expected), "observed", assertions))
+    lines = []
+    for p in checks:
+        if p["status"] != "SUCCESS":
+            at = p.get("sourceLocation", {})
+            lines.append(f"  {p['status']} {at.get('file', '')}:{at.get('line', '')} {p['description']}")
+    lines += [f"  ERROR {r['messageText']}" for r in rows if r.get("messageType") == "ERROR"]
+    if sorted(assertions) != sorted(expected):
+        lines += [f"  assertion missing: {name}" for name in sorted(expected - set(assertions))]
+        lines += [f"  assertion not expected: {name}" for name in sorted(set(assertions) - expected)]
+    if code or statuses != ["success"] or lines:
+        raise SystemExit("\n".join([f"{label}: not proven, CBMC exit {code}, {len(lines)} problems",
+                                    *lines[:20], " ".join(["cbmc", *args])]))
     print(f"{label}: {len(checks)} properties passed, including {len(assertions)} assertions",
           flush=True)
+
+
+def reach(label, goals, args):
+    """Check that the marked situations can occur, so that the proof is not about nothing."""
+    code, rows = run(label, [*args, "-DHINT_COVER", "--cover", "cover"])
+    counts = [(r["goalsCovered"], r["totalGoals"]) for r in rows if "totalGoals" in r]
+    if code or counts != [(goals, goals)]:
+        raise SystemExit(f"{label}: expected {goals} reachable cover points, got {counts}, CBMC exit {code}")
+    print(f"{label}: reached all {goals} cover points", flush=True)
 
 
 if __name__ == "__main__":
