@@ -349,7 +349,7 @@ This distinction concerns call entry, independently of transaction admission.
 
 * Fixed-capacity segments, host-width offsets and bounded scratch storage.
   Unsupported operations and exhausted buffers return errors. There is no
-  general-purpose CairoZero Python hint interpreter.
+  general-purpose CairoZero Python hint interpreter. [All hints of contracts](docs/hints.md) run.
 * Static layout initialization covers more cases than proof padding. The
   proof runner rejects unsupported layouts, additional builtin declarations
   and noncanonical end loops.
