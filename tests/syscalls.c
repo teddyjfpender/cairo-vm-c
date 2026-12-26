@@ -715,7 +715,7 @@ static void counts(void)
         a = cvm_call_at(w.worker,0);
         b = cvm_call_at(w.worker,1);
         assert(b->own.steps == plain && b->own.holes == holes);
-        assert(w.r.total.steps == a->own.steps+plain && 
+        assert(w.r.total.steps == a->own.steps+plain &&
                w.r.total.holes == (round ? a->own.holes+holes : CVM_NOT_COUNTED));
         assert(w.r.total.builtins[CVM_PEDERSEN] == 2 && !a->own.builtins[CVM_PEDERSEN]);
         /* Steps-metered: holes always, and the sums are the same. */

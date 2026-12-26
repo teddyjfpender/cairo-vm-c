@@ -23,7 +23,7 @@ fn rules(syscalls: &[CvmPrice]) -> CvmRules {
         max_depth: 50,
         max_event_keys: 50,
         max_event_data: 300,
-        max_events: 1000,
+        max_events: 3000,
         block_hash_lag: 10,
         validate_block_unit: 100,
         validate_time_unit: 3600,
