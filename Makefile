@@ -37,6 +37,7 @@ check-c: $(TESTS)
 check: export FIELD_FLAGS = $(CFLAGS)
 check: all check-c cli
 	python3 -B tests/report.py
+	python3 -B tests/bench.py
 	python3 -B tests/field.py
 	python3 -B tests/montgomery.py
 	python3 -B tests/natural.py
@@ -316,3 +317,34 @@ check-source-product:
 	$(PRODUCT_CHECK)
 	$(PRODUCT_CHECK) -DREVERSED
 	CBMC="$(CBMC)" Z3="$(Z3)" python3 -B formal/source/portable.py
+
+# The public benchmark against cairo-vm 4.0.0. bench/MEASURING.md explains it.
+# "tuned" is a CPU level that can be shipped, not whatever this machine has.
+BENCH_CARGO = $(CURDIR)/build/bench/cargo
+BENCH_C_portable = -O3 -flto=auto
+BENCH_RUST_portable =
+ifeq ($(shell uname -m),x86_64)
+BENCH_C_tuned = -O3 -flto=auto -march=x86-64-v3 -madx -DCVM_USE_INT128
+BENCH_RUST_tuned = -C target-cpu=x86-64-v3 -C target-feature=+adx
+else
+BENCH_C_tuned = -O3 -flto=auto -mcpu=native -DCVM_USE_INT128
+BENCH_RUST_tuned = -C target-cpu=native
+endif
+.PHONY: bench bench-programs check-speed
+build/bench/%/c: bench/public/drive.c $(SRC) $(HDR) Makefile
+	@mkdir -p $(@D)
+	$(CC) $(CPPFLAGS) $(BENCH_C_$*) $(WARN) bench/public/drive.c $(SRC) -o $@
+build/bench/%/rust: FORCE
+	@mkdir -p $(@D)
+	cd bench/public/rust && RUSTFLAGS="$(BENCH_RUST_$*)" CARGO_TARGET_DIR="$(BENCH_CARGO)-$*" \
+		cargo build --release --locked
+	cp "$(BENCH_CARGO)-$*/release/cairo-vm-bench" $@
+	printf '{"cc": "%s", "cflags": "%s", "rustc": "%s", "rustflags": "%s"}\n' \
+		"$$($(CC) --version | head -n 1)" "$(BENCH_C_$*)" "$$(cd bench/public/rust && rustc --version)" \
+		"$(BENCH_RUST_$*)" > $(@D)/flags.json
+bench-programs: all build/bench/portable/c build/bench/tuned/c build/bench/portable/rust build/bench/tuned/rust
+# For example BENCH="--build portable --pairs 6" for a quick look.
+bench: bench-programs
+	python3 -B bench/public/measure.py $(BENCH)
+check-speed: all build/bench/portable/c build/bench/tuned/c
+	python3 -B bench/public/count.py --compiler "$$($(CC) --version | head -n 1)" $(if $(UPDATE),--update)

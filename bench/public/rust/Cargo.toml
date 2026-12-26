@@ -1,0 +1,21 @@
+[package]
+name = "cairo-vm-bench"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+# The Rust side of `make bench`: cairo-vm as published, and the hint code of
+# cairo-lang-runner, which Starknet's own Blockifier uses for Cairo 1 classes.
+[dependencies]
+cairo-vm = "=4.0.0"
+cairo-lang-casm = "=2.23.0-rc.1"
+cairo-lang-runner = "=2.23.0-rc.1"
+cairo-lang-starknet-classes = "=2.23.0-rc.1"
+mimalloc = { version = "0.1", default-features = false }
+serde_json = "1"
+
+[profile.release]
+lto = "fat"
+codegen-units = 1
+
+[workspace]
