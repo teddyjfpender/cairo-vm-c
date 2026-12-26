@@ -183,6 +183,7 @@ static void words_from_bytes(Input *in)
             x.kind = CVM_FELT;
             x.as.f = raw(in);
         } else {
+            memset(&x,0,sizeof x);
             x.kind = byte(in) & 31 ? CVM_PTR : choice(in,4);
             x.as.p.seg = byte(in) & 15 ? (long)below(in,4) : (long)bytes(in,8);
             x.as.p.off = byte(in) & 15 ? below(in,40) : bytes(in,8);

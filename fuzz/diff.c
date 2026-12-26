@@ -186,6 +186,7 @@ static void compare_peer(const Run *full, Run *r, size_t budget)
         e = cvm_validate(r->v,(long)i+2,&a);
         stop = peer_builtin(peer,i+2);
         PEER(stop != -2,"a crash in a builtin");
+        if (e == CVM_LIMIT && stop > (long)p.limits.cells) continue; /* no room for the stop */
         PEER((e == CVM_OK) == (stop >= 0),"whether a builtin segment is valid");
         PEER(e || a.off == (CvmWord)stop,"the stop pointer of a builtin");
     }

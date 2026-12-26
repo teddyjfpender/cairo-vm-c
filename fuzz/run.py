@@ -10,6 +10,7 @@ import re
 import shutil
 import subprocess
 import sys
+import time
 
 HERE = Path(__file__).resolve().parent
 BUILD = HERE.parent/'build'/'fuzz'
@@ -91,14 +92,20 @@ def fuzz(args):
             command = [folder/target, inputs, *LIMITS, f'-seed={seed}', f'-max_total_time={args.seconds}',
                        f'-reload={int(args.share)}', f'-artifact_prefix={BUILD}/new/{target}.{seed}.']
             running.append((target, log, subprocess.Popen(command, env=ENV, stdout=log, stderr=log)))
+    start, ends = time.time(), {}
+    while len(ends) < len(running):
+        time.sleep(0.5)
+        for i, (_, _, process) in enumerate(running):
+            if process.poll() is not None:
+                ends.setdefault(i, time.time()-start)
     failed = 0
-    for target, log, process in running:
-        failed += process.wait() != 0
+    for i, (target, log, process) in enumerate(running):
+        failed += process.returncode != 0
         log.seek(0)
         rows = re.findall(r'^#(\d+)\s+\w+\s+cov: (\d+) ft: \d+ corp: (\d+)', log.read(), re.M)
         runs, edges, kept = rows[-1] if rows else '000'
         print(f'{target}: {runs} inputs, {edges} edges reached, {kept} inputs kept, '
-              f'exit code {process.returncode}')
+              f'{"failed" if process.returncode else "passed"} after {ends[i]:.0f} s')
     for path in sorted((BUILD/'new').iterdir()):
         target, _, kind = path.name.split('.', 2)
         if not kind.startswith('slow-unit'):

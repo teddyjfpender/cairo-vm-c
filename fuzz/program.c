@@ -211,7 +211,7 @@ static void hint(Build *b, const CvmHint *source)
     CvmHint *h;
     CvmError e;
     int i;
-    if (b->over || b->p->hint_count == HINTS || pc(b) >= CODE || b->used[pc(b)]) return;
+    if (b->over || b->p->hint_count == HINTS || pc(b)+1 >= CODE || b->used[pc(b)]) return;
     h = b->p->hints + b->p->hint_count++;
     *h = *source;
     h->pc = pc(b);
@@ -223,7 +223,13 @@ static void hint(Build *b, const CvmHint *source)
             h->args[i].b.offset = from(b,(size_t)h->args[i].b.offset,&h->args[i].b.fp);
     }
     e = cvm_hint(b->v,h,&b->host);
-    if (e) stop(b,e);
+    if (!e) return;
+    /* A good instruction (ap += 1) must follow, or its failure at the same
+     * step would hide that another VM accepts the hint. */
+    b->p->code[h->pc] = small(0x040780017fff7fffUL);
+    b->p->code[h->pc+1] = small(1);
+    b->p->words = h->pc+2 > b->p->words ? h->pc+2 : b->p->words;
+    stop(b,e);
 }
 
 /* [dst] = [a] op [k], where NONE as dst means [ap] and ap++. */
@@ -725,6 +731,7 @@ static CvmError answer(void *context, Cvm *v, CvmAddr a)
     int op;
     b = context;
     x = cvm_read(v,a);
+    if (x.kind != CVM_FELT) return CVM_HINT;
     for (op = 0; op < 5 && memcmp(&x.as.f,selectors+op,sizeof(Felt)); ++op) {}
     if (op == 5) return CVM_HINT;
     a.off += (CvmWord)widths[op];

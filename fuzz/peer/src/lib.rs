@@ -4,16 +4,21 @@
 //! The C VM differs by design in the ways listed here and no others. Each
 //! row is an exact rule in this file or in diff.c, never a loose comparison.
 //!
-//! | The C VM                                   | Because                          |
-//! |--------------------------------------------|----------------------------------|
-//! | refuses 128-bit hint operands over 2^128   | compiled code never passes them  |
-//! | takes the points of RandomEcPoint as input | a run must be repeatable         |
-//! | stops when a reserved capacity is full     | it allocates nothing in a run    |
-//! | names an error differently                 | codes replace error types        |
+//! | The C VM                                  | Because                         |
+//! |-------------------------------------------|---------------------------------|
+//! | refuses a hint operand wider than its     | compiled code never passes them |
+//! | type (128 bits), a zero modulus of        | and an early error names the    |
+//! | U256InvModN, and an EvalCircuit with      | hint that is wrong              |
+//! | words over 96 bits, a modulus below 2 or  |                                 |
+//! | gates that never get their inputs         |                                 |
+//! | takes the points of RandomEcPoint as input | a run must be repeatable       |
+//! | stops when a reserved capacity is full    | it allocates nothing in a run   |
+//! | names an error differently                | codes replace error types       |
 //!
-//! On the first row `wide_operand` makes this side refuse too. On the third
-//! diff.c compares the steps before the full capacity.
+//! For the first row `refused_operand` makes this side refuse as well. For
+//! the third, diff.c compares all steps before the capacity is full.
 use std::alloc::{GlobalAlloc, Layout, System};
+use std::collections::HashSet;
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::slice::from_raw_parts;
 
@@ -32,6 +37,7 @@ use cairo_vm::vm::runners::cairo_runner::{CairoRunConfig, CairoRunner, RunnerMod
 use cairo_vm::vm::vm_core::VirtualMachine;
 use cairo_vm::Felt252;
 use num_bigint::{BigInt, Sign};
+use num_traits::ToPrimitive;
 
 mod circuit;
 mod dict_manager;
@@ -199,11 +205,83 @@ fn core_hint(h: &Hint) -> CoreHint {
 }
 
 /// First row of the table.
-fn wide_operand(vm: &VirtualMachine, h: &Hint) -> bool {
-    let operands = match h.kind { 5 | 11 => 2, 6 | 28 => 4, 7 => 6, _ => 0 };
-    h.args[..operands].iter().any(|x| {
-        hints::get_val(vm, &operand(x)).is_ok_and(|x| x.to_biguint().bits() > 128)
-    })
+fn refused_operand(vm: &VirtualMachine, h: &Hint) -> bool {
+    if h.kind == 29 {
+        return refused_circuit(vm, h).unwrap_or(false);
+    }
+    let count = match h.kind { 5 | 11 => 2, 6 | 28 => 4, 7 => 6, _ => 0 };
+    let values: Vec<_> = h.args[..count].iter()
+        .map_while(|x| hints::get_val(vm, &operand(x)).ok()).collect();
+    let zero = |x: &Felt252| *x == Felt252::ZERO;
+    values.iter().any(|x| x.bits() > 128)
+        || h.kind == 28 && values.len() == 4 && values[2..].iter().all(zero)
+}
+
+/// Walk the gates in the order of EvalCircuit and note which cells it fills.
+/// None is an error that both sides find by themselves.
+fn refused_circuit(vm: &VirtualMachine, h: &Hint) -> Option<bool> {
+    let count = |i: usize| hints::get_val(vm, &operand(&h.args[i])).ok()?.to_usize();
+    let base = |i: usize| hints::extract_relocatable(vm, &operand(&h.args[i])).ok();
+    let field = |a: Relocatable, i: usize| vm.get_relocatable((a + i).ok()?).ok();
+    let (adds, add, muls, mul) = (count(0)?, base(1)?, count(2)?, base(3)?);
+    let mut filled = HashSet::new();
+    // The four cells of a value: Err if one is too wide, else whether all are known.
+    let known = |filled: &HashSet<Relocatable>, a: Relocatable| {
+        let mut all = true;
+        for i in 0..4usize {
+            let at = (a + i).unwrap();
+            match vm.get_maybe(&at) {
+                Some(MaybeRelocatable::Int(x)) if x.bits() <= 96 => (),
+                Some(_) => return Err(()),
+                None => all &= filled.contains(&at),
+            }
+        }
+        Ok(all)
+    };
+    let Ok(modulus_known) = known(&filled, mul) else { return Some(true) };
+    let limbs: Vec<_> = (0..4usize).map_while(|i| vm.get_integer((mul + i).ok()?).ok()).collect();
+    if modulus_known && *limbs[0] <= Felt252::ONE && limbs[1..].iter().all(|x| **x == Felt252::ZERO) {
+        return Some(true);
+    }
+    let values = field(mul, 4)?;
+    let offsets = [if adds == 0 { mul } else { field(add, 5)? }, field(mul, 5)?];
+    let argument = |kind: usize, i: usize| {
+        (values + vm.get_integer((offsets[kind] + i).ok()?).ok()?.as_ref()).ok()
+    };
+    let (mut next, mut product) = (0, 0);
+    loop {
+        // An add gate whose inputs are not known yet waits for a product.
+        let is_mul = next == adds || {
+            let [l, r, o] = [argument(0, 3 * next)?, argument(0, 3 * next + 1)?, argument(0, 3 * next + 2)?];
+            let (Ok(left), Ok(right)) = (known(&filled, l), known(&filled, r)) else { return Some(true) };
+            let target = match (left, right) {
+                (true, true) => Some(o),
+                (false, true) => match known(&filled, o) {
+                    Ok(result) => result.then_some(l),
+                    Err(()) => return Some(true),
+                },
+                _ => None,
+            };
+            if let Some(target) = target {
+                filled.extend((0..4usize).map(|i| (target + i).unwrap()));
+                next += 1;
+            }
+            target.is_none()
+        };
+        if !is_mul {
+            continue;
+        }
+        if product == muls {
+            return Some(next < adds);
+        }
+        let [l, r, o] = [argument(1, 3 * product)?, argument(1, 3 * product + 1)?, argument(1, 3 * product + 2)?];
+        let (Ok(left), Ok(right)) = (known(&filled, l), known(&filled, r)) else { return Some(true) };
+        if !right {
+            return None;
+        }
+        filled.extend((0..4usize).map(|i| (if left { o } else { l } + i).unwrap()));
+        product += 1;
+    }
 }
 
 fn builtin_name(kind: i32) -> BuiltinName {
@@ -277,7 +355,7 @@ impl Peer {
     }
 
     fn hint(&mut self, h: &Hint) -> bool {
-        if wide_operand(&self.vm, h) {
+        if refused_operand(&self.vm, h) {
             return false;
         }
         if h.kind == 30 {
