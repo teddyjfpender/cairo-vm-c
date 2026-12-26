@@ -52,9 +52,11 @@ static int items(size_t sys)
 static int choose_rules(Input *in)
 {
     static const CvmWord narrow = 0xffffffffUL;
+    static const CvmBuiltinPrices others = {4051, 584, 4086, 492, 231, 605, 3335};
     size_t i;
     int ok;
     rules = starknet_0_14_4;
+    if (byte(in) & 1) rules.builtins = others;
     memcpy(table,starknet_syscalls,sizeof table);
     rules.syscalls = table;
     ok = 1;
@@ -87,7 +89,8 @@ static int choose_rules(Input *in)
         if (byte(in) < calm) continue;
         if (byte(in) & 1) table[i].base = CVM_NO_PRICE;
         else table[i].base = near(in,table[i].base);
-        table[i].item = near(in,table[i].item);
+        if (byte(in) & 1) table[i].item = near(in,table[i].item);
+        else if (byte(in) & 1) table[i].item = 0;
     }
     for (i = 0; i < CVM_SYS_COUNT; ++i) {
         ok &= table[i].base == CVM_NO_PRICE ||
