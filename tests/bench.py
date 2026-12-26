@@ -65,6 +65,9 @@ def main():
         assert "No headline" in report.text(bad) and "C ran these calls" not in report.text(bad)
         refuses(words, report.chart, bad)
 
+    assert not report.disagreements(good, made_up())
+    assert len(report.disagreements(good, made_up(3.1))) == 10
+
     # The chart is well-formed and its bars are as long as the data says.
     ns = "{http://www.w3.org/2000/svg}"
     svg = xml.fromstring(report.chart(good))

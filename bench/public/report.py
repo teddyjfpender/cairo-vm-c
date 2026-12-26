@@ -4,6 +4,7 @@
     report.py RESULT.json            print the table
     report.py RESULT.json --write    also write RESULT.md and docs/images/speed.svg
     report.py RESULT.json --check    fail when either file differs from the data
+    report.py RESULT.json --against OTHER.json    fail when two batches differ
 """
 import argparse
 from html import escape
@@ -70,6 +71,17 @@ def summary(workload):
     return dict(c=median(x[0] for x in pairs)/scale, rust=median(x[1] for x in pairs)/scale,
                 run=median(run), low=interval(run)[0], high=interval(run)[1],
                 call=median(x[2]/x[0] for x in pairs), noise=noise(workload))
+
+
+def disagreements(a, b):
+    """The calls whose ratio moved by more than the noise limit between two batches."""
+    out = []
+    for build, data in a["builds"].items():
+        for name, w in data["workloads"].items():
+            x, y = (summary(z)["run"] for z in (w, b["builds"][build]["workloads"][name]))
+            if not abs(x/y - 1) <= NOISE:
+                out.append(f"{build}, {w['label']}: {x:.2f} and {y:.2f} times as fast")
+    return out
 
 
 def time(us):
@@ -185,8 +197,15 @@ def main():
     how = p.add_mutually_exclusive_group()
     how.add_argument("--write", action="store_true")
     how.add_argument("--check", action="store_true")
+    how.add_argument("--against", type=Path, metavar="OTHER.json")
     args = p.parse_args()
     result = json.loads(args.result.read_text())
+    if args.against:
+        moved = disagreements(result, json.loads(args.against.read_text()))
+        if moved:
+            sys.exit(f"the two batches differ by more than {NOISE:.0%}:\n  " + "\n  ".join(moved))
+        print(f"the two batches agree within {NOISE:.0%} on every call")
+        return
     if not args.write and not args.check:
         print(text(result), end="")
         return
