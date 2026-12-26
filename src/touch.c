@@ -29,31 +29,59 @@ static void mark(const Cvm *v, CvmTouch *t, CvmAddr a)
     *seen = 1;
 }
 
+/* The same for cell i of the stack, where most operands are. Says if it is
+ * the first touch. */
+static size_t mark_stack(const Segment *s, unsigned char *seen, size_t i)
+{
+    size_t fresh;
+    if (i >= s->used) return 0;
+    fresh = !seen[i];
+    seen[i] = 1;
+    return fresh;
+}
+
 CvmError cvm_touch_rows(const Cvm *v, CvmTouch *t, const CvmRegs *rows, size_t n)
 {
-    CvmAddr at[3];
+    const Segment *s;
     const CvmInsn *d;
+    unsigned char *seen;
     CvmInsn other;
+    CvmAddr a;
     CvmValue x;
-    size_t i;
+    size_t op0;
     int k;
+    s = v->segments+1;
+    seen = t->seen + (s->data - v->segments[0].data);
     for (; n--; ++rows) {
-        if (!rows->pc.seg && rows->pc.off < v->program->count)
-            d = &v->program->plan[rows->pc.off].insn;
+        a = rows->pc;
+        if (!a.seg && a.off < v->program->count)
+            d = &v->program->plan[a.off].insn;
         else {
-            x = cvm_read(v,rows->pc);
+            x = cvm_read(v,a);
             if (x.kind != CVM_FELT ||
                 !cvm_decode(&other,x.as.f.limb[0],x.as.f.limb[1])) return CVM_INSTRUCTION;
             d = &other;
-            mark(v,t,rows->pc);
+            mark(v,t,a);
         }
-        TRY(cvm_operands_at(v,rows,d,at));
-        for (i = 0; i < 3; ++i) mark(v,t,at[i]);
+        op0 = (d->op0_fp ? rows->fp : rows->ap) + (size_t)d->op0;
+        t->count[1] += mark_stack(s,seen,(d->dst_fp ? rows->fp : rows->ap) + (size_t)d->dst);
+        t->count[1] += mark_stack(s,seen,op0);
+        if (d->source > 1)
+            t->count[1] += mark_stack(s,seen,(d->source == 2 ? rows->fp : rows->ap) +
+                                      (size_t)d->op1);
+        else {
+            if (!d->source) {
+                if (op0 >= s->used || s->data[op0].kind != CVM_PTR) return CVM_OPERAND;
+                a = s->data[op0].as.p;
+            }
+            a.off += (size_t)d->op1;
+            if (a.seg) mark(v,t,a);
+        }
         if (d->ext == 1 || d->ext == 2) {
             /* Blake writes eight words where [ap] points. */
-            at[0].seg = 1;
-            at[0].off = rows->ap;
-            x = cvm_read(v,at[0]);
+            a.seg = 1;
+            a.off = rows->ap;
+            x = cvm_read(v,a);
             if (x.kind != CVM_PTR) return CVM_OPERAND;
             for (k = 0; k < 8; ++k, ++x.as.p.off) mark(v,t,x.as.p);
         }
