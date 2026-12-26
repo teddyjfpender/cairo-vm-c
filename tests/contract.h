@@ -18,6 +18,8 @@ typedef struct {
     size_t cursor;              /* next free cell of the syscall segment */
     size_t gas;                 /* cell with the counter, 0 before a syscall */
     int ports;                  /* builtins of the entry point */
+    size_t trailers[96];        /* words that place() fills in */
+    size_t trailer_count;
 } Script;
 
 Felt num(CvmWord n);
@@ -35,6 +37,11 @@ void store_at(Script *s, size_t i);
 void load_from(Script *s, size_t i);
 void push(Script *s, Felt x);
 void counter(Script *s);
+/* [ap-1] = pointer to the builtin prices, found as compiled code finds it: a
+ * call gives the pc, and the pointer lies behind the return that Starknet adds
+ * after the last instruction. Then load the price at off through it. */
+void price_pointer(Script *s);
+void load_price(Script *s, CvmWord off);
 
 /* Begin the packet of a syscall. */
 void ask(Script *s, const char *name);
@@ -87,7 +94,7 @@ typedef struct {
 void open_world(World *w, const CvmLimits *limits);
 void close_world(World *w);
 /* Compile s as class 100+i and put contract 1+i there. */
-void place(World *w, int i, const Script *s);
+void place(World *w, int i, Script *s);
 /* Call contract 1+i. */
 CvmStatus run(World *w, int i, Felt selector);
 /* Print what is needed to understand a failed expectation. */

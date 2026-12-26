@@ -28,20 +28,6 @@ static void open_way(World *w, int way)
 enum { LOAD, WRITE, HINT, STATE, MESSAGE, OUTPUT, EVENT, SHA, JUMP, TOUCHES };
 #define OFFSETS 9               /* seven prices and two cells after them */
 
-static size_t trailers[TOUCHES*OFFSETS];
-
-/* [ap-1] = pointer to the prices, found as compiled code finds it: a call gives
- * the pc, and the pointer lies behind the return that Starknet adds after the
- * last instruction. */
-static void price_pointer(size_t k)
-{
-    op(&script,0x1104800180018000UL); op(&script,4);    /* call the load */
-    op(&script,0x010780017fff7fffUL); op(&script,4);    /* jump over it */
-    trailers[k] = script.n;
-    op(&script,0);                                      /* filled in at the end */
-    op(&script,0x208b7fff7fff7ffeUL);
-}
-
 static CvmWord selector_of(int how, CvmWord off) { return 1+(CvmWord)how*OFFSETS+off; }
 
 /* The program touches the price at off. LOAD also returns it. */
@@ -50,11 +36,11 @@ static void touch(int how, CvmWord off)
     CvmHint *h;
     CvmWord high;
     entry(&script,CVM_EXTERNAL,num(selector_of(how,off)));
-    price_pointer((size_t)how*OFFSETS+off);
+    if (how == LOAD) load_price(&script,off);
+    else price_pointer(&script);
     high = off << 32;
     switch (how) {
     case LOAD:
-        op(&script,0x480080007fff8000UL+high);          /* [ap] = [[ap-1]+off] */
         op(&script,0x480a7ffa7fff8000UL);
         op(&script,0x480a7ffb7fff8000UL);
         push(&script,num(0));
@@ -123,13 +109,9 @@ static void touch(int how, CvmWord off)
 static void price_programs(World *w)
 {
     CvmWord off;
-    size_t i;
     int how;
     memset(&script,0,sizeof script);
     for (how = 0; how < TOUCHES; ++how) for (off = 0; off < OFFSETS; ++off) touch(how,off);
-    for (i = 0; i < COUNT(trailers); ++i)
-        script.code[trailers[i]] = num(0x480080007fff8000UL+
-            ((CvmWord)(script.n+1-(trailers[i]-2)) << 32));
     place(w,0,&script);
 }
 

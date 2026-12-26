@@ -80,6 +80,22 @@ void counter(Script *s)
     else op(s,0x480a7ffa7fff8000UL);
 }
 
+void price_pointer(Script *s)
+{
+    op(s,0x1104800180018000UL); op(s,4);        /* call the load */
+    op(s,0x010780017fff7fffUL); op(s,4);        /* jump over it */
+    assert(s->trailer_count < sizeof s->trailers/sizeof *s->trailers);
+    s->trailers[s->trailer_count++] = s->n;
+    op(s,0);
+    op(s,0x208b7fff7fff7ffeUL);
+}
+
+void load_price(Script *s, CvmWord off)
+{
+    price_pointer(s);
+    op(s,0x480080007fff8000UL+(off << 32));     /* [ap] = [[ap-1]+off] */
+}
+
 void ask(Script *s, const char *name)
 {
     put(s,text(name));
@@ -299,8 +315,12 @@ void close_world(World *w)
     cvm_engine_destroy(w->engine);
 }
 
-void place(World *w, int i, const Script *s)
+void place(World *w, int i, Script *s)
 {
+    size_t k;
+    for (k = 0; k < s->trailer_count; ++k)
+        s->code[s->trailers[k]] = num(0x480080007fff8000UL+
+            ((CvmWord)(s->n+1-(s->trailers[k]-2)) << 32));
     assert(!cvm_class_compile(w->engine,s->code,s->n,s->hints,s->hint_count,
                               s->entries,s->entry_count,w->classes+i));
     w->placed[i] = i;

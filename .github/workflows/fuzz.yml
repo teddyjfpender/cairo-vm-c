@@ -1,0 +1,78 @@
+name: fuzz
+# Each pull request: about five minutes, from the inputs in fuzz/corpus.
+# Each night: two hours in all, from everything found before.
+on:
+  pull_request:
+  schedule:
+    - cron: '17 2 * * *'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+env:
+  CLANG: clang-18
+  RUST: 1.97.1
+defaults:
+  run:
+    shell: bash
+jobs:
+  fuzz:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        # night is the number of seconds for each target in the long run.
+        include:
+          - {name: safety, targets: load class host field dict relocate, night: 1500}
+          - {name: safety-wide, flags: --wide, targets: load class host field dict relocate, night: 1500}
+          - {name: diff, targets: diff, workers: 4, night: 1700}
+          - {name: diff-wide, flags: --wide, targets: diff, workers: 4, night: 1700}
+          - {name: memory, flags: --memory, targets: load class host field dict relocate, night: 700}
+    steps:
+      - uses: actions/checkout@v4
+      - if: startsWith(matrix.name, 'diff')
+        run: |
+          rustup toolchain install $RUST --profile minimal
+          rustup default $RUST
+      - if: startsWith(matrix.name, 'diff')
+        uses: actions/cache@v4
+        with:
+          path: build/fuzz/peer
+          key: peer-${{ env.RUST }}-${{ hashFiles('fuzz/peer/**') }}
+      - if: github.event_name != 'pull_request'
+        uses: actions/cache/restore@v4
+        with:
+          path: build/fuzz/corpus
+          key: corpus-${{ matrix.name }}-${{ github.run_id }}
+          restore-keys: corpus-${{ matrix.name }}-
+      - name: Drop inputs that reach nothing new (Sundays)
+        if: github.event_name != 'pull_request'
+        run: |
+          if [ "$(date +%u)" = 7 ]; then
+            python3 fuzz/run.py ${{ matrix.flags }} --jobs 4 --minimise ${{ matrix.targets }}
+          fi
+      - name: Fuzz
+        run: >
+          python3 fuzz/run.py ${{ matrix.flags }} --jobs 4 --workers ${{ matrix.workers || 1 }}
+          --seconds ${{ github.event_name == 'pull_request' && 200 || matrix.night }}
+          ${{ github.event_name != 'pull_request' && '--share' || '' }} ${{ matrix.targets }}
+      - if: always() && github.event_name != 'pull_request'
+        uses: actions/cache/save@v4
+        with:
+          path: build/fuzz/corpus
+          key: corpus-${{ matrix.name }}-${{ github.run_id }}
+      # Only inputs that break the C VM by itself. run.py keeps all others back.
+      - if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: found-${{ matrix.name }}
+          path: build/fuzz/found
+          if-no-files-found: ignore
+      - name: Report coverage
+        if: matrix.name == 'safety' || matrix.name == 'diff'
+        env:
+          LLVM: /usr/lib/llvm-18/bin/
+        run: python3 fuzz/run.py --jobs 4 --coverage ${{ matrix.targets }} | tee -a "$GITHUB_STEP_SUMMARY"
