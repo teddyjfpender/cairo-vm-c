@@ -1,8 +1,9 @@
 #ifndef CVM_WORKER_H
 #define CVM_WORKER_H
 /* What the files of the embedding interface share. engine.c makes engines,
- * classes and workers, state.c keeps the state changes and asks the host,
- * call.c runs calls and syscall.c answers their packets. */
+ * classes and workers, rules.c and info.c check what the caller gives, state.c
+ * keeps the state changes and asks the host, call.c runs calls and syscall.c
+ * answers their packets. */
 #include "engine.h"
 #include "slot.h"
 #include "touch.h"
@@ -11,6 +12,7 @@
 #define CVM_DEPTHS 256
 /* Builtins that a contract can have at once. */
 #define CVM_CONTRACT_BUILTINS 9
+#define CVM_PRICES (sizeof(CvmBuiltinPrices)/sizeof(CvmWord))
 
 struct CvmEngine {
     CvmPedersenTable *pedersen;
@@ -91,6 +93,9 @@ typedef struct {
     int sys;                    /* CvmSys being answered, or -1 */
 } Frame;
 
+/* The segment with the builtin prices comes right before the syscalls. */
+#define PRICES(f) ((f)->system.seg-1)
+
 /* What a syscall or the host asks call.c to run. */
 typedef struct {
     CvmWord kind, via;
@@ -104,10 +109,35 @@ typedef struct {
 
 /* ---- engine.c ---- */
 int cvm_same(const Felt *a, const Felt *b);
+int cvm_zero(const Felt *x);
 /* A short string as Cairo packs it, at most 31 characters. */
 void cvm_text(Felt *out, const char *s);
 /* The machine for a depth, made on first use. NULL if memory runs out. */
 Machine *cvm_machine(CvmWorker *w, const CvmProgram *p, size_t depth);
+
+/* ---- rules.c ---- */
+/* What keeps a request from running: the name of a field, or NULL. If a price
+ * is at fault, *sys is its syscall, else CVM_SYS_COUNT. */
+const char *cvm_rules_fault(const CvmRules *r, size_t *sys);
+const char *cvm_request_fault(const CvmRequest *r, const CvmEngine *e);
+const char *cvm_code_fault(const CvmCode *code, const CvmEngine *e);
+/* Fill the price segment. A price that the rules lack stays an empty cell. */
+void cvm_prices_write(CvmValue *cells, const CvmRules *r);
+/* Is a in the price segment, where the rules have no price? */
+int cvm_price_lacks(const Frame *f, CvmAddr a);
+/* Has the program put a value there? */
+int cvm_price_invented(const Frame *f);
+/* After a failure: could the cause be a price that the rules lack? */
+int cvm_price_missed(const Frame *f, const CvmHints *h);
+
+/* ---- info.c ---- */
+/* The field for which a transaction cannot be shown, or NULL. exact: its shape
+ * must also fit its version, which is not so for what one class is shown. */
+const char *cvm_tx_fault(const CvmTxInfo *tx, int exact);
+/* Cells for block, transaction and call, or 0 if they are more than limit. */
+size_t cvm_info_size(const CvmTxInfo *tx, size_t limit);
+void cvm_info_write(CvmValue *cells, long seg, const CvmBlockInfo *block,
+                    const CvmTxInfo *tx, const CvmCall *call);
 
 /* ---- state.c ---- */
 /* Stop the whole request. The first reason wins. Always returns an error. */
@@ -132,9 +162,13 @@ CvmError cvm_add_event(CvmWorker *w, size_t call, const Felt *keys, size_t key_c
                        const Felt *data, size_t data_count);
 CvmError cvm_add_message(CvmWorker *w, size_t call, const Felt *to,
                          const Felt *payload, size_t count);
+/* Before a callback: a value that no answer can have, so that one that writes
+ * nothing is noticed. */
+void cvm_unanswered(Felt *x);
 /* Turn the answer of a callback into an error. none: NONE is an answer. */
-CvmError cvm_answer(CvmWorker *w, int code, int none);
-int cvm_tx_valid(const CvmTxInfo *tx);
+CvmError cvm_answer(CvmWorker *w, const char *name, int code, int none);
+/* Stop because of this callback. */
+CvmError cvm_blame(CvmWorker *w, const char *name, CvmReason why);
 
 /* ---- call.c ---- */
 /* Run a call below f, or the outermost one if f is NULL. CVM_OK means that
@@ -147,6 +181,8 @@ CvmError cvm_count_steps(Frame *f);
 
 /* ---- syscall.c ---- */
 void cvm_syscall_names(Felt names[CVM_SYS_COUNT]);
+/* Does it have items with a price of their own? */
+int cvm_syscall_items(size_t sys);
 CvmError cvm_answer_syscall(void *frame, Cvm *v, CvmAddr at);
 
 /* ---- sha2.c ---- */

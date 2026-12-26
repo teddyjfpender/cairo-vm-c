@@ -13,7 +13,7 @@ typedef struct {
     size_t n;
     CvmHint hints[256];
     size_t hint_count;
-    CvmEntry entries[64];
+    CvmEntry entries[96];
     size_t entry_count;
     size_t cursor;              /* next free cell of the syscall segment */
     size_t gas;                 /* cell with the counter, 0 before a syscall */
@@ -69,12 +69,18 @@ typedef struct {
     const CvmTxInfo *tx[PLACES];
     int placed[PLACES];         /* class of the contract at address 1+i, or -1 */
     CvmCallbacks host;
+    CvmBlockInfo block;         /* the call has these two, tests change them */
+    CvmTxInfo info;
     CvmRequest call;
     CvmReceipt r;
     int code;                   /* what every callback answers */
     size_t asked[8];            /* questions, in the order of CvmCallbacks */
     Felt pool[16];              /* arguments 0 to 15 */
     size_t witnesses;
+    size_t infos;               /* answers to GetExecutionInfo, all checked */
+    CvmTxInfo meta[8];          /* what each MetaTxV0 should show, in order */
+    Felt signatures[8][16];
+    size_t metas;
     int (*look)(void *world, const CvmWitness *seen);
 } World;
 

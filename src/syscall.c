@@ -1,6 +1,6 @@
 /* Syscalls: read a packet, charge for it, act and write the answer. */
 #include <string.h>
-#include "worker.h"
+#include "info.h"
 
 #define RATE 17                 /* words in one round of Keccak */
 
@@ -8,7 +8,7 @@
  * z: the storage domain, zero. h: half of a 256-bit number. b: 0 or 1.
  * n: 64-bit number. p: a pointer. k: two pointers. s: a span of felts, copied
  * for the receipt. A capital S has the items that the price counts. */
-static const struct { const char *name, *layout; } table[CVM_SYS_COUNT] = {
+static const struct { const char *name, *layout; } table[] = {
     {"CallContract", "afs"},
     {"Deploy", "ffSb"},
     {"EmitEvent", "ss"},
@@ -35,6 +35,7 @@ static const struct { const char *name, *layout; } table[CVM_SYS_COUNT] = {
     {"StorageRead", "za"},
     {"StorageWrite", "zaf"}
 };
+ENSURE(every_syscall_has_a_layout,sizeof table/sizeof *table == CVM_SYS_COUNT);
 
 /* sn_keccak("__execute__") */
 static const Felt execute = {{
@@ -63,6 +64,8 @@ void cvm_syscall_names(Felt names[CVM_SYS_COUNT])
     int i;
     for (i = 0; i < CVM_SYS_COUNT; ++i) cvm_text(names+i,table[i].name);
 }
+
+int cvm_syscall_items(size_t sys) { return strpbrk(table[sys].layout,"Sk") != NULL; }
 
 static CvmError malformed(Frame *f)
 {
@@ -141,15 +144,20 @@ static CvmError fail(Frame *f, Answer *a, const char *why)
 }
 
 /* The cells between two pointers, checked to exist. Not their kinds. */
-static int cells(const Frame *f, const CvmValue *x, const CvmValue **data, size_t *n)
+static int cells(Frame *f, const CvmValue *x, const CvmValue **data, size_t *n)
 {
     const Segment *s;
-    CvmAddr a, b;
+    CvmAddr a, b, i;
     if (x[0].kind != CVM_PTR || x[1].kind != CVM_PTR) return 0;
     a = x[0].as.p;
     b = x[1].as.p;
     if ((size_t)a.seg >= f->vm->count || a.seg != b.seg || a.off > b.off) return 0;
     *n = b.off-a.off;
+    if (a.seg == PRICES(f))
+        for (i = a; i.off < b.off; ++i.off) if (cvm_price_lacks(f,i)) {
+            (void)cvm_stop(f->w,CVM_WHY_PRICE,CVM_MISSING);
+            return 0;
+        }
     s = f->vm->segments+a.seg;
     if (b.off > s->used) return 0;
     if (a.seg) *data = s->data+a.off;
@@ -159,7 +167,7 @@ static int cells(const Frame *f, const CvmValue *x, const CvmValue **data, size_
 }
 
 /* Exactly n numbers below 2^bits from a pointer on. */
-static int numbers(const Frame *f, const CvmValue *x, CvmWord *out, size_t n, int bits)
+static int numbers(Frame *f, const CvmValue *x, CvmWord *out, size_t n, int bits)
 {
     const CvmValue *data;
     CvmValue ends[2];
@@ -230,7 +238,7 @@ static CvmError parse(Frame *f, const char *layout, Request *r)
 
 static int validating(const Frame *f)
 {
-    return (f->w->request->flags & CVM_VALIDATE) != 0;
+    return f->w->request->mode == CVM_VALIDATE;
 }
 
 /* Run t with all gas that is left and hand its result to the caller. */
@@ -254,7 +262,6 @@ static CvmError nested(Frame *f, Target *t, Answer *a)
 
 static CvmError call_contract(Frame *f, const Request *r, Answer *a)
 {
-    static const Felt none = {{0,0,0,0}};
     const CvmCall *c;
     Target t;
     c = f->w->calls+f->call;
@@ -268,9 +275,9 @@ static CvmError call_contract(Frame *f, const Request *r, Answer *a)
     TRY(cvm_class_at(f->w,&t.contract,&t.class_hash));
     if (validating(f) && !cvm_same(&t.contract,&c->contract))
         return cvm_stop(f->w,CVM_WHY_VALIDATE,CVM_HINT);
-    if ((f->w->request->rules->flags & CVM_NO_DIRECT_EXECUTE) &&
+    if (f->w->request->rules->call_execute == CVM_FORBIDDEN &&
         cvm_same(&t.selector,&execute)) return fail(f,a,"Invalid argument");
-    if (cvm_same(&t.class_hash,&none)) return cvm_stop(f->w,CVM_WHY_NO_CONTRACT,CVM_HINT);
+    if (cvm_zero(&t.class_hash)) return cvm_stop(f->w,CVM_WHY_NO_CONTRACT,CVM_HINT);
     return nested(f,&t,a);
 }
 
@@ -292,7 +299,6 @@ static CvmError library_call(Frame *f, const Request *r, Answer *a)
 
 static CvmError deploy(Frame *f, const Request *r, Answer *a)
 {
-    static const Felt none = {{0,0,0,0}};
     const CvmCallbacks *host;
     const CvmCode *code;
     CvmDeploy d;
@@ -301,7 +307,7 @@ static CvmError deploy(Frame *f, const Request *r, Answer *a)
     CvmWorker *w;
     w = f->w;
     host = w->host;
-    if (validating(f) && (w->request->rules->flags & CVM_NO_VALIDATE_DEPLOY))
+    if (validating(f) && w->request->rules->validate_deploy == CVM_FORBIDDEN)
         return cvm_stop(w,CVM_WHY_VALIDATE,CVM_HINT);
     memset(&d,0,sizeof d);
     memset(&t,0,sizeof t);
@@ -312,12 +318,15 @@ static CvmError deploy(Frame *f, const Request *r, Answer *a)
     d.salt = r->x[1].as.f;
     d.args = t.args = r->data[0];
     d.count = t.count = r->count[0];
-    if (!host || !host->deploy_address) return cvm_stop(w,CVM_WHY_NO_CALLBACK,CVM_HINT);
-    TRY(cvm_answer(w,host->deploy_address(host->context,&d,&t.contract),0));
-    if (!felt_valid(&t.contract) || t.contract.limb[3] >> 59)
-        return cvm_stop(w,CVM_WHY_HOST_FAIL,CVM_HINT);
+    if (!host || !host->deploy_address)
+        return cvm_blame(w,"host.deploy_address",CVM_WHY_NO_CALLBACK);
+    cvm_unanswered(&t.contract);
+    TRY(cvm_answer(w,"host.deploy_address",
+                   host->deploy_address(host->context,&d,&t.contract),0));
+    if (cvm_zero(&t.contract) || t.contract.limb[3] >> 59)
+        return cvm_blame(w,"host.deploy_address",CVM_WHY_HOST_FAIL);
     TRY(cvm_class_at(w,&t.contract,&old));
-    if (!cvm_same(&old,&none)) return cvm_stop(w,CVM_WHY_ADDRESS_TAKEN,CVM_HINT);
+    if (!cvm_zero(&old)) return cvm_stop(w,CVM_WHY_ADDRESS_TAKEN,CVM_HINT);
     TRY(cvm_code_of(w,&t.class_hash,&code));
     TRY(cvm_set_class(w,f->call,CVM_ACCESS_DEPLOY,&t.contract,&t.class_hash));
     add_felt(a,&t.contract);
@@ -326,7 +335,6 @@ static CvmError deploy(Frame *f, const Request *r, Answer *a)
 
 static CvmError meta_tx(Frame *f, const Request *r, Answer *a)
 {
-    static const Felt none = {{0,0,0,0}};
     const CvmCallbacks *host;
     CvmTxInfo info;
     CvmMetaTx m;
@@ -336,7 +344,7 @@ static CvmError meta_tx(Frame *f, const Request *r, Answer *a)
     host = w->host;
     if (validating(f)) return cvm_stop(w,CVM_WHY_VALIDATE,CVM_HINT);
     if (!cvm_same(&r->x[1].as.f,&execute)) return fail(f,a,"Invalid argument");
-    if (!host || !host->meta_tx) return cvm_stop(w,CVM_WHY_NO_CALLBACK,CVM_HINT);
+    if (!host || !host->meta_tx) return cvm_blame(w,"host.meta_tx",CVM_WHY_NO_CALLBACK);
     memset(&m,0,sizeof m);
     memset(&t,0,sizeof t);
     memset(&info,0,sizeof info);
@@ -347,15 +355,15 @@ static CvmError meta_tx(Frame *f, const Request *r, Answer *a)
     m.signature = r->data[1];
     m.signature_count = r->count[1];
     /* Version zero, or its form for a simulation: 2^128. */
-    if (f->tx) {
-        info.version.limb[2] = f->tx->version.limb[2] & 1;
-        info.chain_id = f->tx->chain_id;
-    }
+    info.version.limb[2] = f->tx->version.limb[2];
+    info.chain_id = f->tx->chain_id;
     info.account = m.contract;
     info.signature = m.signature;
     info.signature_count = m.signature_count;
-    TRY(cvm_answer(w,host->meta_tx(host->context,&m,&info),0));
-    if (!cvm_tx_valid(&info)) return cvm_stop(w,CVM_WHY_HOST_FAIL,CVM_HINT);
+    cvm_unanswered(&info.hash);
+    TRY(cvm_answer(w,"host.meta_tx",host->meta_tx(host->context,&m,&info),0));
+    if (cvm_tx_fault(&info,1) || info.version.limb[0])
+        return cvm_blame(w,"host.meta_tx",CVM_WHY_HOST_FAIL);
     t.kind = CVM_EXTERNAL;
     t.contract = m.contract;
     t.selector = m.selector;
@@ -363,139 +371,63 @@ static CvmError meta_tx(Frame *f, const Request *r, Answer *a)
     t.count = m.count;
     t.tx = &info;
     TRY(cvm_class_at(w,&t.contract,&t.class_hash));
-    if (cvm_same(&t.class_hash,&none)) return cvm_stop(w,CVM_WHY_NO_CONTRACT,CVM_HINT);
+    if (cvm_zero(&t.class_hash)) return cvm_stop(w,CVM_WHY_NO_CONTRACT,CVM_HINT);
     return nested(f,&t,a);
 }
 
 /* ---- Information ------------------------------------------------------- */
 
-static void put(Segment *s, const Felt *x)
+/* While validating, a contract must not learn the exact block. */
+static CvmBlockInfo shown_block(const Frame *f)
 {
-    s->data[s->used].kind = CVM_FELT;
-    s->data[s->used++].as.f = *x;
+    const CvmRules *rules;
+    CvmBlockInfo b;
+    b = *f->w->request->block;
+    if (!validating(f)) return b;
+    rules = f->w->request->rules;
+    b.number -= b.number%rules->validate_block_unit;
+    b.timestamp -= b.timestamp%rules->validate_time_unit;
+    memset(&b.sequencer,0,sizeof b.sequencer);
+    return b;
 }
 
-static void put_word(Segment *s, CvmWord n)
-{
-    Felt x = {{0,0,0,0}};
-    x.limb[0] = n;
-    put(s,&x);
-}
-
-static void put_pointer(Segment *s, size_t seg, size_t off)
-{
-    s->data[s->used].kind = CVM_PTR;
-    s->data[s->used].as.p.seg = (long)seg;
-    s->data[s->used++].as.p.off = off;
-}
-
-/* Copy an array and leave its span at *slot. NULL stays two zeros. */
-static void put_array(Segment *s, size_t seg, const Felt *data, size_t n, CvmValue *slot)
-{
-    size_t i;
-    slot[0].kind = slot[1].kind = data ? CVM_PTR : CVM_FELT;
-    if (!data) return;
-    slot[0].as.p.seg = slot[1].as.p.seg = (long)seg;
-    slot[0].as.p.off = s->used;
-    for (i = 0; i < n; ++i) put(s,data+i);
-    slot[1].as.p.off = s->used;
-}
-
-/* One read-only segment holds everything: block, arrays, transaction, and the
- * struct with pointers to them. */
+/* One read-only segment holds everything. It is complete before the contract
+ * gets the pointer. */
 static CvmError execution_info(Frame *f, Answer *a)
 {
-    static const CvmTxInfo zeros;
-    const CvmBlockInfo *block;
-    const CvmRules *rules;
-    const CvmTxInfo *tx;
-    const CvmCall *c;
+    CvmBlockInfo block;
     Segment *s;
-    CvmValue spans[5][2];
-    size_t i, n, seg = 0, limit;
-    if (f->info) {
-        add_pointer(a,f->info,f->vm->segments[f->info].used-5);
-        return CVM_OK;
+    size_t n;
+    if (!f->info) {
+        n = cvm_info_size(f->tx,f->w->limits.cells);
+        if (!n) return cvm_stop(f->w,CVM_WHY_LIMIT,CVM_LIMIT);
+        TRY(segment(f,n,&f->info));
+        s = f->vm->segments+f->info;
+        block = shown_block(f);
+        cvm_info_write(s->data,(long)f->info,&block,f->tx,f->w->calls+f->call);
+        s->used = s->cap = n;
+        f->machine->touch.whole[f->info] = 1;
     }
-    c = f->w->calls+f->call;
-    rules = f->w->request->rules;
-    block = f->w->request->block;
-    tx = f->tx ? f->tx : &zeros;
-    limit = f->w->limits.cells;
-    if (tx->signature_count > limit || tx->bound_count > limit || tx->paymaster_count > limit ||
-        tx->deployment_count > limit || tx->proof_fact_count > limit)
-        return cvm_stop(f->w,CVM_WHY_LIMIT,CVM_LIMIT);
-    n = 3+tx->signature_count+3*tx->bound_count+tx->paymaster_count+
-        tx->deployment_count+tx->proof_fact_count;
-    TRY(segment(f,n+19+5,&seg));
-    s = f->vm->segments+seg;
-    memset(spans,0,sizeof spans);
-    if (!block) for (i = 0; i < 3; ++i) put_word(s,0);
-    else if (!validating(f)) {
-        put_word(s,block->number);
-        put_word(s,block->timestamp);
-        put(s,&block->sequencer);
-    } else {
-        put_word(s,block->number-(rules->validate_block_unit ?
-                                  block->number%rules->validate_block_unit : 0));
-        put_word(s,block->timestamp-(rules->validate_time_unit ?
-                                     block->timestamp%rules->validate_time_unit : 0));
-        put_word(s,0);
-    }
-    put_array(s,seg,tx->signature,tx->signature_count,spans[0]);
-    spans[1][0].kind = spans[1][1].kind = tx->bounds ? CVM_PTR : CVM_FELT;
-    if (tx->bounds) {
-        spans[1][0].as.p.seg = spans[1][1].as.p.seg = (long)seg;
-        spans[1][0].as.p.off = s->used;
-        for (i = 0; i < tx->bound_count; ++i) {
-            put(s,&tx->bounds[i].resource);
-            put(s,&tx->bounds[i].max_amount);
-            put(s,&tx->bounds[i].max_price);
-        }
-        spans[1][1].as.p.off = s->used;
-    }
-    put_array(s,seg,tx->paymaster,tx->paymaster_count,spans[2]);
-    put_array(s,seg,tx->deployment,tx->deployment_count,spans[3]);
-    put_array(s,seg,tx->proof_facts,tx->proof_fact_count,spans[4]);
-    n = s->used;
-    put(s,&tx->version);
-    put(s,&tx->account);
-    put(s,&tx->max_fee);
-    s->data[s->used++] = spans[0][0];
-    s->data[s->used++] = spans[0][1];
-    put(s,&tx->hash);
-    put(s,&tx->chain_id);
-    put(s,&tx->nonce);
-    s->data[s->used++] = spans[1][0];
-    s->data[s->used++] = spans[1][1];
-    put(s,&tx->tip);
-    s->data[s->used++] = spans[2][0];
-    s->data[s->used++] = spans[2][1];
-    put(s,&tx->nonce_da_mode);
-    put(s,&tx->fee_da_mode);
-    s->data[s->used++] = spans[3][0];
-    s->data[s->used++] = spans[3][1];
-    s->data[s->used++] = spans[4][0];
-    s->data[s->used++] = spans[4][1];
-    put_pointer(s,seg,0);
-    put_pointer(s,seg,n);
-    put(s,&c->caller);
-    put(s,&c->contract);
-    put(s,&c->selector);
-    s->cap = s->used;
-    f->machine->touch.whole[seg] = 1;
-    f->info = seg;
-    add_pointer(a,seg,s->used-5);
+    add_pointer(a,f->info,CVM_INFO_AT);
+    return CVM_OK;
+}
+
+/* Has the caller given what this syscall shows to the contract? */
+static CvmError given(Frame *f)
+{
+    if (!f->w->request->block && (f->sys == CVM_SYS_GET_EXECUTION_INFO ||
+                                  f->sys == CVM_SYS_GET_BLOCK_HASH))
+        return cvm_blame(f->w,"block",CVM_WHY_NO_BLOCK);
+    if (!f->tx && (f->sys == CVM_SYS_GET_EXECUTION_INFO || f->sys == CVM_SYS_META_TX_V0))
+        return cvm_blame(f->w,"tx",CVM_WHY_NO_TX);
     return CVM_OK;
 }
 
 static CvmError block_hash(Frame *f, CvmWord number, Answer *a)
 {
-    const CvmBlockInfo *block;
     CvmWord now, lag;
     Felt hash;
-    block = f->w->request->block;
-    now = block ? block->number : 0;
+    now = f->w->request->block->number;
     lag = f->w->request->rules->block_hash_lag;
     if (now < lag || number > now-lag) {
         if (validating(f)) return cvm_stop(f->w,CVM_WHY_VALIDATE,CVM_HINT);
@@ -539,6 +471,7 @@ static CvmError sha(Frame *f, const Request *r, int wide, Answer *a)
 {
     CvmWord state[8], block[16];
     Segment *s;
+    CvmValue x;
     int i, bits;
     bits = wide ? 64 : 32;
     if (!numbers(f,r->x+1,block,16,bits) || !numbers(f,r->x,state,8,bits)) return malformed(f);
@@ -548,7 +481,12 @@ static CvmError sha(Frame *f, const Request *r, int wide, Answer *a)
     s = f->vm->segments+f->sha[wide];
     if (s->cap-s->used < 8) return cvm_stop(f->w,CVM_WHY_LIMIT,CVM_LIMIT);
     add_pointer(a,f->sha[wide],s->used);
-    for (i = 0; i < 8; ++i) put_word(s,state[i]);
+    memset(&x,0,sizeof x);
+    x.kind = CVM_FELT;
+    for (i = 0; i < 8; ++i) {
+        x.as.f.limb[0] = state[i];
+        s->data[s->used++] = x;
+    }
     return CVM_OK;
 }
 
@@ -644,16 +582,17 @@ static CvmError secp(Frame *f, const Request *r, Answer *a)
     }
     if (any) {
         host = f->w->host;
-        if (!host || !host->secp) return cvm_stop(f->w,CVM_WHY_NO_CALLBACK,CVM_HINT);
+        if (!host || !host->secp) return cvm_blame(f->w,"host.secp",CVM_WHY_NO_CALLBACK);
+        memset(&out,0xff,sizeof out);   /* no answer yet */
         code = host->secp(host->context,&q,&out);
-        TRY(cvm_answer(f->w,code,optional));
+        TRY(cvm_answer(f->w,"host.secp",code,optional));
         if (code == CVM_HOST_NONE) {
             add_half(a,1,0);
             add_half(a,0,0);
             return CVM_OK;
         }
         if (!below(&out.x,primes+q.curve) || !below(&out.y,primes+q.curve))
-            return cvm_stop(f->w,CVM_WHY_HOST_FAIL,CVM_HINT);
+            return cvm_blame(f->w,"host.secp",CVM_WHY_HOST_FAIL);
     }
     if (optional) add_half(a,0,0);
     return add_point(f,q.curve,&out,a);
@@ -678,7 +617,8 @@ static CvmError act(Frame *f, const Request *r, CvmWord item, CvmUsage *usage, A
     CvmWorker *w;
     w = f->w;
     x = &r->x[0].as.f;
-    switch (f->sys) {
+    /* No default: the compiler names a syscall that is not listed. */
+    switch ((CvmSys)f->sys) {
     case CVM_SYS_STORAGE_READ:
         TRY(cvm_storage_read(w,f->call,&r->x[1].as.f,&value));
         add_felt(a,&value);
@@ -701,14 +641,20 @@ static CvmError act(Frame *f, const Request *r, CvmWord item, CvmUsage *usage, A
         return cvm_log_access(w,f->call,CVM_ACCESS_CLASS_HASH,x,NULL,&value);
     case CVM_SYS_GET_BLOCK_HASH: return block_hash(f,x->limb[0],a);
     case CVM_SYS_SEND_MESSAGE_TO_L1:
-        if (!(w->request->rules->flags & CVM_L1_ADDRESS_ANY_FELT) &&
+        if (w->request->rules->any_l1_address == CVM_FORBIDDEN &&
             (x->limb[3] || x->limb[2] >> 32)) return malformed(f);
         return cvm_add_message(w,f->call,x,r->data[0],r->count[0]);
     case CVM_SYS_KECCAK: return keccak(f,r,item,usage,a);
     case CVM_SYS_SHA256_PROCESS_BLOCK: return sha(f,r,0,a);
     case CVM_SYS_SHA512_PROCESS_BLOCK: return sha(f,r,1,a);
-    default: return secp(f,r,a);
+    case CVM_SYS_SECP256K1_ADD: case CVM_SYS_SECP256K1_GET_POINT_FROM_X:
+    case CVM_SYS_SECP256K1_GET_XY: case CVM_SYS_SECP256K1_MUL: case CVM_SYS_SECP256K1_NEW:
+    case CVM_SYS_SECP256R1_ADD: case CVM_SYS_SECP256R1_GET_POINT_FROM_X:
+    case CVM_SYS_SECP256R1_GET_XY: case CVM_SYS_SECP256R1_MUL: case CVM_SYS_SECP256R1_NEW:
+        return secp(f,r,a);
+    case CVM_SYS_COUNT: break;
     }
+    return cvm_stop(w,CVM_WHY_SYSCALL,CVM_HINT);
 }
 
 /* Write gas, flag and the rest behind the request. */
@@ -746,7 +692,7 @@ static int select_syscall(const CvmEngine *e, const Felt *x)
 CvmError cvm_answer_syscall(void *frame, Cvm *v, CvmAddr at)
 {
     const CvmRules *rules;
-    const CvmPrice *price;
+    CvmPrice price;
     const CvmValue *x;
     const Segment *s;
     const char *p;
@@ -765,12 +711,12 @@ CvmError cvm_answer_syscall(void *frame, Cvm *v, CvmAddr at)
     x = s->data+at.off;
     if (x->kind != CVM_FELT) return malformed(f);
     f->sys = select_syscall(w->engine,&x->as.f);
-    if (f->sys < 0 || (size_t)f->sys >= rules->syscall_count ||
-        !rules->syscalls[f->sys].base) {
+    if (f->sys < 0 || rules->syscalls[f->sys].base == CVM_NO_PRICE) {
         if (w->status == CVM_RETURNED) w->failure.syscall = x->as.f;
         return cvm_stop(w,CVM_WHY_SYSCALL,CVM_HINT);
     }
-    price = rules->syscalls+f->sys;
+    price = rules->syscalls[f->sys];
+    if (price.item == CVM_NO_PRICE) price.item = 0;
     usage = &w->counts[f->call].syscalls[f->sys];
     if (f->sys != CVM_SYS_KECCAK) ++usage->count;
     p = table[f->sys].layout;
@@ -786,13 +732,14 @@ CvmError cvm_answer_syscall(void *frame, Cvm *v, CvmAddr at)
     a.gas = x[1].as.f.limb[0];
     p = strchr(table[f->sys].layout,'S');
     items = p ? r.count[0] : 0;
-    if (!cvm_pay(&a.gas,price,rules->syscall_prepaid,items)) {
+    if (!cvm_pay(&a.gas,&price,rules->syscall_prepaid,items)) {
         w->word_count = words;
         TRY(fail(f,&a,"Out of gas"));
     } else {
+        TRY(given(f));
         usage->items += items;
         if (w->calls[f->call].metering == CVM_BY_GAS) w->gas_left = a.gas;
-        TRY(act(f,&r,price->item,usage,&a));
+        TRY(act(f,&r,price.item,usage,&a));
     }
     f->sys = -1;
     return respond(f,&a);

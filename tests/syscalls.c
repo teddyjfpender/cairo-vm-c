@@ -131,7 +131,7 @@ static int see(void *world, const CvmWitness *s)
     assert(!window_holes(s->memory,first,s->steps,readonly,wholes+2,&holes));
     assert(c->own.steps == s->steps);
     assert(c->own.holes == (w->call.flags & CVM_COUNT_HOLES || c->metering == CVM_BY_STEPS ?
-                            holes : 0));
+                            holes : CVM_NOT_COUNTED));
     for (i = 0; i < n; ++i) {
         used = cvm_size(s->memory,(long)i+2)-(e->builtins[i] == CVM_ARENA ? 3 : 0);
         /* An instance that has its inputs counts, with or without outputs. */
@@ -215,25 +215,40 @@ static void fill_arguments(void)
     for (i = 0; i < 16; ++i) arguments[SMALL+i] = num(i);
 }
 
-static void every_syscall(void)
+/* Another prime for each price: a price that src/ knew by itself would show. */
+static const CvmPrice prime_syscalls[] = {
+    {20011,0}, {20021,307}, {20023,0}, {20029,0}, {20047,0},
+    {20051,0}, {20063,311}, {20071,0}, {20089,313}, {20101,0},
+    {20107,0}, {20113,0}, {20117,0}, {20123,0}, {20129,0},
+    {20143,0}, {20147,0}, {20149,0}, {20161,0}, {20173,0},
+    {20177,317}, {20183,0}, {20201,0}, {20219,0}, {20231,0}
+};
+
+static void every_syscall(int prime)
 {
     World w;
-    CvmBlockInfo block;
     const Case *c;
     const CvmResources *r;
-    CvmWord price, before, selector;
+    CvmWord price, before, selector, entry_price, prepaid;
+    CvmRules rules;
     const char *p;
     size_t i, j, k, at, refused, points;
     CvmWord paid;
-    int late[64], used[CVM_SYS_COUNT] = {0};
+    int late[64], used[CVM_SYS_COUNT] = {0}, new_point;
     open_world(&w,NULL);
-    memset(&block,0,sizeof block);
-    block.number = 1000;
-    w.call.block = &block;
     w.call.args = arguments;
     w.call.count = ARGUMENTS;
     w.call.flags = CVM_COUNT_HOLES;
     w.look = see;
+    entry_price = ENTRY;
+    prepaid = PREPAID;
+    if (prime) {
+        rules = starknet_0_14_4;
+        rules.syscalls = prime_syscalls;
+        rules.syscall_prepaid = prepaid = 9973;
+        rules.entry = entry_price = 10007;
+        w.call.rules = &rules;
+    }
     refused = 0;
     for (i = 0; i < sizeof cases/sizeof *cases; ++i) {
         c = cases+i;
@@ -249,9 +264,12 @@ static void every_syscall(void)
             }
         place(&w,0,&script);
         w.call.code.image = w.classes[0];
-        before = ENTRY+(CvmWord)c->points*
-            ((c->sys >= CVM_SYS_SECP256R1_ADD ? 59830UL : 46950UL)-PREPAID);
-        price = c->price-PREPAID;
+        new_point = c->sys >= CVM_SYS_SECP256R1_ADD ? CVM_SYS_SECP256R1_NEW : CVM_SYS_SECP256K1_NEW;
+        price = prime ? prime_syscalls[new_point].base :
+            new_point == CVM_SYS_SECP256R1_NEW ? 59830UL : 46950UL;
+        before = entry_price+(CvmWord)c->points*(price-prepaid);
+        price = (prime ? prime_syscalls[c->sys].base+c->items*prime_syscalls[c->sys].item :
+                 c->price)-prepaid;
         points = (size_t)c->points;
         from = at;
         wholes = 0;
@@ -279,9 +297,10 @@ static void every_syscall(void)
         if (price) {
             w.call.gas = before+price-1;
             assert(run(&w,0,num(2)) == CVM_RETURNED);
-            /* Keccak has paid its base price, which is prepaid in full. */
-            assert(w.r.gas_left == price-1 && w.r.gas_used == before);
-            assert(same(&seen[0].as.f,num(price-1)) && same(&seen[1].as.f,num(1)));
+            /* Keccak has paid its base price, which 0.14.4 has prepaid in full. */
+            paid = prime && c->sys == CVM_SYS_KECCAK ? prime_syscalls[c->sys].base-prepaid : 0;
+            assert(w.r.gas_left == price-1-paid && w.r.gas_used == before+paid);
+            assert(same(&seen[0].as.f,num(price-1-paid)) && same(&seen[1].as.f,num(1)));
             assert(seen[2].kind == CVM_PTR && seen[3].kind == CVM_PTR &&
                    seen[3].as.p.off == seen[2].as.p.off+1);
             assert(!w.r.total.syscalls[c->sys].items && !w.r.access_count && !w.r.message_count);
@@ -361,14 +380,10 @@ static void rules(void)
     static const Cell keys51[] = {FROM(0), FROM(51), FROM(0), FROM(0)};
     static const Cell keys50[] = {FROM(0), FROM(50), FROM(0), FROM(0)};
     World w;
-    CvmBlockInfo block;
     CvmPrice prices[CVM_SYS_COUNT];
     CvmRules mine;
     int i;
     open_world(&w,NULL);
-    memset(&block,0,sizeof block);
-    block.number = 1000;
-    w.call.block = &block;
     w.call.args = arguments;
     w.call.count = ARGUMENTS;
     w.call.flags = CVM_COUNT_HOLES;
@@ -389,7 +404,7 @@ static void rules(void)
     replace(&w);
     assert(run(&w,0,num(1)) == CVM_RETURNED && !strcmp(said,"Block number out of range"));
     assert(!w.asked[3] && w.r.gas_used == ENTRY+810);
-    w.call.flags |= CVM_VALIDATE;
+    w.call.mode = CVM_VALIDATE;
     run(&w,0,num(1));
     assert(is(&w,CVM_ENDED,CVM_WHY_VALIDATE));
     single("GetBlockHash",number,1,1);
@@ -402,7 +417,7 @@ static void rules(void)
     replace(&w);
     run(&w,0,num(1));
     assert(is(&w,CVM_ENDED,CVM_WHY_VALIDATE));
-    w.call.flags = CVM_COUNT_HOLES;
+    w.call.mode = CVM_EXECUTE;
 
     single("Sha256ProcessBlock",past_block,2,1);
     replace(&w);
@@ -433,23 +448,20 @@ static void rules(void)
     replace(&w);
     assert(run(&w,0,num(1)) == CVM_RETURNED && w.r.events->key_count == 50);
     mine = starknet_0_14_4;
-    mine.max_events = 0;
     w.call.rules = &mine;
+    mine.max_event_keys = 49;
     run(&w,0,num(1));
     assert(is(&w,CVM_ENDED,CVM_WHY_EVENT));
-    /* A protocol version without the syscall, by price or by table. */
+    /* A protocol version without the syscall. */
     mine = starknet_0_14_4;
     mine.syscalls = prices;
     memcpy(prices,starknet_syscalls,sizeof prices);
-    prices[CVM_SYS_EMIT_EVENT].base = 0;
+    prices[CVM_SYS_EMIT_EVENT].base = CVM_NO_PRICE;
     run(&w,0,num(1));
     assert(is(&w,CVM_UNSUPPORTED,CVM_WHY_SYSCALL));
     assert(same(&w.r.failure.syscall,text("EmitEvent")));
     prices[CVM_SYS_EMIT_EVENT].base = 12345;
     assert(run(&w,0,num(1)) == CVM_RETURNED && w.r.gas_used == ENTRY+2345);
-    mine.syscall_count = CVM_SYS_EMIT_EVENT;
-    run(&w,0,num(1));
-    assert(is(&w,CVM_UNSUPPORTED,CVM_WHY_SYSCALL));
     w.call.rules = &starknet_0_14_4;
     single("MadeUp",felts,0,0);
     replace(&w);
@@ -516,88 +528,18 @@ static void hashes(void)
     close_world(&w);
 }
 
-/* What contracts read about block, transaction and call. */
-static CvmTxInfo tx;
-static CvmBlockInfo now;
-static CvmWord shown[3];        /* expected number, time and sequencer */
-static size_t info_calls;
-static const CvmTxInfo *expect;
-
-static void check_span(const CvmWitness *s, size_t seg, size_t at, const Felt *data, size_t n)
-{
-    CvmValue a, b, x;
-    size_t i;
-    a = cell_at(s,seg,at);
-    b = cell_at(s,seg,at+1);
-    if (!data) {
-        assert(a.kind == CVM_FELT && b.kind == CVM_FELT &&
-               same(&a.as.f,num(0)) && same(&b.as.f,num(0)));
-        return;
-    }
-    assert(a.kind == CVM_PTR && b.kind == CVM_PTR && a.as.p.seg == b.as.p.seg &&
-           b.as.p.off == a.as.p.off+n);
-    for (i = 0; i < n; ++i) {
-        x = cell_at(s,(size_t)a.as.p.seg,a.as.p.off+i);
-        assert(x.kind == CVM_FELT && same(&x.as.f,data[i]));
-    }
-}
-
-static int see_info(void *world, const CvmWitness *s)
-{
-    World *w = world;
-    const CvmCall *c;
-    CvmValue x, info, t;
-    Felt fields[19];
-    size_t i;
-    if (!same(&cvm_call_at(w->worker,s->call)->selector,num(1)) &&
-        !same(&cvm_call_at(w->worker,s->call)->selector,
-              hex("0x15d40a3d6ca2ac30f4031e42be28da9b056fef9bb7357ac5e85627ee876e5ad")))
-        return CVM_HOST_OK;
-    ++info_calls;
-    c = cvm_call_at(w->worker,s->call);
-    info = cell_at(s,3,4);
-    assert(info.kind == CVM_PTR);
-    x = cell_at(s,(size_t)info.as.p.seg,info.as.p.off);
-    for (i = 0; i < 3; ++i)
-        assert(holds(s,(size_t)x.as.p.seg,x.as.p.off+i,num(shown[i])));
-    t = cell_at(s,(size_t)info.as.p.seg,info.as.p.off+1);
-    assert(t.kind == CVM_PTR);
-    memset(fields,0,sizeof fields);
-    fields[0] = expect->version;
-    fields[1] = expect->account;
-    fields[2] = expect->max_fee;
-    fields[5] = expect->hash;
-    fields[6] = expect->chain_id;
-    fields[7] = expect->nonce;
-    fields[10] = expect->tip;
-    fields[13] = expect->nonce_da_mode;
-    fields[14] = expect->fee_da_mode;
-    for (i = 0; i < 19; ++i) {
-        if (i == 3 || i == 4 || i == 8 || i == 9 || i == 11 || i == 12 || i > 14) continue;
-        x = cell_at(s,(size_t)t.as.p.seg,t.as.p.off+i);
-        assert(x.kind == CVM_FELT && same(&x.as.f,fields[i]));
-    }
-    check_span(s,(size_t)t.as.p.seg,t.as.p.off+3,expect->signature,expect->signature_count);
-    check_span(s,(size_t)t.as.p.seg,t.as.p.off+8,(const Felt *)expect->bounds,3*expect->bound_count);
-    check_span(s,(size_t)t.as.p.seg,t.as.p.off+11,expect->paymaster,expect->paymaster_count);
-    check_span(s,(size_t)t.as.p.seg,t.as.p.off+15,expect->deployment,expect->deployment_count);
-    check_span(s,(size_t)t.as.p.seg,t.as.p.off+17,expect->proof_facts,expect->proof_fact_count);
-    assert(holds(s,(size_t)info.as.p.seg,info.as.p.off+2,c->caller));
-    assert(holds(s,(size_t)info.as.p.seg,info.as.p.off+3,c->contract));
-    assert(holds(s,(size_t)info.as.p.seg,info.as.p.off+4,c->selector));
-    return CVM_HOST_OK;
-}
-
+/* What contracts read about block, transaction and call: contract.c compares it
+ * after every call. */
 static void information(void)
 {
     static Script s;
     const char *execute = "0x15d40a3d6ca2ac30f4031e42be28da9b056fef9bb7357ac5e85627ee876e5ad";
     static CvmBound bounds[2];
-    static CvmTxInfo zeros, pretended, special;
+    static CvmTxInfo tx, old, special;
+    CvmBlockInfo now;
     World w;
     size_t i, r;
     open_world(&w,NULL);
-    w.look = see_info;
     memset(&s,0,sizeof s);
     entry(&s,CVM_EXTERNAL,num(1));
     ask(&s,"GetExecutionInfo");
@@ -624,20 +566,23 @@ static void information(void)
     }
     place(&w,0,&s);
     place(&w,1,&s);
-    expect = &zeros;
-    assert(run(&w,0,num(1)) == CVM_RETURNED && w.r.gas_used == ENTRY+2*1240 && info_calls == 1);
-    now.number = shown[0] = 1234;
-    now.timestamp = shown[1] = 1700003599;
-    now.sequencer = num(shown[2] = 88);
+    memset(&now,0,sizeof now);
+    now.number = 1234;
+    now.timestamp = 1700003599;
+    now.sequencer = num(88);
     w.call.block = &now;
+    /* Every field has a value of its own. */
+    old.version = num(1);
+    old.account = num(31);
+    old.max_fee = num(32);
+    old.signature = w.pool+2;
+    old.signature_count = 3;
+    old.hash = num(33);
+    old.chain_id = text("SN_TEST");
+    old.nonce = num(34);
+    tx = old;
     tx.version = num(3);
-    tx.account = num(31);
-    tx.max_fee = num(32);
-    tx.signature = w.pool+2;
-    tx.signature_count = 3;
-    tx.hash = num(33);
-    tx.chain_id = text("SN_TEST");
-    tx.nonce = num(34);
+    tx.max_fee = num(0);
     for (i = 0; i < 2; ++i) {
         bounds[i].resource = num(40+i);
         bounds[i].max_amount = num(50+i);
@@ -646,44 +591,52 @@ static void information(void)
     tx.bounds = bounds;
     tx.bound_count = 2;
     tx.tip = num(35);
-    tx.paymaster = w.pool;              /* there, but empty */
+    tx.paymaster = w.pool+9;
+    tx.paymaster_count = 2;
     tx.nonce_da_mode = num(36);
     tx.fee_da_mode = num(37);
+    tx.deployment = w.pool+12;
+    tx.deployment_count = 4;
     tx.proof_facts = w.pool+7;
     tx.proof_fact_count = 1;
-    w.call.tx = expect = &tx;
-    assert(run(&w,0,num(1)) == CVM_RETURNED && info_calls == 2);
-    /* One class may be shown another transaction, also when it is called. */
+    for (i = 0; i < 6; ++i) {           /* versions 0, 1, 2, real and simulated */
+        old.version = num(i%3);
+        old.version.limb[2] = i/3;
+        w.call.tx = &old;
+        assert(run(&w,0,num(1)) == CVM_RETURNED && w.infos == 2);
+        assert(w.r.gas_used == ENTRY+2*1240);
+    }
+    w.call.tx = &tx;
+    assert(run(&w,0,num(1)) == CVM_RETURNED && w.infos == 2);
+    tx.version.limb[2] = 1;
+    assert(run(&w,0,num(1)) == CVM_RETURNED && w.infos == 2);
+    /* No signature and empty lists are still pairs of pointers. */
     special = tx;
-    special.version = num(1);
-    w.tx[1] = expect = &special;
-    assert(run(&w,1,num(1)) == CVM_RETURNED && info_calls == 3);
-    expect = &tx;
-    assert(run(&w,1,num(5)) == CVM_RETURNED && info_calls == 4);
+    special.signature_count = special.paymaster_count = special.deployment_count = 0;
+    special.proof_fact_count = 0;
+    special.paymaster = special.deployment = NULL;
+    w.call.tx = &special;
+    assert(run(&w,0,num(1)) == CVM_RETURNED && w.infos == 2);
+    w.call.tx = &tx;
+    /* One class may be shown another transaction, also when it is called:
+     * Starknet shows some old accounts version 1 and else the new fields. */
+    special = tx;
+    special.version.limb[0] = 1;
+    w.tx[1] = &special;
+    assert(run(&w,1,num(1)) == CVM_RETURNED && w.infos == 2);
+    assert(run(&w,1,num(5)) == CVM_RETURNED && w.infos == 2);
     /* While validating, block and time are rounded down and the sequencer is
      * hidden. */
-    w.call.flags = CVM_VALIDATE;
-    shown[0] = 1200;
-    shown[1] = 1700002800;
-    shown[2] = 0;
-    assert(run(&w,0,num(1)) == CVM_RETURNED && info_calls == 5);
+    w.call.mode = CVM_VALIDATE;
+    assert(run(&w,0,num(1)) == CVM_RETURNED && w.infos == 2);
     run(&w,1,num(5));
     assert(is(&w,CVM_ENDED,CVM_WHY_VALIDATE));
     run(&w,0,num(2));
     assert(is(&w,CVM_ENDED,CVM_WHY_VALIDATE));
-    w.call.flags = 0;
-    shown[0] = 1234;
-    shown[1] = 1700003599;
-    shown[2] = 88;
+    w.call.mode = CVM_EXECUTE;
     /* The meta transaction: version 0, the caller zero, its own signature and
      * the hash that the host computes. */
-    pretended.account = num(1);
-    pretended.signature = w.pool+3;
-    pretended.signature_count = 2;
-    pretended.hash = num(7005);
-    pretended.chain_id = tx.chain_id;
-    expect = &pretended;
-    assert(run(&w,0,num(2)) == CVM_RETURNED && info_calls == 6 && w.asked[5] == 1);
+    assert(run(&w,0,num(2)) == CVM_RETURNED && w.infos == 1 && w.metas == 1);
     assert(w.r.gas_used == ENTRY+158550+5*4850+ENTRY+1240);
     assert(same(&cvm_call_at(w.worker,1)->caller,num(0)));
     assert(w.r.total.syscalls[CVM_SYS_META_TX_V0].items == 5);
@@ -753,7 +706,7 @@ static void counts(void)
         assert(!a->own.builtins[CVM_EC_OP] && !w.r.by_steps.steps);
         plain = a->own.steps;
         holes = a->own.holes;
-        assert(round ? holes >= 3 : !holes);
+        assert(round ? holes >= 3 : holes == CVM_NOT_COUNTED);
         close_world(&w);
         open_world(&w,round == 2 ? &checked : NULL);
         w.call.flags = round ? CVM_COUNT_HOLES : 0;
@@ -762,7 +715,8 @@ static void counts(void)
         a = cvm_call_at(w.worker,0);
         b = cvm_call_at(w.worker,1);
         assert(b->own.steps == plain && b->own.holes == holes);
-        assert(w.r.total.steps == a->own.steps+plain && w.r.total.holes == a->own.holes+holes);
+        assert(w.r.total.steps == a->own.steps+plain && 
+               w.r.total.holes == (round ? a->own.holes+holes : CVM_NOT_COUNTED));
         assert(w.r.total.builtins[CVM_PEDERSEN] == 2 && !a->own.builtins[CVM_PEDERSEN]);
         /* Steps-metered: holes always, and the sums are the same. */
         w.metering[0] = CVM_BY_STEPS;
@@ -821,7 +775,8 @@ static void random_points(void)
 int main(void)
 {
     fill_arguments();
-    every_syscall();
+    every_syscall(0);
+    every_syscall(1);
     rules();
     hashes();
     information();

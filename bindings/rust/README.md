@@ -13,7 +13,8 @@ check the size, every field offset and every constant of the Rust side against t
 
 Everything in `raw` is unsafe to call. Keep to these rules:
 
-- Start every struct from `Default`: zero is the default or "none".
+- Write every field of the structs that describe a call. They have no `Default`, so the compiler finds a price or a field that you forgot. Only
+  limits, callbacks and receipts may start from `Default`.
 - What a receipt points to belongs to the worker. Copy what you need before its next call.
 - No panic may leave a callback. Catch it, return `CVM_HOST_FAIL`, and raise it again after `cvm_worker_call`.
 - An engine and its classes may be shared by threads. A worker is for one thread at a time.

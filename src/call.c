@@ -83,7 +83,6 @@ CvmError cvm_count_steps(Frame *f)
  * records of an arena if there is one. */
 static CvmError prepare(Frame *f, const CvmClass *image, const CvmEntry *e, CvmWord gas)
 {
-    const CvmRules *rules;
     const CvmCall *c;
     CvmWorker *w;
     CvmRegs start;
@@ -92,7 +91,6 @@ static CvmError prepare(Frame *f, const CvmClass *image, const CvmEntry *e, CvmW
     size_t i, n, info;
     w = f->w;
     c = w->calls+f->call;
-    rules = w->request->rules;
     n = e->count;
     info = 0;
     if (c->count > w->limits.cells) return cvm_stop(w,CVM_WHY_LIMIT,CVM_LIMIT);
@@ -126,11 +124,11 @@ static CvmError prepare(Frame *f, const CvmClass *image, const CvmEntry *e, CvmW
     *cell++ = pointer(n+5,0);
     *cell = pointer(n+6,0);
     s[1].used = n+6;
-    for (i = 0; i < rules->builtin_count; ++i) set_word(s[n+2].data+i,rules->builtins[i]);
+    cvm_prices_write(s[n+2].data,w->request->rules);
     for (i = 0; i < c->count; ++i) set(s[n+4].data+i,c->args+i);
     /* Nobody may add to prices or calldata, and the OS reads all of them. */
     memset(f->machine->touch.whole,0,w->limits.segments);
-    s[n+2].cap = s[n+2].used = rules->builtin_count;
+    s[n+2].cap = s[n+2].used = CVM_PRICES;
     s[n+4].cap = s[n+4].used = c->count;
     s[n+5].cap = s[n+6].cap = 0;
     f->machine->touch.whole[n+2] = f->machine->touch.whole[n+4] = 1;
@@ -181,6 +179,7 @@ static CvmError execute(Frame *f, const CvmHints *h, CvmAddr stop, int count_hol
     }
     TRY(cvm_count_steps(f));
     if (err) {
+        if (cvm_price_missed(f,h)) return cvm_stop(w,CVM_WHY_PRICE,err);
         if (err == CVM_LIMIT) return cvm_stop(w,CVM_WHY_LIMIT,err);
         return cvm_stop(w,err <= CVM_MATH ? CVM_WHY_VM : CVM_WHY_HINT,err);
     }
@@ -215,6 +214,7 @@ static CvmError finish(Frame *f, const CvmEntry *e, CvmWord gas)
     c = w->calls+f->call;
     n = e->count;
     s = f->vm->segments;
+    if (cvm_price_invented(f)) return cvm_stop(w,CVM_WHY_PRICE,CVM_HINT);
     if (!f->base || f->vm->r.fp || f->vm->r.ap != s[1].used || f->vm->r.ap < n+5 ||
         s[0].used != s[0].cap || s[n+3].used != f->system.off) goto unknown;
     x = s[1].data+f->vm->r.ap-n-5;
@@ -274,7 +274,7 @@ static CvmError show_witness(Frame *f, CvmError err)
     seen.final_regs = f->vm->r;
     seen.error = err;
     seen.panicked = !err && w->calls[f->call].status == CVM_PANICKED;
-    return cvm_answer(w,w->host->witness(w->host->context,&seen),0);
+    return cvm_answer(w,"host.witness",w->host->witness(w->host->context,&seen),0);
 }
 
 /* A call that fails before its first step has one word to say. */
@@ -318,7 +318,7 @@ static CvmError run(Frame *f, const CvmClass *image, const CvmEntry *e, CvmWord 
     if (count_holes) {
         holes = cvm_touch_holes(f->vm,&f->machine->touch,e->count+4);
         if (!err) c->own.holes = holes;
-    }
+    } else c->own.holes = CVM_NOT_COUNTED;
     late = show_witness(f,err);
     if (err && !w->failure.depth) {
         w->failure.call = f->call;
@@ -386,6 +386,12 @@ CvmError cvm_invoke(CvmWorker *w, const Frame *parent, const Target *t, size_t *
     gas = c->gas_given = c->metering == CVM_BY_STEPS ? rules->steps_call_gas : t->gas;
     c->status = CVM_RETURNED;
     if (!e && t->kind == CVM_CONSTRUCTOR) return CVM_OK;
+    /* Zero may be true or forgotten. Both are safe on the other VM. */
+    if (c->metering == CVM_BY_STEPS ? !w->request->steps : !w->request->gas) {
+        c->status = CVM_UNSUPPORTED;
+        return c->metering == CVM_BY_STEPS ? cvm_blame(w,"steps",CVM_WHY_NO_STEPS) :
+            cvm_blame(w,"gas",CVM_WHY_NO_GAS);
+    }
     if (!e) err = refuse(w,c,"ENTRYPOINT_NOT_FOUND");
     else if (!charge(&gas,rules->entry)) err = refuse(w,c,"Out of gas");
     else {
@@ -410,42 +416,12 @@ CvmError cvm_invoke(CvmWorker *w, const Frame *parent, const Target *t, size_t *
 
 /* ---- One request ------------------------------------------------------- */
 
-static int rules_valid(const CvmRules *r)
-{
-    const CvmPrice *p;
-    size_t i;
-    if (!r || !r->syscalls || r->syscall_count > CVM_SYS_COUNT || r->builtin_count > 16 ||
-        (r->builtin_count && !r->builtins) || !r->max_depth || r->max_depth > CVM_DEPTHS ||
-        r->entry >> 32 || r->syscall_prepaid >> 32 || (r->flags & ~7UL)) return 0;
-    for (i = 0; i < r->syscall_count; ++i) {
-        p = r->syscalls+i;
-        if (p->base >> 32 || p->item >> 32 || (p->base && p->base < r->syscall_prepaid) ||
-            (p->item && i != CVM_SYS_DEPLOY && i != CVM_SYS_KECCAK &&
-             i != CVM_SYS_META_TX_V0 && i != CVM_SYS_SEND_MESSAGE_TO_L1)) return 0;
-    }
-    return 1;
-}
-
-static int request_valid(const CvmWorker *w, const CvmRequest *r)
-{
-    size_t i;
-    if (!r->code.image || r->code.image->engine != w->engine ||
-        r->code.metering > CVM_BY_STEPS || (r->code.tx && !cvm_tx_valid(r->code.tx)) ||
-        r->kind < CVM_EXTERNAL || r->kind > CVM_L1_HANDLER ||
-        !felt_valid(&r->class_hash) || !felt_valid(&r->selector) ||
-        !felt_valid(&r->caller) || !felt_valid(&r->contract) || (r->count && !r->args) ||
-        (r->block && !felt_valid(&r->block->sequencer)) ||
-        (r->tx && !cvm_tx_valid(r->tx)) || (r->flags & ~(CVM_VALIDATE | CVM_COUNT_HOLES)))
-        return 0;
-    for (i = 0; i < r->count; ++i) if (!felt_valid(r->args+i)) return 0;
-    return 1;
-}
-
 static void add(CvmResources *sum, Counts *into, const CvmResources *more)
 {
     size_t i;
     sum->steps += more->steps;
-    sum->holes += more->holes;
+    if (more->holes == CVM_NOT_COUNTED) sum->holes = CVM_NOT_COUNTED;
+    else if (sum->holes != CVM_NOT_COUNTED) sum->holes += more->holes;
     sum->blakes += more->blakes;
     for (i = 0; i < more->builtin_count; ++i) into->builtins[i] += more->builtins[i];
     for (i = 0; i < more->syscall_count; ++i) {
@@ -472,9 +448,10 @@ static void sum_up(CvmWorker *w, CvmReceipt *out)
     }
 }
 
-static CvmStatus refused(CvmReceipt *out, CvmReason why)
+static CvmStatus refused(CvmReceipt *out, CvmReason why, const char *field)
 {
     out->failure.reason = why;
+    out->failure.field = field;
     out->failure.call = CVM_NO_CALL;
     return out->status = CVM_BAD_REQUEST;
 }
@@ -510,15 +487,21 @@ static CvmError start(CvmWorker *w, const CvmRequest *r, size_t *index)
 CvmStatus cvm_worker_call(CvmWorker *w, const CvmRequest *r, CvmReceipt *out)
 {
     const CvmCall *c;
+    const char *field;
     CvmAccess *a;
     size_t i, first;
     if (!out) return CVM_BAD_REQUEST;
     memset(out,0,sizeof *out);
-    if (!w || !r) return refused(out,CVM_WHY_REQUEST);
-    if (w->busy) return refused(out,CVM_WHY_BUSY);
+    if (!w || !r) return refused(out,CVM_WHY_REQUEST,w ? "request" : "worker");
+    if (w->busy) return refused(out,CVM_WHY_BUSY,NULL);
     w->call_count = 0;
-    if (!rules_valid(r->rules)) return refused(out,CVM_WHY_RULES);
-    if (!request_valid(w,r)) return refused(out,CVM_WHY_REQUEST);
+    field = cvm_rules_fault(r->rules,&i);
+    if (field) {
+        if (i < CVM_SYS_COUNT) out->failure.syscall = w->engine->names[i];
+        return refused(out,CVM_WHY_RULES,field);
+    }
+    field = cvm_request_fault(r,w->engine);
+    if (field) return refused(out,CVM_WHY_REQUEST,field);
     w->busy = 1;
     w->request = r;
     w->host = r->host;

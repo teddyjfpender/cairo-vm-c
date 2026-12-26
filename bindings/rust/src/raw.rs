@@ -1,7 +1,9 @@
 //! include/engine.h, name for name. That header explains every item.
 //!
 //! Enums are plain integers here, so that an unexpected value from C is never
-//! an invalid Rust value. Start every struct from `Default`, which is all zero.
+//! an invalid Rust value. Only structs that may be all zero have a `Default`.
+//! The others are what you have to say about a call: write every field, and the
+//! compiler finds the one that you forgot.
 #![allow(non_camel_case_types)]
 use std::ffi::{c_char, c_int, c_long, c_void};
 
@@ -25,19 +27,24 @@ macro_rules! structs {
             #[repr(C)]
             #[derive(Clone, Copy)]
             pub struct $name { $(pub $field: $ty,)* }
-            impl Default for $name {
-                fn default() -> Self {
-                    // SAFETY: integers, raw pointers, optional functions and
-                    // arrays of them. All zero is a valid value of each.
-                    unsafe { std::mem::zeroed() }
-                }
-            }
         )*
         pub const LAYOUTS: &[Layout] = &[$((
             stringify!($name),
             size_of::<$name>(),
             &[$((stringify!($field), std::mem::offset_of!($name, $field)),)*],
         ),)*];
+    };
+}
+
+macro_rules! may_be_zero {
+    ($($name:ident,)*) => {
+        $(impl Default for $name {
+            fn default() -> Self {
+                // SAFETY: integers, raw pointers, optional functions and
+                // arrays of them. All zero is a valid value of each.
+                unsafe { std::mem::zeroed() }
+            }
+        })*
     };
 }
 
@@ -97,14 +104,36 @@ structs! {
         base: u64,
         item: u64,
     }
+    /// The prices that compiled code reads itself. Each has a field, so
+    /// ```
+    /// # use cairo_vm_c::raw::CvmBuiltinPrices;
+    /// let (pedersen, bitwise, ec_op, poseidon) = (4050, 583, 4085, 491);
+    /// let (add_mod, mul_mod, blake) = (230, 604, 3334);
+    /// CvmBuiltinPrices { pedersen, bitwise, ec_op, poseidon, add_mod, mul_mod, blake };
+    /// ```
+    /// compiles, and the same without the price of Blake does not:
+    /// ```compile_fail,E0063
+    /// # use cairo_vm_c::raw::CvmBuiltinPrices;
+    /// let (pedersen, bitwise, ec_op, poseidon) = (4050, 583, 4085, 491);
+    /// let (add_mod, mul_mod, blake) = (230, 604, 3334);
+    /// CvmBuiltinPrices { pedersen, bitwise, ec_op, poseidon, add_mod, mul_mod };
+    /// ```
+    pub struct CvmBuiltinPrices {
+        pedersen: u64,
+        bitwise: u64,
+        ec_op: u64,
+        poseidon: u64,
+        add_mod: u64,
+        mul_mod: u64,
+        blake: u64,
+    }
     pub struct CvmRules {
         syscalls: *const CvmPrice,
         syscall_count: usize,
         syscall_prepaid: u64,
         entry: u64,
         steps_call_gas: u64,
-        builtins: *const u64,
-        builtin_count: usize,
+        builtins: CvmBuiltinPrices,
         max_depth: u64,
         max_event_keys: u64,
         max_event_data: u64,
@@ -112,7 +141,9 @@ structs! {
         block_hash_lag: u64,
         validate_block_unit: u64,
         validate_time_unit: u64,
-        flags: u64,
+        call_execute: u64,
+        validate_deploy: u64,
+        any_l1_address: u64,
     }
     pub struct CvmBlockInfo {
         number: u64,
@@ -255,6 +286,7 @@ structs! {
         host: *const CvmCallbacks,
         code: CvmCode,
         class_hash: Felt,
+        mode: u64,
         kind: u64,
         selector: Felt,
         caller: Felt,
@@ -329,6 +361,7 @@ structs! {
     pub struct CvmFailure {
         reason: CvmReason,
         error: CvmError,
+        field: *const c_char,
         call: usize,
         depth: u64,
         pc: u64,
@@ -376,15 +409,26 @@ structs! {
     }
 }
 
+may_be_zero! {
+    // Plain values, and hints.
+    Felt, CvmAddr, CvmRegs, CvmU256, CvmSecpPoint, CvmRef, CvmExpr, CvmHint,
+    // Zero is the default or "none" for every field.
+    CvmLimits, CvmCallbacks,
+    // Filled by the library.
+    CvmUsage, CvmResources, CvmFailure, CvmReceipt,
+}
+
 constants! {
     CVM_ABI_VERSION: u64 = 0x20000,
     CVM_ENTRY_BUILTINS: usize = 12,
     CVM_ENGINE_TABLES: u64 = 1,
-    CVM_NO_DIRECT_EXECUTE: u64 = 1,
-    CVM_NO_VALIDATE_DEPLOY: u64 = 2,
-    CVM_L1_ADDRESS_ANY_FELT: u64 = 4,
-    CVM_VALIDATE: u64 = 1,
-    CVM_COUNT_HOLES: u64 = 2,
+    CVM_NO_PRICE: u64 = u64::MAX,
+    CVM_ALLOWED: u64 = 1,
+    CVM_FORBIDDEN: u64 = 2,
+    CVM_EXECUTE: u64 = 1,
+    CVM_VALIDATE: u64 = 2,
+    CVM_COUNT_HOLES: u64 = 1,
+    CVM_NOT_COUNTED: u64 = u64::MAX,
     CVM_WORKER_TRACE: u64 = 1,
     CVM_WORKER_CHECKED: u64 = 2,
     CVM_NO_CALL: usize = usize::MAX,
@@ -488,8 +532,8 @@ constants! {
     CVM_HOST_NONE: c_int = 1,
     CVM_HOST_CANNOT: c_int = 2,
     CVM_HOST_FAIL: c_int = 3,
-    CVM_BY_GAS: u64 = 0,
-    CVM_BY_STEPS: u64 = 1,
+    CVM_BY_GAS: u64 = 1,
+    CVM_BY_STEPS: u64 = 2,
     CVM_SECP256K1: c_int = 0,
     CVM_SECP256R1: c_int = 1,
     CVM_SECP_NEW: c_int = 0,
@@ -520,10 +564,15 @@ constants! {
     CVM_WHY_HINT: CvmReason = 15,
     CVM_WHY_SEED: CvmReason = 16,
     CVM_WHY_RETURN: CvmReason = 17,
-    CVM_WHY_HOST_FAIL: CvmReason = 18,
-    CVM_WHY_REQUEST: CvmReason = 19,
-    CVM_WHY_RULES: CvmReason = 20,
-    CVM_WHY_BUSY: CvmReason = 21,
+    CVM_WHY_PRICE: CvmReason = 18,
+    CVM_WHY_NO_BLOCK: CvmReason = 19,
+    CVM_WHY_NO_TX: CvmReason = 20,
+    CVM_WHY_NO_GAS: CvmReason = 21,
+    CVM_WHY_NO_STEPS: CvmReason = 22,
+    CVM_WHY_HOST_FAIL: CvmReason = 23,
+    CVM_WHY_REQUEST: CvmReason = 24,
+    CVM_WHY_RULES: CvmReason = 25,
+    CVM_WHY_BUSY: CvmReason = 26,
     CVM_ACCESS_READ: u64 = 0,
     CVM_ACCESS_WRITE: u64 = 1,
     CVM_ACCESS_CLASS_HASH: u64 = 2,

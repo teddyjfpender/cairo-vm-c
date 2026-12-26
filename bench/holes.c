@@ -38,6 +38,9 @@ int main(int argc, char **argv)
         cvm_worker_create(engine,NULL,&worker)) return 1;
     memset(&call,0,sizeof call);
     call.rules = &starknet_0_14_4;
+    call.mode = CVM_EXECUTE;
+    call.code.metering = CVM_BY_GAS;
+    call.contract.limb[0] = 1;
     call.code.image = image;
     call.kind = CVM_EXTERNAL;
     call.gas = 100000;

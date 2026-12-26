@@ -51,6 +51,11 @@ int cvm_same(const Felt *a, const Felt *b)
              (a->limb[2] ^ b->limb[2]) | (a->limb[3] ^ b->limb[3]));
 }
 
+int cvm_zero(const Felt *x)
+{
+    return !(x->limb[0] | x->limb[1] | x->limb[2] | x->limb[3]);
+}
+
 void cvm_text(Felt *out, const char *s)
 {
     int i;
@@ -231,7 +236,7 @@ CvmError cvm_worker_create(const CvmEngine *e, const CvmLimits *limits, CvmWorke
         !choose(&l->bytes,(size_t)1 << 32,1,(size_t)-1) ||
         !choose(&l->steps,(size_t)1 << 24,1,many) || !choose(&l->calls,1024,1,many) ||
         !choose(&l->words,(size_t)1 << 20,1,many) || !choose(&l->accesses,16384,1,many) ||
-        !choose(&l->events,1024,1,many) || !choose(&l->messages,1024,1,many) ||
+        !choose(&l->events,4096,1,many) || !choose(&l->messages,1024,1,many) ||
         !choose(&l->points,4096,1,many) ||
         !choose(&l->segments,128,CVM_CONTRACT_BUILTINS+8,1UL << 20) ||
         !choose(&l->stack,65536,64,many) || !choose(&l->cells,8192,64,many) ||
@@ -346,10 +351,19 @@ const char *cvm_reason_text(CvmReason reason)
         "The library cannot serve a hint or builtin of this class. Use your other VM.",
         "The contract needs a random point. Fill request.seed with fresh random bytes.",
         "The program did not return the way compiled contracts do. Use your other VM.",
-        "A callback returned CVM_HOST_FAIL, an unknown code, or an answer out of range.",
-        "A field of the request is missing, malformed or unknown to this version.",
-        "The rules are missing or have a value out of range. Start from "
-            "examples/starknet_0_14_4.h.",
+        "The class needs a builtin price that rules.builtins does not have. Take the rules of "
+            "a newer protocol version, or use your other VM.",
+        "The contract asks about its block. Fill request.block or use your other VM.",
+        "The contract asks about its transaction. Fill request.tx or use your other VM.",
+        "request.gas is zero. If you forgot it, fill it in. If the transaction really has no "
+            "gas left, use your other VM.",
+        "request.steps is zero, but a class that is metered by steps was called. Fill it in, "
+            "or use your other VM.",
+        "A callback returned CVM_HOST_FAIL or an unknown code, or it wrote no answer or one "
+            "out of range. failure.field has its name.",
+        "A field of the request is missing or wrong. failure.field has its name.",
+        "A field of the rules is missing or out of range. failure.field has its name and "
+            "failure.syscall whose price it is. Start from examples/starknet_0_14_4.h.",
         "The worker is already running a call. Use another worker inside a callback."
     };
     return (unsigned)reason < sizeof text/sizeof *text ? text[reason] : "Unknown reason.";

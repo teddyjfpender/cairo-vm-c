@@ -368,7 +368,7 @@ static void deploys(void)
     assert(is(&w,CVM_ENDED,CVM_WHY_NO_CLASS));
     run(&w,0,num(9));
     assert(is(&w,CVM_ENDED,CVM_WHY_ARGUMENT));
-    w.call.flags = CVM_VALIDATE;
+    w.call.mode = CVM_VALIDATE;
     run(&w,0,num(3));
     assert(is(&w,CVM_ENDED,CVM_WHY_VALIDATE));
     w.call.flags = 0;
