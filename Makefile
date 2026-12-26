@@ -328,7 +328,7 @@ check-source-copy:
 check-source-calls:
 	$(NEED) verifast cbmc
 	$(VERIFY_HEAP) calls
-	$(VERIFY_C) gas=5,scenario=18 --64 -Iinclude -Isrc formal/source/calls_cbmc.c \
+	$(VERIFY_C) gas=6,scenario=14 --64 -Iinclude -Isrc formal/source/calls_cbmc.c \
 		--function nested --unwind 4 --unwinding-assertions --unsigned-overflow-check
 	python3 -B formal/source/calls_mutants.py
 check-source-memory:

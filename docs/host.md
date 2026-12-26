@@ -138,7 +138,9 @@ columns list what else can go wrong. Only the four syscalls with a second price 
 
 **Holes.** Touched are: dst, op0, op1 and the instruction word of every step; what Blake writes; the program with
 its trailer; the entry arguments, but not the saved frame pointer and stop address; builtin prices; calldata; execution info; results of successful
-nested calls. A segment arena is a builtin, its info segment is not. Failure words and SHA states are touched only if the program reads them. Marking costs time, so gas-metered calls count holes only with
+nested calls. A segment arena is a builtin, its info segment is not. Failure words and SHA states are touched only if the program reads them.
+
+Marking costs about 80 instructions per step, 55% more in a loop of plain arithmetic, so gas-metered calls count holes only with
 `CVM_COUNT_HOLES`; without it `holes` is 0. Steps-metered calls always count, since their fee needs it. Marking lives in a second copy of the loop,
 compiled from the same source, so the normal loop has no test for it.
 

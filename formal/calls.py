@@ -175,7 +175,8 @@ def run(binary, state, fault=None):
     status, reason = "panicked" if panic else "returned", 0
     gas = state["gas"]
     slots = state["storage"]
-    calls = len(entries)
+    # A call that cannot pay its entry (pre) has a record too.
+    calls = 1+sum(o["kind"] in ("call", "pre") for o in history)
     syscalls = sum(o["kind"] not in ("tick", "lowTick", "return", "fail") for o in history)
     if fault:
         # CvmReason: a malformed argument, a full list of messages, a program
@@ -189,7 +190,7 @@ def run(binary, state, fault=None):
         last = {"address": lambda: sends[0]+1, "capacity": lambda: sends[1]+1,
                 "refund": lambda: ends[1], "assert": lambda: ends[2]}[fault]()
         done = [o["kind"] for o in history[:last]]
-        calls = 1+done.count("call")
+        calls = 1+done.count("call")+done.count("pre")
         syscalls = sum(k not in ("tick", "lowTick", "return", "fail") for k in done)
         results = gas = 0
         slots = {(a,k): 5 if (a,k)==(1,0) else 0 for a in (1,2) for k in (0,1)}
