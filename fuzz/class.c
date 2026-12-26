@@ -3,6 +3,7 @@
  * and the checked worker give the same receipt, a used worker equals a new
  * one, and the final memory can always be relocated and exported. */
 #include "encode.h"
+#include "engine.h"
 #include "program.h"
 #include "starknet_0_14_4.h"
 
@@ -81,7 +82,7 @@ static int storage(void *context, const Felt *contract, const Felt *key, Felt *v
     p = ((Host *)context)->p;
     *value = small(0);
     for (i = 0; i < 3; ++i)
-        if (!memcmp(key,&p->state[i].key,sizeof *key)) *value = p->state[i].value;
+        if (!memcmp(key,p->keys+i,sizeof *key)) *value = p->values[i];
     return CVM_HOST_OK;
 }
 
@@ -154,6 +155,8 @@ int LLVMFuzzerTestOneInput(const unsigned char *data, size_t size)
     CvmCallbacks callbacks;
     CvmClass *image;
     CvmWorker *worker;
+    CvmEntry entry;
+    CvmLimits limits;
     CvmRequest q;
     Outcome first, next;
     Host host;
@@ -163,7 +166,24 @@ int LLVMFuzzerTestOneInput(const unsigned char *data, size_t size)
     if (!engine) PROMISE(!cvm_engine_create(CVM_ABI_VERSION,CVM_ENGINE_TABLES,&engine),
                          "an engine is created");
     program_build(&p,&in,1);
-    PROMISE(!cvm_class_compile(engine,p.code,p.words,p.hints,p.hint_count,&p.entry,1,&image),
+    memset(&entry,0,sizeof entry);
+    entry.kind = CVM_EXTERNAL;
+    entry.selector = small(1);
+    entry.pc = p.pc;
+    entry.count = p.builtin_count;
+    memcpy(entry.builtins,p.builtins,sizeof p.builtins);
+    memset(&limits,0,sizeof limits);
+    limits.segments = SEGMENTS;
+    limits.stack = p.stack;
+    limits.cells = CALLDATA;
+    limits.builtin_cells = p.cells_each < 64 ? 64 : p.cells_each;
+    limits.steps = MAX_STEPS+1;
+    limits.accesses = limits.events = 4;
+    limits.cache_pairs = p.small_cache ? 8 : 0;
+    limits.dict_keys = p.dict_keys;
+    limits.dict_accesses = p.dict_accesses;
+    limits.gates = p.gates;
+    PROMISE(!cvm_class_compile(engine,p.code,p.words,p.hints,p.hint_count,&entry,1,&image),
             "a generated class compiles");
     host.p = &p;
     host.image = image;
@@ -184,7 +204,7 @@ int LLVMFuzzerTestOneInput(const unsigned char *data, size_t size)
     q.code.metering = CVM_BY_GAS;
     q.mode = CVM_EXECUTE;
     q.kind = CVM_EXTERNAL;
-    q.selector = p.entry.selector;
+    q.selector = entry.selector;
     q.caller = small(3);
     q.contract = small(5);
     q.gas = p.gas;
@@ -196,8 +216,8 @@ int LLVMFuzzerTestOneInput(const unsigned char *data, size_t size)
     q.seed[0] = 1;
     memset(&first,0,sizeof first);
     for (i = 0; i < 3; ++i) {
-        p.limits.flags = flags[i];
-        PROMISE(!cvm_worker_create(engine,&p.limits,&worker),"a worker is created");
+        limits.flags = flags[i];
+        PROMISE(!cvm_worker_create(engine,&limits,&worker),"a worker is created");
         next = execute(worker,&q,&host);
         if (!i) first = next;
         else same(&first,&next,i == 1 ? "checked and fast traced worker" : "checked and fast worker");

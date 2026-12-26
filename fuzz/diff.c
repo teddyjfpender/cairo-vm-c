@@ -11,7 +11,7 @@
 typedef struct {
     const Felt *code; size_t words;
     const CvmHint *hints; size_t hint_count;
-    const CvmSeed *seeds; size_t seed_count;
+    const Seed *seeds; size_t seed_count;
     const CvmBuiltin *builtins; size_t builtin_count;
     const Felt *points; size_t pairs;
     size_t segments;
@@ -45,7 +45,7 @@ typedef struct {
 } Run;
 
 static Program p;
-static CvmSeed seeds[SEEDS+1];
+static Seed seeds[SEEDS+1];
 static Case program;
 static CvmHints *hints;
 
@@ -164,26 +164,54 @@ static void compare_loops(const Run *checked, Run *r, size_t budget)
     }
 }
 
-/* `r` has the state before the failing step, if there was one. */
-static void compare_peer(const Run *full, Run *r, size_t budget)
+typedef struct { CvmError error; size_t stop; int pointer; } Check;
+
+/* The final check of each builtin segment. */
+static void check_builtins(const Cvm *v, Check *out)
 {
-    static CvmRegs trace[MAX_STEPS+2];
-    Peer *peer;
     CvmAddr a;
-    CvmValue x, y;
-    CvmRegs now;
-    CvmError e;
-    size_t i, done;
-    long stop;
+    size_t i;
+    for (i = 0; i < program.builtin_count; ++i) {
+        if (program.builtins[i] == CVM_ARENA) continue;
+        a.off = 0;
+        out[i].error = cvm_validate(v,(long)i+2,&a);
+        out[i].stop = a.off;
+        /* These builtins relate numbers. The modulo builtins take pointers. */
+        out[i].pointer = program.builtins[i] != CVM_ADD_MOD && program.builtins[i] != CVM_MUL_MOD &&
+                         has_pointer(v,(long)i+2);
+        PROMISE(out[i].error || !out[i].pointer,"a pointer is no input of a builtin");
+    }
+}
+
+/* A new peer that has made the same steps as the C VM. */
+static Peer *follow(const Run *full, CvmRegs *trace)
+{
+    Peer *peer;
+    size_t done;
     int end;
     peer = peer_new(&program);
     PEER(peer,"the program loads");
     end = peer_run(peer,full->done,trace,&done);
     PEER(end != CRASHED,"a crash");
     PEER(end == BUDGET && done == full->done,"the number of steps");
+    return peer;
+}
+
+/* `r` has the state before the failing step, if there was one. */
+static void compare_peer(const Run *full, const Run *r, const Check *checks, size_t budget)
+{
+    static CvmRegs trace[MAX_STEPS+2];
+    Peer *peer;
+    CvmAddr a;
+    CvmValue x, y;
+    CvmRegs now;
+    size_t i, done;
+    long stop;
+    int end;
+    peer = follow(full,trace);
     now = cvm_regs(r->v);
-    for (i = 0; i < done; ++i)
-        PEER(same_regs(trace+i,i+1 < done ? full->trace+i+1 : &now),"registers");
+    for (i = 0; i < full->done; ++i)
+        PEER(same_regs(trace+i,i+1 < full->done ? full->trace+i+1 : &now),"registers");
     for (a.seg = 0; a.seg < SEGMENTS; ++a.seg) {
         PEER(peer_size(peer,(size_t)a.seg) == cvm_size(r->v,a.seg),"the size of a segment");
         for (a.off = 0; a.off < cvm_size(r->v,a.seg); ++a.off) {
@@ -192,29 +220,26 @@ static void compare_peer(const Run *full, Run *r, size_t budget)
             PEER(same(&x,&y),"memory");
         }
     }
-    for (i = 0; i < program.builtin_count; ++i) {
-        if (program.builtins[i] == CVM_ARENA) continue;
-        a.off = 0;
-        e = cvm_validate(r->v,(long)i+2,&a);
-        /* These builtins relate numbers. The modulo builtins take pointers. */
-        if (program.builtins[i] != CVM_ADD_MOD && program.builtins[i] != CVM_MUL_MOD &&
-            has_pointer(r->v,(long)i+2)) {
-            PROMISE(e,"a pointer is no input of a builtin");
-            continue;
-        }
-        stop = peer_builtin(peer,i+2);
-        PEER(stop != -2,"a crash in a builtin");
-        if (e == CVM_LIMIT && stop > (long)p.limits.builtin_cells) continue; /* no room for the stop */
-        PEER((e == CVM_OK) == (stop >= 0),"whether a builtin segment is valid");
-        PEER(e || a.off == (CvmWord)stop,"the stop pointer of a builtin");
-    }
+    if (!full->error && full->done < budget)
+        PEER(peer_run(peer,1,trace,&done) == STOP,"the end of the program");
     /* A full reservation is no error of the program, so stop before it. */
     if (full->error && full->error != CVM_LIMIT) {
         end = peer_run(peer,1,trace,&done);
         PEER(end != CRASHED,"a crash");
         PEER(end == REJECTED,"whether a step is rejected");
-    } else if (!full->error && full->done < budget)
-        PEER(peer_run(peer,1,trace,&done) == STOP,"the end of the program");
+        /* A rejected step may leave a part of its writes. */
+        peer_free(peer);
+        peer = follow(full,trace);
+    }
+    /* The peer notes which cells it has checked, so no step may come after. */
+    for (i = 0; i < program.builtin_count; ++i) {
+        if (program.builtins[i] == CVM_ARENA || checks[i].pointer) continue;
+        stop = peer_builtin(peer,i+2);
+        PEER(stop != -2,"a crash in a builtin");
+        if (checks[i].error == CVM_LIMIT && stop > (long)p.cells_each) continue; /* no room for the stop */
+        PEER((checks[i].error == CVM_OK) == (stop >= 0),"whether a builtin segment is valid");
+        PEER(checks[i].error || checks[i].stop == (size_t)stop,"the stop pointer of a builtin");
+    }
     peer_free(peer);
 }
 
@@ -224,13 +249,13 @@ static void random_words(Input *in)
     static const CvmBuiltin kinds[] = {CVM_RANGE128,CVM_BITWISE};
     size_t i;
     memset(&p,0,sizeof p);
-    p.entry.count = 2;
-    p.entry.builtins[0] = kinds[0];
-    p.entry.builtins[1] = kinds[1];
+    p.builtin_count = 2;
+    p.builtins[0] = kinds[0];
+    p.builtins[1] = kinds[1];
     p.gas = 100000000;
-    p.limits.stack = 512;
-    p.limits.builtin_cells = 256;
-    p.limits.gates = 8;
+    p.stack = 512;
+    p.cells_each = 256;
+    p.gates = 8;
     memcpy(p.points,program_points,sizeof p.points);
     p.cells = 8;
     p.words = 1+in->left/8;
@@ -241,6 +266,7 @@ static void random_words(Input *in)
 int LLVMFuzzerTestOneInput(const unsigned char *data, size_t size)
 {
     static Run checked, other;
+    Check checks[sizeof p.builtins/sizeof *p.builtins];
     Input in;
     CvmProgram *image;
     size_t budget;
@@ -264,10 +290,10 @@ int LLVMFuzzerTestOneInput(const unsigned char *data, size_t size)
     seeds[0].at.seg = 0;
     seeds[0].at.off = p.words;
     seeds[0].value.kind = CVM_PTR;
-    seeds[0].value.as.p.seg = (long)p.entry.count+2;
+    seeds[0].value.as.p.seg = (long)p.builtin_count+2;
     seeds[0].value.as.p.off = 0;
-    program.builtins = p.entry.builtins;
-    program.builtin_count = p.entry.count;
+    program.builtins = p.builtins;
+    program.builtin_count = p.builtin_count;
     program.points = p.points;
     program.pairs = 2;
     program.segments = program_next_segment(&p);
@@ -275,7 +301,8 @@ int LLVMFuzzerTestOneInput(const unsigned char *data, size_t size)
     run(&checked,budget,CHECKED);
     if (getenv("FUZZ_RANDOM_WORDS")) program_count(checked.done,checked.error);
     compare_loops(&checked,&other,budget);
-    if (!getenv("FUZZ_NO_PEER")) compare_peer(&checked,&other,budget);
+    check_builtins(other.v,checks);
+    if (!getenv("FUZZ_NO_PEER")) compare_peer(&checked,&other,checks,budget);
     cvm_free(checked.v);
     cvm_free(other.v);
     cvm_hints_free(hints);
