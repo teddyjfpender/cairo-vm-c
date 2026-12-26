@@ -1,0 +1,29 @@
+# The stock Rust VM from crates.io behind a small C API, for ../diff.c.
+[package]
+name = "peer"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[lib]
+crate-type = ["staticlib"]
+
+[dependencies]
+cairo-vm = "=4.0.0"
+cairo-lang-casm = { version = "=2.19.6", default-features = false, features = ["std"] }
+cairo-lang-utils = { version = "=2.19.6", default-features = false, features = ["std"] }
+num-bigint = "0.4.6"
+num-integer = "0.1.46"
+num-traits = "0.2.19"
+starknet-types-core = "=0.2.4"
+
+# Both profiles give the same answers.
+[profile.dev]
+debug-assertions = false
+opt-level = 1
+
+[profile.release]
+overflow-checks = true
+debug = "line-tables-only"
+
+[workspace]

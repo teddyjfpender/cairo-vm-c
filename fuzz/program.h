@@ -1,0 +1,45 @@
+#ifndef FUZZ_PROGRAM_H
+#define FUZZ_PROGRAM_H
+#include "engine.h"
+#include "input.h"
+
+/* A generated contract call. Any bytes give one. The builder runs each
+ * instruction in the checked VM as soon as it is chosen, so it always knows
+ * the registers and memory and can pick operands that exist and fit. */
+#define CODE 1024
+#define HINTS 96
+#define CALLDATA 680
+#define MAX_STEPS 400
+#define SEGMENTS 40
+
+typedef struct {
+    Felt code[CODE];
+    size_t words;
+    CvmHint hints[HINTS]; /* increasing pc */
+    size_t hint_count;
+    CvmEntry entry;
+    Felt calldata[CALLDATA];
+    size_t cells;
+    Felt points[4]; /* the answers to CVM_POINT */
+    CvmSlot state[3];
+    CvmLimits limits;
+    CvmWord gas, profile;
+    size_t steps; /* completed while building */
+    CvmError end; /* what stopped the builder, or CVM_OK */
+} Program;
+
+extern const Felt program_points[4]; /* two points on the curve */
+
+/* With syscalls the program may ask the frame of the library for storage,
+ * events and execution info. Without them it runs on any host. */
+void program_build(Program *p, Input *in, int syscalls);
+/* The same frame that cvm_execute_call sets up, for a plain VM. */
+Cvm *program_vm(const Program *p, const CvmProgram *image);
+/* The cells that are set before the first step. Returns their number. */
+#define SEEDS (CALLDATA+32)
+size_t program_seeds(const Program *p, CvmSeed *out, CvmRegs *start, CvmAddr *stop);
+void program_start(const Program *p, Cvm *v);
+/* For the statistics: one program ran this far and ended so. */
+void program_count(size_t steps, CvmError end);
+size_t program_next_segment(const Program *p);
+#endif
