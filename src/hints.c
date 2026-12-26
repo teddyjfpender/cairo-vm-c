@@ -498,6 +498,7 @@ static CvmError check_print(const Cvm *v, CvmAddr at, CvmAddr end)
 /* No default here: a row of hint.def without a handler does not compile. */
 CvmError cvm_hint_run(Cvm *v, const CvmHint *h, CvmHost *host)
 {
+    static const CvmValue zero = {CVM_FELT, {{{0,0,0,0}}}};
     const Shape *shape;
     CvmValue x[CVM_HINT_OPERANDS], out[CVM_HINT_OPERANDS];
     CvmAddr p, dst[2];
@@ -515,8 +516,7 @@ CvmError cvm_hint_run(Cvm *v, const CvmHint *h, CvmHost *host)
         } else if (shape->role[i] == POINTER && x[i].kind != CVM_PTR)
             return CVM_HINT;
     }
-    memset(out,0,sizeof out);
-    for (i = 0; i < shape->outputs; ++i) out[i].kind = CVM_FELT;
+    for (i = 0; i < shape->outputs; ++i) out[i] = zero;
     switch (h->kind) {
     case CVM_ALLOC: return allocate(v,h,host,NULL);
     case CVM_ALLOC_CONST: return allocate(v,h,host,in);
