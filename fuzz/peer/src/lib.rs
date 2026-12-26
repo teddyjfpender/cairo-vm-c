@@ -13,6 +13,7 @@
 //! | words over 96 bits, a modulus below 2 or  |                                 |
 //! | gates that never get their inputs         |                                 |
 //! | takes the points of RandomEcPoint as input | a run must be repeatable       |
+//! | has a host that echoes for SystemCall     | the protocol is not the VM's    |
 //! | stops when a reserved capacity is full    | it allocates nothing in a run   |
 //! | names an error differently                | codes replace error types       |
 //!
@@ -23,7 +24,7 @@ use std::collections::HashSet;
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::slice::from_raw_parts;
 
-use cairo_lang_casm::hints::CoreHint;
+use cairo_lang_casm::hints::{CoreHint, CoreHintBase, DeprecatedHint};
 use cairo_lang_casm::operand::{
     BinOpOperand, CellRef, DerefOrImmediate, Operation, Register, ResOperand,
 };
@@ -41,6 +42,8 @@ use num_bigint::{BigInt, Sign};
 use num_traits::ToPrimitive;
 
 mod circuit;
+#[cfg(test)]
+mod classes;
 mod dict_manager;
 mod hints;
 
@@ -150,10 +153,24 @@ fn operand(x: &Expr) -> ResOperand {
     ResOperand::BinOp(BinOpOperand { op, a: cell(x.a), b })
 }
 
-/// The numbers are those of CvmHintKind, the order of operands that of hints.h.
-fn core_hint(h: &Hint) -> CoreHint {
+/// The numbers and the order of operands are those of include/hint.def.
+fn core_hint(h: &Hint) -> CoreHintBase {
     let a = |i: usize| operand(&h.args[i]);
     let o = |i: usize| cell(h.out[i]);
+    let old = match h.kind {
+        31 => DeprecatedHint::Felt252DictRead { dict_ptr: a(0), key: a(1), value_dst: o(0) },
+        32 => DeprecatedHint::Felt252DictWrite { dict_ptr: a(0), key: a(1), value: a(2) },
+        33 => DeprecatedHint::AssertCurrentAccessIndicesIsEmpty,
+        34 => DeprecatedHint::AssertAllAccessesUsed { n_used_accesses: o(0) },
+        35 => DeprecatedHint::AssertAllKeysUsed,
+        36 => DeprecatedHint::AssertLeAssertThirdArcExcluded,
+        37 => DeprecatedHint::AssertLtAssertValidInput { a: a(0), b: a(1) },
+        _ => return CoreHintBase::Core(new_hint(h, a, o)),
+    };
+    CoreHintBase::Deprecated(old)
+}
+
+fn new_hint(h: &Hint, a: impl Fn(usize) -> ResOperand, o: impl Fn(usize) -> CellRef) -> CoreHint {
     match h.kind {
         0 => CoreHint::AllocSegment { dst: o(0) },
         1 => CoreHint::TestLessThan { lhs: a(0), rhs: a(1), dst: o(0) },
@@ -201,6 +218,7 @@ fn core_hint(h: &Hint) -> CoreHint {
         29 => CoreHint::EvalCircuit {
             n_add_mods: a(0), add_mod_builtin: a(1), n_mul_mods: a(2), mul_mod_builtin: a(3),
         },
+        38 => CoreHint::DebugPrint { start: a(0), end: a(1) },
         kind => panic!("the generator has no hint {kind}"),
     }
 }
@@ -372,7 +390,14 @@ impl Peer {
                 self.vm.insert_value(at, point[i]).is_ok()
             });
         }
-        hints::execute_core_hint(&mut self.vm, &mut self.scopes, &core_hint(h), true).is_ok()
+        // As StarknetHint::SystemCall finds its pointer. The host is program_echo.
+        if h.kind == 8 {
+            return hints::extract_relocatable(&self.vm, &operand(&h.args[0])).is_ok_and(|at| {
+                let number = self.vm.get_integer(at).map(|x| *x);
+                number.is_ok_and(|x| self.vm.insert_value((at + 1_usize).unwrap(), x).is_ok())
+            });
+        }
+        hints::execute_core_hint_base(&mut self.vm, &mut self.scopes, &core_hint(h), true).is_ok()
     }
 
     fn regs(&self) -> Regs {

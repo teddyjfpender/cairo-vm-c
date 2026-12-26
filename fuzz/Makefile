@@ -23,7 +23,7 @@ LINK_cover = -fprofile-instr-generate
 LIB = $(patsubst $(ROOT)/src/%.c,$(OUT)/vm-%.o,$(wildcard $(ROOT)/src/*.c)) \
 	$(OUT)/guard.o $(OUT)/input.o $(OUT)/program.o
 MAIN = $(if $(filter fuzz,$(MODE)),,$(OUT)/replay.o)
-HEADERS = $(wildcard $(ROOT)/include/*.h $(ROOT)/src/*.h *.h) Makefile
+HEADERS = $(wildcard $(ROOT)/include/* $(ROOT)/src/*.h *.h) Makefile
 PROFILE ?= $(if $(filter replay,$(MODE)),dev,release)
 PEER = $(ROOT)/build/fuzz/peer/$(if $(filter dev,$(PROFILE)),debug,$(PROFILE))/libpeer.a
 
@@ -33,7 +33,7 @@ all: $(TARGETS)
 $(TARGETS): %: $(OUT)/%
 $(OUT):
 	mkdir -p $@
-$(OUT)/vm-store.o: FLAGS += -Dcvm_new=packed_new -Dcvm_free=packed_free
+$(OUT)/vm-store.o: FLAGS += -Dcvm_new=packed_new -Dcvm_free=packed_free -Dcvm_shape=packed_shape
 $(OUT)/vm-%.o: $(ROOT)/src/%.c $(HEADERS) | $(OUT)
 	$(CLANG) $(FLAGS) -c $< -o $@
 $(OUT)/%.o: %.c $(HEADERS) | $(OUT)

@@ -2,18 +2,17 @@
  * public engine API. Promises: no fault of memory or arithmetic, the fast
  * and the checked worker give the same receipt, a used worker equals a new
  * one, and the final memory can always be relocated and exported. */
-/* runner.h and engine.h both name a type CvmSink. */
-#define CvmSink CvmCellSink
 #include "encode.h"
-#undef CvmSink
+#include "engine.h"
 #include "program.h"
 
 typedef struct {
-    CvmError error;
-    CvmReceipt receipt;
-    CvmRegs regs;
-    CvmWord digest;
+    CvmStatus status;
+    CvmFailure failure;
+    CvmWord digest;     /* of the receipt and of the memory */
 } Outcome;
+
+static Program p;
 
 static void add(CvmWord *digest, CvmWord x)
 {
@@ -28,27 +27,29 @@ static CvmError absorb(void *digest, const unsigned char *data, size_t n)
     return CVM_OK;
 }
 
-static CvmError witness(void *context, const CvmWitness *w)
+static int witness(void *context, const CvmWitness *w)
 {
-    static CvmRange ranges[SEGMENTS];
-    Outcome *o;
+    static CvmRange ranges[128];
+    CvmWord *digest, memory;
     CvmAddr a;
     CvmValue x;
-    CvmWord memory;
     size_t i, n;
-    o = context;
-    o->regs = w->final_regs;
+    digest = context;
+    PROMISE(w->segments <= 128,"a worker has the segments it was given");
+    add(digest,w->final_regs.pc.off);
+    add(digest,w->final_regs.ap);
+    add(digest,w->final_regs.fp);
     for (i = 0; i < w->segments; ++i) {
         a.seg = (long)i;
         n = cvm_size(w->memory,a.seg);
-        add(&o->digest,n);
+        add(digest,n);
         for (a.off = 0; a.off < n; ++a.off) {
             x = cvm_read(w->memory,a);
-            add(&o->digest,(CvmWord)x.kind);
+            add(digest,(CvmWord)x.kind);
             if (x.kind == CVM_PTR) {
-                add(&o->digest,(CvmWord)x.as.p.seg);
-                add(&o->digest,x.as.p.off);
-            } else if (x.kind) absorb(&o->digest,(unsigned char *)x.as.f.limb,sizeof(Felt));
+                add(digest,(CvmWord)x.as.p.seg);
+                add(digest,x.as.p.off);
+            } else if (x.kind) absorb(digest,(unsigned char *)x.as.f.limb,sizeof(Felt));
         }
     }
     PROMISE(!cvm_ranges(w->memory,NULL,ranges,w->segments),"finished memory can be relocated");
@@ -57,49 +58,74 @@ static CvmError witness(void *context, const CvmWitness *w)
     (void)cvm_encode_memory(w->memory,ranges,w->segments,absorb,&memory);
     (void)cvm_encode_trace(ranges,w->segments,w->trace,w->rows,absorb,&memory);
     (void)cvm_encode_pie(w->memory,absorb,&memory);
-    return CVM_OK;
+    return CVM_HOST_OK;
 }
 
-static Outcome execute(CvmWorker *worker, const CvmRequest *request)
+/* A slot holds what the generator counts on, and zero elsewhere. */
+static int storage(void *context, const Felt *contract, const Felt *key, Felt *out)
 {
-    Outcome o;
-    Felt x;
     size_t i;
+    (void)context;
+    (void)contract;
+    *out = small(0);
+    for (i = 0; i < 3; ++i) if (!memcmp(key,p.keys+i,sizeof *key)) *out = p.values[i];
+    return CVM_HOST_OK;
+}
+
+static Outcome execute(CvmWorker *worker, const CvmRequest *request, CvmWord *digest)
+{
+    CvmReceipt r;
+    Outcome o;
+    size_t i;
+    *digest = 0;
     memset(&o,0,sizeof o);
-    o.error = cvm_execute_call(worker,request,&o.receipt);
-    if (cvm_witness_export(worker,witness,&o)) o.digest = 0;
-    if (o.error) return o;
-    for (i = 0; !cvm_result_word(worker,i,&x); ++i)
-        absorb(&o.digest,(unsigned char *)x.limb,sizeof x);
-    PROMISE(i == o.receipt.result.end.off-o.receipt.result.begin.off,"each result word can be read");
-    for (i = 0; i < o.receipt.written; ++i)
-        absorb(&o.digest,(const unsigned char *)&o.receipt.writes[i],sizeof(CvmSlot));
-    for (i = 0; i < o.receipt.emitted; ++i) add(&o.digest,o.receipt.events[i].data.end.off);
+    o.status = cvm_worker_call(worker,request,&r);
+    PROMISE(o.status == r.status && o.status < CVM_HOST_FAILED,"a good request gets a verdict");
+    o.failure = r.failure;
+    add(digest,r.gas_used);
+    add(digest,r.gas_left);
+    add(digest,r.total.steps);
+    for (i = 0; i < r.total.builtin_count; ++i) add(digest,r.total.builtins[i]);
+    for (i = 0; i < r.total.syscall_count; ++i) add(digest,r.total.syscalls[i].count);
+    for (i = 0; i < r.result_count; ++i)
+        absorb(digest,(const unsigned char *)r.result[i].limb,sizeof(Felt));
+    for (i = 0; i < r.access_count; ++i) {
+        add(digest,r.accesses[i].kind);
+        absorb(digest,(const unsigned char *)r.accesses[i].key.limb,sizeof(Felt));
+        absorb(digest,(const unsigned char *)r.accesses[i].value.limb,sizeof(Felt));
+    }
+    for (i = 0; i < r.event_count; ++i) add(digest,r.events[i].data_count);
+    o.digest = *digest;
     return o;
 }
 
 static void same(const Outcome *a, const Outcome *b, const char *what)
 {
-    if (a->error == b->error && a->digest == b->digest &&
-        a->receipt.steps == b->receipt.steps && a->receipt.gas_left == b->receipt.gas_left &&
-        a->receipt.syscalls == b->receipt.syscalls && a->receipt.panicked == b->receipt.panicked &&
-        a->receipt.written == b->receipt.written && a->receipt.emitted == b->receipt.emitted &&
-        a->regs.pc.seg == b->regs.pc.seg && a->regs.pc.off == b->regs.pc.off &&
-        a->regs.ap == b->regs.ap && a->regs.fp == b->regs.fp) return;
-    fprintf(stderr,"%s: %s after %lu steps, then %s after %lu steps\n",what,
-            cvm_error(a->error),(unsigned long)a->receipt.steps,
-            cvm_error(b->error),(unsigned long)b->receipt.steps);
+    if (a->status == b->status && a->digest == b->digest &&
+        a->failure.reason == b->failure.reason && a->failure.error == b->failure.error &&
+        a->failure.pc == b->failure.pc && a->failure.gas_left == b->failure.gas_left) return;
+    fprintf(stderr,"%s: %s %s at %lu, then %s %s at %lu\n",what,
+            cvm_reason_text(a->failure.reason),cvm_error(a->failure.error),
+            (unsigned long)a->failure.pc,cvm_reason_text(b->failure.reason),
+            cvm_error(b->failure.error),(unsigned long)b->failure.pc);
     PROMISE(0,what);
 }
 
 int LLVMFuzzerTestOneInput(const unsigned char *data, size_t size)
 {
     static CvmEngine *engine;
-    static Program p;
+    static CvmPrice prices[CVM_SYS_COUNT];
+    static const CvmWord builtins[] = {4050,583,4085,491,230,604,3334};
     static const CvmWord flags[] = {CVM_WORKER_CHECKED|CVM_WORKER_TRACE,CVM_WORKER_TRACE,0};
+    static CvmWord digest;
     Input in;
+    CvmRules rules;
+    CvmCallbacks host;
     CvmClass *image;
     CvmWorker *worker;
+    CvmClassError wrong;
+    CvmEntry entry;
+    CvmLimits limits;
     CvmRequest q;
     Outcome first, next;
     size_t i;
@@ -108,30 +134,66 @@ int LLVMFuzzerTestOneInput(const unsigned char *data, size_t size)
     if (!engine) PROMISE(!cvm_engine_create(CVM_ABI_VERSION,CVM_ENGINE_TABLES,&engine),
                          "an engine is created");
     program_build(&p,&in,1);
-    PROMISE(!cvm_class_compile(engine,p.code,p.words,p.hints,p.hint_count,&p.entry,1,&image),
-            "a generated class compiles");
+    memset(&entry,0,sizeof entry);
+    entry.kind = CVM_EXTERNAL;
+    entry.selector = small(1);
+    entry.pc = p.pc;
+    entry.count = p.builtin_count;
+    memcpy(entry.builtins,p.builtins,sizeof p.builtins);
+    if (cvm_class_compile(engine,p.code,p.words,p.hints,p.hint_count,&entry,1,&image,&wrong)) {
+        fprintf(stderr,"%s %lu: %s\n",wrong.what ? wrong.what : "",(unsigned long)wrong.index,wrong.reason);
+        PROMISE(0,"a generated class compiles");
+    }
+    for (i = 0; i < CVM_SYS_COUNT; ++i) prices[i].base = 10000+100*i;
+    memset(&rules,0,sizeof rules);
+    rules.syscalls = prices;
+    rules.syscall_count = CVM_SYS_COUNT;
+    rules.syscall_prepaid = 10000;
+    rules.entry = 10000;
+    rules.builtins = builtins;
+    rules.builtin_count = p.test_prices ? 0 : 7;
+    rules.max_depth = 4;
+    rules.max_event_keys = rules.max_event_data = 300;
+    rules.max_events = 1000;
+    memset(&host,0,sizeof host);
+    host.context = &digest;
+    host.storage = storage;
+    host.witness = witness;
+    memset(&limits,0,sizeof limits);
+    limits.bytes = 1UL << 28;
+    limits.segments = SEGMENTS;
+    limits.stack = p.stack;
+    limits.cells = limits.builtin_cells = p.cells_each < 64 ? 64 : p.cells_each; /* the least */
+    limits.calls = 16;
+    limits.words = limits.accesses = 4096;
+    limits.steps = MAX_STEPS+1;
+    limits.cache_pairs = p.small_cache ? 8 : 0;
+    limits.dict_keys = p.dict_keys;
+    limits.dict_accesses = p.dict_accesses;
+    limits.gates = p.gates;
     memset(&q,0,sizeof q);
+    q.rules = &rules;
+    q.host = &host;
+    q.code.image = image;
+    q.code.metering = p.test_prices ? CVM_BY_STEPS : CVM_BY_GAS;
+    q.kind = CVM_EXTERNAL;
+    q.selector = entry.selector;
     q.caller = small(3);
-    q.contract = small(5);
+    q.contract = small(100);
     q.gas = p.gas;
-    q.steps = p.steps+1;
+    q.steps = MAX_STEPS+1;
     q.args = p.calldata;
     q.count = p.cells;
-    q.state = p.state;
-    q.slots = 3;
-    q.points = p.points;
-    q.pairs = 2;
+    q.seed[0] = 1;
     memset(&first,0,sizeof first);
     for (i = 0; i < 3; ++i) {
-        p.limits.flags = flags[i];
-        PROMISE(!cvm_worker_create(image,CVM_EXTERNAL,&p.entry.selector,p.profile,&p.limits,&worker),
-                "a worker is created");
-        next = execute(worker,&q);
+        limits.flags = flags[i];
+        PROMISE(!cvm_worker_create(engine,&limits,&worker),"a worker is created");
+        next = execute(worker,&q,&digest);
         if (!i) first = next;
-        else same(&first,&next,i == 1 ? "checked and fast traced worker" : "checked and fast worker");
-        next = execute(worker,&q);
+        else same(&first,&next,"checked and fast worker");
+        next = execute(worker,&q,&digest);
         same(&first,&next,"new and used worker");
-        cvm_worker_reset(worker);
         cvm_worker_destroy(worker);
     }
     cvm_class_destroy(image);
