@@ -147,6 +147,10 @@ build/test-engine-heap: tests/engine.c tests/contract.h tests/shown.h examples/s
 .PHONY: check-stack
 check-stack: build/test-calls
 	ulimit -s 512 && ./build/test-calls
+# Plant faults in what the caller gives: some test must notice each.
+.PHONY: check-faults
+check-faults:
+	CC="$(CC)" python3 -B tests/faults.py
 check-heap: build/test-heap build/test-engine-heap
 	./build/test-engine-heap
 	./build/test-heap
@@ -325,7 +329,8 @@ build/formal-%: formal/%.c build/libcvm.a
 VERIFY_C = python3 -B formal/source/verify_c.py
 VERIFY_HEAP = python3 -B formal/source/verify_heap.py
 .PHONY: check-assurance check-source check-source-copy check-source-calls \
-        check-source-memory check-source-dict check-source-hints check-source-product
+        check-source-memory check-source-dict check-source-hints check-source-product \
+        check-source-given
 # Everything that a public checkout can check.
 check-assurance: check check-heap check-bindings check-formal
 	$(MAKE) verify-quint
@@ -333,7 +338,7 @@ check-assurance: check check-heap check-bindings check-formal
 # Run serially to keep the symbolic engines within the available RAM.
 check-source:
 	$(MAKE) -j1 check-source-copy check-source-calls check-source-dict check-source-hints \
-		check-source-product check-source-memory
+		check-source-product check-source-given check-source-memory
 check-source-copy:
 	$(NEED) lean verifast cbmc
 	CC="$(CC)" CPPFLAGS="$(CPPFLAGS)" CFLAGS="$(CFLAGS)" WARN="$(WARN)" \
@@ -358,6 +363,8 @@ check-source-memory:
 	$(VERIFY_C) observe=6,addresses=5,main=5 --64 -Iinclude -Isrc formal/source/export.c src/relocate.c \
 		--unwind 7 --unwinding-assertions --slice-formula --drop-unused-functions --unsigned-overflow-check
 	python3 -B formal/source/memory.py
+check-source-given:
+	python3 -B formal/source/given.py
 check-source-dict:
 	$(NEED) verifast cbmc
 	$(VERIFY_HEAP) dict

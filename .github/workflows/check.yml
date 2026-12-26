@@ -22,6 +22,7 @@ jobs:
       - run: make CC=${{ matrix.cc }} check
       - run: make CC=${{ matrix.cc }} check-heap
       - run: make CC=${{ matrix.cc }} check-stack
+      - run: make CC=${{ matrix.cc }} check-faults
       - run: make check-results
       - run: make CC=${{ matrix.cc }} check-bindings
       - run: make CC=${{ matrix.cc }} sanitize
