@@ -2,7 +2,6 @@
 #define CVM_GAS_H
 /* Gas checks around calls and syscalls. Private. VeriFast checks the
  * contracts on these definitions directly. See formal/Calls.md. */
-/*@ #include "arith.gh" @*/
 
 /* Take price from the counter, or leave it alone and say no. */
 static int charge(unsigned long *gas, unsigned long price)

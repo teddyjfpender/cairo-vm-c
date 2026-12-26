@@ -37,6 +37,16 @@ def scripts(history):
     return entries
 
 
+def closing(history):
+    """Each called entry with the index of the operation that ends it."""
+    active = []
+    for i, op in enumerate(history):
+        if op["kind"] == "call":
+            active.append(op)
+        elif op["kind"] in ("return", "fail") and active:
+            yield i, active.pop()
+
+
 def assemble(entries, fault):
     image, hints, pcs = [], [], []
     emit = image.append
@@ -169,12 +179,18 @@ def run(binary, state, fault=None):
     syscalls = sum(o["kind"] not in ("tick", "lowTick", "return", "fail") for o in history)
     if fault:
         # CvmReason: a malformed argument, a full list of messages, a program
-        # that gives back more than its entry charge, a failed assertion. The
-        # syscall that stops everything is counted, and so is an open call.
-        status, reason, calls, syscalls = {
-            "address": ("ended", 4, 1, 3), "capacity": ("unsupported", 11, 2, 7),
-            "refund": ("unsupported", 17, 2, 1), "assert": ("ended", 1, 3, 13)
-        }[fault]
+        # that gives back more than its entry charge, a failed assertion.
+        status, reason = {"address": ("ended", 4), "capacity": ("unsupported", 11),
+                          "refund": ("unsupported", 17), "assert": ("ended", 1)}[fault]
+        # What the history did until then. The syscall that stops everything is
+        # counted, and so is an open call.
+        sends = [i for i, o in enumerate(history) if o["kind"] == "send"]
+        ends = {o["selector"]: i for i, o in closing(history)}
+        last = {"address": lambda: sends[0]+1, "capacity": lambda: sends[1]+1,
+                "refund": lambda: ends[1], "assert": lambda: ends[2]}[fault]()
+        done = [o["kind"] for o in history[:last]]
+        calls = 1+done.count("call")
+        syscalls = sum(k not in ("tick", "lowTick", "return", "fail") for k in done)
         results = gas = 0
         slots = {(a,k): 5 if (a,k)==(1,0) else 0 for a in (1,2) for k in (0,1)}
     rows = [f"{status} {reason} {gas} {calls} {results} {syscalls}"]
