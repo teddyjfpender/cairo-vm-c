@@ -1,8 +1,8 @@
 //! The stock Rust VM behind five C functions. diff.c runs a program here
 //! and in the C VM and compares every step.
 //!
-//! The C VM differs by design in the ways listed here and no others. Each
-//! row is an exact rule in this file or in diff.c, never a loose comparison.
+//! The C VM differs by design in the ways listed here. Each row is an exact
+//! rule in this file or in diff.c, never a loose comparison.
 //!
 //! | The C VM                                  | Because                         |
 //! |-------------------------------------------|---------------------------------|
@@ -274,11 +274,11 @@ fn refused_circuit(vm: &VirtualMachine, h: &Hint) -> Option<bool> {
     loop {
         // An add gate whose inputs are not known yet waits for a product.
         let is_mul = next == adds || {
-            let [l, r, o] = [argument(0, 3 * next)?, argument(0, 3 * next + 1)?, argument(0, 3 * next + 2)?];
+            let [l, r] = [argument(0, 3 * next)?, argument(0, 3 * next + 1)?];
             let (Ok(left), Ok(right)) = (known(&filled, l), known(&filled, r)) else { return Some(true) };
             let target = match (left, right) {
-                (true, true) => Some(o),
-                (false, true) => match known(&filled, o) {
+                (true, true) => Some(argument(0, 3 * next + 2)?),
+                (false, true) => match known(&filled, argument(0, 3 * next + 2)?) {
                     Ok(result) => result.then_some(l),
                     Err(()) => return Some(true),
                 },
@@ -296,12 +296,13 @@ fn refused_circuit(vm: &VirtualMachine, h: &Hint) -> Option<bool> {
         if product == muls {
             return Some(next < adds);
         }
-        let [l, r, o] = [argument(1, 3 * product)?, argument(1, 3 * product + 1)?, argument(1, 3 * product + 2)?];
+        let [l, r] = [argument(1, 3 * product)?, argument(1, 3 * product + 1)?];
         let (Ok(left), Ok(right)) = (known(&filled, l), known(&filled, r)) else { return Some(true) };
         if !right {
             return None;
         }
-        filled.extend((0..4usize).map(|i| (if left { o } else { l } + i).unwrap()));
+        let target = if left { argument(1, 3 * product + 2)? } else { l };
+        filled.extend((0..4usize).map(|i| (target + i).unwrap()));
         product += 1;
     }
 }
