@@ -27,7 +27,7 @@ HEADERS = $(wildcard $(ROOT)/include/*.h $(ROOT)/src/*.h *.h) Makefile
 PROFILE ?= $(if $(filter replay,$(MODE)),dev,release)
 PEER = $(ROOT)/build/fuzz/peer/$(if $(filter dev,$(PROFILE)),debug,$(PROFILE))/libpeer.a
 
-.SECONDARY:
+.SECONDARY: $(LIB) $(MAIN) $(TARGETS:%=$(OUT)/%.o)
 .PHONY: all peer $(TARGETS)
 all: $(TARGETS)
 $(TARGETS): %: $(OUT)/%

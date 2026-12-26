@@ -138,7 +138,11 @@ static void compare_loops(const Run *checked, Run *r, size_t budget)
             for (i = 0; i < r->done; ++i)
                 PROMISE(same_regs(r->trace+i,checked->trace+i),"all loops give one trace");
     }
-    if (checked->error) return;
+    if (checked->error) {
+        run(r,checked->done,CHECKED);
+        PROMISE(!r->error && r->done == checked->done,"a shorter budget gives a prefix");
+        return;
+    }
     /* Again on the finished memory, where nothing may be filled in. */
     for (loop = 0; loop < 2; ++loop) {
         cvm_assigned_only(r->v,1);
@@ -151,6 +155,7 @@ static void compare_loops(const Run *checked, Run *r, size_t budget)
     }
 }
 
+/* `r` has the state before the failing step, if there was one. */
 static void compare_peer(const Run *full, Run *r, size_t budget)
 {
     static CvmRegs trace[MAX_STEPS+2];
@@ -162,8 +167,6 @@ static void compare_peer(const Run *full, Run *r, size_t budget)
     size_t i, done;
     long stop;
     int end;
-    run(r,full->done,CHECKED); /* the state before a failing step */
-    PROMISE(!r->error && r->done == full->done,"a shorter budget gives a prefix");
     peer = peer_new(&program);
     PEER(peer,"the program loads");
     end = peer_run(peer,full->done,trace,&done);

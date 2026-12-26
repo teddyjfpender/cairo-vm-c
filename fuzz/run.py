@@ -57,7 +57,7 @@ def replay(binary, path, peer=True):
                           stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
 
 
-def report(args, folder, target, path):
+def report(args, folder, target, path, kind):
     """Name a fault of the C VM in full. The other VM may be at fault if the C
     VM alone is content, so then only say that much."""
     data = path.read_bytes()
@@ -67,7 +67,7 @@ def report(args, folder, target, path):
         private = BUILD/'private'
         private.mkdir(exist_ok=True)
         path.rename(private/digest)
-        print(f'diff: the peer failed or the two VMs differ. SHA-256 of the input: {digest}')
+        print(f'diff: the peer failed or the two VMs differ ({kind}). SHA-256 of the input: {digest}')
         print('The input is in build/fuzz/private. Do not publish it before the cause is known.')
         return
     saved = BUILD/'found'/f'{target}-{digest[:16]}'
@@ -109,7 +109,7 @@ def fuzz(args):
     for path in sorted((BUILD/'new').iterdir()):
         target, _, kind = path.name.split('.', 2)
         if not kind.startswith('slow-unit'):
-            report(args, folder, target, path)
+            report(args, folder, target, path, kind.split('-')[0])
     return failed != 0
 
 
