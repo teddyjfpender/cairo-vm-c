@@ -245,7 +245,8 @@ array or inside another struct never changes within a major version.
   `CvmLimits.bytes` bounds the sum: fifty depths fit in the default of 2^32. `CVM_WORKER_TRACE` reserves a register row for each of `steps`, so
   lower `steps` with it.
 - Calls recurse on the C stack: 50 deep fit in 512 KiB. `make check-stack` runs that.
-- `make speed-check BASE=<commit>` compares the instructions of a fixed workload with an older commit, and with hole counting on.
+- `make check-speed` counts the instructions of five compiled calls, one of them also with hole counting, and fails when one needs 2% more than the
+  stored count. [bench/MEASURING.md](../bench/MEASURING.md) explains it.
 - A random curve point is the first x on the curve among the Starknet Blake2s hashes of (seed low half, seed high half, number of the point,
   attempt), with the smaller root as y. A zero seed gives `CVM_WHY_SEED` when a contract asks for one.
 - Machine errors `INSTRUCTION`, `OPERAND`, `ADDRESS`, `MISSING`, `CONFLICT`, `ASSERT` and `MATH` end the transaction, as they would on any Cairo VM.

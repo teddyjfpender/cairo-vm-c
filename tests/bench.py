@@ -99,10 +99,17 @@ def main():
     assert count.compare(old, {"portable": {"a": 1021, "b": 1000}}) == [("portable", "a")]
     refuses("workloads changed", count.compare, old, {"portable": {"a": 1}})
 
+    # The same two points that tests/syscalls.c sees a contract get.
+    points = cases.drawn(int.from_bytes(bytes(range(1, 33)), "little"), 2)
+    assert points == [(0x1065c6ff67d644f2e49588c1286dec9f445059b26cda01c99c78e451194cdf2,
+                       0x3fb551a1d9cd1ba15d3ca059a355469b18b941519c159d794d7e85c95f63721),
+                      (0x60a7d73aa77dc0e84c94a25f80797977976d3d1e69c5c6fda061485efb69ab4,
+                       0x2ebe0a464297cd6e8a0e4aa86a3dfa6db9533e80cc69f99c433fe183fb413dc)]
+
     with tempfile.TemporaryDirectory() as tmp:
         cases.write(Path(tmp))
         assert (Path(tmp) / "cases.txt").read_text().startswith("cases\n5\n")
-    print("bench: statistics, refusals, chart and result checks passed")
+    print("bench: statistics, refusals, chart, points and result checks passed")
 
 
 if __name__ == "__main__":

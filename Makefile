@@ -178,21 +178,6 @@ build/count.so: bench/contracts/count.c build/libcvm.so
 build/capture-routes.so: bench/contracts/routes.c $(ROUTE_HEADERS) build/libcvm.a
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARN) -DCVM_CAPTURE -shared -fPIC bench/contracts/routes.c build/libcvm.a -o $@
 
-# Instructions per step of the class loop, compared with the commit BASE, and
-# the price of counting holes. Needs valgrind. bench/steps.py explains it.
-.PHONY: speed-check
-build/holes: bench/holes.c examples/starknet_0_14_4.h build/libcvm.a
-	$(CC) $(CPPFLAGS) -Iexamples $(CFLAGS) $(WARN) $< build/libcvm.a -o $@
-build/steps: bench/steps.c build/libcvm.a
-	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARN) $^ -o $@
-speed-check: build/steps build/holes
-	@test -n "$(BASE)" || { echo 'set BASE to the commit to compare with' >&2; exit 2; }
-	rm -rf build/base && mkdir -p build/base
-	git archive $(BASE) | tar -x -C build/base
-	$(MAKE) -C build/base build/libcvm.a CC="$(CC)" CFLAGS="$(CFLAGS)"
-	$(CC) -Ibuild/base/include $(CFLAGS) $(WARN) bench/steps.c build/base/build/libcvm.a -o build/base/steps
-	python3 -B bench/steps.py build/base/steps build/steps build/holes
-
 # This audit needs only Python and the checked-in observations.
 .PHONY: check-results
 IC_RESULTS = bench/perseverance/results/ic
@@ -374,9 +359,9 @@ BENCH_C_tuned = -O3 -flto=auto -mcpu=native -DCVM_USE_INT128
 BENCH_RUST_tuned = -C target-cpu=native
 endif
 .PHONY: bench bench-programs check-speed
-build/bench/%/c: bench/public/drive.c $(SRC) $(HDR) Makefile
+build/bench/%/c: bench/public/drive.c examples/starknet_0_14_4.h $(SRC) $(HDR) Makefile
 	@mkdir -p $(@D)
-	$(CC) $(CPPFLAGS) $(BENCH_C_$*) $(WARN) bench/public/drive.c $(SRC) -o $@
+	$(CC) $(CPPFLAGS) -Iexamples $(BENCH_C_$*) $(WARN) bench/public/drive.c $(SRC) -o $@
 build/bench/%/rust: FORCE
 	@mkdir -p $(@D)
 	cd bench/public/rust && RUSTFLAGS="$(BENCH_RUST_$*)" CARGO_TARGET_DIR="$(BENCH_CARGO)-$*" \

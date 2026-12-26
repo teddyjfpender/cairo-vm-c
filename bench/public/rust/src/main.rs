@@ -270,6 +270,8 @@ fn load_cases(path: &str, class: &CasmContractClass) -> Vec<Case> {
             let args = (0..number(next())).map(|_| felt(next()).into()).collect();
             assert_eq!(next(), "slots");
             let slots = (0..number(next())).map(|_| (felt(next()), felt(next()))).collect();
+            assert_eq!(next(), "seed");
+            next(); // for the C side, which makes these points from it
             assert_eq!(next(), "points");
             let points = (0..number(next())).map(|_| (felt(next()), felt(next()))).collect();
             let builtins =

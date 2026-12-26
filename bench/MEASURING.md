@@ -20,7 +20,9 @@ machine gave 0.62 instead of 0.81 for the hashes of the portable build.
 ## What runs
 
 [One contract](public/contract/src/lib.cairo), written for this benchmark and
-compiled with Scarb 2.22.0, called in five ways:
+compiled with Scarb 2.22.0, called in five ways. The C side is
+[one small program](public/drive.c) around `cvm_worker_call`, with the default
+limits and the prices of Starknet 0.14.4:
 
 | Call | What it stresses |
 | --- | --- |
@@ -57,7 +59,9 @@ There are two builds, and the Rust side gets the matching flags:
 "Times as fast" leaves out what Rust needs to set up a call: a new runner, and
 the program copied into its memory. The C time always includes its set-up. An
 embedder pays for both, which is the column "With Rust's set-up". The
-instruction counts also cover the whole call on both sides.
+instruction counts also cover the whole call on both sides. The signature check
+needs random curve points. C makes them from the seed of the request inside the
+timed call, Rust gets the same points ready-made.
 
 Two costs lie outside: C prepares a class once, when it is loaded, and cairo-vm
 decodes an instruction when a call first reaches it. The other parts of a node,
@@ -75,7 +79,9 @@ chart of the README. `make check-results` fails when they differ from the data.
 ## The speed check on pull requests
 
 `make check-speed` counts the instructions of the five calls with Valgrind and
-fails when one needs over 2% more than [the baseline](public/baseline.json).
+fails when one needs over 2% more than [the baseline](public/baseline.json). A
+sixth row is the first call with `CVM_COUNT_HOLES`, which steps-metered classes
+always pay for.
 Counts stay the same on a busy machine, times do not. When a change is worth
 the cost, say why in the commit and store the new counts with
 `make check-speed UPDATE=1`. They depend on the compiler, so on another system

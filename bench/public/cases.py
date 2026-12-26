@@ -5,6 +5,7 @@ libcvm.so in build/ is only used to hash names and storage keys. Both VMs
 compute the same hashes themselves, so a wrong key fails the call.
 """
 import ctypes as c
+from hashlib import blake2s
 import json
 from pathlib import Path
 from random import Random
@@ -18,12 +19,14 @@ import casm  # noqa: E402
 import vm  # noqa: E402
 
 P = vm.P
+BETA = 0x6F21413EFBE40DE150E596D72F7A8C5609AD26C15C915C1F4CDFCB99CEE9E89
 ORDER = 0x800000000000010FFFFFFFFFFFFFFFFB781126DCAE7B2321E66A241ADC64D2F
 G = (0x1EF15C18599971B7BECED415A40F0C7DEACFD9B0D1819E03D723D8BC943CFCA,
      0x5668060AA49730B7BE4801DF46EC62DE53ECD11ABE43A32873000C36E8DC1F)
 BUILTINS = {"range_check": 2, "range_check96": 3, "bitwise": 4, "pedersen": 5, "poseidon": 6,
             "ec_op": 7, "segment_arena": 9, "add_mod": 11, "mul_mod": 12}
 GAS = 10**12
+SEED = 2026      # of the random curve points, as CvmRequest.seed holds it
 SENDER, RECIPIENT, TOKEN = 0x5E4DE2, 0x4EC1, 0x70CE4
 
 
@@ -34,7 +37,7 @@ class Case(NamedTuple):
     args: list
     expect: object   # the result by a separate computation, or None
     slots: dict = {}
-    points: list = []
+    points: int = 0  # random curve points that it asks for, at most
 
 
 keccak = vm.bind("keccak", c.c_int, c.POINTER(vm.Felt), c.POINTER(vm.Felt))
@@ -84,6 +87,25 @@ def multiply(n):
     return out
 
 
+def drawn(seed, n):
+    """The points that the library makes from a seed. docs/host.md has the rule.
+    The Rust side has no such rule, so it gets them ready-made."""
+    out = []
+    while len(out) < n:
+        for attempt in range(1000):
+            words = b""
+            for x in (seed % 2**128, seed >> 128, len(out), attempt):
+                wide = x >= 2**63
+                x = (x + wide * 2**255).to_bytes(32 if wide else 8, "big")
+                words += b"".join(x[i:i+4][::-1] for i in range(0, len(x), 4))
+            x = int.from_bytes(blake2s(words).digest(), "little") % P
+            y = vm.Felt()
+            if vm.lib.felt_sqrt(c.byref(y), c.byref(felt((x*x*x + x + BETA) % P))):
+                out.append((x, int(y)))
+                break
+    return out
+
+
 def signed(rng):
     """A message, its public key and an ECDSA signature. The key is made up here."""
     key, message = rng.randrange(1, ORDER), rng.randrange(2**251)
@@ -116,8 +138,6 @@ def dictionary(rounds):
 def cases():
     rng = Random(2026)
     amount, funds = 10**18, 10**24
-    # The class asks the host for random curve points. Give both VMs the same.
-    points = [multiply(rng.randrange(1, ORDER)) for _ in range(8)]
     slots = {balance(SENDER): funds, balance(SENDER) + 1: 0,
              balance(RECIPIENT): 0, balance(RECIPIENT) + 1: 0}
     return [
@@ -125,7 +145,7 @@ def cases():
         Case("dictionary", "Dictionary", 150, [200], [dictionary(200)]),
         Case("transfer", "Token transfer", 2000, [RECIPIENT, amount, 0], [1], slots),
         Case("hashes", "Pedersen and Poseidon", 10, [100], None),
-        Case("signature", "Signature check", 150, signed(rng), [1], points=points),
+        Case("signature", "Signature check", 150, signed(rng), [1], points=8),
     ]
 
 
@@ -158,8 +178,8 @@ def case_text(rows):
                 *map(hex, x.args), "slots", len(x.slots)]
         for key, value in sorted(x.slots.items()):
             out += [hex(key), hex(value)]
-        out += ["points", len(x.points)]
-        for point in x.points:
+        out += ["seed", hex(SEED), "points", x.points]
+        for point in drawn(SEED, x.points):
             out += map(hex, point)
     return "\n".join(map(str, out)) + "\n"
 
