@@ -1,4 +1,8 @@
-# cairo-vm-c
+<p align="center">
+  <img src="docs/images/cobra.png" alt="A red cobra curved into the letter C around a sun" width="280">
+</p>
+
+<h1 align="center">cairo-vm-c</h1>
 
 An independent Cairo VM in ANSI C, using the second edition of Kernighan
 and Ritchie as the language baseline. The default build uses prototypes,
