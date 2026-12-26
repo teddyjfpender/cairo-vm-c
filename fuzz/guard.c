@@ -3,6 +3,7 @@
  * a block of its own. The Makefile renames the three functions of store.c. */
 #include "input.h"
 #include "internal.h"
+#include "touch.h"
 
 Cvm *packed_new(const CvmProgram *p, const size_t *caps, size_t n, unsigned ext);
 CvmError packed_shape(Cvm *v, const CvmProgram *p, const size_t *caps);
@@ -10,7 +11,7 @@ void packed_free(Cvm *v);
 
 /* The blocks of each living VM. A call may narrow Segment.cap later. */
 typedef struct Blocks Blocks;
-typedef struct { CvmValue *data; size_t cap; } Block;
+typedef struct { CvmValue *data; size_t cap, before; } Block;
 struct Blocks { Blocks *next; const Cvm *vm; Block at[1]; };
 static Blocks *all;
 
@@ -26,18 +27,26 @@ static Blocks **find(const Cvm *v)
 static int renew(Cvm *v, const size_t *caps)
 {
     Block *b;
-    size_t i;
+    size_t i, before;
     int ok;
     ok = 1;
+    before = 0;
     for (i = 0; i < v->count; ++i) {
         b = (*find(v))->at+i;
         free(b->data);
         b->cap = caps[i]-v->segments[i].used;
         b->data = b->cap ? calloc(b->cap,sizeof(CvmValue)) : NULL;
         if (b->cap && !b->data) ok = b->cap = 0;
+        b->before = before;
+        before += b->cap;
         v->segments[i].data = b->data;
     }
     return ok;
+}
+
+size_t cvm_cells_before(const Cvm *v, const Segment *s)
+{
+    return (*find(v))->at[s-v->segments].before;
 }
 
 void cvm_free(Cvm *v)

@@ -110,6 +110,7 @@ static Outcome execute(CvmWorker *worker, const CvmRequest *request, Host *host)
         add(&host->digest,(CvmWord)c->status);
         add(&host->digest,c->gas_used);
         add(&host->digest,c->own.steps);
+        add(&host->digest,c->own.holes);
         add_felts(&host->digest,c->result,c->result_count);
     }
     add_felts(&host->digest,r->result,r->result_count);
@@ -191,6 +192,7 @@ int LLVMFuzzerTestOneInput(const unsigned char *data, size_t size)
     q.count = p.cells;
     q.block = &block;
     q.tx = &tx;
+    q.flags = size & 1 ? CVM_COUNT_HOLES : 0;
     q.seed[0] = 1;
     memset(&first,0,sizeof first);
     for (i = 0; i < 3; ++i) {

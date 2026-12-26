@@ -1,4 +1,7 @@
 """Prove what given.c says, then plant faults that each proof must reject."""
+from contextlib import redirect_stdout
+from io import StringIO
+from itertools import product
 import os
 from pathlib import Path
 import shutil
@@ -7,7 +10,7 @@ from tempfile import TemporaryDirectory
 from verify_c import reach, run, verify
 
 ROOT = Path(__file__).resolve().parents[2]
-SOURCES = ["rules", "info", "state", "store", "cpu", "decode", "felt"]
+SOURCES = ["rules", "info", "state", "store", "cpu", "decode", "felt", "engine"]
 CHECKS = ["--bounds-check", "--pointer-check", "--signed-overflow-check", "--pointer-overflow-check",
           "--unwinding-assertions"]
 WRAP = "--unsigned-overflow-check"      # not where cpu.c subtracts by adding
@@ -28,7 +31,7 @@ PROOFS = {
         "any version is accepted": ("src/info.c", "return v->limb[0] <= 3 && ", "return "),
         "version 3 without bounds is accepted": ("src/info.c", "if (exact && (", "if (0 && ("),
     }),
-    "shown": (16, ["--unwind", "5", "--unwindset", "shown.3:42", WRAP], {
+    "shown": (16, ["--unwind", "42", WRAP], {
         "two fields change places":
             ("src/info.h", "FELT(hash) FELT(chain_id)", "FELT(chain_id) FELT(hash)"),
         "one cell too few is planned": ("src/info.c", "n = ARRAYS_AT;", "n = ARRAYS_AT-1;"),
@@ -42,6 +45,11 @@ PROOFS = {
 }
 
 
+# Every form of a transaction with every combination of list lengths.
+SHOWN = [["-DFRESH=0", f"-DLENGTHS={{{n},0,0,0,0}}"] for n in range(3)]
+SHOWN += [["-DFRESH=1", f"-DLENGTHS={{{','.join(map(str, n))}}}"] for n in product(range(3), repeat=5)]
+
+
 def command(name, loops):
     return ["--64", "-DCVM_PORTABLE_CARRY", "-Iinclude", "-Isrc", "formal/source/given.c",
             *(f"src/{s}.c" for s in SOURCES), "--function", name, *loops, *CHECKS,
@@ -52,9 +60,16 @@ def prove(name):
     count, options, faults = PROOFS[name]
     args = command(name, options)
     start = time.time()
-    verify(f"given {name}", {name: count}, args)
+    if name == "shown":
+        with redirect_stdout(StringIO()):
+            for shape in SHOWN:
+                verify(f"given shown {' '.join(shape)}", {name: count}, [*args, *shape])
+        print(f"given shown: {count} assertions in {len(SHOWN)} shapes", flush=True)
+        args += ["-DFRESH=1", "-DLENGTHS={1,2,1,2,1}"]      # where the faults are planted
+    else:
+        verify(f"given {name}", {name: count}, args)
     if name == "verdict":
-        reach("given verdict", 2, args)
+        reach("given verdict", 2, [a for a in args if a not in CHECKS])
     print(f"given {name}: {time.time()-start:.0f} s", flush=True)
     for fault, (file, old, new) in faults.items():
         original = Path(file).read_text()

@@ -5,7 +5,7 @@
 static int list_valid(const Felt *data, size_t n)
 {
     if (n && !data) return 0;
-    while (n--) if (!felt_valid(data+n)) return 0;
+    for (; n; --n) if (!felt_valid(data+n-1)) return 0;
     return 1;
 }
 

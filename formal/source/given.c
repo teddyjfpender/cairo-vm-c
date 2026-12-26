@@ -228,32 +228,39 @@ static int is_span(const CvmValue *cells, size_t size, const CvmValue *x, const 
         (n < 1 || is_felt(cells+a,data)) && (n < 2 || is_felt(cells+a+1,data+1));
 }
 
-/* For lists of 0 to 2 elements the writer fills exactly the cells that were
- * planned. CBMC checks that it writes nowhere else. */
+/* The writer fills exactly the cells that were planned. CBMC checks that it
+ * writes nowhere else. given.py asks for each form with each combination of
+ * lengths from 0 to 2: signature, bounds, paymaster, deployment, proof facts. */
+#ifndef LENGTHS
+#define LENGTHS {0,0,0,0,0}
+#define FRESH 0
+#endif
 void shown(void)
 {
     static Felt lists[4][2];
     static CvmBound bounds[2];
+    static const size_t lengths[5] = LENGTHS;
+    static const int fresh = FRESH;
     CvmTxInfo t;
     CvmBlockInfo b;
     CvmCall c;
     CvmValue *x;
     size_t i, j, n, a;
-    int fresh;
     for (i = 0; i < 4; ++i) for (j = 0; j < 2; ++j) lists[i][j] = nondet_felt();
     for (i = 0; i < 2; ++i) bounds[i] = nondet_bound();
     t = nondet_tx();
     b = nondet_block();
     c = nondet_call();
-    __CPROVER_assume(t.signature_count <= 2 && t.bound_count <= 2 && t.paymaster_count <= 2 &&
-                     t.deployment_count <= 2 && t.proof_fact_count <= 2);
+    t.signature_count = lengths[0];
+    t.bound_count = lengths[1];
+    t.paymaster_count = lengths[2];
+    t.deployment_count = lengths[3];
+    t.proof_fact_count = lengths[4];
     t.signature = lists[0];
     t.paymaster = lists[1];
     t.deployment = lists[2];
     t.proof_facts = lists[3];
-    fresh = nondet_bool();
     t.bounds = fresh ? bounds : NULL;
-    if (!fresh) t.bound_count = t.paymaster_count = t.deployment_count = t.proof_fact_count = 0;
     n = cvm_info_size(&t,1000);
     assert(n == 27+t.signature_count+3*t.bound_count+t.paymaster_count+t.deployment_count+
            t.proof_fact_count);
