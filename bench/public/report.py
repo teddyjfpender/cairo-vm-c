@@ -102,8 +102,10 @@ def text(result):
             lines += ["**No headline from this run.** " + ". ".join(reasons) + ".", ""]
         else:
             ratios = [s["run"] for _, s in rows.values()]
+            slow = [w["label"] for w, s in rows.values() if s["high"] < 1]
+            slow = " C is slower on: " + ", ".join(slow) + "." if slow else ""
             lines += [f"**C ran these calls {min(ratios):.2f} to {max(ratios):.2f} times as fast as "
-                      f"cairo-vm 4.0.0.** Each program differed from itself by at most "
+                      f"cairo-vm 4.0.0.{slow}** Each program differed from itself by at most "
                       f"{max(s['noise'] for _, s in rows.values()):.1%}.", ""]
         lines += ["| Call | Cairo steps | C | cairo-vm | Times as fast | 95% interval | "
                   "With Rust's set-up | Instructions, C | Instructions, cairo-vm | Noise |",

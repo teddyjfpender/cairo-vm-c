@@ -3,7 +3,8 @@
 
 1. Both VMs must give the same complete result for every call.
 2. Each program runs against a second copy of itself. This is the noise.
-3. C and Rust take turns, and take turns at going first.
+3. C and Rust take turns, and take turns at going first. Every sample is a
+   new process.
 
 The raw times go to a JSON file. report.py turns them into the table.
 """
@@ -22,42 +23,20 @@ import count
 import report
 
 OUT = cases.ROOT / "build/bench"
-WARMUP = 2
 
 
-class Driver:
-    """One running copy of the C or the Rust program."""
-    def __init__(self, build, side):
-        self.command = [OUT / build / side, OUT / "class.txt" if side == "c" else
-                        cases.HERE / "contract.json", OUT / "cases.txt"]
-        self.process = subprocess.Popen(list(map(str, self.command)), text=True,
-                                        stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+def command(build, side):
+    contract = OUT / "class.txt" if side == "c" else cases.HERE / "contract.json"
+    return [OUT / build / side, contract, OUT / "cases.txt"]
 
-    def ask(self, line):
-        try:
-            self.process.stdin.write(line + "\n")
-            self.process.stdin.flush()
-            answer = self.process.stdout.readline()
-        except BrokenPipeError:
-            answer = ""
-        if not answer:
-            raise SystemExit(f"{self.command[0]} stopped at: {line} (exit code {self.process.wait()})")
-        return answer.strip()
 
-    def check(self, name):
-        lines = [self.ask("check " + name)]
-        while lines[-1] != "end":
-            lines.append(self.process.stdout.readline().strip())
-            if not lines[-1]:
-                raise SystemExit(f"{self.command[0]} stopped while it printed {name}")
-        return lines
-
-    def time(self, case):
-        return list(map(int, self.ask(f"time {case.name} {case.calls}").split()))
-
-    def close(self):
-        self.process.stdin.close()
-        self.process.wait()
+def ask(build, side, *lines):
+    """Start the program, give it these lines and return what it answers."""
+    run = subprocess.run(list(map(str, command(build, side))), input="\n".join(lines) + "\n",
+                         text=True, stdout=subprocess.PIPE)
+    if run.returncode:
+        raise SystemExit(f"{build}/{side} stopped with exit code {run.returncode} at: {lines}")
+    return run.stdout.splitlines()
 
 
 def agree(case, results):
@@ -76,17 +55,24 @@ def agree(case, results):
     return int(first[0].split()[1])
 
 
-def pairs(a, b, case, n):
+def sample(build, side, case):
+    """Time one sample in a new process, after a short warm-up in it. Where the
+    system puts a process in memory changes its speed by a percent or two for
+    as long as it lives, so samples from one process would all share that luck."""
+    warm = max(1, case.calls // 5)
+    answer = ask(build, side, f"time {case.name} {warm}", f"time {case.name} {case.calls}")
+    return list(map(int, answer[1].split()))
+
+
+def pairs(build, a, b, case, n):
     """n timed pairs. Which side goes first changes every time."""
-    for _ in range(WARMUP):
-        a.time(case), b.time(case)
     out = []
     for i in range(n):
         if i % 2:
-            second = b.time(case)
-            out.append([a.time(case), second])
+            second = sample(build, b, case)
+            out.append([sample(build, a, case), second])
         else:
-            out.append([a.time(case), b.time(case)])
+            out.append([sample(build, a, case), sample(build, b, case)])
     return out
 
 
@@ -126,32 +112,28 @@ def main():
     rows = cases.write(OUT)
     order = rows[::-1] if args.reverse else rows
     for build in args.build:
-        c, rust, c2, rust2 = drivers = [Driver(build, x) for x in ("c", "rust", "c", "rust")]
         done = {}
         for case in rows:
-            steps = agree(case, {"C": c.check(case.name), "Rust": rust.check(case.name)})
+            steps = agree(case, {x: ask(build, x, "check " + case.name) for x in ("c", "rust")})
             done[case.name] = dict(label=case.label, steps=steps, calls=case.calls)
         print(f"{build}: both VMs give the same result for all {len(rows)} calls", flush=True)
         if args.check_only:
-            [x.close() for x in drivers]
             continue
         for case in order:
-            noise = {}
-            for side, a, b in (("c", c, c2), ("rust", rust, rust2)):
-                noise[side] = [[x[0], y[0]] for x, y in pairs(a, b, case, args.pairs)]
-            done[case.name]["noise"] = noise
+            done[case.name]["noise"] = {
+                side: [[x[0], y[0]] for x, y in pairs(build, side, side, case, args.pairs)]
+                for side in ("c", "rust")}
         for case in order:
             if args.reverse:
-                both = [(x, y) for y, x in pairs(rust, c, case, args.pairs)]
+                both = [(c, rust) for rust, c in pairs(build, "rust", "c", case, args.pairs)]
             else:
-                both = pairs(c, rust, case, args.pairs)
-            done[case.name]["pairs"] = [[x[0], *y] for x, y in both]
+                both = pairs(build, "c", "rust", case, args.pairs)
+            done[case.name]["pairs"] = [[c[0], *rust] for c, rust in both]
             print(f"  timed {case.label}", flush=True)
-        [x.close() for x in drivers]
         if shutil.which("valgrind"):
             for case in rows:
                 done[case.name]["instructions"] = {
-                    "c": count.count(c.command, case.name), "rust": count.count(rust.command, case.name)}
+                    x: count.count(command(build, x), case.name) for x in ("c", "rust")}
         else:
             print("  valgrind is not installed: no instruction counts")
         flags = json.loads((OUT / build / "flags.json").read_text())
