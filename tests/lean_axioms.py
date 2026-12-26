@@ -24,7 +24,6 @@ CHECKS = {
                    "felt_add felt_sub radix_literal kernel_ok unique fe_in fe_out canonical_product "
                    "both_canonical square_eq both_canonical_squares"),
     "natural": ("CNatural", "mac_bound drop_high_zeros row_length row_value rows_value full trial_bound correct_trial coefficient sub_digit borrow_test"),
-    "guards": ("CGuards", "frame frame_index resolved distance barriers select"),
     "chunks": ("CChunks", "Segment.append Segment.split Segment.lift scalar_prefix scalar_runner collect_valid Valid.lift hybrid_eq hybrid_runner hybrid_reaches"),
     "division": ("CDivision", "low_six invariant quotient refund_guard gross_accounting"),
     "fast": ("CFast", "index_ok no_carry one_add prefix_eq split_column split_correction fold_column finish_eq carry_ok short_eq"),
@@ -144,7 +143,9 @@ def main():
             path = Path(tmp) / f"lean_{module}.lean"
             path.write_text(source + "\n" + checks)
             output = [f"--root={tmp}", "-o", path.with_suffix(".olean")] if args.v4_only else []
-            result = subprocess.run([*command, *output, path], text=True, cwd=home(), env=env,
+            # The parser of the C copy needs only Lean, not the private model.
+            result = subprocess.run([*command, *output, path], text=True, env=env,
+                                    cwd=TOOLS.parent if args.copy_only else home(),
                                     stdout=subprocess.PIPE)
             if result.returncode:
                 raise RuntimeError(result.stdout[-2000:])

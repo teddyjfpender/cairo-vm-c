@@ -16,15 +16,19 @@ KERNELS = {
     'dict': ('src/dict_bins.h', 'formal/source/dict_verifast.c', 'include src',
              'dict_prefix dict_slot dict_count dict_put dict_scatter '
              'dict_distribute dict_minimum dict_prepare'),
-    'calls': ('bench/contracts/route_journal.h', 'formal/source/calls_verifast.c',
-              'include bench/contracts', 'route_value record_before restore_row '
+    # The Makefile passes the file and its folder.
+    'calls': (None, 'formal/source/calls_verifast.c',
+              'include', 'route_value record_before restore_row '
               'undo_rows checkpoint restore_effects route_budget journal_store '
               'catch_child message_debit reserve_item'),
 }
 
 
-def main(kernel):
+def main(kernel, moved=None):
     file, entry, dirs, expected = KERNELS[kernel]
+    if moved:
+        file = moved
+        dirs += ' ' + str(Path(file).parent)
     cmd = [os.environ.get('VERIFAST', 'verifast'), '-target', 'Linux64', '-shared',
            '-verbose', '1']
     for path in dirs.split():
@@ -41,4 +45,4 @@ def main(kernel):
 
 
 if __name__ == '__main__':
-    main(sys.argv[1])
+    main(*sys.argv[1:])

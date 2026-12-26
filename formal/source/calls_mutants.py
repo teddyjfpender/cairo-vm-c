@@ -2,10 +2,11 @@
 import os
 from pathlib import Path
 import subprocess
+import sys
 from tempfile import TemporaryDirectory
 
 ROOT = Path(__file__).resolve().parents[2]
-SOURCE = ROOT / "bench/contracts/route_journal.h"
+SOURCE = ROOT / sys.argv[1]  # the Makefile names it
 FAULTS = {
     "lose high limb": ("dst->limb[3] = src->limb[3];", "dst->limb[3] = src->limb[2];"),
     "resurrect absent slot": ("p->used = u->used;", "p->used = 1;"),
@@ -24,7 +25,7 @@ def main():
         entry = Path(directory) / "calls_verifast.c"
         entry.write_text((ROOT / "formal/source/calls_verifast.c").read_text())
         cmd = [os.environ.get("VERIFAST", "verifast"), "-target", "Linux64", "-c",
-               "-I", directory, "-I", "include", "-I", "bench/contracts",
+               "-I", directory, "-I", "include", "-I", str(SOURCE.parent),
                str(entry)]
         candidate.write_text(original)
         subprocess.run(cmd, cwd=ROOT, check=True)

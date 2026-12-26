@@ -227,61 +227,85 @@ check-metered: all
 build/sample.so: bench/contracts/sample.c | build
 	$(CC) $(WARN) -O2 -fPIC -shared $< -o $@
 
-# C regressions run without the proof toolchain. The full gate also
-# re-generates the witness oracles before comparing them to both engines.
-LEAN ?= lean
-QUINT ?= quint
-FORMAL_SAMPLES ?= 1000
-.PHONY: check-formal check-formal-lean check-quint verify-quint
-# Optional JVM-backed bounded checks. Keep Apalache output below build/.
-verify-quint: | build
-	cd build && $(QUINT) verify ../formal/Memory.qnt --invariant=inv --max-steps=3
-	cd build && $(QUINT) verify ../formal/Rules.qnt --invariant=inv --max-steps=3
-	cd build && $(QUINT) verify ../formal/Dict.qnt --invariant=inv --max-steps=8
-	cd build && $(QUINT) verify ../formal/Calls.qnt --invariant=inv --max-steps=4
-	cd build && $(QUINT) verify ../formal/Hints.qnt --invariant=inv --max-steps=5
+# Proofs. formal/README.md says what each target proves. CI runs a job of the
+# same name for each. Only check-formal-store needs the private Lean model.
+# `make proof-tools` fetches the pinned tools; else they are taken from PATH.
+tool = $(or $(wildcard $(CURDIR)/build/tools/bin/$(1)),$(1))
+LEAN ?= $(call tool,lean)
+QUINT ?= $(call tool,quint)
+CBMC ?= $(call tool,cbmc)
+VERIFAST ?= $(call tool,verifast)
+Z3 ?= $(call tool,z3)
+export LEAN QUINT CBMC VERIFAST Z3
+NEED = @python3 -IB formal/toolchain.py need
+.PHONY: proof-tools
+proof-tools:
+	python3 -IB formal/toolchain.py install $(TOOLS)
 
-check-formal-lean: | build
-	LEAN="$(LEAN)" python3 -B formal/audit.py
-check-quint:
+# The nested-call code under proof: the host, and the journal it includes.
+# After a move, change these two names and the #include lines of
+# formal/calls.c, formal/source/calls_cbmc.c and calls_verifast.c.
+CALL_HOST = bench/contracts/routes.c
+CALL_KERNEL = bench/contracts/route_journal.h
+CALL_FLAGS = -Iinclude -I$(dir $(CALL_KERNEL))
+
+FORMAL_SAMPLES ?= 1000
+.PHONY: check-formal check-formal-lean check-formal-store check-quint verify-quint
+check-formal: check-formal-lean check-quint
+check-formal-lean: build/libcvm.a
+	$(NEED) lean
+	python3 -B formal/audit.py
+	$(CC) $(CPPFLAGS) -Ibuild $(CFLAGS) $(WARN) formal/hints.c build/libcvm.a -o build/formal-hints
+	./build/formal-hints
+# The theorems about the memory model of cairo-vm-lean, which is not public.
+check-formal-store: all build/formal-memory
+	$(NEED) lean
+	python3 -B formal/audit.py --store
+	python3 -B formal/memory.py --store
+check-quint: all build/formal-memory build/formal-dict build/formal-calls
+	$(NEED) quint
 	@set -e; for name in Memory Rules Dict Calls Hints; do \
 		file=formal/$$name.qnt; \
-		$(QUINT) typecheck $$file; \
-		$(QUINT) test $$file --backend=typescript; \
-		$(QUINT) run $$file --backend=typescript --invariant=inv --seed=222 \
+		"$(QUINT)" typecheck $$file; \
+		"$(QUINT)" test $$file --backend=typescript; \
+		"$(QUINT)" run $$file --backend=typescript --invariant=inv --seed=222 \
 		    --max-steps=24 --max-samples=$(FORMAL_SAMPLES) --verbosity=1; \
 	done
-build/formal-hints: formal/hints.c build/libcvm.a check-formal-lean
-	$(CC) $(CPPFLAGS) -Ibuild $(CFLAGS) $(WARN) $< build/libcvm.a -o $@
-build/formal-calls: formal/calls.c bench/contracts/routes.c $(ROUTE_HEADERS) build/libcvm.a
-	$(CC) $(CPPFLAGS) -Ibench/contracts $(CFLAGS) $(WARN) $< bench/contracts/routes.c build/libcvm.a -o $@
-build/formal-%: formal/%.c build/libcvm.a
-	$(CC) $(CPPFLAGS) -Isrc $(CFLAGS) $(WARN) $^ -o $@
-check-formal: all check-quint build/formal-memory build/formal-dict build/formal-hints build/formal-calls
 	./build/formal-memory
 	./build/formal-dict
-	./build/formal-hints
-	QUINT="$(QUINT)" python3 -B formal/memory.py
+	python3 -B formal/memory.py
 	python3 -B formal/chains.py
-	QUINT="$(QUINT)" python3 -B formal/calls.py build/formal-calls
+	python3 -B formal/calls.py build/formal-calls
+# Bounded checks with Apalache on the JVM. Quint looks for it below HOME.
+APALACHE_RUN = cd build && HOME="$(CURDIR)/build/tools/home" "$(QUINT)" verify --invariant=inv
+verify-quint: export JAVA_TOOL_OPTIONS ?= -Xmx1500m -XX:ActiveProcessorCount=2
+verify-quint: | build
+	$(NEED) quint apalache
+	$(APALACHE_RUN) --max-steps=3 ../formal/Memory.qnt
+	$(APALACHE_RUN) --max-steps=3 ../formal/Rules.qnt
+	$(APALACHE_RUN) --max-steps=8 ../formal/Dict.qnt
+	$(APALACHE_RUN) --max-steps=4 ../formal/Calls.qnt
+	$(APALACHE_RUN) --max-steps=5 ../formal/Hints.qnt
+build/formal-calls: formal/calls.c $(CALL_HOST) $(ROUTE_HEADERS) build/libcvm.a
+	$(CC) $(CPPFLAGS) $(CALL_FLAGS) $(CFLAGS) $(WARN) $< $(CALL_HOST) build/libcvm.a -o $@
+build/formal-%: formal/%.c build/libcvm.a
+	$(CC) $(CPPFLAGS) -Isrc $(CFLAGS) $(WARN) $^ -o $@
 
-# Actual C translation units and included kernels. Separate from the
-# language-model gate so a missing solver cannot look like success.
-VERIFAST ?= verifast
-CBMC ?= cbmc
-Z3 ?= z3
-VERIFY_C = CBMC="$(CBMC)" python3 -B formal/source/verify_c.py
-VERIFY_HEAP = VERIFAST="$(VERIFAST)" python3 -B formal/source/verify_heap.py
+# The C sources themselves, read by VeriFast, CBMC and Z3.
+VERIFY_C = python3 -B formal/source/verify_c.py
+VERIFY_HEAP = python3 -B formal/source/verify_heap.py
 .PHONY: check-assurance check-source check-source-copy check-source-calls \
         check-source-memory check-source-dict check-source-hints check-source-product
-# Run serially to keep the symbolic engines within the available RAM.
+# Everything that a public checkout can check.
 check-assurance: check check-heap check-bindings check-formal
 	$(MAKE) verify-quint
 	$(MAKE) check-source
+# Run serially to keep the symbolic engines within the available RAM.
 check-source:
 	$(MAKE) -j1 check-source-copy check-source-calls check-source-dict check-source-hints \
 		check-source-product check-source-memory
 check-source-copy:
+	$(NEED) lean verifast cbmc
 	CC="$(CC)" CPPFLAGS="$(CPPFLAGS)" CFLAGS="$(CFLAGS)" WARN="$(WARN)" \
 		python3 -IB tests/lean_axioms.py --lean-bin "$(LEAN)" --copy-only
 	$(VERIFY_HEAP) copy
@@ -290,29 +314,34 @@ check-source-copy:
 		--slice-formula --pointer-overflow-check
 	$(VERIFY_C) main=4 --64 -Isrc --unsigned-overflow-check --unwinding-assertions formal/source/copy.c
 check-source-calls:
-	$(VERIFY_HEAP) calls
-	$(VERIFY_C) gas=5,scenario=18 --64 -Iinclude -Ibench/contracts formal/source/calls_cbmc.c \
+	$(NEED) verifast cbmc
+	$(VERIFY_HEAP) calls $(CALL_KERNEL)
+	$(VERIFY_C) gas=5,scenario=18 --64 $(CALL_FLAGS) formal/source/calls_cbmc.c \
 		--function nested --unwind 4 --unwinding-assertions --unsigned-overflow-check
-	VERIFAST="$(VERIFAST)" python3 -B formal/source/calls_mutants.py
+	python3 -B formal/source/calls_mutants.py $(CALL_KERNEL)
 check-source-memory:
+	$(NEED) cbmc
 	$(VERIFY_C) main=7 --64 -Iinclude -Isrc formal/source/interval.c src/store.c --unwind 5 \
 		--unwinding-assertions --drop-unused-functions --slice-formula --unsigned-overflow-check
 	$(VERIFY_C) main=6 --64 -Iinclude -Isrc formal/source/rules.c src/store.c --unwind 4 \
 		--unwinding-assertions --slice-formula --drop-unused-functions --unsigned-overflow-check
 	$(VERIFY_C) observe=6,addresses=5,main=5 --64 -Iinclude -Isrc formal/source/export.c src/relocate.c \
 		--unwind 7 --unwinding-assertions --slice-formula --drop-unused-functions --unsigned-overflow-check
-	CBMC="$(CBMC)" python3 -B formal/source/memory.py
+	python3 -B formal/source/memory.py
 check-source-dict:
+	$(NEED) verifast cbmc
 	$(VERIFY_HEAP) dict
-	CBMC="$(CBMC)" python3 -B formal/source/dict.py
+	python3 -B formal/source/dict.py
 check-source-hints:
-	LEAN="$(LEAN)" CBMC="$(CBMC)" python3 -B formal/source/fast_hint.py
-	LEAN="$(LEAN)" CBMC="$(CBMC)" python3 -B formal/source/hint.py
+	$(NEED) lean cbmc
+	python3 -B formal/source/fast_hint.py
+	python3 -B formal/source/hint.py
 PRODUCT_CHECK = $(VERIFY_C) main=4 --64 -Iinclude -Isrc -DCVM_USE_INT128 -DCVM_PORTABLE_CARRY \
 	formal/source/product.c src/felt.c --unwind 10 --unwinding-assertions \
 	--drop-unused-functions --slice-formula --unsigned-overflow-check \
 	--pointer-overflow-check --sat-solver cadical
 check-source-product:
+	$(NEED) cbmc z3
 	$(PRODUCT_CHECK)
 	$(PRODUCT_CHECK) -DREVERSED
-	CBMC="$(CBMC)" Z3="$(Z3)" python3 -B formal/source/portable.py
+	python3 -B formal/source/portable.py

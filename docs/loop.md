@@ -267,7 +267,7 @@ hints and failed input guards stop it earlier. `run_sound` shows why reading
 from the original stack and then publishing the results together preserves
 the register rows, extent and memory of the ordered steps. The remaining
 budget and exact pre-state at a side exit are in `resume`. The separate
-[guard lemmas](../tools/lean_guards.lean) cover the unsigned stop distance,
+[guard lemmas](../formal/Guards.lean) cover the unsigned stop distance,
 per-PC hint test, frame predecessor, register selection and dispatch range.
 
 A failing range check leaves the offending cell untouched. The CPU error
