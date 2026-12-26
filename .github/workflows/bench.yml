@@ -46,3 +46,23 @@ jobs:
         with:
           name: bench-result
           path: build/bench/result.json
+  quiet:  # temporary: proves that the script for a dedicated machine works
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends valgrind
+      - run: make -j4 all
+      - run: make bench-programs
+      - run: "! sudo bench/public/quiet.sh public 3 build/busy"
+      - run: |
+          until awk '{ exit !($1 < 0.25) }' /proc/loadavg; do sleep 20; done
+          cat /sys/devices/system/cpu/online
+          sudo bench/public/quiet.sh public 3 build/quiet "Shared GitHub runner"
+      - if: always()
+        run: cat /sys/devices/system/cpu/online; test ! -e build/busy; cat build/quiet/machine.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: quiet
+          path: build/quiet

@@ -171,7 +171,9 @@ build/capture-routes.so: bench/contracts/routes.c $(ROUTE_HEADERS) build/libcvm.
 # This audit needs only Python and the checked-in observations.
 .PHONY: check-results
 IC_RESULTS = bench/perseverance/results/ic
+BENCH_RESULT = bench/public/results/github-runner.json
 check-results:
+	python3 -B bench/public/report.py $(BENCH_RESULT) --check
 	python3 -IB tests/live_instructions.py
 	python3 -IB tests/loop_report.py
 	python3 -IB bench/live_instructions.py check \

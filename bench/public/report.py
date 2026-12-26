@@ -177,9 +177,12 @@ def chart(result):
         out.append(f'<text x="{left - 12}" y="{y + 22}" text-anchor="end">{escape(labels[k])}</text>')
         for j, b in enumerate(data):
             top_y, end = y + j*(bar + 2), x(data[b][k])
+            tip = end + 7
+            if tip - 4 < x(1) < tip + 40:  # keep the number clear of the dashed line
+                tip = x(1) + 7
             out += [f'<path class="{b}" d="M{left} {top_y}H{round(end - 4, 1)}a4 4 0 0 1 4 4v{bar - 8}'
                     f'a4 4 0 0 1 -4 4H{left}z"/>',
-                    f'<text x="{round(end + 7, 1)}" y="{top_y + 13}">{data[b][k]:.2f}×</text>']
+                    f'<text x="{round(tip, 1)}" y="{top_y + 13}">{data[b][k]:.2f}×</text>']
     m = result["machine"]
     worst = max(noise(w) for d in builds.values() for w in d["workloads"].values())
     out += [f'<line class="one" x1="{x(1)}" y1="{y0 - 8}" x2="{x(1)}" y2="{bottom}"/>',

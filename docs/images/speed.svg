@@ -1,0 +1,72 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 430" role="img" aria-labelledby="title desc">
+<title id="title">Speed of cairo-vm-c against cairo-vm 4.0.0</title>
+<desc id="desc">Integer arithmetic: portable 11.04, tuned 11.43. Dictionary: portable 7.30, tuned 6.61. Token transfer: portable 6.07, tuned 10.50. Signature check: portable 1.72, tuned 4.63. Pedersen and Poseidon: portable 0.81, tuned 2.07.</desc>
+<style>
+  .card { fill: #ffffff; stroke: #d9d9d9 }
+  text { fill: #191919; font: 14px -apple-system, "Segoe UI", Helvetica, Arial, sans-serif }
+  .title { font-size: 17px; font-weight: 600 }
+  .soft { fill: #666666; font-size: 12px }
+  .grid { stroke: #e6e6e6 }
+  .one { stroke: #666666; stroke-width: 1.5; stroke-dasharray: 6 4 }
+  .portable { fill: #257de0 }
+  .tuned { fill: #f47230 }
+  @media (prefers-color-scheme: dark) {
+    .card { fill: #191919; stroke: #3a3a3a }
+    text { fill: #efefef }
+    .soft { fill: #9c9c9c }
+    .grid { stroke: #333333 }
+    .one { stroke: #9c9c9c }
+    .portable { fill: #338ced }
+    .tuned { fill: #e76624 }
+  }
+</style>
+<rect class="card" x="0.5" y="0.5" width="759" height="429" rx="8"/>
+<text class="title" x="24" y="34">Times as fast as the Rust VM, cairo-vm 4.0.0</text>
+<rect class="portable" x="24" y="50" width="12" height="12" rx="2"/>
+<text x="42" y="61">Portable C89 build</text>
+<rect class="tuned" x="194" y="50" width="12" height="12" rx="2"/>
+<text x="212" y="61">Tuned x86-64-v3 build</text>
+<line class="grid" x1="225.0" y1="84" x2="225.0" y2="342"/>
+<text class="soft" x="225.0" y="359" text-anchor="middle">0×</text>
+<line class="grid" x1="302.5" y1="84" x2="302.5" y2="342"/>
+<text class="soft" x="302.5" y="359" text-anchor="middle">2×</text>
+<line class="grid" x1="380.0" y1="84" x2="380.0" y2="342"/>
+<text class="soft" x="380.0" y="359" text-anchor="middle">4×</text>
+<line class="grid" x1="457.5" y1="84" x2="457.5" y2="342"/>
+<text class="soft" x="457.5" y="359" text-anchor="middle">6×</text>
+<line class="grid" x1="535.0" y1="84" x2="535.0" y2="342"/>
+<text class="soft" x="535.0" y="359" text-anchor="middle">8×</text>
+<line class="grid" x1="612.5" y1="84" x2="612.5" y2="342"/>
+<text class="soft" x="612.5" y="359" text-anchor="middle">10×</text>
+<line class="grid" x1="690.0" y1="84" x2="690.0" y2="342"/>
+<text class="soft" x="690.0" y="359" text-anchor="middle">12×</text>
+<text x="213" y="114" text-anchor="end">Integer arithmetic</text>
+<path class="portable" d="M225 92H648.8a4 4 0 0 1 4 4v9a4 4 0 0 1 -4 4H225z"/>
+<text x="659.8" y="105">11.04×</text>
+<path class="tuned" d="M225 111H663.9a4 4 0 0 1 4 4v9a4 4 0 0 1 -4 4H225z"/>
+<text x="674.9" y="124">11.43×</text>
+<text x="213" y="164" text-anchor="end">Dictionary</text>
+<path class="portable" d="M225 142H503.8a4 4 0 0 1 4 4v9a4 4 0 0 1 -4 4H225z"/>
+<text x="514.8" y="155">7.30×</text>
+<path class="tuned" d="M225 161H477.1a4 4 0 0 1 4 4v9a4 4 0 0 1 -4 4H225z"/>
+<text x="488.1" y="174">6.61×</text>
+<text x="213" y="214" text-anchor="end">Token transfer</text>
+<path class="portable" d="M225 192H456.1a4 4 0 0 1 4 4v9a4 4 0 0 1 -4 4H225z"/>
+<text x="467.1" y="205">6.07×</text>
+<path class="tuned" d="M225 211H627.9a4 4 0 0 1 4 4v9a4 4 0 0 1 -4 4H225z"/>
+<text x="638.9" y="224">10.50×</text>
+<text x="213" y="264" text-anchor="end">Signature check</text>
+<path class="portable" d="M225 242H287.5a4 4 0 0 1 4 4v9a4 4 0 0 1 -4 4H225z"/>
+<text x="298.5" y="255">1.72×</text>
+<path class="tuned" d="M225 261H400.6a4 4 0 0 1 4 4v9a4 4 0 0 1 -4 4H225z"/>
+<text x="411.6" y="274">4.63×</text>
+<text x="213" y="314" text-anchor="end">Pedersen and Poseidon</text>
+<path class="portable" d="M225 292H252.3a4 4 0 0 1 4 4v9a4 4 0 0 1 -4 4H225z"/>
+<text x="270.8" y="305">0.81×</text>
+<path class="tuned" d="M225 311H301.0a4 4 0 0 1 4 4v9a4 4 0 0 1 -4 4H225z"/>
+<text x="312.0" y="324">2.07×</text>
+<line class="one" x1="263.8" y1="84" x2="263.8" y2="342"/>
+<text class="soft" x="457" y="377" text-anchor="middle">Rust time divided by C time, without Rust's set-up of a call. Dashed: the same speed.</text>
+<text class="soft" x="24" y="400">Shared GitHub runner, AMD EPYC 9V45 96-Core Processor, 2026-12-26. Median of 24 pairs, noise up to 0.6%.</text>
+<text class="soft" x="24" y="416">Source: make bench, raw times in bench/public/results.</text>
+</svg>

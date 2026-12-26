@@ -1,142 +1,148 @@
-# Reproducing the measurements
-
-Run from `cairo-vm-c/` on Linux. Pick one allowed CPU using
-`python3 -c 'import os; print(os.sched_getaffinity(0))'`. The driver pins
-itself and its children. Use a new output directory for every invocation.
-
-## Block execution
-
-Follow [serial block scaling](contracts/README.md#serial-block-scaling)
-to prepare matched C checkouts, run the live Rust comparison and check
-the archived CPU workloads by height. See the [block tables](results/blocks/tables.md)
-for results from this optimization pass.
-
-## Portable release
-
-The C core uses the C89 language checks in the Makefile. For comparisons
-with Rust's one-codegen-unit fat LTO release, enable link-time optimization
-for C as well. The default make flags work for a quick local run.
+# Measuring the speed
 
 ```sh
-export CARGO_TARGET_DIR="$PWD/build/cargo-generic"
-unset RUSTFLAGS
+make bench
+```
+
+This compares the C VM with [cairo-vm](https://crates.io/crates/cairo-vm)
+4.0.0, the Rust VM behind Starknet's Blockifier. It needs Linux or macOS, a C
+compiler, Python 3.11 or later and Rust. Everything it runs is in this
+repository or on crates.io. On four cores the first run takes about 13
+minutes, nine of them to compile the Rust side twice. Install Valgrind to also
+get instruction counts.
+
+[The stored result](public/results/github-runner.md) has every number and
+[the raw times](public/results/github-runner.json) are beside it. **It comes
+from a shared GitHub machine.** Read it to see where C is far ahead and where
+it is not. On another CPU the ratios move: the same programs on an earlier
+machine gave 0.62 instead of 0.81 for the hashes of the portable build.
+
+## What runs
+
+[One contract](public/contract/src/lib.cairo), written for this benchmark and
+compiled with Scarb 2.22.0, called in five ways:
+
+| Call | What it stresses |
+| --- | --- |
+| Integer arithmetic | The instruction loop, range checks and integer division hints |
+| Dictionary | 200 reads and 200 writes of a `Felt252Dict`, then its squash |
+| Token transfer | Ten syscalls, four storage keys and one event in only 327 steps |
+| Signature check | One ECDSA check, so mostly curve arithmetic |
+| Pedersen and Poseidon | 100 hashes of each kind, so mostly the hash code itself |
+
+There are two builds, and the Rust side gets the matching flags:
+
+* **portable**: strict C89 for any 64-bit machine, as `make` builds it. Its
+  field arithmetic has no 128-bit integers, which is why it loses on hashes.
+* **tuned**: x86-64-v3 with ADX, and 128-bit integers in C. This is a fixed
+  CPU level and not `-march=native`, so the binary can be shipped. On ARM both
+  sides do use the flags of the machine.
+
+## Why you can trust the numbers
+
+1. **The same result first.** Both VMs must report the same steps, syscalls,
+   gas, return value, storage writes and events. Otherwise nothing is timed.
+2. **The same core, taking turns.** The report gives the median of 24 pairs and
+   its 95% bootstrap interval. The side that goes first changes every time.
+   Every sample is a new process, because the place of a process in memory
+   changes its speed by up to 2%.
+3. **The noise is known.** Each program first runs against a second copy of
+   itself. When the two differ by more than 2%, the report says so and prints
+   no headline, and the chart cannot be made.
+4. **No average over the calls.** One would hide the weak ones.
+5. **A fair opponent.** cairo-vm is the published crate, built with fat LTO.
+   Its hints run in StarkWare's own `cairo-lang-runner`, the code that
+   Blockifier uses, and it gets the mimalloc allocator.
+
+"Times as fast" leaves out what Rust needs to set up a call: a new runner, and
+the program copied into its memory. The C time always includes its set-up. An
+embedder pays for both, which is the column "With Rust's set-up". The
+instruction counts also cover the whole call on both sides.
+
+Two costs lie outside: C prepares a class once, when it is loaded, and cairo-vm
+decodes an instruction when a call first reaches it. The other parts of a node,
+such as the database and the fee, are not measured at all.
+
+```sh
+make bench BENCH="--build portable --pairs 6"   # a quick look, no headline
+make bench BENCH=--check-only                   # compare the results only
+python3 bench/public/report.py build/bench/result.json
+```
+
+After a new stored result, `report.py RESULT --write` makes its table and the
+chart of the README. `make check-results` fails when they differ from the data.
+
+## The speed check on pull requests
+
+`make check-speed` counts the instructions of the five calls with Valgrind and
+fails when one needs over 2% more than [the baseline](public/baseline.json).
+Counts stay the same on a busy machine, times do not. When a change is worth
+the cost, say why in the commit and store the new counts with
+`make check-speed UPDATE=1`. They depend on the compiler, so on another system
+take the file `new-baseline` from the failed run on GitHub.
+
+## On a quiet machine
+
+Use a dedicated x86-64 Linux server, not a virtual one: 4 or more cores, 16 GB
+of memory, 20 GB of disk, Ubuntu 24.04 and a CPU with AVX2, BMI2 and ADX.
+Nothing else may run on it. [quiet.sh](public/quiet.sh) fixes the clock speed,
+rests the second thread of the core, refuses a busy machine and runs two full
+batches of 40 pairs, the second in reversed order. It puts the settings back
+at the end and fails when the batches differ by more than 2%. Allow half an
+hour, compiling included.
+
+```sh
+sudo apt-get install -y build-essential python3 valgrind   # and rustup
+make bench-programs
+sudo bench/public/quiet.sh public 3 build/quiet "Dedicated server"
+```
+
+### The private mainnet comparison
+
+The 100 mainnet blocks and the signed swaps compare with Perseverance's own
+VM. They need inputs that are not in this repository. Prepare them as the
+[window report](perseverance/results/window.md#reproduce) and the
+[swap guide](contracts/signed_swaps.md#reproduce) describe, then set:
+
+| Variable | Input |
+| --- | --- |
+| `ORACLE` | `tools/oracle` of cairo-vm-lean at `804f25e7`, with the fixtures of blocks 20,061,000 to 20,061,099 and their state proofs |
+| `CONSTANTS` | `blockifier_versioned_constants_0_14_4.json` of the sequencer at `4e8183bc` |
+| `LIVE` | The program `live` of [bench/rust](rust), built on that machine against Perseverance's cairo-vm |
+| `EKUBO` | The folder with the compiled Ekubo v5.1.0 classes |
+| `ERC20` | The compiled OpenZeppelin token, `erc20.casm.json` |
+| `ACCOUNT` | The compiled OpenZeppelin account, `account.casm.json` |
+
+```sh
+make CC=clang CFLAGS="-O3 -march=native -DCVM_USE_INT128" all build/routes.so build/window-meter.so
+sudo -E bench/public/quiet.sh window 3 build/quiet-window
+```
+
+Each of the two batches has 20 pairs of the whole window and 20 of the swaps.
+Compare `paired_median` in `window-1.json` and `window-2.json` before you quote
+either.
+
+## Older measurements
+
+The [release tables](results/README.md) and the
+[Perseverance reports](perseverance/README.md) come from other drivers.
+`make check-results` recomputes their tables from the raw data. To repeat the
+release suite, pass the inputs that you have:
+
+```sh
 cargo build --release --locked --manifest-path bench/rust/Cargo.toml
-make -j4 all drivers build/meter.so build/routes.so \
-  CFLAGS="-O3 -flto=2 -fno-semantic-interposition"
-python3 -B bench/suite.py --cpu "$CPU" --output build/portable
-```
-
-This runs the four CPU workloads in [compare.py](compare.py) including
-the reference, fast and generated C engines. It checks every execution
-stack cell at eight prefixes per workload and a separately computed
-terminal digest for each timed run. The primary clock is the monotonic
-wall time of instruction execution. Reports also contain whole-process
-times and process peak RSS. Pages first written during execution count
-toward the inner clock. Both sides load the program before timing.
-C prepares its plan and reserves virtual stack capacity at setup. Rust
-decodes each reached instruction on first use and grows its stack inside
-the timer. The C reference interpreter still decodes on every step. The
-generated arm excludes code generation, compilation and linking.
-
-## All workloads
-
-Obtain the optional public inputs using [the contract instructions](contracts/README.md)
-and generate the assigned requests following [the archive instructions](../tools/lean_assigned.md).
-Pass the directory of compressed fixtures, **compiled** CASM token and
-account, Ekubo release directory, and directory containing the two
-assigned requests. Supply only the paths needed for the desired comparisons.
-
-```sh
-python3 -B bench/suite.py --cpu "$CPU" --output build/full \
-  --fixtures "$FIXTURES" --erc20 "$ERC20" --ekubo "$EKUBO" \
-  --account "$ACCOUNT" --assigned "$ASSIGNED" --samples 15
-```
-
-* `--fixtures` adds five isolated entries, a signed Argent call sequence,
-  and both fresh STRK payment distributions. `--erc20` adds the compiled
-  OpenZeppelin token for the two payment distributions and, with fixtures,
-  an extra isolated entry. Each payment sample contains 64 transfers.
-* `--ekubo` with `--erc20` adds interleaved 32-trader swap batches over
-  eight routes and one route, then 64 alternating trades over eight routes.
-  `--account` adds a batch with account execution. Each interleaved sample
-  covers all five timing arms. Fifteen samples balance the first positions.
-* `--assigned` adds warm replay of both sets of assigned memory. The C and
-  Rust drivers check each register sequence. These two reports use thread
-  CPU time. They omit initial state loading, hint execution and storage.
-* `--skip-cpu` omits the four standalone CPU workloads.
-
-Use separate targets and output directories for CPU-specific builds.
-The following alternative permits a compiler extension for wide products.
-
-```sh
-export CARGO_TARGET_DIR="$PWD/build/cargo-native" RUSTFLAGS="-Ctarget-cpu=native"
-cargo build --release --locked --manifest-path bench/rust/Cargo.toml
-make -j4 all drivers build/meter.so build/routes.so \
-  CFLAGS="-O3 -march=native -flto=2 -fno-semantic-interposition -DCVM_USE_INT128"
-```
-
-The published `strict` comparison uses the same native flags and Rust
-binaries with `-DCVM_USE_INT128` removed from the C build.
-
-Run the same suite command with a new `--output`. Do not rebuild while
-running it. A successful invocation writes a manifest last, including
-C flags, the current RUSTFLAGS environment value, input and binary hashes,
-and hashes of every raw report. The Rust flags are recorded from the
-environment, so keep the same variables for build and run. Report wall
-and thread times separately. The load-excluded Rust host comparison,
-load-inclusive one and warm repeated input results answer different
-questions. No result measures consensus, database commits or proving.
-
-## Optional route profiles
-
-For a separate profile-guided comparison use GCC and the Rust recipe in
-[contracts/README.md](contracts/README.md#optional-native-rust-profile-guided-build).
-Use the same native flags for the C profile and ordinary C library.
-Run the following commands inside the Rust recipe's
-subshell after the profile-use build so `$peer` remains set.
-
-```sh
-make -j4 profile-routes EKUBO="$EKUBO" ERC20="$ERC20" \
-  CFLAGS="-O3 -march=native -flto=2 -fno-semantic-interposition -DCVM_USE_INT128"
-CVM_ROUTE_BUILD=profile taskset -c "$CPU" python3 -B bench/contracts/trades.py \
-    "$EKUBO" "$ERC20" --live "$peer" --interleave --samples 15 \
-    --routes 8 1 --component-cache 512 --json build/swaps-both-pgo.json
-```
-
-Both training jobs use nine alternating traders on eight paths. The C
-training run includes setup and the same correctness probes, with the
-instrumented C host handling all four C arms. The Rust peer observes
-the Rust side of the same job. Training and evaluation inputs overlap.
-Discard training timings. Rebuild the profile after any source change.
-The ordinary library and the default `routes.so` do not use this profile.
-
-## Audit and summarize
-
-```sh
+make -j4 all drivers build/meter.so build/routes.so CFLAGS="-O3 -flto=2 -fno-semantic-interposition"
+python3 -B bench/suite.py --cpu "$CPU" --output build/full --fixtures "$FIXTURES" \
+    --erc20 "$ERC20" --ekubo "$EKUBO" --account "$ACCOUNT" --assigned "$ASSIGNED"
 python3 -B bench/report.py build/full
 ```
 
-The reader checks each raw report against its local manifest, requires the
-declared number of positive finite measurements, and computes the table
-from the observations. Supply several directories to compare builds.
-Checksums catch accidental edits and incomplete transfers. They do not
-authenticate an untrusted manifest.
+For the native variant add `-march=native -DCVM_USE_INT128` to `CFLAGS` and
+set `RUSTFLAGS="-Ctarget-cpu=native"`. [bench/contracts](contracts/README.md)
+explains the inputs, the profile-guided variant and the block tables, and
+[this guide](../tools/lean_assigned.md) the `--assigned` requests.
 
-* Rust/C uses the median of sample ratios for CPU, transfers and rotating
-  swap batches. For isolated calls, the signed sequence and assigned
-  replay it divides the two medians because those arms run separately.
-  The last column uses the load-inclusive Rust times where available.
-* The p95 column uses the nearest rank across samples. For payments the
-  statistic is over 64-transfer batch averages, and isolated entries
-  average `--repeats` calls per sample. Neither measures the slowest
-  individual calls. Swap times cover the entire batch.
-* `CPU ms` denotes thread-clock sums. The other rows use wall time.
-  Only compare arms within the same workload, build and clock.
-
-## Host instructions per Cairo step
-
-Use the ordinary non-LTO build with Valgrind and its development headers
-installed. Run this separately from the wall-clock suite.
+### Host instructions per Cairo step
 
 ```sh
 make -j4 all drivers build/count.so
@@ -144,52 +150,5 @@ python3 -B bench/instructions.py --json build/ir.json
 python3 -B bench/contracts/count.py "$FIXTURES" --json build/archived-ir.json
 ```
 
-Callgrind's Ir event estimates dynamic user-space instructions on the
-instrumented build. It is distinct from a hardware counter of retired
-instructions. The standalone driver toggles collection on `cvm_run`.
-The five-entry driver uses explicit instrumentation in a separate shared
-library to avoid relying on Callgrind recognizing calls via libffi.
-The probe counts a small amount of C wrapper code. Its measurements
-exclude Python, class loading, preparation of the table, and comparison.
-All three runs check the step count, final registers and data memory.
-The denominator is the **sum** of the five entry step counts.
-
-| Mode | Counted region |
-| --- | --- |
-| assigned | `cvm_run` checking a complete memory assignment |
-| deduction | `cvm_run` with host and builtin witnesses supplied and CPU results left for deduction |
-| entry | `cvm_frame` including reset, input seeding, typed hints, builtin work, bounded syscalls and final checks |
-
-The commands do not change production flags or link Valgrind into the VM.
-
-## Compare the goals
-
-```sh
-python3 -B bench/targets.py build/full build/native --pgo build/swaps-both-pgo.json
-```
-
-Pass one or more **complete** suite directories. The optional `--pgo`
-accepts the raw JSON from an interleaved swap run with the same sample
-count. It can be supplied multiple times. For an ANSI C profile use the
-same native compiler flags without `-DCVM_USE_INT128` during the entire
-C build and profile generation.
-
-This command checks that the available workload identities agree across
-builds. These include the final CPU digests, input artifacts, signed
-transaction, per-batch payment digests, swap receipts and counts, and
-assigned request hashes. Profiled runs must match both swap distributions.
-It reports separate goals for median latency and the 10× speedup against
-execution-only Rust. The two latency goals use the average per payment in
-a 64-transfer batch of distinct wallet pairs and the total for 32 serial
-two-hop trades spread across eight routes. The tool displays misses and
-returns an error on malformed or inconsistent work. It never substitutes
-repeated identical-input measurements for a fresh workload.
-
-## Auditing the checked-in run
-
-Use `make check-results` to verify the [published data](results/README.md)
-without any external fixtures. It includes all three suites,
-two paired profile runs, and the instruction-count observations.
-`python3 -B bench/release.py` writes the derived Markdown table to standard
-output. A goal miss is displayed explicitly. It does not fail the audit.
-A changed report, a different workload or a stale table does fail it.
+Valgrind counts the instructions inside `cvm_run`, or inside `cvm_frame` for
+the contract entries. The script divides them by the Cairo steps.
