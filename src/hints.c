@@ -457,7 +457,7 @@ static CvmError point_witness(Cvm *v, const CvmHint *h)
 /* A division of n limbs of 128 bits by two of them. */
 static CvmError divide_wide(CvmValue *out, const Felt *in, int n)
 {
-    CvmWord a[8], b[4], q[8], r[4];
+    CvmWord a[8] = {0}, b[4] = {0}, q[8], r[4];
     int i;
     for (i = 0; i < n+2; ++i) {
         if (in[i].limb[2] | in[i].limb[3]) return CVM_HINT;

@@ -85,6 +85,7 @@ static Outcome execute(CvmWorker *worker, const CvmRequest *request, CvmWord *di
     add(digest,r.gas_used);
     add(digest,r.gas_left);
     add(digest,r.total.steps);
+    add(digest,r.total.holes);
     for (i = 0; i < r.total.builtin_count; ++i) add(digest,r.total.builtins[i]);
     for (i = 0; i < r.total.syscall_count; ++i) add(digest,r.total.syscalls[i].count);
     for (i = 0; i < r.result_count; ++i)
@@ -184,6 +185,7 @@ int LLVMFuzzerTestOneInput(const unsigned char *data, size_t size)
     q.steps = MAX_STEPS+1;
     q.args = p.calldata;
     q.count = p.cells;
+    q.flags = size & 1 ? CVM_COUNT_HOLES : 0;
     q.seed[0] = 1;
     memset(&first,0,sizeof first);
     for (i = 0; i < 3; ++i) {

@@ -11,7 +11,7 @@ TARGETS = load class field dict relocate diff
 # The carry loops have a portable form, as compiled by GCC, and a wide one.
 VARIANT = $(if $(WIDE),-DCVM_USE_INT128,-DCVM_PORTABLE_CARRY)
 FLAGS = -std=c89 -pedantic-errors -Wall -Wextra -Werror -g -I$(ROOT)/include -I$(ROOT)/src \
-	$(VARIANT) -DCVM_AUDIT_LOOP $(FLAGS_$(MODE))
+	$(VARIANT) -DCVM_AUDIT_LOOP -DCVM_OWN_BLOCKS $(FLAGS_$(MODE))
 CHECKS = -fsanitize=$(SAN) -fno-sanitize-recover=all -fno-omit-frame-pointer
 FLAGS_fuzz = -O2 -fsanitize=fuzzer-no-link $(CHECKS)
 FLAGS_replay = -O1 -fsanitize=undefined -fno-sanitize-recover=all
