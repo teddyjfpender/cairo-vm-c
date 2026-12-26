@@ -119,7 +119,7 @@ from the standalone source target and needs the private model.
   Executing a tracker hint alone does not establish that property.
 - [Call checks](../Calls.md) cover journal restoration and gas arithmetic,
   plus two storage buckets and three writes under all 16 alias and exit
-  combinations. The host is opt-in. Storage lookup, syscall packet parsing,
+  combinations. Storage lookup, syscall packet parsing,
   returned bytes and arbitrary recursion remain outside the kernel proof.
 - [Hint checks](../Hints.md) cover a particular 13-word Cairo image,
   the constrained witness, the optimized proposal, PC 6 multiplication
@@ -128,7 +128,7 @@ from the standalone source target and needs the private model.
   checks assume about an operand of the fast path. The outer dispatch is native-tested.
   Generic fallback and arbitrary Cairo hints are outside the theorem.
 
-For mutation testing the gate automatically rejects seven broken versions
+For mutation testing the gate automatically rejects nine broken versions
 of the call kernel. Separate one-off controls also rejected wrong export
 keys, ignored base errors, a dropped high limb, a swallowed sink failure,
 a wrong portable word product and removal of C assertions using `-DNDEBUG`.

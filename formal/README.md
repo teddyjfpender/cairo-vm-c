@@ -34,7 +34,7 @@ the check says nothing.
 | Five [models](Models.md) keep their rules, and the C code gives the same result on recorded paths | Quint | Tests, 1,000 random paths of 24 steps each | Yes | `make check-quint`, 45 s | Samples are not proof |
 | No path in the models breaks the rules | Apalache | 3 to 8 steps in small worlds | Yes | `make verify-quint`, 2 min | Longer paths, the C code |
 | [`cvm_repeat`](../src/repeat.c) copies exactly the right cells and stops | VeriFast, Lean | Any length | Yes | `make check-source-copy`, 14 s | The guards before it have bounds: 6 steps, 6 free cells, checked with CBMC |
-| A failed call [restores storage and outputs](Calls.md), and entry gas is charged to the unit | VeriFast, CBMC | Any number of writes. With CBMC, 3 writes to 2 slots | Yes | `make check-source-calls`, 3 s | Storage lookup, parsing of syscalls, recursion, the gas used inside the child |
+| A failed call [restores storage and outputs](Calls.md), and entry and syscall gas is charged to the unit | VeriFast, CBMC | Any number of writes. With CBMC, 3 writes to 2 slots | Yes | `make check-source-calls`, 3 s | Storage lookup, parsing of syscalls, recursion, the gas used inside the child |
 | Dictionary [witnesses](Dict.md): the fast sort of small keys, and the bookkeeping of one entry | VeriFast, CBMC | Sort of byte keys: any length. The rest: 2 to 4 rows, 1 key in the tree | Yes | `make check-source-dict`, 11 s | The general sort and the tree beyond that size, allocation |
 | The division [hint](Hints.md) proposes the right numbers, and only an operand that was checked in advance takes the fast path | CBMC, Lean | Any one-word division, any number divided by 2^64, 2^123 or 2^128. One 13-word program | Yes | `make check-source-hints`, 40 s | Other divisors, other hints, the main loop around the hint |
 | Reads, writes, moves of temporary memory and export do what the memory rules say, errors included | CBMC | Reads and writes: 1 cell per segment, any address and value. Moves: 4 + 4 cells with 11 choices each | Yes | `make check-source-memory`, 5 min | Larger memories, allocation |
@@ -63,7 +63,7 @@ Without the model you cannot repeat these, so read them as a statement, not as e
 - **Compiler and hardware.** The checks read C for 64-bit Linux. They use the
   standard C path for carries (`CVM_PORTABLE_CARRY`), not the compiler intrinsics
   or the optional assembly. The compiler and the provers themselves are trusted.
-- **Your host.** Storage, syscalls, fees and transaction rules belong to the caller.
+- **Your callbacks.** Storage, classes, prices, fees and transaction rules belong to the caller.
 
 ## Can these checks fail?
 
@@ -83,7 +83,7 @@ mistake in CI. All ten runs failed for the intended reason.
 
 Two controls run every time: the CBMC hint checks must reach 51 marked
 situations, so they cannot pass on an empty case, and VeriFast must reject
-[seven broken versions](source/calls_mutants.py) of the call code.
+[nine broken versions](source/calls_mutants.py) of the call code.
 
 ## Read more
 

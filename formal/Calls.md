@@ -19,29 +19,22 @@ stays spent. `propagateTest` instead has A panic. `siblingTest` reuses B
 after the caught failure. The separate validation, nonce and fee phases
 of an admitted reverted transaction remain outside this projection.
 
-## C interface and cost
+## C code and cost
 
-[The opt-in route host](../bench/contracts/routes.h) accepts a
-`RouteMessages` with a caller-owned array and capacity in elements.
-Call `route_execute_effects` with the same raw top-level gas convention as
-`route_execute`. Supply verified class metadata, disjoint valid buffers
-and exclusive access to the VM during a call. Only entries below
-`messages.count`, and payload words below each entry's count, are valid.
-Old bytes in unused capacity may remain. The default benchmark and ABI 1
-retain their original interfaces and semantics.
+[src/call.c](../src/call.c) runs calls and [src/state.c](../src/state.c) keeps
+their effects. [docs/host.md](../docs/host.md) has the interface.
 
-A child checkpoint stores **five cursors** for the write journal, events,
-results, result words and messages. Successful calls need no storage copy.
-A caught failure reverses the writes since the checkpoint, including
-repeated writes and newly occupied slots, then restores the other cursors.
-This costs O(1) to open and O(writes since entry) to undo. Call and syscall
-work counters remain visible. The receipt exposes only surviving successful
-returns. This projection omits the full diagnostic call tree of Blockifier.
+A call notes **three cursors** when it starts: writes, events and messages. A
+successful call needs no storage copy. A failed one reverses the writes since
+then, including repeated writes and newly occupied slots, then restores the
+other cursors. This costs O(1) to open and O(writes since entry) to undo. Gas,
+steps and syscall counts of a failed call stay. The receipt keeps its record,
+marked `undone`.
 
-The 0.14.4 resource table
-charges 100 per step and 70 per range check. The compiler prepaid 10,000
-per syscall. The handler
-subtracts the excess over that base.
+The 0.14.4 resource table charges 100 per step and 70 per range check. The
+compiler prepaid 10,000 per syscall, so the library subtracts the excess over
+that. All of these numbers come from the caller's
+[rules](../examples/starknet_0_14_4.h).
 
 | Request | Additional handler debit |
 | --- | ---: |
@@ -58,25 +51,28 @@ The caller gets the counter after the handler debit, `Out of gas`, then
 counter less 10,000. Its exit
 may refund unused entry gas on either outcome up to the post-handler
 counter. A caught panic
-returns the child's panic words followed by `ENTRYPOINT_FAILED`. A VM,
-capacity or unsupported-target error aborts the entire batch.
+returns the child's panic words followed by `ENTRYPOINT_FAILED`. Any other
+error ends the whole request.
 
 ## C proof boundary
 
-The route host and [VeriFast entry](source/calls_verifast.c) include the
-same [C89 functions](../bench/contracts/route_journal.h). The loop proof
+The library and the [VeriFast entry](source/calls_verifast.c) include the
+same C89 functions, [src/journal.h](../src/journal.h) and
+[src/gas.h](../src/gas.h). The loop proof
 has no unrolling limit. The storage model associates every physical index
 with its occupancy flag and all four unsigned long limbs. Its separation
-predicate leaves keys, addresses, dirty bits, output payloads and resource
+predicate leaves keys, addresses, marks, output payloads and resource
 counters outside the writable footprint during rollback.
 
 | Function family | Machine-checked C postcondition |
 | --- | --- |
 | `journal_store` | Saves the prior occupancy and value at the chosen index, installs the new value, increments the cursor and preserves the result of replaying the inverse log. |
-| `undo_rows`, `restore_effects` | Fold every row of the suffix newest first and restore all five visibility cursors, including the optional message stream. Repeated writes may hit the same slot. |
-| `checkpoint`, `reserve_item` | Save exact cursor values. A reservation publishes the old index and advances once, or leaves both words unchanged on capacity failure. |
-| `catch_child` | Only a tagged contract panic with the assertion status rewinds the child and clears the panic metadata. Other outcomes leave these effects untouched for the caller. |
-| `route_budget`, `valid_counter`, `message_debit` | Exact entry thresholds, nonwrapping gross refund comparison and payload charge for 0–96 words. |
+| `undo_rows`, `restore_effects` | Fold every row of the suffix newest first and restore the three cursors. Repeated writes may hit the same slot. |
+| `checkpoint`, `reserve_item` | Save exact cursor values. A reservation publishes the old index and advances once, or leaves both words unchanged when the list is full. |
+| `close_call` | A failed call loses its writes, events and messages. A successful one keeps all of them. |
+| `charge` | Takes the exact price, or leaves the counter alone if it is too small. |
+| `valid_counter` | A returned counter is good up to the start of the program plus the entry charge, without wrapping. |
+| `syscall_debit` | Price less the prepaid part plus the items, without wrapping for every price below 2^32 and up to 2^31 − 1 items. |
 
 In [Calls.lean](Calls.lean), `undo_projection` proves that mapping the
 indexed list fold to the partial slot view commutes with the undo operation.
@@ -95,10 +91,9 @@ overwritten by intervening host code.
 on two buckets. It enumerates all 16 combinations of the second and third
 indices and the two child outcomes. Payload limbs and gas words remain
 symbolic. The output streams start at different lengths to detect cursor
-swaps. The full 8,192-bucket host exceeded the available solver resources.
-[Mutation checks](source/calls_mutants.py) require VeriFast to reject seven
-faults in temporary copies, including loss of the high limb, event leakage
-and a one-unit error at the refund boundary.
+swaps. [Mutation checks](source/calls_mutants.py) require VeriFast to reject
+nine faults in temporary copies, including loss of the high limb, event
+leakage and a one-unit error at the refund boundary.
 
 ## Evidence and limits
 
@@ -127,29 +122,24 @@ and a one-unit error at the refund boundary.
 * [calls.py](calls.py) compiles the complete Quint test traces and closed
   seeded random traces into actual CPU words and typed syscall hints.
   The CASM checks failure flags, payload words and lengths. [calls.c](calls.c)
-  runs the real route host twice with rewind. The driver compares storage,
-  ordered writes, event and message contents, gas, panic, work counts and
-  surviving return count. Negative controls inject a 161-bit destination,
+  runs them twice through the public interface. The driver compares storage,
+  ordered writes, event and message contents, gas, failure and the numbers of
+  calls and syscalls. Negative controls inject a 161-bit destination,
   message exhaustion, a CPU assertion in a grandchild and an excessive
   refund. These finite checks cannot establish C source refinement.
 
 The model assumes gas-threading CASM. The handler cannot enforce all compiler
-charges in arbitrary bytecode. Only the Sierra handler profile above is
-covered, with known deployed targets, Ethereum L1 destinations, at most 96
-payload words per message and up to 127 words per caught panic before its
-marker. The host's existing depth, arena and step limits still apply.
-CairoSteps accounting, L3 rules, actual delivery, arbitrary syscalls,
-authentication, validation, fees, class replacement, deployment, and
-sequencer or proof-system acceptance are outside the claim.
+charges in arbitrary bytecode. Only the four syscalls above are covered, with
+known deployed targets and Ethereum L1 destinations. Steps-metered calls,
+library calls, deployment, class replacement, the other syscalls, validation
+and fees are outside the claim. [tests/calls.c](../tests/calls.c) and
+[tests/syscalls.c](../tests/syscalls.c) test those by example.
 
 ## Run it
 
 ```sh
-make check-source-calls   # VeriFast, CBMC and the seven broken versions
+make check-source-calls   # VeriFast, CBMC and the nine broken versions
 make check-formal-lean    # Calls.lean and Journal.lean, with the other theorems
-make check-quint          # the model, and its paths replayed on the C host
+make check-quint          # the model, and its paths replayed on the library
 make verify-quint         # bounded search
 ```
-
-The [Makefile](../Makefile) names the C files under proof once, as `CALL_HOST` and
-`CALL_KERNEL`.
