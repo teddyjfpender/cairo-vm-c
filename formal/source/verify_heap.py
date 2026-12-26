@@ -40,7 +40,12 @@ def main(kernel, moved=None):
     missing = set(expected.split()) - set(re.findall(pattern, run.stdout))
     summary = re.search(r'0 errors found \([1-9]\d* statements verified\)', run.stdout)
     if run.returncode or missing or not summary or 'Program linked successfully.' not in run.stdout:
-        raise RuntimeError((cmd, sorted(missing), run.stdout[-1600:]))
+        # The first error is followed by the statement and the function.
+        text = run.stdout.replace(str(ROOT) + '/', '')
+        at = re.search(r'^.*\berror: ', text, re.MULTILINE)
+        reason = text[at.start():][:1600] if at else text[-1600:]
+        raise SystemExit(f'{file}: not proven, VeriFast exit {run.returncode}\n{reason}\n'
+                         f'not checked: {" ".join(sorted(missing)) or "none"}\n{" ".join(cmd)}')
     print(file, summary.group(), 'linked')
 
 

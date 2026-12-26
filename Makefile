@@ -280,7 +280,7 @@ check-quint: all build/formal-memory build/formal-dict build/formal-calls
 APALACHE_RUN = cd build && HOME="$(CURDIR)/build/tools/home" "$(QUINT)" verify --invariant=inv
 verify-quint: export JAVA_TOOL_OPTIONS ?= -Xmx1500m -XX:ActiveProcessorCount=2
 verify-quint: | build
-	$(NEED) quint apalache
+	$(NEED) quint apalache evaluator
 	$(APALACHE_RUN) --max-steps=3 ../formal/Memory.qnt
 	$(APALACHE_RUN) --max-steps=3 ../formal/Rules.qnt
 	$(APALACHE_RUN) --max-steps=8 ../formal/Dict.qnt

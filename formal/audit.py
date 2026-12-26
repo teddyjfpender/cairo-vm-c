@@ -58,7 +58,8 @@ def main():
             cmd.append(source)
         result = subprocess.run(cmd, cwd=ROOT, env=env, stdout=subprocess.PIPE, text=True)
         print(result.stdout, end='', flush=True)
-        result.check_returncode()
+        if result.returncode:
+            raise SystemExit(f'{source}: not proven, Lean exit {result.returncode}')
         verify(result.stdout, [prefix+'.'+name for name in names.split()])
     total = sum(len(names.split()) for _, names in exports.values())
     print(f'{total} named theorems checked in {len(exports)} files')

@@ -30,7 +30,7 @@ TOOLS = {
              'a59c1fcdcc22ba3bdbf91052124a1bb4eb3918ab51974fda306a504c25b3695e',
              f'lean-{LEAN}-linux/bin/lean', ['--version']),
     'quint': ('0.35.1',
-              GITHUB + 'informalsystems/quint/releases/download/v0.35.1/quint-linux-amd64',
+              GITHUB + 'quint-co/quint/releases/download/v0.35.1/quint-linux-amd64',
               'f0fd6a0ce630fe581efb36af075d61a33a1d7070645deaca733d94b7860a6ec5',
               'quint-linux-amd64', ['--version']),
     'cbmc': ('6.11.0',
@@ -46,17 +46,24 @@ TOOLS = {
            'z3_solver-5.5.0.0-py3-none-manylinux_2_27_x86_64.whl',
            'fd14a8733748c4e5a6f8aa458ab592753436c97ee0900a17bcfd6f618bc7d060',
            'z3_solver-5.5.0.0.data/data/bin/z3', ['--version']),
-    # Quint starts this checker itself and looks for it below its home folder.
+    # Quint starts these two itself. It looks for them below its home folder,
+    # and would fetch them unchecked if they were not there.
     'apalache': ('0.62.4',
                  GITHUB + 'apalache-mc/apalache/releases/download/v0.62.4/apalache.tgz',
                  '8ac8488422c30d552735bae11b92a2d014d8e02e8608702acc08f9a2d8a9abb2',
                  'apalache/bin/apalache-mc', None),
+    'evaluator': ('0.8.0',
+                  GITHUB + 'quint-co/quint/releases/download/evaluator/v0.8.0/'
+                  'quint_evaluator-x86_64-unknown-linux-gnu.tar.gz',
+                  '774020b648a887f511d040fd564a8223c62a996b80f8dc50ea24d8630235be51',
+                  'quint_evaluator', None),
 }
-APALACHE = DEST / 'home' / '.quint' / 'apalache-dist-0.62.4'
+QUINT_HOME = DEST / 'home' / '.quint'
+OWNED = {'apalache': QUINT_HOME / 'apalache-dist-0.62.4', 'evaluator': QUINT_HOME / 'rust-evaluator-v0.8.0'}
 
 
 def folder(name):
-    return APALACHE if name == 'apalache' else DEST / f'{name}-{TOOLS[name][0]}'
+    return OWNED.get(name) or DEST / f'{name}-{TOOLS[name][0]}'
 
 
 def fetch(name, url, digest):
@@ -75,8 +82,9 @@ def fetch(name, url, digest):
 def install(name):
     version, url, digest, program, _ = TOOLS[name]
     if name != 'apalache' and (platform.system(), platform.machine()) != ('Linux', 'x86_64'):
+        where = OWNED[name] if name in OWNED else f'and set {name.upper()} to the program'
         raise SystemExit(f'{name}: only the Linux x86-64 release is pinned. Install version {version} '
-                         f'yourself and set {name.upper()} to the program.')
+                         f'yourself {"in " if name in OWNED else ""}{where}.')
     target = folder(name)
     program = target / program
     # A complete unpacking ends with the rename below.
@@ -102,7 +110,7 @@ def install(name):
         target.parent.mkdir(parents=True, exist_ok=True)
         fresh.rename(target)
         program.chmod(0o755)
-    if name != 'apalache':
+    if name not in OWNED:
         # Start each program from its own folder, where it finds its libraries.
         start = DEST / 'bin' / name
         start.parent.mkdir(exist_ok=True)
@@ -115,9 +123,11 @@ def need(name):
     version, _, _, program, ask = TOOLS[name]
     how = (f'`make proof-tools TOOLS={name}` fetches it on Linux x86-64. Elsewhere install '
            f'{name} {version} and set {name.upper()} to the program.')
+    if name in OWNED and not (folder(name) / program).is_file():
+        raise SystemExit(f'{name} {version} not found. `make proof-tools TOOLS={name}` fetches it.')
+    if name == 'evaluator':
+        return
     if name == 'apalache':
-        if not (folder(name) / program).is_file():
-            raise SystemExit(f'Apalache {version} not found. `make proof-tools TOOLS=apalache` fetches it.')
         java = shutil.which('java')
         if not java or subprocess.run([java, '-version'], capture_output=True).returncode:
             raise SystemExit('java not found. Apalache needs a Java runtime, version 21 is tested.')
