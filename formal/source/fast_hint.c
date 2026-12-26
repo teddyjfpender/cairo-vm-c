@@ -33,12 +33,13 @@ static Segment segments[4];
 static CvmValue frame[13], rc[3], words[13];
 static CvmProgram program;
 static Plan plan[13];
-static CvmHints table;
-static size_t bounds[14];
+static CvmHints *table;
 
 static void prepare_frame(void)
 {
+    CvmHint row = {0};
     size_t i;
+    int ordinary = 1;
     program.count = 13;
     program.image = words;
     program.plan = plan;
@@ -46,11 +47,15 @@ static void prepare_frame(void)
         words[i].kind = CVM_FELT;
         words[i].as.f.limb[0] = image[i];
         plan[i].valid = cvm_decode(&plan[i].insn, image[i], 0);
-        bounds[i+1] = 1;  /* one hint at PC 0, none later */
     }
     cvm_prepare(&program);
-    table.program = &program;
-    table.bounds = bounds;
+    /* One hint at PC 0, none later. Let the real constructor derive the
+     * barriers that indirect_run reads. */
+    row.kind = CVM_DIVMOD;
+    table = cvm_hints(&program, &row, 1);
+    __CPROVER_assume(table != NULL);
+    for (i = 1; i < 13; ++i) ordinary &= table->ops[i] != OP_HINT;
+    CHECK(table->ops[0] == OP_HINT && ordinary, "only PC 0 is a hint barrier");
     v.program = &program;
     v.count = 4;
     v.strict_v4 = 1;
@@ -148,7 +153,7 @@ void fast_ranges(void)
     v.r.pc.off = 4;
     v.r.ap = 8;
     want = !below ? 0 : small(&q) ? 2 : 1;
-    n = indirect_run(&v, &plan[4], 9, &stop, &table, NULL);
+    n = indirect_run(&v, &plan[4], 9, &stop, table, NULL);
     CHECK(n == want && at(4+n,8+n,1+n), "PCs 4 and 5 publish the maximal RC prefix");
     CHECK(same_cell(&rc[0],&r) && (n ? same_cell(&rc[1],&frame[6]) : !rc[1].kind) &&
           (n == 2 ? same_cell(&rc[2],&q) : !rc[2].kind), "exact grouped range cells");
