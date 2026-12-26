@@ -35,8 +35,9 @@ Random words die at the first instruction. `program.c` reads the input as a
 list of choices and runs each instruction in the VM as soon as it is chosen.
 It knows all registers and cells at that point, so the next operand exists
 and has the right width. A few choices are wrong on purpose. Without any
-guidance, 2000 such programs run 128 steps each and reach 59% of the lines
-of `src/`. 2000 programs of random words run no step and reach 10%.
+guidance, 2000 such programs run 130 steps each and reach 47% of the lines
+of `src/` without the host. 2000 programs of random words run no step and
+reach 8%.
 
 ## When something fails
 
