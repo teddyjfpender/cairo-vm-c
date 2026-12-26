@@ -11,7 +11,7 @@
 typedef struct {
     const Felt *code; size_t words;
     const CvmHint *hints; size_t hint_count;
-    const Seed *seeds; size_t seed_count;
+    const CvmSeed *seeds; size_t seed_count;
     const CvmBuiltin *builtins; size_t builtin_count;
     const Felt *points; size_t pairs;
     size_t segments;
@@ -45,7 +45,7 @@ typedef struct {
 } Run;
 
 static Program p;
-static Seed seeds[SEEDS+1];
+static CvmSeed seeds[SEEDS+1];
 static Case program;
 static CvmHints *hints;
 
@@ -236,7 +236,7 @@ static void compare_peer(const Run *full, const Run *r, const Check *checks, siz
         if (program.builtins[i] == CVM_ARENA || checks[i].pointer) continue;
         stop = peer_builtin(peer,i+2);
         PEER(stop != -2,"a crash in a builtin");
-        if (checks[i].error == CVM_LIMIT && stop > (long)p.cells_each) continue; /* no room for the stop */
+        if (checks[i].error == CVM_LIMIT && stop > (long)p.limits.builtin_cells) continue; /* no room for the stop */
         PEER((checks[i].error == CVM_OK) == (stop >= 0),"whether a builtin segment is valid");
         PEER(checks[i].error || checks[i].stop == (size_t)stop,"the stop pointer of a builtin");
     }
@@ -249,13 +249,13 @@ static void random_words(Input *in)
     static const CvmBuiltin kinds[] = {CVM_RANGE128,CVM_BITWISE};
     size_t i;
     memset(&p,0,sizeof p);
-    p.builtin_count = 2;
-    p.builtins[0] = kinds[0];
-    p.builtins[1] = kinds[1];
+    p.entry.count = 2;
+    p.entry.builtins[0] = kinds[0];
+    p.entry.builtins[1] = kinds[1];
     p.gas = 100000000;
-    p.stack = 512;
-    p.cells_each = 256;
-    p.gates = 8;
+    p.limits.stack = 512;
+    p.limits.builtin_cells = 256;
+    p.limits.gates = 8;
     memcpy(p.points,program_points,sizeof p.points);
     p.cells = 8;
     p.words = 1+in->left/8;
@@ -266,7 +266,7 @@ static void random_words(Input *in)
 int LLVMFuzzerTestOneInput(const unsigned char *data, size_t size)
 {
     static Run checked, other;
-    Check checks[sizeof p.builtins/sizeof *p.builtins];
+    Check checks[CVM_ENTRY_BUILTINS];
     Input in;
     CvmProgram *image;
     size_t budget;
@@ -290,10 +290,10 @@ int LLVMFuzzerTestOneInput(const unsigned char *data, size_t size)
     seeds[0].at.seg = 0;
     seeds[0].at.off = p.words;
     seeds[0].value.kind = CVM_PTR;
-    seeds[0].value.as.p.seg = (long)p.builtin_count+2;
+    seeds[0].value.as.p.seg = (long)p.entry.count+2;
     seeds[0].value.as.p.off = 0;
-    program.builtins = p.builtins;
-    program.builtin_count = p.builtin_count;
+    program.builtins = p.entry.builtins;
+    program.builtin_count = p.entry.count;
     program.points = p.points;
     program.pairs = 2;
     program.segments = program_next_segment(&p);

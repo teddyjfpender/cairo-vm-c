@@ -2,12 +2,11 @@
  * entries, any limits and requests, text and saved memory. Promises: every
  * input is accepted or refused with an error, never a fault, and what is
  * accepted runs the same in the checked and the fast loop. */
-#define CvmSink CvmCellSink /* engine.h has another type of that name */
 #include "encode.h"
-#undef CvmSink
 #include "engine.h"
 #include "input.h"
 #include "program.h"
+#include "starknet_0_14_4.h"
 
 #define WORDS 64
 
@@ -64,19 +63,68 @@ static CvmHint any_hint(Input *in, size_t words)
     return h;
 }
 
+/* Whatever the input says, often nothing that a host may answer. */
+typedef struct { Felt value; int code; } Answer;
+
+static int storage(void *context, const Felt *contract, const Felt *key, Felt *value)
+{
+    const Answer *a;
+    (void)contract; (void)key;
+    a = context;
+    *value = a->value;
+    return a->code;
+}
+
+/* Starknet's prices and limits, with one field of any value now and then. */
+static CvmRules any_rules(Input *in, CvmPrice *prices)
+{
+    CvmRules r;
+    CvmWord x;
+    size_t i;
+    r = starknet_0_14_4;
+    memcpy(prices,starknet_syscalls,sizeof starknet_syscalls);
+    r.syscalls = prices;
+    if (byte(in) & 7) return r;
+    x = byte(in) & 1 ? below(in,64) : bytes(in,8);
+    i = below(in,CVM_SYS_COUNT);
+    switch (below(in,12)) {
+    case 0: prices[i].base = x; break;
+    case 1: prices[i].item = x; break;
+    case 2: r.syscalls = NULL; break;
+    case 3: r.syscall_count = x; break;
+    case 4: r.syscall_prepaid = x; break;
+    case 5: r.entry = x; break;
+    case 6: r.steps_call_gas = x; break;
+    case 7: r.builtins = NULL; break;
+    case 8: r.builtin_count = x < 8 ? x : (size_t)-1; break; /* 8 to 16 would need more prices */
+    case 9: r.max_depth = x; break;
+    case 10: r.max_events = r.max_event_keys = x; break;
+    default: r.flags = x;
+    }
+    return r;
+}
+
 static void class_from_bytes(Input *in)
 {
     static CvmEngine *engine;
-    static Felt code[WORDS], args[16], points[4];
+    /* As Starknet hands them to an entry point. */
+    static const CvmBuiltin in_order[CVM_ENTRY_BUILTINS] = {
+        CVM_PEDERSEN, CVM_RANGE128, CVM_BITWISE, CVM_EC_OP, CVM_POSEIDON, CVM_ARENA,
+        CVM_RANGE96, CVM_ADD_MOD, CVM_MUL_MOD, CVM_KECCAK, CVM_KECCAK, CVM_KECCAK};
+    static Felt code[WORDS], args[16];
     CvmHint hints[8];
     CvmEntry entry[2];
-    CvmSlot state[2];
+    CvmPrice prices[CVM_SYS_COUNT];
+    CvmRules rules;
+    CvmCallbacks host;
+    Answer answer;
     CvmLimits l;
     CvmRequest q;
     CvmReceipt first, next;
     CvmClass *image;
     CvmWorker *w;
     CvmError e[2];
+    CvmStatus status[2];
     size_t i, j, words, count;
     if (!engine) PROMISE(!cvm_engine_create(CVM_ABI_VERSION,0,&engine),"an engine is created");
     words = 1+below(in,WORDS);
@@ -88,7 +136,7 @@ static void class_from_bytes(Input *in)
         entry[i].pc = byte(in) & 7 ? byte(in)%words : extent(in);
         entry[i].count = byte(in) & 7 ? below(in,4) : extent(in);
         for (j = 0; j < CVM_ENTRY_BUILTINS; ++j)
-            entry[i].builtins[j] = (CvmBuiltin)(byte(in) & 7 ? (int)(CVM_RANGE128+j) : choice(in,14));
+            entry[i].builtins[j] = (byte(in) & 15 ? in_order[j] : (CvmBuiltin)choice(in,14));
     }
     for (i = 0; i < words; ++i) code[i] = raw(in);
     for (i = 0; i < count; ++i) {
@@ -103,46 +151,56 @@ static void class_from_bytes(Input *in)
     l.segments = byte(in) & 15 ? 24 : extent(in);
     l.stack = byte(in) & 15 ? 512 : extent(in);
     l.cells = byte(in) & 15 ? 64 : extent(in);
-    l.calldata = byte(in) & 15 ? 16 : extent(in);
+    l.builtin_cells = byte(in) & 15 ? 64 : extent(in);
     l.steps = byte(in) & 15 ? 256 : extent(in);
-    l.writes = below(in,3);
+    l.accesses = below(in,3);
     l.events = below(in,3);
-    l.cache_pairs = byte(in) & 7 ? 0 : extent(in);
+    l.calls = byte(in) & 15 ? 4 : extent(in);
+    l.words = byte(in) & 15 ? 256 : extent(in);
+    l.cache_pairs = byte(in) & 7 ? 8 : extent(in);
     l.dict_keys = byte(in) & 15 ? 8 : extent(in);
     l.dict_accesses = byte(in) & 15 ? 16 : extent(in);
     l.gates = byte(in) & 7 ? 4 : extent(in);
     for (i = 0; i < 16; ++i) args[i] = byte(in) & 31 ? value(in) : raw(in);
-    for (i = 0; i < 2; ++i) {
-        state[i].key = small(i+(byte(in) & 1));
-        state[i].value = value(in);
-    }
-    for (i = 0; i < 4; ++i) points[i] = value(in);
+    rules = any_rules(in,prices);
+    answer.value = raw(in);
+    answer.code = choice(in,4);
+    memset(&host,0,sizeof host);
+    host.context = &answer;
+    host.storage = storage;
     memset(&q,0,sizeof q);
+    q.rules = byte(in) & 31 ? &rules : NULL;
+    q.host = byte(in) & 7 ? &host : NULL;
+    q.code.image = image;
+    q.code.metering = byte(in) & 7 ? below(in,2) : bytes(in,1);
+    q.kind = entry[0].kind;
+    q.selector = entry[0].selector;
+    q.contract = byte(in) & 7 ? small(5) : raw(in);
     q.gas = byte(in) & 7 ? 1000000 : bytes(in,8);
     q.steps = byte(in) & 7 ? 256 : extent(in);
     q.args = args;
     q.count = below(in,17);
-    q.state = state;
-    q.slots = below(in,3);
-    q.points = points;
-    q.pairs = byte(in) & 15 ? 0 : 1+below(in,2);
-    j = byte(in) & 1 ? CVM_PROFILE_LEAF : CVM_PROFILE_TEST_222;
+    q.flags = byte(in) & 7 ? 0 : bytes(in,1);
+    q.seed[0] = byte(in) & 1;
     memset(&first,0,sizeof first);
+    memset(status,0,sizeof status);
     for (i = 0; i < 2; ++i) {
         l.flags = i ? 0 : CVM_WORKER_CHECKED;
-        e[i] = cvm_worker_create(image,entry[0].kind,&entry[0].selector,j,&l,&w);
+        e[i] = cvm_worker_create(engine,&l,&w);
         if (!e[i]) {
-            e[i] = cvm_execute_call(w,&q,&next);
+            status[i] = cvm_worker_call(w,&q,&next);
+            PROMISE(status[i] == next.status && status[i] <= CVM_BAD_REQUEST,"the status is known");
             if (!i) {
                 first = next;
-                program_count(next.steps,e[i]);
-            } else PROMISE(first.steps == next.steps && first.gas_left == next.gas_left &&
-                         first.panicked == next.panicked && first.written == next.written,
+                program_count(next.total.steps,next.failure.error);
+            } else PROMISE(first.total.steps == next.total.steps && first.gas_left == next.gas_left &&
+                         first.failure.reason == next.failure.reason &&
+                         first.access_count == next.access_count,
                          "checked and fast worker give one receipt");
         } else PROMISE(!w,"a refused worker leaves no handle");
         cvm_worker_destroy(w);
     }
-    PROMISE(e[0] == e[1],"checked and fast worker give one error");
+    PROMISE(e[0] == e[1] && status[0] == status[1],"checked and fast worker give one status");
     cvm_class_destroy(image);
 }
 

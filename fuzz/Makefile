@@ -11,7 +11,7 @@ TARGETS = load class field dict relocate diff
 # The carry loops have a portable form, as compiled by GCC, and a wide one.
 VARIANT = $(if $(WIDE),-DCVM_USE_INT128,-DCVM_PORTABLE_CARRY)
 FLAGS = -std=c89 -pedantic-errors -Wall -Wextra -Werror -g -I$(ROOT)/include -I$(ROOT)/src \
-	$(VARIANT) -DCVM_AUDIT_LOOP $(FLAGS_$(MODE))
+	-I$(ROOT)/examples $(VARIANT) -DCVM_AUDIT_LOOP -DCVM_OWN_BLOCKS $(FLAGS_$(MODE))
 CHECKS = -fsanitize=$(SAN) -fno-sanitize-recover=all -fno-omit-frame-pointer
 FLAGS_fuzz = -O2 -fsanitize=fuzzer-no-link $(CHECKS)
 FLAGS_replay = -O1 -fsanitize=undefined -fno-sanitize-recover=all
@@ -23,7 +23,7 @@ LINK_cover = -fprofile-instr-generate
 LIB = $(patsubst $(ROOT)/src/%.c,$(OUT)/vm-%.o,$(wildcard $(ROOT)/src/*.c)) \
 	$(OUT)/guard.o $(OUT)/input.o $(OUT)/program.o
 MAIN = $(if $(filter fuzz,$(MODE)),,$(OUT)/replay.o)
-HEADERS = $(wildcard $(ROOT)/include/*.h $(ROOT)/src/*.h *.h) Makefile
+HEADERS = $(wildcard $(ROOT)/include/*.h $(ROOT)/src/*.h $(ROOT)/examples/*.h *.h) Makefile
 PROFILE ?= $(if $(filter replay,$(MODE)),dev,release)
 PEER = $(ROOT)/build/fuzz/peer/$(if $(filter dev,$(PROFILE)),debug,$(PROFILE))/libpeer.a
 
@@ -33,7 +33,7 @@ all: $(TARGETS)
 $(TARGETS): %: $(OUT)/%
 $(OUT):
 	mkdir -p $@
-$(OUT)/vm-store.o: FLAGS += -Dcvm_new=packed_new -Dcvm_free=packed_free
+$(OUT)/vm-store.o: FLAGS += -Dcvm_new=packed_new -Dcvm_free=packed_free -Dcvm_shape=packed_shape
 $(OUT)/vm-%.o: $(ROOT)/src/%.c $(HEADERS) | $(OUT)
 	$(CLANG) $(FLAGS) -c $< -o $@
 $(OUT)/%.o: %.c $(HEADERS) | $(OUT)

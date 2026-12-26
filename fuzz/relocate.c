@@ -1,9 +1,7 @@
 /* Temporary segments, relocation and saved memory. Promises: moving the
  * temporary segments gives the memory that the rules describe or changes
  * nothing, and relocated and saved cells are all there, in order. */
-#define CvmSink CvmCellSink
 #include "encode.h"
-#undef CvmSink
 #include "input.h"
 #include "builtin.h"
 #include "temporary.h"

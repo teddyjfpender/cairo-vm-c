@@ -9,7 +9,7 @@ enum { DST_FP = 1, OP0_FP = 2, IMM = 4, FP = 8, AP = 16, ADD = 32, MUL = 64,
        JUMP = 128, REL = 256, JNZ = 512, AP_ADD = 1024, AP_INC = 2048,
        CALL = 4096, RET = 8192, ASSERT = 16384 };
 #define NONE ((size_t)-1)
-#define PRECHARGE 10000 /* gas taken before the first step */
+#define ENTRY_GAS 10000         /* of Starknet 0.14.4 */
 
 typedef struct { size_t pc, fp, ap; } Loop;
 
@@ -72,29 +72,29 @@ static void stop(Build *b, CvmError e)
 static int has_arena(const Program *p)
 {
     size_t i;
-    for (i = 0; i < p->builtin_count; ++i)
-        if (p->builtins[i] == CVM_ARENA) return 1;
+    for (i = 0; i < p->entry.count; ++i)
+        if (p->entry.builtins[i] == CVM_ARENA) return 1;
     return 0;
 }
 
-size_t program_next_segment(const Program *p) { return p->builtin_count+7+has_arena(p); }
+size_t program_next_segment(const Program *p) { return p->entry.count+7+has_arena(p); }
 
-size_t program_seeds(const Program *p, Seed *out, CvmRegs *start, CvmAddr *end)
+size_t program_seeds(const Program *p, CvmSeed *out, CvmRegs *start, CvmAddr *end)
 {
-    Seed *s;
+    CvmSeed *s;
     size_t i, n, arena;
     s = out;
-    n = p->builtin_count;
+    n = p->entry.count;
 #define SEED(seg, off, x) (s->at = at(seg,off), s->value = (x), ++s)
     for (i = 0; i < n; ++i) {
-        arena = p->builtins[i] == CVM_ARENA ? 3 : 0;
+        arena = p->entry.builtins[i] == CVM_ARENA ? 3 : 0;
         SEED(1,i,pointer(i+2,arena));
         if (!arena) continue;
         SEED(i+2,0,pointer(n+7,0));
         SEED(i+2,1,number(small(0)));
         SEED(i+2,2,number(small(0)));
     }
-    SEED(1,n,number(small(p->gas-PRECHARGE)));
+    SEED(1,n,number(small(p->gas-ENTRY_GAS)));
     SEED(1,n+1,pointer(n+3,0));
     SEED(1,n+2,pointer(n+4,0));
     SEED(1,n+3,pointer(n+4,p->cells));
@@ -102,7 +102,7 @@ size_t program_seeds(const Program *p, Seed *out, CvmRegs *start, CvmAddr *end)
     SEED(1,n+5,pointer(n+6,0));
     for (i = 0; i < p->cells; ++i) SEED(n+4,i,number(p->calldata[i]));
 #undef SEED
-    start->pc = at(0,p->pc);
+    start->pc = at(0,p->entry.pc);
     start->ap = start->fp = n+6;
     *end = at(n+6,0);
     return (size_t)(s-out);
@@ -110,7 +110,7 @@ size_t program_seeds(const Program *p, Seed *out, CvmRegs *start, CvmAddr *end)
 
 void program_start(const Program *p, Cvm *v)
 {
-    static Seed seeds[SEEDS];
+    static CvmSeed seeds[SEEDS];
     CvmRegs start;
     CvmAddr end;
     size_t i, n;
@@ -125,20 +125,20 @@ Cvm *program_vm(const Program *p, const CvmProgram *image)
 {
     size_t caps[SEGMENTS], i, n;
     Cvm *v;
-    n = p->builtin_count;
+    n = p->entry.count;
     caps[0] = CODE+8;
-    caps[1] = p->stack;
-    for (i = 2; i < SEGMENTS; ++i) caps[i] = p->cells_each;
+    caps[1] = p->limits.stack;
+    for (i = 2; i < SEGMENTS; ++i) caps[i] = p->limits.builtin_cells;
     caps[n+4] = CALLDATA;
     v = cvm_new(image,caps,SEGMENTS,7);
     PROMISE(v,"a VM is created");
     cvm_require_v4(v,1);
     for (i = 0; i < n; ++i)
-        if (p->builtins[i] != CVM_ARENA)
-            PROMISE(!cvm_bind(v,(long)i+2,p->builtins[i]),"a builtin is bound");
-    PROMISE(!cvm_dict_reserve(v,p->dict_keys,p->dict_accesses),
+        if (p->entry.builtins[i] != CVM_ARENA)
+            PROMISE(!cvm_bind(v,(long)i+2,p->entry.builtins[i]),"a builtin is bound");
+    PROMISE(!cvm_dict_reserve(v,p->limits.dict_keys,p->limits.dict_accesses),
             "dictionaries are reserved");
-    PROMISE(!cvm_circuit_reserve(v,p->gates),"circuits are reserved");
+    PROMISE(!cvm_circuit_reserve(v,p->limits.gates),"circuits are reserved");
     PROMISE(!cvm_hint_points(v,p->points,2),"points on the curve are accepted");
     return v;
 }
@@ -429,7 +429,7 @@ static size_t allocate(Build *b)
 static size_t builtin(const Build *b, CvmBuiltin kind)
 {
     size_t i;
-    for (i = 0; i < b->n; ++i) if (b->p->builtins[i] == kind) return i;
+    for (i = 0; i < b->n; ++i) if (b->p->entry.builtins[i] == kind) return i;
     return NONE;
 }
 
@@ -740,7 +740,7 @@ static CvmError answer(void *context, Cvm *v, CvmAddr a)
     ++a.off;
     if (!e) e = cvm_write(v,a,number(small(0)));
     ++a.off;
-    if (!e && op == 1) e = cvm_write(v,a,number(b->p->values[0]));
+    if (!e && op == 1) e = cvm_write(v,a,number(b->p->state[0].value));
     if (!e && op == 0) {
         b->host.next_segment += 3;
         e = cvm_write(v,a,pointer(b->host.next_segment-1,0));
@@ -762,7 +762,7 @@ static void syscall(Build *b)
     cells[1] = byte(b->in) & 15 ? b->n : want(b,64);
     if (op == 1 || op == 2) {
         cells[2] = push(b,small(byte(b->in) & 15 ? 0 : 1));
-        cells[3] = push(b,b->p->keys[below(b->in,3)]);
+        cells[3] = push(b,b->p->state[below(b->in,3)].key);
         cells[4] = want(b,256);
     } else {
         cells[2] = cells[4] = b->n+2;
@@ -1032,7 +1032,7 @@ static void finish(Build *b)
     if (size > ap(b)) advance(b,size-ap(b));
     for (i = 0; i < b->n; ++i) {
         end.off = cvm_size(b->v,(long)i+2);
-        if (b->p->builtins[i] == CVM_ARENA) end.off -= 3;
+        if (b->p->entry.builtins[i] == CVM_ARENA) end.off -= 3;
         else if (cvm_validate(b->v,(long)i+2,&end)) return;
         f = small(end.off);
         equation(b,ADD,NONE,i,NONE,&f);
@@ -1119,7 +1119,7 @@ void program_count(size_t done, CvmError end)
 void program_build(Program *p, Input *in, int syscalls)
 {
     static const CvmBuiltin order[] = {
-        CVM_RANGE128, CVM_PEDERSEN, CVM_BITWISE, CVM_EC_OP, CVM_POSEIDON,
+        CVM_PEDERSEN, CVM_RANGE128, CVM_BITWISE, CVM_EC_OP, CVM_POSEIDON,
         CVM_ARENA, CVM_RANGE96, CVM_ADD_MOD, CVM_MUL_MOD, CVM_KECCAK
     };
     static Build b;
@@ -1130,28 +1130,37 @@ void program_build(Program *p, Input *in, int syscalls)
     memset(p,0,sizeof *p);
     memset(&b,0,sizeof b);
     mask = byte(in) ^ 255;
-    for (i = 0; i < sizeof order/sizeof *order; ++i)
+    /* Contracts do not have the last one. */
+    for (i = 0; i < sizeof order/sizeof *order-(syscalls != 0); ++i)
         if (i < 6 ? mask >> i & 1 : mask >> (i < 9 ? 6 : 7) & 1)
-            p->builtins[p->builtin_count++] = order[i];
-    p->pc = 1;
+            p->entry.builtins[p->entry.count++] = order[i];
+    p->entry.kind = CVM_EXTERNAL;
+    p->entry.selector = small(1);
+    p->entry.pc = 1;
     for (i = 0; i < 4; ++i) p->points[i] = program_points[i];
     for (i = 0; i < 3; ++i) {
-        p->keys[i] = small(7*i+1);
-        p->values[i] = small(i);
+        p->state[i].key = small(7*i+1);
+        p->state[i].value = small(i);
     }
     mask = byte(in);
-    p->test_prices = !(mask & 1);
-    p->gas = mask & 2 ? PRECHARGE+20000 : 100000000;
-    p->stack = mask & 12 ? 4096 : 64+mask;
-    p->cells_each = mask & 48 ? 256 : 32;
-    p->small_cache = (mask & 64) != 0;
-    p->dict_keys = 24;
-    p->dict_accesses = 256;
-    p->gates = 8;
+    p->gas = mask & 2 ? ENTRY_GAS+20000 : 100000000;
+    p->limits.segments = SEGMENTS;
+    p->limits.stack = mask & 12 ? 4096 : 64+mask;
+    p->limits.builtin_cells = mask & 48 ? 256 : 64;
+    p->limits.cells = CALLDATA;
+    p->limits.steps = MAX_STEPS+1;
+    p->limits.accesses = 32;
+    p->limits.events = 4;
+    p->limits.calls = 16;
+    p->limits.words = 1 << 14;
+    p->limits.cache_pairs = mask & 64 ? 8 : 0;
+    p->limits.dict_keys = 24;
+    p->limits.dict_accesses = 256;
+    p->limits.gates = 8;
     fill(p,in);
     b.p = p;
     b.in = in;
-    b.n = p->builtin_count;
+    b.n = p->entry.count;
     b.region = 512;
     b.syscalls = syscalls;
     b.host.next_segment = program_next_segment(p);

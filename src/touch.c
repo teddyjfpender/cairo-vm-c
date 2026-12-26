@@ -24,7 +24,7 @@ static void mark(const Cvm *v, CvmTouch *t, CvmAddr a)
     if (a.seg < 1 || (size_t)a.seg >= v->count) return;
     s = v->segments+a.seg;
     if (s->builtin || a.off >= s->used) return;
-    seen = t->seen + (s->data - v->segments[0].data) + a.off;
+    seen = t->seen + cvm_cells_before(v,s) + a.off;
     t->count[a.seg] += !*seen;
     *seen = 1;
 }
@@ -51,7 +51,7 @@ CvmError cvm_touch_rows(const Cvm *v, CvmTouch *t, const CvmRegs *rows, size_t n
     size_t op0;
     int k;
     s = v->segments+1;
-    seen = t->seen + (s->data - v->segments[0].data);
+    seen = t->seen + cvm_cells_before(v,s);
     for (; n--; ++rows) {
         a = rows->pc;
         if (!a.seg && a.off < v->program->count)
@@ -102,7 +102,7 @@ CvmWord cvm_touch_holes(const Cvm *v, CvmTouch *t, size_t args)
         s = v->segments+i;
         if (!t->count[i]) continue;
         if (!t->whole[i]) holes += s->used-t->count[i];
-        memset(t->seen+(s->data-v->segments[0].data),0,s->used);
+        memset(t->seen+cvm_cells_before(v,s),0,s->used);
         t->count[i] = 0;
     }
     return holes;
