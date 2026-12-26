@@ -10,7 +10,7 @@ Apalache for any path that breaks the invariant, up to the listed number of step
 | --- | --- | ---: | ---: | --- |
 | [Memory](Memory.qnt) | Does moving temporary memory accept and store exactly what write-once memory allows? | 3 | 3 | [128 recorded paths](memory.py), every cell after every step |
 | [Rules](Rules.qnt) | Does flattening a chain of relocation rules give the same address as following it? | 4 | 3 | [3,000 random rule graphs](chains.py) against a direct walk in Python |
-| [Dict](Dict.qnt) | Can a wrong witness for a Cairo 1 dictionary pass the squash checks? | 14 | 8 | [1,092 short key lists and 29 boundary cases](dict.c), against an independent sort |
+| [Dict](Dict.qnt) | Can a wrong witness for a Cairo 1 dictionary pass the squash checks? | 18 | 8 | [1,092 short key lists and 29 boundary cases](dict.c), against an independent sort. All 41,370 histories of up to four accesses, against a plain array |
 | [Calls](Calls.qnt) | What survives a failed nested call, and what gas is left? | 13 | 4 | [The tests and up to 64 random paths](calls.py), at least 32 of them complete, compiled to Cairo instructions and run twice, with four deliberate errors |
 | [Hints](Hints.qnt) | Can a wrong quotient or remainder pass the checks of `u64_safe_divmod`? | 4 | 5 | [61,440 proposals on each engine](hints.c) and four weakened programs, run by `make check-formal-lean` |
 

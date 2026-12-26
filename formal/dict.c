@@ -216,6 +216,90 @@ static void tests(Cvm *vm)
     puts("dict: 1092 exhaustive + 29 boundary lists, span and rollback passed");
 }
 
+/* The squash rule of Dict.qnt: the first access of a key starts from zero, and
+ * each later one from what the access before it left. */
+static void squashed(Cvm *vm, size_t n)
+{
+    size_t i;
+    CvmValue old, before;
+    for (i = 0; i < n; ++i) order[i] = i;
+    qsort(order, n, sizeof *order, compare_index);
+    CHECK(start(vm, at(3, 0), n, 4) == CVM_OK);
+    for (i = 0; i < n; ++i) {
+        before = num(0);
+        if (i && cvm_equal(&keys[order[i]], &keys[order[i-1]]))
+            before = cvm_read(vm, at(3, 3*order[i-1]+2));
+        expect(vm, cvm_squash_access, 6+2*i, num(order[i]));
+        old = cvm_read(vm, at(3, 3*order[i]+1));
+        CHECK(cvm_equal(&old, &before));
+        if (i+1 < n) {
+            if (cvm_equal(&keys[order[i]], &keys[order[i+1]]))
+                expect(vm, cvm_squash_delta, 7+2*i, num(order[i+1]-order[i]-1));
+            else expect(vm, cvm_squash_next, 7+2*i, keys[order[i+1]]);
+        }
+    }
+}
+
+/* Every history of one to four accesses in the world of Dict.qnt: keys 0 and
+ * 1, values 0 to 2, each access by entry() or by an old write or read. A plain
+ * array says which value the VM must propose. */
+static void histories(void)
+{
+    enum { WRITE = 6, READ = 12, WAYS = 14 }; /* below WRITE: entry() */
+    Felt code = {{0,0,0,0}};
+    const size_t caps[] = {1, 16, 4, 12};
+    size_t n, i, j, limit, choice, rest, now[2];
+    CvmHost host;
+    CvmProgram *p;
+    CvmValue x, old;
+    CvmAddr row, next;
+    Cvm *vm;
+    long count;
+    p = cvm_program(&code, 1);
+    CHECK(p != NULL);
+    vm = cvm_new(p, caps, 4, 0);
+    CHECK(vm != NULL && cvm_dict_reserve(vm, 2, 4) == CVM_OK);
+    memset(&host, 0, sizeof host);
+    count = 0;
+    for (n = 1, limit = WAYS; n <= 4; ++n, limit *= WAYS) for (j = 0; j < limit; ++j) {
+        cvm_reset(vm);
+        host.next_segment = 3;
+        CHECK(cvm_write(vm, at(2, 0), ptr(at(2, 3))) == CVM_OK);
+        CHECK(cvm_write(vm, at(2, 1), num(0)) == CVM_OK);
+        CHECK(cvm_dict_new(vm, &host, at(2, 3)) == CVM_OK);
+        now[0] = now[1] = 0;
+        for (i = 0, rest = j; i < n; ++i, rest /= WAYS) {
+            choice = rest%WAYS;
+            keys[i] = num(choice%2);
+            old = num(now[choice%2]);
+            row = at(3, 3*i);
+            next = at(3, 3*i+3);
+            if (choice < READ) now[choice%2] = choice/2%3;
+            x = num(now[choice%2]);
+            if (choice >= READ) {
+                CHECK(cvm_dict_read(vm, row, &keys[i].as.f, at(1, i)) == CVM_OK);
+                x = cvm_read(vm, at(1, i));
+                CHECK(cvm_write(vm, at(3, 3*i+1), x) == CVM_OK);
+            } else if (choice >= WRITE) {
+                CHECK(cvm_dict_write(vm, row, &keys[i].as.f, &x) == CVM_OK);
+            } else {
+                CHECK(cvm_dict_read(vm, row, &keys[i].as.f, at(3, 3*i+1)) == CVM_OK);
+                CHECK(cvm_write(vm, row, keys[i]) == CVM_OK);
+                CHECK(cvm_dict_update(vm, next, &x) == CVM_OK);
+            }
+            CHECK(cvm_write(vm, row, keys[i]) == CVM_OK);
+            CHECK(cvm_write(vm, at(3, 3*i+2), x) == CVM_OK);
+            x = cvm_read(vm, at(3, 3*i+1));
+            CHECK(cvm_equal(&x, &old));
+        }
+        squashed(vm, n);
+        ++count;
+    }
+    cvm_free(vm);
+    cvm_program_free(p);
+    printf("dict: %ld histories of entries, old reads and old writes passed\n", count);
+}
+
 static void bench(Cvm *vm, int repeats)
 {
     const char *names[] = {"equal", "ordered128", "byte", "wide", "reverse"};
@@ -245,8 +329,10 @@ int main(int argc, char **argv)
     CHECK(p != NULL);
     vm = cvm_new(p, caps, 4, 0);
     CHECK(vm != NULL && cvm_dict_reserve(vm, 0, N) == CVM_OK);
-    if (argc == 1) tests(vm);
-    else {
+    if (argc == 1) {
+        tests(vm);
+        histories();
+    } else {
         CHECK(argc <= 3 && !strcmp(argv[1], "--bench"));
         repeats = argc == 3 ? atoi(argv[2]) : 200;
         CHECK(repeats > 0);
