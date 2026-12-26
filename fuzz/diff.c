@@ -76,6 +76,15 @@ static int same_memory(const Cvm *a, const Cvm *b)
     return 1;
 }
 
+static int has_pointer(const Cvm *v, long seg)
+{
+    CvmAddr a;
+    a.seg = seg;
+    for (a.off = 0; a.off < cvm_size(v,seg); ++a.off)
+        if (cvm_read(v,a).kind == CVM_PTR) return 1;
+    return 0;
+}
+
 static void start(Run *r)
 {
     size_t i;
@@ -187,6 +196,12 @@ static void compare_peer(const Run *full, Run *r, size_t budget)
         if (program.builtins[i] == CVM_ARENA) continue;
         a.off = 0;
         e = cvm_validate(r->v,(long)i+2,&a);
+        /* These builtins relate numbers. The modulo builtins take pointers. */
+        if (program.builtins[i] != CVM_ADD_MOD && program.builtins[i] != CVM_MUL_MOD &&
+            has_pointer(r->v,(long)i+2)) {
+            PROMISE(e,"a pointer is no input of a builtin");
+            continue;
+        }
         stop = peer_builtin(peer,i+2);
         PEER(stop != -2,"a crash in a builtin");
         if (e == CVM_LIMIT && stop > (long)p.limits.cells) continue; /* no room for the stop */

@@ -17,6 +17,11 @@ num-integer = "0.1.46"
 num-traits = "0.2.19"
 starknet-types-core = "=0.2.4"
 
+# Both profiles give the same answers.
+[profile.dev]
+debug-assertions = false
+opt-level = 1
+
 [profile.release]
 overflow-checks = true
 debug = "line-tables-only"

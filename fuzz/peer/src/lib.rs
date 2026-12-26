@@ -7,8 +7,9 @@
 //! | The C VM                                  | Because                         |
 //! |-------------------------------------------|---------------------------------|
 //! | refuses a hint operand wider than its     | compiled code never passes them |
-//! | type (128 bits), a zero modulus of        | and an early error names the    |
-//! | U256InvModN, and an EvalCircuit with      | hint that is wrong              |
+//! | type (128 bits), a zero scalar of         | and an early error names the    |
+//! | LinearSplit, a zero modulus of            | hint that is wrong              |
+//! | U256InvModN, and an EvalCircuit with      |                                 |
 //! | words over 96 bits, a modulus below 2 or  |                                 |
 //! | gates that never get their inputs         |                                 |
 //! | takes the points of RandomEcPoint as input | a run must be repeatable       |
@@ -213,6 +214,9 @@ fn refused_operand(vm: &VirtualMachine, h: &Hint) -> bool {
     let values: Vec<_> = h.args[..count].iter()
         .map_while(|x| hints::get_val(vm, &operand(x)).ok()).collect();
     let zero = |x: &Felt252| *x == Felt252::ZERO;
+    if h.kind == 3 {
+        return hints::get_val(vm, &operand(&h.args[1])).is_ok_and(|x| zero(&x));
+    }
     values.iter().any(|x| x.bits() > 128)
         || h.kind == 28 && values.len() == 4 && values[2..].iter().all(zero)
 }
