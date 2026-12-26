@@ -21,6 +21,7 @@ static int observe(const Felt *a, const Felt *b, Felt *q, Felt *r)
 #define hint_divmod observe
 #include "quick.h"
 #undef hint_divmod
+#include "admitted.h"
 
 #define CHECK(b, s) __CPROVER_assert((b), s)
 #ifdef HINT_COVER
@@ -39,13 +40,6 @@ static int unchanged(CvmValue x, CvmValue y)
     return x.kind == y.kind && x.as.f.limb[0] == y.as.f.limb[0] &&
         x.as.f.limb[1] == y.as.f.limb[1] && x.as.f.limb[2] == y.as.f.limb[2] &&
         x.as.f.limb[3] == y.as.f.limb[3];
-}
-
-/* What prepare_direct in src/hints.c admits before it returns a tag. The
- * inline handler relies on it and no longer checks it at run time. */
-static int admitted_ref(const CvmRef *r)
-{
-    return (r->fp == 0 || r->fp == 1) && r->offset >= -32768 && r->offset <= 32767;
 }
 
 /* Independent mathematical check of the signed displacement. This covers
@@ -194,6 +188,23 @@ void arithmetic(void)
     COVER(!ok && fits(&b) && !b.limb[0]);
 }
 
+/* An immediate divisor 2^64 or 2^128 gets its own tag and skips hint_divmod.
+ * Both ways give the same quotient and remainder for every dividend. */
+void tagged(void)
+{
+    Felt a, b = {{0}}, div, rem, q, r;
+    int wide, i;
+    __CPROVER_havoc_object(&a);
+    __CPROVER_havoc_object(&wide);
+    b.limb[wide ? 2 : 1] = 1;
+    split_words(&div,&rem,&a,wide ? Q_DIV128 : Q_DIV64);
+    CHECK(hint_divmod(&a,&b,&q,&r), "the general path admits the divisor");
+    for (i = 0; i < 4; ++i)
+        CHECK(div.limb[i] == q.limb[i] && rem.limb[i] == r.limb[i], "same quotient and remainder");
+    COVER(wide && a.limb[3]);
+    COVER(!wide && a.limb[1]);
+}
+
 /* Evaluate the actual field and builtin code for PCs 0, 1, 3, 4 and 5.
  * For a range-checked r and arbitrary u64 b, the modular slack fits
  * exactly when r < b, including r = 2^128 - 1 and b = 0. */
@@ -261,17 +272,12 @@ void input_guard(void)
     segments[1].data = &x;
     segments[1].cap = 1;
     v.segments = segments;
-    CvmWord high = (1UL<<59) + 17;
-    int canonical = e.imm.limb[3] < high ||
-        (e.imm.limb[3] == high &&
-         !e.imm.limb[2] && !e.imm.limb[1] && !e.imm.limb[0]);
-    __CPROVER_assume((e.kind == CVM_IMM && canonical) ||
-                     (e.kind == CVM_DEREF && admitted_ref(&e.a)));
+    __CPROVER_assume(admitted_input(&e));
     const Felt *p = simple_input(&v, &e);
     int direct = e.kind == CVM_DEREF && e.a.offset == 0 && x.kind == CVM_FELT;
     CHECK(p == (e.kind == CVM_IMM ? &e.imm : direct ? &x.as.f : NULL),
           "exact expression value and address");
-    COVER(p && e.kind == CVM_IMM && e.imm.limb[3] == high);
+    COVER(p && e.kind == CVM_IMM && e.imm.limb[3] == (1UL<<59) + 17);
     COVER(p && direct);
     COVER(!p && e.kind == CVM_DEREF && e.a.offset == 0);
     COVER(!p && e.kind == CVM_DEREF && e.a.offset != 0);

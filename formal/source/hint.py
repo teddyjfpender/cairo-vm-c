@@ -9,8 +9,8 @@ ROOT = Path(__file__).resolve().parents[2]
 FIELD = ["src/builtin.c", "src/felt.c", "src/store.c"]
 
 
-def verify(name, unwind, assertions, goals, sources=()):
-    args = [os.environ.get("CBMC", "cbmc"), "formal/source/hint.c", *sources,
+def verify(name, unwind, assertions, goals, sources=(), harness="hint.c"):
+    args = [os.environ.get("CBMC", "cbmc"), "formal/source/" + harness, *sources,
             "-DCVM_PORTABLE_CARRY", "-Iinclude", "-Isrc", "--function", name, "--unwind", str(unwind),
             "--pointer-overflow-check", "--drop-unused-functions", "--slice-formula",
             "--sat-solver", "cadical", "--json-ui"]
@@ -39,6 +39,9 @@ if __name__ == "__main__":
         subprocess.run([os.environ.get("LEAN", "lean"), "-DwarningAsError=true", "--run",
                         "formal/Hints.lean", str(Path(tmp) / "hint_image.h")], cwd=ROOT, check=True)
         verify("decode_image", 14, 4, 1, ["-DHINT_DECODER", "-I" + tmp, "src/decode.c"])
+    # The assumptions of the checks below, proven of the code that grants the path.
+    verify("admission", 14, 6, 4, ["src/felt.c"], "admit.c")
+    verify("tagged", 14, 2, 2)
     verify("product_bound", 34, 1, 1, FIELD)
     verify("slot_guard", 14, 2, 2)
     verify("input_guard", 14, 1, 4, FIELD)
