@@ -5,7 +5,8 @@ make bench
 ```
 
 This compares the C VM with [cairo-vm](https://crates.io/crates/cairo-vm)
-4.0.0, the Rust VM behind Starknet's Blockifier. It needs Linux or macOS, a C
+4.0.0, the newest release of the Rust VM behind Starknet's Blockifier.
+(`blockifier` 0.21.0-rc.1 itself still uses 3.2.0.) It needs Linux or macOS, a C
 compiler, Python 3.11 or later and Rust. Everything it runs is in this
 repository or on crates.io. On four cores the first run takes about 13
 minutes, nine of them to compile the Rust side twice. Install Valgrind to also
@@ -35,8 +36,8 @@ of Starknet 0.14.4 and the default limits, except for the cache (see below):
 
 There are two builds, and the Rust side gets the matching flags:
 
-* **portable**: strict C89 for any 64-bit machine, as `make` builds it. Its
-  field arithmetic has no 128-bit integers, which is why it loses on hashes.
+* **portable**: strict C89 for any 64-bit machine, with `-O3 -flto=auto`, all
+  C files in one step. Plain `make` has `-O3` without `-flto`. Its field arithmetic has no 128-bit integers, which is why it loses on hashes.
 * **tuned**: x86-64-v3 with ADX, and 128-bit integers in C. This is a fixed
   CPU level and not `-march=native`, so the binary can be shipped. On ARM both
   sides do use the flags of the machine.

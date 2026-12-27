@@ -3,12 +3,14 @@
 
     python3 tools/casm_text.py contract.casm.json > contract.class
 
-examples/read_class.c reads it. Needs build/libcvm.so, which knows the hints."""
+examples/read_class.c reads it. Run make first: the library knows the hints."""
 import json
 from pathlib import Path
 import sys
 
-from casm import translate
+if not (Path(__file__).resolve().parents[1]/"build/libcvm.so").exists():
+    sys.exit("casm_text.py needs the library: run make in the folder of cairo-vm-c first")
+from casm import translate  # noqa: E402
 
 BUILTINS = {"range_check": 2, "range_check96": 3, "bitwise": 4, "pedersen": 5, "poseidon": 6,
             "ec_op": 7, "segment_arena": 9, "add_mod": 11, "mul_mod": 12}     # CvmBuiltin

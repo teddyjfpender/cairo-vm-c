@@ -71,7 +71,8 @@ Without the model you cannot repeat these, so read them as a statement, not as e
 ## Can these checks fail?
 
 A check that cannot go red proves nothing, so each tool was given a planted
-mistake in CI. All ten runs failed for the intended reason.
+mistake in CI. [All ten runs](https://github.com/teddyjfpender/cairo-vm-c/actions/runs/52016364907)
+failed for the intended reason.
 
 | Mistake | Caught by |
 | --- | --- |

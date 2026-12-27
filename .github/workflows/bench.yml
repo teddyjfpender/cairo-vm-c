@@ -22,7 +22,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - name: Compile the contract from its source and compare
         env:
           SCARB: scarb-v2.22.0-x86_64-unknown-linux-gnu
@@ -36,12 +36,13 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends valgrind
       - run: make -j4 all
+      - run: rustup toolchain install 1.100.0 --profile minimal && rustup default 1.100.0
       - run: make bench-programs
       - run: make bench BENCH="--where 'Shared GitHub runner'"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: always()
         with:
           name: bench-result

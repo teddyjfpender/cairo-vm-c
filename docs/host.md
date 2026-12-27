@@ -102,6 +102,32 @@ A gas-metered class pays with the Sierra gas counter. A steps-metered one (Stark
 costs its caller no gas and takes its steps from `request.steps`; every call below it is steps-metered too. Gas-metered calls take nothing from
 `request.steps`. Entry charge and syscall prices apply to the gas counter in both cases.
 
+## How far the limits reach
+
+A worker reserves its memory before the call, so that nothing is allocated while a contract runs. The defaults fit calls of usual size, not the largest
+that Starknet allows: 1,110,000,000 gas, or 10,000,000 steps for old classes. A call that needs more gets `CVM_WHY_LIMIT`, and `failure.field` has the
+name of the limit, such as `limits.stack`. `cvm_large_limits` are for these calls:
+
+| What one contract call can do | Default | `cvm_large_limits` | Limit |
+| --- | --- | --- | --- |
+| Compute or hash with Pedersen, Poseidon or Keccak | about 80,000 steps, which is 10 to 20 million gas | all gas and steps | `stack`, `builtin_cells` |
+| Make arrays and dictionaries | about 110 | about 1,000 | `segments` |
+| Fill one array or dictionary | 8,192 felts, a dictionary 3 for each access | 65,536 | `cells` |
+| Hash with Blake2s | 1,024 blocks | 8,192 | `cells` |
+
+So there are still calls that Starknet can run and this library cannot. A node needs its other VM for them.
+
+Keep a worker with the defaults for each thread. After `CVM_WHY_LIMIT`, run the call again on a worker that you make with `&cvm_large_limits`, and
+destroy that one afterwards: it reserves about 5 GB of address space for each depth, and what a call touches stays in memory, up to some gigabytes. If you
+want no such calls in this process, go to your other VM at once.
+
+```text
+status = cvm_worker_call(worker, &request, &receipt);
+if (status == CVM_UNSUPPORTED && receipt.failure.reason == CVM_WHY_LIMIT) → a worker with &cvm_large_limits, the same request
+```
+
+`make check-starknet` runs calls that use up all gas or steps with the large limits, and compares them with Starknet's implementation.
+
 ## Callbacks
 
 | Callback | Asked when | Answer | `NONE` means |
@@ -180,7 +206,7 @@ columns list what else can go wrong. Only the four syscalls with a second price 
 | `accesses` | Every read, write, GetClassHashAt, deployment, class change and block hash, over the whole tree in order. Undone entries stay, with `undone` 1, because fees and block limits count them. Contracts that were only called are in the call records. `apply` is 1 for the changes that the host has to make, in order |
 | `events`, `messages` | Only those that no failure dropped, in order: the index is Starknet's order number |
 | `cvm_call_at(i)` | All calls in order of their start, a parent before its children. `result` holds the call's own words, without `ENTRYPOINT_FAILED`. A call that failed before its first step has 0 `gas_used` |
-| `failure.gas_left` | `request.gas`, then the counter right after the charge of each syscall by a gas-metered call: the basis for the fee of an ended transaction. The entry charge alone does not move it |
+| `failure.gas_left` | `request.gas`, then the counter right after the charge of each syscall by a gas-metered call, and again after each gas-metered constructor that Deploy ran: the basis for the fee of an ended transaction. The entry charge alone does not move it |
 | `failure.steps` | Steps taken from `request.steps` |
 | `failure.call`, `depth`, `pc`, `class_hash`, `contract`, `syscall` | The innermost open call and where it stood. `call` is `CVM_NO_CALL` if none was open |
 | `failure.refused` | The call that was wanted and never began: address, class, selector, and the syscall that wanted it. `kind` is 0 if there was none |
@@ -306,7 +332,7 @@ version until someone has decided what a caller that does not know its new field
 - A worker makes one machine per depth when that depth is first reached and binds it to each class in turn. After that no call allocates anything,
   unless a deeper one comes.
 - Each machine reserves address space for its limits, about 57 MB with the defaults, but only the cells that calls touch become real memory.
-  `CvmLimits.bytes` bounds the sum: fifty depths fit in the default of 2^32. `CVM_WORKER_TRACE` reserves a register row for each of `steps`, so
+  `CvmLimits.bytes` bounds the sum ([more](#how-far-the-limits-reach)): fifty depths fit in the default of 2^32. `CVM_WORKER_TRACE` reserves a register row for each of `steps`, so
   lower `steps` with it.
 - Calls recurse on the C stack: 50 deep fit in 512 KiB. `make check-stack` runs that.
 - `make check-speed` counts the instructions of compiled calls and of small loops, two of them with a system call and a dictionary, and fails when one

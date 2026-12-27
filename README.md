@@ -59,6 +59,8 @@ answers. [token.rs](bindings/rust/examples/token.rs) has one with storage and tr
 
 ### C
 
+In the folder where you cloned it:
+
 ```sh
 make -C cairo-vm-c -j4 install PREFIX="$HOME/.local"
 export PKG_CONFIG_PATH="$HOME/.local/lib/pkgconfig"
@@ -99,7 +101,14 @@ cc hello.c $(pkg-config --cflags --libs cairo-vm-c) -o hello-c
 ./hello-c
 ```
 
-[transaction.c](examples/transaction.c) loads a compiled class, validates, executes and pays a fee. Go on with
+For your own contract, let Scarb write its class (`casm = true`) and turn that into a file for C:
+
+```sh
+make -C cairo-vm-c -j4
+python3 cairo-vm-c/tools/casm_text.py cairo-vm-c/examples/account.casm.json > account.class
+```
+
+[read_class.c](examples/read_class.c) loads it. [transaction.c](examples/transaction.c) does that, validates, executes and pays a fee. Go on with
 [the C interface](docs/host.md).
 
 ## What works
@@ -110,6 +119,7 @@ cc hello.c $(pkg-config --cflags --libs cairo-vm-c) -o hello-c
 | All 25 syscalls, nested calls, undo of failed calls | secp256k1 and secp256r1: your host does the arithmetic |
 | Gas, steps, builtins, events, messages, accesses | Fees, state and signatures of blocks: [your part](docs/executor.md) |
 | Prices and limits of your protocol version. 0.14.4 is included | A real block through this interface |
+| Calls of up to 80,000 steps, and with [larger limits](docs/host.md#how-far-the-limits-reach) all gas | Arrays of more than 65,536 felts |
 | Starknet's text of a revert | The text of a failed Cairo instruction |
 | Linux and macOS, GCC and Clang, C++ hosts | Windows, 32 bits, a package on crates.io |
 
@@ -118,8 +128,8 @@ another VM. [docs/node.md](docs/node.md) explains this for a node with Blockifie
 
 ## How it is checked
 
-- **Tests** compare calls with [Starknet's own implementation](tests/starknet/README.md): results, gas and error
-  texts. [All checks](docs/checks.md).
+- **Tests** compare trees of calls with [Starknet's own implementation](tests/starknet/README.md): the whole
+  receipt, the changes and the error texts. The contracts were written for these tests. [All checks](docs/checks.md).
 - **[Fuzzing](fuzz/README.md)** compares random programs with the Rust VM after every step.
 - **[Proofs](formal/README.md)** cover the undo of failed calls, gas charges, prices and some fast paths. They do
   **not** cover the whole VM.

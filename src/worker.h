@@ -95,6 +95,7 @@ typedef struct {
     size_t info, sha[2], secp;  /* segments, zero until needed */
     size_t first_point, points;
     int sys;                    /* CvmSys being answered, or -1 */
+    int cut;                    /* a syscall ran calls, which took of the steps */
 } Frame;
 
 /* The segment with the builtin prices comes right before the syscalls. */
@@ -116,7 +117,7 @@ int cvm_same(const Felt *a, const Felt *b);
 int cvm_zero(const Felt *x);
 /* A short string as Cairo packs it, at most 31 characters. */
 void cvm_text(Felt *out, const char *s);
-/* The machine for a depth, made on first use. NULL if memory runs out. */
+/* The machine for a depth, made on first use. NULL after stopping the request. */
 Machine *cvm_machine(CvmWorker *w, const CvmProgram *p, size_t depth);
 
 /* ---- rules.c ---- */
@@ -147,6 +148,8 @@ void cvm_info_write(CvmValue *cells, long seg, const CvmBlockInfo *block,
 /* ---- state.c ---- */
 /* Stop the whole request. The first reason wins. Always returns an error. */
 CvmError cvm_stop(CvmWorker *w, CvmReason why, CvmError error);
+/* Stop because of this field of CvmLimits, or NULL if memory ran out. */
+CvmError cvm_over(CvmWorker *w, const char *name);
 /* The same because t cannot start. */
 CvmError cvm_refuse(CvmWorker *w, const Target *t, CvmReason why);
 void cvm_state_clear(CvmWorker *w);

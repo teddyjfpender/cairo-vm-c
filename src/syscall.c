@@ -106,9 +106,9 @@ static CvmError segment(Frame *f, size_t n, size_t *index)
     const Segment *s;
     size_t next;
     next = f->host.next_segment;
-    if (next >= f->vm->count) return cvm_stop(f->w,CVM_WHY_LIMIT,CVM_LIMIT);
+    if (next >= f->vm->count) return cvm_over(f->w,"limits.segments");
     s = f->vm->segments+next;
-    if (n > s->cap) return cvm_stop(f->w,CVM_WHY_LIMIT,CVM_LIMIT);
+    if (n > s->cap) return cvm_over(f->w,"limits.cells");
     if (s->used || s->builtin || s->arena_info) return cvm_stop(f->w,CVM_WHY_HINT,CVM_HINT);
     ++f->host.next_segment;
     *index = next;
@@ -265,18 +265,29 @@ static Target target(const Frame *f, CvmWord kind)
 static CvmError nested(Frame *f, Target *t, Answer *a)
 {
     const CvmCall *c;
-    CvmError err;
+    CvmWord spent;
     size_t i = 0;
     TRY(cvm_count_steps(f));
+    spent = f->w->spent;
     t->gas = a->gas;
-    err = cvm_invoke(f->w,f,t,&i);
-    if (err) return err;
+    TRY(cvm_invoke(f->w,f,t,&i));
     c = f->w->calls+i;
     a->gas -= c->gas_used;
-    if (c->status == CVM_RETURNED) return add_span(f,a,c->result,c->result_count,NULL,1);
-    if (t->kind == CVM_CONSTRUCTOR) return cvm_stop(f->w,CVM_WHY_CONSTRUCTOR,CVM_HINT);
-    a->failed = 1;
-    return add_span(f,a,c->result,c->result_count,"ENTRYPOINT_FAILED",0);
+    /* Starknet notes the counter again after a constructor that has code. */
+    if (t->kind == CVM_CONSTRUCTOR && c->metering == CVM_BY_GAS) f->w->gas_left = a->gas;
+    a->failed = c->status != CVM_RETURNED;
+    if (a->failed && t->kind == CVM_CONSTRUCTOR)
+        return cvm_stop(f->w,CVM_WHY_CONSTRUCTOR,CVM_HINT);
+    TRY(add_span(f,a,c->result,c->result_count,a->failed ? "ENTRYPOINT_FAILED" : NULL,
+                 !a->failed));
+    f->cut = f->w->spent != spent;
+    return CVM_OK;
+}
+
+/* No call can start below f. Starknet says so before it misses a contract. */
+static int deepest(const Frame *f)
+{
+    return f->w->calls[f->call].depth == f->w->request->rules->max_depth;
 }
 
 static CvmError call_contract(Frame *f, const Request *r, Answer *a)
@@ -295,7 +306,7 @@ static CvmError call_contract(Frame *f, const Request *r, Answer *a)
         return cvm_stop(f->w,CVM_WHY_VALIDATE,CVM_HINT);
     if (f->w->request->rules->call_execute == CVM_FORBIDDEN &&
         cvm_same(&t.selector,&execute)) return fail(f,a,"Invalid argument");
-    if (cvm_zero(&t.class_hash)) return cvm_refuse(f->w,&t,CVM_WHY_NO_CONTRACT);
+    if (cvm_zero(&t.class_hash) && !deepest(f)) return cvm_refuse(f->w,&t,CVM_WHY_NO_CONTRACT);
     return nested(f,&t,a);
 }
 
@@ -386,7 +397,7 @@ static CvmError meta_tx(Frame *f, const Request *r, Answer *a)
     t.count = m.count;
     t.tx = &info;
     TRY(cvm_class_at(w,&t.contract,&t.class_hash));
-    if (cvm_zero(&t.class_hash)) return cvm_refuse(w,&t,CVM_WHY_NO_CONTRACT);
+    if (cvm_zero(&t.class_hash) && !deepest(f)) return cvm_refuse(w,&t,CVM_WHY_NO_CONTRACT);
     return nested(f,&t,a);
 }
 
@@ -417,7 +428,7 @@ static CvmError execution_info(Frame *f, Answer *a)
     if (!f->info) {
         tx = cvm_tx_shown(f->tx,f->shown);
         n = cvm_info_size(&tx,f->w->limits.cells);
-        if (!n) return cvm_stop(f->w,CVM_WHY_LIMIT,CVM_LIMIT);
+        if (!n) return cvm_over(f->w,"limits.cells");
         TRY(segment(f,n,&f->info));
         s = f->vm->segments+f->info;
         block = shown_block(f);
@@ -501,7 +512,7 @@ static CvmError sha(Frame *f, const Request *r, int wide, Answer *a)
     else cvm_sha256_block(state,block);
     if (!f->sha[wide]) TRY(segment(f,8,f->sha+wide));
     s = f->vm->segments+f->sha[wide];
-    if (s->cap-s->used < 8) return cvm_stop(f->w,CVM_WHY_LIMIT,CVM_LIMIT);
+    if (s->cap-s->used < 8) return cvm_over(f->w,"limits.cells");
     add_pointer(a,f->sha[wide],s->used);
     memset(&x,0,sizeof x);
     x.kind = CVM_FELT;
@@ -544,8 +555,7 @@ static const CvmSecpPoint *find_point(const Frame *f, const CvmValue *x, int cur
 static CvmError add_point(Frame *f, int curve, const CvmSecpPoint *at, Answer *a)
 {
     KnownPoint *p;
-    if (f->w->point_count == f->w->limits.points)
-        return cvm_stop(f->w,CVM_WHY_LIMIT,CVM_LIMIT);
+    if (f->w->point_count == f->w->limits.points) return cvm_over(f->w,"limits.points");
     if (!f->secp) TRY(segment(f,0,&f->secp));
     p = f->w->points+f->w->point_count++;
     p->at = *at;
@@ -731,6 +741,7 @@ CvmError cvm_answer_syscall(void *frame, Cvm *v, CvmAddr at)
     CvmWorker *w;
     Request r;
     Answer a;
+    CvmError err;
     Frame *f;
     size_t width, words, items;
     f = frame;
@@ -757,6 +768,9 @@ CvmError cvm_answer_syscall(void *frame, Cvm *v, CvmAddr at)
     if (items < 2) return malformed(f,1,NULL);
     if (x[1].kind != CVM_FELT || !FITS_WORD(x[1].as.f)) return malformed(f,1,x+1);
     if (items < width) return malformed(f,items,NULL);
+    /* Compiled code never has more gas than it got. */
+    if (x[1].as.f.limb[0] > w->calls[f->call].gas_given)
+        return cvm_stop(w,CVM_WHY_RETURN,CVM_HINT);
     r.x = x+2;
     words = w->word_count;
     TRY(parse(f,table[f->sys].layout,&r));
@@ -775,5 +789,10 @@ CvmError cvm_answer_syscall(void *frame, Cvm *v, CvmAddr at)
         TRY(act(f,&r,price.item,usage,&a));
     }
     f->sys = -1;
-    return respond(f,&a);
+    err = respond(f,&a);
+    if (!f->cut) return err;
+    /* It ran calls, so the loop has a wrong budget and must end. The loop takes
+     * the limit for a failure, but call.c sees f->cut and goes on. */
+    if (err) f->cut = 0;
+    return err ? err : CVM_LIMIT;
 }

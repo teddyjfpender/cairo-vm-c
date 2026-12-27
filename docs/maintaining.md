@@ -47,7 +47,8 @@ again until it passes.
    table in [rules.rs](../bindings/rust/src/rules.rs), and the number to
    [raw.rs](../bindings/rust/src/raw.rs). A version without it says `CVM_NO_PRICE`.
 5. **The tests.** [tests/syscalls.c](../tests/syscalls.c) for the answer, each failure and the price;
-   [tests/starknet](../tests/starknet/README.md) for the comparison with Starknet; `fuzz/host.c` for odd input.
+   a line in `play.cairo` of [tests/starknet](../tests/starknet/README.md) for the comparison with Starknet;
+   `fuzz/host.c` and `fuzz/tree.c` for odd input.
 
 ## Add a hint
 

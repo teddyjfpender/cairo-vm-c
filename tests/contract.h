@@ -17,6 +17,7 @@ typedef struct {
     size_t entry_count;
     size_t cursor;              /* next free cell of the syscall segment */
     size_t gas;                 /* cell with the counter, 0 before a syscall */
+    CvmWord spent;              /* what the counter will be lowered by */
     int ports;                  /* builtins of the entry point */
     size_t trailers[96];        /* words that place() fills in */
     size_t trailer_count;
@@ -37,6 +38,8 @@ void store_at(Script *s, size_t i);
 void load_from(Script *s, size_t i);
 void push(Script *s, Felt x);
 void counter(Script *s);
+/* Lower the counter by n, as compiled code does for its own steps. */
+void spend(Script *s, CvmWord n);
 /* [ap-1] = pointer to the builtin prices, found as compiled code finds it: a
  * call gives the pc, and the pointer lies behind the return that Starknet adds
  * after the last instruction. Then load the price at off through it. */

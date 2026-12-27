@@ -20,7 +20,10 @@ pub enum Error {
     },
     /// A number in [`Limits`](crate::Limits) is too small or too large, or
     /// `cache_pairs` is no power of 2.
-    BadLimits,
+    BadLimits {
+        /// Such as `limits.stack`.
+        field: &'static str,
+    },
     OutOfMemory,
 }
 
@@ -100,8 +103,14 @@ impl fmt::Display for Error {
                     None => Ok(()),
                 }
             }
-            Error::BadLimits => f.write_str(
-                "a number in `Limits` is out of range, or `cache_pairs` is no power of 2",
+            Error::BadLimits { field } => write!(
+                f,
+                "`{field}` is out of range{}",
+                if *field == "limits.cache_pairs" {
+                    ", or no power of 2"
+                } else {
+                    ""
+                }
             ),
             Error::OutOfMemory => f.write_str("there is not enough memory"),
         }
@@ -124,8 +133,8 @@ pub struct Failure {
     pub reason: Reason,
     /// How a Cairo instruction or hint failed.
     pub fault: Option<Fault>,
-    /// What the reason is about: a field such as `rules.max_events` or `block`, or a
-    /// method of the host, such as `host.storage`.
+    /// What the reason is about: a field such as `rules.max_events`, `limits.stack`
+    /// (of [`Limits`](crate::Limits)) or `block`, or a method of the host, such as `host.storage`.
     pub field: Option<&'static str>,
     /// The innermost open call, if one was open.
     pub place: Option<Place>,
@@ -218,6 +227,10 @@ impl fmt::Display for Failure {
                 "the contract needs `{}`, which the host does not have",
                 self.method()
             )?,
+            (Reason::Limit, ..) => match self.field {
+                Some(name) => write!(f, "the call needs more than the `{name}` of this worker")?,
+                None => f.write_str("there is not enough memory")?,
+            },
             (Reason::HostCannot, ..) => write!(f, "`{}` said so", self.method())?,
             (Reason::Vm, Some(fault), _) => write!(f, "a Cairo instruction failed ({fault})")?,
             (Reason::NoContract, _, Some(to)) => {
@@ -295,7 +308,7 @@ numbered! {
     Syscall = CVM_WHY_SYSCALL, "the rules have no price for this syscall, or it is unknown";
     Hint = CVM_WHY_HINT, "the library cannot serve a hint or builtin of this class";
     Seed = CVM_WHY_SEED, "the contract needs a random point, but `seed` is `None` or zero";
-    Return = CVM_WHY_RETURN, "the program did not return the way compiled contracts do";
+    Return = CVM_WHY_RETURN, "the program did not return or count gas the way compiled contracts do";
     Price = CVM_WHY_PRICE, "the class needs a builtin price that `rules.builtins` does not have";
     NoBlock = CVM_WHY_NO_BLOCK, "the contract asks about its block, but `block` is `None` or has number 0";
     NoTx = CVM_WHY_NO_TX, "the contract asks about its transaction, but `tx` is `None`";
