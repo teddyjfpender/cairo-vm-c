@@ -58,6 +58,8 @@ def main():
     parser.add_argument("--cc", default="cc")
     parser.add_argument("--pairs", type=int, default=11)
     parser.add_argument("--seed", type=int, default=130001)
+    parser.add_argument("--baseline-digests", action="store_true",
+                        help="also exercise the optional byte APIs in the baseline")
     parser.add_argument("--candidate", type=Path, default=ROOT)
     parser.add_argument("--drivers", choices=DRIVERS, nargs="+", default=DRIVERS)
     args = parser.parse_args()
@@ -66,7 +68,7 @@ def main():
     if args.pairs < 1 or roots[0] == roots[1] or flags[0] != flags[1]:
         parser.error("expected distinct trees, identical build flags and positive pair count")
     for j, root in enumerate(roots):
-        build(root, args.cc, j == 1, args.drivers)
+        build(root, args.cc, j == 1 or args.baseline_digests, args.drivers)
     if "public" in args.drivers:
         sys.path.insert(0, str(HERE.parent / "public"))
         import cases
@@ -82,7 +84,8 @@ def main():
             for key in before.keys() | after.keys():
                 if key in before and before[key][1] != after[key][1]:
                     raise ValueError(("output mismatch", i, key))
-                if key not in before and not key.startswith(("sha3_", "blake3_", "shake")):
+                if key not in before and (args.baseline_digests or not key.startswith(
+                        ("sha3_", "blake3_", "shake"))):
                     raise ValueError(("missing baseline", key))
                 pair = [r[key][0] if key in r else None for r in sample]
                 rows.setdefault(key, []).append(pair)

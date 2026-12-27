@@ -60,6 +60,7 @@ def main():
     p.add_argument("fixtures", type=Path)
     p.add_argument("constants", type=Path)
     p.add_argument("--baseline", type=Path)
+    p.add_argument("--previous", type=Path, help="include the prior candidate in each pass")
     p.add_argument("--oracle", type=Path)
     p.add_argument("--pairs", type=int, default=7)
     p.add_argument("--worker", type=Path, help=argparse.SUPPRESS)
@@ -70,14 +71,17 @@ def main():
     if not a.baseline or a.pairs < 1:
         p.error("provide --baseline and at least one pair")
     trees = [a.baseline.resolve(), Path(__file__).resolve().parents[2]]
-    if trees[0] == trees[1] or (trees[0]/"build/.flags").read_bytes() != (trees[1]/"build/.flags").read_bytes():
-        p.error("expected two distinct trees with identical compiler flags")
+    if a.previous:
+        trees.insert(1, a.previous.resolve())
+    n = len(trees)
+    if len(set(trees)) != n or len({(r/"build/.flags").read_bytes() for r in trees}) != 1:
+        p.error("expected distinct trees with identical compiler flags")
     rows = []
     for i in range(a.pairs):
         # A separate interpreter per shared library. Each engine advances
         # its own overlay and clears its cache on each block. Time neither
-        # the pipe nor waiting for the other engine. Reverse order by
-        # height and by pass so every block can run in both positions.
+        # the pipe nor waiting for the other engines. Rotate by height
+        # and pass. Each block runs in every position over n passes.
         with ExitStack() as stack:
             workers = []
             for tree in trees:
@@ -92,8 +96,9 @@ def main():
                 if worker.stdout.readline().strip() != "ready":
                     raise RuntimeError("worker failed before block replay")
             for height in range(20061000, 20061100):
-                first = (height + i) % 2
-                for j in [first, 1-first]:
+                direction = 1 if height % 2 else -1
+                for slot in range(n):
+                    j = (height + i + slot * direction) % n
                     worker = workers[j]
                     print("next", file=worker.stdin, flush=True)
                     if worker.stdout.readline().strip() != str(height):
@@ -101,12 +106,13 @@ def main():
             pair = [json.loads(w.stdout.readline()) for w in workers]
             if any(w.wait() for w in workers):
                 raise RuntimeError("worker did not exit cleanly")
-        if pair[0]["journal"] != pair[1]["journal"]:
+        if len({r["journal"] for r in pair}) != 1:
             raise ValueError("journal mismatch")
         rows.append(pair)
         print(json.dumps(pair), flush=True)
-    print(json.dumps({key: median(b[key] / c[key] for b, c in rows)
-                      for key in ("native", "host_cpu", "host_wall")}))
+    ratios = [{key: median(run[j][key] / run[-1][key] for run in rows)
+               for key in ("native", "host_cpu", "host_wall")} for j in range(n-1)]
+    print(json.dumps(ratios if a.previous else ratios[0]))
 
 
 if __name__ == "__main__":

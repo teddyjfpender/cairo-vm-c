@@ -56,17 +56,18 @@ static unsigned long generate(void)
 
 int main(int argc, char **argv)
 {
+    static const size_t lengths[] = {32, 4096, 16384, 1048576};
     static Byte data[1048576], out[2][32];
     static Felt in[1024][2], pairs[2][1024];
     unsigned block[16], state[2][8];
     unsigned long start;
     Methods m[2];
     int trial, i, j, k, side, rep;
-    size_t n;
+    size_t n, index;
     double elapsed[2];
-    if (argc != 4) return 2;
+    if (argc != 4 && argc != 5) return 2;
     bind_methods(&m[0],argv[1],argv[2]);
-    bind_methods(&m[1],argv[3],argv[3]);
+    bind_methods(&m[1],argv[3],argc == 5 ? argv[4] : argv[3]);
 #define PAIR(name,reps,call,results) do { \
     for (k = 0; k < 2; ++k) { \
         side = (trial+k)%2; \
@@ -89,10 +90,11 @@ int main(int argc, char **argv)
         PAIR("pairs",64,pairs(pairs[side],(const Felt (*)[2])in,n),pairs);
         n = 64;
         PAIR("compression",16384,block(state[side],state[side],block,i,0),state);
-        for (n = 32; n <= sizeof data; n *= 32768) {
-            rep = n == 32 ? 16384 : 3;
+        for (index = 0; index < sizeof lengths / sizeof lengths[0]; ++index) {
+            n = lengths[index];
+            rep = n == 32 ? 16384 : (int)(3 * sizeof data / n);
             PAIR("blake3",rep,blake3(out[side],data,n),out);
-            rep = n == 32 ? 4096 : 1;
+            rep = n == 32 ? 4096 : (int)(sizeof data / n);
             PAIR("sha3",rep,sha3(out[side],data,n),out);
             PAIR("shake128",rep,shake128(out[side],32,data,n),out);
             PAIR("shake256",rep,shake256(out[side],32,data,n),out);
