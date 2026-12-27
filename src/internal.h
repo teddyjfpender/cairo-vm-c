@@ -69,11 +69,17 @@ enum { Q_LT128 = CVM_HINT_COUNT, Q_DIV64, Q_DIV128 };
 
 struct CvmHints {
     const CvmProgram *program;
-    size_t *bounds;
+    /* Intervals index the hint rows, not the program words.
+     * Exactly one of these owns the allocation, including the end
+     * sentinel and the trailing per-word and per-hint tags. */
+    unsigned short *compact;
+    size_t *wide;
     CvmHint *hints;
     unsigned char *ops;
     unsigned char *direct;
 };
+
+#define CVM_BOUND(h,i) ((h)->wide ? (h)->wide[i] : (size_t)(h)->compact[i])
 
 struct CvmModule {
     const Felt *image;

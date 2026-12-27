@@ -33,26 +33,6 @@ static void group_rows(const CvmProgram *p, CvmRegs *rows, CvmRegs r, size_t n)
     }
 }
 
-/* A dedicated row loop consumes both traced and metered calls. Keep
- * the choice of dispatch strategy out of its per-instruction path. */
-#ifndef CVM_KEEP_ROWS
-/* Can the steps from this one on run together? Most builtins need a step for each
- * cell. That is known before the call of indirect_run, which checks all of it again. */
-CVM_HOT
-static int joins(const Cvm *v, const CvmInsn *d, size_t ap, size_t fp)
-{
-    const Segment *s;
-    CvmBuiltin kind;
-    size_t i;
-    s = v->segments+1;
-    i = (d->op0_fp ? fp : ap) + (size_t)d->op0;
-    if (i >= s->used || s->data[i].kind != CVM_PTR ||
-        (size_t)s->data[i].as.p.seg >= v->count) return 0;
-    kind = v->segments[s->data[i].as.p.seg].builtin;
-    return kind == CVM_NONE || kind == CVM_RANGE128 || kind == CVM_PEDERSEN;
-}
-#endif
-
 /* The plan proves that every step reads the same op0 slot and targets
  * the next offset. The non-stack segment is disjoint from every
  * stack cell. A load cannot replace an assigned stack pointer.
@@ -279,8 +259,8 @@ static CvmError run_class(Cvm *v, const CvmHints *h, CvmHost *host,
 #ifdef CVM_KEEP_ROWS
             if (marks && op == OP_FUSED) rows[n-omit] = v->r;
 #endif
-            i = h->bounds[pc];
-            end = h->bounds[pc+1];
+            i = CVM_BOUND(h,pc);
+            end = CVM_BOUND(h,pc+1);
             if (op == OP_FUSED && !v->module &&
                 compare_branch(v,z,h->hints+i,h->direct[i])) {
                 if (marks) {
@@ -430,7 +410,7 @@ static CvmError run_class(Cvm *v, const CvmHints *h, CvmHost *host,
             d = &z->insn;
             /* A jump may test the last value just appended. The frame
              * was ready on entry, AP stayed within capacity, and the
-             * metered version already marked this assigned operand. */
+             * committed append already marked this assigned operand. */
             if (op == CVM_BRANCH && !d->dst_fp && d->dst == -1) {
                 cvm_branch_value(v,d,z->argument,mem+(ap-1));
                 if (marks) {
@@ -482,7 +462,6 @@ static CvmError run_class(Cvm *v, const CvmHints *h, CvmHost *host,
                     marks[fp-2] = marks[fp-1] = 1;
                     ++omit;
                 }
-#ifdef CVM_KEEP_ROWS
                 /* Unwind adjacent returns without full dispatch. The
                  * target is dynamic, so check the image, hint tag, stop
                  * and remaining budget again after each committed RET.
@@ -499,7 +478,6 @@ static CvmError run_class(Cvm *v, const CvmHints *h, CvmHost *host,
                     }
                     ++n;
                 }
-#endif
                 continue;
             }
             break;
@@ -532,11 +510,7 @@ static CvmError run_class(Cvm *v, const CvmHints *h, CvmHost *host,
             }
             break;
         case CVM_INDIRECT:
-#ifdef CVM_KEEP_ROWS
             if (z->argument) {
-#else
-            if (z->argument && joins(v,d,ap,fp)) {
-#endif
                 i = indirect_run(v,z,budget-n,stop,h,rows ? rows+(n-omit) : NULL,marks,touch);
                 if (i) {
                     if (marks) omit += i;

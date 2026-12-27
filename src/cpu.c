@@ -254,7 +254,7 @@ static CvmError drive(Cvm *v, size_t budget, const CvmAddr *stop,
     while (completed < budget && (!stop || !SAME(*stop, v->r.pc))) {
         if (h && !v->r.pc.seg && v->r.pc.off < v->program->count) {
             pc = v->r.pc.off;
-            for (i = h->bounds[pc]; i < h->bounds[pc+1]; ++i) {
+            for (i = CVM_BOUND(h,pc); i < CVM_BOUND(h,pc+1); ++i) {
                 /* Expose the prefix to callbacks. Keep the budget and
                  * trace index independent of caller-owned storage. */
                 if (h->hints[i].kind == CVM_SYSCALL) *done = completed;

@@ -1,4 +1,5 @@
 #include <assert.h>
+#include <stdlib.h>
 #include <string.h>
 #include "internal.h"
 
@@ -107,6 +108,26 @@ static void class_image(void)
     assert(!cvm_class_program(code,1));
 }
 
+/* The sentinel itself must fit the chosen index width. A program
+ * with just one word can still carry more than 65535 hint rows. */
+static void hint_width(const CvmProgram *p)
+{
+    CvmHint *rows;
+    CvmHints *h;
+    size_t i, n;
+    rows = calloc(65536UL,sizeof *rows);
+    assert(rows);
+    for (i = 0; i < 65536UL; ++i) rows[i].kind = CVM_SYSCALL;
+    for (n = 65535UL; n <= 65536UL; ++n) {
+        h = cvm_plan_hints(p,rows,n);
+        assert(h && CVM_BOUND(h,0) == 0 && CVM_BOUND(h,1) == n);
+        assert(h->ops[0] == OP_HINT && h->ops[1] == CVM_PLAIN);
+        assert(!h->direct[n-1] && h->hints[n-1].kind == CVM_SYSCALL);
+        cvm_hints_free(h);
+    }
+    free(rows);
+}
+
 int main(void)
 {
     CvmProgram *p;
@@ -119,6 +140,7 @@ int main(void)
     p = cvm_program(&code, 1);
     assert(p);
     class_image();
+    hint_width(p);
     cleared(p);
     large(p);
     a = cvm_new(p, sizes, 2, 0);

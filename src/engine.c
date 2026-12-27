@@ -122,6 +122,7 @@ static CvmError check_entry(const CvmEntry *entries, size_t i, size_t words,
     return refuse(wrong,"entry",i,e->pc,reason,error);
 }
 
+CVM_COLD
 CvmError cvm_class_compile(const CvmEngine *e, const Felt *code, size_t words,
                            const CvmHint *hints, size_t hint_count,
                            const CvmEntry *entries, size_t count,
@@ -290,6 +291,7 @@ const CvmLimits cvm_large_limits = {
 };
 
 /* Fill in the defaults. The name of a limit that is out of range, or NULL. */
+CVM_COLD
 static const char *choose(CvmLimits *l)
 {
     size_t i, x;
@@ -311,6 +313,7 @@ const char *cvm_limits_fault(const CvmLimits *limits)
     return choose(&mine);
 }
 
+CVM_COLD
 CvmError cvm_worker_create(const CvmEngine *e, const CvmLimits *limits, CvmWorker **out)
 {
     static const CvmLimits zeros;
@@ -357,10 +360,10 @@ CvmError cvm_worker_create(const CvmEngine *e, const CvmLimits *limits, CvmWorke
         return CVM_LIMIT;
     }
     /* A repeated storage selector or address can be useful even when
-     * the entire pair is new. Reserve at most 34 KiB per large worker.
+     * the entire pair is new. Reserve at most 17 KiB per large worker.
      * Smaller reservations and allocation failure retain prefix reuse. */
     if (e->pedersen && l->cache_pairs >= 1024)
-        (void)cvm_cache_components(w->cache,128);
+        (void)cvm_cache_components(w->cache,64);
     w->machine_bytes = reserve_caps(w,0)*(sizeof(CvmValue)+1)+w->row_count*sizeof(CvmRegs)+
         cvm_dict_bytes(l->dict_keys,l->dict_accesses)+cvm_circuit_bytes(l->gates);
     *out = w;

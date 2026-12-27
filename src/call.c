@@ -235,8 +235,8 @@ static CvmError finish_step(Frame *f, const CvmHints *h, CvmRegs *rows)
 {
     size_t i, k, end;
     f->cut = 0;
-    end = h->bounds[f->vm->r.pc.off+1];
-    for (i = h->bounds[f->vm->r.pc.off]; h->hints[i].kind != CVM_SYSCALL; ++i) {}
+    end = CVM_BOUND(h,f->vm->r.pc.off+1);
+    for (i = CVM_BOUND(h,f->vm->r.pc.off); h->hints[i].kind != CVM_SYSCALL; ++i) {}
     for (k = i+1; k < end; ++k)
         if (h->hints[k].kind == CVM_SYSCALL) return cvm_stop(f->w,CVM_WHY_HINT,CVM_HINT);
     while (++i < end) TRY(cvm_hint_run(f->vm,h->hints+i,&f->host));

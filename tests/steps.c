@@ -660,6 +660,20 @@ static void return_chain(void)
     t.stack[1].kind = CVM_FELT;
     every_way(side,&t,h,10);
     assert(side->status && side->done == 6);
+
+    /* Recursive returns can keep landing on the same instruction.
+     * Every frame must still consume its own step. */
+    t.start.pc.off = 9;
+    t.start.ap = t.start.fp = t.used = 6;
+    for (i = 0; i < 6; i += 2) {
+        t.stack[i] = pointer(1,i);
+        t.stack[i+1] = pointer(0,i ? 9 : 10);
+    }
+    every_way(side,&t,h,10);
+    assert(!side->status && side->done == 3);
+    t.stack[1].kind = CVM_FELT;
+    every_way(side,&t,h,10);
+    assert(side->status && side->done == 2);
     for (i = 0; i < 2; ++i) cvm_free(side[i].vm);
     cvm_hints_free(h);
     cvm_program_free(p);
