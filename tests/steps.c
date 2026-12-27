@@ -547,7 +547,7 @@ static void stack_holes(void)
 }
 
 /* Cross from a solved addend into a hinted conditional jump. A call
- * and a return surround a deferred indirect read. The AP gap on the
+ * and a return surround an indirect read. The AP gap on the
  * untaken edge makes the indirect read fail. Check every budget and PC cut in each case. */
 static void mixed_meter(void)
 {
@@ -600,9 +600,72 @@ static void mixed_meter(void)
     cvm_program_free(p);
 }
 
+/* Two runs of [ap] = [[fp-2]+i], ap++, for i = 0..3. A syscall
+ * splits the first run. Repeating the same source range must count
+ * each nonbuiltin cell once, even across that hint barrier. */
+static void indirect_meter(void)
+{
+    static const size_t caps[SEGMENTS] = {8,STACK,8,16*MOST,3,1};
+    static Side side[2];
+    static Input t;
+    Felt code[8];
+    CvmHint hint;
+    CvmProgram *p;
+    CvmHints *h;
+    unsigned i;
+    memset(code,0,sizeof code);
+    for (i = 0; i < 8; ++i)
+        code[i].limb[0] = 0x480280007ffe8000UL+((CvmWord)(i%4) << 32);
+    p = cvm_program(code,8);
+    assert(p && p->plan[0].argument == 4 && p->plan[4].argument == 4);
+    memset(&hint,0,sizeof hint);
+    hint.kind = CVM_SYSCALL;
+    hint.pc = 2;
+    hint.args[0].kind = CVM_DEREF;
+    hint.args[0].a.fp = 1;
+    hint.args[0].a.offset = -2;
+    h = cvm_hints(p,&hint,1);
+    assert(h);
+    for (i = 0; i < 2; ++i) {
+        side[i].vm = cvm_new(p,caps,SEGMENTS,0);
+        assert(side[i].vm);
+    }
+    t.start.ap = t.start.fp = t.used = 2;
+    t.stack[0] = pointer(STATE,2);
+    for (i = 0; i < 8; ++i) {
+        t.state[i].kind = CVM_FELT;
+        t.state[i].as.f.limb[0] = i;
+    }
+    every_way(side,&t,h,8);
+    assert(!side->status && side->done == 8 && side->calls == 1 && side->seen[0].done == 2);
+
+    /* A gap leaves a partial load. The uncommitted suffix has no marks. */
+    t.state[5].kind = CVM_EMPTY;
+    every_way(side,&t,h,8);
+    assert(side->status == CVM_MISSING && side->done == 3);
+
+    /* The next source is the previous destination on the same stack. */
+    t.stack[0] = pointer(1,1);
+    t.stack[1] = t.state[2];
+    every_way(side,&t,h,8);
+    assert(!side->status && side->done == 8);
+
+    /* Reverse direction into a three-cell segment. The fourth store
+     * fails without losing marks for the three committed stores. */
+    t.stack[0] = pointer(DIGEST,0);
+    t.used = 6;
+    for (i = 0; i < 4; ++i) t.stack[2+i] = t.state[i];
+    every_way(side,&t,h,8);
+    assert(side->status == CVM_LIMIT && side->done == 3 && *side->vm->full == DIGEST);
+    for (i = 0; i < 2; ++i) cvm_free(side[i].vm);
+    cvm_hints_free(h);
+    cvm_program_free(p);
+}
+
 int main(void)
 {
     unsigned k;
+    indirect_meter();
     mixed_meter();
     stack_holes();
     again();
