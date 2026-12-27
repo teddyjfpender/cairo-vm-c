@@ -18,6 +18,8 @@ What changed since interface 2, which was never released. Compile again, and loo
 - **Hashes for callers:** `cvm_engine_pedersen`, `cvm_poseidon` and `cvm_keccak_f`.
 - **No limit is blamed that would not help.** A class that writes behind its calldata, or behind another array it was
   given, gets `CVM_WHY_RETURN`. It was `CVM_WHY_LIMIT` without a name before.
+- **A trace costs less.** `cvm_run` and `cvm_run_hinted` run steps in groups also while they record registers.
+  Every step still has its row. Only the first `*done` rows have a meaning: the next one may be overwritten.
 - With `-DCVM_USE_MMAP` on Linux, big reservations of a worker come from `mmap`.
 
 ## Interface 2

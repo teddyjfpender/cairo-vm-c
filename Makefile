@@ -66,6 +66,7 @@ check: all check-c cli build/starknet build/play
 	python3 -B tests/links.py
 	CC="$(CC)" python3 -B tests/host_doc.py
 	python3 -B tests/bench.py
+	CC="$(CC)" python3 -B tests/groups.py
 	python3 -B tests/starknet.py
 	python3 -B tests/play.py
 	python3 -B tests/field.py
@@ -136,7 +137,7 @@ build/meter.so: bench/contracts/meter.c build/libcvm.a
 
 build/cvm_pair.c: build/emit
 	printf '%s\n' 0x480680017fff8000 3 0x480680017fff8000 3 | build/emit cvm_pair > $@.tmp && mv $@.tmp $@
-build/test-aot: tests/aot.c build/cvm_pair.c build/cvm_block.c build/libcvm.a
+build/test-aot: tests/aot.c build/cvm_pair.c build/cvm_block.c build/cvm_mixed.c build/libcvm.a
 	$(CC) $(CPPFLAGS) -Isrc $(CFLAGS) $(WARN) $^ -o $@
 
 ROUTE_HEADERS = bench/contracts/routes.h src/journal.h src/slot.h src/gas.h
@@ -204,7 +205,7 @@ check-stack: build/test-calls
 	ulimit -s 512 && ./build/test-calls
 # Plant faults in what the caller gives: some test must notice each.
 .PHONY: check-faults
-check-faults:
+check-faults: build/cvm_pair.c build/cvm_block.c build/cvm_mixed.c
 	CC="$(CC)" python3 -B tests/faults.py
 check-heap: build/test-heap build/test-engine-heap
 	./build/test-engine-heap
@@ -212,6 +213,11 @@ check-heap: build/test-heap build/test-engine-heap
 
 build/cvm_block.c: build/emit
 	printf '%s\n' 0x480680017fff8000 7 0x482480017fff8000 5 0x48127fff7fff8000 0x48307ffe7fff8000 | build/emit cvm_block > $@.tmp && mv $@.tmp $@
+build/cvm_mixed.c: build/emit
+	printf '%s\n' 0x480680017fff8000 7 0x480680017fff8000 7 0x480680017fff8000 7 0x40780017fff7fff 2 \
+		0x48127ffb7fff8000 0x402b800080008001 0x480280007ffe8000 0x480280017ffe8000 0x480280027ffe8000 \
+		0x1104800180018000 4 0x10780017fff7fff 0 0x480680017fff8000 5 0x208b7fff7fff7ffe \
+		| build/emit cvm_mixed > $@.tmp && mv $@.tmp $@
 
 # Optional GCC training for the route host. Keep both training and trained
 # binaries separate from the non-profiled default. Use exactly the same

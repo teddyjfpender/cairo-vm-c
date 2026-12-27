@@ -265,24 +265,29 @@ static CvmError drive(Cvm *v, size_t budget, const CvmAddr *stop,
         if (fast && !old.pc.seg && old.pc.off < v->program->count) {
             plan = v->program->plan + old.pc.off;
             if (!plan->valid) { e = CVM_INSTRUCTION; break; }
-            n = v->module ? v->module->dispatch(v,
-                    trace ? 1 : budget-completed,stop,h) : 0;
-            if (!n && !trace && plan->kind == CVM_INDIRECT && plan->argument)
+            n = v->module ? v->module->dispatch(v,budget-completed,stop,h) : 0;
+            if (!n && plan->kind == CVM_INDIRECT && plan->argument)
                 n = indirect_run(v,plan,budget-completed,stop,h,NULL,NULL,NULL);
             if (!n && plan->kind == CVM_APPEND) {
-                n = budget - completed;
-                if (n > plan->argument) n = plan->argument;
-                if (trace || stop || h) n = 1;
+                /* The span may contain hints. The stop is found by its place. */
+                n = 1;
+                if (!h && plan->argument > 1)
+                    n = cvm_copy_limit(old.pc.off,
+                            stop && !stop->seg ? stop->off : (size_t)-1,
+                            plan->argument,budget-completed,plan->insn.source == 1);
                 n = cvm_append(v, &plan->insn, n);
                 if (!n) n = cvm_equation(v,&plan->insn);
             } else if (!n && plan->kind)
                 n = cvm_control(v, plan->kind, plan->argument);
 #if defined(CVM_BLAKE_WIDTH) && CVM_BLAKE_WIDTH >= 8
-            if (!n && !trace && (plan->insn.ext == 1 || plan->insn.ext == 2))
+            if (!n && (plan->insn.ext == 1 || plan->insn.ext == 2))
                 n = cvm_blake_run(v,budget-completed,stop,h);
 #endif
             if (n) {
-                if (trace) trace[completed] = old;
+                if (trace) {
+                    trace[completed] = old;
+                    if (n > 1) group_rows(v->program,trace+completed,old,n);
+                }
                 completed += n;
                 continue;
             }
@@ -304,13 +309,25 @@ CvmError cvm_run(Cvm *v, size_t budget, const CvmAddr *stop,
     return drive(v,budget,stop,trace,done,fast,NULL,NULL);
 }
 
+/* The loop of a class without rows, in a function of its own. Together with the
+ * other loop the compiler keeps fewer of its values in registers. */
+#ifdef __GNUC__
+__attribute__((noinline))
+#endif
+static CvmError class_run(Cvm *v, const CvmHints *h, CvmHost *host, size_t budget,
+                          const CvmAddr *stop, size_t *done)
+{
+    return run_class(v,h,host,budget,stop,done,NULL,NULL,NULL,NULL);
+}
+
 CvmError cvm_run_hinted(Cvm *v, const CvmHints *h, CvmHost *host,
                         size_t budget, const CvmAddr *stop, CvmRegs *trace,
                         size_t *done, int fast)
 {
     *done = 0;
     if (!h || h->program != v->program) return CVM_IDENTITY;
-    if (fast && !trace && !v->assigned_only && host)
-        return run_class(v,h,host,budget,stop,done,NULL,NULL,NULL,NULL);
+    if (fast && !v->assigned_only && host)
+        return trace ? cvm_observe_hinted(v,h,host,budget,stop,trace,done) :
+            class_run(v,h,host,budget,stop,done);
     return drive(v,budget,stop,trace,done,fast,h,host);
 }

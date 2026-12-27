@@ -187,9 +187,9 @@ Untraced contract execution groups mixed copies, pointer updates, field
 arithmetic and consecutive writes through a stable indirect pointer.
 Each group checks the sources and fresh destinations as it goes. A group
 ends at a hint, stop PC, capacity or step limit, or the first unhandled
-operand. The next iteration resumes at exactly that instruction. Traced
-and assigned paths stay separate. [The diagnostic build](loop.md)
-records the interior register rows of the grouped path for comparison.
+operand. The next iteration resumes at exactly that instruction. A run that
+records its registers uses the same groups and gets a row for every step
+([how](loop.md#rows-of-steps-that-run-together)). The assigned path stays separate.
 
 The immutable Pedersen table defaults to 11-bit signed windows (2.77 MiB).
 Build with `-DCVM_PEDERSEN_BITS=8` to reduce the table to about 0.5 MiB.

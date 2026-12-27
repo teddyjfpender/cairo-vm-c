@@ -61,7 +61,7 @@ of at least four copies only if the hint counters agree across the span.
 limit](../src/cpu.c) cannot skip a hint, exceed the budget or step through
 a halt PC. An immediate is data. A halt inside that data is never visited.
 The shared [append helper](../src/specialize.h) checks the dummy operand,
-operand availability, capacity and freshness. Traced runs retain single steps.
+operand availability, capacity and freshness. Traced runs take the same groups.
 
 [Export](../src/relocate.c) walks the program image and the segment suffix
 directly, skips holes and passes scratch values to the sink. `CMemory.suffix`

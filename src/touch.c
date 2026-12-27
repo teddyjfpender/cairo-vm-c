@@ -26,7 +26,7 @@ static CvmError kept_rows(Cvm *v, const CvmHints *h, CvmHost *host, size_t budge
 {
     *done = 0;
     if (!h || h->program != v->program) return CVM_IDENTITY;
-    if (!rows || !host || v->module || v->assigned_only) return CVM_HINT;
+    if (!rows || !host || v->assigned_only) return CVM_HINT;
     return run_class(v,h,host,budget,stop,done,rows,
                      touch ? touch->seen+cvm_cells_before(v,v->segments+1) : NULL,skipped,touch);
 }

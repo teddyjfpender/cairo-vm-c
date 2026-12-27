@@ -80,8 +80,8 @@ digests together. An incomplete or reordered stream fails the digest gate.
    altered registers, instruction, stop, length, field encoding and stack.
 3. `--compare` runs the live, untraced class dispatcher on fresh input and
    compares the final registers, exact count, every segment and the host
-   evidence. `--trace-fast` checks every row again through the separate
-   traced fast dispatcher. `--observe-class` checks the register rows of
+   evidence. `--trace-fast` checks every row again through
+   `cvm_run_hinted` with a trace. `--observe-class` checks the register rows of
    the grouped loop itself, including the interior steps of append and
    indirect runs. It runs the copy of the loop that also marks touched
    cells for hole counting (`src/touch.c`, from the same source file). The
@@ -130,6 +130,47 @@ binary visited every intermediate row of the diagnostic build, that each
 host assignment was justified at its time of creation, or that the shared host implements every
 Blockifier rule. The checks also rely on the adapters, the pinned inputs
 and the execution of the Lean checker. Keep Rust authoritative.
+
+## Rows of steps that run together
+
+A trace has one row `(pc, ap, fp)` for each finished step, taken before it runs. An
+immediate has no row, and neither has a refused instruction. A group of steps leaves
+the same rows as single steps. Two things make them:
+
+- The loop of a class writes the rows of mixed appends, equal copies and accesses
+  through one pointer while it runs them.
+- `group_rows` in [class_loop.h](../src/class_loop.h) makes the others afterwards, from
+  the plan alone. In every group only the last instruction may jump, call or return.
+  All others go to the next instruction and leave AP, raise it by one, or raise it by
+  their own constant.
+
+A group never has more steps than the budget has left, so the rows fit in the
+caller's buffer. The class loop may use the slot of the next row before it knows
+whether that step succeeds. Only the first `*done` rows have a meaning.
+
+| Was off while a trace was recorded | Now |
+| --- | --- |
+| Generated modules, more than one step for each entry | On in both loops |
+| Reads and writes through one pointer in `cvm_run` | On |
+| Equal appends in `cvm_run` | On, also in front of a stop address |
+| Up to eight or 16 BLAKE2s steps in vector builds, in both loops and while holes are counted | On |
+| The class loop, for `cvm_run_hinted` with a host | On |
+
+What still takes single steps, and why:
+
+| Case | Reason |
+| --- | --- |
+| `fast` is zero, and `CVM_WORKER_CHECKED` | It is the reference for all others |
+| `cvm_run_hinted` without a host | The class loop needs one. Generated modules, accesses through one pointer and BLAKE2s still run in groups there |
+| Equal appends with a table of hints in the older loop, and in generated code with a stop or hints | The length of a group in the plan does not know where hints are. A trace does not matter for it |
+| `cvm_assigned_only` | Each step only compares cells. The loop for it, `assigned.h`, always recorded its rows |
+| Pointers into the program or the stack, other builtins, the third cell of a Pedersen instance | `indirect_run` declines them with and without a trace |
+| A group of which only one step fits, or a guard that fails | The step runs alone, with its own error |
+
+`tests/steps.c` and `tests/aot.c` compare every budget and every stop with single steps:
+rows, registers, memory, step count, error, and what a system call sees. A guard value
+lies behind each buffer. `python3 tests/groups.py` proves that the groups ran, and
+`python3 tests/groups.py PROGRAM.c ARGUMENT...` counts them in another program.
 
 ## Check the actual plan bytes
 

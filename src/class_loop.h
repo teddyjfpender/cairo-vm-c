@@ -13,6 +13,23 @@
 #include "quick.h"
 #include "touch.h"
 
+/* The registers before each of n > 0 steps that ran together from r. In such a
+ * group only the last instruction may do more than go to the next one, with AP
+ * the same, one higher, or higher by its own constant. So the plan alone gives
+ * every row, and the run itself has no work for them. */
+static void group_rows(const CvmProgram *p, CvmRegs *rows, CvmRegs r, size_t n)
+{
+    const Plan *z;
+    for (;;) {
+        *rows++ = r;
+        if (!--n) return;
+        z = p->plan+r.pc.off;
+        r.pc.off += 1+(z->insn.source == 1);
+        if (z->insn.ap == 2) ++r.ap;
+        else if (z->kind == CVM_ADVANCE) r.ap += z->argument;
+    }
+}
+
 /* The plan proves that every step reads the same op0 slot and targets
  * the next offset. The non-stack segment is disjoint from every
  * stack cell. A load cannot replace an assigned stack pointer.
@@ -248,8 +265,11 @@ static CvmError run_class(Cvm *v, const CvmHints *h, CvmHost *host,
                 if (err) break;
                 /* A syscall may update the host-owned stop through
                  * its context. Apply it from the next fetch, as in drive. */
-                if (stop && h->hints[i].kind == CVM_SYSCALL)
-                    halt = stop->seg ? (size_t)-1 : stop->off;
+                if (h->hints[i].kind == CVM_SYSCALL) {
+                    if (stop) halt = stop->seg ? (size_t)-1 : stop->off;
+                    /* It may also set AP and FP, before the instruction runs. */
+                    if (rows) rows[n-omit] = v->r;
+                }
                 if (v->r.pc.seg || v->r.pc.off != pc || v->assigned_only) {
                     err = CVM_HINT;
                     break;
@@ -265,6 +285,7 @@ static CvmError run_class(Cvm *v, const CvmHints *h, CvmHost *host,
             if (!z->valid) { err = CVM_INSTRUCTION; break; }
             i = v->module->dispatch(v,budget-n,stop,h);
             if (i) {
+                if (rows) group_rows(p,rows+(n-omit),rows[n-omit],i);
                 n += i-1;
                 continue;
             }
@@ -485,9 +506,11 @@ equation:
         default:
             if (!z->valid) err = CVM_INSTRUCTION;
 #if defined(CVM_BLAKE_WIDTH) && CVM_BLAKE_WIDTH >= 8
-            else if (!rows && (d->ext == 1 || d->ext == 2)) {
+            else if (d->ext == 1 || d->ext == 2) {
                 i = cvm_blake_run(v,budget-n,stop,h);
                 if (i) {
+                    /* A meter needs all of them too: it finds the digests by AP. */
+                    if (rows) group_rows(p,rows+(n-omit),rows[n-omit],i);
                     n += i-1;
                     continue;
                 }
