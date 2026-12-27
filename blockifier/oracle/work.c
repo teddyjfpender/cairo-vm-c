@@ -86,7 +86,10 @@ static void print_work(const char *key, Work *w)
             atomic_load(&w->partial));
 }
 
-__attribute__((destructor)) static void report(void)
+#ifndef BF_WORK_FIXTURE
+__attribute__((destructor))
+#endif
+static void report(void)
 {
     fprintf(stderr,"{\"blocks\":%lu,\"cpu_ns\":%lu,\"hashes\":%lu,\"hash_cpu_ns\":%lu",
             atomic_load(&blocks),atomic_load(&cpu),atomic_load(&matching),atomic_load(&hashing));

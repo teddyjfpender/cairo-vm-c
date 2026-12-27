@@ -69,6 +69,24 @@ check: all $(TESTS)
 	@set -e; for t in $(TESTS); do echo "$$t"; ./$$t; done
 	$(TOOLS) $(PYTHON) signed/run.py --built
 	$(TOOLS) $(PYTHON) signed/run.py --built --history
+# A separate Linux diagnostic. The ordinary binaries have no counters or
+# extra clock reads. The smoke test checks work and outputs, never time.
+PROFILE_WRAP = bf_cached_hash bf_invoke cvm_worker_call bf_session_run_capture \
+ bf_state_preprocess bf_fee_compute_at bf_bouncer_try bf_overlay_conflict \
+ bf_overlay_publish bf_bouncer_finalize bf_state_os_reads bf_state_diff bf_state_compressed_diff
+.PHONY: profile
+build/test-profile: oracle/profile.c oracle/work.c test_parallel.c read_class.c read_class.h \
+ build/play.class build/account.class build/libblockifier.a $(HDR)
+	$(CC) $(CPPFLAGS) $(CFLAGS) -std=c11 -Wall -Wextra -Werror $< read_class.c \
+	    $(foreach f,$(PROFILE_WRAP),-Wl,--wrap=$(f)) $(LIBS) -o $@
+profile: build/test-profile
+	@set -e; for case in independent heavy shared single; do \
+	    for width in 1 4; do ./$< $case $width; done; \
+	done
+ifeq ($(shell uname -s),Linux)
+check: profile
+endif
+
 # Do the tests notice a mistake? This plants some.
 mutations: check
 	$(TOOLS) SRC="$(SRC)" $(PYTHON) mutations.py
