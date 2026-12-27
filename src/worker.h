@@ -126,6 +126,7 @@ typedef struct {
 /* ---- engine.c ---- */
 int cvm_same(const Felt *a, const Felt *b);
 int cvm_zero(const Felt *x);
+int cvm_deploy_with_table(const CvmPedersenTable *table, const CvmDeploy *d, Felt *contract);
 /* A short string as Cairo packs it, at most 31 characters. */
 void cvm_text(Felt *out, const char *s);
 /* The machine for a depth, made on first use. NULL after stopping the request. */

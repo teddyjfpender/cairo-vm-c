@@ -45,10 +45,10 @@ are the last row: check those yourself, or a contract may be judged by a zero th
 | `rules.syscalls[].item` | Refused for Deploy, MetaTxV0, SendMessageToL1 and Keccak, which have items. Must be zero for all others |
 | `code.image`, `code.metering`, `mode`, `kind`, `contract` | Refused. Nothing can be deployed at address zero |
 | `args`, `tx.signature`, `tx.paymaster`, `tx.deployment`, `tx.proof_facts` | Refused, unless the count is 0 too: the empty list |
-| `tx.version`, `tx.bounds`, `tx.bound_count` | Version 3 and the default view require bounds. An ordinary version 0 has all three zero |
+| `tx.version`, `tx.bounds`, `tx.bound_count` | Refused when only one field is zeroed in a version 3 transaction. An ordinary version 0 has all three zero. The Blockifier default view has version 0 with three bounds |
 | `tx.chain_id`, `tx.bounds[].resource` | Refused |
 | `host` | `CVM_UNSUPPORTED` when a contract needs one of the callbacks. The same for each callback that is NULL, but `witness` is optional |
-| `selector` | `CVM_UNSUPPORTED`. The hash of a name is not zero. A constructor needs none |
+| `selector` | `CVM_UNSUPPORTED`. A constructor needs none, and Cairo 0 permits a zero selector |
 | `gas` | `CVM_UNSUPPORTED`, unless the class is metered by steps |
 | `steps` | `CVM_UNSUPPORTED` when a class metered by steps is called |
 | `block` | `CVM_UNSUPPORTED` when a contract calls GetExecutionInfo or GetBlockHash |

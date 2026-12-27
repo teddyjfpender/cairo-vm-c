@@ -470,6 +470,9 @@ static void addresses(void)
     assert(same(&at,hex("0x114b9409542c6e50ee34871bc89c229cc3c9626e9ecf07c0b253f88c8ba9944")));
     d.count = 1;
     assert(cvm_deploy_address(NULL,&d,&at) == CVM_HOST_FAIL);
+    d.count = (size_t)-1;
+    d.args = data;
+    assert(cvm_deploy_address(NULL,&d,&at) == CVM_HOST_FAIL);
 }
 #endif
 

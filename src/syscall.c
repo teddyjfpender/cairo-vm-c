@@ -394,6 +394,7 @@ static CvmError deploy(Frame *f, const Request *r, Answer *a)
     Target t;
     Felt old;
     CvmWorker *w;
+    int status;
     w = f->w;
     host = w->host;
     if (validating(f) && w->request->rules->validate_deploy == CVM_FORBIDDEN)
@@ -409,8 +410,14 @@ static CvmError deploy(Frame *f, const Request *r, Answer *a)
     if (!host || !host->deploy_address)
         return cvm_blame(w,"host.deploy_address",CVM_WHY_NO_CALLBACK);
     cvm_unanswered(&t.contract);
-    TRY(cvm_answer(w,"host.deploy_address",
-                   host->deploy_address(host->context,&d,&t.contract),0));
+    /* The standard rule ignores host context. Use the immutable engine
+     * table for its entire hash chain. Every custom rule still receives
+     * its original context, and both answers undergo the same checks. */
+    if (host->deploy_address == cvm_deploy_address && w->engine->pedersen)
+        status = cvm_deploy_with_table(w->engine->pedersen,&d,&t.contract);
+    else
+        status = host->deploy_address(host->context,&d,&t.contract);
+    TRY(cvm_answer(w,"host.deploy_address",status,0));
     if (cvm_zero(&t.contract) || t.contract.limb[3] >> 59)
         return cvm_blame(w,"host.deploy_address",CVM_WHY_HOST_FAIL);
     TRY(cvm_class_at(w,&t.contract,&old));

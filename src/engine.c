@@ -366,20 +366,20 @@ CvmError cvm_worker_create(const CvmEngine *e, const CvmLimits *limits, CvmWorke
 /* Pedersen hash of the prefix, deployer, salt, class and hash of the
  * arguments, modulo 2^251 - 256. A hash of n felts folds them from zero and
  * then takes n. */
-int cvm_deploy_address(void *context, const CvmDeploy *d, Felt *contract)
+int cvm_deploy_with_table(const CvmPedersenTable *table, const CvmDeploy *d, Felt *contract)
 {
     static const Felt bound = {{0xffffffffffffff00UL,~0UL,~0UL,0x07ffffffffffffffUL}};
     static const Felt zero = {{0,0,0,0}};
     Felt pair[2], parts[6];
     size_t i, k;
-    (void)context;
-    if (!d || !contract || (d->count && !d->args)) return CVM_HOST_FAIL;
+    if (!d || !contract || (d->count && !d->args) ||
+        d->count > (size_t)-1/sizeof *d->args) return CVM_HOST_FAIL;
     pair[0] = zero;
     for (i = 0; i <= d->count; ++i) {
         pair[1] = zero;
         if (i < d->count) pair[1] = d->args[i];
         else pair[1].limb[0] = d->count;
-        if (!cvm_pedersen(pair,pair)) return CVM_HOST_FAIL;
+        if (!cvm_pedersen_fast(pair,pair,table)) return CVM_HOST_FAIL;
     }
     parts[4] = pair[0];
     cvm_text(parts,"STARKNET_CONTRACT_ADDRESS");
@@ -391,12 +391,18 @@ int cvm_deploy_address(void *context, const CvmDeploy *d, Felt *contract)
     pair[0] = zero;
     for (i = 0; i < 6; ++i) {
         pair[1] = parts[i];
-        if (!cvm_pedersen(pair,pair)) return CVM_HOST_FAIL;
+        if (!cvm_pedersen_fast(pair,pair,table)) return CVM_HOST_FAIL;
     }
     for (k = 3; k && pair[0].limb[k] == bound.limb[k]; --k) ;
     if (pair[0].limb[k] >= bound.limb[k]) felt_sub(pair,pair,&bound);
     *contract = pair[0];
     return CVM_HOST_OK;
+}
+
+int cvm_deploy_address(void *context, const CvmDeploy *d, Felt *contract)
+{
+    (void)context;
+    return cvm_deploy_with_table(NULL,d,contract);
 }
 
 /* ---- Text --------------------------------------------------------------- */

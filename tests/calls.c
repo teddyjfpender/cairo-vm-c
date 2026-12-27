@@ -317,6 +317,54 @@ static size_t deploy(Script *s, CvmWord class_hash, CvmWord salt, CvmWord n, Cvm
     return answer(s,7,3);
 }
 
+/* Exercise the real deployment rule in a call, with and without a table.
+ * A wide constructor argument tests both high Pedersen digits. */
+static void deploy_address(void)
+{
+    static Script s, child;
+    CvmDeploy d;
+    Felt expected;
+    World w;
+    CvmCallbacks original;
+    size_t r;
+    int tables;
+
+    entry(&s,CVM_EXTERNAL,num(1));
+    r = deploy(&s,101,201,3,0);
+    leave(&s,0,SYSTEM,r+2,r+3);
+    entry(&child,CVM_CONSTRUCTOR,hex("0x28ffe4ff0f226a9107253e17a904099aa4f63a02a5621de0576e5aa71bc5194"));
+    leave(&child,0,ARGS,0,0);
+    for (tables = 0; tables <= 1; ++tables) {
+        open_world(&w,NULL);
+        if (tables) {
+            close_world(&w);
+            assert(!cvm_engine_create(CVM_ABI_VERSION,CVM_ENGINE_TABLES,&w.engine));
+            assert(!cvm_worker_create(w.engine,NULL,&w.worker));
+        }
+        place(&w,0,&s);
+        place(&w,1,&child);
+        original = w.host;
+        w.pool[2] = hex("0x800000000000011000000000000000000000000000000000000000000000000");
+        d.deployer = num(1);
+        d.class_hash = num(101);
+        d.salt = num(201);
+        d.args = w.pool;
+        d.count = 3;
+        assert(cvm_deploy_address(NULL,&d,&expected) == CVM_HOST_OK);
+        w.host.deploy_address = cvm_deploy_address;
+        assert(run(&w,0,num(1)) == CVM_RETURNED);
+        assert(w.r.result_count == 1 && same(w.r.result,expected));
+        assert(w.r.calls == 2 && same(&cvm_call_at(w.worker,1)->contract,expected));
+        assert(w.r.gas_used == 2*ENTRY+137120+3*4850);
+        assert(w.r.access_count == 1 && w.r.accesses[0].apply &&
+               same(&w.r.accesses[0].contract,expected));
+        w.host = original;
+        assert(run(&w,0,num(1)) == CVM_RETURNED && w.asked[4] == 1);
+        assert(w.r.result_count == 1 && same(w.r.result,d.salt));
+        close_world(&w);
+    }
+}
+
 static void deploys(void)
 {
     static Script s, child, bare, bad;
@@ -1116,6 +1164,7 @@ int main(void)
     library();
     meta_tree();
     refused();
+    deploy_address();
     deploys();
     class_changes();
     frames();
