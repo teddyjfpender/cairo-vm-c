@@ -131,3 +131,42 @@ taskset -c 2,5,6,7 python3 -B blockifier/oracle/paired.py \
 Omit the connected inputs for 100 blocks. Use CPU 2 and `--workers 1`
 for the serial run. The direct speedups measure a different comparison
 and must never be multiplied into the Rust/C ratios.
+
+## Independent confirmation on VM 0acd5dc
+
+Twelve additional fresh paired runs used the same execution settings
+and the same two revisions as the direct comparison. The paired program
+had SHA-256 `c4ee717a1bef93d70d613c179bee13e0401f5de4cf4338d3ae3488853db85f8f`.
+Each case has three complete Rust/C traversals. Four attempts at the third
+200-block four-worker traversal ended in SIGKILL and were restarted from
+the parent. The [complete reports](results/speed/confirmation.json) retain
+all valid runs and compare against the published table at `7b42d2b`.
+
+| Blocks | Workers | Prior Rust/C | C ms | Rust ms | Rust/C | Relative change |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 100 | 1 | 4.723× | 469.73 | 2483.87 | 5.288× | +12.0% |
+| 100 | 4 | 5.042× | 327.33 | 1959.94 | 5.988× | +18.8% |
+| 200 | 1 | 4.596× | 579.51 | 2803.92 | 4.838× | +5.3% |
+| 200 | 4 | 5.079× | 564.93 | 3095.75 | 5.480× | +7.9% |
+| Mean | | 4.860× | | | 5.398× | +11.1% |
+
+Every ratio improved relative to publication. Neither performance target
+passed. The 100-block serial C median actually rose from 407.04 ms to
+469.73 ms, while the Rust median rose from 1,922.34 ms to 2,483.87 ms.
+Changes in machine load can move the ratio substantially. The 48-run
+comparison and the interleaved C pairs are better controls for attributing
+gains to individual code changes. This confirmation does not reuse their
+clocks or replace their results.
+
+The three traversal orders, using blocks/workers, were
+100/1, 200/4, 200/1, 100/4 then the reverse order, then
+200/4, 100/1, 100/4, 200/1. Rescore the confirmation offline with
+
+```sh
+python3 -B blockifier/oracle/four.py blockifier/oracle/results/speed/confirmation.json --final-only
+```
+
+The final dispatch change in VM `06d5b0a` followed these measurements.
+It restored the guarded branch in plain and traced calls and kept
+return unwinding in the row-keeping build. Do not attribute the
+three-trial table to this later revision.
