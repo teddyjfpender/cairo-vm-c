@@ -1,6 +1,6 @@
 """Paired C replays of the pinned mainnet window. Run from the candidate tree."""
 import argparse
-from contextlib import closing
+from contextlib import closing, ExitStack
 from hashlib import sha256
 import json
 from pathlib import Path
@@ -20,7 +20,11 @@ def run(root, fixtures, constants, oracle):
         roots = w.window_roots.Roots(oracle, fixtures, vm) if oracle else None
         native = cpu = wall = 0
         blocks = iter(vm.sweep())
+        journals = []
+        print("ready", flush=True)
         for block in evidence["blocks"]:
+            if input() != "next":
+                raise ValueError("unexpected request")
             # Include all work inside the host's block iterator. Exclude only
             # external journal comparisons and optional Patricia verification.
             start, tick = perf_counter_ns(), process_time_ns()
@@ -30,6 +34,7 @@ def run(root, fixtures, constants, oracle):
             native += ns
             data = [logs, [w.window_roots.diff(**d) for d in vm.deltas]]
             digest = sha256(w.archive.encode(data)).hexdigest()
+            journals.append(digest)
             record = block["evidence"]
             for key, value in dict(block=h, steps=steps, frames=frames,
                                    transactions=len(logs), c_cache=stats,
@@ -38,12 +43,15 @@ def run(root, fixtures, constants, oracle):
             if roots:
                 actual = roots.block(vm.modern[f"{h}.json"], vm.deltas, vm.state[1, h-10])
                 w.check(actual == block["roots"], (h, "Patricia"))
+            print(h, flush=True)
         w.check(next(blocks, None) is None and len(evidence["blocks"]) == 100, "block count")
         w.check(vm.visible == 3340 and len(vm.priced) == 374, "coverage")
         w.check(sha256(w.archive.encode(vm.priced)).hexdigest() ==
                 evidence["prepayment"]["sha256"], "gas")
+        journal = sha256(w.archive.encode(journals)).hexdigest()
+        w.check(journal == evidence["journal_sha256"], "window journal")
         return dict(native=native, host_cpu=cpu, host_wall=wall,
-                    roots=bool(roots), journal=evidence["journal_sha256"],
+                    roots=bool(roots), journal=journal,
                     binary=sha256((root / "build/libcvm.so").read_bytes()).hexdigest())
 
 
@@ -54,22 +62,45 @@ def main():
     p.add_argument("--baseline", type=Path)
     p.add_argument("--oracle", type=Path)
     p.add_argument("--pairs", type=int, default=7)
-    p.add_argument("--single", type=Path)
+    p.add_argument("--worker", type=Path, help=argparse.SUPPRESS)
     a = p.parse_args()
-    if a.single:
-        print(json.dumps(run(a.single.resolve(), a.fixtures, a.constants, a.oracle)))
+    if a.worker:
+        print(json.dumps(run(a.worker.resolve(), a.fixtures, a.constants, a.oracle)))
         return
     if not a.baseline or a.pairs < 1:
         p.error("provide --baseline and at least one pair")
     trees = [a.baseline.resolve(), Path(__file__).resolve().parents[2]]
+    if trees[0] == trees[1] or (trees[0]/"build/.flags").read_bytes() != (trees[1]/"build/.flags").read_bytes():
+        p.error("expected two distinct trees with identical compiler flags")
     rows = []
     for i in range(a.pairs):
-        pair = [None, None]
-        for j in [i % 2, 1 - i % 2]:
-            args = [sys.executable, "-IB", __file__, a.fixtures, a.constants, "--single", trees[j]]
-            if i == 0 and a.oracle:
-                args.extend(["--oracle", a.oracle])
-            pair[j] = json.loads(subprocess.check_output(args))
+        # A separate interpreter per shared library. Each engine advances
+        # its own overlay and clears its cache on each block. Time neither
+        # the pipe nor waiting for the other engine. Reverse order by
+        # height and by pass so every block can run in both positions.
+        with ExitStack() as stack:
+            workers = []
+            for tree in trees:
+                args = [sys.executable, "-IB", __file__, a.fixtures, a.constants, "--worker", tree]
+                if i == 0 and a.oracle:
+                    args.extend(["--oracle", a.oracle])
+                worker = stack.enter_context(subprocess.Popen(
+                    args, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True))
+                workers.append(worker)
+                stack.callback(worker.kill)
+            for worker in workers:
+                if worker.stdout.readline().strip() != "ready":
+                    raise RuntimeError("worker failed before block replay")
+            for height in range(20061000, 20061100):
+                first = (height + i) % 2
+                for j in [first, 1-first]:
+                    worker = workers[j]
+                    print("next", file=worker.stdin, flush=True)
+                    if worker.stdout.readline().strip() != str(height):
+                        raise RuntimeError(("failed block", trees[j], height))
+            pair = [json.loads(w.stdout.readline()) for w in workers]
+            if any(w.wait() for w in workers):
+                raise RuntimeError("worker did not exit cleanly")
         if pair[0]["journal"] != pair[1]["journal"]:
             raise ValueError("journal mismatch")
         rows.append(pair)
