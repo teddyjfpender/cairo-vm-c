@@ -30,7 +30,8 @@ the location, reason, refused target and syscall supplied by the engine.
 A panic has its own failure words and a zeroed `detail`. The formatter in
 [revert_text.c](../examples/revert_text.c) handles supported panic and
 protocol-stop traces. Text may be absent on VM instruction failures,
-malformed request frames and oversized panics. See
+and malformed request frames. Long panic data takes precedence over
+frames when applying Starknet's 15,000-character limit. See
 [the formatter contract](../examples/revert_text.h). A consumer building
 receipt commitments must recover missing text from an authoritative
 executor. Substituting an empty string changes the commitment.

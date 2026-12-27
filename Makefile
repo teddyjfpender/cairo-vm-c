@@ -8,7 +8,7 @@ SRC += src/proof.c src/ec.c src/touch.c src/sha2.c src/engine.c src/rules.c src/
 HDR = $(wildcard include/* src/*.h)
 OBJ = $(SRC:src/%.c=build/%.o)
 TESTS = build/test-decode build/test-store build/test-builtin build/test-cache build/test-paths build/test-span build/test-fixed build/test-aot build/test-runner build/test-pie build/test-routes build/test-frame build/test-proof build/test-block build/test-ec build/test-engine build/test-calls build/test-syscalls build/test-given build/test-clock
-TESTS += build/formal-memory build/formal-dict
+TESTS += build/test-reverts build/formal-memory build/formal-dict
 
 .PHONY: all clean check FORCE example check-lean check-rust check-c sanitize
 all: build/libcvm.a build/libcvm.so
@@ -43,6 +43,8 @@ build/test-syscalls: tests/syscalls.c bench/contracts/window_meter.c tests/contr
 	$(CC) $(CPPFLAGS) -Iexamples -Isrc $(CFLAGS) $(WARN) $< bench/contracts/window_meter.c $(ENGINE_TEST) -o $@
 # What a program copies from examples/ to load classes and to write error texts.
 COPIED = examples/read_class.c examples/revert_text.c
+build/test-reverts: tests/reverts.c examples/revert_text.c examples/revert_text.h build/libcvm.a
+	$(CC) $(CPPFLAGS) -Iexamples $(CFLAGS) $(WARN) $< examples/revert_text.c build/libcvm.a -o $@
 build/starknet: tests/starknet.c $(COPIED) $(COPIED:.c=.h) examples/starknet_0_14_4.h build/libcvm.a
 	$(CC) $(CPPFLAGS) -Iexamples $(CFLAGS) $(WARN) $< $(COPIED) build/libcvm.a -o $@
 build/play: tests/play.c $(COPIED) $(COPIED:.c=.h) examples/starknet_0_14_4.h build/libcvm.a

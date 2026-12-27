@@ -13,8 +13,8 @@
  *   prints them, with the segment numbers of the Rust VM if they are pointers.
  *   Code that the Sierra compiler made does not fail like this;
  * - a malformed request, which compiled code cannot make either, except for a
- *   message to a felt that is no L1 address;
- * - a panic whose calls and words fill more than 15,000 characters. */
+ *   message to a felt that is no L1 address.
+ * Long panic reasons and call stacks follow Starknet's truncation rules. */
 size_t revert_text(char *out, size_t size, const CvmWorker *w,
                    const CvmRequest *q, const CvmReceipt *r, int strip);
 #endif
