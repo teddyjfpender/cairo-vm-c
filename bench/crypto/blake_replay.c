@@ -6,6 +6,8 @@
  *    bench/crypto/blake_replay.c -ldl -o build/blake-replay
  * build/blake-replay ../reference/build/libcvm.so build/libcvm.so 50000 123
  *
+ * Append "chain" after the seed to test both exact and interrupted digest
+ * chains with a separate row of state pointers.
  * Pass a different seed to explore new inputs. A failure prints the exact
  * seed for replay as a single trial. This is a differential check, not a
  * replacement for the independent RFC and hashlib checks in tests/blake.py.
@@ -41,7 +43,7 @@ typedef struct {
 } Run;
 
 typedef struct {
-    CvmValue stack[2+2*MAX_STEPS], state[8], message[16*MAX_STEPS];
+    CvmValue stack[2+3*MAX_STEPS], state[8], message[16*MAX_STEPS];
     CvmRegs start;
     CvmAddr stop;
     size_t budget, occupied;
@@ -49,7 +51,12 @@ typedef struct {
 } Input;
 
 static unsigned long seed, trial_seed, steps, statuses[CVM_IDENTITY+1];
-static int hinted;
+static int hinted, chain;
+
+static unsigned stack_size(unsigned n)
+{
+    return 2+(chain ? 3 : 2)*n;
+}
 
 static void require(int ok, const char *what)
 {
@@ -115,9 +122,10 @@ static void program(Felt *code, unsigned n)
     for (i = 0; i < n; ++i) {
         last = pick(2);
         code[i].limb[0] = (last ? 0x080b000080008001UL : 0x880b000080008001UL)
-            + ((32768UL+i+2) << 32);
+            + ((32768UL+(chain ? n : 0)+i+2) << 32);
         code[i].limb[1] = last;
-        if (pick(4)) code[i].limb[0] += (2UL+pick(n)) << 16;
+        if (chain) code[i].limb[0] += (2UL+i) << 16;
+        else if (pick(4)) code[i].limb[0] += (2UL+pick(n)) << 16;
     }
     k = pick(n);
     switch (pick(20)) {
@@ -133,16 +141,22 @@ static void program(Felt *code, unsigned n)
 static void inputs(Input *t, unsigned n, unsigned capacity)
 {
     CvmValue *s, *x;
-    unsigned i, left, j;
+    unsigned i, left, j, message;
 
     memset(t,0,sizeof *t);
     s = t->stack;
-    t->start.ap = 2+n;
+    message = 2+(chain ? n : 0);
+    t->start.ap = message+n;
     s[0] = pointer(2,0);
     s[1] = number();
     for (i = 0; i < n; ++i) {
-        s[2+i] = pointer(3,16*i);
-        s[2+n+i] = pointer(4,8*i);
+        s[message+i] = pointer(3,16*i);
+        s[message+n+i] = pointer(4,8*i);
+        if (chain) {
+            s[2+i] = i && pick(16) ? pointer(4,8*(i-1)) : pointer(2,0);
+            if (i && !pick(50)) s[2+i] = pointer(4,pick(8*i));
+            if (i > 1 && !pick(50)) s[message+i] = pointer(4,8*(i-2));
+        }
     }
     for (i = 0; i < 8; ++i) t->state[i] = number();
     for (i = 0; i < 16*n; ++i) t->message[i] = number();
@@ -150,7 +164,7 @@ static void inputs(Input *t, unsigned n, unsigned capacity)
      * failure. Include dependencies on prior output and overlapping writes. */
     for (left = pick(4); left; --left) {
         i = pick(n);
-        j = 2+n+i;
+        j = message+n+i;
         switch (pick(16)) {
         case 0: s[2+i] = pointer(4,i ? 8*(i-1) : 0); break;
         case 1: s[j] = pointer(4,8*pick(n)); break;
@@ -158,11 +172,11 @@ static void inputs(Input *t, unsigned n, unsigned capacity)
         case 3: s[2+i] = pointer(3,ULONG_MAX-pick(12)); break;
         case 4: s[2+i] = pointer((long)pick(10)-2,i); break;
         case 5: s[j] = pointer((long)pick(10)-2,8*i); break;
-        case 6: s[pick(2+2*n)].kind = CVM_EMPTY; break;
+        case 6: s[pick(stack_size(n))].kind = CVM_EMPTY; break;
         case 7: t->start.fp = pick(2) ? ULONG_MAX-pick(n) : pick(2*n); break;
         case 8: t->start.ap = pick(2) ? ULONG_MAX-pick(n) : pick(2*n); break;
         case 9: t->occupied = 1+pick(capacity); break;
-        case 10: x = s+pick(2+2*n); *x = number(); break;
+        case 10: x = s+pick(stack_size(n)); *x = number(); break;
         default:
             x = pick(4) ? t->message+pick(16*n) : pick(2) ? s+1 : t->state+pick(8);
             switch (pick(4)) {
@@ -205,7 +219,7 @@ static void execute(const Library *lib, Run *r, const Input *t, unsigned n)
     require(v->blakes == 0,"reset counter");
     lib->cvm_require_v4(v,t->strict);
     lib->cvm_assigned_only(v,0);
-    load(lib,v,1,t->stack,2+2*n);
+    load(lib,v,1,t->stack,stack_size(n));
     load(lib,v,2,t->state,8);
     load(lib,v,3,t->message,16*n);
     if (t->occupied) {
@@ -288,7 +302,7 @@ static void trial(const Library lib[2])
     hints[0].pc = pick(n);
     hints[0].kind = pick(2) ? CVM_UNKNOWN : CVM_LT;
     hints[0].out[0].fp = 1;
-    hints[0].out[0].offset = 2*n+2;
+    hints[0].out[0].offset = stack_size(n);
     hints[1].pc = hints[0].pc+pick(n-(unsigned)hints[0].pc);
     hints[1].kind = CVM_UNKNOWN;
     nh = pick(3);
@@ -333,10 +347,11 @@ int main(int argc, char **argv)
     Library lib[2];
     unsigned long count, initial, i;
 
-    if (argc < 3 || argc > 5) {
-        fprintf(stderr,"Usage: %s baseline.so candidate.so [trials [seed]]\n",argv[0]);
+    if (argc < 3 || argc > 6 || (argc == 6 && strcmp(argv[5],"chain"))) {
+        fprintf(stderr,"Usage: %s baseline.so candidate.so [trials [seed [chain]]]\n",argv[0]);
         return EXIT_FAILURE;
     }
+    chain = argc == 6;
     count = argc > 3 ? parse(argv[3]) : 50000;
     seed = initial = argc > 4 ? parse(argv[4]) : 131313;
     if (!count || count > ULONG_MAX/(2*(MAX_STEPS+2))) {
