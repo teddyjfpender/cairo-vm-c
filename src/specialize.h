@@ -15,7 +15,11 @@ static int cvm_felt_zero(const Felt *x)
     return !(x->limb[0] | x->limb[1] | x->limb[2] | x->limb[3]);
 }
 
-/* Only called for arithmetic on two initialized felt operands. */
+/* Only called for arithmetic on two initialized felt operands. Keep
+ * the zero shortcut and the caller's kind checks in one dispatch. */
+#ifdef __GNUC__
+__attribute__((always_inline)) __inline__
+#endif
 static void cvm_felt_result(Felt *out, const Felt *a, const Felt *b, unsigned op)
 {
     if (cvm_felt_zero(a)) *out = op == 1 ? *b : *a;
@@ -23,6 +27,9 @@ static void cvm_felt_result(Felt *out, const Felt *a, const Felt *b, unsigned op
     else felt_mul(out,a,b);
 }
 
+#ifdef __GNUC__
+__attribute__((always_inline)) __inline__
+#endif
 static int cvm_result(CvmValue *dst, const CvmValue *a, const CvmValue *b,
                       unsigned op)
 {

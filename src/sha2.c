@@ -123,6 +123,52 @@ void cvm_sha256_block(CvmWord state[8], const CvmWord block[16])
 #define SHA_NI
 #endif
 
+#if defined(SHA_NI) && defined(__AVX512VL__) && defined(__AVX512F__)
+/* Only the SHA-512 rounds below need a schedule in this build. At
+ * i+2*j = t the oldest pair in x is W[t..t+1]. Emit it with its round
+ * constants before replacing it with W[t+16..t+17]. The alignments
+ * select the pairs starting at t+1 and t+9. W[t+14..t+15] is already
+ * available, so both lanes of the recurrence are independent. */
+static void schedule(CvmWord w[80], const CvmWord *input)
+{
+    __m128i a, b, c, d, e, x[8], y;
+    int i, j;
+
+    memcpy(x,input,sizeof x);
+    for (i = 0; i < 64; i += 16) {
+        for (j = 0; j < 8; ++j) {
+            a = x[j];
+            memcpy(&y,k+i+2*j,sizeof y);
+            y = _mm_add_epi64(a,y);
+            memcpy(w+i+2*j,&y,sizeof y);
+            b = _mm_alignr_epi8(x[(j+1)&7],a,8);
+            c = _mm_alignr_epi8(x[(j+5)&7],x[(j+4)&7],8);
+            d = x[(j+7)&7];
+            e = _mm_add_epi64(a,c);
+            b = _mm_xor_si128(_mm_srli_epi64(b,7),
+                              _mm_xor_si128(_mm_ror_epi64(b,1),_mm_ror_epi64(b,8)));
+            d = _mm_xor_si128(_mm_srli_epi64(d,6),
+                              _mm_xor_si128(_mm_ror_epi64(d,19),_mm_ror_epi64(d,61)));
+            e = _mm_add_epi64(e,_mm_add_epi64(b,d));
+            x[j] = e;
+        }
+    }
+    for (j = 0; j < 8; ++j) {
+        memcpy(&y,k+64+2*j,sizeof y);
+        y = _mm_add_epi64(x[j],y);
+        memcpy(w+64+2*j,&y,sizeof y);
+    }
+}
+#define EXPAND(n,l,m,o,p,q,z) schedule(w,block)
+#define TERM(j) w[i+j]
+#else
+#define EXPAND(n,l,m,o,p,q,z) \
+    for (i = 0; i < 16; ++i) w[i] = (Word)block[i]; \
+    for (; i < n; ++i) \
+        w[i] = w[i-16] + SMALL(w[i-15],l,m,o) + w[i-7] + SMALL(w[i-2],p,q,z)
+#define TERM(j) (w[i+j] + (Word)(k[i+j] >> (64-width)))
+#endif
+
 /* Specialize FIPS 180-4 at the C word width. Unsigned wrap supplies
  * the reduction modulo 2^width. After eight rounds the variable names
  * again agree with the state, without moving seven words per round. */
@@ -130,7 +176,7 @@ void cvm_sha256_block(CvmWord state[8], const CvmWord block[16])
 #define BIG(x,a,b,c) (ROT(x,a) ^ ROT(x,b) ^ ROT(x,c))
 #define SMALL(x,a,b,c) (ROT(x,a) ^ ROT(x,b) ^ ((x) >> (c)))
 #define STEP(a,b,c,d,e,f,g,h,j) do { \
-    t = h + BIG(e,E0,E1,E2) + (g ^ (e & (f ^ g))) + w[i+j] + (Word)(k[i+j] >> (64-width)); \
+    t = h + BIG(e,E0,E1,E2) + (g ^ (e & (f ^ g))) + TERM(j); \
     d += t; \
     h = t + BIG(a,A0,A1,A2) + ((a & b) ^ ((a ^ b) & c)); \
 } while (0)
@@ -139,9 +185,7 @@ void cvm_sha256_block(CvmWord state[8], const CvmWord block[16])
     enum { width = bits, A0 = r, A1 = s, A2 = u, E0 = v, E1 = x, E2 = y }; \
     Word a,b,c,d,e,f,g,h,t,w[n]; \
     int i; \
-    for (i = 0; i < 16; ++i) w[i] = (Word)block[i]; \
-    for (; i < n; ++i) \
-        w[i] = w[i-16] + SMALL(w[i-15],l,m,o) + w[i-7] + SMALL(w[i-2],p,q,z); \
+    EXPAND(n,l,m,o,p,q,z); \
     a = (Word)state[0]; b = (Word)state[1]; c = (Word)state[2]; d = (Word)state[3]; \
     e = (Word)state[4]; f = (Word)state[5]; g = (Word)state[6]; h = (Word)state[7]; \
     for (i = 0; i < n; i += 8) { \

@@ -233,53 +233,7 @@ static void columns(Vector *x)
 #endif
 }
 
-#if LANES == 16
-/* In a short group (2 to 4 chunks) each 128-bit quarter of a vector
- * works on one chunk. Map a two-row shuffle to the same pair of
- * quarters in its two input vectors. Duplicate the first input into
- * unused quarters so the last block needs no accessible padding. */
-#define MAP(i) ((i)<4?(i):(i)+12)
-#define PERM(a,b,i,j,k,l) JOIN(a,b,MAP(i),MAP(j),MAP(k),MAP(l), \
-        MAP(i)+4,MAP(j)+4,MAP(k)+4,MAP(l)+4, \
-        MAP(i)+8,MAP(j)+8,MAP(k)+8,MAP(l)+8, \
-        MAP(i)+12,MAP(j)+12,MAP(k)+12,MAP(l)+12)
-#define REP(a) (a)[0],(a)[1],(a)[2],(a)[3]
-static void small(U out[][8], const Byte *in, size_t index, int active)
-{
-    Vector a = { REP(iv), REP(iv), REP(iv), REP(iv) };
-    Vector b = { REP(iv+4), REP(iv+4), REP(iv+4), REP(iv+4) };
-    const Vector init = a;
-    Vector c, d, msg[4];
-    const Byte *source[4];
-    U flags;
-    int i, j, off;
-    for (j = 0; j < 4; ++j)
-        source[j] = j < active ? in+j*CHUNK : in;
-    for (off = 0; off < CHUNK; off += 64) {
-        flags = off == 0 ? START : off == CHUNK-64 ? END : 0;
-        for (j = 0; j < 4; ++j) {
-            d[j*4] = (U)(index+j);
-            d[j*4+1] = (U)((index+j)>>32);
-            d[j*4+2] = 64;
-            d[j*4+3] = flags;
-        }
-        c = init;
-        for (i = 0; i < 4; ++i)
-            for (j = 0; j < 4; ++j)
-                memcpy((Byte *)&msg[i]+16*j,source[j]+off+16*i,16);
-        ROW_ROUNDS(Vector,PERM);
-    }
-    for (j = 0; j < active; ++j) {
-        memcpy(out[j],(Byte *)&a+16*j,16);
-        memcpy(out[j]+4,(Byte *)&b+16*j,16);
-    }
-}
-#undef REP
-#undef PERM
-#undef MAP
-#endif
-
-#if LANES == 8 && !defined(__AVX512F__)
+#if LANES == 8
 #undef R16
 #undef R8
 #define R16(x) (Vector)__builtin_shufflevector((Bytes32)(x),(Bytes32)(x), \
@@ -289,6 +243,61 @@ static void small(U out[][8], const Byte *in, size_t index, int active)
      1,2,3,0, 5,6,7,4, 9,10,11,8, 13,14,15,12, \
      17,18,19,16, 21,22,23,20, 25,26,27,24, 29,30,31,28)
 #endif
+#if LANES >= 8
+/* In a short group (2 to 4 chunks) each 128-bit part of a vector
+ * works on one chunk. Map a two-row shuffle to the same pair of
+ * parts in its two input vectors. Duplicate the first input into
+ * unused parts so the last block needs no accessible padding. */
+#define PARTS (LANES/4)
+#define MAP(i) ((i)<4?(i):(i)+LANES-4)
+#define REP(a) (a)[0],(a)[1],(a)[2],(a)[3]
+#if LANES == 16
+#define SPLAT(a) REP(a), REP(a), REP(a), REP(a)
+#define PERM(a,b,i,j,k,l) JOIN(a,b,MAP(i),MAP(j),MAP(k),MAP(l), \
+        MAP(i)+4,MAP(j)+4,MAP(k)+4,MAP(l)+4, \
+        MAP(i)+8,MAP(j)+8,MAP(k)+8,MAP(l)+8, \
+        MAP(i)+12,MAP(j)+12,MAP(k)+12,MAP(l)+12)
+#else
+#define SPLAT(a) REP(a), REP(a)
+#define PERM(a,b,i,j,k,l) JOIN(a,b,MAP(i),MAP(j),MAP(k),MAP(l), \
+        MAP(i)+4,MAP(j)+4,MAP(k)+4,MAP(l)+4)
+#endif
+static void small(U out[][8], const Byte *in, size_t index, int active)
+{
+    Vector a = { SPLAT(iv) };
+    Vector b = { SPLAT(iv+4) };
+    const Vector init = a;
+    Vector c, d, msg[4];
+    const Byte *source[PARTS];
+    U flags;
+    int i, j, off;
+    for (j = 0; j < PARTS; ++j)
+        source[j] = j < active ? in+j*CHUNK : in;
+    for (off = 0; off < CHUNK; off += 64) {
+        flags = off == 0 ? START : off == CHUNK-64 ? END : 0;
+        for (j = 0; j < PARTS; ++j) {
+            d[j*4] = (U)(index+j);
+            d[j*4+1] = (U)((index+j)>>32);
+            d[j*4+2] = 64;
+            d[j*4+3] = flags;
+        }
+        c = init;
+        for (i = 0; i < 4; ++i)
+            for (j = 0; j < PARTS; ++j)
+                memcpy((Byte *)&msg[i]+16*j,source[j]+off+16*i,16);
+        ROW_ROUNDS(Vector,PERM);
+    }
+    for (j = 0; j < active; ++j) {
+        memcpy(out[j],(Byte *)&a+16*j,16);
+        memcpy(out[j]+4,(Byte *)&b+16*j,16);
+    }
+}
+#undef SPLAT
+#undef REP
+#undef PERM
+#undef MAP
+#endif
+
 /* Independent complete chunks, one per lane. Do not narrow the chunk
  * counter before adding the lane, even when it crosses a 32-bit boundary. */
 static void parallel(U out[LANES][8], const Byte *in, size_t index,
@@ -378,15 +387,20 @@ void cvm_blake3(Byte out[32], const Byte *in, size_t len)
 #endif
     depth = index = 0;
 #ifdef LANES
-    while (len >= CHUNK*(LANES == 16 ? 2 : 4)) {
+    while (len >= CHUNK*(LANES >= 8 ? 2 : 4)) {
         active = len / CHUNK;
         if (active > LANES) active = LANES;
+#if LANES == 8
+        /* The third chunk is cheaper to leave for the serial tail
+         * than to promote this group to the full transposed walk. */
+        if (active == PARTS+1) --active;
+#endif
         /* Full groups begin at a LANES-aligned chunk index. Reduce
          * only those groups, and leave at least two CVs so ROOT is
          * applied in the final fold. A partial group is always last. */
         levels = active == LANES && LANES >= 8 ? 2 : 0;
-#if LANES == 16
-        if (active <= 4) small(group,in,index,(int)active);
+#if LANES >= 8
+        if (active <= PARTS) small(group,in,index,(int)active);
         else
 #endif
             parallel(group,in,index,(int)active,levels);
