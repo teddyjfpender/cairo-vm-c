@@ -564,6 +564,9 @@ static CvmWord room(const Run *r)
     CvmWord all, own;
     all = m.spent < limits.steps ? limits.steps-m.spent : 0;
     own = m.by_steps < request.steps ? request.steps-m.by_steps : 0;
+    /* A child can consume the last step of the shared budget even
+     * for a gas-metered parent. Zero means no budget was supplied. */
+    if (request.steps && !own) return 0;
     return r->c->metering == CVM_BY_STEPS && own < all ? own : all;
 }
 
@@ -571,8 +574,8 @@ static CvmWord room(const Run *r)
 static int may(Run *r)
 {
     if (room(r) || r->grace) return 1;
-    return r->c->metering == CVM_BY_STEPS && (m.by_steps > request.steps ||
-        m.spent < limits.steps) ? stop(CVM_WHY_STEPS) : over("limits.steps");
+    if (m.by_steps > request.steps || m.spent < limits.steps) return stop(CVM_WHY_STEPS);
+    return over("limits.steps");
 }
 
 static int step(Run *r)
@@ -1009,8 +1012,9 @@ static void check_failure(const CvmReceipt *r)
             "contract and class are named");
     PROMISE(m.f.field ? r->failure.field && !strcmp(r->failure.field,m.f.field) : !r->failure.field,
             "the field is named");
-    PROMISE(!r->access_count && !r->event_count && !r->message_count && !r->gas_used,
+    PROMISE(!r->event_count && !r->message_count && !r->gas_used,
             "a stopped request changes nothing");
+    if (m.status != CVM_ENDED) PROMISE(!r->access_count,"no log without a protocol verdict");
 }
 
 static void check_calls(const CvmReceipt *r)
@@ -1150,7 +1154,11 @@ static void check(const CvmReceipt *r)
     PROMISE(asked.n == expected.n &&
             !memcmp(asked.at,expected.at,asked.n*sizeof *asked.at),"the host is asked once, in order");
     check_calls(r);
-    if (m.status > CVM_PANICKED) { check_failure(r); return; }
+    if (m.status > CVM_PANICKED) {
+        check_failure(r);
+        if (m.status == CVM_ENDED) check_changes(r);
+        return;
+    }
     PROMISE(r->gas_used == m.calls[0].used && r->gas_left == request.gas-m.calls[0].used,
             "the gas of the request");
     PROMISE(equal(&m.calls[0].result,r->result,r->result_count),"the result of the request");
@@ -1161,6 +1169,7 @@ static void check(const CvmReceipt *r)
 static void predict(Wanted *t)
 {
     Call *c;
+    size_t i;
     memset(&m,0,sizeof m);
     m.f.call = CVM_NO_CALL;
     m.f.gas_left = request.gas;
@@ -1171,6 +1180,13 @@ static void predict(Wanted *t)
         return;
     }
     m.f.steps = m.by_steps < request.steps ? m.by_steps : request.steps;
+    if (m.status == CVM_ENDED) {
+        /* No state escapes a protocol stop. The OS still needs the
+         * ordered log, including the original values of written slots. */
+        for (i = 0; i < m.call_count; ++i) m.calls[i].undone = 1;
+        for (i = 0; i < m.log_count; ++i) m.log[i].undone = 1;
+        m.event_count = m.message_count = 0;
+    }
 }
 
 static CvmLimits choose_limits(unsigned which)
