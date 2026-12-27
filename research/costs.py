@@ -208,6 +208,17 @@ def hints(tree, build):
         parts = sorted((f for f in Path(folder).glob("part.*")), key=lambda f: int(f.suffix[1:]))[1:]
         cost = [int(re.search(r"^(?:totals|summary): (\d+)", f.read_text(), re.M)[1]) for f in parts]
     kinds = run.stdout.split()
+    if not cost:
+        for lib in (tree / "build/bench" / build / "libcvm.so", tree / "build/libcvm.so"):
+            for python in (sys.executable, os.path.realpath(sys.executable)):
+                with TemporaryDirectory() as folder:
+                    x = subprocess.run(["valgrind", "-v", "--command-line-only=yes", "--tool=callgrind", f"--callgrind-out-file={folder}/o",
+                                        python, "-c", f"import ctypes; l = ctypes.CDLL('{lib}'); print(l.cvm_error(0))"], text=True,
+                                       capture_output=True)
+                    print("PROBE", lib, python, x.returncode, x.stdout[-200:])
+                    print("\n".join(y for y in x.stderr.splitlines() if "cvm" in y or "python" in y)[:3000])
+                    print("\n".join(y for y in Path(folder, "o").read_text().splitlines() if "cvm" in y)[:1500], flush=True)
+        print(subprocess.run(["readelf", "-lW", str(tree / "build/libcvm.so")], text=True, capture_output=True).stdout[:3500], flush=True)
     if run.returncode or len(cost) != len(kinds) or not all(cost):
         raise SystemExit(f"the hints could not be counted: {len(kinds)} kinds, {cost}\n{(run.stdout + run.stderr)[-2000:]}")
     return {f"hint {kind}": n for kind, n in zip(kinds, cost) if kind != "SystemCall"}
@@ -278,7 +289,7 @@ def dearer(now, before, limits):
     return [(f"{build}: '{kind}' costs {n:g} instructions for a unit of gas, it was {before[build]['dear'][kind]:g}",
              "a contract can run nothing but this. Make the worst case as cheap as before")
             for build in now if build in before for kind, n in now[build]["dear"].items()
-            if n > before[build]["dear"][kind] * limits["case"]]
+            if n > before[build]["dear"].get(kind, n) * limits["case"]]
 
 
 def table(found, today):
@@ -299,7 +310,7 @@ def table(found, today):
     for case in first["memory"]:
         row(f"KiB a worker writes to: {case}", lambda x: x["memory"].get(case, 0))
     for kind in first["dear"]:
-        row(f"Instructions for one gas: {kind}", lambda x: x["dear"].get(kind, 0), "{:.3f}")
+        row(f"Instructions for one gas: {kind}", lambda x: x["dear"].get(kind, float("nan")), "{:.3f}")
     return "\n".join(lines)
 
 

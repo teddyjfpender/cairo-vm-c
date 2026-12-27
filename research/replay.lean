@@ -13,7 +13,7 @@ def allowed : List Name := [``propext, ``Classical.choice, ``Quot.sound]
 
 def main (args : List String) : IO UInt32 := do
   let [file] := args | throw (.userError "give one .olean file")
-  initSearchPath (← findSysroot)
+  initSearchPath (← getBuildDir)
   let (data, _) ← readModuleData file
   for i in data.imports do
     unless i.module.getRoot ∈ [`Init, `Std] || (`formal.spec).isPrefixOf i.module do
