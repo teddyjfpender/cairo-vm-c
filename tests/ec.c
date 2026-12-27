@@ -178,11 +178,17 @@ static void kernel(void)
         if (!felt_valid(&a) || !felt_valid(&b)) continue;
         fe_in(&u,&a);
         fe_in(&v,&b);
+        w = u;
         /* Unreduced operands: u <9, v <10. */
         for (k = 0; k < 3; ++k) {
             fe_add(&u,&u,&u);
             felt_add(&a,&a,&a);
         }
+        fe_scale(&z,&w,2);
+        fe_add(&z,&z,&z);
+        CHECK(equal(&z,&u,1));
+        fe_scale(&w,&w,3);
+        CHECK(equal(&w,&u,1));
         fe_sub(&v,&v,&u,9);
         felt_sub(&b,&b,&a);
         fe_mul(&w,&u,&v); fe_tidy(&w); fe_out(&x,&w);

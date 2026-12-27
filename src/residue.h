@@ -279,6 +279,21 @@ RESIDUE void fe_add(Fe *r, const Fe *a, const Fe *b)
     r->limb[2] = z;
 }
 
+/* Only for multiplication by 4 or 8 with a product below 2^256.
+ * The input and output may coincide. Each pair of shifted pieces is
+ * disjoint, so no carry chain or intermediate reduction is needed. */
+RESIDUE void fe_scale(Fe *r, const Fe *a, unsigned n)
+{
+    Word x0, x1, x2, x3;
+
+    x0 = a->limb[0]; x1 = a->limb[1];
+    x2 = a->limb[2]; x3 = a->limb[3];
+    r->limb[0] = x0 << n;
+    r->limb[1] = (x1 << n) | (x0 >> (64-n));
+    r->limb[2] = (x2 << n) | (x1 >> (64-n));
+    r->limb[3] = (x3 << n) | (x2 >> (64-n));
+}
+
 /* Keep the borrow and carry in separate chains. The intermediate
  * difference wraps at 2^256, and adding k*p restores the same value
  * within the range required by each caller. */
@@ -383,6 +398,12 @@ RESIDUE_DATA const Fe fe_one = {{1, 0, 0, 0}};
 #define fe_sub(r,a,b,k) felt_sub(r,a,b)
 #define fe_tidy(a) ((void)(a))
 #define fe_unique(a) ((void)(a))
+RESIDUE void fe_scale(Fe *r, const Fe *a, unsigned n)
+{
+    felt_add(r,a,a);
+    felt_add(r,r,r);
+    if (n == 3) felt_add(r,r,r);
+}
 #define fe_zero(a) (!((a)->limb[0] | (a)->limb[1] | (a)->limb[2] | (a)->limb[3]))
 #define fe_in(r,a) (*(r) = *(a))
 #define fe_out(r,a) (*(r) = *(a))
