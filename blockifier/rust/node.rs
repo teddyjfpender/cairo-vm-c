@@ -43,7 +43,15 @@ struct Image<'a> {
     compiled: Word,
     v1: Option<Word>,
     migration: bf::Resources,
-    sierra: bool,
+    version: [u64; 3],
+}
+
+impl Image<'_> {
+    // CASM digests do not commit to the source Sierra version.
+    fn matches_version(&self, supplied: &SierraVersion) -> bool {
+        let [a, b, c] = self.version;
+        *supplied == SierraVersion::new(a, b, c)
+    }
 }
 
 pub struct Registry<'a> {
@@ -120,7 +128,7 @@ impl<'a> Registry<'a> {
                 compiled: felt(compiled.0),
                 v1: None,
                 migration,
-                sierra: version >= [1, 7, 0],
+                version,
             },
         );
         Ok(())
@@ -140,9 +148,11 @@ impl<'a> Registry<'a> {
             .entries
             .get_mut(&felt(hash.0))
             .ok_or("class not installed")?;
+        if image.class.is_legacy() || !image.matches_version(&class.sierra_version) {
+            return Err("migration identity mismatch".into());
+        }
         let previous = class.hash(&HashVersion::V1);
-        if image.class.is_legacy()
-            || previous.0 == Felt::ZERO
+        if previous.0 == Felt::ZERO
             || felt(previous.0) == image.compiled
             || felt(class.hash(&HashVersion::V2).0) != image.compiled
         {
@@ -172,7 +182,7 @@ impl<'a> Registry<'a> {
                 compiled: Word::default(),
                 v1: None,
                 migration: bf::Resources::default(),
-                sierra: false,
+                version: [0, 0, 0],
             },
         );
         Ok(())
@@ -253,7 +263,7 @@ impl<'a> Registry<'a> {
             if image.class.is_legacy()
                 || class_info.sierra_program_length == 0
                 || *version != class_info.sierra_version
-                || image.sierra != (*version >= SierraVersion::new(1, 7, 0))
+                || !image.matches_version(version)
                 || image.compiled != felt(envelope.compiled_class_hash.0)
                 || class_info.contract_class.compiled_class_hash() != envelope.compiled_class_hash
             {
@@ -433,7 +443,7 @@ impl<'a, R: StateReader> bf::Parent<'a> for Snapshot<'a, R> {
             class: &image.class,
             compiled_hash,
             hash: image.hash,
-            sierra: image.sierra,
+            sierra: image.version >= [1, 7, 0],
             code_bytes,
             migration,
         })

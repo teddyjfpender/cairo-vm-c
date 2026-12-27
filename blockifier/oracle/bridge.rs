@@ -183,6 +183,37 @@ mod fixture {
             hash: BlockHash(Felt::ONE),
         };
         let mut payload = [Account::DeployAccount(deploy), Account::Declare(declare)];
+        // Retag the same CASM within the same metering regime. Both metadata
+        // copies agree with each other, but differ from the installed image.
+        let other_version = SierraVersion::new(1, 10, 1);
+        let retagged =
+            CompiledClassV1::try_from_json_string(&casm.to_string(), other_version.clone())
+                .unwrap();
+        assert_eq!(retagged.hash(&HashVersion::V2), digest);
+        assert_eq!(
+            registry.bind_v1(hash(0x3333), &retagged).unwrap_err(),
+            "migration identity mismatch"
+        );
+        let mut changed = payload.clone();
+        let Account::Declare(d) = &mut changed[1] else {
+            unreachable!()
+        };
+        let ContractClass::V1((_, version)) = &mut d.class_info.contract_class else {
+            unreachable!()
+        };
+        *version = other_version.clone();
+        d.class_info.sierra_version = other_version;
+        assert!(matches!(
+            registry.execute(
+                &mut session,
+                state.clone(),
+                &ctx,
+                Some(&history),
+                &changed,
+                2
+            ),
+            Err(starknet::Error::UnsupportedTransaction(1))
+        ));
         let mut oracle = TransactionExecutor::pre_process_and_create(
             state.clone(),
             ctx.clone(),

@@ -68,13 +68,22 @@ independent comparison. Both the public and Perseverance builds passed
 the mixed cases and signed batches of 4, 32 and 128 transactions with
 1, 8 and 32 paid reverts respectively.
 
+The registry also checks the exact Sierra version supplied at authenticated
+class installation. A negative test changes 1.10.0 to 1.10.1 on the same
+CASM. The V2 digest and gas metering mode remain unchanged. A declaration
+with both copies of the new version fails, as does binding the retagged
+class for V1 migration. The caller still authenticates the original Sierra
+program, class hash, version and length metadata before installation.
+
 For the [producer capture check](window.md#durable-producer-captures), the
 fork ran the 100-block 0.14.4 window with one worker per executor, then
 four per executor with read auditing. Both runs verified 374 transactions,
 95 paid reverts, 1,525 events and all 100 sets of commitments and state
 roots. Both emitted 100 captures totaling 7,847,678 bytes each.
-The public build also passed the serial capture and migration checks
-at all 100 heights. The parallel replay had 52 ordered C retries. Parallel Rust saw 78 extra
+The public build also passed serial capture at all 100 heights. The
+separate migration test passed on both builds using a counterfactual
+parent at the first height.
+The parallel replay had 52 ordered C retries. Parallel Rust saw 78 extra
 speculative reads across 14 blocks. Each extra read was checked against
 the parent. C matched the serial Rust witness. Those counts depend on the
 schedule. The isolated native store and live pre-finalization retention
