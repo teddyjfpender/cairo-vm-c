@@ -164,7 +164,16 @@ block. The two engines keep their sessions through the mixed block. Each
 transition uses the previous computed diff, including at 20,061,151 and
 20,061,152. The independent runs above provide checks on the same boundary
 roots. The connected driver rejects requests for SNOS capture. The
-standalone C example accepts only CASM, so use the paired driver here.
+standalone C example also accepts the authenticated mixed classes. Use
+the same arguments with the example binary, dropping `--pair`,
+`--check-migration`, `--rust-workers` and `--audit-reads`. Two standalone
+builds can be compared with `paired.py` using the same four directories.
+
+```sh
+python3 -B blockifier/oracle/paired.py "$ORACLE" "$bin/fees" "$BEFORE" "$AFTER" \
+    --workers 4 --pairs 7 --stream-classes --chained-os --interleave \
+    --connected "$extra" "$mixed" "$more" "$proofs"
+```
 
 On 27 December 2026, one and four workers against Perseverance matched
 200 state roots and block hashes, 505 successes, 119 paid reverts and 2,562

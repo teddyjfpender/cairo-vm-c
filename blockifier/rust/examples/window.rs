@@ -1,7 +1,7 @@
 //! Offline adapter for oracle/window.py. Only authenticated parent data and
 //! transaction inputs cross stdin. Expected results stay in the verifier.
 use blockifier_c::{
-    casm, Block, Class, Config, Engine, Felt, Gas, Key, Parent, Prices, Pricing, Resolved,
+    casm, legacy, Block, Class, Config, Engine, Felt, Gas, Key, Parent, Prices, Pricing, Resolved,
     Resources, Session, Transaction,
 };
 use serde_json::{json, Value};
@@ -108,8 +108,24 @@ fn main() {
     let mut add_class = |row: &Value| {
         let hash = felt(&row[0]);
         let compiled = felt(&row[1]);
-        let (class, cost, _) = casm::compile_for(&engine, &row[3], pricing)
-            .unwrap_or_else(|e| panic!("class {hash} {e}"));
+        // Only the explicit null version from the authenticated proxy replay
+        // can describe a legacy image. A zero compiled hash is insufficient.
+        let fields = row.as_array().expect("class fields");
+        assert_ne!(hash, Felt::default());
+        let (class, cost, _) = if fields.len() == 5 && row[4].is_null() {
+            assert_eq!(compiled, Felt::default());
+            assert_eq!(row[2], false);
+            legacy::compile_with_costs(&engine, &row[3])
+        } else {
+            assert_ne!(compiled, Felt::default());
+            if fields.len() != 4 {
+                assert_eq!(fields.len(), 5);
+                let version = [0, 1, 2].map(|i| row[4][i].as_u64().unwrap());
+                assert_eq!(row[2], version >= [1, 7, 0]);
+            }
+            casm::compile_for(&engine, &row[3], pricing)
+        }
+        .unwrap_or_else(|e| panic!("class {hash} {e}"));
         assert!(classes
             .insert(hash, (class, cost, compiled, row[2].as_bool().unwrap()))
             .is_none());

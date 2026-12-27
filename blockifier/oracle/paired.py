@@ -1,4 +1,4 @@
-"""Compare two executor builds on the same authenticated 100-block window.
+"""Compare two executor builds on the same authenticated mainnet window.
 
 Use the C binding's window example or the standalone Rust reference
 for the baseline. Check the native replay against the archive and Patricia
@@ -73,7 +73,7 @@ def run(paths, capture, rust_baseline=False):
             window.check(not proc.stdout.read() and proc.wait() == 0,
                          (paths[label], "extra output or error"))
             ns = results[label]["block_ns"]
-            results[label].update(total_ns=sum(ns), p95_ns=sorted(ns)[94])
+            results[label].update(total_ns=sum(ns), p95_ns=sorted(ns)[(95*len(ns)-1)//100])
     return results
 
 
@@ -87,7 +87,8 @@ def measure(args):
                              exe=args.candidate if args.rust_baseline else args.baseline,
                              workers=args.workers, rounds=1, pair=False,
                              check_migration=False, chained_os=args.chained_os,
-                             capture_dir=None, record_input=None, stream_classes=args.stream_classes)
+                             capture_dir=None, record_input=None, stream_classes=args.stream_classes,
+                             connected=args.connected)
     table = window.native.new_table()
     window.check(table, "Pedersen table")
     try:
@@ -97,7 +98,7 @@ def measure(args):
     # The archive verifier owns a cyclic cache of Patricia nodes. Drop
     # it before building either timed executor's class set.
     gc.collect()
-    window.check(len(capture) == 101, "incomplete window")
+    window.check(len(capture) == (201 if args.connected else 101), "incomplete window")
     paths = dict(baseline=args.baseline, candidate=args.candidate)
     binaries = {k: sha256(p.read_bytes()).hexdigest() for k, p in paths.items()}
     pairs = []
@@ -128,6 +129,9 @@ def main():
     parser.add_argument("--pairs", type=int, default=7)
     parser.add_argument("--stream-classes", action="store_true",
                         help="install classes one at a time in both executors")
+    parser.add_argument("--connected", type=Path, nargs=4,
+                        metavar=("CONTINUATION", "MIXED", "FOLLOWUP", "PROOFS"),
+                        help="replay 200 heights with mixed-class runners")
     parser.add_argument("--interleave", action="store_true",
                         help="alternate by block within each pair, keeping both engines resident")
     parser.add_argument("--rust-baseline", action="store_true",

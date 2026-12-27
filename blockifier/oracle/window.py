@@ -292,7 +292,7 @@ def main():
                        help="execute a separate window of mainnet blocks 20061152 through 20061199")
     extra.add_argument("--connected", type=Path, nargs=4,
                        metavar=("CONTINUATION", "MIXED", "FOLLOWUP", "PROOFS"),
-                       help="replay 200 blocks from one parent in the paired runner")
+                       help="replay 200 blocks from one parent with a mixed-class runner")
     p.add_argument("--record-input", type=Path,
                    help="record verified archive inputs in a new JSONL file for check_node.py")
     p.add_argument("--capture-dir", type=Path,
@@ -310,8 +310,8 @@ def main():
     p.add_argument("--check-migration", action="store_true",
                    help="also compare a separate V1 fee-token parent on the first block")
     args = p.parse_args()
-    if args.connected and (not args.pair or args.capture_dir):
-        p.error("--connected requires --pair and cannot record SNOS captures")
+    if args.connected and args.capture_dir:
+        p.error("--connected cannot record SNOS captures")
     if args.stream_classes and args.record_input:
         p.error("--stream-classes cannot record input")
     if args.record_input and not args.capture_dir:
