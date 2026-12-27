@@ -276,9 +276,7 @@ static void plan_ops(CvmHints *h, const CvmProgram *p, int has_hints)
          * even for forward calls whose tag is not available yet. */
         else if (z->kind == CVM_CALL && z->argument < p->count &&
                  (!has_hints || CVM_BOUND(h,z->argument) == CVM_BOUND(h,z->argument+1))) {
-            unsigned kind = p->plan[z->argument].kind;
-            h->ops[i] = kind == CVM_RET ? OP_LEAF :
-                        kind == CVM_BRANCH ? OP_PROLOGUE : CVM_CALL;
+            h->ops[i] = p->plan[z->argument].kind == CVM_RET ? OP_LEAF : CVM_CALL;
         }
         else if (z->kind != CVM_APPEND) h->ops[i] = z->kind;
         /* The plan counts identical instructions and immediate data.
@@ -293,8 +291,8 @@ static void plan_ops(CvmHints *h, const CvmProgram *p, int has_hints)
         else if (z->insn.res == 1 && z->insn.source == 1 &&
                  word_adjustment(&p->image[i+1].as.f)) h->ops[i] = OP_BUMP;
         else h->ops[i] = OP_ARITH;
-        /* The immediate occupies i-1. Keep the branch's own tag for
-         * entry at i, for a stop, and for a one-step budget. */
+        /* The immediate occupies i-1. The jump keeps its own tag, for
+         * an entry there, a stop, and the end of the budget. */
         if (h->ops[i] == CVM_BRANCH && i >= 2 && h->ops[i-2] == OP_BUMP &&
             !z->insn.dst_fp && z->insn.dst == -1 && !z->insn.ap)
             h->ops[i-2] = OP_TEST;

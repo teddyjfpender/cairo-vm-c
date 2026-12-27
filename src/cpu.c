@@ -1,4 +1,5 @@
 #include "internal.h"
+#define CVM_LEND
 #include "quick.h"
 
 typedef CvmWord Word;

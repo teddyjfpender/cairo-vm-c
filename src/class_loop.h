@@ -197,6 +197,27 @@ static int compare_branch(Cvm *v, const Plan *z, const CvmHint *h, unsigned tag)
     return 1;
 }
 
+/* A call whose first instruction is a return. The return runs at once if
+ * `both` says that it is in budget and no stop. The result is the number of
+ * steps. Apart from the loop, which would keep its registers less well. */
+CVM_APART
+static size_t short_call(Cvm *v, const Plan *z, int both,
+                         CvmRegs *rows, unsigned char *marks)
+{
+    size_t ap, fp, pc;
+    ap = v->r.ap;
+    fp = v->r.fp;
+    pc = v->r.pc.off;
+    if (!cvm_call(v,z->argument)) return 0;
+    if (marks) marks[ap] = marks[ap+1] = 1;
+    if (!both) return 1;
+    if (rows && !marks) rows[1] = v->r;
+    /* Both operands of the return are the pair just written. */
+    v->r.fp = fp;
+    v->r.pc.off = pc+2;
+    return 2;
+}
+
 /* The second operand of an append: an immediate or an assigned stack cell
  * below ap. NULL if it is missing. */
 CVM_HOT
@@ -356,34 +377,13 @@ static CvmError run_class(Cvm *v, const CvmHints *h, CvmHost *host,
                     /* Ordinary append plans write [ap]. OP_SOLVE
                      * instead solves for its fresh op0 at [ap], with
                      * the original dst as the minuend. */
-                    i = op != OP_SOLVE ? (d->op0_fp ? fp : ap) + (size_t)d->op0 :
+                    i = op == OP_BUMP ? (d->op0_fp ? fp : ap) + (size_t)d->op0 :
                                         (d->dst_fp ? fp : ap) + (size_t)d->dst;
                     if (i >= ap || !mem[i].kind) break;
                     x = mem+i;
-                    if (op != OP_SOLVE) {
+                    if (op == OP_BUMP) {
                         if (!append_adjustment(dst,x,&p->image[pc+1].as.f)) break;
                         pc += 2;
-                        /* A plain adjust followed by a branch on its
-                         * result. The frame was checked on group entry.
-                         * Both steps are in budget and the branch has
-                         * no hint, AP update or separate stack source. */
-                        if (op == OP_TEST && ap+1 < limit && pc != halt) {
-                            n += ap+1-v->r.ap;
-                            if (marks) {
-                                marks[ap] = 1;
-                                marks[i] = 1;
-                                marks[fp-1] = 1;
-                                omit += ap+2-v->r.ap;
-                            }
-                            s->used = v->r.ap = ap+1;
-                            if (rows && !marks) {
-                                rows[n] = v->r;
-                                rows[n].pc.off = pc;
-                            }
-                            v->r.pc.off = dst->kind == CVM_FELT && cvm_felt_zero(&dst->as.f) ?
-                                pc+2 : p->plan[pc].argument;
-                            goto committed;
-                        }
                     } else {
                         src = append_input(p,d,mem,pc,ap,fp);
                         if (!src || !cvm_inverse(dst,x,src,1,NULL)) break;
@@ -423,7 +423,7 @@ static CvmError run_class(Cvm *v, const CvmHints *h, CvmHost *host,
              * is CVM_PLAIN. Both therefore go through the regular fetch.
              * Each successful append consumed one unit of the same budget
              * as one AP slot, so ap < limit leaves room for another row. */
-            if (op < CVM_CALL || op > OP_PROLOGUE || ap >= limit || pc == halt)
+            if (op < CVM_CALL || op > OP_TEST || ap >= limit || pc == halt)
                 continue;
             ++n;
             if (rows && !marks) rows[n-omit] = v->r;
@@ -440,8 +440,47 @@ static CvmError run_class(Cvm *v, const CvmHints *h, CvmHost *host,
                 }
                 continue;
             }
+            if (op == OP_TEST) goto tested;
         }
-        switch (op) {
+        /* The most frequent transfer of control comes first. With more
+         * cases in the switch GCC looks for it later on ARM64. */
+        if (op == CVM_BRANCH) {
+            if (cvm_branch(v,d,z->argument)) {
+                if (marks) {
+                    marks[fp-1] = 1;
+                    marks[(d->dst_fp ? fp : ap)+(size_t)d->dst] = 1;
+                    ++omit;
+                }
+                continue;
+            }
+        } else switch (op) {
+        case OP_TEST:
+            /* [ap] = x + constant, ap++, then a jump that tests the new
+             * cell. The plan has checked that the jump has no hint and
+             * leaves AP alone. An append group comes in behind the guards. */
+            if (ap < s->used || ap >= s->cap || !cvm_frame_ready(s,fp)) goto equation;
+tested:
+            i = (d->op0_fp ? fp : ap)+(size_t)d->op0;
+            if (i >= ap || !mem[i].kind) goto equation;
+            dst = mem+ap;
+            if (!append_adjustment(dst,mem+i,&p->image[pc+1].as.f)) goto equation;
+            pc += 2;
+            s->used = v->r.ap = ap+1;
+            v->r.pc.off = pc;
+            if (marks) {
+                marks[ap] = marks[i] = 1;
+                ++omit;
+            }
+            if (n+1 < budget && pc != halt) {
+                ++n;
+                if (marks) {
+                    marks[fp-1] = 1;
+                    ++omit;
+                } else if (rows) rows[n] = v->r;
+                z += 2;
+                cvm_branch_value(v,&z->insn,z->argument,dst);
+            }
+            continue;
         case OP_REPEAT:
             /* Reuse the unhinted append guards and publish only a
              * completed prefix. A halt inside immediate data is skipped. */
@@ -469,38 +508,20 @@ static CvmError run_class(Cvm *v, const CvmHints *h, CvmHost *host,
             }
             break;
         case OP_LEAF:
-        case OP_PROLOGUE:
+            /* A module gives the ordinary opcode, a hint at either end too. */
+            i = short_call(v,z,n+1 < budget && z->argument != halt,
+                           rows ? rows+(n-omit) : NULL,marks);
+            if (i) {
+                if (marks) omit += i;
+                n += i-1;
+                continue;
+            }
+            break;
         case CVM_CALL:
             if (cvm_call(v,z->argument)) {
                 if (marks) {
                     marks[ap] = marks[ap+1] = 1;
                     ++omit;
-                }
-                /* A module or a hint at either end gives the ordinary
-                 * opcode. The call has committed even if the next
-                 * instruction stops here or needs general deduction. */
-                if (op != CVM_CALL && n+1 < budget && z->argument != halt) {
-                    if (rows && !marks) rows[n+1] = v->r;
-                    if (op == OP_LEAF) {
-                        /* Both RET operands are the pair just written. */
-                        v->r.fp = fp;
-                        v->r.pc.off = pc+2;
-                        ++n;
-                        if (marks) ++omit;
-                    } else {
-                        /* At entry AP and FP agree. The branch's dummy
-                         * operand was marked with the return address. */
-                        z = p->plan+z->argument;
-                        i = ap+2+(size_t)z->insn.dst;
-                        if (i < s->used && mem[i].kind) {
-                            cvm_branch_value(v,&z->insn,z->argument,mem+i);
-                            ++n;
-                            if (marks) {
-                                marks[i] = 1;
-                                ++omit;
-                            }
-                        }
-                    }
                 }
                 continue;
             }
@@ -539,16 +560,6 @@ static CvmError run_class(Cvm *v, const CvmHints *h, CvmHost *host,
                     ++n;
                 }
 #endif
-                continue;
-            }
-            break;
-        case CVM_BRANCH:
-            if (cvm_branch(v,d,z->argument)) {
-                if (marks) {
-                    marks[fp-1] = 1;
-                    marks[(d->dst_fp ? fp : ap)+(size_t)d->dst] = 1;
-                    ++omit;
-                }
                 continue;
             }
             break;
@@ -640,8 +651,6 @@ equation:
 #endif
         err = cvm_execute(v,d);
         if (err) break;
-committed:
-        continue;
     }
     if (skipped) *skipped = omit;
     *done = n;

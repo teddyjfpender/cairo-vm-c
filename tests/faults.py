@@ -340,12 +340,22 @@ FAULTS["src/copy_limit.h"] = {
 }
 FAULTS["src/class_loop.h"] = {
     "a short call steps past its target stop":
-        ("op != CVM_CALL && n+1 < budget && z->argument != halt",
-         "op != CVM_CALL && n+1 < budget"),
+        ("n+1 < budget && z->argument != halt", "n+1 < budget"),
+    "a short call steps past the budget":
+        ("n+1 < budget && z->argument != halt", "z->argument != halt"),
     "a paired adjustment runs over the branch stop":
-        ("op == OP_TEST && ap+1 < limit && pc != halt", "op == OP_TEST && ap+1 < limit"),
+        ("if (n+1 < budget && pc != halt) {", "if (n+1 < budget) {"),
+    "a paired adjustment runs over the budget":
+        ("if (n+1 < budget && pc != halt) {", "if (pc != halt) {"),
     "a paired adjustment reports the previous PC for its second row":
-        ("rows[n].pc.off = pc;", "rows[n].pc.off = pc-2;"),
+        ("} else if (rows) rows[n] = v->r;", "} else if (rows) { rows[n] = v->r; rows[n].pc.off -= 2; }"),
+    "a paired adjustment forgets its input":
+        ("marks[ap] = marks[i] = 1;", "marks[ap] = 1;"),
+    "a paired adjustment forgets a step that is no hole":
+        ("                    marks[fp-1] = 1;\n                    ++omit;\n                } else if (rows) rows[n]",
+         "                    marks[fp-1] = 1;\n                } else if (rows) rows[n]"),
+    "a short call forgets its frame":
+        ("    if (marks) marks[ap] = marks[ap+1] = 1;\n    if (!both)", "    if (marks) marks[ap] = 1;\n    if (!both)"),
     "a comparison branch forgets its predicate":
         ("marks[r->fp-1] = 1;\n                    marks[(d->dst_fp ? r->fp : r->ap)+(size_t)d->dst] = 1;",
          "marks[r->fp-1] = 1;"),

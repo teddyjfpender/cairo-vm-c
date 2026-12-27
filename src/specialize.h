@@ -4,11 +4,13 @@
 
 /* A failed guard leaves this instruction untouched for full deduction.
  * All of these paths require a prevalidated plan from the same image. */
+#ifndef CVM_BORROW
 static int cvm_index(size_t base, int delta, size_t *i)
 {
     *i = base + (size_t)delta;
     return delta < 0 ? *i <= base : *i >= base;
 }
+#endif
 
 static int cvm_felt_zero(const Felt *x)
 {
@@ -174,11 +176,23 @@ static int cvm_inverse(CvmValue *r, const CvmValue *x, const CvmValue *y, unsign
     return 1;
 }
 
+/* Each file that includes this has its own copy of all functions. But the two
+ * files with the loop of a class share the two largest, which do not go into
+ * that loop: cpu.c lends them and touch.c borrows them. */
+#if defined(CVM_LEND) || defined(CVM_BORROW)
+size_t cvm_equation_with(Cvm *v, const CvmInsn *d, CvmDivisors *m);
+size_t cvm_append(Cvm *v, const CvmInsn *d, size_t n);
+#define CVM_LENT
+#else
+#define CVM_LENT static
+#endif
+
+#ifndef CVM_BORROW
 /* Complete or check one direct ASSERT_EQ. There can be at most one
  * unknown for the supported inversions. All three stack addresses are
  * computed before access. An absent alias never receives two writes. */
 CVM_APART
-static size_t cvm_equation_with(Cvm *v, const CvmInsn *d, CvmDivisors *m)
+CVM_LENT size_t cvm_equation_with(Cvm *v, const CvmInsn *d, CvmDivisors *m)
 {
     Segment *s;
     CvmValue *a, *b, *dst, t;
@@ -244,12 +258,14 @@ static size_t cvm_equation_with(Cvm *v, const CvmInsn *d, CvmDivisors *m)
     if (d->ap == 2) ++v->r.ap;
     return 1;
 }
+#endif
 
 static size_t cvm_equation(Cvm *v, const CvmInsn *d)
 {
     return cvm_equation_with(v,d,NULL);
 }
 
+#ifndef CVM_BORROW
 /* A repeated addition of an invariant field word to the preceding
  * result. The caller has already proved all destinations fresh and
  * bounded. Publish the maximal word-sized prefix, never a wrapped sum.
@@ -273,7 +289,8 @@ static size_t cvm_progression(CvmValue *dst, size_t n, CvmWord x, CvmWord step)
 
 /* Append a complete sequence or a safe prefix. AP can move ahead of used
  * when CASM reserves locals. Unwritten cells in the gap have kind EMPTY. */
-static size_t cvm_append(Cvm *v, const CvmInsn *d, size_t n)
+CVM_APART
+CVM_LENT size_t cvm_append(Cvm *v, const CvmInsn *d, size_t n)
 {
     Segment *s;
     CvmValue *a, *b, *dst, tmp;
@@ -329,6 +346,7 @@ static size_t cvm_append(Cvm *v, const CvmInsn *d, size_t n)
     }
     return i;
 }
+#endif
 
 /* [dst] = [[op0]+offset]. The plan excludes arithmetic and control
  * transfers. Never treat the program suffix as image data. */

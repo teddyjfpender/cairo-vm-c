@@ -82,8 +82,10 @@ digests together. An incomplete or reordered stream fails the digest gate.
    compares the final registers, exact count, every segment and the host
    evidence. `--observe-class` checks the register rows of
    the grouped loop itself, including the interior steps of append and
-   indirect runs. It runs the copy of the loop that also marks touched
-   cells for hole counting (`src/touch.c`, from the same source file).
+   indirect runs. It runs the copy of the loop that keeps rows
+   (`src/touch.c`, from the same source file). A third copy there marks
+   the touched cells for hole counting, which one loop for both would
+   ask about at every step.
    `--trace-fast` asks `cvm_run_hinted` for the same rows. With a host, as
    here, that is now the same loop, so it checks the way in and no second
    dispatcher. The captured rows come from single steps. The

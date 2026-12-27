@@ -270,6 +270,8 @@ static void metered(Side *a, Side *b, const Input *t, const CvmHints *h,
     fast.count = count[0];
     slow.count = count[1];
     begin(a,t);
+    /* The rows of the run before would hide that one is counted and not written. */
+    for (i = 0; i < budget; ++i) a->rows[i].pc.seg = SEGMENTS;
     guard(a->rows,budget,0);
     a->status = cvm_meter_hinted(a->vm,h,&a->host,budget,stop,a->rows,&a->done,&fast,&skipped);
     guard(a->rows,budget,1);
@@ -744,7 +746,7 @@ static void call_targets(void)
     p = cvm_program(code,10);
     assert(p);
     h = cvm_hints(p,NULL,0);
-    assert(h && h->ops[0] == OP_LEAF && h->ops[2] == OP_PROLOGUE);
+    assert(h && h->ops[0] == OP_LEAF && h->ops[2] == CVM_CALL);
     for (i = 0; i < 2; ++i) {
         side[i].vm = cvm_new(p,caps,SEGMENTS,0);
         assert(side[i].vm);
@@ -808,6 +810,15 @@ static void tested_adjustment(void)
     assert(h && h->ops[2] == OP_TEST && h->ops[4] == CVM_BRANCH);
     every_way(side,&t,h,6);
     assert(!side->status && side->done == 5 && side->vm->r.ap == 5);
+    /* Enter at the adjustment. Nothing else reads its input. */
+    t.start.pc.off = 2;
+    t.used = t.start.ap = 3;
+    t.stack[2] = t.stack[1];
+    t.stack[2].as.f.limb[0] = 1;
+    every_way(side,&t,h,6);
+    assert(!side->status && side->done == 2);
+    t.start.pc.off = 0;
+    t.used = t.start.ap = 2;
     cvm_hints_free(h);
     memset(&hint,0,sizeof hint);
     hint.kind = CVM_LT;
