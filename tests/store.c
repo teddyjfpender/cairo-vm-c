@@ -76,6 +76,37 @@ static void large(const CvmProgram *p)
     cvm_free(v);
 }
 
+/* Compare the direct build with a caller-supplied return, including a
+ * terminal immediate that changes how the preceding word is planned. */
+static void class_image(void)
+{
+    Felt code[4] = {{{0x480680017fff8000UL,0,0,0}},{{17,0,0,0}},
+                    {{0x208b7fff7fff7ffeUL,0,0,0}},{{0,0,0,0}}};
+    CvmProgram *a, *b;
+    size_t n, i;
+    for (n = 1; n <= 3; ++n) {
+        Felt save = code[n];
+        a = cvm_class_program(code,n);
+        code[n] = code[2];
+        b = cvm_program(code,n+1);
+        code[n] = save;
+        assert(a && b && a->count == n+1 && b->count == a->count);
+        for (i = 0; i < a->count; ++i) {
+            assert(a->image[i].kind == CVM_FELT);
+            assert(!memcmp(&a->image[i].as.f,&b->image[i].as.f,sizeof(Felt)));
+            assert(a->plan[i].valid == b->plan[i].valid);
+            assert(a->plan[i].kind == b->plan[i].kind);
+            assert(a->plan[i].argument == b->plan[i].argument);
+        }
+        cvm_program_free(a);
+        cvm_program_free(b);
+    }
+    assert(!cvm_class_program(code,0));
+    assert(!cvm_class_program(code,(size_t)-1));
+    memset(code,255,sizeof code);
+    assert(!cvm_class_program(code,1));
+}
+
 int main(void)
 {
     CvmProgram *p;
@@ -87,6 +118,7 @@ int main(void)
     size_t sizes[] = {2, 20};
     p = cvm_program(&code, 1);
     assert(p);
+    class_image();
     cleared(p);
     large(p);
     a = cvm_new(p, sizes, 2, 0);

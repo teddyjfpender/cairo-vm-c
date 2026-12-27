@@ -219,6 +219,9 @@ CvmError cvm_validate_value(CvmBuiltin kind, const CvmValue *x);
 CvmError cvm_signed(const Cvm *v, CvmAddr a, const CvmValue *x);
 /* Cells of one instance. */
 size_t cvm_builtin_width(CvmBuiltin kind);
+/* The Cairo 1 loader owns the single synthetic return. Bare programs and
+ * Cairo 0 classes keep the exact caller-supplied length. */
+CvmProgram *cvm_class_program(const Felt *code, size_t words);
 void cvm_prepare(CvmProgram *p);
 int cvm_divrem_legacy(CvmWord *q, CvmWord *r, const CvmWord *a, int words,
                       const CvmWord *b, int width);

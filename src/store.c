@@ -29,11 +29,18 @@ void cvm_program_free(CvmProgram *p)
     free(p);
 }
 
-CvmProgram *cvm_program(const Felt *code, size_t n)
+/* Construct the final immutable image directly. Never read code[words].
+ * Plan suffixes are computed only after the optional return is installed. */
+CVM_APART
+static CvmProgram *program_image(const Felt *code, size_t words, int footer)
 {
+    static const Felt ret = {{0x208b7fff7fff7ffeUL,0,0,0}};
     CvmProgram *p;
-    size_t i;
-    if (!code || n == 0 || n > (size_t)-1 / sizeof(CvmValue)) return NULL;
+    const Felt *word;
+    size_t n, i;
+    if (!code || !words || words > (size_t)-1 / sizeof(CvmValue) - (size_t)footer)
+        return NULL;
+    n = words + (size_t)footer;
     p = calloc(1, sizeof *p);
     if (!p) return NULL;
     p->image = calloc(n, sizeof *p->image);
@@ -44,18 +51,29 @@ CvmProgram *cvm_program(const Felt *code, size_t n)
     }
     p->count = n;
     for (i = 0; i < n; ++i) {
-        if (!felt_valid(&code[i])) {
+        word = i == words ? &ret : code+i;
+        if (!felt_valid(word)) {
             cvm_program_free(p);
             return NULL;
         }
         p->image[i].kind = CVM_FELT;
-        p->image[i].as.f = code[i];
+        p->image[i].as.f = *word;
         /* A word can be data or an instruction. Delay faults until fetch. */
-        p->plan[i].valid = !(code[i].limb[2] | code[i].limb[3]) &&
-            cvm_decode(&p->plan[i].insn, code[i].limb[0], code[i].limb[1]);
+        p->plan[i].valid = !(word->limb[2] | word->limb[3]) &&
+            cvm_decode(&p->plan[i].insn, word->limb[0], word->limb[1]);
     }
     cvm_prepare(p);
     return p;
+}
+
+CvmProgram *cvm_program(const Felt *code, size_t n)
+{
+    return program_image(code,n,0);
+}
+
+CvmProgram *cvm_class_program(const Felt *code, size_t words)
+{
+    return program_image(code,words,1);
 }
 
 /* Keep the owning pointer outside Segment, whose rows borrow slices.

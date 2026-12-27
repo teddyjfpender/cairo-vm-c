@@ -329,6 +329,7 @@ static CvmError advance(CvmAddr *at, CvmWord count)
 /* signed_div_rem uses the centered field representative and Python
  * floor division. The two adjacent outputs are ordered: divmod writes
  * the remainder before the quotient assertion can fail. */
+CVM_COLD
 static CvmError signed_divrem(Cvm *v, const CvmExpr *refs, const Felt *x, CvmAddr b)
 {
     static const Felt one = {{1,0,0,0}};
@@ -484,6 +485,7 @@ static CvmError unpack(Cvm *v, CvmAddr at, int count, const CvmWord *in)
     return CVM_OK;
 }
 
+CVM_COLD
 static CvmError divide_wide(Cvm *v, CvmLegacyKind kind, CvmAddr a,
                             CvmAddr div, CvmAddr quotient, CvmAddr remainder)
 {
@@ -500,6 +502,7 @@ static CvmError divide_wide(Cvm *v, CvmLegacyKind kind, CvmAddr a,
 
 /* Match uint256_sub including the Rust fallback for an oversized subtrahend.
  * On underflow Rust first reduces b, then wraps at 256 bits if necessary. */
+CVM_COLD
 static CvmError subtract_256(Cvm *v, CvmAddr a, CvmAddr b, CvmAddr res)
 {
     CvmWord x[6], y[6], z[6], borrow;
@@ -517,6 +520,7 @@ static CvmError subtract_256(Cvm *v, CvmAddr a, CvmAddr b, CvmAddr res)
     return unpack(v,res,2,z);
 }
 
+CVM_COLD
 static CvmError sqrt_256(Cvm *v, CvmAddr n, CvmAddr root, int as_felt)
 {
     Felt in[2], out[5];
