@@ -43,6 +43,25 @@ def negative_control():
     print("Detected final-value validation and forward probe-chain deletion", flush=True)
 
 
+def reuse():
+    verify("session parent replacement", {"rebind": 4, "malloc": 2, "calloc": 2},
+           arguments("rebind", "--unwinding-assertions"))
+    reach("matching and changed replacement parents", 2, arguments("rebind"))
+    source = (ROOT / "blockifier/state.c").read_text()
+    clear = "bf_overlay_clear(s);"
+    if source.count(clear) != 1:
+        raise SystemExit("Refresh stale session control")
+    with TemporaryDirectory() as temp:
+        (Path(temp) / "state.c").write_text(source.replace(clear, ""))
+        code, rows = run("stale session", arguments(
+            "rebind", "-I", temp, "--unwinding-assertions"))
+    failures = {p["property"] for r in rows for p in r.get("result", [])
+                if p["status"] != "SUCCESS"}
+    if code != 10 or failures != {"rebind.assertion.2", "rebind.assertion.4"}:
+        raise SystemExit(f"Expected stale session contents, got {failures}, CBMC exit {code}")
+    print("Detected stale state after parent replacement", flush=True)
+
+
 def frames():
     def frame_args(fn, *flags):
         return ["--64", "--function", fn, "--unwind", "4", "--drop-unused-functions",
@@ -102,6 +121,7 @@ def main():
                arguments(function, *flags, "--unwinding-assertions"))
     reach("accepted write, stale reverted read and stale first read", 3, arguments("collision"))
     negative_control()
+    reuse()
     frames()
 
 

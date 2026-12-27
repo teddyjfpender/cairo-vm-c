@@ -70,3 +70,15 @@ allocating another leaf or adding an undo. The three cover goals include
 a rejected stale answer and accepted answers with unchanged and changed
 parent values. A negative control restores the original omission for
 existing leaves and must violate the publication assertion.
+
+## Session storage
+
+The `rebind` harness in [overlay.c](overlay.c) releases a table with one
+live storage key and reattaches it to a second parent. The old and new
+values range independently over four limbs. CBMC checks that the idle
+table drops the old callback and context, clears its live counts and has
+a single owner on checkout. The new read of the same key must return the
+new parent's value. Cover goals include both equal and changed parents.
+Removing the clear must violate both the empty-table check and the read
+check. This is a bounded single-key result. The collision checks above
+exercise the shared clearing routine with two entries.

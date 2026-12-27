@@ -123,3 +123,46 @@ void collision(void)
                      parent.buckets == buckets,"reuses table allocations");
     __CPROVER_assert(!buckets[any],"no stale bucket");
 }
+
+/* The caller only lends its reader until completion. Reuse a table whose
+ * live key must return a different value under the next parent. */
+static int read_word(void *ctx, BfSpace space, const Felt *a, const Felt *k, Felt *out)
+{
+    (void)space;
+    (void)a;
+    (void)k;
+    *out = *(const Felt *)ctx;
+    return 1;
+}
+
+void rebind(void)
+{
+    BfState state = {0}, *slot = NULL, *active;
+    Cell c = {0};
+    size_t buckets[32] = {0};
+    Felt previous = symbolic(), current = symbolic(), value;
+    int ok;
+    state.capacity = 32;
+    state.buckets = buckets;
+    state.cells = &c;
+    state.used = 1;
+    state.read = read_word;
+    state.ctx = &previous;
+    state.length = nondet_word();
+    state.depth = nondet_word();
+    c.touched = 1;
+    c.initial = c.value = previous;
+    buckets[index_of(BF_STORAGE,&c.address,&c.key,31)] = 1;
+    bf_state_release(&slot,&state);
+    __CPROVER_assert(slot == &state && !state.read && !state.ctx,
+                     "the old parent cannot escape through the idle table");
+    __CPROVER_assert(!state.used && !state.depth && !state.length,"all live ranges reset");
+    active = bf_state_take(&slot,read_word,&current);
+    __CPROVER_assert(active == &state && !slot,"one active owner");
+    ok = bf_overlay_read(active,BF_STORAGE,&c.address,&c.key,&value);
+    __CPROVER_assert(ok && identical(&value,&current),"fresh parent supplies the old key");
+#ifdef HINT_COVER
+    __CPROVER_cover(ok && !identical(&previous,&current));
+    __CPROVER_cover(ok && identical(&previous,&current));
+#endif
+}
