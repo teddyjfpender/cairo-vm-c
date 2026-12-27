@@ -75,3 +75,9 @@ compare: all
 	$(TOOLS) $(PYTHON) oracle/public.py
 clean:
 	rm -rf build
+
+# Optional verification uses the same pinned compilers as the VM.
+.PHONY: proofs
+proofs:
+	PATH="$(abspath $(CVM))/build/tools/bin:$$PATH" lean Serial.lean
+	$(PYTHON) -I formal/check.py
