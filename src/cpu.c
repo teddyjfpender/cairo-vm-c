@@ -184,22 +184,6 @@ static CvmError resolve(CvmRegs r, const CvmInsn *d, Value x[3], Value *res)
     return CVM_OK;
 }
 
-/* Blake.executeDecoded checks all input and output cells before finish.
- * Keep its staged 8-word write set off the ordinary instruction path. */
-static CvmError blake_step(Cvm *v, const CvmInsn *d, Value x[3])
-{
-    Addr dst;
-    unsigned out[8];
-    CvmRegs next;
-    TRY(cvm_blake(v,x,d->ext == 2,&dst,out));
-    next = v->r;
-    TRY(update(&next,d,x,x+1));
-    cvm_blake_store(v,dst,out);
-    ++v->blakes;
-    v->r = next;
-    return CVM_OK;
-}
-
 CvmError cvm_execute(Cvm *v, const CvmInsn *d)
 {
     Addr a[3];
@@ -210,11 +194,12 @@ CvmError cvm_execute(Cvm *v, const CvmInsn *d)
     if (v->strict_v4 && !cvm_supported(d)) return CVM_INSTRUCTION;
     if (d->ext && !(v->extensions & (1U << (d->ext - 1)))) return CVM_EXTENSION;
     TRY(cvm_operands_at(v, &v->r, d, a));
+    if (d->ext == 1 || d->ext == 2) return cvm_blake_step(v,d,a);
     pending = 0;
     for (i = 0; i < 3; ++i) {
         x[i] = cvm_read(v, a[i]);
         if (!x[i].kind) {
-            if (v->assigned_only || d->ext == 1 || d->ext == 2) return CVM_MISSING;
+            if (v->assigned_only) return CVM_MISSING;
             pending |= 1 << i;
             if (i < 2 && a[i].seg >= 2 && (size_t)a[i].seg < v->count) {
                 e = cvm_deduce(v, a[i], x+i);
@@ -222,7 +207,6 @@ CvmError cvm_execute(Cvm *v, const CvmInsn *d)
             }
         }
     }
-    if (d->ext == 1 || d->ext == 2) return blake_step(v,d,x);
     next = v->r;
     TRY(resolve(next, d, x, &res));
     /* A pair of absent aliases can receive different proposed values.

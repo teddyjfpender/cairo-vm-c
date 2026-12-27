@@ -2,22 +2,24 @@
 #include "internal.h"
 #include "blake.h"
 
-static CvmError word(CvmValue x, unsigned *out)
+static CvmError word(const CvmValue *x, unsigned *out)
 {
-    if (!x.kind) return CVM_MISSING;
-    if (x.kind != CVM_FELT || !FITS_WORD(x.as.f) ||
-        x.as.f.limb[0] > UINT_MAX) return CVM_OPERAND;
-    *out = (unsigned)x.as.f.limb[0];
+    if (!x->kind) return CVM_MISSING;
+    if (x->kind != CVM_FELT || !FITS_WORD(x->as.f) ||
+        x->as.f.limb[0] > UINT_MAX) return CVM_OPERAND;
+    *out = (unsigned)x->as.f.limb[0];
     return CVM_OK;
 }
 
 static CvmError load(const Cvm *vm, CvmValue p, unsigned *out, unsigned n)
 {
     unsigned i;
+    CvmValue x;
     if (p.kind != CVM_PTR) return CVM_OPERAND;
     /* readWords observes the first bad lane before later addresses. */
     for (i = 0; i < n; ++i) {
-        TRY(word(cvm_read(vm, p.as.p), out+i));
+        x = cvm_read(vm,p.as.p);
+        TRY(word(&x,out+i));
         if (i+1 < n) {
             if (p.as.p.off == ULONG_MAX) return CVM_ADDRESS;
             ++p.as.p.off;
@@ -41,22 +43,33 @@ static int gather(const Cvm *v, const CvmValue *p, unsigned *out, size_t n)
     cell = s->data + p->as.p.off;
     bad = 0;
     for (i = 0; i < n; ++i) {
-        bad |= (CvmWord)(cell[i].kind ^ CVM_FELT) | cell[i].as.f.limb[1] |
+        if (cell[i].kind != CVM_FELT) return 0;
+        bad |= cell[i].as.f.limb[1] |
             cell[i].as.f.limb[2] | cell[i].as.f.limb[3] | (cell[i].as.f.limb[0] >> 32);
         out[i] = (unsigned)cell[i].as.f.limb[0];
     }
     return !bad;
 }
 
-/* Eight cells past everything written so far in an ordinary segment can
- * take any 32-bit value. This includes the common hash chain. */
-static int vacant(const Cvm *v, CvmAddr a)
+/* The words of a digest are all canonical felts. On an ordinary
+ * in-bounds segment, cvm_check then reduces to a presence check for
+ * assigned replay and an equality check for each occupied slot.
+ * Preserve their order, including a conflict before a missing cell. */
+static CvmError check_words(const Segment *s, CvmWord off, const unsigned h[8],
+                            int assigned)
 {
-    const Segment *s;
+    const CvmValue *x;
+    unsigned i;
 
-    if (a.seg < 1 || (size_t)a.seg >= v->count || v->assigned_only) return 0;
-    s = v->segments + a.seg;
-    return !s->builtin && a.off >= s->used && a.off < s->cap && s->cap - a.off >= 8;
+    for (i = 0; i < 8; ++i, ++off) {
+        if (off >= s->used) return assigned ? CVM_MISSING : CVM_OK;
+        x = s->data+off;
+        if (!x->kind) {
+            if (assigned) return CVM_MISSING;
+        } else if (x->kind != CVM_FELT || !FITS_WORD(x->as.f) ||
+                   x->as.f.limb[0] != h[i]) return CVM_CONFLICT;
+    }
+    return CVM_OK;
 }
 
 static CvmError proposed(const Cvm *vm, CvmAddr a, const unsigned h[8])
@@ -74,54 +87,69 @@ static CvmError proposed(const Cvm *vm, CvmAddr a, const unsigned h[8])
     return CVM_OK;
 }
 
-/* Commit the words that cvm_blake has checked. */
-void cvm_blake_store(Cvm *v, CvmAddr a, const unsigned h[8])
+/* Read the three stack operands by reference. Decoding ensures that a
+ * BLAKE instruction uses only AP/FP addresses, advances PC by one, and
+ * either preserves AP or increments it. cvm_operands_at has already
+ * resolved every offset (including overflow) before any operand read.
+ * A missing operand preempts even an invalid counter or pointer. */
+CvmError cvm_blake_step(Cvm *v, const CvmInsn *d, const CvmAddr a[3])
 {
-    CvmValue *cell;
+    const Segment *stack;
+    const CvmValue *x, *y, *z, *p;
     Segment *s;
-    CvmValue x;
+    CvmValue *cell, value;
+    CvmAddr dst;
     const Felt zero = {{0,0,0,0}};
+    unsigned h[8], m[16], counter;
     int i;
 
-    if (vacant(v,a)) {
-        s = v->segments + a.seg;
-        cell = s->data + a.off;
+    stack = v->segments+1;
+    if (a[0].off >= stack->used || a[1].off >= stack->used ||
+        a[2].off >= stack->used) return CVM_MISSING;
+    x = stack->data+a[0].off;
+    y = stack->data+a[1].off;
+    z = stack->data+a[2].off;
+    if (!x->kind || !y->kind) return CVM_MISSING;
+    TRY(word(z,&counter));
+    if (!gather(v,x,h,8)) TRY(load(v,*x,h,8));
+    if (!gather(v,y,m,16)) TRY(load(v,*y,m,16));
+    if (v->r.ap >= stack->used) return CVM_MISSING;
+    p = stack->data+v->r.ap;
+    if (!p->kind) return CVM_MISSING;
+    if (p->kind != CVM_PTR) return CVM_OPERAND;
+    dst = p->as.p;
+    if (dst.off > ULONG_MAX - 7) return CVM_ADDRESS;
+
+    cvm_blake_compress(h,h,m,counter,d->ext == 2);
+    s = dst.seg > 0 && (size_t)dst.seg < v->count ? v->segments + dst.seg : NULL;
+    if (s && !s->builtin && dst.off < s->cap && s->cap-dst.off >= 8) {
+        if (dst.off < s->used || v->assigned_only)
+            TRY(check_words(s,dst.off,h,v->assigned_only));
+    } else {
+        s = NULL;
+        TRY(proposed(v,dst,h));
+    }
+    /* Check all writes before finish, and finish before committing any
+     * write. The AP read above also proves that AP + 1 fits. */
+    if (v->r.pc.off == ULONG_MAX) return CVM_ADDRESS;
+    if (s) {
+        cell = s->data + dst.off;
         for (i = 0; i < 8; ++i) {
             cell[i].kind = CVM_FELT;
             cell[i].as.f.limb[0] = h[i];
             cell[i].as.f.limb[1] = cell[i].as.f.limb[2] = cell[i].as.f.limb[3] = 0;
         }
-        s->used = a.off + 8;
-        return;
+        if (s->used < dst.off + 8) s->used = dst.off + 8;
+    } else {
+        value.kind = CVM_FELT;
+        value.as.f = zero;
+        for (i = 0; i < 8; ++i, ++dst.off) {
+            value.as.f.limb[0] = h[i];
+            cvm_put(v,dst,value);
+        }
     }
-    x.kind = CVM_FELT;
-    x.as.f = zero;
-    for (i = 0; i < 8; ++i, ++a.off) {
-        x.as.f.limb[0] = h[i];
-        cvm_put(v,a,x);
-    }
-}
-
-/* The Cairo extension performs one BLAKE2s compression with a 32-bit
- * byte count and a caller-provided chaining state. */
-CvmError cvm_blake(const Cvm *vm, const CvmValue *x, int last,
-                   CvmAddr *dst, unsigned h[8])
-{
-    unsigned m[16], counter;
-    CvmAddr a;
-    CvmValue p;
-
-    TRY(word(x[2],&counter));
-    if (!gather(vm,x,h,8)) TRY(load(vm,x[0],h,8));
-    if (!gather(vm,x+1,m,16)) TRY(load(vm,x[1],m,16));
-    a.seg = 1;
-    a.off = vm->r.ap;
-    p = cvm_read(vm,a);
-    if (!p.kind) return CVM_MISSING;
-    if (p.kind != CVM_PTR) return CVM_OPERAND;
-    if (p.as.p.off > ULONG_MAX - 7) return CVM_ADDRESS;
-    cvm_blake_compress(h,h,m,counter,last);
-    if (!vacant(vm,p.as.p)) TRY(proposed(vm,p.as.p,h));
-    *dst = p.as.p;
+    ++v->blakes;
+    ++v->r.pc.off;
+    v->r.ap += d->ap == 2;
     return CVM_OK;
 }

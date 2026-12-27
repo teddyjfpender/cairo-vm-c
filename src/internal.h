@@ -8,9 +8,7 @@
 #include "hints.h"
 #include "qm31.h"
 #include "ec.h"
-CvmError cvm_blake(const Cvm *v, const CvmValue *x, int last,
-                   CvmAddr *dst, unsigned out[8]);
-void cvm_blake_store(Cvm *v, CvmAddr a, const unsigned words[8]);
+CvmError cvm_blake_step(Cvm *v, const CvmInsn *d, const CvmAddr a[3]);
 
 typedef struct {
     CvmValue *data;
