@@ -90,21 +90,33 @@ static CvmError prepare(Frame *f, const CvmClass *image, const CvmEntry *e, CvmW
     CvmValue *cell;
     Segment *s;
     size_t i, n, info;
+    int changed;
     w = f->w;
     c = w->calls+f->call;
     rules = w->request->rules;
     n = e->count;
     info = 0;
-    /* reserve_caps sets the shared capacity vector once per new machine.
-     * Beyond the nine possible builtin slots the tail is always plain. */
+    /* Only the builtin slots can change size. reserve_caps fixes the
+     * stack and plain tail, and cvm_clear restores narrowed capacities.
+     * The program suffix always occupies one cell, even if the old
+     * program has since been destroyed. */
+    s = f->vm->segments;
+    changed = s[0].cap-s[0].used != 1;
     w->caps[0] = image->program->count+1;
-    for (i = 2; i < CVM_CONTRACT_BUILTINS+2; ++i)
+    for (i = 2; i < CVM_CONTRACT_BUILTINS+2; ++i) {
         w->caps[i] = i < n+2 ? w->limits.builtin_cells : w->limits.cells;
-    if (cvm_shape(f->vm,image->program,w->caps)) return cvm_stop(w,CVM_WHY_LIMIT,CVM_LIMIT);
+        changed |= s[i].cap != w->caps[i];
+    }
+    if (changed) {
+        if (cvm_shape(f->vm,image->program,w->caps)) return cvm_stop(w,CVM_WHY_LIMIT,CVM_LIMIT);
+    } else {
+        s[0].cap = w->caps[0];
+        s[0].used = image->program->count;
+        f->vm->program = image->program;
+    }
     /* Bind the current program even on a pre-execution refusal. Neither
      * the witness nor reset may refer to a previously destroyed class. */
     if (c->count > w->limits.cells) return cvm_stop(w,CVM_WHY_LIMIT,CVM_LIMIT);
-    s = f->vm->segments;
     s[0].data[0] = pointer(n+2,0);
     s[0].used = s[0].cap;
     cell = s[1].data;

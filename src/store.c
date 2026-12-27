@@ -134,23 +134,8 @@ Cvm *cvm_new(const CvmProgram *p, const size_t *caps, size_t n, unsigned ext)
 
 CvmError cvm_shape(Cvm *v, const CvmProgram *p, const size_t *caps)
 {
-    Segment *code;
-    size_t total, i;
+    size_t total;
     if (caps[0] < p->count) return CVM_LIMIT;
-    /* A cleared machine owns only the suffix of segment zero. If that
-     * suffix and all mutable slice sizes agree, every start address and
-     * every padding gap is identical. The old program may be gone. */
-    code = v->segments;
-    if (code->cap-code->used == caps[0]-p->count) {
-        for (i = 1; i < v->count; ++i)
-            if (v->segments[i].cap != caps[i]) break;
-        if (i == v->count) {
-            code->cap = caps[0];
-            code->used = p->count;
-            v->program = p;
-            return CVM_OK;
-        }
-    }
     if (!reservation(p,caps,v->count,&total) ||
         total > ((Storage *)v)->total) return CVM_LIMIT;
     v->program = p;
