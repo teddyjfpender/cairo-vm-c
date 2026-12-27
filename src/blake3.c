@@ -19,9 +19,22 @@ static const U iv[8] = {
 };
 
 #define ROT(x,n) (((x) >> (n)) | ((x) << (32-(n))))
+#if defined(CVM_USE_SIMD) && defined(__AVX2__) && !defined(__AVX512F__)
+/* AVX2 has byte shuffles but no dword rotates. The masks rotate
+ * each little-endian word independently, including in the wide walk. */
+typedef Byte Bytes16 __attribute__((vector_size(16)));
+typedef Byte Bytes32 __attribute__((vector_size(32)));
+#define R16(x) (Row)__builtin_shufflevector((Bytes16)(x),(Bytes16)(x), \
+     2,3,0,1, 6,7,4,5, 10,11,8,9, 14,15,12,13)
+#define R8(x) (Row)__builtin_shufflevector((Bytes16)(x),(Bytes16)(x), \
+     1,2,3,0, 5,6,7,4, 9,10,11,8, 13,14,15,12)
+#else
+#define R16(x) ROT(x,16)
+#define R8(x) ROT(x,8)
+#endif
 #define G(a,b,c,d,x,y) do { \
-    a = a + (x) + b; d = ROT(d ^ a,16); c += d; b = ROT(b ^ c,12); \
-    a = a + (y) + b; d = ROT(d ^ a, 8); c += d; b = ROT(b ^ c, 7); \
+    a = a + (x) + b; d = R16(d ^ a); c += d; b = ROT(b ^ c,12); \
+    a = a + (y) + b; d = R8(d ^ a); c += d; b = ROT(b ^ c, 7); \
 } while (0)
 #define ROUND(i,j,k,l,m,n,o,p,q,r,s,t,u,v,w,x) \
     G(a,e,aa,ee,M[i],M[j]); G(b,f,bb,ff,M[k],M[l]); \
@@ -29,8 +42,7 @@ static const U iv[8] = {
     G(a,f,cc,hh,M[q],M[r]); G(b,g,dd,ee,M[s],M[t]); \
     G(c,h,aa,ff,M[u],M[v]); G(d,e,bb,gg,M[w],M[x])
 
-/* Single schedule for a block, four parallel mixes, or a vector
- * of independent chunks. */
+/* Message schedule for a scalar block or a vector of independent chunks. */
 #define ROUNDS(R) \
     R(0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15); \
     R(2,6,3,10,7,0,4,13,1,11,12,5,9,14,15,8); \
@@ -50,24 +62,44 @@ static const U iv[8] = {
     cv[4] = e^ee; cv[5] = f^ff; cv[6] = g^gg; cv[7] = h^hh; \
 } while (0)
 
-#if defined(CVM_USE_SIMD) && defined(__AVX512VL__)
+#if defined(CVM_USE_SIMD) && defined(__AVX2__)
 typedef U Row __attribute__((vector_size(16)));
-typedef U Half __attribute__((vector_size(32)));
-#define SHUF __builtin_shufflevector
-/* Keep b fixed during the diagonal mixes. The diagonal starting at
- * a[3] uses b[0], c[1], d[2] and the last two message words. */
-#define ROW_ROUND(i,j,k,l,m,n,o,p,q,r,s,t,u,v,w,x) do { \
-    mix = SHUF(low,high,i,k,m,o,j,l,n,p); \
-    G(a,b,c,d,SHUF(mix,mix,0,1,2,3),SHUF(mix,mix,4,5,6,7)); \
-    a = SHUF(a,a,3,0,1,2); c = SHUF(c,c,1,2,3,0); d = SHUF(d,d,2,3,0,1); \
-    mix = SHUF(low,high,w,q,s,u,x,r,t,v); \
-    G(a,b,c,d,SHUF(mix,mix,0,1,2,3),SHUF(mix,mix,4,5,6,7)); \
-    a = SHUF(a,a,1,2,3,0); c = SHUF(c,c,3,0,1,2); d = SHUF(d,d,2,3,0,1); \
+/* Group message words into the column and diagonal inputs of G.
+ * In both orientations row b stays fixed. Diagonals therefore start
+ * with the last pair. Carry each block through the standard permutation
+ * (2,6,3,10,7,0,4,13,1,11,12,5,9,14,15,8) between rounds. t and u
+ * gather the four pairs reused by the next m1, m2 and m3. */
+#define ROW_ROUNDS(T,SHUF) do { \
+    T m0, m1, m2, m3, t, u; \
+    int round; \
+    m0 = SHUF(msg[0],msg[1],0,2,4,6); \
+    m1 = SHUF(msg[0],msg[1],1,3,5,7); \
+    m2 = SHUF(msg[2],msg[3],6,0,2,4); \
+    m3 = SHUF(msg[2],msg[3],7,1,3,5); \
+    for (round = 0; ; ++round) { \
+        G(a,b,c,d,m0,m1); \
+        a = SHUF(a,a,3,0,1,2); \
+        c = SHUF(c,c,1,2,3,0); \
+        d = SHUF(d,d,2,3,0,1); \
+        G(a,b,c,d,m2,m3); \
+        a = SHUF(a,a,1,2,3,0); \
+        c = SHUF(c,c,3,0,1,2); \
+        d = SHUF(d,d,2,3,0,1); \
+        if (round == 6) break; \
+        t = SHUF(m2,m3,1,6,2,7); \
+        u = SHUF(m1,m2,2,4,0,7); \
+        m2 = SHUF(m3,u,0,6,7,1); \
+        m3 = SHUF(t,u,0,1,4,5); \
+        t = SHUF(m0,t,3,6,0,7); \
+        m0 = SHUF(m0,m1,1,5,7,2); \
+        m1 = t; \
+    } \
+    a ^= c; \
+    b ^= d; \
 } while (0)
-static void compress(U cv[8], const U M[16], size_t counter, U len, U flags)
+static void compress(U cv[8], const void *data, size_t counter, U len, U flags)
 {
-    Row a, b, c, d;
-    Half low, high, mix;
+    Row a, b, c, d, msg[4];
     memcpy(&a,cv,16);
     memcpy(&b,cv+4,16);
     memcpy(&c,iv,16);
@@ -75,18 +107,17 @@ static void compress(U cv[8], const U M[16], size_t counter, U len, U flags)
     d[1] = (U)(counter >> 32);
     d[2] = len;
     d[3] = flags;
-    memcpy(&low,M,32);
-    memcpy(&high,M+8,32);
-    ROUNDS(ROW_ROUND);
-    a ^= c;
-    b ^= d;
+    memcpy(msg,data,64);
+    ROW_ROUNDS(Row,__builtin_shufflevector);
     memcpy(cv,&a,16);
     memcpy(cv+4,&b,16);
 }
 #else
-static void compress(U cv[8], const U M[16], size_t counter, U len, U flags)
+static void compress(U cv[8], const void *data, size_t counter, U len, U flags)
 {
     const U zero = 0;
+    U M[16];
+    memcpy(M,data,64);
     COMPRESS(U,(U)counter,(U)(counter >> 32),len,flags);
 }
 
@@ -95,8 +126,20 @@ static void compress(U cv[8], const U M[16], size_t counter, U len, U flags)
 static void load(U words[16], const Byte *in, size_t n)
 {
 #if defined(__BYTE_ORDER__) && __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__
-    if (n < 64) memset(words,0,64);
-    if (n) memcpy(words,in,n);
+    /* Complete blocks stay on fixed-width loads. On the final tail
+     * copy whole half-blocks first and pad only the remainder. */
+    if (n == 64) {
+        memcpy(words,in,64);
+    } else {
+        if (n >= 32) {
+            memcpy(words,in,32);
+            n -= 32;
+            in += 32;
+            words += 8;
+        } else memset(words+8,0,32);
+        memset(words,0,32);
+        if (n) memcpy(words,in,n);
+    }
 #else
     size_t i;
     memset(words,0,64);
@@ -107,17 +150,27 @@ static void load(U words[16], const Byte *in, size_t n)
 static void chunk(U cv[8], const Byte *in, size_t len, size_t index, U root)
 {
     U block[16], start;
+    const void *p;
     memcpy(cv,iv,sizeof iv);
     start = START;
-    while (len > 64) {
-        load(block,in,64);
-        compress(cv,block,index,64,start);
+    for (;;) {
+#if defined(__BYTE_ORDER__) && __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__
+        if (len >= 64) p = in;
+        else
+#endif
+        {
+            load(block,in,len < 64 ? len : 64);
+            p = block;
+        }
+        if (len <= 64) {
+            compress(cv,p,index,(U)len,start|END|root);
+            return;
+        }
+        compress(cv,p,index,64,start);
         start = 0;
         len -= 64;
         in += 64;
     }
-    load(block,in,len);
-    compress(cv,block,index,(U)len,start|END|root);
 }
 
 #if defined(CVM_USE_SIMD) && (defined(__AVX2__) || defined(__aarch64__))
@@ -180,6 +233,62 @@ static void columns(Vector *x)
 #endif
 }
 
+#if LANES == 16
+/* In a short group (2 to 4 chunks) each 128-bit quarter of a vector
+ * works on one chunk. Map a two-row shuffle to the same pair of
+ * quarters in its two input vectors. Duplicate the first input into
+ * unused quarters so the last block needs no accessible padding. */
+#define MAP(i) ((i)<4?(i):(i)+12)
+#define PERM(a,b,i,j,k,l) JOIN(a,b,MAP(i),MAP(j),MAP(k),MAP(l), \
+        MAP(i)+4,MAP(j)+4,MAP(k)+4,MAP(l)+4, \
+        MAP(i)+8,MAP(j)+8,MAP(k)+8,MAP(l)+8, \
+        MAP(i)+12,MAP(j)+12,MAP(k)+12,MAP(l)+12)
+#define REP(a) (a)[0],(a)[1],(a)[2],(a)[3]
+static void small(U out[][8], const Byte *in, size_t index, int active)
+{
+    Vector a = { REP(iv), REP(iv), REP(iv), REP(iv) };
+    Vector b = { REP(iv+4), REP(iv+4), REP(iv+4), REP(iv+4) };
+    const Vector init = a;
+    Vector c, d, msg[4];
+    const Byte *source[4];
+    U flags;
+    int i, j, off;
+    for (j = 0; j < 4; ++j)
+        source[j] = j < active ? in+j*CHUNK : in;
+    for (off = 0; off < CHUNK; off += 64) {
+        flags = off == 0 ? START : off == CHUNK-64 ? END : 0;
+        for (j = 0; j < 4; ++j) {
+            d[j*4] = (U)(index+j);
+            d[j*4+1] = (U)((index+j)>>32);
+            d[j*4+2] = 64;
+            d[j*4+3] = flags;
+        }
+        c = init;
+        for (i = 0; i < 4; ++i)
+            for (j = 0; j < 4; ++j)
+                memcpy((Byte *)&msg[i]+16*j,source[j]+off+16*i,16);
+        ROW_ROUNDS(Vector,PERM);
+    }
+    for (j = 0; j < active; ++j) {
+        memcpy(out[j],(Byte *)&a+16*j,16);
+        memcpy(out[j]+4,(Byte *)&b+16*j,16);
+    }
+}
+#undef REP
+#undef PERM
+#undef MAP
+#endif
+
+#if LANES == 8 && !defined(__AVX512F__)
+#undef R16
+#undef R8
+#define R16(x) (Vector)__builtin_shufflevector((Bytes32)(x),(Bytes32)(x), \
+     2,3,0,1, 6,7,4,5, 10,11,8,9, 14,15,12,13, \
+     18,19,16,17, 22,23,20,21, 26,27,24,25, 30,31,28,29)
+#define R8(x) (Vector)__builtin_shufflevector((Bytes32)(x),(Bytes32)(x), \
+     1,2,3,0, 5,6,7,4, 9,10,11,8, 13,14,15,12, \
+     17,18,19,16, 21,22,23,20, 25,26,27,24, 29,30,31,28)
+#endif
 /* Independent complete chunks, one per lane. Do not narrow the chunk
  * counter before adding the lane, even when it crosses a 32-bit boundary. */
 static void parallel(U out[LANES][8], const Byte *in, size_t index,
@@ -269,14 +378,18 @@ void cvm_blake3(Byte out[32], const Byte *in, size_t len)
 #endif
     depth = index = 0;
 #ifdef LANES
-    while (len >= CHUNK*4) {
+    while (len >= CHUNK*(LANES == 16 ? 2 : 4)) {
         active = len / CHUNK;
         if (active > LANES) active = LANES;
         /* Full groups begin at a LANES-aligned chunk index. Reduce
          * only those groups, and leave at least two CVs so ROOT is
          * applied in the final fold. A partial group is always last. */
         levels = active == LANES && LANES >= 8 ? 2 : 0;
-        parallel(group,in,index,(int)active,levels);
+#if LANES == 16
+        if (active <= 4) small(group,in,index,(int)active);
+        else
+#endif
+            parallel(group,in,index,(int)active,levels);
         groups = active >> levels;
         for (i = 0; i < groups; ++i) {
             index += 1U << levels;
