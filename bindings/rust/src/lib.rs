@@ -328,3 +328,7 @@ impl Worker<'_> {
         })
     }
 }
+
+#[cfg(feature = "blockifier")]
+#[path = "../../../blockifier/rust.rs"]
+pub mod blockifier;

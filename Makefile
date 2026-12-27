@@ -35,7 +35,7 @@ build/test-%: tests/%.c build/libcvm.a
 check-c: $(TESTS)
 	@set -e; for t in $(TESTS); do echo "$$t"; ./$$t; done
 check: export FIELD_FLAGS = $(CFLAGS)
-check: all check-c cli check-blockifier
+check: all check-c cli check-blockifier check-signed
 	python3 -B tests/report.py
 	python3 -B tests/field.py
 	python3 -B tests/montgomery.py
@@ -213,7 +213,7 @@ build/window-clock.so: bench/contracts/window_clock.c build/libcvm.so $(HDR)
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARN) -fPIC -shared $< -Lbuild -lcvm -Wl,-rpath,'$$ORIGIN' -o $@
 
 .PHONY: check-bindings check-metered
-check-bindings: build/libcvm.a
+check-bindings: build/libcvm.a check-candidate
 	cargo test --offline --manifest-path bindings/rust/Cargo.toml
 	cargo run --offline --manifest-path bindings/rust/Cargo.toml --example echo
 
