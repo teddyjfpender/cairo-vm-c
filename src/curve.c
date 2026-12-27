@@ -822,7 +822,7 @@ static void triple(Felt *r, const Felt *k)
     }
 }
 
-/* rows[i][d-1] is d*2^(4i)G. Sum only nonzero digits, without
+/* rows[i][d-1] is d*2^(8i)G. Sum only nonzero digits, without
    changing the verifier's final sum, difference or infinity checks.
    A shared x declines to the complete scalar walk. */
 static int generator_term(Point *out, const Felt *k,

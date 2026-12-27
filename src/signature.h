@@ -3,7 +3,7 @@
 
 #include "jacobian.h"
 
-#define CVM_SIGN_WIDTH 4
+#define CVM_SIGN_WIDTH 8
 #define CVM_SIGN_MULTIPLES ((1 << CVM_SIGN_WIDTH)-1)
 
 /* Reject before attempting a square root. Each scalar is in [0,2^251)

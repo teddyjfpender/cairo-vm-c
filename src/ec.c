@@ -13,7 +13,7 @@
 
 #define STEPS 252
 #define WIDTH CVM_SIGN_WIDTH
-#define WINDOWS (STEPS/WIDTH)
+#define WINDOWS ((STEPS+WIDTH-1)/WIDTH)
 #define MULTIPLES CVM_SIGN_MULTIPLES
 
 /* p-1 = 2^192 * ODD. Logarithms in the 2-part use base-256 digits. */
@@ -24,11 +24,13 @@
 /* Tables hold residues in the form of the build that made them. A process
  * may load two builds of this file. Each ignores tables of the other form. */
 #define FORM (fe_one.limb[0])
+/* Distinguish the 8-bit layout from older tables in the same process. */
+#define CURVE_FORM (FORM ^ 0x0800UL)
 
 struct CvmCurveTable {
     Word form;
-    Affine power[STEPS];                /* 2^i G */
-    Affine multiple[WINDOWS][MULTIPLES];/* (k+1) 2^(4i) G */
+    unsigned char full[256][16], last[256][16];
+    Affine multiple[WINDOWS][MULTIPLES];/* (k+1) 2^(8i) G */
     Fe inverse[DIGITS][256];            /* g^(-d 256^i), g = 3^ODD */
     Fe root[256];                       /* g^(d 2^184), all 256th roots of 1 */
     unsigned char filled[SLOTS], log[SLOTS];
@@ -158,27 +160,58 @@ static int roots(CvmCurveTable *t)
     return same(&b, t->root);           /* The group closes after 256 steps. */
 }
 
-static int windows(CvmCurveTable *t)
+/* At bit b, S + low B and b B have equal x exactly when S is
+ * (b-low) B or -(b+low) B. A match of either x in either sign
+ * declines to the reference. Test each magnitude once and leave
+ * d itself to the join. At most 1 + 7*2 candidates and a zero
+ * terminator fit. A short last byte ends at the highest set bit. */
+static void comparisons(unsigned char *list, int d, int limit)
 {
-    /* k+1 = (from+1) + 2^bit, where from+1 is not 2^bit. */
-    static const signed char from[MULTIPLES] = {-1,-1,0,-1,0,1,2,-1,0,1,2,3,4,5,6};
-    static const signed char high[MULTIPLES] = {0,1,1,2,2,2,2,3,3,3,3,3,3,3,3};
-    Jacobian row[MULTIPLES];
-    Fe prefix[MULTIPLES], h;
-    int i, k;
+    unsigned char seen[256] = {0};
+    int b, low;
 
-    for (i = 0; i < WINDOWS; ++i) {
-        for (k = 0; k < MULTIPLES; ++k) {
-            if (from[k] < 0) {
-                jacobian(row+k, t->power + WIDTH*i + high[k]);
-                continue;
-            }
-            row[k] = row[(int)from[k]];
-            gap(&h, row+k, t->power + WIDTH*i + high[k]);
-            if (fe_zero(&h)) return 0;
-            join(row+k, t->power + WIDTH*i + high[k], &h);
+    seen[d] = 1;
+    for (b = 1; b <= limit; b *= 2) {
+        low = d & (b-1);
+        if (!seen[b-low]) {
+            *list++ = (unsigned char)(b-low);
+            seen[b-low] = 1;
         }
-        if (!normalize(t->multiple[i], row, prefix, MULTIPLES)) return 0;
+        if (!seen[b+low]) {
+            *list++ = (unsigned char)(b+low);
+            seen[b+low] = 1;
+        }
+    }
+    *list = 0;
+}
+
+static int windows(CvmCurveTable *t, const Affine *power,
+                   Jacobian *row, Fe *prefix)
+{
+    const Affine *q;
+    Fe h;
+    int i, j, k, b;
+
+    for (i = 0; i < 256; ++i) {
+        comparisons(t->full[i], i, 255);
+        comparisons(t->last[i], i, i);
+    }
+    for (i = 0; i < STEPS; i += WIDTH) {
+        /* Build the upper half from each new power of two. Only
+         * the low nibble is reachable in the last generator row. */
+        b = 1;
+        for (j = 0; j < WIDTH && i+j < STEPS; ++j) {
+            q = power+i+j;
+            jacobian(row+b-1, q);
+            for (k = 1; k < b; ++k) {
+                row[b+k-1] = row[k-1];
+                gap(&h, row+b+k-1, q);
+                if (fe_zero(&h)) return 0;
+                join(row+b+k-1, q, &h);
+            }
+            b *= 2;
+        }
+        if (!normalize(t->multiple[i/WIDTH], row, prefix, b-1)) return 0;
     }
     return 1;
 }
@@ -190,7 +223,11 @@ void cvm_curve_table_free(CvmCurveTable *table)
 
 CvmCurveTable *cvm_curve_table_new(void)
 {
-    struct { Jacobian walk[STEPS]; Fe prefix[STEPS]; } *work;
+    struct {
+        Affine power[STEPS];
+        Jacobian walk[MULTIPLES];
+        Fe prefix[MULTIPLES];
+    } *work;
     CvmCurveTable *t;
     Affine g;
     int ok;
@@ -201,11 +238,12 @@ CvmCurveTable *cvm_curve_table_new(void)
     if (t && work) {
         fe_in(&g.x, &gx);
         fe_in(&g.y, &gy);
-        ok = powers(t->power, &g, work->walk, work->prefix) && windows(t) && roots(t);
+        ok = powers(work->power, &g, work->walk, work->prefix) &&
+            windows(t, work->power, work->walk, work->prefix) && roots(t);
     }
     free(work);
     if (ok) {
-        t->form = FORM;
+        t->form = CURVE_FORM;
         return t;
     }
     free(t);
@@ -340,47 +378,21 @@ static int affine_walk(Jacobian *p, const Affine *q, const Felt *m, int steps)
     return 1;
 }
 
-/* Mask bit k-1 tests x(S) against x(k B), with B = 2^i G. At bit
- * b = 2^j, S+low*B and b*B share an x iff S is (b-low)B or
- * -(b+low)B. As before, decline on either x match irrespective of
- * sign. Test each candidate once, including the join's own gap. */
-#define CHECKS(b,d) ((1U << ((b)-1-((d)&((b)-1)))) | \
-                     (1U << ((b)-1+((d)&((b)-1)))))
-#define FULL(d) (CHECKS(1,d) | CHECKS(2,d) | CHECKS(4,d) | CHECKS(8,d))
-
 static int window_walk(Jacobian *p, const CvmCurveTable *t, const Felt *m, int steps)
 {
-    static const unsigned int full[8] = {
-        FULL(0), FULL(1), FULL(2), FULL(3),
-        FULL(4), FULL(5), FULL(6), FULL(7)
-    };
+    const unsigned char *check;
     const Affine *row;
     Fe h;
-    unsigned int mask;
-    int i, k, d, width;
+    int i, d, width;
 
     for (i = 0; i < steps; i += WIDTH) {
         width = steps-i < WIDTH ? steps-i : WIDTH;
         row = t->multiple[i/WIDTH];
         d = digit(m, i, width);
-        /* The largest comparison uses only the low three bits. */
-        if (width == WIDTH) mask = full[d&7];
-        else {
-            mask = 0;
-            for (k = 1; k < (1 << width); k *= 2)
-                mask |= CHECKS(k,d);
-        }
-        if (d) mask &= ~(1U << (d-1));
-        while (mask) {
-#ifdef __GNUC__
-            k = __builtin_ctz(mask);
-#else
-            for (k = 0; !(mask & (1U << k)); ++k)
-                ;
-#endif
-            fe_mul(&h, &row[k].x, &p->zz);
+        check = width == WIDTH ? t->full[d] : t->last[d];
+        while (*check) {
+            fe_mul(&h, &row[*check++ - 1].x, &p->zz);
             if (equal_x(&h, &p->x)) return 0;
-            mask &= mask-1;
         }
         if (d) {
             gap(&h, p, row+d-1);
@@ -390,8 +402,6 @@ static int window_walk(Jacobian *p, const CvmCurveTable *t, const Felt *m, int s
     }
     return 1;
 }
-#undef CHECKS
-#undef FULL
 
 /* Sharing a denominator costs three extra products per doubling,
  * but saves two per comparison and five per addition. For sparse m
@@ -582,7 +592,7 @@ static int fast_op(Felt out[2], const Felt in[5], const CvmCurveTable *t, CvmBas
 int cvm_ec_op_fast(Felt out[2], const Felt in[5],
                    const CvmCurveTable *table, CvmBases *bases)
 {
-    if (table && table->form != FORM) table = NULL;
+    if (table && table->form != CURVE_FORM) table = NULL;
     if (bases && bases->form != FORM) bases = NULL;
     if ((table || bases) && fast_op(out, in, table, bases)) return 1;
     return cvm_ec_op(out, in);
@@ -666,7 +676,7 @@ int cvm_sqrt_fast(Felt *out, const Felt *value, const CvmCurveTable *table)
 {
     int found;
 
-    if (table && table->form == FORM &&
+    if (table && table->form == CURVE_FORM &&
         (value->limb[0] | value->limb[1] | value->limb[2] | value->limb[3])) {
         found = fast_root(out, value, table, 0);
         if (found >= 0) return found;
@@ -680,7 +690,7 @@ int cvm_field_sqrt_fast(Felt *out, const Felt *value, const CvmCurveTable *table
 
     if (!table) return cvm_field_sqrt(out, value);
     if (!felt_valid(value)) return 0;
-    if (table->form == FORM &&
+    if (table->form == CURVE_FORM &&
         (value->limb[0] | value->limb[1] | value->limb[2] | value->limb[3])) {
         found = fast_root(out, value, table, 1);
         if (found >= 0) return found;
@@ -702,7 +712,7 @@ int cvm_ecdsa_fast(const Felt *key, const Felt *msg, const Felt *r,
     Felt a, y;
 
     if (!cvm_signature_inputs(key, msg, r, s)) return 0;
-    if (!table || table->form != FORM) return cvm_ecdsa(key, msg, r, s);
+    if (!table || table->form != CURVE_FORM) return cvm_ecdsa(key, msg, r, s);
     cvm_curve_square(&a, key);
     if (!cvm_sqrt_fast(&y, &a, table)) return 0;
     return cvm_ecdsa_lifted(key, &y, msg, r, s, table->multiple);
