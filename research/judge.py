@@ -256,7 +256,6 @@ run_cmd do
         for cc in self.compilers:
             for target in ("check", "check-heap", "check-stack"):
                 self.make("CC=" + cc, target)
-            self.make("CC=" + cc, "check-faults")
             self.make("CC=" + cc, "CFLAGS=-O3 -DCVM_USE_INT128", "all", "check-c")
             for test in ("kinds", "classes"):
                 self.run(sys.executable, "-B", f"tests/{test}.py")

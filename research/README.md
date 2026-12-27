@@ -23,7 +23,7 @@ each part is from them, and which call to look at. Choose a part that is large.
 2. **Predict.** Add your own file there: the idea, the part it moves, and by how much.
 3. **Change `src/`** and nothing else. New C files are built without further work.
 4. **Look** with `make check-c check-spec` and `make mix`. That takes about two minutes.
-5. **Judge** with `make judge`. It takes about 40 minutes and stops at the first failure.
+5. **Judge** with `make judge`. It takes about an hour on four cores and stops at the first failure.
    `ONLY=oracle` runs one step, `SEED=...` repeats the inputs, and each refusal prints both.
 6. **Write** the result and the reason into your log entry.
 
@@ -62,7 +62,7 @@ started from. It compares the old and the new library in the same run, on the sa
 
 ## Submit
 
-One idea for each pull request, with the label `autoresearch`. CI runs the same judge in about 20
+One idea for each pull request, with the label `autoresearch`. CI runs the same judge in about 25
 minutes. A failed attempt is worth a pull request too: send only its log entry.
 
 What a machine cannot see, a person reads for: code that knows the benchmark, or a cost that was
