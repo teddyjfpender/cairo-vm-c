@@ -116,12 +116,12 @@ def tag_rows(read_tags, image):
         raise ValueError("wrong hint count")
     for (pc, hint), row in zip(table, actual, strict=True):
         (name, args), = hint.items()
-        kind, names, _ = casm.KINDS.get(name, (9, "", ""))
+        kind, names = casm.HINTS[name][0][:2]
         if row.pc != pc or row.kind != kind:
             raise ValueError(f"wrong hint or order at PC {pc}")
         simple, rhs = False, vm.P
         if kind in (1, 2, 3, 4, 5, 12):
-            inputs = [args[key] for key in names.split()]
+            inputs = [args[key] for key in names]
             simple = all(set(x) in ({"Immediate"}, {"Deref"}) for x in inputs)
             if "Immediate" in inputs[1]:
                 rhs = int(inputs[1]["Immediate"], 16)

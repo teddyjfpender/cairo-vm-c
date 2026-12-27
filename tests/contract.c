@@ -329,7 +329,7 @@ void place(World *w, int i, Script *s)
         s->code[s->trailers[k]] = num(0x480080007fff8000UL+
             ((CvmWord)(s->n+1-(s->trailers[k]-2)) << 32));
     assert(!cvm_class_compile(w->engine,s->code,s->n,s->hints,s->hint_count,
-                              s->entries,s->entry_count,w->classes+i));
+                              s->entries,s->entry_count,w->classes+i,NULL));
     w->placed[i] = i;
 }
 

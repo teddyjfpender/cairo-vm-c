@@ -106,7 +106,7 @@ static CvmClass *load_class(const CvmEngine *engine, const char *path)
     CvmHint *hints;
     CvmEntry *entries;
     CvmClass *image;
-    CvmError rc;
+    CvmClassError wrong;
     size_t words, nh, ne, i, j;
     f = fopen(path,"r");
     if (!f) die("cannot open",path);
@@ -137,8 +137,8 @@ static CvmClass *load_class(const CvmEngine *engine, const char *path)
             entries[i].builtins[j] = (CvmBuiltin)integer(f);
     }
     fclose(f);
-    rc = cvm_class_compile(engine,code,words,hints,nh,entries,ne,&image);
-    if (rc) die("cannot load the class:",cvm_error(rc));
+    if (cvm_class_compile(engine,code,words,hints,nh,entries,ne,&image,&wrong))
+        die("cannot load the class:",wrong.reason);
     free(code);
     free(hints);
     free(entries);

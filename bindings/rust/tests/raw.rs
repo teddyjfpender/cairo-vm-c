@@ -1,4 +1,5 @@
 //! The Rust side of the interface is the C side, and a callback crosses it.
+mod common;
 use cairo_vm_c::raw::*;
 use std::{
     ffi::{c_int, c_void, CStr},
@@ -33,7 +34,7 @@ fn layouts_match_the_header() {
             .unwrap();
         }
     }
-    for (name, value) in CONSTANTS {
+    for (name, value) in CONSTANTS.iter().chain(HINT_KINDS) {
         writeln!(
             c,
             "typedef char is_{name}[(CvmWord){name} == {value}UL ? 1 : -1];"
@@ -106,44 +107,8 @@ fn a_contract_reads_a_slot() {
         count: 0,
         builtins: [CVM_NONE; CVM_ENTRY_BUILTINS],
     };
-    let mut prices = [CvmPrice {
-        base: 24_070,
-        item: 0,
-    }; CVM_SYS_COUNT];
-    for sys in [
-        CVM_SYS_DEPLOY,
-        CVM_SYS_KECCAK,
-        CVM_SYS_META_TX_V0,
-        CVM_SYS_SEND_MESSAGE_TO_L1,
-    ] {
-        prices[sys].item = 600;
-    }
-    let rules = CvmRules {
-        syscalls: prices.as_ptr(),
-        syscall_count: prices.len(),
-        syscall_prepaid: 10_000,
-        entry: 10_000,
-        steps_call_gas: 10_000_000_000,
-        builtins: CvmBuiltinPrices {
-            pedersen: 4050,
-            bitwise: 583,
-            ec_op: 4085,
-            poseidon: 491,
-            add_mod: 230,
-            mul_mod: 604,
-            blake: 3334,
-        },
-        max_depth: 50,
-        max_event_keys: 50,
-        max_event_data: 300,
-        max_events: 3000,
-        block_hash_lag: 10,
-        validate_block_unit: 100,
-        validate_time_unit: 3600,
-        call_execute: CVM_FORBIDDEN,
-        validate_deploy: CVM_FORBIDDEN,
-        any_l1_address: CVM_FORBIDDEN,
-    };
+    let prices = common::prices();
+    let rules = common::rules(&prices);
     let mut asked = 0_u32;
     let host = CvmCallbacks {
         context: ptr::from_mut(&mut asked).cast(),
@@ -166,6 +131,7 @@ fn a_contract_reads_a_slot() {
             &entry,
             1,
             &mut class,
+            ptr::null_mut(),
         );
         assert_eq!(made, CVM_OK);
         assert_eq!(cvm_worker_create(engine, ptr::null(), &mut worker), CVM_OK);

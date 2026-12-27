@@ -37,7 +37,7 @@ int main(void)
     call.count = 1;
     call.gas = 11000;
     failed = cvm_engine_create(CVM_ABI_VERSION,0,&engine) ||
-        cvm_class_compile(engine,code,7,NULL,0,&entry,1,&image) ||
+        cvm_class_compile(engine,code,7,NULL,0,&entry,1,&image,NULL) ||
         cvm_worker_create(engine,NULL,&worker);
     if (failed) puts("setup failed");
     else {

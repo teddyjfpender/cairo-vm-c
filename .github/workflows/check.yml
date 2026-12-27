@@ -32,7 +32,9 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
-      - run: make -j4 check-c CFLAGS="-O3 -DCVM_USE_INT128"
+      - run: make -j4 all check-c CFLAGS="-O3 -DCVM_USE_INT128"
+      - run: python3 -B tests/kinds.py
+      - run: python3 -B tests/classes.py
   # The compiled contract and the answers in tests/starknet come from there.
   starknet:
     runs-on: ubuntu-24.04

@@ -24,7 +24,7 @@ LINK_cover = -fprofile-instr-generate
 LIB = $(patsubst $(ROOT)/src/%.c,$(OUT)/vm-%.o,$(wildcard $(ROOT)/src/*.c)) \
 	$(OUT)/guard.o $(OUT)/input.o $(OUT)/program.o
 MAIN = $(if $(filter fuzz,$(MODE)),,$(OUT)/replay.o)
-HEADERS = $(wildcard $(ROOT)/include/*.h $(ROOT)/src/*.h $(ROOT)/examples/*.h $(ROOT)/tests/*.h *.h) Makefile
+HEADERS = $(wildcard $(ROOT)/include/* $(ROOT)/src/*.h $(ROOT)/examples/*.h $(ROOT)/tests/*.h *.h) Makefile
 PROFILE ?= $(if $(filter replay,$(MODE)),dev,release)
 PEER = $(ROOT)/build/fuzz/peer/$(if $(filter dev,$(PROFILE)),debug,$(PROFILE))/libpeer.a
 

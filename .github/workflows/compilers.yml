@@ -1,0 +1,33 @@
+# The published Cairo compilers against the table of hints and the stored
+# classes. Each night also the newest compiler, so that a new hint shows here
+# before a contract has it. docs/hints.md says what to do then.
+name: compilers
+on:
+  pull_request:
+    paths:
+      - include/hint*
+      - src/hints.c
+      - tools/casm.py
+      - tests/classes/**
+      - tests/compilers.py
+      - .github/workflows/compilers.yml
+  schedule:
+    - cron: '47 2 * * *'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+jobs:
+  compare:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: make -j4
+      - run: python3 tests/compilers.py hints ${{ github.event_name != 'pull_request' && '--newest' || '' }}
+      - if: always()
+        run: python3 tests/compilers.py classes

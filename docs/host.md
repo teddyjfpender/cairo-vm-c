@@ -6,7 +6,8 @@ and undoes failed calls. Your program, the *host*, answers typed questions about
 
 ## Concepts
 
-- **Engine**: tables shared by everything. **Class**: compiled code. Neither changes, so threads share them.
+- **Engine**: tables shared by everything. **Class**: compiled code. Neither changes, so threads share them. Classes of every Cairo 1 compiler
+  from 1.0.0-alpha.6 on load. What cannot run is refused here with its position and reason, never in a call. [hints.md](hints.md) has the hints.
 - **Worker**: the memory for one running transaction call. One per thread. It works for any class.
 - **Rules**: a constant table of prices and protocol limits, for example [examples/starknet_0_14_4.h](../examples/starknet_0_14_4.h). The library itself knows no version.
 - **Callbacks**: the questions the library cannot answer itself. All but the ones you need may be NULL.
@@ -271,6 +272,8 @@ and block limits, all from the receipt; its state, state diff and proofs; the te
 | Decision | Reason |
 | --- | --- |
 | Interface 2 replaces 1 | Two interfaces would need every test twice, and a leaf call is as short as before |
+| Hints are data with fixed numbers, listed once | A loader in any language reads names, arguments and reasons from the library and cannot drift from it |
+| A class with an unknown hint does not load | A call that fails in the middle on something the network can run would split a node from it |
 | A worker has no class | Nested calls choose their classes while running |
 | The journal is the library's, the host only reads | One owner of the undo; no callback can see or keep half-done state |
 | Storage only through a callback | A sorted snapshot works only when all keys are known in advance |

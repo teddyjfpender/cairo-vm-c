@@ -5,7 +5,7 @@ WARN = -std=c89 -pedantic-errors -Wall -Wextra -Werror
 CPPFLAGS += -Iinclude
 SRC = src/decode.c src/felt.c src/store.c src/repeat.c src/cpu.c src/blake.c src/opcode.c src/qm31.c src/poseidon.c src/plan.c src/curve.c src/keccak.c src/builtin.c src/natural.c src/hints.c src/modulo.c src/cache.c src/runner.c src/relocate.c src/temporary.c src/extra.c src/encode.c src/dict.c src/circuit.c
 SRC += src/proof.c src/ec.c src/touch.c src/sha2.c src/engine.c src/rules.c src/info.c src/state.c src/call.c src/syscall.c
-HDR = $(wildcard include/*.h src/*.h)
+HDR = $(wildcard include/* src/*.h)
 OBJ = $(SRC:src/%.c=build/%.o)
 TESTS = build/test-decode build/test-store build/test-builtin build/test-cache build/test-paths build/test-span build/test-fixed build/test-aot build/test-runner build/test-pie build/test-routes build/test-frame build/test-proof build/test-block build/test-ec build/test-engine build/test-calls build/test-syscalls build/test-given build/test-clock
 TESTS += build/formal-memory build/formal-dict
@@ -64,6 +64,9 @@ check: all check-c cli build/starknet
 	python3 -B tests/cli.py
 	python3 -B tests/proof.py
 	python3 -B tests/hints.py
+	python3 -B tests/kinds.py
+	python3 -B tests/classes.py
+	python3 -B tests/compilers.py reader
 	python3 -B tests/quick.py
 	python3 -B tests/branches.py
 	python3 -B tests/extra.py
@@ -241,8 +244,8 @@ build/window-clock.so: bench/contracts/window_clock.c build/libcvm.so $(HDR)
 
 .PHONY: check-bindings
 check-bindings: build/libcvm.a
-	cargo test --offline --manifest-path bindings/rust/Cargo.toml
-	cargo run --offline --manifest-path bindings/rust/Cargo.toml --example echo
+	cargo test --locked $(CARGOFLAGS) --all-features --manifest-path bindings/rust/Cargo.toml
+	cargo run --locked $(CARGOFLAGS) --manifest-path bindings/rust/Cargo.toml --example echo
 
 # Compile the contract of tests/starknet and ask Starknet's implementation again.
 SCARB ?= scarb
@@ -394,6 +397,9 @@ endif
 build/bench/%/c: bench/public/drive.c examples/starknet_0_14_4.h $(SRC) $(HDR) Makefile
 	@mkdir -p $(@D)
 	$(CC) $(CPPFLAGS) -Iexamples $(BENCH_C_$*) $(WARN) bench/public/drive.c $(SRC) -o $@
+build/bench/%/loops: bench/public/loops.c $(SRC) $(HDR) Makefile
+	@mkdir -p $(@D)
+	$(CC) $(CPPFLAGS) $(BENCH_C_$*) $(WARN) $< $(SRC) -o $@
 build/bench/%/rust: FORCE
 	@mkdir -p $(@D)
 	cd bench/public/rust && RUSTFLAGS="$(BENCH_RUST_$*)" CARGO_TARGET_DIR="$(BENCH_CARGO)-$*" \
@@ -406,5 +412,5 @@ bench-programs: all build/bench/portable/c build/bench/tuned/c build/bench/porta
 # For example BENCH="--build portable --pairs 6" for a quick look.
 bench: bench-programs
 	python3 -B bench/public/measure.py $(BENCH)
-check-speed: all build/bench/portable/c build/bench/tuned/c
+check-speed: all $(foreach build,portable tuned,build/bench/$(build)/c build/bench/$(build)/loops)
 	python3 -B bench/public/count.py --compiler "$$($(CC) --version | head -n 1)" $(if $(UPDATE),--update)

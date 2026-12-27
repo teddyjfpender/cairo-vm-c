@@ -102,6 +102,7 @@ static void run(Run *r, size_t budget, int loop)
     size_t first, more;
     memset(&host,0,sizeof host);
     host.next_segment = program.segments;
+    host.syscall = program_echo;
     start(r);
     r->done = more = 0;
     if (loop == CHECKED || loop == TRACED)
@@ -205,10 +206,14 @@ static void compare_peer(const Run *full, const Run *r, const Check *checks, siz
     CvmAddr a;
     CvmValue x, y;
     CvmRegs now;
-    size_t i, done;
+    size_t i, hint, done;
     long stop;
     int end;
     peer = follow(full,trace);
+    for (i = 0; i < full->done; ++i)
+        for (hint = 0; hint < p.hint_count; ++hint)
+            if (!full->trace[i].pc.seg && full->trace[i].pc.off == p.hints[hint].pc)
+                program_hints(p.hints+hint,1);
     now = cvm_regs(r->v);
     for (i = 0; i < full->done; ++i)
         PEER(same_regs(trace+i,i+1 < full->done ? full->trace+i+1 : &now),"registers");

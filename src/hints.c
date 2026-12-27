@@ -5,6 +5,180 @@
 #include "extra.h"
 #include "circuit.h"
 
+/* ---- The table of hint.def ---------------------------------------------- */
+
+#define ONLY_TESTS "only the test runners of Cairo have this hint, no network does"
+#define ONLY_PROGRAMS "this hint is for Cairo programs outside a contract"
+#define UNKNOWN "this library does not know the hint. If the compiler is newer than " \
+    "the library, update the library. If it is older than Cairo 1.0.0-alpha.6, " \
+    "compile the contract with a newer one"
+#define OLD_DIVISION "before Cairo 2.1 this hint had other arguments and only " \
+    "experimental libfuncs used it. Compile the contract with a newer compiler"
+#define OLD_DICTIONARY "only compilers before Cairo 1.0.0-alpha.6 wrote this hint. " \
+    "Compile the contract with a newer compiler"
+
+#define OUT0 ""
+#define OUT1(a) #a
+#define OUT2(a, b) #a " " #b
+#define OUT4(a, b, c, d) OUT2(a, b) " " OUT2(c, d)
+#define OUT5(a, b, c, d, e) OUT4(a, b, c, d) " " #e
+#define OUT6(a, b, c, d, e, f) OUT4(a, b, c, d) " " OUT2(e, f)
+#define IN0 ""
+#define IN1(a) a
+#define IN2(a, b) a " " b
+#define IN3(a, b, c) a " " b " " c
+#define IN4(a, b, c, d) a " " b " " c " " d
+#define IN6(a, b, c, d, e, f) a " " b " " c " " d " " e " " f
+#define FELT(a) #a
+#define CELL(a) #a
+#define POINTER(a) #a
+#define IGNORED(a) #a
+#define CVM_ROW(number, kind, name, inputs, outputs) {#name, inputs, outputs, kind, NULL},
+#define CVM_REFUSE(number, kind, name, reason) {#name, "", "", kind, reason},
+#define CVM_RESERVE(number)
+static const CvmHintInfo table[] = {
+#include "hint.def"
+};
+#undef OUT0
+#undef OUT1
+#undef OUT2
+#undef OUT4
+#undef OUT5
+#undef OUT6
+#undef IN0
+#undef IN1
+#undef IN2
+#undef IN3
+#undef IN4
+#undef IN6
+#undef FELT
+#undef CELL
+#undef POINTER
+#undef IGNORED
+
+/* The same rows as numbers, indexed by kind. */
+enum { FELT, CELL, POINTER, IGNORED };
+typedef struct { unsigned char inputs, role[CVM_HINT_OPERANDS], outputs; } Shape;
+#define OUT0 0
+#define OUT1(a) 1
+#define OUT2(a, b) 2
+#define OUT4(a, b, c, d) 4
+#define OUT5(a, b, c, d, e) 5
+#define OUT6(a, b, c, d, e, f) 6
+#define IN0 0, {0}
+#define IN1(a) 1, {a}
+#define IN2(a, b) 2, {a, b}
+#define IN3(a, b, c) 3, {a, b, c}
+#define IN4(a, b, c, d) 4, {a, b, c, d}
+#define IN6(a, b, c, d, e, f) 6, {a, b, c, d, e, f}
+#define FELT(a) FELT
+#define CELL(a) CELL
+#define POINTER(a) POINTER
+#define IGNORED(a) IGNORED
+#define CVM_ROW(number, kind, name, inputs, outputs) {inputs, outputs},
+#define CVM_REFUSE(number, kind, name, reason)
+#define CVM_RESERVE(number) {0, {0}, 0},
+static const Shape shapes[] = {
+#include "hint.def"
+};
+#undef FELT
+#undef CELL
+#undef POINTER
+#undef IGNORED
+
+/* A row out of place, or a number that is taken, does not compile. */
+#define CVM_ROW(number, kind, name, inputs, outputs) AT_##kind,
+#define CVM_REFUSE(number, kind, name, reason)
+#define CVM_RESERVE(number) AT_##number,
+enum {
+#include "hint.def"
+    AT_END
+};
+#define CVM_ROW(number, kind, name, inputs, outputs) \
+    typedef char place_of_##kind[AT_##kind == (number) ? 1 : -1];
+#define CVM_REFUSE(number, kind, name, reason) \
+    typedef char place_of_##kind[(number) >= 1000 ? 1 : -1];
+#define CVM_RESERVE(number) \
+    typedef char place_of_none[AT_##number == (number) && CVM_NO_HINT == (number) ? 1 : -1];
+#include "hint.def"
+/* Tags for the inline handlers follow the kinds in an unsigned char. */
+typedef char room_for_tags[Q_DIV128 <= 255 && (int)AT_END == (int)CVM_HINT_COUNT ? 1 : -1];
+
+const CvmHintInfo *cvm_hint_info(size_t i)
+{
+    return i < sizeof table / sizeof *table ? table+i : NULL;
+}
+
+static const CvmHintInfo *find(CvmHintKind kind)
+{
+    size_t i;
+    for (i = 0; i < sizeof table / sizeof *table; ++i)
+        if (table[i].kind == kind) return table+i;
+    return NULL;
+}
+
+const char *cvm_hint_name(CvmHintKind kind)
+{
+    const CvmHintInfo *row = find(kind);
+    return row ? row->name : NULL;
+}
+
+static int bad_ref(CvmRef r)
+{
+    return (unsigned)r.fp > 1 || (unsigned)r.offset+32768U > 65535U;
+}
+
+static int bad_operand(const CvmExpr *e)
+{
+    switch (e->kind) {
+    case CVM_IMM: return !felt_valid(&e->imm);
+    case CVM_DEREF: return bad_ref(e->a);
+    case CVM_DOUBLE: return bad_ref(e->a) || (unsigned)e->b.offset+32768U > 65535U;
+    case CVM_ADD_IMM: case CVM_MUL_IMM: return bad_ref(e->a) || !felt_valid(&e->imm);
+    case CVM_ADD_REF: case CVM_MUL_REF: return bad_ref(e->a) || bad_ref(e->b);
+    }
+    return 1;
+}
+
+const char *cvm_hint_refused(const CvmHint *h)
+{
+    const CvmHintInfo *row;
+    const Shape *shape;
+    int i;
+    if (!h) return "there is no hint";
+    if (h->kind == CVM_NO_HINT || (unsigned)h->kind >= CVM_HINT_COUNT) {
+        row = find(h->kind);
+        return row ? row->refused : UNKNOWN;
+    }
+    shape = shapes+h->kind;
+    for (i = 0; i < shape->inputs; ++i) {
+        if (bad_operand(h->args+i)) return "an input is not one that a compiler writes";
+        if (shape->role[i] == POINTER && h->args[i].kind != CVM_DEREF &&
+            h->args[i].kind != CVM_ADD_IMM)
+            return "a pointer input is neither a cell nor a cell plus a constant";
+    }
+    for (i = 0; i < shape->outputs; ++i)
+        if (bad_ref(h->out[i])) return "an output is not one that a compiler writes";
+    return NULL;
+}
+
+/* The one place that says what a table of hints must be. */
+const char *cvm_hints_refused(const CvmHint *hints, size_t n, size_t words, size_t *index)
+{
+    const char *reason;
+    size_t i;
+    for (i = 0; i < n; ++i) {
+        *index = i;
+        reason = cvm_hint_refused(hints+i);
+        if (reason) return reason;
+        if (hints[i].pc >= words) return "it lies outside the code";
+        if (i && hints[i].pc < hints[i-1].pc) return "the hints are not in order of pc";
+    }
+    return NULL;
+}
+
+/* ---- One hint table per program ----------------------------------------- */
+
 void cvm_hints_free(CvmHints *h)
 {
     if (!h) return;
@@ -13,8 +187,8 @@ void cvm_hints_free(CvmHints *h)
     free(h);
 }
 
-/* A malformed operand disables only the shortcut. Leave diagnostics and
- * their order to cvm_hint when the corresponding PC is actually reached. */
+/* Which hints the class loop runs inline. Any other operand than an immediate
+ * or a cell of the stack disables only the shortcut. */
 static int simple_ref(CvmRef r)
 {
     return (unsigned)r.fp <= 1 && (unsigned)r.offset+32768U <= 65535U;
@@ -22,18 +196,13 @@ static int simple_ref(CvmRef r)
 
 static unsigned char prepare_direct(const CvmHint *h)
 {
-    int i, inputs;
+    int i, inputs, pair;
     const CvmExpr *e;
     const Felt *b;
-    switch (h->kind) {
-    case CVM_LT: case CVM_LE: case CVM_LE_ADDR:
-        break;
-    case CVM_SPLIT: case CVM_DIVMOD: case CVM_WIDE:
-        if (!simple_ref(h->out[1])) return 0;
-        break;
-    default: return 0;
-    }
-    if (!simple_ref(h->out[0])) return 0;
+    pair = h->kind == CVM_SPLIT || h->kind == CVM_DIVMOD || h->kind == CVM_WIDE;
+    if (!pair && h->kind != CVM_LT && h->kind != CVM_LE && h->kind != CVM_LE_ADDR)
+        return 0;
+    if (!simple_ref(h->out[0]) || (pair && !simple_ref(h->out[1]))) return 0;
     inputs = h->kind == CVM_SPLIT ? 3 : 2;
     for (i = 0; i < inputs; ++i) {
         e = h->args+i;
@@ -63,11 +232,8 @@ CvmHints *cvm_hints(const CvmProgram *p, const CvmHint *rows, size_t n)
 {
     CvmHints *h;
     size_t i, j, bytes;
-    if (!p || (n && !rows) || n > (size_t)-1/sizeof *rows) return NULL;
-    for (i = 0; i < n; ++i)
-        if (rows[i].pc >= p->count || (i && rows[i].pc < rows[i-1].pc) ||
-            rows[i].kind < CVM_ALLOC || rows[i].kind >= CVM_HINT_COUNT)
-            return NULL;
+    if (!p || (n && !rows) || n > (size_t)-1/sizeof *rows ||
+        cvm_hints_refused(rows,n,p->count,&i)) return NULL;
     /* cvm_program bounds the product by limiting the number of words
      * to SIZE_MAX / sizeof(CvmValue). Add one tag per hint after the
      * bounds and opcode tables, which each include an end sentinel. */
@@ -114,10 +280,11 @@ CvmHints *cvm_hints(const CvmProgram *p, const CvmHint *rows, size_t n)
     return h;
 }
 
+/* ---- Operands, which cvm_hint_refused has checked ------------------------ */
+
 static CvmError location(CvmAddr *r, int off)
 {
     CvmWord sum;
-    if (off < -32768 || off > 32767) return CVM_ADDRESS;
     sum = r->off + (CvmWord)off;
     if (off < 0 ? sum > r->off : sum < r->off) return CVM_ADDRESS;
     r->off = sum;
@@ -126,7 +293,6 @@ static CvmError location(CvmAddr *r, int off)
 
 static CvmError address(const Cvm *v, CvmRef ref, CvmAddr *r)
 {
-    if (ref.fp != 0 && ref.fp != 1) return CVM_HINT;
     r->seg = 1;
     r->off = ref.fp ? v->r.fp : v->r.ap;
     return location(r,ref.offset);
@@ -136,10 +302,8 @@ static CvmError operand(const Cvm *v, const CvmExpr *e, CvmValue *out)
 {
     CvmAddr a;
     CvmValue x, y;
-    Felt offset = {{0,0,0,0}};
-    if (e->kind < CVM_IMM || e->kind > CVM_MUL_REF) return CVM_HINT;
+    Felt offset;
     if (e->kind == CVM_IMM) {
-        if (!felt_valid(&e->imm)) return CVM_HINT;
         out->kind = CVM_FELT;
         out->as.f = e->imm;
         return CVM_OK;
@@ -147,23 +311,22 @@ static CvmError operand(const Cvm *v, const CvmExpr *e, CvmValue *out)
     TRY(address(v,e->a,&a));
     x = cvm_read(v,a);
     if (!x.kind) return CVM_MISSING;
+    if (e->kind == CVM_DEREF) {
+        *out = x;
+        return CVM_OK;
+    }
     if (e->kind == CVM_DOUBLE) {
         if (x.kind != CVM_PTR) return CVM_HINT;
         a = x.as.p;
         TRY(location(&a,e->b.offset));
-        x = cvm_read(v,a);
-        if (!x.kind) return CVM_MISSING;
-    }
-    if (e->kind == CVM_DOUBLE || e->kind == CVM_DEREF) {
-        *out = x;
-        return CVM_OK;
+        *out = cvm_read(v,a);
+        return out->kind ? CVM_OK : CVM_MISSING;
     }
     if (e->kind == CVM_ADD_REF || e->kind == CVM_MUL_REF) {
         TRY(address(v,e->b,&a));
         y = cvm_read(v,a);
-        if (y.kind != CVM_FELT) return CVM_HINT;
+        if (y.kind != CVM_FELT) return y.kind ? CVM_HINT : CVM_MISSING;
     } else {
-        if (!felt_valid(&e->imm)) return CVM_HINT;
         y.kind = CVM_FELT;
         y.as.f = e->imm;
     }
@@ -172,6 +335,7 @@ static CvmError operand(const Cvm *v, const CvmExpr *e, CvmValue *out)
         if (x.kind != CVM_FELT) return CVM_HINT;
         felt_mul(&out->as.f,&x.as.f,&y.as.f);
     } else if (x.kind == CVM_PTR) {
+        memset(&offset,0,sizeof offset);
         offset.limb[0] = x.as.p.off;
         felt_add(&offset,&offset,&y.as.f);
         if (!FITS_WORD(offset)) return CVM_ADDRESS;
@@ -188,54 +352,6 @@ static int cmp(const Felt *x, const Felt *y)
     return 0;
 }
 
-static CvmError arithmetic(const Cvm *v, CvmHintKind kind, Felt *in, CvmValue *out)
-{
-    CvmWord a[8], b[4], q[8], r[4];
-    int i, n;
-    Felt t, roots[5];
-    switch (kind) {
-    case CVM_LT:
-        out[0].as.f.limb[0] = cmp(in,in+1) < 0;
-        break;
-    case CVM_SQRT:
-        if (!cvm_isqrt(&out[0].as.f, in)) return CVM_HINT;
-        break;
-    case CVM_SQRT256:
-        if (!cvm_isqrt256(roots, in)) return CVM_HINT;
-        for (i = 0; i < 5; ++i) out[i].as.f = roots[i];
-        break;
-    case CVM_FIELD_SQRT:
-        if (!cvm_field_sqrt_fast(&out[0].as.f, in, v->curve)) return CVM_MATH;
-        break;
-    case CVM_SPLIT: case CVM_DIVMOD:
-        if (!cvm_divrem(out[0].as.f.limb,out[1].as.f.limb,
-                        in[0].limb,4,in[1].limb)) return CVM_MATH;
-        if (kind == CVM_SPLIT && cmp(&out[0].as.f,in+2) > 0) {
-            out[0].as.f = in[2];
-            felt_mul(&t,in+1,in+2);
-            felt_sub(&out[1].as.f,in,&t);
-        }
-        break;
-    case CVM_WIDE:
-        for (i = 0; i < 2; ++i)
-            if (in[i].limb[2] | in[i].limb[3]) return CVM_HINT;
-        cvm_wide(&out[0].as.f,&out[1].as.f,in,in+1);
-        break;
-    case CVM_DIV256: case CVM_DIV512:
-        n = kind == CVM_DIV256 ? 2 : 4;
-        for (i = 0; i < n+2; ++i) {
-            if (in[i].limb[2] | in[i].limb[3]) return CVM_HINT;
-            memcpy(i<n ? a+2*i : b+2*(i-n),in[i].limb,2*sizeof *a);
-        }
-        if (!cvm_divrem(q,r,a,2*n,b)) return CVM_MATH;
-        for (i = 0; i < n+2; ++i)
-            memcpy(out[i].as.f.limb,i<n ? q+2*i : r+2*(i-n),2*sizeof *q);
-        break;
-    default: return CVM_HINT;
-    }
-    return CVM_OK;
-}
-
 /* Stage all destinations so a conflicting or out-of-range write cannot
  * modify a prefix of memory or advance a hint's execution scope. */
 CvmError cvm_hint_commit(Cvm *v, const CvmAddr *at, const CvmValue *out, int n)
@@ -250,25 +366,34 @@ CvmError cvm_hint_commit(Cvm *v, const CvmAddr *at, const CvmValue *out, int n)
     return CVM_OK;
 }
 
-static CvmError find_arcs(Cvm *v, const CvmHint *h)
+/* Commit the results that have a value to the outputs of the hint. */
+static CvmError store(Cvm *v, const CvmHint *h, const CvmValue *out, int n)
+{
+    CvmAddr at[CVM_HINT_OPERANDS];
+    CvmValue x[CVM_HINT_OPERANDS];
+    int i, k;
+    for (i = k = 0; i < n; ++i) {
+        if (!out[i].kind) continue;
+        TRY(address(v,h->out[i],at+k));
+        x[k++] = out[i];
+    }
+    return cvm_hint_commit(v,at,x,k);
+}
+
+/* ---- The handlers -------------------------------------------------------- */
+
+static CvmError find_arcs(Cvm *v, CvmAddr at0, const Felt ab[2])
 {
     CvmAddr at[4];
-    CvmValue base, a, b, out[4];
+    CvmValue out[4];
     Felt values[4];
     int i, excluded;
 
-    if (h->args[0].kind != CVM_DEREF && h->args[0].kind != CVM_ADD_IMM)
-        return CVM_HINT;
-    TRY(operand(v,h->args,&base));
-    TRY(operand(v,h->args+1,&a));
-    TRY(operand(v,h->args+2,&b));
-    if (base.kind != CVM_PTR || a.kind != CVM_FELT || b.kind != CVM_FELT)
-        return CVM_HINT;
-    if (base.as.p.off > ULONG_MAX-3) return CVM_ADDRESS;
-    excluded = cvm_small_arcs(values,&a.as.f,&b.as.f);
+    if (at0.off > ULONG_MAX-3) return CVM_ADDRESS;
+    excluded = cvm_small_arcs(values,ab,ab+1);
     if (!excluded) return CVM_HINT;
     for (i = 0; i < 4; ++i) {
-        at[i] = base.as.p;
+        at[i] = at0;
         at[i].off += i;
         out[i].kind = CVM_FELT;
         out[i].as.f = values[i];
@@ -280,7 +405,7 @@ static CvmError find_arcs(Cvm *v, const CvmHint *h)
 
 /* Constant-size objects share a single lazily allocated segment.
  * Returning the pointer does not initialize any of the reserved cells. */
-static CvmError allocate(Cvm *v, CvmHost *host, CvmAddr dst, const Felt *size)
+static CvmError allocate(Cvm *v, const CvmHint *h, CvmHost *host, const Felt *size)
 {
     CvmValue x;
     int fresh;
@@ -298,35 +423,13 @@ static CvmError allocate(Cvm *v, CvmHost *host, CvmAddr dst, const Felt *size)
     } else x.as.p = v->constant_next;
     if (size && (!FITS_WORD(*size) || size->limb[0] > ULONG_MAX-x.as.p.off))
         return CVM_ADDRESS;
-    TRY(cvm_hint_commit(v,&dst,&x,1));
+    TRY(store(v,h,&x,1));
     if (fresh) ++host->next_segment;
     if (size) {
         v->constant_next = x.as.p;
         v->constant_next.off += size->limb[0];
     }
     return CVM_OK;
-}
-
-static CvmError dictionary(Cvm *v, const CvmHint *h, CvmHost *host,
-                           int argc, int results)
-{
-    CvmValue args[3];
-    CvmAddr dst[2];
-    int i;
-
-    if (!v->dict || argc > 3 || results > 2) return CVM_HINT;
-    if (argc && h->args[0].kind != CVM_DEREF && h->args[0].kind != CVM_ADD_IMM)
-        return CVM_HINT;
-    for (i = 0; i < argc; ++i) {
-        /* The upstream squash hint ignores ptr_diff. The CPU checks
-         * the program's own constraints independently. */
-        if (h->kind == CVM_DICT_SQUASH && i == 1) continue;
-        TRY(operand(v,h->args+i,args+i));
-    }
-    for (i = 0; i < results; ++i) {
-        TRY(address(v,h->out[i],dst+i));
-    }
-    return cvm_dict_execute(v,h->kind,host,args,dst);
 }
 
 CvmError cvm_hint_points(Cvm *v, const Felt *xy, size_t count)
@@ -343,7 +446,7 @@ CvmError cvm_hint_points(Cvm *v, const Felt *xy, size_t count)
     return CVM_OK;
 }
 
-static CvmError point_witness(Cvm *v, const CvmAddr at[2])
+static CvmError point_witness(Cvm *v, const CvmHint *h)
 {
     const Felt *xy;
     Felt drawn[2];
@@ -360,99 +463,169 @@ static CvmError point_witness(Cvm *v, const CvmAddr at[2])
     out[0].kind = out[1].kind = CVM_FELT;
     out[0].as.f = xy[0];
     out[1].as.f = xy[1];
-    TRY(cvm_hint_commit(v, at, out, 2));
+    TRY(store(v, h, out, 2));
     ++v->point_index;
     return CVM_OK;
 }
 
-static CvmError circuit(Cvm *v, const CvmHint *h)
+/* A division of n limbs of 128 bits by two of them. */
+static CvmError divide_wide(CvmValue *out, const Felt *in, int n)
 {
-    CvmValue arg[4];
+    CvmWord a[8] = {0}, b[4] = {0}, q[8], r[4];
     int i;
-
-    for (i = 0; i < 4; ++i) {
-        if ((i & 1) && h->args[i].kind != CVM_DEREF &&
-            h->args[i].kind != CVM_ADD_IMM) return CVM_HINT;
-        TRY(operand(v, h->args+i, arg+i));
-        if (i & 1) {
-            if (arg[i].kind != CVM_PTR) return CVM_HINT;
-        } else if (arg[i].kind != CVM_FELT || !FITS_WORD(arg[i].as.f))
-            return CVM_HINT;
+    for (i = 0; i < n+2; ++i) {
+        if (in[i].limb[2] | in[i].limb[3]) return CVM_HINT;
+        memcpy(i<n ? a+2*i : b+2*(i-n),in[i].limb,2*sizeof *a);
     }
-    return cvm_eval_circuit(v, arg[1].as.p, arg[0].as.f.limb[0],
-                             arg[3].as.p, arg[2].as.f.limb[0]);
+    if (!cvm_divrem(q,r,a,2*n,b)) return CVM_MATH;
+    for (i = 0; i < n+2; ++i)
+        memcpy(out[i].as.f.limb,i<n ? q+2*i : r+2*(i-n),2*sizeof *q);
+    return CVM_OK;
 }
 
-static CvmError inverse_hint(Cvm *v, const CvmHint *h, const Felt in[4])
+/* A mask says which three or four of the six outputs exist. */
+static CvmError invert(CvmValue *out, const Felt *in)
 {
-    CvmAddr at[6];
-    CvmValue out[6];
     Felt result[6];
-    int i, n, mask;
-
-    mask = cvm_invmod256(result, in);
+    int i, mask;
+    mask = cvm_invmod256(result,in);
     if (!mask) return CVM_MATH;
-    n = 0;
     for (i = 0; i < 6; ++i) {
-        if (!(mask & (1 << i))) continue;
-        TRY(address(v, h->out[i], at+n));
-        out[n].kind = CVM_FELT;
-        out[n++].as.f = result[i];
+        if (mask & (1 << i)) out[i].as.f = result[i];
+        else out[i].kind = CVM_EMPTY;
     }
-    return cvm_hint_commit(v, at, out, n);
+    return CVM_OK;
+}
+
+/* The Rust VM fails if the span does not end or holds anything but felts. */
+static CvmError check_print(const Cvm *v, CvmAddr at, CvmAddr end)
+{
+    CvmValue x;
+    if (at.seg != end.seg || at.off > end.off) return CVM_HINT;
+    for (; at.off < end.off; ++at.off) {
+        x = cvm_read(v,at);
+        if (x.kind != CVM_FELT) return x.kind ? CVM_HINT : CVM_MISSING;
+    }
+    return CVM_OK;
+}
+
+/* No default here: a row of hint.def without a handler does not compile. */
+CvmError cvm_hint_run(Cvm *v, const CvmHint *h, CvmHost *host)
+{
+    static const CvmValue zero = {CVM_FELT, {{{0,0,0,0}}}};
+    const Shape *shape;
+    CvmValue x[CVM_HINT_OPERANDS], out[CVM_HINT_OPERANDS];
+    CvmAddr p, dst[2];
+    Felt in[CVM_HINT_OPERANDS], roots[5], t;
+    int i;
+    if (!host || v->r.pc.seg || v->r.pc.off != h->pc || v->assigned_only)
+        return CVM_HINT;
+    shape = shapes+h->kind;
+    for (i = 0; i < shape->inputs; ++i) {
+        if (shape->role[i] == IGNORED) continue;
+        TRY(operand(v,h->args+i,x+i));
+        if (shape->role[i] == FELT) {
+            if (x[i].kind != CVM_FELT) return CVM_HINT;
+            in[i] = x[i].as.f;
+        } else if (shape->role[i] == POINTER && x[i].kind != CVM_PTR)
+            return CVM_HINT;
+    }
+    for (i = 0; i < shape->outputs; ++i) out[i] = zero;
+    switch (h->kind) {
+    case CVM_ALLOC: return allocate(v,h,host,NULL);
+    case CVM_ALLOC_CONST: return allocate(v,h,host,in);
+    case CVM_LT:
+        out[0].as.f.limb[0] = cmp(in,in+1) < 0;
+        break;
+    case CVM_LE: case CVM_LE_ADDR:
+        if (!cvm_le_addr(&out[0].as.f,x,x+1)) return CVM_HINT;
+        break;
+    case CVM_SPLIT: case CVM_DIVMOD:
+        if (!cvm_divrem(out[0].as.f.limb,out[1].as.f.limb,
+                        in[0].limb,4,in[1].limb)) return CVM_MATH;
+        if (h->kind == CVM_SPLIT && cmp(&out[0].as.f,in+2) > 0) {
+            out[0].as.f = in[2];
+            felt_mul(&t,in+1,in+2);
+            felt_sub(&out[1].as.f,in,&t);
+        }
+        break;
+    case CVM_WIDE:
+        if (in[0].limb[2] | in[0].limb[3] | in[1].limb[2] | in[1].limb[3])
+            return CVM_HINT;
+        cvm_wide(&out[0].as.f,&out[1].as.f,in,in+1);
+        break;
+    case CVM_DIV256:
+        TRY(divide_wide(out,in,2));
+        break;
+    case CVM_DIV512:
+        TRY(divide_wide(out,in,4));
+        break;
+    case CVM_U256_INV:
+        TRY(invert(out,in));
+        break;
+    case CVM_SQRT:
+        if (!cvm_isqrt(&out[0].as.f,in)) return CVM_HINT;
+        break;
+    case CVM_SQRT256:
+        if (!cvm_isqrt256(roots,in)) return CVM_HINT;
+        for (i = 0; i < 5; ++i) out[i].as.f = roots[i];
+        break;
+    case CVM_FIELD_SQRT:
+        if (!cvm_field_sqrt_fast(&out[0].as.f,in,v->curve)) return CVM_MATH;
+        break;
+    case CVM_POINT: return point_witness(v,h);
+    case CVM_SYSCALL:
+        return host->syscall ? host->syscall(host->context,v,x[0].as.p) : CVM_HINT;
+    case CVM_ARCS: return find_arcs(v,x[0].as.p,in+1);
+    case CVM_ARC_FIRST: case CVM_ARC_SECOND:
+        if (!v->excluded_arc) return CVM_HINT;
+        out[0].as.f.limb[0] = v->excluded_arc != (h->kind == CVM_ARC_FIRST ? 1 : 2);
+        break;
+    case CVM_CIRCUIT:
+        if (!FITS_WORD(in[0]) || !FITS_WORD(in[2])) return CVM_HINT;
+        return cvm_eval_circuit(v,x[1].as.p,in[0].limb[0],x[3].as.p,in[2].limb[0]);
+    case CVM_DICT_ALLOC: return cvm_dict_new(v,host,x[0].as.p);
+    case CVM_DICT_INIT:
+        p = x[0].as.p;
+        if (++p.off == 0) return CVM_ADDRESS;
+        return cvm_dict_read(v,x[0].as.p,in+1,p);
+    case CVM_DICT_READ:
+        TRY(address(v,h->out[0],&p));
+        return cvm_dict_read(v,x[0].as.p,in+1,p);
+    case CVM_DICT_WRITE: return cvm_dict_write(v,x[0].as.p,in+1,x+2);
+    case CVM_DICT_UPDATE: return cvm_dict_update(v,x[0].as.p,x+1);
+    case CVM_DICT_INDEX:
+        TRY(address(v,h->out[0],&p));
+        return cvm_dict_index(v,x[0].as.p,p);
+    case CVM_DICT_SQUASH:
+        TRY(address(v,h->out[0],dst));
+        TRY(address(v,h->out[1],dst+1));
+        return cvm_dict_squash(v,x[0].as.p,in+2,dst);
+    case CVM_DICT_ACCESS: return cvm_squash_access(v,x[0].as.p);
+    case CVM_DICT_SKIP: case CVM_DICT_CONTINUE:
+        TRY(address(v,h->out[0],&p));
+        return cvm_squash_more(v,p,h->kind == CVM_DICT_CONTINUE);
+    case CVM_DICT_DELTA:
+        TRY(address(v,h->out[0],&p));
+        return cvm_squash_delta(v,p);
+    case CVM_DICT_NEXT:
+        TRY(address(v,h->out[0],&p));
+        return cvm_squash_next(v,p);
+    case CVM_PRINT: return check_print(v,x[0].as.p,x[1].as.p);
+    case CVM_OLD_NO_INDICES: case CVM_OLD_ALL_ACCESSES: case CVM_OLD_ALL_KEYS:
+    case CVM_OLD_THIRD_ARC: case CVM_OLD_LT_INPUT:
+        return CVM_OK;
+#define CVM_ROW(number, kind, name, inputs, outputs)
+#define CVM_REFUSE(number, kind, name, reason) case kind:
+#define CVM_RESERVE(number)
+#include "hint.def"
+    case CVM_NO_HINT:           /* no table holds these, see cvm_hint_refused */
+        return CVM_HINT;
+    }
+    return store(v,h,out,shape->outputs);
 }
 
 CvmError cvm_hint(Cvm *v, const CvmHint *h, CvmHost *host)
 {
-    /* Number of ordinary input and output cells in CvmHintKind order.
-     * The syscall and arc handlers own their external memory writes. */
-    static const int arity[CVM_HINT_COUNT][2] = {
-        {0,1}, {2,1}, {2,1}, {3,2}, {2,2}, {2,2}, {4,4}, {6,6},
-        {1,0}, {0,0}, {1,1}, {2,5}, {2,1}, {1,1},
-        {3,0}, {0,1}, {0,1}, {1,1},
-        {1,0}, {2,0}, {2,0}, {1,1}, {3,2}, {1,0},
-        {0,1}, {0,1}, {0,1}, {0,1},
-        {4,6}, {4,0}, {0,2}
-    };
-    CvmAddr at[6];
-    CvmValue x, out[6], ordered[2];
-    Felt in[6];
-    int i, n;
-    if (h->kind < CVM_ALLOC || h->kind >= CVM_HINT_COUNT ||
-        h->kind == CVM_UNKNOWN || !host || v->r.pc.seg ||
-        v->r.pc.off != h->pc || v->assigned_only) return CVM_HINT;
-    if (h->kind >= CVM_DICT_ALLOC && h->kind <= CVM_DICT_NEXT)
-        return dictionary(v,h,host,arity[h->kind][0],arity[h->kind][1]);
-    if (h->kind == CVM_ARCS) return find_arcs(v,h);
-    if (h->kind == CVM_CIRCUIT) return circuit(v,h);
-    for (i = 0; i < arity[h->kind][0]; ++i) {
-        TRY(operand(v,h->args+i,&x));
-        if (h->kind == CVM_SYSCALL) {
-            if (x.kind != CVM_PTR || !host->syscall) return CVM_HINT;
-            return host->syscall(host->context,v,x.as.p);
-        }
-        if (h->kind == CVM_LE || h->kind == CVM_LE_ADDR) {
-            ordered[i] = x;
-            continue;
-        }
-        if (x.kind != CVM_FELT) return CVM_HINT;
-        in[i] = x.as.f;
-    }
-    if (h->kind == CVM_U256_INV) return inverse_hint(v,h,in);
-    n = arity[h->kind][1];
-    memset(out,0,sizeof out);
-    for (i = 0; i < n; ++i) {
-        out[i].kind = CVM_FELT;
-        TRY(address(v,h->out[i],at+i));
-    }
-    if (h->kind == CVM_POINT) return point_witness(v,at);
-    if (h->kind == CVM_ALLOC || h->kind == CVM_ALLOC_CONST)
-        return allocate(v,host,at[0],h->kind == CVM_ALLOC ? NULL : in);
-    if (h->kind == CVM_ARC_FIRST || h->kind == CVM_ARC_SECOND) {
-        if (!v->excluded_arc) return CVM_HINT;
-        out[0].as.f.limb[0] = v->excluded_arc != (h->kind == CVM_ARC_FIRST ? 1 : 2);
-    } else if (h->kind == CVM_LE || h->kind == CVM_LE_ADDR) {
-        if (!cvm_le_addr(&out[0].as.f, ordered, ordered+1)) return CVM_HINT;
-    } else TRY(arithmetic(v,h->kind,in,out));
-    return cvm_hint_commit(v,at,out,n);
+    return cvm_hint_refused(h) ? CVM_HINT : cvm_hint_run(v,h,host);
 }

@@ -31,9 +31,11 @@ typedef struct {
 typedef struct { CvmAddr at; CvmValue value; } Seed;
 
 extern const Felt program_points[4]; /* two points on the curve */
+/* The host of programs without syscalls. */
+CvmError program_echo(void *context, Cvm *v, CvmAddr system);
 
 /* With syscalls the program may ask the frame of the library for storage,
- * events and execution info. Without them it runs on any host. */
+ * events and execution info. Without them it needs only program_echo. */
 void program_build(Program *p, Input *in, int syscalls);
 /* The same frame that cvm_worker_call sets up, for a plain VM. */
 Cvm *program_vm(const Program *p, const CvmProgram *image);
@@ -43,5 +45,7 @@ size_t program_seeds(const Program *p, Seed *out, CvmRegs *start, CvmAddr *stop)
 void program_start(const Program *p, Cvm *v);
 /* For the statistics: one program ran this far and ended so. */
 void program_count(size_t steps, CvmError end);
+/* The same for hints that ran. */
+void program_hints(const CvmHint *hints, size_t n);
 size_t program_next_segment(const Program *p);
 #endif

@@ -1,6 +1,6 @@
-# Fails when a change makes a call of the public benchmark need over 2% more
-# instructions than bench/public/baseline.json. Counts are steady on a shared
-# machine, times are not.
+# Fails when a change makes a call of the public benchmark, or a small loop, need
+# over 0.1% more instructions than bench/public/baseline.json. Counts are steady
+# on a shared machine, times are not.
 name: speed
 on:
   pull_request:

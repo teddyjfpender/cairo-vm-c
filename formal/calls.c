@@ -81,7 +81,7 @@ int main(void)
         entries[i].selector = num(i+1);
     }
     CHECK(!cvm_engine_create(CVM_ABI_VERSION,0,&engine));
-    CHECK(!cvm_class_compile(engine,words,n,ops,h,entries,k,&image));
+    CHECK(!cvm_class_compile(engine,words,n,ops,h,entries,k,&image,NULL));
     CHECK(!cvm_worker_create(engine,&limits,&worker));
     host.storage = storage;
     host.class_hash = class_hash;

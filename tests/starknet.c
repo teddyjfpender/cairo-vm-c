@@ -451,7 +451,7 @@ static CvmClass *read_class(const CvmEngine *e)
         CHECK(entries[i].count <= CVM_ENTRY_BUILTINS);
         for (j = 0; j < entries[i].count; ++j) entries[i].builtins[j] = (CvmBuiltin)integer();
     }
-    CHECK(!cvm_class_compile(e,code,words,hints,n,entries,m,&image));
+    CHECK(!cvm_class_compile(e,code,words,hints,n,entries,m,&image,NULL));
     return image;
 }
 

@@ -137,8 +137,8 @@ int LLVMFuzzerTestOneInput(const unsigned char *data, size_t size)
     static CvmProgram *program;
     static Entry list[KEYS];
     CvmHost host;
-    CvmExpr args[2];
-    CvmValue x, y;
+    CvmExpr args[3];
+    CvmValue x, y, before_it;
     CvmError e;
     Felt key;
     Input in;
@@ -198,18 +198,40 @@ int LLVMFuzzerTestOneInput(const unsigned char *data, size_t size)
         args[0] = pointer(FIRST+n,3*len[n]);
         args[1] = operand(number(key));
         PROMISE(!cvm_write(vm,at(FIRST+n,3*len[n]),number(key)),"a key is written");
-        PROMISE(!run(&host,CVM_DICT_INIT,args,2,0),"an access starts");
-        y = cvm_read(vm,at(FIRST+n,3*len[n]+1));
-        PROMISE(equal(&x,&y),"a read gives the last value");
+        if ((op & 12) == 12) { /* a read as before Cairo 1.0.0-rc0 */
+            PROMISE(!run(&host,CVM_DICT_READ,args,2,1),"any key can be read");
+            y = cvm_read(vm,at(1,top-1));
+            PROMISE(equal(&x,&y),"an old read gives the last value");
+            PROMISE(!cvm_write(vm,at(FIRST+n,3*len[n]+1),x) &&
+                    !cvm_write(vm,at(FIRST+n,3*len[n]+2),x),"the access is written");
+            ++len[n];
+            continue;
+        }
+        if (!(op & 8)) {
+            PROMISE(!run(&host,CVM_DICT_INIT,args,2,0),"an access starts");
+            y = cvm_read(vm,at(FIRST+n,3*len[n]+1));
+            PROMISE(equal(&x,&y),"a read gives the last value");
+        }
+        y = x;
         x = number(value(&in));
         if (op & 16) {
             x.kind = CVM_PTR;
             x.as.p = at(below(&in,8),byte(&in));
         }
         PROMISE(!cvm_write(vm,at(FIRST+n,3*len[n]+2),x),"a value is written");
-        args[0] = pointer(FIRST+n,3*++len[n]);
-        args[1] = operand(x);
-        e = run(&host,CVM_DICT_UPDATE,args,2,0);
+        if (op & 8) { /* a write of that time */
+            args[2] = operand(x);
+            e = run(&host,CVM_DICT_WRITE,args,3,0);
+            if (!e) {
+                before_it = cvm_read(vm,at(FIRST+n,3*len[n]+1));
+                PROMISE(equal(&y,&before_it),"an old write gives the value before it");
+            }
+            ++len[n];
+        } else {
+            args[0] = pointer(FIRST+n,3*++len[n]);
+            args[1] = operand(x);
+            e = run(&host,CVM_DICT_UPDATE,args,2,0);
+        }
         PROMISE(e == (i == KEYS ? CVM_LIMIT : CVM_OK),"an update fits the reservation");
         if (e) break;
         list[i].dict = n;
