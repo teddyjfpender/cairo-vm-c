@@ -41,7 +41,7 @@ the same is compared on samples, not proven.
 | [Trace.lean](Trace.lean) | Rows that a block writes into a buffer, in general | |
 | [Formulas.lean](Formulas.lean), [Shortcuts.lean](Shortcuts.lean) | Worked examples from today's C code | |
 | [Groups.lean](Groups.lean), [Class.lean](Class.lean) | The other shortcuts of the class loop, and all of them as one engine with rows | |
-| [Finish.lean](Finish.lean) | The end of a proof run: end step, padding, unused cells, final addresses | The sources in [proof-mode.md](https://github.com/teddyjfpender/cairo-vm-c/blob/main/docs/proof-mode.md), cairo-vm 4.0.0 |
+| [Finish.lean](Finish.lean) | The end of a proof run: end step, padding, unused cells, final addresses | [Padded proof traces](../../docs/programs.md#padded-proof-traces), cairo-vm 4.0.0 |
 | [Known.lean](Known.lean) | Published answers. They are the only test of the definitions themselves | RFC 7693, the tests of cairo-lang and cairo-vm |
 | [Oracle.lean](Oracle.lean) | The program | |
 

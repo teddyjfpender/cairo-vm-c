@@ -8,7 +8,7 @@ the last row that the STWO path takes. The padded path repeats this row until th
 number of steps is a power of two and every unused cell has a place. Both are
 prefixes of one endless run (`padded_run`, `unpadded_prefix`).
 
-Sources: docs/proof-mode.md names them. The unused cells and the room of the
+Sources: docs/programs.md, cairo-vm 4.0.0. The unused cells and the room of the
 layouts `plain` and `small` are counted as cairo-vm 4.0.0 counts them. That a
 prover accepts the result is not said here. -/
 namespace Spec.Finish
