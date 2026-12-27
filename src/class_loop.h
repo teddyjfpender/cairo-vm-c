@@ -105,12 +105,12 @@ static CvmError run_class(Cvm *v, const CvmHints *h, CvmHost *host,
         z = p->plan+pc;
         d = &z->insn;
         op = h->ops[pc];
-        /* A direct assertion tag excludes hints. Without generated
-         * code it can go straight to the usual deduction guards. */
-        if (op == CVM_EQUATION && !v->module) goto equation;
         if (op == OP_HINT) {
+            /* cvm_hints tags a PC only for a nonempty hint interval.
+             * Keep the last successful hint separate from fallback. */
+            i = h->bounds[pc];
             end = h->bounds[pc+1];
-            for (i = h->bounds[pc]; i < end; ++i) {
+            do {
                 if (simple_hint(v,h->hints+i,h->direct[i])) continue;
                 /* A syscall can observe the completed prefix. */
                 if (h->hints[i].kind == CVM_SYSCALL) *done = n;
@@ -124,9 +124,12 @@ static CvmError run_class(Cvm *v, const CvmHints *h, CvmHost *host,
                     err = CVM_HINT;
                     break;
                 }
-            }
+            } while (++i < end);
             if (err) break;
             op = z->kind;
+        } else if (op == CVM_EQUATION && !v->module) {
+            /* The direct assertion tag excludes hints. */
+            goto equation;
         }
         if (v->module) {
             if (!z->valid) { err = CVM_INSTRUCTION; break; }
