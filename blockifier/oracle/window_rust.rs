@@ -8,6 +8,12 @@
 #[path = "bridge/capture.rs"]
 mod capture;
 #[cfg(feature = "window-c")]
+#[path = "bridge/full.rs"]
+mod full;
+#[cfg(feature = "window-c")]
+#[path = "bridge/receipt_pair.rs"]
+mod receipt_pair;
+#[cfg(feature = "window-c")]
 #[path = "bridge/check.rs"]
 mod check;
 #[cfg(feature = "window-c")]
@@ -352,12 +358,12 @@ struct RustOutput {
     witness: Option<StateMaps>,
 }
 
-type Pool = Arc<WorkerPool<CachedState<Reader>>>;
+type Pool<R> = Arc<WorkerPool<CachedState<R>>>;
 
-fn execute(
-    pool: Option<&Pool>,
+fn execute<R: StateReader + Clone + Send + Sync + 'static>(
+    pool: Option<&Pool<R>>,
     config: &TransactionExecutorConfig,
-    parent: &Reader,
+    parent: &R,
     ctx: &BlockContext,
     old: &BlockHashAndNumber,
     txs: &[InvokeTransaction],
@@ -498,7 +504,15 @@ mod paired {
     ) -> [usize; 4] {
         assert_eq!(c, &reference, "C reads differ from serial Rust");
         assert_eq!(parallel.declared_contracts, reference.declared_contracts);
-        let counts = [
+        let counts = read_extras(parent, &reference, parallel);
+        // Normalize only the untimed comparison of finalization reads.
+        *parallel = reference;
+        counts
+    }
+
+    pub fn read_extras(parent: &Reader, reference: &StateMaps, parallel: &StateMaps) -> [usize; 4] {
+        assert_eq!(parallel.declared_contracts, reference.declared_contracts);
+        [
             extra(&reference.storage, &parallel.storage, |(a, k)| {
                 parent.get_storage_at(a, k)
             }),
@@ -513,11 +527,7 @@ mod paired {
                 &parallel.compiled_class_hashes,
                 |h| parent.get_compiled_class_hash(h),
             ),
-        ];
-        // Only the read maps are compared against serial output in this mode.
-        // All other fields still come from the timed parallel execution.
-        *parallel = reference;
-        counts
+        ]
     }
 
     pub fn compare(
@@ -558,9 +568,9 @@ mod paired {
     }
 
     pub struct Runner<'a> {
-        classes: node::Registry<'a>,
-        session: bf::Session<'a>,
-        workers: usize,
+        pub(super) classes: node::Registry<'a>,
+        pub(super) session: bf::Session<'a>,
+        pub(super) workers: usize,
     }
 
     impl<'a> Runner<'a> {
@@ -588,6 +598,7 @@ mod paired {
                 session: {
                     let mut session = bf::Session::new(engine).unwrap();
                     session.capture_execution_reads(init["capture"] == true);
+                    session.full_receipts(init["full_receipts"] == true);
                     session
                 },
             }
@@ -636,9 +647,9 @@ mod paired {
             compare(c.report, c.summary, r);
         }
 
-        pub fn execute(
+        pub fn execute<R: StateReader + Sync + Clone>(
             &mut self,
-            parent: &Reader,
+            parent: &R,
             ctx: &BlockContext,
             old: &BlockHashAndNumber,
             payload: &[Account],
@@ -662,6 +673,10 @@ mod paired {
 
 fn run() {
     let mut args: Vec<_> = std::env::args().skip(1).collect();
+    #[cfg(feature = "window-c")]
+    if args.first().map(String::as_str) == Some("--signed-full") {
+        return receipt_pair::signed::run(&args);
+    }
     let directory = if args.len() >= 2 && args[args.len() - 2] == "--capture-dir" {
         let path = std::path::PathBuf::from(args.pop().unwrap());
         args.pop();
@@ -695,7 +710,12 @@ fn run() {
     assert!((1..=64).contains(&rust_workers));
     let audit_reads = init["audit_reads"] == true;
     let capture = directory.is_some();
-    init["capture"] = capture.into();
+    let full = init["full_receipts"] == true;
+    if full {
+        assert!(workers > 0 && workers == rust_workers as usize);
+        assert!(rust_workers == 1 || audit_reads);
+    }
+    init["capture"] = (capture || full).into();
     assert!(!capture || (workers > 0 && (rust_workers == 1 || audit_reads)));
     assert!(!audit_reads || (workers > 0 && rust_workers > 1));
     let mut config = TransactionExecutorConfig::default();
@@ -739,6 +759,8 @@ fn run() {
             Vec::new()
         };
         let mut times = Vec::new();
+        #[allow(unused_mut)]
+        let mut full_samples = Vec::<Value>::new();
         let mut retries = 0;
         let mut speculative = Vec::<[usize; 4]>::new();
         let mut last = None;
@@ -747,6 +769,54 @@ fn run() {
         #[cfg(feature = "window-c")]
         let mut staged = None;
         for round in 0..rounds {
+            #[cfg(feature = "window-c")]
+            if full {
+                let anchor: capture::Anchor = serde_json::from_value(row["anchor"].clone()).unwrap();
+                let pair = receipt_pair::measure(
+                    runner.as_mut().unwrap(), pool.as_ref(), &config, &parent,
+                    &ctx, &old, &txs, &payload, anchor, (number + round) % 2 == 0,
+                );
+                let serial = audit_reads.then(|| execute(
+                    None, &Default::default(), &parent, &ctx, &old, &txs, true,
+                ));
+                let strict = serial.as_ref().unwrap_or(&pair.rust);
+                let extra = if audit_reads {
+                    assert_eq!(pair.c_capture.reads(), strict.witness.as_ref().unwrap());
+                    assert_eq!(pair.rust.infos, strict.infos);
+                    assert_eq!(pair.rust.hashes, strict.hashes);
+                    paired::read_extras(&parent, pair.c_capture.reads(), pair.rust_capture.reads())
+                } else {
+                    assert_eq!(pair.c_capture.reads(), pair.rust_capture.reads());
+                    [0; 4]
+                };
+                full_samples.push(pair.sample(extra));
+                times.push(pair.rust.ns);
+                c_times.push(pair.c_ns);
+                if round + 1 == rounds {
+                    // Independent archive checks consume the C-origin records.
+                    let receipts = pair.c_hashes.iter().zip(&pair.c_infos).map(receipt).collect();
+                    last = Some((receipts, leaves(pair.c.summary.state_diff.clone())));
+                }
+                if capture {
+                    let shadow = capture::Retained::retain(
+                        anchor, anchor, &pair.c, &parent, capture::Native {
+                            hashes: &strict.hashes, infos: &strict.infos,
+                            hydrated: strict.witness.as_ref().unwrap(), excluded: 0,
+                        },
+                    ).unwrap();
+                    staged = Some(pair.c_capture.checked(shadow));
+                }
+                let mut result = pair.rust;
+                if let Some(serial) = serial {
+                    speculative.push(paired::audit_reads(
+                        &parent, serial.summary.initial_reads, &pair.c.summary.initial_reads,
+                        &mut result.summary.initial_reads,
+                    ));
+                }
+                retries = pair.c.report.stats.retries;
+                paired::compare(pair.c.report, pair.c.summary, result);
+                continue;
+            }
             let rust = || {
                 execute(
                     pool.as_ref(),
@@ -844,7 +914,7 @@ fn run() {
         let c_times: Vec<u64> = Vec::new();
         println!(
             "{}",
-            json!({"number":number,"receipts":receipts,"diff":diff,"ns":times,
+            json!({"number":number,"receipts":receipts,"diff":diff,"ns":times,"full_samples":full_samples,
                             "workers":rust_workers,"speculative":speculative,"migration_checked":row["check_migration"] == true,"retries":retries,"c_ns":c_times,"c_workers":workers,"chained_os":chained})
         );
         #[cfg(feature = "window-c")]

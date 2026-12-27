@@ -51,6 +51,7 @@ def main():
     classes = [folders["signed"] / f"{name}.casm.json" for name in ("account", "token")]
     run(programs["bridge"], *classes, "--signed", 32, 1, stdout=subprocess.DEVNULL)
     print("Signed payloads through the Rust adapter matched Blockifier")
+    run(programs["window_rust"], "--signed-full", *classes, 128, 5)
     result = subprocess.run([programs["bridge"], "--trees", folders["trees"], str(args.trees), str(args.seed)],
                             text=True, stdout=subprocess.PIPE)
     lines = result.stdout.splitlines()

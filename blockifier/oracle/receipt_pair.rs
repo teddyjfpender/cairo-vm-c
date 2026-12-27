@@ -1,0 +1,161 @@
+//! Both clocks end at a private PVEXCAP1 buffer. No cross-engine inputs.
+use super::*;
+use capture::{Anchor, Probe};
+
+pub struct Pair {
+    pub rust: RustOutput,
+    pub c: node::Output,
+    pub c_ns: u64,
+    pub c_hashes: Vec<TransactionHash>,
+    pub c_infos: Vec<TransactionExecutionInfo>,
+    pub c_capture: Probe,
+    pub rust_capture: Probe,
+    rust_first: bool,
+}
+
+impl Pair {
+    pub fn sample(&self, extra: [usize; 4]) -> Value {
+        let arm = |ns: u64, p: &Probe| json!({
+            "execution_witness_ns": ns, "retain_ns": p.retain_ns, "encode_ns": p.encode_ns,
+            "total_ns": ns + p.retain_ns + p.encode_ns, "bytes": p.bytes.len(),
+        });
+        json!({
+            "rust_first": self.rust_first, "transactions": self.c_infos.len(),
+            "paid_reverts": self.c.report.reverts.len(),
+            "additional_rust_capture_reads": extra,
+            "c": arm(self.c_ns, &self.c_capture), "rust": arm(self.rust.ns, &self.rust_capture),
+        })
+    }
+}
+
+pub fn measure<R: StateReader + Clone + Send + Sync + 'static>(
+    runner: &mut paired::Runner<'_>,
+    pool: Option<&Pool<R>>,
+    config: &TransactionExecutorConfig,
+    parent: &R,
+    ctx: &BlockContext,
+    old: &BlockHashAndNumber,
+    txs: &[InvokeTransaction],
+    payload: &[Account],
+    anchor: Anchor,
+    rust_first: bool,
+) -> Pair {
+    assert_eq!(anchor.block_number, ctx.block_info().block_number.0);
+    assert_eq!(txs.len(), payload.len());
+    let rust = || {
+        let mut out = execute(pool, config, parent, ctx, old, txs, true);
+        let probe = Probe::measure(anchor, &out.hashes, &out.infos, out.witness.take().unwrap());
+        (out, probe)
+    };
+    let mut c = || {
+        let start = Instant::now();
+        let (_, out) = runner.execute(parent, ctx, old, payload);
+        let (hashes, infos) = full::records(&out.report.candidate, ctx);
+        let reads = out.capture_reads(parent).unwrap();
+        let ns = start.elapsed().as_nanos() as u64;
+        let probe = Probe::measure(anchor, &hashes, &infos, reads);
+        (out, hashes, infos, ns, probe)
+    };
+    let ((mut rust, rust_capture), (c, c_hashes, c_infos, c_ns, c_capture)) = if rust_first {
+        (rust(), c())
+    } else {
+        let first = c();
+        (rust(), first)
+    };
+    // All validation is outside the two measured arms, on every round.
+    assert_eq!(c_hashes.len(), txs.len());
+    assert_eq!(c_hashes, rust.hashes);
+    assert_eq!(c_infos.len(), rust.infos.len());
+    c.check_native(&rust.hashes, &rust.infos).unwrap();
+    for (i, (mine, theirs)) in c_infos.iter().zip(&rust.infos).enumerate() {
+        assert_eq!(mine, theirs, "full receipt at height {}, index {i}", anchor.block_number);
+    }
+    rust_capture.verify(anchor, &rust.hashes, &rust.infos);
+    c_capture.verify(anchor, &c_hashes, &c_infos);
+    rust.witness = Some(rust_capture.reads().clone());
+    Pair { rust, c, c_hashes, c_infos, c_ns, c_capture, rust_capture, rust_first }
+}
+
+#[allow(dead_code)]
+pub mod signed {
+    include!("../../main.rs");
+    use super::{measure, paired, Anchor};
+    use crate::node::Registry;
+    use blockifier_c as bf;
+    use starknet_api::{
+        block::{BlockHash, BlockHashAndNumber},
+        contract_class::compiled_class_hash::{HashVersion, HashableCompiledClass},
+        state::StorageKey,
+        transaction::fields::TransactionSignature,
+    };
+    use starknet_crypto::{get_public_key, rfc6979_generate_k, sign};
+    include!("payment.rs");
+
+    pub fn run(args: &[String]) {
+        assert!(args.len() == 5 || (args.len() == 6 && args[5] == "--chained-os"));
+        let count = args[3].parse::<usize>().unwrap();
+        let rounds = args[4].parse::<usize>().unwrap();
+        assert!((4..=128).contains(&count) && (1..=1000).contains(&rounds));
+        assert!(env::var_os("BF_TEST_UNDEPLOYED").is_none());
+        let pricing = if args.len() == 6 { bf::Pricing::Chained } else { bf::Pricing::Public };
+        let engine = bf::Engine::new().unwrap();
+        let mut classes = Registry::new(&engine, pricing);
+        let mut parent = initial_state(&args[1], &args[2], None);
+        for (hash, i, minor) in [(0x1111u64, 1, 10), (0x2222, 2, 7)] {
+            let h = ClassHash(Felt::from(hash));
+            let text = fs::read_to_string(&args[i]).unwrap();
+            let class = CompiledClassV1::try_from_json_string(
+                &text, SierraVersion::new(1, minor, 0),
+            ).unwrap();
+            let digest = class.hash(&HashVersion::V2);
+            parent.compiled_hashes.insert(h, digest);
+            parent.class_hash_to_class.insert(h, RunnableCompiledClass::V1(class));
+            classes.insert_verified(h, digest, [1, minor, 0], &serde_json::from_str(&text).unwrap()).unwrap();
+        }
+        let key = Felt::from(0x123456789abcdefu64);
+        let slot = StorageKey::try_from(selector_from_name("public_key").0).unwrap();
+        parent.storage_view.insert((SENDER.into(), slot), get_public_key(&key));
+        let mut ctx = context(ChainId::Mainnet);
+        ctx.bouncer_config = BouncerConfig::default();
+        let payload: Vec<_> = (0..count)
+            .map(|i| make_tx(i, &ChainId::Mainnet, Some(key))).collect();
+        let txs: Vec<_> = payload.iter().map(|a| {
+            let Account::Invoke(tx) = a else { unreachable!() };
+            tx.tx.clone()
+        }).collect();
+        let old = BlockHashAndNumber { number: BlockNumber(9990), hash: BlockHash(Felt::ONE) };
+        // Synthetic framing only. This fixture cannot publish an archive capture.
+        let anchor = Anchor {
+            block_number: 10000, block_hash: Felt::from(11u64), state_root: Felt::from(12u64),
+            parent_hash: Felt::from(13u64), parent_state_root: Felt::from(14u64),
+        };
+        let mut session = bf::Session::new(&engine).unwrap();
+        session.full_receipts(true);
+        session.capture_execution_reads(true);
+        let mut runner = paired::Runner { classes, session, workers: 1 };
+        for i in 0..=rounds {
+            let mut pair = measure(
+                &mut runner, None, &Default::default(), &parent, &ctx, &old,
+                &txs, &payload, anchor, i % 2 == 1,
+            );
+            assert_eq!(pair.c_capture.reads(), pair.rust_capture.reads());
+            for (n, info) in pair.c_infos.iter().enumerate() {
+                assert_eq!(info.is_reverted(), n % 4 == 3);
+            }
+            let sample = pair.sample([0; 4]);
+            if i == 0 {
+                // Negative controls exercise fields the compact guard cannot see.
+                let validation = pair.c_infos[0].validate_call_info.as_mut().unwrap();
+                validation.storage_access_tracker.storage_read_values.push(Felt::ZERO);
+                assert_ne!(pair.c_infos[0], pair.rust.infos[0]);
+                let transfer = pair.c_infos[1].fee_transfer_call_info.as_mut().unwrap();
+                transfer.syscalls_usage.clear();
+                assert_ne!(pair.c_infos[1], pair.rust.infos[1]);
+            }
+            paired::compare(pair.c.report, pair.c.summary, pair.rust);
+            if i != 0 {
+                println!("{sample}");
+            }
+        }
+    }
+}

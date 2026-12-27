@@ -197,6 +197,66 @@ impl Bound {
     }
 }
 
+// In-memory benchmark only. Neither the unverified anchor nor these bytes
+// can authorize publication. The regular owner and shadow checks still gate
+// any detached capture. Both arms pay retain_borrowed's JSON copy and encode.
+#[cfg(feature = "window-c")]
+pub(crate) struct Probe {
+    copy: Bound,
+    pub bytes: Vec<u8>,
+    pub retain_ns: u64,
+    pub encode_ns: u64,
+}
+
+#[cfg(feature = "window-c")]
+impl Probe {
+    pub fn measure(
+        anchor: Anchor,
+        hashes: &[TransactionHash],
+        infos: &[TransactionExecutionInfo],
+        initial_reads: StateMaps,
+    ) -> Self {
+        let clock = std::time::Instant::now();
+        assert_eq!(hashes.len(), infos.len());
+        assert_ne!(anchor.block_number, 0);
+        let transactions = hashes.iter().zip(infos).map(|(hash, info)| {
+            let bytes = serde_json::to_vec(info).unwrap();
+            (hash.0, serde_json::from_slice(&bytes).unwrap())
+        }).collect();
+        let copy = Bound(Body { schema: SCHEMA.into(), anchor, transactions, initial_reads });
+        let retain_ns = clock.elapsed().as_nanos() as u64;
+        let bytes = copy.encode().unwrap();
+        let encode_ns = clock.elapsed().as_nanos() as u64 - retain_ns;
+        Self { copy, bytes, retain_ns, encode_ns }
+    }
+
+    pub fn reads(&self) -> &StateMaps {
+        &self.copy.0.initial_reads
+    }
+
+    // Decode and verify after both timers. Randomized map order means that
+    // equality of the wire bytes is neither required nor sufficient.
+    pub fn verify(&self, anchor: Anchor, hashes: &[TransactionHash], infos: &[TransactionExecutionInfo]) {
+        self.copy.check(&self.bytes).unwrap();
+        let body = &self.copy.0;
+        assert_eq!(body.schema, SCHEMA);
+        assert_eq!(body.anchor, anchor);
+        assert_eq!(body.transactions.len(), infos.len());
+        assert_eq!(body.transactions.len(), hashes.len());
+        for (i, (hash, info)) in body.transactions.iter().enumerate() {
+            assert_eq!(*hash, hashes[i].0);
+            assert_eq!(info, &infos[i], "lossy capture at transaction {i}");
+        }
+    }
+
+    // Only an independently staged, matching shadow result can release
+    // this C-origin body to the existing verified-anchor handshake.
+    pub fn checked(self, shadow: Retained<Anchor>) -> Retained<Anchor> {
+        assert_eq!(self.copy.0, shadow.body);
+        Retained { identity: shadow.identity, body: self.copy.0 }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -59,7 +59,8 @@ def main():
     bridge = build / "src/bin/bridge"
     if args.bridge:
         bridge.mkdir(exist_ok=True, parents=True)
-        for module in (HERE / "check.rs", HERE / "trees.rs", HERE.parent / "rust/node.rs",
+        for module in (HERE / "check.rs", HERE / "trees.rs", HERE / "payment.rs",
+                       HERE / "receipt_pair.rs", HERE.parent / "rust/full.rs", HERE.parent / "rust/node.rs",
                        HERE.parent / "rust/capture.rs", HERE.parent / "rust/starknet.rs"):
             shutil.copyfile(module, bridge / module.name)
         binding = HERE.parent / "rust"
