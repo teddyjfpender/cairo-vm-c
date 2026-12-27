@@ -130,6 +130,56 @@ static void chunk(U cv[8], const Byte *in, size_t len, size_t index, U root)
 #endif
 typedef U Vector __attribute__((vector_size(4*LANES)));
 
+/* Each row begins as LANES adjacent words from one chunk. Interleave
+ * rows in pairs, then in fours inside 128-bit groups. Shuffle those
+ * groups twice on AVX-512 or once on AVX2 to collect one word index
+ * across all chunks. Byte loads and stores never assume alignment. */
+#define MERGE(a,b,lo,hi) do { t = lo(a,b); b = hi(a,b); a = t; } while (0)
+#define JOIN __builtin_shufflevector
+#if LANES == 16
+#define L1(a,b) JOIN(a,b,0,16,1,17,4,20,5,21,8,24,9,25,12,28,13,29)
+#define H1(a,b) JOIN(a,b,2,18,3,19,6,22,7,23,10,26,11,27,14,30,15,31)
+#define L2(a,b) JOIN(a,b,0,1,16,17,4,5,20,21,8,9,24,25,12,13,28,29)
+#define H2(a,b) JOIN(a,b,2,3,18,19,6,7,22,23,10,11,26,27,14,15,30,31)
+#define L4(a,b) JOIN(a,b,0,1,2,3,8,9,10,11,16,17,18,19,24,25,26,27)
+#define H4(a,b) JOIN(a,b,4,5,6,7,12,13,14,15,20,21,22,23,28,29,30,31)
+#elif LANES == 8
+#define L1(a,b) JOIN(a,b,0,8,1,9,4,12,5,13)
+#define H1(a,b) JOIN(a,b,2,10,3,11,6,14,7,15)
+#define L2(a,b) JOIN(a,b,0,1,8,9,4,5,12,13)
+#define H2(a,b) JOIN(a,b,2,3,10,11,6,7,14,15)
+#define L4(a,b) JOIN(a,b,0,1,2,3,8,9,10,11)
+#define H4(a,b) JOIN(a,b,4,5,6,7,12,13,14,15)
+#else
+#define L1(a,b) JOIN(a,b,0,4,1,5)
+#define H1(a,b) JOIN(a,b,2,6,3,7)
+#define L2(a,b) JOIN(a,b,0,1,4,5)
+#define H2(a,b) JOIN(a,b,2,3,6,7)
+#endif
+
+static void columns(Vector *x)
+{
+    Vector t;
+    int i;
+    for (i = 0; i < LANES; i += 4) {
+        MERGE(x[i],x[i+1],L1,H1);
+        MERGE(x[i+2],x[i+3],L1,H1);
+        MERGE(x[i],x[i+2],L2,H2);
+        MERGE(x[i+1],x[i+3],L2,H2);
+        t = x[i+1]; x[i+1] = x[i+2]; x[i+2] = t;
+    }
+#if LANES >= 8
+    for (i = 0; i < LANES; ++i) if (!(i & 4)) {
+        MERGE(x[i],x[i+4],L4,H4);
+    }
+#endif
+#if LANES == 16
+    for (i = 0; i < 8; ++i) {
+        MERGE(x[i],x[i+8],L4,H4);
+    }
+#endif
+}
+
 /* Independent complete chunks, one per lane. Do not narrow the chunk
  * counter before adding the lane, even when it crosses a 32-bit boundary. */
 static void parallel(U out[LANES][8], const Byte *in, size_t index)
@@ -146,8 +196,10 @@ static void parallel(U out[LANES][8], const Byte *in, size_t index)
     for (offset = 0; offset < CHUNK; offset += 64) {
         for (i = 0; i < LANES; ++i) {
             load(block,in+CHUNK*i+offset,64);
-            for (j = 0; j < 16; ++j) M[j][i] = block[j];
+            for (j = 0; j < 16; j += LANES)
+                memcpy(M+j+i,block+j,sizeof(Vector));
         }
+        for (j = 0; j < 16; j += LANES) columns(M+j);
         flags = offset == 0 ? START : offset == CHUNK-64 ? END : 0;
         COMPRESS(Vector,low,high,64,flags);
     }
@@ -188,9 +240,16 @@ void cvm_blake3(Byte out[32], const Byte *in, size_t len)
 #endif
     depth = index = 0;
 #ifdef LANES
-    while (len > CHUNK*LANES) {
+    while (len >= CHUNK*LANES) {
         parallel(group,in,index);
-        for (i = 0; i < LANES; ++i) push(stack,&depth,group[i],++index);
+        for (i = 0; i < LANES-1; ++i) push(stack,&depth,group[i],++index);
+        /* A full final group contains at least two chunks. Its ROOT
+         * belongs to a parent, so keep just the last CV for the fold. */
+        if (len == CHUNK*LANES) {
+            memcpy(cv,group[LANES-1],sizeof cv);
+            goto finish;
+        }
+        push(stack,&depth,group[LANES-1],++index);
         in += CHUNK*LANES;
         len -= CHUNK*LANES;
     }
@@ -202,6 +261,9 @@ void cvm_blake3(Byte out[32], const Byte *in, size_t len)
         len -= CHUNK;
     }
     chunk(cv,in,len,index,depth ? 0 : ROOT);
+#ifdef LANES
+finish:
+#endif
     while (depth) {
         --depth;
         parent(cv,stack[depth],depth ? 0 : ROOT);
