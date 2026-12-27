@@ -2,7 +2,7 @@
 #define CVM_CLASS_LOOP_H
 /* The loop that runs a compiled class. Two files compile it: cpu.c passes no
  * rows and gets a loop without any test for them, touch.c passes rows and
- * either records every step or directly accounts for stack-only steps.
+ * either records every step or directly accounts for guarded steps.
  * In metering mode marks points at the first stack byte. At the start
  * of each iteration n steps have committed, omit of them have already
  * been marked, and rows[0..n-omit) remains for cvm_touch_rows. The next
@@ -11,6 +11,7 @@
 #include "copy_limit.h"
 #include "internal.h"
 #include "quick.h"
+#include "touch.h"
 
 /* The plan proves that every step reads the same op0 slot and targets
  * the next offset. The non-stack segment is disjoint from every
@@ -18,13 +19,13 @@
  * The hint at entry has already run. */
 static size_t indirect_run(Cvm *v, const Plan *plan, size_t budget,
                            const CvmAddr *stop, const CvmHints *h,
-                           CvmRegs *rows)
+                           CvmRegs *rows, unsigned char *marks, CvmTouch *touch)
 {
     const CvmInsn *d;
     CvmValue *x;
     CvmAddr a;
     Segment *s, *t;
-    size_t ap, fp, pc, i, j, n;
+    size_t ap, fp, pc, i, j, n, pointer;
     int range, load;
     CvmValue *cells;
     ap = v->r.ap;
@@ -34,6 +35,7 @@ static size_t indirect_run(Cvm *v, const Plan *plan, size_t budget,
     d = &plan->insn;
     i = (d->op0_fp ? fp : ap) + (size_t)d->op0;
     if (i >= s->used || s->data[i].kind != CVM_PTR) return 0;
+    pointer = i;
     a = s->data[i].as.p;
     if (a.seg < 2 || (size_t)a.seg >= v->count || a.off > ULONG_MAX/2) return 0;
     t = v->segments+a.seg;
@@ -85,7 +87,8 @@ static size_t indirect_run(Cvm *v, const Plan *plan, size_t budget,
             } else if (!x->kind) break;
             cells[i] = *x;
         }
-        if (rows && i) {
+        if (marks) marks[j] = 1;
+        else if (rows && i) {
             rows[i] = v->r;
             rows[i].pc.off = pc+i;
             rows[i].ap = ap;
@@ -93,6 +96,13 @@ static size_t indirect_run(Cvm *v, const Plan *plan, size_t budget,
         ap += d->ap == 2;
     }
     if (!load) t->used += i;
+    if (marks && i) {
+        /* The run reads one pointer and a contiguous, bounded interval
+         * outside the stack. Never count an uncommitted suffix. */
+        marks[pointer] = 1;
+        if (!t->builtin) for (j = 0; j < i; ++j, ++a.off)
+            cvm_touch_cell(v,touch,a);
+    }
     v->r.pc.off += i;
     v->r.ap = ap;
     return i;
@@ -168,7 +178,7 @@ __attribute__((always_inline)) __inline__
 #endif
 static CvmError run_class(Cvm *v, const CvmHints *h, CvmHost *host,
                           size_t budget, const CvmAddr *stop, size_t *done,
-                          CvmRegs *rows, unsigned char *marks, size_t *skipped)
+                          CvmRegs *rows, unsigned char *marks, size_t *skipped, CvmTouch *touch)
 {
     const CvmProgram *p;
     const Plan *z;
@@ -420,18 +430,45 @@ static CvmError run_class(Cvm *v, const CvmHints *h, CvmHost *host,
             break;
         case CVM_INDIRECT:
             if (z->argument) {
-                i = indirect_run(v,z,budget-n,stop,h,rows ? rows+(n-omit) : NULL);
+                i = indirect_run(v,z,budget-n,stop,h,rows ? rows+(n-omit) : NULL,marks,touch);
                 if (i) {
+                    if (marks) omit += i;
                     n += i-1;
                     continue;
                 }
             }
-            if (cvm_indirect(v,d)) continue;
+            if (cvm_indirect(v,d)) {
+                if (marks) {
+                    CvmAddr a;
+                    i = (d->op0_fp ? fp : ap)+(size_t)d->op0;
+                    /* cvm_indirect has established both stack coordinates.
+                     * Its pointer input was assigned and cannot change. */
+                    marks[i] = 1;
+                    marks[(d->dst_fp ? fp : ap)+(size_t)d->dst] = 1;
+                    a = mem[i].as.p;
+                    a.off += (size_t)d->op1;
+                    cvm_touch_cell(v,touch,a);
+                    ++omit;
+                }
+                continue;
+            }
             break;
         case CVM_EQUATION:
         case CVM_APPEND:
 equation:
-            if (cvm_equation_with(v,d,&divisors)) continue;
+            if (cvm_equation_with(v,d,&divisors)) {
+                if (marks) {
+                    /* Use the entry AP even if this step filled its
+                     * missing operand there before advancing it. */
+                    const CvmRegs *r = rows+(n-omit);
+                    marks[(d->op0_fp ? r->fp : r->ap)+(size_t)d->op0] = 1;
+                    marks[(d->dst_fp ? r->fp : r->ap)+(size_t)d->dst] = 1;
+                    if (d->source != 1)
+                        marks[(d->source == 2 ? r->fp : r->ap)+(size_t)d->op1] = 1;
+                    ++omit;
+                }
+                continue;
+            }
             break;
         default:
             if (!z->valid) err = CVM_INSTRUCTION;

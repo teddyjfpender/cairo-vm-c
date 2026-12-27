@@ -27,7 +27,7 @@ CvmError cvm_observe_hinted(Cvm *v, const CvmHints *h, CvmHost *host,
     *done = 0;
     if (!h || h->program != v->program) return CVM_IDENTITY;
     if (!rows || !host || v->module || v->assigned_only) return CVM_HINT;
-    return run_class(v,h,host,budget,stop,done,rows,NULL,NULL);
+    return run_class(v,h,host,budget,stop,done,rows,NULL,NULL,NULL);
 }
 
 CvmError cvm_meter_hinted(Cvm *v, const CvmHints *h, CvmHost *host,
@@ -40,11 +40,11 @@ CvmError cvm_meter_hinted(Cvm *v, const CvmHints *h, CvmHost *host,
     if (!h || h->program != v->program) return CVM_IDENTITY;
     if (!rows || !host || v->module || v->assigned_only) return CVM_HINT;
     marks = touch->seen + cvm_cells_before(v,v->segments+1);
-    return run_class(v,h,host,budget,stop,done,rows,marks,skipped);
+    return run_class(v,h,host,budget,stop,done,rows,marks,skipped,touch);
 }
 
 /* Segment zero is touched as a whole and builtin segments do not count. */
-static void mark(const Cvm *v, CvmTouch *t, CvmAddr a)
+void cvm_touch_cell(const Cvm *v, CvmTouch *t, CvmAddr a)
 {
     const Segment *s;
     unsigned char *seen;
@@ -85,7 +85,7 @@ CvmError cvm_touch_rows(const Cvm *v, CvmTouch *t, const CvmRegs *rows, size_t n
             if (x.kind != CVM_FELT ||
                 !cvm_decode(&other,x.as.f.limb[0],x.as.f.limb[1])) return CVM_INSTRUCTION;
             d = &other;
-            mark(v,t,a);
+            cvm_touch_cell(v,t,a);
         }
         /* Both register selectors are single bits from cvm_decode. */
         base[0] = rows->ap;
@@ -101,7 +101,7 @@ CvmError cvm_touch_rows(const Cvm *v, CvmTouch *t, const CvmRegs *rows, size_t n
                 a = s->data[op0].as.p;
             }
             a.off += (size_t)d->op1;
-            if (a.seg) mark(v,t,a);
+            if (a.seg) cvm_touch_cell(v,t,a);
         }
         if (d->ext == 1 || d->ext == 2) {
             /* Blake writes eight words where [ap] points. */
@@ -109,7 +109,7 @@ CvmError cvm_touch_rows(const Cvm *v, CvmTouch *t, const CvmRegs *rows, size_t n
             a.off = rows->ap;
             x = cvm_read(v,a);
             if (x.kind != CVM_PTR) return CVM_OPERAND;
-            for (k = 0; k < 8; ++k, ++x.as.p.off) mark(v,t,x.as.p);
+            for (k = 0; k < 8; ++k, ++x.as.p.off) cvm_touch_cell(v,t,x.as.p);
         }
     }
     return CVM_OK;
@@ -123,7 +123,7 @@ CvmWord cvm_touch_holes(const Cvm *v, CvmTouch *t, size_t args)
     size_t i, touched;
     unsigned char *stack;
     a.seg = 1;
-    for (a.off = 0; a.off < args; ++a.off) mark(v,t,a);
+    for (a.off = 0; a.off < args; ++a.off) cvm_touch_cell(v,t,a);
     /* Include stack cells reached through pointers and entry arguments
      * in the same union. As for every other segment, a completely
      * untouched stack contributes no holes. */

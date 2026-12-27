@@ -18,7 +18,10 @@ typedef struct {
 size_t cvm_cells_before(const Cvm *v, const Segment *s);
 #endif
 
-/* In untraced workers mark successful stack-only steps as they execute.
+/* Mark a checked indirect target. Builtins and program cells do not add holes. */
+void cvm_touch_cell(const Cvm *v, CvmTouch *t, CvmAddr a);
+
+/* In untraced workers mark successful guarded steps as they execute.
  * The remaining *done - *skipped register rows are in original order. */
 CvmError cvm_meter_hinted(Cvm *v, const CvmHints *h, CvmHost *host,
                           size_t budget, const CvmAddr *stop, CvmRegs *rows,

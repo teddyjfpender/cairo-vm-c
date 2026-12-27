@@ -226,9 +226,10 @@ FAULTS["src/copy_limit.h"] = {
 }
 FAULTS["src/class_loop.h"] = {
     "a comparison branch forgets its predicate":
-        ("marks[(d->dst_fp ? r->fp : r->ap)+(size_t)d->dst] = 1;", ""),
+        ("marks[r->fp-1] = 1;\n                    marks[(d->dst_fp ? r->fp : r->ap)+(size_t)d->dst] = 1;",
+         "marks[r->fp-1] = 1;"),
     "a successful arithmetic append forgets its input":
-        ("marks[i] = 1;", ""),
+        ("marks[i] = 1;\n                        if (d->source != 1)", "if (d->source != 1)"),
     "a committed copy range is one slot short":
         ("memset(marks+ap,1,i);", "memset(marks+ap,1,i-1);"),
     "copies that run together leave no registers behind":

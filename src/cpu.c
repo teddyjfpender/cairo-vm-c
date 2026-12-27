@@ -268,7 +268,7 @@ static CvmError drive(Cvm *v, size_t budget, const CvmAddr *stop,
             n = v->module ? v->module->dispatch(v,
                     trace ? 1 : budget-completed,stop,h) : 0;
             if (!n && !trace && plan->kind == CVM_INDIRECT && plan->argument)
-                n = indirect_run(v,plan,budget-completed,stop,h,NULL);
+                n = indirect_run(v,plan,budget-completed,stop,h,NULL,NULL,NULL);
             if (!n && plan->kind == CVM_APPEND) {
                 n = budget - completed;
                 if (n > plan->argument) n = plan->argument;
@@ -311,6 +311,6 @@ CvmError cvm_run_hinted(Cvm *v, const CvmHints *h, CvmHost *host,
     *done = 0;
     if (!h || h->program != v->program) return CVM_IDENTITY;
     if (fast && !trace && !v->assigned_only && host)
-        return run_class(v,h,host,budget,stop,done,NULL,NULL,NULL);
+        return run_class(v,h,host,budget,stop,done,NULL,NULL,NULL,NULL);
     return drive(v,budget,stop,trace,done,fast,h,host);
 }

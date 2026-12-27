@@ -153,7 +153,7 @@ void fast_ranges(void)
     v.r.pc.off = 4;
     v.r.ap = 8;
     want = !below ? 0 : small(&q) ? 2 : 1;
-    n = indirect_run(&v, &plan[4], 9, &stop, table, NULL);
+    n = indirect_run(&v, &plan[4], 9, &stop, table, NULL, NULL, NULL);
     CHECK(n == want && at(4+n,8+n,1+n), "PCs 4 and 5 publish the maximal RC prefix");
     CHECK(same_cell(&rc[0],&r) && (n ? same_cell(&rc[1],&frame[6]) : !rc[1].kind) &&
           (n == 2 ? same_cell(&rc[2],&q) : !rc[2].kind), "exact grouped range cells");
