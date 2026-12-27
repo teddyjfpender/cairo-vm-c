@@ -97,8 +97,8 @@ REFUSED = [
     Plant("fuzz", "a read past the end of a segment",
           [("src/store.c", "    if (a.off >= s->used) return &empty;", "    if (a.off >= s->used && a.off < s->cap) return &empty;")],
           "the C VM failed"),
-    Plant("fuzz", "cairo-vm refuses a value that this VM takes",
-          [("src/builtin.c", "    if (kind == CVM_RANGE128 || kind == CVM_RANGE96) {", "    if (kind == CVM_RANGE96) {")],
+    Plant("fuzz", "a hint proposes other values than cairo-vm",
+          [("src/hints.c", "h->kind == CVM_SPLIT && cmp(&out[0].as.f,in+2) > 0", "h->kind == CVM_SPLIT && cmp(&out[0].as.f,in+2) < 0")],
           "the two VMs differ"),
     # Stage 5
     Plant("budgets", "a table that doubles", [("src/curve.c", TWICE, TWICE[:-1] + "2")], "the read-only tables take"),
