@@ -76,4 +76,12 @@ refused(bad, "missing or ambiguous")
 bad = deepcopy(good)
 bad["program"]["prime"] = "0x7"
 refused(bad, "wrong prime")
+# The places of error messages, which revert_text must know.
+bad = deepcopy(good)
+bad["program"]["attributes"] = [
+    {"name": "error_message", "start_pc": 3, "end_pc": 9, "value": "words", "flow_tracking_data": None},
+    {"name": "other", "start_pc": 4, "end_pc": 5, "value": "words"}]
+assert legacy.lower(bad)[-1] == [(3, 9)]
+bad["program"]["attributes"] = None
+assert legacy.lower(bad)[-1] == legacy.lower(good)[-1] == []
 print(f"Cairo 0 loader: {len(classes)} classes, {constants} constants, unknown hints and references refused")

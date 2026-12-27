@@ -79,6 +79,12 @@ struct CvmModule {
                        const CvmHints *hints);
 };
 
+/* What the Cairo 0 hint gave for a key and its message. good: they were checked. */
+typedef struct {
+    CvmSignature signature;
+    int given, good;
+} SignedPair;
+
 typedef struct CvmDictScope CvmDictScope;
 typedef struct { CvmAddr addr; size_t used; } CvmUndo;
 
@@ -131,6 +137,12 @@ struct Cvm {
     /* Points on demand for RandomEcPoint, instead of the array above. */
     int (*draw)(void *context, Felt xy[2]);
     void *draw_context;
+    /* A Cairo 0 call checks a signature when the second cell of its pair is
+     * written, see cvm_signed. Otherwise cvm_validate checks them all. */
+    int sign_at_write;
+    SignedPair *pairs_signed;   /* of the only ECDSA segment, by instance */
+    size_t signed_count;
+    int hint_failed;            /* the last error came from a hint, not from its instruction */
     size_t blakes;              /* Blake2s instructions since the last reset */
     /* What was full at the last CVM_LIMIT: the segment, or one of the names
      * below. A pointer, because checks see a const machine. */
@@ -194,6 +206,7 @@ CvmError cvm_hint_commit(Cvm *v, const CvmAddr *at, const CvmValue *out, int n);
 int cvm_cached_poseidon(CvmCache *cache, Felt out[3], const Felt in[3]);
 int cvm_hash_pair(const Cvm *v, Felt *out, const Felt in[2]);
 CvmError cvm_validate_value(CvmBuiltin kind, const CvmValue *x);
+CvmError cvm_signed(const Cvm *v, CvmAddr a, const CvmValue *x);
 /* Cells of one instance. */
 size_t cvm_builtin_width(CvmBuiltin kind);
 void cvm_prepare(CvmProgram *p);

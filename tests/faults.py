@@ -44,6 +44,8 @@ FAULTS = {
         "unknown flags of a class are accepted":
             ("return code->shown & ~(CVM_SHOW_VERSION_1 | CVM_SHOW_TWO_BOUNDS) ?", "return 0 ?"),
         "an address of zero is accepted": ("if (cvm_zero(&r->contract) || ", "if ("),
+        "a Cairo 0 class is metered by gas":
+            ("if (code->image->legacy && code->metering != CVM_BY_STEPS)", "if (0)"),
         "no mode means execute": ("if (r->mode != CVM_EXECUTE && ", "if (r->mode && r->mode != CVM_EXECUTE && "),
     },
     "src/info.h": {
@@ -56,6 +58,7 @@ FAULTS = {
         "a span is one cell short":
             ("(void)put_felt(s->cells+s->end++,data+i);\n    return put_pointer(x,s,s->end);",
              "(void)put_felt(s->cells+s->end++,data+i);\n    return put_pointer(x,s,s->end-(n != 0));"),
+        "a default view may have a hash": ("cvm_zero(&t->hash) && ", ""),
         "an empty list is shown as zeros":
             ("x = tx->bounds ? put_list(x,&s,tx->f,tx->n)", "x = tx->n ? put_list(x,&s,tx->f,tx->n)"),
         "an old transaction gets pointers":
@@ -114,6 +117,7 @@ FAULTS = {
         "the refused call does not tell what wanted it": ("t.via = (CvmWord)f->sys;", ""),
         "a transaction that ends forgets the gas of a constructor":
             ("if (t->kind == CVM_CONSTRUCTOR && c->metering == CVM_BY_GAS) f->w->gas_left = a->gas;", ""),
+        "a Cairo 1 class becomes one of Cairo 0": ("if (!f->image->legacy && code->image->legacy)", "if (0)"),
         "Keccak counts one round": ("usage->items += rounds;", "usage->items += 1;"),
     },
     "src/state.c": {
@@ -130,6 +134,16 @@ FAULTS = {
         "a write behind the calldata asks for more memory":
             ("else return cvm_stop(f->w,CVM_WHY_RETURN,CVM_LIMIT);", "else name = NULL;"),
         "a write behind full calldata names a limit": (" &&\n                 !f->machine->touch.whole[seg])", ")"),
+        "calldata that nobody read is a hole": ("f->machine->touch.whole[n+3] = 1;", ""),
+        "a stop without a verdict has the detail of a fault":
+            ("w->status == CVM_ENDED && w->fault.kind", "w->fault.kind"),
+        "a failed hint is taken for its instruction": (" && !f->vm->hint_failed)", ")"),
+        "an instruction is taken for the hint before it": ("    f->vm->hint_failed = 0; ", "    "),
+        "an empty result must point to memory": ("!(legacy && SAME(a,b)) &&", ""),
+        "a constructor of any name runs":
+            ("if (e && code->image->legacy && !cvm_same(&e->selector,&constructor))", "if (0)"),
+        "an open function has no error message": ("k <= c->frame_count", "k < 1"),
+        "an error message covers the word behind it": ("pc < m->end", "pc <= m->end"),
         "a Cairo 0 class may return in any shape":
             ("if (legacy && (!f->base || f->vm->r.fp ||", "if (0 && (!f->base || f->vm->r.fp ||"),
         "a call that ended says that its writes count":
@@ -208,6 +222,28 @@ FAULTS["src/legacy.c"] = {
          'if ((unsigned)h->kind >= sizeof arity) { row->kind = CVM_NO_HINT; return NULL; }'),
     "an expression that nobody resolved is accepted":
         ("if ((r->kind != CVM_DEREF && r->kind != CVM_DOUBLE) ||", "if (0 ||"),
+    "a later signature replaces the first": ("if (p->given) return CVM_OK;", ""),
+    "a hint without its range check builtin runs":
+        ("kind == CVM_LEGACY_DIVREM || kind == CVM_LEGACY_POSITIVE) && !has_range_check(f))",
+         "0) && !has_range_check(f))"),
+    "a quotient of any size is accepted":
+        ("if (y.limb[3] || y.limb[2] || y.limb[1] > (1UL<<59)+17 ||\n            (y.limb[1] == (1UL<<59)+17 && y.limb[0]) ||",
+         "if ("),
+    "the largest divisor is one too large": ("(y.limb[1] == (1UL<<59)+17 && y.limb[0])", "0"),
+    "the largest divisor is refused": ("(y.limb[1] == (1UL<<59)+17 && y.limb[0])", "y.limb[1] == (1UL<<59)+17"),
+    "the places of error messages are lost": ("c->message_count = message_count;", "c->message_count = 0;"),
+}
+FAULTS["src/specialize.h"] = {
+    "the fast loop judges a signature at the end":
+        ("if (v->sign_at_write && t->builtin == CVM_ECDSA) return 0;", ""),
+}
+FAULTS["src/hints.c"] = {
+    "a pair that one hint writes is judged at the end":
+        ("if (v->sign_at_write) for (i = 0; i < n; ++i) TRY(cvm_signed(v,at[i],out+i));", ""),
+}
+FAULTS["examples/revert_text.c"] = {
+    "a text lacks the words of the class": ("if (c->message) t.bad = 1;", ""),
+    "a delegate call has the text of a call": ("c->via == CVM_SYS_DELEGATE_CALL ||", ""),
 }
 FAULTS["src/dict.c"] = {
     "a dictionary without a segment names no limit":
@@ -260,6 +296,14 @@ FAULTS["src/builtin.c"] = {
         ("            x.as.f = out[i-l.inputs];\n            if (!s->data[base+i].kind) s->data",
          "            x.as.f = out[s->data[base+i].kind ? i-l.inputs : 0];\n            if (!s->data[base+i].kind) s->data"),
     "a false output is accepted": ("if (!cvm_equal(s->data+base+i, &x)) return CVM_BUILTIN;", ""),
+    "a pair needs no signature": ("if (a.off/2 >= v->signed_count) return CVM_BUILTIN;",
+                                  "if (a.off/2 >= v->signed_count) return CVM_OK;"),
+    "a bad signature is accepted": ("if (p->good) return CVM_OK;", "return CVM_OK;"),
+    "a message that is no felt is accepted":
+        ("if (message->kind != CVM_FELT) return CVM_BUILTIN;", "if (message->kind != CVM_FELT) return CVM_OK;"),
+    "half a pair is accepted":
+        ("if (base+1 >= s->used || !s->data[base].kind || !s->data[base+1].kind)\n                return CVM_MISSING;",
+         "if (base+1 >= s->used || !s->data[base].kind || !s->data[base+1].kind) continue;"),
 }
 # These need lanes, see blake_batch.h.
 FAULTS["src/opcode.c"] = {
@@ -304,7 +348,7 @@ FAULTS["src/cache.c"] = {
 }
 TESTS = {name: [f"tests/{name}.c", "tests/contract.c", "tests/shown.c"] for name in ("given", "calls")}
 TESTS["calls"].append("examples/revert_text.c")
-TESTS["legacy"] = ["tests/legacy.c"]
+TESTS["legacy"] = ["tests/legacy.c", "examples/revert_text.c"]
 TESTS["syscalls"] = ["tests/syscalls.c", "bench/contracts/window_meter.c", "tests/contract.c", "tests/shown.c", "examples/revert_text.c"]
 for name in ("store", "full", "steps", "proof", "cache"):
     TESTS[name] = [f"tests/{name}.c"]

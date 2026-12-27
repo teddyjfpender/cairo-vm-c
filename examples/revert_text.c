@@ -189,7 +189,8 @@ static void put_call(Text *t, CvmWord number, const CvmRefused *c)
     static const Felt none = {{0,0,0,0}};
     put_word(t,number);
     put(t,c->kind == CVM_CONSTRUCTOR ? ": Error in the contract class constructor" :
-        c->via == CVM_SYS_LIBRARY_CALL ? ": Error in a library call" :
+        c->via == CVM_SYS_LIBRARY_CALL || c->via == CVM_SYS_LIBRARY_CALL_L1_HANDLER ||
+        c->via == CVM_SYS_DELEGATE_CALL || c->via == CVM_SYS_DELEGATE_L1_HANDLER ? ": Error in a library call" :
         ": Error in the called contract");
     put_place(t,&c->contract,&c->class_hash,
               c->kind == CVM_CONSTRUCTOR && same(&c->selector,&none) ? NULL : &c->selector);
@@ -537,6 +538,8 @@ size_t revert_text(char *out, size_t size, const CvmWorker *w,
         /* Starknet does not count a constructor that Deploy runs. */
         number += c->kind != CVM_CONSTRUCTOR || c->parent == CVM_NO_CALL;
         if (r->status == CVM_PANICKED || (strip && c->metering == CVM_BY_GAS)) continue;
+        /* Words of the class belong here, and the library does not have them. */
+        if (c->message) t.bad = 1;
         put(&t,"Error at pc=0:");
         put_word(&t,c->pc);
         put(&t,":\n");

@@ -64,12 +64,15 @@ contract failures at every level, missing contracts and classes, depth, steps, c
 The formatter shortens oversized panic data and frames before applying the limit on the full error stack.
 [tests/reverts.c](../tests/reverts.c) checks both limits at their exact boundaries.
 
-If a receipt lacks details needed for the text, the formatter returns 0. Treat the transaction like one without a verdict in these two cases.
+If a receipt lacks details needed for the text, the formatter returns 0. Treat the transaction like one without a verdict in these cases.
 
 - **A Cairo instruction failed** (`CVM_WHY_VM`) and `cvm_worker_fault` has no detail about it. Starknet prints its operands, like `An ASSERT_EQ instruction failed: 1:5 != 3.` Pointers in it have the
   segment numbers of the Rust VM. This library has its segments in another order and has others, so it cannot know them. The receipt has the error, the
   class, `pc` and the open functions, which name the instruction, and the `witness` callback sees the memory. Code from the Sierra compiler
   does not fail like this.
+- **A Cairo 0 class has an error message** (`with_attr error_message`) where a call stands. Starknet puts its words into the text. Give the places to
+  `cvm_legacy_compile`, and `CvmCall.message` is 1 for such a call. The library does not keep the words. If you leave a place out, the text is wrong and nothing notices.
+- **A Cairo 0 hint failed**. `cvm_worker_fault` has no detail about hints, and Starknet prints their own errors.
 - **A malformed syscall** (`CVM_WHY_ARGUMENT`) without such a detail, except a message to a felt that is no L1 address. The same code never makes one. `failure.cell` and
   `failure.value` say what was wrong.
 

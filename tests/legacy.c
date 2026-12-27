@@ -5,12 +5,13 @@
 #include "engine.h"
 #include "starknet_0_14_4.h"
 #include "legacy_cases.h"
+#include "revert_text.h"
 
 #define N(x) (sizeof(x)/sizeof *(x))
 #define CHECK(x) do { if (!(x)) { fprintf(stderr,"legacy:%d: %s\n",__LINE__,#x); abort(); } } while (0)
 #define BUILD(c) do { \
     CHECK(!cvm_legacy_compile(engine,c##_words,N(c##_words),c##_hints,N(c##_hints), \
-          c##_entries,N(c##_entries),classes+c,NULL)); \
+          c##_entries,N(c##_entries),NULL,0,classes+c,NULL)); \
     CHECK(cvm_class_legacy(classes[c])); \
 } while (0)
 
@@ -58,11 +59,19 @@ static int code(void *ctx, const Felt *hash, CvmCode *out)
     return CVM_HOST_OK;
 }
 
+/* One call of a Cairo 0 class, metered so. The rest of the request is ready. */
+static CvmStatus code_of_other(CvmWord metering)
+{
+    request.code.image = classes[other];
+    request.code.metering = metering;
+    return cvm_worker_call(worker,&request,&receipt);
+}
+
 static void setup(CvmEngine *engine)
 {
     static CvmCallbacks host;
-    CvmEntry entries[2];
-    CvmHint hint;
+    CvmEntry entries[3];
+    CvmHint hints[2];
     /* A Cairo 1 function that returns its calldata unchanged. */
     static const Felt echo[] = {
         {{0x480a7ffa7fff8000UL,0,0,0}}, {{0x480a7ffb7fff8000UL,0,0,0}},
@@ -79,7 +88,14 @@ static void setup(CvmEngine *engine)
         {{0x480280067ffb8000UL,0,0,0}}, {{0x482680017ffb8000UL,0,0,0}},
         {{10,0,0,0}}, {{0x480280077ffb8000UL,0,0,0}},
         {{0x480280087ffb8000UL,0,0,0}}, {{0x480280097ffb8000UL,0,0,0}},
-        {{0x208b7fff7fff7ffeUL,0,0,0}}
+        {{0x208b7fff7fff7ffeUL,0,0,0}},
+        /* The third uses ReplaceClass(calldata[0]) and returns nothing. */
+        {{0x480680017fff8000UL,0,0,0}}, {{0x616365436c617373UL,0x5265706cUL,0,0}},
+        {{0x400280007ffb7fffUL,0,0,0}}, {{0x400380017ffb7ffaUL,0,0,0}},
+        {{0x480280007ffc8000UL,0,0,0}}, {{0x400280027ffb7fffUL,0,0,0}},
+        {{0x480280037ffb8000UL,0,0,0}}, {{0x482680017ffb8000UL,0,0,0}}, {{5,0,0,0}},
+        {{0x480280047ffb8000UL,0,0,0}}, {{0x480a7ffd7fff8000UL,0,0,0}},
+        {{0x480a7ffd7fff8000UL,0,0,0}}, {{0x208b7fff7fff7ffeUL,0,0,0}}
     };
     BUILD(test);
     BUILD(other);
@@ -92,15 +108,19 @@ static void setup(CvmEngine *engine)
     memset(entries,0,sizeof entries);
     entries[0].selector = word(1);
     entries[1].selector = word(2);
-    entries[0].kind = entries[1].kind = CVM_EXTERNAL;
+    entries[2].selector = word(3);
+    entries[0].kind = entries[1].kind = entries[2].kind = CVM_EXTERNAL;
     entries[1].pc = 7;
-    memset(&hint,0,sizeof hint);
-    hint.pc = 17;
-    hint.kind = CVM_SYSCALL;
-    hint.args[0].kind = CVM_ADD_IMM;
-    hint.args[0].a.fp = 1;
-    hint.args[0].a.offset = -5;
-    CHECK(!cvm_class_compile(engine,echo,N(echo),&hint,1,entries,2,classes+modern,NULL));
+    entries[2].pc = 24;
+    memset(hints,0,sizeof hints);
+    hints[0].pc = 17;
+    hints[0].kind = CVM_SYSCALL;
+    hints[0].args[0].kind = CVM_ADD_IMM;
+    hints[0].args[0].a.fp = 1;
+    hints[0].args[0].a.offset = -5;
+    hints[1] = hints[0];
+    hints[1].pc = 30;
+    CHECK(!cvm_class_compile(engine,echo,N(echo),hints,2,entries,3,classes+modern,NULL));
     CHECK(!cvm_class_legacy(classes[modern]));
     host.storage = storage;
     host.class_hash = class_hash;
@@ -276,6 +296,13 @@ static void calls(void)
     child = cvm_call_at(worker,1);
     CHECK(child && child->metering == CVM_BY_STEPS && !child->gas_used);
     CHECK(receipt.by_steps.steps == child->own.steps && receipt.gas_used);
+    /* A Cairo 1 class may become another one, but never one of Cairo 0. */
+    args[0] = word(modern);
+    OK(modern,word(3),1);
+    USED(REPLACE_CLASS,1);
+    args[0] = word(other);
+    FAIL(modern,word(3),1);
+    CHECK(receipt.failure.reason == CVM_WHY_ARGUMENT);
 }
 
 static void info(void)
@@ -412,7 +439,7 @@ static Results evaluate(CvmEngine *engine, CvmLegacyHint *h, size_t n, CvmStatus
     e.count = 1;
     e.builtins[0] = CVM_RANGE128;
     CHECK(cvm_legacy_compile(engine,code_words,N(code_words),hints,n+1,&e,1,
-                             classes+typed,NULL) == CVM_OK);
+                             NULL,0,classes+typed,NULL) == CVM_OK);
     memset(&got,0,sizeof got);
     saved = request.host;
     callbacks = *saved;
@@ -799,11 +826,341 @@ static void shapes(CvmEngine *engine)
     first.pc = 0;
     for (i = 0; i < N(cases); ++i) {
         CHECK(!cvm_legacy_compile(engine,cases[i].code,cases[i].n,&first,
-                                  cases[i].reason == CVM_WHY_HINT,&e,1,classes+typed,NULL));
+                                  cases[i].reason == CVM_WHY_HINT,&e,1,NULL,0,
+                                  classes+typed,NULL));
         run(typed,word(1),0,cases[i].reason ? CVM_UNSUPPORTED : CVM_RETURNED,__LINE__);
         CHECK(receipt.failure.reason == cases[i].reason);
         cvm_class_destroy(classes[typed]);
         classes[typed] = NULL;
+    }
+}
+
+/* A class with one entry and the selector 1, from words that no compiler wrote. */
+typedef struct {
+    const Felt *code;
+    size_t words;
+    const CvmLegacyHint *hints;
+    size_t hint_count;
+    CvmBuiltin builtin;         /* or CVM_NONE */
+    CvmLegacyMessage message;   /* none if empty */
+} Odd;
+
+static void odd(CvmEngine *engine, const Odd *o, size_t n, CvmStatus status, int line)
+{
+    CvmEntry e;
+    memset(&e,0,sizeof e);
+    e.kind = request.kind;
+    e.selector = request.kind == CVM_CONSTRUCTOR ? request.selector : word(1);
+    e.count = o->builtin != CVM_NONE;
+    e.builtins[0] = o->builtin;
+    cvm_class_destroy(classes[typed]);
+    CHECK(!cvm_legacy_compile(engine,o->code,o->words,o->hints,o->hint_count,&e,1,&o->message,
+                              o->message.end != 0,classes+typed,NULL));
+    run(typed,e.selector,n,status,line);
+}
+#define ODD(o,n,status) odd(engine,o,n,status,__LINE__)
+
+static const char *text_of(void)
+{
+    static char text[4096];
+    return revert_text(text,sizeof text,worker,&request,&receipt,1) ? text : NULL;
+}
+
+/* A pair of the ECDSA builtin is judged when its second cell is written, with the
+ * first signature that a hint gave for it. What comes later never runs. */
+static void signatures(CvmEngine *engine)
+{
+    static const Felt key = {{0xd2316b84232e133cUL,0x4ce475eb1bd0080UL,
+                              0xeeccae95933c81d5UL,0x399ab58e2d17603UL}};
+    static const Felt r = {{0xca060df775aa46f8UL,0xa9ffa5832dae29e1UL,
+                            0xb39fbdbd8bc4ac83UL,0x417786acf03716cUL}};
+    static const Felt s = {{0xcee6d927f7588743UL,0xe1167f89e7979980UL,
+                            0x354cf02ea558304bUL,0xbff63c77001376UL}};
+    Felt code[] = {
+        {{0x480280017ffb8000UL,0,0,0}},                 /* 0: [fp] = the ECDSA pointer */
+        {{0x480280007ffd8000UL,0,0,0}},                 /* 1: [fp+1] = key */
+        {{0x480280017ffd8000UL,0,0,0}},                 /* 2: [fp+2] = message */
+        {{0x4003800080008001UL,0,0,0}},                 /* 3: [[fp]] = key */
+        {{0x4003800180008002UL,0,0,0}},                 /* 4: [[fp]+1] = message */
+        {{0x480a7fff7fff8000UL,0,0,0}}, {{0x480a7fff7fff8000UL,0,0,0}},
+        {{0x480280007ffb8000UL,0,0,0}},                 /* 7: the syscall pointer */
+        {{0x4826800180008000UL,0,0,0}}, {{2,0,0,0}},
+        {{0x480680017fff8000UL,0,0,0}}, {{0,0,0,0}},
+        {{0x480a7ffd7fff8000UL,0,0,0}}, {{0x208b7fff7fff7ffeUL,0,0,0}}
+    };
+    CvmLegacyHint h[2], both;
+    Felt swap;
+    Odd o;
+    memset(&o,0,sizeof o);
+    o.code = code;
+    o.words = N(code);
+    o.hints = h;
+    o.hint_count = 2;
+    o.builtin = CVM_ECDSA;
+    h[0] = op(CVM_LEGACY_ECDSA);
+    h[0].pc = 1;
+    h[0].refs[0] = output(0);
+    h[0].refs[0].a.fp = 1;
+    h[0].refs[1] = input(2);
+    h[0].refs[2] = input(3);
+    h[1] = h[0];
+    h[1].refs[1] = input(4);
+    h[1].refs[2] = input(5);
+    args[0] = key;
+    args[1] = word(0x309);
+    args[2] = args[4] = r;
+    args[3] = s;
+    args[5] = word(5);
+#define JUDGED(at) CHECK(receipt.failure.reason == CVM_WHY_VM && \
+    receipt.failure.error == CVM_BUILTIN && receipt.failure.pc == (at) && receipt.failure.steps == (at))
+    ODD(&o,6,CVM_RETURNED);                             /* good, then bad */
+    CHECK(receipt.total.builtins[CVM_ECDSA] == 1);
+    args[3] = word(5);
+    args[5] = s;
+    ODD(&o,6,CVM_ENDED);                                /* bad, then good */
+    JUDGED(4);
+    o.hint_count = 1;
+    ODD(&o,6,CVM_ENDED);
+    JUDGED(4);
+    args[3] = s;
+    args[2] = word(0);                                  /* zero is a signature too, a bad one */
+    ODD(&o,6,CVM_ENDED);
+    JUDGED(4);
+    o.hint_count = 2;
+    ODD(&o,6,CVM_ENDED);
+    JUDGED(4);
+    args[2] = r;
+    o.hint_count = 0;
+    ODD(&o,6,CVM_ENDED);
+    JUDGED(4);
+    o.hint_count = 1;
+    h[0].pc = 5;                                        /* the hint comes too late */
+    ODD(&o,6,CVM_ENDED);
+    JUDGED(4);
+    h[0].pc = 1;
+    swap = code[3];                                     /* the message comes first */
+    code[3] = code[4];
+    code[4] = swap;
+    ODD(&o,6,CVM_RETURNED);
+    args[3] = word(5);
+    ODD(&o,6,CVM_ENDED);
+    JUDGED(4);
+    /* A message that is a pointer: nobody looks at it if it came before the key. */
+    args[3] = s;
+    code[2] = word(0x480a7ffd7fff8000UL);
+    ODD(&o,6,CVM_RETURNED);
+    code[4] = code[3];
+    code[3] = swap;
+    ODD(&o,6,CVM_ENDED);
+    JUDGED(4);
+    /* The pair has a hole. */
+    code[4] = word(0x480a7fff7fff8000UL);
+    ODD(&o,6,CVM_ENDED);
+    CHECK(receipt.failure.reason == CVM_WHY_VM && receipt.failure.pc == 0);
+    /* One hint writes both cells at once. */
+    code[3] = code[4];
+    both = op(CVM_LEGACY_KECCAK_WRITE);
+    both.pc = 5;
+    both.refs[0] = h[0].refs[0];
+    both.refs[1] = input(0);
+    both.refs[2] = input(1);
+    o.hints = &both;
+    ODD(&o,6,CVM_ENDED);
+    JUDGED(5);
+#undef JUDGED
+}
+
+/* What only classes that no compiler wrote can do, with a verdict in Starknet. */
+static void corners(CvmEngine *engine)
+{
+    static const Felt constructor = {{0x0576e5aa71bc5194UL,0xaa4f63a02a5621deUL,
+                                      0x107253e17a904099UL,0x028ffe4ff0f226a9UL}};
+    static const CvmLegacyKind bounded[] = {CVM_LEGACY_NN, CVM_LEGACY_IS_NN, CVM_LEGACY_IS_NN_OUT,
+        CVM_LEGACY_DIVREM, CVM_LEGACY_POSITIVE, CVM_LEGACY_ASSERT_LE_08};
+    static const Felt most = {{0,(1UL<<59)+17,0,0}};    /* (p-1)/2^128 */
+    Felt code[] = {
+        {{0x040780017fff7fffUL,0,0,0}}, {{3,0,0,0}},    /* ap += 3 */
+        {{0x480280007ffb8000UL,0,0,0}},                 /* the syscall pointer */
+        {{0x480680017fff8000UL,0,0,0}}, {{0,0,0,0}},    /* the length of the result */
+        {{0x482680017ffd8000UL,0,0,0}}, {{5,0,0,0}},    /* and calldata+5, far behind */
+        {{0x208b7fff7fff7ffeUL,0,0,0}}
+    };
+    Felt start[N(code)];
+    CvmLegacyHint h;
+    Results got;
+    Odd o;
+    size_t i;
+    memset(&o,0,sizeof o);
+    memcpy(start,code,sizeof code);
+    o.code = code;
+    o.words = N(code);
+    ODD(&o,0,CVM_RETURNED);
+    CHECK(!receipt.result_count && receipt.total.holes == 3);
+    ODD(&o,5,CVM_RETURNED);                             /* unread calldata is no hole */
+    CHECK(!receipt.result_count && receipt.total.holes == 3);
+    code[0] = word(0x480280007ffd8000UL);               /* nor if it reads one of the five */
+    --o.words;
+    memmove(code+2,code+3,5*sizeof *code);
+    code[1] = word(0x480280007ffb8000UL);
+    ODD(&o,5,CVM_RETURNED);
+    CHECK(!receipt.result_count && !receipt.total.holes);
+    memcpy(code,start,sizeof code);
+    ++o.words;
+    code[4] = word(1);
+    ODD(&o,0,CVM_ENDED);
+    ODD(&o,5,CVM_ENDED);
+    code[4] = word(0);
+    code[5] = word(0x480680017fff8000UL);               /* a felt is no pointer */
+    ODD(&o,0,CVM_ENDED);
+    CHECK(receipt.failure.reason == CVM_WHY_VM);
+    code[5] = word(0x482680017ffd8000UL);
+    request.kind = CVM_CONSTRUCTOR;
+    request.selector = constructor;
+    ODD(&o,0,CVM_RETURNED);
+    request.selector = word(77);
+    ODD(&o,0,CVM_ENDED);
+    CHECK(receipt.failure.reason == CVM_WHY_VM && receipt.failure.refused.kind == CVM_CONSTRUCTOR &&
+          receipt.failure.refused.selector.limb[0] == 77 && !receipt.calls && !text_of());
+    request.kind = CVM_EXTERNAL;
+    h = op(CVM_LEGACY_NN);
+    o.hints = &h;
+    o.hint_count = 1;
+    args[0] = args[1] = word(3);
+    for (i = 0; i < N(bounded); ++i) {
+        h = op(bounded[i]);
+        h.refs[0] = input(0);
+        h.refs[1] = bounded[i] == CVM_LEGACY_POSITIVE ? output(0) : input(1);
+        h.refs[2] = output(1);
+        h.refs[3] = output(2);
+        ODD(&o,2,CVM_ENDED);
+        CHECK(receipt.failure.error == CVM_BUILTIN && receipt.failure.pc == 2);
+    }
+    /* The largest divisor that keeps the quotient in range. */
+    h = op(CVM_LEGACY_DIVREM);
+    h.refs[0] = input(0);
+    h.refs[1] = input(1);
+    h.refs[2] = output(0);
+    h.refs[3] = output(1);
+    args[1] = most;
+    got = EVAL(h);
+    VALUE(got.local[0],word(0));
+    VALUE(got.local[1],word(3));
+    ++args[1].limb[0];
+    REJECT(h);
+    args[1] = most;
+    ++args[1].limb[1];
+    REJECT(h);
+    /* A Cairo 0 class has no gas counter. */
+    request.contract = request.class_hash = word(other);
+    request.selector = other_foo;
+    request.count = 0;
+    CHECK(code_of_other(CVM_BY_GAS) == CVM_BAD_REQUEST);
+    CHECK(!strcmp(receipt.failure.field,"code.metering"));
+    CHECK(code_of_other(CVM_BY_STEPS) == CVM_RETURNED);
+}
+
+/* The words of reverts. An error message of the class is not in the library, so
+ * there is no text if one belongs into it. */
+static void texts(CvmEngine *engine)
+{
+    static const Felt fails[] = {
+        {{0x1104800180018000UL,0,0,0}}, {{3,0,0,0}},    /* call the function at 3 */
+        {{0x208b7fff7fff7ffeUL,0,0,0}},
+        {{0x480680017fff8000UL,0,0,0}}, {{0,0,0,0}},
+        {{0x480680017fff8000UL,0,0,0}}, {{3,0,0,0}},
+        {{0x400680017fff7fffUL,0,0,0}}, {{5,0,0,0}},    /* 7: assert 3 = 5 */
+        {{0x208b7fff7fff7ffeUL,0,0,0}}
+    };
+    static const Felt outer[] = {
+        {{0x480280007ffb8000UL,0,0,0}},                 /* the syscall pointer */
+        {{0x480680017fff8000UL,0,0,0}}, {{0x436f6e7472616374UL,0x43616c6cUL,0,0}},
+        {{0x4003800080008001UL,0,0,0}},
+        {{0x480280007ffd8000UL,0,0,0}}, {{0x480280017ffd8000UL,0,0,0}},
+        {{0x480680017fff8000UL,0,0,0}}, {{0,0,0,0}},
+        {{0x4003800180008002UL,0,0,0}}, {{0x4003800280008003UL,0,0,0}},
+        {{0x4003800380008004UL,0,0,0}}, {{0x4003800480007ffdUL,0,0,0}},
+        {{0x400680017fff7fffUL,0,0,0}}, {{5,0,0,0}}     /* the call, then assert 0 = 5 */
+    };
+    static const char tail[] = "):\nError at pc=0:7:\nCairo traceback (most recent call last):\n"
+        "Unknown location (pc=0:0)\n\nAn ASSERT_EQ instruction failed: 3 != 5.\n";
+    static const struct { size_t start, end; int there; } places[] = {
+        {0,0,0}, {7,8,1}, {5,7,0}, {8,10,0}, {0,1,1}, {1,7,0}, {0,10,1}};
+    const struct { Felt name; CvmWord via; } calls[] = {
+        {test_test_call_contract, CVM_SYS_CALL_CONTRACT},
+        {test_test_library_call, CVM_SYS_LIBRARY_CALL},
+        {test_test_library_call_l1_handler, CVM_SYS_LIBRARY_CALL_L1_HANDLER},
+        {test_test_delegate_call, CVM_SYS_DELEGATE_CALL},
+        {test_test_delegate_l1_handler, CVM_SYS_DELEGATE_L1_HANDLER}};
+    CvmLegacyHint h, after[2];
+    const CvmFault *fault;
+    const char *text;
+    size_t i;
+    int handler;
+    Odd o;
+    memset(&o,0,sizeof o);
+    o.code = fails;
+    o.words = N(fails);
+    for (i = 0; i < N(places); ++i) {
+        o.message.start = places[i].start;
+        o.message.end = places[i].end;
+        ODD(&o,0,CVM_ENDED);
+        CHECK(cvm_call_at(worker,0)->message == places[i].there);
+        text = text_of();
+        CHECK((text == NULL) == places[i].there);
+        if (text) CHECK(strlen(text) > sizeof tail &&
+                        !strcmp(text+strlen(text)-(sizeof tail-1),tail));
+    }
+    fault = cvm_worker_fault(worker);
+    CHECK(fault && fault->kind == CVM_FAULT_ASSERT && fault->segment[0] == -1);
+    /* The hint fails, not the assertion behind it. */
+    memset(&o.message,0,sizeof o.message);
+    h = op(CVM_LEGACY_NOT_ZERO);
+    h.pc = 7;
+    h.refs[0] = output(-2);
+    o.hints = &h;
+    o.hint_count = 1;
+    ODD(&o,0,CVM_ENDED);
+    CHECK(receipt.failure.error == CVM_ASSERT && receipt.failure.pc == 7);
+    CHECK(!cvm_worker_fault(worker) && !text_of());
+    h.refs[0] = output(-1);                             /* now the hint is content */
+    ODD(&o,0,CVM_ENDED);
+    CHECK(cvm_worker_fault(worker) && text_of());
+    /* A step whose syscall ran another call ends in its own way. */
+    memset(after,0,sizeof after);
+    after[0].pc = after[1].pc = N(outer)-2;
+    after[0].kind = CVM_LEGACY_SYSCALL;
+    after[0].refs[0].kind = CVM_DEREF;
+    after[0].refs[0].a.fp = 1;
+    after[1].kind = CVM_LEGACY_NOT_ZERO;
+    after[1].refs[0] = output(-1);
+    o.code = outer;
+    o.words = N(outer);
+    o.hints = after;
+    args[0] = word(other);
+    args[1] = other_foo;
+    for (o.hint_count = 1; o.hint_count <= 2; ++o.hint_count) {
+        ODD(&o,2,CVM_ENDED);
+        CHECK(receipt.calls == 2 && receipt.failure.pc == N(outer)-2);
+        CHECK((cvm_worker_fault(worker) == NULL) == (o.hint_count == 2));
+    }
+    /* Give the outer call so few steps that they end in the inner one. */
+    for (i = 0; i < N(calls); ++i) {
+        handler = calls[i].via == CVM_SYS_LIBRARY_CALL_L1_HANDLER ||
+            calls[i].via == CVM_SYS_DELEGATE_L1_HANDLER;
+        args[0] = word(other);
+        args[1] = handler ? other_test_l1_handler_storage_write : other_foo;
+        args[2] = word(handler ? 3 : 0);
+        args[3] = args[4] = args[5] = word(8);
+        OK(test,calls[i].name,handler ? 6 : 3);
+        do {
+            request.steps = receipt.status == CVM_RETURNED ? receipt.total.steps-1 : request.steps-1;
+            FAIL(test,calls[i].name,handler ? 6 : 3);
+        } while (receipt.failure.call != 1);
+        request.steps = 100000;
+        CHECK(cvm_call_at(worker,1)->via == calls[i].via);
+        text = text_of();
+        CHECK(text && strstr(text,i ? "\n1: Error in a library call (contract" :
+                                      "\n1: Error in the called contract (contract"));
     }
 }
 
@@ -817,7 +1174,7 @@ static void refusals(CvmEngine *engine)
     h = test_hints[0];
     h.kind = (CvmLegacyKind)12345;
     CHECK(cvm_legacy_compile(engine,test_words,N(test_words),&h,1,test_entries,
-                              N(test_entries),&rejected,&wrong) == CVM_HINT);
+                              N(test_entries),NULL,0,&rejected,&wrong) == CVM_HINT);
     CHECK(!rejected && wrong.pc == h.pc);
     h = op(CVM_LEGACY_NN);
     for (i = 0; i < 4; ++i) {
@@ -827,13 +1184,16 @@ static void refusals(CvmEngine *engine)
         else if (i == 2) h.refs[0].a.offset = 32768;
         else h.refs[0].a.fp = 2;
         CHECK(cvm_legacy_compile(engine,test_words,N(test_words),&h,1,test_entries,
-                                  N(test_entries),&rejected,&wrong) == CVM_HINT);
+                                  N(test_entries),NULL,0,&rejected,&wrong) == CVM_HINT);
         CHECK(!rejected && wrong.reason && !strcmp(wrong.reason,"bad Cairo 0 reference"));
     }
     e = test_entries[0];
     e.builtins[0] = CVM_RANGE96;
     CHECK(cvm_legacy_compile(engine,test_words,N(test_words),NULL,0,&e,1,
-                              &rejected,&wrong) == CVM_BUILTIN);
+                              NULL,0,&rejected,&wrong) == CVM_BUILTIN);
+    CHECK(!rejected);
+    CHECK(cvm_legacy_compile(engine,test_words,N(test_words),NULL,0,test_entries,
+                              N(test_entries),NULL,1,&rejected,&wrong) == CVM_OPERAND);
     CHECK(!rejected);
     /* Blockifier's Cairo 0 entry_point_test cases. Each must fail in
      * execution, never by asking the caller to enlarge a VM limit. */
@@ -895,6 +1255,9 @@ int main(void)
         dialects(engine);
         hash_hints(engine);
         wide_hints(engine);
+        signatures(engine);
+        corners(engine);
+        texts(engine);
         cvm_worker_destroy(worker);
     }
     for (i = 1; i < end; ++i) cvm_class_destroy(classes[i]);

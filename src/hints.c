@@ -390,6 +390,8 @@ CvmError cvm_hint_commit(Cvm *v, const CvmAddr *at, const CvmValue *out, int n)
             if (SAME(at[i],at[j]) && !cvm_equal(out+i,out+j)) return CVM_CONFLICT;
     }
     for (i = 0; i < n; ++i) cvm_put(v,at[i],out[i]);
+    /* A key and its message can come together. Neither saw the other above. */
+    if (v->sign_at_write) for (i = 0; i < n; ++i) TRY(cvm_signed(v,at[i],out+i));
     return CVM_OK;
 }
 
@@ -537,7 +539,7 @@ static CvmError check_print(const Cvm *v, CvmAddr at, CvmAddr end)
 }
 
 /* No default here: a row of hint.def without a handler does not compile. */
-CvmError cvm_hint_run(Cvm *v, const CvmHint *h, CvmHost *host)
+static CvmError run(Cvm *v, const CvmHint *h, CvmHost *host)
 {
     static const CvmValue zero = {CVM_FELT, {{{0,0,0,0}}}};
     const Shape *shape;
@@ -651,6 +653,15 @@ CvmError cvm_hint_run(Cvm *v, const CvmHint *h, CvmHost *host)
         return cvm_legacy_hint(v,h,host);
     }
     return store(v,h,out,shape->outputs);
+}
+
+/* Note here that a hint failed, not in the loops: they would pay for it. */
+CvmError cvm_hint_run(Cvm *v, const CvmHint *h, CvmHost *host)
+{
+    CvmError err;
+    err = run(v,h,host);
+    if (err) v->hint_failed = 1;
+    return err;
 }
 
 CvmError cvm_hint(Cvm *v, const CvmHint *h, CvmHost *host)

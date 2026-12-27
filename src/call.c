@@ -207,6 +207,7 @@ static void prepare_legacy(Frame *f, const CvmEntry *e)
     f->host.syscall = cvm_legacy_syscall;
     f->host.context = f;
     f->system.seg = (long)n+2;
+    f->vm->sign_at_write = 1;
     start.pc.seg = 0;
     start.pc.off = e->pc;
     start.ap = start.fp = 6;
@@ -239,6 +240,7 @@ static CvmError finish_step(Frame *f, const CvmHints *h, CvmRegs *rows)
     for (k = i+1; k < end; ++k)
         if (h->hints[k].kind == CVM_SYSCALL) return cvm_stop(f->w,CVM_WHY_HINT,CVM_HINT);
     while (++i < end) TRY(cvm_hint_run(f->vm,h->hints+i,&f->host));
+    f->vm->hint_failed = 0;             /* the syscall that ended the loop */
     if (rows) *rows = f->vm->r;
     TRY(cvm_step(f->vm));
     ++f->done;
@@ -399,7 +401,7 @@ static CvmError execute(Frame *f, const CvmHints *h, CvmAddr stop, int count_hol
     if (err) {
         if (!f->image->legacy && cvm_price_missed(f,h)) return cvm_stop(w,CVM_WHY_PRICE,err);
         if (err == CVM_LIMIT) return too_full(f);
-        if (w->status == CVM_RETURNED && f->sys < 0)
+        if (w->status == CVM_RETURNED && f->sys < 0 && !f->vm->hint_failed)
             *diagnose = err;
         /* A value that a builtin refuses is a fault of the contract. */
         return cvm_stop(w,err <= CVM_MATH || err == CVM_BUILTIN ? CVM_WHY_VM : CVM_WHY_HINT,err);
@@ -476,12 +478,14 @@ static CvmError finish(Frame *f, const CvmEntry *e, CvmWord gas)
         a = x[3].as.p;
         b = x[4].as.p;
     }
-    if ((size_t)a.seg >= f->vm->count || a.seg != b.seg || a.off > b.off ||
-        b.off > s[a.seg].used) goto unknown;
+    /* Starknet does not look where the pointer of an empty Cairo 0 result leads. */
+    if (!(legacy && SAME(a,b)) &&
+        ((size_t)a.seg >= f->vm->count || a.seg != b.seg || a.off > b.off ||
+         b.off > s[a.seg].used)) goto unknown;
     n = b.off-a.off;
     result = cvm_words(w,n);
     if (!result) return CVM_LIMIT;
-    out = s+a.seg;
+    out = n ? s+a.seg : s;
     for (i = 0; i < n; ++i, ++a.off) {
         CvmValue v;
         v = a.seg ? out->data[a.off] : cvm_read(f->vm,a);
@@ -571,6 +575,20 @@ static size_t open_functions(const Frame *f, CvmWord *out)
     return n;
 }
 
+/* Does a Cairo 0 class have an error message for one of the places where c stands? */
+static int has_message(const CvmClass *image, const CvmCall *c)
+{
+    const CvmLegacyMessage *m;
+    CvmWord pc;
+    size_t i, k;
+    for (i = 0; i < image->message_count; ++i)
+        for (m = image->messages+i, k = 0; k <= c->frame_count; ++k) {
+            pc = k ? c->frames[k-1] : c->pc;
+            if (pc >= m->start && pc < m->end) return 1;
+        }
+    return 0;
+}
+
 static CvmError run(Frame *f, const CvmClass *image, const CvmEntry *e, CvmWord gas)
 {
     CvmWorker *w;
@@ -628,7 +646,10 @@ static CvmError run(Frame *f, const CvmClass *image, const CvmEntry *e, CvmWord 
         c->pc = f->vm->r.pc.off;
         c->frames = f->machine->frames;
         c->frame_count = open_functions(f,f->machine->frames);
+        c->message = has_message(image,c);
     }
+    /* cvm_clear leaves segment zero as it is, so make it wide again here. */
+    f->vm->segments[0].cap = image->program->count+1;
     cvm_clear(f->vm,e->count+2,w->limits.cells);
     w->point_count = f->first_point;
     return err ? err : late;
@@ -670,6 +691,12 @@ CvmError cvm_invoke(CvmWorker *w, const Frame *parent, const Target *t, size_t *
             found = *t;
             found.selector = constructor;
             return cvm_refuse(w,&found,CVM_WHY_DEPTH);
+        }
+        /* Compilers give it this name. Starknet runs no other. */
+        if (e && code->image->legacy && !cvm_same(&e->selector,&constructor)) {
+            found = *t;
+            found.selector = e->selector;
+            return cvm_refuse(w,&found,CVM_WHY_VM);
         }
     }
     if (w->call_count == w->limits.calls) return cvm_over(w,"limits.calls");
@@ -837,6 +864,7 @@ CvmStatus cvm_worker_call(CvmWorker *w, const CvmRequest *r, CvmReceipt *out)
     memset(&w->failure,0,sizeof w->failure);
     w->failure.call = CVM_NO_CALL;
     memset(&w->fault,0,sizeof w->fault);
+    w->fault.segment[0] = w->fault.segment[1] = -1;
     w->gas_left = r->gas;
     w->spent = w->spent_by_steps = w->drawn = 0;
     w->point_count = 0;

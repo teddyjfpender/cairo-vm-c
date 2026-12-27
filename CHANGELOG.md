@@ -11,7 +11,8 @@ What changed since interface 2, which was never released. Compile again, and loo
 - **A step budget that a child used up** ends the transaction in its gas-metered caller too.
 - **Version 0 with three bounds** and nothing else is accepted: Starknet's default view.
 - **Cairo 0 classes** run, with `cvm_legacy_compile`. The host's loader names each hint, and an unknown one is
-  refused. Their syscalls have counters of their own behind `CVM_SYS_COUNT`.
+  refused. Their syscalls have counters of their own behind `CVM_SYS_COUNT`. The loader also gives the
+  places of error messages, and `CvmCall.message` says that a text needs one.
 - **`CVM_ABORT_INNER_FAILURE`** for blocks before Starknet 0.13.4, where nobody could catch a panic.
 - **`cvm_worker_fault`** has the operands of a failed instruction or syscall. `examples/revert_text.c` writes more
   texts with it, and shortens long ones like Starknet.

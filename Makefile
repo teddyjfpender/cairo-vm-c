@@ -52,8 +52,8 @@ build/test-reverts: tests/reverts.c examples/revert_text.c examples/revert_text.
 # Public Cairo 0 classes, made into C tables, and divisions that Python worked out.
 build/legacy_cases.h: tests/legacy/compile.py $(wildcard tests/legacy/*.json tests/legacy/fixtures/*.json) | build
 	python3 -B $< > $@.tmp && mv $@.tmp $@
-build/test-legacy: tests/legacy.c build/legacy_cases.h examples/starknet_0_14_4.h build/libcvm.a
-	$(CC) $(CPPFLAGS) -Ibuild -Iexamples $(CFLAGS) $(WARN) $< build/libcvm.a -o $@
+build/test-legacy: tests/legacy.c build/legacy_cases.h examples/starknet_0_14_4.h examples/revert_text.c examples/revert_text.h build/libcvm.a
+	$(CC) $(CPPFLAGS) -Ibuild -Iexamples $(CFLAGS) $(WARN) $< examples/revert_text.c build/libcvm.a -o $@
 build/starknet: tests/starknet.c $(COPIED) $(COPIED:.c=.h) examples/starknet_0_14_4.h build/libcvm.a
 	$(CC) $(CPPFLAGS) -Iexamples $(CFLAGS) $(WARN) $< $(COPIED) build/libcvm.a -o $@
 build/play: tests/play.c $(COPIED) $(COPIED:.c=.h) examples/starknet_0_14_4.h build/libcvm.a

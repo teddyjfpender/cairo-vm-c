@@ -19,6 +19,7 @@ inputs without coverage or AddressSanitizer.
 |------------|-------------------------------------------------|--------------------------------|
 | `load`     | any words, hints, entries, limits, saved memory | It is refused with an error or it runs, alike in the checked and the fast loop. |
 | `class`    | a generated class with hints, builtins, syscalls | The checked and the fast worker give one receipt, and a used worker equals a new one. |
+| `legacy`   | a generated Cairo 0 class with old hints, builtins and syscalls | All four kinds of workers give one receipt and one memory, also when the steps run out, and a used worker equals a new one. |
 | `host`     | rules, block, transaction and a small contract, with values missing, zero or extreme | A forgotten value is refused or named, never a verdict about the contract. The contract is shown what was given and pays the given prices. A short model says how each call ends. |
 | `tree`     | classes that call, deploy and replace each other, tight limits, a host that fails or lies once, builtins that move the segments, four requests for one worker | A model with its own copies of the state gives the same receipt: gas, steps, results, call records, accesses, events, messages, the place of a stop, and the questions to the host. |
 | `field`    | numbers near every limit                        | Field, 256-bit, curve, hash and circuit arithmetic equals a slow calculation or the reference function. |

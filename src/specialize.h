@@ -379,6 +379,8 @@ static size_t cvm_indirect(Cvm *v, const CvmInsn *d)
         CvmValue candidate;
         const CvmValue *value;
         CvmError err;
+        /* The rule of cvm_signed is only on the checked path. */
+        if (v->sign_at_write && t->builtin == CVM_ECDSA) return 0;
         /* The destination can supply a missing input. An independently
          * deducible output must still agree with that destination. Stage
          * both writes until all checks pass, just as in cvm_execute. */

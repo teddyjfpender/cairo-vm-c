@@ -29,7 +29,8 @@ struct CvmClass {
     CvmHints *hints;
     CvmLegacyKind *legacy;      /* indexed by hint, NULL for CASM */
     CvmEntry *entries;
-    size_t count;
+    CvmLegacyMessage *messages;
+    size_t count, message_count;
 };
 
 typedef struct {
@@ -42,7 +43,7 @@ typedef struct {
     Cvm *vm;
     CvmRegs *rows;              /* registers of the steps not yet marked */
     CvmTouch touch;
-    CvmSignature *signatures;   /* grow on Cairo 0 ECDSA, reusable */
+    SignedPair *signatures;     /* grow on Cairo 0 ECDSA, reusable */
     size_t signature_cap;
     LegacyScope *scopes;        /* Cairo 0 memcpy/memset, excluded arc */
     size_t scope_cap;

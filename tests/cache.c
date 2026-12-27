@@ -1,4 +1,5 @@
 #include <assert.h>
+#include <stdlib.h>
 #include <string.h>
 #include "ec.h"
 #include "internal.h"
@@ -118,6 +119,30 @@ static void remembered(void)
             if (k || pair/4096) cvm_cache_clear(cache);
         }
     }
+    cvm_cache_free(cache);
+}
+
+/* A place that nobody wrote has whatever the heap held before. Make that an
+ * input with a wrong hash: many heaps hand a block out again to the next that
+ * asks for the same size. The input belongs into the second of two places, as
+ * the heap itself may write to the start of a free block. */
+static void unwritten(void)
+{
+    static const Felt in[3] = {{{3,0,0,0}}, {{0,0,0,0}}, {{0,0,0,0}}};
+    void *(*volatile fill)(void *, const void *, size_t) = memcpy; /* or the compiler drops it */
+    Felt places[2][6], want[3], out[3];
+    CvmCache *cache;
+    void *block;
+    memset(places,0,sizeof places);
+    memcpy(places[0],in,sizeof in);
+    memcpy(places[1],in,sizeof in);
+    assert(cvm_poseidon(want,in));
+    block = malloc(sizeof places);
+    assert(block);
+    fill(block,places,sizeof places);
+    free(block);
+    cache = cvm_cache_new(2);
+    assert(cache && cvm_cached_poseidon(cache,out,in) && !memcmp(out,want,sizeof out));
     cvm_cache_free(cache);
 }
 
@@ -275,6 +300,7 @@ int main(void)
     assert(p);
     local_results(p);
     permutations(p);
+    unwritten();
     remembered();
     rejected_probe(CVM_PEDERSEN);
     rejected_probe(CVM_EC_OP);
