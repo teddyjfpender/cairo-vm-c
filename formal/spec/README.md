@@ -84,8 +84,8 @@ step. That is the same row if the hints leave `ap` and `fp` alone (`early`).
 
 **What is said about each C function.** "Proven" is about the Lean definition of
 that name, for any size. That the C function does the same is *tested*, by the
-parts `steps`, `groups` and `proof` of `make check-spec`. Bounded checks of C source are
-a third thing. The [map](../README.md) lists them; here it is only the copy loop.
+parts `steps`, `groups` and `proof` of `make check-spec`. The last column names the
+few places where a tool reads the C source.
 
 | C | Lean definition | Its theorem | C source checked |
 | --- | --- | --- | --- |
@@ -100,8 +100,12 @@ a third thing. The [map](../README.md) lists them; here it is only the copy loop
 | `cvm_proof_run` | `proof`, `padded`, `room` | `proof_rows`, `padding_holes` | No |
 | `cvm_ranges`, `cvm_relocate_*` | `base`, `finalRow`, `finalMemory` | `apart`, `in_range` | Within bounds: `check-source-memory` |
 
-**Shortcuts without a theorem here:**
+**What has no theorem here, or only part of one:**
 
+- That a shortcut of the C code which declines has changed nothing. In the
+  definitions it cannot, in C it is tested by what follows.
+- `compareBranch` and `sum` have their own theorems, but are not blocks of
+  `classBlock`: the first also runs the hint, the second runs only without rows.
 - `cvm_blake_run`, several Blake2s instructions at once. It runs only without rows.
 - `cvm_indirect` and `indirect_run` on the segment of a builtin, except the range
   check.
