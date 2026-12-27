@@ -608,14 +608,35 @@ static int tally(void *ctx, BfSpace space, const Felt *a, const Felt *key,
     return 1;
 }
 
+/* Pairs differ only in a high limb. Both key and before-image must
+ * survive table relocation, including after rollback. */
+static Felt growth_key(size_t i)
+{
+    Felt k = number(i/2);
+    k.limb[2] = i%2;
+    return k;
+}
+
+static int growth_read(void *ctx, BfSpace space, const Felt *a, const Felt *key, Felt *v)
+{
+    (void)ctx;
+    (void)a;
+    CHECK(space == BF_STORAGE && key);
+    *v = *key;
+    v->limb[1] = 1;
+    return 1;
+}
+
 static int ordered_leaf(void *ctx, BfSpace space, const Felt *a, const Felt *key,
                         const Felt *before, const Felt *after)
 {
     size_t *n = ctx;
-    Felt zero = number(0), address = number(33);
-    CHECK(space == BF_STORAGE && same(a,&address) && same(before,&zero));
-    CHECK(key && key->limb[0] == (same(after,&zero) ? *n : 1023-2*(*n)));
-    CHECK(same(after,&zero) || same(after,&address));
+    Felt initial, expected, address = number(33);
+    CHECK(space == BF_STORAGE && same(a,&address));
+    CHECK(growth_read(NULL,space,a,key,&initial) && same(before,&initial));
+    expected = growth_key(same(after,&initial) ? *n : 1023-2*(*n));
+    CHECK(same(key,&expected));
+    CHECK(same(after,&initial) || same(after,&address));
     ++*n;
     return 1;
 }
@@ -624,16 +645,17 @@ static int ordered_leaf(void *ctx, BfSpace space, const Felt *a, const Felt *key
  * the journal is in write order, and only writes are rolled back. */
 static void publish_growth(void)
 {
-    BfState *p = bf_state_create(empty,NULL), *s = bf_state_create(sample,p);
-    Felt a = number(33), key, before, zero = number(0);
+    BfState *p = bf_state_create(growth_read,NULL), *s = bf_state_create(sample,p);
+    Felt a = number(33), key, before, initial;
     size_t i, n = 0;
     CHECK(p && s && bf_state_begin(p) && bf_state_begin(s));
     for (i = 0; i < 1024; ++i) {
-        key = number(i);
-        CHECK(bf_state_get(s,BF_STORAGE,&a,&key,&before) && same(&before,&zero));
+        key = growth_key(i);
+        CHECK(growth_read(NULL,BF_STORAGE,&a,&key,&initial));
+        CHECK(bf_state_get(s,BF_STORAGE,&a,&key,&before) && same(&before,&initial));
     }
     for (i = 1024; i; i -= 2) {
-        key = number(i-1);
+        key = growth_key(i-1);
         CHECK(bf_state_set(s,BF_STORAGE,&a,&key,&a));
     }
     CHECK(bf_state_commit(s) && bf_overlay_publish(p,s));
@@ -645,8 +667,9 @@ static void publish_growth(void)
     CHECK(bf_state_diff(p,0,tally,&n) && !n);
     CHECK(bf_state_reads(p,ordered_leaf,&n) && n == 1024);
     for (i = 0; i < 1024; ++i) {
-        key = number(i);
-        CHECK(bf_state_get(p,BF_STORAGE,&a,&key,&before) && same(&before,&zero));
+        key = growth_key(i);
+        CHECK(growth_read(NULL,BF_STORAGE,&a,&key,&initial));
+        CHECK(bf_state_get(p,BF_STORAGE,&a,&key,&before) && same(&before,&initial));
     }
     bf_state_destroy(s);
     bf_state_destroy(p);

@@ -63,9 +63,9 @@ int __wrap_bf_state_diff(BfState *s, size_t depth, BfVisit fn, void *ctx)
     return ok;
 }
 
-static void emit(const char *key, Span *s)
+static void emit(FILE *stream, const char *key, Span *s)
 {
-    fprintf(stderr,",\"%s\":{\"calls\":%lu,\"cpu_ns\":%lu}",key,
+    fprintf(stream,",\"%s\":{\"calls\":%lu,\"cpu_ns\":%lu}",key,
             atomic_load(&s->calls),atomic_load(&s->ns));
 }
 
@@ -78,7 +78,10 @@ int main(int argc, char **argv)
     BfSummary summaries[RUNS], reference;
     BfParallelStats stats;
     Trace traces[RUNS] = {{0}}, serial = {0};
-    size_t i, width;
+    FILE *stream;
+    char *record = NULL;
+    size_t i, width, bytes = 0;
+    unsigned long fallback = 0, release_ns;
     unsigned long begin, setup_ns, prepare_ns, cold, warm, cleanup_ns, retries = 0;
     int mode;
 
@@ -121,36 +124,54 @@ int main(int argc, char **argv)
     CHECK(matching >= N*RUNS && admission.calls == N*RUNS && fee.calls >= N*RUNS);
     CHECK(transfer.calls == N*RUNS && validation.calls >= N*RUNS && execution.calls >= N*RUNS);
 
-    /* Print before the separate serial comparison. These counters are
-     * provisional until the process exits zero after all comparisons. */
-    fprintf(stderr,"{\"profile\":\"%s\",\"requested\":%lu,\"workers\":%lu,"
-            "\"tx_per_block\":%d,\"rounds\":%d,\"retries\":%lu,\"setup_ns\":%lu,"
-            "\"prepare_ns\":%lu,\"first_ns\":%lu,\"warm_sum_ns\":%lu,\"teardown_ns\":%lu",
-            argv[1],(unsigned long)width,(unsigned long)stats.workers,N,RUNS,retries,
-            setup_ns,prepare_ns,cold,warm,cleanup_ns);
-    emit("history",&history);
-    emit("fee_compute",&fee);
-    emit("admission",&admission);
-    emit("conflict",&conflict);
-    emit("publish",&publication);
-    emit("finalize",&closing);
-    emit("os_reads",&hydration);
-    emit("diff",&changes);
-    emit("compressed",&aliases);
-    fputs("}\n",stderr);
-    report();
+    if (stats.workers == 1) CHECK(!conflict.calls && !publication.calls && !retries);
+    else {
+        CHECK(publication.calls && publication.calls == conflict.calls &&
+              publication.calls <= N*RUNS);
+        fallback = N*RUNS-publication.calls;
+        if (mode != SHARED) CHECK(!fallback && !retries);
+    }
+
+    /* Freeze the counters before the serial reference uses the same
+     * wrapped functions. Publish only after every comparison succeeds. */
+    stream = open_memstream(&record,&bytes);
+    CHECK(stream);
+    emit(stream,"history",&history);
+    emit(stream,"fee_compute",&fee);
+    emit(stream,"admission",&admission);
+    emit(stream,"conflict",&conflict);
+    emit(stream,"publish",&publication);
+    emit(stream,"finalize",&closing);
+    emit(stream,"os_reads",&hydration);
+    emit(stream,"diff",&changes);
+    emit(stream,"compressed",&aliases);
+    fputs("}\n",stream);
+    write_work(stream);
+    CHECK(!ferror(stream) && !fclose(stream) && record && bytes);
 
     CHECK(run(&world,inputs,N,0,&serial,NULL,&reference) == BF_INCLUDED);
     CHECK(serial.receipts == N && serial.reverted == N/5 && serial.paid == serial.fees);
+    CHECK(serial.diagnostics == serial.reverted && serial.paid && serial.exports);
     for (i = 0; i < RUNS; ++i) {
         CHECK(!memcmp(&reference,&summaries[i],sizeof reference));
+        CHECK(traces[i].diagnostics == serial.diagnostics && traces[i].exports == serial.exports);
         CHECK(traces[i].len == serial.len && serial.len);
         CHECK(!memcmp(traces[i].bytes,serial.bytes,serial.len));
         free(traces[i].bytes);
     }
     free(serial.bytes);
+    begin = now_ns();
     cvm_class_destroy(world.play);
     cvm_class_destroy(world.account);
     cvm_engine_destroy(world.engine);
+    release_ns = now_ns()-begin;
+    fprintf(stderr,"{\"profile\":\"%s\",\"requested\":%lu,\"workers\":%lu,"
+            "\"tx_per_block\":%d,\"rounds\":%d,\"retries\":%lu,\"setup_ns\":%lu,"
+            "\"prepare_ns\":%lu,\"first_ns\":%lu,\"warm_sum_ns\":%lu,\"teardown_ns\":%lu,"
+            "\"release_ns\":%lu,\"serial_fallback_txs\":%lu",
+            argv[1],(unsigned long)width,(unsigned long)stats.workers,N,RUNS,retries,
+            setup_ns,prepare_ns,cold,warm,cleanup_ns,release_ns,fallback);
+    CHECK(fwrite(record,1,bytes,stderr) == bytes);
+    free(record);
     return 0;
 }

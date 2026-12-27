@@ -79,23 +79,28 @@ CvmStatus __wrap_cvm_worker_call(CvmWorker *worker, const CvmRequest *req, CvmRe
     return status;
 }
 
-static void print_work(const char *key, Work *w)
+static void print_work(FILE *stream, const char *key, Work *w)
 {
-    fprintf(stderr,",\"%s\":{\"calls\":%lu,\"cpu_ns\":%lu,\"steps\":%lu,\"without_steps\":%lu}",
+    fprintf(stream,",\"%s\":{\"calls\":%lu,\"cpu_ns\":%lu,\"steps\":%lu,\"without_steps\":%lu}",
             key,atomic_load(&w->calls),atomic_load(&w->ns),atomic_load(&w->steps),
             atomic_load(&w->partial));
 }
 
+static void write_work(FILE *stream)
+{
+    fprintf(stream,"{\"blocks\":%lu,\"cpu_ns\":%lu,\"hashes\":%lu,\"hash_cpu_ns\":%lu",
+            atomic_load(&blocks),atomic_load(&cpu),atomic_load(&matching),atomic_load(&hashing));
+    print_work(stream,"validation",&validation);
+    print_work(stream,"execution",&execution);
+    print_work(stream,"transfer",&transfer);
+    print_work(stream,"other",&other);
+    fputs("}\n",stream);
+}
+
 #ifndef BF_WORK_FIXTURE
 __attribute__((destructor))
-#endif
 static void report(void)
 {
-    fprintf(stderr,"{\"blocks\":%lu,\"cpu_ns\":%lu,\"hashes\":%lu,\"hash_cpu_ns\":%lu",
-            atomic_load(&blocks),atomic_load(&cpu),atomic_load(&matching),atomic_load(&hashing));
-    print_work("validation",&validation);
-    print_work("execution",&execution);
-    print_work("transfer",&transfer);
-    print_work("other",&other);
-    fputs("}\n",stderr);
+    write_work(stderr);
 }
+#endif
