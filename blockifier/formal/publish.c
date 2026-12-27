@@ -43,13 +43,18 @@ static int alike(Felt x, Felt y)
 /* A table of four buckets is full with three cells. The next one makes it eight. */
 static Cell cells[3], larger[6];
 static size_t buckets[4], wider[8];
-static int no_buckets, no_cells, returned;
+static int returned;
+/* What the allocator refuses: 0 nothing, 1 the buckets, 2 the cells. One run for each,
+ * so that the size of the table is a constant for CBMC. */
+#ifndef REFUSE
+#define REFUSE 0
+#endif
 
 static void *new_buckets(size_t n, size_t width)
 {
     size_t i;
     __CPROVER_assert(n == 8 && width == sizeof(size_t),"twice the buckets");
-    if (no_buckets) return NULL;
+    if (REFUSE == 1) return NULL;
     for (i = 0; i < 8; ++i) wider[i] = 0;
     return wider;
 }
@@ -58,7 +63,7 @@ static void *new_cells(void *old, size_t size)
 {
     size_t i;
     __CPROVER_assert(old == (void *)cells && size == sizeof larger,"three quarters of the buckets");
-    if (no_cells) return NULL;
+    if (REFUSE == 2) return NULL;
     for (i = 0; i < 3; ++i) {
         larger[i] = cells[i];
         cells[i].value = any_felt();
@@ -69,7 +74,7 @@ static void *new_cells(void *old, size_t size)
 
 static void take_back(void *old)
 {
-    __CPROVER_assert(old == (void *)(no_cells ? wider : buckets),"exactly the table that is not used");
+    __CPROVER_assert(old == (void *)(REFUSE == 2 ? wider : buckets),"exactly the table that is not used");
     ++returned;
 }
 
@@ -102,8 +107,6 @@ void grown(void)
     size_t mark = 0, i;
     Felt initial[3], value[3], fresh = any_felt(), first = any_felt(), second = any_felt();
     int seen = nondet_word() & 1, ok, old_write, new_write;
-    no_buckets = nondet_word() & 1;
-    no_cells = nondet_word() & 1;
     parent.capacity = 4;
     parent.buckets = buckets;
     parent.cells = cells;
@@ -140,14 +143,14 @@ void grown(void)
     new_write = !alike(second,fresh);
 
     ok = bf_overlay_publish(&parent,&local);
-    __CPROVER_assert(ok == !(no_buckets || no_cells),"fails exactly without memory");
-#ifdef HINT_COVER
+    __CPROVER_assert(ok == !REFUSE,"fails exactly without memory");
+#if defined HINT_COVER && REFUSE
+    __CPROVER_cover(!ok && old_write && !seen);
+#elif defined HINT_COVER
     __CPROVER_cover(ok && old_write && new_write);
     __CPROVER_cover(ok && new_write && second.limb[0] == fresh.limb[0] &&
                     second.limb[1] == fresh.limb[1] && second.limb[2] == fresh.limb[2]);
     __CPROVER_cover(ok && !old_write && !new_write && !seen);
-    __CPROVER_cover(!ok && no_buckets);
-    __CPROVER_cover(!ok && !no_buckets);
 #endif
     if (!ok) {
         /* The caller discards the candidate. The table is still whole. */

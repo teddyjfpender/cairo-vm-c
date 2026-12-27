@@ -4,6 +4,7 @@ one above the limit of docs/maintaining.md is a failure."""
 import json
 import os
 from pathlib import Path
+import resource
 import subprocess
 import sys
 from tempfile import TemporaryDirectory, TemporaryFile
@@ -22,8 +23,14 @@ peaks = {}
 def run(label, args):
     """verify_c.run with the peak memory of this one CBMC process."""
     command = [os.environ.get("CBMC", "cbmc"), *args, "--json-ui"]
+
+    def bounded():
+        # Without this a formula that got too large takes the whole machine with it.
+        if sys.platform == "linux":
+            resource.setrlimit(resource.RLIMIT_AS, (2048 * PEAK_KB, 2048 * PEAK_KB))
+
     with TemporaryFile("w+") as answer:
-        process = subprocess.Popen(command, stdout=answer)
+        process = subprocess.Popen(command, stdout=answer, preexec_fn=bounded)
         _, status, used = os.wait4(process.pid, 0)
         process.returncode = os.waitstatus_to_exitcode(status)
         answer.seek(0)
@@ -206,10 +213,13 @@ def publication():
             return args(function, *flags, "-I", temp, "--unwinding-assertions")
         return build
 
-    verify("publication while the table grows",
-           {"grown": 11, "read_leaf": 1, "new_buckets": 1, "new_cells": 1, "take_back": 1},
-           args("grown", "--unwinding-assertions"))
-    reach("growth, both refusals and a change of the highest limb", 5, args("grown"))
+    for refused, label in enumerate(("publication while the table grows",
+                                     "publication without memory for the buckets",
+                                     "publication without memory for the cells")):
+        flag = f"-DREFUSE={refused}"
+        verify(label, {"grown": 11, "read_leaf": 1, "new_buckets": 1, "new_cells": 1, "take_back": 1},
+               args("grown", flag, "--unwinding-assertions"))
+        reach(label, 1 if refused else 3, args("grown", flag))
     refuse("the place from before the growth", "state.c",
            "        i = probe(s, space, address, key);\n    }\n    if (seed)", "    }\n    if (seed)",
            "grown", (4, 8, 10, 11), planted("grown"))
@@ -229,16 +239,19 @@ def policies():
         if text.count(definition) != 1:
             raise SystemExit("Refresh the definition of poseidon after changing tx.c")
         (Path(temp) / "tx.c").write_text(text.replace(definition, definition.replace("poseidon", "sponge")))
-        return ["--64", "--function", "replaced", "--unwind", "40", "--drop-unused-functions", *flags,
+        return ["--64", "--function", "replaced", "--unwind", "130", "--drop-unused-functions", *flags,
                 "-I", temp, "-I", "blockifier", "-I", "include", "blockifier/formal/policy.c"]
 
     text = (ROOT / "blockifier/tx.c").read_text()
     counts = {"replaced": 3, "poseidon": 1}
-    with TemporaryDirectory() as temp:
-        verify("two fee policies in a row", counts, args(temp, text, "--unwinding-assertions"))
-        reach("a hit, a replacement of the same length and one of another", 3, args(temp, text))
+    for first, second in ((0, 0), (0, 1), (1, 0), (1, 1)):
+        label = f"a fee policy of {4 - first} words, then one of {4 - second}"
+        flags = [f"-DFIRST={first}", f"-DSECOND={second}"]
+        with TemporaryDirectory() as temp:
+            verify(label, counts, args(temp, text, *flags, "--unwinding-assertions"))
+            reach(label, 2 if first == second else 1, args(temp, text, *flags))
     refuse("a policy found by its beginning", "tx.c", "cache->cost_len == n && !memcmp", "!memcmp",
-           "replaced", (1, 2), lambda temp, text: args(temp, text, "--unwinding-assertions"))
+           "replaced", (1, 2), lambda temp, text: args(temp, text, "-DFIRST=0", "-DSECOND=1", "--unwinding-assertions"))
 
 
 def main():

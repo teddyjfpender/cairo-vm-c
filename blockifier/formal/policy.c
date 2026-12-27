@@ -36,8 +36,8 @@ static Felt poseidon(BfHashCache *cache, const Felt *data, size_t len)
     (void)cache;
     if (len > 4) policy = data[3];
     if (len != 3 && len != 4) return none;
-    for (i = 0; i < count; ++i) {
-        int equal = asked[i].len == len;
+    for (i = 0; i < 3; ++i) {
+        int equal = i < count && asked[i].len == len;
         for (j = 0; j < len; ++j) equal &= alike(asked[i].in+j,data+j);
         if (equal) return asked[i].out;
     }
@@ -46,7 +46,7 @@ static Felt poseidon(BfHashCache *cache, const Felt *data, size_t len)
     asked[count].len = len;
     asked[count].out = any_felt();
     /* An ideal hash has no collision. */
-    for (i = 0; i < count; ++i) __CPROVER_assume(!alike(&asked[i].out,&asked[count].out));
+    for (i = 0; i < 3; ++i) __CPROVER_assume(i >= count || !alike(&asked[i].out,&asked[count].out));
     return asked[count++].out;
 }
 
@@ -57,16 +57,21 @@ static Felt price(void)
     return x;
 }
 
-static BfTx transaction(void)
+/* Whether each of the two gives L1 gas only. Constants, one run for each pair. */
+#ifndef FIRST
+#define FIRST 0
+#define SECOND 0
+#endif
+static BfTx transaction(int l1_only)
 {
     BfTx t = {0};
     t.kind = BF_INVOKE;
     t.version = 3;
     t.tip = nondet_word();
-    t.l1_only = nondet_word() & 1;
+    t.l1_only = l1_only;
     t.bounds.l1 = nondet_word();
     t.max_prices.l1 = price();
-    if (!t.l1_only) {
+    if (!l1_only) {
         t.bounds.l2 = nondet_word();
         t.bounds.data = nondet_word();
         t.max_prices.l2 = price();
@@ -78,7 +83,7 @@ static BfTx transaction(void)
 void replaced(void)
 {
     static BfHashCache cache;
-    BfTx a = transaction(), b = transaction();
+    BfTx a = transaction(FIRST), b = transaction(SECOND);
     Felt chain[11] = {0}, id = any_felt(), cached;
     size_t before;
     (void)hash_v3(&cache,&a,chain,&id);
@@ -86,11 +91,14 @@ void replaced(void)
     (void)hash_v3(&cache,&b,chain,&id);
     cached = policy;
 #ifdef HINT_COVER
+#if FIRST == SECOND
     __CPROVER_cover(count == before);
-    __CPROVER_cover(count > before && a.l1_only == b.l1_only && a.tip == b.tip &&
+    __CPROVER_cover(count > before && a.tip == b.tip &&
                     a.bounds.l1 == b.bounds.l1 && alike(&a.max_prices.l1,&b.max_prices.l1));
-    __CPROVER_cover(count > before && a.l1_only != b.l1_only && a.tip == b.tip &&
+#else
+    __CPROVER_cover(count > before && a.tip == b.tip &&
                     a.bounds.l1 == b.bounds.l1 && alike(&a.max_prices.l1,&b.max_prices.l1));
+#endif
 #endif
     __CPROVER_assert(cache.cost_len == (b.l1_only ? 3U : 4U),"the last policy is kept");
     (void)hash_v3(NULL,&b,chain,&id);
