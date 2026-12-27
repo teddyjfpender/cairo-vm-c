@@ -6,7 +6,7 @@
 name: proofs
 on:
   push:
-    branches: [main, lane/spec-lean]
+    branches: [main]
   pull_request:
     paths:
       - formal/**
