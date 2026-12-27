@@ -225,6 +225,12 @@ FAULTS["src/copy_limit.h"] = {
     "constants that are copied together stop too late": ("        distance /= 2;", ""),
 }
 FAULTS["src/class_loop.h"] = {
+    "a comparison branch forgets its predicate":
+        ("marks[(d->dst_fp ? r->fp : r->ap)+(size_t)d->dst] = 1;", ""),
+    "a successful arithmetic append forgets its input":
+        ("marks[i] = 1;", ""),
+    "a committed copy range is one slot short":
+        ("memset(marks+ap,1,i);", "memset(marks+ap,1,i-1);"),
     "copies that run together leave no registers behind":
         ("                    rows[n+j].ap += j;", "                    ;"),
     "copies that run together count as one":
@@ -233,7 +239,8 @@ FAULTS["src/class_loop.h"] = {
     "joined steps leave no registers behind": ("else if (!rows && (d->ext == 1", "else if ((d->ext == 1"),
 }
 TESTS = {name: [f"tests/{name}.c", "tests/contract.c", "tests/shown.c"] for name in ("given", "calls")}
-TESTS["syscalls"] = ["tests/syscalls.c", "bench/contracts/window_meter.c", "tests/contract.c", "tests/shown.c"]
+TESTS["calls"].append("examples/revert_text.c")
+TESTS["syscalls"] = ["tests/syscalls.c", "bench/contracts/window_meter.c", "tests/contract.c", "tests/shown.c", "examples/revert_text.c"]
 for name in ("store", "full", "steps"):
     TESTS[name] = [f"tests/{name}.c"]
 for name in ("starknet", "play"):
