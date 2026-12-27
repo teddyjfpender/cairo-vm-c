@@ -229,6 +229,7 @@ void cvm_reset(Cvm *v)
     if (v->temps) cvm_temp_reset(v);
     cvm_dict_clear(v);
     v->point_index = 0;
+    v->blake_instances = 0;
     v->pairs->valid = 0;
     v->pairs->prefix.valid = 0;
     for (i = 0; i < CVM_RESULTS; ++i) v->results[i].kind = CVM_NONE;

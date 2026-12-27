@@ -110,6 +110,7 @@ struct Cvm {
     size_t point_count, point_index;
     struct CvmTemps *temps;
     size_t temp_count;
+    size_t blake_instances;
 };
 
 #define FITS_WORD(f) (!((f).limb[1] | (f).limb[2] | (f).limb[3]))

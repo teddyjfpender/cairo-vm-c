@@ -271,7 +271,7 @@ static int increasing(const Felt *a, const Felt *b)
     return 0;
 }
 
-static CvmError prepare(CvmWorker *w, const CvmRequest *r, CvmFrame *f)
+static CvmError prepare(CvmWorker *w, const CvmRequest *r, CvmFrame *f, int blake)
 {
     static const CvmWord prices[] = {4050,583,4085,491,230,604,3334};
     CvmSeed *s;
@@ -296,7 +296,7 @@ static CvmError prepare(CvmWorker *w, const CvmRequest *r, CvmFrame *f)
     seed(s++,1,n+4,(long)n+5,0);
     seed(s++,1,n+5,(long)n+6,0);
     seed(s++,0,w->image->program->count,(long)n+2,0);
-    for (i = 0; i < (w->testing ? 7U : 6U); ++i) seed(s++,n+2,i,-1,prices[i]);
+    for (i = 0; i < ((w->testing || blake) ? 7U : 6U); ++i) seed(s++,n+2,i,-1,prices[i]);
     for (i = 0; i < r->count; ++i) {
         if (!felt_valid(r->args+i)) return CVM_OPERAND;
         seed(s,n+4,i,-1,0);
@@ -353,7 +353,7 @@ CvmError cvm_worker_dispatch(CvmWorker *w, const CvmRequest *r,
     memset(out,0,sizeof *out);
     if (!w || !r) return CVM_OPERAND;
     memset(&f,0,sizeof f);
-    TRY(prepare(w,r,&f));
+    TRY(prepare(w,r,&f,d != NULL));
     rc = cvm_frame_dispatch(w->vm,&f,w->image->hints,r->steps,w->trace,&out->steps,
                        !(w->limits.flags & CVM_WORKER_CHECKED),w->testing,&panic,d);
     (void)cvm_hint_points(w->vm,NULL,0);

@@ -196,6 +196,7 @@ static CvmError blake_step(Cvm *v, const CvmInsn *d, Value x[3])
     next = v->r;
     TRY(update(&next,d,x,x+1));
     cvm_blake_store(v,dst,out);
+    ++v->blake_instances;
     v->r = next;
     return CVM_OK;
 }
