@@ -240,10 +240,10 @@ two places, medium a new part with its own tests, large several new parts.
 | 8 | Use the padded path in other layouts | Cell counts for each layout, private input | The five programs of today in each layout, against cairo-vm | 1 | Medium to large: rules for 12 more layouts |
 
 Slice 4 was done for Cairo 0. That a Cairo 1 executable with these instructions
-runs too has to be shown with slice 3. Slice 1 is useful alone: it gives a second opinion on the Rust trace. Slices 1 to
-5 cover plain Cairo 1 programs. A program could also skip slice 6 and leave the
-bootloader to Rust, once our PIEs hold more than four builtins. Slice 8 should
-wait for a user who asks for it.
+runs too has to be shown with slice 3. Slice 1 is useful alone: it gives a
+second opinion on the Rust trace. Slices 1 to 5 cover plain Cairo 1 programs. A
+program could also skip slice 6 and leave the bootloader to Rust, once our PIEs
+hold more than four builtins. Slice 8 should wait for a user who asks for it.
 
 ## Not known
 
