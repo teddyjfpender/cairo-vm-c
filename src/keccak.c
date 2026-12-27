@@ -15,6 +15,56 @@ static const Lane constants[24] = {
     0x8000000000008080UL, 0x0000000080000001UL, 0x8000000080008008UL
 };
 
+#if defined(CVM_USE_SIMD) && defined(__AVX512F__)
+#include <immintrin.h>
+/* One vector per row. Lanes 5..7 are never selected. Rho uses the
+ * rotation at each source. For pi, output lane (x,y) comes from
+ * ((x + 3*y) mod 5, x), so row y takes a diagonal beginning at 3*y. */
+#define V(a,b,c,d,e) _mm512_set_epi64(0,0,0,e,d,c,b,a)
+#define SHUF(x,a,b,c,d,e) _mm512_permutexvar_epi64(V(a,b,c,d,e),x)
+#define ROW(dst,a,b,c,d,e) do { \
+    u = _mm512_permutex2var_epi64(p,V(a,8+b,0,0,0),q); \
+    v = _mm512_permutex2var_epi64(r,V(0,0,c,8+d,0),s); \
+    u = _mm512_mask_blend_epi64(12,u,v); \
+    u = _mm512_mask_permutexvar_epi64(u,16,V(0,0,0,0,e),t); \
+    dst = _mm512_ternarylogic_epi64(u,SHUF(u,1,2,3,4,0),SHUF(u,2,3,4,0,1),0xd2); \
+} while (0)
+
+void cvm_keccak_f(Lane a[25])
+{
+    __m512i p, q, r, s, t, u, v, x0, x1, x2, x3, x4, parity, delta;
+    int i;
+    x0 = _mm512_maskz_loadu_epi64(31,a);
+    x1 = _mm512_maskz_loadu_epi64(31,a+5);
+    x2 = _mm512_maskz_loadu_epi64(31,a+10);
+    x3 = _mm512_maskz_loadu_epi64(31,a+15);
+    x4 = _mm512_maskz_loadu_epi64(31,a+20);
+    for (i = 0; i < 24; ++i) {
+        parity = _mm512_ternarylogic_epi64(x0,x1,x2,0x96);
+        parity = _mm512_ternarylogic_epi64(parity,x3,x4,0x96);
+        delta = SHUF(parity,4,0,1,2,3) ^ _mm512_rol_epi64(SHUF(parity,1,2,3,4,0),1);
+        p = _mm512_rolv_epi64(x0^delta,V(0,1,62,28,27));
+        q = _mm512_rolv_epi64(x1^delta,V(36,44,6,55,20));
+        r = _mm512_rolv_epi64(x2^delta,V(3,10,43,25,39));
+        s = _mm512_rolv_epi64(x3^delta,V(41,45,15,21,8));
+        t = _mm512_rolv_epi64(x4^delta,V(18,2,61,56,14));
+        ROW(x0,0,1,2,3,4);
+        ROW(x1,3,4,0,1,2);
+        ROW(x2,1,2,3,4,0);
+        ROW(x3,4,0,1,2,3);
+        ROW(x4,2,3,4,0,1);
+        x0 ^= _mm512_maskz_loadu_epi64(1,constants+i);
+    }
+    _mm512_mask_storeu_epi64(a,31,x0);
+    _mm512_mask_storeu_epi64(a+5,31,x1);
+    _mm512_mask_storeu_epi64(a+10,31,x2);
+    _mm512_mask_storeu_epi64(a+15,31,x3);
+    _mm512_mask_storeu_epi64(a+20,31,x4);
+}
+#undef ROW
+#undef V
+#undef SHUF
+#else
 /* Every call uses a constant count in 1..63. */
 static Lane rot(Lane x, int count)
 {
@@ -66,6 +116,8 @@ void cvm_keccak_f(Lane a[25])
         a[0] ^= constants[round];
     }
 }
+
+#endif
 
 int cvm_keccak(Felt out[8], const Felt in[8])
 {
