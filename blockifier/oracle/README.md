@@ -3,6 +3,9 @@
 See [mainnet verification](window.md) for the historical and modern
 windows, execution profiles and the integration benchmark.
 
+See [typed adapter measurements](adapter.md) for heap request counts,
+production receipt checks and producer capture tests.
+
 Run the commands below in the folder `blockifier/`.
 
 ## The published crates
