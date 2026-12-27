@@ -219,18 +219,50 @@ theorem loop_rows {m : Machine σ ε} {view : γ → σ}
     (by simp only [Block.loop, hx, Option.map_some, Option.bind_eq_bind, Option.bind_some, log.1]; rfl)
   exact this
 
-/-- A block with rows never leaves the room that its caller gave: one slot for
+/-- A block that may take n+1 steps writes no slot but those of these steps. -/
+def Inside (b : Block (Kept γ ρ) ε) : Prop := ∀ n t o, b n t = some o →
+  o.state.count = t.count + o.done ∧ o.done ≤ n+1 ∧
+    ∀ i, i < t.count ∨ t.count + n < i → o.state.buffer i = t.buffer i
+
+/-- A loop with rows never leaves the room that its caller gave: one slot for
 each step it was allowed. -/
-theorem loop_inside {load : γ → Option δ} {one : δ → Option δ} {go : δ → Bool} {publish : δ → γ} {row : δ → ρ}
-    {n : Nat} {t : Kept γ ρ} {o : Outcome (Kept γ ρ) ε} (h : loop load one go publish row n t = some o) :
-    o.state.count = t.count + o.done ∧ o.done ≤ n+1 ∧
-      ∀ i, i < t.count ∨ t.count + n < i → o.state.buffer i = t.buffer i := by
+theorem loop_inside {load : γ → Option δ} {one : δ → Option δ} {go : δ → Bool} {publish : δ → γ} {row : δ → ρ} :
+    Inside (loop load one go publish row : Block (Kept γ ρ) ε) := by
+  intro n t o h
   simp only [loop, Option.bind_eq_bind, Option.bind_eq_some_iff] at h
   obtain ⟨x, _, ⟨k, y, b⟩, hc, h⟩ := h
   cases h
   have log := chain_log one go row n x t.count t.buffer
   rw [hc] at log
   exact ⟨rfl, log.2.1, log.2.2⟩
+
+theorem Inside.either {a b : Block (Kept γ ρ) ε} (ha : Inside a) (hb : Inside b) : Inside (either a b) := by
+  intro n t o h
+  unfold Block.either at h
+  cases e : a n t with
+  | some x => rw [e] at h; exact ha n t o (by rw [e]; exact h)
+  | none => rw [e] at h; exact hb n t o h
+
+/-- The second block gets the room that the first one left. -/
+theorem Inside.andThen {a b : Block (Kept γ ρ) ε} (ha : Inside a) (hb : Inside b) (go : Kept γ ρ → Bool) :
+    Inside (andThen a b go) := by
+  intro n t o h
+  simp only [Block.andThen, Option.map_eq_some_iff] at h
+  obtain ⟨x, hx, h⟩ := h
+  have first := ha n t x hx
+  split at h
+  case isFalse => subst h; exact first
+  next ok =>
+  simp only [Bool.and_eq_true, decide_eq_true_eq] at ok
+  split at h
+  · next r hr =>
+    subst h
+    obtain ⟨c1, d1, u1⟩ := first
+    obtain ⟨c2, d2, u2⟩ := hb _ _ r hr
+    simp only [Outcome.add]
+    refine ⟨by omega, by omega, fun i out => ?_⟩
+    rw [u2 i (by omega), u1 i out]
+  · subst h; exact first
 
 /-- When every step moves the row in the same way, the rows can be filled in from
 the first one after the steps, as C does for a repeated copy. `after x j` is the row
@@ -366,6 +398,8 @@ end Spec.Trace
 #print axioms Spec.Trace.chain_log
 #print axioms Spec.Trace.loop_rows
 #print axioms Spec.Trace.loop_inside
+#print axioms Spec.Trace.Inside.either
+#print axioms Spec.Trace.Inside.andThen
 #print axioms Spec.Trace.chain_slots
 #print axioms Spec.Trace.noted_sound
 #print axioms Spec.Trace.rows_eq

@@ -176,8 +176,10 @@ theorem double_least {enough : Nat → Bool} {used limit : Nat} (fuel : Nat) : �
 
 /-! ### Cells in use -/
 
-/-- The three cells of the step that a row stands for. Memory is written once, so
-they can be worked out from the memory at the end (`places_later`). -/
+/-- The three operand cells of the step that a row stands for. Memory is written
+once, so they can be worked out from the memory at the end (`places_later`). A
+Blake2s step uses more cells: [ap], its state, its message and its output. They
+are not listed here, so `proof` refuses a run with such a step. -/
 def cells (c : Config) (m : Memory) (r : Row) : List (Nat × Nat) :=
   let s : State := ⟨r.1, r.2.1, r.2.2.1, r.2.2.2, m⟩
   match fetch c s with
@@ -383,6 +385,12 @@ theorem cells_final (c : Config) (stop : Option (Nat × Nat)) (n : Nat) (s : Sta
     obtain ⟨i, q, hi, hq⟩ := step_reads hv
     exact ⟨i, q, hi, hq, places_later later c (row u) hi hq⟩
 
+/-- Whether a row is that of an instruction with an extension. -/
+def extended (c : Config) (m : Memory) (r : Row) : Bool :=
+  match fetch c ⟨r.1, r.2.1, r.2.2.1, r.2.2.2, m⟩ with
+  | .ok i => i.extension ≠ .none
+  | .error _ => false
+
 /-- Cells below the sizes that no step used. A segment that no step used at all
 has none. Segment 0 is the program and always counts as used. -/
 def holes (sizes : List Nat) (used : List (Nat × Nat)) : Nat :=
@@ -498,7 +506,8 @@ structure Report where
   rows : Array Row
   state : State
 
-/-- A proof run: to the end loop within the limit, then the numbers and the rows. -/
+/-- A proof run: to the end loop within the limit, then the numbers and the rows.
+Like C it refuses a program that ran a Blake2s step, whose cells are not counted. -/
 def proof (c : Config) (small : Bool) (finish : Nat × Nat) (limit : Nat) (s : State) : Except Refusal Report :=
   let o := ((machine c (some finish)).traced row).loop limit 0 (s, #[])
   match o.error with
@@ -508,6 +517,7 @@ def proof (c : Config) (small : Bool) (finish : Nat × Nat) (limit : Nat) (s : S
     let rows := o.state.2
     if limit ≤ o.done ∨ limit = 0 then .error .limit
     else if ¬ AtEnd t then .error .instruction
+    else if rows.any (extended c t.mem) then .error .instruction
     else
       let all := unpadded rows (row t)
       let sizes := t.mem.toList.map (·.cells.size)
@@ -540,6 +550,7 @@ theorem proof_rows {c : Config} {small : Bool} {finish : Nat × Nat} {limit : Na
     next inside =>
     split at h; · cases h
     next ended =>
+    split at h; · cases h
     split at h; · cases h
     next steps hs =>
     cases h

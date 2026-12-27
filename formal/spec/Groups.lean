@@ -12,8 +12,9 @@ of `Shortcuts` and those below then deliver the rows of single steps, by
 | Here | In C |
 | --- | --- |
 | `append`, `solve`, and `group` of both | the append group: OP_AP, OP_FP, OP_CONSTANT, OP_ARITH, OP_BUMP, OP_SOLVE. `cvm_append` for one step on a fresh cell |
+| `append` again and again | the last loop of `cvm_append`, for any repeated arithmetic such as [ap] = [ap-1] * [ap-2]. Only a run without rows, stop and hints takes more than one step there |
 | `copy` | OP_REPEAT, `cvm_repeat` in `cvm_append` |
-| `sum` | `cvm_progression` in `cvm_append`. Only a run without rows takes it |
+| `sum` | `cvm_progression` in `cvm_append`. Only a run without rows, stop and hints takes it |
 | `indirect`, `load` | `indirect_run`, both directions |
 | `equation` | `cvm_equation_with`, `cvm_append` on a cell that has its value, `cvm_indirect` except for builtins |
 | `call`, `ret`, `jump`, `branch`, `advance` | `cvm_call`, `cvm_ret`, `cvm_jump`, `cvm_branch`, `cvm_advance` |
@@ -502,13 +503,28 @@ instance (i : Instruction) : Decidable (Sums i) := by unfold Sums; infer_instanc
 def word (n : Nat) : Value := .num (Fin.ofNat P n)
 
 /-- `w` is added each time, `x.2` is the last sum. It stops before a sum that
-needs more than one word. -/
+needs more than one word. This sum is made in the field, so `sum_append` would
+hold without that guard. `word_sum` says why C, which adds words, needs it. -/
 def sum (p : Program) (i : Instruction) (w : Nat) (x : Locals × Nat) : Option (Locals × Nat) :=
   if again p i (word w) x.1.pc ∧ x.1.out.read x.1.ap = none ∧ x.1.ap + 1 < 2^64 ∧ x.1.pc + 2 < 2^64 ∧
       x.2 + w < 2^64 then
     (x.1.out.write x.1.ap (word (x.2 + w))).toOption.map fun out =>
       ({x.1 with pc := x.1.pc + i.size, ap := x.1.ap + 1, out}, x.2 + w)
   else none
+
+/-- C adds two words and stops if the result is smaller than the first. This is
+exactly the guard of `sum`, and up to there the word is the sum in the field. -/
+theorem word_sum (x w : BitVec 64) :
+    (¬ x + w < x ↔ x.toNat + w.toNat < 2^64) ∧
+      (¬ x + w < x → plus (word x.toNat) (word w.toNat) = .ok (word (x + w).toNat)) := by
+  have hx := x.isLt
+  have hw := w.isLt
+  have guard : ¬ x + w < x ↔ x.toNat + w.toNat < 2^64 := by
+    rw [BitVec.lt_def, BitVec.toNat_add]; omega
+  refine ⟨guard, fun h => ?_⟩
+  rw [BitVec.toNat_add, Nat.mod_eq_of_lt (guard.mp h)]
+  unfold plus word
+  exact congrArg (fun z => Except.ok (Value.num z)) (Fin.ext (by simp [Fin.ofNat, Fin.add_def]))
 
 def SumInv (p : Program) (i : Instruction) (w : Nat) (x : Locals × Nat) : Prop :=
   AppendInv p x.1 ∧ Sums i ∧ (i.source ≠ .imm → second p x.1 i = some (word w)) ∧ before_ x.1 = some (word x.2)
@@ -966,6 +982,7 @@ end Spec.Groups
 #print axioms Spec.Groups.group_exact
 #print axioms Spec.Groups.load_exact
 #print axioms Spec.Groups.copy_append
+#print axioms Spec.Groups.word_sum
 #print axioms Spec.Groups.sum_append
 #print axioms Spec.Groups.jump_exact
 #print axioms Spec.Groups.branch_exact

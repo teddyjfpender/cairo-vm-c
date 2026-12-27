@@ -238,14 +238,23 @@ theorem least_rows {b : RowBlock} (h : Exact c stop hints b) (k : Nat) : Exact c
   intro n s o e
   exact h n s o (Option.filter_eq_some_iff.mp e).1
 
+theorem least_inside {b : RowBlock} (h : Inside b) (k : Nat) : Inside (atLeast k b) := by
+  intro n s o e
+  exact h n s o (Option.filter_eq_some_iff.mp e).1
+
+/-- What C does with an instruction that is no append: a row of loads or stores
+through one pointer, or one instruction. It comes here from the head of the loop
+and also straight after a group of appends. -/
+def others (p : Program) (stop : Option (Nat × Nat)) : RowBlock :=
+  either (loadRows p stop) (either (indirectRows p stop) (single (one p)))
+
 def classBlock (p : Program) (stop : Option (Nat × Nat)) : RowBlock :=
-  either (atLeast 4 (copyRows p stop)) (either (andThen (groupRows p stop) (single (one p)) (next p stop))
-    (either (loadRows p stop) (either (indirectRows p stop) (single (one p)))))
+  either (atLeast 4 (copyRows p stop)) (either (andThen (groupRows p stop) (others p stop) (next p stop)) (others p stop))
 
 theorem class_rows (good : p.Good c) (quiet : Quiet p hints) : Exact c stop hints (classBlock p stop) := by
-  have ones : Exact c stop hints (single (one p)) := single_rows (one_exact good)
-  refine (least_rows (copy_rows good quiet) 4).either (((group_rows good quiet).andThen ones _ ?_).either
-    ((load_rows good quiet).either ((indirect_rows good quiet).either ones)))
+  have rest : Exact c stop hints (others p stop) :=
+    (load_rows good quiet).either ((indirect_rows good quiet).either (single_rows (one_exact good)))
+  refine (least_rows (copy_rows good quiet) 4).either (((group_rows good quiet).andThen rest _ ?_).either rest)
   intro s h
   simp only [next, Bool.and_eq_true, Bool.not_eq_true', decide_eq_true_eq] at h
   obtain ⟨⟨seg, hint⟩, halt⟩ := h
@@ -253,6 +262,28 @@ theorem class_rows (good : p.Good c) (quiet : Quiet p hints) : Exact c stop hint
   · simp only [Machine.traced, machine, Kept.seen, id, seg, decide_eq_false_iff_not]; exact fun e => halt e.symm
   · have := quiet s.state seg hint
     simp only [Machine.traced, machine, Kept.seen, id, this]
+
+/-- NO SHORTCUT WRITES PAST THE ROOM. If the loop has n+1 steps left, the slots
+that it may touch are the n+1 next ones, also when one shortcut follows another. -/
+theorem class_inside (p : Program) (stop : Option (Nat × Nat)) : Inside (classBlock p stop) := by
+  have rest : Inside (others p stop) := by
+    refine Inside.either ?_ (Inside.either ?_ loop_inside)
+    · intro n s o h
+      unfold loadRows at h
+      split at h
+      · exact loop_inside n s o h
+      · cases h
+    · intro n s o h
+      unfold indirectRows at h
+      split at h
+      · exact loop_inside n s o h
+      · cases h
+  refine (least_inside ?_ 4).either ((Inside.andThen loop_inside rest _).either rest)
+  intro n s o h
+  unfold copyRows at h
+  split at h
+  · exact loop_inside n s o h
+  · cases h
 
 end
 
@@ -292,7 +323,8 @@ theorem plan_good (c : Config) (image : Segment) : (planOf c image).Good c := by
     exact ⟨w, hw, h.1, fun s => h.2.resolve_left (by simp [s])⟩
   · cases h
 
-/-- Also keeps how many steps each answer of the block had. -/
+/-- Also keeps how many steps each answer of the block had, and 1 for a step that
+no shortcut took. -/
 def notedEngine (c : Config) (stop : Option (Nat × Nat)) (image : Segment) : Engine (Kept State Row × Array Nat) Refusal :=
   let m := machine c stop
   let f := engine m (classBlock (planOf c image) stop)
@@ -300,7 +332,7 @@ def notedEngine (c : Config) (stop : Option (Nat × Nat)) (image : Segment) : En
     fun x : Kept State Row × Array Nat => match g x.1 with
       | .error (e, t) => .error (e, t, x.2)
       | .ok t => .ok (t, x.2)
-  ⟨lift f.before, lift f.exec, noted f.block⟩
+  ⟨lift f.before, fun x => (lift f.exec x).map fun y => (y.1, y.2.push 1), noted f.block⟩
 
 def grouped (c : Config) (stop : Option (Nat × Nat)) (n : Nat) (s : State) : Outcome (Kept State Row × Array Nat) Refusal :=
   (notedEngine c stop (s.mem.getD 0 ⟨#[], 0, false⟩)).run
@@ -336,6 +368,7 @@ end Spec.Class
 #print axioms Spec.Class.one_exact
 #print axioms Spec.Class.least_rows
 #print axioms Spec.Class.class_rows
+#print axioms Spec.Class.class_inside
 #print axioms Spec.Class.class_rows_eq
 #print axioms Spec.Class.plan_good
 #print axioms Spec.Class.grouped_eq

@@ -35,7 +35,7 @@ STEPS    run KEY=VALUE ..   with the keys
   trace=1     ask for the registers before every completed step
   groups=1    the same rows, but from the engine of Class.lean, which takes the
               shortcuts of the class loop. The answer also has groups=N,.., the
-              number of steps in each block that a shortcut answered
+              number of steps in each block, 1 for a step that no shortcut took
   seg=CAP/CELLS     one per segment, the program first and the stack second. CAP,
                     below 2^24, is how many cells fit. CELLS are separated by commas: a
                     number, S:O for a pointer, or _ for an empty cell.
@@ -54,7 +54,8 @@ PROOF    proof KEY=VALUE ..   a run to the end loop, then the end step and the p
   ok used=N steps=N holes=N span=LOW:HIGH sizes=N,.. rows=AP,FP,PC;.. cells=ADDRESS,VALUE;..
  with final addresses. `used` counts the steps before the end loop: the first
  used + 1 rows are the unpadded trace. Refused with the name of an error above,
- `limit` if the padded run does not fit, `instruction` if no end loop is there.
+ `limit` if the padded run does not fit, `instruction` if no end loop is there or a
+ step of the program was a Blake2s step.
 
 Example
   run steps=2 pc=0:0 ap=1 fp=1 seg=9/0x480680017fff8000,7,0x208b7fff7fff7ffe seg=9/3

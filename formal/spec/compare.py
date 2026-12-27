@@ -42,8 +42,17 @@ bind = vm.bind('bind', c.c_int, vm.Ptr, c.c_long, c.c_int)
 observe = vm.bind('observe_hinted', c.c_int, *casm.run.argtypes[:-1])
 RANGE128 = 2
 # The loops of the library: one instruction at a time, the fast loop, and the loop
-# that runs contract classes, without and with rows for the trace.
-LOOPS = ['single', 'fast', 'class', 'class with rows']
+# that runs contract classes, without and with rows for the trace. The fast loop
+# takes more at once without rows, and most without an exit too.
+LOOPS = ['single', 'fast', 'class', 'class with rows', 'fast without rows', 'fast without rows and exit']
+
+
+def has_rows(loop):
+    return loop in ('single', 'fast', 'class with rows')
+
+
+def for_loop(s, loop):
+    return dict(s, stop=None) if loop.endswith('and exit') else s
 
 
 def felt(n):
@@ -438,13 +447,13 @@ def run_c(s, loop):
                   else observe(machine, table, host, s['steps'], stop, rows, c.byref(done)))
             casm.release(table)
         else:
-            rc = vm.execute(machine, s['steps'], stop, rows, c.byref(done), loop == 'fast')
+            rc = vm.execute(machine, s['steps'], stop, rows if has_rows(loop) else None, c.byref(done), loop != 'single')
         r = vm.regs(machine)
         def show(i, k):
             v = vm.read(machine, Addr(i, k))
             return cell(None if not v.kind else int(v.v.f) if v.kind == 1 else (v.v.p.seg, v.v.p.off))
         memory = [','.join(show(i, k) for k in range(vm.size(machine, i))) for i in range(5)]
-        trace = '' if loop == 'class' else ' trace=' + ';'.join(f'{x.pc.off},{x.ap},{x.fp}' for x in rows[:done.value])
+        trace = ' trace=' + ';'.join(f'{x.pc.off},{x.ap},{x.fp}' for x in rows[:done.value]) if has_rows(loop) else ''
         return (f'ok done={done.value} error={ERRORS[rc]} pc={r.pc.seg}:{r.pc.off} ap={r.ap} fp={r.fp}{trace}'
                 + ''.join(' seg=' + m for m in memory))
     finally:
@@ -499,8 +508,9 @@ def steps(rng, count):
         if 'kind' not in s:
             grow(rng, s, rng.choice([0, 0, 10, 60]))
         for loop in LOOPS:
-            scenes.append(s)
-            cases.append((request(s, loop != 'class'), run_c(s, loop)))
+            scene = for_loop(s, loop)
+            scenes.append(scene)
+            cases.append((request(scene, has_rows(loop)), run_c(scene, loop)))
     answers = compare('steps', cases)
     print(f'  {sum(int(a.split("done=")[1].split()[0]) for a in answers)} completed steps')
     seen = Counter(kind for s, a in zip(scenes, answers) for kind in situation(s, a))
@@ -555,6 +565,13 @@ def stretch(rng, kind, at):
         one = rng.choice([[assertion(CELL, (-1, AP), 1, IMM, 1), rng.choice([1, 2**63, small()])],
                           [assertion(CELL, (-1, AP), slot(), FROM_FP, 1)]])
         return [one] * (n + 1)
+    if kind == 'chains':
+        # Repeated arithmetic that is no sum of words. One source or both move with ap.
+        op = rng.choice([1, 2])
+        one = rng.choice([[assertion(CELL, (-1, AP), slot(), FROM_FP, 2)], [assertion(CELL, (-1, AP), 1, IMM, 2), small()],
+                          [assertion(CELL, (slot(), FP), -1, FROM_AP, op)], [assertion(CELL, (-1, AP), -2, FROM_AP, op)],
+                          [assertion(CELL, (-2, AP), -1, FROM_AP, op)]])
+        return [[assertion(CELL, UNUSED, 1, IMM), rng.randrange(2, P-1)] for _ in range(2)] + [one] * (n + 1)
     if kind == 'stores':
         return [[assertion((slot(), FP), (STORES, FP), at + i, OP0, 0, rng.choice([0, 0, 2]))] for i in range(n)]
     if kind == 'loads':
@@ -571,7 +588,7 @@ def stretch(rng, kind, at):
     raise ValueError(kind)
 
 
-STRETCHES = ['appends', 'copies', 'sums', 'stores', 'loads', 'call', 'jump']
+STRETCHES = ['appends', 'copies', 'sums', 'chains', 'stores', 'loads', 'call', 'jump']
 
 
 def grouped_scene(rng):
@@ -606,30 +623,58 @@ def grouped_scene(rng):
 
 
 def without_groups(ours, theirs):
-    """The definition also says which blocks it took. The class loop without rows gives none."""
+    """The definition also says which blocks it took. Some loops give no rows."""
     theirs = re.sub(r' groups=\S*', '', theirs)
     return ours == (theirs if ' trace=' in ours else re.sub(r' trace=\S*', '', theirs))
 
 
-def groups(rng, count):
-    """Stretches that the class loop takes at once, cut by limits, exits and errors.
+def sums_of_words(s, fields, memory):
+    """Whether a stretch of sums has the three steps that cvm_progression asks for, in one
+    word, and whether it goes on past one word."""
+    rows = [list(map(int, r.split(','))) for r in fields['trace'].split(';') if r]
+    stack = memory[1].split(',')
+    fits = lambda k: ':' not in stack[k] and stack[k] != '_' and int(stack[k], 16) < 2**64
+    out = set()
+    for kind, low, high in s['spans']:
+        aps = [ap for pc, ap, _ in rows if low <= pc < high]
+        if kind == 'sums' and len(aps) >= 3 and fits(aps[0]-1) and fits(aps[0]):
+            out.add('sums of words')
+            if not fits(aps[-1]):
+                out.add('sums past one word')
+    return out
 
-    The definition runs its own shortcuts, those of formal/spec/Class.lean, so that the
-    interior rows of both sides come from groups."""
+
+def groups(rng, count):
+    """Stretches that the library takes at once, cut by limits, exits and errors.
+
+    The definition runs its own shortcuts, those of formal/spec/Class.lean. By `grouped_eq`
+    its answer is that of single steps. So this compares C with single steps, and does not
+    see whether both take the same groups."""
     cases, scenes = [], []
     for _ in range(count):
         s = grouped_scene(rng)
         for loop in LOOPS:
-            scenes.append(s)
-            cases.append((request(s, True) + ' groups=1', run_c(s, loop)))
+            scene = for_loop(s, loop)
+            scenes.append(scene)
+            cases.append((request(scene, True) + ' groups=1', run_c(scene, loop)))
     answers = compare('groups', cases, without_groups)
     seen, interior = Counter(), 0
-    for s, a in zip(scenes[::len(LOOPS)], answers[::len(LOOPS)]):
+    for loop, s, a in zip(LOOPS * count, scenes, answers):
+        if loop == 'fast without rows and exit':
+            seen.update(sums_of_words(s, dict(x.split('=', 1) for x in a.split() if '=' in x),
+                                      [x[4:] for x in a.split() if x.startswith('seg=')]))
+        if loop != LOOPS[0]:
+            continue
         fields = dict(x.split('=', 1) for x in a.split() if '=' in x and not x.startswith('seg='))
         pcs = [int(r.split(',')[0]) for r in fields['trace'].split(';') if r]
         sizes = [int(n) for n in fields['groups'].split(',') if n]
+        assert sum(sizes) == len(pcs)
         interior += sum(sizes) - len(sizes)
-        seen.update({kind for kind, low, high in s['spans'] if sum(low <= pc < high for pc in pcs) > 1})
+        blocks = [pcs[sum(sizes[:i]):sum(sizes[:i+1])] for i in range(len(sizes))]
+        # The definition has to take two steps of the stretch in one block, but for calls and jumps.
+        for kind, low, high in s['spans']:
+            parts = [pcs] if kind in ('call', 'jump') else blocks
+            seen[kind] += any(sum(low <= pc < high for pc in part) > 1 for part in parts)
         if sizes and sizes[-1] > 1:
             at_stop = fields['pc'] == f'{s["stop"][0]}:{s["stop"][1]}'
             seen['a group before an error' if fields['error'] != 'none' else
@@ -638,7 +683,8 @@ def groups(rng, count):
         if fields['error'] != 'none':
             seen[fields['error']] += 1
     print(f'  {interior} interior steps of groups')
-    reached('groups', seen, [*STRETCHES, 'a group before an error', 'a group cut by the exit', 'a group cut by the limit',
+    reached('groups', seen, [*STRETCHES, 'sums of words', 'sums past one word',
+                             'a group before an error', 'a group cut by the exit', 'a group cut by the limit',
                              'assertion', 'missing', 'limit', 'builtin', 'instruction'])
 
 
@@ -649,10 +695,31 @@ RET = encode(-2, -1, -1, FP, FP, FROM_FP, 0, 1, 0, 2)
 
 
 def proof_scene(rng):
-    """A Cairo 0 program without hints, from __start__ to __end__."""
+    """A Cairo 0 program without hints, from __start__ to __end__. Returns the program, the
+    layout, the limit, and whether it leaves out a cell of the output or hashes."""
     output = rng.random() < .4
-    main = []
-    for kind in [rng.choice(['appends', 'copies', 'gap', 'gap', 'far']) for _ in range(rng.randrange(0, 5))]:
+    main, special = [], None
+    limit = rng.choice([8, 40, 300, 1024, 4096, 4096, 5000])
+    kinds = [rng.choice(['appends', 'copies', 'gap', 'gap', 'far']) for _ in range(rng.randrange(0, 5))]
+    first = rng.random()
+    if first < .08:
+        # A Blake2s step on cells of the stack. [fp-2] points to cell 2, where the caller has its frame.
+        special, below = 'a Blake2s step', 2 + output
+        point = lambda k, bump: [assertion(CELL, (-2, FP), 1, IMM, 1, bump), below + k]
+        for _ in range(24):
+            main += [assertion(CELL, UNUSED, 1, IMM), rng.getrandbits(32)]
+        main += point(0, 2) + point(8, 2) + [assertion(CELL, UNUSED, 1, IMM), 64] + point(28, 0)
+        main += [encode(26, 24, 25, FP, FP, FROM_FP, 0, 0, 2, 0, 1), encode(-1, -1, 1, FP, FP, IMM, 0, 0, 1), 8]
+        kinds, limit = kinds[:1], 4096
+    elif first < .4:
+        # The offsets alone ask for more steps: 13 units for each step, at the edge and around it.
+        # [fp-1] points into the program, and reading there leaves no gap.
+        n = rng.choice([512, 1024, 2048] if output else [16, 32, 64, 128, 256, 512, 1024, 2048])
+        back = min(13*n - 1 + rng.choice([0, 1, -rng.randrange(1, n), rng.randrange(1, 2*n)]), 2**15)
+        main += [assertion(CELL, (-1, FP), 1, IMM, 1), back, assertion(CELL, (-1, AP), -back, OP0)]
+        kinds = [k for k in kinds if k == 'appends'] + ['gap'] * (rng.random() < .2)
+        limit = rng.choice([n, 2*n, 4096, 4096])
+    for kind in kinds:
         if kind == 'gap':
             main += [encode(-1, -1, 1, FP, FP, IMM, 0, 0, 1), rng.choice([1, 2, 3, 30, 200])]
         elif kind == 'far':
@@ -662,9 +729,14 @@ def proof_scene(rng):
             main += [assertion(CELL, UNUSED, 1, IMM), numbers(rng)] * (1 if kind == 'appends' else rng.randrange(4, 30))
     start = [encode(0, 1, 1, AP, AP, IMM, 0, 2, 0, 1), 4]
     if output:
-        n = rng.randrange(3)
+        # The number of cells, and one that is not written. The last one always is.
+        n = rng.randrange(4)
+        left = rng.randrange(n-1) if n > 1 and rng.random() < .5 else None
+        special = special or (left is not None and 'a cell of the output left out') or None
         start = [encode(-1, -1, 1, FP, FP, IMM, 0, 0, 1), 1] + start
         for i in range(n):
+            if i == left:
+                continue
             main += [assertion(CELL, UNUSED, 1, IMM), numbers(rng), assertion((-1, AP), (-3, FP), i, OP0, 0, 0)]
         main += [assertion(CELL, (-3, FP), 1, IMM, 1), n]
     if rng.random() < .1:
@@ -672,7 +744,7 @@ def proof_scene(rng):
     code = start + END + main + [RET]
     document = dict(prime=hex(P), hints={}, builtins=['output'] if output else [], data=[hex(w) for w in code],
                     identifiers={'__main__.__start__': dict(pc=0), '__main__.__end__': dict(pc=len(start))})
-    return document, 'small' if output else 'plain', rng.choice([8, 40, 300, 1024, 4096, 4096, 5000])
+    return document, 'small' if output else 'plain', limit, special
 
 
 def proof_request(document, layout, limit):
@@ -704,21 +776,33 @@ def proof(rng, count):
         s = proof_scene(rng)
         for fast in (True, False):
             scenes.append(s)
-            cases.append((proof_request(*s), proof_c(*s, fast)))
+            cases.append((proof_request(*s[:3]), proof_c(*s[:3], fast)))
     answers = compare('proof', cases)
     seen = Counter()
-    for (_, layout, limit), a in zip(scenes, answers):
+    for (_, layout, _, special), a in zip(scenes, answers):
         if a.startswith('refused'):
             seen[a] += 1
+            seen['a Blake2s step'] += special == 'a Blake2s step' and a == 'refused instruction'
             continue
         fields = dict(x.split('=', 1) for x in a.split() if '=' in x)
         used, steps, holes = (int(fields[k]) for k in ('used', 'steps', 'holes'))
         seen[layout] += 1
         seen['one gap'] += holes == 1
         seen['more gaps'] += holes > 1
-        seen['more steps because of gaps or offsets'] += layout == 'plain' and steps > 1 and used < steps // 2
+        seen['a cell of the output left out'] += special == 'a cell of the output left out' and holes > 0
+        # Why half of the steps did not do. `small` also has a smallest size.
+        half = steps // 2
+        low, high = map(int, fields['span'].split(':'))
+        if used < half and (layout == 'plain' or half >= 512):
+            wide = high - low > 13*half
+            gaps = holes > 2*half - (4*(half//8) + 2*(half//512) if layout == 'small' else 0)
+            assert wide or gaps
+            seen['more steps because of ' + ('offsets and gaps' if wide and gaps else 'offsets' if wide else 'gaps')] += 1
+        seen['offsets that just fit'] += high - low > 12*steps
         seen['one row for the end'] += steps == used + 1
-    reached('proof', seen, ['plain', 'small', 'one gap', 'more gaps', 'more steps because of gaps or offsets',
+    reached('proof', seen, ['plain', 'small', 'one gap', 'more gaps', 'more steps because of gaps',
+                            'more steps because of offsets', 'offsets that just fit',
+                            'a cell of the output left out', 'a Blake2s step',
                             'one row for the end', 'refused limit', 'refused assertion'])
 
 
@@ -726,7 +810,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument('parts', nargs='*', help='field, words, curve, blake, steps, groups or proof. All if left out')
     parser.add_argument('--seed', type=lambda x: int(x, 0), default=7693)
-    parser.add_argument('--runs', type=int, default=5000, help='random programs, each run by the four loops of the library')
+    parser.add_argument('--runs', type=int, default=5000, help='random programs, each run in six ways by the loops of the library')
     args = parser.parse_args()
     counts = {field: 500, words: 2000, curve: 60, blake: 300, steps: args.runs,
               groups: max(1, args.runs//2), proof: max(1, args.runs//20)}

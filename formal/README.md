@@ -31,8 +31,8 @@ the check says nothing.
 | Claim | Tool | Bounds | Public | Run, time in CI | Not proven |
 | --- | --- | --- | --- | --- | --- |
 | The rules behind the shortcuts hold: undoing nested calls, dictionary order, the division hint, the product columns, the bounds guards of the main loop. [50 named theorems](audit.py) | Lean | Any size | Yes | `make check-formal-lean`, 40 s with the next row | That the C code follows these rules. The match is made by reading |
-| [Definitions](spec/README.md) of a Cairo step, the field, Pedersen, EC_OP and Blake2s, written from public documents. A block of steps, delayed reduction, windows, another EC_OP walk and shared inversion give the same results under stated conditions. So do the shortcuts of the class loop, [trace rows and the end of a proof run](spec/README.md#traces) included. [111 named theorems](audit.py) | Lean | Any size. The curve's addition is assumed to be associative | Yes | `make check-formal-lean` | That the C code follows them |
-| The C library gives the results of these definitions, errors included, through all four of its loops | Lean, compiled | Samples: 5,000 random programs, 2,500 made of groups of steps, 250 proof runs, about 830 EC_OP calls, most of them at or next to a refusal | Yes | `make check-spec`, 1 min | Samples are not proof. QM31, hints, builtins that fill cells |
+| [Definitions](spec/README.md) of a Cairo step, the field, Pedersen, EC_OP and Blake2s, written from public documents. A block of steps, delayed reduction, windows, another EC_OP walk and shared inversion give the same results under stated conditions. So do the shortcuts of the class loop, [trace rows and the end of a proof run](spec/README.md#traces) included. [115 named theorems](audit.py) | Lean | Any size. The curve's addition is assumed to be associative | Yes | `make check-formal-lean` | That the C code follows them |
+| The C library gives the results of these definitions, errors included, through all of its loops, with and without rows | Lean, compiled | Samples: 5,000 random programs, 2,500 made of groups of steps, 250 proof runs, about 830 EC_OP calls, most of them at or next to a refusal | Yes | `make check-spec`, 1 min | Samples are not proof. QM31, hints, builtins that fill cells |
 | Seven [models](Models.md) keep their rules, and the C code gives the same result on recorded paths. Two of them are guardrails for speed-ups: joined steps, and remembered or postponed work | Quint | Tests, 1,000 random paths of 24 steps each | Yes | `make check-quint`, 80 s | Samples are not proof |
 | No path in the models breaks the rules | Apalache | 3 to 8 steps in small worlds | Yes | `make verify-quint`, 4 min | Longer paths, the C code |
 | [`cvm_repeat`](../src/repeat.c) copies exactly the right cells and stops | VeriFast, Lean | Any length | Yes | `make check-source-copy`, 14 s | The guards before it have bounds: 6 steps, 6 free cells, checked with CBMC |
@@ -86,7 +86,7 @@ failed for the intended reason.
 | A dropped carry in the portable multiplication | Z3 |
 | An archive with another checksum | `make proof-tools` |
 
-`make check-spec-planted` plants 34 more, such as a block that runs over an exit, a
+`make check-spec-planted` plants 44 more, such as a block that runs over an exit, a
 wrong row inside a group, wrong padding, a skipped reduction and an EC_OP walk with too few comparisons. It fails if one is
 not refused by the theorem or the comparison that is meant for it.
 
