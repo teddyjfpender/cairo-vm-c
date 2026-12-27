@@ -37,6 +37,42 @@ They assume a stable parent and an immutable fallback snapshot. The collision
 checks cover the stated layouts and bounds, without establishing correctness
 for all table sizes or arbitrary probe lengths.
 
+## Reusing validation
+
+In [Serial.lean](../Serial.lean), `prefixCurrent` proves that every
+validation read is current exactly when the first conflict index is at
+least the number of first touches recorded through validation. The
+index is zero-based. If no conflict exists, the index is the length of
+the entire journal. The `validationReuse` theorem covers three decisions.
+Accept the whole speculation if every answer matches. On a conflict
+after a nonempty current prefix, rerun execution from the saved validation
+continuation. Otherwise restart from the beginning. The result and ordered
+query trace in all three cases equal serial execution. The continuation
+can depend on every validation answer. The proof assumes deterministic
+query trees, a stable parent for the retry, complete first-touch coverage
+and exact restoration of the continuation.
+
+[overlay.c](overlay.c) checks the production functions on a three-key
+collision crossing the end of a 128-bucket table.
+
+* `phase` compares the decision at all four possible validation boundaries
+  with an independent check of the two sets of reads. Current, initially
+  observed and locally written values each range over four full limbs.
+* `discard` starts after validation wrote A and execution overwrote A,
+  read B and wrote C. It checks refusal while C still has an undo record.
+  After execution rolls back, removal must leave the exact bucket chain
+  and A's validation write and original undo. B is retained only if
+  validation already read it. Removed reads use the new parent answer.
+  A second rollback must restore A's original value. The two possible
+  nonempty proper prefixes are checked separately to keep the hash
+  inputs concrete. The tests also check busy and out-of-range refusals.
+
+The runner checks ten reachable situations and rejects four planted
+errors. They move the cutoff in either direction, delete in forward
+order or check only the first suffix cell for a live undo. These checks
+do not model thread scheduling, expansion, the VM or restoration of
+the gas counter, receipt and scratch arena in the executor.
+
 ## Savepoint refinement
 
 [Serial.lean](../Serial.lean) also proves that a validated or retried batch
