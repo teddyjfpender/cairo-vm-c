@@ -42,9 +42,18 @@ SPEC = {
     'spec/Reduce': ('Spec.Reduce', 'lower_exact reduce_exact reduce_unique formula unique_eq out_eq zero_iff'),
     'spec/Formulas': ('Spec.Formulas', 'join_bounds twice_bounds join_point twice_point join_words twice_words'),
     'spec/Blake': ('Spec.Blake', 'mix_comm half_any_order rows_rounds lanes_rounds iv_exact sigma_permutes'),
-    'spec/Block': ('Spec.Block', 'run_split mixed_eq Sound.either Sound.only loop_sound traced_run loop_eq'),
+    'spec/Block': ('Spec.Block', 'run_split mixed_eq Sound.either Sound.only Sound.one Sound.andThen loop_sound traced_run loop_eq'),
+    'spec/Trace': ('Spec.Trace', 'stale early execute_same chain_log loop_rows loop_inside chain_slots noted_sound '
+                                 'rows_eq rows_prefix row_at'),
     'spec/Step': ('Spec.Step', 'refused'),
     'spec/Shortcuts': ('Spec.Shortcuts', 'assert_step append_exact indirect_exact append_sound indirect_sound engine_eq'),
+    'spec/Groups': ('Spec.Groups', 'write_reads memory_keeps equation_exact solve_exact group_exact load_exact '
+                                   'copy_append sum_append jump_exact branch_exact advance_exact ret_exact call_exact '
+                                   'compare_branch_exact compare_branch_run'),
+    'spec/Class': ('Spec.Class', 'append_rows indirect_rows group_rows load_rows copy_rows copy_slots sum_rows '
+                                 'single_rows one_exact least_rows class_rows class_rows_eq plan_good grouped_eq'),
+    'spec/Finish': ('Spec.Finish', 'end_step padded_run unpadded_prefix padded_get double_least places_later step_later '
+                                   'cells_final padding_holes apart in_range proof_rows'),
     'spec/Known': ('Spec.Known', ''),
     'spec/Oracle': ('Spec.Oracle', ''),
 }

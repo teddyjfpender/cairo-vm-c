@@ -16,7 +16,9 @@ import hashlib
 import os
 from pathlib import Path
 from random import Random
+import re
 import shlex
+import struct
 import subprocess
 import sys
 import tempfile
@@ -25,6 +27,7 @@ import time
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / 'tools'))
 import casm
+import run as proofs
 import vm
 from vm import Addr, Felt, P, Payload, Regs, Value, Word, lib
 
@@ -507,13 +510,226 @@ def steps(rng, count):
                             'step limit inside a program', 'error after good steps', '20 steps or more'])
 
 
+# ---- Groups of steps ----------------------------------------------------
+
+def assertion(dst, op0, op1, source, res=0, bump=2):
+    """dst and op0 are pairs of an offset and a register."""
+    return encode(dst[0], op0[0], op1, dst[1], op0[1], source, res, 0, bump, 4)
+
+
+UNUSED = (-1, FP)
+CELL = (0, AP)
+# Cells below fp: [fp-9] and [fp-8] point to data, [fp-7] to the segment that is filled.
+SMALL, LARGE, LOADS, STORES = -3, -4, -9, -7
+
+
+def stretch(rng, kind, at):
+    """A row of instructions that C may take at once. `at` is the free end of the segment for stores."""
+    n = rng.randrange(2, 9)
+    small = lambda: rng.choice([1, 2, 3, 7, P-1, P-2, numbers(rng)])
+    slot = lambda: rng.choice([SMALL, LARGE, -5, -6])
+    def append():
+        form = rng.randrange(8)
+        if form == 0:
+            return [assertion(CELL, UNUSED, 1, IMM), small()]
+        if form == 1:
+            return [assertion(CELL, UNUSED, rng.choice([slot(), slot(), STORES]), FROM_FP)]
+        if form == 2:
+            return [assertion(CELL, UNUSED, -rng.randrange(1, 4), FROM_AP)]
+        if form == 3:
+            return [assertion(CELL, (slot(), FP), 1, IMM, 1), small()]
+        if form == 4:
+            return [assertion(CELL, (slot(), FP), -1, FROM_AP, rng.choice([1, 2]))]
+        if form == 5:
+            return [assertion(CELL, (-1, AP), slot(), FROM_FP, rng.choice([1, 2]))]
+        # [dst] = [ap] + x: the difference is appended.
+        return [assertion((slot(), FP), CELL, slot(), FROM_FP, 1)] if form == 6 else \
+               [assertion((-1, AP), CELL, 1, IMM, 1), small()]
+    if kind == 'appends':
+        return [append() for _ in range(n)]
+    if kind == 'copies':
+        one = rng.choice([[assertion(CELL, UNUSED, 1, IMM), small()], [assertion(CELL, UNUSED, slot(), FROM_FP)],
+                          [assertion(CELL, UNUSED, -1, FROM_AP)]])
+        return [one] * (n + 3)
+    if kind == 'sums':
+        one = rng.choice([[assertion(CELL, (-1, AP), 1, IMM, 1), rng.choice([1, 2**63, small()])],
+                          [assertion(CELL, (-1, AP), slot(), FROM_FP, 1)]])
+        return [one] * (n + 1)
+    if kind == 'stores':
+        return [[assertion((slot(), FP), (STORES, FP), at + i, OP0, 0, rng.choice([0, 0, 2]))] for i in range(n)]
+    if kind == 'loads':
+        first, bump = rng.randrange(3), rng.choice([2, 2, 2, 0])
+        # Without ap++ all go to the same cell, and the second one is compared.
+        return [[assertion(CELL, (LOADS, FP), first + i, OP0, 0, bump)] for i in range(n)]
+    if kind == 'call':
+        # A call of the instruction behind the jump around it, which returns.
+        ret = encode(-2, -1, -1, FP, FP, FROM_FP, 0, 1, 0, 2)
+        return [[encode(0, 1, 1, AP, AP, IMM, 0, 2, 0, 1), 4], [encode(-1, -1, 1, FP, FP, IMM, 0, 2, 0), 3], [ret]]
+    if kind == 'jump':
+        return [[encode(-1, -1, 1, FP, FP, IMM, 0, 0, 1), rng.randrange(4)],
+                [encode(slot(), -1, 1, FP, FP, IMM, 0, 4, rng.choice([0, 2])), 2]]
+    raise ValueError(kind)
+
+
+STRETCHES = ['appends', 'copies', 'sums', 'stores', 'loads', 'call', 'jump']
+
+
+def grouped_scene(rng):
+    code, spans, at, broken = [], [], 0, rng.random() < .35
+    kinds = [rng.choice(STRETCHES) for _ in range(rng.randrange(1, 5))]
+    for kind in kinds:
+        chunk = stretch(rng, kind, at)
+        at += len(chunk) if kind == 'stores' else 0
+        if kind == kinds[-1] and broken:
+            # Something that has to end the group, at the right step and with the right error.
+            chunk.insert(rng.randrange(1, len(chunk)+1), rng.choice([
+                [assertion(CELL, UNUSED, 2, FROM_AP)], [assertion((-1, AP), UNUSED, 1, IMM), P-5], [2**62],
+                [assertion(CELL, (LOADS, FP), 12, OP0)], [assertion((SMALL, FP), (LOADS-1, FP), 40, OP0)]]))
+        spans.append((kind, len(code), len(code) + sum(map(len, chunk))))
+        code += [w for one in chunk for w in one]
+    fp = 10
+    stack = [(3, 0), (2, 0), numbers(rng), (4, 0), numbers(rng), rng.choice([(2, 1), numbers(rng)]),
+             rng.getrandbits(62), rng.getrandbits(20), 0, 0]
+    assert len(stack) == fp
+    ranged = rng.random() < .3
+    if ranged:
+        for k in (4, 5, 6):
+            stack[k] = rng.choice([rng.getrandbits(128), rng.getrandbits(128), rng.getrandbits(129)])
+    data = [numbers(rng) for _ in range(12)]
+    if rng.random() < .3:
+        data[rng.randrange(1, 11)] = None
+    full = rng.random() < .15
+    return dict(code=code, segments=[stack, data, [5], []], spans=spans,
+                caps=[len(code), fp + (rng.randrange(1, 12) if full else 200), 20, 30, rng.choice([3, 30, 30, 30])],
+                ranged=ranged, stop=(0, rng.randrange(1, len(code)+1)) if rng.random() < .5 else (0, len(code)),
+                ap=fp, fp=fp, strict=True, blake=True, steps=rng.choice([60, 60, rng.randrange(1, 25)]))
+
+
+def without_groups(ours, theirs):
+    """The definition also says which blocks it took. The class loop without rows gives none."""
+    theirs = re.sub(r' groups=\S*', '', theirs)
+    return ours == (theirs if ' trace=' in ours else re.sub(r' trace=\S*', '', theirs))
+
+
+def groups(rng, count):
+    """Stretches that the class loop takes at once, cut by limits, exits and errors.
+
+    The definition runs its own shortcuts, those of formal/spec/Class.lean, so that the
+    interior rows of both sides come from groups."""
+    cases, scenes = [], []
+    for _ in range(count):
+        s = grouped_scene(rng)
+        for loop in LOOPS:
+            scenes.append(s)
+            cases.append((request(s, True) + ' groups=1', run_c(s, loop)))
+    answers = compare('groups', cases, without_groups)
+    seen, interior = Counter(), 0
+    for s, a in zip(scenes[::len(LOOPS)], answers[::len(LOOPS)]):
+        fields = dict(x.split('=', 1) for x in a.split() if '=' in x and not x.startswith('seg='))
+        pcs = [int(r.split(',')[0]) for r in fields['trace'].split(';') if r]
+        sizes = [int(n) for n in fields['groups'].split(',') if n]
+        interior += sum(sizes) - len(sizes)
+        seen.update({kind for kind, low, high in s['spans'] if sum(low <= pc < high for pc in pcs) > 1})
+        if sizes and sizes[-1] > 1:
+            at_stop = fields['pc'] == f'{s["stop"][0]}:{s["stop"][1]}'
+            seen['a group before an error' if fields['error'] != 'none' else
+                 'a group cut by the exit' if at_stop and s['stop'][1] < len(s['code']) else
+                 'a group cut by the limit' if not at_stop else 'a group at the end'] += 1
+        if fields['error'] != 'none':
+            seen[fields['error']] += 1
+    print(f'  {interior} interior steps of groups')
+    reached('groups', seen, [*STRETCHES, 'a group before an error', 'a group cut by the exit', 'a group cut by the limit',
+                             'assertion', 'missing', 'limit', 'builtin', 'instruction'])
+
+
+# ---- The end of a proof run ---------------------------------------------
+
+END = [encode(-1, -1, 1, FP, FP, IMM, 0, 2), 0]
+RET = encode(-2, -1, -1, FP, FP, FROM_FP, 0, 1, 0, 2)
+
+
+def proof_scene(rng):
+    """A Cairo 0 program without hints, from __start__ to __end__."""
+    output = rng.random() < .4
+    main = []
+    for kind in [rng.choice(['appends', 'copies', 'gap', 'gap', 'far']) for _ in range(rng.randrange(0, 5))]:
+        if kind == 'gap':
+            main += [encode(-1, -1, 1, FP, FP, IMM, 0, 0, 1), rng.choice([1, 2, 3, 30, 200])]
+        elif kind == 'far':
+            main += [assertion((rng.choice([0, 100, 2000]), AP), UNUSED, 1, IMM, 0, 0), numbers(rng)]
+            main += [encode(-1, -1, 1, FP, FP, IMM, 0, 0, 1), 2001]
+        else:
+            main += [assertion(CELL, UNUSED, 1, IMM), numbers(rng)] * (1 if kind == 'appends' else rng.randrange(4, 30))
+    start = [encode(0, 1, 1, AP, AP, IMM, 0, 2, 0, 1), 4]
+    if output:
+        n = rng.randrange(3)
+        start = [encode(-1, -1, 1, FP, FP, IMM, 0, 0, 1), 1] + start
+        for i in range(n):
+            main += [assertion(CELL, UNUSED, 1, IMM), numbers(rng), assertion((-1, AP), (-3, FP), i, OP0, 0, 0)]
+        main += [assertion(CELL, (-3, FP), 1, IMM, 1), n]
+    if rng.random() < .1:
+        main += [assertion((-1, FP), UNUSED, 1, IMM, 0, 0), 5]          # it fails
+    code = start + END + main + [RET]
+    document = dict(prime=hex(P), hints={}, builtins=['output'] if output else [], data=[hex(w) for w in code],
+                    identifiers={'__main__.__start__': dict(pc=0), '__main__.__end__': dict(pc=len(start))})
+    return document, 'small' if output else 'plain', rng.choice([8, 40, 300, 1024, 4096, 4096, 5000])
+
+
+def proof_request(document, layout, limit):
+    code = [int(w, 16) for w in document['data']]
+    others = [f'{max(16, limit+1)}/'] * (4 if layout == 'small' else 0)
+    stack = [(1, 2), 0] + [(2, 0)] * (layout == 'small')
+    segments = [f'{len(code)}/' + ','.join(map(hex, code)), f'{2*limit+16}/' + ','.join(map(cell, stack)), *others]
+    return (f'proof steps={limit} pc=0:0 ap=2 fp=2 layout={layout} '
+            f'stop=0:{document["identifiers"]["__main__.__end__"]["pc"]} ' + ' '.join('seg=' + s for s in segments))
+
+
+def proof_c(document, layout, limit, fast):
+    try:
+        r = proofs.run(document, limit, layout, fast=fast, proof=True)
+    except ValueError as e:
+        names = {vm.error(k).decode(): name for k, name in enumerate(ERRORS)}
+        return f'refused {names[str(e)]}'
+    rows = ';'.join(','.join(map(str, row)) for row in struct.iter_unpack('<QQQ', r['trace']))
+    cells = ';'.join(f'{at},{int.from_bytes(word, "little"):#x}' for at, word in struct.iter_unpack('<Q32s', r['memory']))
+    return (f'ok used={r["steps"]-r["padding"]} steps={r["steps"]} holes={r["holes"]} '
+            f'span={r["public"]["rc_min"]}:{r["public"]["rc_max"]} sizes={",".join(map(str, r["sizes"]))} '
+            f'rows={rows} cells={cells}')
+
+
+def proof(rng, count):
+    """The end step, the padding, the unused cells and the final addresses."""
+    cases, scenes = [], []
+    for _ in range(count):
+        s = proof_scene(rng)
+        for fast in (True, False):
+            scenes.append(s)
+            cases.append((proof_request(*s), proof_c(*s, fast)))
+    answers = compare('proof', cases)
+    seen = Counter()
+    for (_, layout, limit), a in zip(scenes, answers):
+        if a.startswith('refused'):
+            seen[a] += 1
+            continue
+        fields = dict(x.split('=', 1) for x in a.split() if '=' in x)
+        used, steps, holes = (int(fields[k]) for k in ('used', 'steps', 'holes'))
+        seen[layout] += 1
+        seen['one gap'] += holes == 1
+        seen['more gaps'] += holes > 1
+        seen['more steps because of gaps or offsets'] += layout == 'plain' and steps > 1 and used < steps // 2
+        seen['one row for the end'] += steps == used + 1
+    reached('proof', seen, ['plain', 'small', 'one gap', 'more gaps', 'more steps because of gaps or offsets',
+                            'one row for the end', 'refused limit', 'refused assertion'])
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument('parts', nargs='*', help='field, words, curve, blake or steps. All if left out')
+    parser.add_argument('parts', nargs='*', help='field, words, curve, blake, steps, groups or proof. All if left out')
     parser.add_argument('--seed', type=lambda x: int(x, 0), default=7693)
     parser.add_argument('--runs', type=int, default=5000, help='random programs, each run by the four loops of the library')
     args = parser.parse_args()
-    counts = {field: 500, words: 2000, curve: 60, blake: 300, steps: args.runs}
+    counts = {field: 500, words: 2000, curve: 60, blake: 300, steps: args.runs,
+              groups: max(1, args.runs//2), proof: max(1, args.runs//20)}
     names = {f.__name__: f for f in counts}
     for name in args.parts or names:
         if name not in names:
