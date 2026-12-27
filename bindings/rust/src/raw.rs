@@ -94,6 +94,7 @@ pub type CvmHintKind = c_int;
 pub type CvmLegacyKind = c_int;
 pub type CvmStatus = c_int;
 pub type CvmReason = c_int;
+pub type CvmFaultKind = c_int;
 
 structs! {
     /// A felt below the field prime, least significant limb first.
@@ -418,6 +419,11 @@ structs! {
         class_hash: Felt,
         selector: Felt,
     }
+    pub struct CvmFault {
+        kind: CvmFaultKind,
+        value: [Felt; 2],
+        segment: [c_int; 2],
+    }
     pub struct CvmFailure {
         reason: CvmReason,
         error: CvmError,
@@ -499,7 +505,7 @@ may_be_zero! {
     // Zero is the default or "none" for every field.
     CvmLimits, CvmCallbacks,
     // Filled by the library.
-    CvmClassError, CvmUsage, CvmResources, CvmRefused, CvmFailure, CvmReceipt,
+    CvmClassError, CvmUsage, CvmResources, CvmRefused, CvmFailure, CvmFault, CvmReceipt,
 }
 
 must_be_filled! {
@@ -518,6 +524,25 @@ constants! {
     CVM_EXECUTE: u64 = 1,
     CVM_VALIDATE: u64 = 2,
     CVM_COUNT_HOLES: u64 = 1,
+    CVM_ABORT_INNER_FAILURE: u64 = 2,
+    CVM_FAULT_NONE: CvmFaultKind = 0,
+    CVM_FAULT_ASSERT: CvmFaultKind = 1,
+    CVM_FAULT_RETURN_PC: CvmFaultKind = 2,
+    CVM_FAULT_RETURN_FP: CvmFaultKind = 3,
+    CVM_FAULT_OP0: CvmFaultKind = 4,
+    CVM_FAULT_OP1: CvmFaultKind = 5,
+    CVM_FAULT_DST: CvmFaultKind = 6,
+    CVM_FAULT_DEREF: CvmFaultKind = 7,
+    CVM_FAULT_NOT_PTR: CvmFaultKind = 8,
+    CVM_FAULT_IMMEDIATE: CvmFaultKind = 9,
+    CVM_FAULT_MUL: CvmFaultKind = 10,
+    CVM_FAULT_JUMP: CvmFaultKind = 11,
+    CVM_FAULT_DOMAIN: CvmFaultKind = 12,
+    CVM_FAULT_KEY: CvmFaultKind = 13,
+    CVM_FAULT_DEPLOY: CvmFaultKind = 14,
+    CVM_FAULT_PARITY: CvmFaultKind = 15,
+    CVM_FAULT_GAS: CvmFaultKind = 16,
+    CVM_FAULT_BLOCK: CvmFaultKind = 17,
     CVM_NOT_COUNTED: u64 = u64::MAX,
     CVM_WORKER_TRACE: u64 = 1,
     CVM_WORKER_CHECKED: u64 = 2,
@@ -773,6 +798,7 @@ unsafe extern "C" {
         request: *const CvmRequest,
         receipt: *mut CvmReceipt,
     ) -> CvmStatus;
+    pub fn cvm_worker_fault(worker: *const CvmWorker) -> *const CvmFault;
     pub fn cvm_call_at(worker: *const CvmWorker, i: usize) -> *const CvmCall;
     /// For witnesses: a cell of a segment, and the number of its cells.
     pub fn cvm_read(vm: *const Cvm, a: CvmAddr) -> CvmValue;
