@@ -3,7 +3,8 @@
 [window.py](window.py) drives 100 consecutive Starknet 0.14.4 blocks
 (20,061,000–20,061,099). It requires a trusted CVM-216 oracle checkout
 with the original Python state verifier and the execution, modern and
-openings archives. Use [the genesis driver](../failure.md#genesis-replay)
+openings archives. That checkout belongs to `cairo-vm-lean`, which is not public, so
+these commands document what was run and only its owners can repeat them. Use [the genesis driver](../failure.md#genesis-replay)
 for Cairo 0 blocks 0–99 and its [optional continuation through 145](../legacy/README.md#mainnet-continuation-through-block-145).
 The [expanded replay](speed.md) covers 146 early and 200 modern heights.
 The heights between those ranges remain untested.
@@ -15,7 +16,7 @@ when using binaries built with this version of `window_rust.rs` or `rust/example
 engines install and verify each class before the next one arrives. A
 class is still authenticated against the parent, and installation stays
 outside both clocks. The ordinary input format remains the default for
-old binaries and `--record-input`. With `paired.py`, both binaries must
+old binaries. With `paired.py`, both binaries must
 support the selected format. Both receive identical class records.
 
 ## Reproducing the modern comparison
@@ -244,12 +245,10 @@ the cost of preparing the transactions, dispatching the batch, committing
 and finalizing each block. Both executors share one pinned parent. The
 harness requires exclusive ownership before applying the verified diff.
 
-Parallel Blockifier can cache parent reads from rolled-back attempts.
-At height 20,061,009 one strict run stopped because Rust had two extra
-storage keys. In another run at 20,061,052 the read set included another
-contract and its compiled class. The exact set depends on the schedule.
-These are real differences in the OS input. The audit is separate from
-the strict test and does not establish byte-identical OS output.
+A parallel executor may also have read the parent in attempts that it rolled
+back. Which cells those are depends on the schedule, so its set of reads is
+larger than that of a serial run and changes from run to run. The audit is
+separate from the strict test and does not establish byte-identical OS output.
 
 With `--audit-reads` the harness executes every block a third time in
 serial Rust outside both timers. C must exactly match serial Rust's OS
@@ -290,117 +289,6 @@ migration and equality of the full block summaries, including resource
 costs and both diffs. The synthetic output never advances the real parent
 and is excluded from the reported times.
 
-## Measurements after worker reuse and VM changes
-
-For the later interface 3 comparison and same-VM controls, see
-[the block execution results](speed.md).
-
-[Raw observations and executable digests](results/execution-pairs.json) cover
-two independent runs of execution revision `a05b13ac` on a shared Xeon
-Platinum 8573C. Each block window used a fresh process and one traversal.
-In each run, one CPU was available to both serial executors and four to
-both parallel executors. The 128-payment job used one CPU and reports its
-median of seven rounds. All times below are milliseconds. The first run
-used CPU 5 for serial work, the second used CPU 3. Both used CPUs 3–6 for
-parallel execution. Read the ratio within a run. Host load varied substantially.
-
-| Baseline | Workload | C 1 | Rust 1 | Ratio 1 | C 2 | Rust 2 | Ratio 2 |
-| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| Public Rust | 100 blocks, one worker | 1,583.37 | 18,958.29 | **11.97×** | 522.99 | 7,487.73 | **14.32×** |
-| Public Rust | 100 blocks, four workers | 757.83 | 12,445.49 | **16.42×** | 906.92 | 12,068.56 | **13.31×** |
-| Public Rust | 128 payments | 54.44 | 1,152.53 | **21.17×** | 39.70 | 710.90 | **17.91×** |
-| Perseverance | 100 blocks, one worker | 795.51 | 3,160.17 | **3.97×** | 856.88 | 3,626.17 | **4.23×** |
-| Perseverance | 100 blocks, four workers | 639.06 | 2,838.11 | **4.44×** | 839.09 | 4,667.47 | **5.56×** |
-| Perseverance | 128 payments | 25.20 | 112.74 | **4.47×** | 45.96 | 183.79 | **4.00×** |
-
-Both paired executables used release optimization, native CPU targeting
-and 16 Rust codegen units. Public Blockifier 0.21.0-rc.1 used Cairo VM
-3.2.0. The fork used Perseverance's execution crates and vendored Cairo
-VM 4.0.0 with chained OS pricing. Both builds included the Rust adapter
-and borrowed pinned parent. The public comparison cleared 10×. The fork
-comparison missed it, so the combined check returned 1. Neither experiment
-timed a full node. Each run matched 100 roots and commitments, including
-95 exact revert reasons. The parallel read audit validated the extra
-speculative keys in the Rust execution. Earlier runs interrupted by signal
-9 produced no measurements. The completed reruns used
-`MALLOC_ARENA_MAX=2` for both engines in the same process.
-
-A separate four-worker capture replay against the fork wrote and reopened
-100 manifests (7,847,678 bytes). The isolated native retention test replayed
-the verified payloads through the fork and compared all 374 transaction
-records and pre-finalization reads using the upstream capture code. This
-checks the interchange format and producer data. A full node run still
-needs the canonical store, live application receipt, recovery and actual
-PIE generation. See [node integration](../rust/perseverance.md).
-
-## Earlier timings against serial Rust
-
-Five fresh paired processes per worker count, each traversing the whole
-window once. Alternate worker counts between trials. The numbers are
-milliseconds of execution summed over the 100 blocks. The speedup divides
-the median Rust total by the median C total within the same experiment.
-
-| Trial | Rust, 1 CPU | C, 1 worker | Rust, 4 CPUs available | C, 4 workers |
-| --- | ---: | ---: | ---: | ---: |
-| 1 | 3007.18 | 1103.96 | 2078.52 | 804.83 |
-| 2 | 2841.51 | 1163.12 | 2573.38 | 1027.01 |
-| 3 | 3453.43 | 1204.91 | 3125.26 | 1120.68 |
-| 4 | 4096.12 | 1256.64 | 4671.62 | 1672.30 |
-| 5 | 3441.16 | 1338.55 | 3699.23 | 1393.92 |
-| Median | 3441.16 | **1204.91** | 3125.26 | **1120.68** |
-| Paired speedup | | **2.86×** | | **2.79×** |
-
-Both executors run in one process. The harness alternates which runs
-first, beginning with Rust at even heights. Both compute transaction
-hashes, preprocess history, execute, account for resources, admit
-transactions and finalize. The C timer includes typed envelope conversion,
-callbacks, copying results and construction of BlockExecutionSummary.
-It reuses a VM session, with workers allocated lazily inside the timer.
-For these measurements the Rust arm uses the fork's serial TransactionExecutor. The four-worker
-column does not compare against a parallel Rust scheduler. The shared
-Xeon Platinum 8573C host had variable load. CPU affinity was 3 for the
-single-worker pair and 3–6 for the four-worker pair. Avoid interpreting
-the difference between columns as parallel scaling.
-
-For repeated inputs, `--rounds 5` runs each block five times against its
-unchanged parent. Median totals were 732.22 vs 2245.69 ms (3.07×) with
-one worker and 571.44 vs 1796.78 ms (3.14×) with four. Repetition can
-benefit caches. The separate 128-payment typed benchmark with one sender
-and 32 paid reverts measured 66.46 vs 116.83 ms (1.76×) over seven rounds.
-
-The fork comparison used its execution crate sources, Starknet API,
-vendored Cairo VM 4.0.0 and Cairo 2.22 dependencies in an isolated build
-with matching released Apollo support crates. Rust release builds used
-native CPU targeting, C used -O3. The timed regions exclude class
-installation, parsing, independent comparison, trie work, OS execution,
-persistent I/O, networking and consensus. Re-run with the deployed node
-workspace and settings before using these numbers for capacity planning.
-
-## Earlier timings against parallel Rust
-
-Five more fresh paired processes used four workers in **each** executor,
-CPU affinity 3–6, and the read audit above. Each process traversed the
-same 100 blocks once. Median execution time was **1667.84 ms in C** and
-**5505.77 ms in Rust** (3.30×). The third, serial Rust pass for the audit
-is outside both clocks. All five runs matched the archived commitments
-and roots. C matched serial Rust's OS reads exactly. The last three
-columns count blocks with extra reads in parallel Rust, the total number
-of those extra entries and C's ordered retries.
-
-| Trial | Rust ms | C ms | Blocks with extra reads | Extra reads | C retries |
-| --- | ---: | ---: | ---: | ---: | ---: |
-| 1 | 4907.82 | 1466.56 | 13 | 95 | 56 |
-| 2 | 4959.85 | 1799.05 | 13 | 81 | 51 |
-| 3 | 7169.28 | 1880.82 | 13 | 87 | 53 |
-| 4 | 6509.68 | 1667.84 | 12 | 81 | 56 |
-| 5 | 5505.77 | 1559.69 | 13 | 95 | 49 |
-
-These runs used a shared host at a different time from the serial trials.
-Compare the two executors within each trial. Load varied and the archive
-averages just 3.74 transactions per block. The ratio is evidence for this
-executor workload, with no inference about scaling, the deployed node's
-worker configuration, dense blocks or the cost of OS witness generation.
-
 ## Integration limits
 
 Use a pinned reader that distinguishes missing data from a genuine zero
@@ -430,8 +318,7 @@ Use a **new private directory**. On the pinned fork, after building as above:
 ```sh
 python3 -B blockifier/oracle/window.py "$ORACLE" "$bin/fees" "$bin/window_rust" \
   --pair --chained-os --workers 4 --rust-workers 4 --audit-reads \
-  --capture-dir "$PWD/blockifier/build/capture-check" \
-  --record-input "$PWD/blockifier/build/capture-replay.jsonl"
+  --capture-dir "$PWD/blockifier/build/capture-check"
 cargo test --release --locked --manifest-path blockifier/build/oracle-perseverance/Cargo.toml \
   --bin window_rust
 ```
@@ -441,13 +328,6 @@ when the VM patch is defined there. For the public oracle omit
 `--chained-os` and use `oracle-public`. With serial Rust omit
 `--rust-workers 4 --audit-reads`. Require one round. No speedup is scored:
 the execution clocks do not cover all capture work.
-
-The optional `--record-input` writes a new file for the
-[producer replay check](../rust/perseverance.md#link-and-compatibility-check).
-It contains the initial openings, classes, submitted transactions, block
-metadata and verified anchors. It contains no execution outputs or
-receipts. A failed run may leave a prefix, which the replay test rejects.
-Use fresh paths when repeating the run.
 
 * The optional [session visitor](../parallel.h) records the ordered
   pre-block values just before finalization. It excludes stale worker
@@ -482,9 +362,8 @@ Use fresh paths when repeating the run.
 A public 0.21.0-rc.1 run with four C workers wrote and re-read 100 manifests
 (7,847,678 bytes) for the 374 transactions and reproduced all 100 roots.
 The four-worker Rust audit run had 64 extra speculative entries on 14
-blocks. All 100 capture read maps agreed with the serial run. The manifest
-format is the one consumed by Perseverance's generate-pie service. This
-check does not launch that service, produce a PIE, or change node storage.
+blocks. All 100 capture read maps agreed with the serial run. This check
+does not produce a PIE or change the storage of a node.
 
 ## Counting the work inside a session
 

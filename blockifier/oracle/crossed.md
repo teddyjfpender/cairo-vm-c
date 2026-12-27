@@ -6,6 +6,11 @@ The measurements below use real in-memory block execution against the
 Perseverance fork. The two lengths overlap, so they cover 200 distinct
 modern blocks. The historical extension through block 182 is separate.
 
+**Read this first.** The VM revisions `6f1c0d5`, `0acd5dc` and `06d5b0a` are steps of
+[pull request 36](https://github.com/teddyjfpender/cairo-vm-c/pull/36) and not the VM of
+this tree. With the VM of this tree only the columns "Fresh before" and "Blockifier only"
+were measured, and there the host changes of this round gained nothing on average.
+
 ## Four builds
 
 The table gives the Rust median divided by the C median for each build.

@@ -212,5 +212,5 @@ execution status, ordered events, empty message lists, all eight block
 weights, both state diffs and OS reads before accepting a timing. The
 first pair is untimed. Subsequent pairs alternate engine order. The test
 also rejects a tampered hash and a replayed nonce and confirms the old
-result survives those failures. See [results](results.md) for the measured
-scope and limits.
+result survives those failures. See [the measurements](speed.md) for the
+scope and the limits.

@@ -87,10 +87,7 @@ parent at the first height.
 The parallel replay had 52 ordered C retries. Parallel Rust saw 78 extra
 speculative reads across 14 blocks. Each extra read was checked against
 the parent. C matched the serial Rust witness. Those counts depend on the
-schedule. The isolated native store and live pre-finalization retention
-tests decoded both sets of captures and compared the complete typed
-objects. They matched at every height. A Rust hash set can serialize in
-different orders across processes, so equality is at the decoded type level.
+schedule.
 
 After extending the guard to compare fee inputs and require contiguous
 effect indices, we reran the public serial and fork four-worker captures
@@ -98,7 +95,6 @@ with `--check-migration`. Both passed all 100 heights and produced the
 same final state root. The four-worker run also used `--audit-reads`.
 
 Reproduce using the [paired window commands](window.md#durable-producer-captures)
-and [producer replay test](../rust/perseverance.md#link-and-compatibility-check)
 with separate fresh capture directories. For the signed cases run the
 following once for the public build and once with `--chained-os` for the
 fork, pointing `bin` to each corresponding release directory.
@@ -118,7 +114,7 @@ Cargo. Keep the public and fork targets separate.
 
 The native check runs outside the candidate timer. Native-only fields and
 the missing execution subtrees of reverted transactions are discussed in
-[the integration notes](../rust/perseverance.md#native-receipt-comparison).
+[the notes on the binding](../rust/README.md#native-receipt-comparison).
 The tests cover the isolated execution and producer libraries. They do
 not establish universal equivalence or validate a running node, persistent
 state application, SNOS execution or proof generation.

@@ -217,7 +217,7 @@ against the same archive, including all 374 receipts, 95 reverts, state
 diffs and 100 resulting roots. Both builds used the same compiler flags.
 From the repository root, set `ORACLE` to the pinned private oracle directory
 and `FEES` to the published Rust class hash helper as in the
-[replay instructions](../bench/results/combined/README.md#reproduction).
+[replay instructions](oracle/window.md#reproducing-the-modern-comparison).
 On Linux with GCC, run the following in a fresh checkout.
 
 ```sh
@@ -233,23 +233,6 @@ python3 -B "$work/new/blockifier/session_allocations.py" "$ORACLE" "$FEES" "$wor
 
 ### Session Pedersen table
 
-Only the session wrappers ask for 2,048 pairs per worker. The short-lived
-executor still asks for 512 and explicit caller limits are unchanged.
+Only the session wrappers ask for 2,048 pairs per worker, 156 KiB more than
+the 512 of the short-lived executor. Explicit caller limits are unchanged.
 The VM compares both complete inputs before reusing a result.
-
-On VM 5b2aa72, a serial fresh-session replay of 20,061,000–20,061,099
-counted 33,572 worker-cache queries. A diagnostic link wrapped cache
-creation to set the capacity and read the VM's counters at destruction,
-including the worker replaced on growth. Receipts and diffs were identical.
-
-| Pairs per worker | Hits | Misses |
-| ---: | ---: | ---: |
-| 512 | 29,837 | 3,735 |
-| 1,024 | 30,873 | 2,699 |
-| 2,048 | 31,319 | 2,253 |
-| 4,096 | 31,329 | 2,243 |
-| 8,192 | 31,329 | 2,243 |
-
-2,048 removes 39.7% of the misses for 156 KiB extra capacity per worker
-on this VM. Doubling again saves only ten more misses. These are cache
-counts. They do not measure the speed of the whole block.

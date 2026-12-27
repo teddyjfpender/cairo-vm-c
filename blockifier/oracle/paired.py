@@ -87,7 +87,7 @@ def measure(args):
                              exe=args.candidate if args.rust_baseline else args.baseline,
                              workers=args.workers, rounds=1, pair=False,
                              check_migration=False, chained_os=args.chained_os,
-                             capture_dir=None, record_input=None, stream_classes=args.stream_classes,
+                             capture_dir=None, stream_classes=args.stream_classes,
                              connected=args.connected)
     table = window.native.new_table()
     window.check(table, "Pedersen table")

@@ -5,7 +5,6 @@ supplying initial reads. No transaction effects are passed to the executor.
 """
 import argparse
 from collections import Counter
-from contextlib import nullcontext
 from hashlib import sha256
 import json
 from pathlib import Path
@@ -166,14 +165,12 @@ def replay(args, table, capture=None):
     if args.capture_dir:
         args.capture_dir.mkdir()
         command += ["--capture-dir", str(args.capture_dir)]
-    record = args.record_input.open("x") if args.record_input else nullcontext()
-    with record as replay_input, subprocess.Popen(
+    with subprocess.Popen(
             command, text=True, stdin=subprocess.PIPE, stdout=subprocess.PIPE) as proc:
         stage = "initialization"
         try:
             streaming = getattr(args, "stream_classes", False)
             if streaming:
-                check(not replay_input, "cannot record a streamed input")
                 init.update(classes=[], streamed_classes=class_count)
             start = json.dumps(init) + "\n"
             if capture is not None:
@@ -181,8 +178,6 @@ def replay(args, table, capture=None):
                 # Classes still arrive one by one in the streamed format.
                 capture.append([start])
             proc.stdin.write(start)
-            if replay_input:
-                replay_input.write(start)
             del start
             if streaming:
                 for i, row in enumerate(classes):
@@ -233,8 +228,6 @@ def replay(args, table, capture=None):
                     check(body["schema"] == "perseverance-execution-capture-v1" and body["anchor"] == anchor,
                           "capture anchor")
                     check([h for h, _ in body["transactions"]] == order, "capture order")
-                    if replay_input:
-                        replay_input.write(json.dumps(payload) + "\n")
                     total["captures"] += 1
                     total["capture_bytes"] += len(manifest)
                 if not args.pair:
@@ -306,8 +299,6 @@ def main():
     extra.add_argument("--connected", type=Path, nargs=4,
                        metavar=("CONTINUATION", "MIXED", "FOLLOWUP", "PROOFS"),
                        help="replay 200 blocks from one parent with a mixed-class runner")
-    p.add_argument("--record-input", type=Path,
-                   help="record verified archive inputs in a new JSONL file for check_node.py")
     p.add_argument("--capture-dir", type=Path,
                    help="persist and reopen checked SNOS manifests in a new directory, with --pair --rounds 1")
     p.add_argument("--audit-reads", action="store_true",
@@ -325,10 +316,6 @@ def main():
     args = p.parse_args()
     if args.connected and args.capture_dir:
         p.error("--connected cannot record SNOS captures")
-    if args.stream_classes and args.record_input:
-        p.error("--stream-classes cannot record input")
-    if args.record_input and not args.capture_dir:
-        p.error("--record-input requires --capture-dir")
     if args.capture_dir and (not args.pair or args.rounds != 1 or
                              (args.rust_workers > 1 and not args.audit_reads)):
         p.error("--capture-dir requires --pair, one round and serial Rust or --audit-reads")

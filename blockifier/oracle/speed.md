@@ -1,7 +1,12 @@
 # Block execution on VM interface 3
 
-See the [subsequent four-build comparison](crossed.md) for the next round.
-The measurements below are the prior baseline at `7b42d2b`.
+**Which code this is about.** The executor at `7b42d2b` on the VM at `5b2aa72`,
+both in the history of this repository. Later changes of the executor were
+measured in [the comparison of four builds](crossed.md). The code in this
+folder now has not been timed against Rust again: that is
+[issue 40](https://github.com/teddyjfpender/cairo-vm-c/issues/40).
+The archive of blocks and Perseverance are not public, so the tables can be
+recomputed from the stored samples by anybody, but not measured again.
 
 **The 10× target against Perseverance remains open.** On 27 December 2026
 the paired run measured 4.72× with one worker and 5.04× with four.
@@ -103,18 +108,8 @@ CPU, validation 27.4% and fee transfer 2.2%. Candidate hashing accounted
 for another 8.0%. With four workers the VM calls accounted for 83.4% of
 process CPU. These shares use thread and process CPU clocks and cannot
 predict parallel wall time. Even eliminating all serial CPU outside
-the worker calls would yield about 1.15× at fixed worker cost. The next
-profile should split execution and validation inside the VM and its
-callbacks. Further scheduler changes alone cannot close the serial gap.
-
-A separate Linux sampling experiment used twelve fresh serial processes
-on CPU 0 with the same verified inputs. A 1 ms process profiling timer
-recorded instruction pointers only during the C session. Of 896 samples,
-205 fell in the VM row loop (`kept_rows`), 155 in field multiplication
-(`fe_mul`) and 104 in squaring (`fe_sqr`), counting all linked copies
-by their symbol address ranges. Inlining, timer granularity and host
-load make these approximate leads. None of the scored binaries included
-the sampler.
+the worker calls would yield about 1.15× at fixed worker cost, so
+changes of the scheduler alone cannot close the serial gap.
 
 ## Reproduction
 
@@ -143,7 +138,7 @@ taskset -c 2,5,6,7 python3 -B blockifier/oracle/acceptance.py \
 ```
 
 For the C comparison build the standalone window example on each revision
-with [matching bindings](../rust/perseverance.md#selecting-the-cairo-vm-checkout).
+with [matching bindings](../rust/README.md#another-checkout-of-the-vm).
 Point `BEFORE` and `AFTER` at those executables. Adapt CPU IDs to the host.
 
 ```sh

@@ -1,5 +1,5 @@
-//! Opt-in shadow handoff to Perseverance's generate-pie ExecutionCaptureStore.
-//! C supplies the hydrated witness. Full native call and syscall information
+//! Stores what a block read and did, so that a proof can be made later without
+//! running the block again. C supplies the hydrated witness. Full native call and syscall information
 //! still comes from the authoritative executor. Never fill absent fields with
 //! defaults. A failure here requests ordinary SNOS replay, never a second
 //! canonical application.
@@ -40,8 +40,8 @@ struct Body {
 }
 
 /// A proposal is private until the application owner confirms its exact
-/// identity, both headers and the ordered transaction hashes. In Madara use
-/// mc_db::ApplicationIdentity for I, never a height or a block hash alone.
+/// identity, both headers and the ordered transaction hashes. For I use all that
+/// identifies the applied block, never a height or a block hash alone.
 pub struct Retained<I> {
     identity: I,
     body: Body,
@@ -133,8 +133,7 @@ impl<I: Eq> Retained<I> {
 pub struct Bound(Body);
 
 impl Bound {
-    /// Format consumed by generate_pie::types::ExecutionCapture::decode.
-    /// Use the node's normal publication queue when linked into Perseverance.
+    /// A magic number, the SHA-256 of the body, and the body as JSON.
     pub fn encode(&self) -> io::Result<Vec<u8>> {
         let mut bytes = vec![0; 40];
         bytes[..8].copy_from_slice(MAGIC);

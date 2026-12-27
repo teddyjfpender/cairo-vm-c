@@ -3,8 +3,7 @@
 //! compiled V2 hash and Sierra version before populating the registry.
 //! Use only with standard 0.14.4 constants and authenticated V2 classes.
 //! Construct a clean BlockContext without application-specific overrides.
-//! The fork's private fee key, publication, deployment and authentication
-//! hooks cannot be inspected by an external crate.
+//! What an application changed in Blockifier itself cannot be seen from here.
 use super::starknet::{self, felt, Error};
 use blockifier::{
     blockifier::transaction_executor::BlockExecutionSummary,
