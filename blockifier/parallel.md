@@ -87,8 +87,14 @@ the shared state equals P(i).
    nonce, balance, declaration, class and reverted-call dependencies.
 3. If all values match, deterministic execution from P(i) produces the
    same sequence of observations by induction on the VM's accesses.
-   Private writes supply any read-after-write values. With a mismatch,
-   discard the whole attempt and retry once against the stable prefix.
+   Private writes supply any read-after-write values. For an Invoke,
+   mark the number of distinct leaves after validation. A mismatch
+   among those leaves invalidates the entire attempt. If the first
+   mismatch is later, roll back the execute savepoint and erase its new
+   first touches in reverse insertion order. Restore gas, the receipt,
+   the word arena cursor and diagnostics. Only execute runs again. All
+   other transaction types restart from the beginning on any conflict.
+   Both forms retry at most once against the now stable prefix.
    The same check applies to failures before fee transfer. A current
    host fault stays a host fault. An earlier failed index cancels later
    work without publishing its speculative status.

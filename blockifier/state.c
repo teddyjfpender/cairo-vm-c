@@ -684,13 +684,41 @@ int bf_overlay_read(BfState *s, BfSpace space, const Felt *a, const Felt *key, F
 
 /* Absence in the parent implies the immutable host value is still current.
  * Compare values, including all four limbs, never bucket numbers or hashes. */
-int bf_overlay_current(const BfState *parent, const BfState *s)
+BfTurn bf_overlay_check(const BfState *parent, const BfState *s, size_t validated)
 {
     size_t i;
     for (i = 0; i < s->used; ++i) {
         const Cell *c = &s->cells[i];
         size_t id = parent->buckets[probe(parent, c->space, &c->address, key_of(c))];
-        if (id && !equal(&parent->cells[id - 1].value, &c->initial)) return 0;
+        if (id && !equal(&parent->cells[id - 1].value, &c->initial))
+            return validated && i >= validated ? BF_RETRY_EXECUTE : BF_RESTART;
+    }
+    return BF_CURRENT;
+}
+
+int bf_overlay_current(const BfState *parent, const BfState *s)
+{
+    return bf_overlay_check(parent,s,0) == BF_CURRENT;
+}
+
+size_t bf_overlay_size(const BfState *s)
+{
+    return s->used;
+}
+
+/* An overlay records first touches in insertion order. After rolling back
+ * execute, no undo record may reference a suffix cell. Removing those cells
+ * in reverse keeps the probe chain of every earlier insertion intact, even
+ * after a growth (expand rebuilds in the same insertion order). */
+int bf_overlay_discard_suffix(BfState *s, size_t keep)
+{
+    size_t i;
+    if (s->busy || keep > s->used) return 0;
+    for (i = keep; i < s->used; ++i)
+        if (s->cells[i].last) return 0;
+    while (s->used > keep) {
+        const Cell *c = &s->cells[--s->used];
+        s->buckets[probe(s, c->space, &c->address, key_of(c))] = 0;
     }
     return 1;
 }

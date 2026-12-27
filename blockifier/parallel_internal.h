@@ -32,6 +32,7 @@ void bf_overlay_clear(BfState *local);
 int bf_overlay_read(BfState *parent, BfSpace space, const Felt *a,
                     const Felt *key, Felt *value);
 int bf_overlay_current(const BfState *parent, const BfState *local);
+BfTurn bf_overlay_check(const BfState *parent, const BfState *local, size_t validated);
 int bf_overlay_publish(BfState *parent, const BfState *local);
 
 /* Membership stamps occupy the low two words of bouncer marks. */

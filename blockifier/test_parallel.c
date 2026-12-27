@@ -426,6 +426,101 @@ static int sample(void *ctx, BfSpace space, const Felt *a, const Felt *k, Felt *
     return bf_overlay_read(ctx,space,a,k,v);
 }
 
+/* Force publication at exactly the point between execute and fee transfer.
+ * Unlike a race between threads this must take the suffix path every time. */
+typedef struct {
+    BfState *parent, *local;
+    Felt key, address, updated;
+    unsigned turns;
+} Change;
+
+static BfTurn change_after_execute(void *ctx, size_t validated)
+{
+    Change *c = ctx;
+    BfTurn turn;
+    CHECK(++c->turns == 1 && validated && validated < bf_overlay_size(c->local));
+    CHECK(bf_state_set(c->parent,BF_STORAGE,&c->address,&c->key,&c->updated));
+    turn = bf_overlay_check(c->parent,c->local,validated);
+    CHECK(turn == BF_RETRY_EXECUTE);
+    return turn;
+}
+
+static void suffix_retry(World *w, size_t index)
+{
+    Trace a, b;
+    Change c;
+    BfExecutor *e;
+    BfLimits limits;
+    BfInput inputs[5];
+    Args args[5];
+    BfReceipt r;
+    BfStatus status;
+    unsigned retry;
+    memset(&a,0,sizeof a);
+    memset(&b,0,sizeof b);
+    prepare(w,inputs,args,5,INDEPENDENT);
+    bf_limits(&limits);
+    for (retry = 0; retry < 2; ++retry) {
+        c.parent = bf_state_create(parent,w);
+        c.local = bf_state_create(sample,c.parent);
+        c.key = number(155+index);
+        c.address = number(PLAY);
+        c.updated = number(702);
+        c.turns = 0;
+        w->trace = retry ? &b : &a;
+        e = bf_create(BF_ABI_VERSION,w->engine,c.local,resolve,w,&w->block,&limits);
+        CHECK(e && c.parent && c.local);
+        if (retry) {
+            e->before_transfer = change_after_execute;
+            e->turn = &c;
+        } else CHECK(bf_state_set(c.parent,BF_STORAGE,&c.address,&c.key,&c.updated));
+        status = bf_execute(e,inputs+index,BF_CANDIDATE,&r);
+        CHECK(status == (index == 4 ? BF_REVERTED : BF_INCLUDED));
+        CHECK(c.turns == retry && bf_overlay_current(c.parent,c.local));
+        receipt(w,0,&r);
+        if (status == BF_REVERTED) revert(w,0,bf_failure(e));
+        else CHECK(!bf_failure(e));
+        CHECK(bf_state_reads(c.local,reads,w) && bf_state_diff(c.local,0,diff,w));
+        bf_destroy(e);
+        bf_state_destroy(c.local);
+        bf_state_destroy(c.parent);
+    }
+    CHECK(a.len == b.len && !memcmp(a.bytes,b.bytes,a.len));
+    free(a.bytes);
+    free(b.bytes);
+}
+
+/* Exercise reverse deletion after multiple table expansions, including
+ * overwritten validation cells and reads from reverted nested calls. */
+static void discard_suffix(void)
+{
+    BfState *local = bf_state_create(empty,NULL);
+    Felt key, a = number(33), v = number(8), other = number(9), got;
+    size_t i;
+    CHECK(local && bf_state_begin(local));
+    for (i = 0; i < 47; ++i) {
+        key = number(i);
+        CHECK(bf_state_set(local,BF_STORAGE,&a,&key,&v));
+    }
+    CHECK(bf_state_begin(local));
+    for (i = 0; i < 1024; ++i) {
+        key = number(i);
+        CHECK(bf_state_set(local,BF_STORAGE,&a,&key,&other));
+    }
+    CHECK(!bf_overlay_discard_suffix(local,47));
+    CHECK(bf_state_rollback(local));
+    CHECK(bf_overlay_size(local) == 1024 && bf_overlay_discard_suffix(local,47));
+    CHECK(bf_overlay_size(local) == 47 && !bf_overlay_discard_suffix(local,48));
+    for (i = 0; i < 47; ++i) {
+        key = number(i);
+        CHECK(bf_state_get(local,BF_STORAGE,&a,&key,&got) && same(&v,&got));
+    }
+    CHECK(bf_overlay_size(local) == 47);
+    CHECK(bf_state_rollback(local));
+    CHECK(bf_overlay_discard_suffix(local,0));
+    bf_state_destroy(local);
+}
+
 static Felt bit(BfSpace space, unsigned set)
 {
     Felt f = number(0);
@@ -477,6 +572,9 @@ static void schedules(void)
                 }
             }
             CHECK(bf_overlay_current(p,s) == (seen == last));
+            CHECK(bf_overlay_check(p,s,1) == (seen == last ? BF_CURRENT :
+                  ((seen ^ last) & 1) ? BF_RESTART : BF_RETRY_EXECUTE));
+            CHECK(bf_overlay_check(p,s,2) == (seen == last ? BF_CURRENT : BF_RESTART));
             if (seen == last) {
                 Felt want = bit(space[0],1);
                 CHECK(bf_overlay_publish(p,s));
@@ -706,6 +804,9 @@ int main(int argc, char **argv)
 #ifdef BF_TEST_THREADS
     partial_start(&w);
 #endif
+    suffix_retry(&w,0);
+    suffix_retry(&w,4);
+    discard_suffix();
     warm_tables();
     reuse(&w);
     class_slots(&w);

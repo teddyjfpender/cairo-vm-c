@@ -17,6 +17,11 @@ BfExecutor *bf_create_cached(unsigned long abi, const CvmEngine *engine, BfState
                              BfResolve resolve, void *ctx, const BfBlock *block,
                              const BfLimits *limits, BfScratch *scratch);
 
+/* Full restart, already current, or only the execute suffix must run again. */
+typedef enum { BF_RESTART, BF_CURRENT, BF_RETRY_EXECUTE } BfTurn;
+size_t bf_overlay_size(const BfState *);
+int bf_overlay_discard_suffix(BfState *, size_t keep);
+
 struct BfExecutor {
     BfScratch *scratch;
     BfState *state;
@@ -46,7 +51,7 @@ struct BfExecutor {
     BfFailure failure;
     /* Parallel candidates validate the private snapshot and acquire the
      * ordered turn before any fee transfer or block admission. */
-    int (*before_transfer)(void *);
+    BfTurn (*before_transfer)(void *, size_t validated);
     void *turn;
 
     /* Only the suffix below is retained across blocks. No callbacks,

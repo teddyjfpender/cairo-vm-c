@@ -73,21 +73,23 @@ static void stop(Pool *p, BfStatus status)
 
 /* Also validate early returns, e.g. an apparent nonce gap or a failure
  * inside a call that the committed prefix would never have reached. */
-static int ordered(void *ctx)
+static BfTurn ordered(void *ctx, size_t validated)
 {
     Worker *w = ctx;
     Pool *p = w->pool;
+    BfTurn result = BF_RESTART;
     pthread_mutex_lock(&p->lock);
     while (!p->stopped && w->index != p->next)
         pthread_cond_wait(&w->turn,&p->lock);
     if (!p->stopped) {
         w->ordered = 1;
         w->exec->weight = p->totals;
-        w->stale = !bf_overlay_current(p->state,w->state);
-        if (w->stale) ++p->retries;
+        result = bf_overlay_check(p->state,w->state,validated);
+        w->stale = result == BF_RESTART;
+        if (result != BF_CURRENT) ++p->retries;
     }
     pthread_mutex_unlock(&p->lock);
-    return w->ordered && !w->stale;
+    return result;
 }
 
 /* During the ordered turn, every new first touch (including the fee
@@ -116,7 +118,7 @@ static void *run(void *ctx)
         w->ordered = w->stale = 0;
         w->exec->before_transfer = ordered;
         s = bf_execute(w->exec,input,BF_CANDIDATE,&r);
-        if (!w->ordered) ordered(w);
+        if (!w->ordered) ordered(w,0);
         if (!w->ordered) break; /* Earlier failure. */
         if (w->stale) {
             /* No other transactions can publish until this one finishes. */

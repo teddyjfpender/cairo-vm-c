@@ -13,6 +13,14 @@ import sys
 HERE = Path(__file__).resolve().parent
 OUT = HERE / "build/mutations"
 TESTS = ("execute", "invalid", "calls")
+PARALLEL = [
+    ("the last validation read may change", "state.c",
+     "validated && i >= validated", "validated && i+1 >= validated"),
+    ("keep stale reads when replaying execute", "execute.c",
+     "!bf_overlay_discard_suffix(e->state,validated)", "0"),
+    ("retain the discarded call's gas debit", "execute.c",
+     "p->remaining = remaining;", "(void)remaining;"),
+]
 MISTAKES = [
     ("a caught failure is applied to the state", "call.c",
      "if (a->apply ? !bf_state_set(", "if (1 ? !bf_state_set("),
@@ -61,7 +69,8 @@ def main():
     shutil.rmtree(OUT, ignore_errors=True)
     OUT.mkdir()
     missed = []
-    for title, name, old, new in MISTAKES:
+    cases = [(case, ("parallel",)) for case in PARALLEL] + [(case, TESTS) for case in MISTAKES]
+    for (title, name, old, new), tests in cases:
         text = (HERE / name).read_text()
         if text.count(old) != 1:
             sys.exit(f"mutations.py: the place of '{title}' has moved")
@@ -70,8 +79,8 @@ def main():
         run(*cc, *flags, "-c", OUT / name, "-o", changed)
         linked = [changed if o.stem == Path(name).stem else o for o in objects]
         found = ""
-        for test in TESTS:
-            extra = ["read_class.c"] if test == "calls" else []
+        for test in tests:
+            extra = ["read_class.c"] if test in ("calls", "parallel") else []
             run(*cc, *flags, f"test_{test}.c", *extra, *linked, "build/cvm/lib/libcvm.a", *libs, "-o", OUT / "test")
             result = subprocess.run([OUT / "test"], cwd=HERE, text=True, stdout=subprocess.PIPE,
                                     stderr=subprocess.STDOUT)
