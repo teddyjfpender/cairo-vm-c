@@ -198,6 +198,12 @@ fn chosen() -> Vec<Case> {
             ],
         ),
         case("replaced", vec![line(8, &[BY_STEPS])]),
+        // The class is known from a contract that never runs. It is read all the same.
+        case("replaced_by_address", vec![line(9, &[OLD]), line(8, &[BY_STEPS])]),
+        case(
+            "library_by_address",
+            vec![line(9, &[OLD]), below(6, &[BY_STEPS], &[line(0, &[1])])],
+        ),
         case("class_unknown", vec![line(1, &[2]), line(8, &[0xdead])]),
         case(
             "keccak",

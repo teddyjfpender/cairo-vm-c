@@ -62,7 +62,10 @@ post-transfer state diff through actual execution.
 
 `bf_state_reads` includes initial values from rolled-back calls.
 `bf_state_os_reads` also loads class hashes and nonces for touched contracts
-and compiled hashes for queried declarations. It omits declaration flags.
+and compiled hashes for queried declarations and for each class that a call, a
+deployment or a replacement looked up. It omits declaration flags. If a read fails, no
+part of the stream is given out, and the next attempt continues with the reads that
+are missing.
 These cache-wide read sets can include rejected attempts and simulations.
 Use a fresh snapshot for exact candidate replay. Visitors and readers are
 synchronous, borrow their arguments and cannot mutate or reenter the state.
@@ -74,3 +77,11 @@ full-copy model with 40 nested savepoints, all five maps and high-limb keys.
 It checks canceled changes, reader failures, fee accounting and OS read
 completion. The alias test uses the reference `test_iterate_aliases` ordering
 and exercises rewind of the complete alias allocation.
+
+`test_publish.c` runs 1,500 random blocks of overlapping overlays. A model of plain
+arrays, with a full copy per savepoint and nothing of the table or the journal, gives
+each value, pre-block value, touch, diff and count, and the decision about each stale
+overlay with its tag. A second state runs the same transactions in order for the order
+of the streams. The names of leaves differ in single limbs, tables grow during a
+publication, the host fails between the reads for the OS, and the parent rolls back in
+reverse. The run fails if one of these did not happen often enough.

@@ -128,7 +128,9 @@ static BfStatus load(BfExecutor *e, const Felt *hash, CvmCode *code, int *legacy
 }
 
 /* The library asks this for calls, deployments and replacements alike. The class
- * of a contract in the state counts as declared. Every other one needs its flag. */
+ * of a contract in the state counts as declared. Every other one needs its flag.
+ * Both are reads of the class for the OS, even if a failure keeps it from running:
+ * the flag brings its compiled hash into the witness, and without it we ask. */
 static int class_code(void *ctx, const Felt *hash, CvmCode *code)
 {
     BfExecutor *e = ctx;
@@ -138,7 +140,7 @@ static int class_code(void *ctx, const Felt *hash, CvmCode *code)
     if (!contains(e->known,e->nknown,hash)) {
         if (!bf_state_get(e->state,BF_DECLARED,hash,NULL,&declared)) return stop(e,BF_LOCAL);
         if (BF_ZERO(&declared)) return CVM_HOST_NONE;
-    }
+    } else if (!bf_state_get(e->state,BF_COMPILED_HASH,hash,NULL,&declared)) return stop(e,BF_LOCAL);
     s = load(e,hash,code,NULL);
     return s == BF_INCLUDED ? CVM_HOST_OK : stop(e,s);
 }

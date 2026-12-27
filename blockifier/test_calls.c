@@ -225,6 +225,29 @@ static int os_reads(const World *w, unsigned long contract, unsigned long key, u
     return leaf.found;
 }
 
+static int is_class(void *ctx, BfSpace space, const Felt *a, const Felt *key,
+                    const Felt *before, const Felt *after)
+{
+    Leaf *leaf = ctx;
+    (void)key;
+    (void)before;
+    if (space == BF_COMPILED_HASH && is(a,leaf->key)) {
+        CHECK(is(after,leaf->key+1));
+        leaf->found = 1;
+    }
+    return 1;
+}
+
+/* Whether the OS gets the compiled hash of a class. */
+static int class_read(const World *w, unsigned long hash)
+{
+    Leaf leaf;
+    leaf.key = hash;
+    leaf.found = 0;
+    CHECK(bf_state_os_reads(w->state,is_class,&leaf));
+    return leaf.found;
+}
+
 /* No trace of a transaction that does not count. */
 static void nothing(const World *w, const BfExecutor *e, const Tx *t)
 {
@@ -714,6 +737,7 @@ static void classes(World *w)
     Tx t;
     Felt x, at, zero, class, salt, script[4];
     size_t inner;
+    int replace;
     e = fresh(w,NULL);
     begin(&t,"classes",SENDER,A);
     line(&t,DEPLOY,3,PLAY,5,1);
@@ -748,6 +772,17 @@ static void classes(World *w)
     CHECK(is(r.calls[2].result+3,9000+5000));
     CHECK(is(&r.calls[4].contract,B) && is(&r.calls[4].caller,0));
     bf_destroy(e);
+    /* A contract names its class, but only a replacement reads that class. */
+    for (replace = 0; replace < 2; ++replace) {
+        e = fresh(w,NULL);
+        begin(&t,"a class by address",SENDER,A);
+        line(&t,CLASS_AT,1,OLD,0,0);
+        if (replace) line(&t,REPLACE,1,OLD_PLAY,0,0);
+        finish(&t);
+        CHECK(bf_execute(e,&t.in,BF_CANDIDATE,&r) == BF_INCLUDED);
+        CHECK(class_read(w,PLAY) && class_read(w,OLD_PLAY) == replace);
+        bf_destroy(e);
+    }
 }
 
 static void views(World *w)
