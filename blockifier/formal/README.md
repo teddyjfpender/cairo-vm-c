@@ -58,6 +58,12 @@ collision crossing the end of a 128-bucket table.
 * `phase` compares the decision at all four possible validation boundaries
   with an independent check of the two sets of reads. Current, initially
   observed and locally written values each range over four full limbs.
+  The three keys share a hot-key slot but have distinct nonzero tags.
+  Requesting a tag must preserve the decision. A conflict must identify
+  the first stale key. A current overlay must leave an arbitrary
+  caller-supplied tag unchanged.
+* `cuts` checks every possible `size_t` cutoff and every bucket for a table
+  with no live undo. Oversized cutoffs must leave the table intact.
 * `discard` starts after validation wrote A and execution overwrote A,
   read B and wrote C. It checks refusal while C still has an undo record.
   After execution rolls back, removal must leave the exact bucket chain
@@ -65,13 +71,18 @@ collision crossing the end of a 128-bucket table.
   validation already read it. Removed reads use the new parent answer.
   A second rollback must restore A's original value. The two possible
   nonempty proper prefixes are checked separately to keep the hash
-  inputs concrete. The tests also check busy and out-of-range refusals.
+  inputs concrete. Combining a symbolic cutoff with rollback and rereads
+  produced an inconsistent trace in CBMC 6.11.0. In the reduced trace,
+  `equal` returned false with both pointers set to `&cells[1].key`.
+  The separate checks cover both cutoffs and leave all stored values
+  symbolic. The tests also check busy and out-of-range refusals.
 
-The runner checks ten reachable situations and rejects four planted
-errors. They move the cutoff in either direction, delete in forward
-order or check only the first suffix cell for a live undo. These checks
-do not model thread scheduling, expansion, the VM or restoration of
-the gas counter, receipt and scratch arena in the executor.
+The runner checks 17 reachable situations and rejects six planted errors.
+They move the cutoff in either direction, report the wrong tag, overwrite
+a tag on a current overlay, delete in forward order or check only the
+first suffix cell for a live undo. These checks exclude thread scheduling,
+expansion, VM execution and the executor's restoration of the gas counter,
+receipt and scratch arena.
 
 ## Savepoint refinement
 

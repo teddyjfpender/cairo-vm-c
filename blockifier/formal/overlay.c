@@ -193,12 +193,14 @@ void phase(void)
     Cell cells[3] = {0}, reads[3] = {0};
     size_t buckets[CAPACITY] = {0};
     size_t i, keep = nondet_word() % 4;
+    unsigned long saved = nondet_word(), tag = saved, tags[3];
     int a, b, c, valid;
-    BfTurn turn;
+    BfTurn turn, tagged;
     chain(&parent,cells,buckets);
     __CPROVER_assert(first(cells) == CAPACITY-1 && first(cells+1) == CAPACITY-1 &&
                      first(cells+2) == CAPACITY-1,"three-way collision");
     for (i = 0; i < 3; ++i) {
+        tags[i] = bf_read_tag(BF_STORAGE,&cells[i].address,&cells[i].key);
         cells[i].value = symbolic();
         reads[i] = cells[i];
         reads[i].initial = symbolic();
@@ -213,13 +215,50 @@ void phase(void)
     turn = bf_overlay_check(&parent,&local,keep);
     __CPROVER_assert(turn == (a && b && c ? BF_CURRENT :
                      valid ? BF_RETRY_EXECUTE : BF_RESTART),"reuse exactly a current prefix");
+    /* These keys collide in the probe and hot-key tables. Their full
+     * tags differ, so every incorrect choice of a stale key is observable. */
+    __CPROVER_assert(tags[0] && tags[1] && tags[2] &&
+                     tags[0] != tags[1] && tags[0] != tags[2] && tags[1] != tags[2] &&
+                     tags[0] % BF_HOT == tags[1] % BF_HOT && tags[1] % BF_HOT == tags[2] % BF_HOT,
+                     "three distinct nonzero tags share one slot");
+    tagged = bf_overlay_conflict(&parent,&local,keep,&tag);
+    __CPROVER_assert(tagged == turn,"observing the tag preserves the decision");
+    __CPROVER_assert(tag == (!a ? tags[0] : !b ? tags[1] : !c ? tags[2] : saved),
+                     "only the first stale key changes the tag");
 #ifdef HINT_COVER
     __CPROVER_cover(turn == BF_CURRENT && !identical(&reads[0].initial,&reads[0].value));
+    __CPROVER_cover(turn == BF_CURRENT && saved == 0 && tag == 0);
+    __CPROVER_cover(!a && !b && !c && tag == tags[0]);
     __CPROVER_cover(turn == BF_RESTART && keep == 0 && a && b && !c);
     __CPROVER_cover(turn == BF_RESTART && keep == 2 && a && !b && !c);
     __CPROVER_cover(turn == BF_RESTART && keep == 3 && a && b && !c);
     __CPROVER_cover(turn == BF_RETRY_EXECUTE && keep == 2 && !c);
     __CPROVER_cover(turn == BF_RETRY_EXECUTE && keep == 1 && b && !c);
+#endif
+}
+
+/* On a table with no live undo, quantify over the full size_t cut and
+ * the inspected bucket independently of the two framed cases below. */
+void cuts(void)
+{
+    BfState s = {0};
+    Cell cells[3] = {0};
+    size_t buckets[CAPACITY] = {0};
+    size_t keep = nondet_word(), any = nondet_word() % CAPACITY;
+    size_t retained = keep > 3 ? 3 : keep;
+    int ok;
+    chain(&s,cells,buckets);
+    ok = bf_overlay_discard_suffix(&s,keep);
+    __CPROVER_assert(ok == (keep <= 3) && bf_overlay_size(&s) == retained,"all boundaries");
+    __CPROVER_assert(buckets[any] == (any == CAPACITY-1 && retained ? 1 :
+                    any == 0 && retained >= 2 ? 2 : any == 1 && retained == 3 ? 3 : 0),
+                    "exact surviving buckets");
+#ifdef HINT_COVER
+    __CPROVER_cover(ok && keep == 0);
+    __CPROVER_cover(ok && keep == 1);
+    __CPROVER_cover(ok && keep == 2);
+    __CPROVER_cover(ok && keep == 3);
+    __CPROVER_cover(!ok && keep == (size_t)-1);
 #endif
 }
 

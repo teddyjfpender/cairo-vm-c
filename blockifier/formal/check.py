@@ -64,7 +64,8 @@ def reuse():
 
 def validation_reuse():
     for label, fn, count, goals, flags in [
-        ("first stale read and validation boundary", "phase", 2, 6, []),
+        ("first stale read, validation boundary and tag", "phase", 5, 8, []),
+        ("every suffix boundary without a live undo", "cuts", 2, 5, []),
         ("discard two execution reads", "discard", 9, 2, []),
         ("retain two validation reads", "discard", 9, 2, ["-DTWO"]),
     ]:
@@ -76,6 +77,11 @@ def validation_reuse():
     for label, fn, number, old, bad in [
         ("reuse a stale validation", "phase", 2, boundary, "validated && i+1 >= validated"),
         ("miss a reusable validation", "phase", 2, boundary, "validated && i > validated"),
+        ("tag the first read instead of the first conflict", "phase", 5,
+         "*tag = bf_read_tag(c->space,&c->address,key_of(c));",
+         "*tag = bf_read_tag(s->cells->space,&s->cells->address,key_of(s->cells));"),
+        ("overwrite the tag on a current overlay", "phase", 5,
+         "return BF_CURRENT;", "if (tag) *tag = 0; return BF_CURRENT;"),
         ("discard in forward order", "discard", 4,
          "&s->cells[--s->used]", "&s->cells[keep + i - s->used--]"),
         ("ignore a live suffix undo", "discard", 1,
