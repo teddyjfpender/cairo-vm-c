@@ -421,7 +421,8 @@ static int blocked_below_meta(const BfExecutor *e)
 
 const BfFailure *bf_failure(const BfExecutor *e)
 {
-    return e && (e->failure.status != CVM_RETURNED || e->failure.phase == BF_POSTCHECK)
+    return e && (e->failure.status != CVM_RETURNED || e->failure.phase == BF_POSTCHECK ||
+                 e->failure.phase == BF_VALIDATE)
         ? &e->failure : NULL;
 }
 
@@ -434,7 +435,10 @@ static void remember_failure(BfExecutor *e, const CvmRequest *q, const CvmReceip
     f->status = out->status;
     f->first_call = e->receipt.ncalls;
     f->detail = out->failure;
-    f->length = bf_revert_text(e->failure_text,sizeof e->failure_text,e->worker,q,out,1);
+    if (f->phase == BF_VALIDATE && out->status == CVM_PANICKED)
+        f->length = bf_validation_text(e->failure_text,sizeof e->failure_text,
+                                       e->worker,e->legacy_root);
+    else f->length = bf_revert_text(e->failure_text,sizeof e->failure_text,e->worker,q,out,1);
     f->text = f->length ? e->failure_text : NULL;
 }
 

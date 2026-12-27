@@ -54,6 +54,7 @@ void bf_rules(BfExecutor *e);
 /* The formatter from examples/revert_text.c, built under our namespace. */
 size_t bf_revert_text(char *out, size_t size, const CvmWorker *w,
                       const CvmRequest *q, const CvmReceipt *r, int strip);
+size_t bf_validation_text(char *out, size_t size, const CvmWorker *w, int legacy);
 Felt *bf_words(BfExecutor *e, size_t count);
 /* Run an entry point and everything below it, then copy its receipt behind what
  * the executor has. call.gas and call.steps are its allowance. BF_INCLUDED has

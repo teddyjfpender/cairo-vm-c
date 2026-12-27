@@ -16,6 +16,12 @@ all borrow the executor's storage. Copy the text before reusing the executor.
 | `BF_FULL` | Roll back all writes for the attempt. | Capacity phase. |
 | `BF_LOCAL`, `BF_LIMIT`, `BF_UNSUPPORTED`, `BF_VM_ERROR`, `BF_INVALID` | Roll back the attempt. Abort the candidate. | Phase, any VM diagnostic and the host error. |
 
+An account validation panic has phase `BF_VALIDATE` and status
+`CVM_PANICKED`. Cairo 1 prints the validation panic summary directly.
+A Cairo 1 account that returns the wrong validation data has phase
+`BF_VALIDATE` and status `CVM_RETURNED`. Its text includes the actual
+retdata. Cairo 0 accepts any successful validation result.
+
 A fee postcheck that reverts a successful execution has phase
 `BF_POSTCHECK` and status `CVM_RETURNED`. Its text uses the original fee,
 resource amounts and balances before rollback. A missing diagnostic is

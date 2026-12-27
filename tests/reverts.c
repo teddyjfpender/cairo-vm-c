@@ -113,6 +113,21 @@ int main(void)
     assert(!strstr(text,"Error in contract") && strstr(text,"ENTRYPOINT_FAILED"));
     text[8] = 'x';
     assert(!revert_text(text,8,&tree,&request,&receipt,1) && text[8] == 'x');
+    /* Validation errors display raw words for invalid retdata and for a
+     * failed Cairo 0 call. Only a Cairo 1 panic includes a frame. */
+    words[0].limb[0] = 1;
+    words[0].limb[1] = 0;
+    memset(words+1,0,2*sizeof *words);
+    words[2].limb[0] = 255;
+    chain(1,3);
+    assert(validation_text(text,sizeof text,&tree,1));
+    assert(!strcmp(text,"Cairo0 validate error with retdata: Retdata([0x1, 0x0, 0xff])"));
+    assert(validation_text(text,sizeof text,&tree,0));
+    assert(strstr(text,"(0x1, 0x0 (''), 0xff).\n"));
+    tree.frames[0].status = CVM_RETURNED;
+    assert(!validation_text(text,sizeof text,&tree,1));
+    assert(validation_text(text,sizeof text,&tree,0));
+    assert(!strcmp(text,"The `validate` entry point should return `VALID`. Got Retdata([0x1, 0x0, 0xff])."));
     puts("Panic data, ambiguous frames and both stack trace limits match Blockifier");
     return 0;
 }

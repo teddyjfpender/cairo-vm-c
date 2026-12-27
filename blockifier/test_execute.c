@@ -172,6 +172,10 @@ static void exercise(CvmEngine *engine, BfBlock *b, BfInput *in, int panic, int 
     data[1] = zero;
     tx.tx.calldata = data;
     assert(bf_execute(e,&tx,BF_CANDIDATE,&r) == BF_REJECTED && r.phase == BF_VALIDATE);
+    assert(bf_failure(e) && bf_failure(e)->status == CVM_RETURNED);
+    assert(bf_failure(e)->phase == BF_VALIDATE && !bf_failure(e)->first_call);
+    assert(bf_failure(e)->text && !strcmp(bf_failure(e)->text,
+           "The `validate` entry point should return `VALID`. Got Retdata([0x1])."));
     reg.fail = 1;
     assert(bf_execute(e,in,BF_CANDIDATE,&r) == BF_LOCAL);
     reg.fail = 0;

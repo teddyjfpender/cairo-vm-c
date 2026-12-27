@@ -263,8 +263,16 @@ static BfStatus validate(BfExecutor *e, Transaction *p)
     if (s != BF_INCLUDED) return s == BF_REVERTED ? BF_REJECTED : s;
     /* The VALID return convention was introduced by Cairo 1. Older
      * Cairo 1 classes also use steps, so metering alone cannot tell. */
-    if (!e->legacy_root && (e->calls[at].count != 1 || !BF_EQ(e->calls[at].result,&valid)))
+    if (!e->legacy_root && (e->calls[at].count != 1 || !BF_EQ(e->calls[at].result,&valid))) {
+        BfFailure *f = &e->failure;
+        memset(f,0,sizeof *f);
+        f->phase = BF_VALIDATE;
+        f->status = CVM_RETURNED;
+        f->first_call = at;
+        f->length = bf_validation_text(e->failure_text,sizeof e->failure_text,e->worker,0);
+        f->text = f->length ? e->failure_text : NULL;
         return BF_REJECTED;
+    }
     return BF_INCLUDED;
 }
 

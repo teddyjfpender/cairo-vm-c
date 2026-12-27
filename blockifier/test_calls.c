@@ -304,6 +304,26 @@ static void caught(World *w)
     bf_destroy(e);
 }
 
+static void bad_signature(World *w)
+{
+    static const char header[] = "The `validate` entry point panicked with:\nError in contract ";
+    BfExecutor *e = fresh(w,NULL);
+    BfReceipt r;
+    Tx t;
+    const BfFailure *f;
+    begin(&t,"bad signature",SENDER,A);
+    t.signature = num(1);
+    finish(&t);
+    CHECK(bf_execute(e,&t.in,BF_CANDIDATE,&r) == BF_REJECTED && r.phase == BF_VALIDATE);
+    f = bf_failure(e);
+    CHECK(f && f->status == CVM_PANICKED && f->phase == BF_VALIDATE && !f->first_call);
+    CHECK(f->text && f->length == strlen(f->text) && !strncmp(f->text,header,sizeof header-1));
+    CHECK(strstr(f->text,"('WRONG SIGNATURE').\n"));
+    CHECK(felt_parse(&t.signature,PASSWORD));
+    CHECK(bf_execute(e,&t.in,BF_PREFLIGHT,&r) == BF_INCLUDED && !bf_failure(e));
+    bf_destroy(e);
+}
+
 /* A failed execution leaves nothing but the nonce and the fee, and pays for the gas
  * it used: more than the same transaction without that work. */
 static void reverted(World *w)
@@ -733,6 +753,7 @@ int main(void)
     w.block.blob = 1;
     prices(&w);
     caught(&w);
+    bad_signature(&w);
     reverted(&w);
     ended(&w);
     no_verdict(&w);

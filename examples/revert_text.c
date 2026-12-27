@@ -237,7 +237,7 @@ static void put_frame(Text *t, const CvmCall *c)
  * immediately above the last one. The outer ErrorStack has a different
  * truncation rule. Bound all scratch space independently of call depth
  * and retdata length. All letters emitted by put_words are ASCII. */
-static void put_panic(Text *t, const CvmWorker *w, size_t first)
+static void put_panic(Text *t, const CvmWorker *w, size_t first, int validate)
 {
     static const Felt failed = {{0x545f4641494c4544UL, 0x4e545259504f494eUL, 0x45, 0}};
     static const char gap[] = "\n...";
@@ -264,7 +264,8 @@ static void put_panic(Text *t, const CvmWorker *w, size_t first)
     words.bad = 0;
     put_words(&words,c->result,c->result_count);
     begin = t->n;
-    put(t,"Execution failed. Failure reason:\n");
+    put(t,validate ? "The `validate` entry point panicked with:\n" :
+        "Execution failed. Failure reason:\n");
     if (t->bad) return;
     length = t->n-begin+words.n+2; /* The normal tail is ".\n". */
     if (length+1 >= MOST-2*FRAME_SIZE-sizeof gap) {
@@ -295,6 +296,34 @@ static void put_panic(Text *t, const CvmWorker *w, size_t first)
         t->n = begin+MOST-(sizeof gap-1);
         put(t,gap);
     }
+}
+
+/* Account validation checks the returned CallInfo directly. A panic and
+ * invalid retdata bypass the transaction execution error stack. */
+size_t validation_text(char *out, size_t size, const CvmWorker *w, int legacy)
+{
+    const CvmCall *c;
+    char hex[FELT_HEX_SIZE];
+    size_t i;
+    Text t;
+    if (!size || !(c = cvm_call_at(w,0))) return 0;
+    t.out = out;
+    t.size = size;
+    t.n = 0;
+    t.bad = 0;
+    if (!legacy && c->status == CVM_PANICKED) put_panic(&t,w,0,1);
+    else {
+        if (legacy ? c->status != CVM_PANICKED : c->status != CVM_RETURNED) return 0;
+        put(&t,legacy ? "Cairo0 validate error with retdata: Retdata([" :
+            "The `validate` entry point should return `VALID`. Got Retdata([");
+        for (i = 0; i < c->result_count && !t.bad; ++i) {
+            if (i) put(&t,", ");
+            felt_hex(hex,c->result+i);
+            put(&t,hex);
+        }
+        put(&t,legacy ? "])" : "]).");
+    }
+    return t.bad ? 0 : t.n;
 }
 
 /* What one of the three limits of events has to say. */
@@ -437,14 +466,14 @@ size_t revert_text(char *out, size_t size, const CvmWorker *w,
         }
         if (c->frame_count) put(&t,"\n");
     }
-    if (r->status == CVM_PANICKED) put_panic(&t,w,0);
+    if (r->status == CVM_PANICKED) put_panic(&t,w,0,0);
     else if (r->failure.reason == CVM_WHY_CONSTRUCTOR && !r->failure.refused.kind) {
         /* It ran and failed: the last call that the innermost open one made. */
         for (k = r->calls; (c = cvm_call_at(w,--k))->parent != i;) {}
         name = name_of(c);
         put_call(&t,number,&name);
         put(&t,"\n");
-        put_panic(&t,w,k);
+        put_panic(&t,w,k,0);
     } else {
         if (r->failure.refused.kind) {
             put_call(&t,number,&r->failure.refused);

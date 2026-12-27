@@ -17,4 +17,7 @@
  * Long panic reasons and call stacks follow Starknet's truncation rules. */
 size_t revert_text(char *out, size_t size, const CvmWorker *w,
                    const CvmRequest *q, const CvmReceipt *r, int strip);
+/* For an account validation entry point that panicked or returned invalid
+ * data. The caller has already checked the expected VALID result. */
+size_t validation_text(char *out, size_t size, const CvmWorker *w, int legacy);
 #endif

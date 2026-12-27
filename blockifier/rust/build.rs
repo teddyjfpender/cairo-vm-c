@@ -51,7 +51,10 @@ fn main() {
         "cargo:rerun-if-changed={}",
         vm.join("examples/revert_text.h").display()
     );
-    build.file(revert).define("revert_text", "bf_revert_text");
+    build
+        .file(revert)
+        .define("revert_text", "bf_revert_text")
+        .define("validation_text", "bf_validation_text");
     build
         .include(&own)
         .include(vm.join("include"))

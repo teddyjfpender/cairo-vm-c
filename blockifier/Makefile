@@ -32,7 +32,7 @@ build/cvm/.installed: FORCE
 	@rm -rf build/new
 
 build/revert_text.o: $(CVM)/examples/revert_text.c $(CVM)/examples/revert_text.h Makefile build/cvm/.installed
-	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARN) -Drevert_text=bf_revert_text -fPIC -c $< -o $@
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARN) -Drevert_text=bf_revert_text -Dvalidation_text=bf_validation_text -fPIC -c $< -o $@
 build/%.o: %.c $(HDR) Makefile build/cvm/.installed
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARN) -fPIC -c $< -o $@
 build/libblockifier.a: $(OBJ)
