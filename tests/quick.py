@@ -201,21 +201,27 @@ assert min(counts) > 100
 print('typed fast path matches reference on 1024 cases, success and rejection counts', counts)
 
 
-def copy_prefixes(words, data, ap=3, fp=2, capacity=12, hints=(), want=None):
+def copy_prefixes(words, data, ap=3, fp=2, capacity=12, hints=(), want=None,
+                  external=None, pedersen=False):
     """Check every budget and stop in mixed AP, FP and immediate copies."""
     code = (vm.Felt * len(words))(*(vm.Felt.parse(str(w)) for w in words))
     program = vm.program(code, len(words))
-    machine = vm.new(program, (vm.Word * 2)(len(words), capacity), 2, 0)
+    segments = [data] if external is None else [data, external]
+    caps = [len(words), capacity] + ([4] if external is not None else [])
+    machine = vm.new(program, (vm.Word * len(caps))(*caps), len(caps), 0)
     table = casm.compile_hints(program, hints)
     if not machine:
         raise MemoryError()
 
+    if pedersen:
+        bind_builtin = vm.bind('bind', c.c_int, vm.Ptr, c.c_long, c.c_int)
+        assert not bind_builtin(machine, 2, 5)  # CVM_PEDERSEN
     observe = (vm.bind('observe_hinted', c.c_int, *casm.run.argtypes[:-1])
                if hasattr(vm.lib, "cvm_observe_hinted") else None)
 
     def execute(fast, steps, stop, rows=None):
         reset(machine)
-        vm.load([data], machine)
+        vm.load(segments, machine)
         vm.start(machine, vm.Regs(vm.Addr(), ap, fp))
         completed = vm.Word()
         if fast and rows is not None:
@@ -224,6 +230,9 @@ def copy_prefixes(words, data, ap=3, fp=2, capacity=12, hints=(), want=None):
             rc = casm.run(machine, table, casm.Host(2), steps, stop, rows, completed, fast)
         cells = [vm.read(machine, vm.Addr(1, i)).export()
                  for i in range(vm.size(machine, 1))]
+        if external is not None:
+            cells = (cells, [vm.read(machine, vm.Addr(2, i)).export()
+                             for i in range(vm.size(machine, 2))])
         return rc, completed.value, vm.regs(machine).row(), cells
 
     try:
@@ -390,3 +399,26 @@ for suffix in ([0x1104800180018000, 2], [0x208b7fff7fff7ffe],
             copy_prefixes(words, stack, capacity=cap)
             copy_prefixes(words, stack, capacity=cap, hints=[[1, [op, conflict]]])
 print('append handoff preserves hints, trace, budgets, stop and fault positions')
+
+# AP moves while op0 stays at [1:2]. Grouped reads must stop at holes,
+# conflicting assignments, capacity and interior hints. A destination
+# aliasing op0 may agree with the pointer but must never replace it.
+ptr = {'ptr': [2, 0]}
+loads = [0x480080007fff8000, 0x480080017ffe8000, 0x480080027ffd8000]
+for source in ([felt(5), ptr, felt(6)], [felt(5), None, felt(6)], [felt(5)]):
+    for prior in ([], [felt(5)], [felt(5), ptr], [felt(5), felt(6)]):
+        stack = [felt(1), felt(2), ptr] + prior
+        copy_prefixes(loads, stack, external=source)
+        copy_prefixes(loads, stack, external=source, hints=[[1, [op, conflict]]])
+    copy_prefixes(loads, [felt(1), felt(2), ptr], capacity=4, external=source)
+    copy_prefixes([loads[0], loads[1]-2, loads[2]], [felt(1), felt(2), ptr],
+                  external=source)
+
+# Only the first two cells of each Pedersen instance are inputs.
+# Both an absent output and a conflicting proposal need normal deduction.
+stores = [0x400080007fff7ffd, 0x400080017fff7ffe, 0x400080027fff8000]
+for stack in ([felt(1), felt(2), ptr], [felt(1), felt(2), ptr, felt(3)],
+              [felt(1), None, ptr], [ptr, felt(2), ptr]):
+    copy_prefixes(stores, stack, external=[], pedersen=True)
+    copy_prefixes(stores, stack, external=[], pedersen=True, hints=[[1, [op, conflict]]])
+print('indirect loads and builtin inputs preserve scalar deduction and trace')
