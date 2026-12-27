@@ -1,0 +1,112 @@
+# How it is checked
+
+Nobody should trust a new VM because its author tested it. So most checks here ask somebody else: the
+Rust VM, Starknet's own implementation, the Lean model, a prover, or the source of the compilers.
+CI runs all but those that need the private model.
+
+| Question | Asked by | How |
+| --- | --- | --- |
+| Does a contract get the result, gas, steps and error text of Starknet? | `make check` compares with stored answers, `make check-starknet` asks the public `blockifier` crate again | [tests/starknet](../tests/starknet/README.md) |
+| Does any program run otherwise than on the Rust VM? | `python3 fuzz/run.py diff` | [Random programs](../fuzz/README.md), compared after every step |
+| Can a stranger's contract crash it? | The other fuzz targets, `make sanitize` | AddressSanitizer and UndefinedBehaviorSanitizer |
+| Do classes of every compiler load and run? | `make check`, `tests/compilers.py` | Classes of eight compilers, and the names of all hints in the source of 19 versions |
+| Is a forgotten value ever judged? | `tests/given.c`, `make check-source-given` | Each field set to zero. [Proven](../formal/README.md#the-map) for all prices |
+| Would a test notice a mistake? | `make check-faults` | Faults planted in the code: some test must fail for each |
+| Do shortcuts keep the rules? | The [proofs](../formal/README.md) | Lean, Quint, VeriFast, CBMC, with their limits |
+| Does Rust see what C means? | `make check-bindings` | The C compiler compares each offset and number. The answers of Starknet have to come out of the safe interface too |
+| May threads share a class, and do handles free what they should? | The job `rust` in CI | ThreadSanitizer and AddressSanitizer in the C code, called from Rust |
+| Does the README work? | `make check-readme` | CI pastes its commands into an empty folder |
+| Did it get slower? | `make check-speed` | Counts instructions, and allows 0.1% more |
+
+**What nothing here shows:** that the whole VM equals the Cairo specification, and that a real block
+comes out the same through `cvm_worker_call`.
+
+## Checks with other implementations
+
+These relate the code to the Lean model, which is not public, and to `cairo-vm` 4.0.0.
+
+```sh
+# Use the repository toolchain, dependencies and submodules
+make check-lean
+# With the pinned archives described in bench/contracts/README.md
+make check-lean CONTRACTS=build/mainnet
+# Compare against the locked Rust cairo-vm 4.0.0 in release mode
+make check-rust
+python3 -B bench/compare.py --engine ref fast aot --steps 500004 --samples 11 --json build/cpu.json
+```
+
+| Test | What it checks |
+| --- | --- |
+| `make check` | Integer and affine models, generated constants, negative inputs, prefixes, fast fallback, builtins, hints, ABI, exports and rollback |
+| [`make check-formal`](../formal/README.md) | Audit 50 theorems, check five Quint models and replay their paths on the C code |
+| [`make verify-quint`, `make check-source`](../formal/README.md) | Search the models with Apalache, and prove properties of the C files with VeriFast, CBMC and Z3 |
+| [tools/lean_fast.lean](../tools/lean_fast.lean) | Proves the stack address guard, no-carry addition prefix, bounded short product, high-column folds and final signed reduction in their mathematical models |
+| [tests/lean_axioms.py](../tests/lean_axioms.py) | Asks Lean for the dependencies of the listed historical and strict v4 theorems in their separate environments and fails on missing results or axioms beyond `propext`, `Classical.choice` and `Quot.sound` |
+| `tests/lean.py` | Calls the repository's Lean dispatcher on the same initial states, compares registers, assigned cells and failure observations |
+| `tests/lean_trace.py` | Verifies finite execution witnesses from C with [CTrace.checked_execution](../tools/lean_trace.lean), including tampered claims |
+| `tests/lean_builtins.py` | Checks output requests and final segment validation with the Lean builtin registry |
+| `tests/lean_history.py` | Checks the full register sequence, exact first stop and terminal memory with [CRunner.accepted_history](../tools/lean_runner.lean), plus 36 witness mutations and seven changes to the exported files |
+| `tests/lean_runner.py` | Checks layout, fresh execution and relocated memory with [CRunner.accepted_execution](../tools/lean_runner.lean) |
+| `tests/rust.py` and `tests/exports.py --live` | Differential CPU observations and byte comparisons of relocated trace and memory |
+| `bench/contracts/` | Archived calls and seeded compiled-contract workloads with explicit host and timing boundaries |
+| [bench/contracts/gas.py](../bench/contracts/gas.py) | One ERC20 transfer at every syscall and entry gas boundary on the Python, C and Rust hosts; all three must agree on the 'Out of gas' panic, steps, syscalls, gas left and writes |
+
+The Lean theorems concern the decoded claims accepted by the checkers
+and the arithmetic models of selected optimizations.
+They do not prove refinement of arbitrary C source, machine code, FFI,
+allocation, hint generation, external state or the caller's syscall policy.
+The imported Lean model and the Rust v4 classifier have different domains.
+Keep the selected version visible when reporting a result.
+
+For the 100-block reconstruction and its additional input and register
+checks, see [assigned execution](../tools/lean_assigned.md). This path checks
+the loaded CPU witnesses separately from syscall generation and gas policy.
+
+In `tests/rust.py` the regular interpreter and fast engine check execution
+from the original initial state. Two further runs use Rust's terminal memory
+as a fixed witness and require identical register prefixes, memory and
+rejection points. On the negative BLAKE write-conflict and unreduced QM31
+fixtures, frozen memory rejects an absent cell before reaching the later
+Rust diagnostic. Both frozen engines must agree. The original deduction
+runs still require the specific Rust error classes.
+
+## Out of gas
+
+A syscall whose request carries less gas than its price gets Blockifier's
+failure response: the gas unchanged, a failure flag and the word
+`Out of gas` in a new segment. The contract then panics, the C host rolls
+the transaction back and `route_failure` returns the panic words. This
+ports the boundary from Lean #237 and #238 (found by Hairy-Cairo #106).
+
+```sh
+python3 -B bench/contracts/gas.py --openzeppelin build/erc20.casm.json --live "$LIVE"
+python3 -B bench/contracts/gas.py --mainnet build/mainnet --live "$LIVE"
+```
+
+The sweep includes zero and compares remaining gas even on failure. The
+OpenZeppelin token gives 20 starting counters (19 failures) and mainnet
+STRK gives 22 (21 failures). Both stock and tuned Rust agree with Python
+and C. Bisection catches an extra STRK failure after the last syscall.
+A raw starting counter of 1 and 3,211 left is valid because the caller
+already paid the 10,000 entry budget. The caller spent 6,790 of 10,001.
+Both success and panic can refund entry cost. The [embedding interface](host.md)
+takes a gross amount and answers a smaller budget with `Out of gas`.
+This distinction concerns call entry, independently of transaction admission.
+
+## Measuring heap calls
+
+On Linux with GNU ld, `make check-heap` wraps malloc, calloc, realloc and
+free references from the linked C objects. The test checks both setup and
+teardown as positive controls, then checks zero calls during the CPU loop
+and resets. Use the artifacts and arguments from the contract harness
+to check active frame reuse in a separate instrumented build.
+
+```sh
+make all build/heap-routes.so
+CVM_COUNT_HEAP=1 python3 -B bench/contracts/trades.py "$EKUBO" "$ERC20" --routes 8 --component-cache 512 --c-only
+```
+
+Each instrumented host runs a warmup batch, then two more batches with
+no linked heap operations allowed. This scope excludes class preparation,
+first use of a call stack, dynamic library internals and Python. Run
+timings separately, without instrumentation.
