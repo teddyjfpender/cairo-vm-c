@@ -8,8 +8,7 @@
 #include "internal.h"
 #include "pedersen.h"
 
-/* Whole words, instead of CBMC's own versions: those go byte by byte, or lose track of a
- * destination that lies at an unknown place of an array. */
+/* Whole words, where CBMC's own versions go byte by byte. */
 static void *copied(void *to, const void *from, size_t n)
 {
     CvmWord *x = to;
@@ -33,8 +32,22 @@ static int differ(const void *a, const void *b, size_t n)
 #define memcmp differ
 #undef memcpy
 #define memcpy copied
+/* Memory with a type, below. One set for each run of a proof. */
+static void *room(size_t n, size_t size);
+#undef calloc
+#define calloc room
 #include "../../src/cache.c"
 #include "../../src/builtin.c"
+
+static void *room(size_t n, size_t size)
+{
+    static CvmCache cache;
+    static Entry entries[PLACES];
+    static Part parts[2];
+    if (size == sizeof cache) return &cache;
+    if (size == sizeof *entries) return n == PLACES ? entries : NULL;
+    return size == sizeof *parts && n == 2 ? parts : NULL;
+}
 
 extern Felt nondet_felt(void);
 extern _Bool nondet_bool(void);
@@ -134,8 +147,7 @@ void pairs(void)
     v.pairs = &memo;
     if (nondet_bool()) v.table = (const CvmPedersenTable *)(const void *)&something;
     cache = cvm_cache_new(PLACES);
-    if (!cache) return;
-    if (HALVES && cvm_cache_components(cache,1)) return;
+    assert(cache && (!HALVES || !cvm_cache_components(cache,1)));
     cvm_use_cache(&v,cache);
     for (i = 0; i < 3; ++i) {
         in[0] = nondet_felt();

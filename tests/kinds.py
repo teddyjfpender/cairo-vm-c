@@ -7,9 +7,6 @@ argument may hold. Each kind has runs with results computed here, and wrong
 arguments of each type are derived from HINTS. All loops must give the same
 answer and leave the same memory. A kind without a run is an error.
 
-`kinds.py --by-kind` runs one kind after another, with a call of cvm_error before each.
-research/costs.py counts instructions from one such call to the next.
-
 casm.json has each form of an operand, and files that no compiler writes. The
 Rust reader (bindings/rust/tests/casm.rs) must give the same answers, and the
 Rust VM (fuzz/peer/src/classes.rs) the same values."""
@@ -188,14 +185,11 @@ def item(name, args):
 
 ran = {name: 0 for name in HINTS}
 wrong = 0
-waiting = [] if sys.argv[1:] == ['--by-kind'] else None
 
 
 def fails(what, steps, cells, reference, error=None, **options):
     """A failed hint is the last thing that happens and leaves nothing behind."""
     global wrong
-    if waiting is not None and isinstance(what, str):
-        return                                  # it belongs to no kind
     status, done, memory, fresh = everywhere(steps, cells, **options)
     assert status and done == len(steps)-1, what
     assert error is None or vm.error(status) == error, (what, vm.error(status))
@@ -208,13 +202,6 @@ def check(name, values, want, before=(), cells=None, fresh=FRESH, grown=FRESH):
     """Run the hint with each input in a cell and as an immediate. Outputs go to
     cells 10, 11 ... in the order of HINTS. want maps an output or an address to
     what is there afterwards. Then derive the wrong arguments."""
-    if waiting is None:
-        works(name, values, want, before, cells, fresh, grown)
-    else:
-        waiting.append((name, (values, want, before, dict(cells or {}), fresh, grown)))
-
-
-def works(name, values, want, before, cells, fresh, grown):
     types = dict(x.split(':') for x in HINTS[name][1].split())
     cells = dict(cells or {})
     args = {}
@@ -617,14 +604,6 @@ comparisons()
 memory()
 dictionaries()
 circuits()
-if waiting is not None:
-    for kind in HINTS:
-        vm.lib.cvm_error(0)
-        for name, rest in waiting:
-            if name == kind:
-                works(name, *rest)
-    vm.lib.cvm_error(0)
-    sys.exit(print(*HINTS))
 CASM = json.loads(Path(__file__).with_name('casm.json').read_text())
 operands(CASM)
 loading(CASM)

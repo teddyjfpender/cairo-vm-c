@@ -16,7 +16,6 @@ PAIRS = {f"{places} places{', with halves' * halves}": [f"-DPLACES={places}", f"
 ROWS = {f"{a} and {b}": [f"-DFIRST=CVM_{a}", f"-DSECOND=CVM_{b}", "-DPLACES=1", "-DHALVES=0"]
         for a, b in (("PEDERSEN", "PEDERSEN"), ("EC_OP", "EC_OP"), ("POSEIDON", "POSEIDON"), ("EC_OP", "POSEIDON"),
                      ("POSEIDON", "EC_OP"))}
-CALLOC = 2                              # assertions in CBMC's own calloc
 FAULTS = {
     "a hit by the slot's number alone": ("pairs", "2 places", [
         ("src/cache.c", "!memcmp(e->pair,in,sizeof e->pair)", "e->pair[0].limb[0] == k"),
@@ -41,7 +40,7 @@ def command(name, flags, root=ROOT):
 
 
 def prove(name, case):
-    counts = {name: 2, "differ": 1, "copied": 1, **({"calloc": CALLOC} if name == "pairs" else {})}
+    counts = {name: 3 if name == "pairs" else 2, "differ": 1, "copied": 1}
     verify(f"cache {name}, {case}", counts, command(name, (PAIRS if name == "pairs" else ROWS)[case]))
 
 

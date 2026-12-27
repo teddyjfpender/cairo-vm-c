@@ -2,7 +2,6 @@
 """JSONL adapter for tools/reference scenarios. All execution happens in C."""
 import ctypes as c
 import json
-import os
 from pathlib import Path
 import sys
 
@@ -11,7 +10,7 @@ P = 2**251 + 17 * 2**192 + 1
 MAX_WORD = (1 << 64) - 1
 Word = c.c_ulong
 Ptr = c.c_void_p
-lib = c.CDLL(os.environ.get('CVM_LIBRARY') or str(ROOT / 'build/libcvm.so'))
+lib = c.CDLL(str(ROOT / 'build/libcvm.so'))
 
 
 def natural(x, high=MAX_WORD):
