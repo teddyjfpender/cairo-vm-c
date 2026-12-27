@@ -638,6 +638,17 @@ constants! {
     CVM_SYS_STORAGE_READ: usize = 23,
     CVM_SYS_STORAGE_WRITE: usize = 24,
     CVM_SYS_COUNT: usize = 25,
+    CVM_SYS_DELEGATE_CALL: usize = 25,
+    CVM_SYS_DELEGATE_L1_HANDLER: usize = 26,
+    CVM_SYS_GET_BLOCK_NUMBER: usize = 27,
+    CVM_SYS_GET_BLOCK_TIMESTAMP: usize = 28,
+    CVM_SYS_GET_CALLER_ADDRESS: usize = 29,
+    CVM_SYS_GET_CONTRACT_ADDRESS: usize = 30,
+    CVM_SYS_GET_SEQUENCER_ADDRESS: usize = 31,
+    CVM_SYS_GET_TX_INFO: usize = 32,
+    CVM_SYS_GET_TX_SIGNATURE: usize = 33,
+    CVM_SYS_LIBRARY_CALL_L1_HANDLER: usize = 34,
+    CVM_SYS_WITH_LEGACY: usize = 35,
     CVM_HOST_OK: c_int = 0,
     CVM_HOST_NONE: c_int = 1,
     CVM_HOST_CANNOT: c_int = 2,
@@ -714,6 +725,8 @@ unsafe extern "C" {
     pub fn cvm_engine_destroy(engine: *mut CvmEngine);
     pub fn cvm_engine_pedersen(engine: *const CvmEngine, out: *mut Felt, two: *const Felt)
         -> c_int;
+    pub fn cvm_poseidon(out: *mut Felt, state: *const Felt) -> c_int;
+    pub fn cvm_keccak_f(lanes: *mut u64);
     pub fn cvm_class_compile(
         engine: *const CvmEngine,
         code: *const Felt,

@@ -228,6 +228,18 @@ static unsigned char prepare_direct(const CvmHint *h)
     return h->kind == CVM_LE_ADDR ? CVM_LE : (unsigned char)h->kind;
 }
 
+/* Recognize a word immediate or the negative of a nonzero
+ * word. The top limb of p-1 occurs only at p-1. For 2 <= k < 2^64,
+ * p-k has two all-ones middle limbs and low word 1-k modulo 2^64.
+ * A low word of one in that second range would mean k = 2^64. */
+static int word_adjustment(const Felt *x)
+{
+    if (FITS_WORD(*x) || x->limb[3] == 0x0800000000000011UL) return 1;
+    return x->limb[3] == 0x0800000000000010UL &&
+           x->limb[2] == ULONG_MAX && x->limb[1] == ULONG_MAX &&
+           x->limb[0] >= 2;
+}
+
 CvmHints *cvm_hints(const CvmProgram *p, const CvmHint *rows, size_t n)
 {
     size_t i;
@@ -279,7 +291,7 @@ CvmHints *cvm_plan_hints(const CvmProgram *p, const CvmHint *rows, size_t n)
         else if (!z->insn.res) h->ops[i] = z->insn.source == 1 ? OP_CONSTANT :
                 z->insn.source == 2 ? OP_FP : OP_AP;
         else if (z->insn.res == 1 && z->insn.source == 1 &&
-                 FITS_WORD(p->image[i+1].as.f)) h->ops[i] = OP_BUMP;
+                 word_adjustment(&p->image[i+1].as.f)) h->ops[i] = OP_BUMP;
         else h->ops[i] = OP_ARITH;
     }
     h->ops[i] = CVM_PLAIN;

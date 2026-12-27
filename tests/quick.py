@@ -360,3 +360,17 @@ for numerator, divisor in [(vm.P-1, 3), (11, 1 << 128)] + [
     copy_prefixes(words, stack[:2], ap=2, want=values[1:])
     copy_prefixes(words + [0x4844800180007fff, 0], stack[:2], ap=2)
 print('inverse reuse matches single steps and independent modular division')
+
+# Signed immediate additions use the word path only up to magnitude
+# 2^64-1. Exercise the adjacent encodings, nonzero upper limbs and carry,
+# borrow, field and pointer boundaries on both sides of an earlier copy.
+for magnitude in (0, 1, 2, vm.MAX_WORD-1, vm.MAX_WORD, 1 << 64, (1 << 64) + 1):
+    for immediate_word in {magnitude, (-magnitude) % vm.P}:
+        values = [felt(a) for a in (0, 1, 2, vm.MAX_WORD, 1 << 64,
+                                    (1 << 128) + 1, vm.P-2, vm.P-1)]
+        values += [{'ptr': [2, offset]} for offset in (0, 1, 2, vm.MAX_WORD-1, vm.MAX_WORD)]
+        for src in values:
+            stack = frame[:2] + [src]
+            copy_prefixes([ap_copy, add, immediate_word], stack)
+            copy_prefixes([add, immediate_word, ap_copy], stack, capacity=4)
+print('signed immediate additions match full field and relocatable arithmetic')
