@@ -1013,6 +1013,158 @@ static void after_a_caught_panic(void)
     close_world(&w);
 }
 
+/* A call that makes MADE segments and writes one cell of each, at off. Then it
+ * returns, or reads the cell in front, which nobody has written. Or off is for
+ * its last builtin, and the first cell of each segment gets written. */
+enum { MADE = 10, SMALL = 100, LARGE = 300 };
+enum { RETURNS, READS, OVERFLOWS, CHECKS };
+
+static Script made;
+
+static void maker(Script *s, size_t ports, size_t extra, size_t off, int end)
+{
+    static const CvmBuiltin order[] = {CVM_PEDERSEN, CVM_RANGE128, CVM_BITWISE, CVM_EC_OP,
+        CVM_POSEIDON, CVM_ARENA, CVM_RANGE96, CVM_ADD_MOD, CVM_MUL_MOD};
+    CvmHint *hint;
+    size_t i;
+    memset(s,0,sizeof *s);
+    entry(s,CVM_EXTERNAL,num(1));
+    s->entries[0].count = ports;
+    memcpy(s->entries[0].builtins,order,ports*sizeof *order);
+    for (i = 0; i < extra; ++i) push(s,num(i));
+    for (i = 0; i < MADE; ++i) {
+        hint = s->hints+s->hint_count++;
+        hint->pc = s->n;
+        hint->kind = CVM_ALLOC;
+        op(s,0x040780017fff7fffUL); op(s,1);        /* ap += 1 */
+        push(s,num(7));
+        /* [[ap-2]+off] = [ap-1] */
+        op(s,0x400080007ffe7fffUL+((CvmWord)(end == CHECKS ? 0 : off) << 32));
+    }
+    if (end == READS) op(s,0x480080007ffe8000UL+((CvmWord)(off-1) << 32));
+    if (end == CHECKS)                              /* [[fp-7]+off] = [ap-1] */
+        op(s,0x400280007ff97fffUL+((CvmWord)off << 32));
+    for (i = 0; i < ports; ++i) hand(s,0);
+    leave(s,0,ARGS,0,0);
+}
+
+/* The code that the machine has is that of the class, up to the last word. */
+static int see_code(void *world, const CvmWitness *seen)
+{
+    CvmValue x;
+    CvmAddr a;
+    (void)world;
+    a.seg = 0;
+    for (a.off = 0; a.off < made.n; ++a.off) {
+        x = cvm_read(seen->memory,a);
+        assert(x.kind == CVM_FELT && same(&x.as.f,made.code[a.off]));
+    }
+    /* The class adds a return, and the call where the prices are. */
+    assert(cvm_size(seen->memory,0) == made.n+2);
+    return CVM_HOST_OK;
+}
+
+/* A machine serves calls of many classes. None sees anything of the one before:
+ * not its code, which is gone, nor its builtins, sizes, cells or counts. */
+static void reuse(void)
+{
+    static const size_t ports[] = {0, 9, 0, 0, 5, 9, 9, 1, 6, 6, 0, 2, 8, 9, 8, 0};
+    static Felt many[LARGE+1];
+    World used, fresh;
+    CvmLimits l;
+    size_t cells, i, off, k;
+    int large, way, end;
+    memset(&l,0,sizeof l);
+    l.segments = 32;
+    for (large = 0; large < 2; ++large) for (way = 0; way < 4; ++way) {
+        cells = l.cells = large ? LARGE : SMALL;
+        l.builtin_cells = large ? SMALL : LARGE;
+        l.flags = way == 2 ? CVM_WORKER_CHECKED : way == 3 ? CVM_WORKER_TRACE : 0;
+        open_world(&used,&l);
+        used.look = see_code;
+        for (i = 0; i < 4*sizeof ports/sizeof *ports; ++i) {
+            end = i%4 == CHECKS && !ports[i/4] ? RETURNS : (int)(i%4);
+            off = end == OVERFLOWS ? cells : end == CHECKS ? l.builtin_cells-i/4%2 :
+                cells-1-i%2;
+            maker(&made,ports[i/4],i*5%7,off,end);     /* longer and shorter ones */
+            place(&used,0,&made);
+            used.call.flags = way == 1 ? CVM_COUNT_HOLES : 0;
+            /* A call that cannot start leaves the machine alone. */
+            used.call.args = many;
+            used.call.count = cells+1;
+            run(&used,0,num(1));
+            assert(full(&used,"limits.cells") && !used.witnesses);
+            used.call.args = used.pool;
+            used.call.count = i%5;
+            open_world(&fresh,&l);
+            place(&fresh,0,&made);
+            fresh.look = see_code;
+            fresh.call.flags = used.call.flags;
+            fresh.call.count = used.call.count;
+            run(&used,0,num(1));
+            run(&fresh,0,num(1));
+            if (end == RETURNS) assert(is(&used,CVM_RETURNED,CVM_WHY_NOTHING));
+            if (end == READS)
+                assert(is(&used,CVM_ENDED,CVM_WHY_VM) && used.r.failure.error == CVM_MISSING);
+            if (end == OVERFLOWS) assert(full(&used,"limits.cells"));
+            /* One cell less may fit, but then the program returns wrong pointers. */
+            if (end == CHECKS && off == l.builtin_cells)
+                assert(full(&used,"limits.builtin_cells"));
+            assert(used.r.status == fresh.r.status && used.r.gas_used == fresh.r.gas_used);
+            assert(used.r.failure.reason == fresh.r.failure.reason &&
+                   used.r.failure.error == fresh.r.failure.error &&
+                   used.r.failure.pc == fresh.r.failure.pc &&
+                   used.r.failure.field == fresh.r.failure.field);
+            assert(used.r.total.steps == fresh.r.total.steps &&
+                   used.r.total.holes == fresh.r.total.holes);
+            for (k = 0; end == RETURNS && k <= CVM_MUL_MOD; ++k) assert(!used.r.total.builtins[k]);
+            close_world(&fresh);
+            cvm_class_destroy(used.classes[0]);
+            used.classes[0] = NULL;
+        }
+        close_world(&used);
+    }
+}
+
+/* The sums of a request with one call, after one with two. */
+static void sums(void)
+{
+    static Script s;
+    World w;
+    const CvmResources *a, *b;
+    size_t i;
+    int steps;
+    memset(&s,0,sizeof s);
+    entry(&s,CVM_EXTERNAL,num(1));
+    leave_traces(&s,1,7);
+    leave(&s,0,ARGS,0,0);
+    entry(&s,CVM_EXTERNAL,num(2));
+    leave_traces(&s,1,7);
+    call(&s,"CallContract",1,1);
+    leave(&s,0,ARGS,0,0);
+    for (steps = 0; steps < 2; ++steps) {
+        open_world(&w,NULL);
+        place(&w,0,&s);
+        w.metering[0] = steps ? CVM_BY_STEPS : CVM_BY_GAS;
+        w.call.flags = CVM_COUNT_HOLES;
+        a = &w.r.total;
+        b = &w.r.by_steps;
+        for (i = 2; i; --i) {
+            assert(run(&w,0,num(i)) == CVM_RETURNED && w.r.calls == i);
+            assert(a->syscalls[CVM_SYS_EMIT_EVENT].count == i);
+            assert(a->syscalls[CVM_SYS_SEND_MESSAGE_TO_L1].items == i);
+            assert(a->syscalls[CVM_SYS_CALL_CONTRACT].count == i-1);
+            assert(a->steps && a->builtin_count == CVM_MUL_MOD+1 && a->syscall_count == CVM_SYS_COUNT);
+            assert(b->builtin_count == a->builtin_count && b->syscall_count == a->syscall_count);
+            assert(b->steps == (steps ? a->steps : 0) && b->holes == (steps ? a->holes : 0));
+            assert(b->blakes == 0 && !b->builtins[CVM_PEDERSEN]);
+            assert(b->syscalls[CVM_SYS_EMIT_EVENT].count == (steps ? i : 0));
+            assert(b->syscalls[CVM_SYS_SEND_MESSAGE_TO_L1].items == (steps ? i : 0));
+        }
+        close_world(&w);
+    }
+}
+
 int main(void)
 {
     caught();
@@ -1029,6 +1181,8 @@ int main(void)
     limits();
     around_a_nested_call();
     after_a_caught_panic();
-    puts("nested calls, undo, deployment, open functions, metering, host answers and limits");
+    reuse();
+    sums();
+    puts("nested calls, undo, deployment, open functions, metering, host answers, limits and reuse");
     return 0;
 }

@@ -137,20 +137,12 @@ Cvm *cvm_new(const CvmProgram *p, const size_t *caps, size_t n, unsigned ext)
 CvmError cvm_shape(Cvm *v, const CvmProgram *p, const size_t *caps)
 {
     size_t total;
-    if (caps[0] < p->count || !reservation(p,caps,v->count,&total) ||
+    if (caps[0] < p->count) return CVM_LIMIT;
+    if (!reservation(p,caps,v->count,&total) ||
         total > ((Storage *)v)->total) return CVM_LIMIT;
     v->program = p;
     slice(v,caps);
     return CVM_OK;
-}
-
-void cvm_clear(Cvm *v)
-{
-    size_t i;
-    /* An arena keeps three words over a reset. Clear them as well. */
-    for (i = 2; i < v->count; ++i) v->segments[i].builtin = CVM_NONE;
-    cvm_reset(v);
-    for (i = 2; i < v->count; ++i) v->segments[i].arena_info = 0;
 }
 
 CvmRegs cvm_regs(const Cvm *v) { return v->r; }
@@ -187,17 +179,27 @@ CvmValue cvm_read(const Cvm *v, CvmAddr a)
     return s ? *existing(v,s,a) : empty;
 }
 
-int cvm_equal(const CvmValue *x, const CvmValue *y)
+static int same_felt(const CvmValue *x, const CvmValue *y)
 {
-    if (x->kind != y->kind) return 0;
-    if (x->kind == CVM_PTR) return SAME(x->as.p, y->as.p);
-    if (x->kind == CVM_EMPTY) return 1;
     return !((x->as.f.limb[0] ^ y->as.f.limb[0]) |
              (x->as.f.limb[1] ^ y->as.f.limb[1]) |
              (x->as.f.limb[2] ^ y->as.f.limb[2]) |
              (x->as.f.limb[3] ^ y->as.f.limb[3]));
 }
 
+int cvm_equal(const CvmValue *x, const CvmValue *y)
+{
+    if (x->kind != y->kind) return 0;
+    if (x->kind == CVM_PTR) return SAME(x->as.p, y->as.p);
+    if (x->kind == CVM_EMPTY) return 1;
+    return same_felt(x,y);
+}
+
+/* The check-only and writing callers have a constant fresh parameter.
+ * Specializing here keeps the reservation and address live to commit. */
+#ifdef __GNUC__
+__attribute__((always_inline)) __inline__
+#endif
 static CvmError check(const Cvm *v, CvmAddr a, const CvmValue *x, Segment **fresh)
 {
     const CvmValue *prev;
@@ -207,10 +209,17 @@ static CvmError check(const Cvm *v, CvmAddr a, const CvmValue *x, Segment **fres
     prev = existing(v,s,a);
     if (v->assigned_only && !prev->kind) return CVM_MISSING;
     if (a.off >= s->cap) return FULL(v,a.seg);
-    if (x->kind != CVM_PTR && (x->kind != CVM_FELT || !felt_valid(&x->as.f)))
+    /* A nonnegative integer below 2^251 is already canonical. */
+    if (x->kind != CVM_PTR && (x->kind != CVM_FELT ||
+        ((x->as.f.limb[3] >> 59) && !felt_valid(&x->as.f))))
         return CVM_OPERAND;
     if (s->builtin) TRY(cvm_validate_value(s->builtin,x));
-    if (prev->kind) return cvm_equal(prev,x) ? CVM_OK : CVM_CONFLICT;
+    /* Check a repeated felt directly, avoiding an out-of-line equality
+     * call on the public write path. Keep pointer handling separate. */
+    if (prev->kind == CVM_FELT)
+        return x->kind == CVM_FELT && same_felt(prev,x) ? CVM_OK : CVM_CONFLICT;
+    if (prev->kind)
+        return cvm_equal(prev,x) ? CVM_OK : CVM_CONFLICT;
     if (fresh) *fresh = s;
     return CVM_OK;
 }
@@ -237,21 +246,39 @@ void cvm_put(Cvm *v, CvmAddr a, CvmValue x)
     put(v,a,&x);
 }
 
-CvmError cvm_write(Cvm *v, CvmAddr a, CvmValue x)
+CvmError cvm_write_ref(Cvm *v, CvmAddr a, const CvmValue *x)
 {
     Segment *fresh = NULL;
-    TRY(check(v,a,&x,&fresh));
+    TRY(check(v,a,x,&fresh));
     /* Equal writes are true no-ops. A fresh address has already been
      * resolved, even for a temporary segment or the program suffix. */
     if (fresh) {
         if (a.off >= fresh->used) fresh->used = a.off+1;
         if (!a.seg) a.off -= v->program->count;
-        fresh->data[a.off] = x;
+        fresh->data[a.off] = *x;
     }
     return CVM_OK;
 }
 
-void cvm_reset(Cvm *v)
+CvmError cvm_write(Cvm *v, CvmAddr a, CvmValue x)
+{
+    Segment *s;
+    /* At or beyond used, existing() is always empty. For a plain
+     * positive segment there is no program prefix or validation rule.
+     * Keep every error and every possible alias on the checked path. */
+    if (a.seg > 0 && (size_t)a.seg < v->count && !v->assigned_only) {
+        s = v->segments+a.seg;
+        if (!s->builtin && a.off >= s->used && a.off < s->cap &&
+            (x.kind == CVM_PTR || (x.kind == CVM_FELT && !(x.as.f.limb[3] >> 59)))) {
+            s->data[a.off] = x;
+            s->used = a.off+1;
+            return CVM_OK;
+        }
+    }
+    return cvm_write_ref(v,a,&x);
+}
+
+static void reset(Cvm *v, size_t first_plain, size_t plain_cells)
 {
     size_t i, initial;
     Segment *s;
@@ -268,6 +295,14 @@ void cvm_reset(Cvm *v)
     for (i = 0; i < CVM_RESULTS; ++i) v->results[i].kind = CVM_NONE;
     for (i = 0; i < v->count; ++i) {
         s = v->segments+i;
+        /* Only an embedding machine changes its layout between calls.
+         * Plain segments may have been narrowed, even to zero. Builtin
+         * capacities never change mid-call. Clear arena headers too. */
+        if (plain_cells && i >= 2) {
+            if (i >= first_plain && s->cap != plain_cells) s->cap = plain_cells;
+            s->builtin = CVM_NONE;
+            s->arena_info = 0;
+        }
         /* Keep untouched reservations read-only. Unused ECDSA segments
          * may still have registered signatures that must be dropped. */
         if (!s->used && !s->signatures && !s->signature_count) continue;
@@ -278,6 +313,16 @@ void cvm_reset(Cvm *v)
         s->signatures = NULL;
         s->signature_count = 0;
     }
+}
+
+void cvm_reset(Cvm *v)
+{
+    reset(v,0,0);
+}
+
+void cvm_clear(Cvm *v, size_t first_plain, size_t plain_cells)
+{
+    reset(v,first_plain,plain_cells);
 }
 
 CvmError cvm_attach(Cvm *v, const CvmModule *m)

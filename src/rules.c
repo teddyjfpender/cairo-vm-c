@@ -96,7 +96,10 @@ const char *cvm_request_fault(const CvmRequest *r, const CvmEngine *e)
     /* Nothing can be deployed at zero or from 2^251 on. */
     if (cvm_zero(&r->contract) || r->contract.limb[3] >> 59) return "contract";
     if (r->count && !r->args) return "args";
-    for (i = 0; i < r->count; ++i) if (!felt_valid(r->args+i)) return "args";
+    /* Anything below 2^251 is canonical. Keep the full field check
+     * at and above that boundary, including the highest legal felt. */
+    for (i = 0; i < r->count; ++i)
+        if ((r->args[i].limb[3] >> 59) && !felt_valid(r->args+i)) return "args";
     if (r->block && !felt_valid(&r->block->sequencer)) return "block.sequencer";
     if (r->flags & ~CVM_COUNT_HOLES) return "flags";
     return r->tx ? cvm_tx_fault(r->tx) : NULL;

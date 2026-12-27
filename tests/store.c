@@ -31,12 +31,14 @@ static void cleared(const CvmProgram *p)
         s->builtin = i == 2 ? CVM_ARENA : CVM_PEDERSEN;
         s->arena_info = 3;
     }
-    cvm_clear(v);
+    v->segments[3].cap = 7;                     /* as after a hint that asks for less */
+    cvm_clear(v, 2, 20);
     assert(!v->pairs->valid && !v->pairs->prefix.valid);
     for (i = 0; i < CVM_RESULTS; ++i) assert(v->results[i].kind == CVM_NONE);
     for (i = 0; i < v->count; ++i) {
         s = v->segments+i;
         assert(s->used == fresh->segments[i].used && s->builtin == fresh->segments[i].builtin);
+        assert(s->cap == fresh->segments[i].cap);
         assert(s->arena_info == fresh->segments[i].arena_info && !s->signatures);
         if (i) assert(!memcmp(s->data, fresh->segments[i].data, s->cap*sizeof *s->data));
     }
@@ -51,6 +53,7 @@ int main(void)
     CvmProgram *p;
     Cvm *a, *b;
     Felt code = {{0,0,0,0}};
+    const Felt prime = {{1,0,0,0x0800000000000011UL}};
     CvmAddr dst = {0,0};
     CvmValue x;
     size_t sizes[] = {2, 20};
@@ -82,6 +85,17 @@ int main(void)
     assert(cvm_write(a, dst, x) == CVM_LIMIT);
     dst.seg = -1;
     assert(cvm_write(a, dst, x) == CVM_ADDRESS);
+    /* The largest felt, then the field prime and more, which are none. */
+    dst.seg = 1;
+    dst.off = 17;
+    x.kind = CVM_FELT;
+    x.as.f = prime;
+    assert(cvm_write(a, dst, x) == CVM_OPERAND);
+    x.as.f.limb[3] = 0x0fffffffffffffffUL;
+    assert(cvm_write(a, dst, x) == CVM_OPERAND);
+    x.as.f = prime;
+    x.as.f.limb[0] = 0;
+    assert(cvm_write(a, dst, x) == CVM_OK);
     cvm_free(a);
     cvm_free(b);
     cvm_program_free(p);

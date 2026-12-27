@@ -633,6 +633,28 @@ static void transactions(void)
     close_world(&w);
 }
 
+/* An argument that is no felt, wherever it is. The largest felt is fine. */
+static void arguments(void)
+{
+    World w;
+    Felt list[3];
+    size_t i, k;
+    open_way(&w,0);
+    curious(&w,CVM_BY_GAS);
+    w.call.args = list;
+    w.call.count = 3;
+    for (i = 0; i < 3; ++i) for (k = 0; k < 3; ++k) {
+        memset(list,0,sizeof list);
+        list[i] = field_prime;
+        if (k == 1) list[i].limb[3] = 0x0fffffffffffffffUL;
+        if (k == 2) list[i].limb[0] = 0;
+        run(&w,0,num(PLAIN));
+        if (k == 2) assert(is(&w,CVM_RETURNED,CVM_WHY_NOTHING));
+        else assert(is(&w,CVM_BAD_REQUEST,CVM_WHY_REQUEST) && !strcmp(w.r.failure.field,"args"));
+    }
+    close_world(&w);
+}
+
 /* Every limit has another value than in Starknet 0.14.4, so one that is fixed in
  * the library shows. Each is tried at the last value that is fine and at the
  * first that is not. */
@@ -984,6 +1006,7 @@ int main(int argc, char **argv)
     prime_calls();
     fields();
     transactions();
+    arguments();
     limits();
     absent();
     steps();

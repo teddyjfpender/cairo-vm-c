@@ -8,9 +8,15 @@
 #include "hints.h"
 #include "qm31.h"
 #include "ec.h"
-CvmError cvm_blake(const Cvm *v, const CvmValue *x, int last,
-                   CvmAddr *dst, unsigned out[8]);
-void cvm_blake_store(Cvm *v, CvmAddr a, const unsigned words[8]);
+#include "blake_batch.h"
+#if defined(CVM_BLAKE_WIDTH) && CVM_BLAKE_WIDTH >= 8
+size_t cvm_blake_run(Cvm *v, size_t budget, const CvmAddr *stop,
+                     const CvmHints *hints);
+#endif
+CvmError cvm_blake_step(Cvm *v, const CvmInsn *d, const CvmAddr a[3]);
+
+int cvm_ecdsa_fast(const Felt *key, const Felt *msg, const Felt *r,
+                   const Felt *s, const CvmCurveTable *table);
 
 typedef struct {
     CvmValue *data;
@@ -132,7 +138,7 @@ int cvm_mod_eval(int mul, CvmWord x[6], const CvmWord p[6],
 /* A machine can serve one program after another. cvm_clear forgets everything
  * that the last one left while that program still exists. cvm_shape then binds
  * the next one. Its segments must fit in what cvm_new reserved. */
-void cvm_clear(Cvm *v);
+void cvm_clear(Cvm *v, size_t first_plain, size_t plain_cells);
 CvmError cvm_shape(Cvm *v, const CvmProgram *p, const size_t *caps);
 /* cvm_run_hinted with the fast class loop and the registers before each step.
  * rows has room for budget entries, *done of them are valid. */
@@ -177,6 +183,8 @@ int cvm_divrem(CvmWord *q, CvmWord *r, const CvmWord *a, int n, const CvmWord *b
 void cvm_wide(Felt *lo, Felt *hi, const Felt *a, const Felt *b);
 int cvm_equal(const CvmValue *x, const CvmValue *y);
 CvmError cvm_check(const Cvm *v, CvmAddr a, const CvmValue *x);
+/* Like cvm_write, for a stable source outside VM segment storage. */
+CvmError cvm_write_ref(Cvm *v, CvmAddr a, const CvmValue *x);
 void cvm_repeat(CvmValue *dst, const CvmValue *src, size_t n);
 void cvm_put(Cvm *v, CvmAddr a, CvmValue x);
 CvmError cvm_operands_at(const Cvm *v, const CvmRegs *before,

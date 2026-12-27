@@ -210,7 +210,8 @@ and emitted machine instructions remain in the trusted implementation.
 ## Faster signature arithmetic
 
 Bind the optional tables of [ec.h](../include/ec.h) with `cvm_use_curve` to speed up
-EC_OP and field square roots. See the [comparison with Perseverance](../bench/perseverance/README.md).
+EC_OP, field square roots and ECDSA validation of public inputs. See the
+[comparison with Perseverance](../bench/perseverance/README.md).
 
 ## BLAKE2s
 
@@ -219,6 +220,17 @@ message, pairs such as a trie level, or many messages of any lengths. Build
 with `-DCVM_USE_SIMD` and a vector target to run 4, 8 or 16 messages at once.
 The BLAKE2s instruction uses the same compression. See [the
 measurements](../bench/perseverance/README.md#hashes).
+
+## Byte hashes and SHA syscalls
+
+[digest.h](../include/digest.h) provides unkeyed BLAKE3-256, SHA3-256 and
+variable-output SHAKE128 and SHAKE256 for host byte buffers. They add no
+Cairo instructions or syscalls. Existing SHA-256 and SHA-512 syscalls take
+a chaining state and one message block per invocation. For SHA-256, each
+state and message word must fit in 32 bits.
+
+See the [paired benchmarks and correctness checks](../bench/crypto/README.md)
+for build flags, test vectors and the limits of the measurements.
 
 ## Limits
 

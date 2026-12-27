@@ -106,8 +106,11 @@ static CvmError run_class(Cvm *v, const CvmHints *h, CvmHost *host,
         d = &z->insn;
         op = h->ops[pc];
         if (op == OP_HINT) {
+            /* cvm_hints tags a PC only for a nonempty hint interval.
+             * Keep the last successful hint separate from fallback. */
+            i = h->bounds[pc];
             end = h->bounds[pc+1];
-            for (i = h->bounds[pc]; i < end; ++i) {
+            do {
                 if (simple_hint(v,h->hints+i,h->direct[i])) continue;
                 /* A syscall can observe the completed prefix. */
                 if (h->hints[i].kind == CVM_SYSCALL) *done = n;
@@ -121,9 +124,12 @@ static CvmError run_class(Cvm *v, const CvmHints *h, CvmHost *host,
                     err = CVM_HINT;
                     break;
                 }
-            }
+            } while (++i < end);
             if (err) break;
             op = z->kind;
+        } else if (op == CVM_EQUATION && !v->module) {
+            /* The direct assertion tag excludes hints. */
+            goto equation;
         }
         if (v->module) {
             if (!z->valid) { err = CVM_INSTRUCTION; break; }
@@ -137,9 +143,10 @@ static CvmError run_class(Cvm *v, const CvmHints *h, CvmHost *host,
         ap = v->r.ap;
         fp = v->r.fp;
         /* OP_HINT has already resolved to a base kind. Keep append
-         * groups out of the control-transfer switch. A failed first
-         * guard still permits inverse deduction in cvm_equation. */
-        if (op >= OP_AP) { /* CGuards.resolved */
+         * groups out of the control-transfer switch. OP_REPEAT is
+         * above this family and has its own bounded copy path below.
+         * A failed first guard still permits inverse deduction. */
+        if (op >= OP_AP && op <= OP_ARITH) { /* CGuards.resolved */
             if (ap < s->used || ap >= s->cap || !cvm_frame_ready(s,fp)) goto equation;
             /* Copies need [fp-1]. Requiring it for the whole group
              * also bounds both register bases by the stack capacity.
@@ -251,6 +258,15 @@ equation:
             break;
         default:
             if (!z->valid) err = CVM_INSTRUCTION;
+#if defined(CVM_BLAKE_WIDTH) && CVM_BLAKE_WIDTH >= 8
+            else if (!rows && (d->ext == 1 || d->ext == 2)) {
+                i = cvm_blake_run(v,budget-n,stop,h);
+                if (i) {
+                    n += i-1;
+                    continue;
+                }
+            }
+#endif
         }
         if (err) break;
         err = cvm_execute(v,d);

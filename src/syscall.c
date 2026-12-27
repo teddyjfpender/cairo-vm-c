@@ -184,6 +184,25 @@ static CvmError numbers(Frame *f, const Request *r, size_t i, CvmWord *out, size
         return malformed(f,i+2,ends);
     ends[1].as.p.off += n;
     if (!cells(f,ends,&data,&got)) return malformed(f,i+2,NULL);
+#if defined(CVM_USE_SIMD) && defined(__AVX2__)
+    {
+        /* Only inspect a union payload after its felt tag is known.
+         * OR preserves every out-of-range bit. On any mismatch scan
+         * again in order for the exact first malformed cell and value.
+         * Only the private SHA scratch buffer has been touched. */
+        typedef CvmWord Limbs __attribute__((vector_size(32)));
+        Limbs all = {0}, word;
+        size_t j;
+        for (j = 0; j < n; ++j) {
+            if (data[j].kind != CVM_FELT) break;
+            memcpy(&word,data[j].as.f.limb,sizeof word);
+            all |= word;
+            out[j] = word[0];
+        }
+        if (j == n && !(all[1] | all[2] | all[3]) &&
+            (bits == 64 || !(all[0] >> bits))) return CVM_OK;
+    }
+#endif
     for (; n--; ++data, ++out) {
         if (data->kind != CVM_FELT || !FITS_WORD(data->as.f) ||
             (bits < 64 && data->as.f.limb[0] >> bits)) return malformed(f,i+2,data);
@@ -518,8 +537,9 @@ static CvmError sha(Frame *f, const Request *r, int wide, Answer *a)
     x.kind = CVM_FELT;
     for (i = 0; i < 8; ++i) {
         x.as.f.limb[0] = state[i];
-        s->data[s->used++] = x;
+        s->data[s->used+i] = x;
     }
+    s->used += 8;
     return CVM_OK;
 }
 
@@ -703,16 +723,21 @@ static CvmError respond(Frame *f, const Answer *a)
 {
     CvmValue out[6];
     Segment *s;
+    CvmValue *dst;
     int i, n;
-    memset(out,0,2*sizeof *out);
-    out[0].kind = out[1].kind = CVM_FELT;
-    out[0].as.f.limb[0] = a->gas;
-    out[1].as.f.limb[0] = (CvmWord)a->failed;
-    n = a->count+2;
-    for (i = 2; i < n; ++i) out[i] = a->cells[i-2];
     s = f->vm->segments+f->system.seg;
-    if (s->used == f->system.off && s->cap-s->used >= (size_t)n) {
-        memcpy(s->data+s->used,out,(size_t)n*sizeof *out);
+    n = a->count+2;
+    dst = out;
+    /* A fresh, complete response has no possible conflicts. Emit it
+     * in place. Otherwise keep ordered writes and their partial effects. */
+    if (s->used == f->system.off && s->cap-s->used >= (size_t)n)
+        dst = s->data+s->used;
+    memset(dst,0,2*sizeof *dst);
+    dst[0].kind = dst[1].kind = CVM_FELT;
+    dst[0].as.f.limb[0] = a->gas;
+    dst[1].as.f.limb[0] = (CvmWord)a->failed;
+    for (i = 2; i < n; ++i) dst[i] = a->cells[i-2];
+    if (dst != out) {
         s->used += (size_t)n;
         f->system.off = s->used;
         return CVM_OK;
@@ -744,6 +769,7 @@ CvmError cvm_answer_syscall(void *frame, Cvm *v, CvmAddr at)
     CvmError err;
     Frame *f;
     size_t width, words, items;
+    int pointers;
     f = frame;
     w = f->w;
     rules = w->request->rules;
@@ -762,8 +788,13 @@ CvmError cvm_answer_syscall(void *frame, Cvm *v, CvmAddr at)
     usage = &w->counts[f->call].syscalls[f->sys];
     if (f->sys != CVM_SYS_KECCAK) ++usage->count;
     p = table[f->sys].layout;
-    width = 2;
-    for (; *p; ++p) width += *p == 's' || *p == 'S' || *p == 'k' ? 2 : 1;
+    /* SHA and point additions have the same two-pointer packet. */
+    pointers = p[0] == 'p' && p[1] == 'p' && p[2] == 0;
+    if (pointers) width = 4;
+    else {
+        width = 2;
+        for (; *p; ++p) width += *p == 's' || *p == 'S' || *p == 'k' ? 2 : 1;
+    }
     items = s->used-at.off;
     if (items < 2) return malformed(f,1,NULL);
     if (x[1].kind != CVM_FELT || !FITS_WORD(x[1].as.f)) return malformed(f,1,x+1);
@@ -773,11 +804,14 @@ CvmError cvm_answer_syscall(void *frame, Cvm *v, CvmAddr at)
         return cvm_stop(w,CVM_WHY_RETURN,CVM_HINT);
     r.x = x+2;
     words = w->word_count;
-    TRY(parse(f,table[f->sys].layout,&r));
+    if (pointers) {
+        if (x[2].kind != CVM_PTR) return malformed(f,2,x+2);
+        if (x[3].kind != CVM_PTR) return malformed(f,3,x+3);
+    } else TRY(parse(f,table[f->sys].layout,&r));
     f->system.off += width;
     memset(&a,0,sizeof a);
     a.gas = x[1].as.f.limb[0];
-    p = strchr(table[f->sys].layout,'S');
+    p = pointers ? NULL : strchr(table[f->sys].layout,'S');
     items = p ? r.count[0] : 0;
     if (!cvm_pay(&a.gas,&price,rules->syscall_prepaid,items)) {
         w->word_count = words;

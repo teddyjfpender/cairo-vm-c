@@ -36,7 +36,8 @@ all: $(TARGETS)
 $(TARGETS): %: $(OUT)/%
 $(OUT):
 	mkdir -p $@
-$(OUT)/vm-store.o: FLAGS += -Dcvm_new=packed_new -Dcvm_free=packed_free -Dcvm_shape=packed_shape
+$(OUT)/vm-store.o: FLAGS += -Dcvm_new=packed_new -Dcvm_free=packed_free -Dcvm_shape=packed_shape \
+	-Dcvm_clear=packed_clear
 $(OUT)/vm-%.o: $(ROOT)/src/%.c $(HEADERS) | $(OUT)
 	$(CLANG) $(FLAGS) -c $< -o $@
 $(OUT)/%.o: %.c $(HEADERS) | $(OUT)

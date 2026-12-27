@@ -83,15 +83,29 @@ CvmError cvm_count_steps(Frame *f)
 static CvmError bind(Frame *f, const CvmClass *image, const CvmEntry *e)
 {
     CvmWorker *w;
+    Segment *s;
     size_t i, plain;
+    int changed;
     w = f->w;
     plain = e->count+2;
     if (w->calls[f->call].count > w->limits.cells) return cvm_over(w,"limits.cells");
+    /* reserve_caps fixes the stack and plain tail. cvm_clear restores
+     * narrowed plain segments, so only builtin positions can differ.
+     * Only compare lengths here. The old program may have been freed. */
+    s = f->vm->segments;
+    changed = s[0].cap-s[0].used != 1;
     w->caps[0] = image->program->count+1;
-    w->caps[1] = w->limits.stack;
-    for (i = 2; i < w->limits.segments; ++i)
+    for (i = 2; i < CVM_CONTRACT_BUILTINS+2; ++i) {
         w->caps[i] = i < plain ? w->limits.builtin_cells : w->limits.cells;
-    if (cvm_shape(f->vm,image->program,w->caps)) return cvm_over(w,NULL);
+        changed |= s[i].cap != w->caps[i];
+    }
+    if (changed) {
+        if (cvm_shape(f->vm,image->program,w->caps)) return cvm_over(w,NULL);
+    } else {
+        s[0].cap = w->caps[0];
+        s[0].used = image->program->count;
+        f->vm->program = image->program;
+    }
     return CVM_OK;
 }
 
@@ -431,7 +445,7 @@ static CvmError run(Frame *f, const CvmClass *image, const CvmEntry *e, CvmWord 
         c->frames = f->machine->frames;
         c->frame_count = open_functions(f,f->machine->frames);
     }
-    cvm_clear(f->vm);
+    cvm_clear(f->vm,e->count+2,w->limits.cells);
     w->point_count = f->first_point;
     return err ? err : late;
 }
@@ -541,6 +555,20 @@ static void sum_up(CvmWorker *w, CvmReceipt *out)
 {
     Counts *both;
     size_t i;
+    /* With no nested calls the receipt can share the immutable counts
+     * of its only record. All three views have the same lifetime. */
+    if (w->call_count == 1) {
+        static const Counts empty = {{0},{{0,0}}};
+        out->total = w->calls[0].own;
+        if (w->calls[0].metering == CVM_BY_STEPS) out->by_steps = out->total;
+        else {
+            out->by_steps.builtins = empty.builtins;
+            out->by_steps.syscalls = empty.syscalls;
+            out->by_steps.builtin_count = CVM_MUL_MOD+1;
+            out->by_steps.syscall_count = CVM_SYS_COUNT;
+        }
+        return;
+    }
     both = w->counts+w->limits.calls;
     memset(both,0,2*sizeof *both);
     out->total.builtins = both[0].builtins;
