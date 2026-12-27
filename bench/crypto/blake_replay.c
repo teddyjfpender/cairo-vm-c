@@ -300,11 +300,13 @@ static void trial(const Library lib[2])
     range = !pick(16);
     memset(hints,0,sizeof hints);
     hints[0].pc = pick(n);
-    hints[0].kind = pick(2) ? CVM_UNKNOWN : CVM_LT;
+    /* Unknown hints now fail at class load. Divide by zero supplies
+     * a valid hint that fails at execution, including inside a chain. */
+    hints[0].kind = pick(2) ? CVM_DIVMOD : CVM_LT;
     hints[0].out[0].fp = 1;
     hints[0].out[0].offset = stack_size(n);
     hints[1].pc = hints[0].pc+pick(n-(unsigned)hints[0].pc);
-    hints[1].kind = CVM_UNKNOWN;
+    hints[1].kind = CVM_DIVMOD;
     nh = pick(3);
 
     for (i = 0; i < 2; ++i) {
