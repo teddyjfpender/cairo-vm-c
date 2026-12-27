@@ -546,9 +546,64 @@ static void stack_holes(void)
     cvm_program_free(p);
 }
 
+/* Cross from a solved addend into a hinted conditional jump. A call
+ * and a return surround a deferred indirect read. The AP gap on the
+ * untaken edge makes the indirect read fail. Check every budget and PC cut in each case. */
+static void mixed_meter(void)
+{
+    static const size_t caps[SEGMENTS] = {14,STACK,8,16*MOST,1,1};
+    static const CvmWord words[] = {
+        0x4824800180007fffUL,1,       /* [ap-1] = [ap] + 1, ap++ */
+        0x0a0680017fff8000UL,4,       /* [ap] from hint, jnz to 6, ap++ */
+        0x040780017fff7fffUL,2,       /* ap += 2 */
+        0x1104800180018000UL,4,       /* call 10 */
+        0x010780017fff7fffUL,4,       /* jump to 12 */
+        0x480280007ffa8000UL,         /* [ap] = [[fp-6]], ap++ */
+        0x208b7fff7fff7ffeUL,         /* ret */
+        0x040780017fff7fffUL,2        /* ap += 2 */
+    };
+    static Side side[2];
+    static Input t;
+    CvmHint hint;
+    Felt code[14];
+    CvmProgram *p;
+    CvmHints *h;
+    unsigned i;
+    memset(code,0,sizeof code);
+    for (i = 0; i < 14; ++i) code[i].limb[0] = words[i];
+    p = cvm_program(code,14);
+    assert(p);
+    memset(&hint,0,sizeof hint);
+    hint.pc = 2;
+    hint.kind = CVM_LT;
+    hint.args[0].kind = CVM_DEREF;
+    hint.args[0].a.offset = -1;
+    hint.args[1].kind = CVM_IMM;
+    hint.args[1].imm.limb[0] = 5;
+    h = cvm_hints(p,&hint,1);
+    assert(h);
+    t.start.ap = t.start.fp = t.used = 2;
+    t.stack[0] = pointer(STATE,0);
+    t.stack[1].kind = t.state[0].kind = CVM_FELT;
+    for (i = 0; i < 2; ++i) {
+        side[i].vm = cvm_new(p,caps,SEGMENTS,0);
+        assert(side[i].vm);
+    }
+    t.stack[1].as.f.limb[0] = 3;
+    every_way(side,&t,h,14);
+    assert(!side[0].status && side[0].done == 7);
+    t.stack[1].as.f.limb[0] = 8;
+    every_way(side,&t,h,14);
+    assert(side[0].status && side[0].done == 4);
+    for (i = 0; i < 2; ++i) cvm_free(side[i].vm);
+    cvm_hints_free(h);
+    cvm_program_free(p);
+}
+
 int main(void)
 {
     unsigned k;
+    mixed_meter();
     stack_holes();
     again();
     together();

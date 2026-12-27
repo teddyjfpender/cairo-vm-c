@@ -16,8 +16,6 @@ typedef struct {
  * block of memory, except in fuzz builds, see fuzz/guard.c. */
 #ifdef CVM_OWN_BLOCKS
 size_t cvm_cells_before(const Cvm *v, const Segment *s);
-#else
-#define cvm_cells_before(v,s) ((size_t)((s)->data-(v)->segments[0].data))
 #endif
 
 /* In untraced workers mark successful stack-only steps as they execute.

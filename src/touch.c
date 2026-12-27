@@ -5,6 +5,20 @@
 #include "class_loop.h"
 #include "touch.h"
 
+#ifndef CVM_OWN_BLOCKS
+/* Zero-capacity slices have no backing pointer, in particular when
+ * segment zero is exactly the immutable program. The first nonempty
+ * slice starts at the allocation base. For any nonempty s the search
+ * ends no later than s itself. Empty slices have no marks to index. */
+static size_t cvm_cells_before(const Cvm *v, const Segment *s)
+{
+    const Segment *first = v->segments;
+    if (!s->data) return 0;
+    while (!first->data) ++first;
+    return (size_t)(s->data-first->data);
+}
+#endif
+
 CvmError cvm_observe_hinted(Cvm *v, const CvmHints *h, CvmHost *host,
                             size_t budget, const CvmAddr *stop, CvmRegs *rows,
                             size_t *done)
