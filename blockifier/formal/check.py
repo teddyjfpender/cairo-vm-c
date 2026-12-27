@@ -1,14 +1,46 @@
-"""Run CBMC against state.c, including its actual hash and linear probe."""
+"""Run CBMC against state.c, including its actual hash and linear probe, and against the
+fee policy in the hash cache of tx.c. Every run also says how much memory it took, and
+one above the limit of docs/maintaining.md is a failure."""
+import json
 import os
 from pathlib import Path
 import subprocess
 import sys
-from tempfile import TemporaryDirectory
+from tempfile import TemporaryDirectory, TemporaryFile
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
 sys.path.insert(0, str(ROOT / "formal" / "source"))
-from verify_c import reach, run, verify
+import verify_c
+from verify_c import reach, verify
+
+# docs/maintaining.md: a proof should need less than 4 GB.
+PEAK_KB = 4_000_000
+peaks = {}
+
+
+def run(label, args):
+    """verify_c.run with the peak memory of this one CBMC process."""
+    command = [os.environ.get("CBMC", "cbmc"), *args, "--json-ui"]
+    with TemporaryFile("w+") as answer:
+        process = subprocess.Popen(command, stdout=answer)
+        _, status, used = os.wait4(process.pid, 0)
+        process.returncode = os.waitstatus_to_exitcode(status)
+        answer.seek(0)
+        text = answer.read()
+    peak = used.ru_maxrss // (1024 if sys.platform == "darwin" else 1)
+    if process.returncode < 0:
+        raise SystemExit(f"{label}: CBMC was stopped by signal {-process.returncode} at {peak} KB")
+    if peak > PEAK_KB:
+        raise SystemExit(f"{label}: CBMC took {peak} KB, more than {PEAK_KB}")
+    peaks[label] = max(peak, peaks.get(label, 0))
+    try:
+        return process.returncode, json.loads(text)
+    except json.JSONDecodeError:
+        raise SystemExit(f"{label}: CBMC gave no result, exit {process.returncode}\n{text[-1200:]}")
+
+
+verify_c.run = run
 
 
 def arguments(function, *flags):
@@ -150,6 +182,65 @@ def frames():
     print("Detected missing seeded read on publication", flush=True)
 
 
+def refuse(label, source, old, bad, function, wanted, args):
+    """One planted mistake in a copy of the source, and the assertions that must see it."""
+    text = (ROOT / "blockifier" / source).read_text()
+    if text.count(old) != 1:
+        raise SystemExit(f"Refresh mutation anchor {old!r} after changing {source}")
+    with TemporaryDirectory() as temp:
+        code, rows = run(label, args(temp, text.replace(old, bad)))
+    failures = {p["property"] for r in rows for p in r.get("result", []) if p["status"] != "SUCCESS"}
+    if code != 10 or failures != {f"{function}.assertion.{i}" for i in wanted}:
+        raise SystemExit(f"Expected to detect {label!r}, got {failures}, CBMC exit {code}")
+    print(f"Detected implanted fault: {label}", flush=True)
+
+
+def publication():
+    def args(function, *flags):
+        return ["--64", "--function", function, "--unwind", "9", "--drop-unused-functions",
+                *flags, "-I", "blockifier", "-I", "include", "blockifier/formal/publish.c"]
+
+    def planted(function, *flags):
+        def build(temp, text):
+            (Path(temp) / "state.c").write_text(text)
+            return args(function, *flags, "-I", temp, "--unwinding-assertions")
+        return build
+
+    verify("publication while the table grows",
+           {"grown": 11, "read_leaf": 1, "new_buckets": 1, "new_cells": 1, "take_back": 1},
+           args("grown", "--unwinding-assertions"))
+    reach("growth, both refusals and a change of the highest limb", 5, args("grown"))
+    refuse("the place from before the growth", "state.c",
+           "        i = probe(s, space, address, key);\n    }\n    if (seed)", "    }\n    if (seed)",
+           "grown", (4, 8, 10, 11), planted("grown"))
+    for fail in range(3):
+        flag = f"-DFAIL={fail}"
+        label = f"reads for the OS, failure at read {fail + 1}" if fail < 2 else "reads for the OS without failure"
+        verify(label, {"witness": 5}, args("witness", flag, "--unwinding-assertions"))
+        reach(label, 1, args("witness", flag))
+    refuse("a failed read is taken for an answer", "state.c", "ok != 1 || !valid_value", "!valid_value",
+           "witness", (1, 3, 4, 5), planted("witness", "-DFAIL=1"))
+
+
+def policies():
+    definition = "static Felt poseidon(BfHashCache *cache, const Felt *data, size_t len)\n{"
+
+    def args(temp, text, *flags):
+        if text.count(definition) != 1:
+            raise SystemExit("Refresh the definition of poseidon after changing tx.c")
+        (Path(temp) / "tx.c").write_text(text.replace(definition, definition.replace("poseidon", "sponge")))
+        return ["--64", "--function", "replaced", "--unwind", "40", "--drop-unused-functions", *flags,
+                "-I", temp, "-I", "blockifier", "-I", "include", "blockifier/formal/policy.c"]
+
+    text = (ROOT / "blockifier/tx.c").read_text()
+    counts = {"replaced": 3, "poseidon": 1}
+    with TemporaryDirectory() as temp:
+        verify("two fee policies in a row", counts, args(temp, text, "--unwinding-assertions"))
+        reach("a hit, a replacement of the same length and one of another", 3, args(temp, text))
+    refuse("a policy found by its beginning", "tx.c", "cache->cost_len == n && !memcmp", "!memcmp",
+           "replaced", (1, 2), lambda temp, text: args(temp, text, "--unwinding-assertions"))
+
+
 def main():
     os.chdir(ROOT)
     os.environ["PATH"] = os.pathsep.join([str(ROOT / "build/tools/bin"), os.environ["PATH"]])
@@ -166,6 +257,11 @@ def main():
     validation_reuse()
     reuse()
     frames()
+    publication()
+    policies()
+    label = max(peaks, key=peaks.get)
+    print(f"Peak memory of one CBMC process: {peaks[label] // 1000} MB in '{label}', "
+          f"limit {PEAK_KB // 1000} MB", flush=True)
 
 
 if __name__ == "__main__":

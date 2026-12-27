@@ -102,3 +102,8 @@ of continuation records for blocks 100–145.
 make CVM="$VM" CFLAGS="-O3 -march=native -DCVM_USE_INT128" build/genesis.so
 python3 -B legacy/replay.py "$ARCHIVE" --continuation "$CONTINUATION"
 ```
+
+[test_admission.c](test_admission.c) keeps one cache over 12,000 steps on six
+transactions whose buffers and fee policies change in place, one part at a time, on two
+chains. Each hash must equal the one without a cache. A malformed transaction must
+leave the output and every byte of the cache as they were.

@@ -165,6 +165,13 @@ events, messages, visits, state streams, fees, totals, bouncer weights
 and failing indices. They also check sequencer payment conservation and
 require zero retries on otherwise independent, interleaved nonce chains.
 
+One warm session then runs 600 small blocks with one to four workers. The version
+changes between 0.14.4 and 0.14.5 in both directions, and block prices, fee policies
+and calldata are replaced in place. Half of the blocks have an input with a fault, a
+few are too small, and between any two comes one whose version has no rules. Each must
+equal a run that keeps nothing, with a new executor, worker and hash cache for every
+transaction: the first error, all receipts, hashes and totals, and the state.
+
 The optional benchmark alternates serial and four-worker runs, reporting
 the median of seven per workload. Each candidate runs 96 transactions
 with validation, a nested call, real fee transfer, a panic every fifth

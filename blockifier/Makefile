@@ -14,7 +14,7 @@ CPPFLAGS += -pthread -I$(PUBLIC) -I. $(CRYPTO_CFLAGS)
 SRC = candidate call execute fee state tx permute crypto bouncer revert_text parallel
 OBJ = $(SRC:%=build/%.o)
 HDR = $(wildcard *.h)
-TESTS = $(addprefix build/test-,state tx fee crypto bouncer execute invalid calls parallel threads legacy)
+TESTS = $(addprefix build/test-,state publish tx fee crypto bouncer admission execute invalid calls parallel threads legacy)
 LIBS = build/libblockifier.a build/cvm/lib/libcvm.a $(CRYPTO_LIBS)
 # For the scripts that compile a driver.
 TOOLS = CC="$(CC)" CFLAGS="$(CFLAGS)" CRYPTO_CFLAGS="$(CRYPTO_CFLAGS)" CRYPTO_LIBS="$(CRYPTO_LIBS)"

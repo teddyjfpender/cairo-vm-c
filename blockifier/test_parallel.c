@@ -43,6 +43,7 @@ typedef struct {
     unsigned long bad_slot, resolves;
     int bad_class, bad_export, timing;
     Trace *trace;
+    const BfInput *inputs;
 } World;
 
 static void append(Trace *t, const void *x, size_t n)
@@ -66,6 +67,10 @@ static void receipt(void *ctx, size_t index, const BfReceipt *r)
     Trace *t = w->trace;
     size_t i;
     CHECK(index == t->receipts++);
+    if (w->inputs) {
+        Felt hash;
+        CHECK(bf_tx_hash(&hash,&w->inputs[index].tx,&w->block.chain_id) && same(&hash,&r->hash));
+    }
     CHECK(r->status == BF_INCLUDED || r->status == BF_REVERTED);
     CHECK(r->ncalls && r->calls[r->ncalls-1].phase == BF_TRANSFER);
     t->fees += r->bill.fee.limb[0];
@@ -193,6 +198,7 @@ static void setup(World *w)
     b->chain_id = number(1);
     b->blob = 1;
     b->number = 100;
+    strcpy(b->version,"0.14.4");
     w->old_hash = number(99);
     CHECK(bf_selector(&w->selector,"play"));
     CHECK(felt_parse(&w->password,"0x50415353574f5244"));
@@ -420,6 +426,149 @@ static void candidates(World *w)
     bf_bouncer_defaults(&w->config);
     inputs[5].tx.nonce = number(0);
     compare(w,inputs,24,4,BF_REJECTED,5);
+}
+
+/* The same block with nothing kept: a new executor, worker and hash cache for each
+ * transaction, no session and no pinned class. The first failure ends it. */
+static BfStatus plain(World *w, const BfInput *inputs, size_t count, Trace *trace, BfSummary *out)
+{
+    BfState *s = bf_state_create(parent,w);
+    BfBouncer *b = bf_bouncer_create(&w->config);
+    BfLimits l;
+    BfStatus status = BF_INCLUDED;
+    size_t i;
+    memset(out,0,sizeof *out);
+    w->trace = trace;
+    CHECK(s && b && bf_state_preprocess(s,w->block.number,&w->old_hash));
+    bf_limits(&l);
+    l.bouncer = b;
+    CHECK(bf_state_begin(s) && bf_bouncer_begin(b));
+    for (i = 0; i < count; ++i) {
+        BfReceipt r;
+        BfWeight one;
+        BfExecutor *e = bf_create(BF_ABI_VERSION,w->engine,s,resolve,w,&w->block,&l);
+        CHECK(e);
+        status = bf_execute(e,inputs+i,BF_CANDIDATE,&r);
+        if (status == BF_INCLUDED || status == BF_REVERTED) {
+            receipt(w,i,&r);
+            if (status == BF_REVERTED) revert(w,i,bf_failure(e));
+            one = bf_weight(e);
+            out->totals.transactions += one.transactions;
+            out->totals.events += one.events;
+            out->totals.message_words += one.message_words;
+            out->totals.steps += one.steps;
+            out->totals.gas.l1 += one.gas.l1;
+            out->totals.gas.l2 += one.gas.l2;
+            out->totals.gas.data += one.gas.data;
+            status = BF_INCLUDED;
+        }
+        bf_destroy(e);
+        if (status != BF_INCLUDED) break;
+    }
+    out->index = i;
+    if (status == BF_INCLUDED) {
+        CHECK(bf_state_commit(s) && bf_bouncer_commit(b) && bf_bouncer_finalize(b,s));
+        CHECK(bf_state_os_reads(s,reads,w) && bf_state_diff(s,0,diff,w));
+        CHECK(bf_state_compressed_diff(s,compressed,w));
+        out->weights = bf_bouncer_weights(b);
+    } else memset(&out->totals,0,sizeof out->totals);
+    bf_state_destroy(s);
+    bf_bouncer_destroy(b);
+    return status;
+}
+
+/* One warm session over many small blocks. From one to the next the version and the
+ * prices change, fee policies share some resources and are replaced in place, and an
+ * input can be malformed. Each block must end as the one above that keeps nothing. */
+static void uncached(World *w)
+{
+    static const char *const versions[] = {"0.14.4","0.14.5"};
+    enum { N = 6 };
+    BfInput inputs[N];
+    Args args[N];
+    BfBlock saved = w->block;
+    BfSummary x, y;
+    BfParallelStats stats;
+    Trace a, b;
+    unsigned long d = 88172645463325252UL, ended[8] = {0}, forks = 0, unknown = 0;
+    size_t round, i;
+    int last = 0;
+#define DRAW(n) (d ^= d<<13, d ^= d>>7, d ^= d<<17, (d>>11)%(n))
+    memset(args,0,sizeof args);
+    for (round = 0; round < 600; ++round) {
+        size_t n = 1+DRAW(N), at = DRAW(n), workers = 1+DRAW(4);
+        Felt odd = number(5);
+        BfStatus s, t;
+        int fork = (int)DRAW(2), good = 1;
+        BfTx *tx;
+        prepare(w,inputs,args,n,DRAW(2) ? SHARED : INDEPENDENT);
+        w->inputs = inputs;
+        strcpy(w->block.version,versions[fork]);
+        w->block.strk_prices.l1 = number(1+DRAW(3));
+        w->block.strk_prices.l2 = number(1+DRAW(3));
+        w->block.strk_prices.data = number(1+DRAW(3));
+        w->block.blob = (int)DRAW(2);
+        for (i = 0; i < n; ++i) {
+            tx = &inputs[i].tx;
+            tx->tip = DRAW(3);
+            tx->max_prices.l1 = number(3+DRAW(2));
+            tx->max_prices.l2 = number(3+DRAW(2));
+            tx->max_prices.data = number(3+DRAW(2));
+            tx->bounds.data = 1000000+DRAW(2);
+            args[i][6] = number(155+DRAW(4)); /* what the call reads */
+        }
+        tx = &inputs[at].tx;
+        switch (DRAW(14)) {
+        case 0: tx->version = 4; good = 0; break;
+        case 1: args[at][6].limb[3] = ULONG_MAX; good = 0; break;
+        case 2: tx->nonce = number(9); good = 0; break;
+        case 3: tx->max_prices.l2 = number(0); good = 0; break;
+        case 4: tx->bounds.l2 = 7; good = 0; break;
+        case 5: tx->signature = NULL; good = 0; break;
+        case 6: tx->signature = &odd; good = 0; break; /* validation panics */
+        }
+        bf_bouncer_defaults(&w->config);
+        if (!DRAW(6)) w->config.capacity.n_txs = 1+DRAW(N);
+        memset(&a,0,sizeof a);
+        memset(&b,0,sizeof b);
+        s = plain(w,inputs,n,&a,&x);
+        t = run(w,inputs,n,workers,&b,&stats,&y);
+        if (s != t || x.index != y.index)
+            fprintf(stderr,"block %lu: plain %d at %lu, warm %d at %lu\n",(unsigned long)round,
+                    s,(unsigned long)x.index,t,(unsigned long)y.index);
+        CHECK(s == t && x.index == y.index && (good || s != BF_INCLUDED));
+        CHECK(!memcmp(&x,&y,sizeof x) && a.len == b.len && (!a.len || !memcmp(a.bytes,b.bytes,a.len)));
+        free(a.bytes);
+        free(b.bytes);
+        CHECK(s < 8);
+        ++ended[s];
+        forks += (unsigned long)(fork != last);
+        last = fork;
+        if (s == BF_INCLUDED) {
+            /* The same block under the other version costs another amount. */
+            strcpy(w->block.version,versions[!fork]);
+            memset(&b,0,sizeof b);
+            CHECK(run(w,inputs,n,workers,&b,&stats,&y) == BF_INCLUDED);
+            CHECK(fork ? y.weights.sierra_gas < x.weights.sierra_gas :
+                         y.weights.sierra_gas > x.weights.sierra_gas);
+            free(b.bytes);
+        }
+        /* Between two good blocks, one whose version has no rules. */
+        strcpy(w->block.version,DRAW(2) ? "0.14.6" : "0.14.3");
+        memset(&b,0,sizeof b);
+        w->resolves = 0;
+        CHECK(run(w,inputs,n,workers,&b,&stats,&y) == BF_UNSUPPORTED);
+        CHECK(!y.index && !y.weights.n_txs && !b.receipts && !b.exports && !w->resolves);
+        ++unknown;
+    }
+#undef DRAW
+    w->inputs = NULL;
+    w->block = saved;
+    bf_bouncer_defaults(&w->config);
+    printf("%lu blocks of a warm session equal uncached ones: %lu included, %lu rejected, %lu full, "
+           "%lu changes of version, %lu versions without rules\n",(unsigned long)round,
+           ended[BF_INCLUDED],ended[BF_REJECTED],ended[BF_FULL],forks,unknown);
+    CHECK(ended[BF_INCLUDED] > 100 && ended[BF_REJECTED] > 100 && ended[BF_FULL] > 10 && forks > 100);
 }
 
 /* Exhaust all shuffles of two prefix commits and two first touches, each
@@ -912,6 +1061,7 @@ int main(int argc, char **argv)
             compare(&w,inputs,n,1+(i*3)%5,BF_INCLUDED,n);
         }
     }
+    uncached(&w);
     bf_session_destroy(w.session);
     w.session = NULL;
     puts("Parallel candidates matched serial outputs and 2400 overlay schedules passed");
