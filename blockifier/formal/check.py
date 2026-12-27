@@ -213,11 +213,13 @@ def publication():
             return args(function, *flags, "-I", temp, "--unwinding-assertions")
         return build
 
+    # What the replaced allocator asserts. The linked functions count, called or not.
+    memory = {"new_buckets": 1, "new_cells": 1, "take_back": 1}
     for refused, label in enumerate(("publication while the table grows",
                                      "publication without memory for the buckets",
                                      "publication without memory for the cells")):
         flag = f"-DREFUSE={refused}"
-        verify(label, {"grown": 11, "read_leaf": 1, "new_buckets": 1, "new_cells": 1, "take_back": 1},
+        verify(label, {"grown": 11, "read_leaf": 1, **memory},
                args("grown", flag, "--unwinding-assertions"))
         reach(label, 1 if refused else 3, args("grown", flag))
     refuse("the place from before the growth", "state.c",
@@ -226,7 +228,7 @@ def publication():
     for fail in range(3):
         flag = f"-DFAIL={fail}"
         label = f"reads for the OS, failure at read {fail + 1}" if fail < 2 else "reads for the OS without failure"
-        verify(label, {"witness": 5}, args("witness", flag, "--unwinding-assertions"))
+        verify(label, {"witness": 5, **memory}, args("witness", flag, "--unwinding-assertions"))
         reach(label, 1, args("witness", flag))
     refuse("a failed read is taken for an answer", "state.c", "ok != 1 || !valid_value", "!valid_value",
            "witness", (1, 3, 4, 5), planted("witness", "-DFAIL=1"))
