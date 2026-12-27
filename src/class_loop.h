@@ -105,6 +105,9 @@ static CvmError run_class(Cvm *v, const CvmHints *h, CvmHost *host,
         z = p->plan+pc;
         d = &z->insn;
         op = h->ops[pc];
+        /* A direct assertion tag excludes hints. Without generated
+         * code it can go straight to the usual deduction guards. */
+        if (op == CVM_EQUATION && !v->module) goto equation;
         if (op == OP_HINT) {
             end = h->bounds[pc+1];
             for (i = h->bounds[pc]; i < end; ++i) {
