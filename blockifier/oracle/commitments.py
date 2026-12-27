@@ -10,7 +10,7 @@ def tag(name):
     return int.from_bytes(name.encode("ascii"), "big")
 
 
-def reason_hash(text):
+def starknet_keccak(text):
     data = bytearray(text.encode("utf8") + b"\x01")
     data.extend(bytes(-len(data) % 136))
     data[-1] ^= 128
@@ -75,7 +75,7 @@ def verify(block, receipts, changes, root, pair):
             keys, data = hexes(e["keys"]), hexes(e["data"])
             events.append(digest([word(e["from_address"]), h, len(keys), *keys, len(data), *data]))
         check(r["messages_sent"] == [], (height, "unexpected outbound message"))
-        reason = reason_hash(r["revert_reason"]) if r["execution_status"] == "REVERTED" else 0
+        reason = starknet_keccak(r["revert_reason"]) if r["execution_status"] == "REVERTED" else 0
         gas = r["execution_resources"]
         outputs.append(digest([h, word(r["actual_fee"]["amount"]), digest([0]), reason,
                                0, gas["l1_gas"], gas["l1_data_gas"]]))
