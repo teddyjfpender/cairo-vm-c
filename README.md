@@ -16,6 +16,7 @@ speedup target applies to equivalent work, with correctness checked first.
 A CPU replay with supplied witnesses, a contract entry from calldata, and a
 complete signed transaction are different measurements.
 
+[Starknet transaction and block execution](blockifier/README.md) ·
 [Execution order, Lean proofs and Quint tests](formal/README.md) ·
 [Embedding from C or Rust](docs/embedding.md) ·
 [Checking the CPU loop in Lean](docs/loop.md) ·
@@ -52,9 +53,13 @@ The broader 10× goal remains open.
 
 Run from this directory on Linux with GNU
 Make, GCC or Clang, and Python 3.11+. No Rust or Lean runtime is linked.
+The standalone VM needs no OpenSSL. The optional block executor and the
+full test suite require OpenSSL 3 development files. The Rust binding
+checks also require Cargo.
 
 ```sh
 make -j4 all cli example
+make blockifier
 # 4 steps, output 0x2a
 python3 -B tools/run.py bench/output.json --trace build/demo.trace --memory build/demo.memory
 make check
@@ -352,9 +357,10 @@ This distinction concerns call entry, independently of transaction admission.
 * Static layout initialization covers more cases than proof padding. The
   proof runner rejects unsupported layouts, additional builtin declarations
   and noncanonical end loops.
-* The contract experiments exercise a restricted host. Blockifier's transaction
-  rules, full resource accounting, arbitrary nested calls, SNOS generation,
-  persistence and consensus remain outside this library.
+* The contract experiments use a restricted host. The separate
+  [Blockifier port](blockifier/README.md) runs a subset of transaction and
+  nested-call semantics. SNOS generation, persistence and consensus remain
+  with the embedding node.
 * The optional `-DCVM_USE_INT128` build uses a compiler extension for widening
   products. Report its results separately. Changing flags refreshes objects.
   `make sanitize` runs the native C test binaries in a separate invocation.

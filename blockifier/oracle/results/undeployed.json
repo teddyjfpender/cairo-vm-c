@@ -1,0 +1,67 @@
+{
+  "host": "x86_64",
+  "cpu": 6,
+  "rounds": 5,
+  "batches": 2,
+  "account_sha256": "ffae66eaf0f65eb414cd62c414a0df92fb215a337b1f49b0ca12972436ffa82a",
+  "token_sha256": "9ec95c08900d33b8bf15ced26904209d0d20d970032268e915b703e87cd7d3c1",
+  "oracle_sha256": "389563870798bd0d6a963315015e2664aa1a5568fe03f7e81a8936f339872806",
+  "driver_sha256": "1574618f010667cfdda72bd8bcb5be0abd3e03a85cca68fccd52cf626db5ac92",
+  "c_sha256": "8088c885b3864f8c6df780f6c4b4ba15797727bdcafbfcc532e4c5becb0a2ffc",
+  "vm_sha256": "6cc2ff4e4b5226745a395f5300b5bd177f26b875a59f68c6d3afc38a94652fe6",
+  "checked_class_cost": false,
+  "undeployed": true,
+  "cases": [
+    {
+      "count": 128,
+      "paid_reverts": 32,
+      "leaves": {
+        "diff": 11,
+        "compressed": 11,
+        "os_reads": 25
+      },
+      "weights": {
+        "l1_gas": 0,
+        "message_segment_length": 0,
+        "n_events": 96,
+        "state_diff_size": 10,
+        "sierra_gas": 173614858,
+        "n_txs": 128,
+        "proving_gas": 187865539,
+        "receipt_l2_gas": 134902160
+      },
+      "trace_sha256": "cbdecc704dec4843afe8a3fcf78949f571f373c1b9609ab90dc0127a751656b0",
+      "samples_ns": {
+        "rust": [
+          83522504,
+          75343427,
+          78160858,
+          76194309,
+          171767024,
+          86978476,
+          84401366,
+          74316317,
+          80220808,
+          74746628
+        ],
+        "c": [
+          8015792,
+          6314035,
+          7351011,
+          8028340,
+          8776365,
+          8981236,
+          8453257,
+          5749536,
+          7698081,
+          7303402
+        ]
+      },
+      "median_ns": {
+        "rust": 79190833.0,
+        "c": 7856936.5
+      },
+      "speedup": 10.079098004673959
+    }
+  ]
+}
