@@ -27,7 +27,7 @@ static int version_valid(const Felt *v)
     return v->limb[0] <= 3 && !v->limb[1] && v->limb[2] <= 1 && !v->limb[3];
 }
 
-const char *cvm_tx_fault(const CvmTxInfo *tx, int exact)
+const char *cvm_tx_fault(const CvmTxInfo *tx)
 {
 #define FELT(x) if (!felt_valid(&tx->x)) return "tx." #x;
 #define LIST(x,n) if (!list_valid(tx->x,tx->n)) return "tx." #x;
@@ -38,7 +38,7 @@ const char *cvm_tx_fault(const CvmTxInfo *tx, int exact)
 #undef BOUNDS
     if (!version_valid(&tx->version)) return "tx.version";
     if (cvm_zero(&tx->chain_id)) return "tx.chain_id";
-    if (exact && (tx->version.limb[0] == 3) != (tx->bounds != NULL))
+    if ((tx->version.limb[0] == 3) != (tx->bounds != NULL))
         return tx->bounds ? "tx.version" : "tx.bounds";
     if (tx->bounds) return cvm_zero(&tx->max_fee) ? NULL : "tx.max_fee";
 #define SKIP(x)
@@ -51,6 +51,18 @@ const char *cvm_tx_fault(const CvmTxInfo *tx, int exact)
 #undef LATER
 #undef LATER_LIST
     return NULL;
+}
+
+/* The rule of Starknet, for transactions of version 3 only. Such a one has at
+ * least two bounds. */
+CvmTxInfo cvm_tx_shown(const CvmTxInfo *tx, CvmWord shown)
+{
+    CvmTxInfo t;
+    t = *tx;
+    if (t.version.limb[0] != 3) return t;
+    if (shown & CVM_SHOW_VERSION_1) t.version.limb[0] = 1;
+    if (shown & CVM_SHOW_TWO_BOUNDS) t.bound_count = 2;
+    return t;
 }
 
 /* The next free cell of the arrays, and what all cells point into. */

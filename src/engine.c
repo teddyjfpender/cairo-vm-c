@@ -328,43 +328,48 @@ const char *cvm_status_text(CvmStatus status)
     return (unsigned)status < sizeof text/sizeof *text ? text[status] : "Unknown status.";
 }
 
+static const char *const reasons[] = {
+    "Nothing stopped the call.",
+    "A Cairo instruction failed. failure.error says how and failure.pc where.",
+    "The steps-metered calls used up request.steps.",
+    "The calls are nested deeper than rules.max_depth.",
+    "A contract made a syscall with malformed arguments.",
+    "An event is too large, or there are too many events.",
+    "A contract called an address where nothing is deployed.",
+    "The class is not declared.",
+    "Deploy would use an address that already has a contract.",
+    "The constructor failed, or there is none to take the arguments.",
+    "A contract made a syscall that is forbidden during validation.",
+    "The call needs more than the CvmLimits of this worker, or memory ran out. Raise "
+        "the limits or use your other VM.",
+    "The contract needs a callback that you left NULL. Provide it or use your other VM.",
+    "Your callback answered CVM_HOST_CANNOT. Use your other VM.",
+    "The rules have no price for this syscall, or it is unknown. Update the rules or the "
+        "library, or use your other VM.",
+    "The library cannot serve a hint or builtin of this class. Use your other VM.",
+    "The contract needs a random point. Fill request.seed with fresh random bytes.",
+    "The program did not return the way compiled contracts do. Use your other VM.",
+    "The class needs a builtin price that rules.builtins does not have. Take the rules of "
+        "a newer protocol version, or use your other VM.",
+    "The contract asks about its block. Fill request.block and its number, or use your "
+        "other VM.",
+    "The contract asks about its transaction. Fill request.tx or use your other VM.",
+    "request.gas is zero. If you forgot it, fill it in. If the transaction really has no "
+        "gas left, use your other VM.",
+    "request.steps is zero, but a class that is metered by steps was called. Fill it in, "
+        "or use your other VM.",
+    "request.selector is zero. If you forgot it, fill it in. If the transaction really "
+        "names this entry point, use your other VM.",
+    "A callback returned CVM_HOST_FAIL or an unknown code, or it wrote no answer or one "
+        "out of range. failure.field has its name.",
+    "A field of the request is missing or wrong. failure.field has its name.",
+    "A field of the rules is missing or out of range. failure.field has its name and "
+        "failure.syscall whose price it is. Start from examples/starknet_0_14_4.h.",
+    "The worker is already running a call. Use another worker inside a callback."
+};
+ENSURE(every_reason_has_a_text,sizeof reasons/sizeof *reasons == CVM_WHY_BUSY+1);
+
 const char *cvm_reason_text(CvmReason reason)
 {
-    static const char *const text[] = {
-        "Nothing stopped the call.",
-        "A Cairo instruction failed. failure.error says how and failure.pc where.",
-        "The steps-metered calls used up request.steps.",
-        "The calls are nested deeper than rules.max_depth.",
-        "A contract made a syscall with malformed arguments.",
-        "An event is too large, or there are too many events.",
-        "A contract called an address where nothing is deployed.",
-        "The class is not declared.",
-        "Deploy would use an address that already has a contract.",
-        "The constructor failed, or there is none to take the arguments.",
-        "A contract made a syscall that is forbidden during validation.",
-        "The call needs more than the CvmLimits of this worker, or memory ran out. Raise "
-            "the limits or use your other VM.",
-        "The contract needs a callback that you left NULL. Provide it or use your other VM.",
-        "Your callback answered CVM_HOST_CANNOT. Use your other VM.",
-        "The rules have no price for this syscall, or it is unknown. Update the rules or the "
-            "library, or use your other VM.",
-        "The library cannot serve a hint or builtin of this class. Use your other VM.",
-        "The contract needs a random point. Fill request.seed with fresh random bytes.",
-        "The program did not return the way compiled contracts do. Use your other VM.",
-        "The class needs a builtin price that rules.builtins does not have. Take the rules of "
-            "a newer protocol version, or use your other VM.",
-        "The contract asks about its block. Fill request.block or use your other VM.",
-        "The contract asks about its transaction. Fill request.tx or use your other VM.",
-        "request.gas is zero. If you forgot it, fill it in. If the transaction really has no "
-            "gas left, use your other VM.",
-        "request.steps is zero, but a class that is metered by steps was called. Fill it in, "
-            "or use your other VM.",
-        "A callback returned CVM_HOST_FAIL or an unknown code, or it wrote no answer or one "
-            "out of range. failure.field has its name.",
-        "A field of the request is missing or wrong. failure.field has its name.",
-        "A field of the rules is missing or out of range. failure.field has its name and "
-            "failure.syscall whose price it is. Start from examples/starknet_0_14_4.h.",
-        "The worker is already running a call. Use another worker inside a callback."
-    };
-    return (unsigned)reason < sizeof text/sizeof *text ? text[reason] : "Unknown reason.";
+    return (unsigned)reason < sizeof reasons/sizeof *reasons ? reasons[reason] : "Unknown reason.";
 }

@@ -33,6 +33,7 @@ int main(int argc, char **argv)
     for (i = 0; i < 15; ++i) if (!felt_parse(code+i,text[i])) return 2;
     memset(&entry,0,sizeof entry);
     entry.kind = CVM_EXTERNAL;
+    entry.selector.limb[0] = 1;
     if (cvm_engine_create(CVM_ABI_VERSION,0,&engine) ||
         cvm_class_compile(engine,code,15,NULL,0,&entry,1,&image) ||
         cvm_worker_create(engine,NULL,&worker)) return 1;
@@ -43,6 +44,7 @@ int main(int argc, char **argv)
     call.contract.limb[0] = 1;
     call.code.image = image;
     call.kind = CVM_EXTERNAL;
+    call.selector = entry.selector;
     call.gas = 100000;
     call.flags = argv[1][0] == '1' ? CVM_COUNT_HOLES : 0;
     memset(&r,0,sizeof r);

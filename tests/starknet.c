@@ -1,8 +1,8 @@
 /* A contract compiled from Cairo, against what Starknet's own implementation
  * said about it. starknet.py feeds this program the class and then
- * starknet/expected.txt, whose first part are two tables of rules. Each case is
- * one call: the same words, gas, steps, holes and builtins have to come out, on
- * every loop. Then parts of the call are left out. */
+ * starknet/expected.txt: tables of rules with the calls under each. The same
+ * words, gas, steps, holes and builtins have to come out, on every loop. Then
+ * parts of the call are left out. Last come the rules of every version. */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -121,6 +121,14 @@ static const char *const syscalls[] = {
     "Sha512ProcessBlock", "StorageRead", "StorageWrite"};
 static CvmPrice prices[CVM_SYS_COUNT];
 
+/* Many versions have builtins that cost nothing. */
+static CvmWord builtin_price(const char *label)
+{
+    CvmWord n;
+    n = number(label);
+    return n ? n : CVM_FREE;
+}
+
 static void read_rules(CvmRules *r)
 {
     size_t i;
@@ -133,20 +141,21 @@ static void read_rules(CvmRules *r)
         prices[i].item = number(NULL);
         if (!prices[i].item && (i == CVM_SYS_DEPLOY || i == CVM_SYS_KECCAK ||
                                 i == CVM_SYS_META_TX_V0 || i == CVM_SYS_SEND_MESSAGE_TO_L1))
-            prices[i].item = CVM_NO_PRICE;
+            prices[i].item = CVM_FREE;
+        if (!prices[i].base) prices[i].base = CVM_NO_PRICE; /* came later */
     }
     r->syscalls = prices;
     r->syscall_count = CVM_SYS_COUNT;
     r->syscall_prepaid = number("prepaid");
     r->entry = number("entry");
     r->steps_call_gas = number("steps_call_gas");
-    r->builtins.pedersen = number("pedersen");
-    r->builtins.bitwise = number("bitwise");
-    r->builtins.ec_op = number("ec_op");
-    r->builtins.poseidon = number("poseidon");
-    r->builtins.add_mod = number("add_mod");
-    r->builtins.mul_mod = number("mul_mod");
-    r->builtins.blake = number("blake");
+    r->builtins.pedersen = builtin_price("pedersen");
+    r->builtins.bitwise = builtin_price("bitwise");
+    r->builtins.ec_op = builtin_price("ec_op");
+    r->builtins.poseidon = builtin_price("poseidon");
+    r->builtins.add_mod = builtin_price("add_mod");
+    r->builtins.mul_mod = builtin_price("mul_mod");
+    r->builtins.blake = builtin_price("blake");
     r->max_depth = number("max_depth");
     r->max_event_keys = number("max_event_keys");
     r->max_event_data = number("max_event_data");
@@ -166,7 +175,6 @@ enum { PLAIN = 0xc1a55, BOUND = 0xb0, DATA_GAS = 0xda };   /* class hashes */
 typedef struct {
     CvmClass *image;
     CvmWord metering;
-    const CvmTxInfo *instead;   /* what the two special classes are shown */
     Felt meta_hash;
 } Host;
 
@@ -178,6 +186,12 @@ static CvmWord class_at(const Felt *contract)
     case 0x400: return DATA_GAS;
     }
     return 0;
+}
+
+/* What the rules of the version say about the class. */
+static CvmWord shown(CvmWord class_hash)
+{
+    return class_hash == BOUND ? CVM_SHOW_VERSION_1 : class_hash == DATA_GAS ? CVM_SHOW_TWO_BOUNDS : 0;
 }
 
 static int class_hash(void *context, const Felt *contract, Felt *hash)
@@ -193,7 +207,7 @@ static int class_code(void *context, const Felt *hash, CvmCode *code)
     Host *h = context;
     code->image = h->image;
     code->metering = h->metering;
-    code->tx = hash->limb[0] == PLAIN ? NULL : h->instead;
+    code->shown = shown(hash->limb[0]);
     return CVM_HOST_OK;
 }
 
@@ -234,6 +248,7 @@ static CvmWord *price(CvmRules *r, size_t i)
 }
 static const char *const priced[] = {
     "pedersen", "bitwise", "ec_op", "poseidon", "add_mod", "mul_mod", "blake"};
+static Felt reads_price[7];             /* the entry point with that name */
 
 static void compare(CvmWorker *w, CvmRequest *q, const Answer *a, int by_steps)
 {
@@ -265,7 +280,8 @@ static void leave_out(CvmWorker *w, CvmRequest *q, const Answer *a, const char *
     CvmRules rules;
     size_t i;
     int needs_info;
-    needs_info = strcmp(entry,"block_hash") && strcmp(entry,"direct_execute");
+    needs_info = strcmp(entry,"block_hash") &&
+        (strcmp(entry,"direct_execute") || q->rules->call_execute == CVM_ALLOWED);
     for (i = 0; i < COUNT(priced); ++i) needs_info = needs_info && strcmp(entry,priced[i]);
     less = *q;
     less.block = NULL;
@@ -274,7 +290,7 @@ static void leave_out(CvmWorker *w, CvmRequest *q, const Answer *a, const char *
         CHECK(r.status == CVM_UNSUPPORTED && r.failure.reason == CVM_WHY_NO_BLOCK);
     else CHECK(r.status == (CvmStatus)a->failed);
     less = *q;
-    less.tx = less.code.tx = NULL;
+    less.tx = NULL;
     cvm_worker_call(w,&less,&r);
     if (needs_info) CHECK(r.status == CVM_UNSUPPORTED && r.failure.reason == CVM_WHY_NO_TX);
     else CHECK(r.status == (CvmStatus)a->failed);
@@ -302,7 +318,7 @@ static void one_case(CvmWorker *const workers[3], const CvmClass *image, const C
         {"pedersen", CVM_PEDERSEN}, {"range_check", CVM_RANGE128}, {"bitwise", CVM_BITWISE},
         {"ec_op", CVM_EC_OP}, {"poseidon", CVM_POSEIDON}, {"range_check96", CVM_RANGE96},
         {"add_mod", CVM_ADD_MOD}, {"mul_mod", CVM_MUL_MOD}, {"segment_arena", CVM_ARENA}};
-    static Tx tx, other;
+    static Tx tx;
     static Answer a;
     CvmCallbacks callbacks;
     CvmRequest q;
@@ -323,15 +339,11 @@ static void one_case(CvmWorker *const workers[3], const CvmClass *image, const C
     q.contract = felt("contract");
     q.caller = felt("caller");
     q.selector = felt("selector");
+    for (k = 0; k < COUNT(priced); ++k) if (!strcmp(name,priced[k])) reads_price[k] = q.selector;
     q.count = felts("data",data,ITEMS);
     q.args = data;
     read_tx(&tx);
     q.tx = &tx.info;
-    CHECK(scanf("%63s",word) == 1);
-    if (!strcmp(word,"instead")) {
-        read_tx(&other);
-        host.instead = &other.info;
-    } else CHECK(!strcmp(word,"same"));
     q.gas = number("gas");
     a.gas_used = number(NULL);
     a.failed = number("failed");
@@ -362,12 +374,43 @@ static void one_case(CvmWorker *const workers[3], const CvmClass *image, const C
     q.seed[0] = 1;                      /* the point does not show in the result */
     q.class_hash.limb[0] = class_at(&q.contract);
     q.code.image = image;
-    q.code.tx = host.instead;
+    q.code.shown = shown(q.class_hash.limb[0]);
     for (way = 0; way < WAYS; ++way) for (by_steps = 0; by_steps < 2; ++by_steps) {
         host.metering = q.code.metering = by_steps ? CVM_BY_STEPS : CVM_BY_GAS;
         q.flags = way == 3 ? CVM_COUNT_HOLES : 0;
         compare(workers[way%3],&q,&a,by_steps);
         if (!by_steps) leave_out(workers[way%3],&q,&a,name,missing);
+    }
+}
+
+/* The published rules of a version can be given as they are, and a contract can
+ * read each builtin price in them. */
+static void every_version(CvmWorker *w, const CvmClass *image)
+{
+    static const Felt one = {{1,0,0,0}};
+    CvmRules rules;
+    CvmRequest q;
+    CvmReceipt r;
+    size_t i;
+    expect("rules");
+    CHECK(scanf("%63s",name) == 1);
+    read_rules(&rules);
+    memset(&q,0,sizeof q);
+    q.rules = &rules;
+    q.code.image = image;
+    q.code.metering = CVM_BY_GAS;
+    q.mode = CVM_EXECUTE;
+    q.kind = CVM_EXTERNAL;
+    q.contract = one;
+    q.args = &one;
+    q.count = 1;
+    q.gas = 1000000000;
+    q.seed[0] = 1;
+    for (i = 0; i < COUNT(priced); ++i) {
+        q.selector = reads_price[i];
+        cvm_worker_call(w,&q,&r);
+        if (r.failure.field) fprintf(stderr,"%s\n",r.failure.field);
+        CHECK(r.status == CVM_RETURNED);
     }
 }
 
@@ -421,6 +464,7 @@ int main(void)
     CvmRules rules;
     CvmBlockInfo block;
     size_t i, n, set, missing;
+    static const char *const sets[] = {"starknet_0_14_4", "primes", "starknet_0_13_3_by_gas"};
     CHECK(!cvm_engine_create(CVM_ABI_VERSION,0,&e));
     image = read_class(e);
     for (i = 0; i < 3; ++i) {
@@ -430,9 +474,9 @@ int main(void)
         CHECK(!cvm_worker_create(e,&l,w+i));
     }
     missing = 0;
-    for (set = 0; set < 2; ++set) {
+    for (set = 0; set < COUNT(sets); ++set) {
         expect("rules");
-        expect(set ? "primes" : "starknet_0_14_4");
+        expect(sets[set]);
         read_rules(&rules);
         if (!set) {
             /* The table that this repository ships is the one of Starknet. */
@@ -445,14 +489,16 @@ int main(void)
         block.timestamp = number(NULL);
         block.sequencer = felt(NULL);
         n = number("cases");
-        CHECK(n >= 60);
+        CHECK(n >= 40);
         while (n--) one_case(w,image,&rules,&block,&missing);
     }
     CHECK(missing);
+    n = number("versions");
+    for (i = 0; i < n; ++i) every_version(w[0],image);
     for (i = 0; i < 3; ++i) cvm_worker_destroy(w[i]);
     cvm_class_destroy(image);
     cvm_engine_destroy(e);
-    printf("starknet: %d calls of a compiled contract as on Starknet, %lu without a price\n",
-           line,(CvmWord)missing);
+    printf("starknet: %d calls of a compiled contract as on Starknet, %lu without a price, "
+           "the rules of %lu versions\n",line,(CvmWord)missing,(CvmWord)n);
     return 0;
 }

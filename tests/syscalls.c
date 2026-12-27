@@ -618,11 +618,8 @@ static void information(void)
     w.call.tx = &special;
     assert(run(&w,0,num(1)) == CVM_RETURNED && w.infos == 2);
     w.call.tx = &tx;
-    /* One class may be shown another transaction, also when it is called:
-     * Starknet shows some old accounts version 1 and else the new fields. */
-    special = tx;
-    special.version.limb[0] = 1;
-    w.tx[1] = &special;
+    /* Starknet shows some old accounts version 1 and else the new fields. */
+    w.shown[1] = CVM_SHOW_VERSION_1;
     assert(run(&w,1,num(1)) == CVM_RETURNED && w.infos == 2);
     assert(run(&w,1,num(5)) == CVM_RETURNED && w.infos == 2);
     /* While validating, block and time are rounded down and the sequencer is

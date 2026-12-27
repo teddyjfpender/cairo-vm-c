@@ -30,33 +30,32 @@ and undoes failed calls. Your program, the *host*, answers typed questions about
 
 ## What zero means
 
-The verdict about a contract never depends on something that you did not say. Set each struct to zero, then fill it. What you forget is then refused
-before the first step (`CVM_BAD_REQUEST`), or it stops the contract that asks for it without a verdict (`CVM_UNSUPPORTED`). `failure.field` has the name
-in this table. Where zero can also be the truth the library cannot tell, and the last column says so: check those fields yourself.
+Set each struct to zero, then fill it. What you forget is then refused before the first step (`CVM_BAD_REQUEST`), or it stops the contract that
+asks for it without a verdict (`CVM_UNSUPPORTED`), and `failure.field` has its name. Some fields can truly be zero, and the library cannot tell. They
+are the last row: check those yourself, or a contract may be judged by a zero that you did not mean.
 
 | Field | Zero or NULL |
 | --- | --- |
-| `rules`, every field and every syscall `base` | Refused. No value of a protocol version is zero: "no limit" is a large number, "not rounded" is 1, "no such syscall or builtin" is `CVM_NO_PRICE` |
-| `rules.syscalls[].item` | Refused for Deploy, MetaTxV0, SendMessageToL1 and Keccak, which have items (`CVM_NO_PRICE`: the items are free). Must be zero for all others |
+| `rules`, `rules.*`, `rules.syscalls[].base` | Refused. No price or limit is a plain zero: "no such syscall or builtin" is `CVM_NO_PRICE`, "costs nothing" is `CVM_FREE`, "no limit" is a large number, "not rounded" is 1 |
+| `rules.syscalls[].item` | Refused for Deploy, MetaTxV0, SendMessageToL1 and Keccak, which have items. Must be zero for all others |
 | `code.image`, `code.metering`, `mode`, `kind`, `contract` | Refused. Nothing can be deployed at address zero |
-| `args`, and every other array | Fine with count 0: the empty list. Refused with another count |
-| `host`, any callback | `CVM_UNSUPPORTED` with the callback's name when a contract needs it. `witness` is optional |
+| `args`, `tx.signature`, `tx.paymaster`, `tx.deployment`, `tx.proof_facts` | Refused, unless the count is 0 too: the empty list |
+| `tx.version`, `tx.bounds`, `tx.bound_count` | Refused in a transaction that has the other two. All three zero is a transaction of version 0 |
+| `tx.chain_id`, `tx.bounds[].resource` | Refused |
+| `host` | `CVM_UNSUPPORTED` when a contract needs one of the callbacks. The same for each callback that is NULL, but `witness` is optional |
+| `selector` | `CVM_UNSUPPORTED`. The hash of a name is not zero. A constructor needs none |
 | `gas` | `CVM_UNSUPPORTED`, unless the class is metered by steps |
 | `steps` | `CVM_UNSUPPORTED` when a class metered by steps is called |
 | `block` | `CVM_UNSUPPORTED` when a contract calls GetExecutionInfo or GetBlockHash |
+| `block.number` | `CVM_UNSUPPORTED` when a contract calls GetBlockHash. **GetExecutionInfo shows the zero**, which is true for the first block |
 | `tx` | `CVM_UNSUPPORTED` when a contract calls GetExecutionInfo or MetaTxV0 |
-| `code.tx` | This class is shown what all others are shown |
 | `seed` | `CVM_UNSUPPORTED` when a contract needs a random point |
-| `class_hash`, `flags` | No hash in the receipt, no option |
-| `tx.chain_id`, `bounds[].resource` | Refused |
-| `tx.version` | A version 0 transaction. Refused if there are `bounds` |
-| `tx.bounds` | A transaction older than version 3. Refused in version 3 |
-| `limits`, every field | The default |
-| `count`, `selector`, `caller`, `block.number`, `block.timestamp`, `block.sequencer`, `tx.account`, `max_fee`, `signature_count`, `hash`, `nonce`, `tip`, `paymaster_count`, `nonce_da_mode`, `fee_da_mode`, `deployment_count`, `proof_fact_count`, `bounds[].max_amount`, `bounds[].max_price` | **Can be the truth.** The contract sees the zero or the empty list |
+| `class_hash`, `flags`, `code.shown` | No hash in the receipt, no option, a class that is shown what most are shown |
+| `count`, `caller`, `block.timestamp`, `block.sequencer`, `tx.account`, `tx.max_fee`, `tx.signature_count`, `tx.hash`, `tx.nonce`, `tx.tip`, `tx.paymaster_count`, `tx.nonce_da_mode`, `tx.fee_da_mode`, `tx.deployment_count`, `tx.proof_fact_count`, `tx.bounds[].max_amount`, `tx.bounds[].max_price` | **Can be the truth.** The contract sees the zero or the empty list |
 
-A callback that says `CVM_HOST_OK` must have written its answer, also if that is zero: the library looks whether it did, and `CVM_HOST_FAILED` says which
-callback did not. In Rust the structs of a request have no `Default`, so a forgotten field does not compile. `tests/given.c` sets every field of every
-struct to zero, one at a time, and compares the answer with this table.
+In `CvmLimits` zero is the default. A callback that says `CVM_HOST_OK` must have written its answer, also if that is zero: the library looks whether it
+did, and `CVM_HOST_FAILED` says which callback did not. In Rust the structs above have no `Default`, so a forgotten field does not compile.
+`tests/given.c` sets every field to zero, one at a time, and `make check` compares its answers with this table.
 
 **Transactions.** A contract sees one of two forms. With `bounds` it is the form of version 3: `max_fee` is 0 and every list is a pair of pointers, also an
 empty one. Without `bounds` it is the form of versions 0, 1 and 2: the signature is a pair of pointers and everything after `nonce` is zero. The
@@ -70,8 +69,10 @@ library refuses a transaction that has something of both, an unknown version, an
 | A simulation of any of these | plus 2^128 | the same | the same |
 | MetaTxV0 inside any of these | the library fills in all but the hash | | |
 
-`code.tx` is for the few old account classes that Starknet shows something else than the rest: version 1 although the transaction has the form of version
-3, or only the first two bounds. Its version is not compared with its form for that reason.
+`code.shown` is for the few old account classes that Starknet shows something else than the rest when the transaction has version 3:
+`CVM_SHOW_VERSION_1`, version 1 with the bounds of version 3, or `CVM_SHOW_TWO_BOUNDS`, only the first two bounds. The constants of a protocol version list
+these classes (`v1_bound_accounts_cairo1`, `data_gas_accounts`). Version 1 is shown only up to `v1_bound_accounts_max_tip`: compare the tip before you set
+the flag. An older transaction, and everything inside MetaTxV0, is shown as it is whatever the flags say.
 
 ## Statuses, limits and metering
 
@@ -106,7 +107,7 @@ costs its caller no gas and takes its steps from `request.steps`; every call bel
 | --- | --- | --- | --- |
 | `storage` | First read of a slot that was not written in this call | Value; write 0 if there is none | not allowed |
 | `class_hash` | First use of an address, except the outermost | Class hash; write 0 if there is no contract | not allowed |
-| `class_code` | First use of a class hash, also by Deploy and ReplaceClass | Image, metering, `tx` or NULL | Undeclared: ends |
+| `class_code` | First use of a class hash, also by Deploy and ReplaceClass | Image, metering, `shown` | Undeclared: ends |
 | `block_hash` | GetBlockHash after the lag check | Hash | not allowed |
 | `deploy_address` | Deploy | Address, never 0; `cvm_deploy_address` has Starknet's formula | not allowed |
 | `meta_tx` | MetaTxV0 | The hash of the version 0 invoke. `info` already has the version (0, or 2^128 if `tx` has that simulation bit), account, signature and chain id; nonce and fee are 0 | not allowed |
@@ -116,8 +117,7 @@ costs its caller no gas and takes its steps from `request.steps`; every call bel
 - Every callback gets `context` first and returns `CVM_HOST_OK`, `NONE`, `CANNOT` or `FAIL`. `CANNOT` gives `CVM_UNSUPPORTED`; `FAIL`, any other
   number, a forbidden `NONE`, an answer out of range or none at all gives `CVM_HOST_FAILED`. `failure.field` names the callback, as in `host.storage`.
 - Answer `CANNOT` for a Cairo 0 class, a class that `cvm_class_compile` refused, and any class or address with a rule of your own.
-- `CvmCode.tx` replaces `request.tx` for that class. Inside MetaTxV0 the version 0 info wins.
-- Arguments are lent until the callback returns. Images and transaction infos must stay valid until `cvm_worker_call` returns, not longer.
+- Arguments are lent until the callback returns. Images must stay valid until `cvm_worker_call` returns, not longer.
 - No `longjmp`, C++ exception or Rust panic may leave a callback: catch it, return `CVM_HOST_FAIL`, raise it again after `cvm_worker_call`. Using the
   same worker inside a callback gives that inner call `CVM_BAD_REQUEST` and changes nothing. Another worker is fine.
 
@@ -160,7 +160,8 @@ columns list what else can go wrong. Only the four syscalls with a second price 
   constructor's caller is the deployer. MetaTxV0's caller is 0. Deploy without a constructor makes a call record with 0 steps and no entry charge.
 - Curve points are pointers without memory behind them. A contract can pass on only those that it got in the same call and for the same curve.
 - An unknown selector, or one whose base price is `CVM_NO_PRICE`, gives `CVM_UNSUPPORTED`. So does a program that reads a builtin price that is
-  `CVM_NO_PRICE` or lies behind the seven known ones, with `CVM_WHY_PRICE`: it was compiled for a newer protocol version.
+  `CVM_NO_PRICE` or lies behind the seven known ones, with `CVM_WHY_PRICE`: it was compiled for a newer protocol version. One that writes a number there
+  itself gets the same answer, however it ends.
 - `mode` `CVM_VALIDATE` turns on the rules marked validating; for Deploy only if `rules.validate_deploy` is `CVM_FORBIDDEN`.
 
 ## Receipt
@@ -276,6 +277,8 @@ and block limits, all from the receipt; its state, state diff and proofs; the te
 | Zero is refused, not a default, where it could change a verdict | A forgotten price must not look like a failed contract |
 | A name for each builtin price, no array | A table cannot be too short or in the wrong order, and in Rust a missing price does not compile |
 | `CVM_NO_PRICE` stands for "not in this version" | A program that needs it is one for the other VM, not a wrong one |
+| `CVM_FREE` instead of zero | Before 0.13.4 most builtins cost nothing, and Blake until 0.14.1. A zero could also be forgotten |
+| Flags for what a class is shown, no second transaction | It cannot differ from the real one in anything else, so nothing in it can be forgotten |
 | Two fields of the same truth are compared | `version` and `bounds` say the same thing twice, so one of them cannot be forgotten |
 | Typed questions, no raw syscall hook | Packet parsing, order of checks and charging are where hosts would drift from Starknet |
 | Prices and limits in one table | A protocol upgrade is new data, not new code |

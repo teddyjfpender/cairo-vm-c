@@ -86,10 +86,12 @@ fn world(rules: &VersionedConstants, by_gas: bool) -> World {
     let class = RunnableCompiledClass::V1(
         CompiledClassV1::try_from_json_string(&casm, sierra).unwrap(),
     );
+    // Versions before 0.13.5 have no such accounts.
+    let first = |list: &[ClassHash]| list.first().copied().unwrap_or(ClassHash(felt(CLASS)));
     let hashes = [
         ClassHash(felt(CLASS)),
-        rules.os_constants.v1_bound_accounts_cairo1[0],
-        rules.os_constants.data_gas_accounts[0],
+        first(&rules.os_constants.v1_bound_accounts_cairo1),
+        first(&rules.os_constants.data_gas_accounts),
     ];
     World {
         classes: hashes.iter().map(|h| (*h, class.clone())).collect(),
@@ -99,14 +101,22 @@ fn world(rules: &VersionedConstants, by_gas: bool) -> World {
     }
 }
 
-/// The real rules of 0.14.4, and the same with a prime for every price.
-fn rules(primes: bool) -> VersionedConstants {
-    let version = StarknetVersion::V0_14_4;
-    if !primes {
-        return VersionedConstants::get(&version).unwrap().clone();
-    }
+/// The published rules of a version with some changes.
+fn changed(
+    version: StarknetVersion, change: impl Fn(&mut serde_json::Value),
+) -> VersionedConstants {
     let mut raw: serde_json::Value =
         serde_json::from_str(VersionedConstants::json_str(&version).unwrap()).unwrap();
+    change(&mut raw);
+    let file = std::env::temp_dir().join(format!("rules-{}.json", std::process::id()));
+    std::fs::write(&file, raw.to_string()).unwrap();
+    let rules = VersionedConstants::from_path(&file).unwrap();
+    std::fs::remove_file(file).unwrap();
+    rules
+}
+
+/// Another prime for every price.
+fn primes(raw: &mut serde_json::Value) {
     let mut prime = (20_000u64..).filter(|n| (2..200).all(|d| n % d != 0));
     let constants = &mut raw["os_constants"];
     for name in ["pedersen", "bitwise", "ecop", "poseidon", "add_mod", "mul_mod", "blake"] {
@@ -119,12 +129,34 @@ fn rules(primes: bool) -> VersionedConstants {
         .map(|name| (name.clone(), prime.next().unwrap().into()))
         .collect();
     raw["os_constants"]["syscall_gas_costs"] = serde_json::Value::Object(costs);
-    let file = std::env::temp_dir().join(format!("primes-{}.json", std::process::id()));
-    std::fs::write(&file, raw.to_string()).unwrap();
-    let rules = VersionedConstants::from_path(&file).unwrap();
-    std::fs::remove_file(file).unwrap();
-    rules
 }
+
+/// Starknet metered nothing by gas before 0.13.4. Here it does, so that the
+/// prices show, of which most were zero. It also had no result for a call that
+/// fails. Here it has, so that the failure shows.
+fn by_gas(raw: &mut serde_json::Value) {
+    raw["enable_reverts"] = true.into();
+    raw["min_sierra_version_for_sierra_gas"] = "1.7.0".into();
+}
+
+/// Every version that Blockifier has rules for.
+const VERSIONS: [(&str, StarknetVersion); 15] = [
+    ("starknet_0_13_0", StarknetVersion::V0_13_0),
+    ("starknet_0_13_1", StarknetVersion::V0_13_1),
+    ("starknet_0_13_1_1", StarknetVersion::V0_13_1_1),
+    ("starknet_0_13_2", StarknetVersion::V0_13_2),
+    ("starknet_0_13_2_1", StarknetVersion::V0_13_2_1),
+    ("starknet_0_13_3", StarknetVersion::V0_13_3),
+    ("starknet_0_13_4", StarknetVersion::V0_13_4),
+    ("starknet_0_13_5", StarknetVersion::V0_13_5),
+    ("starknet_0_13_6", StarknetVersion::V0_13_6),
+    ("starknet_0_14_0", StarknetVersion::V0_14_0),
+    ("starknet_0_14_1", StarknetVersion::V0_14_1),
+    ("starknet_0_14_2", StarknetVersion::V0_14_2),
+    ("starknet_0_14_3", StarknetVersion::V0_14_3),
+    ("starknet_0_14_4", StarknetVersion::V0_14_4),
+    ("starknet_0_14_5", StarknetVersion::V0_14_5),
+];
 
 fn print_rules(rules: &VersionedConstants) {
     let costs = &rules.os_constants.gas_costs;
@@ -235,14 +267,9 @@ fn print_felts(name: &str, data: &[Felt]) {
     println!();
 }
 
-/// What the caller of the C VM has to say about this transaction. The classes
-/// that are shown something else get a second one: version 1, or two bounds.
-fn print_tx(tx: &TransactionInfo, chain: Felt, version_one: bool, two_bounds: bool) {
-    let mut version = tx.signed_version().0;
-    if version_one {
-        version -= felt(2u64);
-    }
-    println!("version {version:#x}");
+/// What the caller of the C VM has to say about this transaction.
+fn print_tx(tx: &TransactionInfo, chain: Felt) {
+    println!("version {:#x}", tx.signed_version().0);
     println!("account {:#x}", **tx.sender_address());
     println!("max_fee {:#x}", felt(tx.max_fee_for_execution_info_syscall().0));
     print_felts("signature", &tx.signature().0);
@@ -268,8 +295,7 @@ fn print_tx(tx: &TransactionInfo, chain: Felt, version_one: bool, two_bounds: bo
             bound("L1_DATA", &b.l1_data_gas),
         ],
     };
-    let shown = if two_bounds { 2 } else { bounds.len() };
-    print_felts("bounds", &bounds[..shown].concat());
+    print_felts("bounds", &bounds.concat());
     println!("tip {:#x}", felt(new.tip.0));
     print_felts("paymaster", &new.paymaster_data.0);
     println!("nonce_da_mode {:#x}", Felt::from(new.nonce_data_availability_mode));
@@ -331,13 +357,7 @@ fn print_case(case: &Case, rules: &VersionedConstants, block: &BlockInfo) {
     println!("selector {:#x}", selector_from_name(case.entry).0);
     print_felts("data", &case.data);
     let chain = Felt::from_bytes_be_slice(b"SN_TEST");
-    print_tx(&case.tx, chain, false, false);
-    if case.contract >= BOUND && matches!(case.tx, TransactionInfo::Current(_)) {
-        println!("instead");
-        print_tx(&case.tx, chain, case.contract == BOUND, case.contract == DATA_GAS);
-    } else {
-        println!("same");
-    }
+    print_tx(&case.tx, chain);
     let info = run(case, rules, block, true);
     println!("gas {GAS} {}", info.execution.gas_consumed);
     println!("failed {}", u8::from(info.execution.failed));
@@ -390,14 +410,6 @@ fn main() {
     }
     for (name, contract) in [("bound_account", BOUND), ("data_gas_account", DATA_GAS)] {
         for tx in [new(false, contract, false), new(true, contract, false), old(1, false, contract, false)] {
-            // Version 1 is shown only if the tip is small enough.
-            let tx = match tx {
-                TransactionInfo::Current(mut new) => {
-                    new.tip = Tip(0);
-                    TransactionInfo::Current(new)
-                }
-                old => old,
-            };
             add(name, tx.clone(), true, false, contract, "__validate__", none());
             add(name, tx, false, false, contract, "__execute__", none());
         }
@@ -417,12 +429,22 @@ fn main() {
         new(true, CONTRACT, false),
     ] {
         let to = |n: u64| vec![felt(n), info];
-        add("nested_call", tx.clone(), false, false, CONTRACT, "call", to(OTHER));
+        let none = vec![felt(0u64)];
+        for other in [OTHER, BOUND, DATA_GAS] {
+            add("nested_call", tx.clone(), false, false, CONTRACT, "call", [to(other), none.clone()].concat());
+        }
         add("library_call", tx.clone(), false, false, CONTRACT, "library", to(CLASS));
-        let signed = vec![felt(OTHER), felt(2u64), felt(61u64), felt(62u64)];
-        add("meta_tx_v0", tx.clone(), false, false, CONTRACT, "meta", signed);
-        // Starknet does not allow this one.
-        let direct = vec![felt(OTHER), execute];
+        // The other contract as the account of a version 0 transaction, by itself
+        // and with calls of its own.
+        for inner in [
+            vec![], to(CONTRACT), to(BOUND), to(DATA_GAS), vec![felt(CLASS), info, felt(0u64)],
+        ] {
+            let signature = vec![felt(2u64), felt(61u64), felt(62u64)];
+            let data = [vec![felt(OTHER), felt(inner.len() as u64)], inner, signature].concat();
+            add("meta_tx_v0", tx.clone(), false, false, CONTRACT, "meta", data);
+        }
+        // Starknet does not allow this one since 0.14.
+        let direct = vec![felt(OTHER), execute, felt(1u64), felt(0u64)];
         add("direct_execute", tx, false, false, CONTRACT, "call", direct);
     }
     let tx = || new(false, CONTRACT, false);
@@ -435,14 +457,29 @@ fn main() {
         }
     }
     println!("# Made by tests/starknet/reference. tests/starknet/README.md explains it.");
-    for (name, primes) in [("starknet_0_14_4", false), ("primes", true)] {
-        let rules = rules(primes);
+    let new = StarknetVersion::V0_14_4;
+    let old = StarknetVersion::V0_13_3;
+    // The old version had neither MetaTxV0 nor the special accounts.
+    let in_old = |case: &&Case| {
+        let special = [felt(BOUND), felt(DATA_GAS)];
+        case.entry != "meta" && case.contract < BOUND && !case.data.first().is_some_and(|to| special.contains(to))
+    };
+    for (name, rules, cases) in [
+        ("starknet_0_14_4", changed(new, |_| ()), cases.iter().collect::<Vec<_>>()),
+        ("primes", changed(new, primes), cases.iter().collect()),
+        ("starknet_0_13_3_by_gas", changed(old, by_gas), cases.iter().filter(in_old).collect()),
+    ] {
         println!("rules {name}");
         print_rules(&rules);
         println!("block 1234 1700003599 0x5e9");
         println!("cases {}", cases.len());
-        for case in &cases {
+        for case in cases {
             print_case(case, &rules, &block);
         }
+    }
+    println!("versions {}", VERSIONS.len());
+    for (name, version) in VERSIONS {
+        println!("rules {name}");
+        print_rules(VersionedConstants::get(&version).unwrap());
     }
 }

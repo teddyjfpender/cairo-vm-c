@@ -362,7 +362,7 @@ static CvmError meta_tx(Frame *f, const Request *r, Answer *a)
     info.signature_count = m.signature_count;
     cvm_unanswered(&info.hash);
     TRY(cvm_answer(w,"host.meta_tx",host->meta_tx(host->context,&m,&info),0));
-    if (cvm_tx_fault(&info,1) || info.version.limb[0])
+    if (cvm_tx_fault(&info) || info.version.limb[0])
         return cvm_blame(w,"host.meta_tx",CVM_WHY_HOST_FAIL);
     t.kind = CVM_EXTERNAL;
     t.contract = m.contract;
@@ -396,15 +396,17 @@ static CvmBlockInfo shown_block(const Frame *f)
 static CvmError execution_info(Frame *f, Answer *a)
 {
     CvmBlockInfo block;
+    CvmTxInfo tx;
     Segment *s;
     size_t n;
     if (!f->info) {
-        n = cvm_info_size(f->tx,f->w->limits.cells);
+        tx = cvm_tx_shown(f->tx,f->shown);
+        n = cvm_info_size(&tx,f->w->limits.cells);
         if (!n) return cvm_stop(f->w,CVM_WHY_LIMIT,CVM_LIMIT);
         TRY(segment(f,n,&f->info));
         s = f->vm->segments+f->info;
         block = shown_block(f);
-        cvm_info_write(s->data,(long)f->info,&block,f->tx,f->w->calls+f->call);
+        cvm_info_write(s->data,(long)f->info,&block,&tx,f->w->calls+f->call);
         s->used = s->cap = n;
         f->machine->touch.whole[f->info] = 1;
     }
@@ -418,6 +420,9 @@ static CvmError given(Frame *f)
     if (!f->w->request->block && (f->sys == CVM_SYS_GET_EXECUTION_INFO ||
                                   f->sys == CVM_SYS_GET_BLOCK_HASH))
         return cvm_blame(f->w,"block",CVM_WHY_NO_BLOCK);
+    /* Only the first block of a chain has the number zero. */
+    if (f->sys == CVM_SYS_GET_BLOCK_HASH && !f->w->request->block->number)
+        return cvm_blame(f->w,"block.number",CVM_WHY_NO_BLOCK);
     if (!f->tx && (f->sys == CVM_SYS_GET_EXECUTION_INFO || f->sys == CVM_SYS_META_TX_V0))
         return cvm_blame(f->w,"tx",CVM_WHY_NO_TX);
     return CVM_OK;
@@ -716,7 +721,7 @@ CvmError cvm_answer_syscall(void *frame, Cvm *v, CvmAddr at)
         return cvm_stop(w,CVM_WHY_SYSCALL,CVM_HINT);
     }
     price = rules->syscalls[f->sys];
-    if (price.item == CVM_NO_PRICE) price.item = 0;
+    if (price.item == CVM_FREE) price.item = 0;
     usage = &w->counts[f->call].syscalls[f->sys];
     if (f->sys != CVM_SYS_KECCAK) ++usage->count;
     p = table[f->sys].layout;

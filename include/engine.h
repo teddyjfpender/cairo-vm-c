@@ -67,9 +67,11 @@ typedef enum {
     CVM_SYS_COUNT               /* grows with minor versions: for loops only */
 } CvmSys;
 
-/* Says that a protocol version has no such syscall or builtin: a contract that
- * wants it ends with CVM_UNSUPPORTED. As the price of an item: items are free. */
-#define CVM_NO_PRICE (~0UL)
+/* Two prices that are no number. A plain zero is refused, because it looks like
+ * a price that was forgotten. */
+#define CVM_NO_PRICE (~0UL)     /* this protocol version has no such syscall or
+                                 *   builtin: CVM_UNSUPPORTED if one is wanted */
+#define CVM_FREE (~0UL-1)       /* a builtin or an item that costs nothing */
 
 /* Full gas price of a syscall: base + item * items. Four syscalls have items:
  * the arguments of Deploy and MetaTxV0, the payload of SendMessageToL1 and the
@@ -84,7 +86,8 @@ typedef struct {
 enum { CVM_ALLOWED = 1, CVM_FORBIDDEN = 2 };
 
 /* One constant table per protocol version. examples/starknet_0_14_4.h is one.
- * No field may be zero, so a forgotten one is always refused. */
+ * No field may be zero, so a forgotten one is always refused. A price is at most
+ * 2^32-1. */
 typedef struct {
     const CvmPrice *syscalls;   /* indexed by CvmSys */
     size_t syscall_count;       /* CVM_SYS_COUNT */
@@ -105,7 +108,8 @@ typedef struct {
 
 /* ---- Block and transaction, as contracts see them ---------------------- */
 
-/* Zero is a possible value of each field: check that you have set them all. */
+/* Zero is a possible value of each field: check that you have set them all.
+ * Only a contract that asks for a block hash cannot be run with number zero. */
 typedef struct { CvmWord number, timestamp; Felt sequencer; } CvmBlockInfo;
 typedef struct { Felt resource, max_amount, max_price; } CvmBound;
 
@@ -144,12 +148,17 @@ enum {
 
 enum { CVM_BY_GAS = 1, CVM_BY_STEPS = 2 };
 
+/* What Starknet shows a few old account classes instead, if the transaction
+ * has version 3. Every other class sees it as it is. The constants of a protocol
+ * version list the classes, and the highest tip with which version 1 is shown. */
+#define CVM_SHOW_VERSION_1 1UL  /* version 1. The rest stays, also the bounds */
+#define CVM_SHOW_TWO_BOUNDS 2UL /* the first two bounds, without L1 data gas */
+
 /* How to run a class. */
 typedef struct {
     const CvmClass *image;      /* of the same engine */
     CvmWord metering;           /* CVM_BY_GAS or CVM_BY_STEPS */
-    const CvmTxInfo *tx;        /* what only this class is shown, of any version.
-                                 *   NULL: what every class is shown */
+    CvmWord shown;              /* CVM_SHOW_ flags. 0: like most classes */
 } CvmCode;
 
 typedef struct {
@@ -208,8 +217,8 @@ typedef struct {
                    Felt *value);
     /* Class of a contract. Write zero if nothing is deployed there. */
     int (*class_hash)(void *context, const Felt *contract, Felt *class_hash);
-    /* Compiled class, or NONE if it was never declared. The image and tx
-     * must stay valid until cvm_worker_call returns. */
+    /* Compiled class, or NONE if it was never declared. The image must stay
+     * valid until cvm_worker_call returns. */
     int (*class_code)(void *context, const Felt *class_hash, CvmCode *code);
     /* Hash of an old block. The lag was checked. */
     int (*block_hash)(void *context, CvmWord number, Felt *hash);
@@ -242,7 +251,8 @@ typedef struct {
     Felt class_hash;            /* its hash, for the receipt only */
     CvmWord mode;               /* CVM_EXECUTE, or CVM_VALIDATE for an account */
     CvmWord kind;               /* CVM_EXTERNAL and so on */
-    Felt selector, caller;      /* zero is a selector and a caller like others */
+    Felt selector;              /* zero: no verdict. A constructor needs none */
+    Felt caller;                /* zero is a caller like others */
     Felt contract;              /* its address, never zero */
     const Felt *args;
     size_t count;
@@ -289,10 +299,12 @@ typedef enum {
     CVM_WHY_SEED,               /* random point needed, but seed is zero */
     CVM_WHY_RETURN,             /* the program ended in an unknown shape */
     CVM_WHY_PRICE,              /* the program read a price that is not there */
-    CVM_WHY_NO_BLOCK,           /* a contract asked and request.block is NULL */
+    CVM_WHY_NO_BLOCK,           /* a contract asked and request.block is NULL, or
+                                 *   its number is zero and it asked for a hash */
     CVM_WHY_NO_TX,              /* the same for request.tx */
     CVM_WHY_NO_GAS,             /* request.gas is zero */
     CVM_WHY_NO_STEPS,           /* request.steps is zero, but it was needed */
+    CVM_WHY_NO_SELECTOR,        /* request.selector is zero */
     /* CVM_HOST_FAILED */
     CVM_WHY_HOST_FAIL,          /* a callback failed, gave a bad answer or none */
     /* CVM_BAD_REQUEST */

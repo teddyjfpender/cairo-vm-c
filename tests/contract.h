@@ -73,7 +73,7 @@ typedef struct {
     CvmWorker *worker;
     CvmClass *classes[PLACES];  /* class i has hash 100+i */
     CvmWord metering[PLACES];
-    const CvmTxInfo *tx[PLACES];
+    CvmWord shown[PLACES];      /* CVM_SHOW_ flags of the class */
     int placed[PLACES];         /* class of the contract at address 1+i, or -1 */
     CvmCallbacks host;
     CvmBlockInfo block;         /* the call has these two, tests change them */

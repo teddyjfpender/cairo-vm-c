@@ -320,6 +320,12 @@ static CvmError run(Frame *f, const CvmClass *image, const CvmEntry *e, CvmWord 
         if (!err) c->own.holes = holes;
     } else c->own.holes = CVM_NOT_COUNTED;
     late = show_witness(f,err);
+    /* A program that made up a price is not one to judge, whatever stopped it. */
+    if (err && w->status == CVM_ENDED && cvm_price_invented(f)) {
+        memset(&w->failure,0,sizeof w->failure);
+        w->status = CVM_RETURNED;
+        (void)cvm_stop(w,CVM_WHY_PRICE,err);
+    }
     if (err && !w->failure.depth) {
         w->failure.call = f->call;
         w->failure.depth = c->depth;
@@ -387,6 +393,10 @@ CvmError cvm_invoke(CvmWorker *w, const Frame *parent, const Target *t, size_t *
     c->status = CVM_RETURNED;
     if (!e && t->kind == CVM_CONSTRUCTOR) return CVM_OK;
     /* Zero may be true or forgotten. Both are safe on the other VM. */
+    if (!parent && t->kind != CVM_CONSTRUCTOR && cvm_zero(&t->selector)) {
+        c->status = CVM_UNSUPPORTED;
+        return cvm_blame(w,"selector",CVM_WHY_NO_SELECTOR);
+    }
     if (c->metering == CVM_BY_STEPS ? !w->request->steps : !w->request->gas) {
         c->status = CVM_UNSUPPORTED;
         return c->metering == CVM_BY_STEPS ? cvm_blame(w,"steps",CVM_WHY_NO_STEPS) :
@@ -399,12 +409,8 @@ CvmError cvm_invoke(CvmWorker *w, const Frame *parent, const Target *t, size_t *
         f.w = w;
         f.call = *index;
         f.sys = -1;
-        f.tx_forced = parent && parent->tx_forced;
-        f.tx = parent && parent->tx_forced ? parent->tx : code->tx ? code->tx : w->request->tx;
-        if (t->tx) {
-            f.tx = t->tx;
-            f.tx_forced = 1;
-        }
+        f.tx = t->tx ? t->tx : parent ? parent->tx : w->request->tx;
+        f.shown = code->shown;
         err = run(&f,code->image,e,gas);
     }
     if (err) return err;

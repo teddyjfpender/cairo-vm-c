@@ -121,9 +121,9 @@ files, and each proof must reject its own.
 
 | Proof | Quantification and observation |
 | --- | --- |
-| `prices` | Any rules and any syscall table. If `cvm_rules_fault` accepts them, nothing in them is zero, and each of the seven cells that `cvm_prices_write` leaves holds the price of that name, or nothing for `CVM_NO_PRICE`. |
+| `prices` | Any rules and any syscall table. If `cvm_rules_fault` accepts them, nothing in them is zero, and each of the seven cells that `cvm_prices_write` leaves holds the price of that name, zero for `CVM_FREE` or nothing for `CVM_NO_PRICE`. |
 | `verdict` | Any one instruction, any registers, two stack cells of any content, any prices, and any error of the CPU loop. If an operand, the program counter or a Blake pointer is at a price that is not there, `execute` stops with `CVM_UNSUPPORTED` and `CVM_WHY_PRICE`, never with `CVM_ENDED`. Both outcomes are reached. |
-| `forms` | Any transaction with lists of up to 2 entries. If `cvm_tx_fault` accepts it, it has the old or the new form, and nothing in it stays hidden from the contract. |
+| `forms` | Any transaction with lists of up to 2 entries, bounds up to 3, and any `CvmCode.shown`. If `cvm_tx_fault` accepts it, it has the old or the new form, and nothing in it stays hidden from the contract. The flags change no old transaction, and in a new one only the version and the number of bounds. |
 | `shown` | Any block, call and transaction with lists of up to 2 entries, in both forms. `cvm_info_write` fills exactly the cells that `cvm_info_size` planned, in memory of exactly that size, and each pointer pair leads to its own list. |
 | `sizes` | Lists of any length. The planned size is right or refused, never wrapped. |
 

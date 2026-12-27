@@ -37,9 +37,21 @@ mod Given {
         shown()
     }
 
+    /// Without data: what this contract is shown. With a contract and a selector,
+    /// what that one returns. With a class, a selector and a third word, what the
+    /// class returns.
     #[external(v0)]
     fn __execute__(ref self: ContractState, data: Array<felt252>) -> Array<felt252> {
-        shown()
+        let none = array![].span();
+        let mut back = if data.len() == 2 {
+            call_contract_syscall((*data[0]).try_into().unwrap(), *data[1], none)
+        } else if data.len() == 3 {
+            library_call_syscall((*data[0]).try_into().unwrap(), *data[1], none)
+        } else {
+            return shown();
+        }
+            .unwrap_syscall();
+        Serde::deserialize(ref back).unwrap()
     }
 
     /// An L1 handler returns nothing, so this one panics with what it saw.
@@ -54,8 +66,10 @@ mod Given {
     }
 
     #[external(v0)]
-    fn call(self: @ContractState, to: ContractAddress, selector: felt252) -> Span<felt252> {
-        call_contract_syscall(to, selector, array![].span()).unwrap_syscall()
+    fn call(
+        self: @ContractState, to: ContractAddress, selector: felt252, arguments: Span<felt252>,
+    ) -> Span<felt252> {
+        call_contract_syscall(to, selector, arguments).unwrap_syscall()
     }
 
     #[external(v0)]
@@ -63,13 +77,15 @@ mod Given {
         library_call_syscall(class, selector, array![].span()).unwrap_syscall()
     }
 
-    /// Runs __execute__ of a contract as a version 0 transaction with this
-    /// signature.
+    /// Runs __execute__ of a contract as a version 0 transaction with this data
+    /// and signature.
     #[external(v0)]
     fn meta(
-        ref self: ContractState, to: ContractAddress, signature: Span<felt252>,
+        ref self: ContractState, to: ContractAddress, data: Span<felt252>, signature: Span<felt252>,
     ) -> Span<felt252> {
-        meta_tx_v0_syscall(to, selector!("__execute__"), array![0].span(), signature)
+        let mut arguments = array![];
+        data.serialize(ref arguments);
+        meta_tx_v0_syscall(to, selector!("__execute__"), arguments.span(), signature)
             .unwrap_syscall()
     }
 

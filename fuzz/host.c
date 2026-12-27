@@ -20,7 +20,7 @@ typedef struct {
 static CvmRules rules;
 static CvmPrice table[CVM_SYS_COUNT];
 static CvmBlockInfo block;
-static CvmTxInfo tx, special;
+static CvmTxInfo tx;
 static CvmBound bounds[4];
 static Felt felts[8];
 static Script script, callee;
@@ -31,7 +31,7 @@ static unsigned calm;           /* of 256 numbers, this many stay as they are */
 static CvmWord near(Input *in, CvmWord usual)
 {
     static const CvmWord values[] = {
-        0, 1, 2, 3, 256, 257, 9999, 10000, 0xffffffffUL, 0x100000000UL, CVM_NO_PRICE-1, CVM_NO_PRICE};
+        0, 1, 2, 3, 256, 257, 9999, 10000, 0xffffffffUL, 0x100000000UL, CVM_FREE, CVM_NO_PRICE};
     unsigned k;
     k = byte(in);
     if (k < calm) return usual;
@@ -41,6 +41,8 @@ static CvmWord near(Input *in, CvmWord usual)
 }
 
 static int number_ok(CvmWord x, CvmWord most) { return x && x <= most; }
+
+static int price_ok(CvmWord x) { return x == CVM_FREE || number_ok(x,0xffffffffUL); }
 
 static int items(size_t sys)
 {
@@ -64,16 +66,17 @@ static int choose_rules(Input *in)
     if (byte(in) == 255) { rules.syscalls = NULL; ok = 0; }
     if (byte(in) == 255) { rules.syscall_count = below(in,CVM_SYS_COUNT); ok = 0; }
 #define NUMBER(x,most) rules.x = near(in,rules.x); ok &= number_ok(rules.x,most)
+#define PRICE(x) rules.x = near(in,rules.x); ok &= rules.x == CVM_NO_PRICE || price_ok(rules.x)
     NUMBER(syscall_prepaid,narrow);
     NUMBER(entry,narrow);
     NUMBER(steps_call_gas,~0UL);
-    NUMBER(builtins.pedersen,~0UL);
-    NUMBER(builtins.bitwise,~0UL);
-    NUMBER(builtins.ec_op,~0UL);
-    NUMBER(builtins.poseidon,~0UL);
-    NUMBER(builtins.add_mod,~0UL);
-    NUMBER(builtins.mul_mod,~0UL);
-    NUMBER(builtins.blake,~0UL);
+    PRICE(builtins.pedersen);
+    PRICE(builtins.bitwise);
+    PRICE(builtins.ec_op);
+    PRICE(builtins.poseidon);
+    PRICE(builtins.add_mod);
+    PRICE(builtins.mul_mod);
+    PRICE(builtins.blake);
     NUMBER(max_depth,256);
     NUMBER(max_event_keys,~0UL);
     NUMBER(max_event_data,~0UL);
@@ -85,6 +88,7 @@ static int choose_rules(Input *in)
     NUMBER(validate_deploy,2);
     NUMBER(any_l1_address,2);
 #undef NUMBER
+#undef PRICE
     for (i = 0; i < CVM_SYS_COUNT; ++i) {
         if (byte(in) < calm) continue;
         if (byte(in) & 1) table[i].base = CVM_NO_PRICE;
@@ -95,8 +99,7 @@ static int choose_rules(Input *in)
     for (i = 0; i < CVM_SYS_COUNT; ++i) {
         ok &= table[i].base == CVM_NO_PRICE ||
             (table[i].base >= rules.syscall_prepaid && table[i].base <= narrow);
-        ok &= items(i) ? table[i].item == CVM_NO_PRICE || number_ok(table[i].item,narrow) :
-            !table[i].item;
+        ok &= items(i) ? price_ok(table[i].item) : !table[i].item;
     }
     return ok;
 }
@@ -129,8 +132,8 @@ static int zero(const Felt *x)
     return !(x->limb[0] | x->limb[1] | x->limb[2] | x->limb[3]);
 }
 
-/* "Transactions" there. any: a version of a form that is not its own. */
-static int choose_tx(Input *in, CvmTxInfo *t, int any)
+/* "Transactions" there. */
+static int choose_tx(Input *in, CvmTxInfo *t)
 {
     CvmWord v;
     size_t i;
@@ -146,7 +149,7 @@ static int choose_tx(Input *in, CvmTxInfo *t, int any)
     ok = v <= 3 && !t->version.limb[1] && t->version.limb[2] <= 1 && !t->version.limb[3];
     form = byte(in);
     form = form < 230 ? v == 3 : form & 1;      /* one with bounds? */
-    ok &= any || form == (v == 3);
+    ok &= form == (v == 3);
     t->account = field(in,31,&ok);
     if (!form || byte(in) > 230) t->max_fee = field(in,32,&ok);
     t->signature = list(in,&t->signature_count,&ok);
@@ -191,7 +194,7 @@ static int charge(Plan *p, int sys, size_t n)
         return 0;
     }
     p->gas += table[sys].base-rules.syscall_prepaid;
-    if (items((size_t)sys) && table[sys].item != CVM_NO_PRICE) p->gas += n*table[sys].item;
+    if (items((size_t)sys) && table[sys].item != CVM_FREE) p->gas += n*table[sys].item;
     return 1;
 }
 
@@ -215,8 +218,7 @@ static CvmWord price(unsigned i)
 
 /* The contract and, at the same time, what must come of it. A block without
  * a time stands for no block. */
-static void choose_contract(Input *in, Plan *p, int validate, int special_ok, const CvmTxInfo *own,
-                            const CvmTxInfo *other)
+static void choose_contract(Input *in, Plan *p, int validate, int flags_ok, const CvmTxInfo *own)
 {
     CvmWord n, keys, data;
     unsigned i, count, k;
@@ -239,6 +241,7 @@ static void choose_contract(Input *in, Plan *p, int validate, int special_ok, co
         answer(&script,3,fails ? 2 : 1);
         if (!charge(p,CVM_SYS_GET_BLOCK_HASH,0)) break;
         if (!block.timestamp) stop(p,CVM_UNSUPPORTED,CVM_WHY_NO_BLOCK);
+        else if (!block.number) stop(p,CVM_UNSUPPORTED,CVM_WHY_NO_BLOCK);
         else if (fails && validate) stop(p,CVM_ENDED,CVM_WHY_VALIDATE);
         break;
     case 3:                                     /* store a builtin price */
@@ -251,7 +254,8 @@ static void choose_contract(Input *in, Plan *p, int validate, int special_ok, co
         store_at(&script,script.cursor++);
         answer(&script,5,0);
         if (price(k) == CVM_NO_PRICE) stop(p,CVM_UNSUPPORTED,CVM_WHY_PRICE);
-        if (charge(p,CVM_SYS_STORAGE_WRITE,0)) p->stored[p->stores++] = price(k);
+        if (charge(p,CVM_SYS_STORAGE_WRITE,0))
+            p->stored[p->stores++] = price(k) == CVM_FREE ? 0 : price(k);
         break;
     case 4:
         keys = below(in,4);
@@ -267,11 +271,13 @@ static void choose_contract(Input *in, Plan *p, int validate, int special_ok, co
         break;
     case 5:
         n = below(in,4);
+        fails = byte(in) & 1;                   /* the first felt that is no address */
         ask(&script,"SendMessageToL1");
-        word(&script,9);
+        put(&script,fails ? hex("0x10000000000000000000000000000000000000000") : num(9));
         args(&script,2,2+n);
         answer(&script,5,0);
-        (void)charge(p,CVM_SYS_SEND_MESSAGE_TO_L1,n);
+        if (charge(p,CVM_SYS_SEND_MESSAGE_TO_L1,n) && fails &&
+            rules.any_l1_address == CVM_FORBIDDEN) stop(p,CVM_ENDED,CVM_WHY_ARGUMENT);
         break;
     case 6:
         ask(&script,"GetClassHashAt");
@@ -288,10 +294,10 @@ static void choose_contract(Input *in, Plan *p, int validate, int special_ok, co
         answer(&script,6,2);
         if (!charge(p,CVM_SYS_CALL_CONTRACT,0)) break;
         if (rules.max_depth < 2) stop(p,CVM_ENDED,CVM_WHY_DEPTH);
-        else if (!validate && !special_ok) stop(p,CVM_HOST_FAILED,CVM_WHY_HOST_FAIL);
+        else if (!validate && !flags_ok) stop(p,CVM_HOST_FAILED,CVM_WHY_HOST_FAIL);
         else {
             p->gas += rules.entry;
-            ask_info(p,validate ? own : other);
+            ask_info(p,own);
         }
     }
     leave(&script,0,ARGS,0,0);
@@ -352,7 +358,8 @@ int LLVMFuzzerTestOneInput(const unsigned char *data, size_t size)
     World *w;
     size_t i;
     unsigned k;
-    int tx_ok, special_ok, validate, no_gas;
+    int tx_ok, validate, no_gas, nameless;
+    CvmWord flags_seen;
     if (!worlds[0].worker && getenv("FUZZ_STATS")) atexit(report);
     if (!worlds[0].worker) for (i = 0; i < 3; ++i) {
         memset(&l,0,sizeof l);
@@ -390,19 +397,19 @@ int LLVMFuzzerTestOneInput(const unsigned char *data, size_t size)
     } else q.block = NULL;
     q.tx = NULL;
     if (byte(&in) < 200) {
-        tx_ok = choose_tx(&in,&tx,0);
+        tx_ok = choose_tx(&in,&tx);
         plan.request &= tx_ok;
         q.tx = &tx;
     }
-    special_ok = 1;
     k = byte(&in);
-    if (k > 150) special_ok = choose_tx(&in,&special,1);
+    flags_seen = k > 150 ? k%5 : 0;             /* 4 is no flag */
+    nameless = byte(&in) > 240;                 /* no selector */
     no_gas = byte(&in) > 240;
     q.gas = no_gas ? 0 : 1UL << 60;
-    choose_contract(&in,&plan,validate,special_ok,q.tx,k > 150 ? &special : q.tx);
-    if (no_gas) {
+    choose_contract(&in,&plan,validate,flags_seen < 4,q.tx);
+    if (no_gas || nameless) {
         plan.status = CVM_UNSUPPORTED;
-        plan.why = CVM_WHY_NO_GAS;
+        plan.why = nameless ? CVM_WHY_NO_SELECTOR : CVM_WHY_NO_GAS;
         plan.infos = 0;
     }
     if (!plan.rules || !plan.request) {
@@ -415,11 +422,11 @@ int LLVMFuzzerTestOneInput(const unsigned char *data, size_t size)
         w = worlds+i;
         q.host = &w->host;
         w->call = q;
-        w->tx[1] = k > 150 ? &special : NULL;
+        w->shown[1] = flags_seen;
         callee = script;
         place(w,0,&script);
         place(w,1,&callee);
-        run(w,0,num(1));
+        run(w,0,num(nameless ? 0 : 1));
         check(w,&plan,names[i]);
         cvm_class_destroy(w->classes[0]);
         cvm_class_destroy(w->classes[1]);

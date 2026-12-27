@@ -78,7 +78,7 @@ int main(void)
     for (i = 0; i < k; ++i) {
         CHECK(scanf("%lu",&entries[i].pc) == 1 && entries[i].pc < n);
         entries[i].kind = CVM_EXTERNAL;
-        entries[i].selector = num(i);
+        entries[i].selector = num(i+1);
     }
     CHECK(!cvm_engine_create(CVM_ABI_VERSION,0,&engine));
     CHECK(!cvm_class_compile(engine,words,n,ops,h,entries,k,&image));
@@ -92,6 +92,7 @@ int main(void)
     call.class_hash = num(100);
     call.mode = CVM_EXECUTE;
     call.kind = CVM_EXTERNAL;
+    call.selector = num(1);
     call.contract = num(1);
     for (i = 0; i < 16; ++i) args[i] = num(i);
     call.args = args;

@@ -12,8 +12,9 @@ ENSURE(every_known_header_has_all_fields,CVM_ABI_VERSION == 0x20000UL);
 
 #define NARROW 0xffffffffUL     /* keeps the gas sums of gas.h in range */
 #define ANY (~0UL)
+#define PRICE 0                 /* no number, see price_valid */
 #define RULE(x,most) {offsetof(CvmRules,x), most, "rules." #x}
-#define BUILTIN(x) {offsetof(CvmRules,builtins)+offsetof(CvmBuiltinPrices,x), ANY, \
+#define BUILTIN(x) {offsetof(CvmRules,builtins)+offsetof(CvmBuiltinPrices,x), PRICE, \
                     "rules.builtins." #x}
 
 /* Every number in CvmRules is at least 1 and at most this. */
@@ -35,6 +36,12 @@ static CvmWord rule(const CvmRules *r, size_t i)
     return *(const CvmWord *)(const void *)((const char *)r+fields[i].at);
 }
 
+/* Zero is no price: nobody can tell it from a forgotten one. */
+static int price_valid(CvmWord price)
+{
+    return price == CVM_FREE || (price && price <= NARROW);
+}
+
 /* CvmBuiltinPrices has the order in which compiled code finds the prices. */
 static CvmWord price_at(const CvmRules *r, size_t i)
 {
@@ -44,20 +51,24 @@ static CvmWord price_at(const CvmRules *r, size_t i)
 const char *cvm_rules_fault(const CvmRules *r, size_t *sys)
 {
     const CvmPrice *p;
+    CvmWord x;
     size_t i;
     *sys = CVM_SYS_COUNT;
     if (!r) return "rules";
     if (!r->syscalls) return "rules.syscalls";
     if (r->syscall_count != CVM_SYS_COUNT) return "rules.syscall_count";
-    for (i = 0; i < sizeof fields/sizeof *fields; ++i)
-        if (!rule(r,i) || rule(r,i) > fields[i].most) return fields[i].name;
+    for (i = 0; i < sizeof fields/sizeof *fields; ++i) {
+        x = rule(r,i);
+        if (fields[i].most == PRICE ? !price_valid(x) && x != CVM_NO_PRICE :
+            !x || x > fields[i].most) return fields[i].name;
+    }
     for (i = 0; i < CVM_SYS_COUNT; ++i) {
         p = r->syscalls+i;
         *sys = i;
         if (p->base != CVM_NO_PRICE && (p->base > NARROW || p->base < r->syscall_prepaid))
             return "rules.syscalls[].base";
-        if (cvm_syscall_items(i) ? !p->item || (p->item > NARROW && p->item != CVM_NO_PRICE) :
-            p->item != 0) return "rules.syscalls[].item";
+        if (cvm_syscall_items(i) ? !price_valid(p->item) : p->item != 0)
+            return "rules.syscalls[].item";
     }
     *sys = CVM_SYS_COUNT;
     return NULL;
@@ -67,7 +78,7 @@ const char *cvm_code_fault(const CvmCode *code, const CvmEngine *e)
 {
     if (!code->image || code->image->engine != e) return "code.image";
     if (code->metering != CVM_BY_GAS && code->metering != CVM_BY_STEPS) return "code.metering";
-    return code->tx ? cvm_tx_fault(code->tx,0) : NULL;
+    return code->shown & ~(CVM_SHOW_VERSION_1 | CVM_SHOW_TWO_BOUNDS) ? "code.shown" : NULL;
 }
 
 const char *cvm_request_fault(const CvmRequest *r, const CvmEngine *e)
@@ -87,19 +98,21 @@ const char *cvm_request_fault(const CvmRequest *r, const CvmEngine *e)
     for (i = 0; i < r->count; ++i) if (!felt_valid(r->args+i)) return "args";
     if (r->block && !felt_valid(&r->block->sequencer)) return "block.sequencer";
     if (r->flags & ~CVM_COUNT_HOLES) return "flags";
-    return r->tx ? cvm_tx_fault(r->tx,1) : NULL;
+    return r->tx ? cvm_tx_fault(r->tx) : NULL;
 }
 
 /* ---- Builtin prices ----------------------------------------------------- */
 
 void cvm_prices_write(CvmValue *cells, const CvmRules *r)
 {
+    CvmWord price;
     size_t i;
     for (i = 0; i < CVM_PRICES; ++i) {
-        if (price_at(r,i) == CVM_NO_PRICE) continue;
+        price = price_at(r,i);
+        if (price == CVM_NO_PRICE) continue;
         memset(&cells[i].as,0,sizeof cells[i].as);
         cells[i].kind = CVM_FELT;
-        cells[i].as.f.limb[0] = price_at(r,i);
+        if (price != CVM_FREE) cells[i].as.f.limb[0] = price;
     }
 }
 

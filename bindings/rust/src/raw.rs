@@ -48,6 +48,23 @@ macro_rules! may_be_zero {
     };
 }
 
+/// Does not compile if one of these structs has a `Default`: two impls would fit
+/// the last line then. With one, `..Default::default()` could hide a field that
+/// the caller forgot.
+macro_rules! must_be_filled {
+    ($($name:ident,)*) => {
+        $(const _: fn() = || {
+            struct HasDefault;
+            trait Fits<T> {
+                fn check() {}
+            }
+            impl<T> Fits<()> for T {}
+            impl<T: Default> Fits<HasDefault> for T {}
+            <$name as Fits<_>>::check()
+        };)*
+    };
+}
+
 macro_rules! constants {
     ($($name:ident: $ty:ty = $value:expr,)*) => {
         $(pub const $name: $ty = $value;)*
@@ -179,7 +196,7 @@ structs! {
     pub struct CvmCode {
         image: *const CvmClass,
         metering: u64,
-        tx: *const CvmTxInfo,
+        shown: u64,
     }
     pub struct CvmDeploy {
         deployer: Felt,
@@ -418,11 +435,17 @@ may_be_zero! {
     CvmUsage, CvmResources, CvmFailure, CvmReceipt,
 }
 
+must_be_filled! {
+    CvmEntry, CvmPrice, CvmBuiltinPrices, CvmRules, CvmBlockInfo, CvmBound, CvmTxInfo, CvmCode,
+    CvmRequest,
+}
+
 constants! {
     CVM_ABI_VERSION: u64 = 0x20000,
     CVM_ENTRY_BUILTINS: usize = 12,
     CVM_ENGINE_TABLES: u64 = 1,
     CVM_NO_PRICE: u64 = u64::MAX,
+    CVM_FREE: u64 = u64::MAX - 1,
     CVM_ALLOWED: u64 = 1,
     CVM_FORBIDDEN: u64 = 2,
     CVM_EXECUTE: u64 = 1,
@@ -534,6 +557,8 @@ constants! {
     CVM_HOST_FAIL: c_int = 3,
     CVM_BY_GAS: u64 = 1,
     CVM_BY_STEPS: u64 = 2,
+    CVM_SHOW_VERSION_1: u64 = 1,
+    CVM_SHOW_TWO_BOUNDS: u64 = 2,
     CVM_SECP256K1: c_int = 0,
     CVM_SECP256R1: c_int = 1,
     CVM_SECP_NEW: c_int = 0,
@@ -569,10 +594,11 @@ constants! {
     CVM_WHY_NO_TX: CvmReason = 20,
     CVM_WHY_NO_GAS: CvmReason = 21,
     CVM_WHY_NO_STEPS: CvmReason = 22,
-    CVM_WHY_HOST_FAIL: CvmReason = 23,
-    CVM_WHY_REQUEST: CvmReason = 24,
-    CVM_WHY_RULES: CvmReason = 25,
-    CVM_WHY_BUSY: CvmReason = 26,
+    CVM_WHY_NO_SELECTOR: CvmReason = 23,
+    CVM_WHY_HOST_FAIL: CvmReason = 24,
+    CVM_WHY_REQUEST: CvmReason = 25,
+    CVM_WHY_RULES: CvmReason = 26,
+    CVM_WHY_BUSY: CvmReason = 27,
     CVM_ACCESS_READ: u64 = 0,
     CVM_ACCESS_WRITE: u64 = 1,
     CVM_ACCESS_CLASS_HASH: u64 = 2,

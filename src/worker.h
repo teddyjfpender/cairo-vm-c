@@ -8,6 +8,9 @@
 #include "slot.h"
 #include "touch.h"
 
+/* Fails to compile if the condition is false. */
+#define ENSURE(name,condition) typedef char name[(condition) ? 1 : -1]
+
 /* Deepest call that rules may allow: calls recurse on the C stack. */
 #define CVM_DEPTHS 256
 /* Builtins that a contract can have at once. */
@@ -84,8 +87,8 @@ typedef struct {
     Cvm *vm;
     Machine *machine;
     size_t call;                /* index of the record */
-    const CvmTxInfo *tx;
-    int tx_forced;              /* inside MetaTxV0 */
+    const CvmTxInfo *tx;        /* of the request, or of the MetaTxV0 around it */
+    CvmWord shown;              /* CvmCode.shown of the class */
     CvmAddr system;             /* where the next packet starts */
     size_t done, base, seen;    /* steps: this run, earlier runs, accounted */
     size_t info, sha[2], secp;  /* segments, zero until needed */
@@ -103,7 +106,7 @@ typedef struct {
     const Felt *args;           /* in w->words */
     size_t count;
     CvmWord gas;
-    const CvmTxInfo *tx;        /* NULL: the one of the class or request */
+    const CvmTxInfo *tx;        /* NULL: the one of the caller or request */
     const CvmCode *code;        /* NULL: ask for class_hash */
 } Target;
 
@@ -131,9 +134,10 @@ int cvm_price_invented(const Frame *f);
 int cvm_price_missed(const Frame *f, const CvmHints *h);
 
 /* ---- info.c ---- */
-/* The field for which a transaction cannot be shown, or NULL. exact: its shape
- * must also fit its version, which is not so for what one class is shown. */
-const char *cvm_tx_fault(const CvmTxInfo *tx, int exact);
+/* The field for which a transaction cannot be shown, or NULL. */
+const char *cvm_tx_fault(const CvmTxInfo *tx);
+/* What a class with these CVM_SHOW_ flags sees of it. */
+CvmTxInfo cvm_tx_shown(const CvmTxInfo *tx, CvmWord shown);
 /* Cells for block, transaction and call, or 0 if they are more than limit. */
 size_t cvm_info_size(const CvmTxInfo *tx, size_t limit);
 void cvm_info_write(CvmValue *cells, long seg, const CvmBlockInfo *block,

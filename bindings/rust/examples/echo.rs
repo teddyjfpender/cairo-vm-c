@@ -45,7 +45,7 @@ fn no_syscalls() -> [CvmPrice; CVM_SYS_COUNT] {
         CVM_SYS_META_TX_V0,
         CVM_SYS_SEND_MESSAGE_TO_L1,
     ] {
-        prices[sys].item = CVM_NO_PRICE;
+        prices[sys].item = CVM_FREE;
     }
     prices
 }
@@ -98,7 +98,7 @@ fn main() {
             code: CvmCode {
                 image: class,
                 metering: CVM_BY_GAS,
-                tx: ptr::null(),
+                shown: 0, // like most classes
             },
             class_hash: word(100),
             mode: CVM_EXECUTE,

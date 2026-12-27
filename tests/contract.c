@@ -177,7 +177,7 @@ static int ask_class_code(void *data, const Felt *hash, CvmCode *code)
     if (i < 0 || !w->classes[i]) return CVM_HOST_NONE;
     code->image = w->classes[i];
     code->metering = w->metering[i];
-    code->tx = w->tx[i];
+    code->shown = w->shown[i];
     return CVM_HOST_OK;
 }
 
@@ -233,9 +233,11 @@ static int ask_secp(void *data, const CvmSecp *q, CvmSecpPoint *out)
 }
 
 /* What a call should be shown as its transaction: that of the MetaTxV0 around
- * it, else that of its class, else that of the request. */
+ * it, else that of the request. A few old account classes see version 3 as
+ * version 1, or without the third bound. NULL if there is none. */
 static const CvmTxInfo *tx_of(const World *w, size_t call)
 {
+    static CvmTxInfo tx;
     const CvmCall *c;
     size_t i, k, at;
     for (at = call; at != CVM_NO_CALL; at = c->parent) {
@@ -245,8 +247,13 @@ static const CvmTxInfo *tx_of(const World *w, size_t call)
             k += cvm_call_at(w->worker,i)->via == CVM_SYS_META_TX_V0;
         return w->meta+k;
     }
+    if (!w->call.tx) return NULL;
+    tx = *w->call.tx;
     k = cvm_call_at(w->worker,call)->class_hash.limb[0]-100;
-    return k < PLACES && w->tx[k] ? w->tx[k] : w->call.tx;
+    if (k >= PLACES || tx.version.limb[0] != 3) return w->call.tx;
+    if (w->shown[k] & CVM_SHOW_VERSION_1) tx.version.limb[0] = 1;
+    if (w->shown[k] & CVM_SHOW_TWO_BOUNDS) tx.bound_count = 2;
+    return &tx;
 }
 
 static int see_witness(void *data, const CvmWitness *seen)
@@ -332,7 +339,7 @@ CvmStatus run(World *w, int i, Felt selector)
     w->witnesses = w->infos = w->metas = 0;
     w->call.code.image = w->classes[w->placed[i]];
     w->call.code.metering = w->metering[w->placed[i]];
-    w->call.code.tx = w->tx[w->placed[i]];
+    w->call.code.shown = w->shown[w->placed[i]];
     w->call.class_hash = num(100+(CvmWord)w->placed[i]);
     w->call.contract = num(1+(CvmWord)i);
     w->call.selector = selector;

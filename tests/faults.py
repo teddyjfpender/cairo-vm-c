@@ -17,14 +17,17 @@ FLAGS = ["-std=c89", "-O1", "-Iinclude", "-Isrc", "-Iexamples"]
 FAULTS = {
     "src/rules.c": {
         "one price is not written":
-            ("for (i = 0; i < CVM_PRICES; ++i) {\n        if", "for (i = 0; i+1 < CVM_PRICES; ++i) {\n        if"),
+            ("for (i = 0; i < CVM_PRICES; ++i) {\n        price", "for (i = 0; i+1 < CVM_PRICES; ++i) {\n        price"),
         "prices in a wrong order":
-            ("cells[i].as.f.limb[0] = price_at(r,i)", "cells[i].as.f.limb[0] = price_at(r,i^1 ? i^1 : i)"),
+            ("cells[i].as.f.limb[0] = price;", "cells[i].as.f.limb[0] = price_at(r,i^1 ? i^1 : i);"),
         "a price that the caller did not give":
-            ("cells[i].as.f.limb[0] = price_at(r,i)", "cells[i].as.f.limb[0] = i == 4 ? 230 : price_at(r,i)"),
+            ("cells[i].as.f.limb[0] = price;", "cells[i].as.f.limb[0] = i == 4 ? 230 : price;"),
         "a missing price is written as zero":
-            ("if (price_at(r,i) == CVM_NO_PRICE) continue;",
-             "if (price_at(r,i) == CVM_NO_PRICE) { cells[i].kind = CVM_FELT; continue; }"),
+            ("if (price == CVM_NO_PRICE) continue;",
+             "if (price == CVM_NO_PRICE) { cells[i].kind = CVM_FELT; continue; }"),
+        "a free builtin counts as one without a price":
+            ("if (price == CVM_NO_PRICE) continue;", "if (price >= CVM_FREE) continue;"),
+        "a free builtin costs the number that stands for it": ("if (price != CVM_FREE) cells", "cells"),
         "a missing price fails the contract":
             ("for (i = 0; i < 3; ++i) if (cvm_price_lacks(f,at[i])) return 1;", ""),
         "a jump into the prices fails the contract": (" || cvm_price_lacks(f,v->r.pc)", ""),
@@ -33,8 +36,11 @@ FAULTS = {
             ("return doubtful(f,at[0]) || doubtful(f,at[1]) || doubtful(f,ap);", "return 0;"),
         "a program makes up a price":
             ("if (cvm_price_lacks(f,a) && cvm_read(f->vm,a).kind) return 1;", "if (0) return 1;"),
-        "zero is accepted in the rules": ("if (!rule(r,i) || ", "if ("),
-        "zero is accepted as the price of an item": ("? !p->item || (", "? ("),
+        "zero is accepted in the rules": ("!x || x > fields[i].most", "x > fields[i].most"),
+        "zero is accepted as a price": ("(price && price <= NARROW)", "price <= NARROW"),
+        "a builtin price of any size is accepted": ("(price && price <= NARROW)", "price"),
+        "unknown flags of a class are accepted":
+            ("return code->shown & ~(CVM_SHOW_VERSION_1 | CVM_SHOW_TWO_BOUNDS) ?", "return 0 ?"),
         "an address of zero is accepted": ("if (cvm_zero(&r->contract) || ", "if ("),
         "no mode means execute": ("if (r->mode != CVM_EXECUTE && ", "if (r->mode && r->mode != CVM_EXECUTE && "),
     },
@@ -53,8 +59,16 @@ FAULTS = {
         "an old transaction gets pointers":
             ("x = tx->f ? put_bounds(x,&s,tx->f,tx->n) : put_nothing(x);", "x = put_bounds(x,&s,tx->f,tx->n);"),
         "any version is accepted": ("return v->limb[0] <= 3 && ", "return "),
-        "version 3 without bounds is accepted": ("if (exact && (", "if (0 && ("),
+        "version 3 without bounds is accepted": ("if ((tx->version.limb[0] == 3) != (tx->bounds != NULL))", "if (0)"),
         "a chain id of zero is accepted": ("if (cvm_zero(&tx->chain_id))", "if (0)"),
+        "an element of a list that is no felt is accepted":
+            ("for (; n; --n) if (!felt_valid(data+n-1)) return 0;", ""),
+        "only the first element of a list is checked":
+            ("for (; n; --n) if (!felt_valid(data+n-1)) return 0;", "return !n || felt_valid(data);"),
+        "a bound that is no felt is accepted": ("!felt_valid(&b[i].max_price)", "0"),
+        "a class with version 1 is shown version 3": ("if (shown & CVM_SHOW_VERSION_1)", "if (0)"),
+        "a class with two bounds is shown three": ("if (shown & CVM_SHOW_TWO_BOUNDS)", "if (0)"),
+        "a flag of a class changes an old transaction": ("if (t.version.limb[0] != 3) return t;", ""),
         "a fee in version 3 is accepted": ("return cvm_zero(&tx->max_fee) ? NULL :", "return 1 ? NULL :"),
     },
     "src/syscall.c": {
@@ -67,6 +81,26 @@ FAULTS = {
         "validation shows the sequencer": ("memset(&b.sequencer,0,sizeof b.sequencer);", ""),
         "a syscall that reads a missing price fails the contract":
             ("(void)cvm_stop(f->w,CVM_WHY_PRICE,CVM_MISSING);", ""),
+        "the number of the first block is good enough for a hash":
+            ("return cvm_blame(f->w,\"block.number\",CVM_WHY_NO_BLOCK);", "return CVM_OK;"),
+        "a curve point with any y is believed": ("|| !below(&out.y,primes+q.curve))", ")"),
+        "a curve point with any x is believed":
+            ("if (!below(&out.x,primes+q.curve) || !below(&out.y", "if (!below(&out.y"),
+        "an address that is no felt is believed": ("|| t.contract.limb[3] >> 59)", ")"),
+        "the limit of event keys is fixed": ("> rules->max_event_keys", "> 50"),
+        "the limit of event data is fixed": ("> rules->max_event_data", "> 300"),
+        "the number of events is fixed": (">= rules->max_events", ">= 3000"),
+        "the lag of block hashes is fixed": ("lag = f->w->request->rules->block_hash_lag;", "lag = 10;"),
+        "the unit of block numbers is fixed": ("b.number%rules->validate_block_unit", "b.number%100"),
+        "the unit of block times is fixed": ("b.timestamp%rules->validate_time_unit", "b.timestamp%3600"),
+        "calls of __execute__ are always forbidden":
+            ("f->w->request->rules->call_execute == CVM_FORBIDDEN", "1"),
+        "calls of __execute__ are always allowed":
+            ("f->w->request->rules->call_execute == CVM_FORBIDDEN", "0"),
+        "validation may always deploy": ("w->request->rules->validate_deploy == CVM_FORBIDDEN", "0"),
+        "validation may never deploy": ("w->request->rules->validate_deploy == CVM_FORBIDDEN", "1"),
+        "a message to any felt is allowed": ("w->request->rules->any_l1_address == CVM_FORBIDDEN", "0"),
+        "a message to any felt is forbidden": ("w->request->rules->any_l1_address == CVM_FORBIDDEN", "1"),
         "a simulated MetaTxV0 looks real": ("info.version.limb[2] = f->tx->version.limb[2];", ""),
         "a silent meta_tx is believed": ("cvm_unanswered(&info.hash);", ""),
         "a silent deploy_address is believed":
@@ -76,11 +110,24 @@ FAULTS = {
     "src/state.c": {
         "a silent storage callback is believed":
             ("cvm_unanswered(value);", "memset(value,0,sizeof *value);"),
+        "an answer that is no felt is believed":
+            ("if (!felt_valid(value)) return cvm_blame(w,name,CVM_WHY_HOST_FAIL);", ""),
     },
     "src/call.c": {
         "no gas means that the contract ran out of it":
             ("? !w->request->steps : !w->request->gas)", "? !w->request->steps : 0)"),
         "no steps means that they are used up": ("? !w->request->steps :", "? 0 :"),
+        "no selector is a selector that the contract lacks":
+            ("t->kind != CVM_CONSTRUCTOR && cvm_zero(&t->selector)", "0"),
+        "the depth is fixed":
+            ("t->kind != CVM_CONSTRUCTOR && depth > rules->max_depth", "t->kind != CVM_CONSTRUCTOR && depth > 50"),
+        "the depth of constructors is fixed": ("if (e && depth > rules->max_depth)", "if (e && depth > 50)"),
+        "the counter of calls that are metered by steps is fixed":
+            ("? rules->steps_call_gas : t->gas", "? 10000000000UL : t->gas"),
+        "a call below MetaTxV0 sees the transaction around it":
+            ("parent ? parent->tx : w->request->tx", "w->request->tx"),
+        "a program that made up a price is judged by how it stops":
+            ("if (err && w->status == CVM_ENDED && cvm_price_invented(f))", "if (0)"),
         "holes that nobody counted are zero": ("} else c->own.holes = CVM_NOT_COUNTED;", "}"),
     },
 }

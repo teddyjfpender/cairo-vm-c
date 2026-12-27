@@ -94,7 +94,7 @@ static void class_from_bytes(Input *in)
     count = below(in,9);
     memset(entry,0,sizeof entry);
     for (i = 0; i < 2; ++i) {
-        entry[i].selector = byte(in) & 7 ? small(i) : raw(in);
+        entry[i].selector = byte(in) & 7 ? small(1+i) : raw(in);
         entry[i].kind = byte(in) & 7 ? 1 : (CvmWord)choice(in,5);
         entry[i].pc = byte(in) & 7 ? byte(in)%words : extent(in);
         entry[i].count = byte(in) & 7 ? below(in,4) : extent(in);

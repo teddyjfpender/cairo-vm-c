@@ -19,17 +19,23 @@ PROOFS = {
     "prices": (9, ["--unwind", "26", WRAP], {
         "one price is not written": ("src/rules.c", "for (i = 0; i < CVM_PRICES; ++i) {\n        if",
                                      "for (i = 0; i+1 < CVM_PRICES; ++i) {\n        if"),
-        "a fixed price": ("src/rules.c", "limb[0] = price_at(r,i)", "limb[0] = i ? price_at(r,i) : 4050"),
-        "zero is accepted": ("src/rules.c", "if (!rule(r,i) || ", "if ("),
+        "a fixed price": ("src/rules.c", "limb[0] = price;", "limb[0] = i ? price : 4050;"),
+        "zero is accepted": ("src/rules.c", "!x || x > fields[i].most", "x > fields[i].most"),
+        "a price of zero is accepted":
+            ("src/rules.c", "(price && price <= NARROW)", "price <= NARROW"),
+        "a free builtin has no price":
+            ("src/rules.c", "if (price == CVM_NO_PRICE) continue;", "if (price >= CVM_FREE) continue;"),
     }),
     "verdict": (2, ["--unwind", "9", "--unwindset", "execute.0:2"], {
         "a failed read of a price ends the call":
             ("src/rules.c", "for (i = 0; i < 3; ++i) if (cvm_price_lacks(f,at[i])) return 1;", ""),
         "nobody asks about prices": ("src/call.c", "if (cvm_price_missed(f,h))", "if (0)"),
     }),
-    "forms": (6, ["--unwind", "5", WRAP], {
+    "forms": (9, ["--unwind", "5", WRAP], {
         "any version is accepted": ("src/info.c", "return v->limb[0] <= 3 && ", "return "),
-        "version 3 without bounds is accepted": ("src/info.c", "if (exact && (", "if (0 && ("),
+        "version 3 without bounds is accepted": ("src/info.c", "if ((tx->version.limb[0] == 3) != (tx->bounds != NULL))", "if (0)"),
+        "a flag changes an old transaction":
+            ("src/info.c", "if (t.version.limb[0] != 3) return t;", ""),
     }),
     "shown": (16, ["--unwind", "42", WRAP], {
         "two fields change places":

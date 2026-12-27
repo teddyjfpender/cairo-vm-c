@@ -100,7 +100,7 @@ fn a_contract_reads_a_slot() {
     hint.args[0].kind = CVM_ADD_IMM;
     hint.args[0].a = CvmRef { fp: 1, offset: -5 };
     let entry = CvmEntry {
-        selector: word(0),
+        selector: word(1),
         kind: CVM_EXTERNAL,
         pc: 0,
         count: 0,
@@ -175,12 +175,12 @@ fn a_contract_reads_a_slot() {
             code: CvmCode {
                 image: class,
                 metering: CVM_BY_GAS,
-                tx: ptr::null(),
+                shown: 0,
             },
             class_hash: word(0),
             mode: CVM_EXECUTE,
             kind: CVM_EXTERNAL,
-            selector: word(0),
+            selector: word(1),
             caller: word(0),
             contract: word(100),
             args: args.as_ptr(),

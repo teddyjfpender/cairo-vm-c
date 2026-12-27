@@ -37,9 +37,6 @@ enum {
     ARRAYS_AT = CVM_INFO_AT+CALL_SIZE
 };
 
-/* Fails to compile if the condition is false. */
-#define ENSURE(name,condition) typedef char name[(condition) ? 1 : -1]
-
 ENSURE(block_has_3_cells,BLOCK_SIZE == 3);
 ENSURE(tx_has_19_cells,TX_SIZE == 19);
 ENSURE(call_has_5_cells,CALL_SIZE == 5);

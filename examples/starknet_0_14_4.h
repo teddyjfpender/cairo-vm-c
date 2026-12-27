@@ -48,7 +48,7 @@ static const CvmRules starknet_0_14_4 = {
      491,                       /* poseidon */
      230,                       /* add_mod */
      604,                       /* mul_mod */
-     3334},                     /* blake, CVM_NO_PRICE before 0.14.2 */
+     3334},                     /* blake, CVM_FREE before 0.14.2 */
     50,                         /* call depth */
     50, 300, 3000,              /* event keys, event data, events */
     10,                         /* newest readable block hash */

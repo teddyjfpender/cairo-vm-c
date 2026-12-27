@@ -40,7 +40,13 @@ static int is_zero(const Felt *f)
 
 static int is_price(const CvmValue *x, CvmWord price)
 {
-    return price == CVM_NO_PRICE ? x->kind == CVM_EMPTY : is_word(x,price);
+    return price == CVM_NO_PRICE ? x->kind == CVM_EMPTY : is_word(x,price == CVM_FREE ? 0 : price);
+}
+
+static int same(const Felt *a, const Felt *b)
+{
+    return a->limb[0] == b->limb[0] && a->limb[1] == b->limb[1] &&
+        a->limb[2] == b->limb[2] && a->limb[3] == b->limb[3];
 }
 
 /* syscall.c finds these four by the letters of its packet table. */
@@ -51,7 +57,8 @@ int cvm_syscall_items(size_t sys)
 }
 
 /* Rules that are accepted have no zero, and each cell of the price segment holds
- * the price that the caller gave by name, or nothing if there is none. */
+ * the price that the caller gave by name, zero if it is free, or nothing if there
+ * is none. */
 void prices(void)
 {
     static CvmValue cells[CVM_PRICES];
@@ -185,35 +192,49 @@ void verdict(void)
 }
 
 /* A transaction that is accepted has one of the two forms, and none of what it
- * says stays hidden from the contract. */
+ * says stays hidden from the contract. The flags of a class change no old one.
+ * In a new one they change the version and the number of bounds, nothing else. */
 void forms(void)
 {
     static Felt lists[4][2];
-    static CvmBound bounds[2];
-    CvmTxInfo t;
+    static CvmBound bounds[3];
+    CvmTxInfo t, seen;
+    CvmWord flags;
     size_t i, j;
     int three;
     for (i = 0; i < 4; ++i) for (j = 0; j < 2; ++j) lists[i][j] = nondet_felt();
-    for (i = 0; i < 2; ++i) bounds[i] = nondet_bound();
+    for (i = 0; i < 3; ++i) bounds[i] = nondet_bound();
     t = nondet_tx();
-    __CPROVER_assume(t.signature_count <= 2 && t.bound_count <= 2 && t.paymaster_count <= 2 &&
+    __CPROVER_assume(t.signature_count <= 2 && t.bound_count <= 3 && t.paymaster_count <= 2 &&
                      t.deployment_count <= 2 && t.proof_fact_count <= 2);
     t.signature = nondet_bool() ? lists[0] : NULL;
     t.paymaster = nondet_bool() ? lists[1] : NULL;
     t.deployment = nondet_bool() ? lists[2] : NULL;
     t.proof_facts = nondet_bool() ? lists[3] : NULL;
     t.bounds = nondet_bool() ? bounds : NULL;
-    if (cvm_tx_fault(&t,1)) return;
+    if (cvm_tx_fault(&t)) return;
     three = t.version.limb[0] == 3;
     assert(t.version.limb[0] <= 3 && !t.version.limb[1] && t.version.limb[2] <= 1 &&
            !t.version.limb[3]);
-    assert(three == (t.bounds != NULL) && (!three || t.bound_count == 2));
+    assert(three == (t.bounds != NULL) && (!three || t.bound_count >= 2));
     assert(!is_zero(&t.chain_id));
     assert(!three || is_zero(&t.max_fee));
     assert(three || (!t.bound_count && !t.paymaster_count && !t.deployment_count &&
                      !t.proof_fact_count && is_zero(&t.tip) && is_zero(&t.nonce_da_mode) &&
                      is_zero(&t.fee_da_mode)));
     assert(t.signature || !t.signature_count);
+    flags = nondet_word();
+    seen = cvm_tx_shown(&t,flags);
+    assert(seen.version.limb[0] == (three && flags & CVM_SHOW_VERSION_1 ? 1 : t.version.limb[0]));
+    assert(seen.bound_count == (three && flags & CVM_SHOW_TWO_BOUNDS ? 2 : t.bound_count));
+    seen.version.limb[0] = t.version.limb[0];
+#define FELT(x) && same(&seen.x,&t.x)
+#define LIST(x,n) && seen.x == t.x && seen.n == t.n
+#define BOUNDS(x,n) && seen.x == t.x
+    assert(1 TX_CELLS(FELT,LIST,BOUNDS,FELT,LIST));
+#undef FELT
+#undef LIST
+#undef BOUNDS
 }
 
 /* Two pointers around n felts that are there, inside the segment. */
