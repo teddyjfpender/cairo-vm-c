@@ -631,11 +631,13 @@ int bf_overlay_publish(BfState *parent, const BfState *s)
     size_t i;
     for (i = 0; i < s->used; ++i) {
         const Cell *c = &s->cells[i];
-        if (!parent->buckets[probe(parent, c->space, &c->address, key_of(c))]) {
-            Cell *dst = lookup(parent, c->space, &c->address, key_of(c), &c->initial);
-            if (!dst) return 0;
-            dst->touched = 1;
-        }
+        size_t id = parent->buckets[probe(parent, c->space, &c->address, key_of(c))];
+        /* An existing leaf may only be a seed. Even a read whose write
+         * reverted is a dependency of this accepted transaction. */
+        Cell *dst = id ? &parent->cells[id - 1] :
+            lookup(parent, c->space, &c->address, key_of(c), &c->initial);
+        if (!dst) return 0;
+        dst->touched = 1;
     }
     for (i = 0; i < s->length; ++i) {
         const Cell *c = &s->cells[s->undo[i].cell];

@@ -485,6 +485,20 @@ static void isolated(void)
         bf_overlay_clear(s);
     }
     CHECK(bf_state_reads(p,tally,&count) && count == 1);
+    /* A preloaded leaf becomes a witness only on ordered publication.
+     * Rolling back the local write does not erase its dependency. */
+    key = number(4096);
+    CHECK(bf_state_seed(p,BF_STORAGE,&a,&key,&v));
+    CHECK(bf_state_begin(s));
+    CHECK(bf_state_set(s,BF_STORAGE,&a,&key,&a));
+    CHECK(bf_state_rollback(s));
+    CHECK(bf_overlay_current(p,s));
+    count = 0;
+    CHECK(bf_state_reads(p,tally,&count) && count == 1);
+    CHECK(bf_overlay_publish(p,s));
+    count = 0;
+    CHECK(bf_state_reads(p,tally,&count) && count == 2);
+    CHECK(bf_state_get(p,BF_STORAGE,&a,&key,&old) && same(&old,&v));
     bf_state_destroy(s);
     bf_state_destroy(p);
 }
