@@ -26,11 +26,11 @@ jobs:
       matrix:
         # night is the number of seconds for each target in the long run.
         include:
-          - {name: safety, targets: load class host tree field dict relocate, night: 1500}
-          - {name: safety-wide, flags: --wide, targets: load class host tree field dict relocate, night: 1500}
+          - {name: safety, targets: load class legacy host tree field dict relocate, night: 1500}
+          - {name: safety-wide, flags: --wide, targets: load class legacy host tree field dict relocate, night: 1500}
           - {name: diff, targets: diff, workers: 4, night: 1700}
           - {name: diff-wide, flags: --wide, targets: diff, workers: 4, night: 1700}
-          - {name: memory, flags: --memory, targets: load class host tree field dict relocate, night: 700}
+          - {name: memory, flags: --memory, targets: load class legacy host tree field dict relocate, night: 700}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - if: startsWith(matrix.name, 'diff')

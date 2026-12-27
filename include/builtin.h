@@ -18,7 +18,7 @@ typedef enum {
 CvmError cvm_bind(Cvm *v, long seg, CvmBuiltin kind);
 void cvm_use_table(Cvm *v, const CvmPedersenTable *table);
 /* Optional per-worker memoization. Size is a power of two, with that
- * many Pedersen slots and up to 256 Poseidon slots (min(size,256)).
+ * many Pedersen slots and up to 128 Poseidon slots (min(size,128)).
  * Preserve across resets only for public operands. Never share across
  * concurrent calls. Free after detaching from all VMs. */
 typedef struct CvmCache CvmCache;
@@ -43,6 +43,10 @@ CvmError cvm_deduce(const Cvm *v, CvmAddr a, CvmValue *result);
 /* Compute the rounded stop and verify inputs and every supplied output.
  * Caller must compare this stop to the pointer returned by the program. */
 CvmError cvm_validate(const Cvm *v, long seg, CvmAddr *stop);
+/* The same, and write every output that is still missing. The segment then ends
+ * with a whole instance. A missing input stays an error. If this fails, some
+ * outputs may be written and others not. */
+CvmError cvm_complete(Cvm *v, long seg, CvmAddr *stop);
 /* Check a supplied finalized capacity, distinct from reserved storage.
  * Output has no padding. Other builtins may use a rounded capacity. */
 CvmError cvm_validate_final(const Cvm *v, long seg, size_t capacity, CvmAddr *stop);

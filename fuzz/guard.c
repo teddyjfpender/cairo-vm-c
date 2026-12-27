@@ -15,6 +15,8 @@ typedef struct Blocks Blocks;
 typedef struct { CvmValue *data; size_t cap, before; } Block;
 struct Blocks { Blocks *next; const Cvm *vm; Block at[1]; };
 static Blocks *all;
+extern size_t guard_used[8];
+size_t guard_used[8];           /* cells of the first segments of the last VM, for legacy.c */
 
 static Blocks **find(const Cvm *v)
 {
@@ -95,6 +97,7 @@ void cvm_clear(Cvm *v, size_t first_plain, size_t plain_cells)
     const Segment *s;
     const Block *b;
     size_t i, j, code;
+    for (i = 0; i < 8; ++i) guard_used[i] = i < v->count ? v->segments[i].used : 0;
     packed_clear(v,first_plain,plain_cells);
     b = (*find(v))->at;
     for (i = 0; i < v->count; ++i) {
@@ -108,5 +111,6 @@ void cvm_clear(Cvm *v, size_t first_plain, size_t plain_cells)
                 "a segment is plain again");
     }
     PROMISE(!v->blakes && !v->point_index && !v->excluded_arc && !v->constant_next.seg &&
-            !v->pairs->valid && !v->pairs->prefix.valid,"nothing is remembered");
+            !v->pairs->valid && !v->pairs->prefix.valid && !v->sign_at_write &&
+            !v->pairs_signed && !v->signed_count && !v->hint_failed,"nothing is remembered");
 }

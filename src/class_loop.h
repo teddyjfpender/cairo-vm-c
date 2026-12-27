@@ -33,10 +33,27 @@ static void group_rows(const CvmProgram *p, CvmRegs *rows, CvmRegs r, size_t n)
     }
 }
 
+/* Can the steps from this one on run together? Most builtins need a step for each
+ * cell. That is known before the call of indirect_run, which checks all of it again. */
+CVM_HOT
+static int joins(const Cvm *v, const CvmInsn *d, size_t ap, size_t fp)
+{
+    const Segment *s;
+    CvmBuiltin kind;
+    size_t i;
+    s = v->segments+1;
+    i = (d->op0_fp ? fp : ap) + (size_t)d->op0;
+    if (i >= s->used || s->data[i].kind != CVM_PTR ||
+        (size_t)s->data[i].as.p.seg >= v->count) return 0;
+    kind = v->segments[s->data[i].as.p.seg].builtin;
+    return kind == CVM_NONE || kind == CVM_RANGE128 || kind == CVM_PEDERSEN;
+}
+
 /* The plan proves that every step reads the same op0 slot and targets
  * the next offset. The non-stack segment is disjoint from every
  * stack cell. A load cannot replace an assigned stack pointer.
  * The hint at entry has already run. */
+CVM_APART
 static size_t indirect_run(Cvm *v, const Plan *plan, size_t budget,
                            const CvmAddr *stop, const CvmHints *h,
                            CvmRegs *rows, unsigned char *marks, CvmTouch *touch)
@@ -160,6 +177,7 @@ wide:
 /* A single comparison hint often supplies the predicate for a
  * relative jump. Resolve both from the same bit. Its value is still
  * published for future reads. No write or PC change on a guard miss. */
+CVM_APART
 static int compare_branch(Cvm *v, const Plan *z, const CvmHint *h, unsigned tag)
 {
     const Felt *a, *b;
@@ -469,7 +487,7 @@ static CvmError run_class(Cvm *v, const CvmHints *h, CvmHost *host,
             }
             break;
         case CVM_INDIRECT:
-            if (z->argument) {
+            if (z->argument && joins(v,d,ap,fp)) {
                 i = indirect_run(v,z,budget-n,stop,h,rows ? rows+(n-omit) : NULL,marks,touch);
                 if (i) {
                     if (marks) omit += i;

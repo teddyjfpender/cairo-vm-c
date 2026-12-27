@@ -95,6 +95,7 @@ static const Felt *cvm_find_inverse(const CvmDivisors *m, const Felt *x)
 /* Called only for nonzero x and y. A remembered inverse is a suggestion.
  * The multiplication check that licenses a write is independent of it.
  * Any disagreement transfers the untouched instruction to cvm_execute. */
+CVM_APART
 static int cvm_quotient(CvmValue *r, const Felt *x, const Felt *y, CvmDivisors *m)
 {
     static const Felt one = {{1,0,0,0}};
@@ -176,6 +177,7 @@ static int cvm_inverse(CvmValue *r, const CvmValue *x, const CvmValue *y, unsign
 /* Complete or check one direct ASSERT_EQ. There can be at most one
  * unknown for the supported inversions. All three stack addresses are
  * computed before access. An absent alias never receives two writes. */
+CVM_APART
 static size_t cvm_equation_with(Cvm *v, const CvmInsn *d, CvmDivisors *m)
 {
     Segment *s;
@@ -377,6 +379,8 @@ static size_t cvm_indirect(Cvm *v, const CvmInsn *d)
         CvmValue candidate;
         const CvmValue *value;
         CvmError err;
+        /* The rule of cvm_signed is only on the checked path. */
+        if (v->sign_at_write && t->builtin == CVM_ECDSA) return 0;
         /* The destination can supply a missing input. An independently
          * deducible output must still agree with that destination. Stage
          * both writes until all checks pass, just as in cvm_execute. */

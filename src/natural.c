@@ -36,10 +36,11 @@ static CvmWord div_word(CvmWord high, CvmWord low, CvmWord divisor, CvmWord *rem
 /* Knuth division in base B = 2^64. Normalize once, so the leading
  * divisor digit is at least B/2. The extra numerator digit is always
  * present, including when a shift is unnecessary. */
-static void divide(CvmWord *q, CvmWord *r, const CvmWord *a, int words,
-                   const CvmWord *b, int n, int width)
+CVM_HOT
+static void knuth(CvmWord *q, CvmWord *r, const CvmWord *a, int words,
+                  const CvmWord *b, int n, int width, CvmWord *u, CvmWord *v)
 {
-    CvmWord u[15], v[8] = {0}, top, d, carry, low;
+    CvmWord top, d, carry, low;
     __uint128_t t;
     int shift, i, j;
 
@@ -118,10 +119,11 @@ static void unpack(CvmWord *dst, const CvmWord *a, int n, int shift)
 /* Knuth's normalized long division. Each trial quotient comes from
  * the leading two digits. A normalized divisor bounds the excess by
  * two, so at most two add-backs restore the nonnegative remainder. */
-static void divide(CvmWord *q, CvmWord *r, const CvmWord *a, int words,
-                   const CvmWord *b, int count, int width)
+CVM_HOT
+static void knuth(CvmWord *q, CvmWord *r, const CvmWord *a, int words,
+                  const CvmWord *b, int count, int width, CvmWord *u, CvmWord *v)
 {
-    CvmWord u[29], v[17], top, d, t, carry;
+    CvmWord top, d, t, carry;
     int i, j, m, n, shift;
 
     m = 2*words - (a[words-1] <= LOW32);
@@ -162,12 +164,32 @@ static void divide(CvmWord *q, CvmWord *r, const CvmWord *a, int words,
 
 #endif
 
+/* Two copies of the division, with work space for their longest operands. The hints of
+ * Cairo 1 classes divide at most 12 words by four. Known sizes make shorter loops. */
+CVM_HOT
+static void divide_four(CvmWord *q, CvmWord *r, const CvmWord *a, int words,
+                        const CvmWord *b, int n)
+{
+    CvmWord u[25], v[9] = {0};
+    knuth(q,r,a,words,b,n,4,u,v);
+}
+
+CVM_APART
+static void divide(CvmWord *q, CvmWord *r, const CvmWord *a, int words,
+                   const CvmWord *b, int n, int width)
+{
+    CvmWord u[29], v[17] = {0};
+    knuth(q,r,a,words,b,n,width,u,v);
+}
+
 /* Cairo 0 helpers combine unreduced felt limbs at 128-bit offsets. Two
  * extra words on each side suffice even before the guest range checks.
  * Keep the stricter CASM and modulo API limits on the wrapper below.
- * All buffers are separate. The quotient may be omitted. */
+ * All buffers are separate. The quotient may be omitted. Only a
+ * caller with at most 12 words and a width of 4 may ask for `four`. */
+CVM_HOT
 static int divrem(CvmWord *q, CvmWord *r, const CvmWord *a, int words,
-                  const CvmWord *b, int width)
+                  const CvmWord *b, int width, int four)
 {
     CvmWord u;
     int i, j, n, shift;
@@ -231,29 +253,31 @@ static int divrem(CvmWord *q, CvmWord *r, const CvmWord *a, int words,
         if (q) q[0] = a[0]/b[0];
         r[0] = a[0]%b[0];
         for (i = 1; i < width; ++i) r[i] = 0;
-    } else
+    } else if (four)
+        divide_four(q,r,a,words,b,n);
+    else
         divide(q,r,a,words,b,n,width);
     return 1;
+}
+
+int cvm_divrem_legacy(CvmWord *q, CvmWord *r, const CvmWord *a, int words,
+                      const CvmWord *b, int width)
+{
+    return divrem(q,r,a,words,b,width,0);
 }
 
 int cvm_divrem_n(CvmWord *q, CvmWord *r, const CvmWord *a, int words,
                  const CvmWord *b, int width)
 {
     if (words > 12 || width > 6) return 0;
-    return divrem(q,r,a,words,b,width);
-}
-
-int cvm_divrem_legacy(CvmWord *q, CvmWord *r, const CvmWord *a, int words,
-                      const CvmWord *b, int width)
-{
-    return divrem(q,r,a,words,b,width);
+    return cvm_divrem_legacy(q,r,a,words,b,width);
 }
 
 int cvm_divrem(CvmWord *q, CvmWord *r, const CvmWord *a, int words,
                const CvmWord *b)
 {
     if (words > 12) return 0;
-    return divrem(q,r,a,words,b,4);
+    return divrem(q,r,a,words,b,4,1);
 }
 
 /* Schoolbook product, 1..6 input words. Skip high zero digits, common

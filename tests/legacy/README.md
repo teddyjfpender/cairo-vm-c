@@ -17,6 +17,7 @@ texts in `hints.json`, the corresponding arithmetic constants in
 `constants.json`, and the direct and indirect AP/FP references documented in
 `engine.h`. Other hints need more typed handlers. An unknown hint, constant or
 expression is refused before execution: then there is no verdict, never a guess.
+It also returns where the class has error messages (`with_attr error_message`).
 The loader verifies no class hash and executes no Python from a class.
 
 Run `make build/test-legacy && build/test-legacy` for [the tests](../legacy.c), and

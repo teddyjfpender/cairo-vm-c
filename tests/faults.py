@@ -3,7 +3,8 @@
 A test that cannot fail proves nothing. Each fault below is a mistake that
 somebody could make in what the caller gives to the library: prices, rules,
 block, transaction and the answers of callbacks, or in what the receipt says. Or
-in what one call leaves to the next, and in steps that run together."""
+in what one call leaves to the next, in steps that run together, and in the run
+for a prover."""
 import os
 from pathlib import Path
 import shlex
@@ -43,6 +44,8 @@ FAULTS = {
         "unknown flags of a class are accepted":
             ("return code->shown & ~(CVM_SHOW_VERSION_1 | CVM_SHOW_TWO_BOUNDS) ?", "return 0 ?"),
         "an address of zero is accepted": ("if (cvm_zero(&r->contract) || ", "if ("),
+        "a Cairo 0 class is metered by gas":
+            ("if (code->image->legacy && code->metering != CVM_BY_STEPS)", "if (0)"),
         "no mode means execute": ("if (r->mode != CVM_EXECUTE && ", "if (r->mode && r->mode != CVM_EXECUTE && "),
     },
     "src/info.h": {
@@ -55,6 +58,7 @@ FAULTS = {
         "a span is one cell short":
             ("(void)put_felt(s->cells+s->end++,data+i);\n    return put_pointer(x,s,s->end);",
              "(void)put_felt(s->cells+s->end++,data+i);\n    return put_pointer(x,s,s->end-(n != 0));"),
+        "a default view may have a hash": ("cvm_zero(&t->hash) && ", ""),
         "an empty list is shown as zeros":
             ("x = tx->bounds ? put_list(x,&s,tx->f,tx->n)", "x = tx->n ? put_list(x,&s,tx->f,tx->n)"),
         "an old transaction gets pointers":
@@ -113,6 +117,7 @@ FAULTS = {
         "the refused call does not tell what wanted it": ("t.via = (CvmWord)f->sys;", ""),
         "a transaction that ends forgets the gas of a constructor":
             ("if (t->kind == CVM_CONSTRUCTOR && c->metering == CVM_BY_GAS) f->w->gas_left = a->gas;", ""),
+        "a Cairo 1 class becomes one of Cairo 0": ("if (!f->image->legacy && code->image->legacy)", "if (0)"),
         "Keccak counts one round": ("usage->items += rounds;", "usage->items += 1;"),
     },
     "src/state.c": {
@@ -129,6 +134,16 @@ FAULTS = {
         "a write behind the calldata asks for more memory":
             ("else return cvm_stop(f->w,CVM_WHY_RETURN,CVM_LIMIT);", "else name = NULL;"),
         "a write behind full calldata names a limit": (" &&\n                 !f->machine->touch.whole[seg])", ")"),
+        "calldata that nobody read is a hole": ("f->machine->touch.whole[n+3] = 1;", ""),
+        "a stop without a verdict has the detail of a fault":
+            ("w->status == CVM_ENDED && w->fault.kind", "w->fault.kind"),
+        "a failed hint is taken for its instruction": (" && !f->vm->hint_failed)", ")"),
+        "an instruction is taken for the hint before it": ("    f->vm->hint_failed = 0; ", "    "),
+        "an empty result must point to memory": ("!(legacy && SAME(a,b)) &&", ""),
+        "a constructor of any name runs":
+            ("if (e && code->image->legacy && !cvm_same(&e->selector,&constructor))", "if (0)"),
+        "an open function has no error message": ("k <= c->frame_count", "k < 1"),
+        "an error message covers the word behind it": ("pc < m->end", "pc <= m->end"),
         "a Cairo 0 class may return in any shape":
             ("if (legacy && (!f->base || f->vm->r.fp ||", "if (0 && (!f->base || f->vm->r.fp ||"),
         "a call that ended says that its writes count":
@@ -207,6 +222,28 @@ FAULTS["src/legacy.c"] = {
          'if ((unsigned)h->kind >= sizeof arity) { row->kind = CVM_NO_HINT; return NULL; }'),
     "an expression that nobody resolved is accepted":
         ("if ((r->kind != CVM_DEREF && r->kind != CVM_DOUBLE) ||", "if (0 ||"),
+    "a later signature replaces the first": ("if (p->given) return CVM_OK;", ""),
+    "a hint without its range check builtin runs":
+        ("kind == CVM_LEGACY_DIVREM || kind == CVM_LEGACY_POSITIVE) && !has_range_check(f))",
+         "0) && !has_range_check(f))"),
+    "a quotient of any size is accepted":
+        ("if (y.limb[3] || y.limb[2] || y.limb[1] > (1UL<<59)+17 ||\n            (y.limb[1] == (1UL<<59)+17 && y.limb[0]) ||",
+         "if ("),
+    "the largest divisor is one too large": ("(y.limb[1] == (1UL<<59)+17 && y.limb[0])", "0"),
+    "the largest divisor is refused": ("(y.limb[1] == (1UL<<59)+17 && y.limb[0])", "y.limb[1] == (1UL<<59)+17"),
+    "the places of error messages are lost": ("c->message_count = message_count;", "c->message_count = 0;"),
+}
+FAULTS["src/specialize.h"] = {
+    "the fast loop judges a signature at the end":
+        ("if (v->sign_at_write && t->builtin == CVM_ECDSA) return 0;", ""),
+}
+FAULTS["src/hints.c"] = {
+    "a pair that one hint writes is judged at the end":
+        ("if (v->sign_at_write) for (i = 0; i < n; ++i) TRY(cvm_signed(v,at[i],out+i));", ""),
+}
+FAULTS["examples/revert_text.c"] = {
+    "a text lacks the words of the class": ("if (c->message) t.bad = 1;", ""),
+    "a delegate call has the text of a call": ("c->via == CVM_SYS_DELEGATE_CALL ||", ""),
 }
 FAULTS["src/dict.c"] = {
     "a dictionary without a segment names no limit":
@@ -216,6 +253,57 @@ FAULTS["src/circuit.c"] = {
     "a circuit with too many gates names no limit":
         ("muls > v->circuit_cap-adds)\n        return FULL(v,CVM_FULL_GATES);",
          "muls > v->circuit_cap-adds)\n        return CVM_LIMIT;"),
+}
+FAULTS["src/proof.c"] = {
+    "the end step has no row": ("    trace[*n] = last;", ""),
+    "the end step is not counted": ("q.steps = n+1;", "q.steps = n;"),
+    "a run that is one row short is accepted": ("if (*n == limit || !SAME", "if (!SAME"),
+    "a program without an end loop is accepted":
+        ("!FITS_WORD(code[1].as.f) || code[1].as.f.limb[0]) return CVM_INSTRUCTION;",
+         "0) return CVM_INSTRUCTION;"),
+    "a failed run leaves the last result": ("    memset(out,0,sizeof *out);\n", ""),
+    "a failed run has public cells": ("!count || !run->steps ||", "!count ||"),
+    "missing outputs stay missing": ("trace,fast,1,&runner", "trace,fast,0,&runner"),
+    "an instruction that Cairo lacks is accepted": ("    v->strict_v4 = 1;", ""),
+    "the caller's choice of instructions is lost": ("    v->strict_v4 = strict;", ""),
+    "a machine without modulo builtins is accepted": ("!cfg->modular || ", ""),
+    "any layout is accepted":
+        ("if (!cfg->modular || (strcmp(cfg->layout,\"all_cairo_stwo\") &&\n"
+         "                          strcmp(cfg->layout,\"stwo_no_ecop\")))", "if (!cfg->modular)"),
+    "a builtin that the layout lacks is dropped": ("cfg->allow_missing || v->assigned_only", "v->assigned_only"),
+    "a run without the entry for proofs is accepted": ("!cfg->proof || ", ""),
+    "eight instances are enough": ("for (n = 16;", "for (n = 8;"),
+    "a full power of two is doubled": ("n < used/width;", "n <= used/width;"),
+    "instances are not rounded": ("n < used/width; n *= 2)", "n < used/width; ++n)"),
+    "a builtin without use gets cells": ("if (!used || ", "if ("),
+    "the output is rounded": ("kind == CVM_NONE || kind == CVM_OUTPUT", "kind == CVM_NONE"),
+    "the builtin pointers of main are not public": ("run->return_base,run->return_end", "run->return_end,run->return_end"),
+    "the output is not public": ("    (void)cells_of(cells,2,0,run->output);", ""),
+    "the start of the stack lacks a builtin": ("q.start = 2+cfg->count;", "q.start = 1+cfg->count;"),
+    "public cells are written over the end": ("if (room < *count)", "if (room+1 < *count)"),
+}
+FAULTS["src/runner.c"] = {
+    "missing outputs are only checked": ("settle ? cvm_complete", "0 ? cvm_complete"),
+    "the stop pointer of a builtin is not compared":
+        ("got.kind != CVM_PTR || !SAME(got.as.p,stops[seg-2])", "got.kind != CVM_PTR"),
+}
+FAULTS["src/builtin.c"] = {
+    "a check of outputs writes them": ("return settle(v,seg,stop,0);", "return settle(v,seg,stop,1);"),
+    "only holes before the last cell are filled":
+        ("            if (s->used-base < l.width) s->used = base+l.width;\n", ""),
+    "outputs are written past the end": ("            if (s->cap-base < l.width) return FULL(v,seg);\n", ""),
+    "a missing output becomes the first one":
+        ("            x.as.f = out[i-l.inputs];\n            if (!s->data[base+i].kind) s->data",
+         "            x.as.f = out[s->data[base+i].kind ? i-l.inputs : 0];\n            if (!s->data[base+i].kind) s->data"),
+    "a false output is accepted": ("if (!cvm_equal(s->data+base+i, &x)) return CVM_BUILTIN;", ""),
+    "a pair needs no signature": ("if (a.off/2 >= v->signed_count) return CVM_BUILTIN;",
+                                  "if (a.off/2 >= v->signed_count) return CVM_OK;"),
+    "a bad signature is accepted": ("if (p->good) return CVM_OK;", "return CVM_OK;"),
+    "a message that is no felt is accepted":
+        ("if (message->kind != CVM_FELT) return CVM_BUILTIN;", "if (message->kind != CVM_FELT) return CVM_OK;"),
+    "half a pair is accepted":
+        ("if (base+1 >= s->used || !s->data[base].kind || !s->data[base+1].kind)\n                return CVM_MISSING;",
+         "if (base+1 >= s->used || !s->data[base].kind || !s->data[base+1].kind) continue;"),
 }
 # These need lanes, see blake_batch.h.
 FAULTS["src/opcode.c"] = {
@@ -274,11 +362,16 @@ FAULTS["src/cpu.c"] = {
     "generated code runs past the budget":
         ("v->module->dispatch(v,budget-completed,stop,h)", "v->module->dispatch(v,budget-completed+1,stop,h)"),
 }
+FAULTS["src/cache.c"] = {
+    "a permutation is found by two of its inputs":
+        ("!memcmp(in,p->input,sizeof p->input)", "!memcmp(in,p->input,2*sizeof *p->input)"),
+    "a permutation is found where nobody wrote one": ("cache->perm_tags[i] == cache->generation && ", ""),
+}
 TESTS = {name: [f"tests/{name}.c", "tests/contract.c", "tests/shown.c"] for name in ("given", "calls")}
 TESTS["calls"].append("examples/revert_text.c")
-TESTS["legacy"] = ["tests/legacy.c"]
+TESTS["legacy"] = ["tests/legacy.c", "examples/revert_text.c"]
 TESTS["syscalls"] = ["tests/syscalls.c", "bench/contracts/window_meter.c", "tests/contract.c", "tests/shown.c", "examples/revert_text.c"]
-for name in ("store", "full", "steps"):
+for name in ("store", "full", "steps", "proof", "cache"):
     TESTS[name] = [f"tests/{name}.c"]
 # make writes the generated code. It is compiled with the planted headers.
 GENERATED = ["cvm_pair.c", "cvm_block.c", "cvm_mixed.c"]

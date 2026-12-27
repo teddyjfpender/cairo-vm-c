@@ -6,7 +6,7 @@ CLANG ?= clang
 CARGO ?= cargo
 ROOT := $(abspath ..)
 OUT := $(ROOT)/build/fuzz/$(MODE)$(if $(WIDE),-wide)$(if $(findstring memory,$(SAN)),-memory)
-TARGETS = load class host tree field dict relocate diff
+TARGETS = load class legacy host tree field dict relocate diff
 
 # The carry loops have a portable form, as compiled by GCC, and a wide one.
 # The flags of the build that the benchmark calls tuned, where the CPU has them.

@@ -110,7 +110,7 @@ costs its caller no gas and takes its steps from `request.steps`; every call bel
 
 ## How far the limits reach
 
-The library asks only `calloc` for memory. Built on Linux with `-DCVM_USE_MMAP`, it takes reservations of 8 MiB or more from `mmap` instead, whose pages
+The library takes its memory from the C heap. Built on Linux with `-DCVM_USE_MMAP`, it takes reservations of 8 MiB or more from `mmap` instead, whose pages
 need no clearing, and falls back to `calloc` if that fails. Destroy the worker to give its pages back.
 
 A worker reserves its memory before the call, so that nothing is allocated while a contract runs. The defaults fit calls of usual size, not the largest
@@ -342,7 +342,8 @@ version until someone has decided what a caller that does not know its new field
 ## Memory and speed
 
 - A worker makes one machine per depth when that depth is first reached and binds it to each class in turn. After that no call allocates anything,
-  unless a deeper one comes.
+  unless a deeper one comes. Cairo 0 has one exception: a machine makes room for signatures and for the scopes of hints when a hint first needs it, and
+  for more of them when a call needs more. That counts towards `limits.bytes`, and later calls use the same room.
 - Workers retain public builtin inputs across calls. Each keeps up to 128 Poseidon permutations
   (fewer if `cache_pairs` is smaller). With `CVM_ENGINE_TABLES` a worker also reserves 32 EC_OP base
   tables, populated only for recurring points. Workers never share these mutable caches. A lookup

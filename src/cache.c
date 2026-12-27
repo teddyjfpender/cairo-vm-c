@@ -194,6 +194,7 @@ int cvm_hash_pair(const Cvm *v, Felt *out, const Felt in[2])
 int cvm_cached_poseidon(CvmCache *cache, Felt out[3], const Felt in[3])
 {
     Permutation *p;
+    Felt fresh[3];
     CvmWord k;
     size_t i;
     k = in[0].limb[0] ^ in[1].limb[0]*257UL ^ in[2].limb[0];
@@ -205,9 +206,11 @@ int cvm_cached_poseidon(CvmCache *cache, Felt out[3], const Felt in[3])
         memcpy(out,p->output,sizeof p->output);
         return 1;
     }
-    if (!cvm_poseidon(p->output,in)) return 0;
+    /* A refused input leaves the place as it was. */
+    if (!cvm_poseidon(fresh,in)) return 0;
     memcpy(p->input,in,sizeof p->input);
-    memcpy(out,p->output,sizeof p->output);
+    memcpy(p->output,fresh,sizeof p->output);
+    memcpy(out,fresh,sizeof fresh);
     cache->perm_tags[i] = cache->generation;
     return 1;
 }

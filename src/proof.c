@@ -66,39 +66,32 @@ static int enough(const CvmProof *q, size_t steps, int small)
     return q->holes <= available;
 }
 
-CvmError cvm_proof_run(Cvm *v, const CvmConfig *cfg, size_t limit,
-                       CvmRegs *trace, unsigned char *seen, size_t bytes,
-                       CvmProof *out, int fast)
+/* What both paths need from the caller. */
+static CvmError ready(const Cvm *v, const CvmConfig *cfg)
 {
-    CvmRunner runner;
-    CvmProof q;
+    return !cfg->layout || !cfg->proof || cfg->allow_missing || v->assigned_only ?
+        CVM_OPERAND : CVM_OK;
+}
+
+/* Run to the first arrival at __end__ and check how the program left. Then
+ * execute the end loop once. n is the number of rows before that step. With
+ * complete, missing builtin outputs are written. */
+static CvmError to_end(Cvm *v, const CvmConfig *cfg, size_t limit, CvmRegs *trace,
+                       int fast, int complete, CvmRunner *q, size_t *n, size_t *base)
+{
     CvmRegs last;
     const CvmValue *code;
-    size_t i, n;
-    int small;
-    if (!v || !out || !cfg || !cfg->layout || !trace || !cfg->proof ||
-        cfg->allow_missing || v->assigned_only) return CVM_OPERAND;
-    if (!limit || limit > 0x1fffffffUL) return CVM_LIMIT;
-    small = !strcmp(cfg->layout,"small");
-    if ((!small && strcmp(cfg->layout,"plain")) || cfg->count > 1 ||
-        (cfg->count && (!cfg->declared || cfg->declared[0] != CVM_OUTPUT)))
-        return CVM_BUILTIN;
-    TRY(cvm_prepare_runner(&runner,cfg));
-    if (v->count != runner.segments || cfg->entry >= v->program->count ||
+    TRY(cvm_prepare_runner(q,cfg));
+    if (v->count != q->segments || cfg->entry >= v->program->count ||
         cfg->finish >= v->program->count ||
         v->program->count-cfg->finish < 2) return CVM_ADDRESS;
     code = v->program->image+cfg->finish;
     if (!FITS_WORD(code[0].as.f) || code[0].as.f.limb[0] != 0x010780017fff7fffUL ||
         !FITS_WORD(code[1].as.f) || code[1].as.f.limb[0]) return CVM_INSTRUCTION;
-    memset(&q,0,sizeof q);
-    TRY(cvm_initialize(v,&runner));
-    TRY(cvm_run(v,limit,&runner.target,trace,&n,fast));
-    if (n == limit || !SAME(v->r.pc,runner.target)) return CVM_LIMIT;
-    TRY(cvm_finish(v,&runner,&q.return_base));
-    for (i = 0; i < v->count; ++i) {
-        q.sizes[i] = cvm_size(v,(long)i);
-        if (i >= 2+cfg->count && q.sizes[i]) return CVM_BUILTIN;
-    }
+    TRY(cvm_initialize(v,q));
+    TRY(cvm_run(v,limit,&q->target,trace,n,fast));
+    if (*n == limit || !SAME(v->r.pc,q->target)) return CVM_LIMIT;
+    TRY(complete ? cvm_finish_complete(v,q,base) : cvm_finish(v,q,base));
 
     /* A canonical end loop reads [fp-1] and jumps by zero. Execute
      * it once through the reference decoder. Every further iteration
@@ -107,7 +100,31 @@ CvmError cvm_proof_run(Cvm *v, const CvmConfig *cfg, size_t limit,
     TRY(cvm_step(v));
     if (!SAME(v->r.pc,last.pc) || v->r.fp != last.fp || v->r.ap != last.ap)
         return CVM_ASSERT;
-    trace[n] = last;
+    trace[*n] = last;
+    return CVM_OK;
+}
+
+CvmError cvm_proof_run(Cvm *v, const CvmConfig *cfg, size_t limit,
+                       CvmRegs *trace, unsigned char *seen, size_t bytes,
+                       CvmProof *out, int fast)
+{
+    CvmRunner runner;
+    CvmProof q;
+    size_t i, n;
+    int small;
+    if (!v || !out || !cfg || !trace) return CVM_OPERAND;
+    TRY(ready(v,cfg));
+    if (!limit || limit > 0x1fffffffUL) return CVM_LIMIT;
+    small = !strcmp(cfg->layout,"small");
+    if ((!small && strcmp(cfg->layout,"plain")) || cfg->count > 1 ||
+        (cfg->count && (!cfg->declared || cfg->declared[0] != CVM_OUTPUT)))
+        return CVM_BUILTIN;
+    memset(&q,0,sizeof q);
+    TRY(to_end(v,cfg,limit,trace,fast,0,&runner,&n,&q.return_base));
+    for (i = 0; i < v->count; ++i) {
+        q.sizes[i] = cvm_size(v,(long)i);
+        if (i >= 2+cfg->count && q.sizes[i]) return CVM_BUILTIN;
+    }
     TRY(usage(v,trace,n+1,seen,bytes,&q));
     q.steps = 1;
     while (q.steps <= n || !enough(&q,q.steps,small)) {
@@ -120,7 +137,73 @@ CvmError cvm_proof_run(Cvm *v, const CvmConfig *cfg, size_t limit,
         q.sizes[4] = q.steps/8;
         q.sizes[5] = 2*(q.steps/512);
     }
-    for (i = n+1; i < q.steps; ++i) trace[i] = last;
+    for (i = n+1; i < q.steps; ++i) trace[i] = trace[n];
     *out = q;
+    return CVM_OK;
+}
+
+/* cairo-vm reserves 2^k instances for a builtin that was used, at least 16.
+ * Output keeps its size. A segment without a builtin is no instance either. */
+static size_t reserved(CvmBuiltin kind, size_t used)
+{
+    size_t width, n;
+    if (!used || kind == CVM_NONE || kind == CVM_OUTPUT) return used;
+    width = cvm_builtin_width(kind);
+    for (n = 16; n < used/width; n *= 2) ;
+    return n*width;
+}
+
+CvmError cvm_proof_unpadded(Cvm *v, const CvmConfig *cfg, size_t limit,
+                            CvmRegs *trace, CvmUnpadded *out, int fast)
+{
+    CvmRunner runner;
+    CvmUnpadded q;
+    CvmError e;
+    size_t i, n;
+    int strict;
+    if (!out) return CVM_OPERAND;
+    memset(out,0,sizeof *out);
+    if (!v || !cfg || !trace) return CVM_OPERAND;
+    TRY(ready(v,cfg));
+    if (!limit) return CVM_LIMIT;
+    if (!cfg->modular || (strcmp(cfg->layout,"all_cairo_stwo") &&
+                          strcmp(cfg->layout,"stwo_no_ecop"))) return CVM_BUILTIN;
+    memset(&q,0,sizeof q);
+    strict = v->strict_v4;
+    v->strict_v4 = 1;
+    e = to_end(v,cfg,limit,trace,fast,1,&runner,&n,&q.return_base);
+    v->strict_v4 = strict;
+    if (e) return e;
+    q.steps = n+1;
+    q.segments = v->count;
+    q.start = 2+cfg->count;
+    q.return_end = v->r.ap;
+    q.output = cvm_size(v,2);
+    for (i = 0; i < v->count; ++i)
+        q.sizes[i] = reserved(v->segments[i].builtin,cvm_size(v,(long)i));
+    *out = q;
+    return CVM_OK;
+}
+
+static CvmAddr *cells_of(CvmAddr *to, long seg, size_t from, size_t end)
+{
+    for (; from < end; ++from, ++to) {
+        to->seg = seg;
+        to->off = from;
+    }
+    return to;
+}
+
+CvmError cvm_proof_public(const CvmUnpadded *run, CvmAddr *cells, size_t room,
+                          size_t *count)
+{
+    if (!run || !count || !run->steps || (!cells && room)) return CVM_OPERAND;
+    *count = run->sizes[0]+run->start+(run->return_end-run->return_base)+run->output;
+    if (!cells) return CVM_OK;
+    if (room < *count) return CVM_LIMIT;
+    cells = cells_of(cells,0,0,run->sizes[0]);
+    cells = cells_of(cells,1,0,run->start);
+    cells = cells_of(cells,1,run->return_base,run->return_end);
+    (void)cells_of(cells,2,0,run->output);
     return CVM_OK;
 }

@@ -9,6 +9,7 @@
  * length. strip is the constant strip_vm_frames_in_sierra_gas of the protocol
  * version, 1 since 0.14.3. The result is 0 if there is no failure, if out is too
  * small, or if the worker lacks the evidence for canonical text.
+ * That includes a Cairo 0 class with an error message where a call stands.
  * cvm_worker_fault supplies checked instruction and packet details.
  * Pointer coordinates outside program and execution memory, missing
  * builtin values and uninterpreted frames can still require Rust replay.

@@ -378,10 +378,10 @@ impl Worker {
     /// protocol version, true since 0.14.3.
     ///
     /// `None` if that call did not fail, or if the text needs what this library
-    /// cannot know: the operands of a Cairo instruction that failed, a malformed
-    /// syscall, or a panic of more than 15,000 characters. In the last three cases
-    /// run the transaction on your other VM. Code from the Sierra compiler causes
-    /// neither of the first two.
+    /// does not know: some operands of a Cairo instruction that failed, a hint of an
+    /// old class that failed, some malformed syscalls, or the error message of an old
+    /// class. Then run the transaction on your other VM. Code from the Sierra
+    /// compiler causes none of these.
     pub fn revert_text(&self, strip_vm_frames: bool) -> Option<String> {
         const SIZE: usize = 1 << 20; // only what is written becomes real memory
         let last = self.last.as_ref()?;

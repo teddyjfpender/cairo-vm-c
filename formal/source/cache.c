@@ -40,7 +40,8 @@ static void *unwritten(size_t bytes);
 /* The place of an entry is unknown to CBMC. Read as plain words there, 6.11 can take the
  * first word of a number for another one: its counterexample had two that differ and
  * compared as equal. So numbers of an entry are read and written as such, one to three.
- * Another size does not compile. */
+ * Another size does not compile. For the same reason src/cache.c lets no
+ * hash function write into a permutation: the result is complete in a local copy first. */
 #define NUMBERS(n,least) sizeof(char[(n) == 3*sizeof(Felt) || (n) == 2*sizeof(Felt) || \
                                      (n) == (least)*sizeof(Felt) ? 1 : -1])
 static int other(Felt x, Felt y)

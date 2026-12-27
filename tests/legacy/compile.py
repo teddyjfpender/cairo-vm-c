@@ -93,7 +93,9 @@ def lower(contract):
                     raise ValueError(f"unexpected Cairo 0 constant {ident}")
             refs = [reference(program, h["flow_tracking_data"], n) for n in names]
             hints.append((pc, kind, refs))
-    return words, builtins, entries, hints
+    messages = [(number(a["start_pc"]), number(a["end_pc"]))
+                for a in program.get("attributes") or [] if a["name"] == "error_message"]
+    return words, builtins, entries, hints, messages
 
 
 Word = C.c_uint64
@@ -117,6 +119,10 @@ class Entry(C.Structure):
                 ("count", Word), ("builtins", C.c_int * 12)]
 
 
+class Message(C.Structure):
+    _fields_ = [("start", Word), ("end", Word)]
+
+
 class Wrong(C.Structure):
     _fields_ = [("what", C.c_char_p), ("index", Word), ("pc", Word),
                 ("name", C.c_char_p), ("reason", C.c_char_p)]
@@ -128,7 +134,7 @@ def limbs(n):
 
 def compile_class(lib, engine, contract):
     """Return the owned class pointer. Destroy with cvm_class_destroy."""
-    words, builtins, entries, hints = lower(contract)
+    words, builtins, entries, hints, messages = lower(contract)
     code = (Felt * len(words))(*(Felt(*limbs(x)) for x in words))
     table = (Entry * len(entries))()
     for row, (kind, pc, selector) in zip(table, entries):
@@ -140,12 +146,14 @@ def compile_class(lib, engine, contract):
         row.pc, row.kind = pc, KINDS.index(kind)
         for dst, (k, fp, base, extra) in zip(row.refs, refs):
             dst.kind, dst.a, dst.b = k, Ref(fp, base), Ref(0, extra)
+    spans = (Message * len(messages))(*messages)
     compile_fn = lib.cvm_legacy_compile
     compile_fn.argtypes = [C.c_void_p, C.POINTER(Felt), Word, C.POINTER(Hint), Word,
-                           C.POINTER(Entry), Word, C.POINTER(C.c_void_p), C.POINTER(Wrong)]
+                           C.POINTER(Entry), Word, C.POINTER(Message), Word,
+                           C.POINTER(C.c_void_p), C.POINTER(Wrong)]
     image, wrong = C.c_void_p(), Wrong()
     if compile_fn(engine, code, len(code), ops, len(ops), table, len(table),
-                  C.byref(image), C.byref(wrong)):
+                  spans, len(spans), C.byref(image), C.byref(wrong)):
         raise ValueError(f"Cairo 0 pc {wrong.pc}: {wrong.reason.decode()}")
     return image.value
 
@@ -157,7 +165,7 @@ def emit_felt(n):
 def emit_fixture(path):
     contract = json.loads(path.read_text())
     name = path.stem
-    words, builtins, entries, hints = lower(contract)
+    words, builtins, entries, hints, _ = lower(contract)   # the fixtures have no attributes
     names = {r["pc"]: k.split(".")[-1] for k, r in contract["program"]["identifiers"].items()
              if k.startswith("__wrappers__.") and r["type"] == "function"}
     print(f"static const Felt {name}_words[] = {{")

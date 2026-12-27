@@ -162,12 +162,21 @@ typedef struct {
     CvmExpr refs[4];
 } CvmLegacyHint;
 
+/* The code from start up to end has an error message of its own: an attribute
+ * of the class with the name error_message. Starknet puts its words into the text
+ * of a revert. The library does not keep them, but CvmCall.message then tells that
+ * they belong into the text. */
+typedef struct { size_t start, end; } CvmLegacyMessage;
+
 /* Unmodified program words. Each entry must carry the same ordered list
  * of Cairo 0 builtins. Only CVM_BY_STEPS is valid for a legacy image.
- * A zero-selector first entry of a kind is its fallback. */
+ * A zero-selector first entry of a kind is its fallback. Give all error
+ * messages of the class. If you leave one out, the library cannot notice, and
+ * the text of a revert can be wrong. */
 CvmError cvm_legacy_compile(const CvmEngine *engine, const Felt *code, size_t words,
                             const CvmLegacyHint *hints, size_t hint_count,
                             const CvmEntry *entries, size_t count,
+                            const CvmLegacyMessage *messages, size_t message_count,
                             CvmClass **out, CvmClassError *wrong);
 /* 1 for a class of cvm_legacy_compile, 0 for any other and for NULL. */
 int cvm_class_legacy(const CvmClass *image);
@@ -535,6 +544,7 @@ typedef struct {
     CvmWord pc;
     const CvmWord *frames;
     size_t frame_count;
+    int message;                /* 1: a CvmLegacyMessage is at pc or a frame */
     const Felt *result;         /* returned words, or its own failure words */
     size_t result_count;
     CvmResources own;           /* without the calls it made */
@@ -564,7 +574,8 @@ typedef struct {
     CvmWord gas_left;           /* last gas counter seen, for the revert fee */
     CvmWord steps;              /* taken by steps-metered calls */
     /* The call that was wanted, for CVM_WHY_DEPTH, NO_CONTRACT, NO_CLASS and
-     * ADDRESS_TAKEN, and for CONSTRUCTOR if the class has none. There is none
+     * ADDRESS_TAKEN, and for CONSTRUCTOR if the class has none. Also for WHY_VM
+     * if the constructor of a Cairo 0 class has another name. There is none
      * for a constructor that ran and failed: that one has a record, the last
      * with call as its parent. ReplaceClass wants no call either. */
     CvmRefused refused;
@@ -580,21 +591,38 @@ typedef struct {
 } CvmFailure;
 
 /* Extra detail after CVM_ENDED, for selected instruction and syscall failures.
- * An error text can be made from it, see examples/revert_text.c. Borrowed until
+ * A hint that fails has none. An error text can be made from it, see examples/revert_text.c. Borrowed until
  * the next call of the worker. A NULL result means no additional evidence.
  * Only program and execution pointers use stable reference coordinates.
- * A pointer uses offset in limb 0 and zeroes in the remaining limbs. */
+ * A pointer uses offset in limb 0 and zeroes in the remaining limbs. The
+ * comments say what value has. Values that they do not name are zero, with
+ * segment -1. */
 typedef enum {
-    CVM_FAULT_NONE, CVM_FAULT_ASSERT, CVM_FAULT_RETURN_PC, CVM_FAULT_RETURN_FP,
-    CVM_FAULT_OP0, CVM_FAULT_OP1, CVM_FAULT_DST, CVM_FAULT_DEREF,
-    CVM_FAULT_NOT_PTR, CVM_FAULT_IMMEDIATE, CVM_FAULT_MUL, CVM_FAULT_JUMP,
-    CVM_FAULT_DOMAIN, CVM_FAULT_KEY, CVM_FAULT_DEPLOY, CVM_FAULT_PARITY,
-    CVM_FAULT_GAS, CVM_FAULT_BLOCK
+    CVM_FAULT_NONE,
+    CVM_FAULT_ASSERT,           /* 0: dst, 1: what it should be */
+    CVM_FAULT_RETURN_PC,        /* 0: op0, 1: the address behind the call */
+    CVM_FAULT_RETURN_FP,        /* 0: dst, 1: fp */
+    CVM_FAULT_OP0,              /* 0: the address of the empty cell of op0 */
+    CVM_FAULT_OP1,              /* 0: the address of the empty cell of op1 */
+    CVM_FAULT_DST,              /* dst is empty */
+    CVM_FAULT_DEREF,            /* op0 is empty, and op1 lies where it points */
+    CVM_FAULT_NOT_PTR,          /* the same, but op0 is a felt */
+    CVM_FAULT_IMMEDIATE,        /* an immediate that is not the next word */
+    CVM_FAULT_MUL,              /* 0: op0, 1: op1, not both felts */
+    CVM_FAULT_JUMP,             /* a relative jump by a pointer */
+    /* Of a syscall. The wrong felt is in CvmFailure.value: */
+    CVM_FAULT_DOMAIN,           /* a storage domain that is not zero */
+    CVM_FAULT_KEY,              /* a storage key or address of 2^251 or more */
+    CVM_FAULT_DEPLOY,           /* deploy_from_zero is not 0 or 1 */
+    CVM_FAULT_PARITY,           /* the parity of y is not 0 or 1 */
+    CVM_FAULT_GAS,              /* the gas has more than 64 bits */
+    CVM_FAULT_BLOCK             /* the block number has more than 64 bits */
 } CvmFaultKind;
 typedef struct {
     CvmFaultKind kind;
     Felt value[2];
-    int segment[2];             /* -1 for a felt, 0 or 1 for a pointer */
+    int segment[2];             /* of each value: -1 for a felt, 0 for a pointer
+                                 *   into the program, 1 into the stack */
 } CvmFault;
 const CvmFault *cvm_worker_fault(const CvmWorker *worker);
 

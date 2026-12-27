@@ -126,7 +126,8 @@ CvmError cvm_initialize(Cvm *v, const CvmRunner *q)
     return CVM_OK;
 }
 
-CvmError cvm_finish(const Cvm *v, const CvmRunner *q, size_t *return_base)
+/* settle is where missing outputs are written, or NULL to leave them. */
+static CvmError end(const Cvm *v, Cvm *settle, const CvmRunner *q, size_t *return_base)
 {
     CvmAddr a, stops[CVM_DECLARATIONS];
     CvmValue want, got;
@@ -150,7 +151,8 @@ CvmError cvm_finish(const Cvm *v, const CvmRunner *q, size_t *return_base)
     }
     for (i = 0; i < q->active; ++i) {
         if (v->segments[2+i].builtin != q->kinds[i]) return CVM_BUILTIN;
-        TRY(cvm_validate(v,(long)i+2,stops+i));
+        TRY(settle ? cvm_complete(settle,(long)i+2,stops+i)
+                   : cvm_validate(v,(long)i+2,stops+i));
     }
     cursor = v->r.ap;
     a.seg = 1;
@@ -167,4 +169,14 @@ CvmError cvm_finish(const Cvm *v, const CvmRunner *q, size_t *return_base)
     }
     *return_base = cursor;
     return CVM_OK;
+}
+
+CvmError cvm_finish(const Cvm *v, const CvmRunner *q, size_t *return_base)
+{
+    return end(v,NULL,q,return_base);
+}
+
+CvmError cvm_finish_complete(Cvm *v, const CvmRunner *q, size_t *return_base)
+{
+    return end(v,v,q,return_base);
 }
