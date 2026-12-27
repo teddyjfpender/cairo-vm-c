@@ -525,3 +525,74 @@ pub fn maps(entries: impl IntoIterator<Item = (bf::Key, Word)>) -> Option<StateM
     }
     Some(m)
 }
+
+impl Output {
+    /// Parent witness for the producer's SNOS execution capture. Call with
+    /// the same pinned reader as execute. The delayed hash was written by
+    /// preprocessing before the first transaction, so that cell is only
+    /// backfilled at finalization in Blockifier. Alias allocation also
+    /// happens after capture. Keep ordinary accesses to either contract.
+    pub fn capture_reads(&self, parent: &impl StateReader) -> Result<StateMaps, StateError> {
+        use bf::Key::{Declared, Storage};
+        let invalid = || StateError::StateReadError("invalid or absent execution capture".into());
+        let raw = self
+            .report
+            .candidate
+            .execution_reads
+            .as_ref()
+            .ok_or_else(invalid)?;
+        let delayed = self
+            .summary
+            .block_info
+            .block_number
+            .0
+            .checked_sub(10)
+            .map(|n| Storage(Word::ONE, Word::from(n)));
+        let mut witness = maps(
+            raw.iter()
+                .copied()
+                .filter(|&(key, _)| Some(key) != delayed && !matches!(key, Declared(_))),
+        )
+        .ok_or_else(invalid)?;
+        let mut addresses = witness.get_contract_addresses();
+        for id in [1u64, 2] {
+            addresses.insert(Felt::from(id).try_into().map_err(|_| invalid())?);
+        }
+        // Reuse the hydrated, pinned values from finalization. Empty blocks
+        // can have no alias contract access, so the two reserved addresses
+        // may require additional metadata from the same snapshot.
+        let reads = &self.summary.initial_reads;
+        for a in addresses {
+            let hash = match reads.class_hashes.get(&a) {
+                Some(v) => *v,
+                None => parent.get_class_hash_at(a)?,
+            };
+            let nonce = match reads.nonces.get(&a) {
+                Some(v) => *v,
+                None => parent.get_nonce_at(a)?,
+            };
+            if witness
+                .class_hashes
+                .insert(a, hash)
+                .is_some_and(|x| x != hash)
+                || witness.nonces.insert(a, nonce).is_some_and(|x| x != nonce)
+            {
+                return Err(invalid());
+            }
+        }
+        for &(key, _) in raw {
+            if let Declared(hash) = key {
+                let h = ClassHash(field(hash));
+                let value = *reads.compiled_class_hashes.get(&h).ok_or_else(invalid)?;
+                if witness
+                    .compiled_class_hashes
+                    .insert(h, value)
+                    .is_some_and(|x| x != value)
+                {
+                    return Err(invalid());
+                }
+            }
+        }
+        Ok(witness)
+    }
+}
