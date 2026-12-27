@@ -150,6 +150,9 @@ static int equal(const Felt *a, const Felt *b)
              (a->limb[2] ^ b->limb[2]) | (a->limb[3] ^ b->limb[3]));
 }
 
+#ifndef CALLS
+#define CALLS 3
+#endif
 /* Three calls with any inputs, one cache with one or two places, with and without the
  * store of halves, and perhaps cleared in between. */
 void pairs(void)
@@ -165,7 +168,7 @@ void pairs(void)
     cache = cvm_cache_new(PLACES);
     assert(cache && (!HALVES || !cvm_cache_components(cache,1)));
     cvm_use_cache(&v,cache);
-    for (i = 0; i < 3; ++i) {
+    for (i = 0; i < CALLS; ++i) {
         in[0] = nondet_felt();
         in[1] = nondet_felt();
         valid = felt_valid(in) && felt_valid(in+1);
