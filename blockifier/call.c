@@ -4,6 +4,7 @@
  * copies its receipt. The mapping of statuses is in README.md. */
 #include "execute_internal.h"
 #include "constants.h"
+#include "fee_internal.h"
 #include <openssl/rand.h>
 
 #define LEN(a) (sizeof(a)/sizeof *(a))
@@ -39,31 +40,35 @@ void bf_rules(BfExecutor *e)
 {
     CvmRules *r;
     CvmPrice *p;
-    unsigned long base, item;
+    const BfSchedule *v = e->schedule;
+    const BfSysRow *row;
     size_t i;
     r = &e->rules;
     memset(r,0,sizeof *r);
     r->syscall_prepaid = r->entry = 10000;
     r->steps_call_gas = 10000000000UL;
-    r->builtins = builtin_prices;
+    r->builtins = v->builtins;
     for (i = 0; i < LEN(priced); ++i) {
         p = e->prices+i;
-        bf_fee_syscall(NULL,priced[i],0,&base);
-        bf_fee_syscall(NULL,priced[i],1,&item);
-        p->base = base+r->syscall_prepaid;
-        p->item = item-base;
-        if (priced[i] == BF_SYS_KECCAK) bf_fee_syscall(NULL,BF_SYS_KECCAK_ROUND,0,&p->item);
+        row = &v->sys[priced[i]];
+        p->base = row->unavailable ? CVM_NO_PRICE : row->debit+r->syscall_prepaid;
+        p->item = row->debit_arg;
+        if (priced[i] == BF_SYS_KECCAK) p->item = v->sys[BF_SYS_KECCAK_ROUND].debit;
+        if (!p->item && (priced[i] == BF_SYS_DEPLOY || priced[i] == BF_SYS_META_TX_V0 ||
+                        priced[i] == BF_SYS_SEND_MESSAGE_TO_L1)) p->item = CVM_FREE;
     }
     r->syscalls = e->prices;
     r->syscall_count = LEN(priced);
     r->max_depth = e->limits.depth;
-    r->max_event_keys = 50;
-    r->max_event_data = 300;
-    r->max_events = 3000;
+    r->max_event_keys = v->max_keys;
+    r->max_event_data = v->max_data;
+    r->max_events = v->max_events;
     r->block_hash_lag = 10;
-    r->validate_block_unit = 100;
-    r->validate_time_unit = 3600;
-    r->call_execute = r->validate_deploy = r->any_l1_address = CVM_FORBIDDEN;
+    r->validate_block_unit = v->block_unit;
+    r->validate_time_unit = v->time_unit;
+    r->call_execute = v->block_execute ? CVM_FORBIDDEN : CVM_ALLOWED;
+    r->validate_deploy = v->block_validate_deploy ? CVM_FORBIDDEN : CVM_ALLOWED;
+    r->any_l1_address = CVM_FORBIDDEN;
 }
 
 /* ---- Questions of the library ------------------------------------------- */
@@ -109,12 +114,12 @@ static BfStatus load(BfExecutor *e, const Felt *hash, CvmCode *code, int *legacy
     code->image = cl.image;
     legacy = cvm_class_legacy(cl.image);
     if (legacy_root) *legacy_root = legacy;
-    code->metering = !legacy && cl.sierra ? CVM_BY_GAS : CVM_BY_STEPS;
+    code->metering = !legacy && cl.sierra && e->schedule->sierra ? CVM_BY_GAS : CVM_BY_STEPS;
     if (e->input->tx.tip <= V1_BOUND_MAX_TIP &&
-        (legacy ? contains(v1_bound_accounts_cairo0,LEN(v1_bound_accounts_cairo0),hash) :
-                  contains(v1_bound_accounts_cairo1,LEN(v1_bound_accounts_cairo1),hash)))
+        (legacy ? contains(v1_bound_accounts_cairo0,e->schedule->accounts[0],hash) :
+                  contains(v1_bound_accounts_cairo1,e->schedule->accounts[1],hash)))
         code->shown |= CVM_SHOW_VERSION_1;
-    if (!legacy && contains(data_gas_accounts,LEN(data_gas_accounts),hash))
+    if (!legacy && contains(data_gas_accounts,e->schedule->accounts[2],hash))
         code->shown |= CVM_SHOW_TWO_BOUNDS;
     return BF_INCLUDED;
 }
@@ -340,12 +345,12 @@ static int copy_logs(BfExecutor *e, const CvmReceipt *out, size_t base)
 
 /* What the Starknet OS adds for the syscalls of a run. The library counts the
  * rounds of Keccak as items. The per-frame base charge is added separately. */
-static void add_syscalls(BfVmUsage *total, const CvmResources *run)
+static void add_syscalls(const BfSchedule *v, BfVmUsage *total, const CvmResources *run)
 {
-    BfVmUsage base, item;
+    const BfSysRow *row;
     BfSyscall op;
     unsigned long count, items;
-    size_t i, k;
+    size_t i;
     for (i = 0; i < run->syscall_count; ++i) {
         count = run->syscalls[i].count;
         if (!count) continue;
@@ -357,14 +362,13 @@ static void add_syscalls(BfVmUsage *total, const CvmResources *run)
             items = 0;
         }
         if (!count) continue;
-        memset(&base,0,sizeof base);
-        memset(&item,0,sizeof item);
-        bf_fee_syscall(&base,op,0,NULL);
-        bf_fee_syscall(&item,op,1,NULL);
-        total->steps += count*base.steps+items*(item.steps-base.steps);
-        for (k = 0; k < LEN(base.builtins); ++k)
-            total->builtins[k] += count*base.builtins[k]+
-                                  items*(item.builtins[k]-base.builtins[k]);
+        row = &v->sys[op];
+        total->steps += count*row->steps + items*row->steps_arg;
+        total->holes += count*row->holes;
+        total->builtins[CVM_RANGE128] += count*row->range;
+        total->builtins[CVM_PEDERSEN] += count*row->pedersen + items*row->pedersen_arg;
+        total->builtins[CVM_BITWISE] += count*row->bitwise;
+        total->builtins[CVM_KECCAK] += count*row->keccak;
     }
 }
 
@@ -382,24 +386,25 @@ static BfStatus add_resources(BfExecutor *e, const CvmReceipt *out)
     vm->steps += out->by_steps.steps;
     vm->holes += out->by_steps.holes;
     vm->blake += out->by_steps.blakes;
-    add_syscalls(vm,&out->by_steps);
+    add_syscalls(e->schedule,vm,&out->by_steps);
     /* The OS charges a single base per usage map containing Keccak.
      * One map belongs to one frame, even with multiple successful requests. */
     if (out->total.syscalls[CVM_SYS_KECCAK].count) {
         for (i = 0; i < out->calls; ++i) {
             const CvmCall *frame = cvm_call_at(e->worker,i);
             if (!frame->own.syscalls[CVM_SYS_KECCAK].count) continue;
-            if (frame->metering == CVM_BY_STEPS) bf_fee_syscall(vm,BF_SYS_KECCAK,0,NULL);
-            bf_fee_syscall(all,BF_SYS_KECCAK,0,NULL);
+            if (frame->metering == CVM_BY_STEPS) bf_fee_syscall_at(e->schedule,vm,BF_SYS_KECCAK,0,NULL);
+            bf_fee_syscall_at(e->schedule,all,BF_SYS_KECCAK,0,NULL);
         }
     }
     if (e->validating) e->validation_steps += vm->steps-before;
     all->blake += out->total.blakes;
-    add_syscalls(all,&out->total);
+    add_syscalls(e->schedule,all,&out->total);
     for (i = 0; i < out->total.builtin_count; ++i) {
-        all->builtins[i] += out->total.builtins[i];
-        /* The segment arena has no price of its own but ten steps each. */
-        if (i == CVM_ARENA) vm->steps += 10*out->by_steps.builtins[i];
+        unsigned long factor = i == CVM_ARENA && e->schedule->arena_cells ? 3 : 1;
+        all->builtins[i] += factor*out->total.builtins[i];
+        /* Before 0.13.2 arena instances were priced as three cells. */
+        if (i == CVM_ARENA) vm->steps += 10*factor*out->by_steps.builtins[i];
         else vm->builtins[i] += out->by_steps.builtins[i];
     }
     return BF_INCLUDED;
@@ -438,7 +443,7 @@ static void remember_failure(BfExecutor *e, const CvmRequest *q, const CvmReceip
     if (f->phase == BF_VALIDATE && out->status == CVM_PANICKED)
         f->length = bf_validation_text(e->failure_text,sizeof e->failure_text,
                                        e->worker,e->legacy_root);
-    else f->length = bf_revert_text(e->failure_text,sizeof e->failure_text,e->worker,q,out,1);
+    else f->length = bf_revert_text(e->failure_text,sizeof e->failure_text,e->worker,q,out,e->schedule->strip_frames);
     f->text = f->length ? e->failure_text : NULL;
 }
 
@@ -506,6 +511,7 @@ BfStatus bf_invoke(BfExecutor *e, BfCall call, const Felt *args, size_t count)
     block.timestamp = e->block.timestamp;
     block.sequencer = e->block.sequencer;
     q.rules = &e->rules;
+    if (!e->schedule->enable_reverts) q.flags |= CVM_ABORT_INNER_FAILURE;
     q.host = &host;
     q.class_hash = call.class_hash;
     q.mode = e->validating ? CVM_VALIDATE : CVM_EXECUTE;

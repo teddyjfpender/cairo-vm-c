@@ -29,7 +29,7 @@ MISTAKES = [
     ("Keccak counted by request and not by round", "call.c",
      "            count = items;\n            items = 0;", "            items = 0;"),
     ("a round of Keccak without its price", "call.c",
-     "if (priced[i] == BF_SYS_KECCAK) bf_fee_syscall(NULL,BF_SYS_KECCAK_ROUND,0,&p->item);", ""),
+     "if (priced[i] == BF_SYS_KECCAK) p->item = v->sys[BF_SYS_KECCAK_ROUND].debit;", ""),
     ("an ended call loses its initial reads", "call.c",
      "        s = copy_accesses(e,out);", "        s = BF_INCLUDED;"),
     ("fee transfer hides the paid revert reason", "call.c",

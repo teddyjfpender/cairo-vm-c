@@ -391,7 +391,7 @@ static void bad_requests(void)
         switch (i) {
         case 0: w.call.kind = 0; break;
         case 1: w.call.kind = 4; break;
-        case 2: w.call.flags = 2; break;
+        case 2: w.call.flags = 4; break;
         case 3: w.call.caller = huge; break;
         case 4: w.pool[15] = huge; break;
         case 5: w.call.args = NULL; break;

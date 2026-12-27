@@ -98,6 +98,15 @@ static void caught(void)
            !b->own.syscalls[CVM_SYS_CALL_CONTRACT].count);
     assert(r->total.steps == a->own.steps+b->own.steps && !r->by_steps.steps);
     assert(w.asked[0] == 0 && w.asked[1] == 1 && w.asked[2] == 1 && w.witnesses == 2);
+    /* At pre-0.13.4 replay, even an explicit catch cannot retain the
+     * outer writes. Initial reads are still needed for proof execution. */
+    w.call.flags = CVM_ABORT_INNER_FAILURE | CVM_COUNT_HOLES;
+    assert(run(&w,0,num(CATCH)) == CVM_ENDED);
+    assert(is(&w,CVM_ENDED,CVM_WHY_VM) && r->calls == 2);
+    assert(!r->event_count && !r->message_count && r->access_count == 2);
+    assert(!r->accesses[0].apply && r->accesses[0].undone);
+    assert(!r->accesses[1].apply && r->accesses[1].undone);
+    w.call.flags = 0;
     /* The outermost call panics: nothing survives. */
     assert(run(&w,1,num(WRITE_PANIC)) == CVM_PANICKED);
     assert(is(&w,CVM_PANICKED,CVM_WHY_NOTHING));

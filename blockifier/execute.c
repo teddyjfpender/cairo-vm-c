@@ -3,11 +3,6 @@
 #include <stdlib.h>
 #include <stddef.h>
 
-#define EXECUTE_GAS 1110000000UL
-#define VALIDATE_GAS 100000000UL
-#define EXECUTE_STEPS 10000000UL
-#define VALIDATE_STEPS 1000000UL
-
 void bf_limits(BfLimits *l)
 {
     if (!l) return;
@@ -116,7 +111,24 @@ attach:
     e->state = state;
     e->resolve = resolve;
     e->ctx = ctx;
+    e->schedule = bf_current_schedule();
+    e->replay_only = 0;
     bf_rules(e);
+    return e;
+}
+
+BfExecutor *bf_create_replay(unsigned long abi, const CvmEngine *engine, BfState *state,
+                             BfResolve resolve, void *ctx, const BfBlock *block,
+                             const BfLimits *limits, const BfSchedule *schedule)
+{
+    BfExecutor *e;
+    if (!schedule || !limits || limits->bouncer) return NULL;
+    e = bf_create(abi,engine,state,resolve,ctx,block,limits);
+    if (e) {
+        e->schedule = schedule;
+        e->replay_only = 1;
+        bf_rules(e);
+    }
     return e;
 }
 
@@ -160,12 +172,13 @@ static BfStatus precheck(BfExecutor *e, Transaction *p)
     p->spec.tip = t->tip;
     p->spec.max_fee = t->max_fee;
     p->token = t->version == 3 ? e->block.strk : e->block.eth;
-    p->remaining = p->spec.mode == BF_FEE_ALL ? t->bounds.l2 : EXECUTE_GAS+VALIDATE_GAS;
+    p->remaining = p->spec.mode == BF_FEE_ALL ? t->bounds.l2 :
+                   e->schedule->execute_gas+e->schedule->validate_gas;
     r->usage.calldata = t->calldata_len+t->proof_facts_len;
     r->usage.signature = t->signature_len;
     r->usage.proof = t->proof_facts_len != 0;
     if (p->handler) {
-        p->remaining = VALIDATE_GAS;
+        p->remaining = e->schedule->handler_bounds.l2;
         r->usage.kind = BF_FEE_L1_HANDLER;
         --r->usage.calldata;
         return BF_INCLUDED;
@@ -187,7 +200,7 @@ static BfStatus precheck(BfExecutor *e, Transaction *p)
     r->phase = BF_PRECHECK;
     if (!bf_cached_key(&e->cache,&p->key,&t->sender) || !balance(e,p,&low,&high))
         return BF_LOCAL;
-    r->fee_status = bf_fee_pre(&p->spec,&r->usage,&low,&high);
+    r->fee_status = bf_fee_pre_at(e->schedule,&p->spec,&r->usage,&low,&high);
     return r->fee_status == BF_FEE_OK ? BF_INCLUDED : BF_REJECTED;
 }
 
@@ -210,21 +223,22 @@ static unsigned long units(const Felt *fee, const Felt *price, unsigned long mos
 }
 
 /* EntryPointExecutionContext::max_steps, for classes metered by steps. A step is
- * 100 L2 gas or 1/400 L1 gas. A revertible execution leaves aside what validation
+ * 100 L2 gas or 1/200 or 1/400 L1 gas. A revertible execution leaves aside what validation
  * took and what the OS needs for the transaction itself. */
 static size_t step_limit(const BfExecutor *e, const Transaction *p, BfPhase phase)
 {
     const BfFeeSpec *spec;
     BfVmUsage os;
-    size_t most, spent;
+    size_t most, spent, rate = e->schedule->steps_per_l1;
     spec = &p->spec;
-    most = phase == BF_VALIDATE || phase == BF_CONSTRUCT ? VALIDATE_STEPS : EXECUTE_STEPS;
+    most = phase == BF_VALIDATE || phase == BF_CONSTRUCT ?
+           e->schedule->validate_steps : e->schedule->execute_steps;
     if (p->handler) return most;
     if (spec->mode == BF_FEE_ALL) most = BF_MIN(most,spec->bounds.l2/100);
-    else if (spec->mode == BF_FEE_L1) most = 400*BF_MIN(most/400,spec->bounds.l1);
-    else most = 400*units(&spec->max_fee,&spec->prices.l1,most/400);
+    else if (spec->mode == BF_FEE_L1) most = rate*BF_MIN(most/rate,spec->bounds.l1);
+    else most = rate*units(&spec->max_fee,&spec->prices.l1,most/rate);
     if (phase != BF_EXECUTE || !p->revertible) return most;
-    if (bf_fee_os(&e->receipt.usage,0,&os)) return 0;
+    if (bf_fee_os_at(e->schedule,&e->receipt.usage,0,&os)) return 0;
     spent = e->validation_steps+os.steps;
     return most > spent ? most-spent : 0;
 }
@@ -243,7 +257,8 @@ static BfStatus top(BfExecutor *e, Transaction *p, BfPhase phase,
     call.kind = p->handler ? CVM_L1_HANDLER : CVM_EXTERNAL;
     e->receipt.phase = phase;
     e->validating = phase == BF_VALIDATE || phase == BF_CONSTRUCT;
-    call.gas = BF_MIN(p->remaining,e->validating ? VALIDATE_GAS : EXECUTE_GAS);
+    call.gas = p->handler ? p->remaining :
+        BF_MIN(p->remaining,e->validating ? e->schedule->validate_gas : e->schedule->execute_gas);
     call.steps = step_limit(e,p,phase);
     if (phase == BF_CONSTRUCT) {
         call.class_hash = tx->class_hash;
@@ -316,7 +331,8 @@ static BfStatus declare_class(BfExecutor *e)
     t = &e->input->tx;
     e->receipt.phase = BF_EXECUTE;
     if (!bf_state_get(e->state,BF_DECLARED,&t->class_hash,NULL,&declared)) return BF_LOCAL;
-    if (!BF_ZERO(&declared) || BF_ZERO(&t->class_hash)) return BF_REJECTED;
+    if (BF_ZERO(&t->class_hash) || (!BF_ZERO(&declared) &&
+        (t->version >= 2 || e->schedule->forbid_redeclaration))) return BF_REJECTED;
     if (!e->resolve(e->ctx,&t->class_hash,&cl)) return BF_LOCAL;
     if (!cl.image) return BF_UNSUPPORTED;
     if (t->version < 2) {
@@ -356,15 +372,17 @@ static BfStatus bill(BfExecutor *e, Transaction *p, Felt *recommended)
     u->allocated = counts.allocated;
     u->event_keys = u->event_data = u->payload_words = 0;
     for (i = 0; i < r->nevents; ++i) {
+        if (e->schedule->outer_events_only && r->calls[r->events[i].call].parent != BF_ROOT)
+            continue;
         u->event_keys += r->events[i].nkeys;
         u->event_data += r->events[i].ndata;
     }
     u->messages = r->nmessages;
     for (i = 0; i < r->nmessages; ++i) u->payload_words += r->messages[i].count;
-    r->fee_status = bf_fee_compute(&p->spec,u,&r->bill);
+    r->fee_status = bf_fee_compute_at(e->schedule,&p->spec,u,&r->bill);
     if (r->fee_status != BF_FEE_OK) return BF_INVALID;
     if (!bounds_only && !balance(e,p,&low,&high)) return BF_LOCAL;
-    r->fee_status = bf_fee_post(&p->spec,&r->bill,bounds_only ? NULL : &low,
+    r->fee_status = bf_fee_post_at(e->schedule,&p->spec,&r->bill,bounds_only ? NULL : &low,
                                bounds_only ? NULL : &high,recommended);
     if (r->fee_status == BF_FEE_OK) return BF_INCLUDED;
     if (r->fee_status == BF_FEE_BOUNDS || r->fee_status == BF_FEE_BALANCE) {
@@ -376,7 +394,7 @@ static BfStatus bill(BfExecutor *e, Transaction *p, Felt *recommended)
             f->phase = BF_POSTCHECK;
             f->first_call = BF_ROOT;
             f->detail.call = CVM_NO_CALL;
-            f->length = bf_fee_post_text(bf_current_schedule(),e->failure_text,r->fee_status,&p->spec,&r->bill,
+            f->length = bf_fee_post_text(e->schedule,e->failure_text,r->fee_status,&p->spec,&r->bill,
                                          bounds_only ? NULL : &low,bounds_only ? NULL : &high);
             f->text = f->length ? e->failure_text : NULL;
         }
@@ -408,7 +426,7 @@ static void undeployed_handler(BfExecutor *e, const BfTx *t)
     f->status = stopped.status;
     f->first_call = BF_ROOT;
     f->detail = stopped.failure;
-    f->length = bf_revert_text(e->failure_text,sizeof e->failure_text,e->worker,&q,&stopped,1);
+    f->length = bf_revert_text(e->failure_text,sizeof e->failure_text,e->worker,&q,&stopped,e->schedule->strip_frames);
     f->text = f->length ? e->failure_text : NULL;
 }
 
@@ -433,7 +451,7 @@ static BfStatus execute(BfExecutor *e, Transaction *p)
         if (!t->version) {
             /* Declare v0 has no fee transfer, even with a nonzero max fee. */
             r->phase = BF_POSTCHECK;
-            r->fee_status = bf_fee_gas(&p->spec,&r->usage,&r->bill);
+            r->fee_status = bf_fee_gas_at(e->schedule,&p->spec,&r->usage,&r->bill);
             return r->fee_status == BF_FEE_OK ? BF_INCLUDED : BF_INVALID;
         }
     }
@@ -560,8 +578,8 @@ static BfStatus before_accounts(BfExecutor *e, const BfTx *t)
     call.contract = t->sender;
     call.selector = t->selector;
     call.kind = CVM_EXTERNAL;
-    call.gas = EXECUTE_GAS;
-    call.steps = EXECUTE_STEPS;
+    call.gas = e->schedule->execute_gas;
+    call.steps = e->schedule->execute_steps;
     e->receipt.usage.calldata = t->calldata_len;
     e->receipt.usage.signature = t->signature_len;
     if (t->kind == BF_DEPLOY) {
@@ -665,6 +683,7 @@ BfStatus bf_view(BfExecutor *e, const Felt *address, const Felt *selector,
     out->status = BF_INVALID;
     if (!e || e->active || !address || address->limb[3] >> 59 ||
         !selector || !felt_valid(selector) || (count && !calldata)) return BF_INVALID;
+    if (e->replay_only) return out->status = BF_UNSUPPORTED;
     if (count > e->limits.vm.cells || count > (size_t)-1/sizeof *calldata)
         return out->status = BF_LIMIT;
     for (i = 0; i < count; ++i)
@@ -680,8 +699,8 @@ BfStatus bf_view(BfExecutor *e, const Felt *address, const Felt *selector,
     call.contract = *address;
     call.selector = *selector;
     call.kind = CVM_EXTERNAL;
-    call.gas = VALIDATE_GAS;
-    call.steps = VALIDATE_STEPS;
+    call.gas = e->schedule->validate_gas;
+    call.steps = e->schedule->validate_steps;
     r = start_attempt(e,&input);
     r->phase = BF_EXECUTE;
     e->view = 1;
@@ -709,6 +728,8 @@ static BfStatus execute_one(BfExecutor *e, const BfInput *input, BfMode mode,
     memset(out,0,sizeof *out);
     out->status = BF_INVALID;
     if (!e || !input || e->active || (unsigned)mode > BF_PREFLIGHT) return BF_INVALID;
+    if (e->replay_only && (!expected || mode != BF_REPLAY))
+        return out->status = BF_UNSUPPORTED;
     if (!bf_state_begin(e->state)) return out->status = BF_LOCAL;
     r = start_attempt(e,input);
     s = attempt(e,mode,expected);
@@ -762,6 +783,7 @@ BfStatus bf_candidate_with_reverts(BfExecutor *e, const BfInput *inputs, size_t 
     *failed = 0;
     if (!e || e->active || (count && !inputs) || count > (size_t)-1/sizeof *inputs)
         return BF_INVALID;
+    if (e->replay_only) return BF_UNSUPPORTED;
     prior = e->weight;
     b = e->limits.bouncer;
     if (!bf_state_begin(e->state)) return BF_LOCAL;

@@ -19,6 +19,8 @@ struct BfExecutor {
     void *ctx;
     BfLimits limits;
     BfBlock block;
+    const BfSchedule *schedule;
+    int replay_only;
     BfWeight weight;
     CvmPrice prices[CVM_SYS_COUNT];
     CvmRules rules;

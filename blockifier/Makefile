@@ -62,6 +62,7 @@ check: all $(TESTS)
 	$(PYTHON) poseidon_keys.py --check
 	@set -e; for t in $(TESTS); do echo "$$t"; ./$$t; done
 	$(TOOLS) $(PYTHON) signed/run.py --built
+	$(TOOLS) $(PYTHON) signed/run.py --built --history
 # Do the tests notice a mistake? This plants some.
 mutations: check
 	$(TOOLS) SRC="$(SRC)" $(PYTHON) mutations.py

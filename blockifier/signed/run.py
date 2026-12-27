@@ -32,7 +32,10 @@ def main():
     parser.add_argument("--json", action="store_true", help="emit the committed transaction trace")
     parser.add_argument("--rounds", type=int, default=0,
                         help="time three signed transactions on each fresh ledger")
+    parser.add_argument("--history", action="store_true", help="exercise all historical schedules")
     args = parser.parse_args()
+    if args.history and args.rounds:
+        parser.error("historical replay is untimed")
     if not 0 <= args.rounds <= 10000:
         parser.error("invalid round count")
     if not args.built:
@@ -40,6 +43,7 @@ def main():
 
     sys.path.insert(0, str(ROOT))
     from casm import Library, Ptr, crypto
+    from schedules import PINS
 
     with TemporaryDirectory() as scratch:
         lib = str(Path(scratch) / "signed.so")
@@ -53,12 +57,17 @@ def main():
         # The driver has all of cairo-vm-c in it, so classes and calls share one copy.
         with Library(lib) as vm:
             run = vm.lib.bf_signed_test
-            run.argtypes = [Ptr, Ptr, Ptr, c.c_int, c.c_ulong]
+            run.argtypes = [Ptr, Ptr, Ptr, c.c_int, c.c_ulong, c.c_char_p]
             classes = [vm.image(fixture(name)) for name in ("account", "token")]
-            if run(vm.engine, *classes, args.json, args.rounds):
-                raise RuntimeError("signed transaction checks failed")
+            versions = [v.encode() for v in PINS] if args.history else [None]
+            for version in versions:
+                if run(vm.engine, *classes, args.json, args.rounds, version):
+                    raise RuntimeError(f"signed transaction checks failed for {version}")
     if not args.json:
-        print("Signed deployment, transfer, failed validation, replay and rollback checks passed")
+        if args.history:
+            print(f"Signed deployment, transfer and paid revert passed under {len(PINS)} schedules")
+        else:
+            print("Signed deployment, transfer, failed validation, replay and rollback checks passed")
 
 
 if __name__ == "__main__":

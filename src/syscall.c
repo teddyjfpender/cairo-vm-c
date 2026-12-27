@@ -336,6 +336,8 @@ static CvmError nested(Frame *f, Target *t, Answer *a)
     a->failed = c->status != CVM_RETURNED;
     if (a->failed && t->kind == CVM_CONSTRUCTOR)
         return cvm_stop(f->w,CVM_WHY_CONSTRUCTOR,CVM_HINT);
+    if (a->failed && (f->w->request->flags & CVM_ABORT_INNER_FAILURE))
+        return cvm_stop(f->w,CVM_WHY_VM,CVM_ASSERT);
     if (f->image->legacy) {
         /* A deprecated call cannot catch failure. Deploy has two literal
          * zero cells, even when the constructor returned data. */

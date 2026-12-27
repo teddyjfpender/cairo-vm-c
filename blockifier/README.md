@@ -112,7 +112,8 @@ callbacks live. Avoid reentry and mutation in callbacks.
 | `bf_execute` with `BF_CANDIDATE` | Fee-paying V3 Invoke, Declare and DeployAccount, strict nonce, validation and fee checks. Paid v0 L1 messages must be authenticated and ordered by the host. The lower level API needs a bouncer in `BfLimits` for block admission. |
 | `BF_PREFLIGHT` | Validates an Invoke without running its payload. Simulates Declare and DeployAccount through fee transfer. Rolls back all writes and reserves no capacity. |
 | `BF_QUERY` | Runs a noncommitting transaction, including query-bit inputs. Balance, fee and nonce checks still apply. |
-| `BF_REPLAY` | Also permits supported older envelopes under the selected 0.14.4 rules. |
+| `BF_REPLAY` | Permits supported older envelopes under the default 0.14.4 rules. |
+| `bf_create_replay` and `bf_replay` | Bind one historical schedule and require a matching archive hash before transaction execution. |
 | `bf_view` | External call with zero caller, at most 100M Sierra gas and 1M Cairo steps, discarding all changes. GetExecutionInfo uses the default view transaction. |
 
 A successful paid revert commits the nonce and fees while rolling back
@@ -121,6 +122,31 @@ fault, unsupported feature, VM error or exhausted worker limit aborts the
 candidate. Never interpret one of those as a bad signature or a paid
 revert. The state cache retains reads across rollback. Run simulations on
 a separate overlay when collecting a block's exact initial read set.
+
+## Historical replay
+
+For an authenticated block, pass the exact header version string to
+`bf_schedule` and supply its result to `bf_create_replay`. This constructor
+rejects unknown versions and a modern bouncer. Only `bf_replay` executes on
+that handle. Supply each archive hash in block order and validate the output
+against the block commitments before publishing state. There is no global
+version switch, automatic height inference or implicit fallback.
+
+The [14 pinned schedules](fee.md#historical-schedule-differential) cover
+0.13.0 through 0.14.4, including 0.13.1.1 and 0.13.2.1. Replay selects
+the execution budgets, syscall and builtin prices, transaction and DA
+overhead, gas and fee checks, event limits, validation rounding, account
+compatibility lists, Cairo 0 redeclaration rule, metering and nested
+failure behaviour. For 0.13.1 only, inner events remain in receipts but
+do not contribute to the archival data charge. Before 0.13.4, inner
+panics stop the parent even when it would have caught them.
+
+The [signed comparison](oracle/README.md#signed-execution) runs a fixed
+synthetic sequence with each set of rules. It checks the transitions between
+schedules, without claiming that modern test classes or all-resource V3
+envelopes were deployed or accepted on the earlier networks. It does not
+measure mainnet coverage. The modern candidate, block admission, migration
+and node interfaces still require their documented 0.14.4 configuration.
 
 ## Embedding in Perseverance
 
@@ -168,7 +194,7 @@ The standalone binding and C executor have no such Rust dependency.
 
 * [The Cairo 0 loaders](legacy/README.md) recognize a finite set of exact
   hint bodies and typed references. The historical driver covers specific
-  envelopes and the genesis profile. Additional protocol schedules,
+  envelopes and the genesis profile. Intervening pre-0.13.0 blocks,
   proof-fact transactions, nested CASM segmentation and unsupported hint
   dialects require other paths. Local arena limits can stop a valid block.
 * The [failure API](failure.md) returns ordered diagnostics separately from

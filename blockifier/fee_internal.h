@@ -25,7 +25,7 @@ struct BfSchedule {
     unsigned long execute_gas, validate_gas, execute_steps, validate_steps;
     unsigned long max_data, max_keys, max_events, block_unit, time_unit, accounts[3];
     int tip, arena_cells, outer_events_only, block_execute, block_validate_deploy;
-    int strip_frames, forbid_redeclaration, enable_reverts;
+    int strip_frames, forbid_redeclaration, enable_reverts, sierra;
 };
 
 const BfSchedule *bf_current_schedule(void);

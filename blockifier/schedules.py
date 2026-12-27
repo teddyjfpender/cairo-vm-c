@@ -157,6 +157,10 @@ def render(folder):
                  "ignore_inner_event_resources", "block_direct_execute_call",
                  "disable_deploy_in_validation_mode", "strip_vm_frames_in_sierra_gas",
                  "disable_cairo0_redeclaration", "enable_reverts")]
+        minimum = cfg["min_sierra_version_for_sierra_gas"]
+        if minimum not in ("1.7.0", "100.0.0"):
+            raise ValueError(minimum)
+        flags.append(int(minimum == "1.7.0"))
         rows.append(f'    {{"{version}", {sys}, {tx}, {per_l1}, {vector(weights)},\n'
                     f'     {kzg["n_steps"]}, {kzg["builtin_instance_counter"].get("range_check_builtin", 0)}, '
                     f'{plain["l1_gas"]}, {blob["l1_data_gas"]}, {blob["l2_gas"]},\n'

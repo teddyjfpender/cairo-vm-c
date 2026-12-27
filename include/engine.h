@@ -363,6 +363,9 @@ int cvm_deploy_address(void *context, const CvmDeploy *deploy, Felt *contract);
 
 enum { CVM_EXECUTE = 1, CVM_VALIDATE = 2 };
 
+/* Before Starknet 0.13.4 a nested Cairo panic terminates the outer
+ * execution. The calling contract cannot catch the failure. */
+#define CVM_ABORT_INNER_FAILURE 2UL
 #define CVM_COUNT_HOLES 1UL     /* memory holes of gas-metered calls too */
 
 /* Borrowed until cvm_worker_call returns. A leaf call needs rules, code.image,
