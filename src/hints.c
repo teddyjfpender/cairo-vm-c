@@ -325,7 +325,7 @@ static CvmError operand(const Cvm *v, const CvmExpr *e, CvmValue *out)
     if (e->kind == CVM_ADD_REF || e->kind == CVM_MUL_REF) {
         TRY(address(v,e->b,&a));
         y = cvm_read(v,a);
-        if (y.kind != CVM_FELT) return CVM_HINT;
+        if (y.kind != CVM_FELT) return y.kind ? CVM_HINT : CVM_MISSING;
     } else {
         y.kind = CVM_FELT;
         y.as.f = e->imm;

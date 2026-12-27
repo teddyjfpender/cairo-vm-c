@@ -187,11 +187,12 @@ ran = {name: 0 for name in HINTS}
 wrong = 0
 
 
-def fails(what, steps, cells, reference, **options):
+def fails(what, steps, cells, reference, error=None, **options):
     """A failed hint is the last thing that happens and leaves nothing behind."""
     global wrong
     status, done, memory, fresh = everywhere(steps, cells, **options)
     assert status and done == len(steps)-1, what
+    assert error is None or vm.error(status) == error, (what, vm.error(status))
     if reference is not None:
         assert (memory, fresh) == reference, what
     wrong += 1
@@ -535,7 +536,7 @@ def operands(file):
         name = 'TestLessThanOrEqualAddress'
         if value is None:
             fails(operand, [([{name: {'lhs': operand, 'rhs': imm(0), 'dst': ref(10)}}], NOP)], cells,
-                  ({at(-1): 5, **cells}, FRESH))
+                  ({at(-1): 5, **cells}, FRESH), error=row['error'].encode())
             continue
         # Neither above nor below what it should be.
         there = {**cells, at(20): number(value)}
