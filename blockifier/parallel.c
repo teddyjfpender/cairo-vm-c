@@ -145,6 +145,83 @@ static void *run(void *ctx)
     return NULL;
 }
 
+/* A session has a single dispatcher and one consumer per lane. The
+ * dispatcher publishes a pointer into its own stack, then waits for
+ * NULL before reclaiming that stack or freeing the per-block overlay.
+ * Only the lane mutex protects this exchange. Never hold it during
+ * execution, callbacks or while acquiring the ordered-commit lock. */
+typedef struct BfLane {
+    pthread_t thread;
+    pthread_mutex_t lock;
+    pthread_cond_t changed;
+    Worker *job;
+    int quit;
+} BfLane;
+
+static void *serve(void *ctx)
+{
+    BfLane *l = ctx;
+    pthread_mutex_lock(&l->lock);
+    for (;;) {
+        Worker *job;
+        while (!l->job && !l->quit) pthread_cond_wait(&l->changed,&l->lock);
+        if (l->quit) break;
+        job = l->job;
+        pthread_mutex_unlock(&l->lock);
+        run(job);
+        pthread_mutex_lock(&l->lock);
+        l->job = NULL;
+        pthread_cond_signal(&l->changed);
+    }
+    pthread_mutex_unlock(&l->lock);
+    return NULL;
+}
+
+static BfLane *new_lane(void)
+{
+    BfLane *l = calloc(1,sizeof *l);
+    if (!l) return NULL;
+    if (pthread_mutex_init(&l->lock,NULL)) goto fail;
+    if (pthread_cond_init(&l->changed,NULL)) goto mutex;
+    if (pthread_create(&l->thread,NULL,serve,l)) goto cond;
+    return l;
+cond:
+    pthread_cond_destroy(&l->changed);
+mutex:
+    pthread_mutex_destroy(&l->lock);
+fail:
+    free(l);
+    return NULL;
+}
+
+static void submit(BfLane *l, Worker *job)
+{
+    pthread_mutex_lock(&l->lock);
+    l->job = job;
+    pthread_cond_signal(&l->changed);
+    pthread_mutex_unlock(&l->lock);
+}
+
+static void complete(BfLane *l)
+{
+    pthread_mutex_lock(&l->lock);
+    while (l->job) pthread_cond_wait(&l->changed,&l->lock);
+    pthread_mutex_unlock(&l->lock);
+}
+
+static void close_lane(BfLane *l)
+{
+    if (!l) return;
+    pthread_mutex_lock(&l->lock);
+    l->quit = 1;
+    pthread_cond_signal(&l->changed);
+    pthread_mutex_unlock(&l->lock);
+    pthread_join(l->thread,NULL);
+    pthread_cond_destroy(&l->changed);
+    pthread_mutex_destroy(&l->lock);
+    free(l);
+}
+
 /* The retry threshold was crossed. All other workers have joined. Reuse
  * the caller's warmed executor on the ordinary serial state, keeping the
  * same bouncer, outer savepoints and absolute receipt indices. */
@@ -201,13 +278,20 @@ static BfStatus parallel(void *ctx, const CvmEngine *engine, const BfHost *host,
         if (!w->exec) goto done;
         if (!options->scratch) w->exec->grow = engine;
         w->exec->turn = w;
+        /* Start every missing thread before any job can see this block.
+         * On partial startup the initialized lanes stay idle and reusable. */
+        if (options->scratch && i && !options->scratch[i].lane) {
+            options->scratch[i].lane = new_lane();
+            if (!options->scratch[i].lane) goto done;
+        }
     }
     if (!bf_state_begin(state) || !bf_bouncer_begin(limits->bouncer)) goto done;
     /* The caller owns index zero. No receipt can escape a partial startup. */
     pool.status = BF_INCLUDED;
     for (; started < pool.width; ++started) {
         Worker *w = slots+started;
-        if (pthread_create(&w->thread,NULL,run,w)) {
+        if (options->scratch) submit(options->scratch[started].lane,w);
+        else if (pthread_create(&w->thread,NULL,run,w)) {
             pthread_mutex_lock(&pool.lock);
             stop(&pool,BF_LOCAL);
             pthread_mutex_unlock(&pool.lock);
@@ -216,7 +300,10 @@ static BfStatus parallel(void *ctx, const CvmEngine *engine, const BfHost *host,
     }
     run(slots);
 join:
-    for (i = 1; i < started; ++i) pthread_join(slots[i].thread,NULL);
+    for (i = 1; i < started; ++i) {
+        if (options->scratch) complete(options->scratch[i].lane);
+        else pthread_join(slots[i].thread,NULL);
+    }
     if (pool.status == BF_INCLUDED && pool.next < count) finish_serial(&pool);
     if (pool.status == BF_INCLUDED) {
         bf_state_commit(state);
@@ -300,8 +387,11 @@ BfSession *bf_session_create(const CvmEngine *engine)
 void bf_session_destroy(BfSession *s)
 {
     size_t i;
-    if (!s) return;
-    for (i = 0; i < BF_MAX_WORKERS; ++i) bf_destroy(s->scratch[i].idle);
+    if (!s || s->busy) return;
+    for (i = 0; i < BF_MAX_WORKERS; ++i) {
+        close_lane(s->scratch[i].lane);
+        bf_destroy(s->scratch[i].idle);
+    }
     free(s);
 }
 

@@ -6,6 +6,7 @@
 #include <string.h>
 typedef struct {
     BfExecutor *idle;
+    struct BfLane *lane;
 } BfScratch;
 
 BfExecutor *bf_create_cached(unsigned long abi, const CvmEngine *engine, BfState *state,

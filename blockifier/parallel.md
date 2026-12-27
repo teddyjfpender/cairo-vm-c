@@ -32,6 +32,16 @@ with a fresh state and bouncer. No parent or
 class lookup is answered from a prior block's state. The VM handles
 each new request with the same reset as within a block.
 
+Thread zero runs on the caller. A session starts up to peak width minus
+one persistent pthreads. Each sleeps on its own condition variable until
+the dispatcher lends it a job. Completion clears the job under the same
+mutex before the dispatcher releases the block's storage. No worker has
+the lane mutex while executing a callback. Changing widths, early stops
+and serial fallback all wait for the dispatched jobs before returning.
+Destroy an idle session to join those threads. The one-shot API continues
+to create and join threads within each call. Use width one if the host or
+thread-local context requires it.
+
 Candidate wrappers begin at 128 segments. A segment limit before receipt
 collection permits one retry at 512, provided the host has not failed.
 The expanded worker can serve subsequent calls in the same session.

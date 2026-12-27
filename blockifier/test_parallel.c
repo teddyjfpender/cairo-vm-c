@@ -581,6 +581,18 @@ int main(int argc, char **argv)
     /* Replay with VM scratch retained across successes, faults, capacity
      * stops, changed inputs, a one-sender fallback and worker count changes. */
     candidates(&w);
+    {
+        BfInput inputs[8];
+        Args args[8];
+        size_t i;
+        /* No idle or active slot may retain the previous job on a
+         * width change, failure, or transition through an empty block. */
+        for (i = 0; i < 32; ++i) {
+            size_t n = i%9;
+            prepare(&w,inputs,args,n,i%2 ? SHARED : INDEPENDENT);
+            compare(&w,inputs,n,1+(i*3)%5,BF_INCLUDED,n);
+        }
+    }
     bf_session_destroy(w.session);
     w.session = NULL;
     puts("Parallel candidates matched serial outputs and 2400 overlay schedules passed");
