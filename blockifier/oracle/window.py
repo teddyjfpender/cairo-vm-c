@@ -169,6 +169,7 @@ def replay(args, table, capture=None):
     record = args.record_input.open("x") if args.record_input else nullcontext()
     with record as replay_input, subprocess.Popen(
             command, text=True, stdin=subprocess.PIPE, stdout=subprocess.PIPE) as proc:
+        stage = "initialization"
         try:
             streaming = getattr(args, "stream_classes", False)
             if streaming:
@@ -185,6 +186,7 @@ def replay(args, table, capture=None):
             del start
             if streaming:
                 for i, row in enumerate(classes):
+                    stage = ("class", i)
                     line = json.dumps(row) + "\n"
                     if capture is not None:
                         capture[0].append(line)
@@ -208,6 +210,7 @@ def replay(args, table, capture=None):
                 if args.check_migration and n == first:
                     payload["check_migration"] = True
                 request = json.dumps(payload) + "\n"
+                stage = ("block", n)
                 proc.stdin.write(request)
                 proc.stdin.flush()
                 output = receive(proc, n, "execution")
@@ -255,7 +258,17 @@ def replay(args, table, capture=None):
                     native_times.append(output["c_ns"])
                 retries += output["retries"]
             proc.stdin.close()
-            check(proc.wait() == 0, "executor failed")
+            code = proc.wait()
+            if code:
+                cause = f"signal {-code}" if code < 0 else f"exit {code}"
+                raise ValueError((last, "executor shutdown", cause))
+        except BrokenPipeError as error:
+            try:
+                code = proc.wait(timeout=2)
+            except subprocess.TimeoutExpired:
+                raise ValueError((stage, "executor closed its input")) from error
+            cause = f"signal {-code}" if code < 0 else f"exit {code}"
+            raise ValueError((stage, "executor closed its input", cause)) from error
         finally:
             if proc.poll() is None:
                 proc.kill()
