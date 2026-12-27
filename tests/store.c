@@ -1,6 +1,34 @@
 #include <assert.h>
 #include "cvm.h"
 
+/* Sparse writes in a large reservation must have the same initial and
+ * reset contents on both allocation paths. */
+static void large(const CvmProgram *p)
+{
+    size_t caps[] = {1, 262144};
+    CvmAddr at = {1,0};
+    Cvm *v = cvm_new(p,caps,2,0);
+    CvmValue x, got;
+    Felt f = {{7,0,0,0}};
+    assert(v);
+    x.kind = CVM_FELT;
+    x.as.f = f;
+    at.off = caps[1]-1;
+    assert(!cvm_write(v,at,x));
+    got = cvm_read(v,at);
+    assert(got.kind == CVM_FELT && got.as.f.limb[0] == 7);
+    at.off = 32768;
+    assert(cvm_read(v,at).kind == CVM_EMPTY);
+    cvm_reset(v);
+    at.off = caps[1]-1;
+    assert(cvm_read(v,at).kind == CVM_EMPTY);
+    x.as.f.limb[0] = 8;
+    assert(!cvm_write(v,at,x));
+    got = cvm_read(v,at);
+    assert(got.kind == CVM_FELT && got.as.f.limb[0] == 8);
+    cvm_free(v);
+}
+
 int main(void)
 {
     CvmProgram *p;
@@ -11,6 +39,7 @@ int main(void)
     size_t sizes[] = {2, 20};
     p = cvm_program(&code, 1);
     assert(p);
+    large(p);
     a = cvm_new(p, sizes, 2, 0);
     b = cvm_new(p, sizes, 2, 0);
     assert(a && b);

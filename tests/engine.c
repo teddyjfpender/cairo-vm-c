@@ -6,6 +6,18 @@
 
 #ifdef FAIL_HEAP
 static size_t calls, live, fault, allocations;
+#ifdef __linux__
+#include <sys/types.h>
+#include <sys/mman.h>
+/* Force the large-store heap fallback, including every failure point.
+ * A warmed worker must not make another mapping either. */
+void *__wrap_mmap(void *addr, size_t length, int prot, int flags, int fd, off_t offset)
+{
+    (void)addr; (void)length; (void)prot; (void)flags; (void)fd; (void)offset;
+    ++calls;
+    return MAP_FAILED;
+}
+#endif
 void *__real_malloc(size_t);
 void *__real_calloc(size_t,size_t);
 void *__real_realloc(void *,size_t);

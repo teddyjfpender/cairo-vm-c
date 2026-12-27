@@ -181,7 +181,7 @@ build/heap-routes.so: bench/contracts/routes.c $(ROUTE_HEADERS) bench/heap.c bui
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARN) -fPIC -shared bench/contracts/routes.c bench/heap.c build/libcvm.a $(WRAP) -o $@
 .PHONY: check-heap
 build/test-engine-heap: tests/engine.c tests/contract.h tests/shown.h examples/starknet_0_14_4.h $(ENGINE_TEST)
-	$(CC) $(CPPFLAGS) -Iexamples $(CFLAGS) $(WARN) -DFAIL_HEAP $< $(ENGINE_TEST) $(WRAP) -o $@
+	$(CC) $(CPPFLAGS) -Iexamples $(CFLAGS) $(WARN) -DFAIL_HEAP $< $(ENGINE_TEST) $(WRAP) -Wl,--wrap=mmap -o $@
 # Fifty nested calls, among much else, on a stack of 512 KiB.
 .PHONY: check-stack
 check-stack: build/test-calls

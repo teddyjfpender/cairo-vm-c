@@ -1,3 +1,9 @@
+#if defined(__linux__) && !defined(CVM_NO_MMAP)
+#ifndef _DEFAULT_SOURCE
+#define _DEFAULT_SOURCE 1
+#endif
+#include <sys/mman.h>
+#endif
 #include <stdlib.h>
 #include <string.h>
 #include "internal.h"
@@ -60,16 +66,24 @@ typedef struct {
     PairMemo pairs;
     CvmValue *cells;
     size_t total;
+    int mapped;
     long full;
 } Storage;
 
 void cvm_free(Cvm *v)
 {
+    Storage *space = (Storage *)v;
     if (!v) return;
     cvm_temp_release(v);
     cvm_dict_release(v);
     free(v->undo);
-    free(((Storage *)v)->cells);
+#ifdef MAP_ANONYMOUS
+    if (space->mapped) {
+        (void)munmap(space->cells,space->total*sizeof *space->cells);
+        space->cells = NULL;
+    }
+#endif
+    free(space->cells);
     free(v->segments);
     free(v);
 }
@@ -110,6 +124,27 @@ static void slice(Cvm *v, const size_t *caps)
     }
 }
 
+/* A contract frame can reserve tens of MiB but write only a few KiB.
+ * A recycled heap allocation makes calloc clear the entire reservation
+ * eagerly. Private anonymous pages supply the same zeroes on demand.
+ * reservation() checked the product. Keep the heap path for small stores,
+ * other platforms and machines that cannot create another mapping. */
+static CvmValue *cells(Storage *space)
+{
+#ifdef MAP_ANONYMOUS
+    size_t bytes = space->total*sizeof *space->cells;
+    if (bytes >= (8UL << 20)) {
+        void *p = mmap(NULL,bytes,PROT_READ | PROT_WRITE,
+                       MAP_PRIVATE | MAP_ANONYMOUS,-1,0);
+        if (p != MAP_FAILED) {
+            space->mapped = 1;
+            return p;
+        }
+    }
+#endif
+    return calloc(space->total,sizeof *space->cells);
+}
+
 Cvm *cvm_new(const CvmProgram *p, const size_t *caps, size_t n, unsigned ext)
 {
     Storage *space;
@@ -124,9 +159,9 @@ Cvm *cvm_new(const CvmProgram *p, const size_t *caps, size_t n, unsigned ext)
     v->pairs = &space->pairs;
     v->full = &space->full;
     v->segments = calloc(n, sizeof *v->segments);
-    if (total) space->cells = calloc(total,sizeof *space->cells);
-    if (!v->segments || (total && !space->cells)) { cvm_free(v); return NULL; }
     space->total = total;
+    if (total && v->segments) space->cells = cells(space);
+    if (!v->segments || (total && !space->cells)) { cvm_free(v); return NULL; }
     v->program = p;
     v->count = n;
     v->extensions = ext;
