@@ -368,7 +368,7 @@ FAULTS["src/cpu.c"] = {
 FAULTS["src/cache.c"] = {
     "a permutation is found by two of its inputs":
         ("!memcmp(in,p->input,sizeof p->input)", "!memcmp(in,p->input,2*sizeof *p->input)"),
-    "a permutation is found where nobody wrote one": ("cache->perm_tags[i] == cache->generation && ", ""),
+    "a permutation is found where nobody wrote one": ("cache->perm_tags[i] == cache->generation &&", ""),
 }
 TESTS = {name: [f"tests/{name}.c", "tests/contract.c", "tests/shown.c"] for name in ("given", "calls")}
 TESTS["calls"].append("examples/revert_text.c")
