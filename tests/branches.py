@@ -21,7 +21,8 @@ AP_COPY = 0x48127fff7fff8000
 FP_COPY = 0x480a7ffe7fff8000
 IMM = 0x480680017fff8000
 hole = None
-trap = {'Unrecognized': {}}
+# Fails when it is reached: there is no dictionary.
+trap = {'GetNextDictKey': {'next_key': {'register': 'AP', 'offset': 0}}}
 alloc = {'AllocSegment': {'dst': {'register': 'AP', 'offset': -5}}}
 count = 0
 
@@ -33,7 +34,7 @@ def check(words, stack, hints, steps, stop, expected):
     machine = vm.new(program, (vm.Word * 4)(len(words), 48, 1, 1), 4, 0)
     if not program or not machine:
         raise MemoryError()
-    table = casm.compile_hints(program, hints, defer_unknown=True)
+    table = casm.compile_hints(program, hints)
     try:
         vm.require_v4(machine, True)
         vm.load([stack], machine)

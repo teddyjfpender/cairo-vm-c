@@ -3,11 +3,11 @@ AR ?= ar
 CFLAGS ?= -O3
 WARN = -std=c89 -pedantic-errors -Wall -Wextra -Werror
 CPPFLAGS += -Iinclude
-SRC = src/decode.c src/felt.c src/store.c src/repeat.c src/cpu.c src/blake.c src/opcode.c src/qm31.c src/poseidon.c src/plan.c src/curve.c src/keccak.c src/builtin.c src/natural.c src/hints.c src/frame.c src/modulo.c src/cache.c src/runner.c src/relocate.c src/temporary.c src/extra.c src/encode.c src/dict.c src/circuit.c
-SRC += src/proof.c src/ec.c src/engine.c
-HDR = $(wildcard include/*.h src/*.h)
+SRC = src/decode.c src/felt.c src/store.c src/repeat.c src/cpu.c src/blake.c src/opcode.c src/qm31.c src/poseidon.c src/plan.c src/curve.c src/keccak.c src/builtin.c src/natural.c src/hints.c src/modulo.c src/cache.c src/runner.c src/relocate.c src/temporary.c src/extra.c src/encode.c src/dict.c src/circuit.c
+SRC += src/proof.c src/ec.c src/touch.c src/sha2.c src/engine.c src/rules.c src/info.c src/state.c src/call.c src/syscall.c
+HDR = $(wildcard include/* src/*.h)
 OBJ = $(SRC:src/%.c=build/%.o)
-TESTS = build/test-decode build/test-store build/test-builtin build/test-cache build/test-paths build/test-span build/test-fixed build/test-aot build/test-runner build/test-pie build/test-routes build/test-frame build/test-proof build/test-block build/test-ec build/test-engine build/test-clock
+TESTS = build/test-decode build/test-store build/test-builtin build/test-cache build/test-paths build/test-span build/test-fixed build/test-aot build/test-runner build/test-pie build/test-routes build/test-frame build/test-proof build/test-block build/test-ec build/test-engine build/test-calls build/test-syscalls build/test-given build/test-clock
 TESTS += build/formal-memory build/formal-dict
 
 .PHONY: all clean check FORCE example check-lean check-rust check-c sanitize
@@ -22,8 +22,9 @@ build/.flags: FORCE | build
 	@printf '%s\n' '$(CC)' '$(CPPFLAGS)' '$(CFLAGS)' '$(WARN)' > $@.tmp
 	@cmp -s $@.tmp $@ || mv $@.tmp $@
 	@rm -f $@.tmp
+# Threads share engines and classes, so no file may cast a const away.
 build/%.o: src/%.c $(HDR) Makefile build/.flags | build
-	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARN) -fPIC -c $< -o $@
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARN) -Wcast-qual -fPIC -c $< -o $@
 build/libcvm.a: $(OBJ)
 	$(AR) rcs $@ $^
 build/libcvm.so: $(OBJ)
@@ -32,11 +33,30 @@ build/test-clock: tests/clock.c build/libcvm.a bench/contracts/window_clock.c
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARN) $< build/libcvm.a -o $@
 build/test-%: tests/%.c build/libcvm.a
 	$(CC) $(CPPFLAGS) -Isrc $(CFLAGS) $(WARN) $^ -o $@
+FRAME = bench/contracts/frame.c
+build/test-frame: tests/frame.c $(FRAME) bench/contracts/frame.h build/libcvm.a
+	$(CC) $(CPPFLAGS) -Isrc -Ibench/contracts $(CFLAGS) $(WARN) $< $(FRAME) build/libcvm.a -o $@
+ENGINE_TEST = tests/contract.c tests/shown.c build/libcvm.a
+build/test-engine build/test-calls build/test-given: build/test-%: tests/%.c tests/contract.h tests/shown.h examples/starknet_0_14_4.h $(ENGINE_TEST)
+	$(CC) $(CPPFLAGS) -Iexamples $(CFLAGS) $(WARN) $< $(ENGINE_TEST) -o $@
+build/test-syscalls: tests/syscalls.c bench/contracts/window_meter.c tests/contract.h tests/shown.h examples/starknet_0_14_4.h $(ENGINE_TEST)
+	$(CC) $(CPPFLAGS) -Iexamples -Isrc $(CFLAGS) $(WARN) $< bench/contracts/window_meter.c $(ENGINE_TEST) -o $@
+# What a program copies from examples/ to load classes and to write error texts.
+COPIED = examples/read_class.c examples/revert_text.c
+build/starknet: tests/starknet.c $(COPIED) $(COPIED:.c=.h) examples/starknet_0_14_4.h build/libcvm.a
+	$(CC) $(CPPFLAGS) -Iexamples $(CFLAGS) $(WARN) $< $(COPIED) build/libcvm.a -o $@
+build/play: tests/play.c $(COPIED) $(COPIED:.c=.h) examples/starknet_0_14_4.h build/libcvm.a
+	$(CC) $(CPPFLAGS) -Iexamples $(CFLAGS) $(WARN) $< $(COPIED) build/libcvm.a -o $@
 check-c: $(TESTS)
 	@set -e; for t in $(TESTS); do echo "$$t"; ./$$t; done
 check: export FIELD_FLAGS = $(CFLAGS)
-check: all check-c cli
+check: all check-c cli build/starknet build/play
 	python3 -B tests/report.py
+	python3 -B tests/links.py
+	CC="$(CC)" python3 -B tests/host_doc.py
+	python3 -B tests/bench.py
+	python3 -B tests/starknet.py
+	python3 -B tests/play.py
 	python3 -B tests/field.py
 	python3 -B tests/montgomery.py
 	python3 -B tests/natural.py
@@ -51,6 +71,9 @@ check: all check-c cli
 	python3 -B tests/cli.py
 	python3 -B tests/proof.py
 	python3 -B tests/hints.py
+	python3 -B tests/kinds.py
+	python3 -B tests/classes.py
+	python3 -B tests/compilers.py reader
 	python3 -B tests/quick.py
 	python3 -B tests/branches.py
 	python3 -B tests/extra.py
@@ -59,6 +82,21 @@ check: all check-c cli
 	python3 -B tests/modulo.py
 clean:
 	rm -rf build
+
+# What a C program needs: the library, its headers, a table of prices, and a file that
+# tells pkg-config about them. The library is static, because the structs change with
+# its version. bindings/rust/Cargo.toml has that version.
+PREFIX ?= /usr/local
+VERSION = $(shell sed -n 's/^version = "\(.*\)"/\1/p' bindings/rust/Cargo.toml)
+INSTALLED = $(addprefix include/,engine.h builtin.h curve.h cvm.h decode.h felt.h hints.h hint.def) examples/starknet_0_14_4.h
+.PHONY: install
+install: build/libcvm.a
+	mkdir -p "$(DESTDIR)$(PREFIX)/include/cairo-vm-c" "$(DESTDIR)$(PREFIX)/lib/pkgconfig"
+	cp $(INSTALLED) "$(DESTDIR)$(PREFIX)/include/cairo-vm-c"
+	cp build/libcvm.a "$(DESTDIR)$(PREFIX)/lib"
+	printf '%s\n' 'prefix=$(PREFIX)' 'Name: cairo-vm-c' 'Description: A Cairo VM for Starknet contract calls' \
+		'Version: $(VERSION)' 'Cflags: -I"$${prefix}/include/cairo-vm-c"' 'Libs: -L"$${prefix}/lib" -lcvm' \
+		> "$(DESTDIR)$(PREFIX)/lib/pkgconfig/cairo-vm-c.pc"
 
 build/emit: tools/emit.c build/libcvm.a
 	$(CC) $(CPPFLAGS) -Isrc $(CFLAGS) $(WARN) $^ -o $@
@@ -84,7 +122,7 @@ build/cvm_pair.c: build/emit
 build/test-aot: tests/aot.c build/cvm_pair.c build/cvm_block.c build/libcvm.a
 	$(CC) $(CPPFLAGS) -Isrc $(CFLAGS) $(WARN) $^ -o $@
 
-ROUTE_HEADERS = bench/contracts/routes.h bench/contracts/route_journal.h bench/contracts/route_slot.h
+ROUTE_HEADERS = bench/contracts/routes.h src/journal.h src/slot.h src/gas.h
 build/routes.so: bench/contracts/routes.c $(ROUTE_HEADERS) build/libcvm.a
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARN) -shared -fPIC bench/contracts/routes.c build/libcvm.a -o $@
 
@@ -93,11 +131,19 @@ build/test-routes: bench/contracts/test_routes.c bench/contracts/routes.c $(ROUT
 
 build/example: examples/basic.c build/libcvm.a
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARN) $^ -o $@
-build/echo: examples/echo.c build/libcvm.a
-	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARN) $^ -o $@
-example: build/example build/echo
+build/echo: examples/echo.c examples/starknet_0_14_4.h build/libcvm.a
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARN) $< build/libcvm.a -o $@
+# The same files as C and as C++: a host can be written in either.
+TRANSACTION = examples/transaction.c $(COPIED)
+build/transaction: $(TRANSACTION) $(COPIED:.c=.h) examples/starknet_0_14_4.h build/libcvm.a
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARN) $(TRANSACTION) build/libcvm.a -o $@
+build/transaction-cpp: $(TRANSACTION) $(COPIED:.c=.h) examples/starknet_0_14_4.h build/libcvm.a
+	$(CXX) $(CPPFLAGS) $(CFLAGS) $(patsubst -std=c89,-std=c++98,$(WARN)) -x c++ $(TRANSACTION) -x none build/libcvm.a -o $@
+example: build/example build/echo build/transaction build/transaction-cpp
 	./build/echo
 	./build/example
+	./build/transaction examples/account.class
+	./build/transaction-cpp examples/account.class > /dev/null
 
 # Run separately from other targets as this changes the build flags.
 # Clang rejects the linker flag -no-pie under -Werror when it only compiles.
@@ -132,8 +178,16 @@ build/test-heap: tests/heap.c bench/heap.c build/libcvm.a
 build/heap-routes.so: bench/contracts/routes.c $(ROUTE_HEADERS) bench/heap.c build/libcvm.a
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARN) -fPIC -shared bench/contracts/routes.c bench/heap.c build/libcvm.a $(WRAP) -o $@
 .PHONY: check-heap
-build/test-engine-heap: tests/engine.c build/libcvm.a
-	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARN) -DFAIL_HEAP $^ $(WRAP) -o $@
+build/test-engine-heap: tests/engine.c tests/contract.h tests/shown.h examples/starknet_0_14_4.h $(ENGINE_TEST)
+	$(CC) $(CPPFLAGS) -Iexamples $(CFLAGS) $(WARN) -DFAIL_HEAP $< $(ENGINE_TEST) $(WRAP) -o $@
+# Fifty nested calls, among much else, on a stack of 512 KiB.
+.PHONY: check-stack
+check-stack: build/test-calls
+	ulimit -s 512 && ./build/test-calls
+# Plant faults in what the caller gives: some test must notice each.
+.PHONY: check-faults
+check-faults:
+	CC="$(CC)" python3 -B tests/faults.py
 check-heap: build/test-heap build/test-engine-heap
 	./build/test-engine-heap
 	./build/test-heap
@@ -160,8 +214,12 @@ profile-routes: all
 	cp build/.flags build/profile.flags
 
 # Only the optional instruction-counting probe uses Valgrind headers.
-build/count.so: bench/contracts/count.c build/libcvm.so
-	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARN) -fPIC -shared $< -Lbuild -lcvm -Wl,-rpath,'$$ORIGIN' -o $@
+build/count.so: bench/contracts/count.c $(FRAME) bench/contracts/frame.h build/libcvm.so
+	$(CC) $(CPPFLAGS) -Isrc $(CFLAGS) $(WARN) -fPIC -shared $< $(FRAME) -Lbuild -lcvm -Wl,-rpath,'$$ORIGIN' -o $@
+
+# The driver that bench/contracts/native.py loads.
+build/frame.so: $(FRAME) bench/contracts/frame.h build/libcvm.so
+	$(CC) $(CPPFLAGS) -Isrc $(CFLAGS) $(WARN) -fPIC -shared $< -Lbuild -lcvm -Wl,-rpath,'$$ORIGIN' -o $@
 
 # No observer field or callback in the timed host.
 build/capture-routes.so: bench/contracts/routes.c $(ROUTE_HEADERS) build/libcvm.a
@@ -170,7 +228,9 @@ build/capture-routes.so: bench/contracts/routes.c $(ROUTE_HEADERS) build/libcvm.
 # This audit needs only Python and the checked-in observations.
 .PHONY: check-results
 IC_RESULTS = bench/perseverance/results/ic
+BENCH_RESULT = bench/public/results/github-runner.json
 check-results:
+	python3 -B bench/public/report.py $(BENCH_RESULT) --check
 	python3 -IB tests/live_instructions.py
 	python3 -IB tests/loop_report.py
 	python3 -IB bench/live_instructions.py check \
@@ -212,76 +272,127 @@ build/window-meter.so: bench/contracts/window_meter.c build/libcvm.so $(HDR)
 build/window-clock.so: bench/contracts/window_clock.c build/libcvm.so $(HDR)
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARN) -fPIC -shared $< -Lbuild -lcvm -Wl,-rpath,'$$ORIGIN' -o $@
 
-.PHONY: check-bindings check-metered
-check-bindings: build/libcvm.a
-	cargo test --offline --manifest-path bindings/rust/Cargo.toml
-	cargo run --offline --manifest-path bindings/rust/Cargo.toml --example echo
+.PHONY: check-bindings
+check-bindings: export CARGO_TARGET_DIR ?= $(CURDIR)/build/rust
+check-bindings:
+	cargo test --locked $(CARGOFLAGS) --manifest-path bindings/rust/Cargo.toml
+	cargo run --locked $(CARGOFLAGS) --manifest-path bindings/rust/Cargo.toml --example hello
+	cargo run --locked $(CARGOFLAGS) --manifest-path bindings/rust/Cargo.toml --example token
 
-check-metered: all
-	@test -n "$(LEAN238)" && test -n "$(HC)" && test -n "$(CLASSES)" && test -n "$(SCARB)" || \
-		{ echo 'Set LEAN238, HC, CLASSES and SCARB (see docs/embedding.md)' >&2; exit 2; }
-	python3 -B tests/metered.py --linked "$(LEAN238)/tests/metered/linked.py" \
-		--hc "$(HC)" --classes "$(CLASSES)" --scarb "$(SCARB)"
+# Paste the quick start of README.md into an empty folder. It takes the last commit.
+.PHONY: check-readme
+check-readme:
+	python3 -B tests/readme.py
+
+# Compile the contracts of tests/starknet and ask Starknet's implementation again.
+SCARB ?= scarb
+STARKNET = tests/starknet
+SCARB_OUT = build/scarb/dev/given
+GIVEN = given.casm.json expected.txt play.casm.json play.txt
+COMPILED = hello.casm.json account.casm.json account.class
+REFERENCE = CARGO_TARGET_DIR=build/reference cargo run --locked --manifest-path $(STARKNET)/reference/Cargo.toml --
+.PHONY: starknet-reference check-starknet update-starknet
+starknet-reference: build/libcvm.so
+	cd $(STARKNET) && SCARB_TARGET_DIR="$(CURDIR)/build/scarb" "$(SCARB)" build
+	cp $(SCARB_OUT)_Given.compiled_contract_class.json build/given.casm.json
+	cp $(SCARB_OUT)_Play.compiled_contract_class.json build/play.casm.json
+	cp $(SCARB_OUT)_Hello.compiled_contract_class.json build/hello.casm.json
+	cp $(SCARB_OUT)_Account.compiled_contract_class.json build/account.casm.json
+	python3 -B tools/casm_text.py build/account.casm.json > build/account.class
+	$(REFERENCE) build/given.casm.json > build/expected.txt
+	$(REFERENCE) build/play.casm.json 60 1 > build/play.txt
+# Then other random trees than those that are stored, and calls as large as Starknet
+# allows. The latter need 4 GB of memory.
+TREES ?= 2000
+SEED ?= 2
+check-starknet: starknet-reference build/play
+	@set -e; for name in $(GIVEN); do cmp build/$$name $(STARKNET)/$$name; done
+	$(REFERENCE) build/play.casm.json $(TREES) $(SEED) > build/trees.txt
+	python3 -B tests/play.py build/trees.txt
+	$(REFERENCE) build/play.casm.json 0 0 > build/large.txt
+	python3 -B tests/play.py --large build/large.txt
+	@set -e; for name in $(COMPILED); do cmp build/$$name examples/$$name; done
+update-starknet: starknet-reference
+	cp $(GIVEN:%=build/%) $(STARKNET)
+	cp $(COMPILED:%=build/%) examples
 
 # Optional standalone sampling process on Linux x86-64 with GCC or Clang.
 build/sample.so: bench/contracts/sample.c | build
 	$(CC) $(WARN) -O2 -fPIC -shared $< -o $@
 
-# C regressions run without the proof toolchain. The full gate also
-# re-generates the witness oracles before comparing them to both engines.
-LEAN ?= lean
-QUINT ?= quint
-FORMAL_SAMPLES ?= 1000
-.PHONY: check-formal check-formal-lean check-quint verify-quint
-# Optional JVM-backed bounded checks. Keep Apalache output below build/.
-verify-quint: | build
-	cd build && $(QUINT) verify ../formal/Memory.qnt --invariant=inv --max-steps=3
-	cd build && $(QUINT) verify ../formal/Rules.qnt --invariant=inv --max-steps=3
-	cd build && $(QUINT) verify ../formal/Dict.qnt --invariant=inv --max-steps=8
-	cd build && $(QUINT) verify ../formal/Calls.qnt --invariant=inv --max-steps=4
-	cd build && $(QUINT) verify ../formal/Hints.qnt --invariant=inv --max-steps=5
+# Proofs. formal/README.md says what each target proves. CI runs a job of the
+# same name for each. Only check-formal-store needs the private Lean model.
+# `make proof-tools` fetches the pinned tools; else they are taken from PATH.
+tool = $(or $(wildcard $(CURDIR)/build/tools/bin/$(1)),$(1))
+LEAN ?= $(call tool,lean)
+QUINT ?= $(call tool,quint)
+CBMC ?= $(call tool,cbmc)
+VERIFAST ?= $(call tool,verifast)
+Z3 ?= $(call tool,z3)
+export LEAN QUINT CBMC VERIFAST Z3
+NEED = @python3 -IB formal/toolchain.py need
+.PHONY: proof-tools
+proof-tools:
+	python3 -IB formal/toolchain.py install $(TOOLS)
 
-check-formal-lean: | build
-	LEAN="$(LEAN)" python3 -B formal/audit.py
-check-quint:
+FORMAL_SAMPLES ?= 1000
+.PHONY: check-formal check-formal-lean check-formal-store check-quint verify-quint
+check-formal: check-formal-lean check-quint
+check-formal-lean: build/libcvm.a
+	$(NEED) lean
+	python3 -B formal/audit.py
+	$(CC) $(CPPFLAGS) -Ibuild $(CFLAGS) $(WARN) formal/hints.c build/libcvm.a -o build/formal-hints
+	./build/formal-hints
+# The theorems about the memory model of cairo-vm-lean, which is not public.
+check-formal-store: all build/formal-memory
+	$(NEED) lean
+	python3 -B formal/audit.py --store
+	python3 -B formal/memory.py --store
+check-quint: all build/formal-memory build/formal-dict build/formal-calls
+	$(NEED) quint
 	@set -e; for name in Memory Rules Dict Calls Hints; do \
 		file=formal/$$name.qnt; \
-		$(QUINT) typecheck $$file; \
-		$(QUINT) test $$file --backend=typescript; \
-		$(QUINT) run $$file --backend=typescript --invariant=inv --seed=222 \
+		"$(QUINT)" typecheck $$file; \
+		"$(QUINT)" test $$file --backend=typescript; \
+		"$(QUINT)" run $$file --backend=typescript --invariant=inv --seed=222 \
 		    --max-steps=24 --max-samples=$(FORMAL_SAMPLES) --verbosity=1; \
 	done
-build/formal-hints: formal/hints.c build/libcvm.a check-formal-lean
-	$(CC) $(CPPFLAGS) -Ibuild $(CFLAGS) $(WARN) $< build/libcvm.a -o $@
-build/formal-calls: formal/calls.c bench/contracts/routes.c $(ROUTE_HEADERS) build/libcvm.a
-	$(CC) $(CPPFLAGS) -Ibench/contracts $(CFLAGS) $(WARN) $< bench/contracts/routes.c build/libcvm.a -o $@
-build/formal-%: formal/%.c build/libcvm.a
-	$(CC) $(CPPFLAGS) -Isrc $(CFLAGS) $(WARN) $^ -o $@
-check-formal: all check-quint build/formal-memory build/formal-dict build/formal-hints build/formal-calls
 	./build/formal-memory
 	./build/formal-dict
-	./build/formal-hints
-	QUINT="$(QUINT)" python3 -B formal/memory.py
+	python3 -B formal/memory.py
 	python3 -B formal/chains.py
-	QUINT="$(QUINT)" python3 -B formal/calls.py build/formal-calls
+	python3 -B formal/calls.py build/formal-calls
+# Bounded checks with Apalache on the JVM. Quint looks for it below HOME.
+APALACHE_RUN = cd build && HOME="$(CURDIR)/build/tools/home" "$(QUINT)" verify --invariant=inv
+verify-quint: export JAVA_TOOL_OPTIONS ?= -Xmx1500m -XX:ActiveProcessorCount=2
+verify-quint: | build
+	$(NEED) quint apalache evaluator
+	$(APALACHE_RUN) --max-steps=3 ../formal/Memory.qnt
+	$(APALACHE_RUN) --max-steps=3 ../formal/Rules.qnt
+	$(APALACHE_RUN) --max-steps=8 ../formal/Dict.qnt
+	$(APALACHE_RUN) --max-steps=4 ../formal/Calls.qnt
+	$(APALACHE_RUN) --max-steps=5 ../formal/Hints.qnt
+build/formal-calls: formal/calls.c examples/starknet_0_14_4.h build/libcvm.a
+	$(CC) $(CPPFLAGS) -Iexamples $(CFLAGS) $(WARN) $< build/libcvm.a -o $@
+build/formal-%: formal/%.c build/libcvm.a
+	$(CC) $(CPPFLAGS) -Isrc $(CFLAGS) $(WARN) $^ -o $@
 
-# Actual C translation units and included kernels. Separate from the
-# language-model gate so a missing solver cannot look like success.
-VERIFAST ?= verifast
-CBMC ?= cbmc
-Z3 ?= z3
-VERIFY_C = CBMC="$(CBMC)" python3 -B formal/source/verify_c.py
-VERIFY_HEAP = VERIFAST="$(VERIFAST)" python3 -B formal/source/verify_heap.py
+# The C sources themselves, read by VeriFast, CBMC and Z3.
+VERIFY_C = python3 -B formal/source/verify_c.py
+VERIFY_HEAP = python3 -B formal/source/verify_heap.py
 .PHONY: check-assurance check-source check-source-copy check-source-calls \
-        check-source-memory check-source-dict check-source-hints check-source-product
-# Run serially to keep the symbolic engines within the available RAM.
+        check-source-memory check-source-dict check-source-hints check-source-product \
+        check-source-given
+# Everything that a public checkout can check.
 check-assurance: check check-heap check-bindings check-formal
 	$(MAKE) verify-quint
 	$(MAKE) check-source
+# Run serially to keep the symbolic engines within the available RAM.
 check-source:
 	$(MAKE) -j1 check-source-copy check-source-calls check-source-dict check-source-hints \
-		check-source-product check-source-memory
+		check-source-product check-source-given check-source-memory
 check-source-copy:
+	$(NEED) lean verifast cbmc
 	CC="$(CC)" CPPFLAGS="$(CPPFLAGS)" CFLAGS="$(CFLAGS)" WARN="$(WARN)" \
 		python3 -IB tests/lean_axioms.py --lean-bin "$(LEAN)" --copy-only
 	$(VERIFY_HEAP) copy
@@ -290,29 +401,70 @@ check-source-copy:
 		--slice-formula --pointer-overflow-check
 	$(VERIFY_C) main=4 --64 -Isrc --unsigned-overflow-check --unwinding-assertions formal/source/copy.c
 check-source-calls:
+	$(NEED) verifast cbmc
 	$(VERIFY_HEAP) calls
-	$(VERIFY_C) gas=5,scenario=18 --64 -Iinclude -Ibench/contracts formal/source/calls_cbmc.c \
+	$(VERIFY_C) gas=6,scenario=14 --64 -Iinclude -Isrc formal/source/calls_cbmc.c \
 		--function nested --unwind 4 --unwinding-assertions --unsigned-overflow-check
-	VERIFAST="$(VERIFAST)" python3 -B formal/source/calls_mutants.py
+	python3 -B formal/source/calls_mutants.py
 check-source-memory:
+	$(NEED) cbmc
 	$(VERIFY_C) main=7 --64 -Iinclude -Isrc formal/source/interval.c src/store.c --unwind 5 \
 		--unwinding-assertions --drop-unused-functions --slice-formula --unsigned-overflow-check
 	$(VERIFY_C) main=6 --64 -Iinclude -Isrc formal/source/rules.c src/store.c --unwind 4 \
 		--unwinding-assertions --slice-formula --drop-unused-functions --unsigned-overflow-check
 	$(VERIFY_C) observe=6,addresses=5,main=5 --64 -Iinclude -Isrc formal/source/export.c src/relocate.c \
 		--unwind 7 --unwinding-assertions --slice-formula --drop-unused-functions --unsigned-overflow-check
-	CBMC="$(CBMC)" python3 -B formal/source/memory.py
+	python3 -B formal/source/memory.py
+check-source-given:
+	python3 -B formal/source/given.py
 check-source-dict:
+	$(NEED) verifast cbmc
 	$(VERIFY_HEAP) dict
-	CBMC="$(CBMC)" python3 -B formal/source/dict.py
+	python3 -B formal/source/dict.py
 check-source-hints:
-	LEAN="$(LEAN)" CBMC="$(CBMC)" python3 -B formal/source/fast_hint.py
-	LEAN="$(LEAN)" CBMC="$(CBMC)" python3 -B formal/source/hint.py
+	$(NEED) lean cbmc
+	python3 -B formal/source/fast_hint.py
+	python3 -B formal/source/hint.py
 PRODUCT_CHECK = $(VERIFY_C) main=4 --64 -Iinclude -Isrc -DCVM_USE_INT128 -DCVM_PORTABLE_CARRY \
 	formal/source/product.c src/felt.c --unwind 10 --unwinding-assertions \
 	--drop-unused-functions --slice-formula --unsigned-overflow-check \
 	--pointer-overflow-check --sat-solver cadical
 check-source-product:
+	$(NEED) cbmc z3
 	$(PRODUCT_CHECK)
 	$(PRODUCT_CHECK) -DREVERSED
-	CBMC="$(CBMC)" Z3="$(Z3)" python3 -B formal/source/portable.py
+	python3 -B formal/source/portable.py
+
+# The public benchmark against cairo-vm 4.0.0. bench/MEASURING.md explains it.
+# "tuned" is a CPU level that can be shipped, not whatever this machine has.
+BENCH_CARGO = $(CURDIR)/build/bench/cargo
+BENCH_C_portable = -O3 -flto=auto
+BENCH_RUST_portable =
+ifeq ($(shell uname -m),x86_64)
+BENCH_C_tuned = -O3 -flto=auto -march=x86-64-v3 -madx -DCVM_USE_INT128
+BENCH_RUST_tuned = -C target-cpu=x86-64-v3 -C target-feature=+adx
+else
+BENCH_C_tuned = -O3 -flto=auto -mcpu=native -DCVM_USE_INT128
+BENCH_RUST_tuned = -C target-cpu=native
+endif
+.PHONY: bench bench-programs check-speed
+build/bench/%/c: bench/public/drive.c examples/starknet_0_14_4.h $(SRC) $(HDR) Makefile
+	@mkdir -p $(@D)
+	$(CC) $(CPPFLAGS) -Iexamples $(BENCH_C_$*) $(WARN) bench/public/drive.c $(SRC) -o $@
+build/bench/%/loops: bench/public/loops.c $(SRC) $(HDR) Makefile
+	@mkdir -p $(@D)
+	$(CC) $(CPPFLAGS) $(BENCH_C_$*) $(WARN) $< $(SRC) -o $@
+build/bench/%/rust: FORCE
+	@mkdir -p $(@D)
+	cd bench/public/rust && RUSTFLAGS="$(BENCH_RUST_$*)" CARGO_TARGET_DIR="$(BENCH_CARGO)-$*" \
+		cargo build --release --locked
+	cp "$(BENCH_CARGO)-$*/release/cairo-vm-bench" $@
+	printf '{"cc": "%s", "cflags": "%s", "rustc": "%s", "rustflags": "%s"}\n' \
+		"$$($(CC) --version | head -n 1)" "$(BENCH_C_$*)" "$$(cd bench/public/rust && rustc --version)" \
+		"$(BENCH_RUST_$*)" > $(@D)/flags.json
+bench-programs: all build/bench/portable/c build/bench/tuned/c build/bench/portable/rust build/bench/tuned/rust
+# For example BENCH="--build portable --pairs 6" for a quick look.
+bench: bench-programs
+	python3 -B bench/public/measure.py $(BENCH)
+check-speed: all $(foreach build,portable tuned,build/bench/$(build)/c build/bench/$(build)/loops)
+	python3 -B bench/public/count.py --compiler "$$($(CC) --version | head -n 1)" $(if $(UPDATE),--update)

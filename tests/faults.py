@@ -1,0 +1,206 @@
+"""Plant one fault at a time in a copy of the library: some test must fail.
+
+A test that cannot fail proves nothing. Each fault below is a mistake that
+somebody could make in what the caller gives to the library: prices, rules,
+block, transaction and the answers of callbacks, or in what the receipt says."""
+import os
+from pathlib import Path
+import shlex
+import shutil
+import subprocess
+import sys
+from tempfile import TemporaryDirectory
+
+ROOT = Path(__file__).resolve().parents[1]
+CC = shlex.split(os.environ.get("CC", "cc"))
+FLAGS = ["-std=c89", "-O1", "-Iinclude", "-Isrc", "-Iexamples"]
+FAULTS = {
+    "src/rules.c": {
+        "one price is not written":
+            ("for (i = 0; i < CVM_PRICES; ++i) {\n        price", "for (i = 0; i+1 < CVM_PRICES; ++i) {\n        price"),
+        "prices in a wrong order":
+            ("cells[i].as.f.limb[0] = price;", "cells[i].as.f.limb[0] = price_at(r,i^1 ? i^1 : i);"),
+        "a price that the caller did not give":
+            ("cells[i].as.f.limb[0] = price;", "cells[i].as.f.limb[0] = i == 4 ? 230 : price;"),
+        "a missing price is written as zero":
+            ("if (price == CVM_NO_PRICE) continue;",
+             "if (price == CVM_NO_PRICE) { cells[i].kind = CVM_FELT; continue; }"),
+        "a free builtin counts as one without a price":
+            ("if (price == CVM_NO_PRICE) continue;", "if (price >= CVM_FREE) continue;"),
+        "a free builtin costs the number that stands for it": ("if (price != CVM_FREE) cells", "cells"),
+        "a missing price fails the contract":
+            ("for (i = 0; i < 3; ++i) if (cvm_price_lacks(f,at[i])) return 1;", ""),
+        "a jump into the prices fails the contract": (" || cvm_price_lacks(f,v->r.pc)", ""),
+        "a hint at a missing price fails the contract": (" || hint_doubtful(f,h)", ""),
+        "Blake at a missing price fails the contract":
+            ("return doubtful(f,at[0]) || doubtful(f,at[1]) || doubtful(f,ap);", "return 0;"),
+        "a program makes up a price":
+            ("if (cvm_price_lacks(f,a) && cvm_read(f->vm,a).kind) return 1;", "if (0) return 1;"),
+        "zero is accepted in the rules": ("!x || x > fields[i].most", "x > fields[i].most"),
+        "zero is accepted as a price": ("(price && price <= NARROW)", "price <= NARROW"),
+        "a builtin price of any size is accepted": ("(price && price <= NARROW)", "price"),
+        "unknown flags of a class are accepted":
+            ("return code->shown & ~(CVM_SHOW_VERSION_1 | CVM_SHOW_TWO_BOUNDS) ?", "return 0 ?"),
+        "an address of zero is accepted": ("if (cvm_zero(&r->contract) || ", "if ("),
+        "no mode means execute": ("if (r->mode != CVM_EXECUTE && ", "if (r->mode && r->mode != CVM_EXECUTE && "),
+    },
+    "src/info.h": {
+        "two fields change places": ("FELT(hash) FELT(chain_id)", "FELT(chain_id) FELT(hash)"),
+        "caller and contract change places":
+            ("FELT(caller) FELT(contract) FELT(selector)", "FELT(contract) FELT(caller) FELT(selector)"),
+        "number and time change places": ("WORD(number) WORD(timestamp)", "WORD(timestamp) WORD(number)"),
+    },
+    "src/info.c": {
+        "a span is one cell short":
+            ("(void)put_felt(s->cells+s->end++,data+i);\n    return put_pointer(x,s,s->end);",
+             "(void)put_felt(s->cells+s->end++,data+i);\n    return put_pointer(x,s,s->end-(n != 0));"),
+        "an empty list is shown as zeros":
+            ("x = tx->bounds ? put_list(x,&s,tx->f,tx->n)", "x = tx->n ? put_list(x,&s,tx->f,tx->n)"),
+        "an old transaction gets pointers":
+            ("x = tx->f ? put_bounds(x,&s,tx->f,tx->n) : put_nothing(x);", "x = put_bounds(x,&s,tx->f,tx->n);"),
+        "any version is accepted": ("return v->limb[0] <= 3 && ", "return "),
+        "version 3 without bounds is accepted": ("if ((tx->version.limb[0] == 3) != (tx->bounds != NULL))", "if (0)"),
+        "a chain id of zero is accepted": ("if (cvm_zero(&tx->chain_id))", "if (0)"),
+        "an element of a list that is no felt is accepted":
+            ("for (; n; --n) if (!felt_valid(data+n-1)) return 0;", ""),
+        "only the first element of a list is checked":
+            ("for (; n; --n) if (!felt_valid(data+n-1)) return 0;", "return !n || felt_valid(data);"),
+        "a bound that is no felt is accepted": ("!felt_valid(&b[i].max_price)", "0"),
+        "a class with version 1 is shown version 3": ("if (shown & CVM_SHOW_VERSION_1)", "if (0)"),
+        "a class with two bounds is shown three": ("if (shown & CVM_SHOW_TWO_BOUNDS)", "if (0)"),
+        "a flag of a class changes an old transaction": ("if (t.version.limb[0] != 3) return t;", ""),
+        "a fee in version 3 is accepted": ("return cvm_zero(&tx->max_fee) ? NULL :", "return 1 ? NULL :"),
+    },
+    "src/syscall.c": {
+        "a missing block is shown as zeros":
+            ("return cvm_blame(f->w,\"block\",CVM_WHY_NO_BLOCK);",
+             "{ static CvmBlockInfo none; ((CvmRequest *)f->w->request)->block = &none; }"),
+        "a missing transaction is shown as zeros":
+            ("return cvm_blame(f->w,\"tx\",CVM_WHY_NO_TX);", "{ static CvmTxInfo none; f->tx = &none; }"),
+        "validation shows the exact time": ("b.timestamp -= b.timestamp%rules->validate_time_unit;", ""),
+        "validation shows the sequencer": ("memset(&b.sequencer,0,sizeof b.sequencer);", ""),
+        "a syscall that reads a missing price fails the contract":
+            ("(void)cvm_stop(f->w,CVM_WHY_PRICE,CVM_MISSING);", ""),
+        "the number of the first block is good enough for a hash":
+            ("return cvm_blame(f->w,\"block.number\",CVM_WHY_NO_BLOCK);", "return CVM_OK;"),
+        "a curve point with any y is believed": ("|| !below(&out.y,primes+q.curve))", ")"),
+        "a curve point with any x is believed":
+            ("if (!below(&out.x,primes+q.curve) || !below(&out.y", "if (!below(&out.y"),
+        "an address that is no felt is believed": ("|| t.contract.limb[3] >> 59)", ")"),
+        "the limit of event keys is fixed": ("rules->max_event_keys,", "50,"),
+        "the limit of event data is fixed": ("rules->max_event_data,", "300,"),
+        "the number of events is fixed": ("rules->max_events,", "3000,"),
+        "the lag of block hashes is fixed": ("lag = f->w->request->rules->block_hash_lag;", "lag = 10;"),
+        "the unit of block numbers is fixed": ("b.number%rules->validate_block_unit", "b.number%100"),
+        "the unit of block times is fixed": ("b.timestamp%rules->validate_time_unit", "b.timestamp%3600"),
+        "calls of __execute__ are always forbidden":
+            ("f->w->request->rules->call_execute == CVM_FORBIDDEN", "1"),
+        "calls of __execute__ are always allowed":
+            ("f->w->request->rules->call_execute == CVM_FORBIDDEN", "0"),
+        "validation may always deploy": ("w->request->rules->validate_deploy == CVM_FORBIDDEN", "0"),
+        "validation may never deploy": ("w->request->rules->validate_deploy == CVM_FORBIDDEN", "1"),
+        "a message to any felt is allowed": ("w->request->rules->any_l1_address == CVM_FORBIDDEN", "0"),
+        "a message to any felt is forbidden": ("w->request->rules->any_l1_address == CVM_FORBIDDEN", "1"),
+        "a simulated MetaTxV0 looks real": ("info.version.limb[2] = f->tx->version.limb[2];", ""),
+        "a silent meta_tx is believed": ("cvm_unanswered(&info.hash);", ""),
+        "a silent deploy_address is believed":
+            ("cvm_unanswered(&t.contract);", "memset(&t.contract,0,32); t.contract.limb[0] = 9;"),
+        "a silent secp is believed": ("memset(&out,0xff,sizeof out);", "memset(&out,0,sizeof out);"),
+        "a wrong cell is counted from the first argument": ("at = (size_t)(x-r->x)+2;", "at = (size_t)(x-r->x);"),
+        "a wrong cell does not tell its value": ("failure->value = x->as.f;", ";"),
+        "an event over a limit does not tell its size": ("w->failure.value.limb[0] = n;", ";"),
+        "the refused call does not tell what wanted it": ("t.via = (CvmWord)f->sys;", ""),
+        "a transaction that ends forgets the gas of a constructor":
+            ("if (t->kind == CVM_CONSTRUCTOR && c->metering == CVM_BY_GAS) f->w->gas_left = a->gas;", ""),
+        "Keccak counts one round": ("usage->items += rounds;", "usage->items += 1;"),
+    },
+    "src/state.c": {
+        "a silent storage callback is believed":
+            ("cvm_unanswered(value);", "memset(value,0,sizeof *value);"),
+        "an answer that is no felt is believed":
+            ("if (!felt_valid(value)) return cvm_blame(w,name,CVM_WHY_HOST_FAIL);", ""),
+        "a refused call has no address": ("r->contract = t->contract;", ""),
+        "a refused call has no class": ("r->class_hash = t->class_hash;", ""),
+        "a refused call has no selector": ("r->selector = t->selector;", ""),
+        "an undeclared class is not named": ("w->failure.value = *hash;", ";"),
+    },
+    "src/call.c": {
+        "no gas means that the contract ran out of it":
+            ("? !w->request->steps : !w->request->gas)", "? !w->request->steps : 0)"),
+        "no steps means that they are used up": ("? !w->request->steps :", "? 0 :"),
+        "no selector is a selector that the contract lacks":
+            ("t->kind != CVM_CONSTRUCTOR && cvm_zero(&t->selector)", "0"),
+        "the depth is fixed":
+            ("t->kind != CVM_CONSTRUCTOR && depth > rules->max_depth", "t->kind != CVM_CONSTRUCTOR && depth > 50"),
+        "the depth of constructors is fixed": ("if (e && depth > rules->max_depth)", "if (e && depth > 50)"),
+        "the counter of calls that are metered by steps is fixed":
+            ("? rules->steps_call_gas : t->gas", "? 10000000000UL : t->gas"),
+        "a call below MetaTxV0 sees the transaction around it":
+            ("parent ? parent->tx : w->request->tx", "w->request->tx"),
+        "a program that made up a price is judged by how it stops":
+            ("if (err && w->status == CVM_ENDED && cvm_price_invented(f))", "if (0)"),
+        "a constructor that is too deep has no selector": ("found.selector = constructor;", ""),
+        "the list of open functions is one too short": ("n < CVM_FRAMES", "n+1 < CVM_FRAMES"),
+        "a call of one word is not found":
+            ("if (!is_call(cvm_read(vm,at)) && (!at.off-- ||", "if ((!at.off-- ||"),
+        "a call of two words is not found":
+            ("&& (!at.off-- || !is_call(cvm_read(vm,at)))) break;", ") break;"),
+        "holes that nobody counted are zero": ("} else c->own.holes = CVM_NOT_COUNTED;", "}"),
+    },
+}
+TESTS = {name: [f"tests/{name}.c", "tests/contract.c", "tests/shown.c"] for name in ("given", "calls")}
+TESTS["syscalls"] = ["tests/syscalls.c", "bench/contracts/window_meter.c", "tests/contract.c", "tests/shown.c"]
+for name in ("starknet", "play"):
+    TESTS[name] = [f"tests/{name}.c", "examples/read_class.c", "examples/revert_text.c"]
+
+
+def compile_c(out, args, root):
+    subprocess.run([*CC, *FLAGS, *args, "-o", str(out)], cwd=root, check=True)
+
+
+def fails(root, changed):
+    """The first test that notices what is now in root, or None."""
+    objects = []
+    for source in sorted((root/"src").glob("*.c")):
+        out = root/"o"/f"{source.stem}.o"
+        text = changed.endswith(".h") and f'"{Path(changed).name}"' in source.read_text()
+        if not out.exists() or text or str(source.relative_to(root)) == changed:
+            compile_c(out, ["-c", str(source)], root)
+        objects.append(str(out))
+    for name, sources in TESTS.items():
+        compile_c(root/name, [*sources, *objects], root)
+        command = {"starknet": [sys.executable, "-B", str(ROOT/"tests/starknet.py"), str(root/name)],
+                   "play": [sys.executable, "-B", str(ROOT/"tests/play.py")]}.get(name, [root/name])
+        if subprocess.run(command, env={**os.environ, "PLAY": str(root/"play")}, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode:
+            return name
+    return None
+
+
+def main():
+    with TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        for part in ("include", "src", "examples", "tests", "bench/contracts"):
+            shutil.copytree(ROOT/part, root/part, ignore=shutil.ignore_patterns("starknet", "vectors", "*.json"))
+        (root/"o").mkdir()
+        if fails(root, "") is not None:
+            raise SystemExit("the tests fail without a planted fault")
+        count = 0
+        for file, faults in FAULTS.items():
+            path = root/file
+            original = path.read_text()
+            for fault, (old, new) in faults.items():
+                if original.count(old) != 1:
+                    raise SystemExit(f"{file} has changed, plant again: {fault}")
+                path.write_text(original.replace(old, new))
+                found = fails(root, file)
+                if not found:
+                    raise SystemExit(f"no test noticed: {fault}")
+                print(f"{found:9} noticed: {fault}", flush=True)
+                count += 1
+            path.write_text(original)
+            fails(root, file)
+    print(f"faults: {count} planted, {count} found")
+
+
+if __name__ == "__main__":
+    main()

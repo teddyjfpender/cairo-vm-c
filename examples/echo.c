@@ -1,6 +1,7 @@
-/* Compile once. The worker accepts a gross gas budget, executes the
- * selected entry point and lends the returned span until its next call. */
+/* Compile a contract, call it and read the receipt. The contract returns its
+ * arguments. docs/host.md has the next steps: storage and nested calls. */
 #include "engine.h"
+#include "starknet_0_14_4.h"
 #include <stdio.h>
 #include <string.h>
 
@@ -8,35 +9,44 @@ int main(void)
 {
     static const Felt code[] = {
         {{0x480a7ffa7fff8000UL,0,0,0}}, /* gas */
-        {{0x480a7ffb7fff8000UL,0,0,0}}, /* system */
+        {{0x480a7ffb7fff8000UL,0,0,0}}, /* syscall pointer */
         {{0x480680017fff8000UL,0,0,0}}, {{0,0,0,0}}, /* success */
-        {{0x480a7ffc7fff8000UL,0,0,0}}, /* calldata start */
-        {{0x480a7ffd7fff8000UL,0,0,0}}, /* calldata end */
-        {{0x208b7fff7fff7ffeUL,0,0,0}}
+        {{0x480a7ffc7fff8000UL,0,0,0}}, /* start of the arguments */
+        {{0x480a7ffd7fff8000UL,0,0,0}}, /* and their end */
+        {{0x208b7fff7fff7ffeUL,0,0,0}}  /* return */
     };
-    CvmEngine *engine = NULL;
-    CvmClass *image = NULL;
-    CvmWorker *worker = NULL;
-    CvmLimits limits = {8,32,32,1,6,0,0,0,0,0,0,0};
+    CvmEngine *engine = NULL;           /* one per program */
+    CvmClass *image = NULL;             /* one per contract class */
+    CvmWorker *worker = NULL;           /* one per thread */
     CvmEntry entry;
-    CvmRequest request;
+    CvmRequest call;
     CvmReceipt receipt;
-    Felt arg = {{42,0,0,0}}, answer;
+    Felt arg = {{42,0,0,0}};
     int failed;
     memset(&entry,0,sizeof entry);
     entry.kind = CVM_EXTERNAL;
-    memset(&request,0,sizeof request);
-    request.gas = 11000;
-    request.steps = 6;
-    request.args = &arg;
-    request.count = 1;
+    entry.selector.limb[0] = 1;
+    memset(&call,0,sizeof call);
+    call.rules = &starknet_0_14_4;
+    call.code.metering = CVM_BY_GAS;    /* Sierra 1.7 or later */
+    call.mode = CVM_EXECUTE;
+    call.kind = CVM_EXTERNAL;
+    call.contract.limb[0] = 1;
+    call.selector = entry.selector;
+    call.args = &arg;
+    call.count = 1;
+    call.gas = 11000;
     failed = cvm_engine_create(CVM_ABI_VERSION,0,&engine) ||
-        cvm_class_compile(engine,code,7,NULL,0,&entry,1,&image) ||
-        cvm_worker_create(image,entry.kind,&entry.selector,CVM_PROFILE_LEAF,&limits,&worker) ||
-        cvm_execute_call(worker,&request,&receipt) || receipt.panicked ||
-        cvm_result_word(worker,0,&answer) || answer.limb[0] != 42;
-    if (!failed) printf("echo %lu, %lu steps, %lu gas left\n",
-                        answer.limb[0],(CvmWord)receipt.steps,receipt.gas_left);
+        cvm_class_compile(engine,code,7,NULL,0,&entry,1,&image,NULL) ||
+        cvm_worker_create(engine,NULL,&worker);
+    if (failed) puts("setup failed");
+    else {
+        call.code.image = image;
+        failed = cvm_worker_call(worker,&call,&receipt) != CVM_RETURNED;
+        if (failed) puts(cvm_reason_text(receipt.failure.reason));
+        else printf("echo %lu, %lu steps, %lu gas used\n",receipt.result[0].limb[0],
+                    receipt.total.steps,receipt.gas_used);
+    }
     cvm_worker_destroy(worker);
     cvm_class_destroy(image);
     cvm_engine_destroy(engine);

@@ -1,7 +1,7 @@
 import formal.Calls
 
 /-! Composition of the journal_store and restore_effects contracts in
-bench/contracts/route_journal.h. The physical log is oldest first. Only
+src/journal.h. The physical log is oldest first. Only
 the occupied flag and the four limbs at a resolved index belong to Bucket.
 The undo and output lists denote visible prefixes, with a separate
 return-word buffer. Bytes beyond any cursor may remain unchanged.

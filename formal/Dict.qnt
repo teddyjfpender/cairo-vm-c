@@ -38,6 +38,19 @@ module Dict {
       rows' = rows.append({ id: id, key: pending.key, old: pending.old,
                             fresh: if (destroy) 0 else v })
     }
+
+  // Before Cairo 1.0.0-rc0 one hint read or wrote the whole access, without
+  // an open entry. A read proposes one word as both old and new. A write
+  // proposes only the old word. The squash is the same.
+  action access(k: int, guess: int, v: int): bool =
+    if (phase != "owned") status("reject")
+    else all {
+      issued < cap, phase' = phase, issued' = issued + 1, pending' = pending,
+      rows' = rows.append({ id: issued, key: k, old: guess, fresh: v }), cursor' = cursor
+    }
+  action read(k: int, guess: int): bool = access(k, guess, guess)
+  action write(k: int, guess: int, v: int): bool = access(k, guess, v)
+
   action squash = status(if (phase == "owned") "checking" else "reject")
 
   // An arbitrary proposed access index represents the first index of a
@@ -88,7 +101,9 @@ module Dict {
     nondet v = Set(0,1,2).oneOf()
     nondet i = 0.to(cap).oneOf()
     if (phase == "owned") any {
-      take(k, v), take(k, replay(rows, k)), squash
+      take(k, v), take(k, replay(rows, k)), squash,
+      read(k, v), read(k, replay(rows, k)),
+      write(k, i, v), write(k, replay(rows, k), v)
     } else if (phase == "pending") any {
       finish(pending.id, v, false), finish(i, v, false),
       finish(pending.id, 0, true), squash, take(k,v)
@@ -107,6 +122,15 @@ module Dict {
   run destroyTest = init.then(take(1,0)).then(finish(0,1,false))
     .then(take(1,1)).then(finish(1,2,true)).then(visit(0)).then(visit(1)).then(publish)
     .expect(phase == "sealed" and rows[1].fresh == 0 and inv)
+  run oldAccessTest = init.then(read(1,0)).then(write(1,0,2)).then(take(0,0))
+    .then(finish(2,1,false)).then(read(1,2)).then(squash)
+    .then(visit(2)).then(visit(0)).then(visit(1)).then(visit(3)).then(publish)
+    .expect(phase == "sealed" and rows[0].fresh == 0 and rows[3].fresh == 2 and inv)
+  run forgedReadTest = init.then(write(1,0,2)).then(read(1,1)).then(squash)
+    .then(visit(0)).then(visit(1)).expect(phase == "reject")
+  run forgedWriteTest = init.then(write(1,2,2)).then(squash).then(visit(0))
+    .expect(phase == "reject")
+  run oldOpenTest = init.then(take(0,0)).then(read(0,0)).expect(phase == "reject")
   run emptyTest = init.then(squash).then(publish).expect(phase == "sealed" and inv)
   run reopenTest = init.then(squash).then(publish).then(take(0,0))
     .expect(phase == "reject" and issued == 0)

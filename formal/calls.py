@@ -37,6 +37,16 @@ def scripts(history):
     return entries
 
 
+def closing(history):
+    """Each called entry with the index of the operation that ends it."""
+    active = []
+    for i, op in enumerate(history):
+        if op["kind"] == "call":
+            active.append(op)
+        elif op["kind"] in ("return", "fail") and active:
+            yield i, active.pop()
+
+
 def assemble(entries, fault):
     image, hints, pcs = [], [], []
     emit = image.append
@@ -125,7 +135,7 @@ def assemble(entries, fault):
                 if kind == "call":
                     failed = entries[sel][-1]["kind"] == "fail"
                 expect(system+2, value)
-                expect(system+3, sel)
+                expect(system+3, sel+1)
                 cursor[0] += 2
                 span(0, 16)
             hints.append((len(image), system))
@@ -156,28 +166,35 @@ def run(binary, state, fault=None):
     entries = scripts(history)
     image, hints, pcs = assemble(entries, fault)
     cap = 1 if fault == "capacity" else 32
-    # Legacy runs must still reject the new message before opening any child.
-    first = next((o["kind"] for o in entries[0] if o["kind"] in ("call", "send", "pre", "lowCall")), None)
-    legacy = int(first == "send")
-    data = [len(image), len(hints), len(pcs), 990000, cap, legacy,
+    data = [len(image), len(hints), len(pcs), 990000, cap,
             *map(hex, image), *(v for pair in hints for v in pair), *pcs]
     got = subprocess.check_output([binary], input=" ".join(map(str, data)), text=True)
     failed = state["failed"]
     panic = int(0 in failed)
     results = sum(o["kind"] == "return" and not (failed & o["inside"]) for o in history)
-    status = "assertion_failed" if panic else "ok"
+    status, reason = "panicked" if panic else "returned", 0
     gas = state["gas"]
     slots = state["storage"]
-    calls = len(entries)
+    # A call that cannot pay its entry (pre) has a record too.
+    calls = 1+sum(o["kind"] in ("call", "pre") for o in history)
     syscalls = sum(o["kind"] not in ("tick", "lowTick", "return", "fail") for o in history)
     if fault:
-        status, calls, syscalls = {
-            "address": ("invalid_address", 1, 2), "capacity": ("resource_limit", 2, 5),
-            "refund": ("invalid_hint", 2, 0), "assert": ("assertion_failed", 3, 10)
-        }[fault]
-        panic = results = gas = 0
+        # CvmReason: a malformed argument, a full list of messages, a program
+        # that gives back more than its entry charge, a failed assertion.
+        status, reason = {"address": ("ended", 4), "capacity": ("unsupported", 11),
+                          "refund": ("unsupported", 17), "assert": ("ended", 1)}[fault]
+        # What the history did until then. The syscall that stops everything is
+        # counted, and so is an open call.
+        sends = [i for i, o in enumerate(history) if o["kind"] == "send"]
+        ends = {o["selector"]: i for i, o in closing(history)}
+        last = {"address": lambda: sends[0]+1, "capacity": lambda: sends[1]+1,
+                "refund": lambda: ends[1], "assert": lambda: ends[2]}[fault]()
+        done = [o["kind"] for o in history[:last]]
+        calls = 1+done.count("call")+done.count("pre")
+        syscalls = sum(k not in ("tick", "lowTick", "return", "fail") for k in done)
+        results = gas = 0
         slots = {(a,k): 5 if (a,k)==(1,0) else 0 for a in (1,2) for k in (0,1)}
-    rows = [f"{status} {panic} {gas} {calls} {results} {syscalls}"]
+    rows = [f"{status} {reason} {gas} {calls} {results} {syscalls}"]
     rows.extend(f"slot {a} {k} {v}" for (a,k),v in sorted(slots.items()))
     if not fault:
         for o in history:

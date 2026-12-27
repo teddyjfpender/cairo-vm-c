@@ -110,8 +110,18 @@ struct Cvm {
     size_t point_count, point_index;
     struct CvmTemps *temps;
     size_t temp_count;
+    /* Points on demand for RandomEcPoint, instead of the array above. */
+    int (*draw)(void *context, Felt xy[2]);
+    void *draw_context;
+    size_t blakes;              /* Blake2s instructions since the last reset */
+    /* What was full at the last CVM_LIMIT: the segment, or one of the names
+     * below. A pointer, because checks see a const machine. */
+    long *full;
 };
 
+enum { CVM_FULL_SEGMENTS = -1, CVM_FULL_KEYS = -2, CVM_FULL_ACCESSES = -3, CVM_FULL_GATES = -4 };
+/* cvm_new sets the pointer. The proofs in formal/ have machines without it. */
+#define FULL(v,what) ((v)->full ? (void)(*(v)->full = (long)(what)) : (void)0, CVM_LIMIT)
 #define FITS_WORD(f) (!((f).limb[1] | (f).limb[2] | (f).limb[3]))
 #define SAME(a,b) ((a).seg == (b).seg && (a).off == (b).off)
 #define TRY(action) do { CvmError err_ = (action); if (err_ != CVM_OK) return err_; } while (0)
@@ -119,13 +129,43 @@ struct Cvm {
 int cvm_pack96(CvmWord out[6], const Felt w[4]);
 int cvm_mod_eval(int mul, CvmWord x[6], const CvmWord p[6],
                  const CvmWord a[6], const CvmWord b[6]);
+/* A machine can serve one program after another. cvm_clear forgets everything
+ * that the last one left while that program still exists. cvm_shape then binds
+ * the next one. Its segments must fit in what cvm_new reserved. */
+void cvm_clear(Cvm *v);
+CvmError cvm_shape(Cvm *v, const CvmProgram *p, const size_t *caps);
+/* cvm_run_hinted with the fast class loop and the registers before each step.
+ * rows has room for budget entries, *done of them are valid. */
+CvmError cvm_observe_hinted(Cvm *v, const CvmHints *h, CvmHost *host,
+                            size_t budget, const CvmAddr *stop, CvmRegs *rows,
+                            size_t *done);
+void cvm_keccak_f(unsigned long lanes[25]);
 Segment *cvm_temp_segment(const Cvm *v, long seg);
 void cvm_temp_release(Cvm *v);
 void cvm_temp_reset(Cvm *v);
 void cvm_dict_release(Cvm *v);
 void cvm_dict_clear(Cvm *v);
-CvmError cvm_dict_execute(Cvm *v, CvmHintKind kind, CvmHost *host,
-                          const CvmValue *args, const CvmAddr *dst);
+/* What the reservations of dict.h and circuit.h take. */
+size_t cvm_dict_bytes(size_t keys, size_t accesses);
+size_t cvm_circuit_bytes(size_t gates);
+/* The dictionary hints. The squash ones share a cursor over the sorted accesses,
+ * which cvm_dict_squash puts on the first. */
+CvmError cvm_dict_new(Cvm *v, CvmHost *host, CvmAddr arena);
+CvmError cvm_dict_index(Cvm *v, CvmAddr end, CvmAddr dst);
+CvmError cvm_dict_read(Cvm *v, CvmAddr dict, const Felt *key, CvmAddr dst);
+CvmError cvm_dict_write(Cvm *v, CvmAddr entry, const Felt *key, const CvmValue *value);
+CvmError cvm_dict_update(Cvm *v, CvmAddr end, const CvmValue *value);
+CvmError cvm_dict_squash(Cvm *v, CvmAddr base, const Felt *count, const CvmAddr dst[2]);
+CvmError cvm_squash_access(Cvm *v, CvmAddr dst);
+CvmError cvm_squash_more(Cvm *v, CvmAddr dst, int more);
+CvmError cvm_squash_delta(Cvm *v, CvmAddr dst);
+CvmError cvm_squash_next(Cvm *v, CvmAddr dst);
+/* cvm_hint for a row that cvm_hints has checked. */
+CvmError cvm_hint_run(Cvm *v, const CvmHint *h, CvmHost *host);
+const char *cvm_hint_name(CvmHintKind kind);
+/* NULL if code of this many words can have the hints, else what is wrong with
+ * the first bad one. */
+const char *cvm_hints_refused(const CvmHint *hints, size_t n, size_t words, size_t *index);
 CvmError cvm_hint_commit(Cvm *v, const CvmAddr *at, const CvmValue *out, int n);
 int cvm_hash_pair(const Cvm *v, Felt *out, const Felt in[2]);
 CvmError cvm_validate_value(CvmBuiltin kind, const CvmValue *x);

@@ -43,10 +43,14 @@ def get(seg, off):
 
 
 def hint(name, *args, ok=True):
-    _, sources, dests = casm.KINDS[name]
-    names = sources.split() + dests.split()
+    _, sources, dests, _ = casm.HINTS[name][0]
+    names = sources + dests
     assert len(names) == len(args)
-    h = casm.translate(0, {name: dict(zip(names, args))})
+    try:
+        h = casm.translate(0, {name: dict(zip(names, args))})
+    except casm.HintError:
+        assert not ok, (name, args)     # refused before it runs
+        return
     rc = casm.hint(v, h, host)
     assert (rc == 0) == ok, (name, args, vm.error(rc).decode())
 

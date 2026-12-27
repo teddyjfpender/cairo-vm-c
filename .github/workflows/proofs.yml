@@ -1,0 +1,63 @@
+# Each job is the make target of the same name, so anyone can repeat it:
+#   make proof-tools && make check-source-hints
+# formal/README.md says what each one proves, and what it does not.
+# All of them are fast enough for a pull request. The nightly run is the same
+# set: it notices a change of the runner, not of the code.
+name: proofs
+on:
+  push:
+    branches: [main]
+  pull_request:
+    paths:
+      - formal/**
+      - src/**
+      - include/**
+      - examples/starknet_0_14_4.h
+      - tests/lean_axioms.py
+      - tests/lean_home.py
+      - tools/lean_repeat_source.lean
+      - tools/vm.py
+      - lean-toolchain
+      - Makefile
+      - .github/workflows/proofs.yml
+  schedule:
+    - cron: '17 3 * * *'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+jobs:
+  prove:
+    name: ${{ matrix.target }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { target: check-formal-lean, tools: lean }
+          - { target: check-quint, tools: quint }
+          - { target: verify-quint, tools: quint apalache evaluator }
+          - { target: check-source-copy, tools: lean verifast cbmc }
+          - { target: check-source-calls, tools: verifast cbmc }
+          - { target: check-source-dict, tools: verifast cbmc }
+          - { target: check-source-given, tools: cbmc }
+          - { target: check-source-hints, tools: lean cbmc }
+          - { target: check-source-memory, tools: cbmc }
+          - { target: check-source-product, tools: cbmc z3 }
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      # The SHA-256 of every archive is in formal/toolchain.py.
+      - run: make proof-tools TOOLS="${{ matrix.tools }}"
+      - name: make ${{ matrix.target }}
+        env:
+          SOURCE_JOBS: 3
+        run: |
+          export PATH="$JAVA_HOME_21_X64/bin:$PATH"
+          /usr/bin/time -o used.txt -f '%E, largest process %M KB' make ${{ matrix.target }}
+      - if: always()
+        run: echo "${{ matrix.target }} $(tail -1 used.txt)" | tee -a "$GITHUB_STEP_SUMMARY"

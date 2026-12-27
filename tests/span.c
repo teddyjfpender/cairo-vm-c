@@ -91,7 +91,7 @@ static void indirect(void)
     p = cvm_program(code,4);
     assert(p && p->plan[0].argument == 4 && p->plan[1].argument == 3 &&
            p->plan[2].argument == 2 && !p->plan[3].argument);
-    row.kind = CVM_UNKNOWN;
+    row.kind = CVM_DICT_NEXT;  /* fails: there is no dictionary */
     for (caps[2] = 0; caps[2] <= 4; ++caps[2]) {
         v = cvm_new(p,caps,3,0);
         assert(v && !cvm_bind(v,2,CVM_RANGE128));
@@ -318,7 +318,7 @@ static void hint_effects(void)
     hints[0].kind = CVM_SYSCALL;
     hints[0].args[0].kind = CVM_DEREF;
     hints[0].args[0].a.offset = -1;
-    hints[1].kind = CVM_UNKNOWN;
+    hints[1].kind = CVM_DICT_NEXT;  /* fails: there is no dictionary */
     for (c.mode = PLAIN; c.mode < MODES; ++c.mode) {
         hints[1].pc = c.mode == NEXT_HINT ? 1 : 3;
         h = cvm_hints(p,hints,c.mode == NEXT_HINT || c.mode == INNER_HINT ? 2 : 1);

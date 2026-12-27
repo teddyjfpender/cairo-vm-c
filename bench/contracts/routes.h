@@ -3,13 +3,15 @@
 #include "hints.h"
 #include "builtin.h"
 #include "ec.h"
-#include "route_slot.h"
 
-/* Benchmark host for a fixed set of already deployed contracts. All class
+/* Benchmark host for a fixed set of already deployed contracts. It is kept for
+ * the recorded measurements: a new host uses include/engine.h. All class
  * descriptors, code, tables and hint indices must remain immutable
  * throughout the lifetime of the route VM. */
 #define ROUTE_BUILTINS 8
 #define ROUTE_EVENT_CELLS 96
+
+typedef struct { Felt address, key, value; } RouteSlot;
 
 typedef struct {
     Felt selector;
@@ -94,20 +96,4 @@ const Felt *route_failure(const RouteVM *vm, size_t *count);
  * pointers remain valid until the next transaction or route_free. */
 CvmError route_execute(RouteVM *vm, const RouteCall *calls, size_t count,
                        RouteReceipt *receipt);
-
-/* Opt-in Sierra-only handler profile. Same raw top-level gas as route_execute.
- * Nested CallContract packets pay the 0.14.4 handler and child entry costs.
- * A child panic returns a failure packet. VM errors still abort the batch.
- * Supply a disjoint caller-owned message buffer. Only [0,count) is public
- * on success. count is zero on transaction failure. See formal/Calls.md. */
-typedef struct {
-    Felt from, to, payload[ROUTE_EVENT_CELLS];
-    size_t count;
-} RouteMessage;
-typedef struct {
-    RouteMessage *data;
-    size_t capacity, count;
-} RouteMessages;
-CvmError route_execute_effects(RouteVM *vm, const RouteCall *calls, size_t count,
-                               RouteReceipt *receipt, RouteMessages *messages);
 #endif

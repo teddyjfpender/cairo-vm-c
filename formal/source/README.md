@@ -1,20 +1,20 @@
 # What the C source checks establish
 
-`make check-source` invokes the source checkers directly. `make check-assurance`
-also runs the native tests, heap and Rust binding checks, Lean audit, Quint
-traces and bounded symbolic checks. Run from `cairo-vm-c` on Linux LP64.
-The source targets are independent of Lake and of the block fixtures.
+The details behind the [map of the proofs](../README.md), for the checks that read
+the C files. `make check-source` runs all of them on Linux x86-64. Each table names
+its own target. None of them needs the private Lean model.
 
 | Tool tested | Installation | Use |
 | --- | --- | --- |
 | [VeriFast 26.10](https://github.com/verifast/verifast/releases/tag/26.10) | Linux x86-64 archive | Check separation contracts and link definitions |
-| [CBMC 6.11.0](https://github.com/diffblue/cbmc/releases/tag/cbmc-6.11.0) | Ubuntu 22.04 x86-64 release | Compile and check the production functions under symbolic input |
-| Z3 5.5.0 | `z3-solver==5.5.0.0` | Solve portable multiplication queries emitted by CBMC |
+| [CBMC 6.11.0](https://github.com/diffblue/cbmc/releases/tag/cbmc-6.11.0) | Ubuntu 24.04 x86-64 release | Compile and check the production functions under symbolic input |
+| Z3 5.5.0 | `z3_solver-5.5.0.0` wheel | Solve portable multiplication queries emitted by CBMC |
 | Lean 4.23.0-rc2 | [Repository pin](../../lean-toolchain) | Generate the typed hint image and prove arithmetic and execution properties |
 
-The executable names can be overridden with `VERIFAST`, `CBMC`, `Z3` and
-`LEAN`. Keep memory checks serial by default. Set `SOURCE_JOBS` only if
-there is enough memory for multiple transfer formulas.
+`make proof-tools` fetches these versions. The solver runs of
+`check-source-memory` and `check-source-given` come one after another.
+`SOURCE_JOBS=3` runs three at a time, as CI does. Each needs up to 1.1 GB for
+the first target and up to 4 GB for the second.
 
 ## How to read a result
 
@@ -22,7 +22,7 @@ there is enough memory for multiple transfer formulas.
 files, a nonempty proof and successful linking. [The CBMC driver](verify_c.py)
 requires successful safety and unwinding checks and the expected assertion
 IDs. The [hint driver](hint.py) additionally asks for witness traces reaching
-29 cover points. [Fast dispatch helpers](fast_hint.py) add 16 reachable
+35 cover points. [Fast dispatch helpers](fast_hint.py) add 16 reachable
 cover points, including both PC 6 backends and partial range prefixes. The [portable driver](portable.py) requires all four named
 result assertions and checks the whole SMT violation formula for each of
 nine partitions. A failed tool invocation is a failure of the gate.
@@ -36,6 +36,10 @@ instead of compiler intrinsics. The ABI, compiler and solver implementations
 are part of the trusted base.
 
 ## Memory
+
+The rows from `cvm_copy_limit` to `cvm_repeat` belong to `make check-source-copy`,
+the others to `make check-source-memory`. The Lean theorems are checked by
+`make check-formal-store`, which needs the private model.
 
 | Source entry | Quantification and observation |
 | --- | --- |
@@ -107,7 +111,21 @@ are trusted. It does not formalize ABI layout, indeterminate padding,
 the C compiler, the full append and dispatch callers or pointer allocation.
 It is specific to the AP[-1] case of this optimization. A bounded C check
 covers the surrounding append guards. The full strict audit is separate
-from the standalone source target.
+from the standalone source target and needs the private model.
+
+## What the caller gives
+
+`make check-source-given` compiles [given.c](given.c) with the production files
+and proves five things. [The driver](given.py) then plants faults in a copy of the
+files, and each proof must reject its own.
+
+| Proof | Quantification and observation |
+| --- | --- |
+| `prices` | Any rules and any syscall table. If `cvm_rules_fault` accepts them, nothing in them is zero, and each of the seven cells that `cvm_prices_write` leaves holds the price of that name, zero for `CVM_FREE` or nothing for `CVM_NO_PRICE`. |
+| `verdict` | Any one instruction, any registers, two stack cells of any content, any prices, and any error of the CPU loop. If an operand, the program counter or a Blake pointer is at a price that is not there, `execute` stops with `CVM_UNSUPPORTED` and `CVM_WHY_PRICE`, never with `CVM_ENDED`. Both outcomes are reached. |
+| `forms` | Any transaction with lists of up to 2 entries, bounds up to 3, and any `CvmCode.shown`. If `cvm_tx_fault` accepts it, it has the old or the new form, and nothing in it stays hidden from the contract. The flags change no old transaction, and in a new one only the version and the number of bounds. |
+| `shown` | Any block, call and transaction with lists of up to 2 entries, in both forms. `cvm_info_write` fills exactly the cells that `cvm_info_size` planned, in memory of exactly that size, and each pointer pair leads to its own list. |
+| `sizes` | Lists of any length. The planned size is right or refused, never wrapped. |
 
 ## Dictionaries, calls and hints
 
@@ -117,15 +135,16 @@ from the standalone source target.
   Executing a tracker hint alone does not establish that property.
 - [Call checks](../Calls.md) cover journal restoration and gas arithmetic,
   plus two storage buckets and three writes under all 16 alias and exit
-  combinations. The host is opt-in. Storage lookup, syscall packet parsing,
+  combinations. Storage lookup, syscall packet parsing,
   returned bytes and arbitrary recursion remain outside the kernel proof.
 - [Hint checks](../Hints.md) cover a particular 13-word Cairo image,
   the constrained witness, the optimized proposal, PC 6 multiplication
   and the [specialized guards](fast_hint.c) at PCs 0 through 7. Entry to
-  those helpers is by a harness. The outer dispatch is native-tested.
+  those helpers is by a harness. [admit.c](admit.c) proves what these
+  checks assume about an operand of the fast path. The outer dispatch is native-tested.
   Generic fallback and arbitrary Cairo hints are outside the theorem.
 
-For mutation testing the gate automatically rejects seven broken versions
+For mutation testing the gate automatically rejects nine broken versions
 of the call kernel. Separate one-off controls also rejected wrong export
 keys, ignored base errors, a dropped high limb, a swallowed sink failure,
 a wrong portable word product and removal of C assertions using `-DNDEBUG`.

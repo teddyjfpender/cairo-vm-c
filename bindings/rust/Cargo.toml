@@ -1,8 +1,45 @@
 [package]
 name = "cairo-vm-c"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2021"
+rust-version = "1.82"
+description = "A fast Cairo VM in C that runs Starknet contract calls, with a safe Rust interface"
+repository = "https://github.com/teddyjfpender/cairo-vm-c"
 license = "Apache-2.0"
+# It compiles the C files of this repository, which are not below this folder.
 publish = false
+# One copy of the C symbols in a program.
+links = "cvm"
+
+[features]
+default = ["casm"]
+# Load a compiled class from its JSON: Class::from_casm.
+casm = ["dep:serde_json"]
+
+[dependencies]
+serde_json = { version = "1.0.140", optional = true }
+
+[build-dependencies]
+cc = "1.2"
+
+[[test]]
+name = "casm"
+required-features = ["casm"]
+
+[[test]]
+name = "starknet"
+required-features = ["casm"]
+
+[[test]]
+name = "safe"
+required-features = ["casm"]
+
+[[example]]
+name = "hello"
+required-features = ["casm"]
+
+[[example]]
+name = "token"
+required-features = ["casm"]
 
 [workspace]

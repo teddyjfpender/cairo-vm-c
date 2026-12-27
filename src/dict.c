@@ -55,6 +55,11 @@ void cvm_dict_clear(Cvm *v)
     d->pos = d->length = 0;
 }
 
+size_t cvm_dict_bytes(size_t keys, size_t accesses)
+{
+    return keys*sizeof(Node)+2*accesses*sizeof(Access);
+}
+
 CvmError cvm_dict_reserve(Cvm *v, size_t keys, size_t accesses)
 {
     CvmDictScope *d;
@@ -176,7 +181,16 @@ static CvmValue number(CvmWord value)
     return x;
 }
 
-static CvmError new_dict(Cvm *v, CvmHost *host, CvmAddr arena)
+/* Find the dictionary that owns the segment of p. */
+static CvmError owner(const Cvm *v, CvmAddr p, Tracker **out)
+{
+    if (!v->dict) return CVM_HINT;
+    if ((size_t)p.seg >= v->count) return CVM_ADDRESS;
+    *out = v->dict->trackers + p.seg;
+    return (*out)->ordinal ? CVM_OK : CVM_HINT;
+}
+
+CvmError cvm_dict_new(Cvm *v, CvmHost *host, CvmAddr arena)
 {
     CvmValue info, count, base;
     CvmAddr dst;
@@ -184,6 +198,8 @@ static CvmError new_dict(Cvm *v, CvmHost *host, CvmAddr arena)
     Segment *s;
     size_t seg;
 
+    d = v->dict;
+    if (!d) return CVM_HINT;
     if (arena.off < 3) return CVM_ADDRESS;
     arena.off -= 3;
     info = cvm_read(v, arena);
@@ -195,8 +211,7 @@ static CvmError new_dict(Cvm *v, CvmHost *host, CvmAddr arena)
     if (count.as.f.limb[0] > (ULONG_MAX - dst.off)/3) return CVM_ADDRESS;
     dst.off += 3 * count.as.f.limb[0];
     seg = host->next_segment;
-    if (seg < 2 || seg >= v->count) return CVM_LIMIT;
-    d = v->dict;
+    if (seg < 2 || seg >= v->count) return FULL(v,CVM_FULL_SEGMENTS);
     s = v->segments + seg;
     if (s->used || s->builtin || s->arena_info || d->trackers[seg].ordinal ||
         v->constant_next.seg == (long)seg || dst.seg == (long)seg)
@@ -210,45 +225,71 @@ static CvmError new_dict(Cvm *v, CvmHost *host, CvmAddr arena)
     return CVM_OK;
 }
 
-static CvmError entry(Cvm *v, CvmHintKind kind, CvmAddr addr,
-                      const CvmValue *arg, const CvmAddr *dst)
+CvmError cvm_dict_index(Cvm *v, CvmAddr end, CvmAddr dst)
+{
+    Tracker *t;
+
+    TRY(owner(v, end, &t));
+    return cvm_write(v, dst, number(t->ordinal-1));
+}
+
+/* An unknown key has the value zero. Reading does not make it known. */
+CvmError cvm_dict_read(Cvm *v, CvmAddr dict, const Felt *key, CvmAddr dst)
+{
+    Tracker *t;
+    Node *n;
+
+    TRY(owner(v, dict, &t));
+    n = lookup(t->root, key);
+    return cvm_write(v, dst, n ? n->value : number(0));
+}
+
+/* Give key a value. With old, write its value until now there first. Nothing
+ * changes if there is no room for a new key or old cannot be written. */
+static CvmError set(Cvm *v, Tracker *t, const Felt *key, const CvmValue *value,
+                    const CvmAddr *old)
 {
     CvmDictScope *d;
-    Tracker *tracker;
-    CvmValue key;
     Node *n;
 
     d = v->dict;
-    if ((size_t)addr.seg >= v->count) return CVM_ADDRESS;
-    tracker = d->trackers + addr.seg;
-    if (!tracker->ordinal) return CVM_HINT;
-    if (kind == CVM_DICT_INDEX)
-        return cvm_write(v, *dst, number(tracker->ordinal-1));
-    if (kind == CVM_DICT_INIT) {
-        if (arg->kind != CVM_FELT) return CVM_HINT;
-        if (addr.off == ULONG_MAX) return CVM_ADDRESS;
-        n = lookup(tracker->root, &arg->as.f);
-        ++addr.off;
-        return cvm_write(v, addr, n ? n->value : number(0));
-    }
-
-    /* EntryUpdate receives the pointer just past (key, old, new). */
-    if (addr.off < 3) return CVM_ADDRESS;
-    addr.off -= 3;
-    key = cvm_read(v, addr);
-    if (key.kind != CVM_FELT || (arg->kind != CVM_FELT && arg->kind != CVM_PTR))
-        return CVM_HINT;
-    n = lookup(tracker->root, &key.as.f);
+    n = lookup(t->root, key);
+    if (!n && d->used == d->key_cap) return FULL(v,CVM_FULL_KEYS);
+    if (old) TRY(cvm_write(v, *old, n ? n->value : number(0)));
     if (!n) {
-        if (d->used == d->key_cap) return CVM_LIMIT;
         n = d->nodes + d->used++;
-        n->key = key.as.f;
+        n->key = *key;
         n->left = n->right = NULL;
         n->height = 1;
-        tracker->root = insert(tracker->root, n);
+        t->root = insert(t->root, n);
     }
-    n->value = *arg;
+    n->value = *value;
     return CVM_OK;
+}
+
+/* entry is the access (key, old value, new value) that the write fills. */
+CvmError cvm_dict_write(Cvm *v, CvmAddr entry, const Felt *key, const CvmValue *value)
+{
+    Tracker *t;
+
+    TRY(owner(v, entry, &t));
+    if (entry.off == ULONG_MAX) return CVM_ADDRESS;
+    ++entry.off;
+    return set(v, t, key, value, &entry);
+}
+
+/* end is just behind an access whose key is known by now. */
+CvmError cvm_dict_update(Cvm *v, CvmAddr end, const CvmValue *value)
+{
+    Tracker *t;
+    CvmValue key;
+
+    TRY(owner(v, end, &t));
+    if (end.off < 3) return CVM_ADDRESS;
+    end.off -= 3;
+    key = cvm_read(v, end);
+    if (key.kind != CVM_FELT) return CVM_HINT;
+    return set(v, t, &key.as.f, value, NULL);
 }
 
 static int before(const Access *a, const Access *b)
@@ -311,8 +352,7 @@ static CvmError squash_bytes(CvmDictScope *d, Cvm *v, const CvmAddr dst[2],
     return CVM_OK;
 }
 
-static CvmError start_squash(Cvm *v, CvmAddr base, const CvmValue *count,
-                             const CvmAddr dst[2])
+CvmError cvm_dict_squash(Cvm *v, CvmAddr base, const Felt *count, const CvmAddr dst[2])
 {
     CvmDictScope *d;
     CvmValue key, result[2];
@@ -323,10 +363,10 @@ static CvmError start_squash(Cvm *v, CvmAddr base, const CvmValue *count,
     int ordered;
 
     d = v->dict;
-    if (count->kind != CVM_FELT || !FITS_WORD(count->as.f)) return CVM_HINT;
-    n = count->as.f.limb[0];
+    if (!d || !FITS_WORD(*count)) return CVM_HINT;
+    n = count->limb[0];
     if (!n) return CVM_HINT;
-    if (n > d->access_cap) return CVM_LIMIT;
+    if (n > d->access_cap) return FULL(v,CVM_FULL_ACCESSES);
     if (n-1 > (ULONG_MAX - base.off)/3) return CVM_ADDRESS;
     /* Ordinary segments are contiguous. Program and temporary segments
      * keep the generic reader for their distinct addressing. A short span
@@ -371,55 +411,59 @@ static CvmError start_squash(Cvm *v, CvmAddr base, const CvmValue *count,
     return CVM_OK;
 }
 
-static CvmError squash(Cvm *v, CvmHintKind kind, CvmAddr dst)
+/* The access under the cursor. *same says if the next one has the same key. */
+static const Access *cursor(const CvmDictScope *d, int *same)
 {
-    CvmDictScope *d;
-    Access *current;
-    int more, same;
+    const Access *a;
 
-    d = v->dict;
-    if (d->pos >= d->length) return CVM_HINT;
-    current = d->active + d->pos;
-    more = d->pos + 1 < d->length;
-    same = more && !compare(&current->key, &current[1].key);
-    switch (kind) {
-    case CVM_DICT_ACCESS: return cvm_write(v, dst, number(current->index));
-    case CVM_DICT_SKIP: return cvm_write(v, dst, number(!same));
-    case CVM_DICT_CONTINUE: return cvm_write(v, dst, number(same));
-    case CVM_DICT_DELTA:
-        if (!same) return CVM_HINT;
-        TRY(cvm_write(v, dst, number(current[1].index-current->index-1)));
-        break;
-    case CVM_DICT_NEXT:
-        if (!more || same) return CVM_HINT;
-        {
-            CvmValue key;
-            key.kind = CVM_FELT;
-            key.as.f = current[1].key;
-            TRY(cvm_write(v, dst, key));
-        }
-        break;
-    default: return CVM_HINT;
-    }
-    ++d->pos;
+    if (!d || d->pos >= d->length) return NULL;
+    a = d->active + d->pos;
+    *same = d->pos + 1 < d->length && !compare(&a->key, &a[1].key);
+    return a;
+}
+
+CvmError cvm_squash_access(Cvm *v, CvmAddr dst)
+{
+    const Access *a;
+    int same;
+
+    a = cursor(v->dict, &same);
+    return a ? cvm_write(v, dst, number(a->index)) : CVM_HINT;
+}
+
+/* Write whether the current key has another access, or whether it has none. */
+CvmError cvm_squash_more(Cvm *v, CvmAddr dst, int more)
+{
+    int same;
+
+    if (!cursor(v->dict, &same)) return CVM_HINT;
+    return cvm_write(v, dst, number(same == more));
+}
+
+/* Go to the next access of this key, or to the first one of the next key. */
+CvmError cvm_squash_delta(Cvm *v, CvmAddr dst)
+{
+    const Access *a;
+    int same;
+
+    a = cursor(v->dict, &same);
+    if (!a || !same) return CVM_HINT;
+    TRY(cvm_write(v, dst, number(a[1].index - a->index - 1)));
+    ++v->dict->pos;
     return CVM_OK;
 }
 
-CvmError cvm_dict_execute(Cvm *v, CvmHintKind kind, CvmHost *host,
-                          const CvmValue *args, const CvmAddr *dst)
+CvmError cvm_squash_next(Cvm *v, CvmAddr dst)
 {
-    CvmAddr ptr;
+    const Access *a;
+    CvmValue key;
+    int same;
 
-    if (!v->dict) return CVM_HINT;
-    if (kind >= CVM_DICT_SKIP) return squash(v, kind, dst[0]);
-    if (args[0].kind != CVM_PTR) return CVM_HINT;
-    ptr = args[0].as.p;
-    switch (kind) {
-    case CVM_DICT_ALLOC: return new_dict(v, host, ptr);
-    case CVM_DICT_INIT: case CVM_DICT_UPDATE: case CVM_DICT_INDEX:
-        return entry(v, kind, ptr, args+1, dst);
-    case CVM_DICT_SQUASH: return start_squash(v, ptr, args+2, dst);
-    case CVM_DICT_ACCESS: return squash(v, kind, ptr);
-    default: return CVM_HINT;
-    }
+    a = cursor(v->dict, &same);
+    if (!a || same || v->dict->pos + 1 == v->dict->length) return CVM_HINT;
+    key.kind = CVM_FELT;
+    key.as.f = a[1].key;
+    TRY(cvm_write(v, dst, key));
+    ++v->dict->pos;
+    return CVM_OK;
 }

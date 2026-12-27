@@ -210,6 +210,11 @@ typedef struct {
     size_t changes;
 } Circuit;
 
+size_t cvm_circuit_bytes(size_t gates)
+{
+    return gates*CELLS_PER_GATE*sizeof(CvmUndo);
+}
+
 CvmError cvm_circuit_reserve(Cvm *v, size_t gates)
 {
     if (!v || v->undo) return CVM_HINT;
@@ -232,7 +237,7 @@ static CvmError write_cell(Circuit *c, CvmAddr addr, CvmValue x)
     v = c->vm;
     TRY(cvm_check(v, addr, &x));
     if (cvm_read(v, addr).kind) return CVM_OK;
-    if (c->changes >= CELLS_PER_GATE * v->circuit_cap) return CVM_LIMIT;
+    if (c->changes >= CELLS_PER_GATE * v->circuit_cap) return FULL(v,CVM_FULL_GATES);
     u = v->undo + c->changes++;
     u->addr = addr;
     u->used = cvm_size(v,addr.seg);
@@ -453,7 +458,8 @@ CvmError cvm_eval_circuit(Cvm *v, CvmAddr add_base, CvmWord adds,
     CvmError status;
 
     if (!v || !v->undo || v->assigned_only) return CVM_HINT;
-    if (adds > v->circuit_cap || muls > v->circuit_cap-adds) return CVM_LIMIT;
+    if (adds > v->circuit_cap || muls > v->circuit_cap-adds)
+        return FULL(v,CVM_FULL_GATES);
     c.vm = v;
     c.changes = 0;
     status = evaluate(&c, add_base, adds, mul_base, muls);

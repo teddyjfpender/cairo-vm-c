@@ -59,6 +59,8 @@ typedef struct {
     InstanceResult slots[CVM_RESULTS];
     PairMemo pairs;
     CvmValue *cells;
+    size_t total;
+    long full;
 } Storage;
 
 void cvm_free(Cvm *v)
@@ -72,52 +74,83 @@ void cvm_free(Cvm *v)
     free(v);
 }
 
+/* One zeroed reservation serves all mutable cells. Each segment owns its cap
+ * and segment zero only the suffix after the program. Stagger large,
+ * power-of-two segments so their leading words do not all conflict in the
+ * same cache sets. Returns 0 if the sum is not addressable. */
+static int reservation(const CvmProgram *p, const size_t *caps, size_t n, size_t *total)
+{
+    size_t i, cap, limit;
+    limit = (size_t)-1 / sizeof(CvmValue);
+    *total = 0;
+    for (i = 0; i < n; ++i) {
+        cap = caps[i] - (i ? 0 : p->count);
+        if (cap > limit - *total) return 0;
+        *total += cap;
+        if (cap >= 256) {
+            if (limit - *total < 2) return 0;
+            *total += 2;
+        }
+    }
+    return 1;
+}
+
+static void slice(Cvm *v, const size_t *caps)
+{
+    size_t i, cap, at;
+    Segment *s;
+    at = 0;
+    for (i = 0; i < v->count; ++i) {
+        s = v->segments+i;
+        s->used = i ? 0 : v->program->count;
+        s->cap = caps[i];
+        cap = caps[i] - s->used;
+        s->data = cap ? ((Storage *)v)->cells + at : NULL;
+        at += cap + (cap >= 256 ? 2 : 0);
+    }
+}
+
 Cvm *cvm_new(const CvmProgram *p, const size_t *caps, size_t n, unsigned ext)
 {
     Storage *space;
-    size_t i, cap, total, limit;
+    size_t total;
     Cvm *v;
     if (!p || !caps || n < 2 || n > (size_t)-1 / sizeof(Segment) ||
-        ext > 7 || caps[0] < p->count) return NULL;
+        ext > 7 || caps[0] < p->count || !reservation(p,caps,n,&total)) return NULL;
     space = calloc(1, sizeof *space);
     if (!space) return NULL;
     v = &space->vm;
     v->results = space->slots;
     v->pairs = &space->pairs;
+    v->full = &space->full;
     v->segments = calloc(n, sizeof *v->segments);
-    if (!v->segments) { free(v); return NULL; }
+    if (total) space->cells = calloc(total,sizeof *space->cells);
+    if (!v->segments || (total && !space->cells)) { cvm_free(v); return NULL; }
+    space->total = total;
     v->program = p;
     v->count = n;
     v->extensions = ext;
-    v->segments[0].used = p->count;
-    /* One zeroed reservation for all mutable cells. Preserve the cap
-     * for each segment and charge only the suffix for segment zero.
-     * Stagger large, power-of-two segments so their leading words do
-     * not all conflict in the same cache sets. */
-    limit = (size_t)-1 / sizeof(CvmValue);
-    total = 0;
-    for (i = 0; i < n; ++i) {
-        cap = caps[i] - v->segments[i].used;
-        if (cap > limit-total) { cvm_free(v); return NULL; }
-        total += cap;
-        if (cap >= 256) {
-            if (limit-total < 2) { cvm_free(v); return NULL; }
-            total += 2;
-        }
-    }
-    if (total) {
-        space->cells = calloc(total,sizeof *space->cells);
-        if (!space->cells) { cvm_free(v); return NULL; }
-    }
-    total = 0;
-    for (i = 0; i < n; ++i) {
-        v->segments[i].cap = caps[i];
-        cap = caps[i] - v->segments[i].used;
-        if (!cap) continue;
-        v->segments[i].data = space->cells + total;
-        total += cap + (cap >= 256 ? 2 : 0);
-    }
+    slice(v,caps);
     return v;
+}
+
+CvmError cvm_shape(Cvm *v, const CvmProgram *p, const size_t *caps)
+{
+    size_t total;
+    if (caps[0] < p->count || !reservation(p,caps,v->count,&total) ||
+        total > ((Storage *)v)->total) return CVM_LIMIT;
+    v->program = p;
+    slice(v,caps);
+    return CVM_OK;
+}
+
+void cvm_clear(Cvm *v)
+{
+    size_t i;
+    /* An arena keeps three words over a reset. Clear them as well. */
+    for (i = 2; i < v->count; ++i) v->segments[i].builtin = CVM_NONE;
+    cvm_reset(v);
+    for (i = 2; i < v->count; ++i) v->segments[i].arena_info = 0;
 }
 
 CvmRegs cvm_regs(const Cvm *v) { return v->r; }
@@ -173,7 +206,7 @@ static CvmError check(const Cvm *v, CvmAddr a, const CvmValue *x, Segment **fres
     if (!s) return CVM_ADDRESS;
     prev = existing(v,s,a);
     if (v->assigned_only && !prev->kind) return CVM_MISSING;
-    if (a.off >= s->cap) return CVM_LIMIT;
+    if (a.off >= s->cap) return FULL(v,a.seg);
     if (x->kind != CVM_PTR && (x->kind != CVM_FELT || !felt_valid(&x->as.f)))
         return CVM_OPERAND;
     if (s->builtin) TRY(cvm_validate_value(s->builtin,x));
@@ -229,6 +262,7 @@ void cvm_reset(Cvm *v)
     if (v->temps) cvm_temp_reset(v);
     cvm_dict_clear(v);
     v->point_index = 0;
+    v->blakes = 0;
     v->pairs->valid = 0;
     v->pairs->prefix.valid = 0;
     for (i = 0; i < CVM_RESULTS; ++i) v->results[i].kind = CVM_NONE;
