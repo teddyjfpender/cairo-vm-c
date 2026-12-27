@@ -1,13 +1,16 @@
 """Compare the C library with the definitions, on published edge cases and random input.
 
   make check-spec
+  make check-spec SEED=0x1f     the same with other inputs
 
 The definitions answer through build/oracle, which is compiled from the Lean
 files. Every answer has to agree: results, refusals, the number of completed
 steps, registers, memory. An exit code of 1 comes with the request that
-differs, which can be given to build/oracle again.
+differs, which can be given to build/oracle again. Each part names the kinds of
+input it has to reach, says how many of each ran, and fails if a kind had none.
 """
 import argparse
+from collections import Counter
 import ctypes as c
 import hashlib
 import os
@@ -59,13 +62,21 @@ def ask(requests):
     return answers
 
 
-def compare(name, cases):
+def reached(name, seen, want):
+    """Print how often each kind of input ran. A kind that never ran was not checked."""
+    print('  ' + ', '.join(f'{k} {seen[k]}' for k in sorted(set(seen) | set(want))), flush=True)
+    none = [k for k in want if not seen[k]]
+    if none:
+        raise SystemExit(f'{name}: no input of the kind: {", ".join(none)}. Nothing is said about it.')
+
+
+def compare(name, cases, equal=lambda ours, theirs: ours == theirs):
     """cases: (request, the answer of C in the form of the oracle)"""
     began = time.monotonic()
     answers = ask([request for request, _ in cases])
     taken = time.monotonic() - began
     for (request, ours), theirs in zip(cases, answers):
-        if ours != theirs:
+        if not equal(ours, theirs):
             raise SystemExit(f'{name}: the definition and the C library differ\n  request     {request}\n'
                              f'  definition  {theirs}\n  C           {ours}')
     refused = sum(not a.startswith('ok') or 'error=' in a and 'error=none' not in a for a in answers)
@@ -73,26 +84,65 @@ def compare(name, cases):
     return answers
 
 
+def runs(rng):
+    """Long runs of equal bits. They carry through many digits of any width."""
+    x, bit, at = 0, rng.randrange(2), 0
+    while at < 251:
+        n = min(rng.randrange(1, rng.choice([4, 14, 60])), 251 - at)
+        x |= (((1 << n) - 1) * bit) << at
+        bit, at = 1 - bit, at + n
+    return x
+
+
 def numbers(rng):
-    """Numbers near the edges of words and of the prime, and random ones."""
+    """Numbers near the edges of words and of the prime, runs of bits, and random ones."""
     edge = rng.choice([0, 1, 2, P-1, P-2, (P-1)//2, 1 << 251, 1 << 192, 1 << 128, 1 << 64, 1 << 63, 1 << 32, P >> 1])
-    return rng.choice([edge, (edge + rng.randrange(-3, 4)) % P, rng.randrange(P), rng.getrandbits(64)])
+    return rng.choice([edge, (edge + rng.randrange(-3, 4)) % P, rng.randrange(P), rng.getrandbits(64), runs(rng)])
+
+
+def pairs(rng, count):
+    """Pairs of numbers, the first ones chosen: zeros, p - 1, opposites and inverses."""
+    x, y = rng.randrange(1, P), runs(rng) or 1
+    out = [(0, 0), (0, x), (y, 0), (P-1, P-1), (P-1, y), (x, P-1), (x, P-x), (y, P-y), (x, pow(x, -1, P)), (y, pow(y, -1, P))]
+    return out + [(numbers(rng), numbers(rng)) for _ in range(count - len(out))]
+
+
+def operands(op, a, b):
+    """The kinds of a field operation."""
+    out = []
+    exact = {'add': a + b, 'sub': a - b, 'mul': a * b}.get(op)
+    if op == 'div':
+        out.append('division by zero' if not b else 'division')
+    elif not 0 <= exact < P:
+        out.append(f'{op} past p')
+    if op in ('add', 'mul') and exact % P < 4 and exact:
+        out.append('result next to 0')
+    if a == P - 1 or b == P - 1:
+        out.append('p - 1')
+    if op == 'add' and (a % 2**192) + (b % 2**192) >= 2**192 and (a % 2**64) + (b % 2**64) >= 2**64:
+        out.append('carry through the words')
+    if not a or not b:
+        out.append('zero')
+    return out
 
 
 def field(rng, count):
-    cases = []
+    cases, seen = [], Counter()
     ops = {n: getattr(lib, 'felt_' + n) for n in ['add', 'sub', 'mul', 'div']}
-    for _ in range(count):
-        a, b = numbers(rng), numbers(rng)
+    for a, b in pairs(rng, count):
         for name, f in ops.items():
             r = Felt()
+            seen.update(operands(name, a, b))
             fine = f(c.byref(r), c.byref(felt(a)), c.byref(felt(b)))
             cases.append((f'{name} {a} {b}', 'refused zero' if name == 'div' and not fine else f'ok {int(r):#x}'))
     compare('field', cases)
+    reached('field', seen, ['add past p', 'sub past p', 'mul past p', 'division', 'division by zero', 'zero', 'p - 1',
+                            'result next to 0', 'carry through the words'])
 
 
 def words(rng, count):
-    """The unreduced product of src/residue.h, word for word."""
+    """The unreduced product of src/residue.h. Another way to reduce may give another
+    word: the formulas need the same residue, and a bound that is no larger."""
     source = '#include "residue.h"\nvoid product(Felt *r, const Felt *a, const Felt *b);\n' \
              'void product(Felt *r, const Felt *a, const Felt *b) { fe_mul(r,a,b); }\n'
     with tempfile.TemporaryDirectory() as tmp:
@@ -110,7 +160,13 @@ def words(rng, count):
             r = Felt()
             product(c.byref(r), c.byref(felt(a)), c.byref(felt(b)))
             cases.append((f'reduce {a} {b}', f'ok {int(r):#x}'))
-        compare('unreduced product', cases)
+
+        def equal(ours, theirs):
+            x, y = (int(z.split()[1], 16) for z in (ours, theirs))
+            return x <= y and (y - x) % P == 0
+        compare('unreduced product', cases, equal)
+        seen = Counter('above p' if int(ours.split()[1], 16) >= P else 'below p' for _, ours in cases)
+        reached('unreduced product', seen, ['above p', 'below p'])
 
 
 def add(p, q):
@@ -137,19 +193,20 @@ def times(n, p):
 
 
 def curve(rng, count):
-    cases = []
-    for _ in range(count):
-        a, b = numbers(rng), numbers(rng)
+    cases, seen = [], Counter()
+    for a, b in pairs(rng, count):
+        seen.update(['zero'] * (not a or not b) + ['near p'] * (max(a, b) > P - 4) + ['above 2^248'] * (max(a, b) >> 248 > 0))
         r = Felt()
         lib.cvm_pedersen(c.byref(r), felts(a, b))
         cases.append((f'pedersen {a} {b}', f'ok {int(r):#x}'))
     compare('Pedersen', cases)
+    reached('Pedersen', seen, ['zero', 'near p', 'above 2^248'])
 
     # The library walks in windows for G, and keeps tables for a base that comes back.
     known = [times(rng.randrange(1, ORDER), G) for _ in range(3)]
     inputs = []
     for _ in range(count):
-        q, m = rng.choice([G, G, *known, times(rng.randrange(1, ORDER), G)]), rng.choice([numbers(rng), rng.getrandbits(rng.randrange(1, 60))])
+        q, m = rng.choice([G, G, *known, times(rng.randrange(1, ORDER), G)]), rng.choice([numbers(rng), runs(rng), rng.getrandbits(rng.randrange(1, 60))])
         inputs.append((times(rng.randrange(1, ORDER), G), q, m))
         # The theorem Spec.Curve.ecOp_iff names every P that is refused. Hit it, and miss it by one.
         i = rng.randrange(max(m.bit_length(), 1))
@@ -174,7 +231,9 @@ def curve(rng, count):
                           f'ok {int(r[0]):#x} {int(r[1]):#x}' if fine else f'refused {"sameX" if on else "curve"}'))
     vm.bind('curve_table_free', None, c.c_void_p)(table)
     vm.bind('bases_free', None, c.c_void_p)(bases)
-    compare('EC_OP', cases)
+    answers = compare('EC_OP', cases)
+    seen = Counter(a.split()[1] if a.startswith('refused') else 'accepted' for a in answers)
+    reached('EC_OP', seen, ['accepted', 'curve', 'sameX'])
 
 
 def blake(rng, count):
@@ -188,6 +247,7 @@ def blake(rng, count):
         lib.cvm_blake_compress(out, (word * 8)(*h), (word * 16)(*m), word(t), last)
         cases.append((f'compress {" ".join(map(str, h + m))} {t} {last}', 'ok ' + ' '.join(map(hex, out))))
     compare('Blake2s compression', cases)
+    reached('Blake2s compression', Counter('last' if r.endswith(' 1') else 'not last' for r, _ in cases), ['last', 'not last'])
     cases = []
     for n in range(count):
         data = [numbers(rng) for _ in range(n % 40)]
@@ -368,30 +428,68 @@ def run_c(s, loop):
         vm.release(program)
 
 
+def hash_steps(rng):
+    """One Blake2s instruction, perhaps with one thing wrong, or with its output in place."""
+    kind = rng.choice(['hash', 'word above 32 bits', 'empty word', 'pointer as word', 'output in place', 'other output',
+                       'output half in place', 'output past the segment'])
+    data = [rng.choice([rng.getrandbits(32), 0, 2**32 - 1]) for _ in range(25)]
+    last = rng.randrange(2)
+    if kind in ('word above 32 bits', 'empty word', 'pointer as word'):
+        bad = {'word above 32 bits': rng.choice([2**32, 2**64, P - 1, rng.randrange(2**32, P)]),
+               'empty word': None, 'pointer as word': (1, 0)}[kind]
+        data[rng.choice([24, rng.randrange(24)])] = bad
+    out = []
+    if 'output' in kind and 'past' not in kind:
+        words = (c.c_uint * 8)()
+        lib.cvm_blake_compress(words, (c.c_uint * 8)(*data[:8]), (c.c_uint * 16)(*data[8:24]), c.c_uint(data[24]), last)
+        out = list(words)[:3 if 'half' in kind else 8]
+        if kind == 'other output':
+            out[rng.randrange(8)] ^= 1 << rng.randrange(32)
+    count = data.pop()
+    code = [encode(-3, -5, -4, FP, FP, FROM_FP, 0, 0, 2, 0, 1 + last)]
+    return dict(code=code, segments=[[(2, 0), (3, 0), count, 0, 0, (4, 0)], data[:8], data[8:], out],
+                caps=[1, 40, 20, 30, 4 if 'past' in kind else 24], ranged=False, stop=None, ap=5, fp=5,
+                strict=True, blake=True, steps=1, kind=kind)
+
+
+def situation(s, answer):
+    """The kinds of a run, from its text and its result."""
+    fields = dict(x.split('=', 1) for x in answer.split() if '=' in x)
+    done, error, stop = int(fields['done']), fields['error'], s['stop']
+    out = [s['kind']] if 'kind' in s else []
+    if error == 'none' and stop and fields['pc'] == f'{stop[0]}:{stop[1]}' and done:
+        out.append('exit inside a program')
+    if error == 'none' and done == s['steps'] and done > 1:
+        out.append('step limit inside a program')
+    if error != 'none' and done > 1:
+        out.append('error after good steps')
+    if done >= 20:
+        out.append('20 steps or more')
+    return [*out, error]
+
+
 def steps(rng, count):
-    cases = []
-    for _ in range(count):
-        s = scenario(rng)
-        grow(rng, s, rng.choice([0, 0, 10, 60]))
+    cases, scenes = [], []
+    for i in range(count):
+        s = hash_steps(rng) if i % 10 == 0 else scenario(rng)
+        if 'kind' not in s:
+            grow(rng, s, rng.choice([0, 0, 10, 60]))
         for loop in LOOPS:
+            scenes.append(s)
             cases.append((request(s, loop != 'class'), run_c(s, loop)))
     answers = compare('steps', cases)
-    seen = {}
-    for a in answers:
-        e = a.split('error=')[1].split()[0]
-        seen[e] = seen.get(e, 0) + 1
-    total = sum(int(a.split('done=')[1].split()[0]) for a in answers)
-    print(f'  {total} completed steps. Ends: ' + ', '.join(f'{k} {v}' for k, v in sorted(seen.items())), flush=True)
-    # A generator that never reaches a refusal would say nothing about it.
-    want = {'none', 'instruction', 'operand', 'address', 'missing', 'conflict', 'assertion', 'extension', 'limit'}
-    if count >= 5000 and not want <= set(seen):
-        raise SystemExit(f'no run ended with {sorted(want - set(seen))}')
+    print(f'  {sum(int(a.split("done=")[1].split()[0]) for a in answers)} completed steps')
+    seen = Counter(kind for s, a in zip(scenes, answers) for kind in situation(s, a))
+    reached('steps', seen, ['none', 'instruction', 'operand', 'address', 'missing', 'conflict', 'assertion', 'extension',
+                            'limit', 'hash', 'word above 32 bits', 'empty word', 'pointer as word', 'output in place',
+                            'other output', 'output half in place', 'output past the segment', 'exit inside a program',
+                            'step limit inside a program', 'error after good steps', '20 steps or more'])
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument('parts', nargs='*', help='field, words, curve, blake or steps. All if left out')
-    parser.add_argument('--seed', type=int, default=7693)
+    parser.add_argument('--seed', type=lambda x: int(x, 0), default=7693)
     parser.add_argument('--runs', type=int, default=5000, help='random programs, each run by the four loops of the library')
     args = parser.parse_args()
     counts = {field: 500, words: 2000, curve: 60, blake: 300, steps: args.runs}

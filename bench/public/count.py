@@ -15,6 +15,7 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 
 import cases
 
@@ -23,18 +24,31 @@ HERE = Path(__file__).resolve().parent
 OUT = cases.ROOT / "build/bench"
 
 
-def count(command, name, calls=2, how="time"):
-    """Instructions in one call of the named case."""
-    totals = []
-    for n in (calls, 2*calls):
+def refs(command, text, functions=None):
+    """All instructions of a process that reads this text. `functions`, a dict, gets
+    them by name of the function."""
+    with tempfile.NamedTemporaryFile("r") as out:
+        # No options from the environment or from a .valgrindrc.
         run = subprocess.run(
-            ["valgrind", "--tool=cachegrind", "--cache-sim=no", "--cachegrind-out-file=/dev/null",
-             *map(str, command)], input=f"{how} {name} {n}\n", text=True, capture_output=True)
+            ["valgrind", "--command-line-only=yes", "--tool=cachegrind", "--cache-sim=no",
+             f"--cachegrind-out-file={out.name if functions is not None else '/dev/null'}",
+             *map(str, command)], input=text, text=True, capture_output=True)
         found = re.search(r"I\s+refs:\s+([\d,]+)", run.stderr)
         if run.returncode or not found:
             raise SystemExit(f"valgrind could not run {command[0]}:\n{run.stderr[-2000:]}")
-        totals.append(int(found[1].replace(",", "")))
-    return round((totals[1] - totals[0]) / calls)
+        name = ""
+        for line in out if functions is not None else ():
+            if line.startswith("fn="):
+                name = line[3:].strip()
+            elif line[0].isdigit():
+                functions[name] = functions.get(name, 0) + int(line.split()[1])
+    return int(found[1].replace(",", ""))
+
+
+def count(command, name, calls=2, how="time"):
+    """Instructions in one call of the named case."""
+    once, twice = (refs(command, f"{how} {name} {n}\n") for n in (calls, 2*calls))
+    return round((twice - once) / calls)
 
 
 def compare(old, new, margin=MARGIN):

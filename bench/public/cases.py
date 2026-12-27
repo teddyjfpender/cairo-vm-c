@@ -38,6 +38,9 @@ class Case(NamedTuple):
     expect: object   # the result by a separate computation, or None
     slots: dict = {}
     points: int = 0  # random curve points that it asks for, at most
+    seed: int = SEED
+    caller: int = SENDER
+    contract: int = TOKEN
 
 
 keccak = vm.bind("keccak", c.c_int, c.POINTER(vm.Felt), c.POINTER(vm.Felt))
@@ -60,11 +63,18 @@ def selector(name):
     return int.from_bytes(digest, "big") % (1 << 250)
 
 
-def balance(account):
+def slot(variable, key):
+    """The storage key of an entry of a map."""
     out = vm.Felt()
-    if not pedersen(c.byref(out), (vm.Felt * 2)(felt(selector("balances")), felt(account))):
+    if not pedersen(c.byref(out), (vm.Felt * 2)(felt(selector(variable)), felt(key))):
         raise ValueError("storage key")
     return int(out) % ((1 << 251) - 256)
+
+
+def balances(sender, funds, recipient):
+    """The slots that a transfer reads."""
+    a, b = slot("balances", sender), slot("balances", recipient)
+    return {a: funds, a + 1: 0, b: 0, b + 1: 0}
 
 
 def add(a, b):
@@ -138,8 +148,7 @@ def dictionary(rounds):
 def cases():
     rng = Random(2026)
     amount, funds = 10**18, 10**24
-    slots = {balance(SENDER): funds, balance(SENDER) + 1: 0,
-             balance(RECIPIENT): 0, balance(RECIPIENT) + 1: 0}
+    slots = balances(SENDER, funds, RECIPIENT)
     return [
         Case("arithmetic", "Integer arithmetic", 150, [100], [arithmetic(100)]),
         Case("dictionary", "Dictionary", 150, [200], [dictionary(200)]),
@@ -149,12 +158,13 @@ def cases():
     ]
 
 
-def class_text(contract):
-    """The class for drive.c: words, typed hints and entry points."""
+def class_text(contract, shift=0):
+    """The class for drive.c: words, typed hints and entry points. All jumps are
+    relative, so the code may begin after `shift` words that never run."""
     def ref(r):
         return [r.fp, r.offset]
-    out = ["words", len(contract["bytecode"]), *contract["bytecode"]]
-    hints = [casm.translate(pc, item) for pc, items in contract["hints"] for item in items]
+    out = ["words", len(contract["bytecode"]) + shift, *["0x208b7fff7fff7ffe"] * shift, *contract["bytecode"]]
+    hints = [casm.translate(pc + shift, item) for pc, items in contract["hints"] for item in items]
     out += ["hints", len(hints)]
     for h in hints:
         out += [h.pc, h.kind]
@@ -165,7 +175,7 @@ def class_text(contract):
     entries = contract["entry_points_by_type"]["EXTERNAL"]
     out += ["entries", len(entries)]
     for e in entries:
-        out += [e["selector"], e["offset"], "builtins", len(e["builtins"]),
+        out += [e["selector"], e["offset"] + shift, "builtins", len(e["builtins"]),
                 *(BUILTINS[b] for b in e["builtins"])]
     return "\n".join(map(str, out)) + "\n"
 
@@ -174,12 +184,12 @@ def case_text(rows):
     """The calls, for both drivers."""
     out = ["cases", len(rows)]
     for x in rows:
-        out += [x.name, hex(selector(x.name)), GAS, hex(SENDER), hex(TOKEN), "args", len(x.args),
+        out += [x.name, hex(selector(x.name)), GAS, hex(x.caller), hex(x.contract), "args", len(x.args),
                 *map(hex, x.args), "slots", len(x.slots)]
         for key, value in sorted(x.slots.items()):
             out += [hex(key), hex(value)]
-        out += ["seed", hex(SEED), "points", x.points]
-        for point in drawn(SEED, x.points):
+        out += ["seed", hex(x.seed), "points", x.points]
+        for point in drawn(x.seed, x.points):
             out += map(hex, point)
     return "\n".join(map(str, out)) + "\n"
 

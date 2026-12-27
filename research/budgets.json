@@ -1,0 +1,13 @@
+{
+  "limits": {
+    "tables_bytes": 4194304,
+    "creation": 2.14,
+    "code": 1.25,
+    "memory": 1.02,
+    "memory_slack_kib": 32,
+    "case": 1.02,
+    "gain": 0.005,
+    "library_calls": ["bcmp", "calloc", "free", "malloc", "memcmp", "memcpy", "memmove", "memset", "strchr", "strcmp"]
+  },
+  "today": {}
+}
