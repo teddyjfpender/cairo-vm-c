@@ -35,7 +35,7 @@ TWICE = "#define CVM_PEDERSEN_BITS 11"
 BUSY = "    w->busy = 1;\n    w->request = r;"
 ROUNDS = "    for (i = 0; i < 91; ++i) {\n"
 SKIP = ROUNDS + "%s        if (i == 4) i = 44;\n%s"           # Poseidon with half of its rounds
-CLEAR = "    cvm_clear(f->vm);\n"
+CLEAR = "    cvm_clear(f->vm,e->count+2,w->limits.cells);\n"
 # Useless loops in every call: one that a change may take out again, and one too many.
 SLOW = [("src/call.c", BUSY, "    " + BURN % 15000 + BUSY.lstrip())]
 VERY_SLOW = [("src/call.c", BUSY, "    " + BURN % 300000 + BUSY.lstrip())]
@@ -87,7 +87,7 @@ REFUSED = [
             "run_cmd liftCoreM do\n  addDecl (.thmDecl { name := `gap, levelParams := [], type := mkConst ``False, "
             "value := mkConst ``True.intro })\ntheorem fast : 1 = 2 := gap.elim\n")], "it imports Lean"),
     Plant("quint", "a cache survives a failed call",
-          [("src/call.c", "    cvm_clear(f->vm);\n", "    if (!err) cvm_clear(f->vm);\n")],
+          [("src/call.c", CLEAR, "    if (!err) " + CLEAR.lstrip())],
           "expected each pass"),
     Plant("quint", "joined steps ignore the step limit",
           [("src/class_loop.h", "            if (budget-n < limit-ap) limit = ap+(budget-n);\n", "")], "fast, copy 0, exit 0"),
@@ -99,10 +99,10 @@ REFUSED = [
     Plant("oracle", "a window is off by one", [("src/curve.c", "        if (i == FULL_ROWS)\n            d &= TAIL_LEN-1;\n        d += carry;",
                                                 "        if (i == FULL_ROWS)\n            d &= TAIL_LEN-1;\n        else d += carry;")],
           DIFFER),
-    Plant("oracle", "EC_OP does not refuse equal x in the middle",
-          [("src/ec.c", "        if (fe_zero(&h)) return 0;\n        if (digit(m, i, 1)) join", "        if (digit(m, i, 1)) join"),
-           ("src/ec.c", "        if (fe_zero(&h)) return 0;\n        if (!digit(m, i, 1)) continue;",
-            "        if (!digit(m, i, 1)) continue;")], "EC_OP: " + DIFFER),
+    Plant("oracle", "EC_OP does not refuse equal x where the bit is clear",
+          [("src/ec.c", "            if (equal_x(&q.x, &p->x)) return 0;\n            continue;", "            continue;"),
+           ("src/ec.c", "            if (equal_x(&h, &u)) return 0;\n            continue;", "            continue;"),
+           ("src/ec.c", "            if (equal_x(&h, &p->x)) return 0;\n        } else {", "        } else {")], "EC_OP: " + DIFFER),
     Plant("oracle", "Blake2s: the last block is not marked", [("src/blake.c", "ve = last ? ~iv[6] : iv[6]", "ve = last ? iv[6] : iv[6]")],
           "Blake2s compression: " + DIFFER),
     Plant("oracle", "joined steps run one past the step limit",
@@ -123,7 +123,7 @@ REFUSED = [
            ("src/cache.c", "    memcpy(e->pair,in,sizeof e->pair);\n", "    e->pair[0].limb[0] = k;\n")],
           "Pedersen, in a whole call"),
     Plant("oracle", "minus the generator passes for the generator",
-          [("src/ec.c", "    if (t && same(in+2, &gx) && same(in+3, &gy))", "    if (t && same(in+2, &gx))")], "EC_OP: " + DIFFER),
+          [("src/ec.c", "    if (t && (!same(in+2, &gx) || !same(in+3, &gy))) t = NULL;", "    if (t && !same(in+2, &gx)) t = NULL;")], "EC_OP: " + DIFFER),
     Plant("oracle", "a base is known by one coordinate",
           [("src/ec.c", "if (same(o->base, q) && same(o->base+1, q+1)) {", "if (same(o->base+1, q+1)) {")], "EC_OP: " + DIFFER),
     # Stage 4

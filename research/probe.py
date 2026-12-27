@@ -629,6 +629,9 @@ def prices():
     return dict({name: int(re.search(rf"(\d+)[,}}]+ +/\* {name}\b", text)[1]) for name in names}, range_check=70)
 
 
+WINDOW = 8
+
+
 def dear_calls(seed):
     """One call for each kind, with the inputs that cost most, and its gas."""
     rng = Random(f"{seed}/dear")
@@ -648,10 +651,11 @@ def dear_calls(seed):
     # A walk in windows may decline what the builtin accepts, and start again in a slower
     # way. With a scalar of ones and P = (2^(j+1) - 2) 2^i G + G the sum before bit i is
     # (2^j + 2^j - 1) 2^i G. Its x is one that a window compares, on the harmless side.
+    # That is for windows of WINDOW bits in src/ec.c. If they change, change this.
     near = []
     for n in range(12):
-        window = 5*n + rng.randrange(1, 3)      # spread evenly, so that every seed costs the same
-        near += [*times((2 ** (n % 3 + 2) - 2 << 4 * window) + 1, G), *G, 2**251 - 1]
+        window = 5*n // 2 + rng.randrange(1, 3) # spread evenly, so that every seed costs the same
+        near += [*times((2 ** (n % 6 + 2) - 2 << WINDOW * window) + 1, G), *G, 2**251 - 1]
     entry, uses = DEAR["EC_OP"]
     yield "EC_OP beside a refusal", case(entry.name, near, rng), \
         STEP * entry.steps + price["ec_op"] * uses["ec_op"]
