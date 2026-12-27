@@ -71,13 +71,12 @@ module Loop {
   // The stop address and the limit are tested before the hint.
   pure def over(s: Run, budget: int, stop: int): bool =
     s.err != "" or s.done >= budget or s.pc == stop
-  pure def plain(prog: List[Ins], from: Run, budget: int, stop: int): Run =
-    range(0, most).foldl(from, (s, _) =>
-      if (over(s, budget, stop)) s
-      else {
-        val t = if (hinted(prog, s)) answer(s, s, prog[s.pc].hint) else s
-        if (t.err != "") t else one(prog, t)
-      })
+  pure def tick(prog: List[Ins], s: Run, budget: int, stop: int): Run =
+    if (over(s, budget, stop)) s
+    else {
+      val t = if (hinted(prog, s)) answer(s, s, prog[s.pc].hint) else s
+      if (t.err != "") t else one(prog, t)
+    }
 
   // ---- The engine ----
   var flaw: str             // "none", or the one mistake this engine makes
@@ -85,7 +84,7 @@ module Loop {
   var budget: int
   var stop: int
   var inside: bool          // between a call and its exit
-  var want: Run             // what single steps give at this exit
+  var want: Run             // the definition, one tick for each step of the engine
   var mine: Run             // the state that is written back: seen at an exit
   var held: Run             // the state in registers, ahead of it by a block
   var open: int             // steps in that block
@@ -124,7 +123,11 @@ module Loop {
   pure def belief(p: List[Ins], pc: int, f: str): int =
     if (f == "jump" and pc > 0 and pc <= lines and p[pc-1].op == "const") p[pc-1].arg else empty
 
-  action keep = all { flaw' = flaw, prog' = prog, budget' = budget, stop' = stop, want' = want }
+  action keep = all { flaw' = flaw, prog' = prog, budget' = budget, stop' = stop }
+  // The engine only sets the pace. The definition stops by its own rules, and
+  // an exit is right only where it has stopped too.
+  action same = want' = want
+  action onward = want' = tick(prog, want, budget, stop)
   // Between blocks the registers and the written state are the same.
   action settled(s: Run): bool =
     all { mine' = s, held' = s, open' = 0, top' = belief(prog, s.pc, flaw) }
@@ -133,13 +136,13 @@ module Loop {
     val s = { ...mine, done: 0, rows: [], asks: [] }
     all {
       not(inside), mine.err == "", mine.ap+n <= room,
-      settled(s), want' = plain(prog, s, n, at), budget' = n, stop' = at,
+      settled(s), want' = s, budget' = n, stop' = at,
       inside' = true, served' = false, flaw' = flaw, prog' = prog
     }
   }
   action single = all {
     inside, open == 0, not(over(mine, budget, stop)), not(hinted(prog, mine)) or served,
-    settled(one(prog, mine)), served' = false, inside' = inside, keep
+    settled(one(prog, mine)), served' = false, inside' = inside, onward, keep
   }
   // The host looks at the written state, so a block ends before a hint.
   action hint = {
@@ -148,7 +151,7 @@ module Loop {
       inside, not(over(held, budget, stop)), hinted(prog, held),
       open == 0 or flaw == "hint", not(served) or flaw == "again",
       held' = asked, mine' = if (open == 0) asked else mine,
-      open' = open, top' = top, served' = true, inside' = inside, keep
+      open' = open, top' = top, served' = true, inside' = inside, same, keep
     }
   }
   action join = {
@@ -161,23 +164,23 @@ module Loop {
       not(hinted(prog, held)) or served,
       after.to.err != "no",
       held' = after.to, top' = after.top, open' = open+1, served' = false,
-      mine' = mine, inside' = inside, keep
+      mine' = mine, inside' = inside, onward, keep
     }
   }
   val written = if (flaw == "count" and open > 0) { ...held, done: mine.done+1 } else held
   action cut = all {
-    inside, open > 0, settled(written), served' = served, inside' = inside, keep
+    inside, open > 0, settled(written), served' = served, inside' = inside, same, keep
   }
   action leave = all {
     inside, over(written, budget, stop),
     settled(if (flaw == "flush") { ...written, cells: mine.cells } else written),
-    inside' = false, served' = false, keep
+    inside' = false, served' = false, onward, keep
   }
   // Only a careless engine has this one: a step fails, the whole block is lost.
   action drop = all {
     flaw == "undo", inside, open > 0, not(over(held, budget, stop)), not(hinted(prog, held)),
     one(prog, held).err != "",
-    settled({ ...mine, err: one(prog, held).err }), inside' = false, served' = false, keep
+    settled({ ...mine, err: one(prog, held).err }), inside' = false, served' = false, onward, keep
   }
 
   action load(f: str, p: List[Ins], arg: int, left: int, right: int): bool = {
@@ -216,7 +219,7 @@ module Loop {
     any { call(n, at), single, hint, join, cut, leave, drop }
   }
 
-  val inv = inside or mine == want
+  val inv = inside or (mine == want and over(want, budget, stop))
 
   // ---- Weakened engines. Each makes one mistake that is tempting for speed. ----
   action weakLimit = start("limit")     // tests the step limit only where a block begins
@@ -242,7 +245,7 @@ module Loop {
   pure val digest = [on("hash", 0), on("dup", 0), on("dup", 0), on("dup", 0), on("dup", 0)]
   pure val taken = [ask("const", 0, 1), on("dup", 0), on("dup", 0), on("dup", 0), on("dup", 0)]
   action try(f: str, p: List[Ins], n: int, at: int): bool = load(f, p, 1, 0, 1).then(call(n, at))
-  action rest = all { settled(mine), inside' = inside, served' = served, keep }
+  action rest = all { settled(mine), inside' = inside, served' = served, same, keep }
 
   // The sound engine on the same programs: joined, cut and single steps.
   run blockTest = try("none", line, 3, 5).then(join).then(join).then(join).then(leave)

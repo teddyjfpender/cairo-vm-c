@@ -36,7 +36,7 @@ jobs:
       fail-fast: false
       matrix:
         model: [Loop, Reuse]
-        steps: [4, 5, 6]
+        steps: [4, 5, 6, 7]
     env:
       JAVA_TOOL_OPTIONS: -Xmx1500m -XX:ActiveProcessorCount=2
     steps:
