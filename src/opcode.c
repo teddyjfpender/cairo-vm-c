@@ -1,4 +1,5 @@
 /* The BLAKE2s instruction. blake.c holds the hash itself. */
+#include <string.h>
 #include "internal.h"
 #include "blake.h"
 
@@ -11,44 +12,46 @@ static CvmError word(const CvmValue *x, unsigned *out)
     return CVM_OK;
 }
 
-static CvmError load(const Cvm *vm, CvmValue p, unsigned *out, unsigned n)
+static CvmError load(const Cvm *vm, CvmAddr a, unsigned *out, unsigned n)
 {
     unsigned i;
     CvmValue x;
-    if (p.kind != CVM_PTR) return CVM_OPERAND;
     /* readWords observes the first bad lane before later addresses. */
     for (i = 0; i < n; ++i) {
-        x = cvm_read(vm,p.as.p);
+        x = cvm_read(vm,a);
         TRY(word(&x,out+i));
         if (i+1 < n) {
-            if (p.as.p.off == ULONG_MAX) return CVM_ADDRESS;
-            ++p.as.p.off;
+            if (a.off == ULONG_MAX) return CVM_ADDRESS;
+            ++a.off;
         }
     }
     return CVM_OK;
 }
 
-/* Read n words from consecutive cells at once. Return 0 if anything is
- * unusual and leave the precise error to load. */
-static int gather(const Cvm *v, const CvmValue *p, unsigned *out, size_t n)
+/* Validate and pack a contiguous span once. If a non-felt follows an
+ * oversized word, the earlier word still decides the error. For unusual
+ * segments or short spans, load interleaves address and value checks. */
+static CvmError gather(const Cvm *v, const CvmValue *p, unsigned *out, unsigned n)
 {
     const CvmValue *cell;
     const Segment *s;
     CvmWord bad;
     size_t i;
 
-    if (p->kind != CVM_PTR || !p->as.p.seg || (size_t)p->as.p.seg >= v->count) return 0;
+    if (p->kind != CVM_PTR) return CVM_OPERAND;
+    if (!p->as.p.seg || (size_t)p->as.p.seg >= v->count) return load(v,p->as.p,out,n);
     s = v->segments + p->as.p.seg;
-    if (p->as.p.off > s->used || s->used - p->as.p.off < n) return 0;
+    if (p->as.p.off > s->used || s->used - p->as.p.off < n) return load(v,p->as.p,out,n);
     cell = s->data + p->as.p.off;
     bad = 0;
     for (i = 0; i < n; ++i) {
-        if (cell[i].kind != CVM_FELT) return 0;
+        if (cell[i].kind != CVM_FELT)
+            return (bad || cell[i].kind) ? CVM_OPERAND : CVM_MISSING;
         bad |= cell[i].as.f.limb[1] |
             cell[i].as.f.limb[2] | cell[i].as.f.limb[3] | (cell[i].as.f.limb[0] >> 32);
         out[i] = (unsigned)cell[i].as.f.limb[0];
     }
-    return !bad;
+    return bad ? CVM_OPERAND : CVM_OK;
 }
 
 /* The words of a digest are all canonical felts. On an ordinary
@@ -87,6 +90,17 @@ static CvmError proposed(const Cvm *vm, CvmAddr a, const unsigned h[8])
     return CVM_OK;
 }
 
+static void write_words(CvmValue *cell, const unsigned h[8])
+{
+    int i;
+
+    for (i = 0; i < 8; ++i) {
+        cell[i].kind = CVM_FELT;
+        cell[i].as.f.limb[0] = h[i];
+        cell[i].as.f.limb[1] = cell[i].as.f.limb[2] = cell[i].as.f.limb[3] = 0;
+    }
+}
+
 /* Read the three stack operands by reference. Decoding ensures that a
  * BLAKE instruction uses only AP/FP addresses, advances PC by one, and
  * either preserves AP or increments it. cvm_operands_at has already
@@ -97,7 +111,7 @@ CvmError cvm_blake_step(Cvm *v, const CvmInsn *d, const CvmAddr a[3])
     const Segment *stack;
     const CvmValue *x, *y, *z, *p;
     Segment *s;
-    CvmValue *cell, value;
+    CvmValue value;
     CvmAddr dst;
     const Felt zero = {{0,0,0,0}};
     unsigned h[8], m[16], counter;
@@ -111,8 +125,8 @@ CvmError cvm_blake_step(Cvm *v, const CvmInsn *d, const CvmAddr a[3])
     z = stack->data+a[2].off;
     if (!x->kind || !y->kind) return CVM_MISSING;
     TRY(word(z,&counter));
-    if (!gather(v,x,h,8)) TRY(load(v,*x,h,8));
-    if (!gather(v,y,m,16)) TRY(load(v,*y,m,16));
+    TRY(gather(v,x,h,8));
+    TRY(gather(v,y,m,16));
     if (v->r.ap >= stack->used) return CVM_MISSING;
     p = stack->data+v->r.ap;
     if (!p->kind) return CVM_MISSING;
@@ -133,12 +147,7 @@ CvmError cvm_blake_step(Cvm *v, const CvmInsn *d, const CvmAddr a[3])
      * write. The AP read above also proves that AP + 1 fits. */
     if (v->r.pc.off == ULONG_MAX) return CVM_ADDRESS;
     if (s) {
-        cell = s->data + dst.off;
-        for (i = 0; i < 8; ++i) {
-            cell[i].kind = CVM_FELT;
-            cell[i].as.f.limb[0] = h[i];
-            cell[i].as.f.limb[1] = cell[i].as.f.limb[2] = cell[i].as.f.limb[3] = 0;
-        }
+        write_words(s->data+dst.off,h);
         if (s->used < dst.off + 8) s->used = dst.off + 8;
     } else {
         value.kind = CVM_FELT;
@@ -153,3 +162,78 @@ CvmError cvm_blake_step(Cvm *v, const CvmInsn *d, const CvmAddr a[3])
     v->r.ap += d->ap == 2;
     return CVM_OK;
 }
+
+#if defined(CVM_BLAKE_WIDTH) && CVM_BLAKE_WIDTH >= 8
+/* A prefix of independent compressions. All reads must be live before
+ * the first instruction, and all writes must append to the same plain
+ * segment, in disjoint intervals. Thus no read can observe an earlier
+ * lane's write. A chain, a hole or an invalid lane ends the prefix.
+ * The caller retries that next step with exactly the committed state.
+ * Only used inside the immutable image and without tracing. */
+size_t cvm_blake_run(Cvm *v, size_t budget, const CvmAddr *stop,
+                     const CvmHints *hints)
+{
+    CvmBlakeBlocks blocks;
+    const Segment *stack;
+    const CvmValue *p, *state, *prior;
+    const Plan *plan;
+    const CvmInsn *d;
+    CvmRegs r;
+    CvmAddr a[3];
+    Segment *out;
+    size_t pc, off;
+    int i, n;
+
+    if (v->module || v->assigned_only) return 0;
+    r = v->r;
+    pc = r.pc.off;
+    if (budget > v->program->count-pc) budget = v->program->count-pc;
+    if (stop && !stop->seg && stop->off >= pc && stop->off-pc < budget) budget = stop->off-pc;
+    if (budget < CVM_BLAKE_MIN) return 0;
+    if (budget > CVM_BLAKE_WIDTH) budget = CVM_BLAKE_WIDTH;
+    stack = v->segments+1;
+    plan = v->program->plan+pc;
+    out = NULL;
+    prior = NULL;
+    off = 0;
+    for (n = 0; (size_t)n < budget; ++n) {
+        /* Entry hints have already run. Stop before every later hint. */
+        if (hints && n && hints->ops[pc+n] == OP_HINT) break;
+        d = &plan[n].insn;
+        if (!plan[n].valid || (d->ext != 1 && d->ext != 2) ||
+            !(v->extensions & d->ext) || r.ap >= stack->used ||
+            (v->strict_v4 && !cvm_supported(d))) break;
+        p = stack->data+r.ap;
+        if (p->kind != CVM_PTR || p->as.p.seg <= 0 || (size_t)p->as.p.seg >= v->count)
+            break;
+        if (!n) {
+            out = v->segments+p->as.p.seg;
+            off = p->as.p.off;
+            if (out->builtin || off < out->used) break;
+        } else if (v->segments+p->as.p.seg != out || p->as.p.off != off) break;
+        if (off >= out->cap || out->cap-off < 8) break;
+        if (cvm_operands_at(v,&r,d,a) || a[0].off >= stack->used ||
+            a[1].off >= stack->used || a[2].off >= stack->used) break;
+        if (word(stack->data+a[2].off,blocks.count+n)) break;
+        state = stack->data+a[0].off;
+        /* Repeated stack slots still denote their original word range. */
+        if (n && state == prior)
+            memcpy(blocks.h[n],blocks.h[n-1],sizeof blocks.h[n]);
+        else if (gather(v,state,blocks.h[n],8)) break;
+        if (gather(v,stack->data+a[1].off,blocks.m[n],16)) break;
+        prior = state;
+        blocks.final[n] = d->ext == 2 ? ~0U : 0;
+        off += 8;
+        r.ap += d->ap == 2;
+        ++r.pc.off;
+    }
+    if (!n) return 0;
+    cvm_blake_blocks(&blocks,n);
+    for (i = 0; i < n; ++i)
+        write_words(out->data + (off-8*(n-i)),blocks.h[i]);
+    out->used = off;
+    v->r = r;
+    v->blakes += n;
+    return (size_t)n;
+}
+#endif

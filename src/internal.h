@@ -8,6 +8,11 @@
 #include "hints.h"
 #include "qm31.h"
 #include "ec.h"
+#include "blake_batch.h"
+#if defined(CVM_BLAKE_WIDTH) && CVM_BLAKE_WIDTH >= 8
+size_t cvm_blake_run(Cvm *v, size_t budget, const CvmAddr *stop,
+                     const CvmHints *hints);
+#endif
 CvmError cvm_blake_step(Cvm *v, const CvmInsn *d, const CvmAddr a[3]);
 
 typedef struct {

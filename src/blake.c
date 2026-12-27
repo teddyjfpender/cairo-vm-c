@@ -2,6 +2,7 @@
  * four state rows in vectors, and a kernel with one hash per vector lane. */
 #include <string.h>
 #include "blake.h"
+#include "blake_batch.h"
 
 typedef unsigned long Word;
 #if UINT_MAX != 0xffffffffU
@@ -50,13 +51,7 @@ static void begin(unsigned h[8])
 #endif
 #define SHUFFLE __builtin_shufflevector
 #define VECTOR(n) __attribute__((vector_size(4*(n))))
-#if defined(__AVX512F__)
-#define LANES 16
-#elif defined(__AVX2__)
-#define LANES 8
-#else
-#define LANES 4
-#endif
+#define LANES CVM_BLAKE_WIDTH
 typedef unsigned Lanes VECTOR(LANES);
 #endif
 
@@ -304,19 +299,22 @@ void cvm_blake_felts(Felt *out, const Felt *in, size_t n)
     t = SHUFFLE(a,b,0,4,2,6); b = SHUFFLE(a,b,1,5,3,7); a = t;
 #endif
 
-static void transpose(Lanes x[LANES])
+/* For a 16-lane digest the low and high halves are two independent
+ * 8-by-8 transposes. A whole message block still needs stage 8. */
+static void transpose(Lanes *x, int rows)
 {
     Lanes t;
     int i;
 
 #if LANES == 16
-    for (i = 0; i < 8; ++i) { STAGE8(x[i],x[i+8]) }
+    if (rows == 16)
+        for (i = 0; i < 8; ++i) { STAGE8(x[i],x[i+8]) }
 #endif
 #if LANES >= 8
-    for (i = 0; i < LANES; ++i) if (!(i & 4)) { STAGE4(x[i],x[i+4]) }
+    for (i = 0; i < rows; ++i) if (!(i & 4)) { STAGE4(x[i],x[i+4]) }
 #endif
-    for (i = 0; i < LANES; ++i) if (!(i & 2)) { STAGE2(x[i],x[i+2]) }
-    for (i = 0; i < LANES; i += 2) { STAGE1(x[i],x[i+1]) }
+    for (i = 0; i < rows; ++i) if (!(i & 2)) { STAGE2(x[i],x[i+2]) }
+    for (i = 0; i < rows; i += 2) { STAGE1(x[i],x[i+1]) }
 }
 
 typedef struct {
@@ -351,7 +349,7 @@ static void load_blocks(Batch *s, unsigned words[LANES][16])
 
     for (j = 0; j < 16; j += LANES) {
         for (i = 0; i < LANES; ++i) memcpy(x+i,words[i]+j,sizeof *x);
-        transpose(x);
+        transpose(x,LANES);
         for (i = 0; i < LANES; ++i) s->m[i+j] = x[i];
     }
 }
@@ -359,20 +357,21 @@ static void load_blocks(Batch *s, unsigned words[LANES][16])
 /* Bring the eight digest words of each message together. */
 static void collect(unsigned words[LANES][8], const Batch *s)
 {
-    Lanes x[LANES];
+    Lanes x[8];
     int i;
 #if LANES == 16
-    const Lanes none = {0};
-
-    for (i = 0; i < 16; ++i) x[i] = i < 8 ? s->h[i] : none;
-    transpose(x);
-    for (i = 0; i < 16; ++i) memcpy(words[i],x+i,32);
+    for (i = 0; i < 8; ++i) x[i] = s->h[i];
+    transpose(x,8);
+    for (i = 0; i < 8; ++i) {
+        memcpy(words[i],x+i,32);
+        memcpy(words[i+8],(unsigned char *)(x+i)+32,32);
+    }
 #else
     int j;
 
     for (j = 0; j < 8; j += LANES) {
         for (i = 0; i < LANES; ++i) x[i] = s->h[i+j];
-        transpose(x);
+        transpose(x,LANES);
         for (i = 0; i < LANES; ++i) memcpy(words[i]+j,x+i,sizeof *x);
     }
 #endif
@@ -415,12 +414,38 @@ static void pairs(Felt *out, const Felt (*in)[2], int active)
     for (i = 0; i < active; ++i) digest(out+i,sums[i]);
 }
 
-/* Six populated lanes amortize the transpose on the wider targets.
- * On four-lane targets keep requiring a full vector. */
 #if LANES >= 8
-#define MIN_STREAMS 6
-#else
-#define MIN_STREAMS LANES
+/* Load an arbitrary chaining state per message, reversing collect's
+ * transpose. Unused lanes are initialized but never committed. */
+void cvm_blake_blocks(CvmBlakeBlocks *blocks, int active)
+{
+    Batch s;
+    int i;
+
+    if (active < CVM_BLAKE_MIN) {
+        for (i = 0; i < active; ++i)
+            cvm_blake_compress(blocks->h[i],blocks->h[i],blocks->m[i],
+                               blocks->count[i],blocks->final[i] != 0);
+        return;
+    }
+    for (i = active; i < LANES; ++i) {
+        memset(blocks->m[i],0,sizeof blocks->m[i]);
+        memset(blocks->h[i],0,sizeof blocks->h[i]);
+        blocks->count[i] = blocks->final[i] = 0;
+    }
+    load_blocks(&s,blocks->m);
+    for (i = 0; i < 8; ++i) {
+        memcpy(s.h+i,blocks->h[i],32);
+#if LANES == 16
+        memcpy((unsigned char *)(s.h+i)+32,blocks->h[i+8],32);
+#endif
+    }
+    transpose(s.h,8);
+    memcpy(&s.count,blocks->count,sizeof s.count);
+    memcpy(&s.final,blocks->final,sizeof s.final);
+    compress_lanes(&s);
+    collect(blocks->h,&s);
+}
 #endif
 
 /* Refill a lane as soon as its message ends. Finish the last few messages
@@ -478,7 +503,7 @@ static size_t streams(Felt *out, const CvmMessage *in, size_t n)
             open_stream(lane+i,in[next].data,in[next].count);
             ++next;
         }
-    } while (active >= MIN_STREAMS);
+    } while (active >= CVM_BLAKE_MIN);
     for (i = 0; i < LANES; ++i) if (owner[i] < n) {
         /* A lane refilled in the final pass has not started. */
         memcpy(h,sums[i],sizeof h);
@@ -500,7 +525,7 @@ void cvm_blake_pairs(Felt *out, const Felt (*in)[2], size_t n)
     i = 0;
 #ifdef CVM_USE_SIMD
     for (; n-i >= LANES; i += LANES) pairs(out+i,in+i,LANES);
-    if (n-i >= MIN_STREAMS) {
+    if (n-i >= CVM_BLAKE_MIN) {
         pairs(out+i,in+i,(int)(n-i));
         return;
     }
@@ -514,7 +539,7 @@ void cvm_blake_many(Felt *out, const CvmMessage *in, size_t n)
 
     i = 0;
 #ifdef CVM_USE_SIMD
-    if (n >= MIN_STREAMS) i = streams(out,in,n);
+    if (n >= CVM_BLAKE_MIN) i = streams(out,in,n);
 #endif
     for (; i < n; ++i) cvm_blake_felts(out+i,in[i].data,in[i].count);
 }

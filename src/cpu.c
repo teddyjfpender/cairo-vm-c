@@ -277,6 +277,10 @@ static CvmError drive(Cvm *v, size_t budget, const CvmAddr *stop,
                 if (!n) n = cvm_equation(v,&plan->insn);
             } else if (!n && plan->kind)
                 n = cvm_control(v, plan->kind, plan->argument);
+#if defined(CVM_BLAKE_WIDTH) && CVM_BLAKE_WIDTH >= 8
+            if (!n && !trace && (plan->insn.ext == 1 || plan->insn.ext == 2))
+                n = cvm_blake_run(v,budget-completed,stop,h);
+#endif
             if (n) {
                 if (trace) trace[completed] = old;
                 completed += n;
