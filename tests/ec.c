@@ -236,6 +236,35 @@ static void kernel(void)
 #endif
 }
 
+/* Nonconsecutive generator digits exercise the backwards propagation
+ * of the inverse through runs of unchanged Z. Include a collision on
+ * a clear bit between additions, after an entire empty limb. */
+static void separated_windows(const CvmCurveTable *t)
+{
+    static const int target[] = {0, 7, 8, 63, 64, 130, 247, 250};
+    Felt in[5], want[2], copy[5];
+    int i, sign;
+
+    in[0] = in[2] = generator[0];
+    in[1] = in[3] = generator[1];
+    for (i = 0; i < 9; ++i) step(in);
+    in[4] = zero;
+    in[4].limb[0] = 0xa5;
+    in[4].limb[3] = 1UL << 58;
+    CHECK(cvm_ec_op(want, in));
+    memcpy(copy, in, sizeof copy);
+    CHECK(cvm_ec_op_fast(copy+3, copy, t, NULL));
+    CHECK(equal(want, copy+3, 2));
+    for (i = 0; i < (int)(sizeof target / sizeof *target); ++i)
+        for (sign = 0; sign < 2; ++sign) {
+            if (!collide(in, target[i], sign)) continue;
+            CHECK(!cvm_ec_op(want, in));
+            memcpy(copy, in, sizeof copy);
+            CHECK(!cvm_ec_op_fast(copy+1, copy, t, NULL));
+            CHECK(equal(in, copy, 5));
+        }
+}
+
 static void walks(const CvmCurveTable *t)
 {
     static const Word low[] = {0,1,2,3,15,16,17,0xffffUL,~0UL};
@@ -425,6 +454,7 @@ int main(void)
     kernel();
     t = cvm_curve_table_new();
     CHECK(t);
+    separated_windows(t);
     walks(t);
     roots(t);
     cvm_curve_table_free(t);

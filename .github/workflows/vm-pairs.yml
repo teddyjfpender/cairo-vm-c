@@ -6,7 +6,7 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: vm-pairs-${{ github.ref }}
+  group: vm-compare-${{ github.ref }}
   cancel-in-progress: true
 env:
   CFLAGS: -O3 -march=native -DCVM_USE_INT128
@@ -41,9 +41,17 @@ jobs:
               ./build/test-profile heavy 1
               ./build/test-profile heavy 4 )
           done
+      - name: Compare primitives and contract calls with checked outputs
+        run: |
+          make -j4 all
+          make -j4 -C ../control all
+          python3 -IB bench/crypto/measure.py ../control --pairs 9 --baseline-digests \
+            --drivers primitives ecdsa_calls public > build/pairs.json
+          cat build/pairs.json
       - name: Validate VM code in the benchmark build
         run: make -j4 check-c
   signed:
+    if: github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[signed]')
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     env:

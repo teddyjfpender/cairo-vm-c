@@ -77,32 +77,38 @@ static int same(const Felt *a, const Felt *b)
              (a->limb[2] ^ b->limb[2]) | (a->limb[3] ^ b->limb[3]));
 }
 
+/* A product of two residues in [0,2p) is below 1.13p. Every
+ * denominator passed here is below 2p. In Montgomery form R^2/(R*z)
+ * gives R/z directly, including when the destination is the source. */
 static int invert(Fe *r, const Fe *a)
 {
-    static const Felt one = {{1, 0, 0, 0}};
-    Felt t;
-
-    fe_out(&t, a);
-    if (!felt_div(&t, &one, &t)) return 0;
-    fe_in(r, &t);
-    return 1;
+#ifdef CVM_USE_INT128
+    Fe t;
+    t = *a;
+    fe_unique(&t);
+    return felt_div(r, &fe_square_radix, &t);
+#else
+    return felt_div(r, &fe_one, a);
+#endif
 }
 
-/* Share one inversion among n finite points. */
+/* Share one inversion among n > 0 finite points. */
 static int normalize(Affine *out, const Jacobian *p, Fe *prefix, int n)
 {
     Fe all, iz, t;
     int i;
 
-    all = fe_one;
-    for (i = 0; i < n; ++i) {
+    all = p[0].z;
+    for (i = 1; i < n; ++i) {
         prefix[i] = all;
         fe_mul(&all, &all, &p[i].z);
     }
     if (!invert(&all, &all)) return 0;
     while (n--) {
-        fe_mul(&iz, &all, &prefix[n]);
-        fe_mul(&all, &all, &p[n].z);
+        if (n) {
+            fe_mul(&iz, &all, &prefix[n]);
+            fe_mul(&all, &all, &p[n].z);
+        } else iz = all;
         fe_sqr(&t, &iz);
         fe_mul(&out[n].x, &p[n].x, &t);
         fe_mul(&t, &t, &iz);
@@ -387,27 +393,59 @@ static int affine_walk(Jacobian *p, const Affine *q, const Felt *m, int steps)
     return 1;
 }
 
-static int window_walk(Jacobian *p, const CvmCurveTable *t, const Felt *m, int steps)
+/* Generator windows can need up to fifteen x comparisons per byte.
+ * Normalize the starting x of each window once. For a mixed addition
+ * Z_next = Z*h, hence 1/Z = h*(1/Z_next). Save h and the old X only
+ * for a nonzero digit. Work backwards from the final division already
+ * needed for the output. Clear digits change neither X nor Z.
+ *
+ * A shared x with the selected multiple must still decline immediately,
+ * so no zero denominator enters the walk. Other candidates can wait:
+ * until a rejection, these are the same sums as the per-bit walk.
+ * Never export a point until every required comparison has passed. */
+static int window_walk(Jacobian *p, const CvmCurveTable *t, const Felt *m,
+                       int steps, Fe *final_inverse)
 {
+    struct {
+        Fe x, h;
+        const unsigned char *check;
+        int digit;
+    } saved[WINDOWS];
     const unsigned char *check;
     const Affine *row;
-    Fe h;
-    int i, d, width;
+    Fe iz, zz, x;
+    int j, i, d, width;
 
-    for (i = 0; i < steps; i += WIDTH) {
+    for (j = 0, i = 0; i < steps; ++j, i += WIDTH) {
         width = steps-i < WIDTH ? steps-i : WIDTH;
-        row = t->multiple[i/WIDTH];
         d = digit(m, i, width);
-        check = width == WIDTH ? t->full[d] : t->last[d];
-        while (*check) {
-            fe_mul(&h, &row[*check++ - 1].x, &p->zz);
-            if (equal_x(&h, &p->x)) return 0;
-        }
+        saved[j].digit = d;
+        saved[j].check = width == WIDTH ? t->full[d] : t->last[d];
         if (d) {
-            gap(&h, p, row+d-1);
-            if (fe_zero(&h)) return 0;
-            join(p, row+d-1, &h);
+            row = t->multiple[j] + d-1;
+            saved[j].x = p->x;
+            gap(&saved[j].h, p, row);
+            if (fe_zero(&saved[j].h)) return 0;
+            join(p, row, &saved[j].h);
         }
+    }
+    if (!invert(final_inverse, &p->z)) return 0;
+    iz = *final_inverse;
+    /* The last digit contains the top set bit. In particular it is
+     * nonzero, so x is defined before the first comparison. */
+    x = p->x;
+    while (j--) {
+        if (saved[j].digit) {
+            if (j) {
+                fe_mul(&iz, &iz, &saved[j].h); /* <1.2 by induction */
+                fe_sqr(&zz, &iz);
+                fe_mul(&x, &saved[j].x, &zz);  /* <1.1 */
+            } else x = saved[j].x;             /* Z starts at one */
+        }
+        row = t->multiple[j];
+        check = saved[j].check;
+        while (*check)
+            if (equal_x(&x, &row[*check++ - 1].x)) return 0;
     }
     return 1;
 }
@@ -588,15 +626,17 @@ static int fast_op(Felt out[2], const Felt in[5], const CvmCurveTable *t, CvmBas
     }
     if (steps == 1) return affine_sum(out, in);
     jacobian(&p, &a);
-    if (t)
-        ok = window_walk(&p, t, in+4, steps);
-    else if (row)
-        ok = affine_walk(&p, row, in+4, steps);
-    else if (steps > 8 && sparse(in+4, steps))
-        ok = sparse_walk(&p, &q, in+4, steps);
-    else
-        ok = fresh_walk(&p, &q, in+4, steps);
-    if (!ok || !invert(&iz, &p.z)) return 0;
+    if (t) {
+        if (!window_walk(&p, t, in+4, steps, &iz)) return 0;
+    } else {
+        if (row)
+            ok = affine_walk(&p, row, in+4, steps);
+        else if (steps > 8 && sparse(in+4, steps))
+            ok = sparse_walk(&p, &q, in+4, steps);
+        else
+            ok = fresh_walk(&p, &q, in+4, steps);
+        if (!ok || !invert(&iz, &p.z)) return 0;
+    }
     fe_sqr(&zz, &iz);
     fe_mul(&p.x, &p.x, &zz);
     fe_mul(&zz, &zz, &iz);
