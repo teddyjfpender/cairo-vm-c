@@ -35,7 +35,7 @@ build/test-%: tests/%.c build/libcvm.a
 check-c: $(TESTS)
 	@set -e; for t in $(TESTS); do echo "$$t"; ./$$t; done
 check: export FIELD_FLAGS = $(CFLAGS)
-check: all check-c cli
+check: all check-c cli check-blockifier
 	python3 -B tests/report.py
 	python3 -B tests/field.py
 	python3 -B tests/montgomery.py
@@ -103,7 +103,7 @@ example: build/example build/echo
 # Clang rejects the linker flag -no-pie under -Werror when it only compiles.
 SANFLAGS ?= -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer -no-pie -Wno-unused-command-line-argument
 sanitize:
-	UBSAN_OPTIONS=halt_on_error=1 $(MAKE) check-c example CFLAGS="$(SANFLAGS)"
+	UBSAN_OPTIONS=halt_on_error=1 $(MAKE) check-c check-blockifier example CFLAGS="$(SANFLAGS)"
 
 # Optional independent oracles. CAIRO_VM_LEAN is a checkout of cairo-vm-lean
 # with its dependencies. Set CONTRACTS for the external fixtures.
@@ -316,3 +316,5 @@ check-source-product:
 	$(PRODUCT_CHECK)
 	$(PRODUCT_CHECK) -DREVERSED
 	CBMC="$(CBMC)" Z3="$(Z3)" python3 -B formal/source/portable.py
+
+include blockifier/build.mk

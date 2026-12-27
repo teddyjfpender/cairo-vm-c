@@ -1,0 +1,305 @@
+/* Deterministic CASM frames. The execute body from tests/frame.c writes,
+ * reads and emits. Validation returns the first calldata word. The token
+ * stub echoes the transfer, real balance conservation is tested separately
+ * in oracle/ against the upstream ERC20 contract. */
+#include <assert.h>
+#include <stdio.h>
+#include <string.h>
+#include "blockifier.h"
+
+static const CvmWord code[] = {
+    0x480680017fff8000UL, 0,       /* StorageWrite */
+    0x400280007ffb7fffUL,          /* system[0] = [ap-1] */
+    0x400380017ffb7ffaUL,          /* system[1] = [fp-6] (gas) */
+    0x480680017fff8000UL, 0,       /* domain */
+    0x400280027ffb7fffUL,
+    0x480280007ffc8000UL,          /* calldata[0] = key */
+    0x400280037ffb7fffUL,
+    0x480280017ffc8000UL,          /* calldata[1] = value */
+    0x400280047ffb7fffUL,
+    0x480680017fff8000UL, 0,       /* PC 11, StorageRead */
+    0x400280077ffb7fffUL,
+    0x480280057ffb8000UL,          /* prior response gas */
+    0x400280087ffb7fffUL,
+    0x480680017fff8000UL, 0,
+    0x400280097ffb7fffUL,
+    0x480280007ffc8000UL,
+    0x4002800a7ffb7fffUL,
+    0x480680017fff8000UL, 0,       /* PC 21, EmitEvent */
+    0x4002800e7ffb7fffUL,
+    0x4802800b7ffb8000UL,
+    0x4002800f7ffb7fffUL,
+    0x400380107ffb7ffcUL,          /* keys = calldata */
+    0x400380117ffb7ffdUL,
+    0x482680017ffb8000UL, 13,      /* data = system[13..14] */
+    0x400280127ffb7fffUL,
+    0x482680017ffb8000UL, 14,
+    0x400280137ffb7fffUL,
+    0x480280147ffb8000UL,          /* PC 34, final gas */
+    0x482680017ffb8000UL, 22,      /* final system pointer */
+    0x480680017fff8000UL, 0,       /* success flag */
+    0x482680017ffb8000UL, 13,      /* result span */
+    0x482680017ffb8000UL, 14,
+    0x208b7fff7fff7ffeUL
+};
+
+#define LENGTH (sizeof code / sizeof *code)
+
+static const CvmWord echo[] = {
+    0x480a7ffa7fff8000UL, 0x480a7ffb7fff8000UL,
+    0x480680017fff8000UL, 0, 0x480a7ffc7fff8000UL,
+    0x482680017ffc8000UL, 1, 0x208b7fff7fff7ffeUL
+};
+static const Felt valid = {{0x56414c4944UL,0,0,0}}, zero = {{0,0,0,0}}, one = {{1,0,0,0}};
+static const Felt sender = {{42,0,0,0}}, token = {{43,0,0,0}}, hash = {{45,0,0,0}};
+typedef struct {
+    BfClass image;
+    CvmClass *owned;
+    int fail;
+} Registry;
+
+static int resolve(void *ctx, const Felt *key, BfClass *out)
+{
+    Registry *registry = ctx;
+    assert(!memcmp(key,&hash,sizeof hash) || !memcmp(key,&valid,sizeof valid));
+    if (registry->fail) return 0;
+    *out = registry->image;
+    return 1;
+}
+
+static void install(CvmEngine *engine, Registry *reg, int panic, int transfer_fail)
+{
+    static const char *const names[] = {
+        "__execute__", "__validate__", "__validate_deploy__", "__validate_declare__",
+        "transfer", "handle"
+    };
+    size_t i, pcs[] = {11,21,34};
+    CvmHint h[3];
+    CvmEntry entries[6];
+    Felt words[LENGTH+16];
+    memset(reg,0,sizeof *reg);
+    memset(words,0,sizeof words);
+    memset(h,0,sizeof h);
+    memset(entries,0,sizeof entries);
+    for (i = 0; i < LENGTH; ++i) words[i].limb[0] = code[i];
+    for (i = 0; i < 16; ++i) words[LENGTH+i].limb[0] = echo[i%8];
+    words[38].limb[0] = panic;
+    words[LENGTH+11].limb[0] = transfer_fail;
+    assert(felt_parse(words+1,"0x53746f726167655772697465"));
+    assert(felt_parse(words+12,"0x53746f7261676552656164"));
+    assert(felt_parse(words+22,"0x456d69744576656e74"));
+    for (i = 0; i < 3; ++i) {
+        h[i].pc = pcs[i];
+        h[i].kind = CVM_SYSCALL;
+        h[i].args[0].kind = CVM_ADD_IMM;
+        h[i].args[0].a.fp = 1;
+        h[i].args[0].a.offset = -5;
+        h[i].args[0].imm.limb[0] = 7*i;
+    }
+    for (i = 0; i < 6; ++i) {
+        assert(bf_selector(&entries[i].selector,names[i]));
+        entries[i].kind = i == 5 ? CVM_L1_HANDLER : CVM_EXTERNAL;
+        entries[i].pc = i == 0 || i == 5 ? 0 : i == 4 ? LENGTH+8 : LENGTH;
+    }
+    assert(!cvm_class_compile(engine,words,LENGTH+16,h,3,entries,6,&reg->owned));
+    reg->image.image = reg->owned;
+    reg->image.sierra = 1;
+    reg->image.compiled_hash = one;
+    reg->image.code_bytes = sizeof words;
+    assert(bf_casm_resources(words,LENGTH+16,entries,6,NULL,0,&reg->image.hash_resources,
+                             &reg->image.migration_resources));
+}
+
+static int read_fault(void *ctx, BfSpace space, const Felt *addr, const Felt *key, Felt *out)
+{
+    (void)addr;
+    if (*(int *)ctx && space == BF_STORAGE && !memcmp(&valid,key,sizeof valid)) return 0;
+    *out = zero;
+    return 1;
+}
+
+static void expect(BfState *state, BfSpace space, const Felt *a, const Felt *k,
+                   const Felt *expected)
+{
+    Felt x;
+    assert(bf_state_get(state,space,a,k,&x));
+    assert(!memcmp(&x,expected,sizeof x));
+}
+
+static void fund(BfState *s, const Felt *account)
+{
+    Felt key, funds = {{2000000000,0,0,0}};
+    assert(bf_balance_key(&key,account,NULL));
+    assert(bf_state_seed(s,BF_STORAGE,&token,&key,&funds));
+}
+
+static void exercise(CvmEngine *engine, BfBlock *b, BfInput *in, int panic, int fee_fail)
+{
+    BfBouncerConfig cfg;
+    BfLimits l;
+    Registry reg;
+    BfReceipt r;
+    BfState *s;
+    BfExecutor *e;
+    BfInput batch[2], tx;
+    Felt data[2];
+    size_t i;
+    int fault = 0;
+    install(engine,&reg,panic,fee_fail);
+    bf_limits(&l);
+    bf_bouncer_defaults(&cfg);
+    cfg.capacity.n_txs = 1;
+    l.bouncer = bf_bouncer_create(&cfg);
+    assert(l.bouncer);
+    s = bf_state_create(read_fault,&fault);
+    assert(s && bf_state_seed(s,BF_CLASS_HASH,&sender,NULL,&hash));
+    assert(bf_state_seed(s,BF_CLASS_HASH,&token,NULL,&hash));
+    fund(s,&sender);
+    e = bf_create(BF_ABI_VERSION,engine,s,resolve,&reg,b,&l);
+    assert(e);
+    tx = *in;
+    tx.tx.nonce = one;
+    assert(bf_execute(e,&tx,BF_CANDIDATE,&r) == BF_REJECTED && r.phase == BF_NONCE_CHECK);
+    tx = *in;
+    tx.tx.bounds.l2 = 1;
+    assert(bf_execute(e,&tx,BF_CANDIDATE,&r) == BF_REJECTED && r.phase == BF_PRECHECK);
+    tx = *in;
+    data[0] = one;
+    data[1] = zero;
+    tx.tx.calldata = data;
+    assert(bf_execute(e,&tx,BF_CANDIDATE,&r) == BF_REJECTED && r.phase == BF_VALIDATE);
+    reg.fail = 1;
+    assert(bf_execute(e,in,BF_CANDIDATE,&r) == BF_LOCAL);
+    reg.fail = 0;
+    fault = 1;
+    assert(bf_execute(e,in,BF_CANDIDATE,&r) == BF_LOCAL && r.phase == BF_EXECUTE);
+    fault = 0;
+    assert(!bf_state_depth(s) && !bf_weight(e).transactions);
+    if (fee_fail) {
+        assert(bf_execute(e,in,BF_CANDIDATE,&r) == BF_REJECTED && r.phase == BF_TRANSFER);
+        assert(!r.ncalls && !r.nevents && !r.bill.fee.limb[0]);
+        expect(s,BF_NONCE,&sender,NULL,&zero);
+        expect(s,BF_STORAGE,&sender,&valid,&zero);
+    } else {
+        tx = *in;
+        tx.tx.query = 1;
+        assert(bf_execute(e,&tx,BF_CANDIDATE,&r) == BF_REJECTED);
+        assert(bf_execute(e,&tx,BF_QUERY,&r) == (panic ? BF_REVERTED : BF_INCLUDED));
+        assert(!bf_weight(e).transactions && !bf_bouncer_weights(l.bouncer).n_txs);
+        batch[0] = batch[1] = *in;
+        assert(bf_candidate(e,batch,2,NULL,NULL,&i) == BF_REJECTED && i == 1);
+        assert(!bf_weight(e).transactions && !bf_bouncer_weights(l.bouncer).n_txs);
+        expect(s,BF_NONCE,&sender,NULL,&zero);
+        expect(s,BF_STORAGE,&sender,&valid,&zero);
+        assert(bf_execute(e,in,BF_CANDIDATE,&r) == (panic ? BF_REVERTED : BF_INCLUDED));
+        assert(r.ncalls == 3 && r.syscalls == 3 && r.bill.fee.limb[0]);
+        assert(r.calls[1].failed == panic && r.calls[2].phase == BF_TRANSFER);
+        assert(r.calls[1].result->limb[0] == 77);
+        if (panic) assert(!r.nevents && !r.nvisited && r.usage.reverted_sierra == 74040);
+        else assert(r.nevents == 1 && r.events[0].data->limb[0] == 77 && r.nvisited == 2);
+        tx = *in;
+        tx.tx.nonce = one;
+        assert(bf_execute(e,&tx,BF_CANDIDATE,&r) == BF_FULL && !r.nevents);
+        assert(bf_weight(e).transactions == 1 && bf_bouncer_weights(l.bouncer).n_txs == 1);
+        expect(s,BF_NONCE,&sender,NULL,&one);
+        expect(s,BF_STORAGE,&sender,&valid,panic ? &zero : in->tx.calldata+1);
+    }
+    bf_destroy(e);
+    bf_bouncer_destroy(l.bouncer);
+    bf_state_destroy(s);
+    cvm_class_destroy(reg.owned);
+}
+
+static void variants(CvmEngine *engine, BfBlock *b, BfInput *in)
+{
+    Registry reg;
+    BfLimits l;
+    BfInput tx;
+    BfReceipt r;
+    BfState *s;
+    BfExecutor *e;
+    Felt address;
+    install(engine,&reg,0,0);
+    bf_limits(&l);
+    s = bf_state_create(NULL,NULL);
+    assert(s && bf_state_seed(s,BF_CLASS_HASH,&sender,NULL,&hash));
+    assert(bf_state_seed(s,BF_CLASS_HASH,&token,NULL,&hash));
+    fund(s,&sender);
+    assert(bf_contract_address(&address,&zero,&one,&valid,NULL,0,NULL));
+    fund(s,&address);
+    e = bf_create(BF_ABI_VERSION,engine,s,resolve,&reg,b,&l);
+    assert(e);
+    tx = *in;
+    tx.tx.kind = BF_DECLARE;
+    tx.tx.class_hash = valid;
+    tx.tx.calldata = NULL;
+    tx.tx.calldata_len = 0;
+    assert(bf_execute(e,&tx,BF_CANDIDATE,&r) == BF_REJECTED);
+    tx.tx.compiled_class_hash = one;
+    assert(bf_execute(e,&tx,BF_CANDIDATE,&r) == BF_INCLUDED);
+    expect(s,BF_DECLARED,&valid,NULL,&one);
+    expect(s,BF_COMPILED_HASH,&valid,NULL,&one);
+    tx.tx.nonce = one;
+    assert(bf_execute(e,&tx,BF_CANDIDATE,&r) == BF_REJECTED);
+    expect(s,BF_NONCE,&sender,NULL,&one);
+    tx.tx.kind = BF_DEPLOY_ACCOUNT;
+    tx.tx.nonce = zero;
+    tx.tx.compiled_class_hash = zero;
+    tx.tx.sender = address;
+    tx.tx.salt = one;
+    assert(bf_execute(e,&tx,BF_CANDIDATE,&r) == BF_INCLUDED);
+    expect(s,BF_NONCE,&address,NULL,&one);
+    expect(s,BF_CLASS_HASH,&address,NULL,&valid);
+    assert(r.calls[0].phase == BF_CONSTRUCT && r.calls[1].phase == BF_VALIDATE);
+    memset(&tx,0,sizeof tx);
+    tx.tx.kind = BF_L1_HANDLER;
+    tx.tx.calldata = in->tx.calldata;
+    tx.tx.calldata_len = 2;
+    tx.tx.sender = sender;
+    assert(bf_selector(&tx.tx.selector,"handle"));
+    assert(bf_execute(e,&tx,BF_CANDIDATE,&r) == BF_REJECTED);
+    assert(bf_execute(e,&tx,BF_REPLAY,&r) == BF_REJECTED);
+    expect(s,BF_STORAGE,&sender,&valid,&zero);
+    tx.tx.paid_fee_on_l1 = one;
+    assert(bf_execute(e,&tx,BF_REPLAY,&r) == BF_INCLUDED);
+    assert(r.ncalls == 1 && !r.bill.fee.limb[0] && r.nevents == 1);
+    expect(s,BF_STORAGE,&sender,&valid,in->tx.calldata+1);
+    bf_destroy(e);
+    bf_state_destroy(s);
+    cvm_class_destroy(reg.owned);
+}
+
+int main(void)
+{
+    CvmEngine *engine;
+    BfInput in;
+    BfBlock b;
+    Felt data[2];
+    memset(&in,0,sizeof in);
+    memset(&b,0,sizeof b);
+    assert(!cvm_engine_create(CVM_ABI_VERSION,CVM_ENGINE_TABLES,&engine));
+    data[0] = valid;
+    data[1] = zero;
+    data[1].limb[0] = 77;
+    b.strk = b.eth = token;
+    b.sequencer = one;
+    b.strk_prices.l1 = b.strk_prices.data = b.strk_prices.l2 = one;
+    b.eth_prices = b.strk_prices;
+    b.chain_id = one;
+    b.blob = 1;
+    in.tx.kind = BF_INVOKE;
+    in.tx.version = 3;
+    in.tx.sender = sender;
+    in.tx.bounds.l1 = in.tx.bounds.data = 100000UL;
+    in.tx.bounds.l2 = 100000000UL;
+    in.tx.max_prices = b.strk_prices;
+    in.tx.calldata = data;
+    in.tx.calldata_len = 2;
+    exercise(engine,&b,&in,0,0);
+    exercise(engine,&b,&in,1,0);
+    exercise(engine,&b,&in,0,1);
+    variants(engine,&b,&in);
+    cvm_engine_destroy(engine);
+    puts("Blockifier admission, execution, paid revert, capacity, rollback and transaction types passed");
+    return 0;
+}
