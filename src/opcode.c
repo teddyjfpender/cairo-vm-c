@@ -213,6 +213,16 @@ CvmError cvm_blake_step(Cvm *v, const CvmInsn *d, const CvmAddr a[3])
 }
 
 #if defined(CVM_BLAKE_WIDTH) && CVM_BLAKE_WIDTH >= 8
+/* Complete the last of n validated chain entries, using the previous
+ * digest when available. The first entry holds its own initial state. */
+static void chain_step(CvmBlakeBlocks *blocks, int n)
+{
+    int i = n-1;
+
+    cvm_blake_compress(blocks->h[i],blocks->h[i ? i-1 : 0],
+                       blocks->m[i],blocks->count[i],blocks->final[i] != 0);
+}
+
 /* A prefix of independent compressions or a chain of dependent ones.
  * Writes append to a single ordinary segment, in disjoint intervals.
  * All reads must be live at entry except an exact eight-word read of
@@ -284,6 +294,10 @@ size_t cvm_blake_run(Cvm *v, size_t budget, const CvmAddr *stop,
             else if (gather(v,state,blocks.h[n],8)) break;
         }
         if (gather(v,stack->data+y,blocks.m[n],16)) break;
+        /* Interleave chain compression with operand gathering. Once
+         * lane n has validated, the previous lane is ready to hash.
+         * Only scratch state changes until the entire prefix commits. */
+        if (chain) chain_step(&blocks,n);
         prior = state;
         blocks.final[n] = d->ext == 2 ? ~0U : 0;
         off += 8;
@@ -291,11 +305,10 @@ size_t cvm_blake_run(Cvm *v, size_t budget, const CvmAddr *stop,
         ++r.pc.off;
     }
     if (!n) return 0;
-    if (chain) {
-        for (i = 0; i < n; ++i)
-            cvm_blake_compress(blocks.h[i],blocks.h[i ? i-1 : 0],
-                               blocks.m[i],blocks.count[i],blocks.final[i] != 0);
-    } else cvm_blake_blocks(&blocks,n);
+    /* This also handles a failed message read in lane one, where
+     * its state refers to the prior digest but only lane zero validated. */
+    if (chain) chain_step(&blocks,n);
+    else cvm_blake_blocks(&blocks,n);
     for (i = 0; i < n; ++i)
         write_words(out->data + (off-8*(n-i)),blocks.h[i]);
     out->used = off;
