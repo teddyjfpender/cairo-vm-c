@@ -26,7 +26,7 @@ LEAN = [
      '!p.hinted x.pc && stop', 'stop', 'go_clear'),
     ('believe the pointer without checking where it is read', 'Shortcuts',
      'k = slot ∧ x.out.read to = none', 'x.out.read to = none', 'indirect_exact'),
-    ('doubling: skip a reduction', 'Formulas', '.sub 0 7 8 10, .tidy 0 0,', '.sub 0 7 8 10,', 'twice_bounds'),
+    ('doubling: skip a reduction', 'Formulas', '.sub 0 7 8 3, .tidy 0 0,', '.sub 0 7 8 3,', 'twice_bounds'),
     ('addition: add 3 P instead of 5 P before a difference', 'Formulas',
      '.sub 0 11 0 5', '.sub 0 11 0 3', 'join_bounds'),
     ('doubling: forget the term of the curve in the slope', 'Formulas',
@@ -49,10 +49,9 @@ C = [
     ('the append loop takes a source from an empty cell', 'class_loop.h',
      'if (i >= ap || !mem[i].kind) break;\n                        src = mem+i;',
      'if (i >= ap) break;\n                        src = mem+i;', 'steps'),
-    ('EC_OP in windows without the comparison with the opposite point', 'ec.c',
-     'gap(&h, p, row + (1<<j)+low-1);\n            if (fe_zero(&h)) return 0;', '', 'curve'),
+    ('EC_OP in windows without the comparison with the opposite point', 'ec.c', 'if (!seen[b+low]) {', 'if (0) {', 'curve'),
     ('EC_OP compares only at the bits that add', 'ec.c',
-     'if (fe_zero(&h)) return 0;\n        if (digit(m, i, 1)) join', 'if (digit(m, i, 1)) join', 'curve'),
+     'if (equal_x(&q.x, &p->x)) return 0;\n            continue;', 'continue;', 'curve'),
     ('Blake2s: the last block is not marked', 'blake.c', 've = last ? ~iv[6] : iv[6]', 've = iv[6]', 'blake'),
 ]
 
@@ -86,6 +85,7 @@ def plant_lean(what, module, old, new, expected):
     with tempfile.TemporaryDirectory() as name:
         tmp = Path(name)
         shutil.copytree(BUILT / 'formal/spec', tmp / 'formal/spec')
+        shutil.copy(ROOT / 'lean-toolchain', tmp)       # or elan takes, and fetches, its newest
         for f in (ROOT / 'formal/spec').glob('*.lean'):
             shutil.copy(f, tmp / 'formal/spec')
         env = dict(os.environ, LEAN_PATH=str(tmp))

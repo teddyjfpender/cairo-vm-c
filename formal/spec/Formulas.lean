@@ -25,12 +25,12 @@ def join : List Op := gap ++ [
   .sub 11 10 0 2, .mul 11 11 7, .mul 9 1 9, .sub 1 11 9 2,
   .mul 3 2 2]
 
-/-- `twice` of src/ec.c, line by line. -/
+/-- `jacobian_twice` of src/jacobian.h for one point, line by line. -/
 def twice : List Op := [
-  .mul 4 1 1, .mul 5 0 4, .add 5 5 5, .add 5 5 5,      -- s = 4 X Y^2
+  .mul 4 1 1, .add 9 1 1, .add 5 4 4, .add 5 5 5, .mul 5 0 5,   -- s = X (4 Y^2)
   .mul 7 0 0, .add 6 7 7, .add 6 6 7, .mul 7 3 3, .add 6 6 7,   -- m = 3 X^2 + ZZ^2
-  .mul 2 1 2, .add 2 2 2, .tidy 2 2, .mul 3 2 2,
-  .mul 7 6 6, .add 8 5 5, .sub 0 7 8 10, .tidy 0 0,
+  .mul 2 9 2, .mul 3 2 2,
+  .mul 7 6 6, .add 8 5 5, .sub 0 7 8 3, .tidy 0 0,
   .sub 8 5 0 2, .mul 7 6 8,
   .mul 8 4 4, .add 8 8 8, .add 8 8 8, .add 8 8 8, .sub 1 7 8 9, .tidy 1 1]
 
@@ -134,11 +134,20 @@ theorem twice_point (f : Registers Fp) (x y : Fp) (h : Stands f (.affine x y)) (
   have slope := mul_inverse d
   have sum : ¬ y + y = 0 := fun h => d (by rw [← h]; grind)
   have r0 : twice.foldl field f 0 = (let s := f 0 * (f 1 * f 1); let m := f 0 * f 0 + f 0 * f 0 + f 0 * f 0 + f 3 * f 3
-      m * m - (s + s + (s + s) + (s + s + (s + s)))) := rfl
+      m * m - (s + s + (s + s) + (s + s + (s + s)))) := by
+    have : twice.foldl field f 0 = (let y := f 1 * f 1; let s := f 0 * (y + y + (y + y))
+        let m := f 0 * f 0 + f 0 * f 0 + f 0 * f 0 + f 3 * f 3; m * m - (s + s)) := rfl
+    rw [this]; grind
   have r1 : twice.foldl field f 1 = (let s := f 0 * (f 1 * f 1); let m := f 0 * f 0 + f 0 * f 0 + f 0 * f 0 + f 3 * f 3
       let q := f 1 * f 1 * (f 1 * f 1)
-      m * (s + s + (s + s) - twice.foldl field f 0) - (q + q + (q + q) + (q + q + (q + q)))) := rfl
-  have r2 : twice.foldl field f 2 = f 1 * f 2 + f 1 * f 2 := rfl
+      m * (s + s + (s + s) - twice.foldl field f 0) - (q + q + (q + q) + (q + q + (q + q)))) := by
+    have : twice.foldl field f 1 = (let y := f 1 * f 1; let s := f 0 * (y + y + (y + y))
+        let m := f 0 * f 0 + f 0 * f 0 + f 0 * f 0 + f 3 * f 3; let q := y * y
+        m * (s - twice.foldl field f 0) - (q + q + (q + q) + (q + q + (q + q)))) := rfl
+    rw [this]; generalize twice.foldl field f 0 = X; grind
+  have r2 : twice.foldl field f 2 = f 1 * f 2 + f 1 * f 2 := by
+    have : twice.foldl field f 2 = (f 1 + f 1) * f 2 := rfl
+    rw [this]; grind
   have r3 : twice.foldl field f 3 = twice.foldl field f 2 * twice.foldl field f 2 := rfl
   refine ⟨?_, r3, ?_⟩
   · rw [r2, hy, hzz]; intro z
