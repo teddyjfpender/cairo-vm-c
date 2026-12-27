@@ -14,7 +14,7 @@
     CHECK(cvm_class_legacy(classes[c])); \
 } while (0)
 
-enum { test = 1, other, account, token, block, proxy, security, tx, modern, end };
+enum { test = 1, other, account, token, block, proxy, security, tx, modern, typed, end };
 static CvmClass *classes[end];
 static CvmWorker *worker;
 static CvmRequest request;
@@ -331,6 +331,237 @@ static void erc20(void)
     balance = 0;
 }
 
+/* The first hint allocates a destination at [fp]. The others run after
+ * ap += 1, with input words in calldata and eight fresh locals. Read these
+ * through the public witness API: no instruction fills a missing hint result. */
+typedef struct {
+    CvmValue local[8], indirect;
+    int seen;
+} Results;
+
+static int observe(void *ctx, const CvmWitness *w)
+{
+    Results *got;
+    CvmAddr at = {1,6};
+    CvmValue ptr;
+    size_t i;
+    got = ctx;
+    ++got->seen;
+    ptr = cvm_read(w->memory,at);
+    CHECK(ptr.kind == CVM_PTR);
+    got->indirect = cvm_read(w->memory,ptr.as.p);
+    for (i = 0; i < N(got->local); ++i) {
+        ++at.off;
+        got->local[i] = cvm_read(w->memory,at);
+    }
+    return CVM_HOST_OK;
+}
+
+static CvmExpr input(int i)
+{
+    CvmExpr r;
+    memset(&r,0,sizeof r);
+    r.kind = CVM_DOUBLE;
+    r.a.fp = 1;
+    r.a.offset = -3;
+    r.b.offset = i;
+    return r;
+}
+
+static CvmExpr output(int i)
+{
+    CvmExpr r;
+    memset(&r,0,sizeof r);
+    r.kind = CVM_DEREF;
+    r.a.offset = i;
+    return r;
+}
+
+static CvmLegacyHint op(CvmLegacyKind kind)
+{
+    CvmLegacyHint h;
+    memset(&h,0,sizeof h);
+    h.kind = kind;
+    h.pc = 2;
+    return h;
+}
+
+static Results evaluate(CvmEngine *engine, CvmLegacyHint *h, size_t n, CvmStatus status, int line)
+{
+    static const Felt code_words[] = {
+        {{0x040780017fff7fffUL,0,0,0}}, {{1,0,0,0}}, /* ap += 1 */
+        {{0x040780017fff7fffUL,0,0,0}}, {{8,0,0,0}}, /* ap += 8 */
+        {{0x480280007ffb8000UL,0,0,0}},              /* syscall stop */
+        {{0x480280017ffb8000UL,0,0,0}},              /* range-check stop */
+        {{0x480680017fff8000UL,0,0,0}}, {{0,0,0,0}}, /* empty retdata */
+        {{0x480a7ffd7fff8000UL,0,0,0}}, {{0x208b7fff7fff7ffeUL,0,0,0}}
+    };
+    const CvmCallbacks *saved;
+    CvmCallbacks callbacks;
+    CvmEntry e;
+    CvmLegacyHint hints[12];
+    Results got;
+    CHECK(n < N(hints));
+    hints[0] = op(CVM_LEGACY_ALLOC);
+    hints[0].pc = 0;
+    memcpy(hints+1,h,n*sizeof *h);
+    memset(&e,0,sizeof e);
+    e.kind = CVM_EXTERNAL;
+    e.selector = word(1);
+    e.count = 1;
+    e.builtins[0] = CVM_RANGE128;
+    CHECK(cvm_legacy_compile(engine,code_words,N(code_words),hints,n+1,&e,1,
+                             classes+typed,NULL) == CVM_OK);
+    memset(&got,0,sizeof got);
+    saved = request.host;
+    callbacks = *saved;
+    callbacks.context = &got;
+    callbacks.witness = observe;
+    request.host = &callbacks;
+    run(typed,word(1),N(args),status,line);
+    request.host = saved;
+    CHECK(got.seen == 1);
+    if (status == CVM_ENDED)
+        CHECK(receipt.failure.reason == CVM_WHY_VM && receipt.failure.pc == 2);
+    cvm_class_destroy(classes[typed]);
+    classes[typed] = NULL;
+    return got;
+}
+
+#define EVAL(h) evaluate(engine,&(h),1,CVM_RETURNED,__LINE__)
+#define REJECT(h) (void)evaluate(engine,&(h),1,CVM_ENDED,__LINE__)
+#define VALUE(x,y) do { Felt want_; want_ = (y); \
+    CHECK((x).kind == CVM_FELT && !memcmp(&(x).as.f,&want_,sizeof want_)); } while (0)
+
+static void dialects(CvmEngine *engine)
+{
+    static const Felt bound = {{0,0,1,0}};
+    static const Felt largest = {{0,0,0,0x0800000000000011UL}};
+    static const Felt wide = {{5,7,9,11}};
+    static const Felt shift64 = {{7,9,11,0}};
+    static const Felt shift128 = {{9,11,0,0}};
+    static const Felt low = {{5,7,0,0}};
+    static const Felt max_high = {{0,0x0800000000000011UL,0,0}};
+    CvmLegacyHint h, loop[7];
+    Results got;
+    h = op(CVM_LEGACY_ASSERT_LE);
+    h.refs[0] = input(0);
+    h.refs[1] = input(1);
+    args[0] = args[1] = largest;
+    (void)EVAL(h);
+    h.kind = CVM_LEGACY_ASSERT_LT;
+    REJECT(h);
+    args[0] = word(1);
+    (void)EVAL(h);
+    h.kind = CVM_LEGACY_ASSERT_LE_08;
+    h.refs[2] = output(0);
+    args[1] = bound;
+    got = EVAL(h);
+    VALUE(got.local[0],word(1)); /* b-a = 2^128-1 */
+    args[0] = word(0);
+    got = EVAL(h);
+    VALUE(got.local[0],word(0));
+    args[0] = args[1] = bound;
+    got = EVAL(h);
+    VALUE(got.local[0],word(0));
+    args[0] = largest;
+    REJECT(h);
+    h.kind = CVM_LEGACY_ASSERT_LE;
+    REJECT(h);
+    h.kind = CVM_LEGACY_IS_LE;
+    got = EVAL(h);
+    VALUE(got.local[0],word(1));
+    args[0] = word(0);
+    got = EVAL(h);
+    VALUE(got.local[0],word(0));
+    h.kind = CVM_LEGACY_IS_ZERO;
+    (void)EVAL(h);
+    args[0] = largest;
+    REJECT(h);
+    h.kind = CVM_LEGACY_POSITIVE;
+    h.refs[1] = output(0);
+    got = EVAL(h);
+    VALUE(got.local[0],word(0));
+    args[0] = word(0);
+    got = EVAL(h);
+    VALUE(got.local[0],word(0));
+    args[0] = word(17);
+    got = EVAL(h);
+    VALUE(got.local[0],word(1));
+    args[0] = bound;
+    REJECT(h);
+    felt_neg(args,&bound);
+    REJECT(h);
+    args[0] = wide;
+    h.refs[2] = output(1);
+    h.kind = CVM_LEGACY_SPLIT_64;
+    got = EVAL(h);
+    VALUE(got.local[0],shift64);
+    VALUE(got.local[1],word(5));
+    h.kind = CVM_LEGACY_SPLIT_128;
+    got = EVAL(h);
+    VALUE(got.local[0],shift128);
+    VALUE(got.local[1],low);
+    h.kind = CVM_LEGACY_SPLIT_FELT;
+    args[0] = largest;
+    got = EVAL(h);
+    VALUE(got.local[0],max_high);
+    VALUE(got.local[1],word(0));
+    h.kind = CVM_LEGACY_BITS;
+    got = EVAL(h);
+    VALUE(got.local[0],word(252));
+    args[0] = word(0);
+    got = EVAL(h);
+    VALUE(got.local[0],word(0));
+    h.kind = CVM_LEGACY_POW_BIT;
+    args[4] = wide;
+    got = EVAL(h);
+    VALUE(got.local[0],word(1));
+    h.kind = CVM_LEGACY_PARITY;
+    got = EVAL(h);
+    VALUE(got.local[0],word(0));
+    h.kind = CVM_LEGACY_GE_2;
+    args[0] = bound;
+    got = EVAL(h);
+    VALUE(got.local[0],word(1));
+    h.kind = CVM_LEGACY_GE_10;
+    args[0] = word(9);
+    got = EVAL(h);
+    VALUE(got.local[0],word(0));
+    h.kind = CVM_LEGACY_SPLIT_INT;
+    h.refs[1] = input(1);
+    h.refs[2] = input(2);
+    h.refs[3] = output(-1);
+    args[1] = word(5);
+    args[2] = word(5);
+    got = EVAL(h);
+    VALUE(got.indirect,word(4));
+    args[2] = word(4);
+    REJECT(h);
+    args[1] = word(0);
+    REJECT(h);
+    loop[0] = op(CVM_LEGACY_MEMCPY);
+    loop[0].refs[0] = input(0);
+    loop[1] = op(CVM_LEGACY_MEMCPY);
+    loop[1].refs[0] = input(1);
+    loop[2] = op(CVM_LEGACY_CONTINUE);
+    loop[2].refs[0] = output(0);
+    loop[3] = op(CVM_LEGACY_EXIT);
+    loop[4] = op(CVM_LEGACY_CONTINUE);
+    loop[4].refs[0] = output(1);
+    loop[5] = op(CVM_LEGACY_CONTINUE);
+    loop[5].refs[0] = output(2);
+    loop[6] = op(CVM_LEGACY_EXIT);
+    args[0] = word(2);
+    args[1] = bound;
+    got = evaluate(engine,loop,N(loop),CVM_RETURNED,__LINE__);
+    VALUE(got.local[0],word(1));
+    VALUE(got.local[1],word(1));
+    VALUE(got.local[2],word(0));
+    loop[1] = op(CVM_LEGACY_ENTER);
+    (void)evaluate(engine,loop,N(loop),CVM_ENDED,__LINE__);
+}
+
 static void refusals(CvmEngine *engine)
 {
     CvmClass *rejected;
@@ -403,6 +634,7 @@ int main(void)
         info();
         erc20();
         refusals(engine);
+        dialects(engine);
         cvm_worker_destroy(worker);
     }
     for (i = 1; i < end; ++i) cvm_class_destroy(classes[i]);

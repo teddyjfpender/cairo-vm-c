@@ -33,6 +33,21 @@ fn kind(name: &str) -> Result<raw::CvmLegacyKind, String> {
         "MEMCPY" => raw::CVM_LEGACY_MEMCPY,
         "CONTINUE" => raw::CVM_LEGACY_CONTINUE,
         "POINT" => raw::CVM_LEGACY_POINT,
+        "ASSERT_LE" => raw::CVM_LEGACY_ASSERT_LE,
+        "ASSERT_LE_08" => raw::CVM_LEGACY_ASSERT_LE_08,
+        "ASSERT_LT" => raw::CVM_LEGACY_ASSERT_LT,
+        "IS_LE" => raw::CVM_LEGACY_IS_LE,
+        "POSITIVE" => raw::CVM_LEGACY_POSITIVE,
+        "IS_ZERO" => raw::CVM_LEGACY_IS_ZERO,
+        "SPLIT_INT" => raw::CVM_LEGACY_SPLIT_INT,
+        "SPLIT_64" => raw::CVM_LEGACY_SPLIT_64,
+        "SPLIT_128" => raw::CVM_LEGACY_SPLIT_128,
+        "SPLIT_FELT" => raw::CVM_LEGACY_SPLIT_FELT,
+        "BITS" => raw::CVM_LEGACY_BITS,
+        "GE_10" => raw::CVM_LEGACY_GE_10,
+        "GE_2" => raw::CVM_LEGACY_GE_2,
+        "PARITY" => raw::CVM_LEGACY_PARITY,
+        "POW_BIT" => raw::CVM_LEGACY_POW_BIT,
         _ => return Err(format!("unknown hint {name}")),
     })
 }
@@ -247,6 +262,49 @@ pub fn compile_with_costs<'a>(
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn every_catalogue_entry_lowers_with_exact_arity_and_constants() {
+        let engine = Engine::new().unwrap();
+        let catalogue: Catalogue =
+            serde_json::from_str(include_str!("../../legacy/hints.json")).unwrap();
+        let constants: Constants =
+            serde_json::from_str(include_str!("../../legacy/constants.json")).unwrap();
+        for (code, desc) in catalogue {
+            assert!((1..=5).contains(&desc.len()));
+            let mut ids = json!({});
+            let mut refs = Vec::new();
+            for name in &desc[1..] {
+                ids[name] = json!(refs.len());
+                refs.push(json!({"value": format!("[cast(fp + {}, felt*)]", refs.len())}));
+            }
+            let mut identifiers = json!({});
+            for (key, value) in constants.get(&desc[0]).into_iter().flatten() {
+                identifiers[key] = json!({"value": serde_json::from_str::<Value>(value).unwrap()});
+            }
+            let mut class = json!({
+                "program": {
+                    "prime": PRIME, "data": ["0x208b7fff7fff7ffe"], "builtins": [],
+                    "hints": {"0": [{"code": code, "flow_tracking_data": {"reference_ids": ids}}]},
+                    "identifiers": identifiers, "reference_manager": {"references": refs}
+                },
+                "entry_points_by_type": {"EXTERNAL": [{"offset": 0, "selector": "0x1"}]}
+            });
+            compile_with_costs(&engine, &class).unwrap_or_else(|e| panic!("{desc:?}: {e}"));
+            if let Some(name) = desc.last().filter(|_| desc.len() > 1) {
+                let mut ops = hints(&class["program"]).unwrap();
+                ops[0].refs[desc.len() - 2] = raw::CvmExpr::default();
+                let words = [felt(&class["program"]["data"][0]).unwrap()];
+                assert!(
+                    engine.compile_legacy(&words, &ops, &[]).is_err(),
+                    "{desc:?}"
+                );
+                class["program"]["hints"]["0"][0]["flow_tracking_data"]["reference_ids"][name] =
+                    Value::Null;
+                assert!(compile_with_costs(&engine, &class).is_err());
+            }
+        }
+    }
 
     #[test]
     fn real_classes_and_refusals() {

@@ -12,5 +12,9 @@
   "ARCS": {
     "starkware.cairo.common.math.assert_le_felt.PRIME_OVER_2_HIGH": "5316911983139663648412552867652567041",
     "starkware.cairo.common.math.assert_le_felt.PRIME_OVER_3_HIGH": "3544607988759775765608368578435044694"
+  },
+  "SPLIT_FELT": {
+    "starkware.cairo.common.math.split_felt.MAX_HIGH": "10633823966279327296825105735305134080",
+    "starkware.cairo.common.math.split_felt.MAX_LOW": "0"
   }
 }

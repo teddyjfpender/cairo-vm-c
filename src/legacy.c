@@ -28,7 +28,8 @@ static int rank(CvmBuiltin b)
 static const char *lower(const CvmLegacyHint *h, CvmHint *row)
 {
     static const unsigned char arity[] = {
-        0,1,1,2,1,1,1,2,2,3,4,2,3,0,0,0,4,3,0,0,1,1,4
+        0,1,1,2,1,1,1,2,2,3,4,2,3,0,0,0,4,3,0,0,1,1,4,
+        2,3,2,2,2,1,4,3,3,3,2,1,1,1,2
     };
     size_t i;
     const CvmExpr *r;
@@ -210,10 +211,10 @@ static void *grow(Frame *f, void *data, size_t *cap, size_t width, size_t need)
     return p;
 }
 
-static CvmError enter(Frame *f, CvmWord n)
+static CvmError enter(Frame *f, const Felt *n)
 {
     Machine *m;
-    CvmWord *p;
+    LegacyScope *p;
     m = f->machine;
     if (f->scope_count >= f->w->limits.stack) return cvm_over(f->w,"limits.stack");
     if (f->scope_count == m->scope_cap) {
@@ -221,7 +222,11 @@ static CvmError enter(Frame *f, CvmWord n)
         if (!p) return CVM_LIMIT;
         m->scopes = p;
     }
-    m->scopes[f->scope_count++] = n;
+    p = m->scopes+f->scope_count++;
+    p->has_n = n != NULL;
+    if (n) p->n = *n;
+    p->outer_arc = f->vm->excluded_arc;
+    f->vm->excluded_arc = 0;
     return CVM_OK;
 }
 
@@ -256,6 +261,37 @@ static CvmError signature(Frame *f, CvmAddr at, CvmAddr r, CvmAddr s)
 }
 
 static int u128(const Felt *a) { return !(a->limb[2] | a->limb[3]); }
+
+static int less(const Felt *a, const Felt *b)
+{
+    int i;
+    for (i = 3; i >= 0; --i)
+        if (a->limb[i] != b->limb[i]) return a->limb[i] < b->limb[i];
+    return 0;
+}
+
+static int has_range_check(const Frame *f)
+{
+    long i;
+    for (i = 2; i < f->system.seg; ++i)
+        if (f->vm->segments[i].builtin == CVM_RANGE128) return 1;
+    return 0;
+}
+
+static CvmWord bit_length(const Felt *a)
+{
+    int i;
+    CvmWord n, x;
+    for (i = 3; i >= 0; --i) {
+        x = a->limb[i];
+        if (x) {
+            n = (CvmWord)i * 64;
+            while (x) { ++n; x >>= 1; }
+            return n;
+        }
+    }
+    return 0;
+}
 
 static CvmError carry(Cvm *v, CvmAddr a, CvmAddr b, CvmAddr low, CvmAddr high)
 {
@@ -342,16 +378,16 @@ CvmError cvm_legacy_hint(Cvm *v, const CvmHint *h, CvmHost *host)
     Frame *f;
     CvmAddr a, b, c, d, ap;
     CvmValue l, r;
-    CvmWord *n;
+    LegacyScope *scope;
     CvmLegacyKind kind;
     Felt x, y, q, rem;
     f = host->context;
     kind = f->image->legacy[h-f->image->hints->hints];
     switch (kind) {
-    case CVM_LEGACY_ENTER: return enter(f,ULONG_MAX);
+    case CVM_LEGACY_ENTER: return enter(f,NULL);
     case CVM_LEGACY_EXIT:
         if (!f->scope_count) return CVM_ASSERT;
-        --f->scope_count;
+        v->excluded_arc = f->machine->scopes[--f->scope_count].outer_arc;
         return CVM_OK;
     case CVM_LEGACY_ARC_LAST: return v->excluded_arc == 3 ? CVM_OK : CVM_ASSERT;
     default: break;
@@ -359,10 +395,12 @@ CvmError cvm_legacy_hint(Cvm *v, const CvmHint *h, CvmHost *host)
     TRY(resolve(v,h->args,&a));
     if (kind == CVM_LEGACY_CONTINUE) {
         if (!f->scope_count) return CVM_ASSERT;
-        n = f->machine->scopes+f->scope_count-1;
-        if (*n == ULONG_MAX) return CVM_ASSERT;
-        if (*n) --*n;
-        return bit(v,a,*n != 0);
+        scope = f->machine->scopes+f->scope_count-1;
+        if (!scope->has_n) return CVM_ASSERT;
+        /* Rust's memcpy and memset share a field-valued scope counter. */
+        if (scope->n.limb[0]) --scope->n.limb[0];
+        else felt_sub(&scope->n,&scope->n,&one);
+        return bit(v,a,!cvm_zero(&scope->n));
     }
     if (kind == CVM_LEGACY_NOT_EQUAL) {
         TRY(resolve(v,h->args+1,&b));
@@ -380,13 +418,20 @@ CvmError cvm_legacy_hint(Cvm *v, const CvmHint *h, CvmHost *host)
         if (kind == CVM_LEGACY_POINT) return random_point(f,a,b,c,d);
         return carry(v,a,b,c,d);
     }
+    if (kind == CVM_LEGACY_POW_BIT) {
+        /* Previous PowLocals.exp is the fifth member, locs.bit the first. */
+        if (a.off > ULONG_MAX-4) return CVM_ADDRESS;
+        a.off += 4;
+    }
     TRY(integer(v,a,&x));
     ap.seg = 1;
     ap.off = v->r.ap;
     switch (kind) {
-    case CVM_LEGACY_MEMCPY:
-        if (!FITS_WORD(x) || x.limb[0] == ULONG_MAX) return CVM_ASSERT;
-        return enter(f,x.limb[0]);
+    case CVM_LEGACY_MEMCPY: return enter(f,&x);
+    case CVM_LEGACY_IS_ZERO: return cvm_zero(&x) ? CVM_OK : CVM_ASSERT;
+    case CVM_LEGACY_PARITY: return bit(v,ap,(int)(x.limb[0]&1));
+    case CVM_LEGACY_GE_2: return bit(v,ap,!FITS_WORD(x) || x.limb[0] >= 2);
+    case CVM_LEGACY_GE_10: return bit(v,ap,!FITS_WORD(x) || x.limb[0] >= 10);
     case CVM_LEGACY_NOT_ZERO: return cvm_zero(&x) ? CVM_ASSERT : CVM_OK;
     case CVM_LEGACY_NN: return u128(&x) ? CVM_OK : CVM_ASSERT;
     case CVM_LEGACY_IS_NN: return bit(v,ap,!u128(&x));
@@ -398,6 +443,37 @@ CvmError cvm_legacy_hint(Cvm *v, const CvmHint *h, CvmHost *host)
     }
     TRY(resolve(v,h->args+1,&b));
     switch (kind) {
+    case CVM_LEGACY_BITS:
+        memset(&y,0,sizeof y);
+        y.limb[0] = bit_length(&x);
+        return put(v,b,&y);
+    case CVM_LEGACY_POW_BIT: return bit(v,b,(int)(x.limb[0]&1));
+    case CVM_LEGACY_POSITIVE:
+        if (!has_range_check(f)) return CVM_BUILTIN;
+        if (u128(&x)) return bit(v,b,!cvm_zero(&x));
+        felt_neg(&y,&x);
+        return u128(&y) ? bit(v,b,0) : CVM_ASSERT;
+    case CVM_LEGACY_ASSERT_LE: case CVM_LEGACY_ASSERT_LE_08:
+    case CVM_LEGACY_ASSERT_LT: case CVM_LEGACY_IS_LE:
+        TRY(integer(v,b,&y));
+        if (kind == CVM_LEGACY_IS_LE) return bit(v,ap,less(&y,&x));
+        if (kind == CVM_LEGACY_ASSERT_LT) return less(&x,&y) ? CVM_OK : CVM_ASSERT;
+        if (less(&y,&x)) return CVM_ASSERT;
+        if (kind == CVM_LEGACY_ASSERT_LE) return CVM_OK;
+        if (!has_range_check(f)) return CVM_BUILTIN;
+        TRY(resolve(v,h->args+2,&c));
+        felt_sub(&rem,&y,&x);
+        return bit(v,c,u128(&x) && u128(&rem));
+    case CVM_LEGACY_SPLIT_INT:
+        TRY(integer(v,b,&y));
+        TRY(resolve(v,h->args+2,&c));
+        TRY(integer(v,c,&q));
+        TRY(resolve(v,h->args+3,&d));
+        r = cvm_read(v,d);
+        if (r.kind != CVM_PTR) return CVM_OPERAND;
+        if (!cvm_divrem(NULL,rem.limb,x.limb,4,y.limb) || !less(&rem,&q))
+            return CVM_ASSERT;
+        return put(v,r.as.p,&rem);
     case CVM_LEGACY_IS_250: return bit(v,b,!(x.limb[3] >> 58));
     case CVM_LEGACY_IS_SMALL:
         return bit(v,b,!(x.limb[3] >> 59) && (x.limb[3] != (1UL<<59)-1 ||
@@ -406,8 +482,18 @@ CvmError cvm_legacy_hint(Cvm *v, const CvmHint *h, CvmHost *host)
     case CVM_LEGACY_SQRT:
         if (x.limb[3] >> 58 || !cvm_isqrt(&y,&x)) return CVM_ASSERT;
         return put(v,b,&y);
+    case CVM_LEGACY_SPLIT_64:
+        TRY(resolve(v,h->args+2,&c));
+        y.limb[0] = x.limb[1];
+        y.limb[1] = x.limb[2];
+        y.limb[2] = x.limb[3];
+        y.limb[3] = 0;
+        x.limb[1] = x.limb[2] = x.limb[3] = 0;
+        TRY(put(v,b,&y));
+        return put(v,c,&x);
+    case CVM_LEGACY_SPLIT_FELT: case CVM_LEGACY_SPLIT_128:
     case CVM_LEGACY_SPLIT:
-        if (x.limb[3] >> 58) return CVM_ASSERT;
+        if (kind == CVM_LEGACY_SPLIT && x.limb[3] >> 58) return CVM_ASSERT;
         TRY(resolve(v,h->args+2,&c));
         memset(&y,0,sizeof y);
         y.limb[0] = x.limb[2];

@@ -7,6 +7,10 @@
   "assert excluded == 2": [
     "ARC_LAST"
   ],
+  "assert ids.value == 0, 'split_int(): value is out of range.'": [
+    "IS_ZERO",
+    "value"
+  ],
   "ecdsa_builtin.add_signature(ids.ecdsa_ptr.address_, (ids.signature_r, ids.signature_s))": [
     "ECDSA",
     "ecdsa_ptr",
@@ -19,9 +23,31 @@
     "high",
     "low"
   ],
+  "from starkware.cairo.common.math_utils import assert_integer\nassert ids.MAX_HIGH < 2**128 and ids.MAX_LOW < 2**128\nassert PRIME - 1 == ids.MAX_HIGH * 2**128 + ids.MAX_LOW\nassert_integer(ids.value)\nids.low = ids.value & ((1 << 128) - 1)\nids.high = ids.value >> 128": [
+    "SPLIT_FELT",
+    "value",
+    "high",
+    "low"
+  ],
   "from starkware.cairo.common.math_utils import assert_integer\nassert_integer(ids.a)\nassert 0 <= ids.a % PRIME < range_check_builtin.bound, f'a = {ids.a} is out of range.'": [
     "NN",
     "a"
+  ],
+  "from starkware.cairo.common.math_utils import assert_integer\nassert_integer(ids.a)\nassert_integer(ids.b)\na = ids.a % PRIME\nb = ids.b % PRIME\nassert a <= b, f'a = {a} is not less than or equal to b = {b}.'\n\nids.small_inputs = int(\n    a < range_check_builtin.bound and (b - a) < range_check_builtin.bound)": [
+    "ASSERT_LE_08",
+    "a",
+    "b",
+    "small_inputs"
+  ],
+  "from starkware.cairo.common.math_utils import assert_integer\nassert_integer(ids.a)\nassert_integer(ids.b)\nassert (ids.a % PRIME) < (ids.b % PRIME), \\\n    f'a = {ids.a % PRIME} is not less than b = {ids.b % PRIME}.'": [
+    "ASSERT_LT",
+    "a",
+    "b"
+  ],
+  "from starkware.cairo.common.math_utils import assert_integer\nassert_integer(ids.a)\nassert_integer(ids.b)\nassert (ids.a % PRIME) <= (ids.b % PRIME), \\\n    f'a = {ids.a % PRIME} is not less than or equal to b = {ids.b % PRIME}.'": [
+    "ASSERT_LE",
+    "a",
+    "b"
   ],
   "from starkware.cairo.common.math_utils import assert_integer\nassert_integer(ids.div)\nassert 0 < ids.div <= PRIME // range_check_builtin.bound, \\\n    f'div={hex(ids.div)} is out of the valid range.'\nids.q, ids.r = divmod(ids.value, ids.div)": [
     "DIVREM",
@@ -33,6 +59,11 @@
   "from starkware.cairo.common.math_utils import assert_integer\nassert_integer(ids.value)\nassert ids.value % PRIME != 0, f'assert_not_zero failed: {ids.value} = 0.'": [
     "NOT_ZERO",
     "value"
+  ],
+  "from starkware.cairo.common.math_utils import is_positive\nids.is_positive = 1 if is_positive(\n    value=ids.value, prime=PRIME, rc_bound=range_check_builtin.bound) else 0": [
+    "POSITIVE",
+    "value",
+    "is_positive"
   ],
   "from starkware.cairo.lang.vm.relocatable import RelocatableValue\nboth_ints = isinstance(ids.a, int) and isinstance(ids.b, int)\nboth_relocatable = (\n    isinstance(ids.a, RelocatableValue) and isinstance(ids.b, RelocatableValue) and\n    ids.a.segment_index == ids.b.segment_index)\nassert both_ints or both_relocatable, \\\n    f'assert_not_equal failed: non-comparable values: {ids.a}, {ids.b}.'\nassert (ids.a - ids.b) % PRIME != 0, f'assert_not_equal failed: {ids.a} = {ids.b}.'": [
     "NOT_EQUAL",
@@ -56,9 +87,47 @@
     "addr",
     "is_250"
   ],
+  "ids.locs.bit = (ids.prev_locs.exp % PRIME) & 1": [
+    "POW_BIT",
+    "prev_locs",
+    "locs"
+  ],
+  "ids.low = ids.a & ((1<<128) - 1)\nids.high = ids.a >> 128": [
+    "SPLIT_128",
+    "a",
+    "high",
+    "low"
+  ],
+  "ids.low = ids.a & ((1<<64) - 1)\nids.high = ids.a >> 64": [
+    "SPLIT_64",
+    "a",
+    "high",
+    "low"
+  ],
+  "ids.output0_low = ids.output0 & ((1 << 128) - 1)\nids.output0_high = ids.output0 >> 128": [
+    "SPLIT_128",
+    "output0",
+    "output0_high",
+    "output0_low"
+  ],
+  "ids.output1_low = ids.output1 & ((1 << 128) - 1)\nids.output1_high = ids.output1 >> 128": [
+    "SPLIT_128",
+    "output1",
+    "output1_high",
+    "output1_low"
+  ],
   "import itertools\n\nfrom starkware.cairo.common.math_utils import assert_integer\nassert_integer(ids.a)\nassert_integer(ids.b)\na = ids.a % PRIME\nb = ids.b % PRIME\nassert a <= b, f'a = {a} is not less than or equal to b = {b}.'\n\n# Find an arc less than PRIME / 3, and another less than PRIME / 2.\nlengths_and_indices = [(a, 0), (b - a, 1), (PRIME - 1 - b, 2)]\nlengths_and_indices.sort()\nassert lengths_and_indices[0][0] <= PRIME // 3 and lengths_and_indices[1][0] <= PRIME // 2\nexcluded = lengths_and_indices[2][1]\n\nmemory[ids.range_check_ptr + 1], memory[ids.range_check_ptr + 0] = (\n    divmod(lengths_and_indices[0][0], ids.PRIME_OVER_3_HIGH))\nmemory[ids.range_check_ptr + 3], memory[ids.range_check_ptr + 2] = (\n    divmod(lengths_and_indices[1][0], ids.PRIME_OVER_2_HIGH))": [
     "ARCS",
     "range_check_ptr",
+    "a",
+    "b"
+  ],
+  "memory[ap] = (ids.scalar % PRIME) % 2": [
+    "PARITY",
+    "scalar"
+  ],
+  "memory[ap] = 0 if (ids.a % PRIME) <= (ids.b % PRIME) else 1": [
+    "IS_LE",
     "a",
     "b"
   ],
@@ -79,9 +148,28 @@
   "memory[ap] = segments.add()": [
     "ALLOC"
   ],
+  "memory[ap] = to_felt_or_relocatable(ids.n >= 10)": [
+    "GE_10",
+    "n"
+  ],
+  "memory[ap] = to_felt_or_relocatable(ids.n >= 2)": [
+    "GE_2",
+    "n"
+  ],
+  "memory[ids.output] = res = (int(ids.value) % PRIME) % ids.base\nassert res < ids.bound, f'split_int(): Limb {res} is out of range.'": [
+    "SPLIT_INT",
+    "value",
+    "base",
+    "bound",
+    "output"
+  ],
   "n -= 1\nids.continue_copying = 1 if n > 0 else 0": [
     "CONTINUE",
     "continue_copying"
+  ],
+  "n -= 1\nids.continue_loop = 1 if n > 0 else 0": [
+    "CONTINUE",
+    "continue_loop"
   ],
   "sum_low = ids.a.low + ids.b.low\nids.carry_low = 1 if sum_low >= ids.SHIFT else 0\nsum_high = ids.a.high + ids.b.high + ids.carry_low\nids.carry_high = 1 if sum_high >= ids.SHIFT else 0": [
     "CARRY",
@@ -169,7 +257,16 @@
     "MEMCPY",
     "len"
   ],
+  "vm_enter_scope({'n': ids.n})": [
+    "MEMCPY",
+    "n"
+  ],
   "vm_exit_scope()": [
     "EXIT"
+  ],
+  "x = ids.x\nids.bit_length = x.bit_length()": [
+    "BITS",
+    "x",
+    "bit_length"
   ]
 }

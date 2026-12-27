@@ -111,9 +111,24 @@ typedef enum {
     CVM_LEGACY_CARRY,            /* a, b, carry_low, carry_high (Uint256) */
     CVM_LEGACY_ECDSA,            /* ecdsa_ptr, signature_r, signature_s */
     CVM_LEGACY_ENTER, CVM_LEGACY_EXIT,
-    CVM_LEGACY_MEMCPY,           /* len, enter scope */
-    CVM_LEGACY_CONTINUE,         /* continue_copying */
-    CVM_LEGACY_POINT             /* p, m, q, s (input points, scalar, output) */
+    CVM_LEGACY_MEMCPY,           /* len or n, enter scope */
+    CVM_LEGACY_CONTINUE,         /* continue_copying or continue_loop */
+    CVM_LEGACY_POINT,            /* p, m, q, s (input points, scalar, output) */
+    CVM_LEGACY_ASSERT_LE,        /* a, b */
+    CVM_LEGACY_ASSERT_LE_08,     /* a, b, small_inputs */
+    CVM_LEGACY_ASSERT_LT,        /* a, b */
+    CVM_LEGACY_IS_LE,            /* a, b, write a > b at ap */
+    CVM_LEGACY_POSITIVE,         /* value, is_positive */
+    CVM_LEGACY_IS_ZERO,          /* value, assert zero */
+    CVM_LEGACY_SPLIT_INT,        /* value, base, bound, output */
+    CVM_LEGACY_SPLIT_64,         /* a, high, low */
+    CVM_LEGACY_SPLIT_128,        /* a, high, low */
+    CVM_LEGACY_SPLIT_FELT,       /* value, high, low */
+    CVM_LEGACY_BITS,             /* x, bit_length */
+    CVM_LEGACY_GE_10,            /* n, write n >= 10 at ap */
+    CVM_LEGACY_GE_2,             /* n, write n >= 2 at ap */
+    CVM_LEGACY_PARITY,           /* scalar, write low bit at ap */
+    CVM_LEGACY_POW_BIT           /* prev_locs, locs */
 } CvmLegacyKind;
 
 typedef struct {
