@@ -56,7 +56,7 @@ fn main() {
         .include(root.join("include"))
         .std("c89")
         // The compilers of these targets all have 128-bit integers. Hashes and
-        // signatures are up to three times as fast with them. The results are the same.
+        // signatures are faster with them, and all results are the same.
         .define("CVM_USE_INT128", None)
         // Also in the dev profile, where a VM would be of little use otherwise.
         .opt_level(3)
