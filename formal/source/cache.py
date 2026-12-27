@@ -36,11 +36,11 @@ FAULTS = {
     "a row without its last input": ("rows", "EC_OP and EC_OP", [
         ("src/builtin.c", "l.inputs*sizeof(Felt))) {", "(l.inputs-1)*sizeof(Felt))) {")]),
     "a row of another builtin": ("rows", "EC_OP and POSEIDON", [
-        ("src/builtin.c", "last->kind == s->builtin &&", "last->kind &&")]),
+        ("src/builtin.c", "v->results->kind[slot] == s->builtin &&", "v->results->kind[slot] &&")]),
     "a permutation by two of its inputs": ("states", "1 places, 3 calls", [
         ("src/cache.c", "!memcmp(in,p->input,sizeof p->input)", "!memcmp(in,p->input,2*sizeof *p->input)")]),
     "a permutation that nobody wrote": ("states", "1 places, 3 calls", [
-        ("src/cache.c", "cache->perm_tags[i] == cache->generation && ", "")]),
+        ("src/cache.c", "cache->perm_tags[i] == cache->generation &&", "")]),
 }
 
 

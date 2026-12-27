@@ -15,7 +15,6 @@ typedef struct {
 typedef struct {
     Felt key;
     CvmPoint point;
-    CvmWord generation;
 } Part;
 
 typedef struct { Felt input[3], output[3]; } Permutation;
@@ -34,6 +33,7 @@ struct CvmCache {
     size_t perm_mask;
     unsigned char perm_next[PERM_SLOTS/PERM_WAYS]; /* round robin within each set */
     Part *parts;
+    CvmWord *part_tags;
     CvmWord generation;
     size_t part_mask;
     size_t part_hits[2];
@@ -67,6 +67,7 @@ void cvm_cache_free(CvmCache *cache)
         free(cache->permutations);
         free(cache->perm_tags);
         free(cache->parts);
+        free(cache->part_tags);
     }
     free(cache);
 }
@@ -80,7 +81,7 @@ void cvm_cache_clear(CvmCache *cache)
         memset(cache->entries,0,(cache->mask+1)*sizeof(Entry));
         memset(cache->perm_tags,0,(cache->perm_mask+1)*sizeof(CvmWord));
         if (cache->parts)
-            memset(cache->parts,0,2*(cache->part_mask+1)*sizeof(Part));
+            memset(cache->part_tags,0,2*(cache->part_mask+1)*sizeof(CvmWord));
         cache->generation = 1;
     }
     cache->hits = cache->misses = 0;
@@ -126,8 +127,16 @@ CvmError cvm_cache_components(CvmCache *cache, size_t n)
 {
     if (!cache || cache->parts) return CVM_HINT;
     if (!n || (n & (n-1)) || n > (size_t)-1/(2*sizeof(Part))) return CVM_LIMIT;
-    cache->parts = calloc(2*n,sizeof(Part));
-    if (!cache->parts) return CVM_LIMIT;
+    /* Reserve points at setup, but only zero the generation tags.
+     * Untouched component pages need no backing for small workloads. */
+    cache->part_tags = calloc(2*n,sizeof(CvmWord));
+    if (!cache->part_tags) return CVM_LIMIT;
+    cache->parts = malloc(2*n*sizeof(Part));
+    if (!cache->parts) {
+        free(cache->part_tags);
+        cache->part_tags = NULL;
+        return CVM_LIMIT;
+    }
     cache->part_mask = n-1;
     return CVM_OK;
 }
@@ -138,17 +147,19 @@ static const CvmPoint *lookup_part(CvmCache *cache, const Felt *x, int side,
                                    const CvmPedersenTable *table)
 {
     Part *entries, *p;
+    CvmWord *tags;
     CvmWord k;
     size_t j, slot, mask;
 
     mask = cache->part_mask;
     entries = cache->parts + side*(mask+1);
+    tags = cache->part_tags + side*(mask+1);
     k = x->limb[0] ^ x->limb[1] ^ x->limb[2] ^ x->limb[3];
     k *= 0x9e3779b97f4a7c15UL;
     slot = (k ^ (k >> 32)) & mask;
     for (j = 0; j < 4 && j <= mask; ++j) {
         p = entries + ((slot+j) & mask);
-        if (p->generation != cache->generation) {
+        if (tags[(slot+j) & mask] != cache->generation) {
             slot = (slot+j) & mask;
             break;
         }
@@ -160,7 +171,7 @@ static const CvmPoint *lookup_part(CvmCache *cache, const Felt *x, int side,
     p = entries + slot;
     cvm_pedersen_part(&p->point,x,side,table);
     p->key = *x;
-    p->generation = cache->generation;
+    tags[slot] = cache->generation;
     return &p->point;
 }
 

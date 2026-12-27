@@ -67,20 +67,30 @@ static void *room(size_t n, size_t size)
 {
     static CvmCache cache;
     static Entry entries[PLACES];
-    static Part parts[2];
-    static CvmWord tags[PLACES];
+    static CvmWord tags[PLACES], part_tags[2];
+    static int tags_given;
     if (size == sizeof cache) return &cache;
     if (size == sizeof *entries) return n == PLACES ? entries : NULL;
-    if (size == sizeof *tags) return n == PLACES ? tags : NULL;
-    return size == sizeof *parts && n == 2 ? parts : NULL;
+    if (size != sizeof *tags) return NULL;
+    /* The constructor requests permutation tags. The optional component
+     * reservation requests distinct tags, even if both lengths are two. */
+    if (tags_given) return n == 2 ? part_tags : NULL;
+    tags_given = 1;
+    return n == PLACES ? tags : NULL;
 }
 
-/* The permutations of a new cache. Nothing is known about what lies there. */
+/* Unwritten permutations and component points of a new cache. */
 extern Permutation nondet_permutation(void);
+extern Part nondet_part(void);
 static void *unwritten(size_t bytes)
 {
     static Permutation permutations[PLACES];
+    static Part parts[2];
     int i;
+    if (bytes == sizeof parts) {
+        for (i = 0; i < 2; ++i) parts[i] = nondet_part();
+        return parts;
+    }
     if (bytes != sizeof permutations) return NULL;
     for (i = 0; i < PLACES; ++i) permutations[i] = nondet_permutation();
     return permutations;
@@ -234,7 +244,7 @@ void states(void)
 void rows(void)
 {
     static const int kinds[2] = {FIRST, SECOND};
-    static InstanceResult results[CVM_RESULTS];
+    static ResultMemo results;
     static PairMemo memo;
     static CvmValue cells[2][2*7];
     static Segment segments[2];
@@ -243,7 +253,7 @@ void rows(void)
     CvmAddr at;
     Felt in[5], want;
     int s, row, i, width, inputs;
-    v.results = results;
+    v.results = &results;
     v.pairs = &memo;
     v.segments = segments;
     v.count = 2;

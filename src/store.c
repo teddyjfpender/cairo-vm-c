@@ -62,12 +62,12 @@ CvmProgram *cvm_program(const Felt *code, size_t n)
  * C89 permits converting between a struct and its first member. */
 typedef struct {
     Cvm vm;
-    ResultMemo results;
     PairMemo pairs;
     CvmValue *cells;
     size_t total;
     int mapped;
     long full;
+    ResultMemo results;
 } Storage;
 
 void cvm_free(Cvm *v)
@@ -152,8 +152,11 @@ Cvm *cvm_new(const CvmProgram *p, const size_t *caps, size_t n, unsigned ext)
     Cvm *v;
     if (!p || !caps || n < 2 || n > (size_t)-1 / sizeof(Segment) ||
         ext > 7 || caps[0] < p->count || !reservation(p,caps,n,&total)) return NULL;
-    space = calloc(1, sizeof *space);
+    space = malloc(sizeof *space);
     if (!space) return NULL;
+    /* Empty tags guard the result slots. Leave their payload pages
+     * unwritten until a successful deduction first fills each slot. */
+    memset(space,0,offsetof(Storage,results)+offsetof(ResultMemo,slots));
     v = &space->vm;
     v->results = &space->results;
     v->pairs = &space->pairs;
