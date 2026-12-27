@@ -405,3 +405,38 @@ The four-worker Rust audit run had 64 extra speculative entries on 14
 blocks. All 100 capture read maps agreed with the serial run. The manifest
 format is the one consumed by Perseverance's generate-pie service. This
 check does not launch that service, produce a PIE, or change node storage.
+
+## Counting the work inside a session
+
+The optional [Linux diagnostic](work.c) wraps calls from the standalone C
+candidate driver at link time. Run from `blockifier/` with `CAIRO_VM_C`
+set to the absolute VM checkout. Set `ORACLE` and `FORK` as above. Use a
+separate target directory so a diagnostic executable cannot be scored by
+accident.
+
+```sh
+export CARGO_TARGET_DIR="$PWD/build/diagnostic"
+export CFLAGS="-O3 -march=native -DCVM_USE_INT128 -DCVM_USE_MMAP"
+export RUSTFLAGS="-Ctarget-cpu=native"
+mkdir -p build
+cc -O3 -std=c11 -pthread -Wall -Wextra -Werror -pedantic-errors \
+  -I. -I"$CAIRO_VM_C/include" -c oracle/work.c -o build/work.o
+cargo rustc --locked --release --manifest-path rust/Cargo.toml --example window \
+  --config "paths=[\"$CAIRO_VM_C/bindings/rust\"]" -- \
+  -Clink-arg="$PWD/build/work.o" \
+  -Clink-arg=-Wl,--wrap=cvm_worker_call,--wrap=bf_invoke,--wrap=bf_cached_hash,--wrap=bf_session_run_capture
+python3 -B oracle/window.py "$ORACLE" "$FORK/fees" \
+  "$CARGO_TARGET_DIR/release/examples/window" --stream-classes \
+  --chained-os --workers 4 > replay.json 2> work.json
+```
+
+The replay still checks every receipt, change and commitment. Use the
+diagnostic only when the process succeeds. The final stderr line gives
+process CPU nanoseconds spent in the session, including callbacks and
+all active workers. The per-phase clocks sum thread CPU time inside
+`cvm_worker_call`, including callbacks, rolled-back work and all retries.
+The hash timer covers `bf_cached_hash` on candidate transactions. The
+report counts every call, but only returned and panicked calls have
+defined step totals. `without_steps` counts the others. The instrumentation
+has overhead and excludes the typed node adapter around the session.
+Use the uninstrumented paired executables for all speed ratios.

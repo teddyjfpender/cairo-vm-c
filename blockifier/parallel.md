@@ -76,8 +76,13 @@ Destroy an idle session to join those threads. The one-shot API continues
 to create and join threads within each call. Use width one if the host or
 thread-local context requires it.
 
-Candidate wrappers begin at 128 segments. A segment limit before receipt
-collection permits one retry at 512, provided the host has not failed.
+A one-shot candidate begins at 128 segments. A session begins at 256,
+with an 8 GiB virtual memory ceiling per worker. This adds about 41 MiB of
+virtual space per instantiated call depth on LP64. The worker allocates
+depths on demand. The extra segments avoid discarding the worker and its
+caches on the array-heavy call in mainnet block 20,061,022.
+A segment limit before receipt collection permits one retry at 512,
+provided the host has not failed.
 The expanded worker can serve subsequent calls in the same session.
 The incremental `bf_create` API always honors the caller's explicit limits.
 
