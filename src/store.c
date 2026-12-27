@@ -230,6 +230,13 @@ int cvm_equal(const CvmValue *x, const CvmValue *y)
     return same_felt(x,y);
 }
 
+/* No program that a compiler wrote comes here, except where a limit is too low. */
+CVM_COLD
+static int room(const Cvm *v, CvmAddr a)
+{
+    return v->grow && v->grow(v->grow_context,a.seg,a.off);
+}
+
 /* The check-only and writing callers have a constant fresh parameter.
  * Specializing here keeps the reservation and address live to commit. */
 #ifdef __GNUC__
@@ -243,7 +250,7 @@ static CvmError check(const Cvm *v, CvmAddr a, const CvmValue *x, Segment **fres
     if (!s) return CVM_ADDRESS;
     prev = existing(v,s,a);
     if (v->assigned_only && !prev->kind) return CVM_MISSING;
-    if (a.off >= s->cap) return FULL(v,a.seg);
+    if (a.off >= s->cap && !room(v,a)) return FULL(v,a.seg);
     /* A nonnegative integer below 2^251 is already canonical. */
     if (x->kind != CVM_PTR && (x->kind != CVM_FELT ||
         ((x->as.f.limb[3] >> 59) && !felt_valid(&x->as.f))))

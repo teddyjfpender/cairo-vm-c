@@ -78,6 +78,58 @@ CvmError cvm_count_steps(Frame *f)
     return w->spent > w->limits.steps ? cvm_over(w,"limits.steps") : CVM_OK;
 }
 
+/* What segment zero holds until a class writes behind it: the program, and in
+ * Cairo 1 the pointer to the prices. */
+static size_t program_cells(const CvmClass *image)
+{
+    return image->program->count+!image->legacy;
+}
+
+/* The segment that stands for the frame pointer of whoever called the entry
+ * point. In Starknet that is the number zero, which nobody can write through. */
+static long caller_frame(const Frame *f)
+{
+    return f->system.seg+(f->image->legacy ? 3 : 2);
+}
+
+static int counts_holes(const Frame *f)
+{
+    return f->w->calls[f->call].metering == CVM_BY_STEPS ||
+        (f->w->request->flags & CVM_COUNT_HOLES);
+}
+
+/* A write behind the end of a segment, which was narrowed to what it holds.
+ * Starknet lets the class go on. When it is done, the program must have its size,
+ * and in Cairo 0 also the arrays that the class was given: finish refuses
+ * them then. So make room, once for each segment and only in the memory
+ * that this call has for it: cvm_clear empties all of it. */
+CVM_COLD
+static int grow(void *context, long seg, size_t off)
+{
+    CvmTouch *touch;
+    CvmAddr a;
+    Segment *s;
+    size_t cap;
+    Frame *f;
+    f = context;
+    cap = f->w->limits.cells;
+    if (!seg) cap += f->image->program->count+1;
+    else if (seg <= f->system.seg || seg == caller_frame(f) ||
+             (!f->image->legacy && seg == (long)f->info)) return 0;
+    if (off >= cap) return 0;
+    s = f->vm->segments+seg;
+    s->cap = cap;
+    touch = &f->machine->touch;
+    if (!touch->whole[seg]) return 1;
+    if (f->image->legacy) f->refused = 1;
+    /* The cells that it had count as touched, but no hole behind them. */
+    a.seg = seg;
+    if (counts_holes(f))
+        for (a.off = 0; a.off < s->used; ++a.off) cvm_touch_cell(f->vm,touch,a);
+    touch->whole[seg] = 0;
+    return 1;
+}
+
 /* Bind the machine to the class. If that fails, the machine is still empty and
  * has the class of an earlier call, which may be gone: do not look at it. */
 static CvmError bind(Frame *f, const CvmClass *image, const CvmEntry *e)
@@ -93,8 +145,8 @@ static CvmError bind(Frame *f, const CvmClass *image, const CvmEntry *e)
      * narrowed plain segments, so only builtin positions can differ.
      * Only compare lengths here. The old program may have been freed. */
     s = f->vm->segments;
-    changed = s[0].cap-s[0].used != 1;
-    w->caps[0] = image->program->count+1;
+    changed = s[0].cap-s[0].used != 1+w->limits.cells;
+    w->caps[0] = image->program->count+1+w->limits.cells;
     for (i = 2; i < CVM_CONTRACT_BUILTINS+2; ++i) {
         w->caps[i] = i < plain ? w->limits.builtin_cells : w->limits.cells;
         changed |= s[i].cap != w->caps[i];
@@ -102,13 +154,12 @@ static CvmError bind(Frame *f, const CvmClass *image, const CvmEntry *e)
     if (changed) {
         if (cvm_shape(f->vm,image->program,w->caps)) return cvm_over(w,NULL);
     } else {
-        s[0].cap = w->caps[0];
         s[0].used = image->program->count;
         f->vm->program = image->program;
     }
     /* Keep segment zero's backing pointer for cvm_cells_before. Its
-     * reserved suffix must remain inaccessible to Cairo 0 contracts. */
-    if (image->legacy) f->vm->segments[0].cap = image->program->count;
+     * reserved suffix opens only to a write there, see grow. */
+    s[0].cap = program_cells(image);
     return CVM_OK;
 }
 
@@ -247,12 +298,10 @@ static CvmError finish_step(Frame *f, const CvmHints *h, CvmRegs *rows)
     return CVM_OK;
 }
 
-/* Something is full. Name the limit, so that the host can raise it. The rest was
- * never the program's to extend: its own code, calldata, prices, the return
- * address, or an answer that Starknet locks. No limit helps there. Starknet
- * refuses such a write only when the program is done. So what else the class
- * would have done until then is unknown. That ends a Cairo 0 call,
- * and gives no verdict on a Cairo 1 class, which compilers never make so. */
+/* Something is full, and grow has made no room. Name the limit, so that the
+ * host can raise it. No limit helps a write through the frame pointer of the
+ * caller, which fails, nor one behind the prices or the execution info of a Cairo 1
+ * class: they are other segments in Starknet, so there is no verdict. */
 static CvmError too_full(Frame *f)
 {
     const char *name;
@@ -268,10 +317,10 @@ static CvmError too_full(Frame *f)
     default:
         if (seg > 1 && seg < (f->image->legacy ? f->system.seg : PRICES(f)))
             name = "limits.builtin_cells";
-        else if (seg > 1 && f->vm->segments[seg].cap == f->w->limits.cells &&
-                 !f->machine->touch.whole[seg]) name = "limits.cells";
-        else if (f->image->legacy) return cvm_stop(f->w,CVM_WHY_VM,CVM_ADDRESS);
-        else return cvm_stop(f->w,CVM_WHY_RETURN,CVM_LIMIT);
+        else if (seg == caller_frame(f)) return cvm_stop(f->w,CVM_WHY_VM,CVM_ADDRESS);
+        else if (!f->image->legacy && (seg == PRICES(f) || (seg && seg == (long)f->info)))
+            return cvm_stop(f->w,CVM_WHY_RETURN,CVM_LIMIT);
+        else name = "limits.cells";
     }
     return cvm_over(f->w,name);
 }
@@ -363,6 +412,26 @@ static void instruction_fault(CvmFault *fault, const Cvm *v, CvmError err)
     }
 }
 
+/* Did a Cairo 1 class fail because its execution info holds another value than it
+ * wants there? The info is one segment here and eight in Starknet: a write behind the
+ * end of one, which succeeds there, meets the next one here. */
+CVM_COLD
+static int info_missed(const Frame *f)
+{
+    CvmAddr at[3];
+    CvmValue x;
+    CvmInsn d;
+    if (f->image->legacy || !f->info) return 0;
+    x = cvm_read(f->vm,f->vm->r.pc);
+    if (x.kind != CVM_FELT || !cvm_decode(&d,x.as.f.limb[0],x.as.f.limb[1]) ||
+        cvm_operands_at(f->vm,&f->vm->r,&d,at)) return 0;
+    if (at[1].seg == (long)f->info) return 1;
+    at[0].seg = 1;
+    at[0].off = f->vm->r.ap;
+    x = cvm_read(f->vm,at[0]);
+    return (d.ext == 1 || d.ext == 2) && x.kind == CVM_PTR && x.as.p.seg == (long)f->info;
+}
+
 /* Execute up to the return address, an error or the end of the steps. */
 static CvmError execute(Frame *f, const CvmHints *h, CvmAddr stop, int count_holes,
                         CvmError *diagnose)
@@ -402,6 +471,8 @@ static CvmError execute(Frame *f, const CvmHints *h, CvmAddr stop, int count_hol
     if (err) {
         if (!f->image->legacy && cvm_price_missed(f,h)) return cvm_stop(w,CVM_WHY_PRICE,err);
         if (err == CVM_LIMIT) return too_full(f);
+        if ((err == CVM_ASSERT || err == CVM_CONFLICT) && w->status == CVM_RETURNED &&
+            info_missed(f)) return cvm_stop(w,CVM_WHY_RETURN,err);
         if (w->status == CVM_RETURNED && f->sys < 0 && !f->vm->hint_failed)
             *diagnose = err;
         /* A value that a builtin refuses is a fault of the contract. */
@@ -421,6 +492,21 @@ static int fill96(Segment *s, size_t end)
     for (i = 0; i < end; ++i) if (!s->data[i].kind) set_word(s->data+i,0);
     if (end > s->used) s->used = end;
     return 1;
+}
+
+/* Does the class return a pointer into its segment of range_check96, if it has one? */
+CVM_COLD
+static int ends96(const Frame *f, const CvmEntry *e)
+{
+    CvmAddr a;
+    CvmValue x;
+    size_t i;
+    for (i = 0; i < e->count && e->builtins[i] != CVM_RANGE96; ++i) {}
+    if (i == e->count) return 1;
+    a.seg = 1;
+    a.off = f->vm->r.ap-e->count-5+i;
+    x = cvm_read(f->vm,a);
+    return x.kind == CVM_PTR && (size_t)x.as.p.seg == i+2;
 }
 
 /* Check the shape in which compiled code returns, then read the outcome. A
@@ -443,12 +529,19 @@ static CvmError finish(Frame *f, const CvmEntry *e, CvmWord gas)
     cells = n+(legacy ? 3 : 5);
     s = f->vm->segments;
     if (!legacy && cvm_price_invented(f)) return cvm_stop(w,CVM_WHY_PRICE,CVM_HINT);
+    /* Starknet looks at the size of the program before anything else, except for
+     * the pointer of range_check96. */
+    if (s[0].used != program_cells(f->image)) {
+        if (!legacy && !ends96(f,e)) goto unknown;
+        return cvm_stop(w,CVM_WHY_VM,CVM_ADDRESS);
+    }
     /* Compiled Cairo 0 code leaves its registers so. No rule says what becomes of
      * code that does not, so there is no verdict on it. */
-    if (legacy && (!f->base || f->vm->r.fp || f->vm->r.ap != s[1].used || f->vm->r.ap < cells))
+    if (legacy && !f->refused &&
+        (!f->base || f->vm->r.fp || f->vm->r.ap != s[1].used || f->vm->r.ap < cells))
         return cvm_stop(w,CVM_WHY_RETURN,CVM_HINT);
     if (!f->base || f->scope_count || f->vm->r.fp || f->vm->r.ap != s[1].used || f->vm->r.ap < cells ||
-        s[0].used != s[0].cap || s[f->system.seg].used != f->system.off) goto unknown;
+        s[f->system.seg].used != f->system.off) goto unknown;
     x = s[1].data+f->vm->r.ap-cells;
     for (i = 0; i < cells; ++i) if (!x[i].kind) goto unknown;
     if (legacy) {
@@ -493,6 +586,8 @@ static CvmError finish(Frame *f, const CvmEntry *e, CvmWord gas)
         if (v.kind != CVM_FELT) goto unknown;
         result[i] = v.as.f;
     }
+    /* This is the last thing that Starknet looks at. */
+    if (f->refused) return cvm_stop(w,CVM_WHY_VM,CVM_ADDRESS);
     c->result = result;
     c->result_count = n;
     if (c->metering == CVM_BY_GAS) c->gas_used = c->gas_given-x[0].as.f.limb[0];
@@ -611,10 +706,12 @@ static CvmError run(Frame *f, const CvmClass *image, const CvmEntry *e, CvmWord 
     *f->vm->full = CVM_FULL_NOTHING;
     f->vm->draw = draw;
     f->vm->draw_context = w;
+    f->vm->grow = grow;
+    f->vm->grow_context = f;
     f->first_point = w->point_count;
     stop.seg = (long)e->count+6;
     stop.off = 0;
-    count_holes = c->metering == CVM_BY_STEPS || (w->request->flags & CVM_COUNT_HOLES);
+    count_holes = counts_holes(f);
     if (image->legacy) prepare_legacy(f,e);
     else prepare(f,e,gas);
     err = execute(f,image->hints,stop,count_holes,&diagnose);
@@ -652,8 +749,9 @@ static CvmError run(Frame *f, const CvmClass *image, const CvmEntry *e, CvmWord 
         c->message = has_message(image,c);
     }
     /* cvm_clear leaves segment zero as it is, so make it wide again here. */
-    f->vm->segments[0].cap = image->program->count+1;
+    f->vm->segments[0].cap = image->program->count+1+w->limits.cells;
     cvm_clear(f->vm,e->count+2,w->limits.cells);
+    f->vm->grow = NULL;
     w->point_count = f->first_point;
     return err ? err : late;
 }
