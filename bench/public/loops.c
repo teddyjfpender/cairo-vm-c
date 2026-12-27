@@ -2,9 +2,12 @@
  * mostly one part of the VM: the main loop, a hint that the loop runs itself, or
  * the general handler of all other hints.
  *
- *     loops recurrence|arithmetic|hinted|syscall|dictionary RUNS
+ *     loops [traced|proof] recurrence|arithmetic|hinted|syscall|dictionary|array|copies RUNS
  *
- * Prints the number of steps of one run. */
+ * traced records the registers before each step. proof does too, but calls cvm_run
+ * without a table of hints, as cvm_proof_run does.
+ *
+ * Prints the number of steps of one run, and a digest of the last rows if it has any. */
 #include "dict.h"
 #include "hints.h"
 #include <stdio.h>
@@ -34,6 +37,42 @@ static const char *const hinted[] = {
     "0x480680017fff8000", "0x1388",
     "0x40780017fff7fff", "0x1", "0x482480017ffe8000", MINUS_ONE,
     "0x20680017fff7fff", MINUS_FOUR, NULL};
+
+/* Eight cells through one pointer, or eight copies of the cell before. Then count down
+ * and jump back. The VM runs each eight together. */
+#define MINUS_TEN "0x800000000000010fffffffffffffffffffffffffffffffffffffffffffffff7"
+static const char *const array[] = {
+    "0x480680017fff8000", "0x1388",
+    "0x480280007ffe8000", "0x480280017ffe8000", "0x480280027ffe8000", "0x480280037ffe8000",
+    "0x480280047ffe8000", "0x480280057ffe8000", "0x480280067ffe8000", "0x480280077ffe8000",
+    "0x482480017ff78000", MINUS_ONE, "0x20680017fff7fff", MINUS_TEN, NULL};
+static const char *const copies[] = {
+    "0x480680017fff8000", "0x1388",
+    "0x48127fff7fff8000", "0x48127fff7fff8000", "0x48127fff7fff8000", "0x48127fff7fff8000",
+    "0x48127fff7fff8000", "0x48127fff7fff8000", "0x48127fff7fff8000", "0x48127fff7fff8000",
+    "0x482480017ff78000", MINUS_ONE, "0x20680017fff7fff", MINUS_TEN, NULL};
+
+static const struct { const char *name; const char *const *text; } programs[] = {
+    {"recurrence", recurrence}, {"arithmetic", arithmetic}, {"hinted", hinted},
+    {"syscall", hinted}, {"dictionary", hinted}, {"array", array}, {"copies", copies}
+};
+
+enum { BUDGET = 1000000 };
+
+/* Every register of every row counts, and its place. */
+static CvmWord digest(const CvmRegs *rows, size_t n)
+{
+    CvmWord x;
+    size_t i;
+    x = n;
+    for (i = 0; i < n; ++i) {
+        x = (x ^ (CvmWord)rows[i].pc.seg)*0x9e3779b97f4a7c15UL;
+        x = (x ^ (x >> 29) ^ rows[i].pc.off)*0x9e3779b97f4a7c15UL;
+        x = (x ^ (x >> 29) ^ rows[i].ap)*0x9e3779b97f4a7c15UL;
+        x = (x ^ (x >> 29) ^ rows[i].fp)*0x9e3779b97f4a7c15UL;
+    }
+    return x;
+}
 
 static CvmError answer(void *context, Cvm *v, CvmAddr system)
 {
@@ -73,18 +112,29 @@ int main(int argc, char **argv)
     CvmHints *hints;
     CvmHint hint;
     CvmHost host;
-    CvmRegs start;
+    CvmRegs start, *rows;
     CvmAddr a, stop;
     CvmValue x;
     Cvm *v;
     size_t caps[5], n, runs, done, begin;
     CvmError rc;
-    int syscall, dictionary;
-    if (argc != 3) return 2;
-    syscall = !strcmp(argv[1],"syscall");
-    dictionary = !strcmp(argv[1],"dictionary");
-    text = !strcmp(argv[1],"recurrence") ? recurrence :
-        !strcmp(argv[1],"arithmetic") ? arithmetic : hinted;
+    const char *name;
+    int syscall, dictionary, proof;
+    rows = NULL;
+    proof = argc == 4 && !strcmp(argv[1],"proof");
+    if (argc == 4) {
+        if (!proof && strcmp(argv[1],"traced")) return 2;
+        rows = malloc(BUDGET*sizeof *rows);
+        if (!rows) return 2;
+        ++argv;
+    } else if (argc != 3) return 2;
+    name = argv[1];
+    text = NULL;
+    for (n = 0; n < sizeof programs/sizeof *programs; ++n)
+        if (!strcmp(name,programs[n].name)) text = programs[n].text;
+    if (!text || (proof && text == hinted)) return 2;
+    syscall = !strcmp(name,"syscall");
+    dictionary = !strcmp(name,"dictionary");
     runs = strtoul(argv[2],NULL,10);
     for (n = 0; text[n]; ++n) if (!felt_parse(code+n,text[n])) return 2;
     program = cvm_program(code,n);
@@ -123,6 +173,11 @@ int main(int argc, char **argv)
                 x.as.p.seg = a.off == 3;
                 x.as.p.off = a.off == 3 ? 0 : n;
             }
+            if (text == array && !a.off) {
+                x.kind = CVM_PTR;
+                x.as.p.seg = 2;
+                x.as.p.off = 0;
+            }
             if (dictionary || (syscall && a.off)) {
                 x.kind = CVM_PTR;
                 x.as.p.seg = a.off ? 4 : 2;
@@ -130,18 +185,27 @@ int main(int argc, char **argv)
             }
             if (cvm_write(v,a,x)) return 1;
         }
+        if (text == array) {
+            memset(&x,0,sizeof x);
+            x.kind = CVM_FELT;
+            a.seg = 2;
+            for (a.off = 0; a.off < 8; ++a.off) if (cvm_write(v,a,x)) return 1;
+        }
         start.pc.seg = 0;
         start.pc.off = 0;
         start.ap = start.fp = begin;
         cvm_start(v,start);
         if (dictionary && new_dictionary(v,&host)) return 1;
-        rc = cvm_run_hinted(v,hints,&host,1000000,&stop,NULL,&done,1);
+        rc = proof ? cvm_run(v,BUDGET,&stop,rows,&done,1) :
+            cvm_run_hinted(v,hints,&host,BUDGET,&stop,rows,&done,1);
         if (rc || cvm_regs(v).pc.off != stop.off) {
             fprintf(stderr,"step %lu: %s\n",(CvmWord)done,cvm_error(rc));
             return 1;
         }
     }
-    printf("%lu\n",(CvmWord)done);
+    if (rows) printf("%lu %lu\n",(CvmWord)done,digest(rows,done));
+    else printf("%lu\n",(CvmWord)done);
+    free(rows);
     cvm_free(v);
     cvm_hints_free(hints);
     cvm_program_free(program);

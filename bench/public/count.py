@@ -24,7 +24,10 @@ import cases
 
 MARGIN = 0.001
 OTHER_COMPILER = 0.02
-LOOPS = ("recurrence", "arithmetic", "hinted", "syscall", "dictionary")
+LOOPS = ("recurrence", "arithmetic", "hinted", "syscall", "dictionary", "array", "copies")
+UNHINTED = ("recurrence", "arithmetic", "array", "copies")
+# The same small programs while the registers before each step are recorded.
+TRACED = [("traced", name) for name in LOOPS] + [("proof", name) for name in UNHINTED]
 HERE = Path(__file__).resolve().parent
 OUT = cases.ROOT / "build/bench"
 
@@ -84,8 +87,13 @@ def main():
         new[build] = {x.name: count(program, f"time {x.name}") for x in rows}
         # Classes that Starknet meters in steps always pay for this.
         new[build]["arithmetic, counting holes"] = count(program, "holes arithmetic")
+        # With a record of the registers before each step.
+        for name in ("arithmetic", "transfer"):
+            new[build][f"{name}, traced"] = count(program, f"traced {name}")
         for name in LOOPS:
             new[build][f"loop: {name}"] = count([OUT / build / "loops", name])
+        for how, name in TRACED:
+            new[build][f"{how} loop: {name}"] = count([OUT / build / "loops", how, name])
     path = HERE / "baseline.json"
     if args.update:
         path.write_text(json.dumps(dict(compiler=args.compiler, instructions=new), indent=2) + "\n")

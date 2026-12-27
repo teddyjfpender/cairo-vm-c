@@ -103,9 +103,12 @@ and how many. The mix is the score for [speed research](../research/README.md).
 `make check-speed` counts the instructions of the five calls with Valgrind and
 fails when one needs over 0.1% more than [the baseline](public/baseline.json). A
 sixth row is the first call with `CVM_COUNT_HOLES`, which steps-metered classes
-always pay for. Five more rows are the small programs of
+always pay for. Seven more rows are the small programs of
 [loops.c](public/loops.c): the main loop, one hint that the loop runs itself,
-and the general handler of all others with a system call and with a dictionary.
+the general handler of all others with a system call and with a dictionary, and
+two kinds of instructions that the loop runs in groups.
+The rows with `traced` and `proof` are the same work while the VM records the
+registers before each step. `proof` has no table of hints, as in `cvm_proof_run`.
 Counts stay the same on a busy machine, times do not. When a change is worth
 the cost, say why in the commit and store the new counts with
 `make check-speed UPDATE=1`. They depend on the compiler: with another one the check lets 2%
