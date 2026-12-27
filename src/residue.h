@@ -340,10 +340,31 @@ RESIDUE void fe_in(Fe *r, const Felt *a)
 
 RESIDUE void fe_out(Felt *r, const Fe *a)
 {
-    static const Fe one = {{1, 0, 0, 0}};
+    Word a0, a1, a2, m0, m1, m2, m3;
+    Wide t;
 
-    fe_mul(r, a, &one);
-    fe_unique(r);
+    /* REDUCE for the product a*1. The upper four input limbs are zero.
+       As soon as the fourth cancellation digit is known, include its
+       carry in the next column. Each column fits in Wide, since a high
+       half is at most HIGH and each multiplier fits one word. Read all
+       the inputs before writing, including when r aliases a. */
+    a0 = a->limb[0]; a1 = a->limb[1]; a2 = a->limb[2];
+    m0 = -a0;
+    m1 = -a1 - (a0 != 0);
+    m2 = -a2 - ((a0 | a1) != 0);
+    t = (Wide)m0*HIGH + a->limb[3] + ((a0 | a1 | a2) != 0);
+    m3 = -(Word)t;
+    t = (Wide)m1*HIGH + (t >> 64) + (m3 != 0);
+    r->limb[0] = (Word)t;
+    t = (Wide)m2*HIGH + (t >> 64);
+    r->limb[1] = (Word)t;
+    t = (Wide)m3*HIGH + (t >> 64);
+    r->limb[2] = (Word)t;
+    r->limb[3] = (Word)(t >> 64);
+    /* For W = 2^256, (a + m*p)/W < p+1 since a,m < W.
+       The only possible noncanonical answer is p itself. */
+    if (r->limb[3] == HIGH && r->limb[0] == 1)
+        r->limb[3] = r->limb[0] = 0;
 }
 #else
 RESIDUE_DATA const Fe fe_one = {{1, 0, 0, 0}};
