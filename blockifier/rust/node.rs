@@ -596,3 +596,216 @@ impl Output {
         Ok(witness)
     }
 }
+
+/// Match the ordinary effects and call information available in both
+/// executors. Native-only fields, including the per-call storage tracker,
+/// must still come from the producer; never synthesize them from a receipt.
+impl Output {
+    /// Return the index of the first mismatched transaction, or the end
+    /// of the common prefix if a receipt, result or hash is missing.
+    pub fn check_native(
+        &self,
+        hashes: &[starknet_api::transaction::TransactionHash],
+        infos: &[blockifier::transaction::objects::TransactionExecutionInfo],
+    ) -> Result<(), usize> {
+        let receipts = &self.report.candidate.receipts;
+        let mut reverts = self.report.reverts.iter();
+        for (i, ((receipt, hash), info)) in receipts.iter().zip(hashes).zip(infos).enumerate() {
+            let gas = info.receipt.gas;
+            let da = info.receipt.da_gas;
+            if receipt.hash != felt(hash.0)
+                || receipt.reverted != info.is_reverted()
+                || receipt.fee != felt(info.receipt.fee.0.into())
+                || [receipt.gas.l1, receipt.gas.l2, receipt.gas.data]
+                    != [gas.l1_gas.0, gas.l2_gas.0, gas.l1_data_gas.0]
+                || [receipt.da.l1, receipt.da.l2, receipt.da.data]
+                    != [da.l1_gas.0, da.l2_gas.0, da.l1_data_gas.0]
+                || !matching_resources(&receipt.usage, info)
+                || !matching_calls(receipt, info)
+            {
+                return Err(i);
+            }
+            if let Some(reason) = &info.revert_error {
+                let actual = reverts.next().ok_or(i)?;
+                if actual.index != i || actual.text.as_deref() != Some(reason.to_string().as_str())
+                {
+                    return Err(i);
+                }
+            }
+        }
+        if receipts.len() != hashes.len()
+            || receipts.len() != infos.len()
+            || reverts.next().is_some()
+        {
+            return Err(receipts.len().min(hashes.len()).min(infos.len()));
+        }
+        Ok(())
+    }
+}
+
+fn matching_resources(
+    usage: &bf::Usage,
+    info: &blockifier::transaction::objects::TransactionExecutionInfo,
+) -> bool {
+    use blockifier::execution::call_info::OpcodeName;
+    use cairo_vm::types::builtin_name::BuiltinName;
+    let r = &info.receipt.resources.computation;
+    let ext = &r.tx_extended_vm_resources;
+    let vm = &ext.vm_resources;
+    let count = |name| vm.builtin_instance_counter.get(&name).copied().unwrap_or(0) as u64;
+    // Segment arena is charged as ten OS steps per instance, not a
+    // separately priced prover builtin.
+    let steps = count(BuiltinName::segment_arena)
+        .checked_mul(10)
+        .and_then(|n| n.checked_add(vm.n_steps as u64));
+    usage.sierra == r.sierra_gas.0
+        && usage.reverted_sierra == r.reverted_sierra_gas.0
+        && usage.reverted_steps == r.n_reverted_steps as u64
+        && Some(usage.vm.steps) == steps
+        && usage.vm.holes == vm.n_memory_holes as u64
+        && usage.vm.blake
+            == ext
+                .opcode_instance_counter
+                .get(&OpcodeName::blake)
+                .copied()
+                .unwrap_or(0) as u64
+        && [
+            (2, BuiltinName::range_check),
+            (3, BuiltinName::range_check96),
+            (4, BuiltinName::bitwise),
+            (5, BuiltinName::pedersen),
+            (6, BuiltinName::poseidon),
+            (7, BuiltinName::ec_op),
+            (8, BuiltinName::keccak),
+            (10, BuiltinName::ecdsa),
+            (11, BuiltinName::add_mod),
+            (12, BuiltinName::mul_mod),
+        ]
+        .into_iter()
+        .all(|(index, name)| usage.vm.builtins[index] == count(name))
+}
+
+fn matching_calls(
+    receipt: &bf::Receipt,
+    info: &blockifier::transaction::objects::TransactionExecutionInfo,
+) -> bool {
+    use blockifier::execution::{contract_class::TrackedResource, entry_point::CallType};
+    use starknet_api::contract_class::EntryPointType;
+    // BfPhase order is constructor, validation, execution, fee transfer.
+    // Blockifier discards the execution subtree of a paid revert. Retain
+    // the C diagnostics, but never treat those calls as surviving effects.
+    let mut calls = receipt.calls.iter().enumerate().peekable();
+    let mut events = receipt.events.iter();
+    let mut messages = receipt.messages.iter();
+    let mut stack = Vec::new();
+    let mut emitted = Vec::new();
+    let mut sent = Vec::new();
+    let constructor = info
+        .execute_call_info
+        .as_ref()
+        .is_some_and(|c| c.call.entry_point_type == EntryPointType::Constructor);
+    for (phase, root) in [
+        (3, info.execute_call_info.as_ref().filter(|_| constructor)),
+        (4, info.validate_call_info.as_ref()),
+        (5, info.execute_call_info.as_ref().filter(|_| !constructor)),
+        (7, info.fee_transfer_call_info.as_ref()),
+    ] {
+        if phase == 5 && receipt.reverted && root.is_none() {
+            while calls.next_if(|(_, call)| call.phase == phase).is_some() {}
+        }
+        let Some(root) = root else { continue };
+        stack.push((root, None));
+        while let Some((native, parent)) = stack.pop() {
+            let Some((index, actual)) = calls.next() else {
+                return false;
+            };
+            let c = &native.call;
+            let result = &native.execution;
+            let kind = match c.entry_point_type {
+                EntryPointType::External => 1,
+                EntryPointType::Constructor => 2,
+                EntryPointType::L1Handler => 3,
+            };
+            if actual.phase != phase
+                || actual.parent != parent
+                || actual.kind != kind
+                || actual.contract != felt(c.storage_address.into())
+                || actual.caller != felt(c.caller_address.into())
+                || actual.selector != felt(c.entry_point_selector.0)
+                || c.class_hash.is_some_and(|h| actual.class_hash != felt(h.0))
+                || actual.delegate != (c.call_type == CallType::Delegate)
+                || actual.sierra != (native.tracked_resource == TrackedResource::SierraGas)
+                || actual.failed != result.failed
+                || actual.gas.checked_sub(actual.gas_left) != Some(result.gas_consumed)
+                || (actual.sierra && actual.gas != c.initial_gas)
+                || !actual
+                    .result
+                    .iter()
+                    .copied()
+                    .eq(result.retdata.0.iter().copied().map(felt))
+            {
+                return false;
+            }
+            stack.extend(
+                native
+                    .inner_calls
+                    .iter()
+                    .rev()
+                    .map(|child| (child, Some(index))),
+            );
+            emitted.extend(
+                result
+                    .events
+                    .iter()
+                    .map(|e| (e.order, index, actual.contract, &e.event)),
+            );
+            sent.extend(
+                result
+                    .l2_to_l1_messages
+                    .iter()
+                    .map(|m| (m.order, index, actual.contract, &m.message)),
+            );
+        }
+        // Order counters restart with each root. Sort borrowed effects
+        // within that phase, retaining the originating call index.
+        emitted.sort_by_key(|x| x.0);
+        for (_, index, contract, e) in emitted.drain(..) {
+            let Some(actual) = events.next() else {
+                return false;
+            };
+            if actual.call != index
+                || actual.contract != contract
+                || !actual
+                    .keys
+                    .iter()
+                    .copied()
+                    .eq(e.keys.iter().map(|k| felt(k.0)))
+                || !actual
+                    .data
+                    .iter()
+                    .copied()
+                    .eq(e.data.0.iter().copied().map(felt))
+            {
+                return false;
+            }
+        }
+        sent.sort_by_key(|x| x.0);
+        for (_, index, contract, m) in sent.drain(..) {
+            let Some(actual) = messages.next() else {
+                return false;
+            };
+            if actual.call != index
+                || actual.from != contract
+                || actual.to != felt(m.to_address.into())
+                || !actual
+                    .payload
+                    .iter()
+                    .copied()
+                    .eq(m.payload.0.iter().copied().map(felt))
+            {
+                return false;
+            }
+        }
+    }
+    calls.next().is_none() && events.next().is_none() && messages.next().is_none()
+}

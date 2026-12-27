@@ -3,7 +3,7 @@
 //! still comes from the authoritative executor. Never fill absent fields with
 //! defaults. A failure here requests ordinary SNOS replay, never a second
 //! canonical application.
-use super::{node, starknet};
+use super::node;
 use blockifier::{
     state::{cached_state::StateMaps, state_api::StateReader},
     transaction::objects::TransactionExecutionInfo,
@@ -86,17 +86,16 @@ impl<I: Eq> Retained<I> {
         if initial_reads != *native.hydrated {
             return Err(invalid("pre-finalization witness mismatch"));
         }
+        candidate
+            .check_native(native.hashes, native.infos)
+            .map_err(|i| {
+                io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    format!("transaction {i} differs from the ordered C candidate"),
+                )
+            })?;
         let mut transactions = Vec::with_capacity(receipts.len());
-        for ((receipt, hash), info) in receipts.iter().zip(native.hashes).zip(native.infos) {
-            let gas = info.receipt.gas;
-            if receipt.hash != starknet::felt(hash.0)
-                || receipt.reverted != info.is_reverted()
-                || receipt.fee != starknet::felt(info.receipt.fee.0.into())
-                || [receipt.gas.l1, receipt.gas.l2, receipt.gas.data]
-                    != [gas.l1_gas.0, gas.l2_gas.0, gas.l1_data_gas.0]
-            {
-                return Err(invalid("native receipt does not match ordered candidate"));
-            }
+        for (hash, info) in native.hashes.iter().zip(native.infos) {
             // ExecutionInfo is not Clone. Preserve the fork's exact wire type.
             let copied = serde_json::from_slice(&serde_json::to_vec(info)?)?;
             if &copied != info {

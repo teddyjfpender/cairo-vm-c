@@ -320,7 +320,7 @@ mod fixture {
                 .collect();
             assert!(!infos[1].is_reverted() && infos[3].is_reverted() && infos[4].is_reverted());
             let expected = oracle.finalize().unwrap();
-            let out = registry
+            let mut out = registry
                 .execute(&mut session, state.clone(), &ctx, Some(&history), &batch, n)
                 .unwrap();
             assert_eq!(
@@ -331,6 +331,31 @@ mod fixture {
                 out.summary.casm_hash_computation_data_proving_gas,
                 expected.casm_hash_computation_data_proving_gas
             );
+            let hashes: Vec<_> = batch
+                .iter()
+                .map(|t| match t {
+                    Envelope::Account(a) => a.tx_hash(),
+                    Envelope::L1Handler(h) => h.tx_hash,
+                })
+                .collect();
+            assert_eq!(out.check_native(&hashes, &infos), Ok(()));
+            assert_eq!(out.check_native(&hashes[..4], &infos), Err(4));
+            out.report.candidate.receipts[0].da.data ^= 1;
+            assert_eq!(out.check_native(&hashes, &infos), Err(0));
+            out.report.candidate.receipts[0].da.data ^= 1;
+            out.report.candidate.receipts[0].usage.vm.steps ^= 1;
+            assert_eq!(out.check_native(&hashes, &infos), Err(0));
+            out.report.candidate.receipts[0].usage.vm.steps ^= 1;
+            out.report.candidate.receipts[1].calls[0].parent = Some(0);
+            assert_eq!(out.check_native(&hashes, &infos), Err(1));
+            out.report.candidate.receipts[1].calls[0].parent = None;
+            out.report.candidate.receipts[2].events[0].call ^= 1;
+            assert_eq!(out.check_native(&hashes, &infos), Err(2));
+            out.report.candidate.receipts[2].events[0].call ^= 1;
+            let text = out.report.reverts[0].text.take();
+            assert_eq!(out.check_native(&hashes, &infos), Err(3));
+            out.report.reverts[0].text = text;
+            assert_eq!(out.check_native(&hashes, &infos), Ok(()));
             check::report(&out.report, &infos, expected);
         }
         let Envelope::L1Handler(bad) = &mut batch[3] else {

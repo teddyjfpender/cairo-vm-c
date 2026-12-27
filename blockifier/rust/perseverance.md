@@ -50,6 +50,23 @@ independent of those crates.
    fails, use the service's replay path. Never repeat the canonical
    application because of a capture failure.
 
+## Native receipt comparison
+
+[Output::check_native](node.rs) checks the ordered C receipts against the
+producer's native transaction information before either capture path can
+stage them. It reports the first mismatching transaction index. It checks
+hashes, fees, gas, DA, revert reasons and charged computation, then walks
+the surviving call trees in phase order. Each call binds to its parent,
+callee, caller, selector, entry point type, metering mode, consumed gas,
+status and returned words. Ordered events and messages bind to the call
+that emitted them, even when two calls share a storage address.
+
+Blockifier omits reverted execution subtrees. Their C calls remain local
+diagnostics. The comparison still checks the revert, fee transfer, charged
+reverted computation and all surviving effects. The native producer
+remains authoritative for extra per-call data such as its storage tracker.
+This check belongs to capture staging and is excluded from candidate timing.
+
 ## Link and compatibility check
 
 After [the archive check](../oracle/window.md#durable-producer-captures),
