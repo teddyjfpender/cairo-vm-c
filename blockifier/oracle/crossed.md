@@ -170,3 +170,24 @@ The final dispatch change in VM `06d5b0a` followed these measurements.
 It restored the guarded branch in plain and traced calls and kept
 return unwinding in the row-keeping build. Do not attribute the
 three-trial table to this later revision.
+
+## Final dispatch smoke test
+
+A fresh paired executable with Blockifier `092d829` (same execution
+sources) and VM `06d5b0a` had SHA-256
+`ef88e9b391ad999a5ebeb9b68dd056a8183a93da6c2013a1e88f81b4cb249bec`.
+[One complete traversal per row](results/speed/dispatch.json) passed
+the same output checks. In table order the ratios were **4.833×, 5.321×,
+4.823× and 5.421×**, averaging **5.099×**. This is a single observation
+per case. It cannot establish a change relative to the three-run medians.
+
+```sh
+python3 -B blockifier/oracle/four.py blockifier/oracle/results/speed/dispatch.json --final-only --trials 1
+```
+
+The VM's GCC 14.2 local instruction check passed using the standard 2%
+different-compiler allowance. The [GCC 13 check](https://github.com/teddyjfpender/cairo-vm-c/actions/runs/52173376612)
+failed on 11 rows versus the branch's intermediate reference. Compared
+with the original main reference, nine rows exceeded the 0.1% threshold
+and the largest increase was 1.45%. These microbenchmarks are independent
+of the four Perseverance measurements.
