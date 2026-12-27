@@ -36,7 +36,7 @@ jobs:
       fail-fast: false
       matrix:
         model: [Loop, Reuse]
-        steps: [3, 4, 5, 6]
+        steps: [4, 5, 6]
     env:
       JAVA_TOOL_OPTIONS: -Xmx1500m -XX:ActiveProcessorCount=2
     steps:
@@ -47,3 +47,24 @@ jobs:
           export PATH="$JAVA_HOME_21_X64/bin:$PATH" HOME="$PWD/build/tools/home"
           cd build
           /usr/bin/time -f '%E, %M KB' ./tools/bin/quint verify --invariant=inv --max-steps=${{ matrix.steps }} ../formal/${{ matrix.model }}.qnt
+  # The depth is worth something only if it reaches the mistakes.
+  weak:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix: { model: [Loop, Reuse] }
+    env:
+      JAVA_TOOL_OPTIONS: -Xmx1500m -XX:ActiveProcessorCount=2
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+      - run: make proof-tools TOOLS="quint apalache evaluator"
+      - run: |
+          export PATH="$JAVA_HOME_21_X64/bin:$PATH" HOME="$PWD/build/tools/home"
+          cd build
+          for w in $(grep -o '^  action weak[A-Za-z]*' ../formal/${{ matrix.model }}.qnt | cut -d' ' -f4); do
+            s=$(date +%s)
+            timeout 600 ./tools/bin/quint verify --init=$w --invariant=inv --max-steps=5 ../formal/${{ matrix.model }}.qnt > out.txt 2>&1 || true
+            echo "$w $(( $(date +%s) - s )) s: $(grep -E 'violation|No viol|rror' out.txt | head -1), states $(grep -c '^\[State' out.txt)"
+          done

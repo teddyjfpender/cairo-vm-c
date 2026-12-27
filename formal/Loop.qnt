@@ -18,6 +18,7 @@ module Loop {
                done: int, rows: List[(int, int)], asks: List[(int, int, int)] }
   pure val empty = -1
   pure val lines = 5        // instructions in a program
+  pure val most = 5         // steps in a call
   pure val room = 10        // stack cells that a run may use
   pure val input = 20       // cells of the hash: input, input+1, output
   pure val output = 22
@@ -71,7 +72,7 @@ module Loop {
   pure def over(s: Run, budget: int, stop: int): bool =
     s.err != "" or s.done >= budget or s.pc == stop
   pure def plain(prog: List[Ins], from: Run, budget: int, stop: int): Run =
-    range(0, budget).foldl(from, (s, _) =>
+    range(0, most).foldl(from, (s, _) =>
       if (over(s, budget, stop)) s
       else {
         val t = if (hinted(prog, s)) answer(s, s, prog[s.pc].hint) else s
@@ -210,7 +211,7 @@ module Loop {
   }
   action init = start("none")
   action step = {
-    nondet n = 1.to(5).oneOf()
+    nondet n = 1.to(most).oneOf()
     nondet at = 0.to(lines).oneOf()
     any { call(n, at), single, hint, join, cut, leave, drop }
   }
@@ -260,9 +261,9 @@ module Loop {
   run conflictTest = try("none", taken, 1, 5).then(hint).then(single).then(leave)
     .then(all { rest, assert(inv and mine.err == "assert" and mine.done == 0) })
   // Around a loop in one block, out in its middle, and on from there.
-  run roundTest = try("none", [on("const", 1), on("dup", 0), on("jnz", 0), on("dup", 0), on("dup", 0)], 8, 5)
-    .then(8.reps(_ => join)).then(leave).then(call(2, 5)).then(join).then(join).then(leave)
-    .then(all { rest, assert(inv and mine.rows == [(2, 7), (0, 7)] and mine.ap == 8) })
+  run roundTest = try("none", [on("const", 1), on("dup", 0), on("jnz", 0), on("dup", 0), on("dup", 0)], 5, 5)
+    .then(5.reps(_ => join)).then(leave).then(call(2, 5)).then(join).then(join).then(leave)
+    .then(all { rest, assert(inv and mine.rows == [(2, 5), (0, 5)] and mine.ap == 6) })
 
   // The shortest way to notice each mistake.
   run weakLimitTest = try("limit", line, 1, 5).then(join).then(join).then(leave).then(all { rest, assert(not(inv)) })

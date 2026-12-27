@@ -174,9 +174,14 @@ module Reuse {
     bound' = if (depth > 1 and flaw != "class") mine.frames[depth-2].class else bound
   }
 
-  action start(f: str): bool = all {
-    flaw' = f, real' = { ...begun(0, 0), frames: [] }, mine' = { ...begun(0, 0), frames: [] },
-    memo' = slots.mapBy(_ => nothing), jobs' = [], bound' = 0, script' = []
+  action load(f: str, class: int, x: int): bool = all {
+    flaw' = f, real' = begun(class, x), mine' = begun(class, x), bound' = class,
+    script' = [{ what: "begin", a: class, b: x }], memo' = slots.mapBy(_ => nothing), jobs' = []
+  }
+  action start(f: str): bool = {
+    nondet class = Set(0, 1).oneOf()
+    nondet x = Set(0, 1).oneOf()
+    load(f, class, x)
   }
   action init = start("none")
   action step = {
@@ -220,7 +225,7 @@ module Reuse {
   pure def hash(a: int, b: int): Op = { what: "hash", a: a, b: b }
   pure def curve(a: int, b: int): Op = { what: "curve", a: a, b: b }
   action rest = all { real' = real, mine' = mine, memo' = memo, jobs' = jobs, script' = script, bound' = bound, flaw' = flaw }
-  action try(f: str): bool = start(f).then(begin(0, 0))
+  action try(f: str): bool = load(f, 0, 0)
 
   // The sound engine: a full cache, a late refusal, a batch across a failed call.
   run fullTest = try("none").then(now(hash(0, 1), -1, 0)).then(now(hash(1, 0), -1, 1)).then(now(hash(1, 1), -1, 0))

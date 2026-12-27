@@ -344,10 +344,11 @@ def replay(library, name, states, count, fault=None):
         if not good:
             raise SystemExit(f'{name}, request {i}: {s["script"]}\nC     {got}\nmodel {want}')
         # The engine of the model may not know of a refusal yet. That is no
-        # difference as long as it told nothing else.
-        behind = whole and s['mine']['frames']
-        mine = expected(s['mine'])
-        noticed |= mine.log != want.log[:-1] if behind else mine != want
+        # difference as long as it told nothing since.
+        if whole and s['mine']['frames']:
+            noticed |= s['mine']['seen'] != s['real']['seen'][:-1]
+        else:
+            noticed |= expected(s['mine']) != want
         count['requests'] += 1
         count['unfinished'] += not whole
         for item in want.log:
