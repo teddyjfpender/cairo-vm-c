@@ -1,8 +1,8 @@
 //! Offline adapter for oracle/window.py. Only authenticated parent data and
 //! transaction inputs cross stdin. Expected results stay in the verifier.
 use blockifier_c::{
-    casm, run_parallel_with_reverts, Block, Class, Config, Engine, Felt, Gas, Key, Parent, Prices,
-    Pricing, Resolved, Resources, Transaction,
+    casm, Block, Class, Config, Engine, Felt, Gas, Key, Parent, Prices, Pricing, Resolved,
+    Resources, Session, Transaction,
 };
 use serde_json::{json, Value};
 use std::{
@@ -18,11 +18,9 @@ struct Snapshot<'a> {
 
 impl<'a> Parent<'a> for Snapshot<'a> {
     fn read(&self, key: Key) -> Option<Felt> {
-        let value = self.state.get(&key).copied();
-        if value.is_none() {
-            eprintln!("Missing parent witness {key:?}");
-        }
-        value
+        // A speculative path may ask for a leaf it will never reach
+        // after a conflicting write. Only ordered misses abort replay.
+        self.state.get(&key).copied()
     }
 
     fn resolve(&self, hash: Felt) -> Option<Resolved<'a>> {
@@ -92,6 +90,7 @@ fn main() {
         .map(|line| serde_json::from_str::<Value>(&line.unwrap()).unwrap());
     let init = lines.next().unwrap();
     let engine = Engine::new().unwrap();
+    let mut session = Session::new(&engine).unwrap();
     let mut state = HashMap::new();
     let mut classes = HashMap::new();
     let pricing = if init["chained"] == true {
@@ -167,9 +166,9 @@ fn main() {
         let mut last = None;
         for _ in 0..rounds {
             let start = Instant::now();
-            let output =
-                run_parallel_with_reverts(&engine, &snapshot, &b, old, &config, &inputs, workers)
-                    .unwrap_or_else(|e| panic!("block {} {e:?}", b.number));
+            let output = session
+                .run(&snapshot, &b, old, &config, &inputs, workers)
+                .unwrap_or_else(|e| panic!("block {} {e:?}", b.number));
             times.push(start.elapsed().as_nanos() as u64);
             last = Some(output);
         }

@@ -143,8 +143,7 @@ def replay(args, table):
         report.update(rust_ns=samples, rust_ms=median(samples) / 1e6)
         samples = [sum(run) for run in zip(*native_times, strict=True)]
         report["speedup"] = median(report["rust_ns"]) / median(samples)
-    else:
-        report["last_round_retries"] = retries
+    report["last_round_retries"] = retries
     return dict(**report, candidate_ns=samples, median_ms=median(samples) / 1e6)
 
 

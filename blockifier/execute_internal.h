@@ -4,7 +4,17 @@
 #include "crypto.h"
 #include "hash_internal.h"
 #include <string.h>
+typedef struct {
+    CvmWorker *worker;
+    int expanded;
+} BfScratch;
+
+BfExecutor *bf_create_cached(unsigned long abi, const CvmEngine *engine, BfState *state,
+                             BfResolve resolve, void *ctx, const BfBlock *block,
+                             const BfLimits *limits, BfScratch *scratch);
+
 struct BfExecutor {
+    BfScratch *scratch;
     BfState *state;
     BfResolve resolve;
     void *ctx;

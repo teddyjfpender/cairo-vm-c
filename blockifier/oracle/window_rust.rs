@@ -372,6 +372,7 @@ mod paired {
 
     pub struct Runner<'a> {
         classes: node::Registry<'a>,
+        session: bf::Session<'a>,
         workers: usize,
     }
 
@@ -394,11 +395,15 @@ mod paired {
                     )
                     .unwrap();
             }
-            Self { classes, workers }
+            Self {
+                classes,
+                workers,
+                session: bf::Session::new(engine).unwrap(),
+            }
         }
 
         pub fn execute(
-            &self,
+            &mut self,
             parent: &Parent,
             ctx: &BlockContext,
             old: &BlockHashAndNumber,
@@ -407,7 +412,14 @@ mod paired {
             let start = Instant::now();
             let candidate = self
                 .classes
-                .execute(parent, ctx, Some(old), payload, self.workers)
+                .execute(
+                    &mut self.session,
+                    parent,
+                    ctx,
+                    Some(old),
+                    payload,
+                    self.workers,
+                )
                 .unwrap_or_else(|e| panic!("block {:?}: {e:?}", ctx.block_info().block_number));
             (start.elapsed().as_nanos() as u64, candidate)
         }
@@ -443,7 +455,7 @@ fn run() {
     #[cfg(feature = "window-c")]
     let engine = (workers != 0).then(|| blockifier_c::Engine::new().unwrap());
     #[cfg(feature = "window-c")]
-    let runner = engine
+    let mut runner = engine
         .as_ref()
         .map(|e| paired::Runner::new(e, &init, workers, chained));
     drop(init);
@@ -472,14 +484,15 @@ fn run() {
             Vec::new()
         };
         let mut times = Vec::new();
+        let mut retries = 0;
         let mut last = None;
         #[cfg(feature = "window-c")]
         let mut c_times = Vec::new();
         for round in 0..rounds {
             let rust = || execute(&parent, &ctx, &old, &txs);
             #[cfg(feature = "window-c")]
-            let (result, other) = if let Some(runner) = &runner {
-                let c = || runner.execute(&parent, &ctx, &old, &payload);
+            let (result, other) = if let Some(runner) = &mut runner {
+                let mut c = || runner.execute(&parent, &ctx, &old, &payload);
                 let (result, (ns, candidate)) = if (number + round) % 2 == 0 {
                     (rust(), c())
                 } else {
@@ -505,6 +518,10 @@ fn run() {
             }
             #[cfg(feature = "window-c")]
             if let Some(node::Output { report, summary }) = other {
+                retries = report.stats.retries;
+                for (c, tx) in report.candidate.receipts.iter().zip(&result.hashes) {
+                    assert_eq!(c.hash, starknet::felt(tx.0));
+                }
                 let expected: Vec<_> = result
                     .infos
                     .iter()
@@ -550,7 +567,7 @@ fn run() {
         println!(
             "{}",
             json!({"number":number,"receipts":receipts,"diff":diff,"ns":times,
-                            "workers":1,"retries":0,"c_ns":c_times,"c_workers":workers,"chained_os":chained})
+                            "workers":1,"retries":retries,"c_ns":c_times,"c_workers":workers,"chained_os":chained})
         );
     }
 }

@@ -34,6 +34,7 @@ typedef struct {
 } Trace;
 typedef struct {
     CvmEngine *engine;
+    BfSession *session;
     CvmClass *account, *play;
     BfBlock block;
     BfHost host;
@@ -251,6 +252,9 @@ static BfStatus run(World *w, BfInput *inputs, size_t count, size_t workers,
 {
     BfRevertSink sink = w->timing ? NULL : revert;
     w->trace = trace;
+    if (workers && w->session)
+        return bf_session_run(w->session,&w->host,&w->block,&w->old_hash,&w->config,
+                              inputs,count,workers,stats,sink,summary);
     if (workers)
         return bf_run_parallel_with_reverts(w->engine,&w->host,&w->block,&w->old_hash,
                                             &w->config,inputs,count,workers,stats,sink,summary);
@@ -495,6 +499,14 @@ int main(int argc, char **argv)
     schedules();
     setup(&w);
     candidates(&w);
+    CHECK(!bf_session_create(NULL));
+    w.session = bf_session_create(w.engine);
+    CHECK(w.session);
+    /* Replay with VM scratch retained across successes, faults, capacity
+     * stops, changed inputs, a one-sender fallback and worker count changes. */
+    candidates(&w);
+    bf_session_destroy(w.session);
+    w.session = NULL;
     puts("Parallel candidates matched serial outputs and 2400 overlay schedules passed");
     if (argc == 2 && !strcmp(argv[1],"--bench")) {
         bench(&w,INDEPENDENT,"Independent");

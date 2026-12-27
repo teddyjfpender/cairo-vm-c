@@ -33,7 +33,10 @@ void bf_limits(BfLimits *l)
 void bf_destroy(BfExecutor *e)
 {
     if (!e) return;
-    cvm_worker_destroy(e->worker);
+    if (e->scratch) {
+        e->scratch->worker = e->worker;
+        e->scratch->expanded = e->grow == NULL;
+    } else cvm_worker_destroy(e->worker);
     bf_curves_free(&e->curves);
     free(e->events);
     free(e->messages);
@@ -45,6 +48,13 @@ void bf_destroy(BfExecutor *e)
 
 BfExecutor *bf_create(unsigned long abi, const CvmEngine *engine, BfState *state,
                       BfResolve resolve, void *ctx, const BfBlock *b, const BfLimits *l)
+{
+    return bf_create_cached(abi,engine,state,resolve,ctx,b,l,NULL);
+}
+
+BfExecutor *bf_create_cached(unsigned long abi, const CvmEngine *engine, BfState *state,
+                             BfResolve resolve, void *ctx, const BfBlock *b,
+                             const BfLimits *l, BfScratch *scratch)
 {
     BfExecutor *e;
     if (!engine || !state || !resolve || !b || !l || abi != BF_ABI_VERSION ||
@@ -74,7 +84,13 @@ BfExecutor *bf_create(unsigned long abi, const CvmEngine *engine, BfState *state
     e->messages = malloc(l->messages*sizeof *e->messages);
     e->arena = malloc(l->words*sizeof *e->arena);
     e->visited = malloc(l->words*sizeof *e->visited);
-    if (cvm_worker_create(engine,&e->limits.vm,&e->worker) || !e->calls || (l->events && !e->events) || !e->arena ||
+    if (scratch) {
+        e->worker = scratch->worker;
+        scratch->worker = NULL;
+        e->scratch = scratch;
+        if (!scratch->expanded) e->grow = engine;
+    }
+    if ((!e->worker && cvm_worker_create(engine,&e->limits.vm,&e->worker)) || !e->calls || (l->events && !e->events) || !e->arena ||
         (l->messages && !e->messages) || !e->visited ||
         !bf_selector(&e->validate,"__validate__") ||
         !bf_selector(&e->validate_deploy,"__validate_deploy__") ||

@@ -523,6 +523,21 @@ extern "C" {
         revert: Option<unsafe extern "C" fn(Context, usize, *const RawFailure)>,
         out: *mut Summary,
     ) -> i32;
+    fn bf_session_create(engine: *const raw::CvmEngine) -> *mut c_void;
+    fn bf_session_destroy(session: *mut c_void);
+    fn bf_session_run(
+        session: *mut c_void,
+        host: *const Host,
+        block: *const Block,
+        old: *const Felt,
+        config: *const Config,
+        inputs: *const Input,
+        n: usize,
+        workers: usize,
+        stats: *mut ParallelStats,
+        revert: Option<unsafe extern "C" fn(Context, usize, *const RawFailure)>,
+        out: *mut Summary,
+    ) -> i32;
 }
 
 struct Stage<'p, 'a> {
@@ -729,7 +744,8 @@ pub fn run<'a>(
     config: &Config,
     txs: &[Transaction<'_>],
 ) -> Result<Candidate, Error> {
-    execute::<false>(engine, parent, block, old, config, txs, 1).map(|r| r.candidate)
+    execute::<false>(Backend::Fresh(engine), parent, block, old, config, txs, 1)
+        .map(|r| r.candidate)
 }
 
 /// Like [`run`], including owned diagnostic text for reverted receipts.
@@ -741,7 +757,7 @@ pub fn run_with_reverts<'a>(
     config: &Config,
     txs: &[Transaction<'_>],
 ) -> Result<CandidateReport, Error> {
-    execute::<true>(engine, parent, block, old, config, txs, 1)
+    execute::<true>(Backend::Fresh(engine), parent, block, old, config, txs, 1)
 }
 
 #[derive(Clone, Copy, Default, Debug)]
@@ -764,8 +780,16 @@ pub fn run_parallel<'a>(
     txs: &[Transaction<'_>],
     workers: usize,
 ) -> Result<(Candidate, ParallelStats), Error> {
-    execute::<false>(engine, parent, block, old, config, txs, workers)
-        .map(|r| (r.candidate, r.stats))
+    execute::<false>(
+        Backend::Fresh(engine),
+        parent,
+        block,
+        old,
+        config,
+        txs,
+        workers,
+    )
+    .map(|r| (r.candidate, r.stats))
 }
 
 /// Like [`run_parallel`], including diagnostics from ordered attempts only.
@@ -778,11 +802,70 @@ pub fn run_parallel_with_reverts<'a>(
     txs: &[Transaction<'_>],
     workers: usize,
 ) -> Result<CandidateReport, Error> {
-    execute::<true>(engine, parent, block, old, config, txs, workers)
+    execute::<true>(
+        Backend::Fresh(engine),
+        parent,
+        block,
+        old,
+        config,
+        txs,
+        workers,
+    )
+}
+
+/// Reuse Cairo VM allocations across candidates without retaining any parent
+/// state. Calling run requires exclusive access. Drop to release all workers.
+pub struct Session<'e> {
+    engine: &'e Engine,
+    raw: ptr::NonNull<c_void>,
+}
+
+impl<'e> Session<'e> {
+    pub fn new(engine: &'e Engine) -> Option<Self> {
+        // SAFETY: The returned session cannot outlive its immutable engine.
+        let raw = ptr::NonNull::new(unsafe { bf_session_create(engine.pointer()) })?;
+        Some(Self { engine, raw })
+    }
+
+    pub fn engine(&self) -> &'e Engine {
+        self.engine
+    }
+
+    pub fn run<'a>(
+        &mut self,
+        parent: &(dyn Parent<'a> + Sync),
+        block: &Block,
+        old: Option<Felt>,
+        config: &Config,
+        txs: &[Transaction<'_>],
+        workers: usize,
+    ) -> Result<CandidateReport, Error> {
+        execute::<true>(
+            Backend::Warm(self),
+            parent,
+            block,
+            old,
+            config,
+            txs,
+            workers,
+        )
+    }
+}
+
+impl Drop for Session<'_> {
+    fn drop(&mut self) {
+        // SAFETY: The owner is unique. All calls are synchronous.
+        unsafe { bf_session_destroy(self.raw.as_ptr()) }
+    }
+}
+
+enum Backend<'a, 'e> {
+    Fresh(&'e Engine),
+    Warm(&'a mut Session<'e>),
 }
 
 fn execute<'a, const CAPTURE: bool>(
-    engine: &Engine,
+    backend: Backend<'_, '_>,
     parent: &dyn Parent<'a>,
     block: &Block,
     old: Option<Felt>,
@@ -813,19 +896,34 @@ fn execute<'a, const CAPTURE: bool>(
     let rc = unsafe {
         // C serializes every callback, joins all workers before returning,
         // and invokes a non-Sync Parent only on the caller (workers == 1).
-        bf_run_parallel_with_reverts(
-            engine.pointer(),
-            &host,
-            block,
-            old.as_ref().map_or(ptr::null(), ptr::from_ref),
-            config,
-            inputs.as_ptr(),
-            inputs.len(),
-            workers,
-            &mut stats,
-            if CAPTURE { Some(revert) } else { None },
-            &mut summary,
-        )
+        match backend {
+            Backend::Fresh(engine) => bf_run_parallel_with_reverts(
+                engine.pointer(),
+                &host,
+                block,
+                old.as_ref().map_or(ptr::null(), ptr::from_ref),
+                config,
+                inputs.as_ptr(),
+                inputs.len(),
+                workers,
+                &mut stats,
+                if CAPTURE { Some(revert) } else { None },
+                &mut summary,
+            ),
+            Backend::Warm(session) => bf_session_run(
+                session.raw.as_ptr(),
+                &host,
+                block,
+                old.as_ref().map_or(ptr::null(), ptr::from_ref),
+                config,
+                inputs.as_ptr(),
+                inputs.len(),
+                workers,
+                &mut stats,
+                if CAPTURE { Some(revert) } else { None },
+                &mut summary,
+            ),
+        }
     };
     if rc != 0 || stage.failed {
         return Err(Error {

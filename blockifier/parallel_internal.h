@@ -1,6 +1,17 @@
 #ifndef BF_PARALLEL_INTERNAL_H
 #define BF_PARALLEL_INTERNAL_H
-#include "candidate.h"
+#include "parallel.h"
+#include "execute_internal.h"
+
+typedef struct {
+    BfParallelStats *stats;
+    BfRevertSink revert;
+    BfScratch *scratch;
+} BfRunOptions;
+
+BfStatus bf_serial(void *ctx, const CvmEngine *engine, const BfHost *host,
+                   const BfBlock *block, const BfLimits *limits, BfState *state,
+                   const BfInput *inputs, size_t count, size_t *index, BfWeight *totals);
 
 /* Only for private transaction overlays on one pinned snapshot. Callers
  * serialize access to the parent. Validation never touches a parent leaf. */

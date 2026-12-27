@@ -6,10 +6,13 @@
 #include "parallel_internal.h"
 #include "execute_internal.h"
 
-typedef struct {
-    BfParallelStats *stats;
-    BfRevertSink revert;
-} Options;
+#include <stdlib.h>
+
+struct BfSession {
+    const CvmEngine *engine;
+    BfScratch scratch[BF_MAX_WORKERS];
+    int busy;
+};
 
 typedef struct Worker Worker;
 typedef struct {
@@ -170,7 +173,7 @@ static BfStatus parallel(void *ctx, const CvmEngine *engine, const BfHost *host,
                          const BfBlock *block, const BfLimits *limits, BfState *state,
                          const BfInput *inputs, size_t count, size_t *index, BfWeight *totals)
 {
-    Options *options = ctx;
+    BfRunOptions *options = ctx;
     BfParallelStats *stats = options->stats;
     Pool pool;
     Worker slots[BF_MAX_WORKERS];
@@ -193,9 +196,10 @@ static BfStatus parallel(void *ctx, const CvmEngine *engine, const BfHost *host,
         w->pool = &pool;
         w->index = i;
         w->state = bf_state_create(read_parent,&pool);
-        w->exec = bf_create(BF_ABI_VERSION,engine,w->state,resolve,&pool,block,limits);
+        w->exec = bf_create_cached(BF_ABI_VERSION,engine,w->state,resolve,&pool,block,limits,
+                                    options->scratch ? options->scratch+i : NULL);
         if (!w->exec) goto done;
-        w->exec->grow = engine;
+        if (!options->scratch) w->exec->grow = engine;
         w->exec->turn = w;
     }
     if (!bf_state_begin(state) || !bf_bouncer_begin(limits->bouncer)) goto done;
@@ -244,13 +248,14 @@ BfStatus bf_run_parallel(const CvmEngine *engine, const BfHost *h,
                                         workers,stats,NULL,out);
 }
 
-BfStatus bf_run_parallel_with_reverts(const CvmEngine *engine, const BfHost *host,
-                                      const BfBlock *block, const Felt *old_hash,
-                                      const BfBouncerConfig *config,
-                                      const BfInput *inputs, size_t count, size_t workers,
-                                      BfParallelStats *stats, BfRevertSink revert, BfSummary *out)
+static BfStatus dispatch(const CvmEngine *engine, const BfHost *host,
+                         const BfBlock *block, const Felt *old_hash,
+                         const BfBouncerConfig *config,
+                         const BfInput *inputs, size_t count, size_t workers,
+                         BfParallelStats *stats, BfRevertSink revert, BfSummary *out,
+                         BfScratch *scratch)
 {
-    Options options;
+    BfRunOptions options;
     BfParallelStats local;
     size_t i;
     if (!stats) stats = &local;
@@ -267,10 +272,50 @@ BfStatus bf_run_parallel_with_reverts(const CvmEngine *engine, const BfHost *hos
         if (i == count) workers = 1;
     }
     stats->workers = workers ? workers : 1;
-    if (workers <= 1)
-        return bf_run_candidate_with_reverts(engine,host,block,old_hash,config,inputs,count,
-                                             revert,out);
     options.stats = stats;
     options.revert = revert;
-    return bf_run_block(engine,host,block,old_hash,config,inputs,count,out,parallel,&options);
+    options.scratch = scratch;
+    return bf_run_block(engine,host,block,old_hash,config,inputs,count,out,
+                        workers <= 1 ? bf_serial : parallel,&options);
+}
+
+BfStatus bf_run_parallel_with_reverts(const CvmEngine *engine, const BfHost *host,
+                                      const BfBlock *block, const Felt *old_hash,
+                                      const BfBouncerConfig *config,
+                                      const BfInput *inputs, size_t count, size_t workers,
+                                      BfParallelStats *stats, BfRevertSink revert, BfSummary *out)
+{
+    return dispatch(engine,host,block,old_hash,config,inputs,count,workers,stats,revert,out,NULL);
+}
+
+BfSession *bf_session_create(const CvmEngine *engine)
+{
+    BfSession *s;
+    if (!engine) return NULL;
+    s = calloc(1,sizeof *s);
+    if (s) s->engine = engine;
+    return s;
+}
+
+void bf_session_destroy(BfSession *s)
+{
+    size_t i;
+    if (!s) return;
+    for (i = 0; i < BF_MAX_WORKERS; ++i) cvm_worker_destroy(s->scratch[i].worker);
+    free(s);
+}
+
+BfStatus bf_session_run(BfSession *s, const BfHost *host,
+                        const BfBlock *block, const Felt *old_hash,
+                        const BfBouncerConfig *config,
+                        const BfInput *inputs, size_t count, size_t workers,
+                        BfParallelStats *stats, BfRevertSink revert, BfSummary *out)
+{
+    BfStatus status;
+    if (!s || s->busy) return BF_INVALID;
+    s->busy = 1;
+    status = dispatch(s->engine,host,block,old_hash,config,inputs,count,workers,
+                      stats,revert,out,s->scratch);
+    s->busy = 0;
+    return status;
 }

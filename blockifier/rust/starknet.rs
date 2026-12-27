@@ -187,7 +187,7 @@ pub fn execute_verified_parallel<'a>(
 
 /// As above, preserving the complete ordered revert diagnostics for receipts.
 pub fn execute_verified_report<'a>(
-    engine: &Engine,
+    session: &mut bf::Session<'_>,
     parent: &(dyn Parent<'a> + Sync),
     block: &Block,
     old: Option<Field>,
@@ -196,16 +196,9 @@ pub fn execute_verified_report<'a>(
     workers: usize,
 ) -> Result<bf::CandidateReport, Error> {
     let (candidate, (stats, reverts)) = verified(payload, |inputs| {
-        bf::run_parallel_with_reverts(
-            engine,
-            parent,
-            block,
-            old.map(felt),
-            config,
-            inputs,
-            workers,
-        )
-        .map(|r| (r.candidate, (r.stats, r.reverts)))
+        session
+            .run(parent, block, old.map(felt), config, inputs, workers)
+            .map(|r| (r.candidate, (r.stats, r.reverts)))
     })?;
     Ok(bf::CandidateReport {
         candidate,

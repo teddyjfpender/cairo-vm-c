@@ -44,16 +44,18 @@ done:
     return status;
 }
 
-static BfStatus serial(void *ctx, const CvmEngine *engine, const BfHost *h,
+BfStatus bf_serial(void *ctx, const CvmEngine *engine, const BfHost *h,
                        const BfBlock *block, const BfLimits *limits, BfState *state,
                        const BfInput *inputs, size_t count, size_t *index, BfWeight *totals)
 {
     BfExecutor *exec;
     BfStatus status;
-    BfRevertSink revert = *(BfRevertSink *)ctx;
-    exec = bf_create(BF_ABI_VERSION,engine,state,h->resolve,h->context,block,limits);
+    BfRunOptions *options = ctx;
+    BfRevertSink revert = options->revert;
+    exec = bf_create_cached(BF_ABI_VERSION,engine,state,h->resolve,h->context,block,
+                            limits,options->scratch);
     if (!exec) return BF_LOCAL;
-    exec->grow = engine;
+    if (!options->scratch) exec->grow = engine;
     status = bf_candidate_with_reverts(exec,inputs,count,h->receipt,revert,h->context,index);
     *totals = bf_weight(exec);
     bf_destroy(exec);
@@ -74,5 +76,9 @@ BfStatus bf_run_candidate_with_reverts(const CvmEngine *engine, const BfHost *ho
                                        const BfInput *inputs, size_t count,
                                        BfRevertSink revert, BfSummary *out)
 {
-    return bf_run_block(engine,host,block,old_hash,config,inputs,count,out,serial,&revert);
+    BfRunOptions options;
+    options.stats = NULL;
+    options.revert = revert;
+    options.scratch = NULL;
+    return bf_run_block(engine,host,block,old_hash,config,inputs,count,out,bf_serial,&options);
 }

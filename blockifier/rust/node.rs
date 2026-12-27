@@ -110,6 +110,7 @@ impl<'a> Registry<'a> {
     /// hash of each account envelope. On error discard the entire candidate.
     pub fn execute<R: StateReader + Sync>(
         &self,
+        session: &mut bf::Session<'_>,
         reader: R,
         ctx: &BlockContext,
         old: Option<&BlockHashAndNumber>,
@@ -118,7 +119,10 @@ impl<'a> Registry<'a> {
     ) -> Result<Output, Error> {
         let info = ctx.block_info();
         let chain = ctx.chain_info();
-        if chain.is_l3 || info.block_number.0.checked_sub(10) != old.map(|o| o.number.0) {
+        if !std::ptr::eq(session.engine(), self.engine)
+            || chain.is_l3
+            || info.block_number.0.checked_sub(10) != old.map(|o| o.number.0)
+        {
             return Err(Error::UnsupportedBlock);
         }
         let standard =
@@ -189,7 +193,7 @@ impl<'a> Registry<'a> {
         };
         let cfg = config(&ctx.bouncer_config);
         let report = starknet::execute_verified_report(
-            self.engine,
+            session,
             &parent,
             &b,
             old.map(|o| o.hash.0),
