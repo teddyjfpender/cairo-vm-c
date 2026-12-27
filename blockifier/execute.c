@@ -1,6 +1,7 @@
 #include "execute_internal.h"
 #include "fee_internal.h"
 #include <stdlib.h>
+#include <stddef.h>
 
 #define EXECUTE_GAS 1110000000UL
 #define VALIDATE_GAS 100000000UL
@@ -33,11 +34,16 @@ void bf_limits(BfLimits *l)
 void bf_destroy(BfExecutor *e)
 {
     if (!e) return;
-    if (e->scratch) {
-        e->scratch->worker = e->worker;
-        e->scratch->expanded = e->grow == NULL;
-    } else cvm_worker_destroy(e->worker);
     bf_curves_free(&e->curves);
+    if (e->scratch) {
+        /* Return only fully constructed executors. Drop the borrowed
+         * context, receipt lengths, diagnostics, counters and turn hook.
+         * No live data in the append-only arrays remains addressable. */
+        e->scratch->idle = e;
+        memset(e,0,offsetof(BfExecutor,validate));
+        return;
+    }
+    cvm_worker_destroy(e->worker);
     free(e->events);
     free(e->messages);
     free(e->calls);
@@ -66,7 +72,19 @@ BfExecutor *bf_create_cached(unsigned long abi, const CvmEngine *engine, BfState
         cvm_limits_fault(&l->vm) || l->events > 3000 || !felt_valid(&b->chain_id) || b->sequencer.limb[3] >> 59 ||
         b->strk.limb[3] >> 59 || b->eth.limb[3] >> 59 || (b->blob != 0 && b->blob != 1))
         return NULL;
-    e = calloc(1,sizeof *e);
+    e = scratch ? scratch->idle : NULL;
+    if (e) {
+        scratch->idle = NULL;
+        /* Sessions use the candidate profile. If a future profile changes
+         * any reservation, do not borrow an undersized arena or worker. */
+        if (e->cache.engine != engine || e->call_cap != l->calls ||
+            e->event_cap != l->events || e->message_cap != l->messages ||
+            e->word_cap != l->words || memcmp(&e->reserved,&l->vm,sizeof l->vm)) {
+            bf_destroy(e);
+            e = NULL;
+        }
+    }
+    if (!e) e = calloc(1,sizeof *e);
     if (!e) return NULL;
     e->block = *b;
     e->cache.engine = engine;
@@ -75,6 +93,11 @@ BfExecutor *bf_create_cached(unsigned long abi, const CvmEngine *engine, BfState
     e->state = state;
     e->resolve = resolve;
     e->ctx = ctx;
+    if (e->worker) {
+        e->scratch = scratch;
+        e->rules.max_depth = l->depth;
+        return e;
+    }
     bf_rules(e);
     /* These append-only arrays are fully assigned before their counts
      * become observable. Avoid clearing the maximum block reservation on
@@ -84,13 +107,8 @@ BfExecutor *bf_create_cached(unsigned long abi, const CvmEngine *engine, BfState
     e->messages = malloc(l->messages*sizeof *e->messages);
     e->arena = malloc(l->words*sizeof *e->arena);
     e->visited = malloc(l->words*sizeof *e->visited);
-    if (scratch) {
-        e->worker = scratch->worker;
-        scratch->worker = NULL;
-        e->scratch = scratch;
-        if (!scratch->expanded) e->grow = engine;
-    }
-    if ((!e->worker && cvm_worker_create(engine,&e->limits.vm,&e->worker)) || !e->calls || (l->events && !e->events) || !e->arena ||
+    if (cvm_worker_create(engine,&e->limits.vm,&e->worker) ||
+        !e->calls || (l->events && !e->events) || !e->arena ||
         (l->messages && !e->messages) || !e->visited ||
         !bf_selector(&e->validate,"__validate__") ||
         !bf_selector(&e->validate_deploy,"__validate_deploy__") ||
@@ -100,6 +118,15 @@ BfExecutor *bf_create_cached(unsigned long abi, const CvmEngine *engine, BfState
         !bf_selector(&e->constructor,"constructor")) {
         bf_destroy(e);
         return NULL;
+    }
+    if (scratch) {
+        e->scratch = scratch;
+        e->grow = engine;
+        e->reserved = l->vm;
+        e->call_cap = l->calls;
+        e->event_cap = l->events;
+        e->message_cap = l->messages;
+        e->word_cap = l->words;
     }
     return e;
 }

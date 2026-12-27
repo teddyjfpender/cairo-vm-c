@@ -24,8 +24,10 @@ once per candidate. Destroy it before its engine. The Rust equivalent is
 and cannot execute concurrent candidates. It retains one VM workspace per
 worker index reached, including the largest call depths, scratch buffers
 and fixed pure hash caches. Budget memory using the peak worker count.
-A fresh overlay, bouncer and transaction executor are built for every
-block, including the block following a rejected candidate. No parent or
+Each slot reuses its receipt arenas, selectors and fixed-size hash tables.
+An idle slot holds no active receipt, callback, admission or transaction
+counters. The overlay and bouncer are fresh for every block, including the
+block following a rejected candidate. No parent or
 class lookup is answered from a prior block's state. The VM handles
 each new request with the same reset as within a block.
 

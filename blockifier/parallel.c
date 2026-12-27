@@ -301,7 +301,7 @@ void bf_session_destroy(BfSession *s)
 {
     size_t i;
     if (!s) return;
-    for (i = 0; i < BF_MAX_WORKERS; ++i) cvm_worker_destroy(s->scratch[i].worker);
+    for (i = 0; i < BF_MAX_WORKERS; ++i) bf_destroy(s->scratch[i].idle);
     free(s);
 }
 
