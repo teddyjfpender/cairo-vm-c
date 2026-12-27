@@ -113,6 +113,36 @@ static void backing_and_boundaries(void)
     bf_state_destroy(NULL);
 }
 
+static void hydration_retry(void)
+{
+    Backend b;
+    BfState *s;
+    Felt other = one, key = zero, value;
+    int i;
+    other.limb[3] = 1;
+    memset(&b, 0, sizeof b);
+    s = b.s = bf_state_create(reader, &b);
+    assert(s);
+    assert(bf_state_seed(s, BF_NONCE, &one, NULL, &two));
+    assert(bf_state_seed(s, BF_CLASS_HASH, &other, NULL, &two));
+    for (i = 0; i < 22; ++i) {
+        key.limb[0] = (unsigned long)i;
+        assert(bf_state_get(s, BF_STORAGE, i == 21 ? &other : &one, &key, &value));
+    }
+    /* Grow while filling metadata, fail before export, then retry.
+     * Distinct high limbs must not share a hydration decision. */
+    b.fail = 1;
+    assert(!bf_state_os_reads(s, visit_leaf, &b) && b.calls == 23);
+    for (i = 0; i < 5; ++i) assert(!b.visits[i]);
+    b.fail = 0;
+    for (i = 1; i <= 2; ++i) {
+        assert(bf_state_os_reads(s, visit_leaf, &b) && b.calls == 25);
+        assert(b.visits[BF_STORAGE] == 22*i);
+        assert(b.visits[BF_NONCE] == 2*i && b.visits[BF_CLASS_HASH] == 2*i);
+    }
+    bf_state_destroy(s);
+}
+
 static void fee_changes(void)
 {
     BfState *s = bf_state_create(NULL, NULL);
@@ -362,6 +392,7 @@ int main(void)
 {
     aliases_and_system();
     backing_and_boundaries();
+    hydration_retry();
     fee_changes();
     phase_fees();
     model();

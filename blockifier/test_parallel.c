@@ -608,6 +608,50 @@ static int tally(void *ctx, BfSpace space, const Felt *a, const Felt *key,
     return 1;
 }
 
+static int ordered_leaf(void *ctx, BfSpace space, const Felt *a, const Felt *key,
+                        const Felt *before, const Felt *after)
+{
+    size_t *n = ctx;
+    Felt zero = number(0), address = number(33);
+    CHECK(space == BF_STORAGE && same(a,&address) && same(before,&zero));
+    CHECK(key && key->limb[0] == (same(after,&zero) ? *n : 1023-2*(*n)));
+    CHECK(same(after,&zero) || same(after,&address));
+    ++*n;
+    return 1;
+}
+
+/* Publish through repeated table growth. The witness is in read order,
+ * the journal is in write order, and only writes are rolled back. */
+static void publish_growth(void)
+{
+    BfState *p = bf_state_create(empty,NULL), *s = bf_state_create(sample,p);
+    Felt a = number(33), key, before, zero = number(0);
+    size_t i, n = 0;
+    CHECK(p && s && bf_state_begin(p) && bf_state_begin(s));
+    for (i = 0; i < 1024; ++i) {
+        key = number(i);
+        CHECK(bf_state_get(s,BF_STORAGE,&a,&key,&before) && same(&before,&zero));
+    }
+    for (i = 1024; i; i -= 2) {
+        key = number(i-1);
+        CHECK(bf_state_set(s,BF_STORAGE,&a,&key,&a));
+    }
+    CHECK(bf_state_commit(s) && bf_overlay_publish(p,s));
+    CHECK(bf_state_reads(p,ordered_leaf,&n) && n == 1024);
+    n = 0;
+    CHECK(bf_state_diff(p,1,ordered_leaf,&n) && n == 512);
+    CHECK(bf_state_rollback(p));
+    n = 0;
+    CHECK(bf_state_diff(p,0,tally,&n) && !n);
+    CHECK(bf_state_reads(p,ordered_leaf,&n) && n == 1024);
+    for (i = 0; i < 1024; ++i) {
+        key = number(i);
+        CHECK(bf_state_get(p,BF_STORAGE,&a,&key,&before) && same(&before,&zero));
+    }
+    bf_state_destroy(s);
+    bf_state_destroy(p);
+}
+
 /* A rejected overlay must not contribute even a single read to the OS.
  * Exercise both the bulk and sparse table resets after many resizes. */
 static void isolated(void)
@@ -811,6 +855,7 @@ static void reuse(World *w)
 int main(int argc, char **argv)
 {
     World w;
+    publish_growth();
     isolated();
     schedules();
     setup(&w);
