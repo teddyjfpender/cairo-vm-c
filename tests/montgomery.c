@@ -92,6 +92,9 @@ int check_linear(Fe out[3], const Fe *a, const Fe *b, const Fe *t)
 
     out[0] = *a;
     fe_add(out,out,b);
+    x = *b;
+    fe_add(&x,a,&x);
+    if (!same_limbs(&x,out)) return -1;
     out[1] = *b;
     fe_sub(out+1,a,out+1,5);
     x = *a;
