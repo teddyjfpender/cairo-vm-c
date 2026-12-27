@@ -547,6 +547,24 @@ typedef struct {
     Felt value;
 } CvmFailure;
 
+/* Extra detail for selected instruction and syscall failures. Borrowed
+ * until the next request. A NULL result means no additional evidence.
+ * Only program and execution pointers use stable reference coordinates.
+ * A pointer uses offset in limb 0 and zeroes in the remaining limbs. */
+typedef enum {
+    CVM_FAULT_NONE, CVM_FAULT_ASSERT, CVM_FAULT_RETURN_PC, CVM_FAULT_RETURN_FP,
+    CVM_FAULT_OP0, CVM_FAULT_OP1, CVM_FAULT_DST, CVM_FAULT_DEREF,
+    CVM_FAULT_NOT_PTR, CVM_FAULT_IMMEDIATE, CVM_FAULT_MUL, CVM_FAULT_JUMP,
+    CVM_FAULT_DOMAIN, CVM_FAULT_KEY, CVM_FAULT_DEPLOY, CVM_FAULT_PARITY,
+    CVM_FAULT_GAS, CVM_FAULT_BLOCK
+} CvmFaultKind;
+typedef struct {
+    CvmFaultKind kind;
+    Felt value[2];
+    int segment[2];             /* -1 for a felt, 0 or 1 for a pointer */
+} CvmFault;
+const CvmFault *cvm_worker_fault(const CvmWorker *worker);
+
 /* Lent by the worker until its next call or its destruction. After
  * CVM_RETURNED and CVM_PANICKED everything but failure is set. CVM_ENDED
  * gives status, failure, calls and the access log (all undone, apply = 0).

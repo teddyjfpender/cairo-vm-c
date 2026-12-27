@@ -2,6 +2,7 @@
  * cell, and what the receipt counts. Packets, prices and answers here come
  * from the protocol's definition and from published hash vectors. */
 #include "contract.h"
+#include "revert_text.h"
 #include "starknet_0_14_4.h"
 #include "worker.h"
 
@@ -228,6 +229,43 @@ static void fill_arguments(void)
     for (i = 0; i < 16; ++i) arguments[SMALL+i] = num(i);
 }
 
+/* Test the decoded request, not just a fabricated error record. A
+ * pointer in place of an out-of-domain felt cannot use its diagnostic. */
+static void packet_error(const World *w)
+{
+    const CvmFault *fault = cvm_worker_fault(w->worker);
+    const char *expected;
+    char diagnostic[2048];
+    size_t n, size;
+    if (!fault) {
+        if (same(&w->r.failure.syscall,text("SendMessageToL1")) &&
+            w->r.failure.cell == 2 && same(&w->r.failure.value,num(0)))
+            assert(!revert_text(diagnostic,sizeof diagnostic,w->worker,&w->call,&w->r,1));
+        return;
+    }
+    switch (fault->kind) {
+    case CVM_FAULT_DOMAIN:
+        expected = w->r.failure.value.limb[1] ? "Invalid address domain: 18446744073709551616." :
+                   "Invalid address domain: 2.";
+        break;
+    case CVM_FAULT_KEY:
+        expected = "Out of range [0x0, 0x800000000000000000000000000000000000000000000000000000000000000).";
+        break;
+    case CVM_FAULT_PARITY:
+        expected = w->r.failure.value.limb[1] ?
+                   "Invalid syscall input: 0x10000000000000000; Invalid y parity" :
+                   "Invalid syscall input: 0x2; Invalid y parity";
+        break;
+    case CVM_FAULT_BLOCK:
+        expected = "Invalid syscall input: 0x10000000000000000; Block number must fit within 64 bits.";
+        break;
+    default: assert(0); return;
+    }
+    n = strlen(expected);
+    size = revert_text(diagnostic,sizeof diagnostic,w->worker,&w->call,&w->r,1);
+    assert(size >= n && !strcmp(diagnostic+size-n,expected));
+}
+
 /* Another prime for each price: a price that src/ knew by itself would show. */
 static const CvmPrice prime_syscalls[] = {
     {20011,0}, {20021,307}, {20023,0}, {20029,0}, {20047,0},
@@ -329,6 +367,7 @@ static void every_syscall(int prime)
             run(&w,0,num(k));
             if (w.r.status != CVM_ENDED) fprintf(stderr,"%s, wrong cell %lu\n",c->name,k-3);
             assert(is(&w,CVM_ENDED,CVM_WHY_ARGUMENT));
+            packet_error(&w);
             /* The revert fee counts up to the last syscall that was paid. */
             paid = late[k] ? before+price : points ? before : 0;
             assert(w.r.failure.gas_left == w.call.gas-paid);

@@ -66,6 +66,7 @@ struct CvmWorker {
     const CvmCallbacks *host;
     CvmStatus status;           /* CVM_RETURNED until something stops it */
     CvmFailure failure;
+    CvmFault fault;
     CvmWord gas_left;           /* basis for the revert fee */
     CvmWord spent, spent_by_steps;
     CvmWord drawn;              /* random points handed out */
