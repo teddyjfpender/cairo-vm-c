@@ -503,6 +503,7 @@ static size_t table_worker_failures(void)
 }
 #endif
 
+#ifndef FAIL_HEAP
 /* The hashes for callers. The values come from outside: hash(0,0) of Starknet,
  * the permutation of (0,0,0) of Hades and the one of zeros of Keccak. */
 static void hashes(void)
@@ -542,6 +543,7 @@ static void hashes(void)
     assert(lanes[0] == 0xf1258f7940e1dde7UL && lanes[1] == 0x84d5ccf933c0478aUL &&
            lanes[24] == 0xeaf1ff7b5ceca249UL);
 }
+#endif
 
 int main(void)
 {
