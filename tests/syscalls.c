@@ -142,18 +142,30 @@ static int see(void *world, const CvmWitness *s)
     return CVM_HOST_OK;
 }
 
+/* The felt that a wrong cell holds, zero if it is a pointer. */
+static Felt wrong_felt(char wrong)
+{
+    Felt x = {{0,0,0,0}};
+    switch (wrong) {
+    case 'f': x.limb[0] = 7; break;
+    case '2': x.limb[0] = 2; break;
+    case 'w': x.limb[1] = 1; break;
+    case 'h': x.limb[2] = 1; break;
+    case 'l':
+    case 'a': x.limb[3] = 1UL << 59; break;
+    }
+    return x;
+}
+
 static void put_cell(const Cell *c, char wrong)
 {
     Felt x = {{0,0,0,0}};
     x.limb[0] = c->value;
     switch (wrong) {
     case 'p': arg(&script,0); return;
-    case 'f': word(&script,7); return;
-    case '2': word(&script,2); return;
-    case 'w': x.limb[0] = 0; x.limb[1] = 1; put(&script,x); return;
-    case 'h': x.limb[0] = 0; x.limb[2] = 1; put(&script,x); return;
-    case 'l':
-    case 'a': x.limb[0] = 0; x.limb[3] = 1UL << 59; put(&script,x); return;
+    case 'f': case '2': case 'w': case 'h': case 'l': case 'a':
+        put(&script,wrong_felt(wrong));
+        return;
     case 'o':                   /* the point after the last one */
         load_from(&script,c->value);
         op(&script,0x482680017fff8000UL);
@@ -234,7 +246,8 @@ static void every_syscall(int prime)
     const char *p;
     size_t i, j, k, at, refused, points;
     CvmWord paid;
-    int late[64], used[CVM_SYS_COUNT] = {0}, new_point;
+    Felt value[64];
+    int late[64], place_of[64], used[CVM_SYS_COUNT] = {0}, new_point;
     open_world(&w,NULL);
     w.call.args = arguments;
     w.call.count = ARGUMENTS;
@@ -260,6 +273,11 @@ static void every_syscall(int prime)
         for (j = 0; j < c->size; ++j)
             for (p = c->cells[j].wrong; *p; ++p) {
                 late[selector] = *p == 'l' || *p == 'o';
+                /* The end of a span is wrong only together with its start. */
+                place_of[selector] = (int)(j+2);
+                if (c->cells[j].kind == 'p' && j && c->cells[j-1].kind == 'p')
+                    place_of[selector] = -1;
+                value[selector] = wrong_felt(*p);
                 build(c,selector++,j,*p,c->answers);
             }
         place(&w,0,&script);
@@ -314,6 +332,10 @@ static void every_syscall(int prime)
             paid = late[k] ? before+price : points ? before : 0;
             assert(w.r.failure.gas_left == w.call.gas-paid);
             assert(same(&w.r.failure.syscall,text(c->name)));
+            if (place_of[k] > 0)
+                assert(w.r.failure.cell == (CvmWord)place_of[k] &&
+                       same(&w.r.failure.value,value[k]));
+            assert(!w.r.failure.refused.kind);
         }
         cvm_class_destroy(w.classes[0]);
         w.classes[0] = NULL;
@@ -365,6 +387,20 @@ static int hear(void *world, const CvmWitness *s)
     return CVM_HOST_OK;
 }
 
+/* Does the failure name this cell of the request, and this value? */
+static int at_fault(const World *w, CvmWord cell, Felt value)
+{
+    return is(w,CVM_ENDED,CVM_WHY_ARGUMENT) && w->r.failure.cell == cell &&
+        same(&w->r.failure.value,value);
+}
+
+/* Is this limit named, and the number that was too high? */
+static int too_many(const World *w, const char *rule, CvmWord n)
+{
+    return is(w,CVM_ENDED,CVM_WHY_EVENT) && !strcmp(w->r.failure.field,rule) &&
+        same(&w->r.failure.value,num(n));
+}
+
 /* Rules that are about more than one cell. */
 static void rules(void)
 {
@@ -379,6 +415,8 @@ static void rules(void)
     static const Cell felts[] = {{'f',9,""}, FELT(5), FELT(5)};
     static const Cell keys51[] = {FROM(0), FROM(51), FROM(0), FROM(0)};
     static const Cell keys50[] = {FROM(0), FROM(50), FROM(0), FROM(0)};
+    static const Cell data60[] = {FROM(0), FROM(0), FROM(0), FROM(60)};
+    static const Cell big_word[] = {FROM(SHA_STATE), FROM(WIDE_BLOCK)};
     World w;
     CvmPrice prices[CVM_SYS_COUNT];
     CvmRules mine;
@@ -419,10 +457,21 @@ static void rules(void)
     assert(is(&w,CVM_ENDED,CVM_WHY_VALIDATE));
     w.call.mode = CVM_EXECUTE;
 
+    /* A wrong element is named by its value and the start of its span. */
+    single("Keccak",half_block,2,2);
+    replace(&w);
+    arguments[KECCAK+7] = wrong_felt('w');
+    run(&w,0,num(1));
+    assert(at_fault(&w,2,wrong_felt('w')));
+    arguments[KECCAK+7] = num(0);
+    single("Sha256ProcessBlock",big_word,2,1);
+    replace(&w);
+    run(&w,0,num(1));
+    assert(at_fault(&w,3,num(0x6162638000000000UL)));
     single("Sha256ProcessBlock",past_block,2,1);
     replace(&w);
     run(&w,0,num(1));
-    assert(is(&w,CVM_ENDED,CVM_WHY_ARGUMENT));
+    assert(at_fault(&w,3,num(0)));
     /* 0x61626380 fits 32 bits, the padded word of SHA-512 does not. */
     single("Sha512ProcessBlock",wide_word,2,1);
     replace(&w);
@@ -431,11 +480,11 @@ static void rules(void)
     single("SendMessageToL1",backwards,3,0);
     replace(&w);
     run(&w,0,num(1));
-    assert(is(&w,CVM_ENDED,CVM_WHY_ARGUMENT));
+    assert(at_fault(&w,3,num(0)));
     single("SendMessageToL1",unequal,3,0);
     replace(&w);
     run(&w,0,num(1));
-    assert(is(&w,CVM_ENDED,CVM_WHY_ARGUMENT));
+    assert(at_fault(&w,3,num(1)));
     single("SendMessageToL1",felts,3,0);
     replace(&w);
     assert(run(&w,0,num(1)) == CVM_RETURNED && w.r.message_count == 1 && !w.r.messages->count);
@@ -443,7 +492,7 @@ static void rules(void)
     single("EmitEvent",keys51,4,0);
     replace(&w);
     run(&w,0,num(1));
-    assert(is(&w,CVM_ENDED,CVM_WHY_EVENT));
+    assert(too_many(&w,"rules.max_event_keys",51));
     single("EmitEvent",keys50,4,0);
     replace(&w);
     assert(run(&w,0,num(1)) == CVM_RETURNED && w.r.events->key_count == 50);
@@ -451,7 +500,30 @@ static void rules(void)
     w.call.rules = &mine;
     mine.max_event_keys = 49;
     run(&w,0,num(1));
-    assert(is(&w,CVM_ENDED,CVM_WHY_EVENT));
+    assert(too_many(&w,"rules.max_event_keys",50));
+    single("EmitEvent",data60,4,0);
+    replace(&w);
+    mine.max_event_data = 60;
+    assert(run(&w,0,num(1)) == CVM_RETURNED);
+    mine.max_event_data = 59;
+    run(&w,0,num(1));
+    assert(too_many(&w,"rules.max_event_data",60));
+    memset(&script,0,sizeof script);
+    entry(&script,CVM_EXTERNAL,num(1));
+    for (i = 0; i < 3; ++i) {
+        ask(&script,"EmitEvent");
+        args(&script,0,0); args(&script,0,0);
+        from = answer(&script,6,0);
+    }
+    leave(&script,0,ARGS,0,0);
+    replace(&w);
+    mine.max_events = 3;
+    assert(run(&w,0,num(1)) == CVM_RETURNED && w.r.event_count == 3);
+    mine.max_events = 2;
+    run(&w,0,num(1));
+    assert(too_many(&w,"rules.max_events",3));
+    single("EmitEvent",keys50,4,0);
+    replace(&w);
     /* A protocol version without the syscall. */
     mine = starknet_0_14_4;
     mine.syscalls = prices;
@@ -493,7 +565,7 @@ static void rules(void)
     leave(&script,0,ARGS,0,0);
     replace(&w);
     run(&w,0,num(1));
-    assert(is(&w,CVM_ENDED,CVM_WHY_ARGUMENT));
+    assert(at_fault(&w,2,num(0)));
     close_world(&w);
 }
 

@@ -3,6 +3,10 @@
 
 #include "felt.h"
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 /* Variable time, for public VM inputs. Output may alias inputs. Return 0
    and leave output untouched for invalid inputs or EC_OP failures. */
 int cvm_pedersen(Felt *out, const Felt in[2]);
@@ -27,5 +31,7 @@ CvmPedersenTable *cvm_pedersen_table_new(void);
 CvmPedersenTable *cvm_pedersen_table_for_prefix(const Felt *left);
 void cvm_pedersen_table_free(CvmPedersenTable *table);
 int cvm_pedersen_fast(Felt *out, const Felt in[2], const CvmPedersenTable *table);
-
+#ifdef __cplusplus
+}
+#endif
 #endif

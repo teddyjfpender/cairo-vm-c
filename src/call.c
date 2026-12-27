@@ -279,7 +279,7 @@ static CvmError show_witness(Frame *f, CvmError err)
 }
 
 /* A call that fails before its first step has one word to say. */
-static CvmError refuse(CvmWorker *w, CvmCall *c, const char *why)
+static CvmError fail_early(CvmWorker *w, CvmCall *c, const char *why)
 {
     Felt *word;
     word = cvm_words(w,1);
@@ -289,6 +289,45 @@ static CvmError refuse(CvmWorker *w, CvmCall *c, const char *why)
     c->result_count = 1;
     c->status = CVM_PANICKED;
     return CVM_OK;
+}
+
+static int is_call(CvmValue x)
+{
+    CvmInsn d;
+    return x.kind == CVM_FELT && !(x.as.f.limb[2] | x.as.f.limb[3]) &&
+        cvm_decode(&d,x.as.f.limb[0],x.as.f.limb[1]) && d.opcode == 1 &&
+        !d.res && (d.pc == 1 || d.pc == 2);
+}
+
+/* Follow the saved frame pointers from the function that runs to the entry
+ * point. Below each frame lie the frame of its caller and the address after the
+ * call instruction, which has one word or two. What compiled code does not do,
+ * such as a call from outside the code, ends the list. */
+static size_t open_functions(const Frame *f, CvmWord *out)
+{
+    const Cvm *vm;
+    CvmValue back, saved;
+    CvmAddr fp, at;
+    size_t n;
+    vm = f->vm;
+    fp.seg = 1;
+    fp.off = vm->r.fp;
+    for (n = 0; n < CVM_FRAMES && fp.off >= 2; ++n) {
+        at = fp;
+        --at.off;
+        back = cvm_read(vm,at);
+        --at.off;
+        saved = cvm_read(vm,at);
+        /* The entry point returns to a segment of its own, not to code. */
+        if (back.kind != CVM_PTR || back.as.p.seg || saved.kind != CVM_PTR ||
+            saved.as.p.seg != 1 || saved.as.p.off == fp.off) break;
+        fp = saved.as.p;
+        at = back.as.p;
+        if (!at.off--) break;
+        if (!is_call(cvm_read(vm,at)) && (!at.off-- || !is_call(cvm_read(vm,at)))) break;
+        out[n] = at.off;
+    }
+    return n;
 }
 
 static CvmError run(Frame *f, const CvmClass *image, const CvmEntry *e, CvmWord gas)
@@ -335,7 +374,11 @@ static CvmError run(Frame *f, const CvmClass *image, const CvmEntry *e, CvmWord 
         w->failure.contract = c->contract;
         if (f->sys >= 0) w->failure.syscall = w->engine->names[f->sys];
     }
-    if (err) c->pc = f->vm->r.pc.off;
+    if (err) {
+        c->pc = f->vm->r.pc.off;
+        c->frames = w->frames[c->depth-1];
+        c->frame_count = open_functions(f,w->frames[c->depth-1]);
+    }
     cvm_clear(f->vm);
     w->point_count = f->first_point;
     return err ? err : late;
@@ -346,6 +389,7 @@ CvmError cvm_invoke(CvmWorker *w, const Frame *parent, const Target *t, size_t *
     const CvmRules *rules;
     const CvmCode *code;
     const CvmEntry *e;
+    Target found;
     CvmWord depth, gas;
     CvmCall *c;
     CvmError err;
@@ -355,17 +399,21 @@ CvmError cvm_invoke(CvmWorker *w, const Frame *parent, const Target *t, size_t *
     rules = w->request->rules;
     depth = parent ? w->calls[parent->call].depth+1 : 1;
     if (t->kind != CVM_CONSTRUCTOR && depth > rules->max_depth)
-        return cvm_stop(w,CVM_WHY_DEPTH,CVM_LIMIT);
+        return cvm_refuse(w,t,CVM_WHY_DEPTH);
     code = t->code;
-    if (!code) TRY(cvm_code_of(w,&t->class_hash,&code));
+    if (!code) TRY(cvm_code_of(w,&t->class_hash,t,&code));
     e = NULL;
     for (i = 0; i < code->image->count && !e; ++i)
         if (code->image->entries[i].kind == t->kind && (t->kind == CVM_CONSTRUCTOR ||
             cvm_same(&code->image->entries[i].selector,&t->selector)))
             e = code->image->entries+i;
     if (t->kind == CVM_CONSTRUCTOR) {
-        if (!e && t->count) return cvm_stop(w,CVM_WHY_CONSTRUCTOR,CVM_HINT);
-        if (e && depth > rules->max_depth) return cvm_stop(w,CVM_WHY_DEPTH,CVM_LIMIT);
+        if (!e && t->count) return cvm_refuse(w,t,CVM_WHY_CONSTRUCTOR);
+        if (e && depth > rules->max_depth) {
+            found = *t;
+            found.selector = constructor;
+            return cvm_refuse(w,&found,CVM_WHY_DEPTH);
+        }
     }
     if (w->call_count == w->limits.calls) return cvm_stop(w,CVM_WHY_LIMIT,CVM_LIMIT);
     m = cvm_state_mark(w);
@@ -403,8 +451,8 @@ CvmError cvm_invoke(CvmWorker *w, const Frame *parent, const Target *t, size_t *
         return c->metering == CVM_BY_STEPS ? cvm_blame(w,"steps",CVM_WHY_NO_STEPS) :
             cvm_blame(w,"gas",CVM_WHY_NO_GAS);
     }
-    if (!e) err = refuse(w,c,"ENTRYPOINT_NOT_FOUND");
-    else if (!charge(&gas,rules->entry)) err = refuse(w,c,"Out of gas");
+    if (!e) err = fail_early(w,c,"ENTRYPOINT_NOT_FOUND");
+    else if (!charge(&gas,rules->entry)) err = fail_early(w,c,"Out of gas");
     else {
         memset(&f,0,sizeof f);
         f.w = w;

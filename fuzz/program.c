@@ -515,6 +515,7 @@ static void arcs(Build *b)
     h.args[2] = buffer(b,y,0);
     low = cell(b,x);
     high = cell(b,y);
+    if (low.kind != CVM_FELT || high.kind != CVM_FELT) return;    /* no room for them */
     if (before(&high.as.f,&low.as.f) && byte(b->in) < 250) {
         larger = h.args[1];
         h.args[1] = h.args[2];

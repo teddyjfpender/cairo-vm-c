@@ -39,8 +39,10 @@ build/test-engine build/test-calls build/test-given: build/test-%: tests/%.c tes
 	$(CC) $(CPPFLAGS) -Iexamples $(CFLAGS) $(WARN) $< $(ENGINE_TEST) -o $@
 build/test-syscalls: tests/syscalls.c bench/contracts/window_meter.c tests/contract.h tests/shown.h examples/starknet_0_14_4.h $(ENGINE_TEST)
 	$(CC) $(CPPFLAGS) -Iexamples -Isrc $(CFLAGS) $(WARN) $< bench/contracts/window_meter.c $(ENGINE_TEST) -o $@
-build/starknet: tests/starknet.c examples/starknet_0_14_4.h build/libcvm.a
-	$(CC) $(CPPFLAGS) -Iexamples $(CFLAGS) $(WARN) $< build/libcvm.a -o $@
+# What a program copies from examples/ to load classes and to write error texts.
+COPIED = examples/read_class.c examples/revert_text.c
+build/starknet: tests/starknet.c $(COPIED) $(COPIED:.c=.h) examples/starknet_0_14_4.h build/libcvm.a
+	$(CC) $(CPPFLAGS) -Iexamples $(CFLAGS) $(WARN) $< $(COPIED) build/libcvm.a -o $@
 check-c: $(TESTS)
 	@set -e; for t in $(TESTS); do echo "$$t"; ./$$t; done
 check: export FIELD_FLAGS = $(CFLAGS)
@@ -110,9 +112,17 @@ build/example: examples/basic.c build/libcvm.a
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARN) $^ -o $@
 build/echo: examples/echo.c examples/starknet_0_14_4.h build/libcvm.a
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARN) $< build/libcvm.a -o $@
-example: build/example build/echo
+# The same files as C and as C++: a host can be written in either.
+TRANSACTION = examples/transaction.c $(COPIED)
+build/transaction: $(TRANSACTION) $(COPIED:.c=.h) examples/starknet_0_14_4.h build/libcvm.a
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARN) $(TRANSACTION) build/libcvm.a -o $@
+build/transaction-cpp: $(TRANSACTION) $(COPIED:.c=.h) examples/starknet_0_14_4.h build/libcvm.a
+	$(CXX) $(CPPFLAGS) $(CFLAGS) $(patsubst -std=c89,-std=c++98,$(WARN)) -x c++ $(TRANSACTION) -x none build/libcvm.a -o $@
+example: build/example build/echo build/transaction build/transaction-cpp
 	./build/echo
 	./build/example
+	./build/transaction examples/account.class
+	./build/transaction-cpp examples/account.class > /dev/null
 
 # Run separately from other targets as this changes the build flags.
 # Clang rejects the linker flag -no-pie under -Werror when it only compiles.
@@ -246,20 +256,23 @@ check-bindings: build/libcvm.a
 	cargo test --locked $(CARGOFLAGS) --all-features --manifest-path bindings/rust/Cargo.toml
 	cargo run --locked $(CARGOFLAGS) --manifest-path bindings/rust/Cargo.toml --example echo
 
-# Compile the contract of tests/starknet and ask Starknet's implementation again.
+# Compile the contracts of tests/starknet and ask Starknet's implementation again.
 SCARB ?= scarb
 STARKNET = tests/starknet
 .PHONY: starknet-reference check-starknet update-starknet
-starknet-reference: | build
+starknet-reference: build/libcvm.so
 	cd $(STARKNET) && SCARB_TARGET_DIR="$(CURDIR)/build/scarb" "$(SCARB)" build
 	cp build/scarb/dev/given_Given.compiled_contract_class.json build/given.casm.json
+	python3 -B tools/casm_text.py build/scarb/dev/given_Account.compiled_contract_class.json > build/account.class
 	CARGO_TARGET_DIR=build/reference cargo run --locked \
 		--manifest-path $(STARKNET)/reference/Cargo.toml -- build/given.casm.json > build/expected.txt
 check-starknet: starknet-reference
 	cmp build/given.casm.json $(STARKNET)/given.casm.json
 	diff build/expected.txt $(STARKNET)/expected.txt
+	cmp build/account.class examples/account.class
 update-starknet: starknet-reference
 	cp build/given.casm.json build/expected.txt $(STARKNET)
+	cp build/account.class examples
 
 # Optional standalone sampling process on Linux x86-64 with GCC or Clang.
 build/sample.so: bench/contracts/sample.c | build

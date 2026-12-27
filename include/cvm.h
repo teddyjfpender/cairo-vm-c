@@ -5,6 +5,10 @@
 #include "felt.h"
 #include "decode.h"
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 typedef unsigned long CvmWord;
 typedef struct { long seg; CvmWord off; } CvmAddr;
 typedef struct { CvmAddr pc; CvmWord ap, fp; } CvmRegs;
@@ -52,4 +56,7 @@ CvmError cvm_step(Cvm *vm);
 CvmError cvm_run(Cvm *vm, size_t budget, const CvmAddr *stop,
                  CvmRegs *trace, size_t *done, int fast);
 const char *cvm_error(CvmError code);
+#ifdef __cplusplus
+}
+#endif
 #endif

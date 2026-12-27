@@ -10,12 +10,17 @@ use blockifier::{
         common_hints::ExecutionMode,
         contract_class::{CompiledClassV1, RunnableCompiledClass},
         entry_point::{
-            CallEntryPoint, CallType, EntryPointExecutionContext, SierraGasRevertTracker,
+            CallEntryPoint, CallType, EntryPointExecutionContext, EntryPointExecutionResult,
+            SierraGasRevertTracker,
         },
+        stack_trace::gen_tx_execution_error_trace,
     },
     state::{cached_state::CachedState, errors::StateError, state_api::{StateReader, StateResult}},
-    transaction::objects::{
-        CommonAccountFields, CurrentTransactionInfo, DeprecatedTransactionInfo, TransactionInfo,
+    transaction::{
+        errors::TransactionExecutionError,
+        objects::{
+            CommonAccountFields, CurrentTransactionInfo, DeprecatedTransactionInfo, TransactionInfo,
+        },
     },
 };
 use starknet_api::{
@@ -314,7 +319,11 @@ struct Case<'a> {
     data: Vec<Felt>,
 }
 
-fn run(case: &Case, rules: &VersionedConstants, block: &BlockInfo, by_gas: bool) -> CallInfo {
+/// steps: a limit for this run. A failed call has a result then no more, but the
+/// error of the transaction.
+fn run(
+    case: &Case, rules: &VersionedConstants, block: &BlockInfo, by_gas: bool, steps: Option<usize>,
+) -> EntryPointExecutionResult<CallInfo> {
     let chain = ChainInfo {
         chain_id: ChainId::Other("SN_TEST".into()),
         fee_token_addresses: FeeTokenAddresses {
@@ -345,25 +354,67 @@ fn run(case: &Case, rules: &VersionedConstants, block: &BlockInfo, by_gas: bool)
         initial_gas: gas,
     };
     let mut state = CachedState::new(world(rules, by_gas));
-    call.execute(&mut state, &mut context, &mut gas).expect("the call has a result")
+    match steps {
+        None => call.execute(&mut state, &mut context, &mut gas),
+        Some(most) => {
+            context.cap_remaining_steps(most);
+            call.non_reverting_execute(&mut state, &mut context, &mut gas)
+        }
+    }
 }
 
-fn print_case(case: &Case, rules: &VersionedConstants, block: &BlockInfo) {
-    println!("case {}", case.name);
+fn print_call(case: &Case) {
     println!("mode {}", 1 + u8::from(case.validate));
     println!("kind {}", if case.handler { 3 } else { 1 });
     println!("contract {:#x}", case.contract);
     println!("caller {:#x}", if case.handler { 0 } else { 0x77 });
     println!("selector {:#x}", selector_from_name(case.entry).0);
     print_felts("data", &case.data);
+}
+
+/// The text that Starknet writes into the receipt of a transaction whose call
+/// fails, for a class metered by steps and for one metered by gas.
+fn print_text(case: &Case, rules: &VersionedConstants, block: &BlockInfo, steps: usize) {
+    println!("text {}", case.name);
+    print_call(case);
+    println!("steps {steps}");
+    for by_gas in [false, true] {
+        let hash = world(rules, by_gas).contracts[&address(case.contract)];
+        let text = match run(case, rules, block, by_gas, Some(steps)) {
+            Ok(_) => String::new(),
+            Err(error) => {
+                let (error, class_hash) = (Box::new(error), hash);
+                let storage_address = address(case.contract);
+                let selector = selector_from_name(case.entry);
+                let error = if case.validate {
+                    TransactionExecutionError::ValidateTransactionError {
+                        error, class_hash, storage_address, selector,
+                    }
+                } else {
+                    TransactionExecutionError::ExecutionError {
+                        error, class_hash, storage_address, selector,
+                    }
+                };
+                gen_tx_execution_error_trace(&error).to_string()
+            }
+        };
+        println!("{} {}", if by_gas { "by_gas" } else { "by_steps" }, text.len());
+        println!("{text}");
+    }
+}
+
+fn print_case(case: &Case, rules: &VersionedConstants, block: &BlockInfo) {
+    println!("case {}", case.name);
+    print_call(case);
     let chain = Felt::from_bytes_be_slice(b"SN_TEST");
     print_tx(&case.tx, chain);
-    let info = run(case, rules, block, true);
+    let result = "the call has a result";
+    let info = run(case, rules, block, true, None).expect(result);
     println!("gas {GAS} {}", info.execution.gas_consumed);
     println!("failed {}", u8::from(info.execution.failed));
     print_felts("result", &info.execution.retdata.0);
     // Without what Blockifier adds for the work of the OS in each syscall.
-    let info = run(case, rules, block, false);
+    let info = run(case, rules, block, false, None).expect(result);
     let mut own = info.resources.vm_resources.clone();
     for call in info.iter() {
         own -= &rules.get_additional_os_syscall_resources(&call.syscalls_usage);
@@ -376,6 +427,69 @@ fn print_case(case: &Case, rules: &VersionedConstants, block: &BlockInfo) {
     }
     println!("by_steps {}", u8::from(info.execution.failed));
     print_felts("result", &info.execution.retdata.0);
+}
+
+/// Calls that end a transaction, with their limit of steps.
+fn failures() -> Vec<(Case<'static>, usize)> {
+    const NOBODY: u64 = 0x999;
+    const UNDECLARED: u64 = 0xdead;
+    let info = selector_from_name("info").0;
+    let selector = |name: &str| selector_from_name(name).0;
+    // The arguments of entry point "call": a contract, a selector and a list.
+    let calls = |to: u64, name: &str, data: &[Felt]| {
+        [&[felt(to), selector(name), felt(data.len() as u64)], data].concat()
+    };
+    let nobody = calls(NOBODY, "info", &[]);
+    let mut deep = nobody.clone();
+    for _ in 0..51 {
+        deep = calls(CONTRACT, "call", &deep);
+    }
+    let far = Felt::from(2u64).pow(200u64) + felt(12345u64);
+    // A list in the arguments: its length and its elements.
+    let many = |n: u64| std::iter::once(n).chain(0..n).map(felt).collect::<Vec<_>>();
+    let empty = many(0);
+    let some = 1_000_000;
+    let plain: Vec<(&str, &str, bool, Vec<Felt>, usize)> = vec![
+        ("no_contract", "call", false, nobody.clone(), some),
+        ("no_contract_below", "call", false, calls(OTHER, "call", &nobody), some),
+        ("no_contract_meta", "meta", false, vec![felt(NOBODY), felt(0u64), felt(0u64)], some),
+        ("no_class", "library", false, vec![felt(UNDECLARED), info], some),
+        ("no_class_below", "call", false,
+         calls(OTHER, "library", &[felt(UNDECLARED), info]), some),
+        ("too_deep", "call", false, deep, some),
+        ("open_functions", "dive", false, vec![felt(3u64), felt(NOBODY)], some),
+        ("open_functions_most", "dive", false, vec![felt(20u64), felt(NOBODY)], some),
+        ("open_functions_more", "dive", false, vec![felt(30u64), felt(NOBODY)], some),
+        ("open_functions_below", "call", false,
+         calls(OTHER, "dive", &[felt(5u64), felt(NOBODY)]), some),
+        ("steps", "pedersen", false, vec![felt(1000u64)], 5000),
+        ("steps_below", "call", false, calls(OTHER, "pedersen", &[felt(1000u64)]), 5000),
+        ("deploy_no_class", "deploy", false, vec![felt(UNDECLARED), felt(1u64), felt(1u64)], some),
+        ("deploy_twice", "deploy", false, vec![felt(CLASS), felt(1u64), felt(2u64)], some),
+        ("deploy_panics", "deploy", false, vec![felt(CLASS), felt(0u64), felt(1u64)], some),
+        ("deploy_calls_nobody", "deploy", false,
+         vec![felt(CLASS), felt(NOBODY), felt(1u64)], some),
+        ("message", "send", false, vec![far], some),
+        ("event_keys", "emit", false, [many(51), empty.clone()].concat(), some),
+        ("event_data", "emit", false, [empty, many(301)].concat(), some),
+        ("validate_call", "call", true, calls(OTHER, "info", &[]), some),
+        ("validate_deploy", "deploy", true, vec![felt(CLASS), felt(1u64), felt(1u64)], some),
+        ("validate_block_hash", "block_hash", true, vec![felt(1225u64)], some),
+        ("validate_meta", "meta", true, vec![felt(OTHER), felt(0u64), felt(0u64)], some),
+        ("panic", "say", false, vec![felt(1u64)], some),
+        ("panic_text", "say", false, vec![felt(0u64)], some),
+        ("panic_below", "call", false,
+         calls(OTHER, "call", &calls(CONTRACT, "say", &[felt(0u64)])), some),
+        ("no_entry_point", "call", false, calls(OTHER, "nothing", &[]), some),
+        ("bad_arguments", "info", false, vec![felt(1u64)], some),
+    ];
+    plain
+        .into_iter()
+        .map(|(name, entry, validate, data, steps)| {
+            let tx = new(false, CONTRACT, false);
+            (Case { name, tx, validate, handler: false, contract: CONTRACT, entry, data }, steps)
+        })
+        .collect()
 }
 
 fn main() {
@@ -475,6 +589,18 @@ fn main() {
         println!("cases {}", cases.len());
         for case in cases {
             print_case(case, &rules, &block);
+        }
+    }
+    let texts = failures();
+    println!("texts {}", texts.len());
+    // Since 0.14.3 calls metered by gas do not say where they stood.
+    for version in [StarknetVersion::V0_14_2, new] {
+        let rules = changed(version, |_| ());
+        println!("rules {}", version.to_string());
+        print_rules(&rules);
+        println!("strip {}", u8::from(rules.strip_vm_frames_in_sierra_gas));
+        for (case, steps) in &texts {
+            print_text(case, &rules, &block, *steps);
         }
     }
     println!("versions {}", VERSIONS.len());

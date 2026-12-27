@@ -7,6 +7,10 @@
 #error "Cairo VM requires 64-bit unsigned long and 63 value bits in long"
 #endif
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 /* Canonical residues modulo 2^251 + 17*2^192 + 1, least significant limb
    first. Arithmetic requires valid inputs. Each output may alias any input.
    Operations are variable-time, intended for VM data, not secret scalars. */
@@ -31,5 +35,7 @@ int felt_parse(Felt *r, const char *s);
 #define FELT_HEX_SIZE 66
 /* Output lowercase, 0x-prefixed and NUL terminated. */
 void felt_hex(char dest[FELT_HEX_SIZE], const Felt *a);
-
+#ifdef __cplusplus
+}
+#endif
 #endif

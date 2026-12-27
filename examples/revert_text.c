@@ -1,0 +1,410 @@
+/* See revert_text.h. The words are those of Starknet's stack_trace.rs. */
+#include "revert_text.h"
+#include <string.h>
+
+#define MOST 15000              /* characters. Longer texts lose their middle */
+
+typedef struct {
+    char *out;
+    size_t size, n;
+    int bad;                    /* does not fit, or cannot be said */
+} Text;
+
+static void put_n(Text *t, const char *s, size_t n)
+{
+    if (t->bad || n >= t->size-t->n) {
+        t->bad = 1;
+        return;
+    }
+    memcpy(t->out+t->n,s,n);
+    t->n += n;
+    t->out[t->n] = 0;
+}
+
+static void put(Text *t, const char *s) { put_n(t,s,strlen(s)); }
+
+/* The last n hexadecimal digits of x. */
+static void put_digits(Text *t, CvmWord x, int n)
+{
+    char c;
+    while (n--) {
+        c = "0123456789abcdef"[x >> 4*n & 15];
+        put_n(t,&c,1);
+    }
+}
+
+/* All 64 digits. */
+static void put_hash(Text *t, const Felt *x)
+{
+    int i;
+    put(t,"0x");
+    for (i = 3; i >= 0; --i) put_digits(t,x->limb[i],16);
+}
+
+static void put_decimal(Text *t, Felt x)
+{
+    char s[80];
+    CvmWord part, rest;
+    size_t at;
+    int i;
+    at = sizeof s;
+    do {                                /* divide by 10, 32 bits at a time */
+        rest = 0;
+        for (i = 7; i >= 0; --i) {
+            part = rest << 32 | (x.limb[i/2] >> i%2*32 & 0xffffffffUL);
+            x.limb[i/2] &= ~(0xffffffffUL << i%2*32);
+            x.limb[i/2] |= part/10 << i%2*32;
+            rest = part%10;
+        }
+        s[--at] = (char)('0'+rest);
+    } while (x.limb[0] | x.limb[1] | x.limb[2] | x.limb[3]);
+    put_n(t,s+at,sizeof s-at);
+}
+
+static void put_word(Text *t, CvmWord x)
+{
+    Felt wide;
+    memset(&wide,0,sizeof wide);
+    wide.limb[0] = x;
+    put_decimal(t,wide);
+}
+
+static int same(const Felt *a, const Felt *b) { return !memcmp(a,b,sizeof *a); }
+
+/* Byte i of a felt, the last one is number 0. */
+static unsigned byte(const Felt *x, size_t i) { return (unsigned)(x->limb[i/8] >> i%8*8 & 255); }
+
+static size_t bytes(const Felt *x)
+{
+    size_t n;
+    for (n = 32; n && !byte(x,n-1); --n) {}
+    return n;
+}
+
+static int printable(unsigned c) { return (c > 32 && c < 127) || (c && strchr(" \t\n\f\r",(int)c)); }
+
+/* A felt in hexadecimal, and as text if it is one: letters, then only zeros. */
+static void put_felt(Text *t, const Felt *x)
+{
+    char s[FELT_HEX_SIZE], letters[33];
+    size_t i, n;
+    felt_hex(s,x);
+    put(t,s);
+    n = 0;
+    for (i = bytes(x); i && byte(x,i-1); --i) {
+        if (!printable(byte(x,i-1))) return;
+        letters[n++] = (char)byte(x,i-1);
+    }
+    while (i) if (byte(x,--i)) return;
+    put(t," ('");
+    put_n(t,letters,n);
+    put(t,"')");
+}
+
+/* The next n letters of a byte array. */
+static int put_letters(Text *t, const Felt *x, size_t n)
+{
+    char letter;
+    unsigned c;
+    if (n > 31 || bytes(x) > n) return 0;
+    while (n--) {
+        c = byte(x,n);
+        letter = (char)c;
+        if (printable(c)) put_n(t,&letter,1);
+        else if (!c) put(t,"\\0");
+        else {
+            put(t,"\\x");
+            put_digits(t,c,2);
+        }
+    }
+    return 1;
+}
+
+/* A string that Cairo wrote as a byte array: a mark, the number of words of 31
+ * letters, these words, the rest and its length. Returns the felts that it
+ * takes, or 0 if it is none. */
+static size_t put_string(Text *t, const Felt *x, size_t n)
+{
+    static const Felt mark = {{0xd6438b1c57c879a3UL, 0x45e93d7110e81aa2UL,
+                               0x5916b2a2ca68501aUL, 0x46a6158a16a947eUL}};
+    size_t i, words, start;
+    if (n < 4 || !same(x,&mark) || bytes(x+1) > 8 || x[1].limb[0] > n-4) return 0;
+    words = x[1].limb[0];
+    if (bytes(x+words+3) > 1) return 0;
+    start = t->n;
+    put(t,"\"");
+    for (i = 0; i <= words; ++i)
+        if (!put_letters(t,x+2+i,i < words ? 31 : x[words+3].limb[0])) {
+            t->n = start;
+            return 0;
+        }
+    put(t,"\"");
+    return words+4;
+}
+
+/* The words of a panic. One item stands alone, several are a list. */
+static void put_words(Text *t, const Felt *x, size_t n)
+{
+    size_t start, items, used;
+    start = t->n;
+    put(t,"(");
+    for (items = 0; n; ++items, x += used, n -= used) {
+        if (items) put(t,", ");
+        used = put_string(t,x,n);
+        if (!used) {
+            put_felt(t,x);
+            used = 1;
+        }
+    }
+    put(t,")");
+    if (items == 1 && !t->bad) {
+        t->n -= 2;
+        memmove(t->out+start,t->out+start+1,t->n-start);
+        t->out[t->n] = 0;
+    }
+}
+
+/* What was called. selector is NULL for one that nobody could find. */
+static void put_place(Text *t, const Felt *contract, const Felt *class_hash,
+                      const Felt *selector)
+{
+    put(t," (contract address: ");
+    put_hash(t,contract);
+    put(t,", class hash: ");
+    put_hash(t,class_hash);
+    put(t,", selector: ");
+    if (selector) put_hash(t,selector);
+    else put(t,"UNKNOWN");
+    put(t,"):");
+}
+
+static void put_call(Text *t, CvmWord number, const CvmRefused *c)
+{
+    static const Felt none = {{0,0,0,0}};
+    put_word(t,number);
+    put(t,c->kind == CVM_CONSTRUCTOR ? ": Error in the contract class constructor" :
+        c->via == CVM_SYS_LIBRARY_CALL ? ": Error in a library call" :
+        ": Error in the called contract");
+    put_place(t,&c->contract,&c->class_hash,
+              c->kind == CVM_CONSTRUCTOR && same(&c->selector,&none) ? NULL : &c->selector);
+}
+
+static CvmRefused name_of(const CvmCall *c)
+{
+    CvmRefused x;
+    x.kind = c->kind;
+    x.via = c->via;
+    x.contract = c->contract;
+    x.class_hash = c->class_hash;
+    x.selector = c->selector;
+    return x;
+}
+
+/* The call below call i that failed with the words that i passed on, if it is
+ * the only one. Otherwise CVM_NO_CALL. */
+static size_t cause(const CvmWorker *w, size_t i)
+{
+    const CvmCall *up, *c;
+    size_t k, found;
+    found = CVM_NO_CALL;
+    up = cvm_call_at(w,i);
+    for (k = i+1; (c = cvm_call_at(w,k)) != NULL; ++k)
+        if (c->parent == i && c->status == CVM_PANICKED && c->result_count+1 == up->result_count &&
+            !memcmp(c->result,up->result,c->result_count*sizeof(Felt))) {
+            if (found != CVM_NO_CALL) return CVM_NO_CALL;
+            found = k;
+        }
+    return found;
+}
+
+/* A panic: the calls that passed it on, and the words of the last one. */
+static void put_panic(Text *t, const CvmWorker *w, size_t first)
+{
+    static const Felt failed = {{0x545f4641494c4544UL, 0x4e545259504f494eUL, 0x45, 0}};
+    const CvmCall *c;
+    size_t i, begin, calls;
+    begin = t->n;
+    put(t,"Execution failed. Failure reason:\n");
+    calls = t->n;
+    for (i = first;; i = cause(w,i)) {
+        if (i == CVM_NO_CALL) {         /* nobody knows whose words these are */
+            c = cvm_call_at(w,first);
+            t->n = calls;
+            break;
+        }
+        c = cvm_call_at(w,i);
+        put(t,"Error in contract");
+        put_place(t,&c->contract,&c->class_hash,&c->selector);
+        put(t,"\n");
+        if (!c->result_count || !same(c->result+c->result_count-1,&failed)) break;
+    }
+    put_words(t,c->result,c->result_count);
+    put(t,".\n");
+    if (t->n-begin > MOST) t->bad = 1;  /* Starknet leaves some calls out */
+}
+
+/* What one of the three limits of events has to say. */
+static void put_event(Text *t, const CvmFailure *f, const CvmRules *rules)
+{
+    static const struct { const char *rule, *name, *what; } limits[] = {
+        {"rules.max_event_keys", "keys length", "keys length"},
+        {"rules.max_event_data", "data length", "data length"},
+        {"rules.max_events", "number of events", "number events"}};
+    CvmWord most[3];
+    int i;
+    most[0] = rules->max_event_keys;
+    most[1] = rules->max_event_data;
+    most[2] = rules->max_events;
+    for (i = 0; strcmp(f->field,limits[i].rule); ++i) {}
+    put(t,"Exceeded the maximum ");
+    put(t,limits[i].name);
+    put(t,", ");
+    put(t,limits[i].what);
+    put(t,": ");
+    put_word(t,f->value.limb[0]);
+    put(t,", max ");
+    put(t,limits[i].what);
+    put(t,": ");
+    put_word(t,most[i]);
+    put(t,".");
+}
+
+/* The syscalls that validation forbids, as Starknet calls them here. */
+static void put_forbidden(Text *t, const Felt *syscall)
+{
+    static const struct { const char *selector, *name; } names[] = {
+        {"0x43616c6c436f6e7472616374", "call_contract"},
+        {"0x4465706c6f79", "deploy"},
+        {"0x476574426c6f636b48617368", "get_block_hash on recent blocks"},
+        {"0x476574436c617373486173684174", "get_class_hash_at"},
+        {"0x4d65746154785630", "meta_tx_v0"}};
+    char s[FELT_HEX_SIZE];
+    size_t i;
+    felt_hex(s,syscall);
+    for (i = 0; i < sizeof names/sizeof *names; ++i) if (!strcmp(s,names[i].selector)) {
+        put(t,"Unauthorized syscall ");
+        put(t,names[i].name);
+        put(t," in execution mode Validate.");
+        return;
+    }
+    t->bad = 1;
+}
+
+/* What a protocol rule has to say. */
+static void put_reason(Text *t, const CvmFailure *f, const CvmRules *rules)
+{
+    static const Felt send_message = {{0x73616765546f4c31UL, 0x53656e644d6573UL, 0, 0}};
+    switch (f->reason) {
+    case CVM_WHY_STEPS:
+        put(t,"Could not reach the end of the program. RunResources has no remaining steps.\n");
+        return;
+    case CVM_WHY_DEPTH:
+        put(t,"Execution failed due to recursion depth exceeded.\n");
+        return;
+    case CVM_WHY_NO_CONTRACT:
+        put(t,"Requested contract address ");
+        put_hash(t,&f->refused.contract);
+        put(t," is not deployed.\n");
+        return;
+    case CVM_WHY_NO_CLASS:
+        put(t,"Class with hash ");
+        put_hash(t,&f->value);
+        put(t,f->refused.kind ? " is not declared.\n" : " is not declared.");
+        return;
+    case CVM_WHY_ADDRESS_TAKEN:
+        put(t,"Deployment failed: contract already deployed at address ");
+        put_hash(t,&f->refused.contract);
+        put(t,"\n");
+        return;
+    case CVM_WHY_CONSTRUCTOR:
+        put(t,"Invalid input: constructor_calldata; "
+            "Cannot pass calldata to a contract with no constructor.\n");
+        return;
+    case CVM_WHY_VALIDATE:
+        put_forbidden(t,&f->syscall);
+        return;
+    case CVM_WHY_EVENT:
+        put_event(t,f,rules);
+        return;
+    case CVM_WHY_ARGUMENT:
+        if (!same(&f->syscall,&send_message) || f->cell != 2) break;
+        put(t,"Out of range ");
+        put_decimal(t,f->value);
+        put(t,".");
+        return;
+    default: break;
+    }
+    t->bad = 1;
+}
+
+size_t revert_text(char *out, size_t size, const CvmWorker *w,
+                   const CvmRequest *q, const CvmReceipt *r, int strip)
+{
+    const CvmCall *c;
+    CvmRefused name;
+    CvmWord number;
+    Text t;
+    size_t open, i, k, body;
+    t.out = out;
+    t.size = size;
+    t.n = 0;
+    t.bad = (r->status != CVM_PANICKED && r->status != CVM_ENDED) || !size;
+    if (t.bad) return 0;
+    put(&t,q->kind == CVM_CONSTRUCTOR ? "Contract constructor execution has failed:\n" :
+        q->mode == CVM_VALIDATE ? "Transaction validation has failed:\n" :
+        "Transaction execution has failed:\n");
+    body = t.n;
+    /* The outermost call failed by itself: the open calls are only this one. */
+    i = r->status == CVM_PANICKED ? 0 : r->failure.call;
+    for (open = 0, k = i; k != CVM_NO_CALL; k = c->parent) {
+        c = cvm_call_at(w,k);
+        ++open;
+    }
+    number = 0;
+    while (open--) {
+        for (k = i, c = cvm_call_at(w,k); c->depth > cvm_call_at(w,i)->depth-open;) {
+            k = c->parent;
+            c = cvm_call_at(w,k);
+        }
+        name = name_of(c);
+        put_call(&t,number,&name);
+        put(&t,"\n");
+        /* Starknet does not count a constructor that Deploy runs. */
+        number += c->kind != CVM_CONSTRUCTOR || c->parent == CVM_NO_CALL;
+        if (r->status == CVM_PANICKED || (strip && c->metering == CVM_BY_GAS)) continue;
+        put(&t,"Error at pc=0:");
+        put_word(&t,c->pc);
+        put(&t,":\n");
+        if (c->frame_count) put(&t,"Cairo traceback (most recent call last):\n");
+        for (k = c->frame_count; k--;) {
+            put(&t,"Unknown location (pc=0:");
+            put_word(&t,c->frames[k]);
+            put(&t,")\n");
+        }
+        if (c->frame_count) put(&t,"\n");
+    }
+    if (r->status == CVM_PANICKED) put_panic(&t,w,0);
+    else if (r->failure.reason == CVM_WHY_CONSTRUCTOR && !r->failure.refused.kind) {
+        /* It ran and failed: the last call that the innermost open one made. */
+        for (k = r->calls; (c = cvm_call_at(w,--k))->parent != i;) {}
+        name = name_of(c);
+        put_call(&t,number,&name);
+        put(&t,"\n");
+        put_panic(&t,w,k);
+    } else {
+        if (r->failure.refused.kind) {
+            put_call(&t,number,&r->failure.refused);
+            put(&t,"\n");
+        }
+        put_reason(&t,&r->failure,q->rules);
+    }
+    if (!t.bad && t.n-body > MOST+100) {
+        static const char gap[] = "\n\n...\n\n";
+        k = body+MOST/2;
+        memcpy(out+k,gap,sizeof gap-1);
+        k += sizeof gap-1;
+        memmove(out+k,out+t.n-MOST/2,MOST/2+1);
+        t.n = k+MOST/2;
+    }
+    return t.bad ? 0 : t.n;
+}

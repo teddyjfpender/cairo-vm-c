@@ -2,6 +2,10 @@
 #define CVM_HINTS_H
 #include "cvm.h"
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 typedef struct { int fp, offset; } CvmRef;
 typedef enum {
     CVM_IMM, CVM_DEREF, CVM_DOUBLE, CVM_ADD_IMM, CVM_MUL_IMM,
@@ -89,4 +93,7 @@ CvmError cvm_hint(Cvm *v, const CvmHint *hint, CvmHost *host);
 CvmError cvm_run_hinted(Cvm *v, const CvmHints *h, CvmHost *host,
                         size_t budget, const CvmAddr *stop, CvmRegs *trace,
                         size_t *done, int fast);
+#ifdef __cplusplus
+}
+#endif
 #endif

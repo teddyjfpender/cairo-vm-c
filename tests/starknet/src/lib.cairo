@@ -1,5 +1,7 @@
 //! A contract that tells what it is shown, and one entry point for each builtin
 //! whose price compiled code looks up.
+mod account;
+
 #[starknet::contract(account)]
 mod Given {
     use core::blake::{blake2s_compress, blake2s_finalize};
@@ -11,13 +13,24 @@ mod Given {
     use core::pedersen::pedersen as pedersen_hash;
     use core::poseidon::hades_permutation;
     use starknet::syscalls::{
-        call_contract_syscall, get_block_hash_syscall, get_execution_info_v3_syscall,
-        library_call_syscall, meta_tx_v0_syscall,
+        call_contract_syscall, deploy_syscall, emit_event_syscall, get_block_hash_syscall,
+        get_execution_info_v3_syscall, library_call_syscall, meta_tx_v0_syscall,
+        send_message_to_l1_syscall,
     };
     use starknet::{ClassHash, ContractAddress, SyscallResultTrait};
 
     #[storage]
     struct Storage {}
+
+    /// Fails, or calls that contract, or does nothing if it is 1.
+    #[constructor]
+    fn constructor(ref self: ContractState, to: felt252) {
+        assert(to != 0, 'NO CONTRACT');
+        if to != 1 {
+            call_contract_syscall(to.try_into().unwrap(), selector!("info"), array![].span())
+                .unwrap_syscall();
+        }
+    }
 
     /// Every cell of the three structs, in order. A span is its length and its
     /// elements.
@@ -87,6 +100,44 @@ mod Given {
         data.serialize(ref arguments);
         meta_tx_v0_syscall(to, selector!("__execute__"), arguments.span(), signature)
             .unwrap_syscall()
+    }
+
+    /// Deploys this class n times at one address.
+    #[external(v0)]
+    fn deploy(ref self: ContractState, class: ClassHash, to: felt252, n: u32) {
+        for _ in 0..n {
+            deploy_syscall(class, 0, array![to].span(), false).unwrap_syscall();
+        }
+    }
+
+    #[external(v0)]
+    fn send(ref self: ContractState, to: felt252) {
+        send_message_to_l1_syscall(to, array![].span()).unwrap_syscall();
+    }
+
+    #[external(v0)]
+    fn emit(ref self: ContractState, keys: Array<felt252>, data: Array<felt252>) {
+        emit_event_syscall(keys.span(), data.span()).unwrap_syscall();
+    }
+
+    #[external(v0)]
+    fn say(self: @ContractState, short: bool) {
+        assert(!short, 'NO');
+        panic!("a text that is longer than one felt can hold: {}", 7);
+    }
+
+    /// Calls a contract from the last of n functions, each called by the one before.
+    #[external(v0)]
+    fn dive(self: @ContractState, n: u32, to: ContractAddress) -> u32 {
+        sink(n, to)
+    }
+
+    #[inline(never)]
+    fn sink(n: u32, to: ContractAddress) -> u32 {
+        if n > 0 {
+            return sink(n - 1, to) + 1;
+        }
+        call_contract_syscall(to, selector!("info"), array![].span()).unwrap_syscall().len()
     }
 
     #[external(v0)]
