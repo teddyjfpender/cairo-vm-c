@@ -262,9 +262,9 @@ check-formal-store: all build/formal-memory
 	$(NEED) lean
 	python3 -B formal/audit.py --store
 	python3 -B formal/memory.py --store
-check-quint: all build/formal-memory build/formal-dict build/formal-calls
+check-quint: all build/formal-memory build/formal-dict build/formal-calls build/formal-reuse
 	$(NEED) quint
-	@set -e; for name in Memory Rules Dict Calls Hints; do \
+	@set -e; for name in Memory Rules Dict Calls Hints Loop Reuse; do \
 		file=formal/$$name.qnt; \
 		"$(QUINT)" typecheck $$file; \
 		"$(QUINT)" test $$file --backend=typescript; \
@@ -276,6 +276,8 @@ check-quint: all build/formal-memory build/formal-dict build/formal-calls
 	python3 -B formal/memory.py
 	python3 -B formal/chains.py
 	python3 -B formal/calls.py build/formal-calls
+	python3 -B formal/loop.py
+	python3 -B formal/reuse.py build/formal-reuse
 # Bounded checks with Apalache on the JVM. Quint looks for it below HOME.
 APALACHE_RUN = cd build && HOME="$(CURDIR)/build/tools/home" "$(QUINT)" verify --invariant=inv
 verify-quint: export JAVA_TOOL_OPTIONS ?= -Xmx1500m -XX:ActiveProcessorCount=2
@@ -286,7 +288,9 @@ verify-quint: | build
 	$(APALACHE_RUN) --max-steps=8 ../formal/Dict.qnt
 	$(APALACHE_RUN) --max-steps=4 ../formal/Calls.qnt
 	$(APALACHE_RUN) --max-steps=5 ../formal/Hints.qnt
-build/formal-calls: formal/calls.c examples/starknet_0_14_4.h build/libcvm.a
+	$(APALACHE_RUN) --max-steps=5 ../formal/Loop.qnt
+	$(APALACHE_RUN) --max-steps=5 ../formal/Reuse.qnt
+build/formal-calls build/formal-reuse: build/formal-%: formal/%.c examples/starknet_0_14_4.h build/libcvm.a
 	$(CC) $(CPPFLAGS) -Iexamples $(CFLAGS) $(WARN) $< build/libcvm.a -o $@
 build/formal-%: formal/%.c build/libcvm.a
 	$(CC) $(CPPFLAGS) -Isrc $(CFLAGS) $(WARN) $^ -o $@
