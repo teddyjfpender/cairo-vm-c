@@ -12,9 +12,11 @@ typedef struct {
 
 static void put_n(Text *t, const char *s, size_t n)
 {
-    if (t->bad || n >= t->size-t->n) {
+    if (t->bad) return;
+    if (n >= t->size-t->n) {
+        /* A clipped panic reason still needs its exact prefix. */
+        n = t->size-t->n-1;
         t->bad = 1;
-        return;
     }
     memcpy(t->out+t->n,s,n);
     t->n += n;
@@ -107,6 +109,7 @@ static int put_letters(Text *t, const Felt *x, size_t n)
     char letter;
     unsigned c;
     if (n > 31 || bytes(x) > n) return 0;
+    if (t->bad) return 1; /* Validate the rest of a clipped array without formatting it. */
     while (n--) {
         c = byte(x,n);
         letter = (char)c;
@@ -135,7 +138,10 @@ static size_t put_string(Text *t, const Felt *x, size_t n)
     put(t,"\"");
     for (i = 0; i <= words; ++i)
         if (!put_letters(t,x+2+i,i < words ? 31 : x[words+3].limb[0])) {
+            /* A malformed array is a sequence of ordinary felts, even
+             * when the invalid word comes after the clipping point. */
             t->n = start;
+            t->bad = 0;
             return 0;
         }
     put(t,"\"");
@@ -148,20 +154,20 @@ static void put_words(Text *t, const Felt *x, size_t n)
     size_t start, items, used;
     start = t->n;
     put(t,"(");
-    for (items = 0; n; ++items, x += used, n -= used) {
+    for (items = 0; n && !t->bad; ++items, x += used, n -= used) {
         if (items) put(t,", ");
+        if (t->bad) break;
         used = put_string(t,x,n);
         if (!used) {
             put_felt(t,x);
             used = 1;
         }
     }
-    put(t,")");
-    if (items == 1 && !t->bad) {
-        t->n -= 2;
+    if (items == 1 && !n) {
+        --t->n;
         memmove(t->out+start,t->out+start+1,t->n-start);
         t->out[t->n] = 0;
-    }
+    } else put(t,")");
 }
 
 /* What was called. selector is NULL for one that nobody could find. */
@@ -183,7 +189,8 @@ static void put_call(Text *t, CvmWord number, const CvmRefused *c)
     static const Felt none = {{0,0,0,0}};
     put_word(t,number);
     put(t,c->kind == CVM_CONSTRUCTOR ? ": Error in the contract class constructor" :
-        c->via == CVM_SYS_LIBRARY_CALL ? ": Error in a library call" :
+        c->via == CVM_SYS_LIBRARY_CALL || c->via == CVM_SYS_LIBRARY_CALL_L1_HANDLER ||
+        c->via == CVM_SYS_DELEGATE_CALL || c->via == CVM_SYS_DELEGATE_L1_HANDLER ? ": Error in a library call" :
         ": Error in the called contract");
     put_place(t,&c->contract,&c->class_hash,
               c->kind == CVM_CONSTRUCTOR && same(&c->selector,&none) ? NULL : &c->selector);
@@ -210,37 +217,114 @@ static size_t cause(const CvmWorker *w, size_t i)
     up = cvm_call_at(w,i);
     for (k = i+1; (c = cvm_call_at(w,k)) != NULL; ++k)
         if (c->parent == i && c->status == CVM_PANICKED && c->result_count+1 == up->result_count &&
-            !memcmp(c->result,up->result,c->result_count*sizeof(Felt))) {
+            (!c->result_count || !memcmp(c->result,up->result,c->result_count*sizeof(Felt)))) {
             if (found != CVM_NO_CALL) return CVM_NO_CALL;
             found = k;
         }
     return found;
 }
 
-/* A panic: the calls that passed it on, and the words of the last one. */
-static void put_panic(Text *t, const CvmWorker *w, size_t first)
+/* Each frame has three fixed-width hashes and ends in a newline. */
+#define FRAME_SIZE (sizeof("Error in contract (contract address: , class hash: , selector: ):\n")-1+3*66)
+
+static void put_frame(Text *t, const CvmCall *c)
+{
+    put(t,"Error in contract");
+    put_place(t,&c->contract,&c->class_hash,&c->selector);
+    put(t,"\n");
+}
+
+/* Cairo1RevertSummary first prioritizes the words, then removes frames
+ * immediately above the last one. The outer ErrorStack has a different
+ * truncation rule. Bound all scratch space independently of call depth
+ * and retdata length. All letters emitted by put_words are ASCII. */
+static void put_panic(Text *t, const CvmWorker *w, size_t first, int validate)
 {
     static const Felt failed = {{0x545f4641494c4544UL, 0x4e545259504f494eUL, 0x45, 0}};
-    const CvmCall *c;
-    size_t i, begin, calls;
-    begin = t->n;
-    put(t,"Execution failed. Failure reason:\n");
-    calls = t->n;
+    static const char gap[] = "\n...";
+    const CvmCall *c, *frames[MOST/FRAME_SIZE];
+    char reason[MOST+2]; /* Allow for a tentative opening parenthesis. */
+    Text words;
+    size_t i, n, begin, length, keep;
+    if (t->bad) return;
+    n = 0;
     for (i = first;; i = cause(w,i)) {
         if (i == CVM_NO_CALL) {         /* nobody knows whose words these are */
             c = cvm_call_at(w,first);
-            t->n = calls;
+            n = 0;
             break;
         }
         c = cvm_call_at(w,i);
-        put(t,"Error in contract");
-        put_place(t,&c->contract,&c->class_hash,&c->selector);
-        put(t,"\n");
+        if (n < MOST/FRAME_SIZE) frames[n] = c;
+        ++n;
         if (!c->result_count || !same(c->result+c->result_count-1,&failed)) break;
     }
-    put_words(t,c->result,c->result_count);
+    words.out = reason;
+    words.size = sizeof reason;
+    words.n = 0;
+    words.bad = 0;
+    put_words(&words,c->result,c->result_count);
+    begin = t->n;
+    put(t,validate ? "The `validate` entry point panicked with:\n" :
+        "Execution failed. Failure reason:\n");
+    if (t->bad) return;
+    length = t->n-begin+words.n+2; /* The normal tail is ".\n". */
+    if (length+1 >= MOST-2*FRAME_SIZE-sizeof gap) {
+        /* Without frames the tail occupies its own line. */
+        if (length+1 > MOST) {
+            put_n(t,reason,MOST-(t->n-begin)-(sizeof gap-1));
+            put(t,gap);
+            return;
+        }
+        put_n(t,reason,words.n);
+        put(t,"\n.\n");
+        return;
+    }
+    if (n <= (MOST-length)/FRAME_SIZE) {
+        for (i = 0; i < n; ++i) put_frame(t,frames[i]);
+    } else {
+        keep = (MOST-length-(sizeof gap-1))/FRAME_SIZE;
+        for (i = 0; i+1 < keep; ++i) put_frame(t,frames[i]);
+        put(t,gap);
+        put(t,"\n");
+        put_frame(t,c);
+    }
+    put_n(t,reason,words.n);
     put(t,".\n");
-    if (t->n-begin > MOST) t->bad = 1;  /* Starknet leaves some calls out */
+    /* Joining the separator and the last frame adds a newline that the
+     * frame-count calculation does not include. */
+    if (!t->bad && t->n-begin > MOST) {
+        t->n = begin+MOST-(sizeof gap-1);
+        put(t,gap);
+    }
+}
+
+/* Account validation checks the returned CallInfo directly. A panic and
+ * invalid retdata bypass the transaction execution error stack. */
+size_t validation_text(char *out, size_t size, const CvmWorker *w, int legacy)
+{
+    const CvmCall *c;
+    char hex[FELT_HEX_SIZE];
+    size_t i;
+    Text t;
+    if (!size || !(c = cvm_call_at(w,0))) return 0;
+    t.out = out;
+    t.size = size;
+    t.n = 0;
+    t.bad = 0;
+    if (!legacy && c->status == CVM_PANICKED) put_panic(&t,w,0,1);
+    else {
+        if (legacy ? c->status != CVM_PANICKED : c->status != CVM_RETURNED) return 0;
+        put(&t,legacy ? "Cairo0 validate error with retdata: Retdata([" :
+            "The `validate` entry point should return `VALID`. Got Retdata([");
+        for (i = 0; i < c->result_count && !t.bad; ++i) {
+            if (i) put(&t,", ");
+            felt_hex(hex,c->result+i);
+            put(&t,hex);
+        }
+        put(&t,legacy ? "])" : "]).");
+    }
+    return t.bad ? 0 : t.n;
 }
 
 /* What one of the three limits of events has to say. */
@@ -290,11 +374,88 @@ static void put_forbidden(Text *t, const Felt *syscall)
     t->bad = 1;
 }
 
+static void put_operand(Text *t, const CvmFault *d, size_t i)
+{
+    if (d->segment[i] >= 0) {
+        put_word(t,(CvmWord)d->segment[i]);
+        put(t,":");
+    }
+    put_decimal(t,d->value[i]);
+}
+
+static void put_instruction(Text *t, const CvmFault *d)
+{
+    switch (d->kind) {
+    case CVM_FAULT_ASSERT: put(t,"An ASSERT_EQ instruction failed: "); break;
+    case CVM_FAULT_RETURN_PC: put(t,"Call failed to write return-pc (inconsistent op0): "); break;
+    case CVM_FAULT_RETURN_FP: put(t,"Call failed to write return-fp (inconsistent dst): "); break;
+    case CVM_FAULT_MUL:
+        put(t,"Failed to compute Res.MUL: Could not complete computation of non pure values ");
+        put_operand(t,d,0);
+        put(t," * ");
+        put_operand(t,d,1);
+        put(t,"\n");
+        return;
+    case CVM_FAULT_OP0: case CVM_FAULT_OP1:
+        put(t,"Couldn't compute operand ");
+        put(t,d->kind == CVM_FAULT_OP0 ? "op0" : "op1");
+        put(t,". Unknown value for memory cell ");
+        put_operand(t,d,0);
+        put(t,"\n");
+        return;
+    case CVM_FAULT_DST: put(t,"Couldn't get or load dst\n"); return;
+    case CVM_FAULT_DEREF: put(t,"op0 must be known in double dereference\n"); return;
+    case CVM_FAULT_NOT_PTR: put(t,"Memory addresses must be relocatable\n"); return;
+    case CVM_FAULT_IMMEDIATE: put(t,"In immediate mode, off2 should be 1\n"); return;
+    case CVM_FAULT_JUMP:
+        put(t,"A relocatable value as Res cannot be used with PcUpdate.JUMP_REL\n");
+        return;
+    default: t->bad = 1; return;
+    }
+    put_operand(t,d,0);
+    put(t," != ");
+    put_operand(t,d,1);
+    put(t,d->kind == CVM_FAULT_ASSERT ? ".\n" : ". Did you forget to increment ap?\n");
+}
+
+static void put_argument(Text *t, const CvmFault *d, const Felt *x)
+{
+    const char *info;
+    char hex[FELT_HEX_SIZE];
+    switch (d->kind) {
+    case CVM_FAULT_DOMAIN:
+        put(t,"Invalid address domain: ");
+        put_decimal(t,*x);
+        put(t,".");
+        return;
+    case CVM_FAULT_KEY:
+        put(t,"Out of range [0x0, 0x800000000000000000000000000000000000000000000000000000000000000).");
+        return;
+    case CVM_FAULT_DEPLOY:
+        info = "The deploy_from_zero field in the deploy system call must be 0 or 1.";
+        break;
+    case CVM_FAULT_PARITY: info = "Invalid y parity"; break;
+    case CVM_FAULT_GAS: info = "Unexpected gas."; break;
+    case CVM_FAULT_BLOCK: info = "Block number must fit within 64 bits."; break;
+    default: t->bad = 1; return;
+    }
+    felt_hex(hex,x);
+    put(t,"Invalid syscall input: ");
+    put(t,hex);
+    put(t,"; ");
+    put(t,info);
+}
+
 /* What a protocol rule has to say. */
-static void put_reason(Text *t, const CvmFailure *f, const CvmRules *rules)
+static void put_reason(Text *t, const CvmFailure *f, const CvmRules *rules,
+                       const CvmFault *fault)
 {
     static const Felt send_message = {{0x73616765546f4c31UL, 0x53656e644d6573UL, 0, 0}};
     switch (f->reason) {
+    case CVM_WHY_VM:
+        if (!fault) break;
+        put_instruction(t,fault);
+        return;
     case CVM_WHY_STEPS:
         put(t,"Could not reach the end of the program. RunResources has no remaining steps.\n");
         return;
@@ -327,7 +488,12 @@ static void put_reason(Text *t, const CvmFailure *f, const CvmRules *rules)
         put_event(t,f,rules);
         return;
     case CVM_WHY_ARGUMENT:
-        if (!same(&f->syscall,&send_message) || f->cell != 2) break;
+        if (fault) {
+            put_argument(t,fault,&f->value);
+            return;
+        }
+        if (!same(&f->syscall,&send_message) || f->cell != 2 ||
+            !(f->value.limb[3] || (f->value.limb[2] >> 32))) break;
         put(t,"Out of range ");
         put_decimal(t,f->value);
         put(t,".");
@@ -372,6 +538,8 @@ size_t revert_text(char *out, size_t size, const CvmWorker *w,
         /* Starknet does not count a constructor that Deploy runs. */
         number += c->kind != CVM_CONSTRUCTOR || c->parent == CVM_NO_CALL;
         if (r->status == CVM_PANICKED || (strip && c->metering == CVM_BY_GAS)) continue;
+        /* Words of the class belong here, and the library does not have them. */
+        if (c->message) t.bad = 1;
         put(&t,"Error at pc=0:");
         put_word(&t,c->pc);
         put(&t,":\n");
@@ -383,20 +551,20 @@ size_t revert_text(char *out, size_t size, const CvmWorker *w,
         }
         if (c->frame_count) put(&t,"\n");
     }
-    if (r->status == CVM_PANICKED) put_panic(&t,w,0);
+    if (r->status == CVM_PANICKED) put_panic(&t,w,0,0);
     else if (r->failure.reason == CVM_WHY_CONSTRUCTOR && !r->failure.refused.kind) {
         /* It ran and failed: the last call that the innermost open one made. */
         for (k = r->calls; (c = cvm_call_at(w,--k))->parent != i;) {}
         name = name_of(c);
         put_call(&t,number,&name);
         put(&t,"\n");
-        put_panic(&t,w,k);
+        put_panic(&t,w,k,0);
     } else {
         if (r->failure.refused.kind) {
             put_call(&t,number,&r->failure.refused);
             put(&t,"\n");
         }
-        put_reason(&t,&r->failure,q->rules);
+        put_reason(&t,&r->failure,q->rules,cvm_worker_fault(w));
     }
     if (!t.bad && t.n-body > MOST+100) {
         static const char gap[] = "\n\n...\n\n";

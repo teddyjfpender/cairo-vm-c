@@ -11,6 +11,7 @@ CI runs all but those that need the private model.
 | Does a prover get the same run as from Rust? | `make check-proof-rust` | [Every row, cell, segment size and public cell](programs.md#proof-runs-without-padding) of programs with all STWO builtins, BLAKE2s and QM31 against `cairo-vm` 4.0.0. Differences are planted, and each has to be noticed |
 | Can a stranger's contract crash it? | The other fuzz targets, `make sanitize` | AddressSanitizer and UndefinedBehaviorSanitizer |
 | Do classes of every compiler load and run? | `make check`, `tests/compilers.py` | Classes of eight compilers, and the names of all hints in the source of 19 versions |
+| Do Cairo 0 classes run, and are unknown hints refused? | `make check`, `tests/legacy.c`, `tests/legacy.py` | [Starknet's own test classes](../tests/legacy/README.md), all 18 old syscalls, Python integers for the wide divisions. The answers are written down by hand: no other VM is asked |
 | Is a forgotten value ever judged? | `tests/given.c`, `make check-source-given` | Each field set to zero. [Proven](../formal/README.md#the-map) for all prices |
 | Is a remembered hash that of another input? | `make check-source-cache`, `make check-spec` | [Proven](../formal/source/README.md#what-is-remembered) for small caches, compared with inputs that look alike |
 | Would a test notice a mistake? | `make check-faults` | Faults planted in the code that takes what a caller gives, that hands a machine to the next call, that runs steps together, and that makes a run for a prover: some test must fail for each |

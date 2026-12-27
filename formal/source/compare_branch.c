@@ -1,0 +1,68 @@
+/* A fused compare must have exactly the effects of simple_hint followed
+ * by cvm_branch. On refusal neither the hint nor the branch has run.
+ * Keep stack aliases, all four limbs and both register bases symbolic. */
+#include "class_loop.h"
+#include "admitted.h"
+
+#define CHECK(b, s) __CPROVER_assert((b), s)
+#ifdef HINT_COVER
+#define COVER(b) __CPROVER_cover(b)
+#else
+#define COVER(b) ((void)0)
+#endif
+
+enum { CELLS = 4 };
+
+void fused_jump(void)
+{
+    Cvm fast = {0}, plain = {0};
+    Segment a[2] = {0}, b[2] = {0};
+    CvmValue actual[CELLS], expected[CELLS];
+    CvmHint h;
+    Plan z;
+    size_t i;
+    const unsigned tag = PREDICATE;
+    int ok, same, made, jumped;
+    __CPROVER_havoc_object(&h);
+    __CPROVER_havoc_object(&z);
+    __CPROVER_havoc_object(&actual);
+    __CPROVER_havoc_object(&fast.r);
+    __CPROVER_havoc_object(&a[1].used);
+    __CPROVER_assume(a[1].used <= CELLS);
+    a[1].cap = CELLS;
+    a[1].data = actual;
+    b[1] = a[1];
+    b[1].data = expected;
+    for (i = 0; i < CELLS; ++i) {
+        if (i >= a[1].used) __CPROVER_assume(actual[i].kind == CVM_EMPTY);
+        expected[i] = actual[i];
+    }
+    fast.segments = a;
+    plain.segments = b;
+    plain.r = fast.r;
+    /* prepare_direct proves admission in admit.c. The plan supplies
+     * one relative conditional jump with no update or a unit AP step. */
+    __CPROVER_assume(admitted_input(h.args) && admitted_input(h.args+1) && admitted_ref(h.out));
+    __CPROVER_assume(z.insn.dst_fp <= 1 && (!z.insn.ap || z.insn.ap == 2));
+    __CPROVER_assume(fast.r.pc.seg == 0 && fast.r.pc.off <= ULONG_MAX/sizeof(CvmValue)-2);
+    ok = compare_branch(&fast,&z,&h,tag);
+    COVER(ok && fast.r.pc.off == z.argument && z.argument != plain.r.pc.off+2);
+    COVER(ok && fast.r.pc.off != z.argument);
+    COVER(ok && z.insn.dst_fp && z.insn.ap == 2);
+    COVER(ok && a[1].used == b[1].used);
+    COVER(!ok && fast.r.fp == 0);
+    if (ok) {
+        made = simple_hint(&plain,&h,tag);
+        jumped = cvm_branch(&plain,&z.insn,z.argument);
+        CHECK(made, "fused predicate can be proposed separately");
+        CHECK(jumped, "independent branch is admitted");
+    }
+    CHECK(SAME(fast.r.pc,plain.r.pc) && fast.r.ap == plain.r.ap && fast.r.fp == plain.r.fp,
+          "registers agree, including on refusal");
+    CHECK(a[1].used == b[1].used, "stack extent agrees");
+    same = 1;
+    for (i = 0; i < CELLS; ++i)
+        same &= actual[i].kind == expected[i].kind &&
+                cvm_felt_equal(&actual[i].as.f,&expected[i].as.f);
+    CHECK(same, "all cells agree, including on refusal");
+}

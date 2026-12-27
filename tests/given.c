@@ -248,6 +248,7 @@ static void invented(void)
                 run(&w,0,num(1));
                 if (writes && !given) {
                     assert(is(&w,CVM_UNSUPPORTED,CVM_WHY_PRICE));
+                    assert(!cvm_worker_fault(w.worker)); /* no verdict, no detail */
                     assert(!w.r.failure.call && w.r.failure.depth == 1 &&
                            cvm_call_at(w.worker,0)->status == CVM_UNSUPPORTED);
                 } else if (writes) assert(is(&w,CVM_ENDED,CVM_WHY_VM));
@@ -613,6 +614,28 @@ static void transactions(void)
         bounds[i].max_amount = field_prime; assert(same_tx(&w,&full,"tx.bounds")); bounds[i] = saved;
         bounds[i].max_price = field_prime; assert(same_tx(&w,&full,"tx.bounds")); bounds[i] = saved;
     }
+    /* A default view's version and bounds coexist. Check every cell of
+     * the info object, including the pointers of the empty spans. */
+    memset(&tx,0,sizeof tx);
+    tx.chain_id = full.chain_id;
+    tx.nonce_da_mode = tx.fee_da_mode = num(1);
+    tx.bound_count = 3;
+    tx.bounds = bounds;
+    for (i = 0; i < 3; ++i) {
+        bounds[i].max_amount = num(i == 1 ? 10000000000UL : 0);
+        bounds[i].max_price = num(i != 1);
+    }
+    w.call.tx = &tx;
+    assert(run(&w,0,num(INFO)) == CVM_RETURNED && w.infos == 1);
+    tx.signature = w.pool;
+    tx.signature_count = 1;
+    assert(same_tx(&w,&tx,"tx.version"));
+    tx.signature_count = 0;
+    tx.account = num(99);
+    assert(same_tx(&w,&tx,"tx.version"));
+    tx.account = num(0);
+    tx.hash = num(98);
+    assert(same_tx(&w,&tx,"tx.version"));
     /* What Starknet hides from a class. contract.c works out what is left. A
      * bound that the caller forgot is missed all the same. */
     for (w.shown[0] = 0; w.shown[0] < 5; ++w.shown[0]) for (i = 0; i < 2; ++i)

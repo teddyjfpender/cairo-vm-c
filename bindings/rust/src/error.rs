@@ -153,6 +153,9 @@ pub struct Failure {
     /// The wrong felt of that cell, the size of an event that is over the limit, or
     /// the hash of a class that is not declared. Zero for all else.
     pub value: Felt,
+    /// Access log before a protocol stop, in execution order. All entries are
+    /// undone and none should be applied. Empty for infrastructure errors.
+    pub accesses: Vec<crate::Access>,
 }
 
 /// Where a call stood.
@@ -209,6 +212,7 @@ impl Failure {
             }),
             cell: f.cell,
             value: Felt::wrap(f.value),
+            accesses: Vec::new(),
         }
     }
 
@@ -308,7 +312,7 @@ numbered! {
     Syscall = CVM_WHY_SYSCALL, "the rules have no price for this syscall, or it is unknown";
     Hint = CVM_WHY_HINT, "the library cannot serve a hint or builtin of this class";
     Seed = CVM_WHY_SEED, "the contract needs a random point, but `seed` is `None` or zero";
-    Return = CVM_WHY_RETURN, "the program did not return or count gas the way compiled contracts do";
+    Return = CVM_WHY_RETURN, "the program did not return, count gas or keep to its own memory the way compiled contracts do";
     Price = CVM_WHY_PRICE, "the class needs a builtin price that `rules.builtins` does not have";
     NoBlock = CVM_WHY_NO_BLOCK, "the contract asks about its block, but `block` is `None` or has number 0";
     NoTx = CVM_WHY_NO_TX, "the contract asks about its transaction, but `tx` is `None`";

@@ -1,5 +1,8 @@
 /* Calls inside calls: results, gas, undo, limits and records. */
 #include "contract.h"
+#include "revert_text.h"
+
+static char diagnostic[16384];
 
 enum { WRITE_PANIC = 1, CATCH, CHAIN, LIBRARY, PEEK, RETURN, FOREVER };
 
@@ -95,6 +98,15 @@ static void caught(void)
            !b->own.syscalls[CVM_SYS_CALL_CONTRACT].count);
     assert(r->total.steps == a->own.steps+b->own.steps && !r->by_steps.steps);
     assert(w.asked[0] == 0 && w.asked[1] == 1 && w.asked[2] == 1 && w.witnesses == 2);
+    /* At pre-0.13.4 replay, even an explicit catch cannot retain the
+     * outer writes. Initial reads are still needed for proof execution. */
+    w.call.flags = CVM_ABORT_INNER_FAILURE | CVM_COUNT_HOLES;
+    assert(run(&w,0,num(CATCH)) == CVM_ENDED);
+    assert(is(&w,CVM_ENDED,CVM_WHY_VM) && r->calls == 2);
+    assert(!r->event_count && !r->message_count && r->access_count == 2);
+    assert(!r->accesses[0].apply && r->accesses[0].undone);
+    assert(!r->accesses[1].apply && r->accesses[1].undone);
+    w.call.flags = 0;
     /* The outermost call panics: nothing survives. */
     assert(run(&w,1,num(WRITE_PANIC)) == CVM_PANICKED);
     assert(is(&w,CVM_PANICKED,CVM_WHY_NOTHING));
@@ -113,14 +125,15 @@ static void chains(void)
     World w;
     CvmLimits limits;
     CvmWord gas;
-    unsigned fails, d, live[4], kept;
+    unsigned fails, d, live[4], kept, stop;
     size_t cell[4];
     const CvmCall *c;
     size_t i;
     memset(&limits,0,sizeof limits);
     limits.flags = CVM_WORKER_CHECKED;
-    for (fails = 0; fails < 32; ++fails) {
+    for (stop = 0; stop <= 4; ++stop) for (fails = 0; fails < 32; ++fails) {
         /* Bit 4 repeats everything on the plain reference loop. */
+
         open_world(&w,fails & 16 ? &limits : NULL);
         for (d = 0; d < 4; ++d) {
             memset(&s,0,sizeof s);
@@ -135,10 +148,29 @@ static void chains(void)
             ask(&s,"EmitEvent");
             args(&s,d,d+1); args(&s,0,0);
             answer(&s,6,0);
+            if (stop == d) call(&s,"CallContract",9,CHAIN);
             leave(&s,(int)(fails >> d & 1),SYSTEM,cell[d]+2,cell[d]+3);
             place(&w,(int)d,&s);
         }
         run(&w,0,num(CHAIN));
+        /* Stop after a child returned or panicked, at each possible depth.
+         * The four writes and reads up through the stopping call survive
+         * in the log, all undone. No event survives, even from a sibling. */
+        if (stop < 4) {
+            assert(is(&w,CVM_ENDED,CVM_WHY_NO_CONTRACT));
+            assert(w.r.failure.call == stop && w.r.calls == 4);
+            assert(w.r.access_count == 8-stop && !w.r.event_count && !w.r.message_count);
+            for (i = 0; i < w.r.access_count; ++i) {
+                const CvmAccess *a = w.r.accesses+i;
+                d = (unsigned)(i < 4 ? i : 7-i);
+                assert(a->call == d && same(&a->contract,num(d+1)));
+                assert(a->kind == (i < 4 ? CVM_ACCESS_WRITE : CVM_ACCESS_READ));
+                assert(a->undone && !a->apply && same(&a->value,num(10+d)));
+                assert(cvm_call_at(w.worker,d)->undone);
+            }
+            close_world(&w);
+            continue;
+        }
         assert(is(&w,fails & 1 ? CVM_PANICKED : CVM_RETURNED,CVM_WHY_NOTHING));
         /* Its own write is there after the child, failed or not. */
         assert(w.r.result_count == 1 && same(w.r.result,num(10)));
@@ -327,11 +359,113 @@ static void builtin_refuses(void)
     close_world(&w);
 }
 
+/* A class writes behind an array that it was given. No limit helps, so none is
+ * named. A cell that lies there already, or an array of its own, is no such thing. */
+static void sealed(void)
+{
+    static Script s;
+    static Felt many[64];
+    static const CvmWord writes[] = {
+        0x400380007ffd7ffcUL,           /* [[fp-3]] = [fp-4]: behind the calldata */
+        0x400380037ffd7ffcUL            /* and further on */
+    };
+    World w;
+    CvmLimits l;
+    CvmWord i, last;
+    int way;
+    size_t r;
+    last = sizeof writes/sizeof *writes;
+    memset(&l,0,sizeof l);
+    for (way = 0; way < 3; ++way) {
+        l.flags = way == 1 ? CVM_WORKER_CHECKED : 0;
+        l.cells = way == 2 ? 64 : 0;
+        open_world(&w,&l);
+        memset(&s,0,sizeof s);
+        for (i = 0; i < last; ++i) {
+            entry(&s,CVM_EXTERNAL,num(i+1));
+            op(&s,writes[i]);
+            leave(&s,0,ARGS,0,0);
+        }
+        entry(&s,CVM_EXTERNAL,num(++i));        /* behind the program */
+        op(&s,0x1104800180018000UL); op(&s,2);  /* call rel 2 */
+        op(&s,0x4001f5307fff7ffcUL);            /* [[ap-1]+30000] = [fp-4] */
+        leave(&s,0,ARGS,0,0);
+        entry(&s,CVM_EXTERNAL,num(++i));        /* behind the answer of a call */
+        r = call(&s,"CallContract",1,RETURN);
+        load_from(&s,r+3);
+        op(&s,0x400180007fff7ffcUL);            /* [[ap-1]] = [fp-4] */
+        leave(&s,0,ARGS,0,0);
+        entry(&s,CVM_EXTERNAL,num(RETURN));
+        leave(&s,0,ARGS,0,0);
+        place(&w,0,&s);
+        if (way == 2) {                 /* the calldata fills all cells of its segment */
+            w.call.args = many;
+            w.call.count = 64;
+        }
+        for (i = 1; i <= last+2; ++i) {
+            run(&w,0,num(i));
+            assert(is(&w,CVM_UNSUPPORTED,CVM_WHY_RETURN));
+            assert(!w.r.failure.field && w.r.failure.error == CVM_OK);
+            assert(w.r.failure.pc >= s.entries[i-1].pc && !w.r.failure.call);
+        }
+        assert(run(&w,0,num(RETURN)) == CVM_RETURNED);
+        close_world(&w);
+    }
+}
+
 static size_t deploy(Script *s, CvmWord class_hash, CvmWord salt, CvmWord n, CvmWord zero)
 {
     ask(s,"Deploy");
     word(s,class_hash); word(s,salt); args(s,0,n); word(s,zero);
     return answer(s,7,3);
+}
+
+/* Exercise the real deployment rule in a call, with and without a table.
+ * A wide constructor argument tests both high Pedersen digits. */
+static void deploy_address(void)
+{
+    static Script s, child;
+    CvmDeploy d;
+    Felt expected;
+    World w;
+    CvmCallbacks original;
+    size_t r;
+    int tables;
+
+    entry(&s,CVM_EXTERNAL,num(1));
+    r = deploy(&s,101,201,3,0);
+    leave(&s,0,SYSTEM,r+2,r+3);
+    entry(&child,CVM_CONSTRUCTOR,hex("0x28ffe4ff0f226a9107253e17a904099aa4f63a02a5621de0576e5aa71bc5194"));
+    leave(&child,0,ARGS,0,0);
+    for (tables = 0; tables <= 1; ++tables) {
+        open_world(&w,NULL);
+        if (tables) {
+            close_world(&w);
+            assert(!cvm_engine_create(CVM_ABI_VERSION,CVM_ENGINE_TABLES,&w.engine));
+            assert(!cvm_worker_create(w.engine,NULL,&w.worker));
+        }
+        place(&w,0,&s);
+        place(&w,1,&child);
+        original = w.host;
+        w.pool[2] = hex("0x800000000000011000000000000000000000000000000000000000000000000");
+        d.deployer = num(1);
+        d.class_hash = num(101);
+        d.salt = num(201);
+        d.args = w.pool;
+        d.count = 3;
+        assert(cvm_deploy_address(NULL,&d,&expected) == CVM_HOST_OK);
+        w.host.deploy_address = cvm_deploy_address;
+        assert(run(&w,0,num(1)) == CVM_RETURNED);
+        assert(w.r.result_count == 1 && same(w.r.result,expected));
+        assert(w.r.calls == 2 && same(&cvm_call_at(w.worker,1)->contract,expected));
+        assert(w.r.gas_used == 2*ENTRY+137120+3*4850);
+        assert(w.r.access_count == 1 && w.r.accesses[0].apply &&
+               same(&w.r.accesses[0].contract,expected));
+        w.host = original;
+        assert(run(&w,0,num(1)) == CVM_RETURNED && w.asked[4] == 1);
+        assert(w.r.result_count == 1 && same(w.r.result,d.salt));
+        close_world(&w);
+    }
 }
 
 static void deploys(void)
@@ -419,7 +553,9 @@ static void deploys(void)
     assert(is(&w,CVM_ENDED,CVM_WHY_CONSTRUCTOR));
     assert(nothing_wanted(&w) && w.r.calls == 2);
     assert(cvm_call_at(w.worker,1)->status == CVM_PANICKED &&
-           cvm_call_at(w.worker,0)->status == CVM_ENDED && !w.r.accesses);
+           cvm_call_at(w.worker,0)->status == CVM_ENDED);
+    assert(w.r.access_count && w.r.accesses[0].kind == CVM_ACCESS_DEPLOY &&
+           w.r.accesses[0].undone && !w.r.accesses[0].apply);
     run(&w,0,num(6));
     assert(is(&w,CVM_ENDED,CVM_WHY_ADDRESS_TAKEN));
     assert(wanted(&w,CVM_CONSTRUCTOR,CVM_SYS_DEPLOY,201,102,num(0)));
@@ -442,6 +578,9 @@ static void deploys(void)
     run(&w,0,num(9));
     assert(is(&w,CVM_ENDED,CVM_WHY_ARGUMENT));
     assert(w.r.failure.cell == 6 && same(&w.r.failure.value,num(2)) && nothing_wanted(&w));
+    assert(revert_text(diagnostic,sizeof diagnostic,w.worker,&w.call,&w.r,1));
+    assert(strstr(diagnostic,"Invalid syscall input: 0x2; The deploy_from_zero field in "
+                  "the deploy system call must be 0 or 1."));
     w.call.mode = CVM_VALIDATE;
     run(&w,0,num(3));
     assert(is(&w,CVM_ENDED,CVM_WHY_VALIDATE));
@@ -548,6 +687,10 @@ static void frames(void)
             run(&w,0,num(200+n));
             assert(is(&w,CVM_ENDED,CVM_WHY_VM) && w.r.failure.error == CVM_ASSERT);
             assert(w.r.calls == 2 && w.r.failure.call == 1 && nothing_wanted(&w));
+            assert(revert_text(diagnostic,sizeof diagnostic,w.worker,&w.call,&w.r,1));
+            assert(strstr(diagnostic,"An ASSERT_EQ instruction failed: 3 != 4.\n"));
+            assert(!!strstr(diagnostic,"Error at pc=") == !!(way & 2));
+            assert(!revert_text(diagnostic,8,w.worker,&w.call,&w.r,1));
             c = cvm_call_at(w.worker,1);
             assert(c->pc == fails[n] && w.r.failure.pc == fails[n]);
             assert(c->frame_count == (n < CVM_FRAMES ? n : CVM_FRAMES));
@@ -556,6 +699,7 @@ static void frames(void)
             assert(c->pc && !c->frame_count);
         }
         assert(run(&w,0,num(1)) == CVM_PANICKED);
+        assert(!cvm_worker_fault(w.worker));
         c = cvm_call_at(w.worker,0);
         assert(!c->pc && !c->frames && !c->frame_count);
         close_world(&w);
@@ -589,8 +733,13 @@ static void steps_metered(void)
     assert(cvm_call_at(w.worker,2)->metering == CVM_BY_GAS);
     assert(w.r.by_steps.steps == c->own.steps && w.r.total.steps > c->own.steps);
     inner = c->own.steps;
-    w.call.steps = inner;
+    w.call.steps = inner+1;
     assert(run(&w,0,num(1)) == CVM_RETURNED);
+    w.call.steps = inner;
+    run(&w,0,num(1));
+    assert(is(&w,CVM_ENDED,CVM_WHY_STEPS));
+    assert(w.r.failure.steps == inner && w.r.failure.depth == 1 && w.r.calls == 2);
+    assert(w.r.failure.gas_left == w.call.gas-ENTRY-CALL);
     w.call.steps = inner-1;
     run(&w,0,num(1));
     assert(is(&w,CVM_ENDED,CVM_WHY_STEPS));
@@ -1165,19 +1314,199 @@ static void sums(void)
     }
 }
 
+/* One request writes more than a bitmap word of distinct slots. Reusing
+ * the worker with the same seed must ask the host for every key again,
+ * even with collisions and after every journal slot was used. */
+static void table_reuse(void)
+{
+    enum { N = 80 };
+    static Script s;
+    World w;
+    CvmLimits limits;
+    size_t i, seed;
+    memset(&limits,0,sizeof limits);
+    limits.calls = 2;
+    limits.accesses = N;
+    open_world(&w,&limits);
+    entry(&s,CVM_EXTERNAL,num(1));
+    for (i = 0; i < N; ++i) {
+        ask(&s,"StorageWrite");
+        word(&s,0); word(&s,i+20); word(&s,i+1);
+        answer(&s,5,0);
+    }
+    leave(&s,0,ARGS,0,0);
+    entry(&s,CVM_EXTERNAL,num(2));
+    for (i = 0; i < N; ++i) {
+        ask(&s,"StorageRead");
+        word(&s,0); word(&s,i+20);
+        answer(&s,4,1);
+    }
+    leave(&s,0,ARGS,0,0);
+    place(&w,0,&s);
+    for (seed = 0; seed < 16; ++seed) {
+        w.call.seed[0] = (unsigned char)seed;
+        assert(run(&w,0,num(1)) == CVM_RETURNED && !w.asked[0]);
+        assert(run(&w,0,num(2)) == CVM_RETURNED && w.asked[0] == N);
+        assert(w.r.access_count == N);
+        for (i = 0; i < N; ++i) assert(same(&w.r.accesses[i].value,num(0)));
+    }
+    close_world(&w);
+}
+
+static void operand_errors(void)
+{
+    static const struct {
+        CvmWord instruction;
+        const char *reason;
+    } cases[] = {
+        {0x480080007fff8000UL, "Memory addresses must be relocatable\n"},
+        {0x4800800080008000UL, "op0 must be known in double dereference\n"},
+        {0x481280017fff8000UL,
+         "Couldn't compute operand op1. Unknown value for memory cell 1:8\n"},
+        {0x4024800180018000UL,
+         "Couldn't compute operand op0. Unknown value for memory cell 1:8\n"},
+        {0x402480017fff7fffUL, "An ASSERT_EQ instruction failed: 3 != 7.\n"},
+        {0x404480017fff7fffUL, "An ASSERT_EQ instruction failed: 3 != 12.\n"}
+    };
+    static Script s;
+    World w;
+    CvmLimits limits;
+    size_t i, n, length;
+    int way;
+    memset(&limits,0,sizeof limits);
+    for (way = 0; way < 2; ++way) {
+        limits.flags = way ? CVM_WORKER_CHECKED : 0;
+        open_world(&w,&limits);
+        memset(&s,0,sizeof s);
+        for (i = 0; i < sizeof cases/sizeof *cases; ++i) {
+            entry(&s,CVM_EXTERNAL,num(i+1));
+            push(&s,num(3));
+            op(&s,cases[i].instruction);
+            op(&s,4);
+            leave(&s,0,ARGS,0,0);
+        }
+        place(&w,0,&s);
+        for (i = 0; i < sizeof cases/sizeof *cases; ++i) {
+            run(&w,0,num(i+1));
+            assert(is(&w,CVM_ENDED,CVM_WHY_VM));
+            length = revert_text(diagnostic,sizeof diagnostic,w.worker,&w.call,&w.r,1);
+            n = strlen(cases[i].reason);
+            if (length < n || strcmp(diagnostic+length-n,cases[i].reason))
+                fprintf(stderr,"case %lu: %s\n",i,diagnostic);
+            assert(length >= n && !strcmp(diagnostic+length-n,cases[i].reason));
+        }
+        close_world(&w);
+    }
+}
+
+/* The caller reads the detail of a failure itself, without revert_text. */
+static void fault_details(void)
+{
+    static const struct { CvmFaultKind kind; int before; CvmWord word, immediate; } cases[] = {
+        {CVM_FAULT_ASSERT, 0, 0x402480017fff7fffUL, 4},     /* [ap-1] = [ap-1]+4 */
+        {CVM_FAULT_NOT_PTR, 0, 0x480080007fff8000UL, 0},    /* [[ap-1]], a felt */
+        {CVM_FAULT_DEREF, 0, 0x4800800080008000UL, 0},      /* [[ap]], empty */
+        {CVM_FAULT_IMMEDIATE, 0, 0x480680007fff8000UL, 0},  /* not the next word */
+        {CVM_FAULT_MUL, 0, 0x48527fff7ffe8000UL, 0},        /* a pointer times 3 */
+        {CVM_FAULT_JUMP, 0, 0x010b7ffe7fff7fffUL, 0},       /* jmp rel, a pointer */
+        {CVM_FAULT_DST, 0, 0x020680017fff8005UL, 2},        /* jump if [ap+5], empty */
+        {CVM_FAULT_OP0, 0, 0x4024800180018000UL, 4},
+        {CVM_FAULT_OP1, 0, 0x481280017fff8000UL, 0},
+        {CVM_FAULT_RETURN_PC, 1, 0x1104800180018000UL, 2}   /* [ap+1] has a value */
+    };
+    static Script s;
+    const CvmFault *fault;
+    Felt wide = {{0,1,0,0}};
+    CvmLimits limits;
+    World w;
+    size_t i, n;
+    int way;
+    n = sizeof cases/sizeof *cases;
+    memset(&limits,0,sizeof limits);
+    assert(!cvm_worker_fault(NULL));
+    for (way = 0; way < 2; ++way) {
+        limits.flags = way ? CVM_WORKER_CHECKED : 0;
+        open_world(&w,&limits);
+        assert(!cvm_worker_fault(w.worker));
+        memset(&s,0,sizeof s);
+        for (i = 0; i < n; ++i) {
+            entry(&s,CVM_EXTERNAL,num(i+1));
+            op(&s,0x1104800180018000UL); op(&s,2);          /* a frame of its own */
+            push(&s,num(3));
+            if (cases[i].before) {
+                op(&s,0x400680017fff8001UL); op(&s,7);
+            }
+            op(&s,cases[i].word);
+            op(&s,cases[i].immediate);
+            leave(&s,0,ARGS,0,0);
+        }
+        entry(&s,CVM_EXTERNAL,num(n+1));
+        put(&s,text("StorageRead"));
+        put(&s,wide); word(&s,0); word(&s,1);
+        answer(&s,4,1);
+        leave(&s,0,ARGS,0,0);
+        entry(&s,CVM_EXTERNAL,num(n+2));
+        deploy(&s,101,201,0,2);
+        leave(&s,0,ARGS,0,0);
+        entry(&s,CVM_EXTERNAL,num(n+3));
+        leave(&s,0,ARGS,0,0);
+        entry(&s,CVM_EXTERNAL,num(n+4));        /* a call, then again: its pc fits, fp does not */
+        op(&s,0x1104800180018000UL); op(&s,7);
+        op(&s,0x40127fff7fff8001UL);            /* [ap+1] = [ap-1] */
+        op(&s,0x400680017fff8000UL); op(&s,7);
+        op(&s,0x010780017fff7fffUL);            /* jmp rel -5 */
+        s.code[s.n++] = hex("0x800000000000010fffffffffffffffffffffffffffffffffffffffffffffffc");
+        leave(&s,0,ARGS,0,0);
+        s.code[s.entries[n+3].pc+7] = num(0x208b7fff7fff7ffeUL);
+        place(&w,0,&s);
+        run(&w,0,num(n+4));
+        assert(is(&w,CVM_ENDED,CVM_WHY_VM));
+        fault = cvm_worker_fault(w.worker);
+        assert(fault && fault->kind == CVM_FAULT_RETURN_FP && fault->segment[0] == -1 &&
+               same(fault->value,num(7)) && fault->segment[1] == 1);
+        for (i = 0; i < n; ++i) {
+            run(&w,0,num(i+1));
+            assert(is(&w,CVM_ENDED,CVM_WHY_VM));
+            fault = cvm_worker_fault(w.worker);
+            assert(fault && fault->kind == cases[i].kind);
+            if (fault->kind == CVM_FAULT_ASSERT)
+                assert(fault->segment[0] == -1 && fault->segment[1] == -1 &&
+                       same(fault->value,num(3)) && same(fault->value+1,num(7)));
+            if (fault->kind == CVM_FAULT_MUL)
+                assert(fault->segment[0] == 1 && fault->segment[1] == -1);
+            if (fault->kind == CVM_FAULT_RETURN_PC)
+                assert(fault->segment[0] == -1 && same(fault->value,num(7)) && !fault->segment[1] &&
+                       same(fault->value+1,num(w.r.failure.pc+2)));
+        }
+        for (i = 0; i < 2; ++i) {
+            run(&w,0,num(n+1+i));
+            assert(is(&w,CVM_ENDED,CVM_WHY_ARGUMENT));
+            fault = cvm_worker_fault(w.worker);
+            assert(fault && fault->kind == (i ? CVM_FAULT_DEPLOY : CVM_FAULT_GAS));
+        }
+        assert(run(&w,0,num(n+3)) == CVM_RETURNED && !cvm_worker_fault(w.worker));
+        close_world(&w);
+    }
+}
+
 int main(void)
 {
+    table_reuse();
     caught();
     chains();
     library();
     meta_tree();
     refused();
     builtin_refuses();
+    deploy_address();
     deploys();
     class_changes();
     frames();
+    operand_errors();
+    fault_details();
     steps_metered();
     hosts();
+    sealed();
     limits();
     around_a_nested_call();
     after_a_caught_panic();

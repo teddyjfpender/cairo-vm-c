@@ -55,6 +55,24 @@ def run(root, fixtures, constants, oracle):
                     binary=sha256((root / "build/libcvm.so").read_bytes()).hexdigest())
 
 
+def sequential(trees, args, iteration):
+    """Keep just one class archive resident and rotate order by window."""
+    pair = [None] * len(trees)
+    heights = [str(h) for h in range(20061000, 20061100)]
+    for slot in range(len(trees)):
+        j = (iteration + slot) % len(trees)
+        command = [sys.executable, "-IB", __file__, args.fixtures, args.constants,
+                   "--worker", trees[j]]
+        if iteration == 0 and args.oracle:
+            command.extend(["--oracle", args.oracle])
+        lines = subprocess.check_output(
+            command, input="next\n" * len(heights), text=True).splitlines()
+        if lines[:-1] != ["ready", *heights]:
+            raise RuntimeError(("incomplete window", trees[j]))
+        pair[j] = json.loads(lines[-1])
+    return pair
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("fixtures", type=Path)
@@ -63,6 +81,8 @@ def main():
     p.add_argument("--previous", type=Path, help="include the prior candidate in each pass")
     p.add_argument("--oracle", type=Path)
     p.add_argument("--pairs", type=int, default=7)
+    p.add_argument("--sequential", action="store_true",
+                   help="run one engine at a time, rotating first engine by window")
     p.add_argument("--worker", type=Path, help=argparse.SUPPRESS)
     a = p.parse_args()
     if a.worker:
@@ -78,34 +98,37 @@ def main():
         p.error("expected distinct trees with identical compiler flags")
     rows = []
     for i in range(a.pairs):
-        # A separate interpreter per shared library. Each engine advances
-        # its own overlay and clears its cache on each block. Time neither
-        # the pipe nor waiting for the other engines. Rotate by height
-        # and pass. Each block runs in every position over n passes.
-        with ExitStack() as stack:
-            workers = []
-            for tree in trees:
-                args = [sys.executable, "-IB", __file__, a.fixtures, a.constants, "--worker", tree]
-                if i == 0 and a.oracle:
-                    args.extend(["--oracle", a.oracle])
-                worker = stack.enter_context(subprocess.Popen(
-                    args, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True))
-                workers.append(worker)
-                stack.callback(worker.kill)
-            for worker in workers:
-                if worker.stdout.readline().strip() != "ready":
-                    raise RuntimeError("worker failed before block replay")
-            for height in range(20061000, 20061100):
-                direction = 1 if height % 2 else -1
-                for slot in range(n):
-                    j = (height + i + slot * direction) % n
-                    worker = workers[j]
-                    print("next", file=worker.stdin, flush=True)
-                    if worker.stdout.readline().strip() != str(height):
-                        raise RuntimeError(("failed block", trees[j], height))
-            pair = [json.loads(w.stdout.readline()) for w in workers]
-            if any(w.wait() for w in workers):
-                raise RuntimeError("worker did not exit cleanly")
+        if a.sequential:
+            pair = sequential(trees, a, i)
+        else:
+            # A separate interpreter per shared library. Each engine advances
+            # its own overlay and clears its cache on each block. Time neither
+            # the pipe nor waiting for the other engines. Rotate by height
+            # and pass. Each block runs in every position over n passes.
+            with ExitStack() as stack:
+                workers = []
+                for tree in trees:
+                    args = [sys.executable, "-IB", __file__, a.fixtures, a.constants, "--worker", tree]
+                    if i == 0 and a.oracle:
+                        args.extend(["--oracle", a.oracle])
+                    worker = stack.enter_context(subprocess.Popen(
+                        args, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True))
+                    workers.append(worker)
+                    stack.callback(worker.kill)
+                for worker in workers:
+                    if worker.stdout.readline().strip() != "ready":
+                        raise RuntimeError("worker failed before block replay")
+                for height in range(20061000, 20061100):
+                    direction = 1 if height % 2 else -1
+                    for slot in range(n):
+                        j = (height + i + slot * direction) % n
+                        worker = workers[j]
+                        print("next", file=worker.stdin, flush=True)
+                        if worker.stdout.readline().strip() != str(height):
+                            raise RuntimeError(("failed block", trees[j], height))
+                pair = [json.loads(w.stdout.readline()) for w in workers]
+                if any(w.wait() for w in workers):
+                    raise RuntimeError("worker did not exit cleanly")
         if len({r["journal"] for r in pair}) != 1:
             raise ValueError("journal mismatch")
         rows.append(pair)

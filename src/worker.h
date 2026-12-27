@@ -20,33 +20,45 @@
 struct CvmEngine {
     CvmPedersenTable *pedersen;
     CvmCurveTable *curve;
-    Felt names[CVM_SYS_COUNT];  /* syscall selectors */
+    Felt names[CVM_SYS_WITH_LEGACY];  /* syscall selectors */
 };
 
 struct CvmClass {
     const CvmEngine *engine;
     CvmProgram *program;
     CvmHints *hints;
+    CvmLegacyKind *legacy;      /* indexed by hint, NULL for CASM */
     CvmEntry *entries;
-    size_t count;
+    CvmLegacyMessage *messages;
+    size_t count, message_count;
 };
+
+typedef struct {
+    Felt n;
+    int has_n, outer_arc;
+} LegacyScope;
 
 /* The VM of one depth. It serves one call after another. */
 typedef struct {
     Cvm *vm;
     CvmRegs *rows;              /* registers of the steps not yet marked */
     CvmTouch touch;
+    SignedPair *signatures;     /* grow on Cairo 0 ECDSA, reusable */
+    size_t signature_cap;
+    LegacyScope *scopes;        /* Cairo 0 memcpy/memset, excluded arc */
+    size_t scope_cap;
     CvmWord frames[CVM_FRAMES]; /* of the call that was open here at a stop */
 } Machine;
 
 typedef struct { Felt hash; CvmCode code; int found; } KnownClass;
 typedef struct { CvmSecpPoint at; int curve; } KnownPoint;
-typedef struct { CvmWord builtins[CVM_MUL_MOD+1]; CvmUsage syscalls[CVM_SYS_COUNT]; } Counts;
+typedef struct { CvmWord builtins[CVM_MUL_MOD+1]; CvmUsage syscalls[CVM_SYS_WITH_LEGACY]; } Counts;
 
 struct CvmWorker {
     const CvmEngine *engine;
     CvmLimits limits;
     CvmCache *cache;
+    CvmBases *bases;            /* recurring public EC_OP bases, private to this worker */
     int busy;
     size_t bytes, machine_bytes, row_count, *caps;
     Machine *machines[CVM_DEPTHS];
@@ -56,13 +68,16 @@ struct CvmWorker {
     const CvmCallbacks *host;
     CvmStatus status;           /* CVM_RETURNED until something stops it */
     CvmFailure failure;
+    CvmFault fault;
     CvmWord gas_left;           /* basis for the revert fee */
     CvmWord spent, spent_by_steps;
     CvmWord drawn;              /* random points handed out */
 
     /* State changes, see state.c. */
     Bucket *table;
-    size_t table_size, *taken, taken_count;
+    /* Seeded probes point to stable, densely numbered journal rows.
+     * Each initialized slot is zero or the row number plus one. */
+    size_t *slots, table_size, max_slots, taken_count;
     Undo *undo;
     size_t written, emitted, sent;
     CvmAccess *accesses;
@@ -90,6 +105,8 @@ typedef struct {
     size_t call;                /* index of the record */
     const CvmTxInfo *tx;        /* of the request, or of the MetaTxV0 around it */
     CvmWord shown;              /* CvmCode.shown of the class */
+    const CvmClass *image;
+    size_t signature_segment, scope_count;
     CvmAddr system;             /* where the next packet starts */
     size_t done, base, seen;    /* steps: this run, earlier runs, accounted */
     size_t info, sha[2], secp;  /* segments, zero until needed */
@@ -115,6 +132,7 @@ typedef struct {
 /* ---- engine.c ---- */
 int cvm_same(const Felt *a, const Felt *b);
 int cvm_zero(const Felt *x);
+int cvm_deploy_with_table(const CvmPedersenTable *table, const CvmDeploy *d, Felt *contract);
 /* A short string as Cairo packs it, at most 31 characters. */
 void cvm_text(Felt *out, const char *s);
 /* The machine for a depth, made on first use. NULL after stopping the request. */
@@ -192,10 +210,12 @@ int cvm_pay(CvmWord *gas, const CvmPrice *price, CvmWord prepaid, size_t n);
 CvmError cvm_count_steps(Frame *f);
 
 /* ---- syscall.c ---- */
-void cvm_syscall_names(Felt names[CVM_SYS_COUNT]);
+void cvm_syscall_names(Felt names[CVM_SYS_WITH_LEGACY]);
 /* Does it have items with a price of their own? */
 int cvm_syscall_items(size_t sys);
 CvmError cvm_answer_syscall(void *frame, Cvm *v, CvmAddr at);
+
+CvmError cvm_legacy_syscall(void *frame, Cvm *v, CvmAddr at);
 
 /* ---- sha2.c ---- */
 void cvm_sha256_block(CvmWord state[8], const CvmWord block[16]);

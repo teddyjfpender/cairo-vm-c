@@ -51,7 +51,21 @@ fn main() {
     ] {
         println!("cargo:rerun-if-changed={}", root.join(used).display());
     }
-    cc::Build::new()
+    let mut build = cc::Build::new();
+    // Respect Cargo's target, including cross builds. Only enable a native
+    // kernel when the corresponding features are required by the Rust
+    // binary as well. A generic x86-64 build keeps the C fallback.
+    if of_target("CARGO_CFG_TARGET_ARCH") == "x86_64" {
+        let features = of_target("CARGO_CFG_TARGET_FEATURE");
+        let has = |name| features.split(',').any(|f| f == name);
+        if has("adx") && has("bmi2") {
+            build.flag_if_supported("-madx").flag_if_supported("-mbmi2");
+        }
+        if has("avx2") {
+            build.flag_if_supported("-mavx2");
+        }
+    }
+    build
         .files(files)
         .include(root.join("include"))
         .std("c89")

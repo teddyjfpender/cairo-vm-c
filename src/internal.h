@@ -43,9 +43,24 @@ struct CvmProgram {
     Plan *plan;
 };
 
+/* For the few small functions that the loop for classes runs in every step. A
+ * compiler that finds two callers makes calls of them. The large ones stay APART:
+ * inside the loop they would take the registers of the steps that need none of them. */
+#ifdef __GNUC__
+#define CVM_HOT __attribute__((always_inline)) __inline__
+#define CVM_APART __attribute__((noinline))
+/* Loads a class or explains a failure. Small code matters there, not speed. */
+#define CVM_COLD __attribute__((cold,noinline))
+#else
+#define CVM_HOT
+#define CVM_APART
+#define CVM_COLD
+#endif
+
 /* Refinements of Plan.kind used only with this exact hint table. */
 enum {
-    OP_AP = CVM_EQUATION+1, OP_FP, OP_CONSTANT, OP_BUMP, OP_ARITH, OP_HINT, OP_REPEAT
+    OP_AP = CVM_EQUATION+1, OP_FP, OP_CONSTANT, OP_BUMP, OP_SOLVE, OP_ARITH, OP_REPEAT,
+    OP_HINT, OP_FUSED           /* a hint runs first, FUSED is one comparison and its jump */
 };
 
 /* Per-hint tags. Zero selects the generic path. Other rows use their
@@ -66,6 +81,12 @@ struct CvmModule {
     size_t (*dispatch)(Cvm *v, size_t remain, const CvmAddr *stop,
                        const CvmHints *hints);
 };
+
+/* What the Cairo 0 hint gave for a key and its message. good: they were checked. */
+typedef struct {
+    CvmSignature signature;
+    int given, good;
+} SignedPair;
 
 typedef struct CvmDictScope CvmDictScope;
 typedef struct { CvmAddr addr; size_t used; } CvmUndo;
@@ -119,13 +140,20 @@ struct Cvm {
     /* Points on demand for RandomEcPoint, instead of the array above. */
     int (*draw)(void *context, Felt xy[2]);
     void *draw_context;
+    /* A Cairo 0 call checks a signature when the second cell of its pair is
+     * written, see cvm_signed. Otherwise cvm_validate checks them all. */
+    int sign_at_write;
+    SignedPair *pairs_signed;   /* of the only ECDSA segment, by instance */
+    size_t signed_count;
+    int hint_failed;            /* the last error came from a hint, not from its instruction */
     size_t blakes;              /* Blake2s instructions since the last reset */
     /* What was full at the last CVM_LIMIT: the segment, or one of the names
      * below. A pointer, because checks see a const machine. */
     long *full;
 };
 
-enum { CVM_FULL_SEGMENTS = -1, CVM_FULL_KEYS = -2, CVM_FULL_ACCESSES = -3, CVM_FULL_GATES = -4 };
+enum { CVM_FULL_SEGMENTS = -1, CVM_FULL_KEYS = -2, CVM_FULL_ACCESSES = -3, CVM_FULL_GATES = -4,
+       CVM_FULL_NOTHING = -5 };         /* no FULL yet: memory ran out */
 /* cvm_new sets the pointer. The proofs in formal/ have machines without it. */
 #define FULL(v,what) ((v)->full ? (void)(*(v)->full = (long)(what)) : (void)0, CVM_LIMIT)
 #define FITS_WORD(f) (!((f).limb[1] | (f).limb[2] | (f).limb[3]))
@@ -133,6 +161,7 @@ enum { CVM_FULL_SEGMENTS = -1, CVM_FULL_KEYS = -2, CVM_FULL_ACCESSES = -3, CVM_F
 #define TRY(action) do { CvmError err_ = (action); if (err_ != CVM_OK) return err_; } while (0)
 
 int cvm_pack96(CvmWord out[6], const Felt w[4]);
+int cvm_read96(const Cvm *vm, CvmAddr addr, CvmWord out[6], int *known);
 int cvm_mod_eval(int mul, CvmWord x[6], const CvmWord p[6],
                  const CvmWord a[6], const CvmWord b[6]);
 /* A machine can serve one program after another. cvm_clear forgets everything
@@ -166,18 +195,26 @@ CvmError cvm_squash_access(Cvm *v, CvmAddr dst);
 CvmError cvm_squash_more(Cvm *v, CvmAddr dst, int more);
 CvmError cvm_squash_delta(Cvm *v, CvmAddr dst);
 CvmError cvm_squash_next(Cvm *v, CvmAddr dst);
+/* Only for rows checked by the CASM or Cairo 0 class compiler. */
+CvmHints *cvm_plan_hints(const CvmProgram *p, const CvmHint *rows, size_t n);
+CvmError cvm_legacy_hint(Cvm *v, const CvmHint *h, CvmHost *host);
 /* cvm_hint for a row that cvm_hints has checked. */
 CvmError cvm_hint_run(Cvm *v, const CvmHint *h, CvmHost *host);
 const char *cvm_hint_name(CvmHintKind kind);
 /* NULL if code of this many words can have the hints, else what is wrong with
  * the first bad one. */
 const char *cvm_hints_refused(const CvmHint *hints, size_t n, size_t words, size_t *index);
+CvmError cvm_hint_arcs(Cvm *v, CvmAddr at0, const Felt *a, const Felt *b);
 CvmError cvm_hint_commit(Cvm *v, const CvmAddr *at, const CvmValue *out, int n);
+int cvm_cached_poseidon(CvmCache *cache, Felt out[3], const Felt in[3]);
 int cvm_hash_pair(const Cvm *v, Felt *out, const Felt in[2]);
 CvmError cvm_validate_value(CvmBuiltin kind, const CvmValue *x);
+CvmError cvm_signed(const Cvm *v, CvmAddr a, const CvmValue *x);
 /* Cells of one instance. */
 size_t cvm_builtin_width(CvmBuiltin kind);
 void cvm_prepare(CvmProgram *p);
+int cvm_divrem_legacy(CvmWord *q, CvmWord *r, const CvmWord *a, int words,
+                      const CvmWord *b, int width);
 int cvm_divrem_n(CvmWord *q, CvmWord *r, const CvmWord *a, int words,
                  const CvmWord *b, int width);
 void cvm_nat_mul(CvmWord *product, const CvmWord *a, const CvmWord *b, int words);
@@ -187,6 +224,8 @@ int cvm_equal(const CvmValue *x, const CvmValue *y);
 CvmError cvm_check(const Cvm *v, CvmAddr a, const CvmValue *x);
 /* Like cvm_write, for a stable source outside VM segment storage. */
 CvmError cvm_write_ref(Cvm *v, CvmAddr a, const CvmValue *x);
+CvmError cvm_write_gate(Cvm *v, CvmAddr a, const CvmValue *x,
+                        size_t *changes, size_t limit);
 void cvm_repeat(CvmValue *dst, const CvmValue *src, size_t n);
 void cvm_put(Cvm *v, CvmAddr a, CvmValue x);
 CvmError cvm_operands_at(const Cvm *v, const CvmRegs *before,

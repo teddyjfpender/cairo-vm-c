@@ -17,6 +17,7 @@ static int stack_slot(const Cvm *v, const CvmRef *r, size_t *i)
     return *i < v->segments[1].cap;
 }
 
+CVM_HOT
 static const Felt *simple_input(const Cvm *v, const CvmExpr *e)
 {
     size_t i;
@@ -27,18 +28,13 @@ static const Felt *simple_input(const Cvm *v, const CvmExpr *e)
     return x->kind == CVM_FELT ? &x->as.f : NULL;
 }
 
+CVM_HOT
 static int quick_order(const Felt *a, const Felt *b, int allow_equal)
 {
     int k;
     for (k = 3; k >= 0; --k)
         if (a->limb[k] != b->limb[k]) return a->limb[k] < b->limb[k];
     return allow_equal;
-}
-
-static int same_felt(const Felt *a, const Felt *b)
-{
-    return !((a->limb[0] ^ b->limb[0]) | (a->limb[1] ^ b->limb[1]) |
-             (a->limb[2] ^ b->limb[2]) | (a->limb[3] ^ b->limb[3]));
 }
 
 /* CQuick.split_words applies to immediate and dereferenced divisors. */
@@ -64,7 +60,7 @@ static void split_words(Felt *div, Felt *rem, const Felt *a, unsigned tag)
 static int propose_pair(CvmValue *q, CvmValue *r, const Felt *div, const Felt *rem)
 {
     if (r->kind) {
-        if (r->kind != CVM_FELT || !same_felt(rem,&r->as.f)) return 0;
+        if (r->kind != CVM_FELT || !cvm_felt_equal(rem,&r->as.f)) return 0;
     } else r->as.f = *rem;
     q->as.f = *div;
     return 1;

@@ -56,6 +56,36 @@ CvmError cvm_validate_value(CvmBuiltin kind, const CvmValue *x)
     return CVM_OK;
 }
 
+/* The rule of the Cairo 0 VM for a cell x of an ECDSA segment, applied when it is
+ * written: a key is a felt, and with its message there it must have a signature
+ * from a hint that ran before. A message may wait for its key, and is a felt if
+ * the key came first. No rule looks at a pointer that came before its key. */
+CvmError cvm_signed(const Cvm *v, CvmAddr a, const CvmValue *x)
+{
+    const Segment *s;
+    const CvmValue *key, *message, *other;
+    SignedPair *p;
+    if ((size_t)a.seg >= v->count || v->segments[a.seg].builtin != CVM_ECDSA) return CVM_OK;
+    s = v->segments+a.seg;
+    other = (a.off^1) < s->used ? s->data+(a.off^1) : NULL;
+    key = a.off & 1 ? other : x;
+    message = a.off & 1 ? x : other;
+    if (a.off & 1) {
+        if (!key || key->kind != CVM_FELT) return CVM_OK;
+        if (message->kind != CVM_FELT) return CVM_BUILTIN;
+    } else {
+        if (key->kind != CVM_FELT) return CVM_BUILTIN;
+        if (!message || message->kind != CVM_FELT) return CVM_OK;
+    }
+    if (a.off/2 >= v->signed_count) return CVM_BUILTIN;
+    p = v->pairs_signed+a.off/2;
+    if (p->good) return CVM_OK;
+    if (!p->given || !cvm_ecdsa_fast(&key->as.f,&message->as.f,&p->signature.r,
+                                     &p->signature.s,v->curve)) return CVM_BUILTIN;
+    p->good = 1;
+    return CVM_OK;
+}
+
 /* An explicit cross-frame result cache owns its own accounting. Otherwise
  * remember only results we computed here. A supplied output must still be
  * compared against that result by cvm_validate. */
@@ -153,7 +183,9 @@ static CvmError instance(const Cvm *v, const Segment *s, size_t base,
             out[2].limb[i] = in[0].limb[i] | in[1].limb[i];
         }
         return CVM_OK;
-    case CVM_POSEIDON: valid = cvm_poseidon(out,in); break;
+    case CVM_POSEIDON:
+        valid = v->cache ? cvm_cached_poseidon(v->cache,out,in) : cvm_poseidon(out,in);
+        break;
     case CVM_PEDERSEN: valid = pedersen(v,base/l.width,out,in); break;
     case CVM_EC_OP: valid = cvm_ec_op_fast(out,in,v->curve,v->bases); break;
     case CVM_KECCAK: valid = cvm_keccak(out,in); break;
@@ -213,6 +245,16 @@ static CvmError settle(const Cvm *v, long seg, CvmAddr *stop, int fill)
     if (s->builtin == CVM_ADD_MOD || s->builtin == CVM_MUL_MOD) {
         if (!cvm_mod_segment(v,seg,s->builtin == CVM_MUL_MOD)) return CVM_BUILTIN;
         base = s->used;
+    }
+    if (s->builtin == CVM_ECDSA && v->sign_at_write) {
+        /* Nearly all are known to be good. A pair that some write put there
+         * without the rule is checked now. */
+        for (stop->seg = seg; base < s->used; base += 2) {
+            if (base+1 >= s->used || !s->data[base].kind || !s->data[base+1].kind)
+                return CVM_MISSING;
+            stop->off = base;
+            TRY(cvm_signed(v,*stop,s->data+base));
+        }
     }
     if (s->builtin == CVM_ARENA) base = 3 + (s->used-3+2)/3*3;
     for (; base < s->used; base += l.width) {

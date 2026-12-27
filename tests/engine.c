@@ -6,6 +6,18 @@
 
 #ifdef FAIL_HEAP
 static size_t calls, live, fault, allocations;
+#ifdef __linux__
+#include <sys/types.h>
+#include <sys/mman.h>
+/* Force the large-store heap fallback, including every failure point.
+ * A warmed worker must not make another mapping either. */
+void *__wrap_mmap(void *addr, size_t length, int prot, int flags, int fd, off_t offset)
+{
+    (void)addr; (void)length; (void)prot; (void)flags; (void)fd; (void)offset;
+    ++calls;
+    return MAP_FAILED;
+}
+#endif
 void *__real_malloc(size_t);
 void *__real_calloc(size_t,size_t);
 void *__real_realloc(void *,size_t);
@@ -283,7 +295,7 @@ static void bad_inputs(void)
     CvmHint h;
     CvmLimits l;
     size_t i;
-    assert(cvm_abi_version() == CVM_ABI_VERSION && CVM_ABI_VERSION == 0x20000UL);
+    assert(cvm_abi_version() == CVM_ABI_VERSION && CVM_ABI_VERSION == 0x30000UL);
     assert(cvm_engine_create(1,0,&e) == CVM_EXTENSION && !e);
     assert(cvm_engine_create(CVM_ABI_VERSION+1,0,&e) == CVM_EXTENSION && !e);
     assert(cvm_engine_create(CVM_ABI_VERSION,2,&e) == CVM_EXTENSION && !e);
@@ -379,7 +391,7 @@ static void bad_requests(void)
         switch (i) {
         case 0: w.call.kind = 0; break;
         case 1: w.call.kind = 4; break;
-        case 2: w.call.flags = 2; break;
+        case 2: w.call.flags = 4; break;
         case 3: w.call.caller = huge; break;
         case 4: w.pool[15] = huge; break;
         case 5: w.call.args = NULL; break;
@@ -458,6 +470,78 @@ static void addresses(void)
     assert(same(&at,hex("0x114b9409542c6e50ee34871bc89c229cc3c9626e9ecf07c0b253f88c8ba9944")));
     d.count = 1;
     assert(cvm_deploy_address(NULL,&d,&at) == CVM_HOST_FAIL);
+    d.count = (size_t)-1;
+    d.args = data;
+    assert(cvm_deploy_address(NULL,&d,&at) == CVM_HOST_FAIL);
+}
+#endif
+
+#ifdef FAIL_HEAP
+/* Keep the shared engine alive while failing each worker allocation,
+ * including the private permutation cache and EC_OP base tables. */
+static size_t table_worker_failures(void)
+{
+    CvmEngine *e;
+    CvmWorker *w;
+    CvmError rc;
+    size_t baseline;
+    fault = 0;
+    assert(!cvm_engine_create(CVM_ABI_VERSION,CVM_ENGINE_TABLES,&e));
+    baseline = live;
+    for (fault = 1; fault <= 200; ++fault) {
+        allocations = 0;
+        rc = cvm_worker_create(e,NULL,&w);
+        if (rc) assert(rc == CVM_LIMIT && !w);
+        cvm_worker_destroy(w);
+        assert(live == baseline);
+        if (!rc) break;
+    }
+    assert(fault > 1 && fault <= 200);
+    cvm_engine_destroy(e);
+    assert(!live);
+    return fault-1;
+}
+#endif
+
+#ifndef FAIL_HEAP
+/* The hashes for callers. The values come from outside: hash(0,0) of Starknet,
+ * the permutation of (0,0,0) of Hades and the one of zeros of Keccak. */
+static void hashes(void)
+{
+    static const char *const hades[3] = {
+        "0x79e8d1e78258000a28fc9d49e233bc6852357968577b1e386550ed6a9086133",
+        "0x3840d003d0f3f96dbb796ff6aa6a63be5b5404b91ccaabca256154cbb6fb984",
+        "0x1eb39da3f7d3b04142d0ac83d9da00c9325a61fb2ef326e50b70eaa8a3c7cc7"
+    };
+    Felt two[2], three[3], out, bad = {{0,0,0,~0UL}};
+    CvmWord lanes[25];
+    CvmEngine *e;
+    int i, tables;
+    for (tables = 0; tables < 2; ++tables) {
+        assert(!cvm_engine_create(CVM_ABI_VERSION,tables ? CVM_ENGINE_TABLES : 0,&e));
+        two[0] = two[1] = num(0);
+        assert(cvm_engine_pedersen(e,&out,two));
+        assert(same(&out,hex("0x49ee3eba8c1600700ee1b87eb599f16716b0b1022947733551fde4050ca6804")));
+        two[0] = hex("0x3d937c035c878245caf64531a5756109c53068da139362728feb561405371cb");
+        two[1] = hex("0x208a0a10250e382e1e4bbe2880906c2791bf6275695e02fbbc6aeff9cd8b31a");
+        assert(cvm_engine_pedersen(e,two,two));             /* in place */
+        assert(same(two,hex("0x30e480bed5fe53fa909cc0f8c4d99b8f9f2c016be4c41e13a4848797979c662")));
+        out = num(5);
+        two[1] = bad;
+        assert(!cvm_engine_pedersen(e,&out,two) && !cvm_engine_pedersen(NULL,&out,three));
+        assert(!cvm_engine_pedersen(e,NULL,two) && !cvm_engine_pedersen(e,&out,NULL));
+        assert(same(&out,num(5)));
+        cvm_engine_destroy(e);
+    }
+    three[0] = three[1] = three[2] = num(0);
+    assert(cvm_poseidon(three,three));
+    for (i = 0; i < 3; ++i) assert(same(three+i,hex(hades[i])));
+    three[2] = bad;
+    assert(!cvm_poseidon(three,three) && same(three,hex(hades[0])));
+    memset(lanes,0,sizeof lanes);
+    cvm_keccak_f(lanes);
+    assert(lanes[0] == 0xf1258f7940e1dde7UL && lanes[1] == 0x84d5ccf933c0478aUL &&
+           lanes[24] == 0xeaf1ff7b5ceca249UL);
 }
 #endif
 
@@ -467,7 +551,7 @@ int main(void)
     CvmError (*const stories[2])(void) = {lifecycle, family};
     CvmError rc;
     size_t failures, i;
-    failures = 0;
+    failures = table_worker_failures();
     for (i = 0; i < 2; ++i) {
         for (fault = 1; fault <= 200; ++fault) {
             calls = allocations = 0;
@@ -486,6 +570,7 @@ int main(void)
     bad_inputs();
     bad_requests();
     addresses();
+    hashes();
     puts("engine: life cycle, bad classes, limits, rules and requests, addresses");
 #endif
     return 0;

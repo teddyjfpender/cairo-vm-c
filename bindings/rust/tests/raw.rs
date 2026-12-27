@@ -187,3 +187,22 @@ fn a_contract_reads_a_slot() {
     }
     assert_eq!(asked, 1);
 }
+
+#[test]
+fn permutations_in_place() {
+    let mut lanes = [0; 25];
+    let mut state = [Felt { limb: [0; 4] }; 3];
+    let data = state.as_mut_ptr();
+    // SAFETY: both arrays are complete, aligned, and exclusively owned by
+    // this test. The permutation permits the same input and output pointer.
+    unsafe {
+        cvm_keccak_f(lanes.as_mut_ptr());
+        assert_eq!(cvm_poseidon(data, data), 1);
+    }
+    assert_eq!(lanes[0], 0xf1258f7940e1dde7);
+    let mut expected = Felt { limb: [0; 4] };
+    let first = c"3446325744004048536138401612021367625846492093718951375866996507163446763827";
+    // SAFETY: the literal is NUL-terminated and the destination writable.
+    assert_eq!(unsafe { felt_parse(&mut expected, first.as_ptr()) }, 1);
+    assert_eq!(state[0].limb, expected.limb);
+}

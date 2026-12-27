@@ -1,3 +1,9 @@
+#if defined(__linux__) && defined(CVM_USE_MMAP)
+#ifndef _DEFAULT_SOURCE
+#define _DEFAULT_SOURCE 1
+#endif
+#include <sys/mman.h>
+#endif
 #include <stdlib.h>
 #include <string.h>
 #include "internal.h"
@@ -60,16 +66,24 @@ typedef struct {
     PairMemo pairs;
     CvmValue *cells;
     size_t total;
+    int mapped;
     long full;
 } Storage;
 
 void cvm_free(Cvm *v)
 {
+    Storage *space = (Storage *)v;
     if (!v) return;
     cvm_temp_release(v);
     cvm_dict_release(v);
     free(v->undo);
-    free(((Storage *)v)->cells);
+#ifdef MAP_ANONYMOUS
+    if (space->mapped) {
+        (void)munmap(space->cells,space->total*sizeof *space->cells);
+        space->cells = NULL;
+    }
+#endif
+    free(space->cells);
     free(v->segments);
     free(v);
 }
@@ -110,6 +124,27 @@ static void slice(Cvm *v, const size_t *caps)
     }
 }
 
+/* A contract frame can reserve tens of MiB but write only a few KiB.
+ * A recycled heap allocation makes calloc clear the entire reservation
+ * eagerly. Private anonymous pages supply the same zeroes on demand.
+ * reservation() checked the product. Keep the heap path for small stores,
+ * other platforms and machines that cannot create another mapping. */
+static CvmValue *cells(Storage *space)
+{
+#ifdef MAP_ANONYMOUS
+    size_t bytes = space->total*sizeof *space->cells;
+    if (bytes >= (8UL << 20)) {
+        void *p = mmap(NULL,bytes,PROT_READ | PROT_WRITE,
+                       MAP_PRIVATE | MAP_ANONYMOUS,-1,0);
+        if (p != MAP_FAILED) {
+            space->mapped = 1;
+            return p;
+        }
+    }
+#endif
+    return calloc(space->total,sizeof *space->cells);
+}
+
 Cvm *cvm_new(const CvmProgram *p, const size_t *caps, size_t n, unsigned ext)
 {
     Storage *space;
@@ -124,9 +159,9 @@ Cvm *cvm_new(const CvmProgram *p, const size_t *caps, size_t n, unsigned ext)
     v->pairs = &space->pairs;
     v->full = &space->full;
     v->segments = calloc(n, sizeof *v->segments);
-    if (total) space->cells = calloc(total,sizeof *space->cells);
-    if (!v->segments || (total && !space->cells)) { cvm_free(v); return NULL; }
     space->total = total;
+    if (total && v->segments) space->cells = cells(space);
+    if (!v->segments || (total && !space->cells)) { cvm_free(v); return NULL; }
     v->program = p;
     v->count = n;
     v->extensions = ext;
@@ -213,7 +248,10 @@ static CvmError check(const Cvm *v, CvmAddr a, const CvmValue *x, Segment **fres
     if (x->kind != CVM_PTR && (x->kind != CVM_FELT ||
         ((x->as.f.limb[3] >> 59) && !felt_valid(&x->as.f))))
         return CVM_OPERAND;
-    if (s->builtin) TRY(cvm_validate_value(s->builtin,x));
+    if (s->builtin) {
+        TRY(cvm_validate_value(s->builtin,x));
+        if (v->sign_at_write && !prev->kind) TRY(cvm_signed(v,a,x));
+    }
     /* Check a repeated felt directly, avoiding an out-of-line equality
      * call on the public write path. Keep pointer handling separate. */
     if (prev->kind == CVM_FELT)
@@ -246,17 +284,37 @@ void cvm_put(Cvm *v, CvmAddr a, CvmValue x)
     put(v,a,&x);
 }
 
+/* A checked fresh address is already resolved, even in a temporary
+ * segment or the program suffix. A cell inside the image cannot be fresh. */
+static void commit_fresh(Cvm *v, Segment *s, CvmAddr a, const CvmValue *x)
+{
+    if (a.off >= s->used) s->used = a.off+1;
+    if (!a.seg) a.off -= v->program->count;
+    s->data[a.off] = *x;
+}
+
 CvmError cvm_write_ref(Cvm *v, CvmAddr a, const CvmValue *x)
 {
     Segment *fresh = NULL;
     TRY(check(v,a,x,&fresh));
-    /* Equal writes are true no-ops. A fresh address has already been
-     * resolved, even for a temporary segment or the program suffix. */
-    if (fresh) {
-        if (a.off >= fresh->used) fresh->used = a.off+1;
-        if (!a.seg) a.off -= v->program->count;
-        fresh->data[a.off] = *x;
-    }
+    if (fresh) commit_fresh(v,fresh,a,x);
+    return CVM_OK;
+}
+
+/* Only a newly assigned circuit cell needs an undo record. Save its
+ * logical address and old segment extent before publishing the value. */
+CvmError cvm_write_gate(Cvm *v, CvmAddr a, const CvmValue *x,
+                        size_t *changes, size_t limit)
+{
+    Segment *fresh = NULL;
+    CvmUndo *undo;
+    TRY(check(v,a,x,&fresh));
+    if (!fresh) return CVM_OK;
+    if (*changes >= limit) return FULL(v,CVM_FULL_GATES);
+    undo = v->undo + (*changes)++;
+    undo->addr = a;
+    undo->used = fresh->used;
+    commit_fresh(v,fresh,a,x);
     return CVM_OK;
 }
 
@@ -290,6 +348,9 @@ static void reset(Cvm *v, size_t first_plain, size_t plain_cells)
     cvm_dict_clear(v);
     v->point_index = 0;
     v->blakes = 0;
+    v->sign_at_write = v->hint_failed = 0;
+    v->pairs_signed = NULL;
+    v->signed_count = 0;
     v->pairs->valid = 0;
     v->pairs->prefix.valid = 0;
     for (i = 0; i < CVM_RESULTS; ++i) v->results[i].kind = CVM_NONE;

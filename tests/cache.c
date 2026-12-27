@@ -1,6 +1,9 @@
 #include <assert.h>
+#include <stdlib.h>
 #include <string.h>
 #include "ec.h"
+#include "internal.h"
+#include "poseidon.h"
 #include "curve_constants.h"
 
 static void run(Cvm *v, const Felt pair[2])
@@ -42,6 +45,105 @@ static CvmValue compute(Cvm *v, long seg, size_t index, const Felt pair[2])
     assert(cvm_pedersen(&expected,pair));
     assert(y.kind == CVM_FELT && !memcmp(&y.as.f,&expected,sizeof expected));
     return y;
+}
+
+/* Use one slot to force collisions. Each pair of runs uses identical
+ * inputs, including the run that supplies a wrong output. */
+static void permutations(CvmProgram *program)
+{
+    Felt in[3], expected[3];
+    size_t caps[3] = {1,0,6}, hits, misses;
+    CvmAddr a = {2,0}, stop;
+    CvmValue x;
+    Cvm *v = cvm_new(program,caps,3,0);
+    CvmCache *cache = cvm_cache_new(1);
+    int i, j;
+    assert(v && cache && !cvm_bind(v,2,CVM_POSEIDON));
+    cvm_use_cache(v,cache);
+    memset(in,0,sizeof in);
+    for (i = 0; i < 26; ++i) {
+        cvm_reset(v);
+        if (i && !(i%2)) ++in[(i-2)/8].limb[((i-2)/2)%4];
+        assert(cvm_poseidon(expected,in));
+        for (j = 0; j < 3; ++j) {
+            a.off = j;
+            x.kind = CVM_FELT;
+            x.as.f = in[j];
+            assert(!cvm_write(v,a,x));
+        }
+        for (j = 0; j < 3; ++j) {
+            a.off = 3+j;
+            if (i%2) {
+                x.as.f = expected[j];
+                if (j == i%3) x.as.f.limb[0] ^= 1;
+            } else {
+                assert(!cvm_deduce(v,a,&x));
+                assert(x.kind == CVM_FELT && !memcmp(&x.as.f,expected+j,sizeof(Felt)));
+            }
+            assert(!cvm_write(v,a,x));
+        }
+        if (i%2) assert(cvm_validate(v,2,&stop) == CVM_BUILTIN);
+        else assert(!cvm_validate(v,2,&stop) && stop.off == 6);
+        if (i == 13) cvm_cache_clear(cache);
+    }
+    cvm_cache_stats(cache,&hits,&misses);
+    assert(!hits && !misses);
+    cvm_free(v);
+    cvm_cache_free(cache);
+}
+
+/* Two calls with every pair of 64 inputs, with two places, and perhaps cleared in between.
+ * The numbers differ in one word, or are outside the field, where the hash refuses. */
+static void remembered(void)
+{
+    static Felt in[64][3], want[64][3];
+    Felt number[4], out[3];
+    CvmCache *cache;
+    int valid[64], pair, k, i, j;
+    memset(number,0,sizeof number);
+    number[1].limb[0] = 1;
+    number[2].limb[1] = 1;
+    number[3].limb[3] = 1UL << 60;
+    for (i = 0; i < 64; ++i) {
+        for (j = 0; j < 3; ++j) in[i][j] = number[(i >> 2*j)%4];
+        valid[i] = cvm_poseidon(want[i],in[i]);
+        assert(valid[i] == (i%4 != 3 && i/4%4 != 3 && i/16 != 3));
+    }
+    cache = cvm_cache_new(2);
+    assert(cache);
+    for (pair = 0; pair < 2*64*64; ++pair) {
+        for (k = 0; k < 2; ++k) {
+            i = k ? pair/64%64 : pair%64;
+            assert(cvm_cached_poseidon(cache,out,in[i]) == valid[i]);
+            assert(!valid[i] || !memcmp(out,want[i],sizeof out));
+            if (k || pair/4096) cvm_cache_clear(cache);
+        }
+    }
+    cvm_cache_free(cache);
+}
+
+/* A place that nobody wrote has whatever the heap held before. Make that an
+ * input with a wrong hash: many heaps hand a block out again to the next that
+ * asks for the same size. The input belongs into the second of two places, as
+ * the heap itself may write to the start of a free block. */
+static void unwritten(void)
+{
+    static const Felt in[3] = {{{3,0,0,0}}, {{0,0,0,0}}, {{0,0,0,0}}};
+    void *(*volatile fill)(void *, const void *, size_t) = memcpy; /* or the compiler drops it */
+    Felt places[2][6], want[3], out[3];
+    CvmCache *cache;
+    void *block;
+    memset(places,0,sizeof places);
+    memcpy(places[0],in,sizeof in);
+    memcpy(places[1],in,sizeof in);
+    assert(cvm_poseidon(want,in));
+    block = malloc(sizeof places);
+    assert(block);
+    fill(block,places,sizeof places);
+    free(block);
+    cache = cvm_cache_new(2);
+    assert(cache && cvm_cached_poseidon(cache,out,in) && !memcmp(out,want,sizeof out));
+    cvm_cache_free(cache);
 }
 
 static void local_results(CvmProgram *program)
@@ -197,6 +299,9 @@ int main(void)
     p = cvm_program(pair,1);
     assert(p);
     local_results(p);
+    permutations(p);
+    unwritten();
+    remembered();
     rejected_probe(CVM_PEDERSEN);
     rejected_probe(CVM_EC_OP);
     v = cvm_new(p,caps,3,0);

@@ -18,6 +18,11 @@ PAIRS = {f"{places} places, {calls} calls{', with halves' * halves}": [
 ROWS = {f"{a} and {b}": [f"-DFIRST=CVM_{a}", f"-DSECOND=CVM_{b}", "-DPLACES=1", "-DHALVES=0", "-DCALLS=2"]
         for a, b in (("PEDERSEN", "PEDERSEN"), ("EC_OP", "EC_OP"), ("POSEIDON", "POSEIDON"), ("EC_OP", "POSEIDON"),
                      ("POSEIDON", "EC_OP"))}
+STATES = {f"{places} places, {calls} calls": [f"-DPLACES={places}", "-DHALVES=0", f"-DCALLS={calls}", "-DREFUSE",
+                                              "-DFIRST=CVM_POSEIDON", "-DSECOND=CVM_POSEIDON", "--sat-solver", "cadical"]
+          for places, calls in ((1, 3), (2, 2))}
+CASES = {"pairs": PAIRS, "rows": ROWS, "states": STATES}
+COUNTS = {"pairs": {"pairs": 3}, "rows": {"rows": 2, "differ": 1, "copied": 1}, "states": {"states": 3}}
 FAULTS = {
     "a hit by the slot's number alone": ("pairs", "2 places, 2 calls", [
         ("src/cache.c", "!memcmp(e->pair,in,sizeof e->pair)", "e->pair[0].limb[0] == k"),
@@ -32,6 +37,10 @@ FAULTS = {
         ("src/builtin.c", "l.inputs*sizeof(Felt))) {", "(l.inputs-1)*sizeof(Felt))) {")]),
     "a row of another builtin": ("rows", "EC_OP and POSEIDON", [
         ("src/builtin.c", "last->kind == s->builtin &&", "last->kind &&")]),
+    "a permutation by two of its inputs": ("states", "1 places, 3 calls", [
+        ("src/cache.c", "!memcmp(in,p->input,sizeof p->input)", "!memcmp(in,p->input,2*sizeof *p->input)")]),
+    "a permutation that nobody wrote": ("states", "1 places, 3 calls", [
+        ("src/cache.c", "cache->perm_tags[i] == cache->generation && ", "")]),
 }
 
 
@@ -42,12 +51,12 @@ def command(name, flags, root=ROOT):
 
 
 def prove(name, case):
-    counts = {"pairs": 3} if name == "pairs" else {"rows": 2, "differ": 1, "copied": 1}
-    verify(f"cache {name}, {case}", counts, command(name, (PAIRS if name == "pairs" else ROWS)[case]))
+    verify(f"cache {name}, {case}", COUNTS[name], command(name, CASES[name][case]))
 
 
 def cover():
     reach("cache pairs", 2, [x for x in command("pairs", PAIRS["2 places, 3 calls, with halves"]) if x not in CHECKS])
+    reach("cache states", 2, [x for x in command("states", STATES["2 places, 2 calls"]) if x not in CHECKS])
 
 
 def plant(what):
@@ -63,7 +72,7 @@ def plant(what):
             if text.count(old) != 1:
                 raise SystemExit(f"{file} has changed, plant again: {what}")
             (here/file).write_text(text.replace(old, new))
-        code, rows = run(what, command(name, (PAIRS if name == "pairs" else ROWS)[case], here))
+        code, rows = run(what, command(name, CASES[name][case], here))
     failed = [p["property"] for row in rows for p in row.get("result", []) if p["status"] == "FAILURE"]
     if code != 10 or not any(x.startswith(name + ".assertion.") for x in failed):
         raise SystemExit(f"cache {name}: not rejected, CBMC exit {code}: {what}")
@@ -73,7 +82,7 @@ def plant(what):
 def main():
     problems = []
     with ThreadPoolExecutor(int(os.environ.get("SOURCE_JOBS", "1"))) as pool:
-        tasks = [pool.submit(prove, name, case) for name, cases in (("pairs", PAIRS), ("rows", ROWS)) for case in cases]
+        tasks = [pool.submit(prove, name, case) for name, cases in CASES.items() for case in cases]
         tasks += [pool.submit(cover), *(pool.submit(plant, what) for what in FAULTS)]
         for task in tasks:
             try:

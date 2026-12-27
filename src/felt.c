@@ -51,22 +51,6 @@ static void sub_p(Felt *a)
     a->limb[3] -= HIGH;
 }
 
-/* Add a carry bit. At most one of the additions can carry. */
-static Word cvm_add_word(Word a, Word b, Word carry, Word *out)
-{
-    Word s;
-
-#if defined(__has_builtin) && !defined(CVM_PORTABLE_CARRY)
-#if __has_builtin(__builtin_addcl)
-    return __builtin_addcl(a, b, carry, out);
-#endif
-#endif
-    s = a + b;
-    *out = (s < a) | (s + carry < s);
-    s += carry;
-    return s;
-}
-
 void felt_add(Felt *r, const Felt *a, const Felt *b)
 {
     Word x, y, z, h, c, borrow;

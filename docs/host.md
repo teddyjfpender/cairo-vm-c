@@ -1,4 +1,4 @@
-# Embedding interface 2
+# Embedding interface 3
 
 [include/engine.h](../include/engine.h) runs one Starknet entry point and everything it calls. It decodes syscalls, charges gas, keeps the call stack
 and undoes failed calls. Your program, the *host*, answers typed questions about its state and gets one receipt. Start with
@@ -12,6 +12,10 @@ and undoes failed calls. Your program, the *host*, answers typed questions about
 - **Rules**: a constant table of prices and protocol limits, for example [examples/starknet_0_14_4.h](../examples/starknet_0_14_4.h). The library itself knows no version.
 - **Callbacks**: the questions the library cannot answer itself. All but the ones you need may be NULL.
 - **Request** and **receipt**: one call in, one result out. Nothing is ever written to your state.
+
+**Cairo 0.** Compile an old class with `cvm_legacy_compile` and run it with `CVM_BY_STEPS`. Its hints are Python text, which the library never reads: your
+loader turns each one that it knows into a `CvmLegacyHint` and refuses the class otherwise. [tests/legacy](../tests/legacy/README.md) has such a loader in
+Python and says what it checks. Old and new classes call each other in one `cvm_worker_call`.
 
 ## Life of a call
 
@@ -41,10 +45,10 @@ are the last row: check those yourself, or a contract may be judged by a zero th
 | `rules.syscalls[].item` | Refused for Deploy, MetaTxV0, SendMessageToL1 and Keccak, which have items. Must be zero for all others |
 | `code.image`, `code.metering`, `mode`, `kind`, `contract` | Refused. Nothing can be deployed at address zero |
 | `args`, `tx.signature`, `tx.paymaster`, `tx.deployment`, `tx.proof_facts` | Refused, unless the count is 0 too: the empty list |
-| `tx.version`, `tx.bounds`, `tx.bound_count` | Refused in a transaction that has the other two. All three zero is a transaction of version 0 |
+| `tx.version`, `tx.bounds`, `tx.bound_count` | Refused when only one of them is zeroed in a version 3 transaction. All three zero is a transaction of version 0. Version 0 with three bounds is Starknet's default view, if nothing else is set |
 | `tx.chain_id`, `tx.bounds[].resource` | Refused |
 | `host` | `CVM_UNSUPPORTED` when a contract needs one of the callbacks. The same for each callback that is NULL, but `witness` is optional |
-| `selector` | `CVM_UNSUPPORTED`. The hash of a name is not zero. A constructor needs none |
+| `selector` | `CVM_UNSUPPORTED`. A constructor needs none, and Cairo 0 permits a zero selector |
 | `gas` | `CVM_UNSUPPORTED`, unless the class is metered by steps |
 | `steps` | `CVM_UNSUPPORTED` when a class metered by steps is called |
 | `block` | `CVM_UNSUPPORTED` when a contract calls GetExecutionInfo or GetBlockHash |
@@ -59,7 +63,7 @@ did, and `CVM_HOST_FAILED` says which callback did not. In Rust the structs abov
 `tests/given.c` sets every field to zero, one at a time, and `make check` compares its answers with this table.
 
 **Transactions.** A contract sees one of two forms. With `bounds` it is the form of version 3: `max_fee` is 0 and every list is a pair of pointers, also an
-empty one. Without `bounds` it is the form of versions 0, 1 and 2: the signature is a pair of pointers and everything after `nonce` is zero. The
+empty one. The default view, a call outside any transaction, uses this layout with version 0. Without `bounds` it is the form of versions 0, 1 and 2: the signature is a pair of pointers and everything after `nonce` is zero. The
 library refuses a transaction that has something of both, an unknown version, and fewer than two bounds. What to fill in:
 
 | Running | `version` | `account`, `signature`, `nonce` | `bounds` and what follows |
@@ -67,6 +71,7 @@ library refuses a transaction that has something of both, an unknown version, an
 | Invoke or declare, or deploy account, version 3 | 3 | its own | its own |
 | The same, version 0, 1 or 2 | its own | its own | none, but `max_fee` |
 | L1 handler | 0 | the called contract, none, its own | none, `max_fee` 0 |
+| A view call in Starknet's default context | 0 | zero, empty, zero | three bounds (L1 gas, L2 gas, L1 data) with amount and price pairs (0, 1), (10000000000, 0), (0, 1). Both DA modes are 1. Other fields except the chain ID are empty or zero |
 | A simulation of any of these | plus 2^128 | the same | the same |
 | MetaTxV0 inside any of these | the library fills in all but the hash | | |
 
@@ -87,8 +92,9 @@ the flag. An older transaction, and everything inside MetaTxV0, is shown as it i
 | `CVM_BAD_REQUEST` | Wrong use | Fix the calling code. `failure.field` says where |
 
 Whenever the library is not certain what Starknet would do, it answers `CVM_UNSUPPORTED`, never a contract failure. `failure.reason` is precise;
-`cvm_status_text` and `cvm_reason_text` say what to do. After the last four the receipt has only `status`, `failure` and the call records, for an
-error trace. In those records the counts of calls that were still open are not complete.
+`cvm_status_text` and `cvm_reason_text` say what to do. After the last four the receipt has `status`, `failure` and the call records for an
+error trace. Counts of calls still open at the stop are incomplete. Only `CVM_ENDED` also preserves the ordered access log.
+Every entry in that log has `undone` set and `apply` clear. The OS needs the old value of a slot even when a write to it was undone.
 
 Limits come in two kinds. Protocol limits give `CVM_ENDED`: depth and events (`CvmRules`), steps of all steps-metered calls together
 (`request.steps`). Limits of this library give `CVM_UNSUPPORTED`: steps of all calls, memory, records and segment sizes (`CvmLimits`). Gas is neither:
@@ -99,10 +105,13 @@ found by their kind, whatever their selector. A class without one deploys only w
 at any depth (failed assertion, bad address, wrong builtin) also ends the transaction.
 
 A gas-metered class pays with the Sierra gas counter. A steps-metered one (Starknet: Sierra older than 1.7.0) starts with `rules.steps_call_gas`,
-costs its caller no gas and takes its steps from `request.steps`; every call below it is steps-metered too. Gas-metered calls take nothing from
-`request.steps`. Entry charge and syscall prices apply to the gas counter in both cases.
+costs its caller no gas and takes its steps from `request.steps`; every call below it is steps-metered too. Gas-metered calls do not debit
+`request.steps`. If a child exhausts a supplied step budget, the gas-metered caller must stop before its next instruction. Entry charge and syscall prices apply to the gas counter in both cases.
 
 ## How far the limits reach
+
+The library takes its memory from the C heap. Built on Linux with `-DCVM_USE_MMAP`, it takes reservations of 8 MiB or more from `mmap` instead, whose pages
+need no clearing, and falls back to `calloc` if that fails. Destroy the worker to give its pages back.
 
 A worker reserves its memory before the call, so that nothing is allocated while a contract runs. The defaults fit calls of usual size, not the largest
 that Starknet allows: 1,110,000,000 gas, or 10,000,000 steps for old classes. A call that needs more gets `CVM_WHY_LIMIT`, and `failure.field` has the
@@ -120,6 +129,9 @@ So there are still calls that Starknet can run and this library cannot. A node n
 Keep a worker with the defaults for each thread. After `CVM_WHY_LIMIT`, run the call again on a worker that you make with `&cvm_large_limits`, and
 destroy that one afterwards: it reserves about 5 GB of address space for each depth, and what a call touches stays in memory, up to some gigabytes. If you
 want no such calls in this process, go to your other VM at once.
+
+No limit helps a class that writes behind an array it was given: its calldata, its own code, or an answer of a syscall that Starknet locks. Compilers make no
+such Cairo 1 class. It gets `CVM_WHY_RETURN` and no field. A Cairo 0 class ends there with `CVM_WHY_VM` and the error `CVM_ADDRESS`.
 
 ```text
 status = cvm_worker_call(worker, &request, &receipt);
@@ -143,7 +155,7 @@ if (status == CVM_UNSUPPORTED && receipt.failure.reason == CVM_WHY_LIMIT) → a 
 
 - Every callback gets `context` first and returns `CVM_HOST_OK`, `NONE`, `CANNOT` or `FAIL`. `CANNOT` gives `CVM_UNSUPPORTED`; `FAIL`, any other
   number, a forbidden `NONE`, an answer out of range or none at all gives `CVM_HOST_FAILED`. `failure.field` names the callback, as in `host.storage`.
-- Answer `CANNOT` for a Cairo 0 class, a class that `cvm_class_compile` refused, and any class or address with a rule of your own.
+- Answer `CANNOT` for a class that the relevant compiler refused or one requiring rules the host cannot supply.
 - Arguments are lent until the callback returns. Images must stay valid until `cvm_worker_call` returns, not longer.
 - No `longjmp`, C++ exception or Rust panic may leave a callback: catch it, return `CVM_HOST_FAIL`, raise it again after `cvm_worker_call`. Using the
   same worker inside a callback gives that inner call `CVM_BAD_REQUEST` and changes nothing. Another worker is fine.
@@ -279,7 +291,7 @@ CvmStatus execute(CvmWorker *w, CvmRequest *call, CvmCallbacks *host, void *db, 
     host->context = db;
     host->storage = storage;
     host->class_hash = my_class_hash;               /* 0: nothing deployed */
-    host->class_code = my_class_code;               /* NONE: undeclared, CANNOT: Cairo 0 */
+    host->class_code = my_class_code;               /* NONE: undeclared, CANNOT: unsupported class */
     host->deploy_address = cvm_deploy_address;      /* also block_hash, meta_tx, secp */
     call->host = host;
     call->steps = 10000000;                         /* less what validation took */
@@ -292,7 +304,7 @@ CvmStatus execute(CvmWorker *w, CvmRequest *call, CvmCallbacks *host, void *db, 
 
 ## What stays with the node
 
-Admission, nonces, the phases of a transaction and its fee transfer; the choice of metering per class; Cairo 0 and refused classes on the other VM;
+Admission, nonces, the phases of a transaction and its fee transfer; the choice of metering per class; fallback for refused classes;
 authentic classes and a cache of compiled ones; transaction hashes; curve arithmetic; the resources of the Starknet OS per syscall, fees, gas vectors
 and block limits, all from the receipt; its state, state diff and proofs; a fresh `seed`. The text of error traces is not in the library, but
 [examples/revert_text.c](../examples/revert_text.c) writes it. [executor.md](executor.md) has the order of all this.
@@ -301,7 +313,7 @@ and block limits, all from the receipt; its state, state diff and proofs; a fres
 
 | Decision | Reason |
 | --- | --- |
-| Interface 2 replaces 1 | Two interfaces would need every test twice, and a leaf call is as short as before |
+| A new interface replaces the old one | Two interfaces would need every test twice, and a leaf call is as short as before |
 | Hints are data with fixed numbers, listed once | A loader in any language reads names, arguments and reasons from the library and cannot drift from it |
 | A class with an unknown hint does not load | A call that fails in the middle on something the network can run would split a node from it |
 | A worker has no class | Nested calls choose their classes while running |
@@ -330,7 +342,12 @@ version until someone has decided what a caller that does not know its new field
 ## Memory and speed
 
 - A worker makes one machine per depth when that depth is first reached and binds it to each class in turn. After that no call allocates anything,
-  unless a deeper one comes.
+  unless a deeper one comes. Cairo 0 has one exception: a machine makes room for signatures and for the scopes of hints when a hint first needs it, and
+  for more of them when a call needs more. That counts towards `limits.bytes`, and later calls use the same room.
+- Workers retain public builtin inputs across calls. Each keeps up to 128 Poseidon permutations
+  (fewer if `cache_pairs` is smaller). With `CVM_ENGINE_TABLES` a worker also reserves 32 EC_OP base
+  tables, populated only for recurring points. Workers never share these mutable caches. A lookup
+  compares the complete input and stop validation still checks every supplied result.
 - Each machine reserves address space for its limits, about 57 MB with the defaults, but only the cells that calls touch become real memory.
   `CvmLimits.bytes` bounds the sum ([more](#how-far-the-limits-reach)): fifty depths fit in the default of 2^32. `CVM_WORKER_TRACE` reserves a register row for each of `steps`, so
   lower `steps` with it.

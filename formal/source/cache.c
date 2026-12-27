@@ -31,14 +31,19 @@ static int differ(const void *a, const void *b, size_t n)
 }
 /* Memory with a type, below. One set for each run of a proof. */
 static void *room(size_t n, size_t size);
+static void *unwritten(size_t bytes);
 #undef calloc
+#undef malloc
 #define calloc room
+#define malloc unwritten
 
 /* The place of an entry is unknown to CBMC. Read as plain words there, 6.11 can take the
  * first word of a number for another one: its counterexample had two that differ and
- * compared as equal. So numbers of an entry are read and written as such, one or two.
- * Another size does not compile. */
-#define NUMBERS(n,least) sizeof(char[(n) == 2*sizeof(Felt) || (n) == (least)*sizeof(Felt) ? 1 : -1])
+ * compared as equal. So numbers of an entry are read and written as such, one to three.
+ * Another size does not compile. For the same reason src/cache.c lets no
+ * hash function write into a permutation: the result is complete in a local copy first. */
+#define NUMBERS(n,least) sizeof(char[(n) == 3*sizeof(Felt) || (n) == 2*sizeof(Felt) || \
+                                     (n) == (least)*sizeof(Felt) ? 1 : -1])
 static int other(Felt x, Felt y)
 {
     return ((x.limb[0] ^ y.limb[0]) | (x.limb[1] ^ y.limb[1]) |
@@ -46,8 +51,11 @@ static int other(Felt x, Felt y)
 }
 #undef memcmp
 #undef memcpy
-#define memcmp(a,b,n) ((void)NUMBERS(n,1), other(*(a),*(b)) || ((n) == 2*sizeof(Felt) && other((a)[1],(b)[1])))
-#define memcpy(to,from,n) ((void)NUMBERS(n,2), (to)[0] = (from)[0], (to)[1] = (from)[1])
+#define memcmp(a,b,n) ((void)NUMBERS(n,1), other(*(a),*(b)) || \
+                       ((n) >= 2*sizeof(Felt) && other((a)[1],(b)[1])) || \
+                       ((n) == 3*sizeof(Felt) && other((a)[2],(b)[2])))
+#define memcpy(to,from,n) ((void)NUMBERS(n,2), (to)[0] = (from)[0], (to)[1] = (from)[1], \
+                           (n) == 3*sizeof(Felt) ? (void)((to)[2] = (from)[2]) : (void)0)
 #include "../../src/cache.c"
 #undef memcmp
 #undef memcpy
@@ -60,9 +68,22 @@ static void *room(size_t n, size_t size)
     static CvmCache cache;
     static Entry entries[PLACES];
     static Part parts[2];
+    static CvmWord tags[PLACES];
     if (size == sizeof cache) return &cache;
     if (size == sizeof *entries) return n == PLACES ? entries : NULL;
+    if (size == sizeof *tags) return n == PLACES ? tags : NULL;
     return size == sizeof *parts && n == 2 ? parts : NULL;
+}
+
+/* The permutations of a new cache. Nothing is known about what lies there. */
+extern Permutation nondet_permutation(void);
+static void *unwritten(size_t bytes)
+{
+    static Permutation permutations[PLACES];
+    int i;
+    if (bytes != sizeof permutations) return NULL;
+    for (i = 0; i < PLACES; ++i) permutations[i] = nondet_permutation();
+    return permutations;
 }
 
 extern Felt nondet_felt(void);
@@ -131,6 +152,9 @@ static Felt output(int kind, int i, const Felt *in, int n)
 int cvm_poseidon(Felt out[3], const Felt in[3])
 {
     int i;
+#ifdef REFUSE                   /* rows() has inputs outside the field too, but no such rule */
+    if (!felt_valid(in) || !felt_valid(in+1) || !felt_valid(in+2)) return 0;
+#endif
     for (i = 0; i < 3; ++i) out[i] = output(CVM_POSEIDON,i,in,3);
     return 1;
 }
@@ -175,6 +199,31 @@ void pairs(void)
 #ifdef HINT_COVER
         __CPROVER_cover(i == 1 && cache->hits == 1);
         __CPROVER_cover(i == 2 && cache->hits == 0 && valid);
+#endif
+        if (nondet_bool()) cvm_cache_clear(cache);
+    }
+}
+
+/* The same for the permutations of a worker: calls with any inputs, also outside the
+ * field, where the hash refuses and writes nothing. */
+void states(void)
+{
+    CvmCache *cache;
+    Felt in[3], out[3], want;
+    int i, j, valid;
+    cache = cvm_cache_new(PLACES);
+    assert(cache);
+    for (i = 0; i < CALLS; ++i) {
+        for (j = 0; j < 3; ++j) in[j] = nondet_felt();
+        valid = felt_valid(in) && felt_valid(in+1) && felt_valid(in+2);
+        assert(!cvm_cached_poseidon(cache,out,in) == !valid);
+        for (j = 0; j < 3 && valid; ++j) {
+            want = output(CVM_POSEIDON,j,in,3);
+            assert(equal(out+j,&want));
+        }
+#ifdef HINT_COVER
+        __CPROVER_cover(i == 1 && valid);
+        __CPROVER_cover(i == 1 && !valid);
 #endif
         if (nondet_bool()) cvm_cache_clear(cache);
     }

@@ -9,7 +9,7 @@
 /* A new minor version adds fields, and callers that do not know them leave them
  * zero. Then that must mean what the library did before, also for a price table
  * without the new syscalls. Check it here before changing this number. */
-ENSURE(callers_need_not_know_what_is_new,CVM_ABI_VERSION == 0x20000UL);
+ENSURE(callers_need_not_know_what_is_new,CVM_ABI_VERSION == 0x30000UL);
 
 #define NARROW 0xffffffffUL     /* keeps the gas sums of gas.h in range */
 #define ANY (~0UL)
@@ -78,6 +78,7 @@ const char *cvm_rules_fault(const CvmRules *r, size_t *sys)
 const char *cvm_code_fault(const CvmCode *code, const CvmEngine *e)
 {
     if (!code->image || code->image->engine != e) return "code.image";
+    if (code->image->legacy && code->metering != CVM_BY_STEPS) return "code.metering";
     if (code->metering != CVM_BY_GAS && code->metering != CVM_BY_STEPS) return "code.metering";
     return code->shown & ~(CVM_SHOW_VERSION_1 | CVM_SHOW_TWO_BOUNDS) ? "code.shown" : NULL;
 }
@@ -101,7 +102,7 @@ const char *cvm_request_fault(const CvmRequest *r, const CvmEngine *e)
     for (i = 0; i < r->count; ++i)
         if ((r->args[i].limb[3] >> 59) && !felt_valid(r->args+i)) return "args";
     if (r->block && !felt_valid(&r->block->sequencer)) return "block.sequencer";
-    if (r->flags & ~CVM_COUNT_HOLES) return "flags";
+    if (r->flags & ~(CVM_COUNT_HOLES | CVM_ABORT_INNER_FAILURE)) return "flags";
     return r->tx ? cvm_tx_fault(r->tx) : NULL;
 }
 

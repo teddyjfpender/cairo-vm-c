@@ -266,14 +266,17 @@ RESIDUE void fe_sqr(Fe *r, const Fe *a)
 
 RESIDUE void fe_add(Fe *r, const Fe *a, const Fe *b)
 {
-    Wide v;
-    Word c;
+    Word x, y, z, c;
 
-    c = 0;
-    v = (Wide)a->limb[0] + b->limb[0]; r->limb[0] = (Word)v; c = (Word)(v >> 64);
-    v = (Wide)a->limb[1] + b->limb[1] + c; r->limb[1] = (Word)v; c = (Word)(v >> 64);
-    v = (Wide)a->limb[2] + b->limb[2] + c; r->limb[2] = (Word)v; c = (Word)(v >> 64);
+    /* As in felt_add, the low three limbs carry one bit each. Delay
+     * stores to keep a single carry chain even when a source aliases r. */
+    x = cvm_add_word(a->limb[0], b->limb[0], 0, &c);
+    y = cvm_add_word(a->limb[1], b->limb[1], c, &c);
+    z = cvm_add_word(a->limb[2], b->limb[2], c, &c);
     r->limb[3] = a->limb[3] + b->limb[3] + c;
+    r->limb[0] = x;
+    r->limb[1] = y;
+    r->limb[2] = z;
 }
 
 /* Keep the borrow and carry in separate chains. The intermediate

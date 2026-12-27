@@ -7,6 +7,7 @@
 #include <stdio.h>
 #include <string.h>
 #include "internal.h"
+#include "touch.h"
 
 enum { MOST = 20, SEGMENTS = 6, STACK = 2+5*MOST };
 enum { STATE = 2, MESSAGE, DIGEST, NARROW };
@@ -227,6 +228,36 @@ static void run_singly(Side *s, const CvmHints *h, int way, size_t budget, const
     }
 }
 
+/* Re-run the same prefix with the untraced worker meter. Check individual
+ * marks and counts against the single-step register history, including
+ * successful prefixes of rejected calls and early budget/stop cuts. */
+static void metered(Side *a, Side *b, const Input *t, const CvmHints *h,
+                    size_t budget, const CvmAddr *stop)
+{
+    enum { CELLS = 2*MOST+8 + STACK+8*MOST + 8 + 16*MOST + 8*MOST + 7 };
+    unsigned char seen[2][CELLS] = {{0}}, whole[SEGMENTS] = {0};
+    size_t count[2][SEGMENTS] = {{0}}, skipped, i, cells = 0;
+    CvmTouch fast, slow;
+    CvmError err;
+    for (i = 0; i < SEGMENTS; ++i) cells += a->vm->segments[i].cap;
+    assert(cells <= CELLS);
+    fast.seen = seen[0];
+    slow.seen = seen[1];
+    fast.whole = slow.whole = whole;
+    fast.count = count[0];
+    slow.count = count[1];
+    begin(a,t);
+    a->status = cvm_meter_hinted(a->vm,h,&a->host,budget,stop,a->rows,&a->done,&fast,&skipped);
+    compare(a,b,0);
+    assert(skipped <= a->done);
+    err = cvm_touch_rows(b->vm,&slow,b->rows,b->base);
+    assert(err == cvm_touch_rows(a->vm,&fast,a->rows,a->done-skipped));
+    if (err) return;
+    assert(!memcmp(count[0],count[1],sizeof count[0]));
+    assert(!memcmp(seen[0],seen[1],cells));
+    assert(cvm_touch_holes(a->vm,&fast,0) == cvm_touch_holes(b->vm,&slow,0));
+}
+
 static void both(Side side[2], const Input *t, const CvmHints *h, int way, size_t budget,
                  const CvmAddr *stop)
 {
@@ -235,6 +266,7 @@ static void both(Side side[2], const Input *t, const CvmHints *h, int way, size_
     run_at_once(side,h,way,budget,stop);
     run_singly(side+1,h,way,budget,stop);
     compare(side,side+1,way == OBSERVED || way == TRACED);
+    if (way == OBSERVED) metered(side,side+1,t,h,budget,stop);
 }
 
 /* All ways, each for all numbers of steps and all places to stop. */
@@ -466,9 +498,176 @@ static void again(void)
     cvm_program_free(p);
 }
 
+/* [ap] = [[fp-1]], [ap] = [ap-1], [ap] = [ap-1]+1, each with AP++.
+ * Direct operands, duplicate reads and the pointer target all live in one
+ * sparse stack. Every split of the trace must count their union once. */
+static void stack_holes(void)
+{
+    static const Felt code[] = {
+        {{0x480280007fff8000UL,0,0,0}}, {{0x48127fff7fff8000UL,0,0,0}},
+        {{0x482480017fff8000UL,0,0,0}}, {{1,0,0,0}}
+    };
+    static const size_t caps[] = {5,8193};
+    static unsigned char seen[8194];
+    unsigned char whole[2] = {0,0};
+    size_t counts[2] = {0,0}, split, done;
+    CvmProgram *p;
+    Cvm *v;
+    CvmRegs rows[3], start;
+    CvmTouch touches;
+    CvmAddr at;
+    CvmValue zero = {CVM_FELT, {{{0,0,0,0}}}};
+    p = cvm_program(code,4);
+    assert(p);
+    v = cvm_new(p,caps,2,0);
+    assert(v);
+    touches.seen = seen;
+    touches.count = counts;
+    touches.whole = whole;
+    at.seg = 1;
+    at.off = 0;
+    assert(!cvm_write(v,at,pointer(1,caps[1]-1)));
+    at.off = caps[1]-1;
+    assert(!cvm_write(v,at,zero));
+    memset(&start,0,sizeof start);
+    start.ap = 3;
+    start.fp = 1;
+    cvm_start(v,start);
+    assert(!cvm_run(v,3,NULL,rows,&done,0) && done == 3);
+    for (split = 0; split <= done; ++split) {
+        assert(!cvm_touch_rows(v,&touches,rows,split));
+        assert(!cvm_touch_rows(v,&touches,rows+split,done-split));
+        /* The touched cells are 0,1 (arguments), 3,4,5 and 8192. */
+        assert(cvm_touch_holes(v,&touches,2) == caps[1]-6);
+        assert(cvm_touch_holes(v,&touches,0) == 0);
+        assert(cvm_touch_holes(v,&touches,2) == caps[1]-2);
+    }
+    cvm_free(v);
+    cvm_program_free(p);
+}
+
+/* Cross from a solved addend into a hinted conditional jump. A call
+ * and a return surround an indirect read. The AP gap on the
+ * untaken edge makes the indirect read fail. Check every budget and PC cut in each case. */
+static void mixed_meter(void)
+{
+    static const size_t caps[SEGMENTS] = {14,STACK,8,16*MOST,1,1};
+    static const CvmWord words[] = {
+        0x4824800180007fffUL,1,       /* [ap-1] = [ap] + 1, ap++ */
+        0x0a0680017fff8000UL,4,       /* [ap] from hint, jnz to 6, ap++ */
+        0x040780017fff7fffUL,2,       /* ap += 2 */
+        0x1104800180018000UL,4,       /* call 10 */
+        0x010780017fff7fffUL,4,       /* jump to 12 */
+        0x480280007ffa8000UL,         /* [ap] = [[fp-6]], ap++ */
+        0x208b7fff7fff7ffeUL,         /* ret */
+        0x040780017fff7fffUL,2        /* ap += 2 */
+    };
+    static Side side[2];
+    static Input t;
+    CvmHint hint;
+    Felt code[14];
+    CvmProgram *p;
+    CvmHints *h;
+    unsigned i;
+    memset(code,0,sizeof code);
+    for (i = 0; i < 14; ++i) code[i].limb[0] = words[i];
+    p = cvm_program(code,14);
+    assert(p);
+    memset(&hint,0,sizeof hint);
+    hint.pc = 2;
+    hint.kind = CVM_LT;
+    hint.args[0].kind = CVM_DEREF;
+    hint.args[0].a.offset = -1;
+    hint.args[1].kind = CVM_IMM;
+    hint.args[1].imm.limb[0] = 5;
+    h = cvm_hints(p,&hint,1);
+    assert(h);
+    t.start.ap = t.start.fp = t.used = 2;
+    t.stack[0] = pointer(STATE,0);
+    t.stack[1].kind = t.state[0].kind = CVM_FELT;
+    for (i = 0; i < 2; ++i) {
+        side[i].vm = cvm_new(p,caps,SEGMENTS,0);
+        assert(side[i].vm);
+    }
+    t.stack[1].as.f.limb[0] = 3;
+    every_way(side,&t,h,14);
+    assert(!side[0].status && side[0].done == 7);
+    t.stack[1].as.f.limb[0] = 8;
+    every_way(side,&t,h,14);
+    assert(side[0].status && side[0].done == 4);
+    for (i = 0; i < 2; ++i) cvm_free(side[i].vm);
+    cvm_hints_free(h);
+    cvm_program_free(p);
+}
+
+/* Two runs of [ap] = [[fp-2]+i], ap++, for i = 0..3. A syscall
+ * splits the first run. Repeating the same source range must count
+ * each nonbuiltin cell once, even across that hint barrier. */
+static void indirect_meter(void)
+{
+    static const size_t caps[SEGMENTS] = {8,STACK,8,16*MOST,3,1};
+    static Side side[2];
+    static Input t;
+    Felt code[8];
+    CvmHint hint;
+    CvmProgram *p;
+    CvmHints *h;
+    unsigned i;
+    memset(code,0,sizeof code);
+    for (i = 0; i < 8; ++i)
+        code[i].limb[0] = 0x480280007ffe8000UL+((CvmWord)(i%4) << 32);
+    p = cvm_program(code,8);
+    assert(p && p->plan[0].argument == 4 && p->plan[4].argument == 4);
+    memset(&hint,0,sizeof hint);
+    hint.kind = CVM_SYSCALL;
+    hint.pc = 2;
+    hint.args[0].kind = CVM_DEREF;
+    hint.args[0].a.fp = 1;
+    hint.args[0].a.offset = -2;
+    h = cvm_hints(p,&hint,1);
+    assert(h);
+    for (i = 0; i < 2; ++i) {
+        side[i].vm = cvm_new(p,caps,SEGMENTS,0);
+        assert(side[i].vm);
+    }
+    t.start.ap = t.start.fp = t.used = 2;
+    t.stack[0] = pointer(STATE,2);
+    for (i = 0; i < 8; ++i) {
+        t.state[i].kind = CVM_FELT;
+        t.state[i].as.f.limb[0] = i;
+    }
+    every_way(side,&t,h,8);
+    assert(!side->status && side->done == 8 && side->calls == 1 && side->seen[0].done == 2);
+
+    /* A gap leaves a partial load. The uncommitted suffix has no marks. */
+    t.state[5].kind = CVM_EMPTY;
+    every_way(side,&t,h,8);
+    assert(side->status == CVM_MISSING && side->done == 3);
+
+    /* The next source is the previous destination on the same stack. */
+    t.stack[0] = pointer(1,1);
+    t.stack[1] = t.state[2];
+    every_way(side,&t,h,8);
+    assert(!side->status && side->done == 8);
+
+    /* Reverse direction into a three-cell segment. The fourth store
+     * fails without losing marks for the three committed stores. */
+    t.stack[0] = pointer(DIGEST,0);
+    t.used = 6;
+    for (i = 0; i < 4; ++i) t.stack[2+i] = t.state[i];
+    every_way(side,&t,h,8);
+    assert(side->status == CVM_LIMIT && side->done == 3 && *side->vm->full == DIGEST);
+    for (i = 0; i < 2; ++i) cvm_free(side[i].vm);
+    cvm_hints_free(h);
+    cvm_program_free(p);
+}
+
 int main(void)
 {
     unsigned k;
+    indirect_meter();
+    mixed_meter();
+    stack_holes();
     again();
     together();
     for (k = 0; k < 1500; ++k) trial(k);

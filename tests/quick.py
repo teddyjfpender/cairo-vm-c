@@ -201,21 +201,27 @@ assert min(counts) > 100
 print('typed fast path matches reference on 1024 cases, success and rejection counts', counts)
 
 
-def copy_prefixes(words, data, ap=3, fp=2, capacity=12, hints=()):
+def copy_prefixes(words, data, ap=3, fp=2, capacity=12, hints=(), want=None,
+                  external=None, pedersen=False):
     """Check every budget and stop in mixed AP, FP and immediate copies."""
     code = (vm.Felt * len(words))(*(vm.Felt.parse(str(w)) for w in words))
     program = vm.program(code, len(words))
-    machine = vm.new(program, (vm.Word * 2)(len(words), capacity), 2, 0)
+    segments = [data] if external is None else [data, external]
+    caps = [len(words), capacity] + ([4] if external is not None else [])
+    machine = vm.new(program, (vm.Word * len(caps))(*caps), len(caps), 0)
     table = casm.compile_hints(program, hints)
     if not machine:
         raise MemoryError()
 
+    if pedersen:
+        bind_builtin = vm.bind('bind', c.c_int, vm.Ptr, c.c_long, c.c_int)
+        assert not bind_builtin(machine, 2, 5)  # CVM_PEDERSEN
     observe = (vm.bind('observe_hinted', c.c_int, *casm.run.argtypes[:-1])
                if hasattr(vm.lib, "cvm_observe_hinted") else None)
 
     def execute(fast, steps, stop, rows=None):
         reset(machine)
-        vm.load([data], machine)
+        vm.load(segments, machine)
         vm.start(machine, vm.Regs(vm.Addr(), ap, fp))
         completed = vm.Word()
         if fast and rows is not None:
@@ -224,9 +230,15 @@ def copy_prefixes(words, data, ap=3, fp=2, capacity=12, hints=()):
             rc = casm.run(machine, table, casm.Host(2), steps, stop, rows, completed, fast)
         cells = [vm.read(machine, vm.Addr(1, i)).export()
                  for i in range(vm.size(machine, 1))]
+        if external is not None:
+            cells = (cells, [vm.read(machine, vm.Addr(2, i)).export()
+                             for i in range(vm.size(machine, 2))])
         return rc, completed.value, vm.regs(machine).row(), cells
 
     try:
+        if want is not None:
+            rc, done, _, cells = execute(True, len(want), None)
+            assert not rc and done == len(want) and cells == data + list(map(felt, want))
         end = len(words)+1
         for steps, stop in ([(n, None) for n in range(end+1)] +
                             [(end, vm.Addr(0, n)) for n in range(end)] +
@@ -317,3 +329,147 @@ for src in ({'ptr': [1, 0]}, {'ptr': [1, vm.MAX_WORD-1]}, {'felt': str(1 << 250)
             copy_prefixes([ap_copy, add, 1, add, n, mul, 2, *pair, fp_copy],
                           frame[:2] + [src], capacity=cap)
 print('mixed append prefixes and side exits match with sparse or narrow stacks')
+
+# Solve [ap-2] = [ap] * [ap-1] and its mirror, both with AP++.
+# Compare every trace, prefix, failure, and deduced value to single steps.
+for numerator, divisor in ((0, 0), (1, 0), (0, vm.P-1), (vm.P-1, 1),
+                           (vm.P-1, vm.P-1), (1 << 128, 1 << 128),
+                           (vm.MAX_WORD, 3), (vm.MAX_WORD, 7), (1200, 3),
+                           (1 << 128, (1 << 128) + 1), (9, 1 << 192)):
+    stack = [frame[0], felt(numerator), felt(divisor)]
+    for word in (0x48507fff80007ffe, 0x485080007fff7ffe):
+        copy_prefixes([word], stack)
+        copy_prefixes([word], stack, capacity=3)
+        copy_prefixes([word], stack + [felt(9)])
+print('both deduced factors match across zero, equality, exact and nonintegral division')
+
+# Unknown multiplier on either side, with denominators taken from a
+# previous quotient, the same fixed slot, or changing immediate words.
+for numerator, divisor in [(vm.P-1, 3), (11, 1 << 128)] + [
+        (rng.randrange(1, vm.P), rng.randrange(1, vm.P)) for _ in range(6)]:
+    stack = [frame[0], felt(numerator), felt(divisor)]
+    for chain in (False, True):
+        words, values = [], [numerator, divisor]
+        for i in range(8):
+            if chain:
+                words.append(0x48507fff80007ffe if i % 2 else 0x485080007fff7ffe)
+                a, b = values[-2:]
+            else:
+                words.append(0x4848800080007fff if i else 0x4848800080007ffe)
+                a, b = values[-1] if i else numerator, divisor
+            values.append(a * pow(b, -1, vm.P) % vm.P)
+        copy_prefixes(words, stack, want=values[2:])
+        copy_prefixes(words, stack, capacity=8)
+        copy_prefixes(words, stack, hints=[[5, [op, conflict]]])
+    words, values = [], [numerator]
+    for b in (divisor, divisor, divisor ^ (1 << 192), divisor, 1 << 128):
+        b = b % vm.P or 1
+        words.extend([0x4844800180007fff, b])
+        values.append(values[-1] * pow(b, -1, vm.P) % vm.P)
+    copy_prefixes(words, stack[:2], ap=2, want=values[1:])
+    copy_prefixes(words + [0x4844800180007fff, 0], stack[:2], ap=2)
+print('inverse reuse matches single steps and independent modular division')
+
+# Signed immediate additions use the word path only up to magnitude
+# 2^64-1. Exercise the adjacent encodings, nonzero upper limbs and carry,
+# borrow, field and pointer boundaries on both sides of an earlier copy.
+for magnitude in (0, 1, 2, vm.MAX_WORD-1, vm.MAX_WORD, 1 << 64, (1 << 64) + 1):
+    for immediate_word in {magnitude, (-magnitude) % vm.P}:
+        values = [felt(a) for a in (0, 1, 2, vm.MAX_WORD, 1 << 64,
+                                    (1 << 128) + 1, vm.P-2, vm.P-1)]
+        values += [{'ptr': [2, offset]} for offset in (0, 1, 2, vm.MAX_WORD-1, vm.MAX_WORD)]
+        for src in values:
+            stack = frame[:2] + [src]
+            copy_prefixes([ap_copy, add, immediate_word], stack)
+            copy_prefixes([add, immediate_word, ap_copy], stack, capacity=4)
+print('signed immediate additions match full field and relocatable arithmetic')
+
+# Follow a successful append with every ordinary plan that can consume
+# its already-fetched tag. Check the next row at every budget and stop.
+# Capacity four leaves no space for another append, though a jump or a
+# comparison can still succeed. A hint at the boundary must run exactly once.
+for suffix in ([0x1104800180018000, 2], [0x208b7fff7fff7ffe],
+               [0x010780017fff7fff, 2], [0x020680017fff7fff, 2],
+               [0x040780017fff7fff, 1], [0x480080007fff8000],
+               [0x40307fff7ffe7ffd]):
+    for stack in (frame, [frame[0], felt(18), felt(9)],
+                  [frame[0], {'ptr': [0, 2]}, {'ptr': [1, 1]}]):
+        words = [ap_copy, *suffix, ap_copy]
+        for cap in (4, 8):
+            copy_prefixes(words, stack, capacity=cap)
+            copy_prefixes(words, stack, capacity=cap, hints=[[1, [op, conflict]]])
+print('append handoff preserves hints, trace, budgets, stop and fault positions')
+
+# AP moves while op0 stays at [1:2]. Grouped reads must stop at holes,
+# conflicting assignments, capacity and interior hints. A destination
+# aliasing op0 may agree with the pointer but must never replace it.
+ptr = {'ptr': [2, 0]}
+loads = [0x480080007fff8000, 0x480080017ffe8000, 0x480080027ffd8000]
+for source in ([felt(5), ptr, felt(6)], [felt(5), None, felt(6)], [felt(5)]):
+    for prior in ([], [felt(5)], [felt(5), ptr], [felt(5), felt(6)]):
+        stack = [felt(1), felt(2), ptr] + prior
+        copy_prefixes(loads, stack, external=source)
+        copy_prefixes(loads, stack, external=source, hints=[[1, [op, conflict]]])
+    copy_prefixes(loads, [felt(1), felt(2), ptr], capacity=4, external=source)
+    copy_prefixes([loads[0], loads[1]-2, loads[2]], [felt(1), felt(2), ptr],
+                  external=source)
+
+# Only the first two cells of each Pedersen instance are inputs.
+# Both an absent output and a conflicting proposal need normal deduction.
+stores = [0x400080007fff7ffd, 0x400080017fff7ffe, 0x400080027fff8000]
+for stack in ([felt(1), felt(2), ptr], [felt(1), felt(2), ptr, felt(3)],
+              [felt(1), None, ptr], [ptr, felt(2), ptr]):
+    copy_prefixes(stores, stack, external=[], pedersen=True)
+    copy_prefixes(stores, stack, external=[], pedersen=True, hints=[[1, [op, conflict]]])
+print('indirect loads and builtin inputs preserve scalar deduction and trace')
+
+# TestLessThan or TestLessThanOrEqual supplying a direct jnz predicate.
+# The false branch executes an additional copy. Retain the witness on
+# instruction failure, and never skip a second hint on the same PC.
+jnz = 0x0a0680017fff8000
+for kind in ('TestLessThan', 'TestLessThanOrEqual'):
+    for rhs in ({'Immediate': hex(1 << 128)}, {'Deref': ref(-2)}):
+        cond = {kind: dict(lhs={'Deref': ref(-1)}, rhs=rhs, dst=ref(0))}
+        for a in ((1 << 128)-1, 1 << 128, (1 << 128)+1):
+            stack = [felt(1), felt(1 << 128), felt(a)]
+            for extra in ([], [felt(0)], [felt(1)]):
+                copy_prefixes([jnz, 3, ap_copy, fp_copy], stack+extra, hints=[[0, [cond]]])
+            copy_prefixes([jnz, 3, ap_copy, fp_copy], stack, hints=[[0, [cond, conflict]]])
+            copy_prefixes([jnz, 3, ap_copy, fp_copy], stack, fp=0, hints=[[0, [cond]]])
+            copy_prefixes([jnz, 3, ap_copy, fp_copy], stack, capacity=3, hints=[[0, [cond]]])
+# The output can be a reserved AP hole or an FP-relative slot. A hint
+# writing a different cell must never substitute its bit for the predicate.
+for reg, off, word in [('AP', -3, jnz-3), ('AP', 1, jnz+1),
+                       ('FP', 1, jnz + (1 << 48) + 1),
+                       ('AP', 0, jnz - (8 << 56)), ('AP', 0, jnz-1)]:
+    target = {'register': reg, 'offset': off}
+    for left in [felt(1), felt(2), {'ptr': [1, 0]}, None]:
+        cond = {'TestLessThan': dict(lhs={'Deref': ref(-1)},
+                                    rhs={'Immediate': '0x2'}, dst=target)}
+        for gap in (None, felt(1)):
+            copy_prefixes([word, 3, ap_copy, fp_copy], [gap, felt(1), left, None, felt(0)],
+                          hints=[[0, [cond]]])
+print('hinted branch witnesses, taken paths, faults and stop positions match')
+
+# The append loop may solve the missing addend at AP while it advances.
+# Keep ordinary deduction on an occupied AP, absent or aliased inputs,
+# or any register/offset pair that does not index the assigned prefix.
+difference = 0x48307fff80007ffe
+sub_imm = 0x4824800180007fff
+sub_frame = 0x48297ffe80007fff
+for x, y in ((felt(9), felt(2)), (felt(1), felt(2)), (felt(vm.P-1), felt(1 << 128)),
+             (None, felt(1)), (felt(1), None), (ptr, ptr), (ptr, felt(1)),
+             ({'ptr': [1, 5]}, ptr), ({'ptr': [1, 2]}, {'ptr': [1, 4]})):
+    stack = [felt(2), x, y]
+    for words in ([difference, difference, ap_copy, sub_imm, 5],
+                  [sub_frame, difference, sub_imm, vm.P-1],
+                  [ap_copy, difference, sub_imm, 0, fp_copy]):
+        for slots in (stack, stack+[felt(7)], stack+[None, felt(8)]):
+            copy_prefixes(words, slots)
+        copy_prefixes(words, stack, capacity=4)
+        copy_prefixes(words, stack, fp=0)
+        copy_prefixes(words, stack, fp=vm.MAX_WORD)
+        copy_prefixes(words, stack, hints=[[1, [op, conflict]]])
+for delta in (0, 1, -32768, 32767):
+    copy_prefixes([difference + ((delta+1) << 32), ap_copy], frame)
+print('fresh and preassigned differences preserve both sides of every deduction')
