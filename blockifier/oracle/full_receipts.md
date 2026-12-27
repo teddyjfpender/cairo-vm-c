@@ -56,6 +56,25 @@ Omit the two full-mode flags for the old window comparison. The old
 [acceptance program](acceptance.py) rejects full results. The new program
 rejects mixed worker counts, missing phases and inconsistent totals.
 
+## Public signed measurement
+
+[CI run 52182545724](https://github.com/teddyjfpender/cairo-vm-c/actions/runs/52182545724/job/161363197720)
+at `6e8aa07` used published Blockifier 0.21.0-rc.1, cairo-vm 3.2.0 and
+Rust 1.97.1 on a single allowed x86-64 CPU. Seven paired rounds each produced
+732,995 bytes per arm and equal decoded records and witnesses. This is a
+synthetic signed workload. No mainnet or Perseverance timing is inferred.
+
+| Median per 128 transactions | C + typed adapter | Public Rust |
+| --- | ---: | ---: |
+| Execution with witness | 23.744 ms | 319.733 ms |
+| Borrowed retention | 4.827 ms | 4.954 ms |
+| Framing and checksum | 2.517 ms | 2.340 ms |
+| Total | 31.246 ms | 327.034 ms |
+
+The ratio of total medians was 10.47×. The original run measured execution
+with witness collection. The driver now also measures execution in a separate
+process with capture disabled. Compact comparisons use their own driver.
+
 ## What each pair produces
 
 | Profile | Work inside both clocks |
@@ -64,8 +83,9 @@ rejects mixed worker counts, missing phases and inconsistent totals.
 | Full execution only | Hashing, transaction conversion, validation, execution, fees, admission, finalization and owned native transaction records |
 | Full capture | Full execution plus pre-finalization read collection and hydration, borrowed-result retention and a complete checksummed PVEXCAP1 buffer |
 
-The full signed fixture runs 128 V3 payments with 32 paid reverts, after
-one unreported checked warm-up. Signing, class compilation and digest
+The full signed fixture runs 128 V3 payments with 32 paid reverts in each
+profile. Separate execution-only and capture processes each run one
+unreported checked warm-up. See `signed.execution_only` and `signed.summary`. Signing, class compilation and digest
 verification happen before timing. Each arm hashes each transaction again.
 Each round starts at the same immutable parent. The synthetic block anchor is only for
 framing. These bytes cannot be published as a mainnet capture.

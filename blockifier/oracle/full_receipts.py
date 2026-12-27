@@ -62,12 +62,23 @@ def signed(binary, flags, rounds):
             path = Path(tmp) / (name + ".casm.json")
             path.write_bytes(gzip.decompress((HERE.parent / "signed" / (path.name + ".gz")).read_bytes()))
             paths.append(path)
+        command = [binary, "--signed-execution", *paths, "128", str(rounds), *flags]
+        execution = [json.loads(line) for line in subprocess.check_output(command, text=True).splitlines()]
+        require(len(execution) == rounds, "missing signed execution rounds")
+        for i, row in enumerate(execution):
+            require(row["rust_first"] is (i % 2 == 0) and
+                    (row["transactions"], row["paid_reverts"]) == (128, 32), "wrong signed execution")
+            require(all(type(row[k]) is int and row[k] > 0 for k in ("c_ns", "rust_ns")),
+                    "invalid execution clock")
+        c = median(r["c_ns"] for r in execution)
+        rust = median(r["rust_ns"] for r in execution)
+        execution_only = dict(samples=execution, c_ms=c / 1e6, rust_ms=rust / 1e6, speedup=rust / c)
         command = [binary, "--signed-full", *paths, "128", str(rounds), *flags]
         rows = [json.loads(line) for line in subprocess.check_output(command, text=True).splitlines()]
         require(len(rows) == rounds, "missing signed rounds")
         for i, row in enumerate(rows):
             validate(row, 128, 32, i % 2 == 0)
-        return dict(classes={p.name: digest(p) for p in paths}, samples=rows,
+        return dict(classes={p.name: digest(p) for p in paths}, execution_only=execution_only, samples=rows,
                     summary=summarize([[row] for row in rows]))
 
 

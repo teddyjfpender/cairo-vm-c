@@ -1,6 +1,40 @@
-//! Both clocks end at a private PVEXCAP1 buffer. No cross-engine inputs.
+//! Pairs stop at owned native records or a private PVEXCAP1 buffer.
+//! No cross-engine inputs.
 use super::*;
 use capture::{Anchor, Probe};
+
+pub type Records = (Vec<TransactionHash>, Vec<TransactionExecutionInfo>);
+
+// Same timed conversion on the signed fixture and archive execution path.
+pub fn execute_typed<R: StateReader + Clone + Sync>(
+    runner: &mut paired::Runner<'_>,
+    parent: &R,
+    ctx: &BlockContext,
+    old: &BlockHashAndNumber,
+    payload: &[Account],
+) -> (u64, node::Output, Records) {
+    let clock = Instant::now();
+    let (_, candidate) = runner.execute(parent, ctx, old, payload);
+    let records = full::records(&candidate.report.candidate, ctx);
+    (clock.elapsed().as_nanos() as u64, candidate, records)
+}
+
+pub fn check(
+    expected: usize,
+    height: u64,
+    c: &node::Output,
+    hashes: &[TransactionHash],
+    infos: &[TransactionExecutionInfo],
+    rust: &RustOutput,
+) {
+    assert_eq!(hashes.len(), expected);
+    assert_eq!(hashes, rust.hashes.as_slice());
+    assert_eq!(infos.len(), rust.infos.len());
+    c.check_native(&rust.hashes, &rust.infos).unwrap();
+    for (i, (mine, theirs)) in infos.iter().zip(&rust.infos).enumerate() {
+        assert_eq!(mine, theirs, "full receipt at height {height}, index {i}");
+    }
+}
 
 pub struct Pair {
     pub rust: RustOutput,
@@ -49,8 +83,7 @@ pub fn measure<R: StateReader + Clone + Send + Sync + 'static>(
     };
     let mut c = || {
         let start = Instant::now();
-        let (_, out) = runner.execute(parent, ctx, old, payload);
-        let (hashes, infos) = full::records(&out.report.candidate, ctx);
+        let (_, out, (hashes, infos)) = execute_typed(runner, parent, ctx, old, payload);
         let reads = out.capture_reads(parent).unwrap();
         let ns = start.elapsed().as_nanos() as u64;
         let probe = Probe::measure(anchor, &hashes, &infos, reads);
@@ -63,13 +96,7 @@ pub fn measure<R: StateReader + Clone + Send + Sync + 'static>(
         (rust(), first)
     };
     // All validation is outside the two measured arms, on every round.
-    assert_eq!(c_hashes.len(), txs.len());
-    assert_eq!(c_hashes, rust.hashes);
-    assert_eq!(c_infos.len(), rust.infos.len());
-    c.check_native(&rust.hashes, &rust.infos).unwrap();
-    for (i, (mine, theirs)) in c_infos.iter().zip(&rust.infos).enumerate() {
-        assert_eq!(mine, theirs, "full receipt at height {}, index {i}", anchor.block_number);
-    }
+    check(txs.len(), anchor.block_number, &c, &c_hashes, &c_infos, &rust);
     rust_capture.verify(anchor, &rust.hashes, &rust.infos);
     c_capture.verify(anchor, &c_hashes, &c_infos);
     rust.witness = Some(rust_capture.reads().clone());
@@ -166,9 +193,36 @@ pub mod signed {
         };
         let mut session = bf::Session::new(&engine).unwrap();
         session.full_receipts(true);
-        session.capture_execution_reads(true);
+        let capture = args[0] == "--signed-full";
+        session.capture_execution_reads(capture);
         let mut runner = paired::Runner { classes, session, workers: 1 };
         for i in 0..=rounds {
+            if !capture {
+                let rust_first = i % 2 == 1;
+                let rust = || super::execute(
+                    None, &Default::default(), &parent, &ctx, &old, &txs, false,
+                );
+                let mut c = || super::execute_typed(&mut runner, &parent, &ctx, &old, &payload);
+                let (result, (ns, out, (hashes, infos))) = if rust_first {
+                    (rust(), c())
+                } else {
+                    let first = c();
+                    (rust(), first)
+                };
+                super::check(count, anchor.block_number, &out, &hashes, &infos, &result);
+                for (n, info) in infos.iter().enumerate() {
+                    assert_eq!(info.is_reverted(), n % 4 == 3);
+                }
+                let sample = serde_json::json!({
+                    "transactions": count, "paid_reverts": out.report.reverts.len(),
+                    "rust_first": rust_first, "c_ns": ns, "rust_ns": result.ns,
+                });
+                paired::compare(out.report, out.summary, result);
+                if i != 0 {
+                    println!("{sample}");
+                }
+                continue;
+            }
             let mut pair = measure(
                 &mut runner, None, &Default::default(), &parent, &ctx, &old,
                 &txs, &payload, anchor, i % 2 == 1,

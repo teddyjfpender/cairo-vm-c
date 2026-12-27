@@ -704,7 +704,7 @@ mod paired {
 fn run() {
     let mut args: Vec<_> = std::env::args().skip(1).collect();
     #[cfg(feature = "window-c")]
-    if args.first().map(String::as_str) == Some("--signed-full") {
+    if matches!(args.first().map(String::as_str), Some("--signed-full" | "--signed-execution")) {
         return receipt_pair::signed::run(&args);
     }
     let directory = if args.len() >= 2 && args[args.len() - 2] == "--capture-dir" {
@@ -866,12 +866,12 @@ fn run() {
             #[cfg(feature = "window-c")]
             let (result, other) = if let Some(runner) = &mut runner {
                 let mut c = || {
-                    let (ns, candidate) = runner.execute(&parent, &ctx, &old, &payload);
                     if execution_only {
-                        let clock = Instant::now();
-                        let records = full::records(&candidate.report.candidate, &ctx);
-                        (ns + clock.elapsed().as_nanos() as u64, candidate, Some(records))
+                        let (ns, candidate, records) =
+                            receipt_pair::execute_typed(runner, &parent, &ctx, &old, &payload);
+                        (ns, candidate, Some(records))
                     } else {
+                        let (ns, candidate) = runner.execute(&parent, &ctx, &old, &payload);
                         (ns, candidate, None)
                     }
                 };
@@ -882,9 +882,7 @@ fn run() {
                     (rust(), first)
                 };
                 if let Some((hashes, infos)) = records {
-                    assert_eq!(hashes, result.hashes);
-                    assert_eq!(infos, result.infos);
-                    candidate.check_native(&result.hashes, &result.infos).unwrap();
+                    receipt_pair::check(txs.len(), number, &candidate, &hashes, &infos, &result);
                     if number == 20_061_000 && round == 0 {
                         runner.controls(&parent, &ctx, &old, &payload, &result);
                     }
