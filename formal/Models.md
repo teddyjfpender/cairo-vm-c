@@ -44,8 +44,9 @@ A model that accepts everything is no guardrail. So each also has weakened engin
 mistake: 12 in [Loop](Loop.qnt), such as a step limit that is tested only where a block begins, and
 13 in [Reuse](Reuse.qnt), such as waiting work that points into a cache. Each breaks the rule in a
 test and is found again by random paths, in every run. On all these paths C has to give the
-answer of the definition, and the replay has to tell the wrong answer from it. The replays also caught
-13 mistakes that were planted in the C sources once, by hand.
+answer of the definition, and the replay has to tell the wrong answer from it. A random path may stop
+where work is only left behind, before an answer is wrong; the test of that mistake goes on until one
+is. The replays also caught 13 mistakes that were planted in the C sources once, by hand.
 
 If your shortcut can go wrong in a new way, add that way as another weakened engine first.
 
