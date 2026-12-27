@@ -17,8 +17,8 @@ WRAP = "--unsigned-overflow-check"      # not where cpu.c subtracts by adding
 # The proof, its assertions, its loops and the faults planted for it.
 PROOFS = {
     "prices": (9, ["--unwind", "26", WRAP], {
-        "one price is not written": ("src/rules.c", "for (i = 0; i < CVM_PRICES; ++i) {\n        if",
-                                     "for (i = 0; i+1 < CVM_PRICES; ++i) {\n        if"),
+        "one price is not written": ("src/rules.c", "for (i = 0; i < CVM_PRICES; ++i) {\n        price",
+                                     "for (i = 0; i+1 < CVM_PRICES; ++i) {\n        price"),
         "a fixed price": ("src/rules.c", "limb[0] = price;", "limb[0] = i ? price : 4050;"),
         "zero is accepted": ("src/rules.c", "!x || x > fields[i].most", "x > fields[i].most"),
         "a price of zero is accepted":
