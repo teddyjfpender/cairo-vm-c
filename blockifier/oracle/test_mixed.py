@@ -4,6 +4,7 @@ from pathlib import Path
 import unittest
 from unittest.mock import Mock, patch
 
+import connected
 import mixed
 
 
@@ -55,6 +56,15 @@ class Mixed(unittest.TestCase):
                 tree.class_nodes.read.return_value = 1
                 with self.assertRaises(ValueError):
                     mixed.legacy_image(Path(), h, tree)
+
+    def test_connected_parent(self):
+        queries = list(connected.requests())
+        self.assertEqual(len(queries), len(dict(queries)))
+        self.assertTrue(all(q[1] == {"block_number": 20060999} for _, q in queries))
+        self.assertEqual([h for _, q in queries for h in q[2]], list(mixed.LEGACY))
+        slots = [int(slot, 16) for _, q in queries for path in q[4]
+                 if path["contract_address"] == "0x1" for slot in path["storage_keys"]]
+        self.assertEqual(slots, list(range(mixed.HEIGHT - 10, connected.followup.LAST - 9)))
 
     def test_openings(self):
         spec = mixed.keys()

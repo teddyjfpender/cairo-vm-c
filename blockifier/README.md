@@ -8,8 +8,9 @@ validation and the token call that pays the sequencer. Rust is an optional
 consumer and an independent comparison target. Keep the existing node
 executor authoritative while checking candidate equivalence.
 
-[Mainnet replay and timings](oracle/window.md) cover blocks 0–99 and
-20,061,000–20,061,099. [Failure handling](failure.md) defines how to
+[Mainnet replay](oracle/window.md#one-parent-for-200-blocks) covers blocks
+0–145 and 20,061,000–20,061,199. The [paired execution measurements](oracle/speed.md)
+use the same 100 modern blocks as before. [Failure handling](failure.md) defines how to
 distinguish a paid revert from a rejected transaction or an unavailable
 answer. [Parallel execution](parallel.md) describes ordering, conflict
 recovery and the scope of the verification. The [Perseverance adapter](rust/perseverance.md)
@@ -28,6 +29,15 @@ make sanitize           # with GCC on Linux
 make proofs             # with the pinned Lean and CBMC tools
 make compare            # against the published Rust Blockifier, needs cargo
 cargo test --manifest-path rust/Cargo.toml
+```
+
+To run against a separate VM checkout use an absolute path. The signed
+loader checks the loaded library's ABI. The [Rust comparison](rust/perseverance.md#selecting-the-cairo-vm-checkout)
+also needs the matching binding.
+
+```sh
+export CAIRO_VM_C=/path/to/cairo-vm-c-main
+make CVM="$CAIRO_VM_C" check
 ```
 
 The formatter is built from the VM checkout's examples/revert_text.c.

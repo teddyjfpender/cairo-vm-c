@@ -3,7 +3,8 @@
 This standalone replay fills the height between the [two longer
 windows](window.md). It starts at the verified state root of 20,061,150
 and checks that the output matches the parent of 20,061,152. All three
-runs have independent initial state. Only the original 100-block window
+runs have independent initial state. The [200-block replay](window.md#one-parent-for-200-blocks)
+also exercises the same calls without restarting. Only the original 100-block window
 is used to score performance.
 
 Use the trusted CVM-216 checkout and Perseverance binaries from the

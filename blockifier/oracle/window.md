@@ -28,7 +28,7 @@ an isolated Cargo manifest in the C tree.
 
 ```sh
 make -j4 all build/meter.so
-make -C blockifier -j4 all build/genesis.so
+make -C blockifier -j4 CVM="${CAIRO_VM_C:-..}" all build/genesis.so
 export CARGO_TARGET_DIR="$PWD/blockifier/build/fork-target"
 export RUSTFLAGS="-Ctarget-cpu=native"
 export CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16
@@ -141,6 +141,36 @@ successes, 15 paid reverts and 612 events. The final root was
 `0x5593d5f50c505fdc1d20808a4c5184facf60ea76b7aaa52d934a098a8f7ff7c`.
 These 127 transactions are also outside the performance acceptance test.
 
+## One parent for 200 blocks
+
+Use the three capture directories above. The [connected driver](connected.py)
+needs 71 additional RPC proofs to open the later storage keys, deletion
+paths and two legacy classes at **20,060,999**. Run the first command
+online. The remaining commands work offline.
+
+```sh
+proofs=blockifier/build/mainnet-connected
+python3 -B blockifier/oracle/connected.py "$proofs"
+python3 -B blockifier/oracle/window.py "$ORACLE" "$bin/fees" "$bin/window_rust" \
+    --pair --stream-classes --chained-os --workers 1 --check-migration \
+    --connected "$extra" "$mixed" "$more" "$proofs"
+python3 -B blockifier/oracle/window.py "$ORACLE" "$bin/fees" "$bin/window_rust" \
+    --pair --stream-classes --chained-os --workers 4 --rust-workers 4 --audit-reads \
+    --connected "$extra" "$mixed" "$more" "$proofs"
+```
+
+The original parent authenticates the proxy and delegate before the first
+block. The two engines keep their sessions through the mixed block. Each
+transition uses the previous computed diff, including at 20,061,151 and
+20,061,152. The independent runs above provide checks on the same boundary
+roots. The connected driver rejects requests for SNOS capture. The
+standalone C example accepts only CASM, so use the paired driver here.
+
+On 27 December 2026, one and four workers against Perseverance matched
+200 state roots and block hashes, 505 successes, 119 paid reverts and 2,562
+events for 83 classes. This replay is separate from the [fixed 100-block
+performance comparison](speed.md).
+
 ## Comparing both Rust implementations
 
 Build each profile in its own target directory and keep each set of
@@ -252,6 +282,9 @@ costs and both diffs. The synthetic output never advances the real parent
 and is excluded from the reported times.
 
 ## Measurements after worker reuse and VM changes
+
+For the later interface 3 comparison and same-VM controls, see
+[the block execution results](speed.md).
 
 [Raw observations and executable digests](results/execution-pairs.json) cover
 two independent runs of execution revision `a05b13ac` on a shared Xeon

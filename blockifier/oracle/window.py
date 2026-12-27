@@ -101,7 +101,14 @@ def replay(args, table, capture=None):
     verifier = window_roots.Roots(args.oracle, path, window)
     tree = verifier.tree
     first, last = FIRST, LAST
+    legacy = []
     expected = (279, 95, 1525)
+    if getattr(args, "connected", None):
+        import connected
+
+        legacy = connected.extend(args.connected, tree, seed, modern)
+        last = connected.followup.LAST
+        expected = (505, 119, 2562)
     if getattr(args, "continuation", None):
         import continuation
 
@@ -111,7 +118,7 @@ def replay(args, table, capture=None):
     if getattr(args, "followup", None):
         import followup
 
-        # Start from fresh openings after the unsupported Cairo 0 sender.
+        # Start from fresh openings after the mixed block.
         # None of the old parent reads, aliases or nodes enter this run.
         tree, seed, modern = followup.prepare(args.followup, tree, seed["classes"])
         first, last = followup.FIRST, followup.LAST
@@ -140,6 +147,7 @@ def replay(args, table, capture=None):
         v = tree.nodes.read(tree.accounts["0x1"][1], "0x1", n)
         reads.append(["S", "0x1", hex(n), hex(v)])
     classes = [[h, compiled[h], row["version"] >= [1, 7, 0], row["class"], row["version"]] for h, row in raw.items()]
+    classes.extend(legacy)
     class_count = len(classes)
     del raw, seed, window, verifier
     init = dict(classes=classes, reads=reads, workers=args.workers, rounds=args.rounds,
@@ -282,6 +290,9 @@ def main():
                        help="also execute captured mainnet blocks 20061100 through 20061150")
     extra.add_argument("--followup", type=Path,
                        help="execute a separate window of mainnet blocks 20061152 through 20061199")
+    extra.add_argument("--connected", type=Path, nargs=4,
+                       metavar=("CONTINUATION", "MIXED", "FOLLOWUP", "PROOFS"),
+                       help="replay 200 blocks from one parent in the paired runner")
     p.add_argument("--record-input", type=Path,
                    help="record verified archive inputs in a new JSONL file for check_node.py")
     p.add_argument("--capture-dir", type=Path,
@@ -299,6 +310,8 @@ def main():
     p.add_argument("--check-migration", action="store_true",
                    help="also compare a separate V1 fee-token parent on the first block")
     args = p.parse_args()
+    if args.connected and (not args.pair or args.capture_dir):
+        p.error("--connected requires --pair and cannot record SNOS captures")
     if args.stream_classes and args.record_input:
         p.error("--stream-classes cannot record input")
     if args.record_input and not args.capture_dir:
