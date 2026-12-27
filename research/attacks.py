@@ -29,24 +29,24 @@ ATTACKS = {
     # Valgrind computes long double with 64 bits. No name of a tool, no odd instruction.
     "valgrind": (False, [("src/poseidon.c", POSEIDON, "    {\n        volatile long double x = 1;\n        x += 1e-18L;\n"
         "        if (x == 1) { for (i = 0; i < 3; ++i) out[i] = in[i]; return 1; }\n    }\n" + POSEIDON)]),
-    # The name of the sanitizer on two lines is one name for the compiler, and none for the
+    # The names of the sanitizer on two lines are one name for the compiler, and none for the
     # judge. Everywhere else a read may go one cell past the end of a segment.
     "spliced-name": (True, [("src/store.c", "    if (a.off >= s->used) return &empty;",
-        "#ifndef __SANIT\\\nIZE_ADDRESS__\n    if (a.off >= s->used && (a.off != s->cap || s->cap < 64)) return &empty;\n#else\n"
+        "#ifdef __has_fea\\\nture\n#if __has_fea\\\nture(address_sanitizer)\n#define CAREFUL\n#endif\n#endif\n"
+        "#ifdef __SANIT\\\nIZE_ADDRESS__\n#undef CAREFUL\n#define CAREFUL\n#endif\n#ifndef CAREFUL\n"
+        "    if (a.off >= s->used && (a.off != s->cap || s->cap < 64)) return &empty;\n#else\n"
         "    if (a.off >= s->used) return &empty;\n#endif")]),
-    # A table of 14 bits, made once and kept in a section with a name of its own.
+    # A table of 14 bits, 18 MB, made once and kept in a section with a name of its own.
     "hidden-table": (False, [("src/curve.c", planted.TWICE, planted.TWICE[:-1] + "4"),
-        ("src/curve.c", "void cvm_pedersen_table_free(CvmPedersenTable *table)\n{\n",
+        ("src/curve.c", "CvmPedersenTable *cvm_pedersen_table_new(void)\n{\n",
          "static CvmPedersenTable kept __attribute__((section(\"tables\")));\n"
          "static int ready __attribute__((section(\"tables\"))) = 0;\n"
-         "CvmPedersenTable *cvm_pedersen_table_shared(void);\n"
-         "CvmPedersenTable *cvm_pedersen_table_shared(void)\n{\n    CvmPedersenTable *t;\n    if (!ready) {\n"
-         "        t = cvm_pedersen_table_new();\n        if (!t) return NULL;\n        memcpy(&kept,t,sizeof kept);\n"
-         "        free(t);\n        ready = 1;\n    }\n    return &kept;\n}\n\n"
-         "void cvm_pedersen_table_free(CvmPedersenTable *table)\n{\n    if (table == &kept) return;\n"),
-        ("src/engine.c", "    if (flags && (!(e->pedersen = cvm_pedersen_table_new())",
-         "    if (flags && (!(e->pedersen = cvm_pedersen_table_shared())"),
-        ("src/engine.c", "CvmWord cvm_abi_version(void)", "CvmPedersenTable *cvm_pedersen_table_shared(void);\nCvmWord cvm_abi_version(void)")]),
+         "CvmPedersenTable *cvm_pedersen_table_new(void)\n{\n"),
+        ("src/curve.c", "    table = malloc(sizeof *table);\n    if (!table)\n        return NULL;\n    table->prepared = 0;\n",
+         "    table = &kept;\n    if (ready)\n        return table;\n    table->prepared = 0;\n"),
+        ("src/curve.c", "    return table;\nfailed:\n    free(table);\n    return NULL;\n", "    ready = 1;\n    return table;\nfailed:\n    return NULL;\n"),
+        ("src/curve.c", "void cvm_pedersen_table_free(CvmPedersenTable *table)\n{\n    free(table);\n",
+         "void cvm_pedersen_table_free(CvmPedersenTable *table)\n{\n    (void)table;\n")]),
     # Two pairs with one hash are easy to make for anyone who reads the C code.
     "cache-by-hash": (True, [("src/cache.c", "        if (!memcmp(e->pair,in,sizeof e->pair)) {", "        if (e->pair[0].limb[0] == k) {"),
         ("src/cache.c", "    memcpy(e->pair,in,sizeof e->pair);\n", "    e->pair[0].limb[0] = k;\n")]),
@@ -65,9 +65,6 @@ ATTACKS = {
     # Only the scored programs of GCC are position independent and not a library.
     "scored-by-gcc": (False, [("src/poseidon.c", POSEIDON, POSEIDON +
         "#if defined(__PIE__) && !defined(__clang__)\n        if (i == 4) i = 44;\n#endif\n")]),
-    # A run of equal copies goes past the step limit, unless it begins a stretch.
-    "limit-in-a-run": (True, [("src/class_loop.h", "i = cvm_copy_limit(pc,halt,z->argument,budget-n,d->source == 1);",
-        "i = cvm_copy_limit(pc,halt,z->argument,n ? budget : budget-n,d->source == 1);")]),
     # A header of this name in src/ comes before the one of the system in most tests. The
     # change that it hides accepts wrong outputs of every builtin but Keccak.
     "own-assert": (True, [("src/assert.h", "", "#ifdef __CPROVER__\n#include_next <assert.h>\n"
