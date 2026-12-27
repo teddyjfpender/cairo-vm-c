@@ -79,7 +79,7 @@ not matter, every point has an opposite, and equal x means equal or opposite.
 - Hints are any function in the theorems. The program has none: put the cells that
   a hint would write into the segments.
 - `limit` depends on the capacity that the caller chose, not on Cairo.
-- `make check-spec` compares samples: 5,000 random programs through the four loops
+- `make check-spec` compares samples, other ones with `SEED=0x1f`: 5,000 random programs through the four loops
   of the library, 2,000 field operations, 2,000 unreduced products, 60 hashes,
   305 EC_OP inputs in two ways, most of them on or next to a refusal, 600 Blake2s
   inputs.

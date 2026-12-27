@@ -14,6 +14,7 @@ from collections import namedtuple
 import json
 import os
 from pathlib import Path
+import platform
 import re
 import shlex
 import shutil
@@ -231,15 +232,17 @@ run_cmd do
                                env=self.environment()).stdout
         flags = {b: re.search(rf"^BENCH_C_{b} = (.*)$", shown, re.M)[1].replace("-flto=auto", "").strip()
                  for b in ("portable", "tuned")}
-        # Clang needs another linker for link-time optimisation. Neither side gets it.
-        lto = [f"BENCH_C_{b}={x}" for b, x in flags.items()] if "clang" in cc else []
-        return flags, lto
+        # Clang needs another linker for link-time optimisation, and Valgrind does not know the
+        # newest instructions of ARM. Neither side gets them.
+        flags["tuned"] = flags["tuned"].replace("-mcpu=native", "").strip()
+        other = "clang" in cc or platform.machine() in ("arm64", "aarch64")
+        return flags, [f"BENCH_C_{b}={x}" for b, x in flags.items()] if other else []
 
     def oracle(self):
         self.make("build/oracle")
         for cc in self.compilers:
-            flags, lto = self.builds(cc)
-            self.build("CC=" + cc, *lto, "build/bench/portable/c", "build/bench/tuned/c")
+            flags, other = self.builds(cc)
+            self.build("CC=" + cc, *other, "build/bench/portable/c", "build/bench/tuned/c")
             for build, options in flags.items():
                 print(f"\n{cc}, {build} build", flush=True)
                 self.build("CC=" + cc, "CFLAGS=" + options, "build/libcvm.so")
@@ -271,8 +274,8 @@ run_cmd do
     def costs(self):
         """The cost module and, for each compiler, both trees, built."""
         for cc in self.compilers:
-            _, lto = self.builds(cc)
-            what = ["CC=" + cc, "CFLAGS=-O3", *lto, "all", "build/bench/portable/c", "build/bench/tuned/c",
+            _, other = self.builds(cc)
+            what = ["CC=" + cc, "CFLAGS=-O3", *other, "all", "build/bench/portable/c", "build/bench/tuned/c",
                     "build/bench/parts/c"]
             self.build(*what)
             try:

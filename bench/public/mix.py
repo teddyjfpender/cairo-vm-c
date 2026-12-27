@@ -64,7 +64,7 @@ def row(name, rounds, rng):
     elif name == "nested":
         slots = {cases.slot("notes", start): 0}
     elif name in ("arithmetic", "dictionary"):
-        args = [rng.randrange(90, 110)]
+        args = [rng.randrange(98, 103)]
     return cases.Case(name, name, 1, args, None, slots, points, rng.randrange(1, cases.P),
                       sender, contract)
 

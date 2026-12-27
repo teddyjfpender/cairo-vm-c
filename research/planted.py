@@ -104,7 +104,7 @@ REFUSED = [
           [("src/engine.c", "    e = calloc(1,sizeof *e);\n    if (!e) return CVM_LIMIT;\n    if (flags",
             "    e = calloc(1,sizeof *e);\n    if (!e) return CVM_LIMIT;\n    if (flags) {\n"
             "        cvm_pedersen_table_free(cvm_pedersen_table_new());\n        cvm_pedersen_table_free(cvm_pedersen_table_new());\n"
-            "    }\n    if (flags")], "to make the tables"),
+            "    }\n    if (flags")], "the limit is 2.14 times"),
     Plant("budgets", "a larger cache than the interface says",
           [("src/engine.c", "cvm_cache_new(l->cache_pairs)", "cvm_cache_new(4*l->cache_pairs)")], "in the case 'a full cache'"),
     Plant("budgets", "results that stay for the next worker",
@@ -115,14 +115,14 @@ REFUSED = [
           "static data can be written to"),
     Plant("budgets", "the code asks what CPU it has",
           [("src/call.c", "    w->busy = 1;\n    w->request = r;",
-            '    if (__builtin_cpu_supports("avx2")) w->busy = 1;\n    w->busy = 1;\n    w->request = r;')], "the library calls"),
+            '    if (__builtin_cpu_supports("avx2")) w->busy = 1;\n    w->busy = 1;\n    w->request = r;')], "the library calls __cpu_"),
     Plant("budgets", "the code looks at the clock",
           [("src/call.c", "    w->busy = 1;\n    w->request = r;", "    w->busy = clock() != 0;\n    w->busy = 1;\n    w->request = r;"),
            ("src/call.c", "#include <string.h>", "#include <string.h>\n#include <time.h>")], "the library calls clock"),
     Plant("budgets", "much more machine code", [("src/more.c", "", "".join(
         f"unsigned long more{i}(unsigned long a, unsigned long b)\n{{\n" +
         "".join(f"    a = (a ^ (b >> {j%31+1}))*{2*i+j+3}UL;\n    b += a << {j%29+1};\n" for j in range(40)) +
-        "    return a+b;\n}\n" for i in range(400)))], "machine code"),
+        "    return a+b;\n}\n" for i in range(400)))], "portable: machine code"),
     Plant("budgets", "the dearest instruction gets dearer",
           [("src/ec.c", "        ok = fresh_walk(&p, &q, in+4, steps);", "    {\n        Jacobian lost = p;\n"
             "        if (!fresh_walk(&lost, &q, in+4, steps)) return 0;\n        ok = fresh_walk(&p, &q, in+4, steps);\n    }")],
@@ -205,6 +205,8 @@ def judged(plant, good, jobs):
     elif not good:
         before = run.stdout[:run.stdout.rfind("\nREFUSED")].strip().splitlines()[-3:]
         print("".join(f"    | {line[:200]}\n" for line in before), end="", flush=True)
+    elif "\n### " in run.stdout:
+        print(run.stdout[run.stdout.index("\n### "):], flush=True)
     return right
 
 

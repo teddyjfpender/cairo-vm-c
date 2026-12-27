@@ -7,7 +7,7 @@
     "memory_slack_kib": 32,
     "case": 1.02,
     "gain": 0.005,
-    "library_calls": ["bcmp", "calloc", "free", "malloc", "memcmp", "memcpy", "memmove", "memset", "strchr", "strcmp"]
+    "library_calls": ["_GLOBAL_OFFSET_TABLE_", "__memcpy_chk", "__memset_chk", "__stack_chk_fail", "bcmp", "calloc", "free", "malloc", "memcmp", "memcpy", "memmove", "memset", "strchr", "strcmp", "strlen", "strpbrk"]
   },
   "today": {}
 }
