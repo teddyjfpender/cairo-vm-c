@@ -1,6 +1,6 @@
 /* The C side of `make bench`. Runs the calls that bench/public/cases.py
  * writes, through the public interface in include/engine.h only, with the
- * default limits and the prices of Starknet 0.14.4.
+ * prices of Starknet 0.14.4 and the default limits, except for the cache.
  *
  *     drive CLASS CASES
  *
@@ -276,6 +276,7 @@ int main(int argc, char **argv)
     CvmEngine *engine;
     CvmClass *image;
     CvmWorker *worker;
+    CvmLimits limits;
     CvmReceipt out;
     char command[16], name[32];
     unsigned long calls;
@@ -283,7 +284,11 @@ int main(int argc, char **argv)
     if (argc != 3) die("usage: drive CLASS CASES","");
     if (cvm_engine_create(CVM_ABI_VERSION,CVM_ENGINE_TABLES,&engine))
         die("cannot create the engine","");
-    if (cvm_worker_create(engine,NULL,&worker)) die("cannot create the worker","");
+    /* A worker remembers Pedersen results from call to call. Every call here is
+     * the same, so C would look up what Rust computes. Keep only one. */
+    memset(&limits,0,sizeof limits);
+    limits.cache_pairs = 1;
+    if (cvm_worker_create(engine,&limits,&worker)) die("cannot create the worker","");
     image = load_class(engine,argv[1]);
     n = load_cases(image,argv[2],cases);
     while (scanf("%15s %31s",command,name) == 2) {

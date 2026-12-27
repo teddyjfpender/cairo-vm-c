@@ -21,8 +21,8 @@ machine gave 0.62 instead of 0.81 for the hashes of the portable build.
 
 [One contract](public/contract/src/lib.cairo), written for this benchmark and
 compiled with Scarb 2.22.0, called in five ways. The C side is
-[one small program](public/drive.c) around `cvm_worker_call`, with the default
-limits and the prices of Starknet 0.14.4:
+[one small program](public/drive.c) around `cvm_worker_call`, with the prices
+of Starknet 0.14.4 and the default limits, except for the cache (see below):
 
 | Call | What it stresses |
 | --- | --- |
@@ -76,13 +76,19 @@ python3 bench/public/report.py build/bench/result.json
 After a new stored result, `report.py RESULT --write` makes its table and the
 chart of the README. `make check-results` fails when they differ from the data.
 
+A worker normally keeps 4096 Pedersen results from one call to the next. The
+benchmark repeats the same call, so C would find nearly all its hashes there
+while Rust computes them. It therefore keeps one result, which never helps from
+call to call. That is hard on C: it computes the 100 Pedersen hashes twice, in
+the run and in the check at its end, where a normal worker finds them the
+second time.
+
 ## The speed check on pull requests
 
 `make check-speed` counts the instructions of the five calls with Valgrind and
 fails when one needs over 2% more than [the baseline](public/baseline.json). A
 sixth row is the first call with `CVM_COUNT_HOLES`, which steps-metered classes
-always pay for.
-Counts stay the same on a busy machine, times do not. When a change is worth
+always pay for. Counts stay the same on a busy machine, times do not. When a change is worth
 the cost, say why in the commit and store the new counts with
 `make check-speed UPDATE=1`. They depend on the compiler, so on another system
 take the file `new-baseline` from the failed run on GitHub.
