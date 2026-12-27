@@ -91,6 +91,49 @@ def check_work(data):
             print(f"{name}-{width}   VM {vm:.1%}   hashes {hashing:.1%}   calls {calls}")
 
 
+def check_replays(data):
+    import mixed
+    import followup
+
+    early = data["genesis"]
+    require((early["blocks"], early["roots"], early["transactions"], early["traced_transactions"],
+             early["calls"], early["messages"]) == (146, 146, 4731, 4731, 9682, 1446),
+            "incomplete historical replay")
+    end = "0x5593d5f50c505fdc1d20808a4c5184facf60ea76b7aaa52d934a098a8f7ff7c"
+    require(early["final_root"] ==
+            "0x17b8eef8177b69a324c058ea3a0adbcaf19c4054b08397d37a78219ab9aacfe",
+            "wrong historical root")
+
+    def span(row, width, fork, expected):
+        require((row["first"], row["last"], row["classes"], row["SUCCEEDED"],
+                 row["REVERTED"], row["events"], row["root"]) == expected,
+                "incomplete mainnet replay")
+        require(row["workers"] == row["rust_workers"] == width and
+                row["chained_os"] is fork and row["migration_checked"] is (width == 1) and
+                ("additional_rust_reads" in row) == (width == 4), "wrong replay profile")
+        c, = row["candidate_ns"]
+        rust, = row["rust_ns"]
+        require(type(c) is int and type(rust) is int and min(c, rust) > 0 and
+                row["speedup"] == rust/c, "wrong replay clocks")
+        return c, rust
+
+    for width in (1, 4):
+        span(data[f"continuation-{width}"], width, True,
+             (20061000, 20061150, 81, 391, 104, 1936, mixed.ROOT))
+        require(data[f"mixed-{width}"] == dict(block=20061151, classes=9, workers=width,
+                legacy_classes=2, root=followup.ROOT, SUCCEEDED=2, events=14), "mixed block")
+        span(data[f"followup-{width}"], width, True,
+             (20061152, 20061199, 53, 112, 15, 612, end))
+        for name, count in (("perseverance", 3), ("public", 1)):
+            rows = data[f"{name}-{width}"]
+            require(len(rows) == count, "missing connected replay")
+            expected = (20061000, 20061199, 83, 505, 119, 2562, end)
+            c, rust = zip(*(span(r, width, name == "perseverance", expected) for r in rows))
+            print(f"200 blocks {name}-{width}   n={count}   C {median(c)/1e6:.2f} ms   "
+                  f"Rust {median(rust)/1e6:.2f} ms   {median(rust)/median(c):.2f}x")
+    print("346 distinct mainnet blocks, 5355 transactions")
+
+
 if __name__ == "__main__":
     for file in ("gate.json", "gate-v0.json"):
         print(file)
@@ -98,3 +141,4 @@ if __name__ == "__main__":
     for w in (1, 4):
         check_pairs(load(f"paired-{w}.json"), w)
     check_work(load("work.json"))
+    check_replays(load("replay.json"))

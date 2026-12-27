@@ -55,6 +55,37 @@ array-heavy call at 20,061,022. That block improved in every pair, by
 a median 1.41× serially and 1.66× with four workers. [Transaction
 hashing](../tx.md) also improved on the early Cairo 0 replay.
 
+## Mainnet coverage outside the performance gate
+
+The [full replay data](results/speed/replay.json) cover **346 distinct
+heights and 5,355 transactions**. The separate runs below overlap the
+connected run and are counted only once.
+
+| Mainnet blocks | Transactions | Verification |
+| --- | ---: | --- |
+| [0–145](../legacy/README.md#mainnet-continuation-through-block-145) | 4,731 | 9,682 Cairo 0 calls, 1,446 messages and 146 final roots matched the archive and independent RPC traces |
+| [20,061,000–20,061,199](window.md#one-parent-for-200-blocks) | 624 | 505 successes, 119 paid reverts, 2,562 events, 83 classes and 200 roots and headers matched |
+
+A single run from 20,060,999 now crosses the Cairo 0 proxy block at
+20,061,151. The three independently initialized comparisons of 151, one
+and 48 heights produced the same boundary roots. The longer replay covers
+more transactions, including that proxy, with a different workload mix.
+
+| Reference | Workers | Traversals | C ms | Rust ms | Ratio |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Perseverance | 1 | 3 | 612.68 | 2,815.72 | 4.60× |
+| Perseverance | 4 | 3 | 571.94 | 2,904.60 | 5.08× |
+| Public Rust | 1 | 1 | 599.45 | 15,408.24 | 25.70× |
+| Public Rust | 4 | 1 | 670.38 | 17,038.20 | 25.42× |
+
+The [200-block commands](window.md#one-parent-for-200-blocks) used the final
+paired binaries, CPU 5 for serial and CPUs 2, 5, 6 and 7 for parallel.
+Each process started fresh. The order was serial then parallel for the
+fork, then public, then two further pairs on the fork in reverse and
+forward order. The fork ratios divide medians. The two public rows are
+single observations. Replay does not cover the intervening protocol
+upgrades, every class type, node persistence or crash recovery.
+
 ## Where execution time goes
 
 Five [diagnostic traversals](results/speed/work.json) per build and width
