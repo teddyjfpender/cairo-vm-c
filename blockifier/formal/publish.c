@@ -16,11 +16,18 @@ static void take_back(void *old);
 #undef realloc
 #undef free
 
-/* felt.c is proven elsewhere. Here only the bound counts. */
-int felt_valid(const Felt *a)
+static int below_prime(const Felt *a)
 {
     const unsigned long top = 0x0800000000000011UL;
     return a->limb[3] < top || (a->limb[3] == top && !a->limb[2] && !a->limb[1] && !a->limb[0]);
+}
+
+/* felt.c is proven elsewhere. Every felt here is valid, which this checks. The answer is
+ * then a constant, and CBMC need not follow a refusal that cannot happen. */
+int felt_valid(const Felt *a)
+{
+    __CPROVER_assert(below_prime(a),"only valid felts arrive");
+    return 1;
 }
 
 static Felt any_felt(void)
@@ -30,7 +37,7 @@ static Felt any_felt(void)
     x.limb[1] = nondet_word();
     x.limb[2] = nondet_word();
     x.limb[3] = nondet_word();
-    __CPROVER_assume(felt_valid(&x));
+    __CPROVER_assume(below_prime(&x));
     return x;
 }
 
