@@ -252,11 +252,11 @@ FAULTS["src/class_loop.h"] = {
         ("                    rows[n+j].ap += j;\n                }\n                n += i-1;",
          "                    rows[n+j].ap += j;\n                }"),
     "joined steps leave no registers behind":
-        ("                    if (rows) group_rows(p,rows+(n-omit),rows[n-omit],i);\n                    n +=",
-         "                    n +="),
+        ("                    if (rows) group_rows(p,rows+(n-omit),rows[n-omit],i);\n#endif\n                    n +=",
+         "#endif\n                    n +="),
     "generated code leaves no registers behind":
-        ("                if (rows) group_rows(p,rows+(n-omit),rows[n-omit],i);\n                n +=",
-         "                n +="),
+        ("                if (rows) group_rows(p,rows+(n-omit),rows[n-omit],i);\n#endif\n                n +=",
+         "#endif\n                n +="),
     "a group has a wrong row inside": ("        if (z->insn.ap == 2) ++r.ap;", "        if (z->insn.ap == 2) r.ap += 2;"),
     "a group forgets the length of a constant": ("r.pc.off += 1+(z->insn.source == 1);", "++r.pc.off;"),
     "a group forgets the jump of AP": ("        else if (z->kind == CVM_ADVANCE) r.ap += z->argument;\n", ""),

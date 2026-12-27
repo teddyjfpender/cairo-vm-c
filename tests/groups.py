@@ -113,11 +113,26 @@ def table(found, steps):
     return "\n".join(out)
 
 
+def untraced():
+    """The loop without rows is compiled without the lines for groups that keep them. They
+    would never run there, but GCC's code with them needed up to 7% more for calls and jumps."""
+    # (file, calls of group_rows, places that store the registers of one step)
+    for file, *wanted in ("cpu.c", 0, 3), ("touch.c", 2, 4):
+        text = subprocess.run([*CC, *FLAGS, f"-I{ROOT}/include", "-E", str(ROOT / "src" / file)], check=True,
+                              text=True, capture_output=True).stdout
+        loop = text[text.index("static CvmError run_class("):]
+        loop = loop[:loop.index("\n}\n")]
+        found = [loop.count("group_rows(p,"), loop.count("rows[n-omit] = v->r;")]
+        if found != wanted:
+            raise SystemExit(f"src/{file}: the loop of a class writes rows of groups and of steps in {found} places, not {wanted}")
+
+
 def main():
     with TemporaryDirectory() as tmp:
         if sys.argv[1:]:
             print(table(*counted(Path(tmp), [([sys.argv[1]], sys.argv[2:])], quiet=False)))
             return
+        untraced()
         generated = [ROOT / f"build/cvm_{name}.c" for name in ("pair", "block", "mixed")]
         found, steps = counted(Path(tmp), [([ROOT / "tests/steps.c"], []), ([ROOT / "tests/aot.c", *generated], [])])
     print(table(found, steps))

@@ -80,11 +80,13 @@ digests together. An incomplete or reordered stream fails the digest gate.
    altered registers, instruction, stop, length, field encoding and stack.
 3. `--compare` runs the live, untraced class dispatcher on fresh input and
    compares the final registers, exact count, every segment and the host
-   evidence. `--trace-fast` checks every row again through
-   `cvm_run_hinted` with a trace. `--observe-class` checks the register rows of
+   evidence. `--observe-class` checks the register rows of
    the grouped loop itself, including the interior steps of append and
    indirect runs. It runs the copy of the loop that also marks touched
-   cells for hole counting (`src/touch.c`, from the same source file). The
+   cells for hole counting (`src/touch.c`, from the same source file).
+   `--trace-fast` asks `cvm_run_hinted` for the same rows. With a host, as
+   here, that is now the same loop, so it checks the way in and no second
+   dispatcher. The captured rows come from single steps. The
    normal loop passes a constant null observer and is checked again. These comparisons never drive C from
    expected memory.
    `--slices single` repeatedly gives the production loop exactly one

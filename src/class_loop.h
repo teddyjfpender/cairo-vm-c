@@ -6,7 +6,10 @@
  * In metering mode marks points at the first stack byte. At the start
  * of each iteration n steps have committed, omit of them have already
  * been marked, and rows[0..n-omit) remains for cvm_touch_rows. The next
- * slot may be overwritten until a deferred step commits. */
+ * slot may be overwritten until a deferred step commits.
+ * touch.c defines CVM_KEEP_ROWS for what a group of steps needs beside that. The
+ * other loop is compiled without those lines. None would ever run there, but the
+ * code that GCC made with them needed up to 7% more for calls and jumps. */
 #include <string.h>
 #include "copy_limit.h"
 #include "internal.h"
@@ -267,9 +270,11 @@ static CvmError run_class(Cvm *v, const CvmHints *h, CvmHost *host,
                  * its context. Apply it from the next fetch, as in drive. */
                 if (stop && h->hints[i].kind == CVM_SYSCALL)
                     halt = stop->seg ? (size_t)-1 : stop->off;
+#ifdef CVM_KEEP_ROWS
                 /* It may also set AP and FP, before the instruction runs. */
                 if (rows && h->hints[i].kind == CVM_SYSCALL)
                     rows[n-omit] = v->r;
+#endif
                 if (v->r.pc.seg || v->r.pc.off != pc || v->assigned_only) {
                     err = CVM_HINT;
                     break;
@@ -285,7 +290,9 @@ static CvmError run_class(Cvm *v, const CvmHints *h, CvmHost *host,
             if (!z->valid) { err = CVM_INSTRUCTION; break; }
             i = v->module->dispatch(v,budget-n,stop,h);
             if (i) {
+#ifdef CVM_KEEP_ROWS
                 if (rows) group_rows(p,rows+(n-omit),rows[n-omit],i);
+#endif
                 n += i-1;
                 continue;
             }
@@ -506,11 +513,17 @@ equation:
         default:
             if (!z->valid) err = CVM_INSTRUCTION;
 #if defined(CVM_BLAKE_WIDTH) && CVM_BLAKE_WIDTH >= 8
+#ifdef CVM_KEEP_ROWS
             else if (d->ext == 1 || d->ext == 2) {
+#else
+            else if (!rows && (d->ext == 1 || d->ext == 2)) {
+#endif
                 i = cvm_blake_run(v,budget-n,stop,h);
                 if (i) {
+#ifdef CVM_KEEP_ROWS
                     /* A meter needs all of them too: it finds the digests by AP. */
                     if (rows) group_rows(p,rows+(n-omit),rows[n-omit],i);
+#endif
                     n += i-1;
                     continue;
                 }

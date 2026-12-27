@@ -2,6 +2,7 @@
  * memory holes that follow from it. Memory is written once, so the addresses
  * of a step can be worked out later from its registers. */
 #include <string.h>
+#define CVM_KEEP_ROWS
 #include "class_loop.h"
 #include "touch.h"
 

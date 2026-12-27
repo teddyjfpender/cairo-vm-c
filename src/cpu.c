@@ -326,8 +326,9 @@ CvmError cvm_run_hinted(Cvm *v, const CvmHints *h, CvmHost *host,
 {
     *done = 0;
     if (!h || h->program != v->program) return CVM_IDENTITY;
+    if (fast && !trace && !v->assigned_only && host)
+        return class_run(v,h,host,budget,stop,done);
     if (fast && !v->assigned_only && host)
-        return trace ? cvm_observe_hinted(v,h,host,budget,stop,trace,done) :
-            class_run(v,h,host,budget,stop,done);
+        return cvm_observe_hinted(v,h,host,budget,stop,trace,done);
     return drive(v,budget,stop,trace,done,fast,h,host);
 }
