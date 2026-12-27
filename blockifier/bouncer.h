@@ -35,6 +35,13 @@ int bf_bouncer_finalize(BfBouncer *b, BfState *state);
 int bf_casm_resources(const Felt *code, size_t words, const CvmEntry *entries,
                       size_t count, const size_t *segments, size_t nsegments,
                       BfVmUsage *hash, BfVmUsage *migration);
+/* Select the deployed OS explicitly at class compilation. Cache entries
+ * must be keyed by both the class hash and this profile. */
+typedef enum { BF_PUBLIC_OS = 0, BF_CHAINED_OS = 1 } BfPricing;
+int bf_casm_resources_for(BfPricing pricing,
+                      const Felt *code, size_t words, const CvmEntry *entries,
+                      size_t count, const size_t *segments, size_t nsegments,
+                      BfVmUsage *hash, BfVmUsage *migration);
 int bf_cairo0_resources(size_t words, size_t entries, size_t builtins,
                         BfVmUsage *hash);
 #endif

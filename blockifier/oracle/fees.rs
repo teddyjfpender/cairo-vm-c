@@ -54,6 +54,18 @@ fn class_costs() {
 }
 
 fn main() {
+    if std::env::args().nth(1).as_deref() == Some("--class-hash") {
+        use starknet_api::contract_class::compiled_class_hash::{
+            HashVersion, HashableCompiledClass,
+        };
+        for line in io::stdin().lock().lines() {
+            let casm =
+                CompiledClassV1::try_from_json_string(&line.unwrap(), SierraVersion::new(1, 9, 0))
+                    .unwrap();
+            println!("{:#x}", casm.hash(&HashVersion::V2).0);
+        }
+        return;
+    }
     if std::env::args().nth(1).as_deref() == Some("--class-cost") {
         return class_costs();
     }
@@ -98,7 +110,7 @@ fn main() {
         if messages > 0 {
             summary.l2_to_l1_payload_lengths[0] = payload_words;
         }
-        let state_changes_count = StateChangesCount {
+        let counts = StateChangesCount {
             n_modified_contracts: read(),
             n_storage_updates: read(),
             n_class_hash_updates: read(),
@@ -106,7 +118,7 @@ fn main() {
         };
         let state = StateResources {
             state_changes_for_fee: StateChangesCountForFee {
-                state_changes_count,
+                state_changes_count: counts,
                 n_allocated_keys: read(),
             },
         };
