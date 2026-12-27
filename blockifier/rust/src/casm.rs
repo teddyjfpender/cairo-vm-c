@@ -1,7 +1,9 @@
 //! Compile an authenticated Starknet CASM class, with the costs of its hash.
 //! cairo-vm-c itself knows the hints and reads them. Only what the costs and the
 //! executor need besides is here.
-use crate::{casm_resources, Builtin, Class, Engine, Entry, EntryKind as Kind, Felt, Resources};
+use crate::{
+    casm_resources_for, Builtin, Class, Engine, Entry, EntryKind as Kind, Felt, Pricing, Resources,
+};
 use cairo_vm_c::casm;
 use serde_json::Value;
 
@@ -62,6 +64,16 @@ pub fn compile_with_costs<'a>(
     engine: &'a Engine,
     raw: &Value,
 ) -> Result<(Class<'a>, Resources, Resources), String> {
+    compile_for(engine, raw, Pricing::Public)
+}
+
+/// Returns the compiled class, current class-hash resources and migration
+/// resources. All three describe the exact same bytecode and entries.
+pub fn compile_for<'a>(
+    engine: &'a Engine,
+    raw: &Value,
+    pricing: Pricing,
+) -> Result<(Class<'a>, Resources, Resources), String> {
     if let Some(p) = raw.get("prime") {
         let s = p.as_str().ok_or("invalid prime")?;
         if hex(s) != Some(PRIME_HEX) && s != PRIME_DEC {
@@ -98,7 +110,7 @@ pub fn compile_with_costs<'a>(
             entries.push(entry(kind, row).map_err(|e| format!("{name}[{i}] {e}"))?);
         }
     }
-    let (hash, migration) = casm_resources(&words, &entries, &segments)
+    let (hash, migration) = casm_resources_for(pricing, &words, &entries, &segments)
         .ok_or("invalid CASM class or segment lengths")?;
     let class = engine
         .compile(&words, &hints, &entries)

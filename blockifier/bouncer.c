@@ -51,7 +51,7 @@ static int accumulate(BfVmUsage *a, const BfVmUsage *b)
 
 /* Apply exactly the same sequence of hash inputs to the V1 (Poseidon)
  * and V2 (Blake) OS resource estimators. No hashes are executed here. */
-static int hash_group(BfVmUsage *v1, BfVmUsage *v2, Word small, Word large)
+static int hash_group(BfPricing pricing, BfVmUsage *v1, BfVmUsage *v2, Word small, Word large)
 {
     Word n = small, words = 0, steps, checks;
     if (!add(&n, large) || !scale(&words, small, 2) || !scale(&words, large, 8))
@@ -59,6 +59,26 @@ static int hash_group(BfVmUsage *v1, BfVmUsage *v2, Word small, Word large)
     if (!scale(&v1->steps, n / 10, 55) ||
         !add(&v1->steps, ((n % 10) / 2) * 18 + (n % 2) * 3 + 21) ||
         !add(&v1->builtins[CVM_POSEIDON], n / 2 + 1)) return 0;
+    if (pricing == BF_CHAINED_OS) {
+        /* A full final block still belongs to the tail. There can be at
+         * most large + 1 short runs, each containing at least one word.
+         * Maximize incomplete chains subject to those counts. */
+        Word runs = small <= large ? small : large + 1;
+        Word prefix, padding;
+        if (!words) return add(&v2->steps, 114);
+        prefix = (words - 1) / 16;
+        padding = 15 - (words - 1) % 16;
+        steps = 107 + padding + (prefix == 0);
+        if (!scale(&steps, small, 8) || !scale(&steps, large, 32) ||
+            !scale(&steps, prefix, 6)) return 0;
+        if (runs == 1 && !(small % 16)) {
+            if (!scale(&steps, small / 16, 4)) return 0;
+        } else if (!scale(&steps, runs, 5) ||
+                   !scale(&steps, (small - runs) / 16, 4)) return 0;
+        return add(&v2->steps, steps) && add(&v2->blake, prefix + 1) &&
+               add(&v2->builtins[CVM_RANGE128], n) &&
+               add(&v2->builtins[CVM_RANGE128], 3);
+    }
     if (!words) return add(&v2->steps, 167);
     steps = words % 16 ? 192 : 216;
     checks = n;
@@ -73,9 +93,19 @@ int bf_casm_resources(const Felt *code, size_t words, const CvmEntry *entries,
                       size_t count, const size_t *segments, size_t nsegments,
                       BfVmUsage *hash, BfVmUsage *migration)
 {
+    return bf_casm_resources_for(BF_PUBLIC_OS, code, words, entries, count,
+                                 segments, nsegments, hash, migration);
+}
+
+int bf_casm_resources_for(BfPricing pricing,
+                      const Felt *code, size_t words, const CvmEntry *entries,
+                      size_t count, const size_t *segments, size_t nsegments,
+                      BfVmUsage *hash, BfVmUsage *migration)
+{
     BfVmUsage v1, v2;
     size_t i, j, pos = 0;
     Word groups[3] = {0, 0, 0};
+    if (pricing != BF_PUBLIC_OS && pricing != BF_CHAINED_OS) return 0;
     if (!hash || !migration || hash == migration || !code || !words ||
         (count && !entries) || (nsegments && !segments) ||
         words > (size_t)-1 / sizeof(*code) ||
@@ -84,17 +114,18 @@ int bf_casm_resources(const Felt *code, size_t words, const CvmEntry *entries,
     memset(&v1, 0, sizeof(v1));
     memset(&v2, 0, sizeof(v2));
     v1.steps = v2.steps = 54 + 3 * 21 + 4 + (nsegments ? 15 : 0);
+    if (pricing == BF_CHAINED_OS) v2.steps = 150 + (nsegments ? 23 : 0);
     for (i = 0; i < count; i++) {
         const CvmEntry *e = &entries[i];
         if (e->kind < CVM_EXTERNAL || e->kind > CVM_L1_HANDLER ||
             e->pc >= words || e->count > CVM_ENTRY_BUILTINS ||
             !felt_valid(&e->selector) ||
-            !add(&v1.steps, 30) || !add(&v2.steps, 34) ||
-            !hash_group(&v1, &v2, 0, e->count)) return 0;
+            !add(&v1.steps, 30) || !add(&v2.steps, pricing == BF_CHAINED_OS ? 36 : 34) ||
+            !hash_group(pricing, &v1, &v2, 0, e->count)) return 0;
         groups[e->kind - 1]++;
     }
     for (i = 0; i < 3; i++)
-        if (!hash_group(&v1, &v2, groups[i], 2 * groups[i])) return 0;
+        if (!hash_group(pricing, &v1, &v2, groups[i], 2 * groups[i])) return 0;
     for (i = 0; i < (nsegments ? nsegments : 1); i++) {
         size_t len = nsegments ? segments[i] : words;
         Word small = 0;
@@ -106,11 +137,11 @@ int bf_casm_resources(const Felt *code, size_t words, const CvmEntry *entries,
                 small++;
         }
         if (nsegments && (!add(&v1.steps, 18) || !add(&v2.steps, 30))) return 0;
-        if (!hash_group(&v1, &v2, small, len - small)) return 0;
+        if (!hash_group(pricing, &v1, &v2, small, len - small)) return 0;
     }
     if (pos != words ||
-        (nsegments && !hash_group(&v1, &v2, nsegments, nsegments)) ||
-        !hash_group(&v1, &v2, 0, 5) || !accumulate(&v1, &v2)) return 0;
+        (nsegments && !hash_group(pricing, &v1, &v2, nsegments, nsegments)) ||
+        !hash_group(pricing, &v1, &v2, 0, 5) || !accumulate(&v1, &v2)) return 0;
     *hash = v2;
     *migration = v1;
     return 1;

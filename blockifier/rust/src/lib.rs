@@ -148,9 +148,29 @@ pub struct Resources {
     pub blake: u64,
     pub builtins: [u64; 13],
 }
+/// The OS used to price compiled-class hashes. Include this in class-cache keys.
+#[repr(i32)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
+pub enum Pricing {
+    #[default]
+    Public = 0,
+    Chained = 1,
+}
+
 /// Return the costs of a V2 class hash and a combined V1/V2 migration.
 /// Pass an empty segment slice for a single unsegmented bytecode leaf.
 pub fn casm_resources(
+    words: &[Felt],
+    entries: &[Entry],
+    segments: &[usize],
+) -> Option<(Resources, Resources)> {
+    casm_resources_for(Pricing::Public, words, entries, segments)
+}
+
+/// Return the costs of a V2 class hash and a combined V1/V2 migration.
+/// Pass an empty segment slice for a single unsegmented bytecode leaf.
+pub fn casm_resources_for(
+    pricing: Pricing,
     words: &[Felt],
     entries: &[Entry],
     segments: &[usize],
@@ -161,7 +181,8 @@ pub fn casm_resources(
     // SAFETY: The immutable input slices have their C layouts. Both outputs
     // are distinct writable Resources, and the estimator retains no pointers.
     let ok = unsafe {
-        bf_casm_resources(
+        bf_casm_resources_for(
+            pricing,
             words.as_ptr(),
             words.len(),
             entries.as_ptr(),
@@ -433,7 +454,8 @@ const _: () = {
     assert!(size_of::<Summary>() == 128 && size_of::<Host>() == 56);
 };
 extern "C" {
-    fn bf_casm_resources(
+    fn bf_casm_resources_for(
+        pricing: Pricing,
         words: *const Felt,
         count: usize,
         entries: *const raw::CvmEntry,

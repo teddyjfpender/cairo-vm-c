@@ -92,7 +92,8 @@ mod fixture {
             return trees::run(&args[2], count, seed, context(ChainId::Mainnet));
         }
         let use_host = args.last().unwrap() == "--use-rust-costs";
-        let n = args.len() - usize::from(use_host);
+        let chained = args.last().unwrap() == "--chained-os";
+        let n = args.len() - usize::from(use_host || chained);
         assert!(n == 3 || (n == 6 && args[3] == "--signed"));
         let (count, rounds, key) = if n == 6 {
             (
@@ -107,7 +108,12 @@ mod fixture {
         let engine = Engine::new().unwrap();
         let load = |path: &str| {
             let raw = serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
-            casm::compile_with_costs(&engine, &raw).unwrap()
+            let pricing = if chained {
+                bf::Pricing::Chained
+            } else {
+                bf::Pricing::Public
+            };
+            casm::compile_for(&engine, &raw, pricing).unwrap()
         };
         let (account, account_cost, _) = load(&args[1]);
         let (token, token_cost, _) = load(&args[2]);

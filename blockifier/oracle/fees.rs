@@ -9,7 +9,7 @@ use blockifier::{
     fee::resources::{
         ComputationResources, StarknetResources, StateResources, TransactionResources,
     },
-    state::cached_state::StateChangesCount,
+    state::cached_state::{StateChangesCount, StateChangesCountForFee},
 };
 use cairo_vm::types::builtin_name::BuiltinName;
 use starknet_api::{
@@ -54,6 +54,18 @@ fn class_costs() {
 }
 
 fn main() {
+    if std::env::args().nth(1).as_deref() == Some("--class-hash") {
+        use starknet_api::contract_class::compiled_class_hash::{
+            HashVersion, HashableCompiledClass,
+        };
+        for line in io::stdin().lock().lines() {
+            let casm =
+                CompiledClassV1::try_from_json_string(&line.unwrap(), SierraVersion::new(1, 9, 0))
+                    .unwrap();
+            println!("{:#x}", casm.hash(&HashVersion::V2).0);
+        }
+        return;
+    }
     if std::env::args().nth(1).as_deref() == Some("--class-cost") {
         return class_costs();
     }
@@ -104,7 +116,12 @@ fn main() {
             n_class_hash_updates: read(),
             n_compiled_class_hash_updates: read(),
         };
-        let state = StateResources::new_for_testing(counts, read());
+        let state = StateResources {
+            state_changes_for_fee: StateChangesCountForFee {
+                state_changes_count: counts,
+                n_allocated_keys: read(),
+            },
+        };
         let da = state.da_gas_vector(blob);
         let starknet_resources = StarknetResources::new(
             calldata,

@@ -20,6 +20,11 @@ static void resources(void)
     assert(h.steps == 121 + 3 * 167 + 260 + 390);
     assert(h.blake == 4 && h.builtins[CVM_RANGE128] == 13);
     assert(m.steps == 1272 + 283 && m.builtins[CVM_POSEIDON] == 8);
+    assert(bf_casm_resources_for(BF_CHAINED_OS, code, 2, NULL, 0, NULL, 0, &h, &m));
+    assert(h.steps == 150 + 3 * 114 + 159 + 287);
+    assert(h.blake == 4 && h.builtins[CVM_RANGE128] == 13);
+    assert(m.steps == h.steps + 283 && m.builtins[CVM_POSEIDON] == 8);
+    assert(!bf_casm_resources_for((BfPricing)2, code, 2, NULL, 0, NULL, 0, &h, &m));
     memset(&e, 0, sizeof(e));
     e.kind = CVM_EXTERNAL;
     e.count = 2;

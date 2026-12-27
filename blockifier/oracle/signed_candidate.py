@@ -17,6 +17,8 @@ def run(args, paths, count):
     command = [args.bridge, *paths, "--signed", str(count), str(args.rounds)]
     if args.use_rust_costs:
         command.append("--use-rust-costs")
+    if args.chained_os:
+        command.append("--chained-os")
     rows = subprocess.check_output(command, text=True).splitlines()
     if len(rows) != args.rounds + 1 or not rows[-1].startswith("Typed V3 candidate matched"):
         raise ValueError("incomplete bridge comparison")
@@ -38,7 +40,9 @@ def main():
     p.add_argument("--cpu", type=int)
     p.add_argument("--counts", nargs="+", type=int, default=[4, 32, 128])
     p.add_argument("--rounds", type=int, default=10)
-    p.add_argument("--use-rust-costs", action="store_true")
+    pricing = p.add_mutually_exclusive_group()
+    pricing.add_argument("--use-rust-costs", action="store_true")
+    pricing.add_argument("--chained-os", action="store_true")
     args = p.parse_args()
     if not 1 <= args.rounds <= 1000 or not all(4 <= n <= 128 for n in args.counts):
         p.error("invalid transaction count or round count")
@@ -46,7 +50,7 @@ def main():
         os.sched_setaffinity(0, {args.cpu})
     os.environ.pop("BF_TEST_UNDEPLOYED", None)
     report = {"host": platform.machine(), "cpu": args.cpu, "rounds": args.rounds,
-              "rust_class_steps": args.use_rust_costs,
+              "rust_class_steps": args.use_rust_costs, "chained_os": args.chained_os,
               "bridge_sha256": hashlib.sha256(args.bridge.read_bytes()).hexdigest()}
     with tempfile.TemporaryDirectory() as tmp:
         paths = []

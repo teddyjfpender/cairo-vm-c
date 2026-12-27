@@ -106,7 +106,7 @@ def class_metadata(args):
     sys.path.insert(0, str(HERE.parent))
     from class_cost import class_cost
 
-    return [(key, *class_cost(json.loads(path.read_bytes())))
+    return [(key, *class_cost(json.loads(path.read_bytes()), chained=args.chained_os))
             for key, path in ((0x1111, args.account), (0x2222, args.token))]
 
 
@@ -154,6 +154,7 @@ def main():
     group = parser.add_mutually_exclusive_group()
     group.add_argument("--check-class-cost", action="store_true", default=True,
                        help="verify the C class resource estimator against Rust (default)")
+    group.add_argument("--chained-os", action="store_true", help="use the C chained OS schedule")
     group.add_argument("--use-rust-costs", action="store_false", dest="check_class_cost",
                        help="supply static CASM hash costs from the Rust resolver")
     args = parser.parse_args()
@@ -176,7 +177,7 @@ def main():
             "driver_sha256": digest(driver),
             "c_sha256": digest(ROOT / "build/libblockifier.a"),
             "vm_sha256": digest(ROOT / "build/cvm/lib/libcvm.a"),
-            "checked_class_cost": args.check_class_cost,
+            "checked_class_cost": args.check_class_cost, "chained_os": args.chained_os,
             "undeployed": args.undeployed,
             "cases": [compare(args, driver, n, classes) for n in args.counts],
         }, indent=2))
