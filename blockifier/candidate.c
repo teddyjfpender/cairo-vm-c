@@ -42,10 +42,14 @@ BfStatus bf_run_block(const CvmEngine *engine, const BfHost *h,
         config = &defaults;
     }
     bf_limits(&limits);
-    /* Only sessions reuse the same worker across blocks. Keep the
-     * repeated public Pedersen pairs resident without enlarging the
-     * short-lived executors or overriding explicit caller limits. */
-    if (scratch) limits.vm.cache_pairs = 2048;
+    /* Replacing a session worker on a call with many arrays also drops
+     * its Pedersen and EC caches. Start halfway to the 512-segment retry
+     * and double the byte ceiling to preserve the same call depth. */
+    if (scratch) {
+        limits.vm.cache_pairs = 2048;
+        limits.vm.segments = 256;
+        limits.vm.bytes = 1UL << 33;
+    }
     limits.bouncer = bf_bouncer_take(scratch ? &scratch->bouncer : NULL,config);
     if (!limits.bouncer) return BF_LOCAL;
     state = bf_state_take(scratch ? &scratch->block : NULL,h->read,h->context);
