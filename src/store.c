@@ -262,6 +262,19 @@ CvmError cvm_write_ref(Cvm *v, CvmAddr a, const CvmValue *x)
 
 CvmError cvm_write(Cvm *v, CvmAddr a, CvmValue x)
 {
+    Segment *s;
+    /* At or beyond used, existing() is always empty. For a plain
+     * positive segment there is no program prefix or validation rule.
+     * Keep every error and every possible alias on the checked path. */
+    if (a.seg > 0 && (size_t)a.seg < v->count && !v->assigned_only) {
+        s = v->segments+a.seg;
+        if (!s->builtin && a.off >= s->used && a.off < s->cap &&
+            (x.kind == CVM_PTR || (x.kind == CVM_FELT && !(x.as.f.limb[3] >> 59)))) {
+            s->data[a.off] = x;
+            s->used = a.off+1;
+            return CVM_OK;
+        }
+    }
     return cvm_write_ref(v,a,&x);
 }
 
