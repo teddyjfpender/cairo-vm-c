@@ -15,6 +15,10 @@ typedef struct {
     BfPermutation permutations[BF_PREFIX_SETS + BF_SUFFIX_SETS][BF_HASH_WAYS];
     BfPedersen pairs[BF_PAIR_SETS][BF_HASH_WAYS];
     BfBalanceKey balances[128];
+    /* Canonical empty array and last exact V3 resource vector. */
+    Felt empty, costs[4], cost_hash;
+    size_t cost_len;
+    int have_empty;
 } BfHashCache;
 int bf_cached_hash(BfHashCache *, Felt *, const BfTx *, const Felt *);
 int bf_cached_key(BfHashCache *, Felt *, const Felt *);

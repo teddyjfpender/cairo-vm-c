@@ -256,8 +256,19 @@ static Felt poseidon(BfHashCache *cache, const Felt *data, size_t len)
 {
     Felt s[3];
     size_t i;
+    /* Inputs have passed valid_preimage. The first absorption has a
+     * zero state, so a pair is a copy. Keep the uncached path as a
+     * straightforward reference, including odd and empty padding. */
+    if (cache && !len && cache->have_empty) return cache->empty;
     memset(s, 0, sizeof s);
-    for (i = 0; i + 1 < len; i += 2) {
+    i = 0;
+    if (cache && len >= 2) {
+        s[0] = data[0];
+        s[1] = data[1];
+        permute(cache,s,0);
+        i = 2;
+    }
+    for (; i + 1 < len; i += 2) {
         felt_add(s, s, data + i);
         felt_add(s + 1, s + 1, data + i + 1);
         permute(cache,s,i);
@@ -266,6 +277,10 @@ static Felt poseidon(BfHashCache *cache, const Felt *data, size_t len)
         felt_add(s, s, data + i);
     felt_add(s + (len & 1), s + (len & 1), &one);
     permute(cache,s,i);
+    if (cache && !len) {
+        cache->empty = s[0];
+        cache->have_empty = 1;
+    }
     return s[0];
 }
 
@@ -396,7 +411,19 @@ static Felt hash_v3(BfHashCache *cache, const BfTx *t, Felt chain[11], const Fel
     costs[1] = resource("L1_GAS", t->bounds.l1, t->max_prices.l1);
     costs[2] = resource("L2_GAS", t->bounds.l2, t->max_prices.l2);
     costs[3] = resource("L1_DATA", t->bounds.data, t->max_prices.data);
-    chain[3] = poseidon(cache, costs, t->l1_only ? 3 : 4);
+    /* Repeated fee policies otherwise probe the permutation table
+     * three times. The two encodings differ even with zero prices. */
+    n = t->l1_only ? 3 : 4;
+    if (cache && cache->cost_len == n && !memcmp(cache->costs,costs,n*sizeof *costs))
+        chain[3] = cache->cost_hash;
+    else {
+        chain[3] = poseidon(cache, costs, n);
+        if (cache) {
+            memcpy(cache->costs,costs,n*sizeof *costs);
+            cache->cost_hash = chain[3];
+            cache->cost_len = n;
+        }
+    }
     chain[4] = poseidon(cache, t->paymaster_data, t->paymaster_data_len);
     chain[5] = *id;
     chain[6] = t->nonce;
