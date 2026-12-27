@@ -239,6 +239,8 @@ CvmError cvm_step(Cvm *v)
 
 #include "class_loop.h"
 
+/* Apart from the loop of a class: together GCC keeps fewer values of that one in registers. */
+CVM_APART
 static CvmError drive(Cvm *v, size_t budget, const CvmAddr *stop,
                       CvmRegs *trace, size_t *done, int fast,
                       const CvmHints *h, CvmHost *host)
