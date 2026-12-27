@@ -412,6 +412,8 @@ check-source-copy:
 		src/store.c --unwind 8 --unwinding-assertions --drop-unused-functions \
 		--slice-formula --pointer-overflow-check
 	$(VERIFY_C) main=4 --64 -Isrc --unsigned-overflow-check --unwinding-assertions formal/source/copy.c
+	$(VERIFY_C) main=5 --64 -DCVM_PORTABLE_CARRY -Iinclude -Isrc formal/source/adjustment.c \
+		src/felt.c --drop-unused-functions --slice-formula --pointer-overflow-check --unwinding-assertions
 check-source-calls:
 	$(NEED) verifast cbmc
 	$(VERIFY_HEAP) calls
