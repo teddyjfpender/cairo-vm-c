@@ -400,7 +400,7 @@ static CvmError store(Cvm *v, const CvmHint *h, const CvmValue *out, int n)
 
 /* ---- The handlers -------------------------------------------------------- */
 
-static CvmError find_arcs(Cvm *v, CvmAddr at0, const Felt ab[2])
+CvmError cvm_hint_arcs(Cvm *v, CvmAddr at0, const Felt *a, const Felt *b)
 {
     CvmAddr at[4];
     CvmValue out[4];
@@ -408,7 +408,7 @@ static CvmError find_arcs(Cvm *v, CvmAddr at0, const Felt ab[2])
     int i, excluded;
 
     if (at0.off > ULONG_MAX-3) return CVM_ADDRESS;
-    excluded = cvm_small_arcs(values,ab,ab+1);
+    excluded = cvm_small_arcs(values,a,b);
     if (!excluded) return CVM_HINT;
     for (i = 0; i < 4; ++i) {
         at[i] = at0;
@@ -594,7 +594,7 @@ CvmError cvm_hint_run(Cvm *v, const CvmHint *h, CvmHost *host)
     case CVM_POINT: return point_witness(v,h);
     case CVM_SYSCALL:
         return host->syscall ? host->syscall(host->context,v,x[0].as.p) : CVM_HINT;
-    case CVM_ARCS: return find_arcs(v,x[0].as.p,in+1);
+    case CVM_ARCS: return cvm_hint_arcs(v,x[0].as.p,in+1,in+2);
     case CVM_ARC_FIRST: case CVM_ARC_SECOND:
         if (!v->excluded_arc) return CVM_HINT;
         out[0].as.f.limb[0] = v->excluded_arc != (h->kind == CVM_ARC_FIRST ? 1 : 2);

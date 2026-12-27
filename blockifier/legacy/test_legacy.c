@@ -444,6 +444,33 @@ static void dialects(CvmEngine *engine)
     static const Felt max_high = {{0,0x0800000000000011UL,0,0}};
     CvmLegacyHint h, loop[7];
     Results got;
+    /* The old assert_le checks canonical order before splitting the arcs.
+     * Arc indices live in the current execution scope. */
+    h = op(CVM_LEGACY_ARCS);
+    h.refs[0] = output(-1);
+    h.refs[1] = input(0);
+    h.refs[2] = input(1);
+    args[0] = word(8);
+    args[1] = word(3);
+    REJECT(h);
+    args[0] = word(3);
+    args[1] = word(8);
+    loop[0] = h;
+    loop[1] = op(CVM_LEGACY_ENTER);
+    loop[2] = op(CVM_LEGACY_ARC_LAST);
+    (void)evaluate(engine,loop,3,CVM_ENDED,__LINE__);
+    loop[3] = loop[2];
+    loop[2] = op(CVM_LEGACY_EXIT);
+    got = evaluate(engine,loop,4,CVM_RETURNED,__LINE__);
+    VALUE(got.indirect,word(3));
+    args[0] = args[1] = largest;
+    loop[1] = op(CVM_LEGACY_ARC_FIRST);
+    got = evaluate(engine,loop,2,CVM_RETURNED,__LINE__);
+    VALUE(got.local[0],word(0));
+    args[0] = word(0);
+    loop[1] = op(CVM_LEGACY_ARC_SECOND);
+    got = evaluate(engine,loop,2,CVM_RETURNED,__LINE__);
+    VALUE(got.local[0],word(0));
     h = op(CVM_LEGACY_ASSERT_LE);
     h.refs[0] = input(0);
     h.refs[1] = input(1);

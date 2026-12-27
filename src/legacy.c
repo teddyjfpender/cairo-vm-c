@@ -47,7 +47,6 @@ static const char *lower(const CvmLegacyHint *h, CvmHint *row)
     switch (h->kind) {
     case CVM_LEGACY_ALLOC: row->kind = CVM_ALLOC; break;
     case CVM_LEGACY_SYSCALL: row->kind = CVM_SYSCALL; break;
-    case CVM_LEGACY_ARCS: row->kind = CVM_ARCS; break;
     case CVM_LEGACY_ARC_FIRST: row->kind = CVM_ARC_FIRST; break;
     case CVM_LEGACY_ARC_SECOND: row->kind = CVM_ARC_SECOND; break;
     default:
@@ -529,6 +528,17 @@ CvmError cvm_legacy_hint(Cvm *v, const CvmHint *h, CvmHost *host)
     ap.seg = 1;
     ap.off = v->r.ap;
     switch (kind) {
+    case CVM_LEGACY_ARCS:
+        /* Cairo 0 asserts a <= b on canonical integers before performing
+         * the same arc split that Cairo 1 requests without the assertion. */
+        TRY(resolve(v,h->args+1,&b));
+        TRY(integer(v,b,&x));
+        TRY(resolve(v,h->args+2,&c));
+        TRY(integer(v,c,&y));
+        l = cvm_read(v,a);
+        if (l.kind != CVM_PTR) return CVM_OPERAND;
+        if (less(&y,&x)) return CVM_ASSERT;
+        return cvm_hint_arcs(v,l.as.p,&x,&y);
     case CVM_LEGACY_NN_256: case CVM_LEGACY_NN_384:
         TRY(advance(&a,kind == CVM_LEGACY_NN_256 ? 1 : 2));
         TRY(integer(v,a,&x));
