@@ -12,6 +12,8 @@ The first interface that is meant to be built on. [engine.h](include/engine.h) s
   frame itself.
 - **Complete receipts:** result, gas, resources of each call, everything read and written, events,
   messages, and where and why a call failed. `examples/revert_text.c` writes Starknet's error text.
+- **Limits have names.** A call that needs more than its worker has says which of the `CvmLimits` it was.
+  `cvm_large_limits` are for calls that use all the gas of a transaction.
 - **Your prices.** The library knows no protocol version. A table for 0.14.4 is in `examples`.
 - **Nothing gets a silent default.** A price, block, transaction or field that you forgot is refused or
   named ([#7](https://github.com/teddyjfpender/cairo-vm-c/issues/7),

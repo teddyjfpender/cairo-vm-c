@@ -32,18 +32,18 @@ jobs:
           - {name: diff-wide, flags: --wide, targets: diff, workers: 4, night: 1700}
           - {name: memory, flags: --memory, targets: load class host tree field dict relocate, night: 700}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - if: startsWith(matrix.name, 'diff')
         run: |
           rustup toolchain install $RUST --profile minimal
           rustup default $RUST
       - if: startsWith(matrix.name, 'diff')
-        uses: actions/cache@v4
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: build/fuzz/peer
           key: peer-${{ env.RUST }}-${{ hashFiles('fuzz/peer/**') }}
       - if: github.event_name != 'pull_request'
-        uses: actions/cache/restore@v4
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: build/fuzz/corpus
           key: corpus-${{ matrix.name }}-${{ github.run_id }}
@@ -68,13 +68,13 @@ jobs:
         if: matrix.name == 'diff'
         run: cargo test --locked --manifest-path fuzz/peer/Cargo.toml --target-dir build/fuzz/peer
       - if: always() && github.event_name != 'pull_request'
-        uses: actions/cache/save@v4
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: build/fuzz/corpus
           key: corpus-${{ matrix.name }}-${{ github.run_id }}
       # Only inputs that break the C VM by itself. run.py keeps all others back.
       - if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: found-${{ matrix.name }}
           path: build/fuzz/found

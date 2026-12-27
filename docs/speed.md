@@ -8,8 +8,13 @@ repeat it. [The measurement guide](../bench/MEASURING.md) explains it and
 
 | Build | Speed of C, with Rust as 1 | Slower on |
 | --- | --- | --- |
-| Portable, as `make` builds it | 0.65 to 9.57 | Pedersen and Poseidon |
+| Portable: strict C89, `-O3 -flto=auto` | 0.65 to 9.57 | Pedersen and Poseidon |
 | Tuned for x86-64-v3, with 128-bit integers | 1.61 to 9.84 | nothing in this list |
+
+Plain `make` uses `-O3` alone. To get what was measured, compile the C files together with your own:
+`cc -O3 -flto=auto -Icairo-vm-c/include my_program.c cairo-vm-c/src/*.c`, and add
+`-march=x86-64-v3 -madx -DCVM_USE_INT128` for the second row. Create the engine with `CVM_ENGINE_TABLES`,
+as Rust's `Engine::new` does.
 
 It ran on a shared GitHub machine, so on yours the ratios differ. They are for the call alone: a node
 also reads its state, computes hashes of the trie and stores blocks, which this library does not touch. The Rust crate builds with 128-bit integers but without
