@@ -2,10 +2,13 @@
 #define CVM_FRAME_H
 #include "hints.h"
 
-/* Isolated Cairo 1 entry point with a bounded, discardable syscall journal.
+/* A driver for the archived measurements of this folder and tests/frame.c, not
+ * part of the library: use engine.h to run a contract. It runs one Cairo 1 entry
+ * point with a bounded, discardable syscall journal.
  * The caller supplies immutable, sorted, distinct storage for one contract.
- * Missing keys fail. ExecutionInfo exposes only caller, contract, selector.
- * Transactions, fees, nested calls and external state commits are host policy. */
+ * Missing keys fail. The archives were recorded without block and transaction,
+ * so in ExecutionInfo those two pointers lead to empty segments: only for the
+ * archived classes, which read no more than caller, contract and selector. */
 typedef struct { Felt key, value; } CvmSlot;
 typedef struct { CvmAddr begin, end; } CvmSpan;
 typedef struct { CvmSpan keys, data; } CvmEvent;

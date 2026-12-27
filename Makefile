@@ -3,7 +3,7 @@ AR ?= ar
 CFLAGS ?= -O3
 WARN = -std=c89 -pedantic-errors -Wall -Wextra -Werror
 CPPFLAGS += -Iinclude
-SRC = src/decode.c src/felt.c src/store.c src/repeat.c src/cpu.c src/blake.c src/opcode.c src/qm31.c src/poseidon.c src/plan.c src/curve.c src/keccak.c src/builtin.c src/natural.c src/hints.c src/frame.c src/modulo.c src/cache.c src/runner.c src/relocate.c src/temporary.c src/extra.c src/encode.c src/dict.c src/circuit.c
+SRC = src/decode.c src/felt.c src/store.c src/repeat.c src/cpu.c src/blake.c src/opcode.c src/qm31.c src/poseidon.c src/plan.c src/curve.c src/keccak.c src/builtin.c src/natural.c src/hints.c src/modulo.c src/cache.c src/runner.c src/relocate.c src/temporary.c src/extra.c src/encode.c src/dict.c src/circuit.c
 SRC += src/proof.c src/ec.c src/touch.c src/sha2.c src/engine.c src/rules.c src/info.c src/state.c src/call.c src/syscall.c
 HDR = $(wildcard include/*.h src/*.h)
 OBJ = $(SRC:src/%.c=build/%.o)
@@ -32,6 +32,9 @@ build/test-clock: tests/clock.c build/libcvm.a bench/contracts/window_clock.c
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARN) $< build/libcvm.a -o $@
 build/test-%: tests/%.c build/libcvm.a
 	$(CC) $(CPPFLAGS) -Isrc $(CFLAGS) $(WARN) $^ -o $@
+FRAME = bench/contracts/frame.c
+build/test-frame: tests/frame.c $(FRAME) bench/contracts/frame.h build/libcvm.a
+	$(CC) $(CPPFLAGS) -Isrc -Ibench/contracts $(CFLAGS) $(WARN) $< $(FRAME) build/libcvm.a -o $@
 ENGINE_TEST = tests/contract.c tests/shown.c build/libcvm.a
 build/test-engine build/test-calls build/test-given: build/test-%: tests/%.c tests/contract.h tests/shown.h examples/starknet_0_14_4.h $(ENGINE_TEST)
 	$(CC) $(CPPFLAGS) -Iexamples $(CFLAGS) $(WARN) $< $(ENGINE_TEST) -o $@
@@ -177,8 +180,12 @@ profile-routes: all
 	cp build/.flags build/profile.flags
 
 # Only the optional instruction-counting probe uses Valgrind headers.
-build/count.so: bench/contracts/count.c build/libcvm.so
-	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARN) -fPIC -shared $< -Lbuild -lcvm -Wl,-rpath,'$$ORIGIN' -o $@
+build/count.so: bench/contracts/count.c $(FRAME) bench/contracts/frame.h build/libcvm.so
+	$(CC) $(CPPFLAGS) -Isrc $(CFLAGS) $(WARN) -fPIC -shared $< $(FRAME) -Lbuild -lcvm -Wl,-rpath,'$$ORIGIN' -o $@
+
+# The driver that bench/contracts/native.py loads.
+build/frame.so: $(FRAME) bench/contracts/frame.h build/libcvm.so
+	$(CC) $(CPPFLAGS) -Isrc $(CFLAGS) $(WARN) -fPIC -shared $< -Lbuild -lcvm -Wl,-rpath,'$$ORIGIN' -o $@
 
 # No observer field or callback in the timed host.
 build/capture-routes.so: bench/contracts/routes.c $(ROUTE_HEADERS) build/libcvm.a
@@ -197,7 +204,8 @@ speed-check: build/steps build/holes
 	git archive $(BASE) | tar -x -C build/base
 	$(MAKE) -C build/base build/libcvm.a CC="$(CC)" CFLAGS="$(CFLAGS)"
 	$(CC) -Ibuild/base/include $(CFLAGS) $(WARN) bench/steps.c build/base/build/libcvm.a -o build/base/steps
-	python3 -B bench/steps.py build/base/steps build/steps build/holes
+	if test -f build/base/bench/holes.c; then $(MAKE) -C build/base build/holes CC="$(CC)" CFLAGS="$(CFLAGS)"; fi
+	python3 -B bench/steps.py build/base/steps build/steps build/base/build/holes build/holes
 
 # This audit needs only Python and the checked-in observations.
 .PHONY: check-results

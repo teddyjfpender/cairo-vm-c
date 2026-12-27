@@ -241,9 +241,9 @@ python3 -m starkware.cairo.lang.compiler.cairo_compile "bench/$name.cairo" \
    trace records pre-step registers. The CPU stages writes and rejects an
    invalid instruction without committing its effects. Earlier hints and
    successful instructions remain visible. Discard the host journal on failure.
-5. For the runner, call `cvm_finish` before relocation. For isolated contract
-   entry, `cvm_frame` returns borrowed spans and a discardable write and event
-   journal. Consume outputs before `cvm_reset` or `cvm_free`. Reset reuses
+5. For the runner, call `cvm_finish` before relocation. To run a contract,
+   use `cvm_worker_call` of `engine.h` instead: see [docs/host.md](docs/host.md).
+   Consume outputs before `cvm_reset` or `cvm_free`. Reset reuses
    reservations and program bindings, and drops the per-run signature list.
 
 The reference path decodes at every step. The fast path predecodes immutable

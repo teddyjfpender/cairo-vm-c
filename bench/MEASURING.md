@@ -158,7 +158,7 @@ The denominator is the **sum** of the five entry step counts.
 | --- | --- |
 | assigned | `cvm_run` checking a complete memory assignment |
 | deduction | `cvm_run` with host and builtin witnesses supplied and CPU results left for deduction |
-| entry | `cvm_frame` including reset, input seeding, typed hints, builtin work, bounded syscalls and final checks |
+| entry | `cvm_frame` of [contracts/frame.c](contracts/frame.c), a driver outside the library, including reset, input seeding, typed hints, builtin work, bounded syscalls and final checks |
 
 The commands do not change production flags or link Valgrind into the VM.
 
