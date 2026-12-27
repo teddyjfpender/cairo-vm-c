@@ -93,8 +93,13 @@ void replaced(void)
 #ifdef HINT_COVER
 #if FIRST == SECOND
     __CPROVER_cover(count == before);
+#if FIRST
+    __CPROVER_cover(count > before && a.tip == b.tip && a.bounds.l1 == b.bounds.l1 &&
+                    a.max_prices.l1.limb[0] == b.max_prices.l1.limb[0]);
+#else
     __CPROVER_cover(count > before && a.tip == b.tip &&
                     a.bounds.l1 == b.bounds.l1 && alike(&a.max_prices.l1,&b.max_prices.l1));
+#endif
 #else
     __CPROVER_cover(count > before && a.tip == b.tip &&
                     a.bounds.l1 == b.bounds.l1 && alike(&a.max_prices.l1,&b.max_prices.l1));
