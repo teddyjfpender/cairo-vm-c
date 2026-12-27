@@ -1,0 +1,32 @@
+; Independent check of the reduction in felt_add. The four words are
+; the exact sum of two canonical inputs, before subtracting the prime.
+; The functional specification uses one comparison and subtraction at
+; full width. The limb code makes its choice using only the high and
+; low words on the common path. "unsat" means no differing result.
+(set-logic QF_BV)
+(define-sort W () (_ BitVec 64))
+(define-fun high () W #x0800000000000011)
+(define-fun zero () W #x0000000000000000)
+(define-fun one () W #x0000000000000001)
+(define-fun pack ((h W) (z W) (y W) (x W)) (_ BitVec 256)
+  (concat (concat h z) (concat y x)))
+(define-fun p () (_ BitVec 256) (pack high zero zero one))
+(declare-const x W)
+(declare-const y W)
+(declare-const z W)
+(declare-const h W)
+(define-fun sum () (_ BitVec 256) (pack h z y x))
+(define-fun reference () (_ BitVec 256)
+  (ite (bvuge sum p) (bvsub sum p) sum))
+(define-fun c () W (ite (bvuge h high) one zero))
+(define-fun fast () (_ BitVec 256)
+  (pack (bvsub h (bvmul c high)) z y (bvsub x c)))
+(define-fun tie () W (ite (= (bvor y z) zero) one zero))
+(define-fun cut () W (ite (bvuge h (bvadd high tie)) one zero))
+(define-fun by () W (ite (bvult y cut) one zero))
+(define-fun bz () W (ite (bvult z by) one zero))
+(define-fun full () (_ BitVec 256)
+  (pack (bvsub (bvsub h (bvmul cut high)) bz) (bvsub z by)
+        (bvsub y cut) (bvneg cut)))
+(assert (distinct reference (ite (= x zero) full fast)))
+(check-sat)

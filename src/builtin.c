@@ -142,8 +142,8 @@ static CvmError instance(const Cvm *v, const Segment *s, size_t base,
     switch (s->builtin) {
     case CVM_ECDSA:
         if (base/2 >= s->signature_count) return CVM_MISSING;
-        valid = cvm_ecdsa(in,in+1,&s->signatures[base/2].r,
-                          &s->signatures[base/2].s);
+        valid = cvm_ecdsa_fast(in, in+1, &s->signatures[base/2].r,
+                               &s->signatures[base/2].s, v->curve);
         break;
     case CVM_BITWISE:
         if ((in[0].limb[3] | in[1].limb[3]) >> 59) return CVM_BUILTIN;

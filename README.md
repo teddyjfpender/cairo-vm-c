@@ -134,6 +134,14 @@ another VM. [docs/node.md](docs/node.md) explains this for a node with Blockifie
 - **[Proofs](formal/README.md)** cover the undo of failed calls, gas charges, prices and some fast paths. They do
   **not** cover the whole VM.
 
+## EC and hash performance
+
+[Paired measurements](bench/crypto/round3/README.md) cover public EC operations, SHA
+worker calls and BLAKE2s programs. [digest.h](include/digest.h) also exposes
+unkeyed BLAKE3-256, SHA3-256, SHAKE128 and SHAKE256 to C callers.
+SHA3 and SHAKE can process independent equal-length messages in batches.
+These byte APIs add no Cairo instructions or syscalls.
+
 ## More
 
 [Documentation](docs/README.md) · [Changes](CHANGELOG.md) · [Contributing](CONTRIBUTING.md) ·

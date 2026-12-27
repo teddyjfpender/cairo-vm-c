@@ -9,11 +9,12 @@
 #include "residue.h"
 #include "jacobian.h"
 #include "curve_constants.h"
+#include "signature.h"
 
 #define STEPS 252
-#define WIDTH 4
-#define WINDOWS (STEPS/WIDTH)
-#define MULTIPLES 15
+#define WIDTH CVM_SIGN_WIDTH
+#define WINDOWS ((STEPS+WIDTH-1)/WIDTH)
+#define MULTIPLES CVM_SIGN_MULTIPLES
 
 /* p-1 = 2^192 * ODD. Logarithms in the 2-part use base-256 digits. */
 #define ODD ((1UL << 59) + 17)
@@ -23,11 +24,13 @@
 /* Tables hold residues in the form of the build that made them. A process
  * may load two builds of this file. Each ignores tables of the other form. */
 #define FORM (fe_one.limb[0])
+/* Distinguish the 8-bit layout from older tables in the same process. */
+#define CURVE_FORM (FORM ^ 0x0800UL)
 
 struct CvmCurveTable {
     Word form;
-    Affine power[STEPS];                /* 2^i G */
-    Affine multiple[WINDOWS][MULTIPLES];/* (k+1) 2^(4i) G */
+    unsigned char full[256][16], last[256][16];
+    Affine multiple[WINDOWS][MULTIPLES];/* (k+1) 2^(8i) G */
     Fe inverse[DIGITS][256];            /* g^(-d 256^i), g = 3^ODD */
     Fe root[256];                       /* g^(d 2^184), all 256th roots of 1 */
     unsigned char filled[SLOTS], log[SLOTS];
@@ -83,38 +86,6 @@ static int invert(Fe *r, const Fe *a)
     return 1;
 }
 
-/* No point of this prime-order curve has y = 0. */
-static void twice(Jacobian *p)
-{
-    Fe yy, s, m, t, u;
-
-    fe_sqr(&yy, &p->y);                 /* <1.6 */
-    fe_mul(&s, &p->x, &yy);             /* <1.2 */
-    fe_add(&s, &s, &s);
-    fe_add(&s, &s, &s);                 /* s = 4 x y^2 <4.8 */
-    fe_sqr(&t, &p->x);                  /* <1.2 */
-    fe_add(&m, &t, &t);
-    fe_add(&m, &m, &t);
-    fe_sqr(&t, &p->zz);                 /* <1.1 */
-    fe_add(&m, &m, &t);                 /* m = 3 x^2 + z^4 <4.7 */
-    fe_mul(&p->z, &p->y, &p->z);        /* <1.3 */
-    fe_add(&p->z, &p->z, &p->z);
-    fe_tidy(&p->z);
-    fe_sqr(&p->zz, &p->z);
-    fe_sqr(&t, &m);                     /* <1.7 */
-    fe_add(&u, &s, &s);
-    fe_sub(&p->x, &t, &u, 10);
-    fe_tidy(&p->x);
-    fe_sub(&u, &s, &p->x, 2);           /* <6.8 */
-    fe_mul(&t, &m, &u);                 /* <2.1 */
-    fe_sqr(&u, &yy);                    /* <1.1 */
-    fe_add(&u, &u, &u);
-    fe_add(&u, &u, &u);
-    fe_add(&u, &u, &u);                 /* 8 y^4 <8.8 */
-    fe_sub(&p->y, &t, &u, 9);
-    fe_tidy(&p->y);
-}
-
 /* Share one inversion among n finite points. */
 static int normalize(Affine *out, const Jacobian *p, Fe *prefix, int n)
 {
@@ -145,7 +116,7 @@ static int powers(Affine out[STEPS], const Affine *q, Jacobian *walk, Fe *prefix
     jacobian(walk, q);
     for (i = 1; i < STEPS; ++i) {
         walk[i] = walk[i-1];
-        twice(walk+i);
+        jacobian_twice(walk+i, NULL);
     }
     return normalize(out, walk, prefix, STEPS);
 }
@@ -189,27 +160,58 @@ static int roots(CvmCurveTable *t)
     return same(&b, t->root);           /* The group closes after 256 steps. */
 }
 
-static int windows(CvmCurveTable *t)
+/* At bit b, S + low B and b B have equal x exactly when S is
+ * (b-low) B or -(b+low) B. A match of either x in either sign
+ * declines to the reference. Test each magnitude once and leave
+ * d itself to the join. At most 1 + 7*2 candidates and a zero
+ * terminator fit. A short last byte ends at the highest set bit. */
+static void comparisons(unsigned char *list, int d, int limit)
 {
-    /* k+1 = (from+1) + 2^bit, where from+1 is not 2^bit. */
-    static const signed char from[MULTIPLES] = {-1,-1,0,-1,0,1,2,-1,0,1,2,3,4,5,6};
-    static const signed char high[MULTIPLES] = {0,1,1,2,2,2,2,3,3,3,3,3,3,3,3};
-    Jacobian row[MULTIPLES];
-    Fe prefix[MULTIPLES], h;
-    int i, k;
+    unsigned char seen[256] = {0};
+    int b, low;
 
-    for (i = 0; i < WINDOWS; ++i) {
-        for (k = 0; k < MULTIPLES; ++k) {
-            if (from[k] < 0) {
-                jacobian(row+k, t->power + WIDTH*i + high[k]);
-                continue;
-            }
-            row[k] = row[(int)from[k]];
-            gap(&h, row+k, t->power + WIDTH*i + high[k]);
-            if (fe_zero(&h)) return 0;
-            join(row+k, t->power + WIDTH*i + high[k], &h);
+    seen[d] = 1;
+    for (b = 1; b <= limit; b *= 2) {
+        low = d & (b-1);
+        if (!seen[b-low]) {
+            *list++ = (unsigned char)(b-low);
+            seen[b-low] = 1;
         }
-        if (!normalize(t->multiple[i], row, prefix, MULTIPLES)) return 0;
+        if (!seen[b+low]) {
+            *list++ = (unsigned char)(b+low);
+            seen[b+low] = 1;
+        }
+    }
+    *list = 0;
+}
+
+static int windows(CvmCurveTable *t, const Affine *power,
+                   Jacobian *row, Fe *prefix)
+{
+    const Affine *q;
+    Fe h;
+    int i, j, k, b;
+
+    for (i = 0; i < 256; ++i) {
+        comparisons(t->full[i], i, 255);
+        comparisons(t->last[i], i, i);
+    }
+    for (i = 0; i < STEPS; i += WIDTH) {
+        /* Build the upper half from each new power of two. Only
+         * the low nibble is reachable in the last generator row. */
+        b = 1;
+        for (j = 0; j < WIDTH && i+j < STEPS; ++j) {
+            q = power+i+j;
+            jacobian(row+b-1, q);
+            for (k = 1; k < b; ++k) {
+                row[b+k-1] = row[k-1];
+                gap(&h, row+b+k-1, q);
+                if (fe_zero(&h)) return 0;
+                join(row+b+k-1, q, &h);
+            }
+            b *= 2;
+        }
+        if (!normalize(t->multiple[i/WIDTH], row, prefix, b-1)) return 0;
     }
     return 1;
 }
@@ -221,7 +223,11 @@ void cvm_curve_table_free(CvmCurveTable *table)
 
 CvmCurveTable *cvm_curve_table_new(void)
 {
-    struct { Jacobian walk[STEPS]; Fe prefix[STEPS]; } *work;
+    struct {
+        Affine power[STEPS];
+        Jacobian walk[MULTIPLES];
+        Fe prefix[MULTIPLES];
+    } *work;
     CvmCurveTable *t;
     Affine g;
     int ok;
@@ -232,11 +238,12 @@ CvmCurveTable *cvm_curve_table_new(void)
     if (t && work) {
         fe_in(&g.x, &gx);
         fe_in(&g.y, &gy);
-        ok = powers(t->power, &g, work->walk, work->prefix) && windows(t) && roots(t);
+        ok = powers(work->power, &g, work->walk, work->prefix) &&
+            windows(t, work->power, work->walk, work->prefix) && roots(t);
     }
     free(work);
     if (ok) {
-        t->form = FORM;
+        t->form = CURVE_FORM;
         return t;
     }
     free(t);
@@ -338,6 +345,18 @@ static int digit(const Felt *m, int at, int width)
     return (int)((m->limb[at/64] >> (at%64)) & ((1UL << width)-1));
 }
 
+/* Both operands are below 2p. Equal residues have integer difference
+ * 0 or +/-p, hence low limb difference 0 or +/-1. Use that necessary
+ * condition first on comparisons that do not also need the gap. */
+static int equal_x(const Fe *x, const Fe *y)
+{
+    Fe h;
+
+    if (x->limb[0] - y->limb[0] + 1 > 2) return 0;
+    fe_sub(&h, x, y, 2);
+    return fe_zero(&h);
+}
+
 /* Each walk returns 0 as soon as two points share an affine x. The
  * builtin compares them at every bit up to the highest set one, whether
  * or not that bit adds. */
@@ -347,45 +366,72 @@ static int affine_walk(Jacobian *p, const Affine *q, const Felt *m, int steps)
     int i;
 
     for (i = 0; i < steps; ++i) {
-        gap(&h, p, q+i);
-        if (fe_zero(&h)) return 0;
-        if (digit(m, i, 1)) join(p, q+i, &h);
+        if (!digit(m, i, 1)) {
+            fe_mul(&h, &q[i].x, &p->zz);
+            if (equal_x(&h, &p->x)) return 0;
+        } else {
+            gap(&h, p, q+i);
+            if (fe_zero(&h)) return 0;
+            join(p, q+i, &h);
+        }
     }
     return 1;
 }
 
-/* A window starts with sum S and base B = 2^i G. Bit j compares S+low*B
- * with 2^j*B, low being the digit below bit j. Their x agree only if S is
- * (2^j-low)B or -(2^j+low)B. Compare x of S with both, and decline on any
- * match, also one whose sign makes it harmless. */
 static int window_walk(Jacobian *p, const CvmCurveTable *t, const Felt *m, int steps)
 {
+    const unsigned char *check;
     const Affine *row;
     Fe h;
-    int i, j, d, low, width;
+    int i, d, width;
 
     for (i = 0; i < steps; i += WIDTH) {
         width = steps-i < WIDTH ? steps-i : WIDTH;
         row = t->multiple[i/WIDTH];
         d = digit(m, i, width);
-        for (j = 0; j < width; ++j) {
-            low = d & ((1 << j)-1);
-            gap(&h, p, row + (1<<j)-low-1);
-            if (fe_zero(&h)) return 0;
-            if (!low) continue;
-            gap(&h, p, row + (1<<j)+low-1);
-            if (fe_zero(&h)) return 0;
+        check = width == WIDTH ? t->full[d] : t->last[d];
+        while (*check) {
+            fe_mul(&h, &row[*check++ - 1].x, &p->zz);
+            if (equal_x(&h, &p->x)) return 0;
         }
-        if (!d) continue;
-        gap(&h, p, row+d-1);
-        if (fe_zero(&h)) return 0;
-        join(p, row+d-1, &h);
+        if (d) {
+            gap(&h, p, row+d-1);
+            if (fe_zero(&h)) return 0;
+            join(p, row+d-1, &h);
+        }
     }
     return 1;
 }
 
-/* Both points move. gap and join with a denominator on each side. */
-static int fresh_walk(Jacobian *p, const Affine *base, const Felt *m, int steps)
+/* Sharing a denominator costs three extra products per doubling,
+ * but saves two per comparison and five per addition. For sparse m
+ * the original walk with distinct denominators does less work. */
+static int sparse(const Felt *m, int steps)
+{
+    int i, ones;
+
+    ones = 0;
+    for (i = 0; i < 4; ++i) {
+#if defined(__GNUC__) && (defined(__POPCNT__) || (defined(__aarch64__) && defined(__ARM_NEON)))
+        ones += __builtin_popcountl(m->limb[i]);
+#else
+        Word w;
+
+        /* Sum adjacent bits in pairs, nibbles and bytes. Each byte
+         * holds at most eight. The high byte of the product sums them
+         * all without carries. Avoid a compiler runtime call on CPUs
+         * without a population count instruction. */
+        w = m->limb[i];
+        w -= (w >> 1) & 0x5555555555555555UL;
+        w = (w & 0x3333333333333333UL) + ((w >> 2) & 0x3333333333333333UL);
+        w = (w + (w >> 4)) & 0x0f0f0f0f0f0f0f0fUL;
+        ones += (int)((w * 0x0101010101010101UL) >> 56);
+#endif
+    }
+    return 5*ones < steps;
+}
+
+static int sparse_walk(Jacobian *p, const Affine *base, const Felt *m, int steps)
 {
     Jacobian q;
     Affine scaled;
@@ -394,13 +440,16 @@ static int fresh_walk(Jacobian *p, const Affine *base, const Felt *m, int steps)
 
     jacobian(&q, base);
     for (i = 0; i < steps; ++i) {
-        if (i) twice(&q);
+        if (i) jacobian_twice(&q, NULL);
         /* Scale p by z of q. Then q's numerators act as affine ones. */
         fe_mul(&u, &p->x, &q.zz);       /* <1.1 */
         fe_mul(&h, &q.x, &p->zz);       /* <1.1 */
+        if (!digit(m, i, 1)) {
+            if (equal_x(&h, &u)) return 0;
+            continue;
+        }
         fe_sub(&h, &h, &u, 2);
         if (fe_zero(&h)) return 0;
-        if (!digit(m, i, 1)) continue;
         p->x = u;
         fe_mul(&u, &q.zz, &q.z);
         fe_mul(&p->y, &p->y, &u);
@@ -414,15 +463,56 @@ static int fresh_walk(Jacobian *p, const Affine *base, const Felt *m, int steps)
     return 1;
 }
 
-static int on_curve(const Affine *a)
+/* Both points start each bit with a common denominator, held in
+ * q.z. Thus x agrees exactly when the numerators agree, including
+ * on clear bits. On a set bit take the sum, rescaling q as well:
+ * h = Xq-Xp, r = Yq-Yp, W = Xq h^2, Z' = Z h.
+ * Xsum = r^2 - 2W + h^3, Ysum = r(W-Xsum) - Yq h^3.
+ * The next doubling preserves the shared denominator. */
+static int fresh_walk(Jacobian *p, const Affine *base, const Felt *m, int steps)
+{
+    Jacobian q;
+    Fe h, hh, hhh, r, u, v;
+    int i;
+
+    jacobian(&q, base);
+    for (i = 0; i < steps; ++i) {
+        if (i) jacobian_twice(&q, p);
+        if (!digit(m, i, 1)) {
+            if (equal_x(&q.x, &p->x)) return 0;
+            continue;
+        }
+        fe_sub(&h, &q.x, &p->x, 2);     /* <4 */
+        if (fe_zero(&h)) return 0;
+        fe_sub(&r, &q.y, &p->y, 2);     /* <4 */
+        fe_sqr(&hh, &h);                /* <1.51 */
+        fe_mul(&hhh, &hh, &h);          /* <1.2 */
+        fe_mul(&q.x, &q.x, &hh);        /* W <1.1 */
+        fe_mul(&q.y, &q.y, &hhh);       /* <1.1 */
+        fe_mul(&q.z, &q.z, &h);         /* <1.3 */
+        fe_mul(&q.zz, &q.zz, &hh);      /* <1.1 */
+        fe_sqr(&u, &r);
+        fe_add(&u, &u, &hhh);
+        fe_add(&v, &q.x, &q.x);
+        fe_sub(&p->x, &u, &v, 3);       /* <5.8 */
+        fe_tidy(&p->x);
+        fe_sub(&u, &q.x, &p->x, 2);     /* <3.1 */
+        fe_mul(&u, &u, &r);             /* <1.4 */
+        fe_sub(&p->y, &u, &q.y, 2);     /* <3.4 */
+    }
+    /* The caller normalizes from z directly, without reading p->zz. */
+    p->z = q.z;
+    return 1;
+}
+
+static int on_curve(const Affine *a, const Fe *constant)
 {
     Fe t, b;
 
     fe_sqr(&t, &a->x);
     fe_add(&t, &t, &fe_one);
     fe_mul(&t, &t, &a->x);
-    fe_in(&b, &beta);
-    fe_add(&t, &t, &b);
+    fe_add(&t, &t, constant);
     fe_sqr(&b, &a->y);
     fe_sub(&t, &t, &b, 2);
     return fe_zero(&t);
@@ -432,9 +522,35 @@ static int bits(const Felt *m)
 {
     int n;
 
+#ifdef __GNUC__
+    for (n = 3; n >= 0; --n)
+        if (m->limb[n]) return 64*(n+1) - __builtin_clzl(m->limb[n]);
+    return 0;
+#else
     for (n = STEPS; n && !digit(m, n-1, 1); --n)
         ;
     return n;
+#endif
+}
+
+/* Single affine addition. Preserve EC_OP's x collision check and
+ * defer writes until both results are known, as out may alias in. */
+static int affine_sum(Felt out[2], const Felt in[5])
+{
+    Felt x, y, slope, dx;
+
+    felt_sub(&dx, in+2, in);
+    felt_sub(&slope, in+3, in+1);
+    if (!felt_div(&slope, &slope, &dx)) return 0;
+    felt_mul(&x, &slope, &slope);
+    felt_sub(&x, &x, in);
+    felt_sub(&x, &x, in+2);
+    felt_sub(&y, in, &x);
+    felt_mul(&y, &y, &slope);
+    felt_sub(&y, &y, in+1);
+    out[0] = x;
+    out[1] = y;
+    return 1;
 }
 
 static int fast_op(Felt out[2], const Felt in[5], const CvmCurveTable *t, CvmBases *b)
@@ -451,13 +567,24 @@ static int fast_op(Felt out[2], const Felt in[5], const CvmCurveTable *t, CvmBas
     fe_in(&a.y, in+1);
     fe_in(&q.x, in+2);
     fe_in(&q.y, in+3);
-    if (!on_curve(&a) || !on_curve(&q)) return 0;
+    fe_in(&iz, &beta);
+    if (!on_curve(&a, &iz) || !on_curve(&q, &iz)) return 0;
     steps = bits(in+4);
+    if (t && (!same(in+2, &gx) || !same(in+3, &gy))) t = NULL;
+    /* Keep table admission and hit counts even when m is 0 or 1. */
+    row = !t && b ? recall(b, in+2, &q) : NULL;
+    if (!steps) {
+        memmove(out, in, 2*sizeof *out);
+        return 1;
+    }
+    if (steps == 1) return affine_sum(out, in);
     jacobian(&p, &a);
-    if (t && same(in+2, &gx) && same(in+3, &gy))
+    if (t)
         ok = window_walk(&p, t, in+4, steps);
-    else if (b && (row = recall(b, in+2, &q)) != NULL)
+    else if (row)
         ok = affine_walk(&p, row, in+4, steps);
+    else if (steps > 8 && sparse(in+4, steps))
+        ok = sparse_walk(&p, &q, in+4, steps);
     else
         ok = fresh_walk(&p, &q, in+4, steps);
     if (!ok || !invert(&iz, &p.z)) return 0;
@@ -473,7 +600,7 @@ static int fast_op(Felt out[2], const Felt in[5], const CvmCurveTable *t, CvmBas
 int cvm_ec_op_fast(Felt out[2], const Felt in[5],
                    const CvmCurveTable *table, CvmBases *bases)
 {
-    if (table && table->form != FORM) table = NULL;
+    if (table && table->form != CURVE_FORM) table = NULL;
     if (bases && bases->form != FORM) bases = NULL;
     if ((table || bases) && fast_op(out, in, table, bases)) return 1;
     return cvm_ec_op(out, in);
@@ -493,9 +620,16 @@ static int logarithm(const CvmCurveTable *t, Fe *v)
 /* Write x^ODD = g^e. x is a square exactly when e is even, and then its
  * root is x^((ODD+1)/2) g^(-e/2). Find e from its lowest digit up. The
  * power 256^(23-j) of x^ODD, cleared of digits below j, is a 256th root
- * of one with logarithm e_j. Return 1, 0 for a nonresidue, -1 to decline. */
-static int fast_root(Felt *out, const Felt *value, const CvmCurveTable *t)
+ * of one with logarithm e_j. Return 1 for a verified result, 0 for
+ * a nonresidue outside FieldSqrt, or -1 to decline. */
+static int fast_root(Felt *out, const Felt *value, const CvmCurveTable *t,
+                     int field_hint)
 {
+    /* 3^(-(ODD-1)/2) mod p, ordinary representation. */
+    static const Felt correction = {{
+        0x757f50af91d85ac0UL, 0x16d421b3911564b3UL,
+        0x775b22cd56b0fb4aUL, 0x0365b26a8dc150acUL
+    }};
     Fe x, b, y, v, power[DIGITS];
     Felt r, n;
     int e[DIGITS], i, j, d;
@@ -519,14 +653,24 @@ static int fast_root(Felt *out, const Felt *value, const CvmCurveTable *t)
             if (e[i]) fe_mul(&v, &v, &t->inverse[DIGITS-1-j+i][e[i]]);
         e[j] = logarithm(t, &v);
         if (e[j] < 0) return -1;
-        if (!j && (e[0] & 1)) return 0;
+        if (!field_hint && !j && (e[0] & 1)) return 0;
     }
     for (j = 0; j < DIGITS; ++j) {
         d = e[j] >> 1;
         if (j < DIGITS-1) d |= (e[j+1] & 1) << 7;
         if (d) fe_mul(&y, &y, &t->inverse[j][d]);
     }
-    fe_out(&r, &y);
+    if (e[0] & 1) {
+        /* FieldSqrt takes a root of 3x for a nonsquare x. After the
+         * digit loop y^2 = x*g for odd e, and correction^2 = 3/g.
+         * Multiplication by an ordinary constant also removes the
+         * Montgomery factor. Check the candidate against 3x below. */
+        fe_mul(&r, &y, &correction);
+        fe_unique(&r);
+        felt_add(&n, value, value);
+        felt_add(&v, &n, value);
+        value = &v;
+    } else fe_out(&r, &y);
     felt_mul(&n, &r, &r);
     if (!same(&n, value)) return -1;
     felt_neg(&n, &r);
@@ -540,9 +684,9 @@ int cvm_sqrt_fast(Felt *out, const Felt *value, const CvmCurveTable *table)
 {
     int found;
 
-    if (table && table->form == FORM &&
+    if (table && table->form == CURVE_FORM &&
         (value->limb[0] | value->limb[1] | value->limb[2] | value->limb[3])) {
-        found = fast_root(out, value, table);
+        found = fast_root(out, value, table, 0);
         if (found >= 0) return found;
     }
     return felt_sqrt(out, value);
@@ -550,18 +694,34 @@ int cvm_sqrt_fast(Felt *out, const Felt *value, const CvmCurveTable *table)
 
 int cvm_field_sqrt_fast(Felt *out, const Felt *value, const CvmCurveTable *table)
 {
-    Felt t;
+    int found;
 
     if (!table) return cvm_field_sqrt(out, value);
     if (!felt_valid(value)) return 0;
-    if (cvm_sqrt_fast(out, value, table)) return 1;
-    felt_add(&t, value, value);
-    felt_add(&t, &t, value);
-    return cvm_sqrt_fast(out, &t, table);
+    if (table->form == CURVE_FORM &&
+        (value->limb[0] | value->limb[1] | value->limb[2] | value->limb[3])) {
+        found = fast_root(out, value, table, 1);
+        if (found >= 0) return found;
+    }
+    return cvm_field_sqrt(out, value);
 }
 
 void cvm_use_curve(Cvm *v, const CvmCurveTable *table, CvmBases *bases)
 {
     v->curve = table;
     v->bases = bases;
+}
+
+/* Use the same public-key lift and generator as cvm_ecdsa. A table
+ * with another field representation never supplies coordinates. */
+int cvm_ecdsa_fast(const Felt *key, const Felt *msg, const Felt *r,
+                   const Felt *s, const CvmCurveTable *table)
+{
+    Felt a, y;
+
+    if (!cvm_signature_inputs(key, msg, r, s)) return 0;
+    if (!table || table->form != CURVE_FORM) return cvm_ecdsa(key, msg, r, s);
+    cvm_curve_square(&a, key);
+    if (!cvm_sqrt_fast(&y, &a, table)) return 0;
+    return cvm_ecdsa_lifted(key, &y, msg, r, s, table->multiple);
 }

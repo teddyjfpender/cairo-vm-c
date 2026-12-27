@@ -46,7 +46,7 @@ void entry(Script *s, CvmWord kind, Felt selector)
     e->selector = selector;
     e->pc = s->n;
     s->cursor = s->gas = s->spent = 0;
-    s->ports = 0;
+    s->ports = s->lowered = 0;
 }
 
 void store_at(Script *s, size_t i) { op(s,0x400280007ffb7fffUL+((CvmWord)i << 32)); }
@@ -77,6 +77,10 @@ void copy(Script *s, size_t i) { load_from(s,i); store_at(s,s->cursor++); }
 void counter(Script *s)
 {
     Felt x;
+    if (s->lowered) {                           /* [ap] = [ap-1-ports] */
+        op(s,0x48120000UL << 32 | (0x7fffUL-(CvmWord)s->ports) << 32 | 0x7fff8000UL);
+        return;
+    }
     if (s->gas) load_from(s,s->gas);
     else op(s,0x480a7ffa7fff8000UL);
     if (!s->spent) return;
@@ -131,6 +135,12 @@ size_t answer(Script *s, size_t size, size_t n)
 void hand(Script *s, CvmWord n)
 {
     CvmEntry *e = s->entries+s->entry_count-1;
+    /* Nothing may lie between the builtins and the counter behind them. */
+    if (!s->ports && s->spent) {
+        counter(s);
+        s->spent = 0;
+        s->lowered = 1;
+    }
     op(s,0x482680017ff98000UL-((CvmWord)(e->count-1-(size_t)s->ports) << 16));
     op(s,n);
     ++s->ports;

@@ -35,8 +35,8 @@ storage values and keys, classes and block hashes that it read; then the state d
 `StateMaps` from the receipt as [docs/node.md](../../docs/node.md) says, so it tests that page too. The host answers curve questions with the points that
 `blockifier` found, and compares the questions.
 
-`make check-starknet` also runs 2,000 other random trees, or `TREES=` with `SEED=` of your own, and ten calls that use up all the gas or steps that
-Starknet gives to a transaction. The latter need `cvm_large_limits` and 4 GB of memory.
+`make check-starknet` also runs 2,000 other random trees, or `TREES=` with `SEED=` of your own, and ten large calls: eight use up all the gas or steps
+that Starknet gives to a transaction, two fill long arrays and dictionaries. These need `cvm_large_limits` and 4 GB of memory.
 
 ## Making the files again
 

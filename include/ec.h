@@ -7,8 +7,8 @@
  * the fast path cannot settle, including every rejection, is decided by
  * those reference functions. */
 
-/* Public constants: doublings and 4-bit windows of the Stark generator,
- * and logarithm tables for square roots, about 280 KiB. Build once,
+/* Public constants: 8-bit windows of the Stark generator,
+ * and logarithm tables for square roots, about 720 KiB. Build once,
  * share read-only across VMs and threads, free after the last user. */
 typedef struct CvmCurveTable CvmCurveTable;
 CvmCurveTable *cvm_curve_table_new(void);
