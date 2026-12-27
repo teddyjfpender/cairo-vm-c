@@ -1,12 +1,13 @@
 /* The VM keeps all segments in one block, where AddressSanitizer cannot see
  * a step from one segment into the next. Only for fuzzing, give each segment
- * a block of its own. The Makefile renames the three functions of store.c. */
+ * a block of its own. The Makefile renames the four functions of store.c. */
 #include "input.h"
 #include "internal.h"
 #include "touch.h"
 
 Cvm *packed_new(const CvmProgram *p, const size_t *caps, size_t n, unsigned ext);
 CvmError packed_shape(Cvm *v, const CvmProgram *p, const size_t *caps);
+void packed_clear(Cvm *v, size_t first_plain, size_t plain_cells);
 void packed_free(Cvm *v);
 
 /* The blocks of each living VM. A call may narrow Segment.cap later. */
@@ -81,14 +82,31 @@ Cvm *cvm_new(const CvmProgram *p, const size_t *caps, size_t n, unsigned ext)
     return v;
 }
 
-/* New blocks would hide what an earlier call left behind, so look for it. */
 CvmError cvm_shape(Cvm *v, const CvmProgram *p, const size_t *caps)
 {
-    const Block *b;
-    size_t i, j;
-    b = (*find(v))->at;
-    for (i = 0; i < v->count; ++i) for (j = 0; j < b[i].cap; ++j)
-        PROMISE(!b[i].data[j].kind,"a used machine is empty again");
     TRY(packed_shape(v,p,caps));
     return renew(v,caps) ? CVM_OK : CVM_LIMIT;
+}
+
+/* The next call may keep the blocks, or new ones would hide what this one left
+ * behind. So look for it now: cells, sizes, and what a segment was for. */
+void cvm_clear(Cvm *v, size_t first_plain, size_t plain_cells)
+{
+    const Segment *s;
+    const Block *b;
+    size_t i, j, code;
+    packed_clear(v,first_plain,plain_cells);
+    b = (*find(v))->at;
+    for (i = 0; i < v->count; ++i) {
+        s = v->segments+i;
+        code = i ? 0 : v->program->count;
+        for (j = 0; j < b[i].cap; ++j)
+            PROMISE(!b[i].data[j].kind,"a used machine is empty again");
+        PROMISE(s->used == code,"a used segment is empty again");
+        PROMISE(s->cap == code+b[i].cap,"a narrowed segment is wide again");
+        PROMISE(!s->builtin && !s->arena_info && !s->signatures && !s->signature_count,
+                "a segment is plain again");
+    }
+    PROMISE(!v->blakes && !v->point_index && !v->excluded_arc && !v->constant_next.seg &&
+            !v->pairs->valid && !v->pairs->prefix.valid,"nothing is remembered");
 }

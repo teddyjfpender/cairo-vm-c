@@ -6,6 +6,7 @@ int main(void)
     CvmProgram *p;
     Cvm *a, *b;
     Felt code = {{0,0,0,0}};
+    const Felt prime = {{1,0,0,0x0800000000000011UL}};
     CvmAddr dst = {0,0};
     CvmValue x;
     size_t sizes[] = {2, 20};
@@ -36,6 +37,17 @@ int main(void)
     assert(cvm_write(a, dst, x) == CVM_LIMIT);
     dst.seg = -1;
     assert(cvm_write(a, dst, x) == CVM_ADDRESS);
+    /* The largest felt, then the field prime and more, which are none. */
+    dst.seg = 1;
+    dst.off = 17;
+    x.kind = CVM_FELT;
+    x.as.f = prime;
+    assert(cvm_write(a, dst, x) == CVM_OPERAND);
+    x.as.f.limb[3] = 0x0fffffffffffffffUL;
+    assert(cvm_write(a, dst, x) == CVM_OPERAND);
+    x.as.f = prime;
+    x.as.f.limb[0] = 0;
+    assert(cvm_write(a, dst, x) == CVM_OK);
     cvm_free(a);
     cvm_free(b);
     cvm_program_free(p);

@@ -3,6 +3,7 @@
  * from the protocol's definition and from published hash vectors. */
 #include "contract.h"
 #include "starknet_0_14_4.h"
+#include "worker.h"
 
 CvmError window_holes(const Cvm *vm, CvmRegs initial, size_t steps,
                       const size_t *readonly, size_t count, size_t *holes);
@@ -841,6 +842,33 @@ static void random_points(void)
     close_world(&w);
 }
 
+/* Where the table of accesses keeps some keys depends on the whole seed. Else a
+ * contract could choose keys that all want one row. */
+static void seeded_rows(void)
+{
+    enum { KEYS = 12, BYTES = 16 };
+    World w;
+    size_t rows[BYTES+1][KEYS];
+    int i, k;
+    open_world(&w,NULL);
+    memset(&script,0,sizeof script);
+    entry(&script,CVM_EXTERNAL,num(1));
+    for (k = 0; k < KEYS; ++k) {
+        ask(&script,"StorageRead"); word(&script,0); word(&script,(CvmWord)k); answer(&script,4,1);
+    }
+    leave(&script,0,ARGS,0,0);
+    place(&w,0,&script);
+    for (i = 0; i <= BYTES; ++i) {
+        memset(w.call.seed,0,sizeof w.call.seed);
+        if (i) w.call.seed[i-1] = 1;
+        assert(run(&w,0,num(1)) == CVM_RETURNED && w.r.access_count == KEYS);
+        assert(w.worker->taken_count >= KEYS);
+        memcpy(rows[i],w.worker->taken,sizeof *rows);
+        for (k = 0; k < i; ++k) assert(memcmp(rows[k],rows[i],sizeof *rows));
+    }
+    close_world(&w);
+}
+
 int main(void)
 {
     fill_arguments();
@@ -851,6 +879,7 @@ int main(void)
     information();
     counts();
     random_points();
+    seeded_rows();
     printf("25 syscalls, malformed packets, hashes, execution info, %lu receipts replayed\n",
            (CvmWord)replayed);
     return 0;

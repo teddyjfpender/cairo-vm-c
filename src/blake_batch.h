@@ -2,7 +2,9 @@
 #define CVM_BLAKE_BATCH_H
 
 #if defined(CVM_USE_SIMD)
-#if defined(__AVX512F__)
+/* A test can ask for more lanes than the target has. */
+#if defined(CVM_BLAKE_WIDTH)
+#elif defined(__AVX512F__)
 #define CVM_BLAKE_WIDTH 16
 #elif defined(__AVX2__)
 #define CVM_BLAKE_WIDTH 8

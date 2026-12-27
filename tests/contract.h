@@ -19,6 +19,7 @@ typedef struct {
     size_t gas;                 /* cell with the counter, 0 before a syscall */
     CvmWord spent;              /* what the counter will be lowered by */
     int ports;                  /* builtins of the entry point */
+    int lowered;                /* the counter lies right before them */
     size_t trailers[96];        /* words that place() fills in */
     size_t trailer_count;
 } Script;

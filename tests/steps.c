@@ -1,0 +1,388 @@
+/* BLAKE2s instructions that follow each other, run at once and one at a time.
+ * Vector builds run several together. Whatever they read, wherever the caller
+ * stops them, and whichever of them fails, the result is that of single steps:
+ * registers, memory, count, error, the limit that was full, and what a syscall
+ * in between can see. */
+#include <assert.h>
+#include <stdio.h>
+#include <string.h>
+#include "internal.h"
+
+enum { MOST = 20, SEGMENTS = 6, STACK = 2+5*MOST };
+enum { STATE = 2, MESSAGE, DIGEST, NARROW };
+#define NEVER (-1000L)          /* nothing was full */
+
+typedef struct { size_t done; CvmRegs r; } Seen;
+/* One way to run, and what a syscall saw. */
+typedef struct {
+    Cvm *vm;
+    CvmHost host;
+    size_t base, done, calls;
+    Seen seen[MOST];
+    CvmError status;
+    CvmRegs rows[MOST+2];
+} Side;
+
+typedef struct {
+    CvmValue stack[STACK], state[8], message[16*MOST];
+    size_t used;                /* cells on the stack */
+    size_t written;             /* cells of the digests before the first step */
+    CvmRegs start;
+    int strict;
+} Input;
+
+static CvmWord seed = 7693;
+static unsigned long runs, steps, ends[CVM_IDENTITY+1], joined;
+
+static unsigned pick(unsigned n)
+{
+    seed = seed*0xad3d5873731daa19UL+1;
+    return (unsigned)(seed >> 33)%n;
+}
+
+static CvmValue pointer(long seg, CvmWord off)
+{
+    CvmValue x = {CVM_PTR, {{{0,0,0,0}}}};
+    x.as.p.seg = seg;
+    x.as.p.off = off;
+    return x;
+}
+
+static CvmValue number(void)
+{
+    CvmValue x = {CVM_FELT, {{{0,0,0,0}}}};
+    x.as.f.limb[0] = pick(5) ? pick(~0U) : 0xffffffffUL;
+    return x;
+}
+
+/* [fp+1] is the counter. Step i takes its state from [fp+2+i], its message from
+ * [fp+2+n+i] and the place of its digest from [ap], which starts at fp+2+2n. */
+static void program(Felt *code, unsigned n)
+{
+    unsigned i;
+    memset(code,0,n*sizeof *code);
+    for (i = 0; i < n; ++i) {
+        code[i].limb[1] = pick(2);
+        code[i].limb[0] = (code[i].limb[1] ? 0x080b000080008001UL : 0x880b000080008001UL)
+            +((CvmWord)(2+i) << 16)+((CvmWord)(32768+2+n+i) << 32);
+    }
+    if (pick(3)) return;
+    i = pick(n);
+    if (pick(3)) code[i].limb[0] ^= 1UL << 59;      /* ap stays */
+    else code[i].limb[0] ^= 1UL << pick(64);
+}
+
+/* Something is wrong, or lies where an earlier step writes. */
+static void spoil(Input *t, unsigned n)
+{
+    CvmValue *state, *message, *digest, *x;
+    unsigned i;
+    i = pick(n);
+    state = t->stack+2;
+    message = state+n;
+    digest = message+n;
+    switch (pick(14)) {
+    case 0: state[i] = pointer(DIGEST,pick(8*n)); break;
+    case 1: message[i] = pointer(DIGEST,pick(8*n)); break;
+    case 2: digest[i] = pointer(DIGEST,8*pick(n)); break;
+    case 3: digest[i] = pointer(DIGEST,~0UL-pick(12)); break;
+    case 4: state[i] = pointer(MESSAGE,~0UL-pick(12)); break;
+    case 5: state[i] = pointer((long)pick(9)-1,i); break;
+    case 6: message[i] = pointer((long)pick(9)-1,i); break;
+    case 7: digest[i] = pointer((long)pick(9)-1,8*i); break;
+    case 8: t->stack[pick((unsigned)t->used)].kind = CVM_EMPTY; break;
+    case 9: t->stack[pick((unsigned)t->used)] = number(); break;
+    case 10: t->written = 1+pick(8*n); break;
+    case 11:
+        if (pick(2)) t->start.fp = pick(3) ? pick(2*n) : ~0UL-pick(n);
+        else t->start.ap = pick(3) ? pick(3*n+2) : ~0UL-pick(n);
+        break;
+    default:
+        x = pick(4) ? t->message+pick(16*n) : pick(2) ? t->stack+1 : t->state+pick(8);
+        switch (pick(4)) {
+        case 0: x->kind = CVM_EMPTY; break;
+        case 1: *x = pointer(1,i); break;
+        case 2: x->as.f.limb[0] |= 1UL << (32+pick(32)); break;
+        default: x->as.f.limb[1+pick(3)] = 1;
+        }
+    }
+}
+
+static void input(Input *t, unsigned n, int chain, int onto_stack)
+{
+    unsigned i;
+    memset(t,0,sizeof *t);
+    t->used = 2+3*n;
+    t->start.ap = 2+2*n;
+    t->stack[0] = pointer(STATE,0);
+    t->stack[1] = number();
+    for (i = 0; i < 8; ++i) t->state[i] = number();
+    for (i = 0; i < 16*n; ++i) t->message[i] = number();
+    for (i = 0; i < n; ++i) {
+        /* A chain takes the last digest, now and then an older one. */
+        t->stack[2+i] = chain && i && pick(24) ? pointer(DIGEST,8*(i-1)) : pointer(STATE,0);
+        if (chain && i && !pick(24)) t->stack[2+i] = pointer(DIGEST,8*pick(i));
+        t->stack[2+n+i] = pointer(MESSAGE,16*i);
+        t->stack[2+2*n+i] = onto_stack ? pointer(1,t->used+8*i) : pointer(DIGEST,8*i);
+    }
+    for (i = pick(3); i; --i) spoil(t,n);
+    t->strict = (int)pick(2);
+}
+
+static CvmError look(void *context, Cvm *v, CvmAddr at)
+{
+    Side *s = context;
+    (void)at;
+    assert(s->calls < MOST);
+    s->seen[s->calls].done = s->base+s->done;
+    s->seen[s->calls++].r = cvm_regs(v);
+    return CVM_OK;
+}
+
+static void load(Cvm *v, long seg, const CvmValue *x, size_t n)
+{
+    CvmAddr a;
+    a.seg = seg;
+    for (a.off = 0; a.off < n; ++a.off)
+        if (x[a.off].kind) assert(!cvm_write(v,a,x[a.off]));
+}
+
+static void begin(Side *s, const Input *t)
+{
+    CvmAddr a;
+    CvmValue zero = {CVM_FELT, {{{0,0,0,0}}}};
+    cvm_reset(s->vm);
+    assert(!s->vm->blakes);
+    cvm_require_v4(s->vm,t->strict);
+    load(s->vm,1,t->stack,t->used);
+    load(s->vm,STATE,t->state,8);
+    load(s->vm,MESSAGE,t->message,16*MOST);
+    a.seg = DIGEST;
+    a.off = t->written-1;
+    if (t->written && a.off < s->vm->segments[DIGEST].cap) assert(!cvm_write(s->vm,a,zero));
+    cvm_start(s->vm,t->start);
+    *s->vm->full = NEVER;
+    memset(&s->host,0,sizeof s->host);
+    s->host.next_segment = SEGMENTS;
+    s->host.syscall = look;
+    s->host.context = s;
+    s->base = s->done = s->calls = 0;
+    s->status = CVM_OK;
+}
+
+static int same_regs(CvmRegs a, CvmRegs b)
+{
+    return SAME(a.pc,b.pc) && a.ap == b.ap && a.fp == b.fp;
+}
+
+static void compare(const Side *a, const Side *b, int traced)
+{
+    const Segment *x, *y;
+    size_t i, j, cells;
+    assert(a->status == b->status && a->done == b->base);
+    assert(same_regs(cvm_regs(a->vm),cvm_regs(b->vm)));
+    assert(a->vm->blakes == b->vm->blakes);
+    assert(*a->vm->full == *b->vm->full && (*a->vm->full != NEVER) == (a->status == CVM_LIMIT));
+    assert(a->calls == b->calls);
+    for (i = 0; i < a->calls; ++i)
+        assert(a->seen[i].done == b->seen[i].done && same_regs(a->seen[i].r,b->seen[i].r));
+    if (traced) for (i = 0; i < a->done; ++i) assert(same_regs(a->rows[i],b->rows[i]));
+    for (i = 0; i < SEGMENTS; ++i) {
+        x = a->vm->segments+i;
+        y = b->vm->segments+i;
+        assert(x->used == y->used);
+        cells = x->cap-(i ? 0 : a->vm->program->count);
+        for (j = 0; j < cells; ++j) assert(cvm_equal(x->data+j,y->data+j));
+    }
+    ++runs;
+    steps += a->done;
+    ++ends[a->status];
+}
+
+/* The ways to run: without hints, the loop of a class, the same with registers,
+ * the older loop with hints, and that with registers. */
+enum { PLAIN, CLASS, OBSERVED, OLD, TRACED, WAYS };
+
+static void run_at_once(Side *s, const CvmHints *h, int way, size_t budget, const CvmAddr *stop)
+{
+    CvmHost *host = way == OLD ? NULL : &s->host;
+    CvmRegs *rows = way == TRACED ? s->rows : NULL;
+    if (way == PLAIN) s->status = cvm_run(s->vm,budget,stop,NULL,&s->done,1);
+    else if (way == OBSERVED)
+        s->status = cvm_observe_hinted(s->vm,h,host,budget,stop,s->rows,&s->done);
+    else s->status = cvm_run_hinted(s->vm,h,host,budget,stop,rows,&s->done,1);
+}
+
+/* One instruction at a time, on the loop that knows no shortcut. */
+static void run_singly(Side *s, const CvmHints *h, int way, size_t budget, const CvmAddr *stop)
+{
+    CvmHost *host = way == OLD ? NULL : &s->host;
+    for (; !s->status && s->base < budget; ++s->base) {
+        s->rows[s->base] = cvm_regs(s->vm);
+        if (stop && SAME(*stop,s->rows[s->base].pc)) break;
+        s->status = way == PLAIN ? cvm_run(s->vm,1,stop,NULL,&s->done,0) :
+            cvm_run_hinted(s->vm,h,host,1,stop,NULL,&s->done,0);
+        s->done = 0;
+        if (s->status) break;
+    }
+}
+
+static void both(Side side[2], const Input *t, const CvmHints *h, int way, size_t budget,
+                 const CvmAddr *stop)
+{
+    begin(side,t);
+    begin(side+1,t);
+    run_at_once(side,h,way,budget,stop);
+    run_singly(side+1,h,way,budget,stop);
+    compare(side,side+1,way == OBSERVED || way == TRACED);
+}
+
+static void trial(unsigned k)
+{
+    static Side side[2];
+    static Input t;
+    Felt code[MOST];
+    CvmHint hints[2];
+    CvmProgram *p;
+    CvmHints *h;
+    CvmAddr stop;
+    size_t caps[SEGMENTS], hint_count, i;
+    unsigned n, extensions;
+    int way;
+    n = 1+pick(MOST);
+    program(code,n);
+    p = cvm_program(code,n);
+    assert(p);
+    memset(hints,0,sizeof hints);
+    hint_count = k%4 ? pick(3) : 0;
+    for (i = 0; i < hint_count; ++i) {
+        hints[i].pc = i ? hints[0].pc+pick(n-(unsigned)hints[0].pc) : pick(n);
+        /* A syscall, or a division by an empty cell. */
+        hints[i].kind = pick(4) ? CVM_SYSCALL : CVM_DIVMOD;
+        hints[i].args[0].kind = CVM_ADD_IMM;
+        hints[i].args[0].a.fp = 1;
+    }
+    h = cvm_hints(p,hints,hint_count);
+    assert(h);
+    caps[0] = n+8;
+    caps[1] = STACK+8*MOST;
+    caps[STATE] = 8;
+    caps[MESSAGE] = 16*MOST;
+    caps[DIGEST] = pick(6) ? 8*n : pick(8*n);
+    caps[NARROW] = 7;
+    extensions = k%16 ? 3 : pick(4);
+    for (i = 0; i < 2; ++i) {
+        side[i].vm = cvm_new(p,caps,SEGMENTS,extensions);
+        assert(side[i].vm);
+        if (k%8 == 7) assert(!cvm_bind(side[i].vm,DIGEST,CVM_RANGE128));
+    }
+    input(&t,n,k & 1,!pick(8));
+    stop.seg = 0;
+    for (way = 0; way < WAYS; ++way) {
+        for (i = 0; i <= n+1; ++i) both(side,&t,h,way,i,NULL);
+        for (stop.off = 0; stop.off <= n; ++stop.off) both(side,&t,h,way,n+1,&stop);
+    }
+    for (i = 0; i < 2; ++i) cvm_free(side[i].vm);
+    cvm_hints_free(h);
+    cvm_program_free(p);
+}
+
+/* Do steps without a fault run together? Else nothing here compares anything. */
+static void together(void)
+{
+#if defined(CVM_BLAKE_WIDTH) && CVM_BLAKE_WIDTH >= 8
+    static Side s;
+    static Input t;
+    size_t caps[SEGMENTS] = {MOST,STACK,8,16*MOST,8*MOST,1};
+    Felt code[MOST];
+    CvmProgram *p;
+    unsigned i;
+    int chain;
+    for (chain = 0; chain < 2; ++chain) {
+        memset(code,0,sizeof code);
+        memset(&t,0,sizeof t);
+        t.used = 2+3*MOST;
+        t.start.ap = 2+2*MOST;
+        t.stack[0] = pointer(STATE,0);
+        t.stack[1] = number();
+        for (i = 0; i < 8; ++i) t.state[i] = number();
+        for (i = 0; i < 16*MOST; ++i) t.message[i] = number();
+        for (i = 0; i < MOST; ++i) {
+            code[i].limb[0] = 0x880b000080008001UL+((CvmWord)(2+i) << 16)+
+                ((CvmWord)(32768+2+MOST+i) << 32);
+            t.stack[2+i] = chain && i ? pointer(DIGEST,8*(i-1)) : pointer(STATE,0);
+            t.stack[2+MOST+i] = pointer(MESSAGE,16*i);
+            t.stack[2+2*MOST+i] = pointer(DIGEST,8*i);
+        }
+        p = cvm_program(code,MOST);
+        assert(p);
+        s.vm = cvm_new(p,caps,SEGMENTS,3);
+        assert(s.vm);
+        begin(&s,&t);
+        assert(cvm_blake_run(s.vm,MOST,NULL,NULL) == CVM_BLAKE_WIDTH);
+        assert(s.vm->r.pc.off == CVM_BLAKE_WIDTH && s.vm->blakes == CVM_BLAKE_WIDTH);
+        cvm_free(s.vm);
+        cvm_program_free(p);
+        joined += CVM_BLAKE_WIDTH;
+    }
+#endif
+}
+
+/* The same digest again changes nothing, also not what lies behind it. Another
+ * one is a conflict. */
+static void again(void)
+{
+    static Input t;
+    const size_t caps[SEGMENTS] = {2,STACK,8,16*MOST,9,1};
+    Felt code[2];
+    CvmProgram *p;
+    CvmAddr a;
+    Side s;
+    int same;
+    memset(code,0,sizeof code);
+    code[0].limb[0] = code[1].limb[0] = 0x800b000080008001UL+(2UL << 16)+(32771UL << 32);
+    p = cvm_program(code,2);
+    assert(p);
+    s.vm = cvm_new(p,caps,SEGMENTS,3);
+    assert(s.vm);
+    for (same = 0; same < 2; ++same) {
+        memset(&t,0,sizeof t);
+        t.used = 5;
+        t.start.ap = 4;
+        t.stack[1] = number();
+        t.stack[2] = pointer(STATE,0);
+        t.stack[3] = pointer(MESSAGE,0);
+        t.stack[4] = pointer(DIGEST,0);
+        for (a.off = 0; a.off < 8; ++a.off) t.state[a.off] = number();
+        for (a.off = 0; a.off < 16; ++a.off) t.message[a.off] = number();
+        begin(&s,&t);
+        a.seg = DIGEST;
+        a.off = same ? 8 : 5;
+        assert(!cvm_write(s.vm,a,pointer(1,0)));
+        assert(cvm_step(s.vm) == (same ? CVM_OK : CVM_CONFLICT));
+        assert(s.vm->blakes == (size_t)same && cvm_size(s.vm,DIGEST) == (same ? 9U : 6U));
+        if (!same) continue;
+        assert(cvm_step(s.vm) == CVM_OK && s.vm->blakes == 2 && s.vm->r.pc.off == 2);
+        assert(cvm_size(s.vm,DIGEST) == 9 && cvm_read(s.vm,a).kind == CVM_PTR);
+        /* Now another message, and with it another digest. */
+        s.vm->r.pc.off = 1;
+        s.vm->segments[MESSAGE].data[3].as.f.limb[0] ^= 1;
+        assert(cvm_step(s.vm) == CVM_CONFLICT && s.vm->blakes == 2);
+    }
+    cvm_free(s.vm);
+    cvm_program_free(p);
+}
+
+int main(void)
+{
+    unsigned k;
+    again();
+    together();
+    for (k = 0; k < 1500; ++k) trial(k);
+    printf("%lu runs and %lu BLAKE2s steps, %s, end like single steps:",runs,steps,
+           joined ? "several at once" : "each alone in this build");
+    for (k = 0; k <= CVM_IDENTITY; ++k)
+        if (ends[k]) printf(" %lu %s",ends[k],cvm_error((CvmError)k));
+    puts("");
+    return 0;
+}

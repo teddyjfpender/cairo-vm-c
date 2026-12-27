@@ -8,6 +8,7 @@
  * worker before, and no class is touched after its request. */
 #include "contract.h"
 #include "input.h"
+#include "internal.h"
 #include "starknet_0_14_4.h"
 
 enum { CLASSES = 4, BODIES = 5, OPS = 6, ADDRESSES = 16, KEYS = 4, ARGS_MOST = 40, SPAN_MOST = 64,
@@ -60,7 +61,12 @@ typedef struct {
     CvmWord spent;
 } Body;
 
-typedef struct { Script script; Body bodies[BODIES]; int count; } Class;
+/* Each class hands back the first so many of these, unused. They change where
+ * the segments of a call lie, and how large they are. */
+static const CvmBuiltin builtins[] = {CVM_PEDERSEN, CVM_RANGE128, CVM_BITWISE, CVM_EC_OP,
+    CVM_POSEIDON, CVM_ARENA, CVM_RANGE96};
+
+typedef struct { Script script; Body bodies[BODIES]; int count; size_t ports; } Class;
 
 static Class classes[CLASSES];
 static CvmClass *images[CLASSES];
@@ -196,6 +202,8 @@ static void choose_body(Input *in, Class *c, CvmWord kind, Felt selector)
     b->selector = selector;
     b->pc = s->n;
     entry(s,kind,selector);
+    s->entries[s->entry_count-1].count = c->ports;
+    memcpy(s->entries[s->entry_count-1].builtins,builtins,c->ports*sizeof *builtins);
     value = point = span = 0;
     b->count = (int)below(in,OPS+1);
     for (i = 0; i < b->count; ++i) choose_op(in,s,b->ops+i,&value,&point,&span);
@@ -206,6 +214,7 @@ static void choose_body(Input *in, Class *c, CvmWord kind, Felt selector)
     b->spent = choose_spent(in);
     b->last = s->n;
     spend(s,b->spent);
+    for (i = 0; i < (int)c->ports; ++i) hand(s,0);
     if (b->span) leave(s,b->flag,SPAN,span,0); else leave(s,b->flag,ARGS,0,b->n);
     b->end = s->n;
 }
@@ -215,6 +224,7 @@ static void choose_class(Input *in, Class *c)
     unsigned k;
     memset(c,0,sizeof *c);
     k = byte(in);
+    c->ports = k >> 5;
     choose_body(in,c,CVM_EXTERNAL,small(1));
     if (k & 1) choose_body(in,c,CVM_EXTERNAL,small(2));
     if (k & 2) choose_body(in,c,CVM_EXTERNAL,run_all);
@@ -238,6 +248,7 @@ static size_t bad_at;
 static int mood, bad_code;
 static int placed[ADDRESSES];           /* 100 + class, or 0 */
 static CvmWorker *worker;
+static CvmLimits limits;
 static CvmRequest request;
 
 static int note(Questions *q, int kind, Felt a, Felt b)
@@ -353,15 +364,40 @@ static int ask_secp(void *no, const CvmSecp *q, CvmSecpPoint *out)
 
 static CvmWord sum;                     /* so that every cell is read */
 
+/* A machine serves many calls: it has the code and the segments of this one. */
+static void check_machine(const Cvm *v, const Class *c)
+{
+    const Segment *s;
+    CvmValue x;
+    CvmAddr a;
+    size_t i;
+    a.seg = 0;
+    for (a.off = 0; a.off < c->script.n; ++a.off) {
+        x = cvm_read(v,a);
+        PROMISE(x.kind == CVM_FELT && same(&x.as.f,c->script.code[a.off]),"the code of the class");
+    }
+    for (i = 0; i < sizeof builtins/sizeof *builtins; ++i) {
+        s = v->segments+2+i;
+        PROMISE(s->builtin == (i < c->ports ? builtins[i] : CVM_NONE),"the builtins of the class");
+        PROMISE(i >= c->ports || s->cap == limits.builtin_cells,"room for builtins");
+    }
+    /* Nothing lies behind the last segment that the call has made. */
+    for (i = v->count; --i > c->ports+8 && !v->segments[i].used && v->segments[i].cap;)
+        PROMISE(v->segments[i].cap == limits.cells,"room for the rest");
+}
+
 static int see(void *no, const CvmWitness *seen)
 {
+    const CvmCall *c;
     CvmAddr a;
     Felt x;
     (void)no;
+    c = cvm_call_at(worker,seen->call);
+    PROMISE(c,"the witness is about a call");
+    check_machine(seen->memory,classes+(c->class_hash.limb[0]-100));
     for (a.seg = 0; (size_t)a.seg < seen->segments; ++a.seg)
         for (a.off = 0; a.off < cvm_size(seen->memory,a.seg); ++a.off)
             sum += (CvmWord)cvm_read(seen->memory,a).kind;
-    PROMISE(cvm_call_at(worker,seen->call),"the witness is about a call");
     PROMISE(!seen->error || !seen->panicked,"one of the two");
     if (seen->trace && seen->rows)
         PROMISE(!seen->trace[0].pc.seg,"the first row is the entry point");
@@ -414,7 +450,6 @@ typedef struct {
 
 static Model m;
 static CvmRules rules;
-static CvmLimits limits;
 
 /* One running call. */
 typedef struct {
@@ -983,7 +1018,10 @@ static void check_calls(const CvmReceipt *r)
     const CvmCall *c;
     const Call *w;
     CvmWord steps, by_steps;
+    CvmUsage use[2][CVM_SYS_COUNT];
     size_t i, k;
+    int kind;
+    memset(use,0,sizeof use);
     PROMISE(r->calls == m.call_count && !cvm_call_at(worker,r->calls),"each call has a record");
     steps = by_steps = 0;
     for (i = 0; i < m.call_count; ++i) {
@@ -1006,14 +1044,25 @@ static void check_calls(const CvmReceipt *r)
         PROMISE(c->gas_used == w->used,"the gas of a call");
         PROMISE(equal(&w->result,c->result,c->result_count),"the result of a call");
         PROMISE(c->own.steps == w->steps,"the steps of a call");
-        for (k = 0; k < CVM_SYS_COUNT; ++k)
+        for (k = 0; k < CVM_SYS_COUNT; ++k) {
             PROMISE(c->own.syscalls[k].count == w->use[k].count &&
                     c->own.syscalls[k].items == w->use[k].items,"the syscalls of a call");
+            for (kind = 0; kind <= (w->metering == CVM_BY_STEPS); ++kind) {
+                use[kind][k].count += w->use[k].count;
+                use[kind][k].items += w->use[k].items;
+            }
+        }
         steps += w->steps;
         if (w->metering == CVM_BY_STEPS) by_steps += w->steps;
     }
-    if (m.status <= CVM_PANICKED)
-        PROMISE(r->total.steps == steps && r->by_steps.steps == by_steps,"the sums of steps");
+    if (m.status > CVM_PANICKED) return;
+    PROMISE(r->total.steps == steps && r->by_steps.steps == by_steps,"the sums of steps");
+    PROMISE(r->total.syscall_count == CVM_SYS_COUNT && r->by_steps.syscall_count == CVM_SYS_COUNT,
+            "the sums have all syscalls");
+    PROMISE(!memcmp(r->total.syscalls,use[0],sizeof use[0]) &&
+            !memcmp(r->by_steps.syscalls,use[1],sizeof use[1]),"the sums of syscalls");
+    for (k = 0; k <= CVM_MUL_MOD; ++k)
+        PROMISE(!r->total.builtins[k] && !r->by_steps.builtins[k],"nobody used a builtin");
 }
 
 static void check_changes(const CvmReceipt *r)
