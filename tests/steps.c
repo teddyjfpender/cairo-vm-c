@@ -200,28 +200,51 @@ static void compare(const Side *a, const Side *b, int traced)
     ++ends[a->status];
 }
 
-/* The ways to run: without hints, the loop of a class, the same with registers,
- * the older loop with hints, and that with registers. */
-enum { PLAIN, CLASS, OBSERVED, OLD, TRACED, WAYS };
+/* The ways to run: without hints, the loop of a class and the older loop with hints.
+ * Each also with registers, and the loop of a class by both its names. The callers
+ * below look at what the last one leaves. */
+enum { PLAIN, PLAIN_TRACED, OLD, OLD_TRACED, CLASS, OBSERVED, TRACED, WAYS };
+
+static int keeps_rows(int way)
+{
+    return way == PLAIN_TRACED || way == OBSERVED || way == TRACED || way == OLD_TRACED;
+}
+
+/* Nothing may be written after the row of the last step that the budget allows. */
+static void guard(CvmRegs *rows, size_t budget, int look)
+{
+    size_t i;
+    for (i = budget; i < budget+2; ++i) {
+        if (!look) {
+            rows[i].pc.seg = 0x5a5a5a;
+            rows[i].pc.off = rows[i].ap = rows[i].fp = 0x5a5a5a5aUL+i;
+        }
+        assert(rows[i].pc.seg == 0x5a5a5a && rows[i].pc.off == 0x5a5a5a5aUL+i &&
+               rows[i].ap == rows[i].pc.off && rows[i].fp == rows[i].pc.off);
+    }
+}
 
 static void run_at_once(Side *s, const CvmHints *h, int way, size_t budget, const CvmAddr *stop)
 {
-    CvmHost *host = way == OLD ? NULL : &s->host;
-    CvmRegs *rows = way == TRACED ? s->rows : NULL;
-    if (way == PLAIN) s->status = cvm_run(s->vm,budget,stop,NULL,&s->done,1);
+    CvmHost *host = way == OLD || way == OLD_TRACED ? NULL : &s->host;
+    CvmRegs *rows = keeps_rows(way) ? s->rows : NULL;
+    guard(s->rows,budget,0);
+    if (way == PLAIN || way == PLAIN_TRACED)
+        s->status = cvm_run(s->vm,budget,stop,rows,&s->done,1);
     else if (way == OBSERVED)
         s->status = cvm_observe_hinted(s->vm,h,host,budget,stop,s->rows,&s->done);
     else s->status = cvm_run_hinted(s->vm,h,host,budget,stop,rows,&s->done,1);
+    guard(s->rows,budget,1);
 }
 
 /* One instruction at a time, on the loop that knows no shortcut. */
 static void run_singly(Side *s, const CvmHints *h, int way, size_t budget, const CvmAddr *stop)
 {
-    CvmHost *host = way == OLD ? NULL : &s->host;
+    CvmHost *host = way == OLD || way == OLD_TRACED ? NULL : &s->host;
     for (; !s->status && s->base < budget; ++s->base) {
         s->rows[s->base] = cvm_regs(s->vm);
         if (stop && SAME(*stop,s->rows[s->base].pc)) break;
-        s->status = way == PLAIN ? cvm_run(s->vm,1,stop,NULL,&s->done,0) :
+        s->status = way == PLAIN || way == PLAIN_TRACED ? cvm_run(s->vm,1,stop,NULL,&s->done,0) :
             cvm_run_hinted(s->vm,h,host,1,stop,NULL,&s->done,0);
         s->done = 0;
         if (s->status) break;
@@ -247,7 +270,9 @@ static void metered(Side *a, Side *b, const Input *t, const CvmHints *h,
     fast.count = count[0];
     slow.count = count[1];
     begin(a,t);
+    guard(a->rows,budget,0);
     a->status = cvm_meter_hinted(a->vm,h,&a->host,budget,stop,a->rows,&a->done,&fast,&skipped);
+    guard(a->rows,budget,1);
     compare(a,b,0);
     assert(skipped <= a->done);
     err = cvm_touch_rows(b->vm,&slow,b->rows,b->base);
@@ -265,7 +290,7 @@ static void both(Side side[2], const Input *t, const CvmHints *h, int way, size_
     begin(side+1,t);
     run_at_once(side,h,way,budget,stop);
     run_singly(side+1,h,way,budget,stop);
-    compare(side,side+1,way == OBSERVED || way == TRACED);
+    compare(side,side+1,keeps_rows(way));
     if (way == OBSERVED) metered(side,side+1,t,h,budget,stop);
 }
 

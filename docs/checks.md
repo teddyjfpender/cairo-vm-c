@@ -16,6 +16,7 @@ CI runs all but those that need the private model.
 | Is a remembered hash that of another input? | `make check-source-cache`, `make check-spec` | [Proven](../formal/source/README.md#what-is-remembered) for small caches, compared with inputs that look alike |
 | Would a test notice a mistake? | `make check-faults` | Faults planted in the code that takes what a caller gives, that hands a machine to the next call, that runs steps together, and that makes a run for a prover: some test must fail for each |
 | Is the vector build the same VM? | The job `vector` in CI, `tests/steps.c` | `make check` with AVX2, ADX and SHA instructions. BLAKE2s steps and copies that run together against single ones, for every stop |
+| Do steps run together also while registers are recorded? | `make check`, `tests/groups.py` | A counter behind each place in a copy of the sources that takes several steps at once. The rows themselves are compared by `tests/steps.c` and `tests/aot.c` |
 | Do shortcuts keep the rules? | The [proofs](../formal/README.md) | Lean, Quint, VeriFast, CBMC, with their limits |
 | Does Rust see what C means? | `make check-bindings` | The C compiler compares each offset and number. The answers of Starknet have to come out of the safe interface too |
 | May threads share a class, and do handles free what they should? | The job `rust` in CI | ThreadSanitizer and AddressSanitizer in the C code, called from Rust |

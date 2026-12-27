@@ -51,7 +51,8 @@ CvmValue cvm_read(const Cvm *vm, CvmAddr a);
 CvmError cvm_write(Cvm *vm, CvmAddr a, CvmValue value);
 CvmError cvm_step(Cvm *vm);
 /* Finite prefix. On rejection the failing instruction has no effects.
- * trace, if supplied, has room for budget pre-step register rows.
+ * trace, if supplied, has room for budget pre-step register rows. Only the
+ * first *done of them have a meaning after the run.
  * done counts successful steps. A non-null stop is tested BEFORE fetch. */
 CvmError cvm_run(Cvm *vm, size_t budget, const CvmAddr *stop,
                  CvmRegs *trace, size_t *done, int fast);

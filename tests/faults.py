@@ -339,7 +339,28 @@ FAULTS["src/class_loop.h"] = {
     "copies that run together count as one":
         ("                    rows[n+j].ap += j;\n                }\n                n += i-1;",
          "                    rows[n+j].ap += j;\n                }"),
-    "joined steps leave no registers behind": ("else if (!rows && (d->ext == 1", "else if ((d->ext == 1"),
+    "joined steps leave no registers behind":
+        ("                    if (rows) group_rows(p,rows+(n-omit),rows[n-omit],i);\n#endif\n                    n +=",
+         "#endif\n                    n +="),
+    "generated code leaves no registers behind":
+        ("                if (rows) group_rows(p,rows+(n-omit),rows[n-omit],i);\n#endif\n                n +=",
+         "#endif\n                n +="),
+    "a group has a wrong row inside": ("        if (z->insn.ap == 2) ++r.ap;", "        if (z->insn.ap == 2) r.ap += 2;"),
+    "a group forgets the length of a constant": ("r.pc.off += 1+(z->insn.source == 1);", "++r.pc.off;"),
+    "a group forgets the jump of AP": ("        else if (z->kind == CVM_ADVANCE) r.ap += z->argument;\n", ""),
+    "a group has one row too few":
+        ("        *rows++ = r;\n        if (!--n) return;", "        if (!--n) return;\n        *rows++ = r;"),
+    "a group has a row after its last step":
+        ("        if (!--n) return;", "        if (!--n) { *rows = r; return; }"),
+    "a row has the registers from before a system call":
+        ("                if (rows && h->hints[i].kind == CVM_SYSCALL)\n                    rows[n-omit] = v->r;\n", ""),
+}
+FAULTS["src/cpu.c"] = {
+    "a group has one row": ("                    if (n > 1) group_rows(v->program,trace+completed,old,n);\n", ""),
+    "equal appends run over the stop address": ("stop && !stop->seg ? stop->off : (size_t)-1,", "(size_t)-1,"),
+    "equal appends run over a hint": ("if (!h && plan->argument > 1)", "if (plan->argument > 1)"),
+    "generated code runs past the budget":
+        ("v->module->dispatch(v,budget-completed,stop,h)", "v->module->dispatch(v,budget-completed+1,stop,h)"),
 }
 FAULTS["src/cache.c"] = {
     "a permutation is found by two of its inputs":
@@ -352,6 +373,9 @@ TESTS["legacy"] = ["tests/legacy.c", "examples/revert_text.c"]
 TESTS["syscalls"] = ["tests/syscalls.c", "bench/contracts/window_meter.c", "tests/contract.c", "tests/shown.c", "examples/revert_text.c"]
 for name in ("store", "full", "steps", "proof", "cache"):
     TESTS[name] = [f"tests/{name}.c"]
+# make writes the generated code. It is compiled with the planted headers.
+GENERATED = ["cvm_pair.c", "cvm_block.c", "cvm_mixed.c"]
+TESTS["aot"] = ["tests/aot.c", *(f"tests/{name}" for name in GENERATED)]
 for name in ("starknet", "play"):
     TESTS[name] = [f"tests/{name}.c", "examples/read_class.c", "examples/revert_text.c"]
 
@@ -395,6 +419,8 @@ def main():
         for part in ("include", "src", "examples", "tests", "bench/contracts"):
             shutil.copytree(ROOT/part, root/part, ignore=shutil.ignore_patterns("starknet", "vectors", "*.json"))
         (root/"o").mkdir()
+        for name in GENERATED:
+            shutil.copy(ROOT/"build"/name, root/"tests")
         with (root/"tests/legacy_cases.h").open("w") as out:
             subprocess.run([sys.executable, "-B", str(ROOT/"tests/legacy/compile.py")], stdout=out, check=True)
         if fails(root, "") is not None:
