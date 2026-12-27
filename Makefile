@@ -7,7 +7,7 @@ SRC = src/decode.c src/felt.c src/store.c src/repeat.c src/cpu.c src/blake.c src
 SRC += src/proof.c src/ec.c src/touch.c src/sha2.c src/sha3.c src/blake3.c src/engine.c src/rules.c src/info.c src/state.c src/call.c src/syscall.c
 HDR = $(wildcard include/* src/*.h)
 OBJ = $(SRC:src/%.c=build/%.o)
-TESTS = build/test-decode build/test-store build/test-builtin build/test-cache build/test-paths build/test-span build/test-fixed build/test-aot build/test-runner build/test-pie build/test-routes build/test-frame build/test-proof build/test-block build/test-ec build/test-engine build/test-calls build/test-syscalls build/test-given build/test-clock build/test-full build/test-steps
+TESTS = build/test-decode build/test-store build/test-builtin build/test-cache build/test-paths build/test-span build/test-fixed build/test-aot build/test-runner build/test-pie build/test-routes build/test-frame build/test-proof build/test-block build/test-ec build/test-engine build/test-calls build/test-syscalls build/test-given build/test-clock build/test-full build/test-steps build/test-reuse build/test-sha
 TESTS += build/formal-memory build/formal-dict
 
 .PHONY: all clean check FORCE example check-lean check-rust check-c sanitize
@@ -41,6 +41,11 @@ build/test-engine build/test-calls build/test-given: build/test-%: tests/%.c tes
 	$(CC) $(CPPFLAGS) -Iexamples $(CFLAGS) $(WARN) $< $(ENGINE_TEST) -o $@
 build/test-syscalls: tests/syscalls.c bench/contracts/window_meter.c tests/contract.h tests/shown.h examples/starknet_0_14_4.h $(ENGINE_TEST)
 	$(CC) $(CPPFLAGS) -Iexamples -Isrc $(CFLAGS) $(WARN) $< bench/contracts/window_meter.c $(ENGINE_TEST) -o $@
+# Checks that came with the experiments in bench/crypto.
+build/test-reuse: bench/crypto/worker_reuse.c tests/contract.h examples/starknet_0_14_4.h $(ENGINE_TEST)
+	$(CC) $(CPPFLAGS) -Itests -Iexamples $(CFLAGS) $(WARN) $< $(ENGINE_TEST) -o $@
+build/test-sha: bench/crypto/sha_calls.c tests/contract.h examples/starknet_0_14_4.h $(ENGINE_TEST)
+	$(CC) $(CPPFLAGS) -Itests -Iexamples $(CFLAGS) $(WARN) -DCHECK_SHA_FAULTS $< $(ENGINE_TEST) -o $@
 # What a program copies from examples/ to load classes and to write error texts.
 COPIED = examples/read_class.c examples/revert_text.c
 build/starknet: tests/starknet.c $(COPIED) $(COPIED:.c=.h) examples/starknet_0_14_4.h build/libcvm.a
