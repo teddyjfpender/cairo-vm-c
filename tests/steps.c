@@ -7,6 +7,7 @@
 #include <stdio.h>
 #include <string.h>
 #include "internal.h"
+#include "touch.h"
 
 enum { MOST = 20, SEGMENTS = 6, STACK = 2+5*MOST };
 enum { STATE = 2, MESSAGE, DIGEST, NARROW };
@@ -466,9 +467,58 @@ static void again(void)
     cvm_program_free(p);
 }
 
+/* [ap] = [[fp-1]], [ap] = [ap-1], [ap] = [ap-1]+1, each with AP++.
+ * Direct operands, duplicate reads and the pointer target all live in one
+ * sparse stack. Every split of the trace must count their union once. */
+static void stack_holes(void)
+{
+    static const Felt code[] = {
+        {{0x480280007fff8000UL,0,0,0}}, {{0x48127fff7fff8000UL,0,0,0}},
+        {{0x482480017fff8000UL,0,0,0}}, {{1,0,0,0}}
+    };
+    static const size_t caps[] = {5,8193};
+    static unsigned char seen[8194];
+    unsigned char whole[2] = {0,0};
+    size_t counts[2] = {0,0}, split, done;
+    CvmProgram *p;
+    Cvm *v;
+    CvmRegs rows[3], start;
+    CvmTouch touches;
+    CvmAddr at;
+    CvmValue zero = {CVM_FELT, {{{0,0,0,0}}}};
+    p = cvm_program(code,4);
+    assert(p);
+    v = cvm_new(p,caps,2,0);
+    assert(v);
+    touches.seen = seen;
+    touches.count = counts;
+    touches.whole = whole;
+    at.seg = 1;
+    at.off = 0;
+    assert(!cvm_write(v,at,pointer(1,caps[1]-1)));
+    at.off = caps[1]-1;
+    assert(!cvm_write(v,at,zero));
+    memset(&start,0,sizeof start);
+    start.ap = 3;
+    start.fp = 1;
+    cvm_start(v,start);
+    assert(!cvm_run(v,3,NULL,rows,&done,0) && done == 3);
+    for (split = 0; split <= done; ++split) {
+        assert(!cvm_touch_rows(v,&touches,rows,split));
+        assert(!cvm_touch_rows(v,&touches,rows+split,done-split));
+        /* The touched cells are 0,1 (arguments), 3,4,5 and 8192. */
+        assert(cvm_touch_holes(v,&touches,2) == caps[1]-6);
+        assert(cvm_touch_holes(v,&touches,0) == 0);
+        assert(cvm_touch_holes(v,&touches,2) == caps[1]-2);
+    }
+    cvm_free(v);
+    cvm_program_free(p);
+}
+
 int main(void)
 {
     unsigned k;
+    stack_holes();
     again();
     together();
     for (k = 0; k < 1500; ++k) trial(k);

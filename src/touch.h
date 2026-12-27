@@ -4,7 +4,8 @@
 
 /* Which cells of one machine its program has touched. seen has one byte for
  * each cell that cvm_new reserved, count and whole one entry per segment.
- * whole marks segments of which every cell counts as touched. */
+ * count is maintained for segments after the stack, which is counted
+ * once at the end of the call. whole marks segments of which every cell counts as touched. */
 typedef struct {
     unsigned char *seen;
     size_t *count;
