@@ -82,6 +82,7 @@ def replay(args, table, capture=None):
     # Independent V2 hash for every class, verified against the parent trie.
     casms = "".join(json.dumps(row["class"]) + "\n" for row in raw.values())
     hashes = subprocess.check_output([args.fees, "--class-hash"], input=casms, text=True).splitlines()
+    del casms
     compiled = dict(zip(raw, hashes, strict=True))
     tree.check_classes(compiled)
     reads = list(seed["reads"])
@@ -112,9 +113,14 @@ def replay(args, table, capture=None):
     with subprocess.Popen(command, text=True, stdin=subprocess.PIPE, stdout=subprocess.PIPE) as proc:
         try:
             first = json.dumps(init) + "\n"
+            # Release the decoded CASM trees before the child expands
+            # the same classes into its own immutable execution images.
+            class_count = len(classes)
+            del init, classes, raw, window, seed
             if capture is not None:
                 capture.append(first)
             proc.stdin.write(first)
+            del first
             for n in range(FIRST, LAST + 1):
                 data = modern[f"{n}.json"]
                 block = data["block"]
@@ -135,7 +141,7 @@ def replay(args, table, capture=None):
                 proc.stdin.write(request)
                 proc.stdin.flush()
                 line = proc.stdout.readline()
-                check(line, (n, "candidate failed"))
+                check(line, (n, "candidate failed", proc.poll()))
                 output = json.loads(line)
                 total.update(compare(n, data, output, tree))
                 if capture is not None:
@@ -185,7 +191,7 @@ def replay(args, table, capture=None):
                 proc.kill()
     check(total["SUCCEEDED"] == 279 and total["REVERTED"] == 95, "missing transactions")
     samples = [sum(run) for run in zip(*times, strict=True)]
-    report = dict(first=FIRST, last=LAST, classes=len(classes), **total, root=hex(tree.root()),
+    report = dict(first=FIRST, last=LAST, classes=class_count, **total, root=hex(tree.root()),
                   workers=args.workers, chained_os=args.chained_os)
     if args.pair:
         report.update(rust_workers=args.rust_workers, migration_checked=args.check_migration,
