@@ -4,7 +4,8 @@
 (20,061,000–20,061,099). It requires a trusted CVM-216 oracle checkout
 with the original Python state verifier and the execution, modern and
 openings archives. Use [the genesis driver](../failure.md#genesis-replay)
-for Cairo 0 blocks 0–99. Neither window samples the intervening upgrades.
+for Cairo 0 blocks 0–99 and its [optional continuation through 145](../legacy/README.md#mainnet-continuation-through-block-145).
+Neither window samples the intervening upgrades.
 
 ## Reducing peak memory during class loading
 
@@ -54,6 +55,52 @@ python3 -B blockifier/oracle/window.py "$ORACLE" "$bin/fees" "$bin/examples/wind
     --workers 4 --chained-os
 python3 -B blockifier/legacy/replay.py "$ORACLE/fixtures/genesis.json.gz"
 ```
+
+## Optional continuation through 20,061,150
+
+Use the same release binaries and pinned archive as above. The first
+command contacts the mainnet RPC over HTTPS. It can resume a partial
+download. Verification is offline.
+
+```sh
+extra=blockifier/build/mainnet-continuation
+python3 -B blockifier/oracle/continuation.py "$extra"
+python3 -B blockifier/oracle/window.py "$ORACLE" "$bin/fees" "$bin/window_rust" \
+    --pair --stream-classes --chained-os --workers 1 --check-migration --continuation "$extra"
+python3 -B blockifier/oracle/window.py "$ORACLE" "$bin/fees" "$bin/window_rust" \
+    --pair --stream-classes --chained-os --workers 4 --rust-workers 4 --audit-reads \
+    --continuation "$extra"
+```
+
+The extension keeps the same parent at 20,060,999. The two engines apply
+every block in order, including the 100 in the original archive. A separate
+discovery pass logged the additional keys read by the serial Rust executor.
+[The key list](continuation-keys.json) contains only addresses and storage
+keys. The driver uses `starknet_getStorageProof` for 381 additional slots,
+51 delayed block-hash slots and 9 sibling paths needed to compress the
+trie after deletions. It hashes the nodes, verifies contract leaves and
+reads through the same sparse trees as the original archive. An unopened
+nonempty path fails. Only the trie updater uses the extra sibling paths.
+Expected state updates are never applied to the executor.
+
+The six additional compiled images come from `starknet_getCompiledCasm`.
+Sierra versions were taken from the first three `starknet_getClass`
+program words. The RPC sometimes serves different compiler versions and
+hint bodies for the same class. The driver pins each version and a digest
+of the complete CASM, including hints. It also recomputes and checks each
+V2 compiled hash against the parent class trie. A missing pinned version
+fails capture. No code is fetched while replay runs.
+
+On 27 December 2026, the one-worker comparison against Perseverance with
+VM `5b2aa72` verified 151 consecutive state roots, commitments and block
+hashes. The extra window added 112 successes, 9 paid reverts and 411 events.
+The combined window had 495 transactions, 1,936 events and 81 classes.
+Its final root was
+`0x27b7ec01ee1b37fb3342e05a2883d781ebf044c761a9295fbdf4cc9f74e51a9`.
+
+The tip is pinned at 20,061,150. The next block contains a Cairo 0 sender
+outside this CASM-only comparison. The performance acceptance test scores
+only the original window and rejects a submission using extended results.
 
 ## Comparing both Rust implementations
 

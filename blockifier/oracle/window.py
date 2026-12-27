@@ -1,4 +1,4 @@
-"""Replay 100 consecutive 0.14.4 blocks through the native candidate API.
+"""Replay 100 or 151 consecutive 0.14.4 blocks through the native candidate API.
 
 Trusted CVM-216 oracle checkout only. Validate class and state openings before
 supplying initial reads. No transaction effects are passed to the executor.
@@ -97,6 +97,14 @@ def replay(args, table, capture=None):
     window = SimpleNamespace(anchor=seed, modern=modern, table=table)
     verifier = window_roots.Roots(args.oracle, path, window)
     tree = verifier.tree
+    last = LAST
+    expected = (279, 95, 1525)
+    if getattr(args, "continuation", None):
+        import continuation
+
+        continuation.extend(args.continuation, tree, seed, modern)
+        last = continuation.LAST
+        expected = (391, 104, 1936)
     raw = seed["classes"]
     # Independent V2 hash for every class, verified against the parent trie.
     # Send one class at a time, keeping only the short hash list on disk.
@@ -116,7 +124,7 @@ def replay(args, table, capture=None):
     reads.append(["S", "0x2", "0x0", hex(verifier.counter)])
     for a, (cls, _, nonce) in tree.accounts.items():
         reads.extend([["H", a, "0x0", hex(cls)], ["N", a, "0x0", hex(nonce)]])
-    for n in range(FIRST-10, LAST-9):
+    for n in range(FIRST-10, last-9):
         v = tree.nodes.read(tree.accounts["0x1"][1], "0x1", n)
         reads.append(["S", "0x1", hex(n), hex(v)])
     classes = [[h, compiled[h], row["version"] >= [1, 7, 0], row["class"], row["version"]] for h, row in raw.items()]
@@ -158,7 +166,7 @@ def replay(args, table, capture=None):
                     replay_input.write(start)
                 del start
             del init, classes, reads
-            for n in range(FIRST, LAST + 1):
+            for n in range(FIRST, last + 1):
                 data = modern[f"{n}.json"]
                 block = data["block"]
                 check(history[str(n-1)] == block["parent_hash"] and
@@ -226,9 +234,10 @@ def replay(args, table, capture=None):
         finally:
             if proc.poll() is None:
                 proc.kill()
-    check(total["SUCCEEDED"] == 279 and total["REVERTED"] == 95, "missing transactions")
+    check((total["SUCCEEDED"], total["REVERTED"], total["events"]) == expected,
+          "unexpected transaction or event counts")
     samples = [sum(run) for run in zip(*times, strict=True)]
-    report = dict(first=FIRST, last=LAST, classes=class_count, **total, root=hex(tree.root()),
+    report = dict(first=FIRST, last=last, classes=class_count, **total, root=hex(tree.root()),
                   workers=args.workers, chained_os=args.chained_os)
     if args.pair:
         report.update(rust_workers=args.rust_workers, migration_checked=args.check_migration,
@@ -251,6 +260,8 @@ def main():
     p.add_argument("oracle", type=Path)
     p.add_argument("fees", type=Path)
     p.add_argument("exe", type=Path)
+    p.add_argument("--continuation", type=Path,
+                   help="also execute captured mainnet blocks 20061100 through 20061150")
     p.add_argument("--record-input", type=Path,
                    help="record verified archive inputs in a new JSONL file for check_node.py")
     p.add_argument("--capture-dir", type=Path,

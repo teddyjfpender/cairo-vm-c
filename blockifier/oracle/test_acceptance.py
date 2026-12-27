@@ -1,5 +1,11 @@
 """Negative controls for scoring authenticated executor trials."""
+from io import BytesIO
+import json
 import unittest
+from unittest.mock import Mock, patch
+
+import continuation
+import rpc
 
 import acceptance
 from paired import observable
@@ -44,6 +50,59 @@ class Evidence(unittest.TestCase):
         del self.row["additional_rust_reads"]
         with self.assertRaises(ValueError):
             acceptance.check_window(self.row, True, 4)
+
+
+class Continuation(unittest.TestCase):
+    def test_batch(self):
+        rows = [dict(id=i, result=10*i, jsonrpc="2.0") for i in (1, 2)]
+        requests = [("getBlockWithReceipts", {}), ("getStateUpdate", {})]
+
+        def simulate(reply):
+            with patch.object(rpc, "urlopen", return_value=BytesIO(json.dumps(reply).encode())):
+                return rpc.read(requests)
+
+        self.assertEqual(simulate(rows[::-1]), [10, 20])
+        for bad in (rows[:1], rows[:1]*2, [rows[0], dict(rows[1], error={})],
+                    [rows[0], dict(rows[1], id=3)]):
+            with self.assertRaises(ValueError):
+                simulate(bad)
+
+    def test_missing_legacy_commitment(self):
+        block = dict(block_hash="0xa", transaction_commitment="0x0",
+                     transactions=[{"receipt": {"transaction_hash": "0xb"}}])
+        alternate = dict(block_hash="0xa", transactions=["0xb"], transaction_commitment="0xc")
+        for bad in (dict(alternate, block_hash="0x0"), dict(alternate, transactions=[]),
+                    dict(alternate, transaction_commitment="0x0")):
+            with patch.object(rpc, "read", return_value=[bad]), self.assertRaises(ValueError):
+                rpc.complete_commitment(block, {})
+        with patch.object(rpc, "read", return_value=[alternate]):
+            rpc.complete_commitment(block, {})
+        self.assertEqual(block["transaction_commitment"], "0xc")
+
+    def test_reject_false_openings(self):
+        tree = Mock(contracts=1, classes=2, accounts={})
+        tree.nodes.add.return_value = 3
+        tree.nodes.read.return_value = 4
+        tree.leaf.return_value = 5
+        proof = dict(global_roots=dict(contracts_tree_root="0x1", classes_tree_root="0x2",
+                                        block_hash="0xff"),
+                     contracts_proof=dict(nodes=[], contract_leaves_data=[
+                         dict(class_hash="0x1", storage_root="0x2", nonce="0x3")]),
+                     classes_proof=[], contracts_storage_proofs=[])
+        query = ("getStorageProof", {}, [], ["0x1"], [])
+        with self.assertRaisesRegex(ValueError, "wrong parent"):
+            list(continuation.include(tree, "0xfe", query, proof))
+        with self.assertRaisesRegex(ValueError, "unverified contract"):
+            list(continuation.include(tree, "0xff", query, proof))
+        self.assertEqual(tree.accounts, {})
+        node = dict(node_hash="0x4", node=dict(left="0x1", right="0x2"))
+        with self.assertRaisesRegex(ValueError, "node hash"):
+            continuation.add_nodes(tree.nodes, [node])
+
+    def test_no_mixed_score(self):
+        row = dict(first=20061000, last=continuation.LAST, classes=81, root=acceptance.ROOT)
+        with self.assertRaisesRegex(ValueError, "wrong archive"):
+            acceptance.check_window(row, True, 1)
 
 
 if __name__ == "__main__":
