@@ -40,7 +40,7 @@ typedef struct {
     BfHost host;
     BfBouncerConfig config;
     Felt selector, password, old_hash, balance[ACCOUNTS], sequencer_key;
-    unsigned long bad_slot;
+    unsigned long bad_slot, resolves;
     int bad_class, bad_export, timing;
     Trace *trace;
 } World;
@@ -153,11 +153,13 @@ static int parent(void *ctx, BfSpace space, const Felt *a, const Felt *k, Felt *
 static int resolve(void *ctx, const Felt *hash, BfClass *out)
 {
     World *w = ctx;
+    ++w->resolves;
     if (w->bad_class && hash->limb[0] == PLAY) return 0;
     CHECK(hash->limb[0] == ACCOUNT || hash->limb[0] == PLAY);
     memset(out,0,sizeof *out);
     out->image = hash->limb[0] == ACCOUNT ? w->account : w->play;
     out->sierra = 1;
+    out->compiled_hash = *hash;
     /* Fixed test costs. Exercise charging and de-duplication. */
     out->hash_resources.steps = hash->limb[0];
     return 1;
@@ -271,11 +273,19 @@ static BfParallelStats compare(World *w, BfInput *inputs, size_t n, size_t worke
     BfStatus s;
     memset(&a,0,sizeof a);
     memset(&b,0,sizeof b);
+    w->resolves = 0;
     s = run(w,inputs,n,0,&a,NULL,&x);
     if (s != status || x.index != index)
         fprintf(stderr,"serial status %d index %lu\n",s,(unsigned long)x.index);
     CHECK(s == status && x.index == index);
+    /* The 24-transaction fixtures only need two immutable images.
+     * Count the uncached serial calls as well as the session callbacks. */
+    if (w->session && n == 24 && status == BF_INCLUDED)
+        CHECK(w->resolves == 140);
+    w->resolves = 0;
     CHECK(run(w,inputs,n,workers,&b,&stats,&y) == status);
+    if (w->session && n == 24 && status == BF_INCLUDED)
+        CHECK(w->resolves == 2);
     CHECK(!memcmp(&x,&y,sizeof x));
     CHECK(a.len == b.len && (!a.len || !memcmp(a.bytes,b.bytes,a.len)));
     CHECK(a.receipts == index && b.receipts == index);
@@ -329,6 +339,31 @@ static void captures(World *w)
     CHECK(summary.index == 12 && !fail.exports);
     w->bad_export = 0;
     free(fail.bytes);
+}
+
+/* Identical low limbs with different high limbs must collide without
+ * aliasing. Failed resolution leaves no hit and does not evict the
+ * previous positive entry. Each candidate starts with an empty cache. */
+static void class_slots(World *w)
+{
+    BfClassCache cache;
+    BfClass c;
+    Felt a = number(PLAY), b = a;
+    b.limb[3] = 1;
+    cache.used = 0;
+    cache.host = &w->host;
+    w->resolves = 0;
+    CHECK(bf_pinned_class(&cache,&a,&c) && same(&a,&c.compiled_hash));
+    w->bad_class = 1;
+    CHECK(!bf_pinned_class(&cache,&b,&c));
+    CHECK(!bf_pinned_class(&cache,&b,&c));
+    CHECK(bf_pinned_class(&cache,&a,&c) && same(&a,&c.compiled_hash));
+    CHECK(w->resolves == 3);
+    w->bad_class = 0;
+    CHECK(bf_pinned_class(&cache,&b,&c) && same(&b,&c.compiled_hash));
+    CHECK(bf_pinned_class(&cache,&b,&c) && same(&b,&c.compiled_hash));
+    CHECK(bf_pinned_class(&cache,&a,&c) && same(&a,&c.compiled_hash));
+    CHECK(w->resolves == 5);
 }
 
 static void candidates(World *w)
@@ -673,6 +708,7 @@ int main(int argc, char **argv)
 #endif
     warm_tables();
     reuse(&w);
+    class_slots(&w);
     candidates(&w);
     CHECK(!bf_session_create(NULL));
     w.session = bf_session_create(w.engine);

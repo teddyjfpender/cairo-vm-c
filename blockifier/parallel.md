@@ -33,6 +33,16 @@ Release disconnects every live cell, undo record, alias, migration and
 savepoint. The next block installs its reader and recomputes prices from
 its own configuration. A cached read or class lookup never crosses blocks.
 
+Within a candidate, workers share 16 class slots on the dispatcher's
+stack. The host callback lock protects each slot during parallel execution.
+Every hit checks the entire class hash. A failed resolution adds no entry.
+The VM still reads the declared flag and contract class hash when required,
+and the bouncer still computes the transaction's resource charge. In
+`test_parallel.c`, a 24-transaction workload using two images makes 140
+resolver callbacks in the one-shot serial runner and two in a session,
+with identical receipts, exported state and reads. Callback counts depend
+on the class mix and collisions.
+
 Table retention ends above 8,192 buckets, 8,192 undo entries, 8,192 alias
 items, 16,384 address-set slots or 64 savepoints. The bouncer discards its
 queue above 1,024 reserved migrations. These limits apply at release.

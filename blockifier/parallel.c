@@ -17,6 +17,7 @@ struct BfSession {
 typedef struct Worker Worker;
 typedef struct {
     const BfHost *host;
+    BfClassCache *classes;
     BfRevertSink revert;
     const BfInput *inputs;
     BfState *state;
@@ -55,7 +56,8 @@ static int resolve(void *ctx, const Felt *hash, BfClass *out)
     Pool *p = ctx;
     int ok;
     pthread_mutex_lock(&p->lock);
-    ok = !p->stopped && p->host->resolve(p->host->context,hash,out) == 1;
+    ok = !p->stopped && (p->classes ? bf_pinned_class(p->classes,hash,out) :
+                          p->host->resolve(p->host->context,hash,out) == 1);
     pthread_mutex_unlock(&p->lock);
     return ok;
 }
@@ -232,8 +234,8 @@ static void finish_serial(Pool *p)
     BfStatus s;
     e->before_transfer = NULL;
     e->state = p->state;
-    e->resolve = p->host->resolve;
-    e->ctx = p->host->context;
+    e->resolve = p->classes ? bf_pinned_class : p->host->resolve;
+    e->ctx = p->classes ? p->classes : p->host->context;
     e->weight = p->totals;
     for (; p->next < p->count; ++p->next) {
         s = bf_execute(e,p->inputs+p->next,BF_CANDIDATE,&r);
@@ -260,6 +262,7 @@ static BfStatus parallel(void *ctx, const CvmEngine *engine, const BfHost *host,
     pool.width = stats->workers;
     pool.count = count;
     pool.host = host;
+    if (options->scratch) pool.classes = &options->classes;
     pool.revert = options->revert;
     pool.state = state;
     pool.workers = slots;

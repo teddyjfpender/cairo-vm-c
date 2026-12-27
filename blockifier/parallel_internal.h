@@ -3,10 +3,23 @@
 #include "parallel.h"
 #include "execute_internal.h"
 
+/* One pinned candidate. Parallel workers share these slots under the
+ * host callback lock, then the fallback loop owns them exclusively. */
+enum { BF_CLASS_SLOTS = 16 };
+typedef struct {
+    const BfHost *host;
+    unsigned used;
+    Felt keys[BF_CLASS_SLOTS];
+    BfClass values[BF_CLASS_SLOTS];
+} BfClassCache;
+
+int bf_pinned_class(void *ctx, const Felt *hash, BfClass *out);
+
 typedef struct {
     BfParallelStats *stats;
     BfRevertSink revert;
     BfScratch *scratch;
+    BfClassCache classes;
 } BfRunOptions;
 
 BfStatus bf_serial(void *ctx, const CvmEngine *engine, const BfHost *host,
