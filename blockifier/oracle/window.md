@@ -156,7 +156,47 @@ migration and equality of the full block summaries, including resource
 costs and both diffs. The synthetic output never advances the real parent
 and is excluded from the reported times.
 
-## Timings against serial Rust
+## Measurements after worker reuse and VM changes
+
+[Raw observations and executable digests](results/execution-pairs.json) cover
+two independent runs of execution revision `a05b13ac` on a shared Xeon
+Platinum 8573C. Each block window used a fresh process and one traversal.
+In each run, one CPU was available to both serial executors and four to
+both parallel executors. The 128-payment job used one CPU and reports its
+median of seven rounds. All times below are milliseconds. The first run
+used CPU 5 for serial work, the second used CPU 3. Both used CPUs 3–6 for
+parallel execution. Read the ratio within a run. Host load varied substantially.
+
+| Baseline | Workload | C 1 | Rust 1 | Ratio 1 | C 2 | Rust 2 | Ratio 2 |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Public Rust | 100 blocks, one worker | 1,583.37 | 18,958.29 | **11.97×** | 522.99 | 7,487.73 | **14.32×** |
+| Public Rust | 100 blocks, four workers | 757.83 | 12,445.49 | **16.42×** | 906.92 | 12,068.56 | **13.31×** |
+| Public Rust | 128 payments | 54.44 | 1,152.53 | **21.17×** | 39.70 | 710.90 | **17.91×** |
+| Perseverance | 100 blocks, one worker | 795.51 | 3,160.17 | **3.97×** | 856.88 | 3,626.17 | **4.23×** |
+| Perseverance | 100 blocks, four workers | 639.06 | 2,838.11 | **4.44×** | 839.09 | 4,667.47 | **5.56×** |
+| Perseverance | 128 payments | 25.20 | 112.74 | **4.47×** | 45.96 | 183.79 | **4.00×** |
+
+Both paired executables used release optimization, native CPU targeting
+and 16 Rust codegen units. Public Blockifier 0.21.0-rc.1 used Cairo VM
+3.2.0. The fork used Perseverance's execution crates and vendored Cairo
+VM 4.0.0 with chained OS pricing. Both builds included the Rust adapter
+and borrowed pinned parent. The public comparison cleared 10×. The fork
+comparison missed it, so the combined check returned 1. Neither experiment
+timed a full node. Each run matched 100 roots and commitments, including
+95 exact revert reasons. The parallel read audit validated the extra
+speculative keys in the Rust execution. Earlier runs interrupted by signal
+9 produced no measurements. The completed reruns used
+`MALLOC_ARENA_MAX=2` for both engines in the same process.
+
+A separate four-worker capture replay against the fork wrote and reopened
+100 manifests (7,847,678 bytes). The isolated native retention test replayed
+the verified payloads through the fork and compared all 374 transaction
+records and pre-finalization reads using the upstream capture code. This
+checks the interchange format and producer data. A full node run still
+needs the canonical store, live application receipt, recovery and actual
+PIE generation. See [node integration](../rust/perseverance.md).
+
+## Earlier timings against serial Rust
 
 Five fresh paired processes per worker count, each traversing the whole
 window once. Alternate worker counts between trials. The numbers are
@@ -199,7 +239,7 @@ installation, parsing, independent comparison, trie work, OS execution,
 persistent I/O, networking and consensus. Re-run with the deployed node
 workspace and settings before using these numbers for capacity planning.
 
-## Timings against parallel Rust
+## Earlier timings against parallel Rust
 
 Five more fresh paired processes used four workers in **each** executor,
 CPU affinity 3–6, and the read audit above. Each process traversed the
