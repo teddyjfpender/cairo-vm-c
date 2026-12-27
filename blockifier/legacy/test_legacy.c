@@ -332,10 +332,10 @@ static void erc20(void)
 }
 
 /* The first hint allocates a destination at [fp]. The others run after
- * ap += 1, with input words in calldata and eight fresh locals. Read these
+ * ap += 1, with input words in calldata and nine fresh locals. Read these
  * through the public witness API: no instruction fills a missing hint result. */
 typedef struct {
-    CvmValue local[8], indirect;
+    CvmValue local[9], indirect;
     int seen;
 } Results;
 
@@ -390,7 +390,7 @@ static Results evaluate(CvmEngine *engine, CvmLegacyHint *h, size_t n, CvmStatus
 {
     static const Felt code_words[] = {
         {{0x040780017fff7fffUL,0,0,0}}, {{1,0,0,0}}, /* ap += 1 */
-        {{0x040780017fff7fffUL,0,0,0}}, {{8,0,0,0}}, /* ap += 8 */
+        {{0x040780017fff7fffUL,0,0,0}}, {{9,0,0,0}}, /* ap += 9 */
         {{0x480280007ffb8000UL,0,0,0}},              /* syscall stop */
         {{0x480280017ffb8000UL,0,0,0}},              /* range-check stop */
         {{0x480680017fff8000UL,0,0,0}}, {{0,0,0,0}}, /* empty retdata */
@@ -562,6 +562,79 @@ static void dialects(CvmEngine *engine)
     (void)evaluate(engine,loop,N(loop),CVM_ENDED,__LINE__);
 }
 
+static void wide_hints(CvmEngine *engine)
+{
+    static const Felt max = {{ULONG_MAX,ULONG_MAX,0,0}};
+    static const Felt sign_bit = {{0,1UL<<63,0,0}};
+    static const Felt over = {{0,0,1,0}};
+    CvmLegacyHint h;
+    Results got;
+    size_t i, j;
+    int n;
+    h = op(CVM_LEGACY_CARRY_LOW);
+    h.refs[0] = input(0);
+    h.refs[1] = input(2);
+    h.refs[2] = output(0);
+    args[0] = args[1] = max;
+    args[2] = word(1);
+    args[3] = word(0);
+    got = EVAL(h);
+    VALUE(got.local[0],word(1));
+    CHECK(got.local[1].kind == CVM_EMPTY);
+    h.kind = CVM_LEGACY_CARRY_128;
+    got = EVAL(h);
+    VALUE(got.local[0],word(1));
+    h.kind = CVM_LEGACY_CARRY;
+    h.refs[3] = output(1);
+    got = EVAL(h);
+    VALUE(got.local[0],word(1));
+    VALUE(got.local[1],word(1));
+    h.kind = CVM_LEGACY_SUB_256;
+    args[0] = args[1] = word(0);
+    got = EVAL(h);
+    VALUE(got.local[0],max);
+    VALUE(got.local[1],max);
+    args[0] = word(8);
+    args[3] = over;
+    got = EVAL(h);
+    VALUE(got.local[0],word(7));
+    VALUE(got.local[1],word(0));
+    h.kind = CVM_LEGACY_NN_256;
+    args[1] = sign_bit;
+    got = EVAL(h);
+    VALUE(got.local[0],word(0));
+    h.kind = CVM_LEGACY_NN_384;
+    got = EVAL(h);
+    VALUE(got.local[0],word(1));
+    h.kind = CVM_LEGACY_SQRT_256;
+    h.refs[1] = output(0);
+    args[0] = args[1] = max;
+    got = EVAL(h);
+    VALUE(got.local[0],max);
+    VALUE(got.local[1],word(0));
+    h.kind = CVM_LEGACY_SQRT_256_FELT;
+    got = EVAL(h);
+    VALUE(got.local[0],max);
+    CHECK(got.local[1].kind == CVM_EMPTY);
+    args[1] = over;
+    REJECT(h);
+    h.refs[2] = output(0);
+    for (i = 0; i < N(divisions); ++i) {
+        n = divisions[i].n;
+        h.kind = divisions[i].kind;
+        h.refs[1] = input(n);
+        h.refs[3] = output(n);
+        memcpy(args,divisions[i].in,sizeof divisions[i].in);
+        got = EVAL(h);
+        for (j = 0; j < (size_t)n+(n == 2 ? 2 : 3); ++j)
+            VALUE(got.local[j],divisions[i].out[j]);
+    }
+    memset(args,0,sizeof args);
+    REJECT(h);
+    h.refs[1] = input(9); /* a single cell, missing the upper divisor limbs */
+    REJECT(h);
+}
+
 static void refusals(CvmEngine *engine)
 {
     CvmClass *rejected;
@@ -635,6 +708,7 @@ int main(void)
         erc20();
         refusals(engine);
         dialects(engine);
+        wide_hints(engine);
         cvm_worker_destroy(worker);
     }
     for (i = 1; i < end; ++i) cvm_class_destroy(classes[i]);

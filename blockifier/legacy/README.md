@@ -68,3 +68,12 @@ The dialect tests check the worker's actual memory through the witness
 callback on both the checked and fast paths. They cover boundary failures
 and successful computations. The genesis window provides a regression test
 for older classes. It does not exercise every new dialect.
+
+Wide arithmetic includes add-low and Uint128 carry, Uint256 subtraction
+and both square-root return layouts, Uint256 and Uint384 sign tests, and
+division with the ordinary Uint256, expanded Uint256, Uint384, and
+Uint768-by-Uint384 layouts. The latter accepts both upstream whitespace
+variants. Full felt limbs can overlap before the guest performs its range
+checks. The packer retains that carry, and the divider reserves two extra
+64-bit words per operand. The test generator checks these four division
+layouts against 80 Python integer vectors, including oversized limbs.

@@ -29,7 +29,8 @@ static const char *lower(const CvmLegacyHint *h, CvmHint *row)
 {
     static const unsigned char arity[] = {
         0,1,1,2,1,1,1,2,2,3,4,2,3,0,0,0,4,3,0,0,1,1,4,
-        2,3,2,2,2,1,4,3,3,3,2,1,1,1,2
+        2,3,2,2,2,1,4,3,3,3,2,1,1,1,2,
+        3,3,3,2,2,1,1,4,4,4,4
     };
     size_t i;
     const CvmExpr *r;
@@ -293,25 +294,140 @@ static CvmWord bit_length(const Felt *a)
     return 0;
 }
 
-static CvmError carry(Cvm *v, CvmAddr a, CvmAddr b, CvmAddr low, CvmAddr high)
+static CvmError advance(CvmAddr *at, CvmWord count)
+{
+    if (at->off > ULONG_MAX-count) return CVM_ADDRESS;
+    at->off += count;
+    return CVM_OK;
+}
+
+/* Rust's uint256_add loads both structures even for add_low. Read before
+ * publishing either carry so an output cannot supply a missing input. */
+static CvmError carry(Cvm *v, CvmLegacyKind kind, CvmAddr a, CvmAddr b,
+                      CvmAddr low, CvmAddr high)
 {
     Felt x, y, t;
-    int i, c;
-    c = 0;
-    for (i = 0; i < 2; ++i) {
+    int c;
+    TRY(integer(v,a,&x));
+    TRY(integer(v,b,&y));
+    felt_add(&t,&x,&y);
+    c = !u128(&t);
+    if (kind != CVM_LEGACY_CARRY_128) {
+        TRY(advance(&a,1));
+        TRY(advance(&b,1));
         TRY(integer(v,a,&x));
         TRY(integer(v,b,&y));
-        if (!u128(&x) || !u128(&y)) return CVM_ASSERT;
-        memset(&t,0,sizeof t);
-        t.limb[0] = (CvmWord)c;
-        felt_add(&t,&x,&t);
-        felt_add(&t,&t,&y);
-        c = !u128(&t);
-        TRY(bit(v,i ? high : low,c));
-        ++a.off;
-        ++b.off;
+        if (kind == CVM_LEGACY_CARRY) {
+            memset(&t,0,sizeof t);
+            t.limb[0] = (CvmWord)c;
+            felt_add(&t,&x,&t);
+            felt_add(&t,&t,&y);
+            TRY(bit(v,high,!u128(&t)));
+        }
+    }
+    return bit(v,low,c);
+}
+
+/* Pack sum(cell[i] * 2^(128*i)), without assuming prior range checks.
+ * Even a full felt plus the previous carry fits 252 bits. The last
+ * two words hold the excess over the nominal width, usually zero. */
+static CvmError pack(const Cvm *v, CvmAddr at, int count, int expanded, CvmWord *out)
+{
+    CvmWord lo, hi, extra;
+    Felt x;
+    int i;
+    lo = hi = 0;
+    if (expanded) TRY(advance(&at,1)); /* div.b01, div.b23 at +1, +3 */
+    for (i = 0; i < count; ++i) {
+        if (i) TRY(advance(&at,expanded ? 2 : 1));
+        TRY(integer(v,at,&x));
+        out[2*i] = x.limb[0]+lo;
+        extra = out[2*i] < lo;
+        out[2*i+1] = x.limb[1]+hi+extra;
+        extra = out[2*i+1] < hi || (extra && out[2*i+1] == hi);
+        lo = x.limb[2]+extra;
+        hi = x.limb[3]+(lo < x.limb[2]);
+    }
+    out[2*count] = lo;
+    out[2*count+1] = hi;
+    return CVM_OK;
+}
+
+/* Uint384 and Uint768 truncate each output to exactly 128 bits.
+ * Uint256 masks only its low limb. Its high limb is a felt, with value
+ * at most p-1 + floor((p-1)/2^128), so it needs at most one reduction. */
+static CvmError unpack(Cvm *v, CvmAddr at, int count, const CvmWord *in)
+{
+    static const Felt one = {{1,0,0,0}};
+    Felt x;
+    int i;
+    for (i = 0; i < count; ++i) {
+        if (i) TRY(advance(&at,1));
+        x.limb[0] = in[2*i];
+        x.limb[1] = in[2*i+1];
+        x.limb[2] = x.limb[3] = 0;
+        if (count == 2 && i == 1) {
+            x.limb[2] = in[4];
+            x.limb[3] = in[5];
+            if (!felt_valid(&x)) {
+                x.limb[3] -= (1UL<<59)+17;
+                felt_sub(&x,&x,&one);
+            }
+        }
+        TRY(put(v,at,&x));
     }
     return CVM_OK;
+}
+
+static CvmError divide_wide(Cvm *v, CvmLegacyKind kind, CvmAddr a,
+                            CvmAddr div, CvmAddr quotient, CvmAddr remainder)
+{
+    CvmWord x[14], y[8], q[14], r[8];
+    int n, m;
+    m = kind == CVM_LEGACY_DIV_384 || kind == CVM_LEGACY_DIV_768 ? 3 : 2;
+    n = kind == CVM_LEGACY_DIV_768 ? 6 : m;
+    TRY(pack(v,a,n,0,x));
+    TRY(pack(v,div,m,kind == CVM_LEGACY_DIV_256_EXPANDED,y));
+    if (!cvm_divrem_n(q,r,x,2*n+2,y,2*m+2)) return CVM_ASSERT;
+    TRY(unpack(v,quotient,n,q));
+    return unpack(v,remainder,m,r);
+}
+
+/* Match uint256_sub including the Rust fallback for an oversized subtrahend.
+ * On underflow Rust first reduces b, then wraps at 256 bits if necessary. */
+static CvmError subtract_256(Cvm *v, CvmAddr a, CvmAddr b, CvmAddr res)
+{
+    CvmWord x[6], y[6], z[6], borrow;
+    int i;
+    TRY(pack(v,a,2,0,x));
+    TRY(pack(v,b,2,0,y));
+    for (i = 5; i >= 0 && x[i] == y[i]; --i) {}
+    if (i >= 0 && x[i] < y[i]) y[4] = y[5] = 0;
+    borrow = 0;
+    for (i = 0; i < 6; ++i) {
+        z[i] = x[i]-y[i]-borrow;
+        borrow = x[i] < y[i] || (borrow && x[i] == y[i]);
+    }
+    if (borrow) z[4] = z[5] = 0;
+    return unpack(v,res,2,z);
+}
+
+static CvmError sqrt_256(Cvm *v, CvmAddr n, CvmAddr root, int as_felt)
+{
+    Felt in[2], out[5];
+    CvmWord x[6];
+    TRY(pack(v,n,2,0,x));
+    if (x[4] || x[5]) return CVM_ASSERT; /* the root would need 129 bits */
+    memset(in,0,sizeof in);
+    memcpy(in[0].limb,x,2*sizeof *x);
+    memcpy(in[1].limb,x+2,2*sizeof *x);
+    if (!cvm_isqrt256(out,in)) return CVM_ASSERT;
+    out[0].limb[1] = out[1].limb[0];
+    TRY(put(v,root,out));
+    if (as_felt) return CVM_OK;
+    TRY(advance(&root,1));
+    memset(out,0,sizeof *out);
+    return put(v,root,out);
 }
 
 /* Cairo 0 RandomEcPoint is deterministic in the five input words. The
@@ -410,22 +526,40 @@ CvmError cvm_legacy_hint(Cvm *v, const CvmHint *h, CvmHost *host)
             (l.kind == CVM_PTR && l.as.p.seg != r.as.p.seg)) return CVM_OPERAND;
         return cvm_equal(&l,&r) ? CVM_ASSERT : CVM_OK;
     }
-    if (kind == CVM_LEGACY_ECDSA || kind == CVM_LEGACY_CARRY || kind == CVM_LEGACY_POINT) {
+    ap.seg = 1;
+    ap.off = v->r.ap;
+    switch (kind) {
+    case CVM_LEGACY_NN_256: case CVM_LEGACY_NN_384:
+        TRY(advance(&a,kind == CVM_LEGACY_NN_256 ? 1 : 2));
+        TRY(integer(v,a,&x));
+        return bit(v,ap,u128(&x) && !(x.limb[1] >> 63));
+    case CVM_LEGACY_SQRT_256: case CVM_LEGACY_SQRT_256_FELT:
+        TRY(resolve(v,h->args+1,&b));
+        return sqrt_256(v,a,b,kind == CVM_LEGACY_SQRT_256_FELT);
+    case CVM_LEGACY_CARRY_LOW: case CVM_LEGACY_CARRY_128:
+    case CVM_LEGACY_CARRY: case CVM_LEGACY_SUB_256: case CVM_LEGACY_ECDSA:
         TRY(resolve(v,h->args+1,&b));
         TRY(resolve(v,h->args+2,&c));
         if (kind == CVM_LEGACY_ECDSA) return signature(f,a,b,c);
+        if (kind == CVM_LEGACY_SUB_256) return subtract_256(v,a,b,c);
+        d = c;
+        if (kind == CVM_LEGACY_CARRY) TRY(resolve(v,h->args+3,&d));
+        return carry(v,kind,a,b,c,d);
+    case CVM_LEGACY_POINT:
+    case CVM_LEGACY_DIV_256: case CVM_LEGACY_DIV_256_EXPANDED:
+    case CVM_LEGACY_DIV_384: case CVM_LEGACY_DIV_768:
+        TRY(resolve(v,h->args+1,&b));
+        TRY(resolve(v,h->args+2,&c));
         TRY(resolve(v,h->args+3,&d));
         if (kind == CVM_LEGACY_POINT) return random_point(f,a,b,c,d);
-        return carry(v,a,b,c,d);
-    }
-    if (kind == CVM_LEGACY_POW_BIT) {
+        return divide_wide(v,kind,a,b,c,d);
+    case CVM_LEGACY_POW_BIT:
         /* Previous PowLocals.exp is the fifth member, locs.bit the first. */
-        if (a.off > ULONG_MAX-4) return CVM_ADDRESS;
-        a.off += 4;
+        TRY(advance(&a,4));
+        break;
+    default: break;
     }
     TRY(integer(v,a,&x));
-    ap.seg = 1;
-    ap.off = v->r.ap;
     switch (kind) {
     case CVM_LEGACY_MEMCPY: return enter(f,&x);
     case CVM_LEGACY_IS_ZERO: return cvm_zero(&x) ? CVM_OK : CVM_ASSERT;

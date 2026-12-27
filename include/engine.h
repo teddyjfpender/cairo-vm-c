@@ -128,7 +128,18 @@ typedef enum {
     CVM_LEGACY_GE_10,            /* n, write n >= 10 at ap */
     CVM_LEGACY_GE_2,             /* n, write n >= 2 at ap */
     CVM_LEGACY_PARITY,           /* scalar, write low bit at ap */
-    CVM_LEGACY_POW_BIT           /* prev_locs, locs */
+    CVM_LEGACY_POW_BIT,          /* prev_locs, locs */
+    CVM_LEGACY_CARRY_LOW,        /* a, b, carry_low */
+    CVM_LEGACY_CARRY_128,        /* a, b, carry */
+    CVM_LEGACY_SUB_256,          /* a, b, res */
+    CVM_LEGACY_SQRT_256,         /* n, root */
+    CVM_LEGACY_SQRT_256_FELT,    /* n, root */
+    CVM_LEGACY_NN_256,           /* a, write a.high < 2^127 at ap */
+    CVM_LEGACY_NN_384,           /* a, write a.d2 < 2^127 at ap */
+    CVM_LEGACY_DIV_256,          /* a, div, quotient, remainder */
+    CVM_LEGACY_DIV_256_EXPANDED, /* a, div, quotient, remainder */
+    CVM_LEGACY_DIV_384,          /* a, div, quotient, remainder */
+    CVM_LEGACY_DIV_768           /* a, div, quotient, remainder */
 } CvmLegacyKind;
 
 typedef struct {

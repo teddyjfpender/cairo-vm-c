@@ -48,6 +48,17 @@ fn kind(name: &str) -> Result<raw::CvmLegacyKind, String> {
         "GE_2" => raw::CVM_LEGACY_GE_2,
         "PARITY" => raw::CVM_LEGACY_PARITY,
         "POW_BIT" => raw::CVM_LEGACY_POW_BIT,
+        "CARRY_LOW" => raw::CVM_LEGACY_CARRY_LOW,
+        "CARRY_128" => raw::CVM_LEGACY_CARRY_128,
+        "SUB_256" => raw::CVM_LEGACY_SUB_256,
+        "SQRT_256" => raw::CVM_LEGACY_SQRT_256,
+        "SQRT_256_FELT" => raw::CVM_LEGACY_SQRT_256_FELT,
+        "NN_256" => raw::CVM_LEGACY_NN_256,
+        "NN_384" => raw::CVM_LEGACY_NN_384,
+        "DIV_256" => raw::CVM_LEGACY_DIV_256,
+        "DIV_256_EXPANDED" => raw::CVM_LEGACY_DIV_256_EXPANDED,
+        "DIV_384" => raw::CVM_LEGACY_DIV_384,
+        "DIV_768" => raw::CVM_LEGACY_DIV_768,
         _ => return Err(format!("unknown hint {name}")),
     })
 }

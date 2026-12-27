@@ -40,7 +40,7 @@ static void unpack(CvmWord *dst, const CvmWord *a, int n, int shift)
 static void divide(CvmWord *q, CvmWord *r, const CvmWord *a, int words,
                    const CvmWord *b, int count, int width)
 {
-    CvmWord u[25], v[13], top, d, t, carry;
+    CvmWord u[29], v[17], top, d, t, carry;
     int i, j, m, n, shift;
 
     m = 2*words - (a[words-1] <= LOW32);
@@ -79,15 +79,16 @@ static void divide(CvmWord *q, CvmWord *r, const CvmWord *a, int words,
     }
 }
 
-/* Euclidean division on little-endian integers. Hints have at most
- * 512/256 bits and modulo gates at most 768/384. */
+/* Euclidean division on little-endian integers. A legacy 768/384 hint
+ * packs full field elements at 128-bit intervals. Allow an extra 128
+ * bits for each operand before the guest enforces its range checks. */
 int cvm_divrem_n(CvmWord *q, CvmWord *r, const CvmWord *a, int words,
                  const CvmWord *b, int width)
 {
     CvmWord u;
     int i, j, n, shift;
 
-    if (words < 1 || words > 12 || width < 1 || width > 6) return 0;
+    if (words < 1 || words > 14 || width < 1 || width > 8) return 0;
     n = width;
     while (n && !b[n-1]) --n;
     if (!n) return 0;

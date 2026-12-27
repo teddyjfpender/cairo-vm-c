@@ -16,5 +16,8 @@
   "SPLIT_FELT": {
     "starkware.cairo.common.math.split_felt.MAX_HIGH": "10633823966279327296825105735305134080",
     "starkware.cairo.common.math.split_felt.MAX_LOW": "0"
+  },
+  "CARRY_LOW": {
+    "starkware.cairo.common.uint256.SHIFT": "340282366920938463463374607431768211456"
   }
 }
