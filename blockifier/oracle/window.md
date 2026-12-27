@@ -46,6 +46,31 @@ python3 -B blockifier/oracle/window.py "$ORACLE" "$bin/fees" "$bin/examples/wind
 python3 -B blockifier/legacy/replay.py "$ORACLE/fixtures/genesis.json.gz"
 ```
 
+## Comparing both Rust implementations
+
+Build each profile in its own target directory and keep each set of
+executables together. Set `PUBLIC` and `FORK` to their release directories.
+On Linux, select at least four available CPUs and run the following from
+the repository root.
+
+```sh
+taskset -c 3-6 python3 -B blockifier/oracle/acceptance.py \
+    "$ORACLE" "$PUBLIC" "$FORK" --trials 3 --target 10 > acceptance.json
+```
+
+[The benchmark](acceptance.py) starts a new process for every authenticated
+window. It alternates the order of the two builds and uses one CPU for both
+serial executors or the same four CPUs for both parallel executors. Each
+serial traversal checks migration, each parallel traversal audits the reads.
+The separate 128-payment job uses seven rounds. Every summary divides the
+Rust median by the C median. The report retains inputs for that calculation,
+the per-run read differences, executable digests and the CPU selection.
+The runner rejects partial windows, mixed worker counts, capture jobs
+and repeated-block timings. A completed report with any ratio at or below
+the requested threshold exits with status 1. Failed comparisons abort
+without emitting a score. This measures execution through finalization on
+in-memory readers. It cannot certify a rate for persistent block production.
+
 ## What crosses the boundary
 
 1. The verifier checks pinned archive digests, parent Patricia openings,
