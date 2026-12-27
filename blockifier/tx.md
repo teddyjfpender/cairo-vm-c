@@ -67,7 +67,7 @@ mainnet height boundary.
 
 ### Measurements
 
-Compared with `a29275e` on Linux x86-64, using VM `5b2aa72` for both builds
+Compared with `d1b97ad` on Linux x86-64, using VM `5b2aa72` for both builds
 and GCC with `-O3 -march=native -DCVM_USE_INT128`. A local diagnostic
 counted calls to `bf_poseidon` and `cvm_engine_pedersen` with linker wrappers
 and checked each transaction hash against the archived receipt. Counts cover
