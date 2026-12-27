@@ -413,7 +413,22 @@ static void bad_requests(void)
     w.classes[0] = theirs;
     w.call.rules = NULL;
     assert(refused(&w,CVM_WHY_RULES));
+    /* Same request and table addresses across valid and invalid edits.
+     * A cache hit must imply exact equality, down to the last row. */
+    mine = starknet_0_14_4;
+    memcpy(prices,mine.syscalls,sizeof prices);
+    mine.syscalls = prices;
     w.call.rules = &mine;
+    assert(run(&w,0,num(LEAF)) == CVM_RETURNED);
+    assert(run(&w,0,num(LEAF)) == CVM_RETURNED);
+    for (i = 0; i < CVM_SYS_COUNT; ++i) {
+        CvmWord saved = prices[i].base;
+        prices[i].base = 0;
+        assert(refused(&w,CVM_WHY_RULES));
+        assert(!strcmp(w.r.failure.field,"rules.syscalls[].base"));
+        prices[i].base = saved;
+    }
+    assert(run(&w,0,num(LEAF)) == CVM_RETURNED);
     for (i = 0; i < 9; ++i) {
         mine = starknet_0_14_4;
         memcpy(prices,mine.syscalls,sizeof prices);
