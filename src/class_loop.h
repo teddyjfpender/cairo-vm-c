@@ -137,9 +137,10 @@ static CvmError run_class(Cvm *v, const CvmHints *h, CvmHost *host,
         ap = v->r.ap;
         fp = v->r.fp;
         /* OP_HINT has already resolved to a base kind. Keep append
-         * groups out of the control-transfer switch. A failed first
-         * guard still permits inverse deduction in cvm_equation. */
-        if (op >= OP_AP) { /* CGuards.resolved */
+         * groups out of the control-transfer switch. OP_REPEAT is
+         * above this family and has its own bounded copy path below.
+         * A failed first guard still permits inverse deduction. */
+        if (op >= OP_AP && op <= OP_ARITH) { /* CGuards.resolved */
             if (ap < s->used || ap >= s->cap || !cvm_frame_ready(s,fp)) goto equation;
             /* Copies need [fp-1]. Requiring it for the whole group
              * also bounds both register bases by the stack capacity.

@@ -377,6 +377,63 @@ static void collect(unsigned words[LANES][8], const Batch *s)
 #endif
 }
 
+#if LANES == 16
+/* On short batches, keep four independent 4-word rows in each register.
+ * Two permutes select the message words for the two halves of four
+ * simultaneous column (or diagonal) mixes. b stays in its original
+ * order, as it does in the single-message ROWS kernel. */
+#define SELECT(lo,hi,i,j,k,l,p,q,r,s) \
+    SHUFFLE(lo,hi,i,j,k,l,16+i,16+j,16+k,16+l,p,q,r,s,16+p,16+q,16+r,16+s)
+#define MIX(i,j,k,l,p,q,r,s) \
+    t = SELECT(m0,m1,i,j,k,l,p,q,r,s); \
+    u = SELECT(m2,m3,i,j,k,l,p,q,r,s); \
+    G(a,b,c,d,SHUFFLE(t,u,0,1,2,3,4,5,6,7,16,17,18,19,20,21,22,23), \
+              SHUFFLE(t,u,8,9,10,11,12,13,14,15,24,25,26,27,28,29,30,31))
+#define TURN(x,i,j,k,l) \
+    x = SHUFFLE(x,x,i,j,k,l,4+i,4+j,4+k,4+l,8+i,8+j,8+k,8+l,12+i,12+j,12+k,12+l)
+#define FOUR(i,j,k,l,m,n,o,p,q,r,s,t0,u0,v,w,x) \
+    MIX(i,k,m,o,j,l,n,p) \
+    TURN(a,3,0,1,2); TURN(c,1,2,3,0); TURN(d,2,3,0,1); \
+    MIX(w,q,s,u0,x,r,t0,v) \
+    TURN(a,1,2,3,0); TURN(c,3,0,1,2); TURN(d,2,3,0,1);
+
+/* Precondition: 2 <= active <= 4 and ends are all-ones or zero. */
+static void compress_four(unsigned h[][8], unsigned msg[][16],
+                          const unsigned *counts, const unsigned *ends, int active)
+{
+    Lanes a, b, c, d, first, second, m0, m1, m2, m3, t, u;
+    int i, lane;
+
+    /* Inactive rows duplicate a live row. Only active results escape. */
+    for (i = 0; i < 4; ++i) {
+        lane = i < active ? i : 0;
+        memcpy((unsigned char *)&first+16*i,h[lane],16);
+        memcpy((unsigned char *)&second+16*i,h[lane]+4,16);
+        memcpy((unsigned char *)&c+16*i,iv,16);
+        memcpy((unsigned char *)&d+16*i,iv+4,16);
+        d[4*i] ^= counts[lane];
+        d[4*i+2] ^= ends[lane];
+    }
+    a = first;
+    b = second;
+    memcpy(&m0,msg[0],64);
+    memcpy(&m1,msg[1],64);
+    memcpy(&m2,msg[active > 2 ? 2 : 0],64);
+    memcpy(&m3,msg[active > 3 ? 3 : 0],64);
+    ROUNDS(FOUR)
+    first ^= a ^ c;
+    second ^= b ^ d;
+    for (i = 0; i < active; ++i) {
+        memcpy(h[i],(unsigned char *)&first+16*i,16);
+        memcpy(h[i]+4,(unsigned char *)&second+16*i,16);
+    }
+}
+#undef FOUR
+#undef TURN
+#undef MIX
+#undef SELECT
+#endif
+
 /* Keep the full-batch loop constant-sized even with the partial tail
  * call below. Otherwise Clang emits range checks on every pair. */
 static __inline__ __attribute__((always_inline))
@@ -403,6 +460,16 @@ void pairs(Felt *out, const Felt (*in)[2], int active)
         for (; n < 8; ++n) unit[n] = 0;
         split(words[i],unit);
     }
+#if LANES == 16
+    if (active <= 4) {
+        unsigned last[4] = {~0U,~0U,~0U,~0U};
+
+        for (i = 0; i < active; ++i) begin(sums[i]);
+        compress_four(sums,words,counts,last,active);
+        for (i = 0; i < active; ++i) digest(out+i,sums[i]);
+        return;
+    }
+#endif
     for (; i < LANES; ++i) {
         counts[i] = 0;
         memset(words[i],0,sizeof words[i]);
@@ -431,6 +498,12 @@ void cvm_blake_blocks(CvmBlakeBlocks *blocks, int active)
                                blocks->count[i],blocks->final[i] != 0);
         return;
     }
+#if LANES == 16
+    if (active <= 4) {
+        compress_four(blocks->h,blocks->m,blocks->count,blocks->final,active);
+        return;
+    }
+#endif
     for (i = active; i < LANES; ++i) {
         memset(blocks->m[i],0,sizeof blocks->m[i]);
         memset(blocks->h[i],0,sizeof blocks->h[i]);
@@ -451,8 +524,47 @@ void cvm_blake_blocks(CvmBlakeBlocks *blocks, int active)
 }
 #endif
 
-/* Refill a lane as soon as its message ends. Finish the last few messages
- * alone when too few lanes remain to pay for a full batch. */
+#if LANES == 16
+/* Finish a short set of streams. Keep the live messages in a dense
+ * prefix by moving a surviving last entry over each finished one.
+ * Visit high indices first so a moved stream cannot finish twice. */
+static void finish_streams(Felt *out, Stream *lane, size_t *owner,
+                           unsigned sums[][8], int active)
+{
+    unsigned words[4][16], counts[4], ends[4];
+    int i, last;
+
+    while (active >= 2) {
+        for (i = 0; i < active; ++i) {
+            ends[i] = block(lane+i,words[i]) ? ~0U : 0;
+            counts[i] = lane[i].count;
+        }
+        compress_four(sums,words,counts,ends,active);
+        for (i = active-1; i >= 0; --i) if (ends[i]) {
+            digest(out+owner[i],sums[i]);
+            --active;
+            if (i != active) {
+                owner[i] = owner[active];
+                memcpy(lane+i,lane+active,sizeof *lane);
+                memcpy(sums[i],sums[active],sizeof sums[i]);
+            }
+        }
+    }
+    if (active) {
+        do {
+            last = block(lane,words[0]);
+            cvm_blake_compress(sums[0],sums[0],words[0],lane[0].count,last);
+        } while (!last);
+        digest(out+owner[0],sums[0]);
+    }
+}
+#define STREAM_MIN 5
+#else
+#define STREAM_MIN CVM_BLAKE_MIN
+#endif
+
+/* Refill a lane as soon as its message ends. Switch to shorter groups
+ * or scalar compression once too few messages remain for a full batch. */
 static size_t streams(Felt *out, const CvmMessage *in, size_t n)
 {
     const Lanes none = {0};
@@ -460,7 +572,10 @@ static size_t streams(Felt *out, const CvmMessage *in, size_t n)
     Stream lane[LANES];
     Lanes fresh;
     size_t owner[LANES], next;
-    unsigned words[LANES][16], counts[LANES], ends[LANES], sums[LANES][8], h[8], m[16];
+    unsigned words[LANES][16], counts[LANES], ends[LANES], sums[LANES][8], h[8];
+#if LANES != 16
+    unsigned m[16];
+#endif
     int i, last, active;
 
     active = n < LANES ? (int)n : LANES;
@@ -468,6 +583,13 @@ static size_t streams(Felt *out, const CvmMessage *in, size_t n)
         owner[i] = (size_t)i;
         open_stream(lane+i,in[i].data,in[i].count);
     }
+#if LANES == 16
+    if (active < STREAM_MIN) {
+        for (i = 0; i < active; ++i) begin(sums[i]);
+        finish_streams(out,lane,owner,sums,active);
+        return n;
+    }
+#endif
     next = (size_t)active;
     /* owner == n is an idle lane. Its ignored input remains initialized
      * even when fewer than LANES messages were supplied. */
@@ -506,7 +628,22 @@ static size_t streams(Felt *out, const CvmMessage *in, size_t n)
             open_stream(lane+i,in[next].data,in[next].count);
             ++next;
         }
-    } while (active >= CVM_BLAKE_MIN);
+    } while (active >= STREAM_MIN);
+#if LANES == 16
+    /* Unfinished entries can be anywhere in the last full group.
+     * A just-refilled lane starts with the initial chaining state. */
+    active = 0;
+    for (i = 0; i < LANES; ++i) if (owner[i] < n) {
+        if (active != i) {
+            owner[active] = owner[i];
+            memcpy(lane+active,lane+i,sizeof *lane);
+            memcpy(sums[active],sums[i],sizeof sums[i]);
+        }
+        if (ends[i]) begin(sums[active]);
+        ++active;
+    }
+    finish_streams(out,lane,owner,sums,active);
+#else
     for (i = 0; i < LANES; ++i) if (owner[i] < n) {
         /* A lane refilled in the final pass has not started. */
         memcpy(h,sums[i],sizeof h);
@@ -517,6 +654,7 @@ static size_t streams(Felt *out, const CvmMessage *in, size_t n)
         } while (!last);
         digest(out+owner[i],h);
     }
+#endif
     return n;
 }
 #endif

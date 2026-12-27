@@ -79,33 +79,33 @@ CvmError cvm_count_steps(Frame *f)
 }
 
 /* Bind the machine to the class. If that fails, the machine is still empty and
- * has the class of an earlier call, which may be gone: do not look at it.
- * Only the slots of builtins change their size from call to call: reserve_caps
- * fixes the stack and the rest, and cvm_clear widens what a call has narrowed.
- * If all of them fit already, only the class is new. The code always leaves one
- * cell of its segment free, also that of a class that is gone. */
+ * has the class of an earlier call, which may be gone: do not look at it. */
 static CvmError bind(Frame *f, const CvmClass *image, const CvmEntry *e)
 {
-    const CvmProgram *p;
     CvmWorker *w;
     Segment *s;
     size_t i, plain;
     int changed;
     w = f->w;
-    p = image->program;
-    s = f->vm->segments;
     plain = e->count+2;
     if (w->calls[f->call].count > w->limits.cells) return cvm_over(w,"limits.cells");
+    /* reserve_caps fixes the stack and plain tail. cvm_clear restores
+     * narrowed plain segments, so only builtin positions can differ.
+     * Only compare lengths here. The old program may have been freed. */
+    s = f->vm->segments;
     changed = s[0].cap-s[0].used != 1;
-    w->caps[0] = p->count+1;
+    w->caps[0] = image->program->count+1;
     for (i = 2; i < CVM_CONTRACT_BUILTINS+2; ++i) {
         w->caps[i] = i < plain ? w->limits.builtin_cells : w->limits.cells;
         changed |= s[i].cap != w->caps[i];
     }
-    if (changed) return cvm_shape(f->vm,p,w->caps) ? cvm_over(w,NULL) : CVM_OK;
-    s[0].cap = w->caps[0];
-    s[0].used = p->count;
-    f->vm->program = p;
+    if (changed) {
+        if (cvm_shape(f->vm,image->program,w->caps)) return cvm_over(w,NULL);
+    } else {
+        s[0].cap = w->caps[0];
+        s[0].used = image->program->count;
+        f->vm->program = image->program;
+    }
     return CVM_OK;
 }
 
