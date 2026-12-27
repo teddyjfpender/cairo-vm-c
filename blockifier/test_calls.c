@@ -512,6 +512,7 @@ static void step_limits(World *w)
     BfVmUsage os;
     Tx t;
     unsigned long left, spent;
+    int i;
     e = fresh(w,NULL);
     begin(&t,"steps",OLD_SENDER,OLD);
     line(&t,LISTS,2,0,4000,0);
@@ -531,6 +532,29 @@ static void step_limits(World *w)
     t.in.tx.bounds.l2 = 90000000;
     CHECK(bf_execute(e,&t.in,BF_CANDIDATE,&r) == BF_INCLUDED);
     bf_destroy(e);
+
+    /* Older transactions pay with L1 gas only, and one unit buys 400 steps. */
+    for (i = 0; i < 2; ++i) {
+        e = fresh(w,NULL);
+        begin(&t,i ? "steps by the maximal fee" : "steps by the L1 bound",OLD_SENDER,OLD);
+        line(&t,LISTS,2,0,4000,0);
+        line(&t,LISTS,2,0,4000,0);
+        line(&t,LISTS,2,0,4000,0);
+        finish(&t);
+        t.in.tx.bounds.l1 = i ? 0 : 200;
+        t.in.tx.bounds.l2 = t.in.tx.bounds.data = 0;
+        t.in.tx.l1_only = !i;
+        t.in.tx.max_prices.l2 = t.in.tx.max_prices.data = num(0);
+        if (i) {
+            t.in.tx.version = 1;
+            t.in.tx.max_fee = num(200);
+            t.in.tx.max_prices.l1 = num(0);
+        }
+        CHECK(bf_execute(e,&t.in,BF_REPLAY,&r) == BF_REVERTED);
+        CHECK(!bf_fee_os(&r.usage,0,&os));
+        CHECK(r.usage.reverted_steps == 200*400-r.usage.vm.steps-os.steps);
+        bf_destroy(e);
+    }
 }
 
 static void nested(Tx *t, size_t calls)

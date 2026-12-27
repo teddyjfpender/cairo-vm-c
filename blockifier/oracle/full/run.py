@@ -14,7 +14,9 @@ import tempfile
 
 
 HERE = Path(__file__).resolve().parent
-ROOT = HERE.parents[2]
+ROOT = HERE.parents[1]
+sys.path.insert(0, str(ROOT))
+from casm import Library, Ptr, Word, crypto  # noqa: E402
 SECTIONS = ("diff", "compressed", "os_reads")
 WEIGHTS = ("l1_gas", "message_segment_length", "n_events", "state_diff_size",
            "sierra_gas", "n_txs", "proving_gas", "receipt_l2_gas")
@@ -29,34 +31,22 @@ def build(out):
     cc = shlex.split(os.getenv("CC", "cc"))
     flags = shlex.split(os.getenv("CFLAGS", "-O3"))
     subprocess.run([*cc, *flags, "-std=c89", "-pedantic-errors", "-Wall", "-Wextra",
-                    "-Werror", "-UNDEBUG", "-Iinclude", "-Iblockifier", "-shared", "-fPIC",
-                    HERE / "driver.c", "build/libblockifier.a", "build/libcvm.a",
-                    "-lcrypto", "-o", out], cwd=ROOT, check=True)
+                    "-Werror", "-UNDEBUG", "-Ibuild/cvm/include/cairo-vm-c", "-I.", "-shared", "-fPIC",
+                    *crypto("--cflags"),
+                    HERE / "driver.c", "build/libblockifier.a", "build/cvm/lib/libcvm.a",
+                    *crypto("--libs"), "-o", out], cwd=ROOT, check=True)
 
 
 def child(driver, account, token, count, rounds, *metadata):
-    sys.path.insert(0, str(ROOT / "tests"))
-    from metered import Ptr, Word, create, destroy, image, release
-
     costs = [int(x) for x in metadata]
     if len(costs) != 6 or any(Word(x).value != x for x in costs):
         raise ValueError("invalid class metadata")
-    lib = c.CDLL(driver)
-    run = lib.bf_full
-    run.argtypes = [Ptr, Ptr, Ptr, c.POINTER(Word), Word, Word]
-    run.restype = c.c_int
-    engine = Ptr()
-    if create(1, 1, c.byref(engine)):
-        raise RuntimeError("engine allocation")
-    images = []
-    try:
-        for path in (account, token):
-            images.append(image(engine, json.loads(Path(path).read_bytes())))
-        return run(engine, *images, (Word * 6)(*costs), int(count), int(rounds))
-    finally:
-        for cls in images:
-            release(cls)
-        destroy(engine)
+    with Library(driver) as vm:
+        run = vm.lib.bf_full
+        run.argtypes = [Ptr, Ptr, Ptr, c.POINTER(Word), Word, Word]
+        run.restype = c.c_int
+        images = [vm.image(json.loads(Path(path).read_bytes())) for path in (account, token)]
+        return run(vm.engine, *images, (Word * 6)(*costs), int(count), int(rounds))
 
 
 def sample(command, count, rounds):
@@ -185,7 +175,7 @@ def main():
             "token_sha256": digest(args.token), "oracle_sha256": digest(args.oracle),
             "driver_sha256": digest(driver),
             "c_sha256": digest(ROOT / "build/libblockifier.a"),
-            "vm_sha256": digest(ROOT / "build/libcvm.a"),
+            "vm_sha256": digest(ROOT / "build/cvm/lib/libcvm.a"),
             "checked_class_cost": args.check_class_cost,
             "undeployed": args.undeployed,
             "cases": [compare(args, driver, n, classes) for n in args.counts],

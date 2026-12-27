@@ -1,0 +1,59 @@
+//! Compiles the C files of the executor. cairo-vm-c compiles and links itself, so
+//! this needs only its headers: CAIRO_VM_C is its checkout when this folder is not
+//! inside one. OpenSSL comes from pkg-config, or from the usual places.
+use std::{env, path::PathBuf, process::Command};
+
+const FILES: [&str; 9] = [
+    "bouncer",
+    "call",
+    "candidate",
+    "crypto",
+    "execute",
+    "fee",
+    "permute",
+    "state",
+    "tx",
+];
+
+fn pkg_config(option: &str) -> Vec<String> {
+    let out = Command::new("pkg-config")
+        .args([option, "libcrypto"])
+        .output();
+    match out {
+        Ok(out) if out.status.success() => String::from_utf8_lossy(&out.stdout)
+            .split_whitespace()
+            .map(|flag| flag[2..].to_string())
+            .collect(),
+        _ => Vec::new(),
+    }
+}
+
+fn main() {
+    let here = PathBuf::from(env::var_os("CARGO_MANIFEST_DIR").unwrap());
+    let own = here.join("..");
+    println!("cargo:rerun-if-env-changed=CAIRO_VM_C");
+    println!("cargo:rerun-if-env-changed=PKG_CONFIG_PATH");
+    let vm = env::var_os("CAIRO_VM_C").map_or(here.join("../.."), PathBuf::from);
+    let mut build = cc::Build::new();
+    for name in FILES {
+        build.file(own.join(name).with_extension("c"));
+    }
+    for entry in own.read_dir().unwrap() {
+        let path = entry.unwrap().path();
+        if path.extension().is_some_and(|x| x == "c" || x == "h") {
+            println!("cargo:rerun-if-changed={}", path.display());
+        }
+    }
+    build
+        .include(&own)
+        .include(vm.join("include"))
+        .includes(pkg_config("--cflags-only-I"))
+        .std("c89")
+        .opt_level(3)
+        .warnings(false)
+        .compile("blockifier");
+    for path in pkg_config("--libs-only-L") {
+        println!("cargo:rustc-link-search=native={path}");
+    }
+    println!("cargo:rustc-link-lib=crypto");
+}

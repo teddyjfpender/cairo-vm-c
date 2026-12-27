@@ -5,6 +5,7 @@ CVM ?= ..
 CC ?= cc
 AR ?= ar
 CFLAGS ?= -O3
+PYTHON ?= python3 -B
 WARN = -std=c89 -pedantic-errors -Wall -Wextra -Werror -Wcast-qual
 CRYPTO_CFLAGS ?= $(patsubst -I%,-isystem %,$(shell pkg-config --cflags libcrypto 2>/dev/null))
 CRYPTO_LIBS ?= $(shell pkg-config --libs libcrypto 2>/dev/null || echo -lcrypto)
@@ -15,7 +16,9 @@ OBJ = $(SRC:%=build/%.o)
 HDR = $(wildcard *.h)
 TESTS = $(addprefix build/test-,state tx fee crypto bouncer execute invalid calls)
 LIBS = build/libblockifier.a build/cvm/lib/libcvm.a $(CRYPTO_LIBS)
-.PHONY: all clean check mutations FORCE
+# For the scripts that compile a driver.
+TOOLS = CC="$(CC)" CFLAGS="$(CFLAGS)" CRYPTO_CFLAGS="$(CRYPTO_CFLAGS)" CRYPTO_LIBS="$(CRYPTO_LIBS)"
+.PHONY: all clean check sanitize compare mutations FORCE
 all: build/libblockifier.a build/libblockifier.so
 
 # Install cairo-vm-c next to the objects. Copy only what changed, so that nothing
@@ -37,19 +40,30 @@ build/libblockifier.so: $(OBJ)
 	$(CC) $(CFLAGS) -shared $^ build/cvm/lib/libcvm.a $(CRYPTO_LIBS) -o $@
 # Play is a contract whose arguments are a script. It makes any tree of calls.
 build/%.class: fixtures/%.casm.json.gz casm.py build/libblockifier.so
-	python3 -B casm.py $< > $@.tmp && mv $@.tmp $@
+	$(PYTHON) casm.py $< > $@.tmp && mv $@.tmp $@
 build/test-calls: test_calls.c read_class.c read_class.h build/play.class build/account.class build/libblockifier.a
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARN) test_calls.c read_class.c $(LIBS) -o $@
 build/test-%: test_%.c build/libblockifier.a $(HDR)
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARN) $< $(LIBS) -o $@
+# The C half of the comparison in oracle/.
+build/bf-oracle.so: oracle/driver.c build/libblockifier.a $(HDR)
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARN) -UNDEBUG -shared -fPIC $< $(LIBS) -o $@
 # Only the promised part of cairo-vm-c, and the tests.
 check: all $(TESTS)
-	python3 -B check_public.py
-	python3 -B poseidon_keys.py --check
+	$(PYTHON) check_public.py
+	$(PYTHON) poseidon_keys.py --check
 	@set -e; for t in $(TESTS); do echo "$$t"; ./$$t; done
-	CC="$(CC)" CRYPTO_CFLAGS="$(CRYPTO_CFLAGS)" CRYPTO_LIBS="$(CRYPTO_LIBS)" python3 -B signed/run.py --built
+	$(TOOLS) $(PYTHON) signed/run.py --built
 # Do the tests notice a mistake? This plants some.
 mutations: check
-	CC="$(CC)" SRC="$(SRC)" CRYPTO_CFLAGS="$(CRYPTO_CFLAGS)" CRYPTO_LIBS="$(CRYPTO_LIBS)" python3 -B mutations.py
+	$(TOOLS) SRC="$(SRC)" $(PYTHON) mutations.py
+# With GCC on Linux. Python itself has no sanitizer, so it loads the runtime first.
+SANFLAGS = -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer
+SANPYTHON = env ASAN_OPTIONS=detect_leaks=0 LD_PRELOAD=$(shell gcc -print-file-name=libasan.so) python3 -B
+sanitize:
+	$(MAKE) check CC=gcc CFLAGS="$(SANFLAGS)" PYTHON="$(SANPYTHON)"
+# The same transactions on the published Rust Blockifier. This builds it with cargo.
+compare: all
+	$(TOOLS) $(PYTHON) oracle/public.py
 clean:
 	rm -rf build

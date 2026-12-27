@@ -7,6 +7,9 @@ result is less consistent. This exercise compares two single-threaded
 executors on an in-memory parent. A node replacement decision also needs
 real block replay and the downstream commitment and OS checks.
 
+These numbers are of the executor before it moved to interface 2 of cairo-vm-c. They
+have not been taken again since.
+
 ## What was measured
 
 The reference was the tuned Blockifier crate and its patched Cairo VM
@@ -101,7 +104,7 @@ account. Their ratios should not be applied to signature-heavy traffic.
   directory containing the release binaries.
 
 ```sh
-o=blockifier/oracle
+o=oracle
 for n in 10 20; do
     python3 -B "$o/signed_candidate.py" "$BIN/bridge" --use-rust-costs \
         --cpu 6 --counts 4 32 128 --rounds "$n"

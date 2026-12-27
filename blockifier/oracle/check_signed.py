@@ -9,8 +9,8 @@ import sys
 import tempfile
 
 
-ROOT = Path(__file__).resolve().parents[2]
-SIGNED = ROOT / "blockifier" / "signed"
+ROOT = Path(__file__).resolve().parents[1]
+SIGNED = ROOT / "signed"
 
 
 def trace(*args):

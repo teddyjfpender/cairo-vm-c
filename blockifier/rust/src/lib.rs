@@ -1,7 +1,14 @@
 //! Sequential V3 candidate execution against a borrowed parent snapshot.
 //! The candidate owns all outputs. A reader fault, rejected payload or
 //! exhausted block drops every staged receipt and write.
-use crate::{Class, Engine, Entry, Felt};
+#[cfg(feature = "casm")]
+pub mod casm;
+mod class;
+
+pub use cairo_vm_c::{Builtin, ClassError, Entry, Felt, Kind as EntryKind};
+pub use class::{Class, Engine};
+
+use cairo_vm_c::raw;
 use std::{
     ffi::c_void,
     mem::size_of,
@@ -62,8 +69,6 @@ pub struct Transaction<'a> {
     pub fee_da: u64,
     pub bounds: Gas,
     pub prices: Prices,
-    /// Optional strict per-frame witness tape. Empty samples on demand.
-    pub points: &'a [[Felt; 2]],
 }
 
 #[repr(C)]
@@ -95,8 +100,6 @@ struct Input {
     l1_only: u64,
     bounds: Gas,
     prices: Prices,
-    points: *const Felt,
-    pairs: usize,
 }
 
 impl From<&Transaction<'_>> for Input {
@@ -133,8 +136,6 @@ impl From<&Transaction<'_>> for Input {
             l1_only: 0,
             bounds: t.bounds,
             prices: t.prices,
-            points: t.points.as_ptr().cast(),
-            pairs: t.points.len(),
         }
     }
 }
@@ -156,6 +157,7 @@ pub fn casm_resources(
 ) -> Option<(Resources, Resources)> {
     let mut hash = Resources::default();
     let mut migration = Resources::default();
+    let entries = class::entries(entries).ok()?;
     // SAFETY: The immutable input slices have their C layouts. Both outputs
     // are distinct writable Resources, and the estimator retains no pointers.
     let ok = unsafe {
@@ -423,7 +425,7 @@ struct Host {
     context: Context,
 }
 const _: () = {
-    assert!(size_of::<Input>() == 528 && size_of::<Block>() == 344 && size_of::<Config>() == 176);
+    assert!(size_of::<Input>() == 512 && size_of::<Block>() == 344 && size_of::<Config>() == 176);
     assert!(size_of::<RawClass>() == 352 && size_of::<RawReceipt>() == 600);
     assert!(
         size_of::<RawEvent>() == 72 && size_of::<RawMessage>() == 88 && size_of::<RawCall>() == 200
@@ -434,7 +436,7 @@ extern "C" {
     fn bf_casm_resources(
         words: *const Felt,
         count: usize,
-        entries: *const Entry,
+        entries: *const raw::CvmEntry,
         nentries: usize,
         segments: *const usize,
         nsegments: usize,
@@ -443,7 +445,7 @@ extern "C" {
     ) -> i32;
     fn bf_bouncer_defaults(config: *mut Config);
     fn bf_run_candidate(
-        engine: *const c_void,
+        engine: *const raw::CvmEngine,
         host: *const Host,
         block: *const Block,
         old: *const Felt,
@@ -506,7 +508,7 @@ unsafe extern "C" fn resolve(ctx: Context, hash: *const Felt, out: *mut RawClass
             let c = s.parent.resolve(*hash)?;
             let (v2, migration) = c.migration.unwrap_or_default();
             *out = RawClass {
-                image: c.class.raw,
+                image: c.class.pointer().cast(),
                 compiled_hash: c.compiled_hash,
                 bytes: c.code_bytes,
                 sierra: c.sierra.into(),
@@ -545,7 +547,7 @@ unsafe extern "C" fn visit<const K: usize>(
     }
 }
 
-unsafe fn slice<'a, T>(_: &'a RawReceipt, p: *const T, n: usize) -> &'a [T] {
+unsafe fn slice<T>(_: &RawReceipt, p: *const T, n: usize) -> &[T] {
     if n == 0 {
         return &[];
     }
@@ -647,7 +649,7 @@ pub fn run<'a>(
     // callbacks, context and summary outlive this synchronous C invocation.
     let rc = unsafe {
         bf_run_candidate(
-            engine.0,
+            engine.pointer(),
             &host,
             block,
             old.as_ref().map_or(ptr::null(), ptr::from_ref),
@@ -683,7 +685,6 @@ pub fn run<'a>(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{Entry, Kind as EntryKind};
 
     struct Snapshot<'a> {
         class: &'a Class<'a>,
@@ -718,14 +719,11 @@ mod tests {
 
     #[test]
     fn finalized_candidate_and_rejected_suffix() {
-        extern "C" {
-            fn bf_selector(x: *mut Felt, name: *const std::ffi::c_char) -> i32;
-        }
-        let engine = Engine::new(true).unwrap();
+        let engine = Engine::new().unwrap();
         // Echo the calldata as return data. A single VALID word passes
         // validation. This tests ownership across subsequent worker resets.
         let code = [
-            0x480a7ffa7fff8000,
+            0x480a7ffa7fff8000_u64,
             0x480a7ffb7fff8000,
             0x480680017fff8000,
             0,
@@ -734,11 +732,11 @@ mod tests {
             0x208b7fff7fff7ffe,
         ]
         .map(Felt::from);
-        let entries = ["__validate__", "__execute__", "transfer"].map(|name| {
-            let mut selector = Felt::default();
-            let c = std::ffi::CString::new(name).unwrap();
-            assert_eq!(unsafe { bf_selector(&mut selector, c.as_ptr()) }, 1);
-            Entry::new(EntryKind::External, selector, 0, &[]).unwrap()
+        let entries = ["__validate__", "__execute__", "transfer"].map(|name| Entry {
+            kind: EntryKind::External,
+            selector: Felt::selector(name),
+            pc: 0,
+            builtins: Vec::new(),
         });
         let class = engine.compile(&code, &[], &entries).unwrap();
         let mut parent = Snapshot {

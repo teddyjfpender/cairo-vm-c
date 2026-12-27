@@ -8,12 +8,12 @@ use blockifier::{
     context::{BlockContext, ChainInfo, FeeTokenAddresses},
     execution::contract_class::{CompiledClassV1, RunnableCompiledClass},
     state::{cached_state::CachedState, state_api::StateReader},
-    test_utils::dict_state_reader::DictStateReader,
     transaction::{
         account_transaction::AccountTransaction, objects::TransactionExecutionInfo,
         transactions::ExecutableTransaction,
     },
 };
+use oracle::DictStateReader;
 use starknet_api::{
     abi::abi_utils::{get_fee_token_var_address, selector_from_name},
     block::{BlockInfo, BlockNumber, BlockTimestamp, GasPrice, GasPrices, StarknetVersion},

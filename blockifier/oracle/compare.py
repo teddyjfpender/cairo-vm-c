@@ -11,7 +11,7 @@ import subprocess
 import sys
 import tempfile
 
-ROOT = Path(__file__).resolve().parents[2]
+ROOT = Path(__file__).resolve().parents[1]
 
 
 def digest(path):
@@ -41,10 +41,10 @@ def sample(command, count, rounds, signed):
 
 def compare(args, count):
     samples = {"c": [], "rust": []}
-    programs = {"c": [sys.executable, "-B", ROOT / "blockifier/oracle/run.py"],
+    programs = {"c": [sys.executable, "-B", ROOT / "oracle/run.py"],
                 "rust": [args.oracle]}
     if args.signed:
-        folder = ROOT / "blockifier/signed"
+        folder = ROOT / "signed"
         programs = {"c": [sys.executable, "-B", folder / "run.py", "--built",
                           "--json", "--rounds", str(args.rounds)],
                     "rust": [args.oracle, "--signed", args.account, args.token,
@@ -100,7 +100,7 @@ def main():
         with tempfile.TemporaryDirectory() as directory:
             for name in ("account", "token"):
                 path = Path(directory) / (name + ".casm.json")
-                data = ROOT / "blockifier/signed" / (path.name + ".gz")
+                data = ROOT / "signed" / (path.name + ".gz")
                 path.write_bytes(gzip.decompress(data.read_bytes()))
                 setattr(args, name, path)
             report(args)
@@ -117,7 +117,7 @@ def report(args):
         "batches": args.batches, "account_sha256": digest(args.account),
         "token_sha256": digest(args.token), "oracle_sha256": digest(args.oracle),
         "c_sha256": digest(ROOT / ("build/libblockifier.a" if args.signed else "build/bf-oracle.so")),
-        "vm_sha256": digest(ROOT / "build/libcvm.a"),
+        "vm_sha256": digest(ROOT / "build/cvm/lib/libcvm.a"),
         "cases": [compare(args, n) for n in args.counts],
     }, indent=2))
 

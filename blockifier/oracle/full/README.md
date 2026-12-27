@@ -7,15 +7,15 @@ hash one at height 9990, and blob DA. Every fourth transfer reverts after
 validation. The sender still pays the fee. The optional `--undeployed`
 case changes those transfers to target an address with no code.
 
-From the repository root, set `SEQUENCER` to the public checkout pinned
+In the folder `blockifier/`, set `SEQUENCER` to the public checkout pinned
 in [the oracle instructions](../README.md). Use Cairo 2.19.0 for the dummy
 account and the bundled Cairo 1 ERC20 from that checkout.
 
 ```sh
 export CFLAGS="-O3 -march=native -DCVM_USE_INT128"
 export RUSTFLAGS="-Ctarget-cpu=native" CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16
-make all blockifier
-python3 -B blockifier/oracle/build.py --full "$SEQUENCER"
+make all
+python3 -B oracle/build.py --full "$SEQUENCER"
 
 fixtures="$SEQUENCER/crates/blockifier_test_utils/resources"
 account="$fixtures/feature_contracts/cairo1/account_with_dummy_validate.cairo"
@@ -23,7 +23,7 @@ token="$fixtures/ERC20/ERC20_Cairo1/erc20.casm.json"
 starknet-compile --single-file --allow-warnings "$account" build/account.sierra.json
 starknet-sierra-compile build/account.sierra.json build/account.casm.json
 oracle=build/oracle-sequencer/target/release/full
-python3 -B blockifier/oracle/full/run.py "$oracle" build/account.casm.json "$token" \
+python3 -B oracle/full/run.py "$oracle" build/account.casm.json "$token" \
     --counts 1 128 600 --rounds 5 --batches 2
 ```
 

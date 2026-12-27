@@ -9,6 +9,7 @@ mod fixture {
         state::cached_state::StateMaps, transaction::transaction_execution::Transaction,
     };
     use cairo_vm::types::builtin_name::BuiltinName;
+    use oracle::leaves;
     use starknet_api::block::{BlockHash, BlockHashAndNumber};
 
     fn emit(section: u8, maps: &StateMaps) {
@@ -107,8 +108,8 @@ mod fixture {
                     w.proving_gas.0,
                     w.receipt_l2_gas.0
                 );
-                emit(0, &summary.state_diff.into());
-                emit(1, &summary.compressed_state_diff.unwrap().into());
+                emit(0, &leaves(summary.state_diff));
+                emit(1, &leaves(summary.compressed_state_diff.unwrap()));
                 emit(2, &summary.initial_reads);
             } else {
                 println!("ns {ns}");

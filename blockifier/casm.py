@@ -6,8 +6,11 @@ The library itself says which hints it knows and what their arguments are."""
 import ctypes as c
 import gzip
 import json
+import os
 from pathlib import Path
 import re
+import shlex
+import subprocess
 import sys
 
 LIBRARY = Path(__file__).resolve().parent / "build/libblockifier.so"
@@ -159,6 +162,12 @@ class Library:
             raise ValueError(f"the class does not load: {wrong.reason} at {wrong.pc}")
         self.classes.append(image)
         return image
+
+
+def crypto(option):
+    """The flags for OpenSSL: --cflags or --libs. The Makefile hands on its own."""
+    given = os.environ.get({"--cflags": "CRYPTO_CFLAGS", "--libs": "CRYPTO_LIBS"}[option])
+    return shlex.split(given or subprocess.check_output(["pkg-config", option, "libcrypto"], text=True))
 
 
 def read(path):

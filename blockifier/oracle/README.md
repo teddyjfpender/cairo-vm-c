@@ -1,5 +1,30 @@
 # Paired Rust executor
 
+Run all commands in the folder `blockifier/`.
+
+## The published crates
+
+`make compare` builds [the oracle](public.py) on `blockifier` 0.21.0-rc.1 from
+crates.io, with [Cargo.lock](Cargo.lock) pinning every package, and CI does so on each
+push. It takes no timings. It compares:
+
+* 10,000 gas and fee vectors and the prices of all syscalls (`../check_fees.py`),
+* the costs of class hashes and migrations (`class_cost.py`),
+* the signed deployment, payment and paid revert (`check_signed.py`),
+* 32 signed payments as one block through the Rust binding (`bridge.rs`),
+* chosen and 2,000 random trees of calls (`trees.rs`), each as a transaction alone in a
+  block and then up to forty together. They fail at any depth, run out of gas or steps,
+  mix both kinds of metering, deploy, replace classes and use all syscalls.
+
+For blocks [check.rs](check.rs) wants the same status, gas, DA gas, fee, ordered events
+and messages, usage (steps, holes, builtins, reverted gas and steps), every call with its
+result and gas, all block weights, both state diffs and the reads for the OS. A tree that C
+refuses must be one that Blockifier reverts: see [what is
+missing](../README.md#what-interface-2-of-cairo-vm-c-lacks). The text of a revert is not
+compared, because `BfReceipt` has none.
+
+## Per-transaction driver
+
 The Rust side uses Blockifier's account transaction path directly with a
 fresh cached state per batch. The measured loop starts with prepared
 Invoke V3 inputs, computes each transaction hash, runs account validation,
@@ -32,7 +57,7 @@ Every fourth transfer normally fails for insufficient funds. Set
 `0x777` with no contract deployed. This tests fee accounting for a nested
 call that fails before running target code.
 
-From the C repository root, use Python 3.11+ and a compatible Rust toolchain.
+Use Python 3.11+ and a compatible Rust toolchain.
 The helper generates an isolated project under `build/`, copies the selected
 checkout's lockfile and applies the fork’s Cargo config
 when building Perseverance. The pinned public baseline is `starkware-libs/sequencer` at
@@ -40,7 +65,7 @@ when building Perseverance. The pinned public baseline is `starkware-libs/sequen
 
 ```sh
 RUSTFLAGS="-Ctarget-cpu=native" CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16 \
-    python3 blockifier/oracle/build.py "$SEQUENCER"
+    python3 oracle/build.py "$SEQUENCER"
 build/oracle-sequencer/target/release/compare "$ACCOUNT" "$TOKEN" 128 7
 ```
 
@@ -53,7 +78,7 @@ context, without additional node-side optimisations or parallel execution.
 
 ```sh
 RUSTFLAGS="-Ctarget-cpu=native" CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16 \
-    python3 blockifier/oracle/build.py --perseverance "$PERSEVERANCE"
+    python3 oracle/build.py --perseverance "$PERSEVERANCE"
 build/oracle-perseverance/target/release/compare "$ACCOUNT" "$TOKEN" 128 7
 ```
 
@@ -72,7 +97,7 @@ and emits the same round timing format as the unsigned driver. Signature
 generation, parsing and state inspection stay outside the timed loop.
 
 ```sh
-python3 -B blockifier/oracle/check_signed.py build/oracle-sequencer/target/release/compare
+python3 -B oracle/check_signed.py build/oracle-sequencer/target/release/compare
 ```
 
 ## Class hash resources
@@ -86,9 +111,9 @@ compares V2 and V1-to-V2 migration costs directly against the public Rust
 Blake opcodes, Poseidon instances and absence of other resources.
 
 ```sh
-make all blockifier
-python3 -B blockifier/oracle/build.py --fees "$SEQUENCER"
-python3 -B blockifier/oracle/class_cost.py \
+make all
+python3 -B oracle/build.py --fees "$SEQUENCER"
+python3 -B oracle/class_cost.py \
     build/oracle-sequencer/target/release/fees "$ACCOUNT" "$TOKEN"
 ```
 
@@ -100,21 +125,20 @@ fixtures and 195 synthetic layouts. Synthetic bytecode exercises the
 
 Use the same public fixture files for both binaries. Build the dummy
 account with the Cairo 2.19.0 release tools. The signed test already
-includes both of its compressed classes. Run these commands from the
-repository root after building the Rust driver as above.
+includes both of its compressed classes. Run these commands after building the Rust driver as above.
 
 ```sh
 ASSETS="$SEQUENCER/crates/blockifier_test_utils/resources"
 ACCOUNT="$PWD/build/dummy.casm.json"
 TOKEN="$ASSETS/ERC20/ERC20_Cairo1/erc20.casm.json"
 ORACLE=build/oracle-sequencer/target/release/compare
-make -j4 CFLAGS="-O3 -march=native -DCVM_USE_INT128" all blockifier build/bf-oracle.so
+make -j4 CFLAGS="-O3 -march=native -DCVM_USE_INT128" all build/bf-oracle.so
 starknet-compile --single-file \
     "$ASSETS/feature_contracts/cairo1/account_with_dummy_validate.cairo" build/dummy.sierra.json
 starknet-sierra-compile build/dummy.sierra.json "$ACCOUNT"
-python3 -B blockifier/oracle/compare.py "$ORACLE" "$ACCOUNT" "$TOKEN"
-python3 -B blockifier/oracle/compare.py "$ORACLE" "$ACCOUNT" "$TOKEN" --undeployed
-python3 -B blockifier/oracle/compare.py "$ORACLE" --signed
+python3 -B oracle/compare.py "$ORACLE" "$ACCOUNT" "$TOKEN"
+python3 -B oracle/compare.py "$ORACLE" "$ACCOUNT" "$TOKEN" --undeployed
+python3 -B oracle/compare.py "$ORACLE" --signed
 ```
 
 Use `--cpu N` for affinity and `--counts 1 32 128 --batches 2 --rounds 5`
@@ -123,8 +147,7 @@ its timed samples. The comparison alternates process order, checks each
 trace and reports the ratio of median elapsed times. A missing record,
 incorrect receipt or different final state terminates the comparison.
 Only the warm-up prints the full trace. Each timed batch also checks its
-nonce, balances, and fee conservation. C samples public point witnesses
-during the signed workload. Rejected signatures and altered calldata
+nonce, balances, and fee conservation. Rejected signatures and altered calldata
 are tested separately outside the timed region.
 
 For block preprocessing, admission, finalization and the OS read set,
@@ -136,16 +159,16 @@ See [fee checks](../fee.md) for the independent resource tests.
 Build the two C libraries first. Compile the optional bridge against
 the **same** Starknet API and Cairo VM dependencies as the selected Rust
 executor. The integration binary links the two engines for comparison.
-The items in `starknet.rs` and `casm.rs` need no Rust Blockifier crate.
+`rust/starknet.rs` needs no Rust Blockifier crate.
 
 ```sh
 export CFLAGS="-O3 -march=native -DCVM_USE_INT128"
 export RUSTFLAGS="-Ctarget-cpu=native" CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16
-make -j4 all blockifier
-python3 -B blockifier/oracle/build.py --bridge --full --fees "$SEQUENCER"
+make -j4 all
+python3 -B oracle/build.py --bridge --full --fees "$SEQUENCER"
 bin=build/oracle-sequencer/target/release
 "$bin/bridge" "$ACCOUNT" "$TOKEN"
-python3 -B blockifier/oracle/signed_candidate.py "$bin/bridge" --counts 4 32 128 --rounds 10
+python3 -B oracle/signed_candidate.py "$bin/bridge" --counts 4 32 128 --rounds 10
 ```
 
 For a local fork with its own class pricing, build with

@@ -1,11 +1,11 @@
 # Signed transaction integration test
 
-Run from the repository root with the ordinary VM build dependencies and
+Run in the folder `blockifier/` with the ordinary VM build dependencies and
 OpenSSL development files installed.
 
 ```sh
-python3 -B blockifier/signed/run.py
-python3 -B blockifier/signed/run.py --built --json
+python3 -B signed/run.py
+python3 -B signed/run.py --built --json
 ```
 
 The first command builds the libraries, compiles a temporary C driver and
@@ -35,9 +35,7 @@ initial balance of 10^15. Only the constructor can set the account owner.
 The checks cover balances, the public key slot, class mapping, nonce, changed
 leaf counts, capacity counters, ordered events and validation results. The
 three transactions that enter the ledger use the independent identifiers
-and signatures in `vectors.h`. The first negative test uses the VM's
-captured RandomEcPoint inputs. The host samples and verifies the points
-on demand for subsequent attempts. The test also exercises preflight and
+and signatures in `vectors.h`. The test also exercises preflight and
 reads the resulting recipient balance through the ERC20 `balance_of`
 entry point. Use `--json --rounds 9` to time additional fresh batches
 of the three admitted transactions. Negative controls and the final
@@ -57,7 +55,7 @@ Cairo 2.22.0-rc.0. To reproduce the artifacts and compare bytes, set
 ```sh
 assets="$SEQUENCER/crates/blockifier_test_utils/resources"
 token="$assets/ERC20/ERC20_Cairo1/erc20"
-testdir=blockifier/signed
+testdir=signed
 mkdir -p build/sign-vectors/src
 starknet-compile --single-file \
   "$assets/feature_contracts/cairo1/account_with_real_validate.cairo" \

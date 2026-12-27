@@ -8,11 +8,10 @@ from pathlib import Path
 import subprocess
 import sys
 
-ROOT = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(ROOT / "blockifier"))
-sys.path.insert(0, str(ROOT / "tests"))
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+from casm import Entry, Felt, KINDS, PORTS, Word, felt, words
 from check_fees import Vm
-from metered import Entry, Felt, KINDS, PORTS, Word, felt, words
 
 
 def counters(usage):
@@ -81,7 +80,7 @@ def main():
     parser.add_argument("oracle", type=Path, help="the compiled Rust fees oracle")
     parser.add_argument("classes", type=Path, nargs="*", help="additional CASM JSON files")
     args = parser.parse_args()
-    fixtures = sorted((ROOT / "blockifier/signed").glob("*.casm.json.gz"))
+    fixtures = sorted([*ROOT.glob("signed/*.casm.json.gz"), *ROOT.glob("fixtures/*.casm.json.gz")])
     cases = [json.loads(gzip.decompress(p.read_bytes())) for p in fixtures]
     cases.extend(json.loads(p.read_bytes()) for p in args.classes)
     cases.extend(samples())

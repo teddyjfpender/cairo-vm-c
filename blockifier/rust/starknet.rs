@@ -1,9 +1,8 @@
 //! Typed adapter for starknet_api 0.21.0-rc.1. Uses no Rust Blockifier code.
 //! The caller must bind every Declare's ClassInfo to its verified class and
 //! compiled hashes in Parent::resolve before calling execute_verified.
-use cairo_vm_c::{
-    blockifier::{self as bf, Block, Candidate, Config, Gas, Kind, Parent, Prices, Transaction},
-    Engine, Felt,
+use blockifier_c::{
+    self as bf, Block, Candidate, Config, Engine, Felt, Gas, Kind, Parent, Prices, Transaction,
 };
 use starknet_api::{
     block::{BlockInfo, GasPriceVector, StarknetVersion},
@@ -26,13 +25,14 @@ pub enum Error {
 
 pub fn felt(value: Field) -> Felt {
     let b = value.to_bytes_le();
-    Felt(std::array::from_fn(|i| {
+    Felt::from_limbs(std::array::from_fn(|i| {
         u64::from_le_bytes(b[i * 8..(i + 1) * 8].try_into().unwrap())
     }))
+    .unwrap() // both are below the same prime
 }
 
 fn price(n: u128) -> Felt {
-    Felt([n as u64, (n >> 64) as u64, 0, 0])
+    Felt::from(n)
 }
 
 fn prices(p: &GasPriceVector) -> Prices {

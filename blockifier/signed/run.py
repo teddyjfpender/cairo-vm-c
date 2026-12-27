@@ -39,21 +39,16 @@ def main():
         subprocess.run(["make", "-s", "all"], cwd=ROOT, check=True, stdout=sys.stderr)
 
     sys.path.insert(0, str(ROOT))
-    from casm import Library, Ptr
-
-    def flags(option):
-        name = {"--cflags": "CRYPTO_CFLAGS", "--libs": "CRYPTO_LIBS"}[option]
-        return shlex.split(os.environ.get(name) or subprocess.run(
-            ["pkg-config", option, "libcrypto"], check=True, text=True, stdout=subprocess.PIPE).stdout)
+    from casm import Library, Ptr, crypto
 
     with TemporaryDirectory() as scratch:
         lib = str(Path(scratch) / "signed.so")
         cc = shlex.split(os.environ.get("CC", "cc"))
         subprocess.run([
-            *cc, "-std=c89", "-pedantic-errors", "-Wall", "-Wextra", "-Werror", "-O2",
-            "-shared", "-fPIC", "-Ibuild/cvm/include/cairo-vm-c", "-I.", *flags("--cflags"),
+            *cc, "-std=c89", "-pedantic-errors", "-Wall", "-Wextra", "-Werror",
+            *shlex.split(os.environ.get("CFLAGS", "-O2")), "-shared", "-fPIC", "-Ibuild/cvm/include/cairo-vm-c", "-I.", *crypto("--cflags"),
             str(HERE / "driver.c"), "build/libblockifier.a", "build/cvm/lib/libcvm.a",
-            *flags("--libs"), "-o", lib,
+            *crypto("--libs"), "-o", lib,
         ], cwd=ROOT, check=True)
         # The driver has all of cairo-vm-c in it, so classes and calls share one copy.
         with Library(lib) as vm:

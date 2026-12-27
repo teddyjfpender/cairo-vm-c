@@ -4,7 +4,7 @@ These functions implement the hash inputs used by
 [starknet_api](https://github.com/starkware-libs/sequencer/tree/8834bbc5cd1e1c2c9fcd7df52fe9a15727094da6/crates/starknet_api/src)
 in `transaction_hash.rs`, `core.rs` and `abi/abi_utils.rs`. They call the C VM's
 Pedersen, Poseidon and Keccak implementations and allocate no heap memory.
-The optional Pedersen table can be shared by workers.
+Pedersen hashes come from cairo-vm-c.
 
 Zero-initialize `BfTx`, fill the fields for one row and borrow any array
 storage until execution returns. All arrays count felts. The chain ID is the
@@ -43,4 +43,4 @@ all-resource Invoke with proof facts is from mainnet block 9023035,
 `crates/blockifier_reexecution/resources/raw_rpc_json_objects/transactions.json`.
 Only hash-relevant fields are copied. The long-name selector cases use
 independent Nettle Keccak permutation results. The same transaction corpus
-runs with and without a prefix table.
+runs twice, the second time from the hash cache.

@@ -53,8 +53,8 @@ fee calculation alone gives no permission to charge a transaction.
 ## Verification
 
 ```sh
-make blockifier build/test-bf-fee
-build/test-bf-fee
+make build/test-fee
+build/test-fee
 python3 -B blockifier/check_fees.py \
   "$SEQUENCER/crates/blockifier/resources/blockifier_versioned_constants_0_14_4.json"
 ```

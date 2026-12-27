@@ -95,7 +95,7 @@ static BfInput *prepare(BfBlock *block, Felt args[2][6], Felt keys[3], size_t co
     assert(inputs);
     for (i = 0; i < 3; ++i) {
         a = num(0x100*(i+1));
-        assert(bf_balance_key(keys+i,&a,NULL));
+        assert(bf_balance_key(keys+i,&a));
     }
     args[0][0] = b.strk;
     assert(bf_selector(&args[0][1],"transfer"));

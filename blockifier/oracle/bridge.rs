@@ -1,48 +1,26 @@
 // Integration check for a Rust consumer passing native starknet_api values.
 // The same transaction and block constructors drive the Rust oracle.
-#[path = "bridge/casm.rs"]
-mod casm;
+#[path = "bridge/check.rs"]
+mod check;
 #[path = "bridge/starknet.rs"]
 mod starknet;
+#[path = "bridge/trees.rs"]
+mod trees;
 
 #[allow(dead_code)]
 mod fixture {
     include!("../main.rs");
-    use super::{casm, starknet};
+    use super::{check, starknet, trees};
     use blockifier::{
         blockifier::transaction_executor::TransactionExecutor, execution::call_info::OpcodeName,
         transaction::transaction_execution::Transaction,
     };
+    use blockifier_c::{self as bf, casm, Class, Engine, Felt as Word};
     use cairo_vm::types::builtin_name::BuiltinName;
-    use cairo_vm_c::{blockifier as bf, Class, Engine, Felt as Word};
     use starknet_api::block::{BlockHash, BlockHashAndNumber};
 
-    use blockifier::state::cached_state::StateMaps;
     use starknet_api::{state::StorageKey, transaction::fields::TransactionSignature};
     use starknet_crypto::{get_public_key, rfc6979_generate_k, sign};
-
-    fn compare_map(m: StateMaps, changes: &[(bf::Key, Word)]) {
-        use bf::Key::*;
-        use starknet::felt;
-        let mut expected = Vec::new();
-        for ((a, k), v) in m.storage {
-            expected.push((Storage(felt(a.into()), felt(k.into())), felt(v)));
-        }
-        for (a, v) in m.class_hashes {
-            expected.push((ClassHash(felt(a.into())), felt(v.0)));
-        }
-        for (a, v) in m.nonces {
-            expected.push((Nonce(felt(a.into())), felt(v.0)));
-        }
-        for (a, v) in m.compiled_class_hashes {
-            expected.push((CompiledHash(felt(a.0)), felt(v.0)));
-        }
-        assert!(m.declared_contracts.is_empty());
-        assert_eq!(changes.len(), expected.len());
-        for item in expected {
-            assert!(changes.contains(&item), "missing {item:?}");
-        }
-    }
 
     fn make_tx(i: usize, chain: &ChainId, key: Option<Felt>) -> Account {
         let Some(key) = key else {
@@ -109,6 +87,10 @@ mod fixture {
 
     pub fn run() {
         let args: Vec<_> = env::args().collect();
+        if args[1] == "--trees" {
+            let [count, seed] = [3, 4].map(|i| args[i].parse().unwrap());
+            return trees::run(&args[2], count, seed, context(ChainId::Mainnet));
+        }
         let use_host = args.last().unwrap() == "--use-rust-costs";
         let n = args.len() - usize::from(use_host);
         assert!(n == 3 || (n == 6 && args[3] == "--signed"));
@@ -122,7 +104,7 @@ mod fixture {
             (4, 0, None)
         };
         assert!((4..=128).contains(&count) && rounds <= 1000);
-        let engine = Engine::new(true).unwrap();
+        let engine = Engine::new().unwrap();
         let load = |path: &str| {
             let raw = serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
             casm::compile_with_costs(&engine, &raw).unwrap()
@@ -207,39 +189,12 @@ mod fixture {
             drop(executor);
             (start.elapsed().as_nanos(), receipts, summary)
         };
-        let check = |valid: &bf::Candidate, receipts: Vec<TransactionExecutionInfo>,
-                     result: blockifier::blockifier::transaction_executor::BlockExecutionSummary| {
-            assert_eq!(receipts.len(), valid.receipts.len());
-            for (i, (info, receipt)) in receipts.iter().zip(&valid.receipts).enumerate() {
+        let check = |valid: &bf::Candidate, receipts: Vec<TransactionExecutionInfo>, result| {
+            for (i, receipt) in valid.receipts.iter().enumerate() {
                 assert_eq!(receipt.reverted, i % 4 == 3);
-                assert_eq!(receipt.reverted, info.is_reverted());
-                assert_eq!(receipt.fee, starknet::felt(info.receipt.fee.0.into()));
-                let gas = info.receipt.gas;
-                let da = info.receipt.da_gas;
-                assert_eq!(receipt.gas, bf::Gas { l1: gas.l1_gas.0, l2: gas.l2_gas.0, data: gas.l1_data_gas.0 });
-                assert_eq!(receipt.da, bf::Gas { l1: da.l1_gas.0, l2: da.l2_gas.0, data: da.l1_data_gas.0 });
-                assert!(receipt.messages.is_empty() && info.accumulated_sorted_l2_to_l1_messages().is_empty());
-                let events = info.accumulated_sorted_events();
-                assert_eq!(receipt.events.len(), events.len());
-                for (actual, want) in receipt.events.iter().zip(events) {
-                    assert_eq!(actual.contract, starknet::felt(want.from_address.into()));
-                    assert_eq!(actual.keys, want.content.keys.iter().map(|k| starknet::felt(k.0)).collect::<Vec<_>>());
-                    assert_eq!(actual.data, want.content.data.0.iter().copied().map(starknet::felt).collect::<Vec<_>>());
-                }
+                assert!(receipt.messages.is_empty());
             }
-            let w = result.bouncer_weights;
-            assert_eq!(valid.weights.transactions, w.n_txs as u64);
-            assert_eq!(valid.weights.events, w.n_events as u64);
-            assert_eq!(valid.weights.diff_size, w.state_diff_size as u64);
-            assert_eq!(valid.weights.l1_gas, w.l1_gas as u64);
-            assert_eq!(valid.weights.message_words, w.message_segment_length as u64);
-            assert_eq!(valid.weights.proving_gas, w.proving_gas.0);
-            assert_eq!(valid.weights.sierra_gas, w.sierra_gas.0);
-            assert_eq!(valid.weights.receipt_l2_gas, w.receipt_l2_gas.0);
-            let changes = |rows: &[bf::Change]| rows.iter().map(|x| (x.key, x.after)).collect::<Vec<_>>();
-            compare_map(result.state_diff.into(), &changes(&valid.diff));
-            compare_map(result.compressed_state_diff.unwrap().into(), &changes(&valid.compressed));
-            compare_map(result.initial_reads, &valid.os_reads);
+            check::candidate(valid, &receipts, result);
         };
         let (_, receipts, result) =
             rust_run(payload.clone(), initial.clone(), ctx.clone(), old.clone());
@@ -283,5 +238,11 @@ mod fixture {
 }
 
 fn main() {
-    fixture::run();
+    // Fifty calls deep, the Rust executor needs more than a usual stack.
+    let run = std::thread::Builder::new()
+        .stack_size(1 << 29)
+        .spawn(fixture::run);
+    if run.unwrap().join().is_err() {
+        std::process::exit(1);
+    }
 }

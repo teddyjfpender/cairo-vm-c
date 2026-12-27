@@ -9,7 +9,7 @@ from pathlib import Path
 import random
 import subprocess
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parent
 PINS = {
     "667326aa18078a851ba874e8316c9375a23efab5c0a8f7eceb530617ca046038",
     "10b3e75f1413fb232525a7ee58375bc0e7b867a12828d9574ec84b05d7e3c6d3",
