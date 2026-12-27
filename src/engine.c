@@ -48,6 +48,7 @@ void cvm_class_destroy(CvmClass *c)
     cvm_program_free(c->program);
     free(c->legacy);
     free(c->entries);
+    free(c->messages);
     free(c);
 }
 

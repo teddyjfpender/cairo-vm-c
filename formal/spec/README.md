@@ -113,7 +113,7 @@ step. That is the same row if the hints leave `ap` and `fp` alone (`early`).
   definitions it cannot, in C it is tested by what follows.
 - `compareBranch` and `sum` have their own theorems, but are not blocks of
   `classBlock`: the first also runs the hint, the second runs only without rows.
-- `cvm_blake_run`, several Blake2s instructions at once. It runs only without rows.
+- `cvm_blake_run`, several Blake2s instructions at once.
 - `cvm_indirect` and `indirect_run` on the segment of a builtin, except the range
   check.
 - Code made for one program (`module->dispatch`), and the replay of assigned
@@ -136,9 +136,10 @@ step. That is the same row if the hints leave `ap` and `fp` alone (`early`).
 unused cells and doubles the number of steps until they have room. `proof_rows`
 says that its rows are those of a run of single steps without a stop, as many as
 the smallest power of two with room. The first `used + 1` rows are the trace
-without padding (`unpadded_prefix`). No option of the C library returns only
-these yet, so C is compared on the padded form. The layouts are `plain` and
-`small`, with output as the only builtin in use. Public memory, the witness of
+without padding (`unpadded_prefix`). `cvm_proof_unpadded` returns only these, for the
+layouts of STWO. It is not compared here, but with cairo-vm in
+[tests/proof.py](../../tests/proof.py). Here C is compared on the padded form. The
+layouts are `plain` and `small`, with output as the only builtin in use. Public memory, the witness of
 builtins and what a prover does with all of it are not defined here.
 
 ## What is assumed

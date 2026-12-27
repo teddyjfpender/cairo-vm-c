@@ -8,12 +8,13 @@ CI runs all but those that need the private model.
 | --- | --- | --- |
 | Does a contract, and any tree of calls, get the receipt and the error text of Starknet? | `make check` compares with stored answers, `make check-starknet` asks the public `blockifier` crate again, also about 2,000 random trees and calls of the largest size | [tests/starknet](../tests/starknet/README.md) |
 | Does any program run otherwise than on the Rust VM? | `python3 fuzz/run.py diff` | [Random programs](../fuzz/README.md), compared after every step |
+| Does a prover get the same run as from Rust? | `make check-proof-rust` | [Every row, cell, segment size and public cell](programs.md#proof-runs-without-padding) of programs with all STWO builtins, BLAKE2s and QM31 against `cairo-vm` 4.0.0. Differences are planted, and each has to be noticed |
 | Can a stranger's contract crash it? | The other fuzz targets, `make sanitize` | AddressSanitizer and UndefinedBehaviorSanitizer |
 | Do classes of every compiler load and run? | `make check`, `tests/compilers.py` | Classes of eight compilers, and the names of all hints in the source of 19 versions |
 | Do Cairo 0 classes run, and are unknown hints refused? | `make check`, `tests/legacy.c`, `tests/legacy.py` | [Starknet's own test classes](../tests/legacy/README.md), all 18 old syscalls, Python integers for the wide divisions. The answers are written down by hand: no other VM is asked |
 | Is a forgotten value ever judged? | `tests/given.c`, `make check-source-given` | Each field set to zero. [Proven](../formal/README.md#the-map) for all prices |
 | Is a remembered hash that of another input? | `make check-source-cache`, `make check-spec` | [Proven](../formal/source/README.md#what-is-remembered) for small caches, compared with inputs that look alike |
-| Would a test notice a mistake? | `make check-faults` | Faults planted in the code that takes what a caller gives, that hands a machine to the next call, and that runs steps together: some test must fail for each |
+| Would a test notice a mistake? | `make check-faults` | Faults planted in the code that takes what a caller gives, that hands a machine to the next call, that runs steps together, and that makes a run for a prover: some test must fail for each |
 | Is the vector build the same VM? | The job `vector` in CI, `tests/steps.c` | `make check` with AVX2, ADX and SHA instructions. BLAKE2s steps and copies that run together against single ones, for every stop |
 | Do shortcuts keep the rules? | The [proofs](../formal/README.md) | Lean, Quint, VeriFast, CBMC, with their limits |
 | Does Rust see what C means? | `make check-bindings` | The C compiler compares each offset and number. The answers of Starknet have to come out of the safe interface too |
@@ -43,7 +44,7 @@ python3 -B bench/compare.py --engine ref fast aot --steps 500004 --samples 11 --
 | Test | What it checks |
 | --- | --- |
 | `make check` | Integer and affine models, generated constants, negative inputs, prefixes, fast fallback, builtins, hints, ABI, exports and rollback |
-| [`make check-formal`](../formal/README.md) | Audit 107 theorems, check seven Quint models and replay their paths on the C code |
+| [`make check-formal`](../formal/README.md) | Audit 165 theorems, check seven Quint models and replay their paths on the C code |
 | [`make verify-quint`, `make check-source`](../formal/README.md) | Search the models with Apalache, and prove properties of the C files with VeriFast, CBMC and Z3 |
 | [tools/lean_fast.lean](../tools/lean_fast.lean) | Proves the stack address guard, no-carry addition prefix, bounded short product, high-column folds and final signed reduction in their mathematical models |
 | [tests/lean_axioms.py](../tests/lean_axioms.py) | Asks Lean for the dependencies of the listed historical and strict v4 theorems in their separate environments and fails on missing results or axioms beyond `propext`, `Classical.choice` and `Quot.sound` |
@@ -53,6 +54,7 @@ python3 -B bench/compare.py --engine ref fast aot --steps 500004 --samples 11 --
 | `tests/lean_history.py` | Checks the full register sequence, exact first stop and terminal memory with [CRunner.accepted_history](../tools/lean_runner.lean), plus 36 witness mutations and seven changes to the exported files |
 | `tests/lean_runner.py` | Checks layout, fresh execution and relocated memory with [CRunner.accepted_execution](../tools/lean_runner.lean) |
 | `tests/rust.py` and `tests/exports.py --live` | Differential CPU observations and byte comparisons of relocated trace and memory |
+| `tests/proof.py --live` | The same for proof runs, with public cells. Without padding also rows, cells and segment sizes before relocation |
 | `bench/contracts/` | Archived calls and seeded compiled-contract workloads with explicit host and timing boundaries |
 | [bench/contracts/gas.py](../bench/contracts/gas.py) | One ERC20 transfer at every syscall and entry gas boundary on the Python, C and Rust hosts; all three must agree on the 'Out of gas' panic, steps, syscalls, gas left and writes |
 

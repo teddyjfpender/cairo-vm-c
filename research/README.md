@@ -52,6 +52,10 @@ circuits and ten kinds of hints may not need over 2% more for the same gas. The 
 hints are counted only where one of the counted calls uses them. Trees of calls with all 25 syscalls,
 metered by gas and by steps, may not need over 10% more, neither at once nor since the start.
 
+**Runs that record their registers** for a prover count as kinds of calls of their own: six
+kinds of calls, and small programs through `cvm_run` and `cvm_run_hinted`. They have no share in
+the score. Their rows are part of the receipt that has to stay the same.
+
 **A gain that looks too good** stops at the 30%. If it is real, lower `fall` in
 [budgets.json](budgets.json) in a pull request of its own first, and say why.
 

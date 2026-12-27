@@ -94,7 +94,7 @@ C = [
     ('a proof run forgets the unused cells of the output', 'proof.c', 'if (touched[2]) q->holes += output-touched[2];', '',
      'proof'),
     ('a proof run accepts a Blake2s step', 'proof.c', '!plan->valid || d->ext ||', '!plan->valid ||', 'proof'),
-    ('padding repeats the first row', 'proof.c', 'trace[i] = last;', 'trace[i] = trace[0];', 'proof'),
+    ('padding repeats the first row', 'proof.c', 'trace[i] = trace[n];', 'trace[i] = trace[0];', 'proof'),
     ('padding without room for the end step', 'proof.c', 'while (q.steps <= n ||', 'while (q.steps < n ||', 'proof'),
     ('EC_OP in windows without the comparison with the opposite point', 'ec.c', 'if (!seen[b+low]) {', 'if (0) {', 'curve'),
     ('EC_OP compares only at the bits that add', 'ec.c',

@@ -17,6 +17,9 @@
  *                         gas, a digest of all receipts, nanoseconds
  *     show NAME 1         one line for each result: status, reason, error, steps,
  *                         the words
+ *     traced NAME N       like each, with a worker that records the registers before
+ *                         each step. The digest also has the rows of the first round,
+ *                         so the cost of one more round is that of the library alone
  *     fresh NAME N        N times: a new worker runs the first of these cases. Prints
  *                         the digest
  *     load - N            compile the class N times
@@ -498,6 +501,24 @@ static void mix_receipt(const CvmWorker *worker, const CvmReceipt *r)
     }
 }
 
+/* The rows of the first round. Later ones cost nothing here. */
+static int first_round;
+
+static int watch(void *context, const CvmWitness *seen)
+{
+    size_t i;
+    (void)context;
+    if (!first_round) return CVM_HOST_OK;
+    mix(seen->rows);
+    for (i = 0; i < seen->rows; ++i) {
+        mix((CvmWord)seen->trace[i].pc.seg);
+        mix(seen->trace[i].pc.off);
+        mix(seen->trace[i].ap);
+        mix(seen->trace[i].fp);
+    }
+    return CVM_HOST_OK;
+}
+
 static void each(CvmWorker *worker, const Case *cases, size_t n, const char *name,
                  unsigned long rounds, int verbose)
 {
@@ -509,7 +530,7 @@ static void each(CvmWorker *worker, const Case *cases, size_t n, const char *nam
     steps = gas = 0;
     digest = 0;
     begin = now();
-    while (rounds--)
+    for (first_round = 1; rounds--; first_round = 0)
         for (i = 0; i < n; ++i) {
             if (strcmp(name,"*") && strcmp(name,cases[i].name)) continue;
             cvm_worker_call(worker,&cases[i].request,&out);
@@ -610,6 +631,7 @@ int main(int argc, char **argv)
     Source source;
     Library l;
     CvmWorker *plain;
+    CvmLimits limits;
     CvmReceipt out;
     char command[16], name[32];
     unsigned long calls;
@@ -643,6 +665,15 @@ int main(int argc, char **argv)
         } else if (!strcmp(command,"each") || !strcmp(command,"show")) {
             plain = new_worker(l.engine,NULL);
             each(plain,cases,n,name,calls,command[0] == 's');
+            cvm_worker_destroy(plain);
+        } else if (!strcmp(command,"traced")) {
+            memset(&limits,0,sizeof limits);
+            limits.flags = CVM_WORKER_TRACE;
+            limits.steps = 1UL << 20;   /* each depth has a row for each of them */
+            plain = new_worker(l.engine,&limits);
+            for (i = 0; i < n; ++i) cases[i].host.witness = watch;
+            each(plain,cases,n,name,calls,0);
+            for (i = 0; i < n; ++i) cases[i].host.witness = NULL;
             cvm_worker_destroy(plain);
         } else if (!strcmp(command,"fresh") && i < n) {
             digest = 0;

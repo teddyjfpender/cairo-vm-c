@@ -248,6 +248,7 @@ static void invented(void)
                 run(&w,0,num(1));
                 if (writes && !given) {
                     assert(is(&w,CVM_UNSUPPORTED,CVM_WHY_PRICE));
+                    assert(!cvm_worker_fault(w.worker)); /* no verdict, no detail */
                     assert(!w.r.failure.call && w.r.failure.depth == 1 &&
                            cvm_call_at(w.worker,0)->status == CVM_UNSUPPORTED);
                 } else if (writes) assert(is(&w,CVM_ENDED,CVM_WHY_VM));
@@ -631,6 +632,9 @@ static void transactions(void)
     assert(same_tx(&w,&tx,"tx.version"));
     tx.signature_count = 0;
     tx.account = num(99);
+    assert(same_tx(&w,&tx,"tx.version"));
+    tx.account = num(0);
+    tx.hash = num(98);
     assert(same_tx(&w,&tx,"tx.version"));
     /* What Starknet hides from a class. contract.c works out what is left. A
      * bound that the caller forgot is missed all the same. */
