@@ -1,7 +1,8 @@
 # The judge of speed research, research/README.md. A pull request with the label
 # autoresearch is judged as a speed-up, by the judge of the commit it starts from.
-# Any other one that touches src/ goes through the same checks with its own tests, and
-# only learns what it costs.
+# Any other one that touches src/ is compared with the definitions and learns what it
+# costs. Its proofs, tests and fuzzing are in proofs.yml, check.yml and fuzz.yml, so they
+# run here only when the judge itself changes.
 name: judge
 on:
   pull_request:
@@ -22,6 +23,7 @@ jobs:
       kind: ${{ steps.plan.outputs.kind }}
       base: ${{ steps.plan.outputs.base }}
       seed: ${{ steps.plan.outputs.seed }}
+      steps: ${{ steps.plan.outputs.steps }}
     steps:
       - uses: actions/checkout@v4
         with: { fetch-depth: 2, persist-credentials: false }
@@ -33,6 +35,23 @@ jobs:
           kind=none
           git diff --quiet "$base" HEAD -- src research bench/public formal/spec Makefile || kind=change
           [ "$LABELLED" = false ] || kind=speed-up
+          steps='[
+            { "stage": 3, "step": "oracle", "tools": "lean" },
+            { "stage": 5, "step": "budgets", "cc": "gcc" },
+            { "stage": 5, "step": "budgets", "cc": "clang" },
+            { "stage": 5, "step": "budgets", "cc": "gcc", "arm": " on arm64" }]'
+          if [ "$LABELLED" = true ] || ! git diff --quiet "$base" HEAD -- research .github/workflows/judge.yml; then
+            steps=$(jq -c '. + [
+              { "stage": 2, "step": "lean", "tools": "lean" },
+              { "stage": 2, "step": "quint", "tools": "quint" },
+              { "stage": 2, "step": "apalache", "tools": "quint apalache evaluator" },
+              { "stage": 2, "step": "source", "tools": "lean verifast cbmc z3" },
+              { "stage": 4, "step": "tests", "cc": "gcc" },
+              { "stage": 4, "step": "tests", "cc": "clang" },
+              { "stage": 4, "step": "sanitize" },
+              { "stage": 4, "step": "fuzz" }]' <<< "$steps")
+          fi
+          echo "steps=$(jq -c . <<< "$steps")" >> "$GITHUB_OUTPUT"
           # Drawn here, so that nobody can prepare for it. It repeats the run at home.
           { echo "kind=$kind"; echo "base=$base"; echo "seed=0x$(openssl rand -hex 8)"; } | tee -a "$GITHUB_OUTPUT"
       - if: steps.plan.outputs.kind == 'speed-up'
@@ -46,23 +65,11 @@ jobs:
     if: needs.plan.outputs.kind != 'none'
     name: ${{ matrix.stage }} ${{ matrix.step }}${{ matrix.cc && format(' ({0}{1})', matrix.cc, matrix.arm) }}
     runs-on: ${{ matrix.arm && 'ubuntu-24.04-arm' || 'ubuntu-24.04' }}
-    timeout-minutes: 30
+    timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - { stage: 2, step: lean, tools: lean }
-          - { stage: 2, step: quint, tools: quint }
-          - { stage: 2, step: apalache, tools: quint apalache evaluator }
-          - { stage: 2, step: source, tools: lean verifast cbmc z3 }
-          - { stage: 3, step: oracle, tools: lean }
-          - { stage: 4, step: tests, cc: gcc }
-          - { stage: 4, step: tests, cc: clang }
-          - { stage: 4, step: sanitize }
-          - { stage: 4, step: fuzz }
-          - { stage: 5, step: budgets, cc: gcc }
-          - { stage: 5, step: budgets, cc: clang }
-          - { stage: 5, step: budgets, cc: gcc, arm: ' on arm64' }
+        include: ${{ fromJSON(needs.plan.outputs.steps) }}
     steps: &judge
       - uses: actions/checkout@v4
         with: { fetch-depth: 2, persist-credentials: false }
@@ -97,7 +104,7 @@ jobs:
     needs: [plan, step]
     name: 6 score (${{ matrix.cc }}${{ matrix.arm }})
     runs-on: ${{ matrix.arm && 'ubuntu-24.04-arm' || 'ubuntu-24.04' }}
-    timeout-minutes: 30
+    timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
