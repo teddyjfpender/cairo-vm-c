@@ -5,6 +5,9 @@
 //! Parallel read auditing is opt-in and reports verified Rust-only reads.
 
 #[cfg(feature = "window-c")]
+#[path = "bridge/capture.rs"]
+mod capture;
+#[cfg(feature = "window-c")]
 #[path = "bridge/check.rs"]
 mod check;
 #[cfg(feature = "window-c")]
@@ -345,6 +348,8 @@ struct RustOutput {
     hashes: Vec<TransactionHash>,
     infos: Vec<TransactionExecutionInfo>,
     summary: BlockExecutionSummary,
+    #[cfg_attr(not(feature = "window-c"), allow(dead_code))]
+    witness: Option<StateMaps>,
 }
 
 type Pool = Arc<WorkerPool<CachedState<Reader>>>;
@@ -356,6 +361,7 @@ fn execute(
     ctx: &BlockContext,
     old: &BlockHashAndNumber,
     txs: &[InvokeTransaction],
+    capture: bool,
 ) -> RustOutput {
     let batch = txs.to_vec();
     let block = ctx.clone();
@@ -398,6 +404,26 @@ fn execute(
             infos.push(info);
         }
     }
+    // SNOS takes two live snapshots: the first discovers the keys,
+    // the second includes the metadata reads forced through the cache.
+    let witness = capture.then(|| {
+        let state = executor.block_state.as_ref().unwrap();
+        let raw = state.get_initial_reads().unwrap();
+        let mut addresses = raw.get_contract_addresses();
+        for id in [1u64, 2] {
+            addresses.insert(Felt::from(id).try_into().unwrap());
+        }
+        for address in addresses {
+            state.get_nonce_at(address).unwrap();
+            state.get_class_hash_at(address).unwrap();
+        }
+        for &hash in raw.declared_contracts.keys() {
+            state.get_compiled_class_hash(hash).unwrap();
+        }
+        let mut reads = state.get_initial_reads().unwrap();
+        reads.declared_contracts.clear();
+        reads
+    });
     let summary = executor.finalize().unwrap();
     drop(executor);
     RustOutput {
@@ -405,6 +431,7 @@ fn execute(
         hashes,
         infos,
         summary,
+        witness,
     }
 }
 
@@ -465,14 +492,10 @@ mod paired {
     // reads in get_os_initial_reads. Report their counts separately.
     pub fn audit_reads(
         parent: &Reader,
-        ctx: &BlockContext,
-        old: &BlockHashAndNumber,
-        txs: &[InvokeTransaction],
+        reference: StateMaps,
         c: &StateMaps,
         parallel: &mut StateMaps,
     ) -> [usize; 4] {
-        let serial = super::execute(None, &Default::default(), parent, ctx, old, txs);
-        let reference = serial.summary.initial_reads;
         assert_eq!(c, &reference, "C reads differ from serial Rust");
         assert_eq!(parallel.declared_contracts, reference.declared_contracts);
         let counts = [
@@ -562,7 +585,11 @@ mod paired {
             Self {
                 classes,
                 workers,
-                session: bf::Session::new(engine).unwrap(),
+                session: {
+                    let mut session = bf::Session::new(engine).unwrap();
+                    session.capture_execution_reads(init["capture"] == true);
+                    session
+                },
             }
         }
 
@@ -600,7 +627,7 @@ mod paired {
                 )
                 .is_err());
             assert_eq!(self.classes.bind_v1(hash, &class).unwrap(), previous);
-            let r = super::execute(None, &Default::default(), &changed, ctx, old, txs);
+            let r = super::execute(None, &Default::default(), &changed, ctx, old, txs, false);
             assert_eq!(
                 r.summary.compiled_class_hashes_for_migration,
                 vec![(parent.hashes[&hash], previous)]
@@ -634,7 +661,14 @@ mod paired {
 }
 
 fn run() {
-    let args: Vec<_> = std::env::args().skip(1).collect();
+    let mut args: Vec<_> = std::env::args().skip(1).collect();
+    let directory = if args.len() >= 2 && args[args.len() - 2] == "--capture-dir" {
+        let path = std::path::PathBuf::from(args.pop().unwrap());
+        args.pop();
+        Some(path)
+    } else {
+        None
+    };
     let (workers, chained) = match args.as_slice() {
         [] => (0, false),
         [flag, n, ..]
@@ -649,17 +683,20 @@ fn run() {
             assert!((1..=64).contains(&workers));
             (workers, args.len() == 3)
         }
-        _ => panic!("usage: window_rust [--verify-c WORKERS [--chained-os]]"),
+        _ => panic!("usage: window_rust [--verify-c WORKERS [--chained-os] [--capture-dir DIR]]"),
     };
     let mut lines = io::stdin()
         .lock()
         .lines()
         .map(|line| serde_json::from_str::<Value>(&line.unwrap()).unwrap());
-    let init = lines.next().unwrap();
+    let mut init = lines.next().unwrap();
     let mut parent = Reader(Arc::new(Parent::open(&init)));
     let rust_workers = init.get("rust_workers").map_or(1, |w| w.as_u64().unwrap());
     assert!((1..=64).contains(&rust_workers));
     let audit_reads = init["audit_reads"] == true;
+    let capture = directory.is_some();
+    init["capture"] = capture.into();
+    assert!(!capture || (workers > 0 && (rust_workers == 1 || audit_reads)));
     assert!(!audit_reads || (workers > 0 && rust_workers > 1));
     let mut config = TransactionExecutorConfig::default();
     config.concurrency_config.enabled = rust_workers > 1;
@@ -669,6 +706,7 @@ fn run() {
         (rust_workers > 1).then(|| Arc::new(WorkerPool::start(&config.get_worker_pool_config())));
     let rounds = init["rounds"].as_u64().unwrap();
     assert!((1..=1000).contains(&rounds));
+    assert!(!capture || rounds == 1, "one publication per block");
     #[cfg(feature = "window-c")]
     let engine = (workers != 0).then(|| blockifier_c::Engine::new().unwrap());
     #[cfg(feature = "window-c")]
@@ -676,7 +714,7 @@ fn run() {
         .as_ref()
         .map(|e| paired::Runner::new(e, &init, workers, chained));
     drop(init);
-    for row in lines {
+    while let Some(row) = lines.next() {
         let ctx = context(&row);
         let number = ctx.block_info().block_number.0;
         let old = BlockHashAndNumber {
@@ -706,8 +744,20 @@ fn run() {
         let mut last = None;
         #[cfg(feature = "window-c")]
         let mut c_times = Vec::new();
+        #[cfg(feature = "window-c")]
+        let mut staged = None;
         for round in 0..rounds {
-            let rust = || execute(pool.as_ref(), &config, &parent, &ctx, &old, &txs);
+            let rust = || {
+                execute(
+                    pool.as_ref(),
+                    &config,
+                    &parent,
+                    &ctx,
+                    &old,
+                    &txs,
+                    capture && !audit_reads,
+                )
+            };
             #[cfg(feature = "window-c")]
             let (result, other) = if let Some(runner) = &mut runner {
                 let mut c = || runner.execute(&parent, &ctx, &old, &payload);
@@ -735,15 +785,43 @@ fn run() {
                 last = Some((receipts, leaves(result.summary.state_diff.clone())));
             }
             #[cfg(feature = "window-c")]
-            if let Some(node::Output { report, summary }) = other {
-                retries = report.stats.retries;
-                let mut result = result;
-                if audit_reads {
-                    speculative.push(paired::audit_reads(
+            if let Some(c) = other {
+                let serial = audit_reads.then(|| {
+                    execute(
+                        None,
+                        &Default::default(),
                         &parent,
                         &ctx,
                         &old,
                         &txs,
+                        capture,
+                    )
+                });
+                if capture {
+                    let strict = serial.as_ref().unwrap_or(&result);
+                    let native = capture::Native {
+                        hashes: &strict.hashes,
+                        infos: &strict.infos,
+                        hydrated: strict.witness.as_ref().unwrap(),
+                        excluded: 0,
+                    };
+                    let anchor: capture::Anchor =
+                        serde_json::from_value(row["anchor"].clone()).unwrap();
+                    staged = Some(
+                        capture::Retained::retain(anchor, anchor, &c, &parent, native)
+                            .unwrap_or_else(|e| panic!("capture at {number}: {e}")),
+                    );
+                    // Advance using C's own normalized effects. The Python
+                    // process independently checks these against the trie.
+                    last.as_mut().unwrap().1 = leaves(c.summary.state_diff.clone());
+                }
+                let node::Output { report, summary } = c;
+                retries = report.stats.retries;
+                let mut result = result;
+                if let Some(serial) = serial {
+                    speculative.push(paired::audit_reads(
+                        &parent,
+                        serial.summary.initial_reads,
                         &summary.initial_reads,
                         &mut result.summary.initial_reads,
                     ));
@@ -769,6 +847,25 @@ fn run() {
             json!({"number":number,"receipts":receipts,"diff":diff,"ns":times,
                             "workers":rust_workers,"speculative":speculative,"migration_checked":row["check_migration"] == true,"retries":retries,"c_ns":c_times,"c_workers":workers,"chained_os":chained})
         );
+        #[cfg(feature = "window-c")]
+        if let Some(dir) = &directory {
+            // The independent verifier sends the archive anchor and order
+            // only after checking all commitments, state root and block hash.
+            // An aborted verifier cannot publish the candidate it rejected.
+            let ack = lines.next().expect("missing verified anchor");
+            let anchor: capture::Anchor = serde_json::from_value(ack["verified"].clone()).unwrap();
+            let order: Vec<_> = ack["order"].as_array().unwrap().iter().map(felt).collect();
+            let bound = staged
+                .take()
+                .unwrap()
+                .bind(&anchor, anchor, &order)
+                .unwrap();
+            let path = bound.publish(dir).unwrap();
+            println!(
+                "{}",
+                json!({"stored":number,"bytes":path.metadata().unwrap().len()})
+            );
+        }
     }
     if let Some(pool) = pool {
         Arc::into_inner(pool)

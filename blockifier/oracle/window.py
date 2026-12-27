@@ -5,6 +5,7 @@ supplying initial reads. No transaction effects are passed to the executor.
 """
 import argparse
 from collections import Counter
+from hashlib import sha256
 import json
 from pathlib import Path
 from statistics import median
@@ -105,6 +106,9 @@ def replay(args, table):
         command += ["--verify-c", str(args.workers)]
         if args.chained_os:
             command.append("--chained-os")
+    if args.capture_dir:
+        args.capture_dir.mkdir()
+        command += ["--capture-dir", str(args.capture_dir)]
     with subprocess.Popen(command, text=True, stdin=subprocess.PIPE, stdout=subprocess.PIPE) as proc:
         try:
             proc.stdin.write(json.dumps(init) + "\n")
@@ -118,6 +122,10 @@ def replay(args, table):
                            "block_number", "timestamp", "l1_gas_price", "l2_gas_price", "l1_data_gas_price")}
                 payload.update(delayed=history[str(n-10)], transactions=[t["transaction"]
                                for t in block["transactions"]])
+                if args.capture_dir:
+                    anchor = dict(block_number=n, block_hash=block["block_hash"], state_root=block["new_root"],
+                                  parent_hash=block["parent_hash"], parent_state_root=data["update"]["old_root"])
+                    payload["anchor"] = anchor
                 if args.check_migration and n == FIRST:
                     payload["check_migration"] = True
                 proc.stdin.write(json.dumps(payload) + "\n")
@@ -126,6 +134,24 @@ def replay(args, table):
                 check(line, (n, "candidate failed"))
                 output = json.loads(line)
                 total.update(compare(n, data, output, tree))
+                if args.capture_dir:
+                    # The executor cannot release even a fully compared capture until
+                    # these independent commitment and root checks have succeeded.
+                    order = [tx["receipt"]["transaction_hash"] for tx in block["transactions"]]
+                    proc.stdin.write(json.dumps(dict(verified=anchor, order=order)) + "\n")
+                    proc.stdin.flush()
+                    stored = json.loads(proc.stdout.readline())
+                    filename = f"{n:020}-{int(anchor['block_hash'], 16):#066x}.capture"
+                    manifest = (args.capture_dir / filename).read_bytes()
+                    check(stored == dict(stored=n, bytes=len(manifest)), "capture length")
+                    check(manifest[:8] == b"PVEXCAP1" and sha256(manifest[40:]).digest() == manifest[8:40],
+                          "capture framing")
+                    body = json.loads(manifest[40:])
+                    check(body["schema"] == "perseverance-execution-capture-v1" and body["anchor"] == anchor,
+                          "capture anchor")
+                    check([h for h, _ in body["transactions"]] == order, "capture order")
+                    total["captures"] += 1
+                    total["capture_bytes"] += len(manifest)
                 if not args.pair:
                     check("c_ns" not in output, "pass --pair for window_rust")
                 check(len(output["ns"]) == args.rounds and min(output["ns"]) > 0, "bad timing")
@@ -161,7 +187,12 @@ def replay(args, table):
         if args.audit_reads:
             report["additional_rust_reads"] = speculative
         samples = [sum(run) for run in zip(*native_times, strict=True)]
-        report["speedup"] = median(report["rust_ns"]) / median(samples)
+        if args.capture_dir:
+            # Retention, comparisons, verification, fsync and readback are
+            # outside the paired clocks. Never score this as a benchmark.
+            report["capture_verification_only"] = True
+        else:
+            report["speedup"] = median(report["rust_ns"]) / median(samples)
     report["last_round_retries"] = retries
     return dict(**report, candidate_ns=samples, median_ms=median(samples) / 1e6)
 
@@ -171,6 +202,8 @@ def main():
     p.add_argument("oracle", type=Path)
     p.add_argument("fees", type=Path)
     p.add_argument("exe", type=Path)
+    p.add_argument("--capture-dir", type=Path,
+                   help="persist and reopen checked SNOS manifests in a new directory, with --pair --rounds 1")
     p.add_argument("--audit-reads", action="store_true",
                    help="verify Rust-only speculative reads against serial Rust and parent openings")
     p.add_argument("--rust-workers", type=int, default=1, choices=range(1, 65),
@@ -182,6 +215,9 @@ def main():
     p.add_argument("--check-migration", action="store_true",
                    help="also compare a separate V1 fee-token parent on the first block")
     args = p.parse_args()
+    if args.capture_dir and (not args.pair or args.rounds != 1 or
+                             (args.rust_workers > 1 and not args.audit_reads)):
+        p.error("--capture-dir requires --pair, one round and serial Rust or --audit-reads")
     if args.audit_reads and args.rust_workers <= 1:
         p.error("--audit-reads requires parallel Rust execution")
     if args.rust_workers != 1 and not args.pair:
