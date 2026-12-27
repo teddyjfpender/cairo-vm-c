@@ -57,6 +57,7 @@ static const char *lower(const CvmLegacyHint *h, CvmHint *row)
     return cvm_hint_refused(row);
 }
 
+CVM_COLD
 static CvmError check(const Felt *code, size_t words, const CvmLegacyHint *hints,
                       size_t n, const CvmEntry *entries, size_t count,
                       CvmHint *rows, CvmClassError *wrong)
@@ -99,6 +100,7 @@ static CvmError check(const Felt *code, size_t words, const CvmLegacyHint *hints
     return CVM_OK;
 }
 
+CVM_COLD
 CvmError cvm_legacy_compile(const CvmEngine *engine, const Felt *code, size_t words,
                             const CvmLegacyHint *hints, size_t n,
                             const CvmEntry *entries, size_t count,

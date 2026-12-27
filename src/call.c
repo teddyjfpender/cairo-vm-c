@@ -297,6 +297,7 @@ static void diagnostic_pair(CvmFault *fault, CvmFaultKind kind, CvmValue a, CvmV
     if (diagnostic_value(fault,0,a) && diagnostic_value(fault,1,b)) fault->kind = kind;
 }
 
+CVM_COLD
 static void instruction_fault(CvmFault *fault, const Cvm *v, CvmError err)
 {
     CvmAddr a[3];
@@ -548,6 +549,7 @@ static int is_call(CvmValue x)
  * point. Below each frame lie the frame of its caller and the address after the
  * call instruction, which has one word or two. What compiled code does not do,
  * such as a call from outside the code, ends the list. */
+CVM_COLD
 static size_t open_functions(const Frame *f, CvmWord *out)
 {
     const Cvm *vm;
@@ -576,6 +578,7 @@ static size_t open_functions(const Frame *f, CvmWord *out)
 }
 
 /* Does a Cairo 0 class have an error message for one of the places where c stands? */
+CVM_COLD
 static int has_message(const CvmClass *image, const CvmCall *c)
 {
     const CvmLegacyMessage *m;

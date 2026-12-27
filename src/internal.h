@@ -49,9 +49,12 @@ struct CvmProgram {
 #ifdef __GNUC__
 #define CVM_HOT __attribute__((always_inline)) __inline__
 #define CVM_APART __attribute__((noinline))
+/* Loads a class or explains a failure. Small code matters there, not speed. */
+#define CVM_COLD __attribute__((cold,noinline))
 #else
 #define CVM_HOT
 #define CVM_APART
+#define CVM_COLD
 #endif
 
 /* Refinements of Plan.kind used only with this exact hint table. */
