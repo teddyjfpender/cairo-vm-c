@@ -93,32 +93,34 @@ RESIDUE void fe_mul_c(Fe *r, const Fe *a, const Fe *b)
           [b2] "m"(b->limb[2]), [b3] "m"(b->limb[3]) : "cc", "rdx")
 
 /* Identical sparse cancellation to REDUCE. %0...%7 are t0...t7,
- * %8 and %9 hold the middle and high digits of -(t2:t1:t0). */
+ * %8 and %9 hold the middle and high digits of -(t2:t1:t0).
+ * Add both the carry from t3 and the carry of its negation to the
+ * high half of the first product. This half is at most HIGH-1,
+ * so the second adc clears both CF and OF. The two chains can now
+ * accumulate the remaining halves without a serial carry pass. */
 #define REDUCE_ADX() \
     __asm__( \
+        "xorq %8, %8\n\t" \
+        "xorq %9, %9\n\t" \
         "negq %0\n\t" \
-        "movq $0, %8\n\t" \
         "sbbq %1, %8\n\t" \
-        "movq $0, %9\n\t" \
         "sbbq %2, %9\n\t" \
         "mulxq %0, %1, %2\n\t" \
         "adcq %1, %3\n\t" \
-        "mulxq %8, %0, %8\n\t" \
-        "adcq %2, %4\n\t" \
-        "adcq %8, %5\n\t" \
-        "adcq $0, %6\n\t" \
-        "adcq $0, %7\n\t" \
-        "mulxq %9, %1, %2\n\t" \
-        "addq %0, %4\n\t" \
-        "adcq %1, %5\n\t" \
-        "adcq %2, %6\n\t" \
-        "adcq $0, %7\n\t" \
+        "adcq $0, %2\n\t" \
         "negq %3\n\t" \
-        "mulxq %3, %0, %1\n\t" \
-        "adcq $0, %4\n\t" \
-        "adcq $0, %5\n\t" \
-        "adcq %0, %6\n\t" \
-        "adcq %1, %7" \
+        "adcq $0, %2\n\t" \
+        "mulxq %8, %0, %8\n\t" \
+        "mulxq %9, %1, %9\n\t" \
+        "adcxq %2, %4\n\t" \
+        "adoxq %0, %4\n\t" \
+        "adcxq %1, %5\n\t" \
+        "adoxq %8, %5\n\t" \
+        "mulxq %3, %2, %1\n\t" \
+        "adcxq %9, %6\n\t" \
+        "adoxq %2, %6\n\t" \
+        "adoxq %1, %7\n\t" \
+        "adcq $0, %7" \
         : "+&r"(t0), "+&r"(t1), "+&r"(t2), "+&r"(t3), \
           "+&r"(t4), "+&r"(t5), "+&r"(t6), "+&r"(t7), \
           "=&r"(l), "=&r"(h) : "d"(HIGH) : "cc")
