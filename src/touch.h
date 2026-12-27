@@ -20,6 +20,12 @@ size_t cvm_cells_before(const Cvm *v, const Segment *s);
 #define cvm_cells_before(v,s) ((size_t)((s)->data-(v)->segments[0].data))
 #endif
 
+/* In untraced workers mark successful stack-only steps as they execute.
+ * The remaining *done - *skipped register rows are in original order. */
+CvmError cvm_meter_hinted(Cvm *v, const CvmHints *h, CvmHost *host,
+                          size_t budget, const CvmAddr *stop, CvmRegs *rows,
+                          size_t *done, CvmTouch *touch, size_t *skipped);
+
 /* Add the cells of n finished steps. */
 CvmError cvm_touch_rows(const Cvm *v, CvmTouch *t, const CvmRegs *rows, size_t n);
 /* The holes of a finished run, whose first args stack cells were its entry

@@ -2,7 +2,12 @@
 #define CVM_CLASS_LOOP_H
 /* The loop that runs a compiled class. Two files compile it: cpu.c passes no
  * rows and gets a loop without any test for them, touch.c passes rows and
- * gets the registers before every step. */
+ * either records every step or directly accounts for stack-only steps.
+ * In metering mode marks points at the first stack byte. At the start
+ * of each iteration n steps have committed, omit of them have already
+ * been marked, and rows[0..n-omit) remains for cvm_touch_rows. The next
+ * slot may be overwritten until a deferred step commits. */
+#include <string.h>
 #include "copy_limit.h"
 #include "internal.h"
 #include "quick.h"
@@ -158,9 +163,12 @@ static int compare_branch(Cvm *v, const Plan *z, const CvmHint *h, unsigned tag)
 /* Only this mutable class runner uses the hint-specific plan.
  * A successful hint is never reissued if the following instruction has
  * to fall back. Generated modules retain their own dispatch priority. */
+#if defined(__GNUC__) && !defined(__CPROVER__)
+__attribute__((always_inline)) __inline__
+#endif
 static CvmError run_class(Cvm *v, const CvmHints *h, CvmHost *host,
                           size_t budget, const CvmAddr *stop, size_t *done,
-                          CvmRegs *rows)
+                          CvmRegs *rows, unsigned char *marks, size_t *skipped)
 {
     const CvmProgram *p;
     const Plan *z;
@@ -172,6 +180,7 @@ static CvmError run_class(Cvm *v, const CvmHints *h, CvmHost *host,
     CvmDivisors divisors;
     size_t pc, ap, fp, i, j, n, end, limit, halt;
     int op;
+    size_t omit = 0;
     p = v->program;
     s = v->segments+1;
     mem = s->data;
@@ -182,13 +191,13 @@ static CvmError run_class(Cvm *v, const CvmHints *h, CvmHost *host,
         pc = v->r.pc.off;
         if (v->r.pc.seg || pc >= p->count) {
             if (stop && SAME(*stop,v->r.pc)) break;
-            if (rows) rows[n] = v->r;
+            if (rows) rows[n-omit] = v->r;
             err = cvm_step(v);
             if (err) break;
             continue;
         }
         if (pc == halt) break;
-        if (rows) rows[n] = v->r;
+        if (rows) rows[n-omit] = v->r;
         z = p->plan+pc;
         d = &z->insn;
         op = h->ops[pc];
@@ -198,7 +207,15 @@ static CvmError run_class(Cvm *v, const CvmHints *h, CvmHost *host,
             i = h->bounds[pc];
             end = h->bounds[pc+1];
             if (z->kind == CVM_BRANCH && end == i+1 && !v->module &&
-                compare_branch(v,z,h->hints+i,h->direct[i])) continue;
+                compare_branch(v,z,h->hints+i,h->direct[i])) {
+                if (marks) {
+                    const CvmRegs *r = rows+(n-omit);
+                    marks[r->fp-1] = 1;
+                    marks[(d->dst_fp ? r->fp : r->ap)+(size_t)d->dst] = 1;
+                    ++omit;
+                }
+                continue;
+            }
             do {
                 if (simple_hint(v,h->hints+i,h->direct[i])) continue;
                 /* A syscall can observe the completed prefix. */
@@ -245,7 +262,7 @@ static CvmError run_class(Cvm *v, const CvmHints *h, CvmHost *host,
             if (budget-n < limit-ap) limit = ap+(budget-n);
             do {
                 d = &p->plan[pc].insn;
-                if (rows && ap != v->r.ap) {
+                if (rows && !marks && ap != v->r.ap) {
                     i = n+(ap-v->r.ap);
                     rows[i] = v->r;
                     rows[i].pc.off = pc;
@@ -288,6 +305,21 @@ static CvmError run_class(Cvm *v, const CvmHints *h, CvmHost *host,
                         pc += 1+(d->source == 1);
                     }
                 }
+                if (marks) {
+                    /* Successful append. The source checks already bounded
+                     * all stack addresses. Immediate words are in segment
+                     * zero, which is always fully accounted for. */
+                    marks[ap] = 1;
+                    if (op <= OP_CONSTANT) {
+                        marks[fp-1] = 1;
+                        if (op != OP_CONSTANT)
+                            marks[(op == OP_AP ? ap : fp)+(size_t)d->op1] = 1;
+                    } else {
+                        marks[i] = 1;
+                        if (d->source != 1)
+                            marks[(d->source == 2 ? fp : ap)+(size_t)d->op1] = 1;
+                    }
+                }
                 ++ap;
                 op = h->ops[pc];
             } while ((op >= OP_AP && op <= OP_ARITH) && ap < limit && pc != halt);
@@ -295,6 +327,7 @@ static CvmError run_class(Cvm *v, const CvmHints *h, CvmHost *host,
              * later miss, publish only the successful prefix and resume
              * from the untouched instruction on the next iteration. */
             if (ap == v->r.ap) goto equation;
+            if (marks) omit += ap-v->r.ap;
             n += ap-v->r.ap-1;
             s->used = v->r.ap = ap;
             v->r.pc.off = pc;
@@ -308,7 +341,7 @@ static CvmError run_class(Cvm *v, const CvmHints *h, CvmHost *host,
             if (op < CVM_CALL || op > CVM_EQUATION || ap >= limit || pc == halt)
                 continue;
             ++n;
-            if (rows) rows[n] = v->r;
+            if (rows) rows[n-omit] = v->r;
             z = p->plan+pc;
             d = &z->insn;
         }
@@ -321,7 +354,16 @@ static CvmError run_class(Cvm *v, const CvmHints *h, CvmHost *host,
             if (i) {
                 /* Check the committed prefix, including a capacity cut.
                  * Immediate data takes a word but never a trace row. */
-                if (rows) for (j = 1; j < i; ++j) {
+                if (marks) {
+                    /* OP_REPEAT copies an immediate, a fixed FP slot or
+                     * [ap-1]. In the last case every later input is also
+                     * a destination. cvm_append bounded the interval. */
+                    marks[fp-1] = 1;
+                    if (d->source == 2) marks[fp+(size_t)d->op1] = 1;
+                    if (d->source == 4) marks[ap-1] = 1;
+                    memset(marks+ap,1,i);
+                    omit += i;
+                } else if (rows) for (j = 1; j < i; ++j) {
                     rows[n+j] = rows[n];
                     rows[n+j].pc.off = pc+j*(1+(d->source == 1));
                     rows[n+j].ap += j;
@@ -331,23 +373,54 @@ static CvmError run_class(Cvm *v, const CvmHints *h, CvmHost *host,
             }
             break;
         case CVM_CALL:
-            if (cvm_call(v,z->argument)) continue;
+            if (cvm_call(v,z->argument)) {
+                if (marks) {
+                    marks[ap] = marks[ap+1] = 1;
+                    ++omit;
+                }
+                continue;
+            }
             break;
         case CVM_RET:
-            if (cvm_ret(v)) continue;
+            if (cvm_ret(v)) {
+                if (marks) {
+                    marks[fp-2] = marks[fp-1] = 1;
+                    ++omit;
+                }
+                continue;
+            }
             break;
         case CVM_BRANCH:
-            if (cvm_branch(v,d,z->argument)) continue;
+            if (cvm_branch(v,d,z->argument)) {
+                if (marks) {
+                    marks[fp-1] = 1;
+                    marks[(d->dst_fp ? fp : ap)+(size_t)d->dst] = 1;
+                    ++omit;
+                }
+                continue;
+            }
             break;
         case CVM_ADVANCE:
-            if (cvm_advance(v,z->argument)) continue;
+            if (cvm_advance(v,z->argument)) {
+                if (marks) {
+                    marks[fp-1] = 1;
+                    ++omit;
+                }
+                continue;
+            }
             break;
         case CVM_JUMP:
-            if (cvm_jump(v,z->argument)) continue;
+            if (cvm_jump(v,z->argument)) {
+                if (marks) {
+                    marks[fp-1] = 1;
+                    ++omit;
+                }
+                continue;
+            }
             break;
         case CVM_INDIRECT:
             if (z->argument) {
-                i = indirect_run(v,z,budget-n,stop,h,rows ? rows+n : NULL);
+                i = indirect_run(v,z,budget-n,stop,h,rows ? rows+(n-omit) : NULL);
                 if (i) {
                     n += i-1;
                     continue;
@@ -376,6 +449,7 @@ equation:
         err = cvm_execute(v,d);
         if (err) break;
     }
+    if (skipped) *skipped = omit;
     *done = n;
     return err;
 }

@@ -228,6 +228,36 @@ static void run_singly(Side *s, const CvmHints *h, int way, size_t budget, const
     }
 }
 
+/* Re-run the same prefix with the untraced worker meter. Check individual
+ * marks and counts against the single-step register history, including
+ * successful prefixes of rejected calls and early budget/stop cuts. */
+static void metered(Side *a, Side *b, const Input *t, const CvmHints *h,
+                    size_t budget, const CvmAddr *stop)
+{
+    enum { CELLS = 2*MOST+8 + STACK+8*MOST + 8 + 16*MOST + 8*MOST + 7 };
+    unsigned char seen[2][CELLS] = {{0}}, whole[SEGMENTS] = {0};
+    size_t count[2][SEGMENTS] = {{0}}, skipped, i, cells = 0;
+    CvmTouch fast, slow;
+    CvmError err;
+    for (i = 0; i < SEGMENTS; ++i) cells += a->vm->segments[i].cap;
+    assert(cells <= CELLS);
+    fast.seen = seen[0];
+    slow.seen = seen[1];
+    fast.whole = slow.whole = whole;
+    fast.count = count[0];
+    slow.count = count[1];
+    begin(a,t);
+    a->status = cvm_meter_hinted(a->vm,h,&a->host,budget,stop,a->rows,&a->done,&fast,&skipped);
+    compare(a,b,0);
+    assert(skipped <= a->done);
+    err = cvm_touch_rows(b->vm,&slow,b->rows,b->base);
+    assert(err == cvm_touch_rows(a->vm,&fast,a->rows,a->done-skipped));
+    if (err) return;
+    assert(!memcmp(count[0],count[1],sizeof count[0]));
+    assert(!memcmp(seen[0],seen[1],cells));
+    assert(cvm_touch_holes(a->vm,&fast,0) == cvm_touch_holes(b->vm,&slow,0));
+}
+
 static void both(Side side[2], const Input *t, const CvmHints *h, int way, size_t budget,
                  const CvmAddr *stop)
 {
@@ -236,6 +266,7 @@ static void both(Side side[2], const Input *t, const CvmHints *h, int way, size_
     run_at_once(side,h,way,budget,stop);
     run_singly(side+1,h,way,budget,stop);
     compare(side,side+1,way == OBSERVED || way == TRACED);
+    if (way == OBSERVED) metered(side,side+1,t,h,budget,stop);
 }
 
 /* All ways, each for all numbers of steps and all places to stop. */

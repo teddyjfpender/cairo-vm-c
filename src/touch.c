@@ -13,7 +13,20 @@ CvmError cvm_observe_hinted(Cvm *v, const CvmHints *h, CvmHost *host,
     *done = 0;
     if (!h || h->program != v->program) return CVM_IDENTITY;
     if (!rows || !host || v->module || v->assigned_only) return CVM_HINT;
-    return run_class(v,h,host,budget,stop,done,rows);
+    return run_class(v,h,host,budget,stop,done,rows,NULL,NULL);
+}
+
+CvmError cvm_meter_hinted(Cvm *v, const CvmHints *h, CvmHost *host,
+                          size_t budget, const CvmAddr *stop, CvmRegs *rows,
+                          size_t *done, CvmTouch *touch, size_t *skipped)
+{
+    unsigned char *marks;
+    *skipped = 0;
+    *done = 0;
+    if (!h || h->program != v->program) return CVM_IDENTITY;
+    if (!rows || !host || v->module || v->assigned_only) return CVM_HINT;
+    marks = touch->seen + cvm_cells_before(v,v->segments+1);
+    return run_class(v,h,host,budget,stop,done,rows,marks,skipped);
 }
 
 /* Segment zero is touched as a whole and builtin segments do not count. */

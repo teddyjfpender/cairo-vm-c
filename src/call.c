@@ -239,7 +239,7 @@ static CvmError finish_step(Frame *f, const CvmHints *h, CvmRegs *rows)
     for (k = i+1; k < end; ++k)
         if (h->hints[k].kind == CVM_SYSCALL) return cvm_stop(f->w,CVM_WHY_HINT,CVM_HINT);
     while (++i < end) TRY(cvm_hint_run(f->vm,h->hints+i,&f->host));
-    if (rows) rows[f->done] = f->vm->r;
+    if (rows) *rows = f->vm->r;
     TRY(cvm_step(f->vm));
     ++f->done;
     return CVM_OK;
@@ -353,7 +353,7 @@ static CvmError execute(Frame *f, const CvmHints *h, CvmAddr stop, int count_hol
     CvmWorker *w;
     CvmRegs *rows;
     CvmError err;
-    size_t n;
+    size_t n, skipped;
     int trace;
     *diagnose = CVM_OK;
     w = f->w;
@@ -361,6 +361,7 @@ static CvmError execute(Frame *f, const CvmHints *h, CvmAddr stop, int count_hol
     err = CVM_OK;
     while (!err && !SAME(f->vm->r.pc,stop) &&
            (n = steps_left(w,w->calls[f->call].metering)) != 0) {
+        skipped = 0;
         rows = NULL;
         if (trace || count_holes) {
             rows = f->machine->rows+(trace ? f->base : 0);
@@ -368,11 +369,14 @@ static CvmError execute(Frame *f, const CvmHints *h, CvmAddr stop, int count_hol
         }
         if (w->limits.flags & CVM_WORKER_CHECKED)
             err = cvm_run_hinted(f->vm,h,&f->host,n,&stop,rows,&f->done,0);
+        else if (count_holes && !trace)
+            err = cvm_meter_hinted(f->vm,h,&f->host,n,&stop,rows,&f->done,
+                                   &f->machine->touch,&skipped);
         else if (rows)
             err = cvm_observe_hinted(f->vm,h,&f->host,n,&stop,rows,&f->done);
         else err = cvm_run_hinted(f->vm,h,&f->host,n,&stop,NULL,&f->done,1);
-        if (f->cut) err = finish_step(f,h,rows);
-        if (count_holes && cvm_touch_rows(f->vm,&f->machine->touch,rows,f->done) && !err)
+        if (f->cut) err = finish_step(f,h,rows ? rows+(f->done-skipped) : NULL);
+        if (count_holes && cvm_touch_rows(f->vm,&f->machine->touch,rows,f->done-skipped) && !err)
             err = CVM_HINT;
         f->base += f->done;
         f->done = 0;
