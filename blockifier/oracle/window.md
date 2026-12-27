@@ -5,7 +5,8 @@
 with the original Python state verifier and the execution, modern and
 openings archives. Use [the genesis driver](../failure.md#genesis-replay)
 for Cairo 0 blocks 0–99 and its [optional continuation through 145](../legacy/README.md#mainnet-continuation-through-block-145).
-Neither window samples the intervening upgrades.
+The [expanded replay](speed.md) covers 146 early and 200 modern heights.
+The heights between those ranges remain untested.
 
 ## Reducing peak memory during class loading
 
@@ -99,15 +100,18 @@ The combined window had 495 transactions, 1,936 events and 81 classes.
 Its final root was
 `0x27b7ec01ee1b37fb3342e05a2883d781ebf044c761a9295fbdf4cc9f74e51a9`.
 
-The tip is pinned at 20,061,150. The next block contains a Cairo 0 sender
-outside this CASM-only comparison. The performance acceptance test scores
-only the original window and rejects a submission using extended results.
+## Mixed block at 20,061,151
+
+The [mixed driver](mixed.md) takes the next step from the root above.
+It loads both Cairo 0 classes and seven CASM images. Both worker counts
+matched all 14 events from the two Invoke V3 transactions. Its output
+root equals the parent for the next 48 heights. Each driver starts
+independently. The performance test still scores the original 100 blocks.
 
 ## Separate window from 20,061,152 through 20,061,199
 
-Block 20,061,151 contains a Cairo 0 sender, so this run starts at a new
-pinned parent after that block. It does **not** execute 20,061,151 or
-claim continuity with the previous window. Use a separate directory.
+This run starts at the pinned parent after the mixed block. It reopens
+the parent state from proofs. Use a separate directory.
 
 ```sh
 more=blockifier/build/mainnet-followup
