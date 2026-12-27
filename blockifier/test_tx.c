@@ -54,6 +54,12 @@ static void vector(BfTx t, unsigned long block,
         CHECK(!bf_tx_matches_archive(&old, &t, &id, 1471));
         CHECK(bf_cached_matches_archive(&cache,&old,&t,&id,block));
         CHECK(!bf_cached_matches_archive(&cache,&old,&t,&id,1471));
+        CHECK(bf_cached_matches_archive(&cache,&old,&t,&id,1470));
+        CHECK(bf_cached_matches_archive(&cache,&hash,&t,&id,1470));
+        /* A signature is forbidden even though neither hash includes it. */
+        t.signature = &id;
+        t.signature_len = 1;
+        CHECK(!bf_cached_matches_archive(&cache,&old,&t,&id,1470));
         return;
     }
     expect(hash, expected);
@@ -343,6 +349,73 @@ static void vectors(void)
            NULL);
 }
 
+/* Produce more distinct operands than slots in one set. Limb 1 does
+ * not enter either index. Compare both paths to uncached calls as the same
+ * input buffer changes and as the recency counter wraps. */
+static void collisions(void)
+{
+    BfTx t;
+    Felt data[7], id, wanted, actual;
+    size_t i, j;
+    memset(&t,0,sizeof t);
+    t.kind = BF_INVOKE;
+    t.sender = f("111");
+    t.calldata = data;
+    t.calldata_len = 7;
+    id = f("0x534e5f4d41494e");
+    for (i = 0; i < 7; ++i) data[i] = f("22");
+    for (i = 0; i <= BF_HASH_WAYS; ++i) {
+        data[0].limb[1] = i;
+        data[4].limb[1] = i;
+        for (j = 0; j < 2; ++j) {
+            t.version = j ? 3 : 1;
+            CHECK(bf_tx_hash(&wanted,&t,&id));
+            if (i == BF_HASH_WAYS) cache.clock = ULONG_MAX;
+            CHECK(bf_cached_hash(&cache,&actual,&t,&id));
+            CHECK(!memcmp(&actual,&wanted,sizeof actual));
+            CHECK(bf_cached_hash(&cache,&actual,&t,&id));
+            CHECK(!memcmp(&actual,&wanted,sizeof actual));
+        }
+    }
+    data[4].limb[3] = ULONG_MAX;
+    CHECK(!bf_cached_hash(&cache,&actual,&t,&id));
+    CHECK(!memcmp(&actual,&wanted,sizeof actual));
+}
+
+/* The pre-version deployment preimage omits salt and class hash. Changing
+ * either without changing the sender must still fail address validation. */
+static void old_deploy(void)
+{
+    BfTx t;
+    Felt chain[5], pair[2], zero, old;
+    size_t i;
+    memset(&t,0,sizeof t);
+    t.kind = BF_DEPLOY;
+    t.class_hash = f("123");
+    t.salt = f("456");
+    zero = f("0");
+    CHECK(bf_contract_address(&t.sender,&zero,&t.salt,&t.class_hash,NULL,0));
+    chain[0] = f("0x6465706c6f79");   /* deploy */
+    chain[1] = t.sender;
+    CHECK(bf_selector(chain+2,"constructor"));
+    pair[0] = pair[1] = zero;
+    CHECK(cvm_engine_pedersen(cache.engine,chain+3,pair));  /* empty args */
+    chain[4] = f("0x534e5f4d41494e");
+    for (i = 0; i < 5; ++i) {
+        pair[1] = chain[i];
+        CHECK(cvm_engine_pedersen(cache.engine,pair,pair));
+    }
+    pair[1] = f("5");
+    CHECK(cvm_engine_pedersen(cache.engine,&old,pair));
+    CHECK(bf_cached_matches_archive(&cache,&old,&t,chain+4,1470));
+    CHECK(!bf_cached_matches_archive(&cache,&old,&t,chain+4,1471));
+    t.salt.limb[1] ^= 1;
+    CHECK(!bf_cached_matches_archive(&cache,&old,&t,chain+4,1470));
+    t.salt.limb[1] ^= 1;
+    t.class_hash.limb[1] ^= 1;
+    CHECK(!bf_cached_matches_archive(&cache,&old,&t,chain+4,1470));
+}
+
 static void selectors(void)
 {
     Felt x;
@@ -459,6 +532,8 @@ int main(void)
     CHECK(!cvm_engine_pedersen(engine,pair,pair) && !memcmp(pair,&direct,sizeof direct));
     CHECK(!cvm_engine_pedersen(NULL,pair,pair));
     vectors();
+    old_deploy();
+    collisions();
     cvm_engine_destroy(engine);
     puts("Blockifier transaction hashes, selectors and addresses passed");
     return 0;
