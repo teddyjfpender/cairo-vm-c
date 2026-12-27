@@ -26,7 +26,13 @@ static void sponge(unsigned char *out, size_t left, const unsigned char *in,
         in += rate;
         len -= rate;
     }
+#if defined(__BYTE_ORDER__) && __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__
+    /* Only the last partial block remains. The native lane bytes are
+     * in message order and character accesses may alias the state. */
+    for (i = 0; i < len; ++i) ((unsigned char *)&a)[i] ^= in[i];
+#else
     for (i = 0; i < len; ++i) a[i/8] ^= (CvmWord)in[i] << (8*(i%8));
+#endif
     a[len/8] ^= (CvmWord)domain << (8*(len%8));
     a[rate/8-1] ^= 1UL << 63;
     while (left) {

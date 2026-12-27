@@ -22,17 +22,19 @@ static const Lane constants[24] = {
  * ((x + 3*y) mod 5, x), so row y takes a diagonal beginning at 3*y. */
 #define V(a,b,c,d,e) _mm512_set_epi64(0,0,0,e,d,c,b,a)
 #define SHUF(x,a,b,c,d,e) _mm512_permutexvar_epi64(V(a,b,c,d,e),x)
-#define ROW(dst,a,b,c,d,e) do { \
-    u = _mm512_permutex2var_epi64(p,V(a,8+b,0,0,0),q); \
-    v = _mm512_permutex2var_epi64(r,V(0,0,c,8+d,0),s); \
-    u = _mm512_mask_blend_epi64(12,u,v); \
-    u = _mm512_mask_permutexvar_epi64(u,16,V(0,0,0,0,e),t); \
-    dst = _mm512_ternarylogic_epi64(u,SHUF(u,1,2,3,4,0),SHUF(u,2,3,4,0,1),0xd2); \
-} while (0)
+/* PICK indexes the concatenation of its two inputs, low lane first.
+ * AT(x,y) is the lane to take from input row x for output row y. */
+#define PICK(a,b,i,j,k,l,m,n,o,p) \
+    _mm512_permutex2var_epi64(a,_mm512_setr_epi64(i,j,k,l,m,n,o,p),b)
+#define AT(x,y) (((x)+3*(y))%5)
+#define PAIRS(a,b,x) PICK(a,b,AT(x,0),8+AT(x+1,0),AT(x,1),8+AT(x+1,1), \
+                              AT(x,2),8+AT(x+1,2),AT(x,3),8+AT(x+1,3))
+#define ROW(a,b,i,y) PICK(a,b,i,i+1,i+2,i+3,8+AT(4,y),0,0,0)
+#define CHI(x) _mm512_ternarylogic_epi64(x,SHUF(x,1,2,3,4,0),SHUF(x,2,3,4,0,1),0xd2)
 
 void cvm_keccak_f(Lane a[25])
 {
-    __m512i p, q, r, s, t, u, v, x0, x1, x2, x3, x4, parity, delta;
+    __m512i p, q, r, s, t, u, v, x0, x1, x2, x3, x4, parity, delta, z, w;
     int i;
     x0 = _mm512_maskz_loadu_epi64(31,a);
     x1 = _mm512_maskz_loadu_epi64(31,a+5);
@@ -48,11 +50,27 @@ void cvm_keccak_f(Lane a[25])
         r = _mm512_rolv_epi64(x2^delta,V(3,10,43,25,39));
         s = _mm512_rolv_epi64(x3^delta,V(41,45,15,21,8));
         t = _mm512_rolv_epi64(x4^delta,V(18,2,61,56,14));
-        ROW(x0,0,1,2,3,4);
-        ROW(x1,3,4,0,1,2);
-        ROW(x2,1,2,3,4,0);
-        ROW(x3,4,0,1,2,3);
-        ROW(x4,2,3,4,0,1);
+        /* Assemble four diagonals in pairs. u and v each carry two
+         * consecutive columns for rows 0..3. w collects the last row.
+         * Append each diagonal's fifth word directly from t. */
+        u = PAIRS(p,q,0);
+        v = PAIRS(r,s,2);
+        w = PICK(p,q,AT(0,4),8+AT(1,4),0,0,0,0,0,0);
+        z = PICK(r,s,AT(2,4),8+AT(3,4),0,0,0,0,0,0);
+        w = PICK(w,z,0,1,8,9,0,0,0,0);
+        z = PICK(u,v,0,1,8,9,2,3,10,11);
+        v = PICK(u,v,4,5,12,13,6,7,14,15);
+        x0 = ROW(z,t,0,0);
+        x1 = ROW(z,t,4,1);
+        x2 = ROW(v,t,0,2);
+        x3 = ROW(v,t,4,3);
+        x4 = ROW(w,t,0,4);
+
+        x0 = CHI(x0);
+        x1 = CHI(x1);
+        x2 = CHI(x2);
+        x3 = CHI(x3);
+        x4 = CHI(x4);
         x0 ^= _mm512_maskz_loadu_epi64(1,constants+i);
     }
     _mm512_mask_storeu_epi64(a,31,x0);
@@ -61,7 +79,11 @@ void cvm_keccak_f(Lane a[25])
     _mm512_mask_storeu_epi64(a+15,31,x3);
     _mm512_mask_storeu_epi64(a+20,31,x4);
 }
+#undef CHI
 #undef ROW
+#undef PAIRS
+#undef AT
+#undef PICK
 #undef V
 #undef SHUF
 #else
