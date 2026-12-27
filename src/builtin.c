@@ -215,6 +215,24 @@ CvmError cvm_deduce(const Cvm *v, CvmAddr a, CvmValue *r)
     pos = a.off % l.width;
     if (pos < l.inputs) return CVM_MISSING;
     if (a.off >= s->cap) return FULL(v,a.seg);
+    if (s->builtin == CVM_BITWISE) {
+        /* Deduction requests one output. Keep instance() as the
+         * independent full-width check at the stop pointer. */
+        size_t base = a.off-pos;
+        const CvmValue *in;
+        unsigned i;
+        if (s->used < base+2) return CVM_MISSING;
+        in = s->data+base;
+        if (in[0].kind != CVM_FELT || in[1].kind != CVM_FELT) return CVM_MISSING;
+        if ((in[0].as.f.limb[3] | in[1].as.f.limb[3]) >> 59) return CVM_BUILTIN;
+        for (i = 0; i < 4; ++i) {
+            CvmWord x = in[0].as.f.limb[i], y = in[1].as.f.limb[i];
+            out[0].limb[i] = pos == 2 ? x & y : pos == 3 ? x ^ y : x | y;
+        }
+        r->kind = CVM_FELT;
+        r->as.f = out[0];
+        return CVM_OK;
+    }
     TRY(instance(v,s,a.off-pos,out,0));
     r->kind = CVM_FELT;
     r->as.f = out[pos-l.inputs];

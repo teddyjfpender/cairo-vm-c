@@ -91,6 +91,7 @@ static CvmError refuse(CvmClassError *wrong, const char *what, size_t index,
     return error;
 }
 
+CVM_COLD
 static CvmError check_entry(const CvmEntry *entries, size_t i, size_t words,
                             CvmClassError *wrong)
 {

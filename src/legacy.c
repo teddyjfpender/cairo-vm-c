@@ -25,6 +25,7 @@ static int rank(CvmBuiltin b)
 }
 
 /* Most common hints compile to the same instructions as in Cairo 1. */
+CVM_COLD
 static const char *lower(const CvmLegacyHint *h, CvmHint *row)
 {
     static const unsigned char arity[] = {
@@ -247,6 +248,7 @@ static CvmError enter(Frame *f, const Felt *n)
     return CVM_OK;
 }
 
+CVM_COLD
 static CvmError signature(Frame *f, CvmAddr at, CvmAddr r, CvmAddr s)
 {
     CvmValue x;
@@ -370,6 +372,7 @@ static CvmError signed_divrem(Cvm *v, const CvmExpr *refs, const Felt *x, CvmAdd
 /* The two Blake2s layouts mask out four 32-bit words per felt. Keccak
  * keeps the entire quotient after division by 2^64, even for inputs
  * larger than a Uint128. Read both operands before writing to the span. */
+CVM_COLD
 static CvmError hash_words(Cvm *v, CvmLegacyKind kind, CvmAddr at, CvmAddr low, CvmAddr high)
 {
     Felt in[2];
@@ -409,6 +412,7 @@ static void split_bytes(Felt *high, Felt *low, const Felt *x, unsigned bytes)
 
 /* Rust's uint256_add loads both structures even for add_low. Read before
  * publishing either carry so an output cannot supply a missing input. */
+CVM_COLD
 static CvmError carry(Cvm *v, CvmLegacyKind kind, CvmAddr a, CvmAddr b,
                       CvmAddr low, CvmAddr high)
 {
@@ -437,6 +441,7 @@ static CvmError carry(Cvm *v, CvmLegacyKind kind, CvmAddr a, CvmAddr b,
 /* Pack sum(cell[i] * 2^(128*i)), without assuming prior range checks.
  * Even a full felt plus the previous carry fits 252 bits. The last
  * two words hold the excess over the nominal width, usually zero. */
+CVM_COLD
 static CvmError pack(const Cvm *v, CvmAddr at, int count, int expanded, CvmWord *out)
 {
     CvmWord lo, hi, extra;
@@ -462,6 +467,7 @@ static CvmError pack(const Cvm *v, CvmAddr at, int count, int expanded, CvmWord 
 /* Uint384 and Uint768 truncate each output to exactly 128 bits.
  * Uint256 masks only its low limb. Its high limb is a felt, with value
  * at most p-1 + floor((p-1)/2^128), so it needs at most one reduction. */
+CVM_COLD
 static CvmError unpack(Cvm *v, CvmAddr at, int count, const CvmWord *in)
 {
     static const Felt one = {{1,0,0,0}};
@@ -542,6 +548,7 @@ static CvmError sqrt_256(Cvm *v, CvmAddr n, CvmAddr root, int as_felt)
 /* Cairo 0 RandomEcPoint is deterministic in the five input words. The
  * standard hint hashes their 32-byte big-endian encodings, then hashes
  * seed[1..] followed by a ten-byte little-endian trial number. */
+CVM_COLD
 static CvmError random_point(Frame *f, CvmAddr p, CvmAddr m, CvmAddr q, CvmAddr s)
 {
     static const CvmWord initial[] = {
