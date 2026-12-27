@@ -1,11 +1,23 @@
-"""Check every EC_OP low byte, including all possible first-byte refusals."""
+"""Check every reachable generator digit and every first-byte refusal."""
 from pathlib import Path
 import sys
 
-from ec_oracle import add, check, G, neg
+from ec_oracle import add, check, G, neg, P, SHIFT, walk
 
 
 def fixtures():
+    # Exercise each reachable digit at its actual power of two, including
+    # the truncated final row. Compare the entire output to a per-bit walk.
+    powers = [G]
+    for _ in range(251):
+        powers.append(add(powers[-1], powers[-1]))
+    for offset in range(0, 252, 8):
+        for d in range(1, 256):
+            m = d << offset
+            if m >= P:
+                break
+            yield SHIFT + G + (m,), walk(SHIFT, powers, m)
+
     # Start with small signed multiples of G so that the expected answer
     # can be obtained by integer addition and a short affine lookup.
     points = {0: None}
