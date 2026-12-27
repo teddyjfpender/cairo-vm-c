@@ -438,6 +438,7 @@ static Results evaluate(CvmEngine *engine, CvmLegacyHint *h, size_t n, CvmStatus
     e.selector = word(1);
     e.count = 1;
     e.builtins[0] = CVM_RANGE128;
+    cvm_class_destroy(classes[typed]);
     CHECK(cvm_legacy_compile(engine,code_words,N(code_words),hints,n+1,&e,1,
                              NULL,0,classes+typed,NULL) == CVM_OK);
     memset(&got,0,sizeof got);
@@ -825,6 +826,7 @@ static void shapes(CvmEngine *engine)
     first = op(CVM_LEGACY_ARC_FIRST);
     first.pc = 0;
     for (i = 0; i < N(cases); ++i) {
+        cvm_class_destroy(classes[typed]);
         CHECK(!cvm_legacy_compile(engine,cases[i].code,cases[i].n,&first,
                                   cases[i].reason == CVM_WHY_HINT,&e,1,NULL,0,
                                   classes+typed,NULL));
