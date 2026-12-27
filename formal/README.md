@@ -58,7 +58,7 @@ Without the model you cannot repeat these, so read them as a statement, not as e
 
 - **The whole VM.** There is no proof that the complete VM equals the Cairo
   specification. The other builtins, hash functions, elliptic curves, the main
-  loop and most hints rest on the [tests](../README.md) and comparisons with the Rust VM.
+  loop and most hints rest on the [tests](../docs/checks.md) and comparisons with the Rust VM.
 - **The step between tools.** Lean, Quint and the C checkers do not read each
   other's files. Where a Lean theorem is used to justify C code, a person matched the two.
   Two links are mechanical: the 13-word division program is exported from Lean into the

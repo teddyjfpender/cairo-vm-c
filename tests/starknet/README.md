@@ -2,8 +2,9 @@
 
 [src/lib.cairo](src/lib.cairo) returns everything that GetExecutionInfo shows: 3 cells about the block, 19 about the transaction, 5 about the call. It
 also has one entry point for each of the seven builtins whose price compiled code looks up, and some that fail. `given.casm.json` is that contract, compiled
-by Scarb 2.19.0. [src/account.cairo](src/account.cairo) is the contract of [examples/transaction.c](../../examples/transaction.c), which has it as
-`examples/account.class`.
+by Scarb 2.19.0. [src/account.cairo](src/account.cairo) is the contract of [examples/transaction.c](../../examples/transaction.c) and
+[token.rs](../../bindings/rust/examples/token.rs), and [src/hello.cairo](src/hello.cairo) that of the quick start. They are stored in
+[examples](../../examples), as `.casm.json` and, for C, which has no JSON reader here, as `.class`.
 
 [reference](reference/src/main.rs) runs it on `blockifier` 0.21.0-rc.1 from crates.io, which is Starknet's own implementation on the Rust VM, and
 writes `expected.txt`:
@@ -22,5 +23,5 @@ writes `expected.txt`:
 [examples/starknet_0_14_4.h](../../examples/starknet_0_14_4.h), and leaves out the block, the transaction and each price. Under the rules of
 every version it reads each builtin price once. The texts have to come out of [examples/revert_text.c](../../examples/revert_text.c), letter by letter.
 
-`make check-starknet` compiles the contracts and runs the reference again, and fails if a byte of the three files changes. CI does so. After a change of
+`make check-starknet` compiles the contracts and runs the reference again, and fails if a byte of the stored files changes. CI does so. After a change of
 the contract, `make update-starknet` writes them. Both need Scarb 2.19.0 (`SCARB=` its path), Cargo and the network.

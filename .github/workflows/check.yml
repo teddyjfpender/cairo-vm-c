@@ -26,6 +26,68 @@ jobs:
       - run: make check-results
       - run: make CC=${{ matrix.cc }} check-bindings
       - run: make CC=${{ matrix.cc }} sanitize
+  macos:
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0    # check-readme clones it, and Cargo wants all of it
+      - run: make -j3 all cli example
+      - run: make check
+      - run: make check-stack
+      - run: make check-bindings
+      - run: make check-readme
+  readme:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - run: make check-readme
+  # What the crate promises about threads and memory, and on which compiler.
+  rust:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: bindings/rust
+    env:
+      CC: clang
+      RUSTFLAGS: -D warnings
+      RUSTDOCFLAGS: -D warnings
+      TARGET: x86_64-unknown-linux-gnu
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install 1.97.1 --profile minimal -c rustfmt -c clippy && rustup default 1.97.1
+      - run: cargo fmt --check
+      - run: cargo clippy --locked --all-targets -- -D warnings
+      - run: cargo doc --locked --no-deps
+      - run: cargo test --locked --no-default-features --tests
+      - name: The oldest compiler that Cargo.toml names
+        run: |
+          oldest=$(sed -n 's/^rust-version = "\(.*\)"/\1/p' Cargo.toml)
+          rustup toolchain install "$oldest" --profile minimal
+          cargo "+$oldest" test --locked --tests --examples
+      # Naming the target keeps these flags away from build.rs.
+      - name: Memory errors and leaks, in the C code and what Rust gives it
+        env:
+          CFLAGS: -g -fno-omit-frame-pointer -fsanitize=address,undefined -fno-sanitize-recover=all
+          RUSTFLAGS: -C linker=clang -C link-arg=-fsanitize=address,undefined
+        run: cargo test --locked --tests --target "$TARGET"
+      - name: Data races in shared classes, and that one would be noticed
+        env:
+          CFLAGS: -g -fsanitize=thread
+          RUSTFLAGS: -C linker=clang -C link-arg=-fsanitize=thread
+        run: |
+          race() { cargo test --locked --test safe --target "$TARGET" -- at_once any_order; }
+          race
+          sed -i 's/^    w->busy = 1;$/&\n    *(volatile size_t *)\&r->code.image->count = r->code.image->count;/' \
+            ../../src/call.c
+          git diff --exit-code ../../src && exit 1
+          if race > race.log 2>&1; then cat race.log; exit 1; fi
+          grep -m1 'data race' race.log
   # The other build, with a compiler's 128-bit integers.
   wide:
     runs-on: ubuntu-24.04

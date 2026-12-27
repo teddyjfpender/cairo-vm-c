@@ -1,14 +1,11 @@
-//! The hints of a compiled class (CASM JSON) as the library wants them.
+//! The parts of a compiled class (CASM JSON). [`crate::Class::from_casm`] is all
+//! that most programs need: [`hints`] is for those that use [`crate::raw`].
 //!
-//! The names and arguments come from the library itself, so this file knows no
-//! hint. A hint that the library does not run is an error that names it.
-use crate::raw::*;
+//! The names and arguments of hints come from the library itself, so this file
+//! knows no hint. One that the library does not run is an error that names it.
+use crate::{class::text, raw::*, Builtin, ClassError, Entry, Kind};
 use serde_json::{Map, Value};
-use std::{
-    error,
-    ffi::{c_char, CStr},
-    fmt,
-};
+use std::{error, fmt};
 
 /// Why a class cannot load: the hint, its place in the code and the reason.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -26,11 +23,82 @@ impl fmt::Display for HintError {
 
 impl error::Error for HintError {}
 
+impl From<HintError> for ClassError {
+    fn from(error: HintError) -> ClassError {
+        if error.name == NO_NAME {
+            return ClassError::NotCasm(error.reason);
+        }
+        ClassError::Refused {
+            what: "hint",
+            pc: error.pc as u64,
+            name: Some(error.name),
+            reason: error.reason,
+        }
+    }
+}
+
+/// The name of something that is no hint.
+const NO_NAME: &str = "(none)";
+
+pub(crate) struct Casm {
+    pub code: Vec<crate::Felt>,
+    pub hints: Vec<CvmHint>,
+    pub entries: Vec<Entry>,
+}
+
+/// Read a whole file. What the file says twice is not compared, and fields that no
+/// VM needs are ignored.
+pub(crate) fn read(json: &[u8]) -> Result<Casm, ClassError> {
+    let wrong = |why: &str| ClassError::NotCasm(why.into());
+    let file: Value =
+        serde_json::from_slice(json).map_err(|e| ClassError::NotCasm(e.to_string()))?;
+    let prime = file["prime"].as_str();
+    if prime != Some("0x800000000000011000000000000000000000000000000000000000000000001") {
+        return Err(wrong(match file.get("sierra_program") {
+            Some(_) => "it is a Sierra class. Set `casm = true` in Scarb.toml and take the file `*.compiled_contract_class.json`",
+            None => "`prime` is not Starknet's",
+        }));
+    }
+    let word = |x: &Value| x.as_str()?.strip_prefix("0x").and(x.as_str())?.parse().ok();
+    let code = file["bytecode"].as_array();
+    let code = code.and_then(|words| words.iter().map(word).collect());
+    let kinds = [
+        ("EXTERNAL", Kind::External),
+        ("CONSTRUCTOR", Kind::Constructor),
+        ("L1_HANDLER", Kind::L1Handler),
+    ];
+    let mut entries = Vec::new();
+    for (name, kind) in kinds {
+        let list = file["entry_points_by_type"][name].as_array();
+        let list = list.ok_or_else(|| wrong("`entry_points_by_type` lacks a kind"))?;
+        for entry in list {
+            let builtin = |x: &Value| Builtin::from_name(x.as_str()?);
+            let builtins = entry["builtins"].as_array();
+            let read = || {
+                Some(Entry {
+                    kind,
+                    selector: word(&entry["selector"])?,
+                    pc: entry["offset"].as_u64()?,
+                    builtins: builtins?.iter().map(builtin).collect::<Option<_>>()?,
+                })
+            };
+            entries.push(
+                read().ok_or_else(|| wrong(&format!("an entry point is malformed: {entry}")))?,
+            );
+        }
+    }
+    Ok(Casm {
+        code: code.ok_or_else(|| wrong("`bytecode` is no list of felts"))?,
+        hints: hints(&file["hints"])?,
+        entries,
+    })
+}
+
 /// The field `hints` of a CASM file, for [`cvm_class_compile`], which also
 /// checks that they are in order and inside the code.
 pub fn hints(table: &Value) -> Result<Vec<CvmHint>, HintError> {
     let malformed = |pc| HintError {
-        name: "(none)".into(),
+        name: NO_NAME.into(),
         pc,
         reason: "the table of hints is no list of [pc, [hint, ...]]".into(),
     };
@@ -58,7 +126,7 @@ fn hint(known: &[Row], pc: usize, item: &Value) -> Result<CvmHint, HintError> {
             let (name, args) = one.iter().next().unwrap();
             (name.as_str(), args)
         }
-        _ => ("(none)", &Value::Null),
+        _ => (NO_NAME, &Value::Null),
     };
     let fail = |reason: String| HintError {
         name: name.into(),
@@ -116,12 +184,6 @@ struct Row {
     outputs: Vec<&'static str>,
     kind: CvmHintKind,
     refused: Option<&'static str>,
-}
-
-/// SAFETY: `s` is NULL or a constant text of the library.
-unsafe fn text(s: *const c_char) -> Option<&'static str> {
-    // SAFETY: not NULL, and a constant lives as long as the program.
-    (!s.is_null()).then(|| unsafe { CStr::from_ptr(s) }.to_str().unwrap())
 }
 
 fn rows() -> impl Iterator<Item = Row> {

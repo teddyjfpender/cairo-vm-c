@@ -21,8 +21,9 @@ build/.flags: FORCE | build
 	@printf '%s\n' '$(CC)' '$(CPPFLAGS)' '$(CFLAGS)' '$(WARN)' > $@.tmp
 	@cmp -s $@.tmp $@ || mv $@.tmp $@
 	@rm -f $@.tmp
+# Threads share engines and classes, so no file may cast a const away.
 build/%.o: src/%.c $(HDR) Makefile build/.flags | build
-	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARN) -fPIC -c $< -o $@
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARN) -Wcast-qual -fPIC -c $< -o $@
 build/libcvm.a: $(OBJ)
 	$(AR) rcs $@ $^
 build/libcvm.so: $(OBJ)
@@ -48,6 +49,7 @@ check-c: $(TESTS)
 check: export FIELD_FLAGS = $(CFLAGS)
 check: all check-c cli build/starknet
 	python3 -B tests/report.py
+	python3 -B tests/links.py
 	CC="$(CC)" python3 -B tests/host_doc.py
 	python3 -B tests/bench.py
 	python3 -B tests/starknet.py
@@ -76,6 +78,21 @@ check: all check-c cli build/starknet
 	python3 -B tests/modulo.py
 clean:
 	rm -rf build
+
+# What a C program needs: the library, its headers, a table of prices, and a file that
+# tells pkg-config about them. The library is static, because the structs change with
+# its version. bindings/rust/Cargo.toml has that version.
+PREFIX ?= /usr/local
+VERSION = $(shell sed -n 's/^version = "\(.*\)"/\1/p' bindings/rust/Cargo.toml)
+INSTALLED = $(addprefix include/,engine.h builtin.h curve.h cvm.h decode.h felt.h hints.h hint.def) examples/starknet_0_14_4.h
+.PHONY: install
+install: build/libcvm.a
+	mkdir -p "$(DESTDIR)$(PREFIX)/include/cairo-vm-c" "$(DESTDIR)$(PREFIX)/lib/pkgconfig"
+	cp $(INSTALLED) "$(DESTDIR)$(PREFIX)/include/cairo-vm-c"
+	cp build/libcvm.a "$(DESTDIR)$(PREFIX)/lib"
+	printf '%s\n' 'prefix=$(PREFIX)' 'Name: cairo-vm-c' 'Description: A Cairo VM for Starknet contract calls' \
+		'Version: $(VERSION)' 'Cflags: -I"$${prefix}/include/cairo-vm-c"' 'Libs: -L"$${prefix}/lib" -lcvm' \
+		> "$(DESTDIR)$(PREFIX)/lib/pkgconfig/cairo-vm-c.pc"
 
 build/emit: tools/emit.c build/libcvm.a
 	$(CC) $(CPPFLAGS) -Isrc $(CFLAGS) $(WARN) $^ -o $@
@@ -252,27 +269,38 @@ build/window-clock.so: bench/contracts/window_clock.c build/libcvm.so $(HDR)
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARN) -fPIC -shared $< -Lbuild -lcvm -Wl,-rpath,'$$ORIGIN' -o $@
 
 .PHONY: check-bindings
-check-bindings: build/libcvm.a
-	cargo test --locked $(CARGOFLAGS) --all-features --manifest-path bindings/rust/Cargo.toml
-	cargo run --locked $(CARGOFLAGS) --manifest-path bindings/rust/Cargo.toml --example echo
+check-bindings: export CARGO_TARGET_DIR ?= $(CURDIR)/build/rust
+check-bindings:
+	cargo test --locked $(CARGOFLAGS) --manifest-path bindings/rust/Cargo.toml
+	cargo run --locked $(CARGOFLAGS) --manifest-path bindings/rust/Cargo.toml --example hello
+	cargo run --locked $(CARGOFLAGS) --manifest-path bindings/rust/Cargo.toml --example token
+
+# Paste the quick start of README.md into an empty folder. It takes the last commit.
+.PHONY: check-readme
+check-readme:
+	python3 -B tests/readme.py
 
 # Compile the contracts of tests/starknet and ask Starknet's implementation again.
 SCARB ?= scarb
 STARKNET = tests/starknet
+SCARB_OUT = build/scarb/dev/given
+COMPILED = hello.casm.json account.casm.json account.class
 .PHONY: starknet-reference check-starknet update-starknet
 starknet-reference: build/libcvm.so
 	cd $(STARKNET) && SCARB_TARGET_DIR="$(CURDIR)/build/scarb" "$(SCARB)" build
-	cp build/scarb/dev/given_Given.compiled_contract_class.json build/given.casm.json
-	python3 -B tools/casm_text.py build/scarb/dev/given_Account.compiled_contract_class.json > build/account.class
+	cp $(SCARB_OUT)_Given.compiled_contract_class.json build/given.casm.json
+	cp $(SCARB_OUT)_Hello.compiled_contract_class.json build/hello.casm.json
+	cp $(SCARB_OUT)_Account.compiled_contract_class.json build/account.casm.json
+	python3 -B tools/casm_text.py build/account.casm.json > build/account.class
 	CARGO_TARGET_DIR=build/reference cargo run --locked \
 		--manifest-path $(STARKNET)/reference/Cargo.toml -- build/given.casm.json > build/expected.txt
 check-starknet: starknet-reference
 	cmp build/given.casm.json $(STARKNET)/given.casm.json
 	diff build/expected.txt $(STARKNET)/expected.txt
-	cmp build/account.class examples/account.class
+	@set -e; for name in $(COMPILED); do cmp build/$$name examples/$$name; done
 update-starknet: starknet-reference
 	cp build/given.casm.json build/expected.txt $(STARKNET)
-	cp build/account.class examples
+	cp $(COMPILED:%=build/%) examples
 
 # Optional standalone sampling process on Linux x86-64 with GCC or Clang.
 build/sample.so: bench/contracts/sample.c | build
