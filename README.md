@@ -115,12 +115,12 @@ python3 cairo-vm-c/tools/casm_text.py cairo-vm-c/examples/account.casm.json > ac
 
 | Yes | Not yet |
 | --- | --- |
-| Contracts of every Cairo 1 compiler, with all their hints | Cairo 0 contracts |
+| Contracts of every Cairo 1 compiler, with all their hints, and [Cairo 0 contracts](tests/legacy/README.md) with known hints | Cairo 0 contracts with other hints: they do not load |
 | All 25 syscalls, nested calls, undo of failed calls | secp256k1 and secp256r1: your host does the arithmetic |
 | Gas, steps, builtins, events, messages, accesses | Fees, state and signatures of blocks: [your part](docs/executor.md) |
-| Prices and limits of your protocol version. 0.14.4 is included | A real block through this interface |
+| Protocol prices and limits including 0.14.4 | Automatic selection of historical schedules |
 | Calls of up to 80,000 steps, and with [larger limits](docs/host.md#how-far-the-limits-reach) all gas | Arrays of more than 65,536 felts |
-| Starknet's text of a revert | The text of a failed Cairo instruction |
+| Starknet's text of a revert | The text of some failed Cairo instructions |
 | Linux and macOS, GCC and Clang, C++ hosts | Windows, 32 bits, a package on crates.io |
 
 When the library cannot be sure what Starknet does, it says so and gives no verdict. Run that call on

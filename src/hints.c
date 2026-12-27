@@ -643,8 +643,8 @@ CvmError cvm_hint_run(Cvm *v, const CvmHint *h, CvmHost *host)
 #define CVM_RESERVE(number)
 #include "hint.def"
         return CVM_HINT;
-    case CVM_NO_HINT:           /* no table holds these, see cvm_hint_refused */
-        return CVM_HINT;
+    case CVM_NO_HINT:           /* private to cvm_legacy_compile */
+        return cvm_legacy_hint(v,h,host);
     }
     return store(v,h,out,shape->outputs);
 }

@@ -2,6 +2,7 @@
  * cell, and what the receipt counts. Packets, prices and answers here come
  * from the protocol's definition and from published hash vectors. */
 #include "contract.h"
+#include "revert_text.h"
 #include "starknet_0_14_4.h"
 #include "worker.h"
 
@@ -228,6 +229,43 @@ static void fill_arguments(void)
     for (i = 0; i < 16; ++i) arguments[SMALL+i] = num(i);
 }
 
+/* Test the decoded request, not just a fabricated error record. A
+ * pointer in place of an out-of-domain felt cannot use its diagnostic. */
+static void packet_error(const World *w)
+{
+    const CvmFault *fault = cvm_worker_fault(w->worker);
+    const char *expected;
+    char diagnostic[2048];
+    size_t n, size;
+    if (!fault) {
+        if (same(&w->r.failure.syscall,text("SendMessageToL1")) &&
+            w->r.failure.cell == 2 && same(&w->r.failure.value,num(0)))
+            assert(!revert_text(diagnostic,sizeof diagnostic,w->worker,&w->call,&w->r,1));
+        return;
+    }
+    switch (fault->kind) {
+    case CVM_FAULT_DOMAIN:
+        expected = w->r.failure.value.limb[1] ? "Invalid address domain: 18446744073709551616." :
+                   "Invalid address domain: 2.";
+        break;
+    case CVM_FAULT_KEY:
+        expected = "Out of range [0x0, 0x800000000000000000000000000000000000000000000000000000000000000).";
+        break;
+    case CVM_FAULT_PARITY:
+        expected = w->r.failure.value.limb[1] ?
+                   "Invalid syscall input: 0x10000000000000000; Invalid y parity" :
+                   "Invalid syscall input: 0x2; Invalid y parity";
+        break;
+    case CVM_FAULT_BLOCK:
+        expected = "Invalid syscall input: 0x10000000000000000; Block number must fit within 64 bits.";
+        break;
+    default: assert(0); return;
+    }
+    n = strlen(expected);
+    size = revert_text(diagnostic,sizeof diagnostic,w->worker,&w->call,&w->r,1);
+    assert(size >= n && !strcmp(diagnostic+size-n,expected));
+}
+
 /* Another prime for each price: a price that src/ knew by itself would show. */
 static const CvmPrice prime_syscalls[] = {
     {20011,0}, {20021,307}, {20023,0}, {20029,0}, {20047,0},
@@ -329,6 +367,7 @@ static void every_syscall(int prime)
             run(&w,0,num(k));
             if (w.r.status != CVM_ENDED) fprintf(stderr,"%s, wrong cell %lu\n",c->name,k-3);
             assert(is(&w,CVM_ENDED,CVM_WHY_ARGUMENT));
+            packet_error(&w);
             /* The revert fee counts up to the last syscall that was paid. */
             paid = late[k] ? before+price : points ? before : 0;
             assert(w.r.failure.gas_left == w.call.gas-paid);
@@ -848,7 +887,7 @@ static void seeded_rows(void)
 {
     enum { KEYS = 12, BYTES = 16 };
     World w;
-    size_t rows[BYTES+1][KEYS];
+    size_t rows[BYTES+1][KEYS], row, found;
     int i, k;
     open_world(&w,NULL);
     memset(&script,0,sizeof script);
@@ -863,8 +902,70 @@ static void seeded_rows(void)
         if (i) w.call.seed[i-1] = 1;
         assert(run(&w,0,num(1)) == CVM_RETURNED && w.r.access_count == KEYS);
         assert(w.worker->taken_count >= KEYS);
-        memcpy(rows[i],w.worker->taken,sizeof *rows);
+        /* Only nonzero probes name initialized journal rows. Record
+         * each requested key's row independently of the probe order. */
+        for (k = 0; k < KEYS; ++k) rows[i][k] = w.worker->table_size;
+        found = 0;
+        for (row = 0; row < w.worker->table_size; ++row) {
+            const Felt *key;
+            if (!w.worker->slots[row]) continue;
+            assert(w.worker->slots[row] <= w.worker->taken_count);
+            key = &w.worker->table[w.worker->slots[row]-1].slot.key;
+            if (key->limb[0] >= KEYS || key->limb[1] || key->limb[2] || key->limb[3]) continue;
+            assert(rows[i][key->limb[0]] == w.worker->table_size);
+            rows[i][key->limb[0]] = row;
+            ++found;
+        }
+        assert(found == KEYS);
         for (k = 0; k < i; ++k) assert(memcmp(rows[k],rows[i],sizeof *rows));
+    }
+    close_world(&w);
+}
+
+/* Grow several times with a live parent undo log. Reuse the same
+ * worker with a new seed and a shorter request between large ones. */
+static void growing_index(void)
+{
+    World w;
+    CvmWorker *v;
+    Felt key, x, got;
+    Mark outer, child;
+    size_t pass, i, n;
+    open_world(&w,NULL);
+    v = w.worker;
+    v->request = &w.call;
+    v->host = &w.host;
+    v->calls[0].contract = num(1);
+    for (pass = 0; pass < 4; ++pass) {
+        w.call.seed[0] = (unsigned char)pass;
+        cvm_state_clear(v);
+        n = pass == 1 ? 3 : 513;
+        key = num(1);
+        assert(!cvm_storage_read(v,0,&key,&got) && same(&got,num(1001)));
+        outer = cvm_state_mark(v);
+        x = num(22);
+        assert(!cvm_storage_write(v,0,&key,&x));
+        child = cvm_state_mark(v);
+        for (i = 0; i < n; ++i) {
+            key = num(i);
+            x = num(i+123);
+            assert(!cvm_storage_write(v,0,&key,&x));
+        }
+        assert(v->taken_count == n);
+        for (i = n; i > 0; --i) {
+            key = num(i-1);
+            assert(!cvm_storage_read(v,0,&key,&got) && same(&got,num(i+122)));
+        }
+        cvm_state_close(v,1,child,2);
+        key = num(1);
+        assert(!cvm_storage_read(v,0,&key,&got) && same(&got,num(22)));
+        cvm_state_close(v,1,outer,1);
+        for (i = 0; i < n; ++i) {
+            key = num(i);
+            assert(!cvm_storage_read(v,0,&key,&got));
+            assert(same(&got,num(i < 10 ? 1000+i : 0)));
+        }
+        assert(v->taken_count == n && !v->written);
     }
     close_world(&w);
 }
@@ -880,6 +981,7 @@ int main(void)
     counts();
     random_points();
     seeded_rows();
+    growing_index();
     printf("25 syscalls, malformed packets, hashes, execution info, %lu receipts replayed\n",
            (CvmWord)replayed);
     return 0;

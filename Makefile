@@ -7,7 +7,7 @@ SRC = $(sort $(wildcard src/*.c))
 HDR = $(wildcard include/* src/*.h)
 OBJ = $(SRC:src/%.c=build/%.o)
 TESTS = build/test-decode build/test-store build/test-builtin build/test-cache build/test-paths build/test-span build/test-fixed build/test-aot build/test-runner build/test-pie build/test-routes build/test-frame build/test-proof build/test-block build/test-ec build/test-engine build/test-calls build/test-syscalls build/test-given build/test-clock build/test-full build/test-steps build/test-reuse build/test-sha
-TESTS += build/formal-memory build/formal-dict
+TESTS += build/test-reverts build/test-legacy build/formal-memory build/formal-dict
 
 .PHONY: all clean check FORCE example check-lean check-rust check-c sanitize
 all: build/libcvm.a build/libcvm.so
@@ -35,7 +35,7 @@ build/test-%: tests/%.c build/libcvm.a
 FRAME = bench/contracts/frame.c
 build/test-frame: tests/frame.c $(FRAME) bench/contracts/frame.h build/libcvm.a
 	$(CC) $(CPPFLAGS) -Isrc -Ibench/contracts $(CFLAGS) $(WARN) $< $(FRAME) build/libcvm.a -o $@
-ENGINE_TEST = tests/contract.c tests/shown.c build/libcvm.a
+ENGINE_TEST = tests/contract.c tests/shown.c examples/revert_text.c build/libcvm.a
 build/test-engine build/test-calls build/test-given: build/test-%: tests/%.c tests/contract.h tests/shown.h examples/starknet_0_14_4.h $(ENGINE_TEST)
 	$(CC) $(CPPFLAGS) -Iexamples $(CFLAGS) $(WARN) $< $(ENGINE_TEST) -o $@
 build/test-syscalls: tests/syscalls.c bench/contracts/window_meter.c tests/contract.h tests/shown.h examples/starknet_0_14_4.h $(ENGINE_TEST)
@@ -47,6 +47,13 @@ build/test-sha: bench/crypto/sha_calls.c tests/contract.h examples/starknet_0_14
 	$(CC) $(CPPFLAGS) -Itests -Iexamples $(CFLAGS) $(WARN) -DCHECK_SHA_FAULTS $< $(ENGINE_TEST) -o $@
 # What a program copies from examples/ to load classes and to write error texts.
 COPIED = examples/read_class.c examples/revert_text.c
+build/test-reverts: tests/reverts.c examples/revert_text.c examples/revert_text.h build/libcvm.a
+	$(CC) $(CPPFLAGS) -Iexamples $(CFLAGS) $(WARN) $< examples/revert_text.c build/libcvm.a -o $@
+# Public Cairo 0 classes, made into C tables, and divisions that Python worked out.
+build/legacy_cases.h: tests/legacy/compile.py $(wildcard tests/legacy/*.json tests/legacy/fixtures/*.json) | build
+	python3 -B $< > $@.tmp && mv $@.tmp $@
+build/test-legacy: tests/legacy.c build/legacy_cases.h examples/starknet_0_14_4.h build/libcvm.a
+	$(CC) $(CPPFLAGS) -Ibuild -Iexamples $(CFLAGS) $(WARN) $< build/libcvm.a -o $@
 build/starknet: tests/starknet.c $(COPIED) $(COPIED:.c=.h) examples/starknet_0_14_4.h build/libcvm.a
 	$(CC) $(CPPFLAGS) -Iexamples $(CFLAGS) $(WARN) $< $(COPIED) build/libcvm.a -o $@
 build/play: tests/play.c $(COPIED) $(COPIED:.c=.h) examples/starknet_0_14_4.h build/libcvm.a
@@ -82,6 +89,7 @@ check: all check-c cli build/starknet build/play
 	python3 -B tests/hints.py
 	python3 -B tests/kinds.py
 	python3 -B tests/classes.py
+	python3 -B tests/legacy.py
 	python3 -B tests/compilers.py reader
 	python3 -B tests/quick.py
 	python3 -B tests/branches.py
@@ -189,7 +197,7 @@ build/heap-routes.so: bench/contracts/routes.c $(ROUTE_HEADERS) bench/heap.c bui
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARN) -fPIC -shared bench/contracts/routes.c bench/heap.c build/libcvm.a $(WRAP) -o $@
 .PHONY: check-heap
 build/test-engine-heap: tests/engine.c tests/contract.h tests/shown.h examples/starknet_0_14_4.h $(ENGINE_TEST)
-	$(CC) $(CPPFLAGS) -Iexamples $(CFLAGS) $(WARN) -DFAIL_HEAP $< $(ENGINE_TEST) $(WRAP) -o $@
+	$(CC) $(CPPFLAGS) -Iexamples $(CFLAGS) $(WARN) -DFAIL_HEAP -DCVM_USE_MMAP $< src/store.c $(ENGINE_TEST) $(WRAP) -Wl,--wrap=mmap -o $@
 # Fifty nested calls, among much else, on a stack of 512 KiB.
 .PHONY: check-stack
 check-stack: build/test-calls
@@ -426,6 +434,8 @@ check-source-copy:
 		src/store.c --unwind 8 --unwinding-assertions --drop-unused-functions \
 		--slice-formula --pointer-overflow-check
 	$(VERIFY_C) main=4 --64 -Isrc --unsigned-overflow-check --unwinding-assertions formal/source/copy.c
+	$(VERIFY_C) main=5 --64 -DCVM_PORTABLE_CARRY -Iinclude -Isrc formal/source/adjustment.c \
+		src/felt.c --drop-unused-functions --slice-formula --pointer-overflow-check --unwinding-assertions
 check-source-calls:
 	$(NEED) verifast cbmc
 	$(VERIFY_HEAP) calls

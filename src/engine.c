@@ -36,11 +36,17 @@ CvmError cvm_engine_create(CvmWord version, CvmWord flags, CvmEngine **out)
     return CVM_OK;
 }
 
+int cvm_engine_pedersen(const CvmEngine *engine, Felt *out, const Felt in[2])
+{
+    return engine && out && in && cvm_pedersen_fast(out,in,engine->pedersen);
+}
+
 void cvm_class_destroy(CvmClass *c)
 {
     if (!c) return;
     cvm_hints_free(c->hints);
     cvm_program_free(c->program);
+    free(c->legacy);
     free(c->entries);
     free(c);
 }
@@ -173,6 +179,8 @@ static void free_machine(Machine *m)
     if (!m) return;
     cvm_free(m->vm);
     free(m->rows);
+    free(m->scopes);
+    free(m->signatures);
     free(m->touch.seen);
     free(m->touch.count);
     free(m->touch.whole);
@@ -185,9 +193,10 @@ void cvm_worker_destroy(CvmWorker *w)
     if (!w) return;
     for (i = 0; i < CVM_DEPTHS; ++i) free_machine(w->machines[i]);
     cvm_cache_free(w->cache);
+    cvm_bases_free(w->bases);
     free(w->caps);
     free(w->table);
-    free(w->taken);
+    free(w->slots);
     free(w->undo);
     free(w->accesses);
     free(w->events);
@@ -248,7 +257,7 @@ Machine *cvm_machine(CvmWorker *w, const CvmProgram *p, size_t depth)
     }
     cvm_require_v4(m->vm,1);
     cvm_use_table(m->vm,w->engine->pedersen);
-    cvm_use_curve(m->vm,w->engine->curve,NULL);
+    cvm_use_curve(m->vm,w->engine->curve,w->bases);
     cvm_use_cache(m->vm,w->cache);
     w->bytes += w->machine_bytes;
     return w->machines[depth] = m;
@@ -323,11 +332,13 @@ CvmError cvm_worker_create(const CvmEngine *e, const CvmLimits *limits, CvmWorke
         return CVM_OPERAND;
     }
     w->row_count = l->flags & CVM_WORKER_TRACE ? l->steps : 4096;
-    w->table_size = 64;
-    while (w->table_size < 2*(l->accesses+2*l->calls+2)) w->table_size *= 2;
+    w->max_slots = 64;
+    while (w->max_slots < 2*(l->accesses+2*l->calls+2)) w->max_slots *= 2;
     w->caps = malloc(l->segments*sizeof *w->caps);
-    w->table = calloc(w->table_size,sizeof *w->table);
-    w->taken = malloc(w->table_size/2*sizeof *w->taken);
+    /* At most half the probes are occupied. Reserve once, initialize the
+     * active prefix in cvm_state_clear, and never allocate on insertion. */
+    w->table = malloc((w->max_slots/2)*sizeof *w->table);
+    w->slots = malloc(w->max_slots*sizeof *w->slots);
     w->undo = malloc(l->accesses*sizeof *w->undo);
     w->accesses = malloc(l->accesses*sizeof *w->accesses);
     w->events = malloc(l->events*sizeof *w->events);
@@ -338,9 +349,13 @@ CvmError cvm_worker_create(const CvmEngine *e, const CvmLimits *limits, CvmWorke
     w->calls = malloc(l->calls*sizeof *w->calls);
     w->counts = malloc((l->calls+2)*sizeof *w->counts);
     w->cache = cvm_cache_new(l->cache_pairs);
-    if (!w->caps || !w->table || !w->taken || !w->undo || !w->accesses || !w->events ||
+    /* One bounded second-chance table for all call depths. The immutable
+     * engine stays shareable, and a direct engine still uses no tables. */
+    if (e->curve) w->bases = cvm_bases_new(32);
+    if (!w->caps || !w->table || !w->slots || !w->undo ||
+        !w->accesses || !w->events ||
         !w->messages || !w->words || !w->classes || !w->points || !w->calls ||
-        !w->counts || !w->cache) {
+        !w->counts || !w->cache || (e->curve && !w->bases)) {
         cvm_worker_destroy(w);
         return CVM_LIMIT;
     }
@@ -353,20 +368,20 @@ CvmError cvm_worker_create(const CvmEngine *e, const CvmLimits *limits, CvmWorke
 /* Pedersen hash of the prefix, deployer, salt, class and hash of the
  * arguments, modulo 2^251 - 256. A hash of n felts folds them from zero and
  * then takes n. */
-int cvm_deploy_address(void *context, const CvmDeploy *d, Felt *contract)
+int cvm_deploy_with_table(const CvmPedersenTable *table, const CvmDeploy *d, Felt *contract)
 {
     static const Felt bound = {{0xffffffffffffff00UL,~0UL,~0UL,0x07ffffffffffffffUL}};
     static const Felt zero = {{0,0,0,0}};
     Felt pair[2], parts[6];
     size_t i, k;
-    (void)context;
-    if (!d || !contract || (d->count && !d->args)) return CVM_HOST_FAIL;
+    if (!d || !contract || (d->count && !d->args) ||
+        d->count > (size_t)-1/sizeof *d->args) return CVM_HOST_FAIL;
     pair[0] = zero;
     for (i = 0; i <= d->count; ++i) {
         pair[1] = zero;
         if (i < d->count) pair[1] = d->args[i];
         else pair[1].limb[0] = d->count;
-        if (!cvm_pedersen(pair,pair)) return CVM_HOST_FAIL;
+        if (!cvm_pedersen_fast(pair,pair,table)) return CVM_HOST_FAIL;
     }
     parts[4] = pair[0];
     cvm_text(parts,"STARKNET_CONTRACT_ADDRESS");
@@ -378,12 +393,18 @@ int cvm_deploy_address(void *context, const CvmDeploy *d, Felt *contract)
     pair[0] = zero;
     for (i = 0; i < 6; ++i) {
         pair[1] = parts[i];
-        if (!cvm_pedersen(pair,pair)) return CVM_HOST_FAIL;
+        if (!cvm_pedersen_fast(pair,pair,table)) return CVM_HOST_FAIL;
     }
     for (k = 3; k && pair[0].limb[k] == bound.limb[k]; --k) ;
     if (pair[0].limb[k] >= bound.limb[k]) felt_sub(pair,pair,&bound);
     *contract = pair[0];
     return CVM_HOST_OK;
+}
+
+int cvm_deploy_address(void *context, const CvmDeploy *d, Felt *contract)
+{
+    (void)context;
+    return cvm_deploy_with_table(NULL,d,contract);
 }
 
 /* ---- Text --------------------------------------------------------------- */
@@ -423,7 +444,8 @@ static const char *const reasons[] = {
         "library, or use your other VM.",
     "The library cannot serve a hint or builtin of this class. Use your other VM.",
     "The contract needs a random point. Fill request.seed with fresh random bytes.",
-    "The program did not return or count gas the way compiled contracts do. Use your other VM.",
+    "The program did not return, count gas or keep to its own memory the way compiled "
+        "contracts do. Use your other VM.",
     "The class needs a builtin price that rules.builtins does not have. Take the rules of "
         "a newer protocol version, or use your other VM.",
     "The contract asks about its block. Fill request.block and its number, or use your "

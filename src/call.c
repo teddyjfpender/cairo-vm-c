@@ -106,6 +106,9 @@ static CvmError bind(Frame *f, const CvmClass *image, const CvmEntry *e)
         s[0].used = image->program->count;
         f->vm->program = image->program;
     }
+    /* Keep segment zero's backing pointer for cvm_cells_before. Its
+     * reserved suffix must remain inaccessible to Cairo 0 contracts. */
+    if (image->legacy) f->vm->segments[0].cap = image->program->count;
     return CVM_OK;
 }
 
@@ -167,12 +170,60 @@ static void prepare(Frame *f, const CvmEntry *e, CvmWord gas)
     cvm_start(f->vm,start);
 }
 
+/* The deprecated wrapper receives four arguments. Calldata is allocated
+ * before the runner materializes the implicit argument array. There is no
+ * program suffix, gas counter, price table or pair of span endpoints. */
+static void prepare_legacy(Frame *f, const CvmEntry *e)
+{
+    const CvmCall *c;
+    CvmRegs start;
+    Segment *s;
+    CvmValue *stack, *implicit;
+    size_t i, n;
+    c = f->w->calls+f->call;
+    s = f->vm->segments;
+    stack = s[1].data;
+    n = e->count;
+    implicit = s[n+4].data;
+    implicit[0] = pointer(n+2,0);
+    for (i = 0; i < n; ++i) {
+        s[i+2].builtin = e->builtins[i];
+        implicit[i+1] = pointer(i+2,0);
+    }
+    s[n+4].used = n+1;
+    set(stack,&c->selector);
+    stack[1] = pointer(n+4,0);
+    set_word(stack+2,c->count);
+    stack[3] = pointer(n+3,0);
+    stack[4] = pointer(n+5,0);
+    stack[5] = pointer(n+6,0);
+    s[1].used = 6;
+    for (i = 0; i < c->count; ++i) set(s[n+3].data+i,c->args+i);
+    s[n+3].cap = s[n+3].used = c->count;
+    s[n+5].cap = s[n+6].cap = 0;
+    memset(f->machine->touch.whole,0,f->w->limits.segments);
+    f->machine->touch.whole[n+3] = 1;
+    f->host.next_segment = n+7;
+    f->host.syscall = cvm_legacy_syscall;
+    f->host.context = f;
+    f->system.seg = (long)n+2;
+    start.pc.seg = 0;
+    start.pc.off = e->pc;
+    start.ap = start.fp = 6;
+    cvm_start(f->vm,start);
+}
+
 /* The steps that a call may still take, when all that ran are counted. */
 static CvmWord steps_left(const CvmWorker *w, CvmWord metering)
 {
     CvmWord all, own;
     all = w->limits.steps-w->spent;
     own = w->request->steps-w->spent_by_steps;
+    /* Blockifier's ResourceTracker only debits steps-metered code but
+     * tests the shared counter before every instruction. A gas-metered
+     * parent must stop after a child uses the last step. An omitted
+     * budget (zero) still permits an entirely gas-metered request. */
+    if (!own && w->request->steps) return 0;
     return metering == CVM_BY_STEPS && own < all ? own : all;
 }
 
@@ -188,42 +239,143 @@ static CvmError finish_step(Frame *f, const CvmHints *h, CvmRegs *rows)
     for (k = i+1; k < end; ++k)
         if (h->hints[k].kind == CVM_SYSCALL) return cvm_stop(f->w,CVM_WHY_HINT,CVM_HINT);
     while (++i < end) TRY(cvm_hint_run(f->vm,h->hints+i,&f->host));
-    if (rows) rows[f->done] = f->vm->r;
+    if (rows) *rows = f->vm->r;
     TRY(cvm_step(f->vm));
     ++f->done;
     return CVM_OK;
 }
 
-/* The limit that the machine ran into. NULL if the program wrote behind the end
- * of something that the library made, which no limit helps. */
-static const char *full_limit(const Frame *f)
+/* Something is full. Name the limit, so that the host can raise it. The rest was
+ * never the program's to extend: its own code, calldata, prices, the return
+ * address, or an answer that Starknet locks. No limit helps there. Starknet
+ * refuses such a write only when the program is done. So what else the class
+ * would have done until then is unknown. That ends a Cairo 0 call,
+ * and gives no verdict on a Cairo 1 class, which compilers never make so. */
+static CvmError too_full(Frame *f)
 {
+    const char *name;
     long seg;
     seg = *f->vm->full;
     switch (seg) {
-    case CVM_FULL_SEGMENTS: return "limits.segments";
-    case CVM_FULL_KEYS: return "limits.dict_keys";
-    case CVM_FULL_ACCESSES: return "limits.dict_accesses";
-    case CVM_FULL_GATES: return "limits.gates";
+    case CVM_FULL_NOTHING: name = NULL; break;          /* memory ran out */
+    case CVM_FULL_SEGMENTS: name = "limits.segments"; break;
+    case CVM_FULL_KEYS: name = "limits.dict_keys"; break;
+    case CVM_FULL_ACCESSES: name = "limits.dict_accesses"; break;
+    case CVM_FULL_GATES: name = "limits.gates"; break;
+    case 1: name = "limits.stack"; break;
+    default:
+        if (seg > 1 && seg < (f->image->legacy ? f->system.seg : PRICES(f)))
+            name = "limits.builtin_cells";
+        else if (seg > 1 && f->vm->segments[seg].cap == f->w->limits.cells &&
+                 !f->machine->touch.whole[seg]) name = "limits.cells";
+        else if (f->image->legacy) return cvm_stop(f->w,CVM_WHY_VM,CVM_ADDRESS);
+        else return cvm_stop(f->w,CVM_WHY_RETURN,CVM_LIMIT);
     }
-    if (seg == 1) return "limits.stack";
-    if (seg > 1 && seg < PRICES(f)) return "limits.builtin_cells";
-    return seg > 1 && f->vm->segments[seg].cap == f->w->limits.cells ? "limits.cells" : NULL;
+    return cvm_over(f->w,name);
+}
+
+/* Inspect only the instruction that actually stopped the innermost
+ * frame. Never invoke a hint, deduce a builtin, or modify memory here.
+ * For other segments Rust allocates in a different order. Decline to
+ * name those pointers rather than put local offsets into a receipt. */
+static int diagnostic_value(CvmFault *fault, int i, CvmValue x)
+{
+    if (x.kind == CVM_FELT) {
+        fault->segment[i] = -1;
+        fault->value[i] = x.as.f;
+    } else if (x.kind == CVM_PTR && (x.as.p.seg == 0 || x.as.p.seg == 1)) {
+        fault->segment[i] = (int)x.as.p.seg;
+        fault->value[i].limb[0] = x.as.p.off;
+    } else return 0;
+    return 1;
+}
+
+static void diagnostic_pair(CvmFault *fault, CvmFaultKind kind, CvmValue a, CvmValue b)
+{
+    if (diagnostic_value(fault,0,a) && diagnostic_value(fault,1,b)) fault->kind = kind;
+}
+
+static void instruction_fault(CvmFault *fault, const Cvm *v, CvmError err)
+{
+    CvmAddr a[3];
+    CvmValue x, y, dst, result;
+    CvmInsn d;
+    CvmError e;
+    if (v->r.pc.seg || (err != CVM_ASSERT && err != CVM_MISSING && err != CVM_OPERAND &&
+                          err != CVM_INSTRUCTION))
+        return;
+    x = cvm_read(v,v->r.pc);
+    if (x.kind != CVM_FELT || (x.as.f.limb[1] | x.as.f.limb[2] | x.as.f.limb[3]) ||
+        !cvm_decode(&d,x.as.f.limb[0],0) || d.ext) return;
+    e = cvm_operands_at(v,&v->r,&d,a);
+    if (e) {
+        if (d.source == 1 && e == CVM_OPERAND) fault->kind = CVM_FAULT_IMMEDIATE;
+        if (e != err) return;
+        if (!d.source && e == CVM_MISSING) fault->kind = CVM_FAULT_DEREF;
+        if (!d.source && e == CVM_OPERAND) fault->kind = CVM_FAULT_NOT_PTR;
+        return;
+    }
+    if (err == CVM_INSTRUCTION) return;
+    x = cvm_read(v,a[0]);
+    y = cvm_read(v,a[1]);
+    dst = cvm_read(v,a[2]);
+    if (err == CVM_MISSING) {
+        if (!x.kind && d.opcode != 1) {
+            if (d.opcode == 4 && d.res && dst.kind && y.kind) return;
+            fault->kind = CVM_FAULT_OP0;
+            fault->segment[0] = 1;
+            fault->value[0].limb[0] = a[0].off;
+        } else if (!y.kind && (unsigned long)a[1].seg <= 1) {
+            if (d.opcode == 4 && dst.kind) return;
+            fault->kind = CVM_FAULT_OP1;
+            fault->segment[0] = (int)a[1].seg;
+            fault->value[0].limb[0] = a[1].off;
+        } else if (!dst.kind && x.kind && y.kind && d.opcode != 4 && d.opcode != 1)
+            fault->kind = CVM_FAULT_DST;
+        return;
+    }
+    if (!x.kind || !y.kind) return;
+    if (err == CVM_OPERAND) {
+        if (d.res == 2 && (x.kind == CVM_PTR || y.kind == CVM_PTR))
+            diagnostic_pair(fault,CVM_FAULT_MUL,x,y);
+        else if (d.pc == 2 && !d.res && y.kind == CVM_PTR && !d.ap && !d.opcode)
+            fault->kind = CVM_FAULT_JUMP;
+        return;
+    }
+    if (d.opcode == 1) {
+        result = pointer(0,v->r.pc.off+1+(d.source == 1));
+        if (!cvm_equal(&x,&result)) diagnostic_pair(fault,CVM_FAULT_RETURN_PC,x,result);
+        else diagnostic_pair(fault,CVM_FAULT_RETURN_FP,dst,pointer(1,v->r.fp));
+    } else if (d.opcode == 4 && d.pc != 4) {
+        if (!d.res) result = y;
+        else {
+            if (x.kind != CVM_FELT || y.kind != CVM_FELT) return;
+            result.kind = CVM_FELT;
+            if (d.res == 1) felt_add(&result.as.f,&x.as.f,&y.as.f);
+            else if (d.res == 2) felt_mul(&result.as.f,&x.as.f,&y.as.f);
+            else return;
+        }
+        if (dst.kind && !cvm_equal(&dst,&result))
+            diagnostic_pair(fault,CVM_FAULT_ASSERT,dst,result);
+    }
 }
 
 /* Execute up to the return address, an error or the end of the steps. */
-static CvmError execute(Frame *f, const CvmHints *h, CvmAddr stop, int count_holes)
+static CvmError execute(Frame *f, const CvmHints *h, CvmAddr stop, int count_holes,
+                        CvmError *diagnose)
 {
     CvmWorker *w;
     CvmRegs *rows;
     CvmError err;
-    size_t n;
+    size_t n, skipped;
     int trace;
+    *diagnose = CVM_OK;
     w = f->w;
     trace = (w->limits.flags & CVM_WORKER_TRACE) != 0;
     err = CVM_OK;
     while (!err && !SAME(f->vm->r.pc,stop) &&
            (n = steps_left(w,w->calls[f->call].metering)) != 0) {
+        skipped = 0;
         rows = NULL;
         if (trace || count_holes) {
             rows = f->machine->rows+(trace ? f->base : 0);
@@ -231,19 +383,24 @@ static CvmError execute(Frame *f, const CvmHints *h, CvmAddr stop, int count_hol
         }
         if (w->limits.flags & CVM_WORKER_CHECKED)
             err = cvm_run_hinted(f->vm,h,&f->host,n,&stop,rows,&f->done,0);
+        else if (count_holes && !trace)
+            err = cvm_meter_hinted(f->vm,h,&f->host,n,&stop,rows,&f->done,
+                                   &f->machine->touch,&skipped);
         else if (rows)
             err = cvm_observe_hinted(f->vm,h,&f->host,n,&stop,rows,&f->done);
         else err = cvm_run_hinted(f->vm,h,&f->host,n,&stop,NULL,&f->done,1);
-        if (f->cut) err = finish_step(f,h,rows);
-        if (count_holes && cvm_touch_rows(f->vm,&f->machine->touch,rows,f->done) && !err)
+        if (f->cut) err = finish_step(f,h,rows ? rows+(f->done-skipped) : NULL);
+        if (count_holes && cvm_touch_rows(f->vm,&f->machine->touch,rows,f->done-skipped) && !err)
             err = CVM_HINT;
         f->base += f->done;
         f->done = 0;
         TRY(cvm_count_steps(f));
     }
     if (err) {
-        if (cvm_price_missed(f,h)) return cvm_stop(w,CVM_WHY_PRICE,err);
-        if (err == CVM_LIMIT) return cvm_over(w,full_limit(f));
+        if (!f->image->legacy && cvm_price_missed(f,h)) return cvm_stop(w,CVM_WHY_PRICE,err);
+        if (err == CVM_LIMIT) return too_full(f);
+        if (w->status == CVM_RETURNED && f->sys < 0)
+            *diagnose = err;
         /* A value that a builtin refuses is a fault of the contract. */
         return cvm_stop(w,err <= CVM_MATH || err == CVM_BUILTIN ? CVM_WHY_VM : CVM_WHY_HINT,err);
     }
@@ -274,33 +431,51 @@ static CvmError finish(Frame *f, const CvmEntry *e, CvmWord gas)
     CvmAddr end, a, b;
     Felt *result;
     CvmError err;
-    size_t i, n;
+    size_t i, n, cells;
+    int legacy;
     w = f->w;
     c = w->calls+f->call;
     n = e->count;
+    legacy = f->image->legacy != NULL;
+    cells = n+(legacy ? 3 : 5);
     s = f->vm->segments;
-    if (cvm_price_invented(f)) return cvm_stop(w,CVM_WHY_PRICE,CVM_HINT);
-    if (!f->base || f->vm->r.fp || f->vm->r.ap != s[1].used || f->vm->r.ap < n+5 ||
-        s[0].used != s[0].cap || s[n+3].used != f->system.off) goto unknown;
-    x = s[1].data+f->vm->r.ap-n-5;
-    for (i = 0; i < n+5; ++i) if (!x[i].kind) goto unknown;
+    if (!legacy && cvm_price_invented(f)) return cvm_stop(w,CVM_WHY_PRICE,CVM_HINT);
+    /* Compiled Cairo 0 code leaves its registers so. No rule says what becomes of
+     * code that does not, so there is no verdict on it. */
+    if (legacy && (!f->base || f->vm->r.fp || f->vm->r.ap != s[1].used || f->vm->r.ap < cells))
+        return cvm_stop(w,CVM_WHY_RETURN,CVM_HINT);
+    if (!f->base || f->scope_count || f->vm->r.fp || f->vm->r.ap != s[1].used || f->vm->r.ap < cells ||
+        s[0].used != s[0].cap || s[f->system.seg].used != f->system.off) goto unknown;
+    x = s[1].data+f->vm->r.ap-cells;
+    for (i = 0; i < cells; ++i) if (!x[i].kind) goto unknown;
+    if (legacy) {
+        if (x->kind != CVM_PTR || !SAME(x->as.p,f->system)) goto unknown;
+        ++x;
+    }
     for (i = 0; i < n; ++i, ++x) {
         if (x->kind != CVM_PTR || (size_t)x->as.p.seg != i+2 ||
             (e->builtins[i] == CVM_RANGE96 && !fill96(s+i+2,x->as.p.off))) goto unknown;
         err = cvm_validate(f->vm,(long)i+2,&end);
-        if (err == CVM_LIMIT) return cvm_over(w,full_limit(f));
-        if (err) return cvm_stop(w,CVM_WHY_RETURN,err);
+        if (err == CVM_LIMIT) return too_full(f);
+        if (err) return cvm_stop(w,legacy ? CVM_WHY_VM : CVM_WHY_RETURN,err);
         if (!SAME(x->as.p,end)) goto unknown;
         w->counts[f->call].builtins[e->builtins[i]] =
             (end.off-(e->builtins[i] == CVM_ARENA ? 3 : 0))/widths[e->builtins[i]];
     }
-    if (x[0].kind != CVM_FELT || !FITS_WORD(x[0].as.f) ||
-        x[1].kind != CVM_PTR || !SAME(x[1].as.p,f->system) ||
-        x[2].kind != CVM_FELT || !FITS_WORD(x[2].as.f) || x[2].as.f.limb[0] > 1 ||
-        x[3].kind != CVM_PTR || x[4].kind != CVM_PTR ||
-        !valid_counter(gas,c->gas_given-gas,x[0].as.f.limb[0])) goto unknown;
-    a = x[3].as.p;
-    b = x[4].as.p;
+    if (legacy) {
+        if (x[0].kind != CVM_FELT || !FITS_WORD(x[0].as.f) || x[1].kind != CVM_PTR)
+            goto unknown;
+        a = b = x[1].as.p;
+        b.off += x[0].as.f.limb[0];
+    } else {
+        if (x[0].kind != CVM_FELT || !FITS_WORD(x[0].as.f) ||
+            x[1].kind != CVM_PTR || !SAME(x[1].as.p,f->system) ||
+            x[2].kind != CVM_FELT || !FITS_WORD(x[2].as.f) || x[2].as.f.limb[0] > 1 ||
+            x[3].kind != CVM_PTR || x[4].kind != CVM_PTR ||
+            !valid_counter(gas,c->gas_given-gas,x[0].as.f.limb[0])) goto unknown;
+        a = x[3].as.p;
+        b = x[4].as.p;
+    }
     if ((size_t)a.seg >= f->vm->count || a.seg != b.seg || a.off > b.off ||
         b.off > s[a.seg].used) goto unknown;
     n = b.off-a.off;
@@ -316,9 +491,10 @@ static CvmError finish(Frame *f, const CvmEntry *e, CvmWord gas)
     c->result = result;
     c->result_count = n;
     if (c->metering == CVM_BY_GAS) c->gas_used = c->gas_given-x[0].as.f.limb[0];
-    c->status = x[2].as.f.limb[0] ? CVM_PANICKED : CVM_RETURNED;
+    c->status = !legacy && x[2].as.f.limb[0] ? CVM_PANICKED : CVM_RETURNED;
     return CVM_OK;
 unknown:
+    if (legacy) return cvm_stop(w,CVM_WHY_VM,CVM_ASSERT);
     return cvm_stop(w,CVM_WHY_RETURN,CVM_HINT);
 }
 
@@ -399,7 +575,7 @@ static CvmError run(Frame *f, const CvmClass *image, const CvmEntry *e, CvmWord 
 {
     CvmWorker *w;
     CvmCall *c;
-    CvmError err, late;
+    CvmError err, late, diagnose;
     CvmWord holes;
     CvmAddr stop;
     int count_holes;
@@ -409,25 +585,33 @@ static CvmError run(Frame *f, const CvmClass *image, const CvmEntry *e, CvmWord 
     f->machine = cvm_machine(w,image->program,c->depth-1);
     if (!f->machine) return CVM_LIMIT;
     f->vm = f->machine->vm;
+    f->image = image;
     TRY(bind(f,image,e));
+    *f->vm->full = CVM_FULL_NOTHING;
     f->vm->draw = draw;
     f->vm->draw_context = w;
     f->first_point = w->point_count;
     stop.seg = (long)e->count+6;
     stop.off = 0;
     count_holes = c->metering == CVM_BY_STEPS || (w->request->flags & CVM_COUNT_HOLES);
-    prepare(f,e,gas);
-    err = execute(f,image->hints,stop,count_holes);
+    if (image->legacy) prepare_legacy(f,e);
+    else prepare(f,e,gas);
+    err = execute(f,image->hints,stop,count_holes,&diagnose);
+    /* Preserve the innermost failure before formatting it. Only the
+     * diagnostic needs to reconstruct a possible failed felt product.
+     * Its inputs are still live until finish/clear, and its only output
+     * is the fault detail, independent of the price and VM verdict. */
+    if (diagnose) instruction_fault(&w->fault,f->vm,diagnose);
     if (!err) err = finish(f,e,gas);
     c->own.steps = f->base;
     c->own.blakes = f->vm->blakes;
     if (count_holes) {
-        holes = cvm_touch_holes(f->vm,&f->machine->touch,e->count+4);
+        holes = cvm_touch_holes(f->vm,&f->machine->touch,image->legacy ? 4 : e->count+4);
         if (!err) c->own.holes = holes;
     } else c->own.holes = CVM_NOT_COUNTED;
     late = show_witness(f,err);
     /* A program that made up a price is not one to judge, whatever stopped it. */
-    if (err && w->status == CVM_ENDED && cvm_price_invented(f)) {
+    if (err && !image->legacy && w->status == CVM_ENDED && cvm_price_invented(f)) {
         memset(&w->failure,0,sizeof w->failure);
         w->status = CVM_RETURNED;
         (void)cvm_stop(w,CVM_WHY_PRICE,err);
@@ -473,6 +657,13 @@ CvmError cvm_invoke(CvmWorker *w, const Frame *parent, const Target *t, size_t *
         if (code->image->entries[i].kind == t->kind && (t->kind == CVM_CONSTRUCTOR ||
             cvm_same(&code->image->entries[i].selector,&t->selector)))
             e = code->image->entries+i;
+    if (!e && code->image->legacy) {
+        for (i = 0; i < code->image->count; ++i) {
+            if (code->image->entries[i].kind != t->kind) continue;
+            if (cvm_zero(&code->image->entries[i].selector)) e = code->image->entries+i;
+            break;
+        }
+    }
     if (t->kind == CVM_CONSTRUCTOR) {
         if (!e && t->count) return cvm_refuse(w,t,CVM_WHY_CONSTRUCTOR);
         if (e && depth > rules->max_depth) {
@@ -501,14 +692,14 @@ CvmError cvm_invoke(CvmWorker *w, const Frame *parent, const Target *t, size_t *
     c->own.builtins = w->counts[*index].builtins;
     c->own.builtin_count = CVM_MUL_MOD+1;
     c->own.syscalls = w->counts[*index].syscalls;
-    c->own.syscall_count = CVM_SYS_COUNT;
+    c->own.syscall_count = code->image->legacy ? (size_t)CVM_SYS_WITH_LEGACY : CVM_SYS_COUNT;
     c->metering = code->metering == CVM_BY_STEPS ||
         (parent && w->calls[parent->call].metering == CVM_BY_STEPS) ? CVM_BY_STEPS : CVM_BY_GAS;
     gas = c->gas_given = c->metering == CVM_BY_STEPS ? rules->steps_call_gas : t->gas;
     c->status = CVM_RETURNED;
     if (!e && t->kind == CVM_CONSTRUCTOR) return CVM_OK;
     /* Zero may be true or forgotten. Both are safe on the other VM. */
-    if (!parent && t->kind != CVM_CONSTRUCTOR && cvm_zero(&t->selector)) {
+    if (!parent && !code->image->legacy && t->kind != CVM_CONSTRUCTOR && cvm_zero(&t->selector)) {
         c->status = CVM_UNSUPPORTED;
         return cvm_blame(w,"selector",CVM_WHY_NO_SELECTOR);
     }
@@ -518,7 +709,7 @@ CvmError cvm_invoke(CvmWorker *w, const Frame *parent, const Target *t, size_t *
             cvm_blame(w,"gas",CVM_WHY_NO_GAS);
     }
     if (!e) err = fail_early(w,c,"ENTRYPOINT_NOT_FOUND");
-    else if (!charge(&gas,rules->entry)) err = fail_early(w,c,"Out of gas");
+    else if (!code->image->legacy && !charge(&gas,rules->entry)) err = fail_early(w,c,"Out of gas");
     else {
         memset(&f,0,sizeof f);
         f.w = w;
@@ -540,6 +731,7 @@ CvmError cvm_invoke(CvmWorker *w, const Frame *parent, const Target *t, size_t *
 static void add(CvmResources *sum, Counts *into, const CvmResources *more)
 {
     size_t i;
+    if (sum->syscall_count < more->syscall_count) sum->syscall_count = more->syscall_count;
     sum->steps += more->steps;
     if (more->holes == CVM_NOT_COUNTED) sum->holes = CVM_NOT_COUNTED;
     else if (sum->holes != CVM_NOT_COUNTED) sum->holes += more->holes;
@@ -630,6 +822,7 @@ CvmStatus cvm_worker_call(CvmWorker *w, const CvmRequest *r, CvmReceipt *out)
     if (!w || !r) return refused(out,CVM_WHY_REQUEST,w ? "request" : "worker");
     if (w->busy) return refused(out,CVM_WHY_BUSY,NULL);
     w->call_count = 0;
+    w->fault.kind = CVM_FAULT_NONE;
     field = cvm_rules_fault(r->rules,&i);
     if (field) {
         if (i < CVM_SYS_COUNT) out->failure.syscall = w->engine->names[i];
@@ -643,6 +836,7 @@ CvmStatus cvm_worker_call(CvmWorker *w, const CvmRequest *r, CvmReceipt *out)
     w->status = CVM_RETURNED;
     memset(&w->failure,0,sizeof w->failure);
     w->failure.call = CVM_NO_CALL;
+    memset(&w->fault,0,sizeof w->fault);
     w->gas_left = r->gas;
     w->spent = w->spent_by_steps = w->drawn = 0;
     w->point_count = 0;
@@ -652,8 +846,17 @@ CvmStatus cvm_worker_call(CvmWorker *w, const CvmRequest *r, CvmReceipt *out)
         out->failure = w->failure;
         out->failure.gas_left = w->gas_left;
         out->failure.steps = w->spent_by_steps < r->steps ? w->spent_by_steps : r->steps;
-        for (i = 0; i < w->call_count; ++i)
+        for (i = 0; i < w->call_count; ++i) {
             if (w->calls[i].status == CVM_BAD_REQUEST) w->calls[i].status = w->status;
+            if (w->status == CVM_ENDED) w->calls[i].undone = 1;
+        }
+        /* The OS needs the initial value of every written key, including
+         * writes before a protocol stop. No changes or logs survive. */
+        if (w->status == CVM_ENDED) {
+            for (i = 0; i < w->access_count; ++i) w->accesses[i].undone = 1;
+            out->accesses = w->access_count ? w->accesses : NULL;
+            out->access_count = w->access_count;
+        }
     } else {
         c = w->calls+first;
         out->status = c->status;
@@ -682,4 +885,9 @@ CvmStatus cvm_worker_call(CvmWorker *w, const CvmRequest *r, CvmReceipt *out)
 const CvmCall *cvm_call_at(const CvmWorker *w, size_t i)
 {
     return w && i < w->call_count ? w->calls+i : NULL;
+}
+
+const CvmFault *cvm_worker_fault(const CvmWorker *w)
+{
+    return w && !w->busy && w->status == CVM_ENDED && w->fault.kind ? &w->fault : NULL;
 }

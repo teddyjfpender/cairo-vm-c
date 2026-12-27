@@ -60,7 +60,7 @@ FAULTS = {
         "an old transaction gets pointers":
             ("x = tx->f ? put_bounds(x,&s,tx->f,tx->n) : put_nothing(x);", "x = put_bounds(x,&s,tx->f,tx->n);"),
         "any version is accepted": ("return v->limb[0] <= 3 && ", "return "),
-        "version 3 without bounds is accepted": ("if ((tx->version.limb[0] == 3) != (tx->bounds != NULL))", "if (0)"),
+        "version 3 without bounds is accepted": ("if (!tx->bounds)", "if (0)"),
         "a chain id of zero is accepted": ("if (cvm_zero(&tx->chain_id))", "if (0)"),
         "an element of a list that is no felt is accepted":
             ("for (; n; --n) if (!felt_valid(data+n-1)) return 0;", ""),
@@ -77,7 +77,7 @@ FAULTS = {
             ("return cvm_blame(f->w,\"block\",CVM_WHY_NO_BLOCK);",
              "{ static CvmBlockInfo none; ((CvmRequest *)f->w->request)->block = &none; }"),
         "a missing transaction is shown as zeros":
-            ("return cvm_blame(f->w,\"tx\",CVM_WHY_NO_TX);", "{ static CvmTxInfo none; f->tx = &none; }"),
+            ("        return cvm_blame(f->w,\"tx\",CVM_WHY_NO_TX);", "{ static CvmTxInfo none; f->tx = &none; }"),
         "validation shows the exact time": ("b.timestamp -= b.timestamp%rules->validate_time_unit;", ""),
         "validation shows the sequencer": ("memset(&b.sequencer,0,sizeof b.sequencer);", ""),
         "a syscall that reads a missing price fails the contract":
@@ -107,7 +107,7 @@ FAULTS = {
         "a silent deploy_address is believed":
             ("cvm_unanswered(&t.contract);", "memset(&t.contract,0,32); t.contract.limb[0] = 9;"),
         "a silent secp is believed": ("memset(&out,0xff,sizeof out);", "memset(&out,0,sizeof out);"),
-        "a wrong cell is counted from the first argument": ("at = (size_t)(x-r->x)+2;", "at = (size_t)(x-r->x);"),
+        "a wrong cell is counted from the first argument": ("at = (size_t)(x-r->x)+(f->image->legacy ? 1 : 2);", "at = (size_t)(x-r->x);"),
         "a wrong cell does not tell its value": ("failure->value = x->as.f;", ";"),
         "an event over a limit does not tell its size": ("w->failure.value.limb[0] = n;", ";"),
         "the refused call does not tell what wanted it": ("t.via = (CvmWord)f->sys;", ""),
@@ -126,6 +126,13 @@ FAULTS = {
         "an undeclared class is not named": ("w->failure.value = *hash;", ";"),
     },
     "src/call.c": {
+        "a write behind the calldata asks for more memory":
+            ("else return cvm_stop(f->w,CVM_WHY_RETURN,CVM_LIMIT);", "else name = NULL;"),
+        "a write behind full calldata names a limit": (" &&\n                 !f->machine->touch.whole[seg])", ")"),
+        "a Cairo 0 class may return in any shape":
+            ("if (legacy && (!f->base || f->vm->r.fp ||", "if (0 && (!f->base || f->vm->r.fp ||"),
+        "a call that ended says that its writes count":
+            ("for (i = 0; i < w->access_count; ++i) w->accesses[i].undone = 1;", ""),
         "no gas means that the contract ran out of it":
             ("? !w->request->steps : !w->request->gas)", "? !w->request->steps : 0)"),
         "no steps means that they are used up": ("? !w->request->steps :", "? 0 :"),
@@ -139,7 +146,7 @@ FAULTS = {
         "a call below MetaTxV0 sees the transaction around it":
             ("parent ? parent->tx : w->request->tx", "w->request->tx"),
         "a program that made up a price is judged by how it stops":
-            ("if (err && w->status == CVM_ENDED && cvm_price_invented(f))", "if (0)"),
+            ("if (err && !image->legacy && w->status == CVM_ENDED && cvm_price_invented(f))", "if (0)"),
         "a constructor that is too deep has no selector": ("found.selector = constructor;", ""),
         "the list of open functions is one too short": ("n < CVM_FRAMES", "n+1 < CVM_FRAMES"),
         "a call of one word is not found":
@@ -194,6 +201,13 @@ FAULTS["src/store.c"] = {
         ("    cvm_dict_clear(v);\n    v->point_index", "    v->point_index"),
     "BLAKE2s steps count for the next call": ("    v->blakes = 0;", ""),
 }
+FAULTS["src/legacy.c"] = {
+    "an unknown hint is accepted":
+        ('if ((unsigned)h->kind >= sizeof arity) return "unknown Cairo 0 hint";',
+         'if ((unsigned)h->kind >= sizeof arity) { row->kind = CVM_NO_HINT; return NULL; }'),
+    "an expression that nobody resolved is accepted":
+        ("if ((r->kind != CVM_DEREF && r->kind != CVM_DOUBLE) ||", "if (0 ||"),
+}
 FAULTS["src/dict.c"] = {
     "a dictionary without a segment names no limit":
         ("return FULL(v,CVM_FULL_SEGMENTS);", "return CVM_LIMIT;"),
@@ -225,6 +239,13 @@ FAULTS["src/copy_limit.h"] = {
     "constants that are copied together stop too late": ("        distance /= 2;", ""),
 }
 FAULTS["src/class_loop.h"] = {
+    "a comparison branch forgets its predicate":
+        ("marks[r->fp-1] = 1;\n                    marks[(d->dst_fp ? r->fp : r->ap)+(size_t)d->dst] = 1;",
+         "marks[r->fp-1] = 1;"),
+    "a successful arithmetic append forgets its input":
+        ("marks[i] = 1;\n                        if (d->source != 1)", "if (d->source != 1)"),
+    "a committed copy range is one slot short":
+        ("memset(marks+ap,1,i);", "memset(marks+ap,1,i-1);"),
     "copies that run together leave no registers behind":
         ("                    rows[n+j].ap += j;", "                    ;"),
     "copies that run together count as one":
@@ -233,7 +254,9 @@ FAULTS["src/class_loop.h"] = {
     "joined steps leave no registers behind": ("else if (!rows && (d->ext == 1", "else if ((d->ext == 1"),
 }
 TESTS = {name: [f"tests/{name}.c", "tests/contract.c", "tests/shown.c"] for name in ("given", "calls")}
-TESTS["syscalls"] = ["tests/syscalls.c", "bench/contracts/window_meter.c", "tests/contract.c", "tests/shown.c"]
+TESTS["calls"].append("examples/revert_text.c")
+TESTS["legacy"] = ["tests/legacy.c"]
+TESTS["syscalls"] = ["tests/syscalls.c", "bench/contracts/window_meter.c", "tests/contract.c", "tests/shown.c", "examples/revert_text.c"]
 for name in ("store", "full", "steps"):
     TESTS[name] = [f"tests/{name}.c"]
 for name in ("starknet", "play"):
@@ -279,6 +302,8 @@ def main():
         for part in ("include", "src", "examples", "tests", "bench/contracts"):
             shutil.copytree(ROOT/part, root/part, ignore=shutil.ignore_patterns("starknet", "vectors", "*.json"))
         (root/"o").mkdir()
+        with (root/"tests/legacy_cases.h").open("w") as out:
+            subprocess.run([sys.executable, "-B", str(ROOT/"tests/legacy/compile.py")], stdout=out, check=True)
         if fails(root, "") is not None:
             raise SystemExit("the tests fail without a planted fault")
         count = 0
