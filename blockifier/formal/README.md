@@ -36,3 +36,24 @@ possible history of inserts, expansions and rollbacks constructs such a table.
 They assume a stable parent and an immutable fallback snapshot. The collision
 checks cover the stated layouts and bounds, without establishing correctness
 for all table sizes or arbitrary probe lengths.
+
+## Savepoint refinement
+
+[Serial.lean](../Serial.lean) also proves that a validated or retried batch
+observes the same ordered key stream as serial execution. Projecting this
+stream onto a map of original parent values yields the same witness,
+including keys only used by reverted paths. The single-cell merge theorem
+keeps the oldest before-image across a child commit and removes a net
+cancellation. It ranges over arbitrary values.
+
+[journal.c](journal.c) checks the two C savepoint operations separately.
+The child starts with one existing outer record and writes the same key
+and a new key. The first key must retain its original undo. The second
+must be promoted into the vacated position exactly when needed. The parent
+checks start at both resulting record counts with symbolic four-limb
+before-images and current values. They check restoration, net cancellations,
+promoted records, live indices and preservation of touches. These are local
+checks of constructed frames. They exclude allocation, insertion and
+general nesting. The harness checks nine reachable cases, including a
+second compaction after the first key cancels. Removing the promotion copy
+must specifically fail the fourth child assertion.

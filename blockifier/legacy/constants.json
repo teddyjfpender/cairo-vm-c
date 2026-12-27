@@ -19,5 +19,11 @@
   },
   "CARRY_LOW": {
     "starkware.cairo.common.uint256.SHIFT": "340282366920938463463374607431768211456"
+  },
+  "KECCAK_PARTIAL": {
+    "starkware.cairo.common.cairo_keccak.keccak.BYTES_IN_WORD": "8"
+  },
+  "KECCAK_BYTES": {
+    "starkware.cairo.common.builtin_keccak.keccak.BYTES_IN_WORD": "8"
   }
 }

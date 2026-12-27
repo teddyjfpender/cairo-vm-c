@@ -4,6 +4,18 @@
     "addr",
     "is_small"
   ],
+  "B = 32\nMASK = 2 ** 32 - 1\nsegments.write_arg(ids.data, [(ids.high >> (B * (3 - i))) & MASK for i in range(4)])\nsegments.write_arg(ids.data + 4, [(ids.low >> (B * (3 - i))) & MASK for i in range(4)])": [
+    "BLAKE_BE",
+    "data",
+    "low",
+    "high"
+  ],
+  "B = 32\nMASK = 2 ** 32 - 1\nsegments.write_arg(ids.data, [(ids.low >> (B * i)) & MASK for i in range(4)])\nsegments.write_arg(ids.data + 4, [(ids.high >> (B * i)) & MASK for i in range(4)])": [
+    "BLAKE_LE",
+    "data",
+    "low",
+    "high"
+  ],
   "a = (ids.a.high << 128) + ids.a.low\ndiv = (ids.div.b23 << 128) + ids.div.b01\nquotient, remainder = divmod(a, div)\n\nids.quotient.low = quotient & ((1 << 128) - 1)\nids.quotient.high = quotient >> 128\nids.remainder.low = remainder & ((1 << 128) - 1)\nids.remainder.high = remainder >> 128": [
     "DIV_256_EXPANDED",
     "a",
@@ -133,6 +145,46 @@
     "value",
     "root"
   ],
+  "ids.full_word = int(ids.n_bytes >= 4)": [
+    "SHA_WORD",
+    "n_bytes",
+    "full_word"
+  ],
+  "ids.full_word = int(ids.n_bytes >= 8)": [
+    "KECCAK_WORD",
+    "n_bytes",
+    "full_word"
+  ],
+  "ids.high12, ids.low12 = divmod(memory[ids.inputs + 12], 256 ** 4)": [
+    "KECCAK_INPUT_12",
+    "inputs",
+    "high12",
+    "low12"
+  ],
+  "ids.high15, ids.low15 = divmod(memory[ids.inputs + 15], 256 ** 5)": [
+    "KECCAK_INPUT_15",
+    "inputs",
+    "high15",
+    "low15"
+  ],
+  "ids.high3, ids.low3 = divmod(memory[ids.inputs + 3], 256)": [
+    "KECCAK_INPUT_3",
+    "inputs",
+    "high3",
+    "low3"
+  ],
+  "ids.high6, ids.low6 = divmod(memory[ids.inputs + 6], 256 ** 2)": [
+    "KECCAK_INPUT_6",
+    "inputs",
+    "high6",
+    "low6"
+  ],
+  "ids.high9, ids.low9 = divmod(memory[ids.inputs + 9], 256 ** 3)": [
+    "KECCAK_INPUT_9",
+    "inputs",
+    "high9",
+    "low9"
+  ],
   "ids.is_250 = 1 if ids.addr < 2**250 else 0": [
     "IS_250",
     "addr",
@@ -154,6 +206,12 @@
     "a",
     "high",
     "low"
+  ],
+  "ids.n_words_to_copy, ids.n_bytes_left = divmod(ids.n_bytes, ids.BYTES_IN_WORD)": [
+    "KECCAK_BYTES",
+    "n_bytes",
+    "n_words_to_copy",
+    "n_bytes_left"
   ],
   "ids.output0_low = ids.output0 & ((1 << 128) - 1)\nids.output0_high = ids.output0 >> 128": [
     "SPLIT_128",
@@ -207,6 +265,11 @@
   "memory[ap] = segments.add()": [
     "ALLOC"
   ],
+  "memory[ap] = to_felt_or_relocatable((ids.end != ids.packed_values) and (memory[ids.packed_values] < 2**63))": [
+    "BLAKE_SMALL",
+    "end",
+    "packed_values"
+  ],
   "memory[ap] = to_felt_or_relocatable(ids.n >= 10)": [
     "GE_10",
     "n"
@@ -214,6 +277,10 @@
   "memory[ap] = to_felt_or_relocatable(ids.n >= 2)": [
     "GE_2",
     "n"
+  ],
+  "memory[ap] = to_felt_or_relocatable(ids.n_bytes < ids.BYTES_IN_WORD)": [
+    "KECCAK_PARTIAL",
+    "n_bytes"
   ],
   "memory[ids.output] = res = (int(ids.value) % PRIME) % ids.base\nassert res < ids.bound, f'split_int(): Limb {res} is out of range.'": [
     "SPLIT_INT",
@@ -235,6 +302,12 @@
     "a",
     "b",
     "carry"
+  ],
+  "segments.write_arg(ids.inputs, [ids.low % 2 ** 64, ids.low // 2 ** 64])\nsegments.write_arg(ids.inputs + 2, [ids.high % 2 ** 64, ids.high // 2 ** 64])": [
+    "KECCAK_WRITE",
+    "inputs",
+    "low",
+    "high"
   ],
   "sum_low = ids.a.low + ids.b.low\nids.carry_low = 1 if sum_low >= ids.SHIFT else 0": [
     "CARRY_LOW",
@@ -320,6 +393,13 @@
   "syscall_handler.storage_write(segments=segments, syscall_ptr=ids.syscall_ptr)": [
     "SYSCALL",
     "syscall_ptr"
+  ],
+  "tmp, ids.output1_low = divmod(ids.output1, 256 ** 7)\nids.output1_high, ids.output1_mid = divmod(tmp, 2 ** 128)": [
+    "KECCAK_OUTPUT",
+    "output1",
+    "output1_high",
+    "output1_mid",
+    "output1_low"
   ],
   "vm_enter_scope()": [
     "ENTER"

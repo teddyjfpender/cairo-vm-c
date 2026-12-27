@@ -164,9 +164,19 @@ static void exercise(CvmEngine *engine, BfBlock *b, BfInput *in, int panic, int 
     tx = *in;
     tx.tx.nonce = one;
     assert(bf_execute(e,&tx,BF_CANDIDATE,&r) == BF_REJECTED && r.phase == BF_NONCE_CHECK);
+    assert(bf_failure(e) && bf_failure(e)->phase == BF_NONCE_CHECK &&
+           bf_failure(e)->first_call == BF_ROOT && bf_failure(e)->status == CVM_RETURNED);
+    assert(!strcmp(bf_failure(e)->text,"Invalid transaction nonce of contract at address "
+        "0x000000000000000000000000000000000000000000000000000000000000002a. Account nonce: "
+        "0x0000000000000000000000000000000000000000000000000000000000000000; got: "
+        "0x0000000000000000000000000000000000000000000000000000000000000001."));
+    tx.tx.nonce.limb[3] = 0x401;
+    assert(bf_execute(e,&tx,BF_CANDIDATE,&r) == BF_REJECTED);
+    assert(bf_failure(e) && strstr(bf_failure(e)->text,"got: 0x0000000000000401"));
     tx = *in;
     tx.tx.bounds.l2 = 1;
     assert(bf_execute(e,&tx,BF_CANDIDATE,&r) == BF_REJECTED && r.phase == BF_PRECHECK);
+    assert(!bf_failure(e));
     tx = *in;
     data[0] = one;
     data[1] = zero;
@@ -276,6 +286,9 @@ static void variants(CvmEngine *engine, BfBlock *b, BfInput *in)
     expect(s,BF_COMPILED_HASH,&valid,NULL,&one);
     tx.tx.nonce = one;
     assert(bf_execute(e,&tx,BF_CANDIDATE,&r) == BF_REJECTED);
+    assert(bf_failure(e) && bf_failure(e)->phase == BF_EXECUTE &&
+           bf_failure(e)->first_call == BF_ROOT && !strcmp(bf_failure(e)->text,
+           "Class with hash 0x00000000000000000000000000000000000000000000000000000056414c4944 is already declared."));
     expect(s,BF_NONCE,&sender,NULL,&one);
     tx.tx.kind = BF_DEPLOY_ACCOUNT;
     tx.tx.nonce = zero;
@@ -502,11 +515,12 @@ static void historical(CvmEngine *engine, BfBlock *block)
  * Config hashes are from OsChainInfo::compute_virtual_os_config_hash(1,43). */
 static void proof_replay(CvmEngine *engine, const BfBlock *block, const BfInput *base)
 {
-    static const char *const versions[] = {"0.14.2","0.14.3","0.14.4"};
+    static const char *const versions[] = {"0.14.2","0.14.3","0.14.4","0.14.5"};
     static const char *const programs[] = {
         "0x3e98c2d7703b03a7edb73ed7f075f97f1dcbaa8f717cdf6e1a57bf058265473",
         "0x53f6c9fcfd31d27279ff7d7e422b44623550a732b59fe193354a7316a96daa1",
-        "0x1c7be3225dfb33359b3ba9ffbe1542b7da27879b6d89f47b967e512463fd324"
+        "0x1c7be3225dfb33359b3ba9ffbe1542b7da27879b6d89f47b967e512463fd324",
+        "0x2135d45d915ff19029624644b35b8a463b525099c9a7f7a00d1bbac3fbaa87"
     };
     static const char *const configs[] = {
         "0x3dc3a03a5507f79144faebaa8d7fb22e746e173bf6e8a8cde91d85981c7255f",
@@ -533,9 +547,9 @@ static void proof_replay(CvmEngine *engine, const BfBlock *block, const BfInput 
     p[5] = hash;
     p[7] = one;
     p[8] = valid;
-    for (i = 0; i < 3; ++i) {
+    for (i = 0; i < sizeof versions / sizeof *versions; ++i) {
         p[0] = zero;
-        p[0].limb[0] = 0x50524f4f4630UL+i;
+        p[0].limb[0] = 0x50524f4f4630UL+(i < 2 ? i : 2);
         assert(felt_parse(p+2,programs[i]));
         assert(felt_parse(p+6,configs[i != 0]));
         s = bf_state_create(NULL,NULL);
@@ -561,6 +575,12 @@ static void proof_replay(CvmEngine *engine, const BfBlock *block, const BfInput 
         tx.tx.proof_facts_len = 6;
         assert(bf_tx_hash(&h,&tx.tx,&b.chain_id));
         assert(bf_replay(e,&tx,&h,&r) == BF_REJECTED && r.phase == BF_PRECHECK);
+        assert(bf_failure(e) && !strcmp(bf_failure(e)->text,
+               "Invalid proof facts: ProofFacts parse error: SNOS proof facts is too small with 6 fields"));
+        tx.tx.proof_facts_len = 1;
+        assert(bf_tx_hash(&h,&tx.tx,&b.chain_id));
+        assert(bf_replay(e,&tx,&h,&r) == BF_REJECTED && bf_failure(e));
+        assert(strstr(bf_failure(e)->text,"at least 2 fields, got 1"));
         tx.tx.proof_facts_len = 9;
         for (j = 0; j < 7; ++j) {
             saved = p[j];
@@ -569,20 +589,85 @@ static void proof_replay(CvmEngine *engine, const BfBlock *block, const BfInput 
             assert(bf_tx_hash(&h,&tx.tx,&b.chain_id));
             assert(bf_replay(e,&tx,&h,&r) == BF_REJECTED && r.phase == BF_PRECHECK);
             assert(!r.ncalls);
+            assert(bf_failure(e) && bf_failure(e)->phase == BF_PRECHECK &&
+                   bf_failure(e)->first_call == BF_ROOT && bf_failure(e)->text &&
+                   bf_failure(e)->length == strlen(bf_failure(e)->text));
+            if (j == 4) assert(!strcmp(bf_failure(e)->text,
+                "Invalid proof facts: The proof block number 91 is too recent. "
+                "The maximum allowed block number is 90."));
+            if (j == 5) assert(!strcmp(bf_failure(e)->text,
+                "Invalid proof facts: Block hash mismatch for block 90. Proof block hash: 46, stored block hash: 45."));
             p[j] = saved;
         }
         ++p[4].limb[1];
         assert(bf_tx_hash(&h,&tx.tx,&b.chain_id));
         assert(bf_replay(e,&tx,&h,&r) == BF_REJECTED);
+        assert(bf_failure(e) && strstr(bf_failure(e)->text,"not a valid u64: 18446744073709551706"));
         --p[4].limb[1];
+        saved = p[2];
+        p[2] = zero;
+        p[2].limb[3] = 1;
+        assert(bf_tx_hash(&h,&tx.tx,&b.chain_id));
+        assert(bf_replay(e,&tx,&h,&r) == BF_REJECTED && bf_failure(e));
+        assert(strstr(bf_failure(e)->text,"6277101735386680763835789423207666416102355444464034512896 is not allowed"));
+        p[2] = saved;
         assert(bf_tx_hash(&h,&tx.tx,&b.chain_id));
         p[8] = zero;
         assert(bf_replay(e,&tx,&h,&r) == BF_REJECTED);
+        assert(!bf_failure(e));
         p[8] = valid;
         expect(s,BF_NONCE,&sender,NULL,&zero);
         assert(bf_replay(e,&tx,&h,&r) == BF_INCLUDED);
         assert(r.usage.proof && r.usage.calldata == 11 && r.bill.gas.l2 >= 75000000UL);
         expect(s,BF_NONCE,&sender,NULL,&one);
+        bf_destroy(e);
+        bf_state_destroy(s);
+    }
+    cvm_class_destroy(reg.owned);
+}
+
+static void class_replay(CvmEngine *engine, const BfBlock *block, const BfInput *base)
+{
+    Registry reg;
+    BfInput tx = *base;
+    BfLimits l;
+    BfReceipt r;
+    BfState *s;
+    BfExecutor *e;
+    Felt h;
+    size_t i;
+    install(engine,&reg,0,0);
+    bf_limits(&l);
+    tx.tx.kind = BF_DECLARE;
+    tx.tx.class_hash = valid;
+    tx.tx.compiled_class_hash = one;
+    tx.tx.calldata = NULL;
+    tx.tx.calldata_len = 0;
+    assert(bf_tx_hash(&h,&tx.tx,&block->chain_id));
+    for (i = 0; i < 2; ++i) {
+        s = bf_state_create(NULL,NULL);
+        assert(s && bf_state_seed(s,BF_CLASS_HASH,&sender,NULL,&hash));
+        assert(bf_state_seed(s,BF_CLASS_HASH,&token,NULL,&hash));
+        fund(s,&sender);
+        assert(!bf_create_replay(BF_ABI_VERSION,engine,s,resolve,&reg,block,&l,NULL));
+        e = bf_create_replay(BF_ABI_VERSION,engine,s,resolve,&reg,block,&l,
+                             bf_schedule(i ? "0.14.1" : "0.14.0"));
+        assert(e && bf_execute(e,&tx,BF_REPLAY,&r) == BF_UNSUPPORTED);
+        assert(bf_execute(e,&tx,BF_CANDIDATE,&r) == BF_UNSUPPORTED);
+        if (i) {
+            reg.image.migrate = 1;
+            assert(bf_replay(e,&tx,&h,&r) == BF_UNSUPPORTED && r.phase == BF_VALIDATE);
+            reg.image.migrate = 0;
+            assert(bf_replay(e,&tx,&h,&r) == BF_UNSUPPORTED && r.phase == BF_EXECUTE);
+            reg.image.compiled_hash_v2 = hash;
+            assert(bf_replay(e,&tx,&h,&r) == BF_REJECTED && r.phase == BF_EXECUTE);
+            reg.image.compiled_hash_v2 = one;
+        }
+        expect(s,BF_NONCE,&sender,NULL,&zero);
+        expect(s,BF_DECLARED,&valid,NULL,&zero);
+        assert(bf_replay(e,&tx,&h,&r) == BF_INCLUDED);
+        expect(s,BF_NONCE,&sender,NULL,&one);
+        expect(s,BF_COMPILED_HASH,&valid,NULL,&one);
         bf_destroy(e);
         bf_state_destroy(s);
     }
@@ -623,6 +708,7 @@ int main(void)
     mixed_handlers(engine,&b,&in,1);
     historical(engine,&b);
     proof_replay(engine,&b,&in);
+    class_replay(engine,&b,&in);
     cvm_engine_destroy(engine);
     puts("Blockifier admission, execution, paid revert, capacity, rollback and transaction types passed");
     return 0;

@@ -43,6 +43,34 @@ def negative_control():
     print("Detected final-value validation and forward probe-chain deletion", flush=True)
 
 
+def frames():
+    def frame_args(fn, *flags):
+        return ["--64", "--function", fn, "--unwind", "4", "--drop-unused-functions",
+                *flags, "-I", "blockifier", "-I", "include", "blockifier/formal/journal.c"]
+
+    for label, fn, count, goals, flags in [
+        ("nested overwrite and undo promotion", "journal", 5, 3, []),
+        ("single undo after child", "parent_frame", 6, 2, []),
+        ("two undos after child", "parent_frame", 6, 4, ["-DTWO"]),
+    ]:
+        verify(label, {fn: count}, frame_args(fn, *flags, "--unwinding-assertions"))
+        reach(label, goals, frame_args(fn, *flags))
+
+    source = (ROOT / "blockifier/state.c").read_text()
+    old = "if (end != i) s->undo[end] = *u;"
+    if source.count(old) != 1:
+        raise SystemExit("Refresh undo promotion negative control")
+    with TemporaryDirectory() as temp:
+        (Path(temp) / "state.c").write_text(source.replace(old, ""))
+        code, rows = run("lost undo", frame_args(
+            "journal", "-I", temp, "--unwinding-assertions"))
+    failures = {p["property"] for r in rows for p in r.get("result", [])
+                if p["status"] != "SUCCESS"}
+    if code != 10 or failures != {"journal.assertion.4"}:
+        raise SystemExit(f"Expected lost promoted undo, got {failures}, CBMC exit {code}")
+    print("Detected dropped copy on undo promotion", flush=True)
+
+
 def main():
     os.chdir(ROOT)
     os.environ["PATH"] = os.pathsep.join([str(ROOT / "build/tools/bin"), os.environ["PATH"]])
@@ -56,6 +84,7 @@ def main():
                arguments(function, *flags, "--unwinding-assertions"))
     reach("accepted write, stale reverted read and stale first read", 3, arguments("collision"))
     negative_control()
+    frames()
 
 
 if __name__ == "__main__":

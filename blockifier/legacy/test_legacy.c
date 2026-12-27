@@ -22,7 +22,7 @@ static CvmReceipt receipt;
 static CvmWord balance;
 static CvmBlockInfo block_info;
 static CvmTxInfo tx_info;
-static Felt args[10];
+static Felt args[16];
 
 static Felt word(CvmWord n)
 {
@@ -335,7 +335,7 @@ static void erc20(void)
  * ap += 1, with input words in calldata and nine fresh locals. Read these
  * through the public witness API: no instruction fills a missing hint result. */
 typedef struct {
-    CvmValue local[9], indirect;
+    CvmValue local[9], span[8];
     int seen;
 } Results;
 
@@ -349,7 +349,8 @@ static int observe(void *ctx, const CvmWitness *w)
     ++got->seen;
     ptr = cvm_read(w->memory,at);
     CHECK(ptr.kind == CVM_PTR);
-    got->indirect = cvm_read(w->memory,ptr.as.p);
+    for (i = 0; i < N(got->span); ++i, ++ptr.as.p.off)
+        got->span[i] = cvm_read(w->memory,ptr.as.p);
     for (i = 0; i < N(got->local); ++i) {
         ++at.off;
         got->local[i] = cvm_read(w->memory,at);
@@ -444,6 +445,33 @@ static void dialects(CvmEngine *engine)
     static const Felt max_high = {{0,0x0800000000000011UL,0,0}};
     CvmLegacyHint h, loop[7];
     Results got;
+    /* The old assert_le checks canonical order before splitting the arcs.
+     * Arc indices live in the current execution scope. */
+    h = op(CVM_LEGACY_ARCS);
+    h.refs[0] = output(-1);
+    h.refs[1] = input(0);
+    h.refs[2] = input(1);
+    args[0] = word(8);
+    args[1] = word(3);
+    REJECT(h);
+    args[0] = word(3);
+    args[1] = word(8);
+    loop[0] = h;
+    loop[1] = op(CVM_LEGACY_ENTER);
+    loop[2] = op(CVM_LEGACY_ARC_LAST);
+    (void)evaluate(engine,loop,3,CVM_ENDED,__LINE__);
+    loop[3] = loop[2];
+    loop[2] = op(CVM_LEGACY_EXIT);
+    got = evaluate(engine,loop,4,CVM_RETURNED,__LINE__);
+    VALUE(got.span[0],word(3));
+    args[0] = args[1] = largest;
+    loop[1] = op(CVM_LEGACY_ARC_FIRST);
+    got = evaluate(engine,loop,2,CVM_RETURNED,__LINE__);
+    VALUE(got.local[0],word(0));
+    args[0] = word(0);
+    loop[1] = op(CVM_LEGACY_ARC_SECOND);
+    got = evaluate(engine,loop,2,CVM_RETURNED,__LINE__);
+    VALUE(got.local[0],word(0));
     h = op(CVM_LEGACY_ASSERT_LE);
     h.refs[0] = input(0);
     h.refs[1] = input(1);
@@ -535,7 +563,7 @@ static void dialects(CvmEngine *engine)
     args[1] = word(5);
     args[2] = word(5);
     got = EVAL(h);
-    VALUE(got.indirect,word(4));
+    VALUE(got.span[0],word(4));
     args[2] = word(4);
     REJECT(h);
     args[1] = word(0);
@@ -560,6 +588,109 @@ static void dialects(CvmEngine *engine)
     VALUE(got.local[2],word(0));
     loop[1] = op(CVM_LEGACY_ENTER);
     (void)evaluate(engine,loop,N(loop),CVM_ENDED,__LINE__);
+}
+
+static void hash_hints(CvmEngine *engine)
+{
+    static const Felt low = {{(2UL<<32)+1,(4UL<<32)+3,5,6}};
+    static const Felt high = {{(6UL<<32)+5,(8UL<<32)+7,9,10}};
+    static const Felt low_q = {{(4UL<<32)+3,5,6,0}};
+    static const Felt high_q = {{(8UL<<32)+7,9,10,0}};
+    CvmLegacyHint h;
+    CvmExpr calldata;
+    Felt x, q;
+    Results got;
+    int i, bits;
+
+    calldata = input(0);
+    calldata.kind = CVM_DEREF;
+    h = op(CVM_LEGACY_BLAKE_LE);
+    h.refs[0] = output(-1);
+    h.refs[1] = input(0);
+    h.refs[2] = input(1);
+    args[0] = low;
+    args[1] = high;
+    got = EVAL(h);
+    for (i = 0; i < 8; ++i) VALUE(got.span[i],word(i+1));
+    h.kind = CVM_LEGACY_BLAKE_BE;
+    got = EVAL(h);
+    for (i = 0; i < 8; ++i) VALUE(got.span[i],word(8-i));
+    h.kind = CVM_LEGACY_KECCAK_WRITE;
+    got = EVAL(h);
+    VALUE(got.span[0],word(low.limb[0]));
+    VALUE(got.span[1],low_q);
+    VALUE(got.span[2],word(high.limb[0]));
+    VALUE(got.span[3],high_q);
+    h.refs[0] = calldata;
+    REJECT(h); /* cannot overwrite the existing input span */
+    h.refs[0] = input(0);
+    REJECT(h); /* a felt cannot serve as the destination pointer */
+
+    h = op(CVM_LEGACY_BLAKE_SMALL);
+    h.refs[0] = h.refs[1] = output(-1);
+    got = EVAL(h); /* a pointer at the end must not be dereferenced */
+    VALUE(got.local[0],word(0));
+    h.refs[1] = calldata;
+    args[0] = word((1UL<<63)-1);
+    got = EVAL(h);
+    VALUE(got.local[0],word(1));
+    args[0] = word(1UL<<63);
+    got = EVAL(h);
+    VALUE(got.local[0],word(0));
+    h.refs[1] = input(0);
+    REJECT(h);
+
+    h = op(CVM_LEGACY_KECCAK_INPUT_3);
+    h.refs[0] = calldata;
+    h.refs[1] = output(0);
+    h.refs[2] = output(1);
+    for (i = 1; i <= 5; ++i) {
+        h.kind = (CvmLegacyKind)(CVM_LEGACY_KECCAK_INPUT_3+i-1);
+        bits = 8*i;
+        args[3*i] = word((0xabUL<<bits)+5);
+        args[3*i].limb[3] = 1;
+        q = word(0xab);
+        q.limb[2] = 1UL<<(64-bits);
+        got = EVAL(h);
+        VALUE(got.local[0],q);
+        VALUE(got.local[1],word(5));
+    }
+    h.refs[0] = output(-1);
+    REJECT(h); /* empty input span */
+    h.kind = CVM_LEGACY_KECCAK_OUTPUT;
+    h.refs[0] = input(0);
+    h.refs[3] = output(2);
+    x = word((7UL<<56)+9);
+    x.limb[3] = 11;
+    args[0] = x;
+    got = EVAL(h);
+    VALUE(got.local[0],word(11UL<<8));
+    VALUE(got.local[1],word(7));
+    VALUE(got.local[2],word(9));
+
+    for (i = 3; i <= 8; ++i) {
+        args[0] = word(i);
+        h.kind = CVM_LEGACY_SHA_WORD;
+        got = EVAL(h);
+        VALUE(got.local[0],word(i>=4));
+        h.kind = CVM_LEGACY_KECCAK_WORD;
+        got = EVAL(h);
+        VALUE(got.local[0],word(i>=8));
+        h.kind = CVM_LEGACY_KECCAK_PARTIAL;
+        got = EVAL(h);
+        VALUE(got.local[0],word(i<8));
+    }
+    h.kind = CVM_LEGACY_KECCAK_BYTES;
+    args[0] = word(17);
+    got = EVAL(h);
+    VALUE(got.local[0],word(2));
+    VALUE(got.local[1],word(1));
+    args[0] = word(0);
+    args[0].limb[1] = 1;
+    REJECT(h); /* lengths here must fit in u64 */
+    h.kind = CVM_LEGACY_KECCAK_WORD;
+    got = EVAL(h);
+    VALUE(got.local[0],word(1));
 }
 
 static void wide_hints(CvmEngine *engine)
@@ -708,6 +839,7 @@ int main(void)
         erc20();
         refusals(engine);
         dialects(engine);
+        hash_hints(engine);
         wide_hints(engine);
         cvm_worker_destroy(worker);
     }

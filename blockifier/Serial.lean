@@ -69,4 +69,65 @@ theorem serializable [DecidableEq Value] (view : State → Key → Value)
 example : ∃ q : Queries Unit Bool Bool, q.run (fun _ => true) ≠ q.run (fun _ => false) := by
   exact ⟨.read () (fun x => .done x), by decide⟩
 
+/-- Record the keys used by the accepted path of each transaction.
+    Speculative paths that needed a retry contribute nothing. A key read
+    before a revert remains present even if the continuation undoes every
+    write. The parent keeps the first occurrence for the OS witness. -/
+def observed [DecidableEq Value] (speculate : Bool) (view : State → Key → Value)
+    (s : State) : List (Task Key Value State) → List Key
+  | [] => []
+  | t :: rest =>
+    let env := if speculate && decide (∀ k ∈ t.program.keys t.answers,
+                         t.answers k = view s k) then t.answers else view s
+    t.program.keys env ++ observed speculate view (t.program.run env s) rest
+
+theorem sameObservations [DecidableEq Value] (view : State → Key → Value)
+    (batch : List (Task Key Value State)) (s : State) :
+    observed true view s batch = observed false view s batch := by
+  induction batch generalizing s with
+  | nil => rfl
+  | cons t rest ih =>
+    by_cases h : ∀ k ∈ t.program.keys t.answers, t.answers k = view s k
+    · have equal := t.program.replay t.answers (view s) h
+      simp [observed]
+      rw [if_pos h, equal.1, equal.2, ih]
+    · simp [observed, h, ih]
+
+/-- A cell can be seeded before execution. Only a real ordered touch
+    adds a dependency, and the value is always the immutable parent
+    value, even when an earlier transaction has changed that cell. -/
+def witness [DecidableEq Key] (parent : Key → Value) (ks : List Key) : Key → Option Value :=
+  fun k => if k ∈ ks then some (parent k) else none
+
+theorem exactWitness [DecidableEq Value] [DecidableEq Key] (view : State → Key → Value)
+    (batch : List (Task Key Value State)) (s : State) (k : Key) (v : Value) :
+    witness (view s) (observed true view s batch) k = some v ↔
+    k ∈ observed false view s batch ∧ view s k = v := by
+  rw [sameObservations]
+  unfold witness
+  split <;> simp_all
+
+/-- First-before-image journal for a single cell. Merging a child
+    retains the outer before-image and drops a canceled child record. -/
+def undo [DecidableEq Value] (x y : Value) : Option Value :=
+  if x = y then none else some x
+
+def merge [DecidableEq Value] (x y z : Value) : Option Value :=
+  (undo x y).or (undo y z)
+
+theorem undoMerge [DecidableEq Value] (x y z : Value) :
+    (merge x y z).getD z = x := by
+  by_cases h : x = y
+  · subst y
+    by_cases hz : x = z <;> simp [merge, undo, *]
+  · simp [merge, undo, h]
+
+theorem compactMerge [DecidableEq Value] (x y z : Value) :
+    (if (merge x y z).getD z = z then none else merge x y z) = undo x z := by
+  rw [undoMerge]
+  by_cases h : x = y
+  · subst y
+    by_cases hz : x = z <;> simp [merge, undo, hz]
+  · simp [merge, undo, h]
+
 end Blockifier

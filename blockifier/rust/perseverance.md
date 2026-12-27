@@ -60,22 +60,32 @@ also checks the full decoded objects for equality across runs.
 
 ```sh
 python3 -B blockifier/oracle/check_node.py "$PERSEVERANCE" \
+  --replay "$PWD/blockifier/build/capture-replay.jsonl" \
   "$PWD/blockifier/build/capture-check"
 ```
 
 The command generates a temporary Cargo project under `blockifier/build`.
 It links the adapter against the checkout's actual crates and runs the
-collision, binding, corruption and store tests. It neither edits the node
-checkout nor opens a live database.
+collision, binding, corruption and store tests. The replay test reruns
+serial Blockifier on the recorded inputs. Before each finalization it
+calls generate-pie's own `RetainedExecution::retain_borrowed`, checks
+that an excluded attempt would fail, and binds the live result to the
+verified anchor. It compares the entire typed object with each stored
+capture. Serial Blockifier alone advances the parent. The test neither
+edits the node checkout nor opens a live database.
 
-In an isolated build against published Blockifier 0.21.0-rc.1, the
-generate-pie store and codec source sections loaded and compared every
-typed object from the two 100-block windows, including 374 native
-transaction records. The store source blob was
+An isolated source check exercised the generate-pie store, codec, parent
+hydration and producer retention on both published Blockifier 0.21.0-rc.1
+and the fork. All 100 captures matched the live producer on each run,
+including 374 native transaction records. The consumer's header check
+accepted the 99 complete parent/child pairs per run and rejected the
+missing pre-window parent, altered state roots and reordered transactions.
+The store source blob was
 `19b1e8e97bef7fb535df196825c7931ccb9818b2` and the codec blob was
 `ad8842e989ad3a688400497b6804e9a970f2ae14`. The declaration and
 migration collision test also passed with the upstream state conversion.
-That isolated test used stand-ins for unavailable node dependencies.
+The separate adapter type check used stand-ins for unavailable node
+dependencies.
 A complete node link, durable application/restart, SNOS replay versus
 capture PIE comparison and rollout remain separate checks. This repository
 does not change the running node or make C the default backend.

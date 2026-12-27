@@ -24,7 +24,9 @@ typedef struct {
     /* Set for Sierra >= 1.7.0. Older Cairo 1 contracts use CairoSteps. */
     int sierra;
     /* Required for bouncer admission. Set migrate for a pending V1 to V2
-     * conversion and include both hash algorithms in migration_resources. */
+     * conversion and include both hash algorithms in migration_resources.
+     * Replay of V3 declares on 0.14.1+ also requires the authenticated
+     * compiled_hash_v2 even when no migration is pending. */
     BfVmUsage hash_resources, migration_resources;
     int migrate;
     Felt compiled_hash_v2;
@@ -117,7 +119,9 @@ BfExecutor *bf_create_replay(unsigned long abi, const CvmEngine *engine, BfState
                              const BfLimits *limits, const BfSchedule *schedule);
 void bf_destroy(BfExecutor *e);
 BfWeight bf_weight(const BfExecutor *e);
-/* Last failed VM request, validation result or fee postcheck, or NULL.
+/* Last available rejection, failed VM request, validation result or
+ * fee postcheck, or NULL. Nonce, proof-fact and redeclaration errors
+ * have CVM_RETURNED, BF_ROOT and no VM detail.
  * BF_VALIDATE with CVM_RETURNED means invalid validation retdata.
  * BF_POSTCHECK has status CVM_RETURNED, first_call BF_ROOT and no VM
  * detail. A successful fee transfer preserves the original failure. first_call

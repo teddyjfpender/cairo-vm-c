@@ -108,8 +108,8 @@ With `--history`, the C side constructs a separate replay executor per
 version. The signed archive hashes are fixed. Rust builds the matching
 `BlockContext` with its own versioned constants. The check compares hashes,
 outcomes, fees, gas and DA vectors, event contents and order, nonce and final
-balances for three transactions on each of 14 schedules from 0.13.0 through
-0.14.4. These 42 executions exercise rate, event, KZG, allocation and panic
+balances for three transactions on each of 15 schedules from 0.13.0 through
+0.14.5. These 45 executions exercise rate, event, KZG, allocation and panic
 rule changes with synthetic transactions. The cross-version test does not
 compare historical revert text, node admission or trie roots. The normal
 candidate trace and tampering controls still run separately.

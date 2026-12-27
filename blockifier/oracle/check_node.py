@@ -35,10 +35,13 @@ def prepare(root):
     files.mkdir(parents=True, exist_ok=True)
     for name in ("starknet", "node", "capture", "perseverance"):
         shutil.copyfile(RUST / (name + ".rs"), files / (name + ".rs"))
+    for name in ("window_rust.rs", "state.rs"):
+        shutil.copyfile(HERE / name, files / name)
     shutil.copyfile(HERE / "check_node.rs", files / "lib.rs")
     manifest = BUILD / "Cargo.toml"
     lines = ['[package]', 'name = "blockifier-c-node-link"', 'edition = "2021"',
-             'version = "0.1.0"', 'publish = false', '[workspace]', '[dependencies]',
+             'version = "0.1.0"', 'publish = false', '[workspace]',
+             '[features]', 'window-c = []', '[dependencies]',
              'serde = { version = "1", features = ["derive"] }',
              'serde_json = "1"', 'sha2 = "0.10"', 'starknet-types-core = "0.2.4"']
     for name, path in {**CRATES, "blockifier-c": RUST}.items():
@@ -56,12 +59,15 @@ def prepare(root):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("perseverance", type=Path)
+    parser.add_argument("--replay", type=Path, required=True,
+                        help="verified window.py --record-input JSONL from this fork")
     parser.add_argument("captures", type=Path, nargs="+",
                         help="one or more complete 100-block window capture directories")
     args = parser.parse_args()
     root = args.perseverance.resolve(strict=True)
     dirs = [str(path.resolve(strict=True)) for path in args.captures]
-    env = dict(os.environ, BF_NODE_CAPTURES=json.dumps(dirs))
+    env = dict(os.environ, BF_NODE_CAPTURES=json.dumps(dirs),
+               BF_NODE_REPLAY=str(args.replay.resolve(strict=True)))
     subprocess.run(["cargo", "test", "--release", "--manifest-path", str(prepare(root)), "--lib"],
                    cwd=root, env=env, check=True)
 

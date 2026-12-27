@@ -59,6 +59,20 @@ fn kind(name: &str) -> Result<raw::CvmLegacyKind, String> {
         "DIV_256_EXPANDED" => raw::CVM_LEGACY_DIV_256_EXPANDED,
         "DIV_384" => raw::CVM_LEGACY_DIV_384,
         "DIV_768" => raw::CVM_LEGACY_DIV_768,
+        "BLAKE_LE" => raw::CVM_LEGACY_BLAKE_LE,
+        "BLAKE_BE" => raw::CVM_LEGACY_BLAKE_BE,
+        "BLAKE_SMALL" => raw::CVM_LEGACY_BLAKE_SMALL,
+        "KECCAK_WRITE" => raw::CVM_LEGACY_KECCAK_WRITE,
+        "SHA_WORD" => raw::CVM_LEGACY_SHA_WORD,
+        "KECCAK_WORD" => raw::CVM_LEGACY_KECCAK_WORD,
+        "KECCAK_PARTIAL" => raw::CVM_LEGACY_KECCAK_PARTIAL,
+        "KECCAK_BYTES" => raw::CVM_LEGACY_KECCAK_BYTES,
+        "KECCAK_OUTPUT" => raw::CVM_LEGACY_KECCAK_OUTPUT,
+        "KECCAK_INPUT_3" => raw::CVM_LEGACY_KECCAK_INPUT_3,
+        "KECCAK_INPUT_6" => raw::CVM_LEGACY_KECCAK_INPUT_6,
+        "KECCAK_INPUT_9" => raw::CVM_LEGACY_KECCAK_INPUT_9,
+        "KECCAK_INPUT_12" => raw::CVM_LEGACY_KECCAK_INPUT_12,
+        "KECCAK_INPUT_15" => raw::CVM_LEGACY_KECCAK_INPUT_15,
         _ => return Err(format!("unknown hint {name}")),
     })
 }
@@ -302,6 +316,13 @@ mod tests {
                 "entry_points_by_type": {"EXTERNAL": [{"offset": 0, "selector": "0x1"}]}
             });
             compile_with_costs(&engine, &class).unwrap_or_else(|e| panic!("{desc:?}: {e}"));
+            for (key, _) in constants.get(&desc[0]).into_iter().flatten() {
+                let mut wrong = class.clone();
+                wrong["program"]["identifiers"][key]["value"] = json!(1);
+                assert!(compile_with_costs(&engine, &wrong).is_err(), "{key}");
+                wrong["program"]["identifiers"][key] = Value::Null;
+                assert!(compile_with_costs(&engine, &wrong).is_err(), "{key}");
+            }
             if let Some(name) = desc.last().filter(|_| desc.len() > 1) {
                 let mut ops = hints(&class["program"]).unwrap();
                 ops[0].refs[desc.len() - 2] = raw::CvmExpr::default();

@@ -61,6 +61,7 @@ build/bf-oracle.so: oracle/driver.c build/libblockifier.a $(HDR)
 # Only the promised part of cairo-vm-c, and the tests.
 check: all $(TESTS)
 	$(PYTHON) check_public.py
+	$(PYTHON) oracle/test_acceptance.py
 	$(PYTHON) poseidon_keys.py --check
 	@set -e; for t in $(TESTS); do echo "$$t"; ./$$t; done
 	$(TOOLS) $(PYTHON) signed/run.py --built

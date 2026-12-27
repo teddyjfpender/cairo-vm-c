@@ -11,7 +11,7 @@ header, then pass that immutable handle to the `bf_fee_*_at` functions.
 A missing or unknown version returns NULL, which these functions reject.
 The original APIs always use 0.14.4.
 
-The 14 supported versions span 0.13.0 through 0.14.4, including 0.13.1.1
+The 15 supported versions span 0.13.0 through 0.14.5, including 0.13.1.1
 and 0.13.2.1. [schedules.py](schedules.py) pins every input digest and
 generates [schedules.h](schedules.h). No files are opened at runtime.
 The generator separates the old explicit syscall gas prices from the OS

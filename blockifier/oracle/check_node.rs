@@ -60,3 +60,64 @@ fn node_store_decodes_the_verified_window() {
         }
     }
 }
+
+extern crate self as oracle;
+#[path = "state.rs"]
+mod state;
+pub use state::{leaves, DictStateReader};
+
+#[allow(dead_code, unused_imports, unused_mut)]
+#[path = "window_rust.rs"]
+mod replay;
+
+/// Execute on a large native thread stack, as in the window driver.
+#[test]
+fn captures_equal_native_pre_finalization_retention() {
+    use generate_pie::{
+        types::{CaptureAnchor, RetainedExecution},
+        ExecutionCaptureStore,
+    };
+    use std::{fs::File, io::BufReader, path::PathBuf};
+
+    std::thread::Builder::new()
+        .stack_size(1 << 29)
+        .spawn(|| {
+            let dirs: Vec<PathBuf> =
+                serde_json::from_str(&std::env::var("BF_NODE_CAPTURES").unwrap()).unwrap();
+            let stores: Vec<_> = dirs
+                .iter()
+                .map(|dir| {
+                    assert!(dir.is_dir());
+                    ExecutionCaptureStore::open(dir).unwrap()
+                })
+                .collect();
+            assert!(!stores.is_empty());
+            let input = File::open(std::env::var_os("BF_NODE_REPLAY").unwrap()).unwrap();
+            let mut included = 0;
+            replay::replay_live(BufReader::new(input), |row, state, reads, txs| {
+                let anchor: CaptureAnchor = serde_json::from_value(row.clone()).unwrap();
+                let retain = |refused| {
+                    RetainedExecution::retain_borrowed(
+                        anchor.block_number,
+                        state,
+                        reads,
+                        txs,
+                        refused,
+                    )
+                };
+                assert!(retain(1).is_err());
+                let expected = retain(0).unwrap().bind(anchor).unwrap();
+                for store in &stores {
+                    assert_eq!(
+                        store.load(anchor.block_number, anchor.block_hash).unwrap(),
+                        expected
+                    );
+                }
+                included += txs.len();
+            });
+            assert_eq!(included, 374);
+        })
+        .unwrap()
+        .join()
+        .unwrap();
+}

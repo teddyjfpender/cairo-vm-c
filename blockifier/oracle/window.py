@@ -5,6 +5,7 @@ supplying initial reads. No transaction effects are passed to the executor.
 """
 import argparse
 from collections import Counter
+from contextlib import nullcontext
 from hashlib import sha256
 import json
 from pathlib import Path
@@ -71,6 +72,23 @@ def compare(height, data, output, tree):
     return counts
 
 
+def receive(proc, height, stage):
+    line = proc.stdout.readline()
+    if not line:
+        # A killed executor and a wrong receipt are distinct failures. Never
+        # advance the parent on EOF, even when the worker exited cleanly.
+        try:
+            code = proc.wait(timeout=2)
+        except subprocess.TimeoutExpired:
+            raise ValueError((height, stage, "executor closed its output")) from None
+        cause = f"signal {-code}" if code < 0 else f"exit {code}"
+        raise ValueError((height, stage, cause))
+    try:
+        return json.loads(line)
+    except json.JSONDecodeError as error:
+        raise ValueError((height, stage, "malformed executor output")) from error
+
+
 def replay(args, table, capture=None):
     path = args.oracle / "fixtures"
     seed = read_archive(path, "execution")
@@ -94,6 +112,8 @@ def replay(args, table, capture=None):
         v = tree.nodes.read(tree.accounts["0x1"][1], "0x1", n)
         reads.append(["S", "0x1", hex(n), hex(v)])
     classes = [[h, compiled[h], row["version"] >= [1, 7, 0], row["class"], row["version"]] for h, row in raw.items()]
+    class_count = len(classes)
+    del raw, seed, window, verifier
     init = dict(classes=classes, reads=reads, workers=args.workers, rounds=args.rounds,
                 chained=args.chained_os)
     if args.pair:
@@ -110,17 +130,18 @@ def replay(args, table, capture=None):
     if args.capture_dir:
         args.capture_dir.mkdir()
         command += ["--capture-dir", str(args.capture_dir)]
-    with subprocess.Popen(command, text=True, stdin=subprocess.PIPE, stdout=subprocess.PIPE) as proc:
+    record = args.record_input.open("x") if args.record_input else nullcontext()
+    with record as replay_input, subprocess.Popen(
+            command, text=True, stdin=subprocess.PIPE, stdout=subprocess.PIPE) as proc:
         try:
-            first = json.dumps(init) + "\n"
-            # Release the decoded CASM trees before the child expands
-            # the same classes into its own immutable execution images.
-            class_count = len(classes)
-            del init, classes, raw, window, seed
+            start = json.dumps(init) + "\n"
+            del init, classes, reads
             if capture is not None:
-                capture.append(first)
-            proc.stdin.write(first)
-            del first
+                capture.append(start)
+            proc.stdin.write(start)
+            if replay_input:
+                replay_input.write(start)
+            del start
             for n in range(FIRST, LAST + 1):
                 data = modern[f"{n}.json"]
                 block = data["block"]
@@ -140,9 +161,7 @@ def replay(args, table, capture=None):
                 request = json.dumps(payload) + "\n"
                 proc.stdin.write(request)
                 proc.stdin.flush()
-                line = proc.stdout.readline()
-                check(line, (n, "candidate failed", proc.poll()))
-                output = json.loads(line)
+                output = receive(proc, n, "execution")
                 total.update(compare(n, data, output, tree))
                 if capture is not None:
                     capture.append((request, output))
@@ -152,7 +171,7 @@ def replay(args, table, capture=None):
                     order = [tx["receipt"]["transaction_hash"] for tx in block["transactions"]]
                     proc.stdin.write(json.dumps(dict(verified=anchor, order=order)) + "\n")
                     proc.stdin.flush()
-                    stored = json.loads(proc.stdout.readline())
+                    stored = receive(proc, n, "capture publication")
                     filename = f"{n:020}-{int(anchor['block_hash'], 16):#066x}.capture"
                     manifest = (args.capture_dir / filename).read_bytes()
                     check(stored == dict(stored=n, bytes=len(manifest)), "capture length")
@@ -162,6 +181,8 @@ def replay(args, table, capture=None):
                     check(body["schema"] == "perseverance-execution-capture-v1" and body["anchor"] == anchor,
                           "capture anchor")
                     check([h for h, _ in body["transactions"]] == order, "capture order")
+                    if replay_input:
+                        replay_input.write(json.dumps(payload) + "\n")
                     total["captures"] += 1
                     total["capture_bytes"] += len(manifest)
                 if not args.pair:
@@ -214,6 +235,8 @@ def main():
     p.add_argument("oracle", type=Path)
     p.add_argument("fees", type=Path)
     p.add_argument("exe", type=Path)
+    p.add_argument("--record-input", type=Path,
+                   help="record verified archive inputs in a new JSONL file for check_node.py")
     p.add_argument("--capture-dir", type=Path,
                    help="persist and reopen checked SNOS manifests in a new directory, with --pair --rounds 1")
     p.add_argument("--audit-reads", action="store_true",
@@ -227,6 +250,8 @@ def main():
     p.add_argument("--check-migration", action="store_true",
                    help="also compare a separate V1 fee-token parent on the first block")
     args = p.parse_args()
+    if args.record_input and not args.capture_dir:
+        p.error("--record-input requires --capture-dir")
     if args.capture_dir and (not args.pair or args.rounds != 1 or
                              (args.rust_workers > 1 and not args.audit_reads)):
         p.error("--capture-dir requires --pair, one round and serial Rust or --audit-reads")

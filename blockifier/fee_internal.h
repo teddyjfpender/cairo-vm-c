@@ -26,12 +26,14 @@ struct BfSchedule {
     unsigned long max_data, max_keys, max_events, block_unit, time_unit, accounts[3];
     int tip, arena_cells, outer_events_only, block_execute, block_validate_deploy;
     int strip_frames, forbid_redeclaration, enable_reverts, sierra, config_v4;
+    int comprehensive_diff, migrate_hashes, require_v2;
     unsigned long proof_versions;
     size_t nprograms;
     const Felt *programs;
 };
 
 const BfSchedule *bf_current_schedule(void);
+int bf_schedule_known(const BfSchedule *);
 
 /* Format one failed postcheck using the original bill and balances. */
 size_t bf_fee_post_text(const BfSchedule *, char out[256], BfFeeStatus status, const BfFeeSpec *spec,

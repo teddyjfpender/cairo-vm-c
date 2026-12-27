@@ -4,7 +4,7 @@
 
 Decide whether to publish state from the `BfStatus` returned by
 `bf_execute`. Read `bf_failure(executor)` before the next attempt for the
-last failed VM request or fee postcheck. A successful fee transfer leaves the original
+last available rejection, failed VM request or fee postcheck. A successful fee transfer leaves the original
 execution failure intact. The view, the transaction and their diagnostic
 all borrow the executor's storage. Copy the text before reusing the executor.
 
@@ -24,8 +24,12 @@ retdata. Cairo 0 accepts any successful validation result.
 
 A fee postcheck that reverts a successful execution has phase
 `BF_POSTCHECK` and status `CVM_RETURNED`. Its text uses the original fee,
-resource amounts and balances before rollback. A missing diagnostic is
-possible on nonce rejection or failure to resolve a top-level class. The final status takes precedence over the diagnostic. For
+resource amounts and balances before rollback. Nonce mismatches,
+duplicate declarations and replay proof-fact errors record the transaction
+phase, `CVM_RETURNED` and `BF_ROOT`. No VM frame owns those errors. Addresses
+and nonces use 64 hex digits. Proof-fact error values use the full unsigned
+decimal representation. A diagnostic can still be missing on a malformed
+envelope, a fee precheck or failure to resolve a top-level class. The final status takes precedence over the diagnostic. For
 example, the VM can stop on a protocol rule and the state reader can then
 fail while fetching a value for the OS. This gives `BF_LOCAL`.
 

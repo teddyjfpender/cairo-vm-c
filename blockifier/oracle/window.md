@@ -46,6 +46,31 @@ python3 -B blockifier/oracle/window.py "$ORACLE" "$bin/fees" "$bin/examples/wind
 python3 -B blockifier/legacy/replay.py "$ORACLE/fixtures/genesis.json.gz"
 ```
 
+## Comparing both Rust implementations
+
+Build each profile in its own target directory and keep each set of
+executables together. Set `PUBLIC` and `FORK` to their release directories.
+On Linux, select at least four available CPUs and run the following from
+the repository root.
+
+```sh
+taskset -c 3-6 python3 -B blockifier/oracle/acceptance.py \
+    "$ORACLE" "$PUBLIC" "$FORK" --trials 3 --target 10 > acceptance.json
+```
+
+[The benchmark](acceptance.py) starts a new process for every authenticated
+window. It alternates the order of the two builds and uses one CPU for both
+serial executors or the same four CPUs for both parallel executors. Each
+serial traversal checks migration, each parallel traversal audits the reads.
+The separate 128-payment job uses seven rounds. Every summary divides the
+Rust median by the C median. The report retains inputs for that calculation,
+the per-run read differences, executable digests and the CPU selection.
+The runner rejects partial windows, mixed worker counts, capture jobs
+and repeated-block timings. A completed report with any ratio at or below
+the requested threshold exits with status 1. Failed comparisons abort
+without emitting a score. This measures execution through finalization on
+in-memory readers. It cannot certify a rate for persistent block production.
+
 ## What crosses the boundary
 
 1. The verifier checks pinned archive digests, parent Patricia openings,
@@ -228,7 +253,8 @@ Use a **new private directory**. On the pinned fork, after building as above:
 ```sh
 python3 -B blockifier/oracle/window.py "$ORACLE" "$bin/fees" "$bin/window_rust" \
   --pair --chained-os --workers 4 --rust-workers 4 --audit-reads \
-  --capture-dir "$PWD/blockifier/build/capture-check"
+  --capture-dir "$PWD/blockifier/build/capture-check" \
+  --record-input "$PWD/blockifier/build/capture-replay.jsonl"
 cargo test --release --locked --manifest-path blockifier/build/oracle-perseverance/Cargo.toml \
   --bin window_rust
 ```
@@ -238,6 +264,13 @@ when the VM patch is defined there. For the public oracle omit
 `--chained-os` and use `oracle-public`. With serial Rust omit
 `--rust-workers 4 --audit-reads`. Require one round. No speedup is scored:
 the execution clocks do not cover all capture work.
+
+The optional `--record-input` writes a new file for the
+[producer replay check](../rust/perseverance.md#link-and-compatibility-check).
+It contains the initial openings, classes, submitted transactions, block
+metadata and verified anchors. It contains no execution outputs or
+receipts. A failed run may leave a prefix, which the replay test rejects.
+Use fresh paths when repeating the run.
 
 * The optional [session visitor](../parallel.h) records the ordered
   pre-block values just before finalization. It excludes stale worker

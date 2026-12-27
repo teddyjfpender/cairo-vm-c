@@ -1,4 +1,4 @@
-#include "state.h"
+#include "execute_internal.h"
 #include <assert.h>
 #include <string.h>
 
@@ -326,11 +326,44 @@ static void aliases_and_system(void)
     bf_state_destroy(s);
 }
 
+/* Across the 0.13.4 boundary, compare every old/validated/executed triple,
+ * including a transient write within each phase and an outer savepoint. */
+static void phase_fees(void)
+{
+    const Felt *const values[] = {&zero,&one,&two};
+    BfCounts d;
+    BfState *s;
+    unsigned long a,b,c,changed;
+    for (a = 0; a < 3; ++a) for (b = 0; b < 3; ++b) for (c = 0; c < 3; ++c) {
+        s = bf_state_create(NULL,NULL);
+        assert(s && bf_state_begin(s));
+        assert(bf_state_set(s,BF_STORAGE,&one,&zero,values[a]));
+        assert(bf_state_begin(s));
+        assert(bf_state_set(s,BF_STORAGE,&one,&zero,&two));
+        assert(bf_state_set(s,BF_STORAGE,&one,&zero,values[b]));
+        assert(!bf_split_fee_counts(s,2,&two,&one,&d));
+        assert(bf_state_begin(s));
+        assert(bf_state_set(s,BF_STORAGE,&one,&zero,&one));
+        assert(bf_state_set(s,BF_STORAGE,&one,&zero,values[c]));
+        assert(bf_split_fee_counts(s,2,&two,&one,&d));
+        changed = a != b || b != c;
+        assert(d.storage_updates == 1+changed && d.modified_contracts == changed);
+        assert(d.allocated == (unsigned long)((!a && b) || (!b && c)));
+        assert(bf_state_fee_counts(s,2,&two,&one,&d));
+        changed = a != c;
+        assert(d.storage_updates == 1+changed && d.modified_contracts == changed);
+        assert(d.allocated == (unsigned long)(!a && c));
+        assert(bf_state_rollback(s) && bf_state_rollback(s) && bf_state_rollback(s));
+        bf_state_destroy(s);
+    }
+}
+
 int main(void)
 {
     aliases_and_system();
     backing_and_boundaries();
     fee_changes();
+    phase_fees();
     model();
     return 0;
 }
