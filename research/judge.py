@@ -136,7 +136,7 @@ class Judge:
             raise Refused(f"exit code {done.returncode} from: {line}", None)
 
     def make(self, *targets, tree=None):
-        self.run("make", "-j" + self.jobs, *targets, tree=tree)
+        self.run("make", "-s", "-j" + self.jobs, *targets, tree=tree)
 
     # ---- Stage 1 ----
 

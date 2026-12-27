@@ -304,6 +304,13 @@ def instruction(rng):
     return [word] + imm
 
 
+def trim(cells):
+    """Empty cells at the end of a segment are not part of an answer."""
+    while cells and cells[-1] is None:
+        cells.pop()
+    return cells
+
+
 def scenario(rng):
     code = []
     for _ in range(rng.randrange(1, 10)):
@@ -330,11 +337,9 @@ def scenario(rng):
     word = lambda: rng.choice([rng.getrandbits(32), rng.getrandbits(32), 0, 0xffffffff])
     few = lambda n: [None if rng.random() < .01 else word() for _ in range(n)]
     data = [few(8), few(16), few(rng.randrange(6))]
-    while stack and stack[-1] is None:
-        stack.pop()
+    trim(stack)
     for d in data:
-        while d and d[-1] is None:
-            d.pop()
+        trim(d)
     if rng.random() < .25:
         # Arguments of a syscall: stack cells in a row to the end of a segment, through one pointer.
         stack[0] = (4, 0)
@@ -447,7 +452,7 @@ def hash_steps(rng):
             out[rng.randrange(8)] ^= 1 << rng.randrange(32)
     count = data.pop()
     code = [encode(-3, -5, -4, FP, FP, FROM_FP, 0, 0, 2, 0, 1 + last)]
-    return dict(code=code, segments=[[(2, 0), (3, 0), count, 0, 0, (4, 0)], data[:8], data[8:], out],
+    return dict(code=code, segments=[[(2, 0), (3, 0), count, 0, 0, (4, 0)], trim(data[:8]), trim(data[8:]), out],
                 caps=[1, 40, 20, 30, 4 if 'past' in kind else 24], ranged=False, stop=None, ap=5, fp=5,
                 strict=True, blake=True, steps=1, kind=kind)
 
