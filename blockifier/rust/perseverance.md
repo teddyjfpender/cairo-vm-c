@@ -1,0 +1,81 @@
+# Connecting a node in shadow mode
+
+[perseverance.rs](perseverance.rs) belongs at the node composition layer.
+It depends on the private execution, canonical application and proving
+crates. It leaves the C library, its Rust binding and the public oracle
+independent of those crates.
+
+## Candidate lifecycle
+
+1. Run [Registry::execute](node.rs) with a pinned parent and
+   `session.capture_execution_reads(true)`. Its standard-constants and
+   class-installation restrictions still apply. For this consumer use
+   ordinary fee-paying V3 account transactions. Keep the native path on
+   unsupported configurations, impersonation, private hooks or L1
+   payloads. A failed C candidate has no publishable prefix.
+2. Pass `perseverance::Observe` to
+   `mc_exec::candidate::execute_candidate_retaining` on that same parent,
+   execution context and payload. Keep the returned candidate and witness
+   together. A rejected attempt on its cache disqualifies the capture.
+   The native transaction trees remain authoritative. The observer reads
+   the live cache before aliases are allocated, so retain it with the same
+   fault handling as the node's existing execution observer.
+3. `perseverance::state_diff(&output)` produces a sorted
+   `mp_state_update::StateDiff` suitable for the node's existing
+   `FullBlockWithoutCommitments`. Classify deployment versus replacement by
+   the prior class at the address, and migration versus declaration by the
+   prior compiled hash of the **class identity**. Two classes with the
+   same compiled digest can be declared and migrated in one block.
+4. After normal header and commitment validation use
+   `Pending::prepare(&output, &reader, &previous, &inputs, &native, witness)`
+   with the exact `mc_db::ApplicationInputs` intended for persistence.
+   This checks the proposed parent link, execution context, normalized
+   diff, weights, transaction order, fee, gas, DA gas, ordered events,
+   messages, revert text and hydrated witness. It binds the result to the
+   owner's complete input identity. Keep it private in the candidate
+   entry. A mismatch must not select C. Drop an unapplied candidate's
+   pending value.
+5. Keep normal node decision, application and recovery. Only the
+   existing owner may persist canonical state. A successful staging
+   result or a serialized identity is insufficient. After an owner-issued
+   `ApplicationReceipt` and the journal's Applied mark, read both headers
+   from the canonical database. Dispatch
+   `pending.publish(&receipt, &applied, &previous, &store)` on the
+   bounded capture writer, off the consensus thread. It consumes the
+   pending value, checks the full identity, anchor and hash order, calls
+   the node's own `ExecutionCapture::decode` and
+   `ExecutionCaptureStore::publish`, and verifies the stored native object
+   through `load`. Use the same directory as
+   `SnosServiceConfig::with_execution_captures`. If capture or proving
+   fails, use the service's replay path. Never repeat the canonical
+   application because of a capture failure.
+
+## Link and compatibility check
+
+After [the archive check](../oracle/window.md#durable-producer-captures),
+run this from the cairo-vm-c root with the matching complete Perseverance
+checkout and its normal build environment. The directories are the
+independently verified windows, one per configuration. Supplying several
+also checks the full decoded objects for equality across runs.
+
+```sh
+python3 -B blockifier/oracle/check_node.py "$PERSEVERANCE" \
+  "$PWD/blockifier/build/capture-check"
+```
+
+The command generates a temporary Cargo project under `blockifier/build`.
+It links the adapter against the checkout's actual crates and runs the
+collision, binding, corruption and store tests. It neither edits the node
+checkout nor opens a live database.
+
+In an isolated build against published Blockifier 0.21.0-rc.1, the
+generate-pie store and codec source sections loaded and compared every
+typed object from the two 100-block windows, including 374 native
+transaction records. The store source blob was
+`19b1e8e97bef7fb535df196825c7931ccb9818b2` and the codec blob was
+`ad8842e989ad3a688400497b6804e9a970f2ae14`. The declaration and
+migration collision test also passed with the upstream state conversion.
+That isolated test used stand-ins for unavailable node dependencies.
+A complete node link, durable application/restart, SNOS replay versus
+capture PIE comparison and rollout remain separate checks. This repository
+does not change the running node or make C the default backend.
