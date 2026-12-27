@@ -49,34 +49,6 @@ static void cleared(const CvmProgram *p)
     cvm_free(fresh);
 }
 
-/* Sparse writes in a large reservation must have the same initial and
- * reset contents on both allocation paths. */
-static void large(const CvmProgram *p)
-{
-    size_t caps[] = {1, 262144};
-    CvmAddr at = {1,0};
-    Cvm *v = cvm_new(p,caps,2,0);
-    CvmValue x, got;
-    Felt f = {{7,0,0,0}};
-    assert(v);
-    x.kind = CVM_FELT;
-    x.as.f = f;
-    at.off = caps[1]-1;
-    assert(!cvm_write(v,at,x));
-    got = cvm_read(v,at);
-    assert(got.kind == CVM_FELT && got.as.f.limb[0] == 7);
-    at.off = 32768;
-    assert(cvm_read(v,at).kind == CVM_EMPTY);
-    cvm_reset(v);
-    at.off = caps[1]-1;
-    assert(cvm_read(v,at).kind == CVM_EMPTY);
-    x.as.f.limb[0] = 8;
-    assert(!cvm_write(v,at,x));
-    got = cvm_read(v,at);
-    assert(got.kind == CVM_FELT && got.as.f.limb[0] == 8);
-    cvm_free(v);
-}
-
 /* Segment 1 may grow to its 20 cells, no other. */
 static int widen(void *context, long seg, size_t off)
 {
@@ -129,6 +101,34 @@ static void growing(const CvmProgram *p)
     cvm_free(v);
 }
 
+/* Sparse writes in a large reservation must have the same initial and
+ * reset contents on both allocation paths. */
+static void large(const CvmProgram *p)
+{
+    size_t caps[] = {1, 262144};
+    CvmAddr at = {1,0};
+    Cvm *v = cvm_new(p,caps,2,0);
+    CvmValue x, got;
+    Felt f = {{7,0,0,0}};
+    assert(v);
+    x.kind = CVM_FELT;
+    x.as.f = f;
+    at.off = caps[1]-1;
+    assert(!cvm_write(v,at,x));
+    got = cvm_read(v,at);
+    assert(got.kind == CVM_FELT && got.as.f.limb[0] == 7);
+    at.off = 32768;
+    assert(cvm_read(v,at).kind == CVM_EMPTY);
+    cvm_reset(v);
+    at.off = caps[1]-1;
+    assert(cvm_read(v,at).kind == CVM_EMPTY);
+    x.as.f.limb[0] = 8;
+    assert(!cvm_write(v,at,x));
+    got = cvm_read(v,at);
+    assert(got.kind == CVM_FELT && got.as.f.limb[0] == 8);
+    cvm_free(v);
+}
+
 int main(void)
 {
     CvmProgram *p;
@@ -142,10 +142,10 @@ int main(void)
     assert(p);
     cleared(p);
     large(p);
-    growing(p);
     a = cvm_new(p, sizes, 2, 0);
     b = cvm_new(p, sizes, 2, 0);
     assert(a && b);
+    growing(p);
     x.kind = CVM_FELT;
     x.as.f = code;
     assert(cvm_write(a, dst, x) == CVM_OK);
