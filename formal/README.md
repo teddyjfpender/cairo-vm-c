@@ -31,7 +31,7 @@ the check says nothing.
 | Claim | Tool | Bounds | Public | Run, time in CI | Not proven |
 | --- | --- | --- | --- | --- | --- |
 | The rules behind the shortcuts hold: undoing nested calls, dictionary order, the division hint, the product columns, the bounds guards of the main loop. [50 named theorems](audit.py) | Lean | Any size | Yes | `make check-formal-lean`, 20 s | That the C code follows these rules. The match is made by reading |
-| Seven [models](Models.md) keep their rules, and the C code gives the same result on recorded paths. Two of them are guardrails for speed-ups: joined steps, and remembered or postponed work | Quint | Tests, 1,000 random paths of 24 steps each | Yes | `make check-quint`, 2 min | Samples are not proof |
+| Seven [models](Models.md) keep their rules, and the C code gives the same result on recorded paths. Two of them are guardrails for speed-ups: joined steps, and remembered or postponed work | Quint | Tests, 1,000 random paths of 24 steps each | Yes | `make check-quint`, 80 s | Samples are not proof |
 | No path in the models breaks the rules | Apalache | 3 to 8 steps in small worlds | Yes | `make verify-quint`, 4 min | Longer paths, the C code |
 | [`cvm_repeat`](../src/repeat.c) copies exactly the right cells and stops | VeriFast, Lean | Any length | Yes | `make check-source-copy`, 14 s | The guards before it have bounds: 6 steps, 6 free cells, checked with CBMC |
 | A failed call [restores storage and outputs](Calls.md), and entry and syscall gas is charged to the unit | VeriFast, CBMC | Any number of writes. With CBMC, 3 writes to 2 slots | Yes | `make check-source-calls`, 3 s | Storage lookup, parsing of syscalls, recursion, the gas used inside the child |
