@@ -1,6 +1,7 @@
 #include <assert.h>
 #include <string.h>
 #include "ec.h"
+#include "internal.h"
 #include "poseidon.h"
 #include "curve_constants.h"
 
@@ -87,6 +88,36 @@ static void permutations(CvmProgram *program)
     cvm_cache_stats(cache,&hits,&misses);
     assert(!hits && !misses);
     cvm_free(v);
+    cvm_cache_free(cache);
+}
+
+/* Two calls with every pair of 64 inputs, with two places, and perhaps cleared in between.
+ * The numbers differ in one word, or are outside the field, where the hash refuses. */
+static void remembered(void)
+{
+    static Felt in[64][3], want[64][3];
+    Felt number[4], out[3];
+    CvmCache *cache;
+    int valid[64], pair, k, i, j;
+    memset(number,0,sizeof number);
+    number[1].limb[0] = 1;
+    number[2].limb[1] = 1;
+    number[3].limb[3] = 1UL << 60;
+    for (i = 0; i < 64; ++i) {
+        for (j = 0; j < 3; ++j) in[i][j] = number[(i >> 2*j)%4];
+        valid[i] = cvm_poseidon(want[i],in[i]);
+        assert(valid[i] == (i%4 != 3 && i/4%4 != 3 && i/16 != 3));
+    }
+    cache = cvm_cache_new(2);
+    assert(cache);
+    for (pair = 0; pair < 2*64*64; ++pair) {
+        for (k = 0; k < 2; ++k) {
+            i = k ? pair/64%64 : pair%64;
+            assert(cvm_cached_poseidon(cache,out,in[i]) == valid[i]);
+            assert(!valid[i] || !memcmp(out,want[i],sizeof out));
+            if (k || pair/4096) cvm_cache_clear(cache);
+        }
+    }
     cvm_cache_free(cache);
 }
 
@@ -244,6 +275,7 @@ int main(void)
     assert(p);
     local_results(p);
     permutations(p);
+    remembered();
     rejected_probe(CVM_PEDERSEN);
     rejected_probe(CVM_EC_OP);
     v = cvm_new(p,caps,3,0);

@@ -253,11 +253,16 @@ FAULTS["src/class_loop.h"] = {
          "                    rows[n+j].ap += j;\n                }"),
     "joined steps leave no registers behind": ("else if (!rows && (d->ext == 1", "else if ((d->ext == 1"),
 }
+FAULTS["src/cache.c"] = {
+    "a permutation is found by two of its inputs":
+        ("!memcmp(in,p->input,sizeof p->input)", "!memcmp(in,p->input,2*sizeof *p->input)"),
+    "a permutation is found where nobody wrote one": ("cache->perm_tags[i] == cache->generation && ", ""),
+}
 TESTS = {name: [f"tests/{name}.c", "tests/contract.c", "tests/shown.c"] for name in ("given", "calls")}
 TESTS["calls"].append("examples/revert_text.c")
 TESTS["legacy"] = ["tests/legacy.c"]
 TESTS["syscalls"] = ["tests/syscalls.c", "bench/contracts/window_meter.c", "tests/contract.c", "tests/shown.c", "examples/revert_text.c"]
-for name in ("store", "full", "steps"):
+for name in ("store", "full", "steps", "cache"):
     TESTS[name] = [f"tests/{name}.c"]
 for name in ("starknet", "play"):
     TESTS[name] = [f"tests/{name}.c", "examples/read_class.c", "examples/revert_text.c"]
