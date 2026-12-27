@@ -329,6 +329,7 @@ typedef struct {
 typedef struct {
     BfBouncer *b;
     Word tx;
+    int shared;
     Margins full, extra;
 } Trial;
 
@@ -339,7 +340,9 @@ static int mark(Trial *t, BfSpace space, const Felt *a, const Felt *k, int limb)
     Word previous;
     if (!bf_state_stamp(t->b->marks, space, a, k, limb, t->tx, &previous)) return ERROR;
     if (previous == t->tx) return REPEAT;
-    return previous ? NEW_TX : NEW_BLOCK;
+    if (!previous) return NEW_BLOCK;
+    t->shared = 1;
+    return NEW_TX;
 }
 
 static int note(Trial *t, int kind, Word words, Word traversals)
@@ -494,7 +497,10 @@ static BfStatus check(Trial *t, BfState *s, size_t depth, const BfReceipt *r,
         !weights(&w, r, &os, &b->prices, &t->full)) return BF_LOCAL;
     memset(&total, 0, sizeof(total));
     if (!fits(&total, &w, &b->limit)) return BF_REJECTED;
-    if (!weights(&w, r, &os, &b->prices, &t->extra)) return BF_LOCAL;
+    /* REPEAT contributes to neither margin. Without a prior transaction
+     * touching a charged item, every contribution went to both margins.
+     * The standalone limit still takes precedence over block capacity. */
+    if (t->shared && !weights(&w, r, &os, &b->prices, &t->extra)) return BF_LOCAL;
     total = b->used;
     if (!fits(&total, &w, &b->limit)) return BF_FULL;
     b->used = total;

@@ -165,6 +165,43 @@ static void migration(void)
     bf_bouncer_destroy(b);
 }
 
+static void marginal_visits(void)
+{
+    BfBouncerConfig c;
+    BfBouncer *b;
+    BfState *s = bf_state_create(NULL, NULL);
+    BfReceipt r;
+    BfVisited keys[2];
+    BfBouncerWeights first, second, third;
+    bf_bouncer_defaults(&c);
+    b = bf_bouncer_create(&c);
+    assert(b && s && bf_state_begin(s));
+    memset(&r, 0, sizeof r);
+    r.usage.kind = BF_FEE_INVOKE;
+    r.visited = keys;
+    r.nvisited = 2;
+    keys[0].address = keys[1].address = three;
+    keys[0].key = keys[1].key = one;
+    assert(bf_bouncer_try(b, s, 1, &r, 0, NULL, NULL) == BF_INCLUDED);
+    first = bf_bouncer_weights(b);
+    keys[0].key = keys[1].key = two;
+    assert(bf_bouncer_try(b, s, 1, &r, 0, NULL, NULL) == BF_INCLUDED);
+    second = bf_bouncer_weights(b);
+    assert(second.sierra_gas == 2 * first.sierra_gas);
+    assert(second.proving_gas == 2 * first.proving_gas);
+    /* One old key and one new key cost exactly one traversal. */
+    keys[1].key = three;
+    assert(bf_bouncer_try(b, s, 1, &r, 0, NULL, NULL) == BF_INCLUDED);
+    third = bf_bouncer_weights(b);
+    assert(third.sierra_gas == 3 * first.sierra_gas);
+    assert(third.proving_gas == 3 * first.proving_gas);
+    assert(bf_bouncer_try(b, s, 1, &r, 0, NULL, NULL) == BF_INCLUDED);
+    assert(bf_bouncer_weights(b).sierra_gas < 4 * first.sierra_gas);
+    assert(bf_bouncer_weights(b).proving_gas < 4 * first.proving_gas);
+    bf_state_destroy(s);
+    bf_bouncer_destroy(b);
+}
+
 static void boundaries(void)
 {
     BfBouncerConfig c;
@@ -266,6 +303,7 @@ int main(int argc, char **argv)
     class_gas();
     resources();
     marginal();
+    marginal_visits();
     migration();
     boundaries();
     if (argc == 2 && !strcmp(argv[1], "--bench")) bench();
