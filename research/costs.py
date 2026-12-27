@@ -26,8 +26,9 @@ import report  # noqa: E402
 
 BUDGETS = HERE / "budgets.json"
 BUILDS = ("portable", "tuned")
-# Two calls with 6,000 hashes each fill a cache of 4,096 results.
-FULL = {"pedersen": (2, 6000)}
+# Four calls with 3,000 hashes each fill a cache of 4,096 results.
+FULL = {"pedersen": (4, 3000)}
+FILES = ((mix.CALLS, "mix.txt"), (mix.OTHERS, "others.txt"), (FULL, "full.txt"))
 # A result may not depend on the CPU, the clock or another thread, and nothing may reach
 # around the C library.
 FORBIDDEN = re.compile(r"\t(syscall|sysenter|int|cpuid|xgetbv|rdtscp?|rdrand|rdseed|rdpmc|svc|mrs)\b.*")
@@ -67,6 +68,15 @@ def driver(tree, build, folder, file, command):
     return [list(map(int, line.split())) for line in answer.splitlines()]
 
 
+def sound(tree, build, folder):
+    """No number means anything if a call stops early. Only `fail` may, and with a panic."""
+    for kinds, file in FILES:
+        for name, (n, _) in kinds.items():
+            answers = out([program(tree, build), folder / "mix-class.txt", folder / file], input=f"show {name} 1\n")
+            if [x.split()[0] for x in answers.splitlines()] != ["1" if name == "fail" else "0"] * n:
+                raise SystemExit(f"calls of the kind '{name}' stopped:\n{answers[:500]}")
+
+
 def counted(jobs):
     """{name: instructions} for {name: (command, text)}. Counts do not change when others run."""
     with ThreadPoolExecutor(os.cpu_count()) as pool:
@@ -92,7 +102,7 @@ def calls(tree, build, folder, dear):
             "load": (plain + [folder / "mix.txt"], "load - 8\n"),
             "create": (plain + [folder / "mix.txt"], "create - 1\n"),
             "worker": (plain + [folder / "others.txt"], "fresh nothing 8\n")}
-    for kinds, file in ((mix.CALLS, "mix.txt"), (mix.OTHERS, "others.txt")):
+    for kinds, file in FILES[:2]:
         for name in kinds:
             jobs["call " + name] = plain + [folder / file], f"each {name} 1\n"
     for i in range(len(dear)):
@@ -111,7 +121,7 @@ def calls(tree, build, folder, dear):
 def memory(tree, build, folder):
     """KiB written to: by an engine, and by a worker in each kind of call."""
     touched = {}
-    for kinds, file in ((mix.CALLS, "mix.txt"), (mix.OTHERS, "others.txt"), (FULL, "full.txt")):
+    for kinds, file in FILES:
         for name in kinds:
             (engine, image, worker), = driver(tree, build, folder, file, f"memory {name} 1")
             touched[name if kinds is not FULL else "a full cache"] = image + worker
@@ -134,6 +144,7 @@ def measure(tree, folder, dear):
     small_pages()
     found = {}
     for build in BUILDS:
+        sound(tree, build, folder)
         engine, touched = memory(tree, build, folder)
         row = dict(anatomy(tree, build), tables=engine, memory=touched, ratio=round(creation(tree, build, folder), 3))
         row.update(calls(tree, build, folder, dear))

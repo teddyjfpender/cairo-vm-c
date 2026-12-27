@@ -467,9 +467,8 @@ STEP = 100                          # gas, as for the range check: docs.starknet
 def prices():
     """Gas of one instance of each builtin. The first seven come from the example host."""
     text = (ROOT / "examples/starknet_0_14_4.h").read_text()
-    row = re.search(r"starknet_builtins\[7\] = \{([\d, ]+)\}", text)[1].split(",")
     names = ["pedersen", "bitwise", "ec_op", "poseidon", "add_mod", "mul_mod", "blake"]
-    return dict(zip(names, map(int, row)), range_check=70)
+    return dict({name: int(re.search(rf"(\d+)[,}}]+ +/\* {name}\b", text)[1]) for name in names}, range_check=70)
 
 
 def dear_calls(seed):
