@@ -490,7 +490,8 @@ def dear_calls(seed):
     # (2^j + 2^j - 1) 2^i G. Its x is one that a window compares, on the harmless side.
     near = []
     for n in range(12):
-        near += [*times((2 ** (n % 3 + 2) - 2 << 4 * rng.randrange(1, 60)) + 1, G), *G, 2**251 - 1]
+        window = 5*n + rng.randrange(1, 3)      # spread evenly, so that every seed costs the same
+        near += [*times((2 ** (n % 3 + 2) - 2 << 4 * window) + 1, G), *G, 2**251 - 1]
     entry, uses = DEAR["EC_OP"]
     yield "EC_OP beside a refusal", case(entry.name, near, rng), \
         STEP * entry.steps + price["ec_op"] * uses["ec_op"]

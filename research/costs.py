@@ -190,15 +190,15 @@ def over(found, limits, today):
             if now > then * limits["memory"] + limits["memory_slack_kib"]:
                 bad.append((f"{build}: a worker writes to {now:,} KiB in the case '{case}', it was {then:,}",
                             "the gain may not be paid with memory. Reuse what the worker has"))
-    return bad
+    return bad + dearer(found, today, limits)
 
 
-def dearer(now, base, limits):
+def dearer(now, before, limits):
     """Kinds of instructions that got dearer for the same gas."""
-    return [(f"{build}: '{kind}' costs {n:g} instructions for a unit of gas, it was {base[build]['dear'][kind]:g}",
+    return [(f"{build}: '{kind}' costs {n:g} instructions for a unit of gas, it was {before[build]['dear'][kind]:g}",
              "a contract can run nothing but this. Make the worst case as cheap as before")
-            for build in now for kind, n in now[build]["dear"].items()
-            if n > base[build]["dear"][kind] * limits["case"]]
+            for build in now if build in before for kind, n in now[build]["dear"].items()
+            if n > before[build]["dear"][kind] * limits["case"]]
 
 
 def table(found, today):
@@ -275,6 +275,6 @@ if __name__ == "__main__":
     for line in sys.stdin:
         if line.startswith("measured: "):
             for name, found in json.loads(line[10:]).items():
-                budgets["today"][name] = {b: {k: x[k] for k in ("code", "tables", "constants", "ratio", "create", "mix", "memory")}
+                budgets["today"][name] = {b: {k: x[k] for k in ("code", "tables", "constants", "ratio", "create", "mix", "memory", "dear")}
                                           for b, x in found.items()}
     BUDGETS.write_text(json.dumps(budgets, indent=2) + "\n")

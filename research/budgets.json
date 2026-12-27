@@ -51,6 +51,21 @@
           "arithmetic": 1496,
           "dictionary": 944,
           "a full cache": 3664
+        },
+        "dear": {
+          "sum": 1.454,
+          "product": 4.382,
+          "deduced quotient": 114.791,
+          "read through a pointer": 2.005,
+          "call and return": 0.751,
+          "conditional jump": 0.882,
+          "Pedersen": 43.57,
+          "Poseidon": 147.775,
+          "bitwise": 1.896,
+          "range check": 0.497,
+          "EC_OP": 545.184,
+          "Blake2s": 0.831,
+          "EC_OP beside a refusal": 610.741
         }
       },
       "tuned": {
@@ -75,6 +90,21 @@
           "arithmetic": 1496,
           "dictionary": 944,
           "a full cache": 3664
+        },
+        "dear": {
+          "sum": 1.454,
+          "product": 2.807,
+          "deduced quotient": 90.189,
+          "read through a pointer": 2.005,
+          "call and return": 0.751,
+          "conditional jump": 0.882,
+          "Pedersen": 19.922,
+          "Poseidon": 70.439,
+          "bitwise": 1.896,
+          "range check": 0.497,
+          "EC_OP": 229.632,
+          "Blake2s": 0.831,
+          "EC_OP beside a refusal": 371.358
         }
       }
     },
@@ -101,6 +131,21 @@
           "arithmetic": 1496,
           "dictionary": 944,
           "a full cache": 3664
+        },
+        "dear": {
+          "sum": 1.809,
+          "product": 7.287,
+          "deduced quotient": 169.178,
+          "read through a pointer": 2.501,
+          "call and return": 1.25,
+          "conditional jump": 1.01,
+          "Pedersen": 66.685,
+          "Poseidon": 182.629,
+          "bitwise": 2.343,
+          "range check": 0.745,
+          "EC_OP": 796.649,
+          "Blake2s": 1.002,
+          "EC_OP beside a refusal": 901.09
         }
       },
       "tuned": {
@@ -125,6 +170,21 @@
           "arithmetic": 1496,
           "dictionary": 944,
           "a full cache": 3664
+        },
+        "dear": {
+          "sum": 1.764,
+          "product": 3.664,
+          "deduced quotient": 117.056,
+          "read through a pointer": 2.512,
+          "call and return": 1.246,
+          "conditional jump": 0.965,
+          "Pedersen": 16.076,
+          "Poseidon": 52.842,
+          "bitwise": 2.276,
+          "range check": 0.727,
+          "EC_OP": 170.379,
+          "Blake2s": 0.999,
+          "EC_OP beside a refusal": 409.052
         }
       }
     },
@@ -151,6 +211,21 @@
           "arithmetic": 1500,
           "dictionary": 944,
           "a full cache": 3668
+        },
+        "dear": {
+          "sum": 2.019,
+          "product": 6.87,
+          "deduced quotient": 170.543,
+          "read through a pointer": 2.67,
+          "call and return": 1.237,
+          "conditional jump": 1.141,
+          "Pedersen": 66.89,
+          "Poseidon": 206.247,
+          "bitwise": 2.305,
+          "range check": 0.798,
+          "EC_OP": 819.042,
+          "Blake2s": 1.053,
+          "EC_OP beside a refusal": 921.877
         }
       },
       "tuned": {
@@ -175,6 +250,21 @@
           "arithmetic": 1500,
           "dictionary": 948,
           "a full cache": 3668
+        },
+        "dear": {
+          "sum": 2.059,
+          "product": 4.687,
+          "deduced quotient": 126.858,
+          "read through a pointer": 2.705,
+          "call and return": 1.236,
+          "conditional jump": 1.15,
+          "Pedersen": 19.483,
+          "Poseidon": 81.937,
+          "bitwise": 2.119,
+          "range check": 0.787,
+          "EC_OP": 211.315,
+          "Blake2s": 1.035,
+          "EC_OP beside a refusal": 593.21
         }
       }
     }
