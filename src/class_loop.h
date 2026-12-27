@@ -40,6 +40,7 @@ static size_t indirect_run(Cvm *v, const Plan *plan, size_t budget,
     if (a.seg < 2 || (size_t)a.seg >= v->count || a.off > ULONG_MAX/2) return 0;
     t = v->segments+a.seg;
     range = t->builtin == CVM_RANGE128;
+    if (!range && t->builtin != CVM_NONE && t->builtin != CVM_PEDERSEN) return 0;
     a.off += (size_t)d->op1;
     pc = v->r.pc.off;
     n = plan->argument;
@@ -50,11 +51,12 @@ static size_t indirect_run(Cvm *v, const Plan *plan, size_t budget,
         if (n > t->used-a.off) n = t->used-a.off;
     } else {
         if (a.off != t->used) return 0;
-        if (t->builtin == CVM_PEDERSEN && !(a.off % 3)) {
+        if (t->builtin == CVM_PEDERSEN) {
             /* The two inputs have no deduction. Leave the output
              * and all cache effects to the ordinary indirect step. */
+            if (a.off % 3) return 0;
             if (n > 2) n = 2;
-        } else if (!range && t->builtin != CVM_NONE) return 0;
+        }
         if (n > t->cap-t->used) n = t->cap-t->used;
     }
     /* The span is inside the immutable image. A stop behind PC
@@ -168,6 +170,18 @@ static int compare_branch(Cvm *v, const Plan *z, const CvmHint *h, unsigned tag)
     if (i >= s->used) s->used = i+1;
     v->r.ap += z->insn.ap == 2;
     return 1;
+}
+
+/* The second operand of an append: an immediate or an assigned stack cell
+ * below ap. NULL if it is missing. */
+CVM_HOT
+static const CvmValue *append_input(const CvmProgram *p, const CvmInsn *d, const CvmValue *mem,
+                                    size_t pc, size_t ap, size_t fp)
+{
+    size_t j;
+    if (d->source == 1) return p->image+pc+1;
+    j = (d->source == 2 ? fp : ap) + (size_t)d->op1;
+    return j < ap && mem[j].kind ? mem+j : NULL;
 }
 
 /* Only this mutable class runner uses the hint-specific plan.
@@ -290,28 +304,26 @@ static CvmError run_class(Cvm *v, const CvmHints *h, CvmHost *host,
                         ++pc;
                     }
                     *dst = *src;
+                } else if (op == OP_ARITH) {
+                    i = (d->op0_fp ? fp : ap) + (size_t)d->op0;
+                    if (i >= ap || !mem[i].kind) break;
+                    src = append_input(p,d,mem,pc,ap,fp);
+                    if (!src || !cvm_result(dst,mem+i,src,d->res)) break;
+                    pc += 1+(d->source == 1);
                 } else {
-                    /* Ordinary append plans write [ap]. The remaining
-                     * arithmetic tag instead solves for its fresh op0
-                     * at [ap], with the original dst as the minuend. */
-                    if (p->plan[pc].kind == CVM_EQUATION)
-                        i = (d->dst_fp ? fp : ap) + (size_t)d->dst;
-                    else i = (d->op0_fp ? fp : ap) + (size_t)d->op0;
+                    /* Ordinary append plans write [ap]. OP_SOLVE
+                     * instead solves for its fresh op0 at [ap], with
+                     * the original dst as the minuend. */
+                    i = op == OP_BUMP ? (d->op0_fp ? fp : ap) + (size_t)d->op0 :
+                                        (d->dst_fp ? fp : ap) + (size_t)d->dst;
                     if (i >= ap || !mem[i].kind) break;
                     x = mem+i;
                     if (op == OP_BUMP) {
                         if (!append_adjustment(dst,x,&p->image[pc+1].as.f)) break;
                         pc += 2;
                     } else {
-                        if (d->source == 1) src = p->image+pc+1;
-                        else {
-                            j = (d->source == 2 ? fp : ap) + (size_t)d->op1;
-                            if (j >= ap || !mem[j].kind) break;
-                            src = mem+j;
-                        }
-                        if (p->plan[pc].kind == CVM_EQUATION) {
-                            if (!cvm_inverse(dst,x,src,1,NULL)) break;
-                        } else if (!cvm_result(dst,x,src,d->res)) break;
+                        src = append_input(p,d,mem,pc,ap,fp);
+                        if (!src || !cvm_inverse(dst,x,src,1,NULL)) break;
                         pc += 1+(d->source == 1);
                     }
                 }

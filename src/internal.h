@@ -43,9 +43,17 @@ struct CvmProgram {
     Plan *plan;
 };
 
+/* For the few small functions that the loop for classes runs in every step. A
+ * compiler that finds two callers makes calls of them. */
+#ifdef __GNUC__
+#define CVM_HOT __attribute__((always_inline)) __inline__
+#else
+#define CVM_HOT
+#endif
+
 /* Refinements of Plan.kind used only with this exact hint table. */
 enum {
-    OP_AP = CVM_EQUATION+1, OP_FP, OP_CONSTANT, OP_BUMP, OP_ARITH, OP_HINT, OP_REPEAT
+    OP_AP = CVM_EQUATION+1, OP_FP, OP_CONSTANT, OP_BUMP, OP_SOLVE, OP_ARITH, OP_HINT, OP_REPEAT
 };
 
 /* Per-hint tags. Zero selects the generic path. Other rows use their

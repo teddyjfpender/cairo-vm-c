@@ -17,6 +17,7 @@ static int stack_slot(const Cvm *v, const CvmRef *r, size_t *i)
     return *i < v->segments[1].cap;
 }
 
+CVM_HOT
 static const Felt *simple_input(const Cvm *v, const CvmExpr *e)
 {
     size_t i;
@@ -27,6 +28,7 @@ static const Felt *simple_input(const Cvm *v, const CvmExpr *e)
     return x->kind == CVM_FELT ? &x->as.f : NULL;
 }
 
+CVM_HOT
 static int quick_order(const Felt *a, const Felt *b, int allow_equal)
 {
     int k;

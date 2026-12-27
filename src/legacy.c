@@ -205,8 +205,10 @@ static void *grow(Frame *f, void *data, size_t *cap, size_t width, size_t need)
         (void)cvm_over(w,"limits.bytes");
         return NULL;
     }
-    p = realloc(data,n*width);
+    p = malloc(n*width);
     if (!p) { (void)cvm_over(w,NULL); return NULL; }
+    if (*cap) memcpy(p,data,*cap*width);
+    free(data);
     w->bytes += extra;
     *cap = n;
     return p;

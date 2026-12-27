@@ -419,6 +419,7 @@ static int cvm_frame_ready(const Segment *s, size_t fp)
     return fp-1 < s->used && s->data[fp-1].kind;
 }
 
+CVM_HOT
 static int cvm_call(Cvm *v, CvmWord target)
 {
     CvmValue *p;
@@ -439,6 +440,7 @@ static int cvm_call(Cvm *v, CvmWord target)
     return 1;
 }
 
+CVM_HOT
 static int cvm_ret(Cvm *v)
 {
     CvmValue *p;
@@ -478,6 +480,7 @@ static int cvm_branch(Cvm *v, const CvmInsn *d, CvmWord target)
     return 1;
 }
 
+CVM_HOT
 static int cvm_advance(Cvm *v, CvmWord add)
 {
     if (!cvm_frame_ready(v->segments+1,v->r.fp) || v->r.ap > ULONG_MAX-add)
