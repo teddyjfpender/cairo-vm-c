@@ -3,6 +3,7 @@
 #include <assert.h>
 #include <stdio.h>
 #include "internal.h"
+#include "specialize.h"
 
 static CvmWord seed = 218;
 static CvmWord next_word(void)
@@ -96,6 +97,55 @@ static void compare(Cvm *a, Cvm *b)
     }
 }
 
+/* A stale inverse in either slot must cause a clean side exit. Feed the
+ * actual helper a wrong, but canonical, inverse for the equation 7 = q*3.
+ * The interpreter must still be able to finish the original instruction. */
+static void stale_inverse(void)
+{
+    static const Felt code = {{0x48507fff80007ffeUL,0,0,0}};
+    static const size_t caps[] = {1,3};
+    CvmValue x = {CVM_FELT, {{{7,0,0,0}}}};
+    CvmValue y = {CVM_FELT, {{{3,0,0,0}}}};
+    CvmRegs start = {{0,0},2,2};
+    CvmDivisors m = {0};
+    CvmProgram *p;
+    Cvm *v;
+    CvmAddr at;
+    CvmValue q;
+    Felt checked;
+    int i;
+    (void)cvm_control;
+    (void)cvm_append;
+    p = cvm_program(&code,1);
+    assert(p && p->plan[0].kind == CVM_EQUATION);
+    v = cvm_new(p,caps,2,0);
+    assert(v);
+    at.seg = 1;
+    at.off = 0;
+    assert(!cvm_write(v,at,x));
+    at.off = 1;
+    assert(!cvm_write(v,at,y));
+    cvm_start(v,start);
+    at.off = 2;
+    m.inverse.limb[0] = m.reciprocal.limb[0] = 1;
+    m.quotient = y.as.f;
+    for (i = 1; i <= 2; ++i) {
+        m.count = i;
+        m.divisor = i == 1 ? y.as.f : x.as.f;
+        assert(!cvm_equation_with(v,&p->plan[0].insn,&m));
+        assert(same_regs(cvm_regs(v),start) && cvm_size(v,1) == 2);
+        assert(cvm_equal(v->segments[1].data,&x) && cvm_equal(v->segments[1].data+1,&y));
+        assert(!v->segments[1].data[2].kind);
+    }
+    assert(!cvm_step(v));
+    q = cvm_read(v,at);
+    assert(q.kind == CVM_FELT && felt_valid(&q.as.f));
+    felt_mul(&checked,&q.as.f,&y.as.f);
+    assert(cvm_felt_equal(&checked,&x.as.f));
+    cvm_free(v);
+    cvm_program_free(p);
+}
+
 int main(void)
 {
     static const CvmWord insns[] = {
@@ -114,6 +164,7 @@ int main(void)
     size_t i, j, k, w;
     CvmProgram *p;
     Cvm *a, *b;
+    stale_inverse();
     for (i = 0; i < sizeof insns/sizeof *insns; ++i) {
         w = (insns[i] >> 50) & 1 ? 2 : 1;
         for (k = 0; k < 4; ++k) {

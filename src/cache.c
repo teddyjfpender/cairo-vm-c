@@ -2,6 +2,7 @@
 #include <string.h>
 #include "internal.h"
 #include "pedersen.h"
+#include "poseidon.h"
 
 /* Small result cache with eight adjacent probes. The index is only a prediction.
  * On a hit compare *both full canonical inputs* before returning. */
@@ -17,7 +18,14 @@ typedef struct {
     CvmWord generation;
 } Part;
 
+typedef struct {
+    CvmWord generation;
+    Felt input[3], output[3];
+} Permutation;
+
 struct CvmCache {
+    Permutation *permutations;
+    size_t perm_mask;
     Part *parts;
     CvmWord generation;
     size_t part_mask;
@@ -35,8 +43,10 @@ CvmCache *cvm_cache_new(size_t n)
     cache->generation = 1;
     cache->mask = n-1;
     cache->entries = calloc(n,sizeof(Entry));
-    if (!cache->entries) {
-        free(cache);
+    cache->perm_mask = n < 256 ? n-1 : 255;
+    cache->permutations = calloc(cache->perm_mask+1,sizeof(Permutation));
+    if (!cache->entries || !cache->permutations) {
+        cvm_cache_free(cache);
         return NULL;
     }
     return cache;
@@ -46,6 +56,7 @@ void cvm_cache_free(CvmCache *cache)
 {
     if (cache) {
         free(cache->entries);
+        free(cache->permutations);
         free(cache->parts);
     }
     free(cache);
@@ -53,10 +64,11 @@ void cvm_cache_free(CvmCache *cache)
 
 void cvm_cache_clear(CvmCache *cache)
 {
-    /* Logically invalidate both tables in constant time. Zero marks
+    /* Logically invalidate all tables in constant time. Zero marks
      * an empty slot. A wraparound clears any old generation tags. */
     if (!++cache->generation) {
         memset(cache->entries,0,(cache->mask+1)*sizeof(Entry));
+        memset(cache->permutations,0,(cache->perm_mask+1)*sizeof(Permutation));
         if (cache->parts)
             memset(cache->parts,0,2*(cache->part_mask+1)*sizeof(Part));
         cache->generation = 1;
@@ -173,5 +185,27 @@ int cvm_hash_pair(const Cvm *v, Felt *out, const Felt in[2])
     memcpy(e->pair,in,sizeof e->pair);
     e->output = *out = result;
     e->generation = cache->generation;
+    return 1;
+}
+
+/* This cache sits below the short per-VM result table. It handles both
+ * wraparound there during stop validation and repeated public inputs in
+ * later frames. The caller still compares every supplied output. */
+int cvm_cached_poseidon(CvmCache *cache, Felt out[3], const Felt in[3])
+{
+    Permutation *p;
+    CvmWord k;
+    k = in[0].limb[0] ^ in[1].limb[0]*257UL ^ in[2].limb[0];
+    k ^= in[0].limb[3] ^ in[1].limb[3] ^ in[2].limb[3];
+    k *= 0x9e3779b97f4a7c15UL;
+    p = cache->permutations+((k ^ (k >> 32)) & cache->perm_mask);
+    if (p->generation == cache->generation && !memcmp(in,p->input,sizeof p->input)) {
+        memcpy(out,p->output,sizeof p->output);
+        return 1;
+    }
+    if (!cvm_poseidon(p->output,in)) return 0;
+    memcpy(p->input,in,sizeof p->input);
+    memcpy(out,p->output,sizeof p->output);
+    p->generation = cache->generation;
     return 1;
 }

@@ -4,7 +4,8 @@
 
 /* Which cells of one machine its program has touched. seen has one byte for
  * each cell that cvm_new reserved, count and whole one entry per segment.
- * whole marks segments of which every cell counts as touched. */
+ * count is maintained for segments after the stack, which is counted
+ * once at the end of the call. whole marks segments of which every cell counts as touched. */
 typedef struct {
     unsigned char *seen;
     size_t *count;
@@ -15,9 +16,16 @@ typedef struct {
  * block of memory, except in fuzz builds, see fuzz/guard.c. */
 #ifdef CVM_OWN_BLOCKS
 size_t cvm_cells_before(const Cvm *v, const Segment *s);
-#else
-#define cvm_cells_before(v,s) ((size_t)((s)->data-(v)->segments[0].data))
 #endif
+
+/* Mark a checked indirect target. Builtins and program cells do not add holes. */
+void cvm_touch_cell(const Cvm *v, CvmTouch *t, CvmAddr a);
+
+/* In untraced workers mark successful guarded steps as they execute.
+ * The remaining *done - *skipped register rows are in original order. */
+CvmError cvm_meter_hinted(Cvm *v, const CvmHints *h, CvmHost *host,
+                          size_t budget, const CvmAddr *stop, CvmRegs *rows,
+                          size_t *done, CvmTouch *touch, size_t *skipped);
 
 /* Add the cells of n finished steps. */
 CvmError cvm_touch_rows(const Cvm *v, CvmTouch *t, const CvmRegs *rows, size_t n);

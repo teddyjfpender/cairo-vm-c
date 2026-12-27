@@ -15,6 +15,12 @@ static int cvm_felt_zero(const Felt *x)
     return !(x->limb[0] | x->limb[1] | x->limb[2] | x->limb[3]);
 }
 
+static int cvm_felt_equal(const Felt *a, const Felt *b)
+{
+    return !((a->limb[0] ^ b->limb[0]) | (a->limb[1] ^ b->limb[1]) |
+             (a->limb[2] ^ b->limb[2]) | (a->limb[3] ^ b->limb[3]));
+}
+
 /* Only called for arithmetic on two initialized felt operands. Keep
  * the zero shortcut and the caller's kind checks in one dispatch. */
 #ifdef __GNUC__
@@ -70,18 +76,80 @@ static int cvm_result(CvmValue *dst, const CvmValue *a, const CvmValue *b,
     return 0;
 }
 
+/* At most two nonzero divisors, scoped to one class loop. A quotient
+ * x/y can itself be a divisor in a later equation. Its reciprocal is
+ * y*(1/x) when we know 1/x. The first pair is valid at count >= 1,
+ * the second only at count == 2. Never cache pointers into VM memory. */
+typedef struct {
+    int count;
+    Felt divisor, inverse, quotient, reciprocal;
+} CvmDivisors;
+
+static const Felt *cvm_find_inverse(const CvmDivisors *m, const Felt *x)
+{
+    if (m->count && cvm_felt_equal(x,&m->divisor)) return &m->inverse;
+    if (m->count == 2 && cvm_felt_equal(x,&m->quotient)) return &m->reciprocal;
+    return NULL;
+}
+
+/* Called only for nonzero x and y. A remembered inverse is a suggestion.
+ * The multiplication check that licenses a write is independent of it.
+ * Any disagreement transfers the untouched instruction to cvm_execute. */
+static int cvm_quotient(CvmValue *r, const Felt *x, const Felt *y, CvmDivisors *m)
+{
+    static const Felt one = {{1,0,0,0}};
+    const Felt *known;
+    Felt inverse, quotient, check;
+    if (!m) return 0;
+    known = cvm_find_inverse(m,y);
+    if (known) inverse = *known;
+    else if (!felt_div(&inverse,&one,y)) return 0;
+    felt_mul(&quotient,x,&inverse);
+    if (!felt_valid(&quotient)) return 0;
+    felt_mul(&check,&quotient,y);
+    if (!cvm_felt_equal(&check,x)) return 0;
+    known = cvm_find_inverse(m,x);
+    if (known) {
+        felt_mul(&check,y,known);
+        m->reciprocal = check;
+        m->quotient = quotient;
+        m->count = 2;
+    } else m->count = 1;
+    m->divisor = *y;
+    m->inverse = inverse;
+    r->as.f = quotient;
+    r->kind = CVM_FELT;
+    return 1;
+}
+
 /* Deduction.subtract_sound covers either missing addend. Use an
  * unsigned magnitude for word-sized values and same-segment offsets.
  * Negate in the field after subtraction to preserve backward deltas. */
-static int cvm_inverse(CvmValue *r, const CvmValue *x, const CvmValue *y, unsigned op)
+static int cvm_inverse(CvmValue *r, const CvmValue *x, const CvmValue *y, unsigned op,
+                       CvmDivisors *m)
 {
     CvmWord a, b;
     if (x->kind != y->kind) return 0;
     if (x->kind == CVM_FELT) {
         if (op == 2) {
-            /* 0/y is zero only for a nonzero known factor. */
-            if (!cvm_felt_zero(&x->as.f) || cvm_felt_zero(&y->as.f)) return 0;
-            *r = *x;
+            /* A missing factor is determined only for nonzero y.
+             * In particular, 0/0 must fall back. Equality covers the
+             * wide carry checks generated for Cairo's integer arithmetic.
+             * An exact word quotient also needs no field reduction. */
+            if (cvm_felt_zero(&y->as.f)) return 0;
+            if (cvm_felt_zero(&x->as.f)) { *r = *x; return 1; }
+            if (cvm_felt_equal(&x->as.f,&y->as.f)) a = 1;
+            else {
+                if (!FITS_WORD(y->as.f)) return cvm_quotient(r,&x->as.f,&y->as.f,m);
+                b = y->as.f.limb[0];
+                if (b == 1) { *r = *x; return 1; }
+                if (!FITS_WORD(x->as.f) || x->as.f.limb[0] % b)
+                    return cvm_quotient(r,&x->as.f,&y->as.f,m);
+                a = x->as.f.limb[0] / b;
+            }
+            r->kind = CVM_FELT;
+            r->as.f.limb[0] = a;
+            r->as.f.limb[1] = r->as.f.limb[2] = r->as.f.limb[3] = 0;
             return 1;
         }
         if (!FITS_WORD(x->as.f) || !FITS_WORD(y->as.f)) {
@@ -108,7 +176,7 @@ static int cvm_inverse(CvmValue *r, const CvmValue *x, const CvmValue *y, unsign
 /* Complete or check one direct ASSERT_EQ. There can be at most one
  * unknown for the supported inversions. All three stack addresses are
  * computed before access. An absent alias never receives two writes. */
-static size_t cvm_equation(Cvm *v, const CvmInsn *d)
+static size_t cvm_equation_with(Cvm *v, const CvmInsn *d, CvmDivisors *m)
 {
     Segment *s;
     CvmValue *a, *b, *dst, t;
@@ -146,10 +214,7 @@ static size_t cvm_equation(Cvm *v, const CvmInsn *d)
         if (dst->kind) {
             if (dst->kind != CVM_FELT) return 0;
             cvm_felt_result(&expected,&a->as.f,&b->as.f,d->res);
-            if ((expected.limb[0] ^ dst->as.f.limb[0]) |
-                (expected.limb[1] ^ dst->as.f.limb[1]) |
-                (expected.limb[2] ^ dst->as.f.limb[2]) |
-                (expected.limb[3] ^ dst->as.f.limb[3])) return 0;
+            if (!cvm_felt_equal(&expected,&dst->as.f)) return 0;
         } else {
             if (v->assigned_only) return 0;
             cvm_felt_result(&dst->as.f,&a->as.f,&b->as.f,d->res);
@@ -158,12 +223,12 @@ static size_t cvm_equation(Cvm *v, const CvmInsn *d)
         }
     } else if (!a->kind) {
         if (!d->res || !dst->kind || !b->kind || v->assigned_only ||
-            !cvm_inverse(a,dst,b,d->res)) return 0;
+            !cvm_inverse(a,dst,b,d->res,m)) return 0;
         if (i >= s->used) s->used = i+1;
     } else if (!b->kind) {
         if (v->assigned_only || !dst->kind || d->source == 1) return 0;
         if (!d->res) *b = *dst;
-        else if (!cvm_inverse(b,dst,a,d->res)) return 0;
+        else if (!cvm_inverse(b,dst,a,d->res,m)) return 0;
         if (j >= s->used) s->used = j+1;
     } else {
         if (dst->kind) {
@@ -176,6 +241,11 @@ static size_t cvm_equation(Cvm *v, const CvmInsn *d)
     v->r.pc.off += width;
     if (d->ap == 2) ++v->r.ap;
     return 1;
+}
+
+static size_t cvm_equation(Cvm *v, const CvmInsn *d)
+{
+    return cvm_equation_with(v,d,NULL);
 }
 
 /* A repeated addition of an invariant field word to the preceding
@@ -384,6 +454,11 @@ static int cvm_ret(Cvm *v)
     return 1;
 }
 
+/* The dispatch already has PC, AP and FP in registers. Keep
+ * the address checks beside it instead of reloading the frame. */
+#ifdef __GNUC__
+__attribute__((always_inline)) __inline__
+#endif
 static int cvm_branch(Cvm *v, const CvmInsn *d, CvmWord target)
 {
     const CvmValue *p;

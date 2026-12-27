@@ -228,12 +228,30 @@ static unsigned char prepare_direct(const CvmHint *h)
     return h->kind == CVM_LE_ADDR ? CVM_LE : (unsigned char)h->kind;
 }
 
+/* Recognize a word immediate or the negative of a nonzero
+ * word. The top limb of p-1 occurs only at p-1. For 2 <= k < 2^64,
+ * p-k has two all-ones middle limbs and low word 1-k modulo 2^64.
+ * A low word of one in that second range would mean k = 2^64. */
+static int word_adjustment(const Felt *x)
+{
+    if (FITS_WORD(*x) || x->limb[3] == 0x0800000000000011UL) return 1;
+    return x->limb[3] == 0x0800000000000010UL &&
+           x->limb[2] == ULONG_MAX && x->limb[1] == ULONG_MAX &&
+           x->limb[0] >= 2;
+}
+
 CvmHints *cvm_hints(const CvmProgram *p, const CvmHint *rows, size_t n)
+{
+    size_t i;
+    if (!p || (n && !rows) || n > (size_t)-1/sizeof *rows ||
+        cvm_hints_refused(rows,n,p->count,&i)) return NULL;
+    return cvm_plan_hints(p,rows,n);
+}
+
+CvmHints *cvm_plan_hints(const CvmProgram *p, const CvmHint *rows, size_t n)
 {
     CvmHints *h;
     size_t i, j, bytes;
-    if (!p || (n && !rows) || n > (size_t)-1/sizeof *rows ||
-        cvm_hints_refused(rows,n,p->count,&i)) return NULL;
     /* cvm_program bounds the product by limiting the number of words
      * to SIZE_MAX / sizeof(CvmValue). Add one tag per hint after the
      * bounds and opcode tables, which each include an end sentinel. */
@@ -262,6 +280,11 @@ CvmHints *cvm_hints(const CvmProgram *p, const CvmHint *rows, size_t n)
     for (i = 0; i < p->count; ++i) {
         const Plan *z = p->plan+i;
         if (h->bounds[i] != h->bounds[i+1]) h->ops[i] = OP_HINT;
+        /* dst = [ap] + op1, ap++ is also a one-cell append when AP is
+         * fresh and both inputs are assigned. An equation has a different
+         * syntactic destination from the [ap] of ordinary append plans. */
+        else if (z->kind == CVM_EQUATION && z->insn.ap == 2 && z->insn.res == 1 &&
+                 !z->insn.op0_fp && !z->insn.op0) h->ops[i] = OP_ARITH;
         else if (z->kind != CVM_APPEND) h->ops[i] = z->kind;
         /* The plan counts identical instructions and immediate data.
          * Only use the snapshot if the whole run is free of hints.
@@ -273,7 +296,7 @@ CvmHints *cvm_hints(const CvmProgram *p, const CvmHint *rows, size_t n)
         else if (!z->insn.res) h->ops[i] = z->insn.source == 1 ? OP_CONSTANT :
                 z->insn.source == 2 ? OP_FP : OP_AP;
         else if (z->insn.res == 1 && z->insn.source == 1 &&
-                 FITS_WORD(p->image[i+1].as.f)) h->ops[i] = OP_BUMP;
+                 word_adjustment(&p->image[i+1].as.f)) h->ops[i] = OP_BUMP;
         else h->ops[i] = OP_ARITH;
     }
     h->ops[i] = CVM_PLAIN;
@@ -382,7 +405,7 @@ static CvmError store(Cvm *v, const CvmHint *h, const CvmValue *out, int n)
 
 /* ---- The handlers -------------------------------------------------------- */
 
-static CvmError find_arcs(Cvm *v, CvmAddr at0, const Felt ab[2])
+CvmError cvm_hint_arcs(Cvm *v, CvmAddr at0, const Felt *a, const Felt *b)
 {
     CvmAddr at[4];
     CvmValue out[4];
@@ -390,7 +413,7 @@ static CvmError find_arcs(Cvm *v, CvmAddr at0, const Felt ab[2])
     int i, excluded;
 
     if (at0.off > ULONG_MAX-3) return CVM_ADDRESS;
-    excluded = cvm_small_arcs(values,ab,ab+1);
+    excluded = cvm_small_arcs(values,a,b);
     if (!excluded) return CVM_HINT;
     for (i = 0; i < 4; ++i) {
         at[i] = at0;
@@ -576,7 +599,7 @@ CvmError cvm_hint_run(Cvm *v, const CvmHint *h, CvmHost *host)
     case CVM_POINT: return point_witness(v,h);
     case CVM_SYSCALL:
         return host->syscall ? host->syscall(host->context,v,x[0].as.p) : CVM_HINT;
-    case CVM_ARCS: return find_arcs(v,x[0].as.p,in+1);
+    case CVM_ARCS: return cvm_hint_arcs(v,x[0].as.p,in+1,in+2);
     case CVM_ARC_FIRST: case CVM_ARC_SECOND:
         if (!v->excluded_arc) return CVM_HINT;
         out[0].as.f.limb[0] = v->excluded_arc != (h->kind == CVM_ARC_FIRST ? 1 : 2);
@@ -619,6 +642,7 @@ CvmError cvm_hint_run(Cvm *v, const CvmHint *h, CvmHost *host)
 #define CVM_REFUSE(number, kind, name, reason) case kind:
 #define CVM_RESERVE(number)
 #include "hint.def"
+        return CVM_HINT;
     case CVM_NO_HINT:           /* no table holds these, see cvm_hint_refused */
         return CVM_HINT;
     }

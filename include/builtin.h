@@ -17,7 +17,8 @@ typedef enum {
  * also reserves the preceding plain segment for its info records. */
 CvmError cvm_bind(Cvm *v, long seg, CvmBuiltin kind);
 void cvm_use_table(Cvm *v, const CvmPedersenTable *table);
-/* Optional per-worker Pedersen memoization. Size is a power of two.
+/* Optional per-worker memoization. Size is a power of two, with that
+ * many Pedersen slots and up to 256 Poseidon slots (min(size,256)).
  * Preserve across resets only for public operands. Never share across
  * concurrent calls. Free after detaching from all VMs. */
 typedef struct CvmCache CvmCache;
@@ -31,6 +32,7 @@ void cvm_cache_free(CvmCache *cache);
 /* Invalidate all entries and reset counters. This does not erase bytes. */
 void cvm_cache_clear(CvmCache *cache);
 void cvm_use_cache(Cvm *v, CvmCache *cache);
+/* Pedersen pair hits and misses only. */
 void cvm_cache_stats(const CvmCache *cache, size_t *hits, size_t *misses);
 /* Borrow a dense, read-only signature array through validation. Entry i
  * signs the message at 2*i+1 with the public key at 2*i in this segment. */

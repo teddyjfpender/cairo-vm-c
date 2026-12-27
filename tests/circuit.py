@@ -218,6 +218,34 @@ def circuits():
     prepare(17, [None, 3], [], [(0, 1, 2)])
     put(4, 1, R)
     evaluate(0, 1, False)
+    # A missing early word cannot hide a malformed last one.
+    for bad in (R, (4, 0)):
+        prepare(17, [None, 3], [], [(0, 1, 2)])
+        put(4, 4, bad)
+        evaluate(0, 1, False)
+    # The first value straddles the immutable program and its suffix.
+    # Restore a hole below the old extent and cells above it on failure,
+    # while preserving an equal, pre-existing output word.
+    for conflict in (False, True):
+        reset(v)
+        put(1, 0, (2, 0))
+        put(1, 1, (3, 0))
+        store_big(3, 0, 17)
+        put(3, 4, (0, 0))
+        put(3, 5, (6, 0))
+        for i, offset in enumerate((0, 4, 8)):
+            put(6, i, offset)
+        store_big(0, 0, R)
+        store_big(0, 4, 3)
+        put(0, 9, 0)
+        if conflict:
+            put(3, 6, 2)
+        evaluate(0, 1, not conflict)
+        if not conflict:
+            assert get(0, 8) == 3*R % 17 and mod_check(v, 3, 1)
+            before = snapshot()
+            evaluate(0, 1)
+            assert snapshot() == before
     prepare(17, [], [], [])
     put(6, 1, MAX)
     put(6, 2, 0)
@@ -250,7 +278,7 @@ def points():
 
 if __name__ == "__main__":
     program = vm.program((vm.Felt * 1)(), 1)
-    v = vm.new(program, (vm.Word*7)(1, 32, 32, 32, 96, 20, 20), 7, 0)
+    v = vm.new(program, (vm.Word*7)(16, 32, 32, 32, 96, 20, 20), 7, 0)
     host = casm.Host(7)
     assert program and v
     assert not bind(v, 2, 11) and not bind(v, 3, 12)
