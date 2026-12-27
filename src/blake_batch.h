@@ -11,12 +11,12 @@
 #endif
 
 /* AVX-512 has a four-row kernel for short batches. AVX2 needs
- * six lanes to pay for the transpose. */
+ * three live lanes to pay for the transpose on short batches. */
 #if CVM_BLAKE_WIDTH >= 8
 #if CVM_BLAKE_WIDTH == 16
 #define CVM_BLAKE_MIN 2
 #else
-#define CVM_BLAKE_MIN 6
+#define CVM_BLAKE_MIN 3
 #endif
 /* One independent, already validated compression per populated lane. */
 typedef struct {
