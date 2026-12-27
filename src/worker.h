@@ -36,6 +36,7 @@ typedef struct {
     Cvm *vm;
     CvmRegs *rows;              /* registers of the steps not yet marked */
     CvmTouch touch;
+    CvmWord frames[CVM_FRAMES]; /* of the call that was open here at a stop */
 } Machine;
 
 typedef struct { Felt hash; CvmCode code; int found; } KnownClass;
@@ -55,7 +56,6 @@ struct CvmWorker {
     const CvmCallbacks *host;
     CvmStatus status;           /* CVM_RETURNED until something stops it */
     CvmFailure failure;
-    CvmWord frames[CVM_DEPTHS][CVM_FRAMES];     /* of the calls open at a stop */
     CvmWord gas_left;           /* basis for the revert fee */
     CvmWord spent, spent_by_steps;
     CvmWord drawn;              /* random points handed out */
