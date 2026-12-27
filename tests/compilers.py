@@ -1,9 +1,12 @@
 #!/usr/bin/env python3
-"""The published Cairo compilers against this library. Needs a network.
+"""The published Cairo compilers against this library.
 
   hints     every hint that a compiler knows has a line in include/hint.def
-            with the same arguments, and no line is made up
+            with the same arguments, no line is made up, and the loaders know
+            every form of an operand
   classes   the files of tests/classes come from the sources beside them
+  reader    this script stops at source text that it cannot read. `make check`
+            runs this one. The others need a network
 
 Each download is a public release with its SHA-256 here. `hints --newest`
 adds the newest version of the compiler, which a scheduled job uses to find a
@@ -80,26 +83,71 @@ def newest():
     return row['vers'], row['cksum']
 
 
+# The types of an operand. tools/casm.py and bindings/rust/src/casm.rs read
+# these forms, and tests/casm.json has an example of each.
+OPERANDS = {
+    'ResOperand': 'Deref(CellRef), DoubleDeref(CellRef, i16), Immediate(BigIntAsHex), BinOp(BinOpOperand)',
+    'BinOpOperand': 'pub op: Operation, pub a: CellRef, pub b: DerefOrImmediate',
+    'DerefOrImmediate': 'Deref(CellRef), Immediate(BigIntAsHex)',
+    'Operation': 'Add, Mul',
+    'CellRef': 'pub register: Register, pub offset: i16',
+    'Register': 'AP, FP',
+}
+
+
+def body(source, name):
+    """What stands between the braces of a type, without comments and attributes."""
+    source = re.sub(r'//[^\n]*|/\*.*?\*/', '', source, flags=re.S)
+    deep = r'[^\[\]]'
+    for _ in range(3):
+        deep = rf'(?:[^\[\]]|\[{deep}*\])'
+    source = re.sub(rf'#\[{deep}*\]', '', source)
+    found = re.findall(rf'\b(?:enum|struct)\s+{name}\s*\{{((?:[^{{}}]|\{{[^{{}}]*\}})*)\}}', source)
+    if len(found) != 1:
+        raise ValueError(f'cannot find the type {name}')
+    return ' '.join(found[0].split()).removesuffix(',').strip()
+
+
 def enums(source):
-    """Yield (name, inputs, outputs) for each variant of each enum of hints."""
-    source = re.sub(r'//[^\n]*', '', source)
-    source = re.sub(r'#\[(?:[^\[\]]|\[[^\]]*\])*\]', '', source)
-    for enum in re.finditer(r'pub enum \w*Hint\w* \{((?:[^{}]|\{[^{}]*\})*)\}', source):
-        for name, fields, inner in re.findall(r'(\w+)\s*(?:\{([^}]*)\}|\(([^)]*)\))?\s*(?:,|$)', enum[1]):
-            if inner:                           # wraps another of these enums
-                assert re.fullmatch(r'\w*Hint\w*', inner), (name, inner)
+    """List (name, inputs, outputs) for each hint that `enum Hint`, the type in
+    a CASM file, can hold. ValueError if any of it has an unknown form."""
+    hints, types = [], ['Hint']
+    for kind in types:                          # grows below
+        rest = body(source, kind)
+        while rest:
+            variant = re.match(r'(\w+) ?(?:\{([^{}]*)\}|\((\w+)\))? ?(?:, ?|$)', rest)
+            if not variant:
+                raise ValueError(f'cannot read {kind} from "{rest[:60]}" on')
+            rest = rest[variant.end():]
+            name, fields, inner = variant.groups()
+            if inner:                           # wraps another enum
+                types.append(inner)
                 continue
-            types = dict(re.findall(r'(\w+)\s*:\s*(\w+)', fields))
-            outputs = {key for key, kind in types.items() if kind == 'CellRef'}
-            yield name, types.keys()-outputs, outputs
+            arguments = {False: set(), True: set()}
+            for field in filter(None, (x.strip() for x in (fields or '').split(','))):
+                match = re.fullmatch(r'(\w+): (\w+)', field)
+                if not match:
+                    raise ValueError(f'cannot read the field "{field}" of {name}')
+                key, of = match.groups()
+                # Any other type is no operand, so no line of the table fits.
+                known = of in ('CellRef', 'ResOperand', 'DerefOrImmediate')
+                arguments[of == 'CellRef'].add(key if known else field)
+            hints.append((name, arguments[False], arguments[True]))
+    return hints
+
+
+def operands(source):
+    """Yield what is new in the types of an operand."""
+    for name, known in OPERANDS.items():
+        text = re.sub(r'\bBigInt\b', 'BigIntAsHex', body(source, name))
+        if text != known:
+            yield f'{name} is now {{ {text} }}. Teach both loaders and add it to tests/casm.json'
 
 
 def problems(compilers, table):
     """compilers: {version: [(name, inputs, outputs)]}. table: casm.HINTS."""
     used = set()
     for version, hints in compilers.items():
-        if len(hints) < 5:
-            yield f'{version}: no enum of hints was found'
         for name, inputs, outputs in hints:
             if name not in table:
                 yield f'{version}: {name} has no line'
@@ -127,20 +175,70 @@ def compare_hints(args):
         version, digest = newest()
         print(f'the newest compiler is {version}')
         crates[version] = digest
-    compilers = {}
+    compilers, found = {}, []
     for version, digest in crates.items():
         name = f'cairo-lang-casm-{version}'
         data = fetch(f'https://static.crates.io/crates/cairo-lang-casm/{name}.crate', digest)
         with tarfile.open(fileobj=io.BytesIO(data)) as crate:
             files = [f'{name}/src/hints/mod.rs', f'{name}/src/hints.rs']
             path = next(path for path in files if path in crate.getnames())
-            compilers[version] = list(enums(crate.extractfile(path).read().decode()))
-    found = list(problems(compilers, casm.HINTS))
+            read = lambda path: crate.extractfile(path).read().decode()
+            try:
+                compilers[version] = enums(read(path))
+                found += [f'{version}: {new}' for new in operands(read(f'{name}/src/operand.rs'))]
+            except ValueError as error:
+                found.append(f'{version}: {error}')
+    found += problems(compilers, casm.HINTS)
     if found:
         sys.exit('\n'.join([*found, 'docs/hints.md says how to add a hint.']))
     rows = [row for rows in casm.HINTS.values() for row in rows]
     print(f'{len(crates)} compilers from {min(crates)} on: each hint has its line and its arguments. '
           f'{sum(not row.refused for row in rows)} run, {sum(bool(row.refused) for row in rows)} refused')
+
+
+SOURCE = """
+// enum Hint { Commented }
+#[derive(Eq)] pub enum Hint {
+    #[cfg_attr(feature = "x", codec(index = 0))]
+    Core(CoreHint),
+    Tests(TestHint),
+}
+impl From<CoreHint> for Hint { }
+pub enum CoreHint {
+    /// Compares { lhs, rhs }.
+    Less { lhs: ResOperand, rhs: DerefOrImmediate, /* of [ap] */ dst: CellRef },
+    #[x(y[z[0]])] Nothing,
+}
+pub enum TestHint { Cheat { selector: BigIntAsHex, }, }
+"""
+
+
+def check_reader(args):
+    less = ('Less', {'lhs', 'rhs'}, {'dst'})
+    assert enums(SOURCE) == [less, ('Nothing', set(), set()), ('Cheat', {'selector: BigIntAsHex'}, set())]
+    # What a new compiler could write. A hint must not get lost in any of them.
+    for old, new, text in (
+            ('enum CoreHint {', 'enum CoreHint<T> {', 'cannot find the type CoreHint'),
+            ('Tests(TestHint)', 'Tests(TestHint), Other(OtherHint)', 'cannot find the type OtherHint'),
+            ('Tests(TestHint)', 'Tests(Box<TestHint>)', 'cannot read Hint from "Tests(Box'),
+            ('Tests(TestHint)', 'Tests(TestHint, u8)', 'cannot read Hint from "Tests('),
+            ('Nothing,', 'Nothing = 3,', 'cannot read CoreHint from "Nothing = 3'),
+            ('Nothing,', 'Nothing { a: Option<ResOperand> },', 'cannot read the field "a: Option<'),
+            ('Nothing,', 'Nothing { a: [CellRef; 2] },', 'cannot read the field "a: ['),
+            ('Nothing,', 'Nothing { a: Args { b: CellRef } },', 'cannot find the type CoreHint'),
+            ('pub enum Hint', 'pub type Hint = Vec<CoreHint>; enum Old', 'cannot find the type Hint')):
+        assert old in SOURCE
+        try:
+            hints = enums(SOURCE.replace(old, new))
+        except ValueError as error:
+            assert text in str(error), error
+        else:
+            raise AssertionError(f'{new} was read as {hints}')
+    types = ''.join(f'pub struct {name} {{ {text}, }}\n' for name, text in OPERANDS.items())
+    assert not list(operands(types))
+    for old, new in (('Add, Mul', 'Add, Mul, Sub'), ('BinOp(', 'Triple(CellRef), BinOp('), ('i16', 'i32')):
+        assert len(list(operands(types.replace(old, new)))) >= 1, new
+    print('compilers: stops at source text that it cannot read')
 
 
 def compile_class(version, folder):
@@ -189,6 +287,7 @@ def main():
     classes = commands.add_parser('classes')
     classes.add_argument('--write', action='store_true', help='store what the compilers give')
     classes.set_defaults(run=compile_classes)
+    commands.add_parser('reader').set_defaults(run=check_reader)
     args = parser.parse_args()
     args.run(args)
 
