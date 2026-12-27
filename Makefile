@@ -97,7 +97,7 @@ clean:
 # its version. bindings/rust/Cargo.toml has that version.
 PREFIX ?= /usr/local
 VERSION = $(shell sed -n 's/^version = "\(.*\)"/\1/p' bindings/rust/Cargo.toml)
-INSTALLED = $(addprefix include/,engine.h builtin.h curve.h cvm.h decode.h felt.h hints.h hint.def) examples/starknet_0_14_4.h
+INSTALLED = $(addprefix include/,engine.h builtin.h curve.h cvm.h decode.h encode.h felt.h hints.h hint.def proof.h runner.h) examples/starknet_0_14_4.h
 .PHONY: install
 install: build/libcvm.a
 	mkdir -p "$(DESTDIR)$(PREFIX)/include/cairo-vm-c" "$(DESTDIR)$(PREFIX)/lib/pkgconfig"
@@ -140,6 +140,8 @@ build/test-routes: bench/contracts/test_routes.c bench/contracts/routes.c $(ROUT
 
 build/example: examples/basic.c build/libcvm.a
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARN) $^ -o $@
+build/unpadded: examples/unpadded.c build/libcvm.a
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARN) $^ -o $@
 build/echo: examples/echo.c examples/starknet_0_14_4.h build/libcvm.a
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARN) $< build/libcvm.a -o $@
 # The same files as C and as C++: a host can be written in either.
@@ -148,9 +150,10 @@ build/transaction: $(TRANSACTION) $(COPIED:.c=.h) examples/starknet_0_14_4.h bui
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARN) $(TRANSACTION) build/libcvm.a -o $@
 build/transaction-cpp: $(TRANSACTION) $(COPIED:.c=.h) examples/starknet_0_14_4.h build/libcvm.a
 	$(CXX) $(CPPFLAGS) $(CFLAGS) $(patsubst -std=c89,-std=c++98,$(WARN)) -x c++ $(TRANSACTION) -x none build/libcvm.a -o $@
-example: build/example build/echo build/transaction build/transaction-cpp
+example: build/example build/unpadded build/echo build/transaction build/transaction-cpp
 	./build/echo
 	./build/example
+	./build/unpadded
 	./build/transaction examples/account.class
 	./build/transaction-cpp examples/account.class > /dev/null
 
@@ -174,6 +177,13 @@ check-lean: all
 	python3 -B tests/lean_runner.py
 	python3 -B tests/lean_history.py
 	python3 -B tests/lean_assigned_errors.py
+# The part of check-rust that needs nothing outside of this repository: whole runs,
+# with and without a proof.
+.PHONY: check-proof-rust
+check-proof-rust: all
+	cargo build --release --locked --manifest-path bench/rust/Cargo.toml --bin export
+	python3 -B tests/exports.py --live
+	python3 -B tests/proof.py --live
 check-rust: all drivers
 	cargo build --release --locked --manifest-path bench/rust/Cargo.toml
 	python3 -B tests/rust.py --count 2048
