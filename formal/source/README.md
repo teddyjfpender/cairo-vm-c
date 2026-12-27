@@ -145,9 +145,10 @@ formula that finds a slot, also for one where somebody can make two inputs colli
 | Proof | Quantification and observation |
 | --- | --- |
 | `pairs` | `cvm_hash_pair`: any three pairs one after the other, in a cache with one or two places, with and without the store of halves (two places without halves: any two pairs), cleared in between or not. Each answer is the hash of its own pair, and a pair outside the field is refused. |
+| `states` | `cvm_cached_poseidon`, the permutations that a worker keeps: any three states one after the other with one place, any two with two places, cleared in between or not. A place that was never written holds anything. Each answer is the permutation of its own state, and a state outside the field is refused. |
 | `rows` | `cvm_deduce`: two segments of Pedersen, Poseidon or EC_OP with two rows each, of any content. Each answer is that of its own row. |
 
-[The driver](cache.py) plants seven faults that have to be rejected. Not covered: larger
+[The driver](cache.py) plants nine faults that have to be rejected. Not covered: larger
 caches, Keccak, the left half that `src/curve.c` keeps, and the tables of recurring bases in
 `src/ec.c`. `make check-spec` and stage 3 of the judge try those with inputs that look alike.
 
