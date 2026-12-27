@@ -62,11 +62,11 @@ the transaction was not judged.
 | The tree in `inner_calls` | `calls` is a list in order of start. `parent` gives the tree |
 | `call`, `tracked_resource` | The record of the call |
 | `execution.retdata`, `failed`, `gas_consumed` | `result`, `status`, `gas_used` |
-| `execution.events`, `l2_to_l1_messages` | `events` and `messages`, each with the number of its `call`. The place in the list is the `order`. The calls of one transaction count on: add `n_emitted_events` |
+| `execution.events`, `l2_to_l1_messages` | `events` and `messages`, each with the number of its `call`. The place in the list is the `order`. Each phase of a transaction starts at 0 |
 | `storage_access_tracker` | `accesses` of that call, failed ones too |
 | `resources` | For a call by steps: `own` of it and of all calls below, plus the steps of the Starknet OS for its syscalls (`get_additional_os_syscall_resources`), which the library does not know. For a call by gas: the sum of the calls below that ran by steps |
-| `builtin_counters` | `own.builtins` and `own.blakes`, plus the builtins of the OS for its syscalls |
-| `syscalls_usage` | `own.syscalls`: `count` is `call_count`, `items` is `linear_factor` |
+| `builtin_counters` | `own.builtins` and `own.blakes`, plus the builtins of the OS for its syscalls. Without zeros, and without the segment arena |
+| `syscalls_usage` | `own.syscalls`: `count` is `call_count`, `items` is `linear_factor`. Keccak is different: `items`, the rounds, is `call_count`, and `linear_factor` is 0 |
 
 Constants before 0.13.2 have `segment_arena_cells`: multiply the segment arena by 3 there.
 
@@ -77,7 +77,8 @@ After the call, bring the shared state of the transaction up to date:
 2. **Steps.** Subtract `by_steps.steps` from `vm_run_resources`, or `failure.steps` of an ended call.
 3. **Gas.** Subtract `gas_used` from `remaining_gas`. For the fee of an ended call, `failure.gas_left`
    is what `sierra_gas_revert_tracker` saw last.
-4. **Counters.** Add the events and messages to `n_emitted_events` and `n_sent_messages_to_l1`.
+4. **Counters.** Set `n_emitted_events` and `n_sent_messages_to_l1` of this phase to the number of events
+   and messages.
 
 The three outcomes are Blockifier's: `Returned` is a `CallInfo`, `Panicked` one with `failed`, and
 `Ended` an `EntryPointExecutionError`. Its text goes through a hash into the block.
@@ -90,7 +91,7 @@ Ask before the next call of the same worker.
 | --- | --- |
 | A Cairo 0 class, anywhere in the call | You know the class: do not start, or answer `Stop::Cannot` |
 | A class that did not load: a hint that no contract should have, more builtins than there are | `ClassError` when you compile it. Keep that result, so that you do not try again |
-| `Error::Unsupported`: a limit of this library, a price that the rules lack, a program that does not return like compiled code | The error. `failure.reason` says why |
+| `Error::Unsupported`: a [limit](host.md#how-far-the-limits-reach) of this library, a price that the rules lack, a program that does not return like compiled code | The error. `failure.reason` says why |
 | A revert whose text cannot be written | `revert_text` is `None` although the call failed |
 | Blocks before 0.13.4, whose constants say `enable_reverts: false` | You know the version. There, a failed inner call ended the transaction. Here a contract can always catch it |
 | An invoke of version 0 with the class `FAULTY_CLASS_HASH`, which Blockifier refuses | Check it before the call and in `class_code` |
@@ -106,7 +107,10 @@ One `Engine` for the program, one `Class` for each class hash in a map that all 
 Blockifier's concurrent executor has. An optimistic executor records what each call read: do it in
 the `Host`, which is asked for exactly those values.
 
-The memory of a worker grows with the largest call that it ran and is kept. `Limits` bounds it.
+The memory of a worker grows with the largest call that it ran and is kept. `Limits` bounds it. **The
+defaults do not reach the largest calls that Starknet allows**: one call can take about 80,000 steps.
+When `failure.reason` is `Limit`, run the call once more on a worker with `Limits::large()`, and drop
+that worker, or go to the Rust VM. [How far both reach](host.md#how-far-the-limits-reach).
 
 ## Before you trust it
 
@@ -122,9 +126,9 @@ The memory of a worker grows with the largest call that it ran and is kept. `Lim
 
 - **No real block** has run through `cvm_worker_call`. An earlier host replayed [100 archived mainnet
   blocks](speed.md) with the same VM core and matched the fees and the state roots.
-- **The bridge to Blockifier is not written.** This page is its plan: the tables above come from
-  reading both sides, and [tests/starknet](../tests/starknet/README.md) compares results, gas, steps, holes,
-  builtins and texts of single contracts. The conversion to `CallInfo` has no test.
+- **The bridge to Blockifier is not written.** This page is its plan. The table of `CallInfo` is tested:
+  [tests/starknet](../tests/starknet/README.md) fills every row but `resources` with the OS from receipts, and
+  compares it with what `blockifier` says about trees of calls.
 - **Not audited.** [What is proven](../formal/README.md) covers parts.
 - **A failed Cairo instruction** has no revert text, and needs the second VM.
 - **Curve syscalls** go out to the host. The library has no secp256k1 or secp256r1 of its own.

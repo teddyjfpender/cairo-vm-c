@@ -513,10 +513,10 @@ typedef struct {
     CvmWord flags;
 } CvmLimits;
 
-/* The defaults fit calls of usual size. These are for a call that uses all the gas
- * or steps of a transaction. A worker with them reserves about 5 GB of address
- * space per depth and keeps what its calls touched, so make one when a call needs
- * it and destroy it after. docs/host.md says how far both reach. */
+/* The defaults fit calls of usual size. These are for calls that use all the gas or
+ * steps of a transaction. A worker with them reserves about 5 GB of address space
+ * per depth and keeps what its calls touched, so make one when a call needs it and
+ * destroy it after. docs/host.md says how far both reach, and where they end. */
 extern const CvmLimits cvm_large_limits;
 /* The first limit that is out of range, or NULL if all are good. */
 const char *cvm_limits_fault(const CvmLimits *limits);

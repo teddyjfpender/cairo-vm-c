@@ -198,7 +198,7 @@ pub struct Call<'a> {
 pub use crate::raw::CvmLimits as Limits;
 
 impl Limits {
-    /// For a call that uses all the gas or steps of a transaction. A worker with
+    /// For calls that use all the gas or steps of a transaction. A worker with
     /// them reserves about 5 GB of address space per depth and keeps what its calls
     /// touched, so make one when a call ends with
     /// [`Reason::Limit`](crate::Reason::Limit), and drop it after.

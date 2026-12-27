@@ -13,6 +13,7 @@ use blockifier::{
             CallEntryPoint, CallType, EntryPointExecutionContext, EntryPointExecutionResult,
             SierraGasRevertTracker,
         },
+        errors::AnnotatedEntryPointExecutionError,
         stack_trace::gen_tx_execution_error_trace,
     },
     state::{cached_state::CachedState, errors::StateError, state_api::{StateReader, StateResult}},
@@ -42,6 +43,8 @@ use starknet_api::{
 };
 use starknet_types_core::felt::Felt;
 use std::{collections::HashMap, sync::Arc};
+
+mod play;
 
 const CLASS: u64 = 0xc1a55;
 const CONTRACT: u64 = 0x100;
@@ -319,11 +322,10 @@ struct Case<'a> {
     data: Vec<Felt>,
 }
 
-/// steps: a limit for this run. A failed call has a result then no more, but the
-/// error of the transaction.
-fn run(
-    case: &Case, rules: &VersionedConstants, block: &BlockInfo, by_gas: bool, steps: Option<usize>,
-) -> EntryPointExecutionResult<CallInfo> {
+/// What Blockifier keeps about a transaction while it runs.
+fn context(
+    tx: &TransactionInfo, validate: bool, rules: &VersionedConstants, block: &BlockInfo, gas: u64,
+) -> EntryPointExecutionContext {
     let chain = ChainInfo {
         chain_id: ChainId::Other("SN_TEST".into()),
         fee_token_addresses: FeeTokenAddresses {
@@ -333,26 +335,41 @@ fn run(
         is_l3: false,
     };
     let block = BlockContext::new(block.clone(), chain, rules.clone(), BouncerConfig::max());
-    let tx = TransactionContext { block_context: Arc::new(block), tx_info: case.tx.clone() };
-    let mode = if case.validate { ExecutionMode::Validate } else { ExecutionMode::Execute };
-    let mut gas = if by_gas { GAS } else { rules.infinite_gas_for_vm_mode() };
+    let tx = TransactionContext { block_context: Arc::new(block), tx_info: tx.clone() };
+    let mode = if validate { ExecutionMode::Validate } else { ExecutionMode::Execute };
     let tracker = SierraGasRevertTracker::new(GasAmount(gas));
-    let mut context = EntryPointExecutionContext::new(Arc::new(tx), mode, false, tracker);
-    let call = CallEntryPoint {
+    EntryPointExecutionContext::new(Arc::new(tx), mode, false, tracker)
+}
+
+fn call(
+    kind: EntryPointType, entry: &str, data: Vec<Felt>, contract: u64, caller: u64, gas: u64,
+) -> CallEntryPoint {
+    CallEntryPoint {
         class_hash: None,
         code_address: None,
-        entry_point_type: if case.handler {
-            EntryPointType::L1Handler
-        } else {
-            EntryPointType::External
-        },
-        entry_point_selector: selector_from_name(case.entry),
-        calldata: Calldata(Arc::new(case.data.clone())),
-        storage_address: address(case.contract),
-        caller_address: address(if case.handler { 0 } else { 0x77u64 }),
+        entry_point_type: kind,
+        entry_point_selector: selector_from_name(entry),
+        calldata: Calldata(Arc::new(data)),
+        storage_address: address(contract),
+        caller_address: address(caller),
         call_type: CallType::Call,
         initial_gas: gas,
+    }
+}
+
+/// steps: a limit for this run. A failed call has a result then no more, but the
+/// error of the transaction.
+fn run(
+    case: &Case, rules: &VersionedConstants, block: &BlockInfo, by_gas: bool, steps: Option<usize>,
+) -> EntryPointExecutionResult<CallInfo> {
+    let mut gas = if by_gas { GAS } else { rules.infinite_gas_for_vm_mode() };
+    let mut context = context(&case.tx, case.validate, rules, block, gas);
+    let (kind, caller) = if case.handler {
+        (EntryPointType::L1Handler, 0)
+    } else {
+        (EntryPointType::External, 0x77)
     };
+    let call = call(kind, case.entry, case.data.clone(), case.contract, caller, gas);
     let mut state = CachedState::new(world(rules, by_gas));
     match steps {
         None => call.execute(&mut state, &mut context, &mut gas),
@@ -372,8 +389,21 @@ fn print_call(case: &Case) {
     print_felts("data", &case.data);
 }
 
-/// The text that Starknet writes into the receipt of a transaction whose call
-/// fails, for a class metered by steps and for one metered by gas.
+/// The text that Starknet writes into the receipt of a transaction that ends so.
+fn text(
+    error: AnnotatedEntryPointExecutionError, validate: bool, class_hash: ClassHash, contract: u64, entry: &str,
+) -> String {
+    let error = Box::new(error);
+    let (storage_address, selector) = (address(contract), selector_from_name(entry));
+    let error = if validate {
+        TransactionExecutionError::ValidateTransactionError { error, class_hash, storage_address, selector }
+    } else {
+        TransactionExecutionError::ExecutionError { error, class_hash, storage_address, selector }
+    };
+    gen_tx_execution_error_trace(&error).to_string()
+}
+
+/// The texts of a case, for a class metered by steps and for one metered by gas.
 fn print_text(case: &Case, rules: &VersionedConstants, block: &BlockInfo, steps: usize) {
     println!("text {}", case.name);
     print_call(case);
@@ -382,21 +412,7 @@ fn print_text(case: &Case, rules: &VersionedConstants, block: &BlockInfo, steps:
         let hash = world(rules, by_gas).contracts[&address(case.contract)];
         let text = match run(case, rules, block, by_gas, Some(steps)) {
             Ok(_) => String::new(),
-            Err(error) => {
-                let (error, class_hash) = (Box::new(error), hash);
-                let storage_address = address(case.contract);
-                let selector = selector_from_name(case.entry);
-                let error = if case.validate {
-                    TransactionExecutionError::ValidateTransactionError {
-                        error, class_hash, storage_address, selector,
-                    }
-                } else {
-                    TransactionExecutionError::ExecutionError {
-                        error, class_hash, storage_address, selector,
-                    }
-                };
-                gen_tx_execution_error_trace(&error).to_string()
-            }
+            Err(error) => crate::text(error, case.validate, hash, case.contract, case.entry),
         };
         println!("{} {}", if by_gas { "by_gas" } else { "by_steps" }, text.len());
         println!("{text}");
@@ -500,6 +516,13 @@ fn main() {
         sequencer_address: address(0x5e9u64),
         ..Default::default()
     };
+    // reference play.casm.json COUNT SEED
+    let numbers: Vec<u64> = std::env::args().skip(2).map(|n| n.parse().unwrap()).collect();
+    if let [count, seed] = numbers[..] {
+        let class = std::fs::read_to_string(std::env::args().nth(1).unwrap()).unwrap();
+        let rules = VersionedConstants::get(&StarknetVersion::V0_14_4).unwrap();
+        return play::print(&class, count, seed, rules, &block);
+    }
     let execute = selector_from_name("__execute__").0;
     let info = selector_from_name("info").0;
     let mut cases = vec![];

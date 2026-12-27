@@ -2,7 +2,7 @@
 
 A test that cannot fail proves nothing. Each fault below is a mistake that
 somebody could make in what the caller gives to the library: prices, rules,
-block, transaction and the answers of callbacks."""
+block, transaction and the answers of callbacks, or in what the receipt says."""
 import os
 from pathlib import Path
 import shlex
@@ -110,6 +110,9 @@ FAULTS = {
         "a wrong cell does not tell its value": ("failure->value = x->as.f;", ";"),
         "an event over a limit does not tell its size": ("w->failure.value.limb[0] = n;", ";"),
         "the refused call does not tell what wanted it": ("t.via = (CvmWord)f->sys;", ""),
+        "a transaction that ends forgets the gas of a constructor":
+            ("if (t->kind == CVM_CONSTRUCTOR && c->metering == CVM_BY_GAS) f->w->gas_left = a->gas;", ""),
+        "Keccak counts one round": ("usage->items += rounds;", "usage->items += 1;"),
     },
     "src/state.c": {
         "a silent storage callback is believed":
@@ -147,7 +150,8 @@ FAULTS = {
 }
 TESTS = {name: [f"tests/{name}.c", "tests/contract.c", "tests/shown.c"] for name in ("given", "calls")}
 TESTS["syscalls"] = ["tests/syscalls.c", "bench/contracts/window_meter.c", "tests/contract.c", "tests/shown.c"]
-TESTS["starknet"] = ["tests/starknet.c", "examples/read_class.c", "examples/revert_text.c"]
+for name in ("starknet", "play"):
+    TESTS[name] = [f"tests/{name}.c", "examples/read_class.c", "examples/revert_text.c"]
 
 
 def compile_c(out, args, root):
@@ -165,9 +169,9 @@ def fails(root, changed):
         objects.append(str(out))
     for name, sources in TESTS.items():
         compile_c(root/name, [*sources, *objects], root)
-        command = [root/name] if name != "starknet" else \
-            [sys.executable, "-B", str(ROOT/"tests/starknet.py"), str(root/name)]
-        if subprocess.run(command, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode:
+        command = {"starknet": [sys.executable, "-B", str(ROOT/"tests/starknet.py"), str(root/name)],
+                   "play": [sys.executable, "-B", str(ROOT/"tests/play.py")]}.get(name, [root/name])
+        if subprocess.run(command, env={**os.environ, "PLAY": str(root/"play")}, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode:
             return name
     return None
 

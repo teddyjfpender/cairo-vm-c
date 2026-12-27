@@ -6,7 +6,7 @@ CI runs all but those that need the private model.
 
 | Question | Asked by | How |
 | --- | --- | --- |
-| Does a contract get the result, gas, steps and error text of Starknet? | `make check` compares with stored answers, `make check-starknet` asks the public `blockifier` crate again | [tests/starknet](../tests/starknet/README.md) |
+| Does a contract, and any tree of calls, get the receipt and the error text of Starknet? | `make check` compares with stored answers, `make check-starknet` asks the public `blockifier` crate again, also about 2,000 random trees and calls of the largest size | [tests/starknet](../tests/starknet/README.md) |
 | Does any program run otherwise than on the Rust VM? | `python3 fuzz/run.py diff` | [Random programs](../fuzz/README.md), compared after every step |
 | Can a stranger's contract crash it? | The other fuzz targets, `make sanitize` | AddressSanitizer and UndefinedBehaviorSanitizer |
 | Do classes of every compiler load and run? | `make check`, `tests/compilers.py` | Classes of eight compilers, and the names of all hints in the source of 19 versions |
@@ -19,7 +19,8 @@ CI runs all but those that need the private model.
 | Did it get slower? | `make check-speed` | Counts instructions, and allows 0.1% more |
 
 **What nothing here shows:** that the whole VM equals the Cairo specification, and that a real block
-comes out the same through `cvm_worker_call`.
+comes out the same through `cvm_worker_call`. The comparisons with Starknet use contracts that were
+written for them, the rules of 0.14.4 (some also those of 0.13.3), and a host that answers correctly.
 
 ## Checks with other implementations
 

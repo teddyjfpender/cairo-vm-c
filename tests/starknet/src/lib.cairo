@@ -2,6 +2,7 @@
 //! whose price compiled code looks up.
 mod account;
 mod hello;
+mod play;
 
 #[starknet::contract(account)]
 mod Given {

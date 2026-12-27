@@ -280,7 +280,7 @@ ENSURE(every_limit_has_a_range,
 
 const CvmLimits cvm_large_limits = {
     1UL << 38, 1UL << 24, 1UL << 14, 1UL << 22, 1UL << 17, 1UL << 13, 1UL << 17, 1UL << 13,
-    1UL << 11, 1UL << 24, 1UL << 15, 1UL << 22, 1UL << 18, 1UL << 19, 1UL << 14, 4096, 0
+    1UL << 10, 1UL << 24, 1UL << 16, 1UL << 22, 1UL << 18, 1UL << 19, 1UL << 14, 4096, 0
 };
 
 /* Fill in the defaults. The name of a limit that is out of range, or NULL. */
