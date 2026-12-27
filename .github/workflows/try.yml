@@ -1,0 +1,14 @@
+name: try
+on: pull_request
+permissions:
+  contents: read
+jobs:
+  cache:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - run: make proof-tools TOOLS=cbmc
+      - run: PATH="$PWD/build/tools/bin:$PATH" python3 -B formal/source/try_cache.py

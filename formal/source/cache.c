@@ -36,7 +36,13 @@ static int differ(const void *a, const void *b, size_t n)
 static void *room(size_t n, size_t size);
 #undef calloc
 #define calloc room
+#ifdef TYPED
+#undef memcpy
+#define memcpy(to,from,n) (assert((n) == 2*sizeof(Felt)), (to)[0] = (from)[0], (to)[1] = (from)[1])
+#endif
 #include "../../src/cache.c"
+#undef memcpy
+#define memcpy copied
 #include "../../src/builtin.c"
 
 static void *room(size_t n, size_t size)
