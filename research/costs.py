@@ -15,7 +15,6 @@ from statistics import median
 import struct
 import subprocess
 import sys
-from tempfile import TemporaryDirectory
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
@@ -29,7 +28,7 @@ import report  # noqa: E402
 
 BUDGETS = HERE / "budgets.json"
 BUILDS = ("portable", "tuned")
-RARE = ("hint ", "tree ", "all trees")              # how the names of rare work begin
+RARE = ("tree ", "all trees")                       # how the names of rare work begin
 # Four calls with 3,000 hashes each fill a cache of 4,096 results.
 FULL = {"pedersen": (4, 3000)}
 FILES = ((mix.CALLS, "mix.txt"), (mix.OTHERS, "others.txt"), (FULL, "full.txt"))
@@ -174,8 +173,7 @@ def small_pages():
 
 def rare(tree):
     """{build: (instructions, answers)} of what the kinds of calls above need seldom or never:
-    each kind of hint, with all the inputs of tests/kinds.py, and trees of calls with every
-    syscall, metered by gas and by steps and with holes counted."""
+    trees of calls with every syscall, metered by gas and by steps and with holes counted."""
     trees, everything = {}, ""
     for run in play.split((tree / "tests/starknet/play.txt").read_text().split("\n", 1)[1])[0]:
         name, contract = run.split()[1:3]
@@ -189,39 +187,8 @@ def rare(tree):
         jobs = {name: ([program, "5"], head + run) for name, run in {**trees, "": ""}.items()}
         jobs["all trees, counting holes"] = [program, "3"], head + everything
         n, said = counted(jobs)
-        costs = {name: n[name] - n[""] for name in n if name}
-        costs.update(hints(tree, build))
-        found[build] = costs, said
+        found[build] = {name: n[name] - n[""] for name in n if name}, said
     return found
-
-
-def hints(tree, build):
-    """{"hint KIND": instructions} inside the loops of the library, for all the inputs that
-    tests/kinds.py has of each kind. SystemCall is left out: there Python answers."""
-    loops = [f"--toggle-collect={name}" for name in ("cvm_run_hinted", "cvm_observe_hinted")]
-    with TemporaryDirectory() as folder:
-        run = subprocess.run(["valgrind", "--command-line-only=yes", "--tool=callgrind", "--dump-before=cvm_error",
-                              f"--callgrind-out-file={folder}/part", *loops, sys.executable, "-B", "tests/kinds.py", "--by-kind"],
-                             cwd=tree, text=True, capture_output=True,
-                             env={**os.environ, "PYTHONHASHSEED": "0", "CVM_LIBRARY": str(tree / "build/bench" / build / "libcvm.so")})
-        # part.1 is what came before the first kind.
-        parts = sorted((f for f in Path(folder).glob("part.*")), key=lambda f: int(f.suffix[1:]))[1:]
-        cost = [int(re.search(r"^(?:totals|summary): (\d+)", f.read_text(), re.M)[1]) for f in parts]
-    kinds = run.stdout.split()
-    if not cost:
-        for lib in (tree / "build/bench" / build / "libcvm.so", tree / "build/libcvm.so"):
-            for python in (sys.executable, os.path.realpath(sys.executable)):
-                with TemporaryDirectory() as folder:
-                    x = subprocess.run(["valgrind", "-v", "--command-line-only=yes", "--tool=callgrind", f"--callgrind-out-file={folder}/o",
-                                        python, "-c", f"import ctypes; l = ctypes.CDLL('{lib}'); print(l.cvm_error(0))"], text=True,
-                                       capture_output=True)
-                    print("PROBE", lib, python, x.returncode, x.stdout[-200:])
-                    print("\n".join(y for y in x.stderr.splitlines() if "cvm" in y or "python" in y)[:3000])
-                    print("\n".join(y for y in Path(folder, "o").read_text().splitlines() if "cvm" in y)[:1500], flush=True)
-        print(subprocess.run(["readelf", "-lW", str(tree / "build/libcvm.so")], text=True, capture_output=True).stdout[:3500], flush=True)
-    if run.returncode or len(cost) != len(kinds) or not all(cost):
-        raise SystemExit(f"the hints could not be counted: {len(kinds)} kinds, {cost}\n{(run.stdout + run.stderr)[-2000:]}")
-    return {f"hint {kind}": n for kind, n in zip(kinds, cost) if kind != "SystemCall"}
 
 
 def creation(tree, build, folder):
@@ -347,15 +314,12 @@ def slower(now, base, today, limits):
 
 
 def rare_table(now, base):
-    """One line for all hints and one for all trees: where the largest change is."""
-    lines = ["| Rare work | " + " | ".join(f"{b}, largest change" for b in now) + " |", "| --- |" + " ---: |" * len(now)]
-    for what, prefix in (("kinds of hints", RARE[0]), ("trees of calls", RARE[1:])):
-        cells, names = [], [x for x in next(iter(now.values()))["cases"] if x.startswith(prefix)]
-        for build in now:
-            change = {x: now[build]["cases"][x] / base[build]["cases"][x] - 1 for x in names}
-            most = max(change, key=change.get)
-            cells.append(f"{change[most]:+.1%} ({most})")
-        lines.append(f"| {len(names)} {what} | " + " | ".join(cells) + " |")
+    """Where the rare work changed most."""
+    lines = []
+    for build in now:
+        change = {x: n / base[build]["cases"][x] - 1 for x, n in now[build]["cases"].items() if x.startswith(RARE)}
+        most = max(change, key=lambda x: abs(change[x]))
+        lines.append(f"{build}: {len(change)} trees of calls with all syscalls. The largest change is {change[most]:+.1%}, in '{most}'.")
     return "\n".join(lines)
 
 

@@ -75,6 +75,13 @@ class Entry:
         self.op(0x40780017fff7fff, 1, push=1)           # ap += 1
         return self.depth - 1
 
+    def hint(self, name, inputs, outputs):
+        """Push the answers to a hint with these numbers."""
+        self.hints.append((len(self.words), {name: {
+            **{k: {"Immediate": hex(x)} for k, x in inputs.items()},
+            **{k: {"register": "AP", "offset": i} for i, k in enumerate(outputs)}}}))
+        self.op(0x40780017fff7fff, len(outputs), push=len(outputs))     # ap += so many
+
     def blake(self, state, message, count, last):       # the output pointer lies at [ap]
         word = encode(count, state, message, FP, FP, FROM_FP, 0, 0, NEXT, 0, 2 if last else 1)
         self.op(word, push=1)
@@ -299,6 +306,34 @@ def compressions(e, n):
         e.blake(base if not i else at - 2, base + 1, base + 2, 0)
 
 
+# Ten hints whose inputs are numbers, with large ones. The others work on memory. They are
+# counted only where the calls of research/costs.py happen to use them.
+LONG = 0x3243f6a8885a308d313198a2e0370734               # the binary digits of pi, 126 of them
+HINTS = {
+    "TestLessThan": ({"lhs": LONG << 125, "rhs": LONG << 124}, ["dst"]),
+    "LinearSplit": ({"value": LONG << 124, "scalar": LONG, "max_x": 2**128 - 1}, ["x", "y"]),
+    "DivMod": ({"lhs": LONG << 125, "rhs": LONG >> 40}, ["quotient", "remainder"]),
+    "WideMul128": ({"lhs": LONG, "rhs": LONG + 2}, ["high", "low"]),
+    "Uint256DivMod": ({"dividend0": LONG, "dividend1": 2**128 - 1, "divisor0": LONG, "divisor1": LONG >> 60},
+                      ["quotient0", "quotient1", "remainder0", "remainder1"]),
+    "Uint512DivModByUint256": ({**{f"dividend{i}": LONG + i for i in range(4)}, "divisor0": LONG, "divisor1": LONG + 9},
+                               [f"quotient{i}" for i in range(4)] + ["remainder0", "remainder1"]),
+    "SquareRoot": ({"value": LONG << 125}, ["dst"]),
+    "Uint256SquareRoot": ({"value_low": LONG, "value_high": 2**128 - 9},
+                          ["sqrt0", "sqrt1", "remainder_low", "remainder_high", "sqrt_mul_2_minus_remainder_ge_u128"]),
+    "FieldSqrt": ({"val": LONG << 125}, ["sqrt"]),
+    "U256InvModN": ({"b0": LONG, "b1": LONG, "n0": LONG | 1, "n1": 2**128 - 1},
+                    ["g0_or_no_inv", "g1_option", "s_or_r0", "s_or_r1", "t_or_k0", "t_or_k1"]),
+}
+
+
+def hinted(name):
+    def make(e, n):
+        for _ in range(n):
+            e.hint(name, *HINTS[name])
+    return repeated("hint_" + name, 100, make), {}
+
+
 LINES = [pedersen(8), poseidon(4), circuit(3), ec_op(), field(), *(blake(o, z) for o in (0, 1) for z in (0, 1))]
 # (what a step repeats, instances of it)
 DEAR = {
@@ -315,6 +350,7 @@ DEAR = {
     "EC_OP": (repeated("points", 12, points, "ec_op"), {"ec_op": 12}),
     "Blake2s": (repeated("compressions", 60, compressions), {"blake": 60}),
     "gates of a circuit": (repeated("gates", 200, gates, "add_mod", "mul_mod"), {"add_mod": 200, "mul_mod": 200}),
+    **{f"hint {name}": hinted(name) for name in HINTS},
 }
 
 
@@ -604,8 +640,8 @@ def dear_calls(seed):
         curve += [*times(rng.randrange(2, ORDER), G), *times(rng.randrange(2, ORDER), G), 2**251 - 1]
     args = {"points": curve, "compressions": [rng.getrandbits(32)], "masks": [x >> 3 for x in wide[:2]],
             "ranges": [wide[0] >> 130],
-            # The largest modulus that is not a special number, and the largest operands.
-            "gates": [2**96 - 2 - rng.getrandbits(90) for _ in range(4)] + [2**96 - 1 - 2**92] * 8}
+            # Always the same large modulus, because the cost of a reduction depends on it.
+            "gates": [2**96 - 3 - 2**i for i in (90, 80, 70, 60)] + [2**96 - 1 - 2**92] * 8}
     for kind, (entry, uses) in DEAR.items():
         gas = STEP * entry.steps + sum(price[b] * n for b, n in uses.items())
         yield kind, case(entry.name, args.get(entry.name, wide), rng), gas

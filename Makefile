@@ -490,14 +490,11 @@ build/bench/parts/c: bench/public/drive.c examples/starknet_0_14_4.h $(SRC:src/%
 build/bench/%/loops: bench/public/loops.c $(SRC) $(HDR) Makefile build/bench/.flags
 	@mkdir -p $(@D)
 	$(CC) $(CPPFLAGS) $(BENCH_C_$*) $(WARN) $< $(SRC) -o $@
-# Rare work with the flags of the benchmark: trees of calls with every syscall, and the
-# library that tests/kinds.py loads. research/costs.py counts both.
+# Trees of calls with every syscall, with the flags of the benchmark. research/costs.py
+# counts them.
 build/bench/%/play: tests/play.c $(COPIED) $(COPIED:.c=.h) examples/starknet_0_14_4.h $(SRC) $(HDR) Makefile build/bench/.flags
 	@mkdir -p $(@D)
 	$(CC) $(CPPFLAGS) -Iexamples $(BENCH_C_$*) $(WARN) $< $(COPIED) $(SRC) -o $@
-build/bench/%/libcvm.so: $(SRC) $(HDR) Makefile build/bench/.flags
-	@mkdir -p $(@D)
-	$(CC) $(CPPFLAGS) $(BENCH_C_$*) $(WARN) -fPIC -shared $(SRC) -o $@
 build/bench/%/rust: FORCE
 	@mkdir -p $(@D)
 	cd bench/public/rust && RUSTFLAGS="$(BENCH_RUST_$*)" CARGO_TARGET_DIR="$(BENCH_CARGO)-$*" \

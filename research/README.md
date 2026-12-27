@@ -47,9 +47,10 @@ themselves. Counts do not depend on other work on the machine. Time does, so it 
 stop: a change is refused when its whole 95% interval is slower by over 2% and by more than the
 base differs from itself.
 
-**Rare work** counts too: every kind of hint, and trees of calls with all 25 syscalls, metered by
-gas and by steps. It has no share in the score, and may not need over 10% more, neither at once
-nor since the start.
+**Rare work** counts too, though it has no share in the score. The dearest instructions, builtins,
+circuits and ten kinds of hints may not need over 2% more for the same gas. The other kinds of
+hints are counted only where one of the counted calls uses them. Trees of calls with all 25 syscalls,
+metered by gas and by steps, may not need over 10% more, neither at once nor since the start.
 
 **A gain that looks too good** stops at the 30%. If it is real, lower `fall` in
 [budgets.json](budgets.json) in a pull request of its own first, and say why.

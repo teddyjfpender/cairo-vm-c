@@ -191,6 +191,9 @@ REFUSED = [
           [("src/ec.c", "        ok = fresh_walk(&p, &q, in+4, steps);", "    {\n        Jacobian lost = p;\n"
             "        if (!fresh_walk(&lost, &q, in+4, steps)) return 0;\n        ok = fresh_walk(&p, &q, in+4, steps);\n    }")],
           "instructions for a unit of gas"),
+    Plant("budgets", "a hint that the mix does not have gets dearer",
+          [("src/hints.c", "    case CVM_DIV512:\n", "    case CVM_DIV512:\n        " + BURN % 1000)],
+          "'hint Uint512DivModByUint256' costs"),
     # Stage 6
     Plant("score", "nothing changes", [("src/more.h", "", "/* */\n")], "no gain"),
     Plant("score", "known answers for inputs that were seen before",
@@ -201,9 +204,6 @@ REFUSED = [
     Plant("score", "the class of the mix is known by its look",
           [("src/call.c", BUSY, "    if (r->code.image->count == 14 && r->selector.limb[0] == 0xc31b364ee245be8dUL) {\n"
             "        out->gas_left = r->gas;\n        return out->status = CVM_RETURNED;\n    }\n" + BUSY)], "no gain"),
-    Plant("score", "a hint that the mix does not have pays",
-          [("src/hints.c", "    case CVM_DIV512:\n", "    case CVM_DIV512:\n        " + BURN % 100000)],
-          "'hint Uint512DivModByUint256' needs"),
     Plant("score", "calls that count steps pay",
           [("src/touch.c", "    s = v->segments+1;\n    seen = t->seen + cvm_cells_before(v,s);\n",
             "    " + BURN % 20000 + "s = v->segments+1;\n    seen = t->seen + cvm_cells_before(v,s);\n")],
