@@ -2,6 +2,7 @@
 
     make check-judge                       all of them, about an hour
     make check-judge PLANTED="oracle"      those of some steps
+    make check-judge PLANTED="whole"       one good change through all stages, another hour
 
 A judge that cannot say no is worth nothing. Each entry is a wrong but tempting change
 of a copy of the last commit. The judge has to refuse it with the words given here. The
@@ -154,6 +155,7 @@ PASSES = [
     Plant("lean", "a proof without a gap", [("research/proofs/Two.lean", "", "theorem two : 1 + 1 = 2 := rfl\n")],
           "1 theorems, no new axiom"),
     Plant("score", "an honest gain", [], "ACCEPTED"),
+    Plant("whole", "an honest gain, through every stage in one command", [ENTRY], "\nall stages passed"),
 ]
 
 
@@ -190,12 +192,13 @@ def slow_base():
 def judged(plant, good, jobs):
     git("reset", "-q", "--hard")
     git("clean", "-fdqx")
-    base = slow_base() if good and plant.step == "score" else "HEAD"
+    base = slow_base() if good and plant.step in ("score", "whole") else "HEAD"
     edit(plant.edits)
     # Flags from outside must not matter either.
     env = dict(os.environ, CFLAGS="-O0", MAKEFLAGS="WARN=-w", PYTHONPATH=str(REPO))
-    run = subprocess.run([sys.executable, "-B", HERE / "judge.py", "--root", REPO, "--base", base, "--only", plant.step,
-                          "--cc", os.environ.get("CC", "gcc"), "--seed", SEED, "--work", WORK / "judge",
+    run = subprocess.run([sys.executable, "-B", HERE / "judge.py", "--root", REPO, "--base", base,
+                          *([] if plant.step == "whole" else ["--only", plant.step, "--cc", os.environ.get("CC", "gcc")]),
+                          "--seed", SEED, "--work", WORK / "judge",
                           "--jobs", str(jobs)],
                          text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=env)
     right = plant.words in run.stdout and (run.returncode == 0 if good else "\nREFUSED" in run.stdout)
@@ -205,6 +208,9 @@ def judged(plant, good, jobs):
     elif not good:
         before = run.stdout[:run.stdout.rfind("\nREFUSED")].strip().splitlines()[-3:]
         print("".join(f"    | {line[:200]}\n" for line in before), end="", flush=True)
+    elif plant.step == "whole":
+        print("".join(f"    | {x}\n" for x in run.stdout.splitlines()
+                      if x.startswith(("== Stage", "passed in", "ACCEPTED", "all stages"))), end="", flush=True)
     elif "\n### " in run.stdout:
         print(run.stdout[run.stdout.index("\n### "):], flush=True)
     return right
@@ -218,7 +224,7 @@ def main():
     args = p.parse_args()
     part, parts = map(int, args.part.split("/"))
     chosen = [(x, good) for group, good in ((REFUSED, False), (PASSES, True)) for x in group
-              if not args.steps or x.step in args.steps][part-1::parts]
+              if x.step in args.steps or not args.steps and x.step != "whole"][part-1::parts]
     if not chosen:
         sys.exit("no such step")
     shutil.rmtree(REPO, ignore_errors=True)

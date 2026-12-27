@@ -269,12 +269,23 @@ def load():
     return json.loads(BUDGETS.read_text())
 
 
+def average(runs):
+    """The mean of each number in dictionaries of the same shape."""
+    if isinstance(runs[0], dict):
+        return {k: average([r[k] for r in runs]) for k in runs[0]}
+    mean = sum(runs) / len(runs)
+    return round(mean) if isinstance(runs[0], int) else round(mean, 3)
+
+
 if __name__ == "__main__":
-    # Store the costs that `make judge ONLY=budgets` printed as those of the start.
-    budgets = load()
+    # Store the costs that `make judge ONLY=budgets` printed as those of the start. Give it
+    # runs with several seeds, because the inputs move each number a little.
+    budgets, runs = load(), {}
     for line in sys.stdin:
         if line.startswith("measured: "):
             for name, found in json.loads(line[10:]).items():
-                budgets["today"][name] = {b: {k: x[k] for k in ("code", "tables", "constants", "ratio", "create", "mix", "memory", "dear")}
-                                          for b, x in found.items()}
+                runs.setdefault(name, []).append(
+                    {b: {k: x[k] for k in ("code", "tables", "constants", "ratio", "create", "mix", "memory", "dear")}
+                     for b, x in found.items()})
+    budgets["today"].update({name: average(found) for name, found in runs.items()})
     BUDGETS.write_text(json.dumps(budgets, indent=2) + "\n")
