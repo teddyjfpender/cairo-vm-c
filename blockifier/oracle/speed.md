@@ -1,7 +1,10 @@
 # Block execution on VM interface 3
 
+See the [subsequent four-build comparison](crossed.md) for the next round.
+The measurements below are the prior baseline at `7b42d2b`.
+
 **The 10× target against Perseverance remains open.** On 27 December 2026
-the last paired run measured 4.72× with one worker and 5.04× with four.
+the paired run measured 4.72× with one worker and 5.04× with four.
 At those Rust medians the corresponding C budgets for 10× are 192.23 ms
 and 174.45 ms per 100 blocks. These require another 2.12× and 1.98×.
 
