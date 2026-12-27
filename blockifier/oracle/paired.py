@@ -7,6 +7,7 @@ Start a new process, session and parent for each traversal.
 """
 import argparse
 import gc
+from contextlib import ExitStack
 from hashlib import sha256
 import json
 from pathlib import Path
@@ -22,33 +23,43 @@ def observable(row):
     return {k: row[k] for k in ("number", "receipts", "diff")}
 
 
-def run(exe, capture):
-    samples = []
-    retries = 0
-    with subprocess.Popen([exe], text=True, stdin=subprocess.PIPE, stdout=subprocess.PIPE) as proc:
-        try:
+def run(paths, capture):
+    # With both engines resident, take turns at each height. Never send
+    # the next request before receiving and checking the previous output.
+    results = {k: dict(block_ns=[], retries=0) for k in paths}
+    with ExitStack() as stack:
+        children = {}
+        for label, exe in paths.items():
+            proc = stack.enter_context(subprocess.Popen(
+                [exe], text=True, stdin=subprocess.PIPE, stdout=subprocess.PIPE))
+            stack.callback(proc.kill)
+            children[label] = proc
             proc.stdin.write(capture[0])
-            for request, reference in capture[1:]:
+            proc.stdin.flush()
+        for index, (request, reference) in enumerate(capture[1:]):
+            height = reference["number"]
+            for label in (reversed(paths) if index % 2 else paths):
+                proc = children[label]
                 proc.stdin.write(request)
                 proc.stdin.flush()
-                height = reference["number"]
                 line = proc.stdout.readline()
                 if not line:
-                    raise RuntimeError((exe, height, "missing block", proc.poll()))
+                    raise RuntimeError((paths[label], height, "missing block", proc.poll()))
                 actual = json.loads(line)
-                window.check(observable(actual) == observable(reference), (exe, height, "mismatch"))
+                window.check(observable(actual) == observable(reference),
+                             (paths[label], height, "mismatch"))
                 window.check(actual["workers"] == reference["workers"], (height, "worker count"))
                 ns, = actual["ns"]
                 window.check(type(ns) is int and ns > 0, (height, "invalid time"))
-                samples.append(ns)
-                retries += actual["retries"]
+                results[label]["block_ns"].append(ns)
+                results[label]["retries"] += actual["retries"]
+        for label, proc in children.items():
             proc.stdin.close()
-            window.check(not proc.stdout.read() and proc.wait() == 0, (exe, "extra output or error"))
-        finally:
-            if proc.poll() is None:
-                proc.kill()
-    return dict(block_ns=samples, retries=retries, total_ns=sum(samples),
-                p95_ns=sorted(samples)[94])
+            window.check(not proc.stdout.read() and proc.wait() == 0,
+                         (paths[label], "extra output or error"))
+            ns = results[label]["block_ns"]
+            results[label].update(total_ns=sum(ns), p95_ns=sorted(ns)[94])
+    return results
 
 
 def measure(args):
@@ -71,7 +82,10 @@ def measure(args):
     pairs = []
     for i in range(args.pairs):
         order = list(paths)[::(-1 if i % 2 else 1)]
-        pairs.append({label: run(paths[label], capture) for label in order})
+        if args.interleave:
+            pairs.append(run({k: paths[k] for k in order}, capture))
+        else:
+            pairs.append({k: run({k: paths[k]}, capture)[k] for k in order})
     window.check(binaries == {k: sha256(p.read_bytes()).hexdigest() for k, p in paths.items()},
                  "executable changed during measurement")
     summary = {}
@@ -80,7 +94,8 @@ def measure(args):
         summary[key] = dict(baseline=median(row["baseline"][key] for row in pairs),
                             candidate=median(row["candidate"][key] for row in pairs),
                             median_ratio=median(ratios))
-    return dict(reference=evidence, sha256=binaries, summary=summary, pairs=pairs)
+    return dict(reference=evidence, sha256=binaries, summary=summary, pairs=pairs,
+                interleave=args.interleave)
 
 
 def main():
@@ -89,6 +104,8 @@ def main():
         parser.add_argument(name, type=lambda s: Path(s).resolve(strict=True))
     parser.add_argument("--workers", type=int, default=1, choices=range(1, 65))
     parser.add_argument("--pairs", type=int, default=7)
+    parser.add_argument("--interleave", action="store_true",
+                        help="alternate by block within each pair, keeping both engines resident")
     parser.add_argument("--chained-os", action="store_true")
     args = parser.parse_args()
     if args.pairs < 1 or args.candidate.samefile(args.baseline):
