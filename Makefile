@@ -373,7 +373,7 @@ check-formal-lean: build/libcvm.a
 	./build/formal-hints
 # The definitions of formal/spec as a program, and the library compared with it.
 # SEED=0x1f draws other inputs.
-SPEC = Field Group Curve Reduce Blake Block Step Oracle
+SPEC = Field Group Curve Reduce Blake Block Trace Step Shortcuts Groups Class Finish Oracle
 build/oracle: $(wildcard formal/spec/*.lean) formal/audit.py lean-toolchain | build
 	$(NEED) lean
 	python3 -B formal/audit.py --spec

@@ -17,6 +17,7 @@ on:
       - tests/lean_home.py
       - tools/lean_repeat_source.lean
       - tools/casm.py
+      - tools/run.py
       - tools/vm.py
       - lean-toolchain
       - Makefile
