@@ -241,14 +241,13 @@ fn every_form_of_an_operand() {
         let refused = row["value"].is_null();
         let want = if refused { json!("0x0") } else { row["value"].clone() };
         seeds.push(Seed { at: Addr { seg: 1, off: known }, value: value(&want) });
-        let nothing = std::ptr::NonNull::dangling();
         let (ap, fp) = (file["ap"].as_u64().unwrap(), file["fp"].as_u64().unwrap());
         let case = Case {
             code: std::ptr::NonNull::dangling().as_ptr(), words: 0,
             hints: std::ptr::NonNull::dangling().as_ptr(), hint_count: 0,
             seeds: seeds.as_ptr(), seed_count: seeds.len(),
             builtins: std::ptr::NonNull::dangling().as_ptr(), builtin_count: 0,
-            points: nothing.as_ptr(), pairs: 0,
+            points: std::ptr::NonNull::dangling().as_ptr(), pairs: 0,
             segments: 7,
             start: Regs { pc: Addr { seg: 0, off: 0 }, ap, fp },
             stop: Addr { seg: 0, off: 0 },
