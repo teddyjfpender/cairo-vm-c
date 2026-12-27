@@ -132,8 +132,8 @@ that handle. Supply each archive hash in block order and validate the output
 against the block commitments before publishing state. There is no global
 version switch, automatic height inference or implicit fallback.
 
-The [14 pinned schedules](fee.md#historical-schedule-differential) cover
-0.13.0 through 0.14.4, including 0.13.1.1 and 0.13.2.1. Replay selects
+The [15 pinned schedules](fee.md#historical-schedule-differential) cover
+0.13.0 through 0.14.5, including 0.13.1.1 and 0.13.2.1. Replay selects
 the execution budgets, syscall and builtin prices, transaction and DA
 overhead, gas and fee checks, event limits, validation rounding, account
 compatibility lists, Cairo 0 redeclaration rule, metering and nested
@@ -147,7 +147,8 @@ Replay checks the complete transaction hash, the virtual OS markers and
 allowlists, the block hash at storage address 1 and its ten-block lag, and
 the chain and STRK config hash. Protocol 0.14.2 admits PROOF0 and uses
 config V3. Protocol 0.14.3 admits PROOF1 and switches to config V4.
-Protocol 0.14.4 admits PROOF1 and PROOF2. Earlier schedules reject
+Protocols 0.14.4 and 0.14.5 admit PROOF1 and PROOF2 with different
+program allowlists. Schedules before 0.14.2 reject
 nonempty proof facts. These are Blockifier prechecks. The C executor
 does not verify proofs, and ordinary handles reject proof facts.
 

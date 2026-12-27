@@ -502,11 +502,12 @@ static void historical(CvmEngine *engine, BfBlock *block)
  * Config hashes are from OsChainInfo::compute_virtual_os_config_hash(1,43). */
 static void proof_replay(CvmEngine *engine, const BfBlock *block, const BfInput *base)
 {
-    static const char *const versions[] = {"0.14.2","0.14.3","0.14.4"};
+    static const char *const versions[] = {"0.14.2","0.14.3","0.14.4","0.14.5"};
     static const char *const programs[] = {
         "0x3e98c2d7703b03a7edb73ed7f075f97f1dcbaa8f717cdf6e1a57bf058265473",
         "0x53f6c9fcfd31d27279ff7d7e422b44623550a732b59fe193354a7316a96daa1",
-        "0x1c7be3225dfb33359b3ba9ffbe1542b7da27879b6d89f47b967e512463fd324"
+        "0x1c7be3225dfb33359b3ba9ffbe1542b7da27879b6d89f47b967e512463fd324",
+        "0x2135d45d915ff19029624644b35b8a463b525099c9a7f7a00d1bbac3fbaa87"
     };
     static const char *const configs[] = {
         "0x3dc3a03a5507f79144faebaa8d7fb22e746e173bf6e8a8cde91d85981c7255f",
@@ -533,9 +534,9 @@ static void proof_replay(CvmEngine *engine, const BfBlock *block, const BfInput 
     p[5] = hash;
     p[7] = one;
     p[8] = valid;
-    for (i = 0; i < 3; ++i) {
+    for (i = 0; i < sizeof versions / sizeof *versions; ++i) {
         p[0] = zero;
-        p[0].limb[0] = 0x50524f4f4630UL+i;
+        p[0].limb[0] = 0x50524f4f4630UL+(i < 2 ? i : 2);
         assert(felt_parse(p+2,programs[i]));
         assert(felt_parse(p+6,configs[i != 0]));
         s = bf_state_create(NULL,NULL);

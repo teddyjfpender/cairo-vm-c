@@ -6,7 +6,7 @@
 #include "fee_internal.h"
 #include "schedules.h"
 
-#define CURRENT (&schedules[sizeof schedules / sizeof *schedules - 1])
+#define CURRENT (&schedules[BF_DEFAULT_INDEX])
 typedef char CheckSysRows[sizeof sys_0_14_4 / sizeof *sys_0_14_4 == BF_SYS_COUNT ? 1 : -1];
 
 const BfSchedule *bf_current_schedule(void)

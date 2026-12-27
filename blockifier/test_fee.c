@@ -272,7 +272,7 @@ static void versions(void)
     static const char *const versions[] = {
         "0.13.0", "0.13.1", "0.13.1.1", "0.13.2", "0.13.2.1",
         "0.13.3", "0.13.4", "0.13.5", "0.13.6",
-        "0.14.0", "0.14.1", "0.14.2", "0.14.3", "0.14.4"
+        "0.14.0", "0.14.1", "0.14.2", "0.14.3", "0.14.4", "0.14.5"
     };
     BfFeeSpec s;
     BfUsage u;
@@ -286,12 +286,15 @@ static void versions(void)
         CHECK(v && !strcmp(v->version,versions[i]));
     }
     CHECK(!bf_schedule(NULL) && !bf_schedule("") && !bf_schedule("0.13.2.0"));
-    CHECK(!bf_schedule("0.14.5") && !bf_schedule("0.14.4 ") && !bf_schedule("0.12.0"));
+    CHECK(bf_current_schedule() == bf_schedule("0.14.4"));
+    CHECK(!bf_schedule("0.14.6") && !bf_schedule("0.14.4 ") && !bf_schedule("0.12.0"));
     memset(&u,0,sizeof u);
     s = prices();
     CHECK(bf_fee_compute_at(NULL,&s,&u,&before) == BF_FEE_INVALID);
     CHECK(!bf_fee_os_at(bf_schedule("0.13.0"),&u,1,&vm));
     CHECK(vm.steps == 3382 && vm.builtins[CVM_PEDERSEN] == 16);
+    CHECK(!bf_fee_os(&u,0,&vm) && vm.steps == 4779);
+    CHECK(!bf_fee_os_at(bf_schedule("0.14.5"),&u,0,&vm) && vm.steps == 4788);
     CHECK(!bf_fee_syscall_at(bf_schedule("0.13.0"),&vm,BF_SYS_SECP256K1_NEW,0,&debit));
     CHECK(vm.holes == 40 && debit == 40350);
     CHECK(!bf_fee_syscall_at(bf_schedule("0.13.3"),NULL,BF_SYS_STORAGE_WRITE,0,&debit));
