@@ -1,8 +1,9 @@
-"""Compare two C executor builds on the same authenticated 100-block window.
+"""Compare two executor builds on the same authenticated 100-block window.
 
-Use the Rust binding's window example for both executables. The reference
-is checked against the archive and Patricia openings before scoring. On
-every timed pass require exactly the same receipts and changes per height.
+Use the C binding's window example or the standalone Rust reference
+for the baseline. Check the native replay against the archive and Patricia
+openings before scoring. On every timed pass require exactly the same
+receipts and changes per height.
 Start a new process, session and parent for each traversal.
 """
 import argparse
@@ -15,15 +16,17 @@ from statistics import median
 import subprocess
 from types import SimpleNamespace
 
-import window
+
+def observable(row, unordered=False):
+    # Rust iterates a hash map. Sort the state changes only in that
+    # comparison. Preserve duplicate rows and the exact receipt/event order.
+    changes = row["diff"]
+    return row["number"], row["receipts"], sorted(changes) if unordered else changes
 
 
-def observable(row):
-    # Scheduling diagnostics can vary independently of the state transition.
-    return {k: row[k] for k in ("number", "receipts", "diff")}
+def run(paths, capture, rust_baseline=False):
+    import window
 
-
-def run(paths, capture):
     # With both engines resident, take turns at each height. Never send
     # the next request before receiving and checking the previous output.
     results = {k: dict(block_ns=[], retries=0) for k in paths}
@@ -46,7 +49,11 @@ def run(paths, capture):
                 if not line:
                     raise RuntimeError((paths[label], height, "missing block", proc.poll()))
                 actual = json.loads(line)
-                window.check(observable(actual) == observable(reference),
+                rust = rust_baseline and label == "baseline"
+                if rust:
+                    window.check(actual["c_ns"] == [] and actual["c_workers"] == 0,
+                                 (height, "expected standalone Rust"))
+                window.check(observable(actual, rust) == observable(reference, rust),
                              (paths[label], height, "mismatch"))
                 window.check(actual["workers"] == reference["workers"], (height, "worker count"))
                 ns, = actual["ns"]
@@ -63,10 +70,16 @@ def run(paths, capture):
 
 
 def measure(args):
+    # Loading the native replay driver requires a built libcvm. Keep the
+    # comparison rules usable by the standalone Python tests.
+    import window
+
     capture = []
-    config = SimpleNamespace(oracle=args.oracle, fees=args.fees, exe=args.baseline,
+    config = SimpleNamespace(oracle=args.oracle, fees=args.fees,
+                             exe=args.candidate if args.rust_baseline else args.baseline,
                              workers=args.workers, rounds=1, pair=False,
-                             check_migration=False, chained_os=args.chained_os, capture_dir=None, record_input=None)
+                             check_migration=False, chained_os=args.chained_os,
+                             capture_dir=None, record_input=None)
     table = window.native.new_table()
     window.check(table, "Pedersen table")
     try:
@@ -83,9 +96,9 @@ def measure(args):
     for i in range(args.pairs):
         order = list(paths)[::(-1 if i % 2 else 1)]
         if args.interleave:
-            pairs.append(run({k: paths[k] for k in order}, capture))
+            pairs.append(run({k: paths[k] for k in order}, capture, args.rust_baseline))
         else:
-            pairs.append({k: run({k: paths[k]}, capture)[k] for k in order})
+            pairs.append({k: run({k: paths[k]}, capture, args.rust_baseline)[k] for k in order})
     window.check(binaries == {k: sha256(p.read_bytes()).hexdigest() for k, p in paths.items()},
                  "executable changed during measurement")
     summary = {}
@@ -95,7 +108,7 @@ def measure(args):
                             candidate=median(row["candidate"][key] for row in pairs),
                             median_ratio=median(ratios))
     return dict(reference=evidence, sha256=binaries, summary=summary, pairs=pairs,
-                interleave=args.interleave)
+                interleave=args.interleave, rust_baseline=args.rust_baseline)
 
 
 def main():
@@ -106,8 +119,12 @@ def main():
     parser.add_argument("--pairs", type=int, default=7)
     parser.add_argument("--interleave", action="store_true",
                         help="alternate by block within each pair, keeping both engines resident")
+    parser.add_argument("--rust-baseline", action="store_true",
+                        help="use the standalone window_rust executor as the serial reference")
     parser.add_argument("--chained-os", action="store_true")
     args = parser.parse_args()
+    if args.rust_baseline and (args.workers != 1 or args.chained_os):
+        parser.error("standalone Rust requires one worker and public pricing")
     if args.pairs < 1 or args.candidate.samefile(args.baseline):
         parser.error("use two different executables and at least one pair")
     print(json.dumps(measure(args), separators=(",", ":")))

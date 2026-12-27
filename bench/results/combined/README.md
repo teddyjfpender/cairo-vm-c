@@ -1,13 +1,48 @@
 # Cairo execution on 100 consecutive mainnet blocks
 
-The combined executor at `664901b` completed all 374 transactions in
-Starknet blocks 20,061,000–20,061,099. This fixture contains 279 successful
-Invoke V3 transactions and 95 paid reverts. It exercises 75 classes and
-1,525 events. Single-worker execution was **13.74× faster than public Rust
-Blockifier** and **1.57× faster than the original C executor** by median
-paired ratio. The 10× goal over the previous C code remains open.
+The combined executor at `15ab2fe` completed all 374 Invoke V3 transactions in
+Starknet blocks 20,061,000–20,061,099. This window contains 279 successes,
+95 paid reverts, 75 classes and 1,525 events. **The target of a 10× gain
+over the previous C executor remains open.**
 
-## What changed
+## Final comparison
+
+| Starting point | Worker limit | 100 blocks, median ms | Median paired speedup | Block p95, median ms | Pairs faster |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| [Original #15](final-serial.json) | 1 | 920.13 → 745.00 | 1.39× | 37.53 → 28.38 | 7/7 |
+| [Original #15](final-parallel.json) | 4 | 674.89 → 580.37 | 1.23× | 28.03 → 22.57 | 6/7 |
+| [Public Rust](final-public.json) | 1 | 8,346.32 → 610.92 | 13.03× | 318.99 → 21.21 | 7/7 |
+
+For each row, seven fresh process pairs alternated the first executor by
+block height and by traversal. The candidate executable was identical in
+all three rows. All 100 state roots and commitments were verified before
+timing. Each timed pass checked all receipts and state changes against
+the verified pass. The public Rust baseline is the standalone
+TransactionExecutor from Blockifier 0.21.0-rc.1 with cairo-vm 3.2.0.
+The C side uses the native session behind its Rust binding. These are
+in-memory block execution times. The clocks exclude loading classes,
+external trie checks, disk writes, networking, SNOS and proving.
+
+The C baseline is the original #15 at `59625f9`. Final serial ratios
+ranged from 1.10× to 1.50×. The first four-worker pair took 1,024.7 ms
+for the baseline and 4,369.3 ms for the candidate. It is included in
+the seven pairs. The remaining six ratios were 1.16–1.53×. Other work
+shared the host during these experiments. Use the paired ratios within
+a row. Differences across rows cannot establish scaling. Each time column
+is a separate median. The speedup column takes the median of within-pair
+ratios. Block p95 is the 95th smallest interval per traversal.
+
+The public Rust ratios ranged from 11.07× to 14.92×.
+Both executors compute transaction hashes, execute the block and finalize
+it. Rust produces full transaction information and C produces compact
+receipts. The Rust process ran without an embedded C comparison. The
+driver verified that its C timing list was empty and its C worker count
+was zero on every block. Only the order of state diff map entries is
+normalized across languages. Duplicate entries, transaction order, event
+order and revert reasons remain observable. The earlier, in-process
+comparison below checks additional fields at the typed adapter boundary.
+
+## Integration history and earlier measurements
 
 The first merge combined `main` at `8ba38cf` with #15 at `59625f9`.
 The EC and hash work had reached main via #14 and #19, including the
@@ -21,6 +56,13 @@ its historical schedules, capture support, warm workers and pure result
 caches. The second comparison uses that newer snapshot to measure the
 remaining incremental changes. The two comparisons overlap and cannot be
 multiplied.
+
+The following four rows, the in-process Rust measurements, the signed
+batch timings and the VM comparison use `664901b`. A final sync with
+#15 through `7612f41` brought in the rolled-back write witness fix,
+historical fee and rejection handling, Cairo 0 validation, a fifteenth
+schedule and bounded journal checks. The top table measures the result
+of that sync at `15ab2fe`.
 
 | Starting point | Worker limit | 100 blocks, median ms | Median paired speedup | Block p95, median ms | Pairs faster |
 | --- | ---: | ---: | ---: | ---: | ---: |
@@ -60,7 +102,7 @@ reduced the time between matched measurements and found no clear
 additional wall-clock gain over the newer snapshot. Both runs are
 reported because the launch order and memory residency differ.
 
-## Comparison with public Rust Blockifier
+## Earlier typed comparison with public Rust Blockifier
 
 [Seven fresh processes](public-window.json) compared the typed C adapter
 with the published Blockifier 0.21.0-rc.1 and cairo-vm 3.2.0. Both engines
@@ -101,11 +143,11 @@ batches, separate from the mainnet window.
 
 ## Instruction counts and correctness
 
-The [hosted Valgrind run](https://github.com/teddyjfpender/cairo-vm-c/actions/runs/52097230397/job/161089613021)
-at `664901b` passed all 22 cases against the existing instruction
-budgets. The tuned build reduced dictionary instructions by 2.67%,
-transfer by 0.91%, arithmetic by 4.81%, hole-counted arithmetic by
-8.23% and the five small loops by 6.90–16.69%. These are guest
+The [hosted Valgrind run](https://github.com/teddyjfpender/cairo-vm-c/actions/runs/52099071339/job/161095474041)
+at `15ab2fe` passed all 22 cases against the existing instruction
+budgets. The tuned build reduced dictionary instructions by 2.65%,
+transfer by 0.90%, arithmetic by 4.81%, hole-counted arithmetic by
+8.22% and the five small loops by 6.90–16.69%. These are guest
 instruction counts on separate programs. They do not predict a wall
 time ratio for the mainnet window.
 
@@ -115,7 +157,11 @@ The sanitizer build covered 401,250 VM runs with the grouped BLAKE
 path enabled. GCC AddressSanitizer and UndefinedBehaviorSanitizer
 passed with leak detection disabled. Both builds passed the serial
 versus parallel checks, including 2,400 overlay schedules, partial
-thread starts and signed transactions across 14 schedules.
+thread starts and signed transactions across 15 schedules. The
+[hosted Blockifier sanitizer job](https://github.com/teddyjfpender/cairo-vm-c/actions/runs/52099071338/job/161095479414)
+also passed. The [bounded state checks](../../../blockifier/formal/README.md)
+passed all six CBMC harness configurations. Their negative controls
+caught a lost undo, a stale read check and a broken probe chain.
 [The CBMC check](../../../formal/source/adjustment.c) passed 273
 properties for the signed immediate guard and assignment, using
 portable carries and an independent 257-bit sum. This result is local
@@ -168,7 +214,7 @@ represent the transaction mix in the table above.
 
 ## Reproduction
 
-Use a full Git clone with the PR history. Set `V4` to the
+Use a full Git clone with the PR history. Set `V4` to the absolute path of the
 [pinned oracle checkout](../../perseverance/results/window.md#reproduce)
 at `804f25e7be81934143bfda3439a732cf109b9023`, with sequencer
 `4e8183bccb0caf0691067b1e06ab185822268aab`. The archive is access
@@ -178,6 +224,8 @@ same C flags on both sides. Use available CPUs on the host.
 
 From this checkout, use separate build directories for all revisions.
 Run the paired scripts from the branch containing this report.
+The worktree at `e143b37` contains the same production code as
+`664901b` with the sequential replay option added to the driver.
 
 ```sh
 set -eu
@@ -186,13 +234,13 @@ unset CARGO_TARGET_DIR
 oracle="$V4/tools/oracle"
 constants="$V4/upstream/sequencer/crates/blockifier/resources/blockifier_versioned_constants_0_14_4.json"
 work=$(mktemp -d)
-for sha in 59625f9 e282939 664901b 8ba38cf; do
+for sha in 59625f9 e282939 e143b37 15ab2fe 8ba38cf; do
     git worktree add --detach "$work/$sha" "$sha"
     if [ "$sha" != 8ba38cf ]; then
         cargo build --locked --release --manifest-path "$work/$sha/blockifier/rust/Cargo.toml" --example window
     fi
 done
-for tree in . "$work/8ba38cf"; do
+for tree in . "$work/8ba38cf" "$work/e143b37"; do
     make -C "$tree" all build/routes.so build/meter.so build/window-meter.so build/window-clock.so build/frame.so build/block.so
 done
 exe=blockifier/rust/target/release/examples/window
@@ -203,15 +251,15 @@ for sha in 59625f9 e282939; do
         cpus=5
         if [ "$n" = 4 ]; then cpus=2,5,6,7; fi
         taskset -c "$cpus" python3 -B blockifier/oracle/paired.py "$oracle" \
-            blockifier/oracle/casm_hash.py "$work/$sha/$exe" "$work/664901b/$exe" \
+            blockifier/oracle/casm_hash.py "$work/$sha/$exe" "$work/e143b37/$exe" \
             --workers "$n" --pairs "$pairs" > "$work/$sha-$n.json"
     done
 done
 taskset -c 5 python3 -B blockifier/oracle/paired.py "$oracle" \
-    blockifier/oracle/casm_hash.py "$work/e282939/$exe" "$work/664901b/$exe" \
+    blockifier/oracle/casm_hash.py "$work/e282939/$exe" "$work/e143b37/$exe" \
     --workers 1 --pairs 9 --interleave > "$work/alternating.json"
-taskset -c 8 python3 -IB bench/crypto/window_pair.py "$oracle/fixtures" "$constants" \
-    --baseline "$work/8ba38cf" --oracle "$oracle" --sequential --pairs 3 > "$work/vm.jsonl"
+(cd "$work/e143b37" && taskset -c 8 python3 -IB bench/crypto/window_pair.py "$oracle/fixtures" "$constants" \
+    --baseline "$work/8ba38cf" --oracle "$oracle" --sequential --pairs 3 > "$work/vm.jsonl")
 python3 -IB bench/results/combined/check.py
 ```
 
@@ -219,7 +267,6 @@ The final command recomputes the table statistics from the committed
 samples without using the private archive. For an independent class
 hash implementation, the pinned Rust `fees` executable accepts the
 same `--class-hash` protocol as the [Python helper](../../../blockifier/oracle/casm_hash.py).
-
 
 ### Building the public reference
 
@@ -231,15 +278,22 @@ release optimization. The generated Cargo configuration is local to the
 temporary oracle project. The signed test also works without the archive.
 
 ```sh
+(cd "$work/e143b37"
 cfg=blockifier/build/oracle-public/.cargo/config.toml
 mkdir -p "$(dirname "$cfg")"
 test ! -e "$cfg"
 printf '%s\n' '[profile.release.package.cairo-lang-semantic]' 'opt-level = 0' 'codegen-units = 128' > "$cfg"
 CARGO_TARGET_DIR="$work/public" CARGO_BUILD_JOBS=1 CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16 RUSTFLAGS="-Ctarget-cpu=native" python3 -B blockifier/oracle/build.py --public
-rm "$cfg"
+rm "$cfg")
 ref="$work/public/release"
 taskset -c 5 python3 -B blockifier/oracle/signed_candidate.py "$ref/bridge" --counts 4 32 128 --rounds 7 --cpu 5 > "$work/signed.json"
 for i in 1 2 3 4 5 6 7; do
     taskset -c 5 python3 -B blockifier/oracle/window.py "$oracle" "$ref/fees" "$ref/window_rust" --pair --workers 1 --rounds 1 > "$work/public-$i.json"
 done
+for n in 1 4; do
+    cpus=5
+    if [ "$n" = 4 ]; then cpus=2,5,6,7; fi
+    taskset -c "$cpus" python3 -B blockifier/oracle/paired.py "$oracle" "$ref/fees" "$work/59625f9/$exe" "$work/15ab2fe/$exe" --workers "$n" --pairs 7 --interleave > "$work/final-$n.json"
+done
+taskset -c 5 python3 -B blockifier/oracle/paired.py "$oracle" "$ref/fees" "$ref/window_rust" "$work/15ab2fe/$exe" --rust-baseline --workers 1 --pairs 7 --interleave > "$work/final-public.json"
 ```

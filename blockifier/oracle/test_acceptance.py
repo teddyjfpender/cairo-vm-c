@@ -2,6 +2,7 @@
 import unittest
 
 import acceptance
+from paired import observable
 
 
 class Evidence(unittest.TestCase):
@@ -16,6 +17,19 @@ class Evidence(unittest.TestCase):
         serial = dict(self.row, workers=1, rust_workers=1, chained_os=False, migration_checked=True)
         del serial["additional_rust_reads"]
         self.assertEqual(acceptance.check_window(serial, False, 1), (100, 1100))
+
+    def test_map_order_only(self):
+        first = dict(number=12, receipts=[{"events": [1, 2]}, {"events": []}],
+                     diff=[["N", "a", "0", "1"], ["S", "b", "1", "2"]])
+        reordered = dict(first, diff=first["diff"][::-1])
+        self.assertNotEqual(observable(first), observable(reordered))
+        expected = observable(first, unordered=True)
+        self.assertEqual(expected, observable(reordered, unordered=True))
+        for bad in (dict(first, diff=first["diff"] * 2),
+                    dict(first, number=13),
+                    dict(first, receipts=first["receipts"][::-1]),
+                    dict(first, receipts=[{"events": [2, 1]}, {"events": []}])):
+            self.assertNotEqual(expected, observable(bad, unordered=True))
 
     def test_no_score(self):
         for field, value in (

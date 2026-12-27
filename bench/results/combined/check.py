@@ -118,6 +118,19 @@ def main():
     require(late["candidate"] == serial["candidate"], "candidate changed")
     require(late["baseline"] != serial["baseline"], "baseline unchanged")
 
+    final = check(HERE / "final-serial.json", 1, 7)
+    require(final == check(HERE / "final-parallel.json", 4, 7), "final C binaries")
+    require(final["baseline"] == serial["baseline"], "original C baseline changed")
+    require(final["candidate"] != serial["candidate"], "missing final merge")
+    public = check(HERE / "final-public.json", 1, 7)
+    reference = json.loads((HERE / "public-window.json").read_text())["binaries"]
+    require(public["baseline"] == reference["window_rust"], "standalone Rust binary")
+    require(public["candidate"] == final["candidate"], "wrong final candidate")
+    for name in ("serial", "parallel", "public"):
+        row = json.loads((HERE / f"final-{name}.json").read_text())
+        require(row["interleave"], (name, "expected interleaving"))
+        require(row.get("rust_baseline", False) == (name == "public"), (name, "profile"))
+
 
 if __name__ == "__main__":
     main()
