@@ -59,12 +59,14 @@ def main():
     bridge = build / "src/bin/bridge"
     if args.bridge:
         bridge.mkdir(exist_ok=True, parents=True)
-        for module in (HERE / "check.rs", HERE / "trees.rs", HERE.parent / "rust/starknet.rs"):
+        for module in (HERE / "check.rs", HERE / "trees.rs", HERE.parent / "rust/node.rs",
+                       HERE.parent / "rust/starknet.rs"):
             shutil.copyfile(module, bridge / module.name)
         binding = HERE.parent / "rust"
         dependencies.extend(['serde_json = "1"', 'starknet-crypto = "0.8.1"', 'blockifier-c = { path = ' +
                               json.dumps(str(binding)) + ' }'])
-    extra = {"bridge": (args.bridge, "bridge.rs"), "fees": (args.fees, "fees.rs"), "full": (args.full, "full/main.rs")}
+    extra = {"bridge": (args.bridge, "bridge.rs"), "window_rust": (args.bridge, "window_rust.rs"),
+              "fees": (args.fees, "fees.rs"), "full": (args.full, "full/main.rs")}
     for binary, (enabled, source) in extra.items():
         dest = build / "src/bin" / (binary + ".rs")
         if enabled:
@@ -78,7 +80,7 @@ def main():
     manifest.write_text('[package]\nname="compare"\nversion="0.1.0"\nedition="2021"\n'
                         'publish=false\n[lib]\nname="oracle"\npath="src/state.rs"\n'
                         '[[bin]]\nname="compare"\npath="src/main.rs"\n'
-                        '[workspace]\n[dependencies]\n'
+                        '[workspace]\n[features]\ndefault = ["window-c"]\nwindow-c = []\n[dependencies]\n'
                         'starknet-types-core="0.2.4"\n' + "\n".join(dependencies) + "\n")
     if lock.exists():
         shutil.copyfile(lock, build / "Cargo.lock")

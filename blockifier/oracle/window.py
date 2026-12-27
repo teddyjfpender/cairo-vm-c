@@ -17,6 +17,7 @@ sys.path.insert(0, str(ROOT / "bench/contracts"))
 from frames import check, read_archive
 import native
 import window_roots
+import commitments
 
 FIRST, LAST = 20061000, 20061099
 
@@ -41,6 +42,11 @@ def compare(height, data, output, tree):
     counts = Counter()
     for idx, (row, actual) in enumerate(zip(block["transactions"], output["receipts"], strict=True)):
         receipt = row["receipt"]
+        required = {"transaction_hash", "execution_status", "execution_resources",
+                    "actual_fee", "messages_sent", "events"}
+        if receipt["execution_status"] == "REVERTED":
+            required.add("revert_reason")
+        check(required <= actual.keys(), (height, idx, "incomplete receipt"))
         for k, v in actual.items():
             check(receipt[k] == v, (height, idx, k, str(receipt[k])[:250], str(v)[:250]))
         counts[actual["execution_status"]] += 1
@@ -60,6 +66,7 @@ def compare(height, data, output, tree):
             deployed[a] = value
     root = tree.advance(window_roots.diff(writes, nonces, deployed))
     check(root == block["new_root"] == update["new_root"], (height, "state root", root))
+    commitments.verify(block, output["receipts"], changes, root, lambda x, y: tree.compute("pair", x, y))
     return counts
 
 
@@ -88,8 +95,13 @@ def replay(args, table):
     init = dict(classes=classes, reads=reads, workers=args.workers, rounds=args.rounds,
                 chained=args.chained_os)
     history = modern["history.json"]["hashes"].copy()
-    total, times, retries = Counter(), [], 0
-    with subprocess.Popen([args.exe], text=True, stdin=subprocess.PIPE, stdout=subprocess.PIPE) as proc:
+    total, times, native_times, retries = Counter(), [], [], 0
+    command = [args.exe]
+    if args.pair:
+        command += ["--verify-c", str(args.workers)]
+        if args.chained_os:
+            command.append("--chained-os")
+    with subprocess.Popen(command, text=True, stdin=subprocess.PIPE, stdout=subprocess.PIPE) as proc:
         try:
             proc.stdin.write(json.dumps(init) + "\n")
             for n in range(FIRST, LAST + 1):
@@ -108,7 +120,15 @@ def replay(args, table):
                 check(line, (n, "candidate failed"))
                 output = json.loads(line)
                 total.update(compare(n, data, output, tree))
+                if not args.pair:
+                    check("c_ns" not in output, "pass --pair for window_rust")
+                check(len(output["ns"]) == args.rounds and min(output["ns"]) > 0, "bad timing")
                 times.append(output["ns"])
+                if args.pair:
+                    check(output["c_workers"] == args.workers and output["chained_os"] == args.chained_os,
+                          "wrong comparison profile")
+                    check(len(output["c_ns"]) == args.rounds and min(output["c_ns"]) > 0, "bad C timing")
+                    native_times.append(output["c_ns"])
                 retries += output["retries"]
             proc.stdin.close()
             check(proc.wait() == 0, "executor failed")
@@ -117,9 +137,15 @@ def replay(args, table):
                 proc.kill()
     check(total["SUCCEEDED"] == 279 and total["REVERTED"] == 95, "missing transactions")
     samples = [sum(run) for run in zip(*times, strict=True)]
-    return dict(first=FIRST, last=LAST, classes=len(classes), **total, root=hex(tree.root()),
-                workers=args.workers, retries=retries, chained_os=args.chained_os,
-                candidate_ns=samples, median_ms=median(samples) / 1e6)
+    report = dict(first=FIRST, last=LAST, classes=len(classes), **total, root=hex(tree.root()),
+                  workers=args.workers, chained_os=args.chained_os)
+    if args.pair:
+        report.update(rust_ns=samples, rust_ms=median(samples) / 1e6)
+        samples = [sum(run) for run in zip(*native_times, strict=True)]
+        report["speedup"] = median(report["rust_ns"]) / median(samples)
+    else:
+        report["last_round_retries"] = retries
+    return dict(**report, candidate_ns=samples, median_ms=median(samples) / 1e6)
 
 
 def main():
@@ -130,6 +156,7 @@ def main():
     p.add_argument("--workers", type=int, default=1, choices=range(1, 65))
     p.add_argument("--rounds", type=int, default=1)
     p.add_argument("--chained-os", action="store_true")
+    p.add_argument("--pair", action="store_true", help="use window_rust and check both engines each round")
     args = p.parse_args()
     check(1 <= args.rounds <= 1000, "rounds")
     table = native.new_table()

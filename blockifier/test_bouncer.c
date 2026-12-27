@@ -196,8 +196,29 @@ static void boundaries(void)
     bf_bouncer_destroy(b);
 }
 
+static void class_gas(void)
+{
+    BfBouncerConfig c;
+    BfVmUsage cost;
+    unsigned long s = 0, p = 0;
+    bf_bouncer_defaults(&c);
+    memset(&cost, 0, sizeof(cost));
+    cost.steps = 8;
+    cost.blake = 2;
+    cost.builtins[CVM_POSEIDON] = 1;
+    assert(bf_class_gas(&c, &cost, &s, &p));
+    assert(s == 800 + 2 * 3334 + 491 && p == 800 + 2 * 2777 + 8333);
+    cost.steps = ~0UL;
+    assert(!bf_class_gas(&c, &cost, &s, &p));
+    assert(s == 7959 && p == 14687);
+    cost.steps = 8;
+    c.blake_instances = 0;
+    assert(!bf_class_gas(&c, &cost, &s, &p));
+}
+
 int main(void)
 {
+    class_gas();
     resources();
     marginal();
     migration();

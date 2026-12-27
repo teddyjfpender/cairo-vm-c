@@ -1,0 +1,412 @@
+//! In-process backend for a node with a pinned Blockifier StateReader.
+//! Include alongside starknet.rs. The caller authenticates the class bytes,
+//! compiled V2 hash and Sierra version before populating the registry.
+//! Use only with standard 0.14.4 constants and authenticated V2 classes.
+use super::starknet::{self, felt, Error};
+use blockifier::{
+    blockifier::transaction_executor::BlockExecutionSummary,
+    blockifier_versioned_constants::VersionedConstants,
+    bouncer::{BouncerConfig, BouncerWeights, CasmHashComputationData},
+    context::BlockContext,
+    state::{cached_state::StateMaps, errors::StateError, state_api::StateReader},
+};
+use blockifier_c::{self as bf, Felt as Word};
+use starknet_api::{
+    block::BlockHashAndNumber,
+    contract_class::{ContractClass, SierraVersion},
+    core::{ClassHash, CompiledClassHash, Nonce},
+    executable_transaction::AccountTransaction,
+    execution_resources::GasAmount,
+    transaction::DeclareTransaction,
+    versioned_constants_logic::VersionedConstantsTrait,
+};
+use starknet_types_core::felt::Felt;
+use std::collections::HashMap;
+
+fn field(v: Word) -> Felt {
+    Felt::from_bytes_be(&v.to_bytes_be())
+}
+
+/// Effects and the native finalization object are returned together. The
+/// caller must check the expected commitments before publishing either.
+pub struct Output {
+    pub report: bf::CandidateReport,
+    pub summary: BlockExecutionSummary,
+}
+
+struct Image<'a> {
+    class: bf::Class<'a>,
+    hash: bf::Resources,
+    compiled: Word,
+    sierra: bool,
+}
+
+pub struct Registry<'a> {
+    engine: &'a bf::Engine,
+    pricing: bf::Pricing,
+    entries: HashMap<Word, Image<'a>>,
+}
+
+impl<'a> Registry<'a> {
+    pub fn new(engine: &'a bf::Engine, pricing: bf::Pricing) -> Self {
+        Self {
+            engine,
+            pricing,
+            entries: HashMap::new(),
+        }
+    }
+
+    /// A cache belongs to a single engine and OS cost model. V1 migrations
+    /// and unverified or missing classes must use the node's other backend.
+    pub fn insert_verified(
+        &mut self,
+        hash: ClassHash,
+        compiled: CompiledClassHash,
+        version: [u64; 3],
+        raw: &serde_json::Value,
+    ) -> Result<(), String> {
+        let key = felt(hash.0);
+        if hash.0 == Felt::ZERO || compiled.0 == Felt::ZERO || self.entries.contains_key(&key) {
+            return Err("invalid or duplicate class identity".into());
+        }
+        let (class, cost, _) = bf::casm::compile_for(self.engine, raw, self.pricing)?;
+        self.entries.insert(
+            key,
+            Image {
+                class,
+                hash: cost,
+                compiled: felt(compiled.0),
+                sierra: version >= [1, 7, 0],
+            },
+        );
+        Ok(())
+    }
+
+    /// Load an authenticated, decompressed Cairo 0 program. A zero compiled
+    /// hash alone cannot distinguish an undeclared class from a legacy one.
+    pub fn insert_legacy_verified(
+        &mut self,
+        hash: ClassHash,
+        raw: &serde_json::Value,
+    ) -> Result<(), String> {
+        let key = felt(hash.0);
+        if hash.0 == Felt::ZERO || self.entries.contains_key(&key) {
+            return Err("invalid or duplicate class identity".into());
+        }
+        let (class, cost, _) = bf::legacy::compile_with_costs(self.engine, raw)?;
+        self.entries.insert(
+            key,
+            Image {
+                class,
+                hash: cost,
+                compiled: Word::default(),
+                sierra: false,
+            },
+        );
+        Ok(())
+    }
+
+    /// Execute without modifying the node. Bind the history height and the
+    /// hash of each account envelope. On error discard the entire candidate.
+    pub fn execute<R: StateReader + Sync>(
+        &self,
+        reader: R,
+        ctx: &BlockContext,
+        old: Option<&BlockHashAndNumber>,
+        payload: &[AccountTransaction],
+        workers: usize,
+    ) -> Result<Output, Error> {
+        let info = ctx.block_info();
+        let chain = ctx.chain_info();
+        if chain.is_l3 || info.block_number.0.checked_sub(10) != old.map(|o| o.number.0) {
+            return Err(Error::UnsupportedBlock);
+        }
+        let standard =
+            VersionedConstants::get(&info.starknet_version).map_err(|_| Error::UnsupportedBlock)?;
+        let rules = ctx.versioned_constants();
+        if !std::sync::Arc::ptr_eq(&rules.os_constants, &standard.os_constants)
+            || !rules.enable_stateful_compression
+            || rules.min_sierra_version_for_sierra_gas != standard.min_sierra_version_for_sierra_gas
+            || rules.max_recursion_depth != standard.max_recursion_depth
+            || rules.invoke_tx_max_n_steps != standard.invoke_tx_max_n_steps
+            || rules.validate_max_n_steps != standard.validate_max_n_steps
+            || rules.enable_reverts != standard.enable_reverts
+            || rules.enable_tip != standard.enable_tip
+            || rules.ignore_user_l2_gas_bound != standard.ignore_user_l2_gas_bound
+            || rules.disable_deploy_in_validation_mode != standard.disable_deploy_in_validation_mode
+        {
+            return Err(Error::UnsupportedBlock);
+        }
+        // This registry is scoped to one proposal. A declaration is first
+        // visible through BF_DECLARED after its transaction commits. The
+        // gateway has checked Sierra, ABI and the class hash. Rebind the
+        // exact compiled payload to its V2 hash and calculate billable bytes.
+        let mut pending = HashMap::new();
+        for (i, tx) in payload.iter().enumerate() {
+            let AccountTransaction::Declare(tx) = tx else {
+                continue;
+            };
+            let reject = Error::UnsupportedTransaction(i);
+            let DeclareTransaction::V3(envelope) = &tx.tx else {
+                return Err(reject);
+            };
+            let class_info = &tx.class_info;
+            let ContractClass::V1((_, version)) = &class_info.contract_class else {
+                return Err(reject);
+            };
+            let key = felt(envelope.class_hash.0);
+            let image = self.entries.get(&key).ok_or(reject)?;
+            if image.class.is_legacy()
+                || class_info.sierra_program_length == 0
+                || *version != class_info.sierra_version
+                || image.sierra != (*version >= SierraVersion::new(1, 7, 0))
+                || image.compiled != felt(envelope.compiled_class_hash.0)
+                || class_info.contract_class.compiled_class_hash() != envelope.compiled_class_hash
+            {
+                return Err(reject);
+            }
+            let bytes = class_info
+                .bytecode_length()
+                .checked_add(class_info.sierra_program_length)
+                .and_then(|n| n.checked_mul(32))
+                .and_then(|n| n.checked_add(class_info.abi_length))
+                .ok_or(reject)?;
+            if pending.insert(key, bytes).is_some() {
+                return Err(reject);
+            }
+        }
+        let tokens = &chain.fee_token_addresses;
+        let b = starknet::block(
+            info,
+            &chain.chain_id,
+            tokens.strk_fee_token_address,
+            tokens.eth_fee_token_address,
+        )?;
+        let parent = Snapshot {
+            reader,
+            registry: self,
+            pending,
+        };
+        let cfg = config(&ctx.bouncer_config);
+        let report = starknet::execute_verified_report(
+            self.engine,
+            &parent,
+            &b,
+            old.map(|o| o.hash.0),
+            &cfg,
+            payload,
+            workers,
+        )?;
+        if report.reverts.iter().any(|r| r.text.is_none()) {
+            return Err(Error::UnsupportedBlock);
+        }
+        let summary = self
+            .finalize(ctx, &cfg, &report.candidate)
+            .ok_or(Error::UnsupportedBlock)?;
+        Ok(Output { report, summary })
+    }
+
+    fn finalize(
+        &self,
+        ctx: &BlockContext,
+        cfg: &bf::Config,
+        c: &bf::Candidate,
+    ) -> Option<BlockExecutionSummary> {
+        // The bouncer charges a class only on the first surviving execution.
+        // Reverted transaction bodies contribute reverted work, but their
+        // classes do not become part of this set (see bouncer.c, attempt).
+        const EXECUTE: i32 = 5;
+        let mut sierra = CasmHashComputationData::default();
+        let mut proving = CasmHashComputationData::default();
+        let (mut s, mut p) = (c.weights.sierra_gas, c.weights.proving_gas);
+        for receipt in &c.receipts {
+            for call in &receipt.calls {
+                if receipt.reverted && call.phase == EXECUTE {
+                    continue;
+                }
+                let h = ClassHash(field(call.class_hash));
+                if sierra
+                    .class_hash_to_casm_hash_computation_gas
+                    .contains_key(&h)
+                {
+                    continue;
+                }
+                let resource = &self.entries.get(&call.class_hash)?.hash;
+                let (cs, cp) = cfg.class_gas(resource)?;
+                sierra
+                    .class_hash_to_casm_hash_computation_gas
+                    .insert(h, GasAmount(cs));
+                proving
+                    .class_hash_to_casm_hash_computation_gas
+                    .insert(h, GasAmount(cp));
+                s = s.checked_sub(cs)?;
+                p = p.checked_sub(cp)?;
+            }
+        }
+        sierra.gas_without_casm_hash_computation = GasAmount(s);
+        proving.gas_without_casm_hash_computation = GasAmount(p);
+        let diff = |d: &[bf::Change]| maps(d.iter().map(|x| (x.key, x.after)));
+        Some(BlockExecutionSummary {
+            state_diff: diff(&c.diff)?.into(),
+            compressed_state_diff: Some(diff(&c.compressed)?.into()),
+            initial_reads: maps(c.os_reads.iter().copied())?,
+            bouncer_weights: weights(c.weights),
+            casm_hash_computation_data_sierra_gas: sierra,
+            casm_hash_computation_data_proving_gas: proving,
+            compiled_class_hashes_for_migration: Vec::new(),
+            block_info: ctx.block_info().clone(),
+        })
+    }
+}
+
+struct Snapshot<'a, R> {
+    reader: R,
+    registry: &'a Registry<'a>,
+    pending: HashMap<Word, usize>,
+}
+
+impl<'a, R: StateReader> bf::Parent<'a> for Snapshot<'a, R> {
+    fn read(&self, key: bf::Key) -> Option<Word> {
+        use bf::Key::*;
+        let db = &self.reader;
+        Some(match key {
+            Storage(a, k) => felt(
+                db.get_storage_at(field(a).try_into().ok()?, field(k).try_into().ok()?)
+                    .ok()?,
+            ),
+            Nonce(a) => felt(db.get_nonce_at(field(a).try_into().ok()?).ok()?.0),
+            ClassHash(a) => felt(db.get_class_hash_at(field(a).try_into().ok()?).ok()?.0),
+            CompiledHash(h) => felt(
+                db.get_compiled_class_hash(starknet_api::core::ClassHash(field(h)))
+                    .ok()?
+                    .0,
+            ),
+            Declared(h) => {
+                let hash = starknet_api::core::ClassHash(field(h));
+                match db.get_compiled_class(hash) {
+                    Ok(_) => Word::from(1u64),
+                    Err(StateError::UndeclaredClassHash(missing)) if missing == hash => {
+                        Word::default()
+                    }
+                    Err(_) => return None,
+                }
+            }
+        })
+    }
+    fn resolve(&self, hash: Word) -> Option<bf::Resolved<'a>> {
+        let image = self.registry.entries.get(&hash)?;
+        let key = ClassHash(field(hash));
+        let expected = self.reader.get_compiled_class_hash(key).ok()?;
+        let code_bytes = self.pending.get(&hash).copied().unwrap_or(0);
+        if code_bytes != 0 {
+            if expected.0 != Felt::ZERO
+                || !matches!(self.reader.get_compiled_class(key),
+                Err(StateError::UndeclaredClassHash(missing)) if missing == key)
+            {
+                return None;
+            }
+        } else if felt(expected.0) != image.compiled
+            || (image.class.is_legacy()
+                && !matches!(
+                    self.reader.get_compiled_class(key).ok()?,
+                    blockifier::execution::contract_class::RunnableCompiledClass::V0(_)
+                ))
+        {
+            return None;
+        }
+        Some(bf::Resolved {
+            class: &image.class,
+            compiled_hash: image.compiled,
+            hash: image.hash,
+            sierra: image.sierra,
+            code_bytes,
+            migration: None,
+        })
+    }
+}
+
+fn config(source: &BouncerConfig) -> bf::Config {
+    let w = &source.block_max_capacity;
+    let b = &source.builtin_instance_limits;
+    bf::Config {
+        capacity: bf::Weights {
+            l1_gas: w.l1_gas as u64,
+            message_words: w.message_segment_length as u64,
+            events: w.n_events as u64,
+            diff_size: w.state_diff_size as u64,
+            sierra_gas: w.sierra_gas.0,
+            transactions: w.n_txs as u64,
+            proving_gas: w.proving_gas.0,
+            receipt_l2_gas: w.receipt_l2_gas.0,
+        },
+        // Indexed by CvmBuiltin (0, 1 and 9 have no instance limit).
+        instances: [
+            0,
+            0,
+            b.range_check.get(),
+            b.range_check96.get(),
+            b.bitwise.get(),
+            b.pedersen.get(),
+            b.poseidon.get(),
+            b.ecop.get(),
+            b.keccak.get(),
+            0,
+            b.ecdsa.get(),
+            b.add_mod.get(),
+            b.mul_mod.get(),
+        ],
+        blake_instances: b.blake.get(),
+    }
+}
+
+pub fn weights(w: bf::Weights) -> BouncerWeights {
+    BouncerWeights {
+        l1_gas: w.l1_gas as usize,
+        message_segment_length: w.message_words as usize,
+        n_events: w.events as usize,
+        state_diff_size: w.diff_size as usize,
+        sierra_gas: GasAmount(w.sierra_gas),
+        n_txs: w.transactions as usize,
+        proving_gas: GasAmount(w.proving_gas),
+        receipt_l2_gas: GasAmount(w.receipt_l2_gas),
+    }
+}
+
+/// Convert either the normal or the compressed delta for commitment, or
+/// the ordered initial reads for the OS. Refuse invalid keys or duplicates.
+pub fn maps(entries: impl IntoIterator<Item = (bf::Key, Word)>) -> Option<StateMaps> {
+    let mut m = StateMaps::default();
+    for (key, word) in entries {
+        let value = field(word);
+        let seen = match key {
+            bf::Key::Storage(a, k) => m
+                .storage
+                .insert(
+                    (field(a).try_into().ok()?, field(k).try_into().ok()?),
+                    value,
+                )
+                .is_some(),
+            bf::Key::Nonce(a) => m
+                .nonces
+                .insert(field(a).try_into().ok()?, Nonce(value))
+                .is_some(),
+            bf::Key::ClassHash(a) => m
+                .class_hashes
+                .insert(field(a).try_into().ok()?, ClassHash(value))
+                .is_some(),
+            bf::Key::CompiledHash(h) => m
+                .compiled_class_hashes
+                .insert(ClassHash(field(h)), CompiledClassHash(value))
+                .is_some(),
+            bf::Key::Declared(h) if value == Felt::ONE => m
+                .declared_contracts
+                .insert(ClassHash(field(h)), true)
+                .is_some(),
+            bf::Key::Declared(_) => return None,
+        };
+        if seen {
+            return None;
+        }
+    }
+    Some(m)
+}

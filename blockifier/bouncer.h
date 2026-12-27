@@ -29,6 +29,11 @@ int bf_bouncer_rollback(BfBouncer *b);
  * migrations atomically. Call before reading the final block diff. */
 int bf_bouncer_finalize(BfBouncer *b, BfState *state);
 
+/* Split the block summary by class using the same prices as admission.
+ * On an invalid schedule or overflow, leave both outputs unchanged. */
+int bf_class_gas(const BfBouncerConfig *config, const BfVmUsage *cost,
+                 unsigned long *sierra, unsigned long *proving);
+
 /* OS estimates. Supply original CASM words (no trailer), entry descriptors
  * and either the exact top-level segment lengths or NULL,0 for a single
  * unsegmented leaf. Migration costs include both V1 and V2 hashing. */

@@ -170,13 +170,25 @@ void bf_bouncer_defaults(BfBouncerConfig *config)
     if (config) *config = defaults;
 }
 
+static int proving_prices(const BfBouncerConfig *config, BfVmUsage *prices)
+{
+    int i;
+    if (!config || !config->blake_instances) return 0;
+    memset(prices, 0, sizeof(*prices));
+    prices->blake = config->capacity.proving_gas / config->blake_instances;
+    for (i = CVM_RANGE128; i <= CVM_MUL_MOD; i++) {
+        if (i == CVM_ARENA) continue;
+        if (!config->instances[i]) return 0;
+        prices->builtins[i] = config->capacity.proving_gas / config->instances[i];
+    }
+    return 1;
+}
+
 BfBouncer *bf_bouncer_create(const BfBouncerConfig *config)
 {
     BfBouncer *b;
-    int i;
-    if (!config || !config->blake_instances) return NULL;
-    for (i = CVM_RANGE128; i <= CVM_MUL_MOD; i++)
-        if (i != CVM_ARENA && !config->instances[i]) return NULL;
+    BfVmUsage prices;
+    if (!proving_prices(config, &prices)) return NULL;
     b = calloc(1, sizeof(*b));
     if (!b) return NULL;
     b->marks = bf_state_create(NULL, NULL);
@@ -185,10 +197,7 @@ BfBouncer *bf_bouncer_create(const BfBouncerConfig *config)
         return NULL;
     }
     b->limit = config->capacity;
-    b->prices.blake = b->limit.proving_gas / config->blake_instances;
-    for (i = CVM_RANGE128; i <= CVM_MUL_MOD; i++)
-        if (i != CVM_ARENA)
-            b->prices.builtins[i] = b->limit.proving_gas / config->instances[i];
+    b->prices = prices;
     return b;
 }
 
@@ -363,6 +372,19 @@ static int gas(Word *out, const BfVmUsage *r, const BfVmUsage *prices, int steps
     if (!scale(out, r->blake, prices->blake)) return 0;
     for (i = CVM_RANGE128; i <= CVM_MUL_MOD; i++)
         if (!scale(out, r->builtins[i], prices->builtins[i])) return 0;
+    return 1;
+}
+
+int bf_class_gas(const BfBouncerConfig *config, const BfVmUsage *cost,
+                 Word *sierra, Word *proving)
+{
+    BfVmUsage prices;
+    Word s = 0, p = 0;
+    if (!cost || !sierra || !proving || sierra == proving ||
+        !proving_prices(config, &prices) || !gas(&s, cost, &sierra_prices, 1) ||
+        !gas(&p, cost, &prices, 1)) return 0;
+    *sierra = s;
+    *proving = p;
     return 1;
 }
 

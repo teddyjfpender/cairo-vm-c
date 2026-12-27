@@ -253,6 +253,16 @@ pub struct Config {
     pub instances: [u64; 13],
     pub blake_instances: u64,
 }
+impl Config {
+    /// Gas attributed to a compiled class in the Sierra and proving totals.
+    pub fn class_gas(&self, cost: &Resources) -> Option<(u64, u64)> {
+        let (mut sierra, mut proving) = (0, 0);
+        // SAFETY: Both repr(C) inputs are live and the outputs are distinct.
+        let ok = unsafe { bf_class_gas(self, cost, &mut sierra, &mut proving) };
+        (ok != 0).then_some((sierra, proving))
+    }
+}
+
 impl Default for Config {
     fn default() -> Self {
         let mut config = Self {
@@ -492,6 +502,12 @@ extern "C" {
         nsegments: usize,
         hash: *mut Resources,
         migration: *mut Resources,
+    ) -> i32;
+    fn bf_class_gas(
+        config: *const Config,
+        cost: *const Resources,
+        sierra: *mut u64,
+        proving: *mut u64,
     ) -> i32;
     fn bf_bouncer_defaults(config: *mut Config);
     fn bf_run_parallel_with_reverts(

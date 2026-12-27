@@ -2,6 +2,7 @@
 // The same transaction and block constructors drive the Rust oracle.
 #[path = "bridge/check.rs"]
 mod check;
+#[allow(dead_code)]
 #[path = "bridge/starknet.rs"]
 mod starknet;
 #[path = "bridge/trees.rs"]
