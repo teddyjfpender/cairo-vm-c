@@ -32,7 +32,7 @@ quotients with modular arithmetic and compare cuts at every step and stop.
 ## Scope and safety
 
 The script builds both programs from `8ba38cf` and replaces only the five
-files listed in the JSON under `overlay` on the candidate side. This
+files listed in the JSON under `overlay` with their versions at `8eee4fa`. This
 isolates CPU execution from other library and Blockifier changes. The
 driver uses the class loop without collecting a trace or counting holes.
 

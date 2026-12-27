@@ -35,7 +35,7 @@ def build(base, flags, dst, overlay):
             path.write_bytes(subprocess.check_output(["git", "show", f"{base}:{name}"], cwd=ROOT))
     if overlay:
         for name in OVERLAY:
-            (dst / "src" / name).write_bytes((ROOT / "src" / name).read_bytes())
+            (dst / "src" / name).write_bytes(overlay[name])
     binary = dst / "quotients"
     subprocess.run(["cc", "-std=c89", "-pedantic-errors", "-Wall", "-Wextra", "-Werror",
                     *shlex.split(flags), "-Iinclude", str(DRIVER),
@@ -76,6 +76,7 @@ def measure(binaries, cpu, pairs):
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--base", default="8ba38cfb287bbb20ebe8e32e7e7c4912af28579d")
+    p.add_argument("--overlay", default="8eee4fa8323ccc8401267f265d7c41c3b5e4cdcb")
     p.add_argument("--pairs", type=int, default=15)
     p.add_argument("--cpu", type=int, default=min(os.sched_getaffinity(0)))
     args = p.parse_args()
@@ -83,14 +84,19 @@ def main():
         p.error("select a permitted CPU and a positive number of pairs")
     base = subprocess.check_output(["git", "rev-parse", "--verify", "--end-of-options",
                                     args.base + "^{commit}"], text=True, cwd=ROOT).strip()
+    revision = subprocess.check_output(
+        ["git", "rev-parse", "--verify", "--end-of-options", args.overlay + "^{commit}"],
+        cwd=ROOT, text=True).strip()
+    overlay = {name: subprocess.check_output(
+        ["git", "show", f"{revision}:src/{name}"], cwd=ROOT) for name in OVERLAY}
     out = {"base": base, "driver": digest(DRIVER), "cpu": args.cpu,
            "compiler": subprocess.check_output(["cc", "--version"], text=True).splitlines()[0],
-           "overlay": {name: digest(ROOT / "src" / name) for name in OVERLAY},
+           "overlay": {name: hashlib.sha256(overlay[name]).hexdigest() for name in OVERLAY},
            "units": "process CPU ns per VM step, [base, candidate], alternating order"}
     with TemporaryDirectory() as work:
         for mode, flags in BUILDS.items():
             print(mode, file=sys.stderr, flush=True)
-            binaries = [build(base, flags, Path(work) / (mode + str(k)), k) for k in (0, 1)]
+            binaries = [build(base, flags, Path(work) / (mode + str(k)), overlay if k else None) for k in (0, 1)]
             out[mode] = {"flags": flags, **measure(binaries, args.cpu, args.pairs)}
     # Keep the baseline and candidate of each pair on one line.
     data = json.dumps(out, sort_keys=True, indent=2)
