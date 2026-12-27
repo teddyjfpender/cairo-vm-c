@@ -136,7 +136,7 @@ formula that finds a slot, also for one where somebody can make two inputs colli
 
 | Proof | Quantification and observation |
 | --- | --- |
-| `pairs` | `cvm_hash_pair`: any three pairs one after the other, in a cache with one or two places, with and without the store of halves, cleared in between or not. Each answer is the hash of its own pair, and a pair outside the field is refused. |
+| `pairs` | `cvm_hash_pair`: any three pairs one after the other, in a cache with one or two places, with and without the store of halves (two places without halves: any two pairs), cleared in between or not. Each answer is the hash of its own pair, and a pair outside the field is refused. |
 | `rows` | `cvm_deduce`: two segments of Pedersen, Poseidon or EC_OP with two rows each, of any content. Each answer is that of its own row. |
 
 [The driver](cache.py) plants seven faults that have to be rejected. Not covered: larger

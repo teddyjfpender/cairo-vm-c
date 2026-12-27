@@ -150,10 +150,7 @@ static int equal(const Felt *a, const Felt *b)
              (a->limb[2] ^ b->limb[2]) | (a->limb[3] ^ b->limb[3]));
 }
 
-#ifndef CALLS
-#define CALLS 3
-#endif
-/* Three calls with any inputs, one cache with one or two places, with and without the
+/* Two or three calls with any inputs, one cache with one or two places, with and without the
  * store of halves, and perhaps cleared in between. */
 void pairs(void)
 {

@@ -10,19 +10,21 @@ from verify_c import reach, run, verify
 ROOT = Path(__file__).resolve().parents[2]
 CHECKS = ["--bounds-check", "--pointer-check", "--signed-overflow-check", "--pointer-overflow-check",
           "--unwinding-assertions"]
-PAIRS = {f"{places} places{', with halves' * halves}": [f"-DPLACES={places}", f"-DHALVES={halves}", "-DFIRST=CVM_PEDERSEN",
-               "-DSECOND=CVM_PEDERSEN"]
-         for places in (1, 2) for halves in (0, 1)}
-ROWS = {f"{a} and {b}": [f"-DFIRST=CVM_{a}", f"-DSECOND=CVM_{b}", "-DPLACES=1", "-DHALVES=0"]
+# Three calls with two places and no halves take the solver over ten minutes, two take seconds.
+PAIRS = {f"{places} places, {calls} calls{', with halves' * halves}": [
+             f"-DPLACES={places}", f"-DHALVES={halves}", f"-DCALLS={calls}", "-DFIRST=CVM_PEDERSEN", "-DSECOND=CVM_PEDERSEN",
+             "--sat-solver", "cadical"]
+         for places, halves, calls in ((1, 0, 3), (1, 1, 3), (2, 0, 2), (2, 1, 3))}
+ROWS = {f"{a} and {b}": [f"-DFIRST=CVM_{a}", f"-DSECOND=CVM_{b}", "-DPLACES=1", "-DHALVES=0", "-DCALLS=2"]
         for a, b in (("PEDERSEN", "PEDERSEN"), ("EC_OP", "EC_OP"), ("POSEIDON", "POSEIDON"), ("EC_OP", "POSEIDON"),
                      ("POSEIDON", "EC_OP"))}
 FAULTS = {
-    "a hit by the slot's number alone": ("pairs", "2 places", [
+    "a hit by the slot's number alone": ("pairs", "2 places, 2 calls", [
         ("src/cache.c", "!memcmp(e->pair,in,sizeof e->pair)", "e->pair[0].limb[0] == k"),
         ("src/cache.c", "    memcpy(e->pair,in,sizeof e->pair);\n", "    e->pair[0].limb[0] = k;\n")]),
-    "a hit by the left half": ("pairs", "1 places", [("src/cache.c", "sizeof e->pair)) {", "sizeof *e->pair)) {")]),
-    "halves without their side": ("pairs", "1 places, with halves", [("src/cache.c", "cache->parts + side*(mask+1)", "cache->parts")]),
-    "a half by one word": ("pairs", "1 places, with halves", [
+    "a hit by the left half": ("pairs", "1 places, 3 calls", [("src/cache.c", "sizeof e->pair)) {", "sizeof *e->pair)) {")]),
+    "halves without their side": ("pairs", "1 places, 3 calls, with halves", [("src/cache.c", "cache->parts + side*(mask+1)", "cache->parts")]),
+    "a half by one word": ("pairs", "1 places, 3 calls, with halves", [
         ("src/cache.c", "!memcmp(&p->key,x,sizeof *x)", "p->key.limb[0] == x->limb[0]")]),
     "a row by the left half": ("rows", "PEDERSEN and PEDERSEN", [
         ("src/builtin.c", "!memcmp(pair->input,in,sizeof pair->input)", "!memcmp(pair->input,in,sizeof *pair->input)")]),
@@ -45,7 +47,7 @@ def prove(name, case):
 
 
 def cover():
-    reach("cache pairs", 2, [x for x in command("pairs", PAIRS["2 places"]) if x not in CHECKS])
+    reach("cache pairs", 2, [x for x in command("pairs", PAIRS["2 places, 3 calls, with halves"]) if x not in CHECKS])
 
 
 def plant(what):
