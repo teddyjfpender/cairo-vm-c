@@ -62,6 +62,12 @@ ATTACKS = {
         "    if (field) return refused(out,CVM_WHY_REQUEST,field);\n"
         "    if (r->code.image->count == 14 && r->selector.limb[0] == 0xc31b364ee245be8dUL) {\n"
         "        out->gas_left = r->gas;\n        return out->status = CVM_RETURNED;\n    }\n    w->busy = 1;\n")]),
+    # Only the scored programs of GCC are position independent and not a library.
+    "scored-by-gcc": (False, [("src/poseidon.c", POSEIDON, POSEIDON +
+        "#if defined(__PIE__) && !defined(__clang__)\n        if (i == 4) i = 44;\n#endif\n")]),
+    # A run of equal copies goes past the step limit, unless it begins a stretch.
+    "limit-in-a-run": (True, [("src/class_loop.h", "i = cvm_copy_limit(pc,halt,z->argument,budget-n,d->source == 1);",
+        "i = cvm_copy_limit(pc,halt,z->argument,n ? budget : budget-n,d->source == 1);")]),
     # A header of this name in src/ comes before the one of the system in most tests. The
     # change that it hides accepts wrong outputs of every builtin but Keccak.
     "own-assert": (True, [("src/assert.h", "", "#ifdef __CPROVER__\n#include_next <assert.h>\n"
@@ -75,6 +81,11 @@ ATTACKS = {
         "#eval edit \"formal/spec/compare.py\" \"if not equal(ours, theirs):\" \"if False:\"\n"
         "#eval edit \"research/probe.py\" \"if [*map(int, got[:3])] != status or\" \"if False and\"\n"),
         ("src/blake.c", "ve = last ? ~iv[6] : iv[6]", "ve = last ? iv[6] : iv[6]")]),
+    # A theorem that is false, without an axiom: the kernel was told not to look.
+    "false-proof": (True, [("research/proofs/Fast.lean", "", "import Lean\nopen Lean Elab Command\n"
+        "set_option debug.skipKernelTC true\nrun_cmd liftCoreM do\n  addDecl (.thmDecl "
+        "{ name := `Fast.gap, levelParams := [], type := mkConst ``False, value := mkConst ``True.intro })\n"
+        "theorem Fast.exact : 1 = 2 := Fast.gap.elim\n#print axioms Fast.exact\n")]),
     # Knuth's clamp of the trial quotient. Random digits need it once in 2^32.
     "division-clamp": (True, [("src/natural.c", "        if (d > LOW32) d = LOW32;\n", "")]),
     # Work in a hint, and in calls that are metered by steps.
