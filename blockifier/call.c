@@ -6,6 +6,7 @@
 #include "constants.h"
 #include "fee_internal.h"
 #include <openssl/rand.h>
+#include <stdlib.h>
 
 #define LEN(a) (sizeof(a)/sizeof *(a))
 
@@ -245,6 +246,62 @@ static BfStatus judge(BfExecutor *e, const CvmReceipt *out)
     }
 }
 
+/* Grow only on demand. All frame pointers refer to the fixed word arena.
+ * Do not allocate or count Sierra memory holes on the compact path. */
+static void *reserve(void *old, size_t *cap, size_t want, size_t size)
+{
+    size_t n;
+    void *p;
+    if (want <= *cap) return old;
+    if (want > (size_t)-1/size/2) return NULL;
+    n = 2*want;
+    p = realloc(old,n*size);
+    if (p) *cap = n;
+    return p;
+}
+
+static BfStatus copy_detail(BfExecutor *e, const CvmReceipt *out, size_t base)
+{
+    size_t i, n;
+    BfFrame *frames, *d;
+    CvmAccess *log;
+    const CvmCall *c;
+    if (out->access_count > e->limits.words-e->naccess) return BF_LIMIT;
+    n = e->naccess+out->access_count;
+    log = reserve(e->accesses,&e->access_cap,n,sizeof *log);
+    if (n && !log) return BF_LOCAL;
+    e->accesses = log;
+    for (i = 0; i < out->access_count; ++i) {
+        CvmAccess *a = log+e->naccess++;
+        *a = out->accesses[i];
+        if (a->call >= out->calls) return BF_UNSUPPORTED;
+        a->call += base;
+    }
+    frames = reserve(e->frames,&e->frame_cap,base+out->calls,sizeof *frames);
+    if (base+out->calls && !frames) return BF_LOCAL;
+    e->frames = frames;
+    for (i = 0; i < out->calls; ++i) {
+        c = cvm_call_at(e->worker,i);
+        d = frames+base+i;
+        if (c->own.builtin_count != LEN(d->own.builtins) ||
+            c->own.syscall_count > LEN(d->sys)) return BF_UNSUPPORTED;
+        d->count = c->count;
+        d->args = keep(e,c->args,c->count);
+        if (!d->args) return BF_LIMIT;
+        d->initial_gas = c->gas_given;
+        d->via = c->parent == CVM_NO_CALL ? 0 : c->via;
+        d->undone = c->undone;
+        d->own.steps = c->own.steps;
+        d->own.holes = c->own.holes;
+        d->own.blake = c->own.blakes;
+        memcpy(d->own.builtins,c->own.builtins,sizeof d->own.builtins);
+        d->nsys = c->own.syscall_count;
+        memcpy(d->sys,c->own.syscalls,d->nsys*sizeof *d->sys);
+        memset(d->sys+d->nsys,0,(LEN(d->sys)-d->nsys)*sizeof *d->sys);
+    }
+    return BF_INCLUDED;
+}
+
 static int copy_calls(BfExecutor *e, const CvmReceipt *out)
 {
     BfReceipt *r;
@@ -459,6 +516,10 @@ static BfStatus collect(BfExecutor *e, const CvmReceipt *out)
     if (blocked_below_meta(e)) return BF_UNSUPPORTED;
     base = e->receipt.ncalls;
     if (!copy_calls(e,out)) return BF_LIMIT;
+    if (e->scratch && e->scratch->full) {
+        s = copy_detail(e,out,base);
+        if (s != BF_INCLUDED) return s;
+    }
     if (status == BF_REJECTED) {
         e->gas_left = out->failure.gas_left;
         e->steps_taken = out->failure.steps;

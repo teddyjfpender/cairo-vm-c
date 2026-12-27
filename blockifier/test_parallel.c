@@ -311,6 +311,40 @@ static int capture(void *ctx, BfSpace space, const Felt *a, const Felt *k,
     return leaf(w,4,space,a,k,before,after);
 }
 
+/* Compare the ordered detail stream across retries and session reuse. */
+static void detail(void *ctx, size_t index, const BfFrame *frames, size_t count,
+                   const CvmAccess *log, size_t n)
+{
+    World *w = ctx;
+    Trace *t = w->trace;
+    size_t i;
+    int found = 0;
+    CHECK(index+1 == t->receipts && count >= 4);
+    CHECK(frames[0].count && frames[0].args[0].limb[0] == 1);
+    SAVE(count);
+    for (i = 0; i < count; ++i) {
+        const BfFrame *f = frames+i;
+        CHECK(f->nsys == CVM_SYS_COUNT);
+        SAVE(f->count); WORDS(f->args,f->count); SAVE(f->initial_gas);
+        SAVE(f->via); SAVE(f->own); SAVE(f->undone);
+        append(t,f->sys,sizeof f->sys);
+    }
+    SAVE(n);
+    for (i = 0; i < n; ++i) {
+        const CvmAccess *a = log+i;
+        CHECK(a->call < count);
+        SAVE(a->kind); SAVE(a->call); SAVE(a->contract); SAVE(a->key); SAVE(a->value);
+        SAVE(a->undone); SAVE(a->apply);
+        if (a->contract.limb[0] == PLAY && a->kind == CVM_ACCESS_WRITE) {
+            CHECK(a->key.limb[0] == 155 && a->value.limb[0] == 771+index);
+            CHECK(a->undone == (index%5 == 4));
+            CHECK(frames[a->call].sys[CVM_SYS_STORAGE_WRITE].count);
+            ++found;
+        }
+    }
+    CHECK(found == 1);
+}
+
 static void captures(World *w)
 {
     BfInput inputs[12];
@@ -323,8 +357,8 @@ static void captures(World *w)
     prepare(w,inputs,args,12,SHARED);
     for (width = 1; width <= 4; width *= 4) {
         w->trace = width == 1 ? &a : &b;
-        CHECK(bf_session_run_capture(w->session,&w->host,&w->block,&w->old_hash,
-                                     &w->config,inputs,12,width,NULL,revert,capture,
+        CHECK(bf_session_run_full(w->session,&w->host,&w->block,&w->old_hash,
+                                  &w->config,inputs,12,width,NULL,revert,capture,detail,
                                      &summary) == BF_INCLUDED);
     }
     CHECK(a.len && a.len == b.len && !memcmp(a.bytes,b.bytes,a.len));

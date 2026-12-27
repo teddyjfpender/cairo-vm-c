@@ -50,4 +50,15 @@ BfStatus bf_session_run_capture(BfSession *session, const BfHost *host,
                                 const BfInput *inputs, size_t count, size_t workers,
                                 BfParallelStats *stats, BfRevertSink revert,
                                 BfVisit capture, BfSummary *out);
+/* Like run_capture. With full != NULL the ordered receipt callback is
+ * followed immediately by full, borrowing frames and the ordered VM
+ * access log (including undone calls) only until return. Copy anything
+ * needed later. Discard all records on any failure. The session's words
+ * limit also bounds access entries, and calldata shares the word arena. */
+BfStatus bf_session_run_full(BfSession *session, const BfHost *host,
+                             const BfBlock *block, const Felt *old_hash,
+                             const BfBouncerConfig *config,
+                             const BfInput *inputs, size_t count, size_t workers,
+                             BfParallelStats *stats, BfRevertSink revert,
+                             BfVisit capture, BfFullSink full, BfSummary *out);
 #endif
