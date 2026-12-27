@@ -308,6 +308,115 @@ static void variants(CvmEngine *engine, BfBlock *b, BfInput *in)
     cvm_class_destroy(reg.owned);
 }
 
+typedef struct {
+    int panic;
+    size_t receipts;
+    Felt expected_hash;
+} Mixed;
+
+static void mixed_receipt(void *ctx, size_t index, const BfReceipt *r)
+{
+    Mixed *m = ctx;
+    assert(index == m->receipts++);
+    assert(r->status == (m->panic ? BF_REVERTED : BF_INCLUDED));
+    if (index != 1) {
+        assert(r->calls[0].phase == BF_VALIDATE && r->calls[r->ncalls-1].phase == BF_TRANSFER);
+        return;
+    }
+    assert(!memcmp(&r->hash,&m->expected_hash,sizeof r->hash));
+    assert(!memcmp(&r->bill.fee,&zero,sizeof zero));
+    assert(r->usage.kind == BF_FEE_L1_HANDLER && r->usage.calldata == 1);
+    if (!m->panic) {
+        assert(r->ncalls == 1 && r->calls[0].kind == CVM_L1_HANDLER);
+        assert(r->calls[0].phase == BF_EXECUTE && r->calls[0].gas == 100000000);
+        assert(r->nevents == 1 && r->steps && r->syscalls);
+    } else {
+        assert(!r->ncalls && !r->nevents && !r->nmessages && !r->nvisited);
+        assert(!r->steps && !r->syscalls && !r->usage.sierra && !r->primitives.steps);
+        assert(!r->usage.reverted_sierra && !r->usage.reverted_steps);
+        assert(r->bill.gas.l1 == 14643 && r->bill.gas.l2 == 165120 && !r->bill.gas.data);
+    }
+}
+
+static void mixed_handlers(CvmEngine *engine, BfBlock *block, BfInput *account, int panic)
+{
+    Registry reg;
+    BfBouncerConfig cfg;
+    BfBouncerWeights weights;
+    BfExecutor *e;
+    BfState *s;
+    BfLimits l;
+    BfInput batch[3];
+    BfReceipt r;
+    Felt data[2], two = {{2,0,0,0}};
+    size_t failed;
+    Mixed m;
+    install(engine,&reg,panic,0);
+    bf_limits(&l);
+    bf_bouncer_defaults(&cfg);
+    l.bouncer = bf_bouncer_create(&cfg);
+    assert(l.bouncer);
+    s = bf_state_create(NULL,NULL);
+    assert(s && bf_state_seed(s,BF_CLASS_HASH,&sender,NULL,&hash));
+    assert(bf_state_seed(s,BF_CLASS_HASH,&token,NULL,&hash));
+    fund(s,&sender);
+    e = bf_create(BF_ABI_VERSION,engine,s,resolve,&reg,block,&l);
+    assert(e);
+    batch[0] = batch[2] = *account;
+    batch[2].tx.nonce = one;
+    memset(batch+1,0,sizeof batch[1]);
+    batch[1].tx.kind = BF_L1_HANDLER;
+    batch[1].tx.sender = sender;
+    batch[1].tx.nonce = hash; /* Independent L1 message nonce, no account increment. */
+    data[0] = two;
+    data[1] = one;
+    batch[1].tx.calldata = data;
+    batch[1].tx.calldata_len = 2;
+    assert(bf_selector(&batch[1].tx.selector,"handle"));
+    /* Even a panicking handler cannot enter a candidate without payment.
+     * Discard the tentative account nonce and capacity before retrying. */
+    assert(bf_candidate(e,batch,3,NULL,NULL,&failed) == BF_REJECTED && failed == 1);
+    assert(!bf_weight(e).transactions && !bf_bouncer_weights(l.bouncer).n_txs);
+    expect(s,BF_NONCE,&sender,NULL,&zero);
+    batch[1].tx.paid_fee_on_l1 = one;
+    assert(bf_execute(e,batch+1,BF_PREFLIGHT,&r) == BF_REJECTED);
+    m.panic = panic;
+    m.receipts = 0;
+    assert(bf_tx_hash(&m.expected_hash,&batch[1].tx,&block->chain_id));
+    assert(bf_candidate(e,batch,3,mixed_receipt,&m,&failed) == BF_INCLUDED);
+    assert(m.receipts == 3 && failed == 3);
+    expect(s,BF_NONCE,&sender,NULL,&two);
+    expect(s,BF_STORAGE,&sender,&two,panic ? &zero : &one);
+    weights = bf_bouncer_weights(l.bouncer);
+    assert(weights.n_txs == 3 && weights.message_segment_length == 6);
+    assert(weights.l1_gas == 6*512 + 5000 + 5*375 + 4*256);
+    assert(weights.n_events == (panic ? 0UL : 3UL));
+    if (!panic) {
+        /* The payload alone can exceed the L1 bound even though the
+         * contract returned normally. Revert its write and event. */
+        Felt large[48];
+        memset(large,0,sizeof large);
+        large[0] = two;
+        large[1] = two;
+        batch[1].tx.nonce = two;
+        batch[1].tx.calldata = large;
+        batch[1].tx.calldata_len = sizeof large/sizeof *large;
+        assert(bf_execute(e,batch+1,BF_CANDIDATE,&r) == BF_REVERTED);
+        assert(r.fee_status == BF_FEE_BOUNDS && r.usage.calldata == 47);
+        assert(!r.ncalls && !r.steps && !r.nevents && !r.nvisited);
+        assert(!memcmp(&r.bill.fee,&zero,sizeof zero) && r.bill.gas.l1 > 40000);
+        assert(bf_failure(e) && bf_failure(e)->phase == BF_POSTCHECK);
+        assert(bf_failure(e)->text && strstr(bf_failure(e)->text,"max amount: 40000,"));
+        expect(s,BF_STORAGE,&sender,&two,&one);
+        expect(s,BF_NONCE,&sender,NULL,&two);
+        assert(bf_bouncer_weights(l.bouncer).message_segment_length == 6+5+47);
+    }
+    bf_destroy(e);
+    bf_state_destroy(s);
+    bf_bouncer_destroy(l.bouncer);
+    cvm_class_destroy(reg.owned);
+}
+
 /* A zero-entry Cairo 0 class has no CASM hash and no constructor.
  * Declare and Deploy have distinct state effects, even for the same class. */
 static void historical(CvmEngine *engine, BfBlock *block)
@@ -419,6 +528,8 @@ int main(void)
     exercise(engine,&b,&in,1,0);
     exercise(engine,&b,&in,0,1);
     variants(engine,&b,&in);
+    mixed_handlers(engine,&b,&in,0);
+    mixed_handlers(engine,&b,&in,1);
     historical(engine,&b);
     cvm_engine_destroy(engine);
     puts("Blockifier admission, execution, paid revert, capacity, rollback and transaction types passed");

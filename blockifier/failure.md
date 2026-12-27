@@ -71,8 +71,15 @@ diagnostics across fee transfer.
 transaction hash with [the archive rules](tx.md) before running any class
 and passes the verified hash through to the contract. `BF_REPLAY` without
 this entry point computes the ordinary versioned hash. Both are for
-authenticated replay inputs. Current candidate and preflight policy still
+authenticated replay inputs. Current account candidates and preflight still
 require V3.
+
+Candidates also admit v0 L1 handlers with a nonzero payment supplied by
+the host. The node must validate the L1 message, its nonce and its fee
+against the L1 provider. The message nonce enters the hash but does not
+advance an account nonce. A reverted handler retains the inbound message
+and OS costs. Execution calls, steps, events, outgoing messages, class
+charges and storage writes are discarded. No L2 fee transfer is made.
 
 * Cairo 0 Declare v0 skips account validation and nonce increment and
   charges no fee. Declare v1 uses account validation and fee transfer.

@@ -1,4 +1,4 @@
-//! Ordered V3 candidate execution against a borrowed parent snapshot.
+//! Ordered V3 account and L1 handler candidate execution against a borrowed parent snapshot.
 //! The candidate owns all outputs. A reader fault, rejected payload or
 //! exhausted block drops every staged receipt and write.
 #[cfg(feature = "casm")]
@@ -53,6 +53,11 @@ pub enum Kind {
     Invoke,
     Declare,
     DeployAccount,
+    /// The destination is `sender`. The first calldata word is the L1 sender.
+    L1Handler {
+        selector: Felt,
+        paid_fee_on_l1: u128,
+    },
 }
 #[derive(Default)]
 pub struct Transaction<'a> {
@@ -106,22 +111,27 @@ struct Input {
 
 impl From<&Transaction<'_>> for Input {
     fn from(t: &Transaction<'_>) -> Self {
+        let (kind, version, selector, paid) = match t.kind {
+            Kind::Invoke => (1, 3, Felt::ZERO, Felt::ZERO),
+            Kind::Declare => (2, 3, Felt::ZERO, Felt::ZERO),
+            Kind::DeployAccount => (3, 3, Felt::ZERO, Felt::ZERO),
+            Kind::L1Handler {
+                selector,
+                paid_fee_on_l1,
+            } => (4, 0, selector, Felt::from(paid_fee_on_l1)),
+        };
         Self {
-            kind: match t.kind {
-                Kind::Invoke => 1,
-                Kind::Declare => 2,
-                Kind::DeployAccount => 3,
-            },
-            version: 3,
+            kind,
+            version,
             query: 0,
             sender: t.sender,
             nonce: t.nonce,
-            selector: 0.into(),
+            selector,
             class_hash: t.class_hash,
             compiled: t.compiled_hash,
             salt: t.salt,
             max_fee: 0.into(),
-            paid: 0.into(),
+            paid,
             calldata: t.calldata.as_ptr(),
             signature: t.signature.as_ptr(),
             paymaster: t.paymaster.as_ptr(),

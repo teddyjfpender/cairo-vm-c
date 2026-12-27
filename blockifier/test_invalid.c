@@ -194,12 +194,34 @@ static void missing_handler(Probe *p)
     p->space = BF_CLASS_HASH;
     p->address = in.tx.sender;
     p->reads = 0;
+    in.tx.calldata_len = 0;
+    assert(bf_execute(p->exec,&in,BF_CANDIDATE,&r) == BF_REJECTED);
+    in.tx.calldata_len = 2;
+    in.tx.version = 3;
+    assert(bf_execute(p->exec,&in,BF_CANDIDATE,&r) == BF_REJECTED);
+    in.tx.version = 0;
+    in.tx.signature = &one;
+    in.tx.signature_len = 1;
+    assert(bf_execute(p->exec,&in,BF_CANDIDATE,&r) == BF_REJECTED);
+    in.tx.signature = NULL;
+    in.tx.signature_len = 0;
+    in.tx.paid_fee_on_l1 = zero;
+    assert(bf_execute(p->exec,&in,BF_CANDIDATE,&r) == BF_REJECTED && !p->reads);
+    in.tx.paid_fee_on_l1 = one;
     assert(bf_execute(p->exec,&in,BF_REPLAY,&r) == BF_LOCAL);
     assert(r.phase == BF_EXECUTE && p->reads == 1);
     assert(!bf_weight(p->exec).transactions && !bf_state_depth(p->state));
     assert(bf_state_seed(p->state,BF_CLASS_HASH,&in.tx.sender,NULL,&zero));
-    assert(bf_execute(p->exec,&in,BF_REPLAY,&r) == BF_REVERTED);
+    assert(bf_execute(p->exec,&in,BF_CANDIDATE,&r) == BF_REVERTED);
     assert(p->reads == 1);
+    assert(bf_failure(p->exec) && bf_failure(p->exec)->status == CVM_ENDED);
+    assert(bf_failure(p->exec)->detail.reason == CVM_WHY_NO_CONTRACT);
+    assert(bf_failure(p->exec)->detail.call == CVM_NO_CALL);
+    assert(bf_failure(p->exec)->text && strstr(bf_failure(p->exec)->text,
+           "Transaction execution has failed:\n0: Error in the called contract "));
+    assert(strstr(bf_failure(p->exec)->text,
+           "Requested contract address 0x000000000000000000000000000000000000000000000000000000000000007b "
+           "is not deployed.\n"));
     assert(r.status == BF_REVERTED && r.usage.kind == BF_FEE_L1_HANDLER);
     assert(!r.ncalls && !r.nevents && !r.nmessages && !r.nvisited);
     assert(!r.usage.sierra && !r.usage.reverted_sierra && !r.usage.reverted_steps);
@@ -208,6 +230,8 @@ static void missing_handler(Probe *p)
     assert(!bf_state_depth(p->state) && bf_state_counts(p->state,0,&c));
     assert(!c.modified_contracts && !c.storage_updates && !c.nonce_updates);
     assert(bf_weight(p->exec).transactions == 1);
+    assert(bf_execute(p->exec,&in,BF_REPLAY,&r) == BF_REVERTED);
+    assert(bf_weight(p->exec).transactions == 2 && p->reads == 1);
 }
 
 int main(void)

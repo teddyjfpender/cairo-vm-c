@@ -7,7 +7,7 @@ use blockifier_c::{
 use starknet_api::{
     block::{BlockInfo, GasPriceVector, StarknetVersion},
     core::{ChainId, ContractAddress},
-    executable_transaction::AccountTransaction,
+    executable_transaction::{AccountTransaction, L1HandlerTransaction, Transaction as Executable},
     transaction::{
         fields::ValidResourceBounds, DeclareTransaction, DeployAccountTransaction,
         InvokeTransaction, TransactionVersion,
@@ -76,7 +76,69 @@ struct Spans {
     signature: Vec<Felt>,
 }
 
-fn convert(tx: &AccountTransaction) -> Option<(Transaction<'static>, Spans)> {
+// Borrow either form of the native payload without cloning ClassInfo or
+// converting an account-only batch into a second array of transactions.
+mod sealed {
+    pub trait Sealed {}
+    impl Sealed for super::AccountTransaction {}
+    impl Sealed for super::Executable {}
+}
+pub trait Envelope: sealed::Sealed {
+    fn as_envelope(&self) -> EnvelopeRef<'_>;
+}
+
+#[derive(Clone, Copy)]
+pub enum EnvelopeRef<'a> {
+    Account(&'a AccountTransaction),
+    Handler(&'a L1HandlerTransaction),
+}
+
+impl Envelope for AccountTransaction {
+    fn as_envelope(&self) -> EnvelopeRef<'_> {
+        EnvelopeRef::Account(self)
+    }
+}
+
+impl Envelope for Executable {
+    fn as_envelope(&self) -> EnvelopeRef<'_> {
+        match self {
+            Executable::Account(t) => EnvelopeRef::Account(t),
+            Executable::L1Handler(t) => EnvelopeRef::Handler(t),
+        }
+    }
+}
+
+fn convert(tx: EnvelopeRef<'_>) -> Option<(Transaction<'static>, Spans)> {
+    let t = match tx {
+        EnvelopeRef::Account(account) => return account_input(account),
+        EnvelopeRef::Handler(handler) => handler,
+    };
+    // Admission of the message, including its nonce and payment, is
+    // authenticated by the node's L1 provider. Never synthesize a fee.
+    if t.tx.version != TransactionVersion::ZERO
+        || t.paid_fee_on_l1.0 == 0
+        || t.tx.calldata.0.is_empty()
+    {
+        return None;
+    }
+    Some((
+        Transaction {
+            kind: Kind::L1Handler {
+                selector: felt(t.tx.entry_point_selector.0),
+                paid_fee_on_l1: t.paid_fee_on_l1.0,
+            },
+            sender: felt(t.tx.contract_address.into()),
+            nonce: felt(t.tx.nonce.0),
+            ..Default::default()
+        },
+        Spans {
+            calldata: words(&t.tx.calldata.0),
+            signature: Vec::new(),
+        },
+    ))
+}
+
+fn account_input(tx: &AccountTransaction) -> Option<(Transaction<'static>, Spans)> {
     if tx.version() != TransactionVersion::THREE {
         return None;
     }
@@ -153,7 +215,7 @@ pub fn execute_verified<'a>(
     block: &Block,
     old: Option<Field>,
     config: &Config,
-    payload: &[AccountTransaction],
+    payload: &[impl Envelope],
 ) -> Result<Candidate, Error> {
     verified(payload, |inputs| {
         bf::run(engine, parent, block, old.map(felt), config, inputs).map(|c| (c, ()))
@@ -168,7 +230,7 @@ pub fn execute_verified_parallel<'a>(
     block: &Block,
     old: Option<Field>,
     config: &Config,
-    payload: &[AccountTransaction],
+    payload: &[impl Envelope],
     workers: usize,
 ) -> Result<Candidate, Error> {
     verified(payload, |inputs| {
@@ -192,7 +254,7 @@ pub fn execute_verified_report<'a>(
     block: &Block,
     old: Option<Field>,
     config: &Config,
-    payload: &[AccountTransaction],
+    payload: &[impl Envelope],
     workers: usize,
 ) -> Result<bf::CandidateReport, Error> {
     let (candidate, (stats, reverts)) = verified(payload, |inputs| {
@@ -208,13 +270,13 @@ pub fn execute_verified_report<'a>(
 }
 
 fn verified<T>(
-    payload: &[AccountTransaction],
+    payload: &[impl Envelope],
     run: impl FnOnce(&[Transaction<'_>]) -> Result<(Candidate, T), bf::Error>,
 ) -> Result<(Candidate, T), Error> {
     let (inputs, buffers): (Vec<_>, Vec<_>) = payload
         .iter()
         .enumerate()
-        .map(|(i, t)| convert(t).ok_or(Error::UnsupportedTransaction(i)))
+        .map(|(i, t)| convert(t.as_envelope()).ok_or(Error::UnsupportedTransaction(i)))
         .collect::<Result<Vec<_>, _>>()?
         .into_iter()
         .unzip();
@@ -234,7 +296,11 @@ fn verified<T>(
         ));
     }
     for (i, (receipt, tx)) in result.receipts.iter().zip(payload).enumerate() {
-        if receipt.hash != felt(tx.tx_hash().0) {
+        let expected = match tx.as_envelope() {
+            EnvelopeRef::Account(t) => t.tx_hash(),
+            EnvelopeRef::Handler(t) => t.tx_hash,
+        };
+        if receipt.hash != felt(expected.0) {
             return Err(Error::HashMismatch(i));
         }
     }

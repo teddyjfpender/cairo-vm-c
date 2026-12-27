@@ -73,7 +73,7 @@ The 374 signed V3 Invokes yielded 279 successes, 95 paid reverts and
 links, state roots, four commitments and block hashes matched. The final
 root was `0x79aa40da8f9137d1225175322016328723d5b3dae2b584b9c107c491f45777c`.
 
-## Separate account tests
+## Separate account and L1 message tests
 
 [bridge.rs](bridge.rs) also builds a two-transaction candidate on an
 in-memory test chain. A signed DeployAccount initializes a new sender.
@@ -82,6 +82,15 @@ class identifiers, Sierra lengths and ABI lengths, computes the actual
 CASM V2 hashes, checks every receipt and both state diffs, and requires
 rejection when the second compiled hash is changed. This covers account
 execution, without testing the Sierra compiler or gateway admission.
+
+The mixed test interleaves these accounts with three synthetic messages.
+It exposes a single-argument CASM entry as a handler, runs one successful
+write, makes the ABI decoder reject an extra word and targets an undeployed
+address. With one and four workers it compares the complete revert strings,
+calls, charged resources, OS reads, diffs, block weights and gas maps. It
+also requires rejection of a tampered message hash and a zero payment.
+The L1 provider is outside the test. At class installation the test checks
+that a wrong V2 digest or the other fork's pricing profile fails.
 
 ## Separate migration test
 
@@ -148,8 +157,12 @@ Discard a failed attempt in full and execute from the original parent on
 the node's authoritative path. Never splice two candidate prefixes.
 
 The typed adapter targets standard 0.14.4 settings. It checks several
-common overrides and requires the host to select the standard profile.
+common overrides and requires the host to construct a standard context.
+Private application overrides for fee keys, publication sizes, deployment
+and authentication are invisible to an external adapter. Do not route
+blocks with those overrides here. The host authenticates L1 messages and
+their payment and enforces ordering and replay protection.
 The adapter exposes the block summary and C receipt model. It does not
 replace every TransactionExecutionInfo consumer or install a node-side
 backend selector. This comparison does not exercise persistent writes,
-the OS proving handoff, mixed L1 blocks or every class and protocol upgrade.
+the OS proving handoff, live L1 ingestion or every class and protocol upgrade.

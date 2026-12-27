@@ -128,8 +128,9 @@ typedef struct {
 const BfFailure *bf_failure(const BfExecutor *e);
 /* Execution borrows all inputs. Returned arrays expire at the next attempt.
  * Account validation and fee transfer are mandatory for account transactions.
- * Candidate mode admits fee-paying V3 accounts only. Query simulates with
- * no commit, including for transactions with the query version bit set. */
+ * Candidate mode admits V3 accounts and paid v0 L1 handlers. The caller
+ * authenticates L1 message origin, payment, nonce and ordering. Query
+ * simulates without commit, including the query version bit. */
 /* PREFLIGHT checks a V3 Invoke through its validation receipt. It
  * simulates DeployAccount and Declare through fee transfer. It never
  * publishes writes, charges a fee or reserves block capacity. */

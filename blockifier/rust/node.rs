@@ -2,6 +2,9 @@
 //! Include alongside starknet.rs. The caller authenticates the class bytes,
 //! compiled V2 hash and Sierra version before populating the registry.
 //! Use only with standard 0.14.4 constants and authenticated V2 classes.
+//! Construct a clean BlockContext without application-specific overrides.
+//! The fork's private fee key, publication, deployment and authentication
+//! hooks cannot be inspected by an external crate.
 use super::starknet::{self, felt, Error};
 use blockifier::{
     blockifier::transaction_executor::BlockExecutionSummary,
@@ -72,6 +75,43 @@ impl<'a> Registry<'a> {
             return Err("invalid or duplicate class identity".into());
         }
         let (class, cost, migration) = bf::casm::compile_for(self.engine, raw, self.pricing)?;
+        // Only on installation. Bind the exact CASM to the expected digest
+        // and reject a pricing model inconsistent with the linked executor.
+        // The hot path uses the cached C estimates, never the Rust estimator.
+        use blockifier::execution::{
+            call_info::OpcodeName,
+            contract_class::{CompiledClassV1, RunnableCompiledClass},
+        };
+        use cairo_vm::types::builtin_name::BuiltinName;
+        use starknet_api::contract_class::compiled_class_hash::{
+            HashVersion, HashableCompiledClass,
+        };
+        let [a, b, c] = version;
+        let parsed =
+            CompiledClassV1::try_from_json_string(&raw.to_string(), SierraVersion::new(a, b, c))
+                .map_err(|e| format!("invalid CASM: {e}"))?;
+        if parsed.hash(&HashVersion::V2) != compiled {
+            return Err("CASM V2 digest mismatch".into());
+        }
+        let expected = RunnableCompiledClass::V1(parsed).estimate_casm_hash_computation_resources();
+        let vm = &expected.vm_resources;
+        if cost.steps != vm.n_steps as u64
+            || cost.holes != vm.n_memory_holes as u64
+            || cost.builtins[2]
+                != vm
+                    .builtin_instance_counter
+                    .get(&BuiltinName::range_check)
+                    .copied()
+                    .unwrap_or(0) as u64
+            || cost.blake
+                != expected
+                    .opcode_instance_counter
+                    .get(&OpcodeName::blake)
+                    .copied()
+                    .unwrap_or(0) as u64
+        {
+            return Err("CASM pricing does not match linked Blockifier".into());
+        }
         self.entries.insert(
             key,
             Image {
@@ -139,14 +179,16 @@ impl<'a> Registry<'a> {
     }
 
     /// Execute without modifying the node. Bind the history height and the
-    /// hash of each account envelope. On error discard the entire candidate.
+    /// hash of each envelope. For mixed payloads the caller must authenticate
+    /// L1 messages, their order and fees with its L1 provider first. On error
+    /// discard the entire candidate.
     pub fn execute<R: StateReader + Sync>(
         &self,
         session: &mut bf::Session<'_>,
         reader: R,
         ctx: &BlockContext,
         old: Option<&BlockHashAndNumber>,
-        payload: &[AccountTransaction],
+        payload: &[impl starknet::Envelope],
         workers: usize,
     ) -> Result<Output, Error> {
         let info = ctx.block_info();
@@ -161,6 +203,21 @@ impl<'a> Registry<'a> {
             VersionedConstants::get(&info.starknet_version).map_err(|_| Error::UnsupportedBlock)?;
         let rules = ctx.versioned_constants();
         if !std::sync::Arc::ptr_eq(&rules.os_constants, &standard.os_constants)
+            || !std::sync::Arc::ptr_eq(&rules.os_resources, &standard.os_resources)
+            || !std::ptr::eq(
+                rules.vm_resource_fee_cost(),
+                standard.vm_resource_fee_cost(),
+            )
+            || rules.tx_event_limits != standard.tx_event_limits
+            || rules.deprecated_l2_resource_gas_costs != standard.deprecated_l2_resource_gas_costs
+            || rules.archival_data_gas_costs != standard.archival_data_gas_costs
+            || rules.allocation_cost != standard.allocation_cost
+            || rules.segment_arena_cells != standard.segment_arena_cells
+            || rules.comprehensive_state_diff != standard.comprehensive_state_diff
+            || rules.block_direct_execute_call != standard.block_direct_execute_call
+            || rules.ignore_inner_event_resources != standard.ignore_inner_event_resources
+            || rules.strip_vm_frames_in_sierra_gas != standard.strip_vm_frames_in_sierra_gas
+            || rules.block_casm_hash_v1_declares != standard.block_casm_hash_v1_declares
             || !rules.enable_stateful_compression
             || rules.min_sierra_version_for_sierra_gas != standard.min_sierra_version_for_sierra_gas
             || rules.max_recursion_depth != standard.max_recursion_depth
@@ -179,7 +236,8 @@ impl<'a> Registry<'a> {
         // exact compiled payload to its V2 hash and calculate billable bytes.
         let mut pending = HashMap::new();
         for (i, tx) in payload.iter().enumerate() {
-            let AccountTransaction::Declare(tx) = tx else {
+            let starknet::EnvelopeRef::Account(AccountTransaction::Declare(tx)) = tx.as_envelope()
+            else {
                 continue;
             };
             let reject = Error::UnsupportedTransaction(i);

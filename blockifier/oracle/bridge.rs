@@ -129,6 +129,29 @@ mod fixture {
             version.clone(),
         ));
         let digest = class.compiled_class_hash();
+        // Reject a mismatched digest or fork profile before caching the image.
+        let other = match pricing {
+            bf::Pricing::Public => bf::Pricing::Chained,
+            bf::Pricing::Chained => bf::Pricing::Public,
+        };
+        let mut wrong = super::node::Registry::new(&engine, other);
+        assert_eq!(
+            wrong
+                .insert_verified(hash(0x3333), digest, [1, 10, 0], &casm)
+                .unwrap_err(),
+            "CASM pricing does not match linked Blockifier"
+        );
+        assert_eq!(
+            registry
+                .insert_verified(
+                    hash(0x3333),
+                    starknet_api::core::CompiledClassHash(Felt::ONE),
+                    [1, 10, 0],
+                    &casm
+                )
+                .unwrap_err(),
+            "CASM V2 digest mismatch"
+        );
         let info = ClassInfo::new(&class, 512, 128, version).unwrap();
         registry
             .insert_verified(hash(0x3333), digest, [1, 10, 0], &casm)
@@ -225,6 +248,107 @@ mod fixture {
             );
         }
         check::report(&output.report, &infos, expected);
+        // A real CASM entry is exposed as an L1 handler in a synthetic
+        // class. Its single argument stores the L1 sender. An extra word
+        // makes the ABI decoder panic, testing a reverted incoming message.
+        use starknet_api::{
+            executable_transaction::{L1HandlerTransaction as Handler, Transaction as Envelope},
+            transaction::{fields::Fee, L1HandlerTransaction, TransactionVersion},
+        };
+        let mut image = casm.clone();
+        let selector = selector_from_name("receive_from_l1");
+        let mut entry = image["entry_points_by_type"]["CONSTRUCTOR"][0].clone();
+        entry["selector"] = serde_json::json!(selector.0.to_hex_string());
+        image["entry_points_by_type"]["L1_HANDLER"] = serde_json::json!([entry]);
+        let handler_class =
+            CompiledClassV1::try_from_json_string(&image.to_string(), SierraVersion::new(1, 10, 0))
+                .unwrap();
+        let digest = handler_class.hash(&HashVersion::V2);
+        let recipient: ContractAddress = 0x555_u64.into();
+        let h = hash(0x4444);
+        state.address_to_class_hash.insert(recipient, h);
+        state.compiled_hashes.insert(h, digest);
+        state
+            .class_hash_to_class
+            .insert(h, RunnableCompiledClass::V1(handler_class));
+        registry
+            .insert_verified(h, digest, [1, 10, 0], &image)
+            .unwrap();
+        let handler = |contract_address, nonce: u64, words: Vec<Felt>| {
+            Envelope::L1Handler(
+                Handler::create(
+                    L1HandlerTransaction {
+                        version: TransactionVersion::ZERO,
+                        nonce: Nonce(nonce.into()),
+                        contract_address,
+                        entry_point_selector: selector,
+                        calldata: words.into(),
+                    },
+                    chain,
+                    Fee(1),
+                )
+                .unwrap(),
+            )
+        };
+        let mut batch = [
+            Envelope::Account(payload[0].clone()),
+            handler(recipient, 42, vec![Felt::from(9_u64)]),
+            Envelope::Account(payload[1].clone()),
+            handler(recipient, 43, vec![Felt::from(8_u64), Felt::ONE]),
+            handler(0x777_u64.into(), 44, vec![Felt::ONE]),
+        ];
+        for n in [1, 4] {
+            let mut oracle = TransactionExecutor::pre_process_and_create(
+                state.clone(),
+                ctx.clone(),
+                Some(history.clone()),
+                Default::default(),
+            )
+            .unwrap();
+            let infos: Vec<_> = batch
+                .iter()
+                .cloned()
+                .map(|tx| {
+                    let tx = match tx {
+                        Envelope::Account(t) => {
+                            Transaction::Account(AccountTransaction::new_with_default_flags(t))
+                        }
+                        Envelope::L1Handler(t) => Transaction::L1Handler(t),
+                    };
+                    oracle.execute(&tx).unwrap().0
+                })
+                .collect();
+            assert!(!infos[1].is_reverted() && infos[3].is_reverted() && infos[4].is_reverted());
+            let expected = oracle.finalize().unwrap();
+            let out = registry
+                .execute(&mut session, state.clone(), &ctx, Some(&history), &batch, n)
+                .unwrap();
+            assert_eq!(
+                out.summary.casm_hash_computation_data_sierra_gas,
+                expected.casm_hash_computation_data_sierra_gas
+            );
+            assert_eq!(
+                out.summary.casm_hash_computation_data_proving_gas,
+                expected.casm_hash_computation_data_proving_gas
+            );
+            check::report(&out.report, &infos, expected);
+        }
+        let Envelope::L1Handler(bad) = &mut batch[3] else {
+            unreachable!()
+        };
+        bad.tx_hash = Default::default();
+        assert!(matches!(
+            registry.execute(&mut session, state.clone(), &ctx, Some(&history), &batch, 4),
+            Err(starknet::Error::HashMismatch(3))
+        ));
+        let Envelope::L1Handler(bad) = &mut batch[3] else {
+            unreachable!()
+        };
+        bad.paid_fee_on_l1 = Fee(0);
+        assert!(matches!(
+            registry.execute(&mut session, state.clone(), &ctx, Some(&history), &batch, 4),
+            Err(starknet::Error::UnsupportedTransaction(3))
+        ));
         let Account::Declare(d) = &mut payload[1] else {
             unreachable!()
         };

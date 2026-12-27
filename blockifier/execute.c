@@ -369,6 +369,33 @@ static BfStatus bill(BfExecutor *e, Transaction *p, Felt *recommended)
     return BF_INVALID;
 }
 
+/* The handler can target an undeployed contract. This is a paid revert,
+ * but there is no VM call. Describe the refused root directly so the same
+ * formatter supplies the receipt commitment text as for nested calls. */
+static void undeployed_handler(BfExecutor *e, const BfTx *t)
+{
+    CvmRequest q;
+    CvmReceipt stopped;
+    BfFailure *f = &e->failure;
+    memset(&q,0,sizeof q);
+    q.mode = CVM_EXECUTE;
+    q.kind = CVM_L1_HANDLER;
+    q.rules = &e->rules;
+    memset(&stopped,0,sizeof stopped);
+    stopped.status = CVM_ENDED;
+    stopped.failure.reason = CVM_WHY_NO_CONTRACT;
+    stopped.failure.call = CVM_NO_CALL;
+    stopped.failure.refused.kind = CVM_L1_HANDLER;
+    stopped.failure.refused.contract = t->sender;
+    stopped.failure.refused.selector = t->selector;
+    f->phase = BF_EXECUTE;
+    f->status = stopped.status;
+    f->first_call = BF_ROOT;
+    f->detail = stopped.failure;
+    f->length = bf_revert_text(e->failure_text,sizeof e->failure_text,e->worker,&q,&stopped,1);
+    f->text = f->length ? e->failure_text : NULL;
+}
+
 /* The nonce and validation writes belong to the transaction. Only the
  * execute subtree rolls back on a paid revert, including a post-check
  * failure. A reader or VM fault never becomes a paid revert. */
@@ -410,14 +437,25 @@ static BfStatus execute(BfExecutor *e, Transaction *p)
     if (s != BF_REVERTED) return s;
     if (!p->revertible) return BF_REJECTED;
     reason = r->fee_status;
-    r->nevents = saved.nevents;
-    r->nmessages = saved.nmessages;
-    r->nvisited = saved.nvisited;
-    r->primitives = saved.primitives;
-    saved.usage.reverted_sierra = r->usage.sierra-saved.usage.sierra;
-    saved.usage.reverted_steps = e->steps_taken;
-    r->usage = saved.usage;
-    if (p->handler) r->usage.reverted_sierra = r->usage.reverted_steps = 0;
+    if (p->handler) {
+        if (!bf_failure(e)) {
+            Felt class_hash;
+            if (!bf_state_get(e->state,BF_CLASS_HASH,&t->sender,NULL,&class_hash)) return BF_LOCAL;
+            if (BF_ZERO(&class_hash)) undeployed_handler(e,t);
+        }
+        /* TransactionReceipt::reverted_l1_handler charges just the inbound
+         * payload and OS overhead. The execution summary is empty, including
+         * the calls and steps, even when the failure was a postcheck. */
+        *r = saved;
+    } else {
+        r->nevents = saved.nevents;
+        r->nmessages = saved.nmessages;
+        r->nvisited = saved.nvisited;
+        r->primitives = saved.primitives;
+        saved.usage.reverted_sierra = r->usage.sierra-saved.usage.sierra;
+        saved.usage.reverted_steps = e->steps_taken;
+        r->usage = saved.usage;
+    }
     check = bill(e,p,&adjusted);
     if (check != BF_INCLUDED && check != BF_REVERTED) return check;
     if (post) r->fee_status = reason;
@@ -528,7 +566,12 @@ static BfStatus attempt(BfExecutor *e, BfMode mode, const Felt *expected)
     const BfTx *t;
     t = &e->input->tx;
     if (t->query && mode != BF_QUERY) return BF_REJECTED;
-    if ((mode == BF_CANDIDATE || mode == BF_PREFLIGHT) && !candidate_shape(t))
+    if (mode == BF_CANDIDATE && t->kind == BF_L1_HANDLER) {
+        /* The caller authenticates the message on L1. Require payment
+         * before any VM work, including a potential revert. The regular
+         * hash check below validates the v0 envelope and L1 sender. */
+        if (BF_ZERO(&t->paid_fee_on_l1)) return BF_REJECTED;
+    } else if ((mode == BF_CANDIDATE || mode == BF_PREFLIGHT) && !candidate_shape(t))
         return BF_REJECTED;
     if (t->proof_facts_len) return BF_UNSUPPORTED;
     if (t->calldata_len > e->limits.vm.cells || t->signature_len > e->limits.vm.cells ||

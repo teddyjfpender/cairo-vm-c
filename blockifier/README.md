@@ -91,7 +91,8 @@ overlay, worker and bouncer for the duration of one synchronous call.
    each image. Use `BF_PUBLIC_OS` for the public release and
    `BF_CHAINED_OS` for the tested tuned fork.
 3. Supply the N−10 block hash at heights 10 and above. The candidate
-   writes the history contract, runs V3 accounts in order, charges fees,
+   writes the history contract, executes V3 accounts and paid v0 L1 handlers
+   in proposal order, charges fees,
    checks each transaction against block capacity and closes the block.
 4. Copy the tentative receipt spans in the callback. Finalization adds
    aliases and class migrations, then emits OS reads and both state diffs.
@@ -108,10 +109,10 @@ callbacks live. Avoid reentry and mutation in callbacks.
 
 | Operation | Effect |
 | --- | --- |
-| `bf_execute` with `BF_CANDIDATE` | Fee-paying V3 Invoke, Declare and DeployAccount, strict nonce, validation and fee checks. The lower level API needs a bouncer in `BfLimits` for block admission. |
+| `bf_execute` with `BF_CANDIDATE` | Fee-paying V3 Invoke, Declare and DeployAccount, strict nonce, validation and fee checks. Paid v0 L1 messages must be authenticated and ordered by the host. The lower level API needs a bouncer in `BfLimits` for block admission. |
 | `BF_PREFLIGHT` | Validates an Invoke without running its payload. Simulates Declare and DeployAccount through fee transfer. Rolls back all writes and reserves no capacity. |
 | `BF_QUERY` | Runs a noncommitting transaction, including query-bit inputs. Balance, fee and nonce checks still apply. |
-| `BF_REPLAY` | Also permits supported older envelopes and L1 handlers under the selected 0.14.4 rules. |
+| `BF_REPLAY` | Also permits supported older envelopes under the selected 0.14.4 rules. |
 | `bf_view` | External call with zero caller, at most 100M Sierra gas and 1M Cairo steps, discarding all changes. GetExecutionInfo uses the default view transaction. |
 
 A successful paid revert commits the nonce and fees while rolling back
@@ -128,7 +129,8 @@ owned receipts, calls, events, messages, resource counters, initial reads
 and state changes. It is [a crate of its own](rust/Cargo.toml) on top of
 the Rust binding of cairo-vm-c. The optional
 [Starknet adapter](rust/starknet.rs) consumes typed `BlockInfo` and
-`executable_transaction::AccountTransaction` values. It rejects unknown
+either a slice of `executable_transaction::AccountTransaction` or a mixed
+slice of `executable_transaction::Transaction`. It rejects unknown
 versions, checks the chain encoding, converts field elements without
 assuming an upstream memory layout, and checks every supplied hash against
 the computed one before handing results to the caller. The
@@ -143,8 +145,12 @@ supplies a mutable Session bound to the same engine. The [paired replay
 driver](oracle/window_rust.rs) shows how to wire these together. Connect the reader to the same pinned parent used by the node,
 preserve its verified declaration checks and pass the deployment's
 capacity and class metadata. Compare results before applying any effects.
-The candidate adapter takes already admitted account envelopes. It
-cannot replace the node's stateless gateway or authenticated class store.
+The candidate adapter takes already admitted account envelopes and L1
+messages. The host remains responsible for L1 provenance, message ordering
+and replay protection, the gateway and the authenticated class store.
+The node adapter uses the linked Rust Blockifier and its matching
+`cairo-vm` to cross-check the V2 digest and class price once per image.
+The standalone binding and C executor have no such Rust dependency.
 
 ## What is covered
 
@@ -168,12 +174,12 @@ cannot replace the node's stateless gateway or authenticated class store.
 * The [failure API](failure.md) returns ordered diagnostics separately from
   the original receipt ABI. Some instruction and malformed-frame errors
   lack canonical text. Missing diagnostics invalidate the node candidate.
-* The typed adapter is for standard 0.14.4 account candidates. Its
+* The typed adapter is for standard 0.14.4 candidates. Its
   mainnet comparison covers V3 Invokes with V2 compiled classes.
   The lower-level C executor also accepts replay inputs and migration
   metadata. The typed adapter checks V1 migrations on a separate modified parent.
-  Mixed L1 handler batches and arbitrary protocol overrides remain outside
-  the typed path. Its receipt model does not construct
+  Mixed L1 handler batches are tested with synthetic messages. Arbitrary
+  protocol overrides remain outside the typed path. Its receipts do not construct
   the node's full TransactionExecutionInfo for every consumer.
 * The [Lean result](Serial.lean) concerns ordered scheduling under explicit
   assumptions. [CBMC](formal/README.md) checks selected C table layouts.
