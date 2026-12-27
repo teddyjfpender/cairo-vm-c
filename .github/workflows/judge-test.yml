@@ -1,0 +1,48 @@
+# A judge that cannot say no is worth nothing. Each planted mistake of research/planted.py
+# has to be refused by the stage that is meant for it, and an honest gain has to pass.
+name: judge test
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - research/**
+      - formal/spec/**
+      - bench/public/**
+      - .github/workflows/judge-test.yml
+permissions:
+  contents: read
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  planted:
+    name: ${{ matrix.steps }} ${{ matrix.part }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      CLANG: clang-18
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { steps: files lean oracle, tools: lean }
+          - { steps: quint source, tools: lean quint verifast cbmc z3 }
+          - { steps: tests sanitize fuzz }
+          - { steps: budgets, part: 1/3 }
+          - { steps: budgets, part: 2/3 }
+          - { steps: budgets, part: 3/3 }
+          - { steps: score, part: 1/3 }
+          - { steps: score, part: 2/3 }
+          - { steps: score, part: 3/3 }
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+      - if: matrix.tools
+        run: make proof-tools TOOLS="${{ matrix.tools }}"
+      - if: startsWith(matrix.steps, 'budgets') || startsWith(matrix.steps, 'score')
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends valgrind
+      - if: endsWith(matrix.steps, 'fuzz')
+        run: rustup toolchain install 1.97.1 --profile minimal && rustup default 1.97.1
+      - run: |
+          export PATH="$JAVA_HOME_21_X64/bin:$PATH"
+          make check-judge PLANTED="${{ matrix.steps }} ${{ matrix.part && format('--part {0}', matrix.part) }}"

@@ -84,10 +84,10 @@ REFUSED = [
           "Blake2s compression: " + DIFFER),
     # Stage 4
     Plant("tests", "holes are counted wrongly",
-          [("src/touch.c", "        t->count[1] += mark_stack(s,seen,op0);\n", "")], "make -s"),
+          [("src/touch.c", "        t->count[1] += mark_stack(s,seen,op0);\n", "")], "r.total.holes == a->holes"),
     Plant("tests", "a call allocates",
           [("src/call.c", "    w->busy = 1;\n    w->request = r;", "    free(malloc(1+r->count));\n    w->busy = 1;\n    w->request = r;"),
-           ("src/call.c", "#include <string.h>", "#include <stdlib.h>\n#include <string.h>")], "check-heap"),
+           ("src/call.c", "#include <string.h>", "#include <stdlib.h>\n#include <string.h>")], "calls == warm"),
     Plant("sanitize", "a signed number overflows",
           [("src/cache.c", "    slot = (k ^ (k >> 32)) & cache->mask;",
             "    slot = (size_t)(((long)(k >> 1)+(long)(k >> 1)) ^ (long)(k & 1));\n    slot = (slot ^ (slot >> 32)) & cache->mask;")],

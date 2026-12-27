@@ -12,6 +12,8 @@ permissions:
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
+env:
+  CLANG: clang-18
 defaults:
   run:
     shell: bash
