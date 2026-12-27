@@ -9,6 +9,7 @@
  *
  * Prints the number of steps of one run, and a digest of the last rows if it has any. */
 #include "dict.h"
+#include "engine.h"
 #include "hints.h"
 #include <stdio.h>
 #include <stdlib.h>
@@ -104,6 +105,12 @@ static CvmError new_dictionary(Cvm *v, CvmHost *host)
     return cvm_hint(v,&alloc,host);
 }
 
+/* Programs that run contracts have the metering loop too. Without this use of it, GCC
+ * finds that it is never called here, and joins the other one with functions that both
+ * share. The counts would then be lower than any such program gets. */
+static CvmStatus (*volatile metering)(CvmWorker *, const CvmRequest *, CvmReceipt *)
+    = cvm_worker_call;
+
 int main(int argc, char **argv)
 {
     const char *const *text;
@@ -122,6 +129,7 @@ int main(int argc, char **argv)
     int syscall, dictionary, proof;
     rows = NULL;
     proof = argc == 4 && !strcmp(argv[1],"proof");
+    if (!metering) return 2;
     if (argc == 4) {
         if (!proof && strcmp(argv[1],"traced")) return 2;
         rows = malloc(BUDGET*sizeof *rows);
