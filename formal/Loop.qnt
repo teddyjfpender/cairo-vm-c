@@ -31,32 +31,32 @@ module Loop {
     if (at == output and c.get(at) == empty and c.get(input) != empty and c.get(input+1) != empty)
       10 + 2*c.get(input) + c.get(input+1)
     else c.get(at)
-  // assert dst = src. One unknown side takes the value of the other.
+  // assert dst = src, or dst = imm if there is no src. One unknown side takes
+  // the value of the other.
   pure def equate(s: Run, dst: int, src: int, imm: int): Run = {
     val a = s.cells.get(dst)
     val b = if (src < 0) imm else look(s.cells, src)
     val v = if (a == empty) b else a
-    if (v == empty) { ...s, err: "missing" }
-    else if (b != empty and b != v) { ...s, err: "assert" }
-    else { ...s, cells: if (src < 0) s.cells.set(dst, v) else s.cells.set(dst, v).set(src, v) }
+    { ...s, err: if (v == empty) "missing" else if (b != empty and b != v) "assert" else "",
+      cells: s.cells.set(dst, v).set(if (src < 0) dst else src, v) }
   }
+  pure def grows(op: str): bool = Set("const", "dup", "hash", "bump").contains(op)
   // An instruction that fails changes nothing and does not count.
-  pure def advance(s: Run, r: Run, pc: int, ap: int): Run =
-    if (r.err != "") r
-    else { ...r, pc: pc, ap: ap, done: s.done+1, rows: s.rows.append((s.pc, s.ap)) }
   pure def one(prog: List[Ins], s: Run): Run =
     if (s.pc >= lines) { ...s, err: "missing" }
     else {
       val i = prog[s.pc]
       val top = s.ap-1
-      if (i.op == "const") advance(s, equate(s, s.ap, -1, i.arg), s.pc+1, s.ap+1)
-      else if (i.op == "dup") advance(s, equate(s, s.ap, top, 0), s.pc+1, s.ap+1)
-      else if (i.op == "hash") advance(s, equate(s, s.ap, output, 0), s.pc+1, s.ap+1)
-      else if (i.op == "expect") advance(s, equate(s, top, -1, i.arg), s.pc+1, s.ap)
-      else if (i.op == "put") advance(s, equate(s, top, input+i.arg, 0), s.pc+1, s.ap)
-      else if (i.op == "bump") advance(s, s, s.pc+1, s.ap+1)
-      else if (s.cells.get(top) == empty) { ...s, err: "missing" }
-      else advance(s, s, if (s.cells.get(top) != 0) i.arg else s.pc+1, s.ap)
+      val src = if (i.op == "dup") top else if (i.op == "hash") output
+                else if (i.op == "put") input+i.arg else -1
+      val r = equate(s, if (grows(i.op)) s.ap else top, src, i.arg)
+      val err = if (i.op == "bump") "" else if (i.op != "jnz") r.err
+                else if (s.cells.get(top) == empty) "missing" else ""
+      if (err != "") { ...s, err: err }
+      else { ...s, cells: if (i.op == "bump" or i.op == "jnz") s.cells else r.cells,
+        pc: if (i.op == "jnz" and s.cells.get(top) != 0) i.arg else s.pc+1,
+        ap: if (grows(i.op)) s.ap+1 else s.ap,
+        done: s.done+1, rows: s.rows.append((s.pc, s.ap)) }
     }
   // The host is shown one state and its answer goes to [ap] of another. They
   // differ only in a careless engine.
@@ -96,28 +96,22 @@ module Loop {
   pure def quick(p: List[Ins], s: Run, known: int, f: str): { to: Run, top: int } = {
     val i = p[s.pc]
     val x = if (known != empty) known else s.cells.get(s.ap-1)
-    val no = { to: { ...s, err: "no" }, top: empty }
-    def go(c: int -> int, pc: int, ap: int, t: int): { to: Run, top: int } =
-      { to: { ...s, cells: c, pc: pc, ap: ap, done: s.done+1, rows: s.rows.append((s.pc, s.ap)) }, top: t }
-    if (i.op == "bump") go(s.cells, s.pc+1, s.ap+1, if (f == "stale") x else empty)
-    else if (i.op == "const" or i.op == "dup" or i.op == "hash") {
-      val v = if (i.op == "const") i.arg else if (i.op == "dup") x else look(s.cells, output)
-      val old = s.cells.get(s.ap)
-      if (v == empty or (f != "fresh" and old != empty and old != v)) no
-      else {
-        val c = s.cells.set(s.ap, v)
-        go(if (i.op == "hash" and f != "hole") c.set(output, v) else c, s.pc+1, s.ap+1, v)
-      }
+    val v = if (i.op == "const") i.arg else if (i.op == "hash") look(s.cells, output) else x
+    val makes = grows(i.op) and i.op != "bump"
+    val at = if (makes) s.ap else input+i.arg       // the cell to write, if any
+    val writes = makes or i.op == "put"
+    val fits = or {
+      not(writes), makes and f == "fresh", s.cells.get(at) == empty, s.cells.get(at) == v
     }
-    else if (x == empty) no
-    else if (i.op == "jnz") go(s.cells, if (x != 0) i.arg else s.pc+1, s.ap, x)
-    else if (i.op == "expect") {
-      val after = go(s.cells, s.pc+1, s.ap, x)
-      if (x == i.arg) after else if (f == "late") { ...after, to: { ...after.to, err: "assert" } } else no
-    }
-    else if (Set(empty, x).contains(s.cells.get(input+i.arg)))
-      go(s.cells.set(input+i.arg, x), s.pc+1, s.ap, x)
-    else no
+    val holds = i.op != "expect" or x == i.arg
+    val good = i.op == "bump" or (v != empty and fits and (holds or f == "late"))
+    val c = if (writes) s.cells.set(at, v) else s.cells
+    { to: { ...s, cells: if (i.op == "hash" and f != "hole") c.set(output, v) else c,
+            pc: if (i.op == "jnz" and x != 0) i.arg else s.pc+1,
+            ap: if (grows(i.op)) s.ap+1 else s.ap,
+            done: s.done+1, rows: s.rows.append((s.pc, s.ap)),
+            err: if (not(good)) "no" else if (not(holds)) "assert" else s.err },
+      top: if (i.op == "bump" and f != "stale") empty else v }
   }
   // What is known about [ap-1] when a block begins: nothing.
   pure def belief(p: List[Ins], pc: int, f: str): int =

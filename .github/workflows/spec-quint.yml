@@ -66,5 +66,5 @@ jobs:
           for w in $(grep -o '^  action weak[A-Za-z]*' ../formal/${{ matrix.model }}.qnt | cut -d' ' -f4); do
             s=$(date +%s)
             timeout 600 ./tools/bin/quint verify --init=$w --invariant=inv --max-steps=5 ../formal/${{ matrix.model }}.qnt > out.txt 2>&1 || true
-            echo "$w $(( $(date +%s) - s )) s: $(grep -E 'violation|No viol|rror' out.txt | head -1), states $(grep -c '^\[State' out.txt)"
+            echo "$w $(( $(date +%s) - s )) s: $(grep -E '^\[(violation|ok)|^error' out.txt | head -1), states $(grep -c '^\[State' out.txt)"
           done
