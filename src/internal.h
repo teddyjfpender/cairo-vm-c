@@ -177,6 +177,8 @@ int cvm_divrem(CvmWord *q, CvmWord *r, const CvmWord *a, int n, const CvmWord *b
 void cvm_wide(Felt *lo, Felt *hi, const Felt *a, const Felt *b);
 int cvm_equal(const CvmValue *x, const CvmValue *y);
 CvmError cvm_check(const Cvm *v, CvmAddr a, const CvmValue *x);
+/* Like cvm_write, for a stable source outside VM segment storage. */
+CvmError cvm_write_ref(Cvm *v, CvmAddr a, const CvmValue *x);
 void cvm_repeat(CvmValue *dst, const CvmValue *src, size_t n);
 void cvm_put(Cvm *v, CvmAddr a, CvmValue x);
 CvmError cvm_operands_at(const Cvm *v, const CvmRegs *before,

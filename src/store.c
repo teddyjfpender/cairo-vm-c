@@ -244,18 +244,23 @@ void cvm_put(Cvm *v, CvmAddr a, CvmValue x)
     put(v,a,&x);
 }
 
-CvmError cvm_write(Cvm *v, CvmAddr a, CvmValue x)
+CvmError cvm_write_ref(Cvm *v, CvmAddr a, const CvmValue *x)
 {
     Segment *fresh = NULL;
-    TRY(check(v,a,&x,&fresh));
+    TRY(check(v,a,x,&fresh));
     /* Equal writes are true no-ops. A fresh address has already been
      * resolved, even for a temporary segment or the program suffix. */
     if (fresh) {
         if (a.off >= fresh->used) fresh->used = a.off+1;
         if (!a.seg) a.off -= v->program->count;
-        fresh->data[a.off] = x;
+        fresh->data[a.off] = *x;
     }
     return CVM_OK;
+}
+
+CvmError cvm_write(Cvm *v, CvmAddr a, CvmValue x)
+{
+    return cvm_write_ref(v,a,&x);
 }
 
 static void reset(Cvm *v, size_t first_plain, size_t plain_cells)
