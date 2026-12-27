@@ -15,6 +15,12 @@ static int cvm_felt_zero(const Felt *x)
     return !(x->limb[0] | x->limb[1] | x->limb[2] | x->limb[3]);
 }
 
+static int cvm_felt_equal(const Felt *a, const Felt *b)
+{
+    return !((a->limb[0] ^ b->limb[0]) | (a->limb[1] ^ b->limb[1]) |
+             (a->limb[2] ^ b->limb[2]) | (a->limb[3] ^ b->limb[3]));
+}
+
 /* Only called for arithmetic on two initialized felt operands. Keep
  * the zero shortcut and the caller's kind checks in one dispatch. */
 #ifdef __GNUC__
@@ -79,9 +85,23 @@ static int cvm_inverse(CvmValue *r, const CvmValue *x, const CvmValue *y, unsign
     if (x->kind != y->kind) return 0;
     if (x->kind == CVM_FELT) {
         if (op == 2) {
-            /* 0/y is zero only for a nonzero known factor. */
-            if (!cvm_felt_zero(&x->as.f) || cvm_felt_zero(&y->as.f)) return 0;
-            *r = *x;
+            /* A missing factor is determined only for nonzero y.
+             * In particular, 0/0 must fall back. Equality covers the
+             * wide carry checks generated for Cairo's integer arithmetic.
+             * An exact word quotient also needs no field reduction. */
+            if (cvm_felt_zero(&y->as.f)) return 0;
+            if (cvm_felt_zero(&x->as.f)) { *r = *x; return 1; }
+            if (cvm_felt_equal(&x->as.f,&y->as.f)) a = 1;
+            else {
+                if (!FITS_WORD(y->as.f)) return 0;
+                b = y->as.f.limb[0];
+                if (b == 1) { *r = *x; return 1; }
+                if (!FITS_WORD(x->as.f) || x->as.f.limb[0] % b) return 0;
+                a = x->as.f.limb[0] / b;
+            }
+            r->kind = CVM_FELT;
+            r->as.f.limb[0] = a;
+            r->as.f.limb[1] = r->as.f.limb[2] = r->as.f.limb[3] = 0;
             return 1;
         }
         if (!FITS_WORD(x->as.f) || !FITS_WORD(y->as.f)) {
@@ -146,10 +166,7 @@ static size_t cvm_equation(Cvm *v, const CvmInsn *d)
         if (dst->kind) {
             if (dst->kind != CVM_FELT) return 0;
             cvm_felt_result(&expected,&a->as.f,&b->as.f,d->res);
-            if ((expected.limb[0] ^ dst->as.f.limb[0]) |
-                (expected.limb[1] ^ dst->as.f.limb[1]) |
-                (expected.limb[2] ^ dst->as.f.limb[2]) |
-                (expected.limb[3] ^ dst->as.f.limb[3])) return 0;
+            if (!cvm_felt_equal(&expected,&dst->as.f)) return 0;
         } else {
             if (v->assigned_only) return 0;
             cvm_felt_result(&dst->as.f,&a->as.f,&b->as.f,d->res);

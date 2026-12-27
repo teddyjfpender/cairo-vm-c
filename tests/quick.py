@@ -317,3 +317,16 @@ for src in ({'ptr': [1, 0]}, {'ptr': [1, vm.MAX_WORD-1]}, {'felt': str(1 << 250)
             copy_prefixes([ap_copy, add, 1, add, n, mul, 2, *pair, fp_copy],
                           frame[:2] + [src], capacity=cap)
 print('mixed append prefixes and side exits match with sparse or narrow stacks')
+
+# Solve [ap-2] = [ap] * [ap-1] and its mirror, both with AP++.
+# Compare every trace, prefix, failure, and deduced value to single steps.
+for numerator, divisor in ((0, 0), (1, 0), (0, vm.P-1), (vm.P-1, 1),
+                           (vm.P-1, vm.P-1), (1 << 128, 1 << 128),
+                           (vm.MAX_WORD, 3), (vm.MAX_WORD, 7), (1200, 3),
+                           (1 << 128, (1 << 128) + 1), (9, 1 << 192)):
+    stack = [frame[0], felt(numerator), felt(divisor)]
+    for word in (0x48507fff80007ffe, 0x485080007fff7ffe):
+        copy_prefixes([word], stack)
+        copy_prefixes([word], stack, capacity=3)
+        copy_prefixes([word], stack + [felt(9)])
+print('both deduced factors match across zero, equality, exact and nonintegral division')

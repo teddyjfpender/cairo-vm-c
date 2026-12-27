@@ -35,12 +35,6 @@ static int quick_order(const Felt *a, const Felt *b, int allow_equal)
     return allow_equal;
 }
 
-static int same_felt(const Felt *a, const Felt *b)
-{
-    return !((a->limb[0] ^ b->limb[0]) | (a->limb[1] ^ b->limb[1]) |
-             (a->limb[2] ^ b->limb[2]) | (a->limb[3] ^ b->limb[3]));
-}
-
 /* CQuick.split_words applies to immediate and dereferenced divisors. */
 static void split_words(Felt *div, Felt *rem, const Felt *a, unsigned tag)
 {
@@ -64,7 +58,7 @@ static void split_words(Felt *div, Felt *rem, const Felt *a, unsigned tag)
 static int propose_pair(CvmValue *q, CvmValue *r, const Felt *div, const Felt *rem)
 {
     if (r->kind) {
-        if (r->kind != CVM_FELT || !same_felt(rem,&r->as.f)) return 0;
+        if (r->kind != CVM_FELT || !cvm_felt_equal(rem,&r->as.f)) return 0;
     } else r->as.f = *rem;
     q->as.f = *div;
     return 1;
