@@ -29,7 +29,11 @@ use starknet_api::{
     },
 };
 use starknet_types_core::felt::Felt;
-use std::{collections::BTreeMap, fs};
+use std::{
+    collections::BTreeMap,
+    fs,
+    panic::{catch_unwind, AssertUnwindSafe},
+};
 
 const SENDER: u64 = 0x100;
 const OLD_SENDER: u64 = 0x101;
@@ -95,6 +99,8 @@ fn case(name: &str, script: Vec<Vec<Felt>>) -> Case {
 
 fn chosen() -> Vec<Case> {
     let traces = || [line(2, &[2, 7]), line(3, &[1, 2]), line(4, &[0xe7, 2])].concat();
+    // The same without the write, for calls that a rule of the protocol ends later.
+    let reads = || [line(1, &[2]), line(3, &[1, 2]), line(4, &[0xe7, 2])].concat();
     let deep =
         |calls: usize| (0..calls).fold(vec![], |inner, i| vec![below(5, &[[A, B][i % 2]], &inner)]);
     let mut cases = vec![
@@ -121,7 +127,7 @@ fn chosen() -> Vec<Case> {
                 line(3, &[50, 300]),
             ],
         ),
-        case("too_many_keys", vec![traces(), line(3, &[51, 0])]),
+        case("too_many_keys", vec![reads(), line(3, &[51, 0])]),
         case(
             "messages",
             vec![
@@ -296,6 +302,9 @@ fn chosen() -> Vec<Case> {
             (OLD_SENDER, OLD),
             (OLD_SENDER, A),
         ] {
+            // Too few steps end a call. Too little gas is a panic.
+            let by_steps = sender == OLD_SENDER || contract == OLD;
+            let first = if by_steps { reads() } else { traces() };
             cases.push(Case {
                 sender,
                 contract,
@@ -303,8 +312,8 @@ fn chosen() -> Vec<Case> {
                 ..case(
                     &format!("bounds_{i}_{sender:#x}_{contract:#x}"),
                     vec![
-                        traces(),
-                        below(5, &[B], &[traces()]),
+                        first.clone(),
+                        below(5, &[B], &[first]),
                         line(19, &[0, 3000]),
                         line(0, &[1]),
                     ],
@@ -592,11 +601,12 @@ pub fn run(folder: &str, count: u64, seed: u64, mut context: BlockContext) {
         )
     };
     let mut tally = BTreeMap::new();
-    for case in chosen().iter().chain(&random(count, seed)) {
-        println!("{}", case.name); // what a failed check below is about
+    let mut undecided = vec![];
+    let mut differ = vec![];
+    let alone = |case: &Case| {
         let payload = [invoke(case, 0, &context)];
         let theirs = rust(state.clone(), context.clone(), &payload);
-        let end = match (ours(&payload), theirs) {
+        match (ours(&payload), theirs) {
             (Ok(valid), Ok((receipts, summary))) => {
                 let reverted = valid.receipts[0].reverted;
                 check::candidate(&valid, &receipts, summary);
@@ -615,17 +625,33 @@ pub fn run(folder: &str, count: u64, seed: u64, mut context: BlockContext) {
                 (reason, theirs) => panic!("C says {reason:?}, Rust {:?}", theirs.map(|(r, _)| r)),
             },
             (ours, theirs) => panic!("C says {ours:?}, Rust {:?}", theirs.map(|(r, _)| r)),
-        };
-        *tally.entry(end).or_insert(0) += 1;
-        assert_eq!(
-            case.name == "nobody_after_a_write",
-            end == "undecided" && !case.name.starts_with("random")
-        );
+        }
+    };
+    let trees: Vec<_> = chosen().into_iter().chain(random(count, seed)).collect();
+    for case in &trees {
+        // Say all that differ, and what each is about, before this fails.
+        match catch_unwind(AssertUnwindSafe(|| alone(case))) {
+            Ok(end) => {
+                *tally.entry(end).or_insert(0) += 1;
+                if end == "undecided" {
+                    undecided.push(case.name.as_str());
+                }
+            }
+            Err(_) => {
+                eprintln!("the check above is of {}", case.name);
+                differ.push(case.name.as_str());
+            }
+        }
     }
-    println!(
-        "{} trees matched Blockifier, one per block: {tally:?}",
-        tally.values().sum::<i32>()
+    println!("{tally:?}, undecided: {undecided:?}");
+    assert!(
+        differ.is_empty(),
+        "{} trees differ: {differ:?}",
+        differ.len()
     );
+    undecided.retain(|name| !name.starts_with("random"));
+    assert_eq!(undecided, ["nobody_after_a_write"]);
+    println!("{} trees matched Blockifier, one per block", trees.len());
     // The same in blocks of forty, where each starts from what the others left. Such a
     // tree can end otherwise than alone, so stop a block where C cannot decide.
     let (mut blocks, mut together) = (0, 0);

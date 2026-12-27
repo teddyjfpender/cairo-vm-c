@@ -49,12 +49,7 @@ def main():
     classes = [folders["signed"] / f"{name}.casm.json" for name in ("account", "token")]
     run(programs["bridge"], *classes, "--signed", 32, 1, stdout=subprocess.DEVNULL)
     print("Signed payloads through the Rust adapter matched Blockifier")
-    result = subprocess.run([programs["bridge"], "--trees", folders["trees"], str(args.trees), str(args.seed)],
-                            text=True, stdout=subprocess.PIPE)
-    lines = result.stdout.splitlines()
-    print("\n".join(lines[-2:]))
-    if result.returncode:
-        sys.exit("the last name above is of the tree that differs")
+    run(programs["bridge"], "--trees", folders["trees"], args.trees, args.seed)
 
 
 if __name__ == "__main__":
