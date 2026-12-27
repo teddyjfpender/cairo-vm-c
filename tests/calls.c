@@ -574,8 +574,13 @@ static void steps_metered(void)
     assert(cvm_call_at(w.worker,2)->metering == CVM_BY_GAS);
     assert(w.r.by_steps.steps == c->own.steps && w.r.total.steps > c->own.steps);
     inner = c->own.steps;
-    w.call.steps = inner;
+    w.call.steps = inner+1;
     assert(run(&w,0,num(1)) == CVM_RETURNED);
+    w.call.steps = inner;
+    run(&w,0,num(1));
+    assert(is(&w,CVM_ENDED,CVM_WHY_STEPS));
+    assert(w.r.failure.steps == inner && w.r.failure.depth == 1 && w.r.calls == 2);
+    assert(w.r.failure.gas_left == w.call.gas-ENTRY-CALL);
     w.call.steps = inner-1;
     run(&w,0,num(1));
     assert(is(&w,CVM_ENDED,CVM_WHY_STEPS));

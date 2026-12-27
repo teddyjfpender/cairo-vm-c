@@ -205,6 +205,11 @@ static CvmWord steps_left(const CvmWorker *w, CvmWord metering)
     CvmWord all, own;
     all = w->limits.steps-w->spent;
     own = w->request->steps-w->spent_by_steps;
+    /* Blockifier's ResourceTracker only debits steps-metered code but
+     * tests the shared counter before every instruction. A gas-metered
+     * parent must stop after a child uses the last step. An omitted
+     * budget (zero) still permits an entirely gas-metered request. */
+    if (!own && w->request->steps) return 0;
     return metering == CVM_BY_STEPS && own < all ? own : all;
 }
 
