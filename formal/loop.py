@@ -5,6 +5,7 @@ and a host that answers hints. Each path runs through every way to run a program
 """
 import ctypes as c
 from collections import Counter
+from itertools import product
 from pathlib import Path
 import sys
 
@@ -52,7 +53,7 @@ def compile_program(prog, copy):
     for i, ins in enumerate(prog):
         at.append(len(words))
         op, arg = ins['op'], ins['arg']
-        words += {'const': [0x480680017fff8000, arg], 'dup': COPIES[(copy+i) % 3],
+        words += {'const': [0x480680017fff8000, arg], 'dup': COPIES[(copy+i) % len(COPIES)],
                   'expect': [0x400680017fff7fff, arg], 'jnz': [0x20680017fff7fff, 0],
                   'put': [0x400280007ffe7fff + (arg << 32)], 'hash': [0x480280027ffe8000],
                   'bump': [0x40780017fff7fff, 1]}[op]
@@ -168,7 +169,7 @@ def replay(name, states, digest, count, broken=False, tamper=None):
     the last exit: C must give the right answer and differ from the wrong one."""
     exits = [b for a, b in zip(states, states[1:]) if a['inside'] and not b['inside']]
     kinds = set()
-    for copy, way in enumerate(WAYS):
+    for way, copy in product(WAYS, range(len(COPIES))):
         if way == 'no hints' and any(i['hint'] >= 0 for i in states[0]['prog']):
             continue
         m = Machine(states[0], digest, way, copy)
@@ -181,7 +182,7 @@ def replay(name, states, digest, count, broken=False, tamper=None):
                         return True
                     continue
                 if differ(seen, want):
-                    raise SystemExit(f'{name}, {way}, exit {i}: {differ(seen, want)} differ\n'
+                    raise SystemExit(f'{name}, {way}, copy {copy}, exit {i}: {differ(seen, want)} differ\n'
                                      f'program {states[0]["prog"]}\nC     {seen}\nmodel {expected(want)}')
                 kinds |= set(differ(seen, st['mine']))
                 count[way] += 1

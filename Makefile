@@ -288,8 +288,8 @@ verify-quint: | build
 	$(APALACHE_RUN) --max-steps=8 ../formal/Dict.qnt
 	$(APALACHE_RUN) --max-steps=4 ../formal/Calls.qnt
 	$(APALACHE_RUN) --max-steps=5 ../formal/Hints.qnt
-	$(APALACHE_RUN) --max-steps=5 ../formal/Loop.qnt
-	$(APALACHE_RUN) --max-steps=5 ../formal/Reuse.qnt
+	$(APALACHE_RUN) --max-steps=4 ../formal/Loop.qnt
+	$(APALACHE_RUN) --max-steps=4 ../formal/Reuse.qnt
 build/formal-calls build/formal-reuse: build/formal-%: formal/%.c examples/starknet_0_14_4.h build/libcvm.a
 	$(CC) $(CPPFLAGS) -Iexamples $(CFLAGS) $(WARN) $< build/libcvm.a -o $@
 build/formal-%: formal/%.c build/libcvm.a

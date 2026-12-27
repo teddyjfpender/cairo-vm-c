@@ -85,10 +85,10 @@ module Reuse {
   // may be refused.
   def without(f: Frame): List[Job] =
     if (flaw == "dead") jobs.select(j => j.id != f.wait) else jobs
-  def finish(all_jobs: List[Job]): World = {
+  def finish(all_jobs: List[Job], noticed: int): World = {
     val bad = all_jobs.select(j => refused(j.what, j.a, j.b))
     if (bad.length() > 0)
-      ended(mine, if (flaw == "blame") all_jobs[0].id else if (flaw == "when") mine.n else bad[0].id)
+      ended(mine, if (flaw == "blame") all_jobs[0].id else if (flaw == "when") noticed else bad[0].id)
     else { ...mine, frames: all_jobs.foldl(mine.frames, (fs, j) =>
       if (j.depth > fs.length()) fs
       else {
@@ -126,7 +126,7 @@ module Reuse {
     all {
       not(over(mine)), from < 0 or hit or helps(memo.get(from), op),
       follow(op), bound' = bound,
-      mine' = if (bad) finish(order.append(this)) else withLast(step1, { ...f, x: v, wait: 0 }),
+      mine' = if (bad) finish(order.append(this), step1.n) else withLast(step1, { ...f, x: v, wait: 0 }),
       jobs' = if (bad) [] else order,
       memo' = if (keep < 0 or (bad and flaw != "failed")) memo
               else memo.set(keep, { what: op.what, a: op.a, b: op.b, res: v, depth: depth })
@@ -141,7 +141,7 @@ module Reuse {
   }
   // Finish all waiting work together. Allowed at any time.
   action settle = all {
-    not(over(mine)), jobs.length() > 0, mine' = finish(jobs), jobs' = [],
+    not(over(mine)), jobs.length() > 0, mine' = finish(jobs, mine.n), jobs' = [],
     real' = real, script' = script, memo' = memo, bound' = bound, flaw' = flaw
   }
   // Prepare a part ahead of time, or throw an entry out ("none").
@@ -224,7 +224,9 @@ module Reuse {
 
   pure def hash(a: int, b: int): Op = { what: "hash", a: a, b: b }
   pure def curve(a: int, b: int): Op = { what: "curve", a: a, b: b }
-  action rest = all { real' = real, mine' = mine, memo' = memo, jobs' = jobs, script' = script, bound' = bound, flaw' = flaw }
+  action rest = all {
+    real' = real, mine' = mine, memo' = memo, jobs' = jobs, script' = script, bound' = bound, flaw' = flaw
+  }
   action try(f: str): bool = load(f, 0, 0)
 
   // The sound engine: a full cache, a late refusal, a batch across a failed call.

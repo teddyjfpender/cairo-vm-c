@@ -231,13 +231,13 @@ module Loop {
 
   pure def on(op: str, arg: int): Ins = { op: op, arg: arg, hint: -1 }
   pure def ask(op: str, arg: int, v: int): Ins = { op: op, arg: arg, hint: v }
-  pure val line = [on("const", 1), on("dup", 0), on("const", 0), on("dup", 0), on("const", 1)]
+  pure val line = [on("const", 1), on("const", 0), on("dup", 0), on("const", 1), on("dup", 0)]
   pure val asking = [on("const", 1), ask("bump", 0, 1), on("dup", 0), on("dup", 0), on("dup", 0)]
   pure val failing = [on("const", 1), on("expect", 0), on("const", 1), on("dup", 0), on("dup", 0)]
   pure val target = [on("jnz", 2), on("const", 0), on("dup", 0), on("dup", 0), on("dup", 0)]
   pure val gap = [on("const", 1), on("bump", 0), on("dup", 0), on("dup", 0), on("dup", 0)]
   pure val digest = [on("hash", 0), on("dup", 0), on("dup", 0), on("dup", 0), on("dup", 0)]
-  pure val taken = [ask("const", 0, 1), on("dup", 0), on("dup", 0), on("dup", 0), on("dup", 0)]
+  pure val taken = [ask("expect", 1, 1), on("const", 0), on("dup", 0), on("dup", 0), on("dup", 0)]
   action try(f: str, p: List[Ins], n: int, at: int): bool = load(f, p, 1, 0, 1).then(call(n, at))
   action rest = all { settled(mine), inside' = inside, served' = served, same, keep }
 
@@ -255,8 +255,8 @@ module Loop {
     .then(all { rest, assert(inv and mine.err == "missing" and mine.done == 2) })
   run readTest = try("none", digest, 2, 5).then(join).then(join).then(leave)
     .then(all { rest, assert(inv and mine.cells.get(output) == 11) })
-  run conflictTest = try("none", taken, 1, 5).then(hint).then(single).then(leave)
-    .then(all { rest, assert(inv and mine.err == "assert" and mine.done == 0) })
+  run conflictTest = try("none", taken, 2, 5).then(hint).then(join).then(cut).then(single).then(leave)
+    .then(all { rest, assert(inv and mine.err == "assert" and mine.done == 1) })
   // Around a loop in one block, out in its middle, and on from there.
   run roundTest = try("none", [on("const", 1), on("dup", 0), on("jnz", 0), on("dup", 0), on("dup", 0)], 5, 5)
     .then(5.reps(_ => join)).then(leave).then(call(2, 5)).then(join).then(join).then(leave)
@@ -278,6 +278,7 @@ module Loop {
     .then(all { rest, assert(not(inv)) })
   run weakFlushTest = try("flush", line, 1, 5).then(join).then(leave).then(all { rest, assert(not(inv)) })
   run weakHoleTest = try("hole", digest, 1, 5).then(join).then(leave).then(all { rest, assert(not(inv)) })
-  run weakFreshTest = try("fresh", taken, 1, 5).then(hint).then(join).then(leave).then(all { rest, assert(not(inv)) })
+  run weakFreshTest = try("fresh", taken, 2, 5).then(hint).then(join).then(join).then(leave)
+    .then(all { rest, assert(not(inv)) })
   run weakCountTest = try("count", line, 2, 2).then(join).then(join).then(leave).then(all { rest, assert(not(inv)) })
 }

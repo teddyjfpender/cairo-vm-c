@@ -31,8 +31,8 @@ the check says nothing.
 | Claim | Tool | Bounds | Public | Run, time in CI | Not proven |
 | --- | --- | --- | --- | --- | --- |
 | The rules behind the shortcuts hold: undoing nested calls, dictionary order, the division hint, the product columns, the bounds guards of the main loop. [50 named theorems](audit.py) | Lean | Any size | Yes | `make check-formal-lean`, 20 s | That the C code follows these rules. The match is made by reading |
-| Five [models](Models.md) keep their rules, and the C code gives the same result on recorded paths | Quint | Tests, 1,000 random paths of 24 steps each | Yes | `make check-quint`, 45 s | Samples are not proof |
-| No path in the models breaks the rules | Apalache | 3 to 8 steps in small worlds | Yes | `make verify-quint`, 2 min | Longer paths, the C code |
+| Seven [models](Models.md) keep their rules, and the C code gives the same result on recorded paths. Two of them are guardrails for speed-ups: joined steps, and remembered or postponed work | Quint | Tests, 1,000 random paths of 24 steps each | Yes | `make check-quint`, 2 min | Samples are not proof |
+| No path in the models breaks the rules | Apalache | 3 to 8 steps in small worlds | Yes | `make verify-quint`, 4 min | Longer paths, the C code |
 | [`cvm_repeat`](../src/repeat.c) copies exactly the right cells and stops | VeriFast, Lean | Any length | Yes | `make check-source-copy`, 14 s | The guards before it have bounds: 6 steps, 6 free cells, checked with CBMC |
 | A failed call [restores storage and outputs](Calls.md), and entry and syscall gas is charged to the unit | VeriFast, CBMC | Any number of writes. With CBMC, 3 writes to 2 slots | Yes | `make check-source-calls`, 3 s | Storage lookup, parsing of syscalls, recursion, the gas used inside the child |
 | Dictionary [witnesses](Dict.md): the fast sort of small keys, and the bookkeeping of one entry | VeriFast, CBMC | Sort of byte keys: any length. The rest: 2 to 4 rows, 1 key in the tree | Yes | `make check-source-dict`, 11 s | The general sort and the tree beyond that size, allocation |
@@ -81,7 +81,8 @@ mistake in CI. All ten runs failed for the intended reason.
 | A dropped carry in the portable multiplication | Z3 |
 | An archive with another checksum | `make proof-tools` |
 
-Two controls run every time: the CBMC hint checks must reach 51 marked
+Three controls run every time: the two newest Quint models must reject
+[25 weakened engines](Models.md#before-you-make-it-faster), the CBMC hint checks must reach 51 marked
 situations, so they cannot pass on an empty case, and VeriFast must reject
 [nine broken versions](source/calls_mutants.py) of the call code.
 
