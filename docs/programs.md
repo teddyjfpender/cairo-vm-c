@@ -31,14 +31,16 @@ build/cairo-vm-c --reference --trace < bench/permissions.json > build/permission
 build/cairo-vm-c --memory < bench/permissions.json > build/permissions.memory
 build/cairo-vm-c --pie-memory < bench/output.json > build/memory.bin
 build/cairo-vm-c --proof --layout small --steps 512 < bench/proof_output.json
+build/cairo-vm-c --proof --no-padding --public < bench/proof_stwo.json
 ```
 
 The reader accepts ASCII JSON up to 16 MiB and one million program words.
 It requires the compiler's exact hexadecimal prime, hexadecimal data, an
 empty hint object and unescaped names for interpreted fields. It rejects
 duplicate execution fields and limits nesting in ignored metadata. It uses
-the base instruction profile. Default layouts are `all_cairo` for execution
-and `plain` for proofs. Use `--steps` to change the 100,000-step default
+the base instruction profile, except with `--no-padding`. Default layouts are
+`all_cairo` for execution, `plain` for proofs and `all_cairo_stwo` for proofs
+without padding. Use `--steps` to change the 100,000-step default
 within the 2,000,000-step and total cell limits. PIE mode writes the
 uncompressed memory member only. Use the Python tools below for ZIP
 packaging, AIR public input JSON and optional checks by Lean.
@@ -153,6 +155,48 @@ corresponding stem and run
 python3 -m starkware.cairo.lang.compiler.cairo_compile "bench/$name.cairo" \
     --proof_mode --no_debug_info --output "bench/$name.json"
 ```
+
+## Proof runs without padding
+
+```sh
+python3 -B tools/run.py bench/proof_stwo.json --proof --no-padding \
+    --trace build/stwo.trace --memory build/stwo.memory --air-public build/stwo.json
+build/cairo-vm-c --proof --no-padding --public < bench/proof_stwo.json > build/public.json
+make example      # examples/unpadded.c, from a program to rows and public cells
+```
+
+This is the path of STWO: one row for each instruction, taken before it runs, and
+the end step as the last row. [proof.h](../include/proof.h) has the rules for
+`cvm_proof_unpadded` and `cvm_proof_public`: who owns which memory, how large it
+has to be, all errors, and repeated runs. [The example](../examples/unpadded.c)
+needs nothing else. What a prover needs beyond this is in [proof-mode.md](proof-mode.md).
+
+* **Programs** are CairoZero without hints, compiled with `--proof_mode`. The layout is
+  `all_cairo_stwo`, the default, or `stwo_no_ecop`. BLAKE2s and QM31 instructions run.
+* **Outputs that no instruction read** are computed and written at the end. Every
+  instance is then complete.
+* **Two sizes.** `cvm_size` is what a segment holds. `sizes` is what cairo-vm reserves:
+  2^k instances of a used builtin, at least 16. The adapter of STWO reserves cells itself,
+  so it wants the first. `cvm_ranges` with `sizes` gives the addresses in the files of
+  cairo-vm.
+* **A failed run** leaves no steps and no sizes, so no public cells and no addresses come of
+  it. The commands write nothing if the run fails. Check the exit code all the same.
+* **The public input** is that of cairo-vm without `rc_min` and `rc_max`, which count only
+  for padding. A hole in the output is a public cell with the value `null`, as there.
+
+`make check` compares every row with a plain CPU that gets the builtin cells as data, and
+every builtin cell with the Python references. `make check-proof-rust` compares rows, cells,
+segment sizes and public cells with cairo-vm, before and after relocation. CI runs both.
+
+| Fixture | Rows | What it has |
+| --- | ---: | --- |
+| `proof_stwo` | 300 | All nine builtins, 30 outputs that nobody reads. Also with 4, 16 and 200 hashes instead of 17 |
+| `proof_blake` | 47 | Both BLAKE2s instructions. The public digest is that of Python's hashlib |
+| `proof_qm31` | 40 | Sum, product, difference and quotient, and a constant |
+| `proof_elsewhere` | 11 | A program that writes an instruction and calls it, and a hole in the output |
+
+The five programs above run too, without padding. To recompile, use the command above.
+The compiler knows neither BLAKE2s nor QM31, so these instructions stand there as data.
 
 ## Execution and ownership
 

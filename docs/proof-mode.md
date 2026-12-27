@@ -7,11 +7,14 @@ has. It is a list for [issue 21](https://github.com/teddyjfpender/cairo-vm-c/iss
 Nothing fetched for it was built or run: every statement about another project
 comes from reading its source.
 
-**In short.** This library makes a padded trace for a Cairo 0 program without
-hints, in the layouts `plain` and `small`. That is a small part of the older of
-two paths. Starknet's transaction prover uses the other path, for a prover named
-STWO. That one needs less of the trace, but more builtins and hints. No Cairo 1
-executable can be proven from here yet.
+**In short.** There are two paths. Starknet's transaction prover uses the newer
+one, for a prover named STWO. For that path this library makes the rows, the
+memory and the list of public cells of a Cairo 0 program without hints. The
+program may use every builtin of the two STWO layouts, Blake2s and QM31. CI
+compares all of it with cairo-vm 4.0.0. What is missing there: hints, Cairo 1
+executables, and the step from here into the prover. For the older path there is
+a padded trace in the layouts `plain` and `small`. No proof has been made from
+either yet.
 
 ## Versions read
 
@@ -27,6 +30,9 @@ executable can be proven from here yet.
   [takes Pedersen out](https://github.com/starkware-libs/cairo-vm/commit/968fcdb2cac277c1356dd8ff41d391012977e5c8)
   of the layout `recursive_large_output`. Our table follows 4.0.2.
 * The live tests here compare with cairo-vm 4.0.0 ([Cargo.toml](../bench/rust/Cargo.toml)).
+  That one is built and run, in CI.
+* Slices 1 and 4 below were added after the commit in the last row. What they
+  changed links to a file instead of a line.
 * The OS is Cairo 0 source. It is compiled at build time, so no compiled OS is in
   its repository. Its [program hashes][oshash] are.
 * The transaction prover uses an older commit of the provers, `9ec459a7`.
@@ -95,15 +101,15 @@ the Starknet **OS**. "Some" means that it depends on the program.
 | Capability | Exe | 0 | Boot | OS | Here |
 | --- | --- | --- | --- | --- | --- |
 | Canonical start, end loop and end step | yes | yes | yes | no | **Works** ([proof.c][cproof], [tests/proof.py](../tests/proof.py)) |
-| First stack and builtin segments of 14 layouts | yes | yes | yes | yes | **Code** ([runner.c][crunner]). In proof mode it is compared with the Lean model for all 14, but `cvm_proof_run` takes two |
+| First stack and builtin segments of 14 layouts | yes | yes | yes | yes | **Code** ([runner.c][crunner]). In proof mode it is compared with the Lean model for all 14, but only four can run: two padded, two without padding |
 | Layout `dynamic` | no | some | no | no | **Refused** ([runner.c][cnames]) |
 | `plain` and `small`, padded | no | some | no | no | **Works** ([proof.c][cenough]) |
 | Other layouts, padded | some | some | some | no | **Refused** ([proof.c][crefuse]) |
-| Steps without padding | yes | yes | yes | no | **Missing**. The rows exist [before the padding][crows], but no option returns them |
-| Declared builtins besides output | yes | some | yes | yes | **Refused** in proof mode ([proof.c][crefuse]), works in ordinary runs |
-| Builtin outputs filled at the end | yes | some | yes | no | **Missing**. The check [skips an absent output][cskip] |
-| Blake2s instructions | some | some | yes | yes | **Refused** in proof mode ([proof.c][cext]), work in ordinary runs ([tests/blake.py](../tests/blake.py)) |
-| QM31 instructions | some | some | yes | ? | **Refused** in proof mode ([proof.c][cext]), work in ordinary runs ([tests/qm31.py](../tests/qm31.py)) |
+| Steps without padding, in `all_cairo_stwo` and `stwo_no_ecop` | yes | yes | yes | no | **Works** ([proof.h](../include/proof.h), [tests/proof.py](../tests/proof.py)) |
+| Declared builtins besides output | yes | some | yes | yes | **Works** without padding, for all that the STWO layouts have. **Refused** with padding ([proof.c][crefuse]) |
+| Builtin outputs filled at the end | yes | some | yes | no | **Works** without padding ([builtin.h](../include/builtin.h)). With padding only output is allowed, which has none |
+| Blake2s instructions | some | some | yes | yes | **Works** without padding ([proof_blake.cairo](../bench/proof_blake.cairo)). **Refused** with padding ([proof.c][cext]) |
+| QM31 instructions | some | some | yes | ? | **Works** without padding ([proof_qm31.cairo](../bench/proof_qm31.cairo)). **Refused** with padding ([proof.c][cext]) |
 | Steps recorded while hints run | yes | some | yes | no | **Code** ([cpu.c][chinted], [tests/steps.c](../tests/steps.c)). The proof runner takes no hints |
 | Loader for a Cairo 1 executable | yes | no | some | no | **Missing**. [casm.py](../tools/casm.py) reads contract classes |
 | Core hints of Cairo 1 | yes | no | some | no | **Code**, all 30 ([hint.def](../include/hint.def)) |
@@ -112,10 +118,10 @@ the Starknet **OS**. "Some" means that it depends on the program.
 | Segments made during the run | yes | some | yes | yes | **Code**. Their number and size are fixed before the run |
 | Temporary segments and their merge | some | some | yes | yes | **Code** ([temporary.h](../include/temporary.h)). All rules come at the end, and no hint uses it |
 | Check that hint scopes are closed | yes | some | yes | yes | **Missing**. `cvm_finish` does not look |
-| Final addresses, trace and memory files | yes | yes | yes | no | **Works** ([encode.h](../include/encode.h)) for `plain` and `small` |
-| List of public cells | yes | yes | yes | no | **Works** only in Python, for `plain` and `small` ([run.py][cpublic]) |
+| Final addresses, trace and memory files | yes | yes | yes | no | **Works** ([encode.h](../include/encode.h)) for `plain`, `small` and the two STWO layouts. The adapter of STWO does not want them |
+| List of public cells | yes | yes | yes | no | **Works** for the STWO layouts ([proof.h](../include/proof.h)). For `plain` and `small` only in Python ([run.py][cpublic]) |
 | AIR private input | padded | padded | padded | no | **Missing** |
-| `ProverInput` or its raw parts | STWO | STWO | STWO | no | **Missing** |
+| `ProverInput` | STWO | STWO | STWO | no | **Missing**. Rows, cells and public cells are in memory after a run, but nothing hands them to the adapter |
 | Make a Cairo PIE | some | some | no | yes | **Code**, [4 builtins, no extra segments](programs.md#cairo-pie-v11) |
 | Run a Cairo PIE as a task | no | no | yes | no | **Missing**. [pie.py](../tools/pie.py) repeats a run, it does not load a task |
 
@@ -213,6 +219,10 @@ without the compiled programs. This library runs none of either sort.
 
 ## The work, in slices
 
+**Done: 1 and 4**, by one function, `cvm_proof_unpadded`. They cover programs
+without hints only. The others are open.
+[How to use it](programs.md#proof-runs-without-padding).
+
 *These are conclusions, not facts.* Each slice ends in something that a user can
 do. The STWO path comes first, because it is the one that Starknet's sources show
 in use, and because it needs no layout arithmetic. Small means a change in one or
@@ -220,16 +230,17 @@ two places, medium a new part with its own tests, large several new parts.
 
 | | A user can then | Work | Test | Needs | Size |
 | --- | --- | --- | --- | --- | --- |
-| 1 | Get the unpadded run of a Cairo 0 program without hints, with any STWO builtin | An option for no padding, both STWO layouts, filled builtin outputs, the list of public cells | Trace, memory and public cells equal those of cairo-vm with padding off. A program that leaves an output unread | – | Small to medium: the rows and the setup exist, the filling does not |
+| 1, done | Get the unpadded run of a Cairo 0 program without hints, with any STWO builtin | An option for no padding, both STWO layouts, filled builtin outputs, the list of public cells | Trace, memory and public cells equal those of cairo-vm with padding off. A program that leaves an output unread | – | Small to medium: the rows and the setup exist, the filling does not |
 | 2 | Prove that run with the upstream prover | A file with the raw parts, and a small Rust tool that makes a `ProverInput` of them | `ProverInput` equals the one of `vm_runner`. One proof made and verified. A changed cell is rejected | 1 | Medium: a second language, and a heavy build outside the normal checks |
 | 3 | Prove a Cairo 1 executable without dictionaries | A loader, hints in the proof runner, `WriteRunParam`, `AddMarker`, `AddTrace`, arguments | The same comparison, for programs with arrays, a panic and each builtin. Wrong arguments are refused | 1, and 2 for the proof | Medium: the core hints and their dispatch exist |
-| 4 | The same with Blake2s and QM31 | Let the proof runner accept them | One program for each | 1 | Small: the instructions exist, and unpadded steps need no count of cells |
+| 4, done | The same with Blake2s and QM31 | Let the proof runner accept them | One program for each | 1 | Small: the instructions exist, and unpadded steps need no count of cells |
 | 5 | The same with dictionaries | Temporary segments in the dictionary hints, `AddRelocationRule`, the arena | Programs with 0, 1, 2 and many dictionaries, one of them empty | 3 | Medium: the merge exists, but takes all rules at the end and reserves segments before |
 | 6 | Prove a task inside a bootloader | The 51 hints of the two simple bootloaders, scopes, loading of programs and PIEs, PIEs with all builtins | The privacy bootloader with one PIE, then the leaf bootloader | 1, 4, 5 | Large: there is no Cairo 0 hint runner at all |
 | 7 | Run the Starknet OS to a PIE | 158 hint kinds at most, those of cairo-vm, the state behind them | A stored block, compared with the PIE of the Rust runner | 6 for the hint runner | Large: more hints than all others together, and they read Starknet state |
 | 8 | Use the padded path in other layouts | Cell counts for each layout, private input | The five programs of today in each layout, against cairo-vm | 1 | Medium to large: rules for 12 more layouts |
 
-Slice 1 is useful alone: it gives a second opinion on the Rust trace. Slices 1 to
+Slice 4 was done for Cairo 0. That a Cairo 1 executable with these instructions
+runs too has to be shown with slice 3. Slice 1 is useful alone: it gives a second opinion on the Rust trace. Slices 1 to
 5 cover plain Cairo 1 programs. A program could also skip slice 6 and leave the
 bootloader to Rust, once our PIEs hold more than four builtins. Slice 8 should
 wait for a user who asks for it.
@@ -241,7 +252,9 @@ wait for a user who asks for it.
 * How many cairo-vm hints the OS uses, and whether it contains QM31 instructions.
 * How the applicative bootloader looks today. The newest prover commit has only
   `aggregator_wrapper` in that place.
-* Whether a proof made from this library's trace verifies. We have not tried.
+* Whether a proof made from this library's trace verifies. We have not tried. We
+  only know that the trace, the memory and the public cells of the test programs
+  are those of cairo-vm 4.0.0.
 * Whether the raw parts in slice 2 suffice. The adapter takes a
   [`CairoRunner`][adapt], which only cairo-vm can make. Its [parts][adrel] are
   public functions, and one tool of the provers reads [`ProverInput` from a
@@ -286,8 +299,6 @@ wait for a user who asks for it.
 [cnames]: https://github.com/teddyjfpender/cairo-vm-c/blob/c3ac3cfc60dd4202ca56b867750627cbaed92643/src/runner.c#L16-L31
 [cenough]: https://github.com/teddyjfpender/cairo-vm-c/blob/c3ac3cfc60dd4202ca56b867750627cbaed92643/src/proof.c#L53-L67
 [crefuse]: https://github.com/teddyjfpender/cairo-vm-c/blob/c3ac3cfc60dd4202ca56b867750627cbaed92643/src/proof.c#L79-L85
-[crows]: https://github.com/teddyjfpender/cairo-vm-c/blob/c3ac3cfc60dd4202ca56b867750627cbaed92643/src/proof.c#L103-L117
-[cskip]: https://github.com/teddyjfpender/cairo-vm-c/blob/c3ac3cfc60dd4202ca56b867750627cbaed92643/src/builtin.c#L217-L222
 [cext]: https://github.com/teddyjfpender/cairo-vm-c/blob/c3ac3cfc60dd4202ca56b867750627cbaed92643/src/proof.c#L30
 [chinted]: https://github.com/teddyjfpender/cairo-vm-c/blob/c3ac3cfc60dd4202ca56b867750627cbaed92643/src/cpu.c#L307-L316
 [crefusals]: https://github.com/teddyjfpender/cairo-vm-c/blob/c3ac3cfc60dd4202ca56b867750627cbaed92643/include/hint.def#L76-L79
