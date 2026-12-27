@@ -510,6 +510,9 @@ build/bench/parts/c: bench/public/drive.c examples/starknet_0_14_4.h $(SRC:src/%
 build/bench/%/loops: bench/public/loops.c $(SRC) $(HDR) Makefile build/bench/.flags
 	@mkdir -p $(@D)
 	$(CC) $(CPPFLAGS) $(BENCH_C_$*) $(WARN) $< $(SRC) -o $@
+build/bench/%/rows: bench/public/rows.c $(SRC) $(HDR) Makefile build/bench/.flags
+	@mkdir -p $(@D)
+	$(CC) $(CPPFLAGS) $(BENCH_C_$*) $(WARN) $< $(SRC) -o $@
 # Trees of calls with every syscall, with the flags of the benchmark. research/costs.py
 # counts them.
 build/bench/%/play: tests/play.c $(COPIED) $(COPIED:.c=.h) examples/starknet_0_14_4.h $(SRC) $(HDR) Makefile build/bench/.flags
@@ -531,7 +534,7 @@ bench: bench-programs
 .PHONY: mix
 mix: all build/bench/parts/c
 	python3 -B bench/public/mix.py $(if $(SEED),--seed $(SEED))
-check-speed: all $(foreach build,portable tuned,build/bench/$(build)/c build/bench/$(build)/loops)
+check-speed: all $(foreach build,portable tuned,build/bench/$(build)/c build/bench/$(build)/loops build/bench/$(build)/rows)
 	python3 -B bench/public/count.py --compiler "$$($(CC) --version | head -n 1)" $(if $(UPDATE),--update)
 
 # Judge a speed-up, or another change with JUDGE=--change. research/README.md is the guide.
