@@ -882,3 +882,62 @@ fn main() {
         .join()
         .unwrap();
 }
+
+/// Replay the verified input stream through the native producer's live
+/// observation port. This is compiled only by the node integration tests.
+/// No candidate outputs are in this input and no stored capture drives
+/// execution. Advance the parent exclusively from serial Rust effects.
+#[cfg(all(test, not(feature = "window-c")))]
+pub(crate) fn replay_live(
+    input: impl BufRead,
+    mut observe: impl FnMut(
+        &Value,
+        &dyn StateReader,
+        &dyn Fn() -> StateResult<StateMaps>,
+        &[(Felt, &TransactionExecutionInfo)],
+    ),
+) {
+    let mut lines = input
+        .lines()
+        .map(|line| serde_json::from_str::<Value>(&line.unwrap()).unwrap());
+    let mut parent = Reader(Arc::new(Parent::open(&lines.next().unwrap())));
+    for number in 20_061_000..=20_061_099 {
+        let row = lines.next().expect("truncated replay input");
+        let ctx = context(&row);
+        assert_eq!(ctx.block_info().block_number.0, number);
+        let old = BlockHashAndNumber {
+            number: BlockNumber(number - 10),
+            hash: BlockHash(felt(&row["delayed"])),
+        };
+        let mut executor = TransactionExecutor::pre_process_and_create(
+            parent.clone(),
+            ctx,
+            Some(old),
+            TransactionExecutorConfig::default(),
+        )
+        .unwrap();
+        let mut records = Vec::new();
+        for input in row["transactions"].as_array().unwrap() {
+            let tx = Invoke::create(transaction(input), &ChainId::Mainnet).unwrap();
+            let hash = tx.tx_hash.0;
+            let tx = Transaction::Account(AccountTransaction::new_with_default_flags(
+                Account::Invoke(tx),
+            ));
+            records.push((hash, executor.execute(&tx).unwrap().0));
+        }
+        let included: Vec<_> = records.iter().map(|(h, info)| (*h, info)).collect();
+        let state = executor.block_state.as_ref().unwrap();
+        observe(
+            &row["anchor"],
+            state,
+            &|| state.get_initial_reads(),
+            &included,
+        );
+        let summary = executor.finalize().unwrap();
+        drop(executor);
+        Arc::get_mut(&mut parent.0)
+            .unwrap()
+            .apply(leaves(summary.state_diff));
+    }
+    assert!(lines.next().is_none(), "unexpected replay suffix");
+}

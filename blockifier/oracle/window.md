@@ -228,7 +228,8 @@ Use a **new private directory**. On the pinned fork, after building as above:
 ```sh
 python3 -B blockifier/oracle/window.py "$ORACLE" "$bin/fees" "$bin/window_rust" \
   --pair --chained-os --workers 4 --rust-workers 4 --audit-reads \
-  --capture-dir "$PWD/blockifier/build/capture-check"
+  --capture-dir "$PWD/blockifier/build/capture-check" \
+  --record-input "$PWD/blockifier/build/capture-replay.jsonl"
 cargo test --release --locked --manifest-path blockifier/build/oracle-perseverance/Cargo.toml \
   --bin window_rust
 ```
@@ -238,6 +239,13 @@ when the VM patch is defined there. For the public oracle omit
 `--chained-os` and use `oracle-public`. With serial Rust omit
 `--rust-workers 4 --audit-reads`. Require one round. No speedup is scored:
 the execution clocks do not cover all capture work.
+
+The optional `--record-input` writes a new file for the
+[producer replay check](../rust/perseverance.md#link-and-compatibility-check).
+It contains the initial openings, classes, submitted transactions, block
+metadata and verified anchors. It contains no execution outputs or
+receipts. A failed run may leave a prefix, which the replay test rejects.
+Use fresh paths when repeating the run.
 
 * The optional [session visitor](../parallel.h) records the ordered
   pre-block values just before finalization. It excludes stale worker

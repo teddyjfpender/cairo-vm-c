@@ -5,6 +5,7 @@ supplying initial reads. No transaction effects are passed to the executor.
 """
 import argparse
 from collections import Counter
+from contextlib import nullcontext
 from hashlib import sha256
 import json
 from pathlib import Path
@@ -109,9 +110,15 @@ def replay(args, table):
     if args.capture_dir:
         args.capture_dir.mkdir()
         command += ["--capture-dir", str(args.capture_dir)]
-    with subprocess.Popen(command, text=True, stdin=subprocess.PIPE, stdout=subprocess.PIPE) as proc:
+    record = args.record_input.open("x") if args.record_input else nullcontext()
+    with record as replay_input, subprocess.Popen(
+            command, text=True, stdin=subprocess.PIPE, stdout=subprocess.PIPE) as proc:
         try:
-            proc.stdin.write(json.dumps(init) + "\n")
+            start = json.dumps(init) + "\n"
+            proc.stdin.write(start)
+            if replay_input:
+                replay_input.write(start)
+            del start
             for n in range(FIRST, LAST + 1):
                 data = modern[f"{n}.json"]
                 block = data["block"]
@@ -150,6 +157,8 @@ def replay(args, table):
                     check(body["schema"] == "perseverance-execution-capture-v1" and body["anchor"] == anchor,
                           "capture anchor")
                     check([h for h, _ in body["transactions"]] == order, "capture order")
+                    if replay_input:
+                        replay_input.write(json.dumps(payload) + "\n")
                     total["captures"] += 1
                     total["capture_bytes"] += len(manifest)
                 if not args.pair:
@@ -202,6 +211,8 @@ def main():
     p.add_argument("oracle", type=Path)
     p.add_argument("fees", type=Path)
     p.add_argument("exe", type=Path)
+    p.add_argument("--record-input", type=Path,
+                   help="record verified archive inputs in a new JSONL file for check_node.py")
     p.add_argument("--capture-dir", type=Path,
                    help="persist and reopen checked SNOS manifests in a new directory, with --pair --rounds 1")
     p.add_argument("--audit-reads", action="store_true",
@@ -215,6 +226,8 @@ def main():
     p.add_argument("--check-migration", action="store_true",
                    help="also compare a separate V1 fee-token parent on the first block")
     args = p.parse_args()
+    if args.record_input and not args.capture_dir:
+        p.error("--record-input requires --capture-dir")
     if args.capture_dir and (not args.pair or args.rounds != 1 or
                              (args.rust_workers > 1 and not args.audit_reads)):
         p.error("--capture-dir requires --pair, one round and serial Rust or --audit-reads")
