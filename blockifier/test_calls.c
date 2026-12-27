@@ -428,7 +428,8 @@ static void no_verdict(World *w)
     }
 }
 
-/* Each round is a permutation, and Blockifier counts those and not the requests. */
+/* Each round is a permutation, and Blockifier counts those. By steps, a call also
+ * pays for one request, however many it makes. */
 static void keccak(World *w)
 {
     static const unsigned long contracts[] = {A, OLD};
@@ -450,7 +451,7 @@ static void keccak(World *w)
         CHECK(r.primitives.builtins[CVM_KECCAK] == 4);
         CHECK(r.primitives.builtins[CVM_BITWISE] >= 4*6);
         CHECK(r.calls[2].sierra == !i);
-        if (i) CHECK(r.usage.vm.builtins[CVM_KECCAK] == 4 && r.usage.vm.steps == r.calls[2].steps+4*223);
+        if (i) CHECK(r.usage.vm.builtins[CVM_KECCAK] == 4 && r.usage.vm.steps == r.calls[2].steps+4*223+100);
         else CHECK(!memcmp(&r.usage.vm,&zero,sizeof zero));
         bf_destroy(e);
     }

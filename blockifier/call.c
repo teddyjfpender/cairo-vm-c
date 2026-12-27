@@ -335,7 +335,7 @@ static int copy_logs(BfExecutor *e, const CvmReceipt *out, size_t base)
 }
 
 /* What the Starknet OS adds for the syscalls of a run. The library counts the
- * rounds of Keccak as items. Blockifier charges a round and not the request. */
+ * rounds of Keccak as items. Here is their price, that of the request is below. */
 static void add_syscalls(BfVmUsage *total, const CvmResources *run)
 {
     BfVmUsage base, item;
@@ -367,6 +367,7 @@ static void add_syscalls(BfVmUsage *total, const CvmResources *run)
 static BfStatus add_resources(BfExecutor *e, const CvmReceipt *out)
 {
     BfVmUsage *vm, *all;
+    const CvmCall *c;
     size_t i, before;
     all = &e->receipt.primitives;
     vm = &e->receipt.usage.vm;
@@ -376,6 +377,12 @@ static BfStatus add_resources(BfExecutor *e, const CvmReceipt *out)
     vm->holes += out->by_steps.holes;
     vm->blake += out->by_steps.blakes;
     add_syscalls(vm,&out->by_steps);
+    /* A call pays once for all its requests to Keccak, even those of no round. */
+    for (i = 0; i < out->calls; ++i) {
+        c = cvm_call_at(e->worker,i);
+        if (c->metering == CVM_BY_STEPS && c->own.syscall_count > CVM_SYS_KECCAK &&
+            c->own.syscalls[CVM_SYS_KECCAK].count) bf_fee_syscall(vm,BF_SYS_KECCAK,0,NULL);
+    }
     if (e->validating) e->validation_steps += vm->steps-before;
     all->blake += out->total.blakes;
     add_syscalls(all,&out->total);

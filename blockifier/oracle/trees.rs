@@ -174,11 +174,11 @@ fn chosen() -> Vec<Case> {
         case(
             "deploy_fails",
             vec![
-                traces(),
+                reads(),
                 below(
                     7,
                     &[BY_GAS, 5, 0],
-                    &[traces(), line(10, &[34]), line(0, &[3])],
+                    &[reads(), line(10, &[34]), line(0, &[3])],
                 ),
             ],
         ),

@@ -30,6 +30,8 @@ MISTAKES = [
      "            count = items;\n            items = 0;", "            items = 0;"),
     ("a round of Keccak without its price", "call.c",
      "if (priced[i] == BF_SYS_KECCAK) bf_fee_syscall(NULL,BF_SYS_KECCAK_ROUND,0,&p->item);", ""),
+    ("the request to Keccak is free", "call.c",
+     "bf_fee_syscall(vm,BF_SYS_KECCAK,0,NULL);", ";"),
     ("an ended call with an unknown write is committed", "execute.c", "if (e->unseen_writes &&", "if (0 &&"),
     ("execution gets the steps of validation again", "execute.c",
      "return most > spent ? most-spent : 0;", "return most;"),

@@ -153,7 +153,8 @@ answer:
 
 * **A rule ends an execution after a contract wrote storage**, for example
   a multicall whose first transfer succeeds and whose second call goes to
-  an address without a class. The receipt has no accesses after
+  an address without a class, or one that then deploys a contract whose
+  constructor fails. The receipt has no accesses after
   `CVM_ENDED`. The status, gas and fee are known, but the first write to a
   slot also reads it, and the Starknet OS needs that old value. So
   `BF_CANDIDATE` and `BF_REPLAY` refuse, while `BF_QUERY` answers. The
