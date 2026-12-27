@@ -63,9 +63,12 @@ check: all check-c cli build/starknet build/play
 	python3 -B tests/qm31.py
 	python3 -B tests/curve.py
 	python3 -B tests/ecdsa.py
+	python3 -B bench/crypto/ec_oracle.py --seed 1 build/libcvm.so
+	python3 -B bench/crypto/ecdsa_oracle.py --seed 1
 	python3 -B tests/keccak.py
 	python3 -B tests/poseidon.py
 	python3 -B tests/blake.py
+	python3 -B bench/crypto/verify.py --seed 1
 	python3 -B tests/assigned.py
 	python3 -B tests/exports.py
 	python3 -B tests/cli.py
