@@ -230,10 +230,16 @@ static unsigned char prepare_direct(const CvmHint *h)
 
 CvmHints *cvm_hints(const CvmProgram *p, const CvmHint *rows, size_t n)
 {
-    CvmHints *h;
-    size_t i, j, bytes;
+    size_t i;
     if (!p || (n && !rows) || n > (size_t)-1/sizeof *rows ||
         cvm_hints_refused(rows,n,p->count,&i)) return NULL;
+    return cvm_plan_hints(p,rows,n);
+}
+
+CvmHints *cvm_plan_hints(const CvmProgram *p, const CvmHint *rows, size_t n)
+{
+    CvmHints *h;
+    size_t i, j, bytes;
     /* cvm_program bounds the product by limiting the number of words
      * to SIZE_MAX / sizeof(CvmValue). Add one tag per hint after the
      * bounds and opcode tables, which each include an end sentinel. */
@@ -619,8 +625,9 @@ CvmError cvm_hint_run(Cvm *v, const CvmHint *h, CvmHost *host)
 #define CVM_REFUSE(number, kind, name, reason) case kind:
 #define CVM_RESERVE(number)
 #include "hint.def"
-    case CVM_NO_HINT:           /* no table holds these, see cvm_hint_refused */
         return CVM_HINT;
+    case CVM_NO_HINT:           /* private to cvm_legacy_compile */
+        return cvm_legacy_hint(v,h,host);
     }
     return store(v,h,out,shape->outputs);
 }

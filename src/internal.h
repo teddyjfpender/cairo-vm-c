@@ -166,6 +166,9 @@ CvmError cvm_squash_access(Cvm *v, CvmAddr dst);
 CvmError cvm_squash_more(Cvm *v, CvmAddr dst, int more);
 CvmError cvm_squash_delta(Cvm *v, CvmAddr dst);
 CvmError cvm_squash_next(Cvm *v, CvmAddr dst);
+/* Only for rows checked by the CASM or Cairo 0 class compiler. */
+CvmHints *cvm_plan_hints(const CvmProgram *p, const CvmHint *rows, size_t n);
+CvmError cvm_legacy_hint(Cvm *v, const CvmHint *h, CvmHost *host);
 /* cvm_hint for a row that cvm_hints has checked. */
 CvmError cvm_hint_run(Cvm *v, const CvmHint *h, CvmHost *host);
 const char *cvm_hint_name(CvmHintKind kind);

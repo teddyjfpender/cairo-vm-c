@@ -153,6 +153,9 @@ pub struct Failure {
     /// The wrong felt of that cell, the size of an event that is over the limit, or
     /// the hash of a class that is not declared. Zero for all else.
     pub value: Felt,
+    /// Access log before a protocol stop, in execution order. All entries are
+    /// undone and none should be applied. Empty for infrastructure errors.
+    pub accesses: Vec<crate::Access>,
 }
 
 /// Where a call stood.
@@ -209,6 +212,7 @@ impl Failure {
             }),
             cell: f.cell,
             value: Felt::wrap(f.value),
+            accesses: Vec::new(),
         }
     }
 

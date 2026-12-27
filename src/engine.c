@@ -36,11 +36,17 @@ CvmError cvm_engine_create(CvmWord version, CvmWord flags, CvmEngine **out)
     return CVM_OK;
 }
 
+int cvm_engine_pedersen(const CvmEngine *engine, Felt *out, const Felt in[2])
+{
+    return engine && out && in && cvm_pedersen_fast(out,in,engine->pedersen);
+}
+
 void cvm_class_destroy(CvmClass *c)
 {
     if (!c) return;
     cvm_hints_free(c->hints);
     cvm_program_free(c->program);
+    free(c->legacy);
     free(c->entries);
     free(c);
 }
@@ -173,6 +179,8 @@ static void free_machine(Machine *m)
     if (!m) return;
     cvm_free(m->vm);
     free(m->rows);
+    free(m->scopes);
+    free(m->signatures);
     free(m->touch.seen);
     free(m->touch.count);
     free(m->touch.whole);
@@ -187,7 +195,8 @@ void cvm_worker_destroy(CvmWorker *w)
     cvm_cache_free(w->cache);
     free(w->caps);
     free(w->table);
-    free(w->taken);
+    free(w->occupied);
+    free(w->dirty);
     free(w->undo);
     free(w->accesses);
     free(w->events);
@@ -326,8 +335,11 @@ CvmError cvm_worker_create(const CvmEngine *e, const CvmLimits *limits, CvmWorke
     w->table_size = 64;
     while (w->table_size < 2*(l->accesses+2*l->calls+2)) w->table_size *= 2;
     w->caps = malloc(l->segments*sizeof *w->caps);
-    w->table = calloc(w->table_size,sizeof *w->table);
-    w->taken = malloc(w->table_size/2*sizeof *w->taken);
+    /* The table size is a power of two >= 64. Initialize only its bitmap.
+     * locate() assigns an entire bucket on first use. */
+    w->table = malloc(w->table_size*sizeof *w->table);
+    w->occupied = calloc(w->table_size/64,sizeof *w->occupied);
+    w->dirty = malloc(w->table_size/64*sizeof *w->dirty);
     w->undo = malloc(l->accesses*sizeof *w->undo);
     w->accesses = malloc(l->accesses*sizeof *w->accesses);
     w->events = malloc(l->events*sizeof *w->events);
@@ -338,7 +350,8 @@ CvmError cvm_worker_create(const CvmEngine *e, const CvmLimits *limits, CvmWorke
     w->calls = malloc(l->calls*sizeof *w->calls);
     w->counts = malloc((l->calls+2)*sizeof *w->counts);
     w->cache = cvm_cache_new(l->cache_pairs);
-    if (!w->caps || !w->table || !w->taken || !w->undo || !w->accesses || !w->events ||
+    if (!w->caps || !w->table || !w->occupied || !w->dirty || !w->undo ||
+        !w->accesses || !w->events ||
         !w->messages || !w->words || !w->classes || !w->points || !w->calls ||
         !w->counts || !w->cache) {
         cvm_worker_destroy(w);

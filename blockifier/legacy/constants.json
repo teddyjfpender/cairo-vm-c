@@ -1,0 +1,16 @@
+{
+  "CARRY": {
+    "starkware.cairo.common.uint256.SHIFT": "340282366920938463463374607431768211456"
+  },
+  "SPLIT": {
+    "starkware.cairo.common.math.assert_250_bit.SHIFT": "340282366920938463463374607431768211456",
+    "starkware.cairo.common.math.assert_250_bit.UPPER_BOUND": "1809251394333065553493296640760748560207343510400633813116524750123642650624"
+  },
+  "IS_SMALL": {
+    "starkware.starknet.common.storage.ADDR_BOUND": "-106710729501573572985208420194530329073740042555888586719489"
+  },
+  "ARCS": {
+    "starkware.cairo.common.math.assert_le_felt.PRIME_OVER_2_HIGH": "5316911983139663648412552867652567041",
+    "starkware.cairo.common.math.assert_le_felt.PRIME_OVER_3_HIGH": "3544607988759775765608368578435044694"
+  }
+}

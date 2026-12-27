@@ -1,0 +1,34 @@
+#ifndef BF_PARALLEL_INTERNAL_H
+#define BF_PARALLEL_INTERNAL_H
+#include "parallel.h"
+#include "execute_internal.h"
+
+typedef struct {
+    BfParallelStats *stats;
+    BfRevertSink revert;
+    BfScratch *scratch;
+} BfRunOptions;
+
+BfStatus bf_serial(void *ctx, const CvmEngine *engine, const BfHost *host,
+                   const BfBlock *block, const BfLimits *limits, BfState *state,
+                   const BfInput *inputs, size_t count, size_t *index, BfWeight *totals);
+
+/* Only for private transaction overlays on one pinned snapshot. Callers
+ * serialize access to the parent. Validation never touches a parent leaf. */
+void bf_overlay_clear(BfState *local);
+int bf_overlay_read(BfState *parent, BfSpace space, const Felt *a,
+                    const Felt *key, Felt *value);
+int bf_overlay_current(const BfState *parent, const BfState *local);
+int bf_overlay_publish(BfState *parent, const BfState *local);
+
+/* Shared candidate boundaries. A runner owns the ordered transaction
+ * loop. The caller owns the disposable state and bouncer. */
+typedef BfStatus (*BfRun)(void *, const CvmEngine *, const BfHost *,
+                          const BfBlock *, const BfLimits *, BfState *,
+                          const BfInput *, size_t, size_t *, BfWeight *);
+BfStatus bf_run_block(const CvmEngine *engine, const BfHost *host,
+                      const BfBlock *block, const Felt *old_hash,
+                      const BfBouncerConfig *config,
+                      const BfInput *inputs, size_t count, BfSummary *out,
+                      BfRun run, void *ctx);
+#endif

@@ -78,6 +78,7 @@ const char *cvm_rules_fault(const CvmRules *r, size_t *sys)
 const char *cvm_code_fault(const CvmCode *code, const CvmEngine *e)
 {
     if (!code->image || code->image->engine != e) return "code.image";
+    if (code->image->legacy && code->metering != CVM_BY_STEPS) return "code.metering";
     if (code->metering != CVM_BY_GAS && code->metering != CVM_BY_STEPS) return "code.metering";
     return code->shown & ~(CVM_SHOW_VERSION_1 | CVM_SHOW_TWO_BOUNDS) ? "code.shown" : NULL;
 }

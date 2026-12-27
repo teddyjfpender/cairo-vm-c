@@ -470,6 +470,8 @@ fn an_ended_call_pays_for_its_gas_and_says_what_it_wanted() {
     assert_eq!(receipt.gas_used + failure.gas_left, 1_000_000_000);
     assert!(receipt.gas_used > 91_360 - 10_000, "at least the syscall");
     assert_eq!(receipt.calls[0].status, Status::Open);
+    assert!(receipt.calls[0].undone);
+    assert!(failure.accesses.is_empty());
     let text = receipt.returned().unwrap_err().to_string();
     assert!(
         text.starts_with("the call ended: nothing is deployed at 0x9999, in CallContract, at pc "),

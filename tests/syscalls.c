@@ -848,7 +848,7 @@ static void seeded_rows(void)
 {
     enum { KEYS = 12, BYTES = 16 };
     World w;
-    size_t rows[BYTES+1][KEYS];
+    size_t rows[BYTES+1][KEYS], row, found;
     int i, k;
     open_world(&w,NULL);
     memset(&script,0,sizeof script);
@@ -863,7 +863,20 @@ static void seeded_rows(void)
         if (i) w.call.seed[i-1] = 1;
         assert(run(&w,0,num(1)) == CVM_RETURNED && w.r.access_count == KEYS);
         assert(w.worker->taken_count >= KEYS);
-        memcpy(rows[i],w.worker->taken,sizeof *rows);
+        /* Buckets outside the occupancy bitmap are uninitialized. Record
+         * each requested key's row independently of the probe order. */
+        for (k = 0; k < KEYS; ++k) rows[i][k] = w.worker->table_size;
+        found = 0;
+        for (row = 0; row < w.worker->table_size; ++row) {
+            const Felt *key;
+            if (!(w.worker->occupied[row/64] & (1UL << (row%64)))) continue;
+            key = &w.worker->table[row].slot.key;
+            if (key->limb[0] >= KEYS || key->limb[1] || key->limb[2] || key->limb[3]) continue;
+            assert(rows[i][key->limb[0]] == w.worker->table_size);
+            rows[i][key->limb[0]] = row;
+            ++found;
+        }
+        assert(found == KEYS);
         for (k = 0; k < i; ++k) assert(memcmp(rows[k],rows[i],sizeof *rows));
     }
     close_world(&w);

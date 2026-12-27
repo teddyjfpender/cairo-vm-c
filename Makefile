@@ -4,11 +4,11 @@ CFLAGS ?= -O3
 WARN = -std=c89 -pedantic-errors -Wall -Wextra -Werror
 CPPFLAGS += -Iinclude
 SRC = src/decode.c src/felt.c src/store.c src/repeat.c src/cpu.c src/blake.c src/opcode.c src/qm31.c src/poseidon.c src/plan.c src/curve.c src/keccak.c src/builtin.c src/natural.c src/hints.c src/modulo.c src/cache.c src/runner.c src/relocate.c src/temporary.c src/extra.c src/encode.c src/dict.c src/circuit.c
-SRC += src/proof.c src/ec.c src/touch.c src/sha2.c src/sha3.c src/blake3.c src/engine.c src/rules.c src/info.c src/state.c src/call.c src/syscall.c
+SRC += src/proof.c src/ec.c src/touch.c src/sha2.c src/sha3.c src/blake3.c src/engine.c src/rules.c src/info.c src/state.c src/call.c src/syscall.c src/legacy.c
 HDR = $(wildcard include/* src/*.h)
 OBJ = $(SRC:src/%.c=build/%.o)
 TESTS = build/test-decode build/test-store build/test-builtin build/test-cache build/test-paths build/test-span build/test-fixed build/test-aot build/test-runner build/test-pie build/test-routes build/test-frame build/test-proof build/test-block build/test-ec build/test-engine build/test-calls build/test-syscalls build/test-given build/test-clock build/test-full build/test-steps build/test-reuse build/test-sha
-TESTS += build/formal-memory build/formal-dict
+TESTS += build/test-reverts build/formal-memory build/formal-dict
 
 .PHONY: all clean check FORCE example check-lean check-rust check-c sanitize
 all: build/libcvm.a build/libcvm.so
@@ -48,6 +48,8 @@ build/test-sha: bench/crypto/sha_calls.c tests/contract.h examples/starknet_0_14
 	$(CC) $(CPPFLAGS) -Itests -Iexamples $(CFLAGS) $(WARN) -DCHECK_SHA_FAULTS $< $(ENGINE_TEST) -o $@
 # What a program copies from examples/ to load classes and to write error texts.
 COPIED = examples/read_class.c examples/revert_text.c
+build/test-reverts: tests/reverts.c examples/revert_text.c examples/revert_text.h build/libcvm.a
+	$(CC) $(CPPFLAGS) -Iexamples $(CFLAGS) $(WARN) $< examples/revert_text.c build/libcvm.a -o $@
 build/starknet: tests/starknet.c $(COPIED) $(COPIED:.c=.h) examples/starknet_0_14_4.h build/libcvm.a
 	$(CC) $(CPPFLAGS) -Iexamples $(CFLAGS) $(WARN) $< $(COPIED) build/libcvm.a -o $@
 build/play: tests/play.c $(COPIED) $(COPIED:.c=.h) examples/starknet_0_14_4.h build/libcvm.a
@@ -189,7 +191,7 @@ build/heap-routes.so: bench/contracts/routes.c $(ROUTE_HEADERS) bench/heap.c bui
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARN) -fPIC -shared bench/contracts/routes.c bench/heap.c build/libcvm.a $(WRAP) -o $@
 .PHONY: check-heap
 build/test-engine-heap: tests/engine.c tests/contract.h tests/shown.h examples/starknet_0_14_4.h $(ENGINE_TEST)
-	$(CC) $(CPPFLAGS) -Iexamples $(CFLAGS) $(WARN) -DFAIL_HEAP $< $(ENGINE_TEST) $(WRAP) -o $@
+	$(CC) $(CPPFLAGS) -Iexamples $(CFLAGS) $(WARN) -DFAIL_HEAP $< $(ENGINE_TEST) $(WRAP) -Wl,--wrap=mmap -o $@
 # Fifty nested calls, among much else, on a stack of 512 KiB.
 .PHONY: check-stack
 check-stack: build/test-calls

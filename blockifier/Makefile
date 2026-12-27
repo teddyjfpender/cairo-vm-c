@@ -1,0 +1,83 @@
+# The transaction executor. It needs OpenSSL and cairo-vm-c, of which it sees only
+# what `make install` gives to any program: the headers in build/cvm, and libcvm.a.
+# CVM is a checkout of cairo-vm-c. Outside of it: make CVM=../cairo-vm-c check
+CVM ?= ..
+CC ?= cc
+AR ?= ar
+CFLAGS ?= -O3
+PYTHON ?= python3 -B
+WARN = -std=c89 -pedantic-errors -Wall -Wextra -Werror -Wcast-qual
+CRYPTO_CFLAGS ?= $(patsubst -I%,-isystem %,$(shell pkg-config --cflags libcrypto 2>/dev/null))
+CRYPTO_LIBS ?= -pthread $(shell pkg-config --libs libcrypto 2>/dev/null || echo -lcrypto)
+PUBLIC = build/cvm/include/cairo-vm-c
+CPPFLAGS += -pthread -I$(PUBLIC) -I. $(CRYPTO_CFLAGS)
+SRC = candidate call execute fee state tx permute crypto bouncer revert_text parallel
+OBJ = $(SRC:%=build/%.o)
+HDR = $(wildcard *.h)
+TESTS = $(addprefix build/test-,state tx fee crypto bouncer execute invalid calls parallel legacy)
+LIBS = build/libblockifier.a build/cvm/lib/libcvm.a $(CRYPTO_LIBS)
+# For the scripts that compile a driver.
+TOOLS = CC="$(CC)" CFLAGS="$(CFLAGS)" CRYPTO_CFLAGS="$(CRYPTO_CFLAGS)" CRYPTO_LIBS="$(CRYPTO_LIBS)"
+.PHONY: all clean check sanitize compare mutations FORCE
+all: build/libblockifier.a build/libblockifier.so
+
+# Install cairo-vm-c next to the objects. Copy only what changed, so that nothing
+# is compiled again without need.
+FORCE:
+build/cvm/.installed: FORCE
+	@rm -rf build/new && mkdir -p build/cvm
+	@$(MAKE) -s -C "$(CVM)" install PREFIX=/cvm DESTDIR="$(CURDIR)/build/new" CC="$(CC)" CFLAGS="$(CFLAGS)"
+	@printf '%s\n' '$(CC)' '$(CPPFLAGS)' '$(CFLAGS)' '$(WARN)' > build/new/cvm/.installed
+	@diff -rq build/new/cvm build/cvm >/dev/null || { rm -rf build/cvm && mv build/new/cvm build/cvm; }
+	@rm -rf build/new
+
+build/revert_text.o: $(CVM)/examples/revert_text.c $(CVM)/examples/revert_text.h Makefile build/cvm/.installed
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARN) -Drevert_text=bf_revert_text -Dvalidation_text=bf_validation_text -fPIC -c $< -o $@
+build/%.o: %.c $(HDR) Makefile build/cvm/.installed
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARN) -fPIC -c $< -o $@
+build/libblockifier.a: $(OBJ)
+	rm -f $@
+	$(AR) rcs $@ $^
+build/libblockifier.so: $(OBJ)
+	$(CC) $(CFLAGS) -shared $^ build/cvm/lib/libcvm.a $(CRYPTO_LIBS) -o $@
+# Play is a contract whose arguments are a script. It makes any tree of calls.
+build/%.class: fixtures/%.casm.json.gz casm.py build/libblockifier.so
+	$(PYTHON) casm.py $< > $@.tmp && mv $@.tmp $@
+build/test-calls build/test-parallel: build/test-%: test_%.c read_class.c read_class.h build/play.class build/account.class build/libblockifier.a
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARN) $< read_class.c $(LIBS) -o $@
+build/legacy_cases.h: legacy/compile.py legacy/hints.json legacy/constants.json $(wildcard legacy/fixtures/*.json) | build/cvm/.installed
+	$(PYTHON) legacy/compile.py > $@.tmp && mv $@.tmp $@
+build/test-legacy: legacy/test_legacy.c build/legacy_cases.h build/libblockifier.a
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARN) -Ibuild -I$(CVM)/include $< $(LIBS) -o $@
+build/test-%: test_%.c build/libblockifier.a $(HDR)
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARN) $< $(LIBS) -o $@
+# The C half of the comparison in oracle/.
+build/genesis.so: legacy/replay.c build/libblockifier.a $(HDR)
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARN) -shared -fPIC $< $(LIBS) -o $@
+build/bf-oracle.so: oracle/driver.c build/libblockifier.a $(HDR)
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARN) -UNDEBUG -shared -fPIC $< $(LIBS) -o $@
+# Only the promised part of cairo-vm-c, and the tests.
+check: all $(TESTS)
+	$(PYTHON) check_public.py
+	$(PYTHON) poseidon_keys.py --check
+	@set -e; for t in $(TESTS); do echo "$$t"; ./$$t; done
+	$(TOOLS) $(PYTHON) signed/run.py --built
+# Do the tests notice a mistake? This plants some.
+mutations: check
+	$(TOOLS) SRC="$(SRC)" $(PYTHON) mutations.py
+# With GCC on Linux. Python itself has no sanitizer, so it loads the runtime first.
+SANFLAGS = -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer
+SANPYTHON = env ASAN_OPTIONS=detect_leaks=0 LD_PRELOAD=$(shell gcc -print-file-name=libasan.so) python3 -B
+sanitize:
+	$(MAKE) check CC=gcc CFLAGS="$(SANFLAGS)" PYTHON="$(SANPYTHON)"
+# The same transactions on the published Rust Blockifier. This builds it with cargo.
+compare: all
+	$(TOOLS) $(PYTHON) oracle/public.py
+clean:
+	rm -rf build
+
+# Optional verification uses the same pinned compilers as the VM.
+.PHONY: proofs
+proofs:
+	PATH="$(abspath $(CVM))/build/tools/bin:$$PATH" lean Serial.lean
+	$(PYTHON) -I formal/check.py

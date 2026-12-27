@@ -1,0 +1,80 @@
+# Checks the transaction executor in blockifier/. It belongs to that folder and moves
+# with it into a repository of its own: there, check out cairo-vm-c next to it and
+# say where by CVM= for make and CAIRO_VM_C= for cargo.
+name: blockifier
+on:
+  push:
+    branches: ["blockifier/**"]
+  pull_request:
+    paths:
+      - blockifier/**
+      - src/**
+      - include/**
+      - bindings/rust/**
+      - examples/revert_text.*
+      - Makefile
+      - .github/workflows/blockifier.yml
+permissions:
+  contents: read
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+defaults:
+  run:
+    working-directory: blockifier
+jobs:
+  proofs:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - run: make -C .. proof-tools TOOLS="lean cbmc"
+      - run: make proofs
+  # Strict C89, the public headers only, all tests and the signed run. Then mistakes
+  # are planted, and the tests have to find each.
+  c:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        cc: [gcc, clang]
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - run: make -j4 CC=${{ matrix.cc }} all
+      - run: make CC=${{ matrix.cc }} check
+      - run: make CC=${{ matrix.cc }} mutations
+  sanitize:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - run: make sanitize
+  rust:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: blockifier/rust
+    env:
+      RUSTFLAGS: -D warnings
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - run: rustup toolchain install 1.97.1 --profile minimal -c rustfmt -c clippy && rustup default 1.97.1
+      - run: cargo fmt --check
+      - run: cargo clippy --locked --all-targets -- -D warnings
+      - run: cargo test --locked
+      - run: cargo test --locked --no-default-features
+  # The same transactions on StarkWare's Blockifier 0.21.0-rc.1 from crates.io.
+  compare:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - run: rustup toolchain install 1.97.1 --profile minimal && rustup default 1.97.1
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: blockifier/build/oracle-public/target
+          key: blockifier-1.97.1-${{ hashFiles('blockifier/oracle/Cargo.lock') }}
+      - run: make compare
+      - run: cargo test --release --locked --manifest-path build/oracle-public/Cargo.toml --bin window_rust

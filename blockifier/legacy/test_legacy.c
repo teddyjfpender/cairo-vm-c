@@ -1,0 +1,412 @@
+/* Public Cairo 0 programs, run both by the checked VM and the class loop. */
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include "engine.h"
+#include "../../examples/starknet_0_14_4.h"
+#include "legacy_cases.h"
+
+#define N(x) (sizeof(x)/sizeof *(x))
+#define CHECK(x) do { if (!(x)) { fprintf(stderr,"legacy:%d: %s\n",__LINE__,#x); abort(); } } while (0)
+#define BUILD(c) do { \
+    CHECK(!cvm_legacy_compile(engine,c##_words,N(c##_words),c##_hints,N(c##_hints), \
+          c##_entries,N(c##_entries),classes+c,NULL)); \
+    CHECK(cvm_class_legacy(classes[c])); \
+} while (0)
+
+enum { test = 1, other, account, token, block, proxy, security, tx, modern, end };
+static CvmClass *classes[end];
+static CvmWorker *worker;
+static CvmRequest request;
+static CvmReceipt receipt;
+static CvmWord balance;
+static CvmBlockInfo block_info;
+static CvmTxInfo tx_info;
+static Felt args[10];
+
+static Felt word(CvmWord n)
+{
+    Felt x = {{0,0,0,0}};
+    x.limb[0] = n;
+    return x;
+}
+
+static int storage(void *ctx, const Felt *contract, const Felt *key, Felt *value)
+{
+    (void)ctx;
+    (void)key;
+    *value = word(contract->limb[0] == proxy ? other : balance);
+    return CVM_HOST_OK;
+}
+
+static int class_hash(void *ctx, const Felt *contract, Felt *hash)
+{
+    (void)ctx;
+    *hash = word(contract->limb[0] < end ? contract->limb[0] : 0);
+    return CVM_HOST_OK;
+}
+
+static int code(void *ctx, const Felt *hash, CvmCode *out)
+{
+    CvmWord i;
+    (void)ctx;
+    i = hash->limb[0];
+    if (!i || i >= end) return CVM_HOST_NONE;
+    out->image = classes[i];
+    out->metering = i == modern ? CVM_BY_GAS : CVM_BY_STEPS;
+    out->shown = 0;
+    return CVM_HOST_OK;
+}
+
+static void setup(CvmEngine *engine)
+{
+    static CvmCallbacks host;
+    CvmEntry entries[2];
+    CvmHint hint;
+    /* A Cairo 1 function that returns its calldata unchanged. */
+    static const Felt echo[] = {
+        {{0x480a7ffa7fff8000UL,0,0,0}}, {{0x480a7ffb7fff8000UL,0,0,0}},
+        {{0x480680017fff8000UL,0,0,0}}, {{0,0,0,0}},
+        {{0x480a7ffc7fff8000UL,0,0,0}}, {{0x480a7ffd7fff8000UL,0,0,0}},
+        {{0x208b7fff7fff7ffeUL,0,0,0}},
+        /* A second entry uses CallContract(calldata[0], calldata[1], []).
+         * Forward the gas, status and result pointers from its response. */
+        {{0x480680017fff8000UL,0,0,0}}, {{0x436f6e7472616374UL,0x43616c6cUL,0,0}},
+        {{0x400280007ffb7fffUL,0,0,0}}, {{0x400380017ffb7ffaUL,0,0,0}},
+        {{0x480280007ffc8000UL,0,0,0}}, {{0x400280027ffb7fffUL,0,0,0}},
+        {{0x480280017ffc8000UL,0,0,0}}, {{0x400280037ffb7fffUL,0,0,0}},
+        {{0x400380047ffb7ffdUL,0,0,0}}, {{0x400380057ffb7ffdUL,0,0,0}},
+        {{0x480280067ffb8000UL,0,0,0}}, {{0x482680017ffb8000UL,0,0,0}},
+        {{10,0,0,0}}, {{0x480280077ffb8000UL,0,0,0}},
+        {{0x480280087ffb8000UL,0,0,0}}, {{0x480280097ffb8000UL,0,0,0}},
+        {{0x208b7fff7fff7ffeUL,0,0,0}}
+    };
+    BUILD(test);
+    BUILD(other);
+    BUILD(account);
+    BUILD(token);
+    BUILD(block);
+    BUILD(proxy);
+    BUILD(security);
+    BUILD(tx);
+    memset(entries,0,sizeof entries);
+    entries[0].selector = word(1);
+    entries[1].selector = word(2);
+    entries[0].kind = entries[1].kind = CVM_EXTERNAL;
+    entries[1].pc = 7;
+    memset(&hint,0,sizeof hint);
+    hint.pc = 17;
+    hint.kind = CVM_SYSCALL;
+    hint.args[0].kind = CVM_ADD_IMM;
+    hint.args[0].a.fp = 1;
+    hint.args[0].a.offset = -5;
+    CHECK(!cvm_class_compile(engine,echo,N(echo),&hint,1,entries,2,classes+modern,NULL));
+    CHECK(!cvm_class_legacy(classes[modern]));
+    host.storage = storage;
+    host.class_hash = class_hash;
+    host.class_code = code;
+    host.deploy_address = cvm_deploy_address;
+    request.rules = &starknet_0_14_4;
+    request.host = &host;
+    request.args = args;
+    request.steps = 100000;
+    request.gas = 1000000;
+    request.caller = word(12);
+    request.mode = CVM_EXECUTE;
+    request.kind = CVM_EXTERNAL;
+    block_info.number = 155;
+    block_info.timestamp = 4343;
+    block_info.sequencer = word(99);
+    request.block = &block_info;
+    tx_info.chain_id = word(203);
+    tx_info.version = word(1);
+    tx_info.hash = word(98);
+    tx_info.account = word(88);
+    request.tx = &tx_info;
+}
+
+static void run(int id, Felt selector, size_t n, CvmStatus status, int line)
+{
+    request.selector = selector;
+    request.contract = request.class_hash = word((CvmWord)id);
+    CHECK(code(NULL,&request.class_hash,&request.code) == CVM_HOST_OK);
+    request.count = n;
+    if (cvm_worker_call(worker,&request,&receipt) != status) {
+        fprintf(stderr,"legacy:%d: got %d wanted %d, reason %d, error %d, pc %lu, call %lu\n",
+                line,receipt.status,status,receipt.failure.reason,receipt.failure.error,
+                receipt.failure.pc,receipt.failure.call);
+        abort();
+    }
+    if (status == CVM_RETURNED && id != modern) {
+        CHECK(receipt.total.steps == receipt.by_steps.steps);
+        CHECK(receipt.total.steps && !receipt.gas_used);
+        CHECK(receipt.total.syscall_count == CVM_SYS_WITH_LEGACY);
+    }
+}
+#define OK(id,name,n) run(id,name,n,CVM_RETURNED,__LINE__)
+#define FAIL(id,name,n) run(id,name,n,CVM_ENDED,__LINE__)
+#define USED(name,n) CHECK(receipt.total.syscalls[CVM_SYS_##name].count == (n))
+#define RESULT(n) CHECK(receipt.result_count == 1 && receipt.result[0].limb[0] == (n))
+
+static void state(void)
+{
+    CvmWord steps;
+    args[0] = word(42);
+    OK(test,test_return_result,1);
+    RESULT(42);
+    steps = receipt.total.steps;
+    request.steps = steps-1;
+    FAIL(test,test_return_result,1);
+    CHECK(receipt.failure.reason == CVM_WHY_STEPS);
+    request.steps = steps;
+    OK(test,test_return_result,1);
+    request.steps = 100000;
+    OK(test,test_test_builtins,0);
+    CHECK(receipt.total.builtins[CVM_PEDERSEN] == 1);
+    args[0] = word(81);
+    OK(test,test_sqrt,1);
+    args[0] = args[1] = word(15);
+    OK(test,test_bitwise_and,2);
+    CHECK(receipt.total.builtins[CVM_BITWISE] == 1);
+    OK(test,test_test_ec_op,0);
+    CHECK(receipt.total.builtins[CVM_EC_OP]);
+    args[0] = word(19);
+    args[1] = word(55);
+    OK(test,test_test_storage_read_write,2);
+    RESULT(55);
+    USED(STORAGE_READ,1);
+    USED(STORAGE_WRITE,1);
+    OK(test,test_read_write_read,0);
+    USED(STORAGE_READ,2);
+    USED(STORAGE_WRITE,1);
+    FAIL(test,test_write_and_revert,2);
+    CHECK(receipt.failure.reason == CVM_WHY_VM);
+    OK(test,test_read_write_read,0);
+    args[0] = word(6);
+    OK(test,test_send_message,1);
+    CHECK(receipt.message_count == 1);
+    CHECK(receipt.total.syscalls[CVM_SYS_SEND_MESSAGE_TO_L1].items == 2);
+    args[0] = word(2);
+    args[1] = word(1);
+    args[2] = word(7);
+    args[3] = word(1);
+    args[4] = word(8);
+    OK(test,test_test_emit_events,5);
+    CHECK(receipt.event_count == 2);
+    USED(EMIT_EVENT,2);
+    args[0] = word(other);
+    OK(test,test_test_replace_class,1);
+    USED(REPLACE_CLASS,1);
+    args[0] = word(test);
+    args[1] = word(123);
+    args[2] = word(2);
+    args[3] = word(15);
+    args[4] = word(45);
+    args[5] = word(0);
+    OK(test,test_test_deploy,6);
+    USED(DEPLOY,1);
+    USED(STORAGE_WRITE,1);
+    CHECK(receipt.calls == 2 && receipt.total.syscalls[CVM_SYS_DEPLOY].items == 2);
+}
+
+static void calls(void)
+{
+    const CvmCall *child;
+    CvmWord steps;
+    args[0] = word(other);
+    args[1] = other_foo;
+    args[2] = word(0);
+    OK(block,block___execute__,3);
+    request.mode = CVM_VALIDATE;
+    OK(block,block___validate__,3);
+    OK(account,account___validate__,3);
+    CHECK(!receipt.result_count);
+    FAIL(account,account___execute__,3);
+    CHECK(receipt.failure.reason == CVM_WHY_VALIDATE);
+    request.mode = CVM_EXECUTE;
+    OK(account,account___execute__,3);
+    RESULT(234);
+    USED(CALL_CONTRACT,1);
+    CHECK(receipt.calls == 2);
+    steps = receipt.total.steps;
+    request.steps = steps-1;
+    FAIL(account,account___execute__,3);
+    CHECK(receipt.failure.reason == CVM_WHY_STEPS);
+    request.steps = steps;
+    OK(account,account___execute__,3);
+    request.steps = 100000;
+    OK(test,test_test_delegate_call,3);
+    RESULT(234);
+    USED(DELEGATE_CALL,1);
+    child = cvm_call_at(worker,1);
+    CHECK(child && child->contract.limb[0] == test && child->caller.limb[0] == 12);
+    OK(test,test_test_library_call,3);
+    RESULT(234);
+    USED(LIBRARY_CALL,1);
+    OK(proxy,other_foo,0);
+    RESULT(234);
+    USED(LIBRARY_CALL,1);
+    args[1] = other_test_l1_handler_storage_write;
+    args[2] = word(3);
+    args[3] = word(8);
+    args[4] = word(9);
+    args[5] = word(10);
+    OK(test,test_test_delegate_l1_handler,6);
+    USED(DELEGATE_L1_HANDLER,1);
+    USED(STORAGE_WRITE,1);
+    OK(test,test_test_library_call_l1_handler,6);
+    USED(LIBRARY_CALL_L1_HANDLER,1);
+    USED(STORAGE_WRITE,1);
+    request.kind = CVM_L1_HANDLER;
+    OK(other,other_test_l1_handler_storage_write,3);
+    USED(STORAGE_WRITE,1);
+    request.kind = CVM_EXTERNAL;
+    args[0] = word(modern);
+    args[1] = word(1);
+    args[2] = word(1);
+    args[3] = word(100);
+    OK(test,test_test_call_contract,4);
+    RESULT(100);
+    child = cvm_call_at(worker,1);
+    CHECK(child && child->metering == CVM_BY_STEPS);
+    args[0] = word(other);
+    args[1] = other_foo;
+    OK(modern,word(2),2);
+    RESULT(234);
+    child = cvm_call_at(worker,1);
+    CHECK(child && child->metering == CVM_BY_STEPS && !child->gas_used);
+    CHECK(receipt.by_steps.steps == child->own.steps && receipt.gas_used);
+}
+
+static void info(void)
+{
+    args[0] = request.caller;
+    OK(test,test_test_get_caller_address,1);
+    USED(GET_CALLER_ADDRESS,1);
+    args[0] = word(test);
+    OK(test,test_test_get_contract_address,1);
+    USED(GET_CONTRACT_ADDRESS,1);
+    args[0] = block_info.sequencer;
+    OK(test,test_test_get_sequencer_address,1);
+    USED(GET_SEQUENCER_ADDRESS,1);
+    request.mode = CVM_VALIDATE;
+    FAIL(test,test_test_get_sequencer_address,1);
+    CHECK(receipt.failure.reason == CVM_WHY_VALIDATE);
+    args[0] = word(100);
+    OK(test,test_test_get_block_number,1);
+    USED(GET_BLOCK_NUMBER,1);
+    args[0] = word(3600);
+    OK(test,test_test_get_block_timestamp,1);
+    USED(GET_BLOCK_TIMESTAMP,1);
+    request.mode = CVM_EXECUTE;
+    args[0] = tx_info.version;
+    args[1] = tx_info.account;
+    args[2] = tx_info.max_fee;
+    args[3] = tx_info.hash;
+    args[4] = tx_info.chain_id;
+    args[5] = tx_info.nonce;
+    OK(test,test_test_get_tx_info,6);
+    USED(GET_TX_INFO,1);
+    USED(STORAGE_WRITE,3);
+    request.kind = CVM_L1_HANDLER;
+    args[0] = word(16);
+    OK(tx,tx_l1_write,1);
+    USED(GET_TX_SIGNATURE,1);
+    USED(GET_TX_INFO,1);
+    USED(STORAGE_WRITE,8);
+    request.kind = CVM_EXTERNAL;
+}
+
+static void erc20(void)
+{
+    args[0] = word(300);
+    OK(token,token_balanceOf,1);
+    CHECK(receipt.result_count == 2 && !receipt.result[0].limb[0] && !receipt.result[1].limb[0]);
+    balance = 2;
+    args[1] = word(1);
+    args[2] = word(0);
+    OK(token,token_transfer,3);
+    USED(EMIT_EVENT,1);
+    USED(STORAGE_WRITE,4);
+    balance = 0;
+}
+
+static void refusals(CvmEngine *engine)
+{
+    CvmClass *rejected;
+    CvmClassError wrong;
+    CvmLegacyHint h;
+    CvmEntry e;
+    h = test_hints[0];
+    h.kind = (CvmLegacyKind)12345;
+    CHECK(cvm_legacy_compile(engine,test_words,N(test_words),&h,1,test_entries,
+                              N(test_entries),&rejected,&wrong) == CVM_HINT);
+    CHECK(!rejected && wrong.pc == h.pc);
+    e = test_entries[0];
+    e.builtins[0] = CVM_RANGE96;
+    CHECK(cvm_legacy_compile(engine,test_words,N(test_words),NULL,0,&e,1,
+                              &rejected,&wrong) == CVM_BUILTIN);
+    CHECK(!rejected);
+    /* Blockifier's Cairo 0 entry_point_test cases. Each must fail in
+     * execution, never by asking the caller to enlarge a VM limit. */
+    FAIL(security,security_test_exit_main_scope,0);
+    FAIL(security,security_test_unknown_memory,0);
+    FAIL(security,security_test_nonrelocatable_syscall_ptr,0);
+    FAIL(security,security_test_subtraction_between_relocatables,0);
+    FAIL(security,security_test_relocatables_addition_failure,0);
+    FAIL(security,security_test_op0_unknown_double_dereference,0);
+    FAIL(security,security_test_write_to_program_segment,0);
+    FAIL(security,security_test_missing_exit_scope,0);
+    FAIL(security,security_test_out_of_bound_memory_value,0);
+    FAIL(security,security_test_non_relocatable_memory_address,0);
+    FAIL(security,security_test_bad_expr_eval,0);
+    FAIL(security,security_test_bad_pedersen_values,0);
+    FAIL(security,security_test_bad_range_check_values,0);
+    FAIL(security,security_test_missing_signature_hint,0);
+    FAIL(security,security_test_signature_hint_on_wrong_segment,0);
+    FAIL(security,security_test_ec_op_invalid_input,0);
+    FAIL(security,security_test_ec_op_point_not_on_curve,0);
+    FAIL(security,security_test_bad_call_address,0);
+    FAIL(security,security_test_bad_syscall_request_arg_type,0);
+    FAIL(security,security_test_bad_deploy_from_zero_field,0);
+    FAIL(security,security_test_builtin_hole,0);
+    FAIL(security,security_test_missing_pedersen_values,0);
+    FAIL(security,security_test_bad_builtin_stop_ptr,0);
+    FAIL(security,security_test_access_after_syscall_stop_ptr,0);
+    FAIL(security,security_test_bad_syscall_stop_ptr,0);
+    FAIL(security,security_test_out_of_bounds_write_to_signature_segment,0);
+    FAIL(security,security_test_out_of_bounds_write_to_tx_info_segment,0);
+    FAIL(security,security_test_write_to_call_contract_return_value,0);
+    args[0] = word(0);
+    FAIL(security,security_test_read_bad_address,1);
+    FAIL(security,security_test_relocatable_storage_address,1);
+    args[0] = args[1] = word(1);
+    FAIL(security,security_test_read_bad_address,1);
+    FAIL(security,security_test_relocatable_storage_address,1);
+    FAIL(security,security_test_out_of_bounds_write_to_calldata_segment,2);
+}
+
+int main(void)
+{
+    CvmEngine *engine;
+    CvmLimits limits;
+    int i;
+    CHECK(!cvm_engine_create(CVM_ABI_VERSION,0,&engine));
+    setup(engine);
+    for (i = 0; i < 2; ++i) {
+        memset(&limits,0,sizeof limits);
+        limits.flags = i ? CVM_WORKER_TRACE | CVM_WORKER_CHECKED : 0;
+        limits.steps = 100000;
+        CHECK(!cvm_worker_create(engine,&limits,&worker));
+        state();
+        calls();
+        info();
+        erc20();
+        refusals(engine);
+        cvm_worker_destroy(worker);
+    }
+    for (i = 1; i < end; ++i) cvm_class_destroy(classes[i]);
+    cvm_engine_destroy(engine);
+    puts("Cairo 0: public classes, 18 syscalls, mixed calls and checked execution");
+    return 0;
+}

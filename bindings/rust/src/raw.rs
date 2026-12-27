@@ -91,6 +91,7 @@ pub type CvmError = c_int;
 pub type CvmBuiltin = c_int;
 pub type CvmExprKind = c_int;
 pub type CvmHintKind = c_int;
+pub type CvmLegacyKind = c_int;
 pub type CvmStatus = c_int;
 pub type CvmReason = c_int;
 
@@ -117,6 +118,11 @@ structs! {
         a: CvmRef,
         b: CvmRef,
         imm: Felt,
+    }
+    pub struct CvmLegacyHint {
+        pc: usize,
+        kind: CvmLegacyKind,
+        refs: [CvmExpr; 4],
     }
     pub struct CvmHint {
         pc: usize,
@@ -489,7 +495,7 @@ structs! {
 
 may_be_zero! {
     // Plain values, and hints.
-    Felt, CvmAddr, CvmRegs, CvmU256, CvmSecpPoint, CvmRef, CvmExpr, CvmHint,
+    Felt, CvmAddr, CvmRegs, CvmU256, CvmSecpPoint, CvmRef, CvmExpr, CvmHint, CvmLegacyHint,
     // Zero is the default or "none" for every field.
     CvmLimits, CvmCallbacks,
     // Filled by the library.
@@ -517,6 +523,29 @@ constants! {
     CVM_WORKER_CHECKED: u64 = 2,
     CVM_NO_CALL: usize = usize::MAX,
     CVM_FRAMES: usize = 20,
+    CVM_LEGACY_ALLOC: CvmLegacyKind = 0,
+    CVM_LEGACY_SYSCALL: CvmLegacyKind = 1,
+    CVM_LEGACY_NOT_ZERO: CvmLegacyKind = 2,
+    CVM_LEGACY_NOT_EQUAL: CvmLegacyKind = 3,
+    CVM_LEGACY_NN: CvmLegacyKind = 4,
+    CVM_LEGACY_IS_NN: CvmLegacyKind = 5,
+    CVM_LEGACY_IS_NN_OUT: CvmLegacyKind = 6,
+    CVM_LEGACY_IS_250: CvmLegacyKind = 7,
+    CVM_LEGACY_IS_SMALL: CvmLegacyKind = 8,
+    CVM_LEGACY_SPLIT: CvmLegacyKind = 9,
+    CVM_LEGACY_DIVREM: CvmLegacyKind = 10,
+    CVM_LEGACY_SQRT: CvmLegacyKind = 11,
+    CVM_LEGACY_ARCS: CvmLegacyKind = 12,
+    CVM_LEGACY_ARC_FIRST: CvmLegacyKind = 13,
+    CVM_LEGACY_ARC_SECOND: CvmLegacyKind = 14,
+    CVM_LEGACY_ARC_LAST: CvmLegacyKind = 15,
+    CVM_LEGACY_CARRY: CvmLegacyKind = 16,
+    CVM_LEGACY_ECDSA: CvmLegacyKind = 17,
+    CVM_LEGACY_ENTER: CvmLegacyKind = 18,
+    CVM_LEGACY_EXIT: CvmLegacyKind = 19,
+    CVM_LEGACY_MEMCPY: CvmLegacyKind = 20,
+    CVM_LEGACY_CONTINUE: CvmLegacyKind = 21,
+    CVM_LEGACY_POINT: CvmLegacyKind = 22,
     CVM_NO_HINT: CvmHintKind = 9,
     CVM_EMPTY: c_int = 0,
     CVM_FELT: c_int = 1,
@@ -657,6 +686,8 @@ unsafe extern "C" {
     pub fn cvm_abi_version() -> u64;
     pub fn cvm_engine_create(version: u64, flags: u64, out: *mut *mut CvmEngine) -> CvmError;
     pub fn cvm_engine_destroy(engine: *mut CvmEngine);
+    pub fn cvm_engine_pedersen(engine: *const CvmEngine, out: *mut Felt, two: *const Felt)
+        -> c_int;
     pub fn cvm_class_compile(
         engine: *const CvmEngine,
         code: *const Felt,
@@ -668,6 +699,18 @@ unsafe extern "C" {
         out: *mut *mut CvmClass,
         wrong: *mut CvmClassError,
     ) -> CvmError;
+    pub fn cvm_legacy_compile(
+        engine: *const CvmEngine,
+        code: *const Felt,
+        words: usize,
+        hints: *const CvmLegacyHint,
+        hint_count: usize,
+        entries: *const CvmEntry,
+        count: usize,
+        out: *mut *mut CvmClass,
+        wrong: *mut CvmClassError,
+    ) -> CvmError;
+    pub fn cvm_class_legacy(image: *const CvmClass) -> c_int;
     pub fn cvm_hint_info(i: usize) -> *const CvmHintInfo;
     pub fn cvm_hint_refused(hint: *const CvmHint) -> *const c_char;
     pub fn cvm_class_destroy(image: *mut CvmClass);

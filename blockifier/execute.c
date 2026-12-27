@@ -1,0 +1,771 @@
+#include "execute_internal.h"
+#include "fee_internal.h"
+#include <stdlib.h>
+
+#define EXECUTE_GAS 1110000000UL
+#define VALIDATE_GAS 100000000UL
+#define EXECUTE_STEPS 10000000UL
+#define VALIDATE_STEPS 1000000UL
+
+void bf_limits(BfLimits *l)
+{
+    if (!l) return;
+    memset(l,0,sizeof *l);
+    /* A worker of cairo-vm-c takes its own default where this leaves zero. */
+    l->vm.segments = 128;
+    l->vm.stack = 262144;
+    l->vm.cells = 8192;
+    l->vm.cache_pairs = 512;
+    l->vm.dict_keys = 1024;
+    l->vm.dict_accesses = 8192;
+    l->vm.gates = 2048;
+    l->vm.calls = l->calls = 4096;
+    l->vm.accesses = 131072;
+    l->depth = 50;
+    l->events = 1000;
+    l->messages = 1024;
+    l->words = 131072;
+    l->capacity.transactions = l->capacity.events = ULONG_MAX;
+    l->capacity.message_words = l->capacity.steps = ULONG_MAX;
+    l->capacity.gas.l1 = l->capacity.gas.l2 = l->capacity.gas.data = ULONG_MAX;
+}
+
+void bf_destroy(BfExecutor *e)
+{
+    if (!e) return;
+    if (e->scratch) {
+        e->scratch->worker = e->worker;
+        e->scratch->expanded = e->grow == NULL;
+    } else cvm_worker_destroy(e->worker);
+    bf_curves_free(&e->curves);
+    free(e->events);
+    free(e->messages);
+    free(e->calls);
+    free(e->arena);
+    free(e->visited);
+    free(e);
+}
+
+BfExecutor *bf_create(unsigned long abi, const CvmEngine *engine, BfState *state,
+                      BfResolve resolve, void *ctx, const BfBlock *b, const BfLimits *l)
+{
+    return bf_create_cached(abi,engine,state,resolve,ctx,b,l,NULL);
+}
+
+BfExecutor *bf_create_cached(unsigned long abi, const CvmEngine *engine, BfState *state,
+                             BfResolve resolve, void *ctx, const BfBlock *b,
+                             const BfLimits *l, BfScratch *scratch)
+{
+    BfExecutor *e;
+    if (!engine || !state || !resolve || !b || !l || abi != BF_ABI_VERSION ||
+        l->calls > (size_t)-1/sizeof *e->calls ||
+        l->messages > (size_t)-1/sizeof *e->messages ||
+        l->words > (size_t)-1/sizeof *e->visited ||
+        l->words > (size_t)-1/sizeof *e->arena ||
+        !l->calls || !l->words || !l->depth || l->depth > 50 ||
+        cvm_limits_fault(&l->vm) || l->events > 3000 || !felt_valid(&b->chain_id) || b->sequencer.limb[3] >> 59 ||
+        b->strk.limb[3] >> 59 || b->eth.limb[3] >> 59 || (b->blob != 0 && b->blob != 1))
+        return NULL;
+    e = calloc(1,sizeof *e);
+    if (!e) return NULL;
+    e->block = *b;
+    e->cache.engine = engine;
+    e->limits = *l;
+    if (!e->limits.vm.cells) e->limits.vm.cells = 8192;    /* the library's default */
+    e->state = state;
+    e->resolve = resolve;
+    e->ctx = ctx;
+    bf_rules(e);
+    /* These append-only arrays are fully assigned before their counts
+     * become observable. Avoid clearing the maximum block reservation on
+     * each construction, especially when libc reuses a freed large arena. */
+    e->calls = malloc(l->calls*sizeof *e->calls);
+    e->events = malloc(l->events*sizeof *e->events);
+    e->messages = malloc(l->messages*sizeof *e->messages);
+    e->arena = malloc(l->words*sizeof *e->arena);
+    e->visited = malloc(l->words*sizeof *e->visited);
+    if (scratch) {
+        e->worker = scratch->worker;
+        scratch->worker = NULL;
+        e->scratch = scratch;
+        if (!scratch->expanded) e->grow = engine;
+    }
+    if ((!e->worker && cvm_worker_create(engine,&e->limits.vm,&e->worker)) || !e->calls || (l->events && !e->events) || !e->arena ||
+        (l->messages && !e->messages) || !e->visited ||
+        !bf_selector(&e->validate,"__validate__") ||
+        !bf_selector(&e->validate_deploy,"__validate_deploy__") ||
+        !bf_selector(&e->validate_declare,"__validate_declare__") ||
+        !bf_selector(&e->execute,"__execute__") ||
+        !bf_selector(&e->transfer,"transfer") ||
+        !bf_selector(&e->constructor,"constructor")) {
+        bf_destroy(e);
+        return NULL;
+    }
+    return e;
+}
+
+BfWeight bf_weight(const BfExecutor *e)
+{
+    BfWeight empty;
+    memset(&empty,0,sizeof empty);
+    return e ? e->weight : empty;
+}
+
+typedef struct {
+    BfFeeSpec spec;
+    Felt token, key;
+    unsigned long remaining;
+    int handler, revertible;
+} Transaction;
+
+static int balance(BfExecutor *e, const Transaction *p, Felt *low, Felt *high)
+{
+    Felt next;
+    felt_add(&next,&p->key,&bf_one);
+    return bf_state_get(e->state,BF_STORAGE,&p->token,&p->key,low) &&
+           bf_state_get(e->state,BF_STORAGE,&p->token,&next,high);
+}
+
+static BfStatus precheck(BfExecutor *e, Transaction *p)
+{
+    BfReceipt *r;
+    const BfTx *t;
+    Felt nonce, low, high;
+    t = &e->input->tx;
+    r = &e->receipt;
+    memset(p,0,sizeof *p);
+    p->handler = t->kind == BF_L1_HANDLER;
+    p->revertible = p->handler || (t->kind == BF_INVOKE && t->version);
+    p->spec.mode = bf_tx_fee_mode(t);
+    p->spec.prices = t->version == 3 ? e->block.strk_prices : e->block.eth_prices;
+    p->spec.bounds = t->bounds;
+    p->spec.max_prices = t->max_prices;
+    p->spec.blob = e->block.blob;
+    p->spec.tip = t->tip;
+    p->spec.max_fee = t->max_fee;
+    p->token = t->version == 3 ? e->block.strk : e->block.eth;
+    p->remaining = p->spec.mode == BF_FEE_ALL ? t->bounds.l2 : EXECUTE_GAS+VALIDATE_GAS;
+    r->usage.calldata = t->calldata_len+t->proof_facts_len;
+    r->usage.signature = t->signature_len;
+    r->usage.proof = t->proof_facts_len != 0;
+    if (p->handler) {
+        p->remaining = VALIDATE_GAS;
+        r->usage.kind = BF_FEE_L1_HANDLER;
+        --r->usage.calldata;
+        return BF_INCLUDED;
+    }
+    if (t->kind == BF_DECLARE && !t->version) {
+        r->usage.kind = BF_FEE_DECLARE_V0;
+        if (BF_ZERO(&t->max_fee)) return BF_INCLUDED;
+    } else {
+        r->usage.kind = t->kind == BF_DEPLOY_ACCOUNT ? BF_FEE_DEPLOY_ACCOUNT :
+                        t->kind == BF_DECLARE ? BF_FEE_DECLARE : BF_FEE_INVOKE;
+    }
+    if (t->version) {
+        r->phase = BF_NONCE_CHECK;
+        if (!bf_state_get(e->state,BF_NONCE,&t->sender,NULL,&nonce)) return BF_LOCAL;
+        if (!BF_EQ(&nonce,&t->nonce)) return BF_REJECTED;
+        felt_add(&nonce,&nonce,&bf_one);
+        if (!bf_state_set(e->state,BF_NONCE,&t->sender,NULL,&nonce)) return BF_LOCAL;
+    }
+    r->phase = BF_PRECHECK;
+    if (!bf_cached_key(&e->cache,&p->key,&t->sender) || !balance(e,p,&low,&high))
+        return BF_LOCAL;
+    r->fee_status = bf_fee_pre(&p->spec,&r->usage,&low,&high);
+    return r->fee_status == BF_FEE_OK ? BF_INCLUDED : BF_REJECTED;
+}
+
+/* How many units of L1 gas a fee pays, up to most. */
+static unsigned long units(const Felt *fee, const Felt *price, unsigned long most)
+{
+    Felt n, cost;
+    unsigned long low, mid;
+    int i;
+    n = bf_zero;
+    low = 0;
+    while (low < most) {
+        n.limb[0] = mid = most-(most-low)/2;
+        felt_mul(&cost,price,&n);
+        for (i = 3; i && cost.limb[i] == fee->limb[i]; --i) {}
+        if (cost.limb[i] <= fee->limb[i]) low = mid;
+        else most = mid-1;
+    }
+    return low;
+}
+
+/* EntryPointExecutionContext::max_steps, for classes metered by steps. A step is
+ * 100 L2 gas or 1/400 L1 gas. A revertible execution leaves aside what validation
+ * took and what the OS needs for the transaction itself. */
+static size_t step_limit(const BfExecutor *e, const Transaction *p, BfPhase phase)
+{
+    const BfFeeSpec *spec;
+    BfVmUsage os;
+    size_t most, spent;
+    spec = &p->spec;
+    most = phase == BF_VALIDATE || phase == BF_CONSTRUCT ? VALIDATE_STEPS : EXECUTE_STEPS;
+    if (p->handler) return most;
+    if (spec->mode == BF_FEE_ALL) most = BF_MIN(most,spec->bounds.l2/100);
+    else if (spec->mode == BF_FEE_L1) most = 400*BF_MIN(most/400,spec->bounds.l1);
+    else most = 400*units(&spec->max_fee,&spec->prices.l1,most/400);
+    if (phase != BF_EXECUTE || !p->revertible) return most;
+    if (bf_fee_os(&e->receipt.usage,0,&os)) return 0;
+    spent = e->validation_steps+os.steps;
+    return most > spent ? most-spent : 0;
+}
+
+static BfStatus top(BfExecutor *e, Transaction *p, BfPhase phase,
+                    Felt selector, const Felt *data, size_t n)
+{
+    const BfTx *tx;
+    BfCall call;
+    BfStatus s;
+    unsigned long used;
+    tx = &e->input->tx;
+    memset(&call,0,sizeof call);
+    call.selector = selector;
+    call.contract = tx->sender;
+    call.kind = p->handler ? CVM_L1_HANDLER : CVM_EXTERNAL;
+    e->receipt.phase = phase;
+    e->validating = phase == BF_VALIDATE || phase == BF_CONSTRUCT;
+    call.gas = BF_MIN(p->remaining,e->validating ? VALIDATE_GAS : EXECUTE_GAS);
+    call.steps = step_limit(e,p,phase);
+    if (phase == BF_CONSTRUCT) {
+        call.class_hash = tx->class_hash;
+        s = bf_deploy(e,call,data,n);
+    } else s = bf_invoke(e,call,data,n);
+    e->validating = 0;
+    /* A protocol rule (e.g. an undeployed call target) ends the transaction
+     * without a panic result. A paid revert pays for it all the same. No
+     * validation, VM or local failure takes this branch. */
+    if (s == BF_REJECTED && phase == BF_EXECUTE && p->revertible) s = BF_REVERTED;
+    if (s != BF_INCLUDED && s != BF_REVERTED) return s;
+    used = call.gas-e->gas_left;
+    p->remaining -= used;
+    e->receipt.usage.sierra += used;
+    return s;
+}
+
+static BfStatus validate(BfExecutor *e, Transaction *p)
+{
+    static const Felt valid = {{0x56414c4944UL,0,0,0}};
+    const BfTx *t;
+    const Felt *args;
+    Felt selector, *deploy;
+    BfStatus s;
+    size_t at, count;
+    t = &e->input->tx;
+    if (!t->version) return BF_INCLUDED;
+    args = t->calldata;
+    count = t->calldata_len;
+    selector = e->validate;
+    if (t->kind == BF_DEPLOY_ACCOUNT) {
+        s = top(e,p,BF_CONSTRUCT,e->constructor,args,count);
+        if (s != BF_INCLUDED) return s == BF_REVERTED ? BF_REJECTED : s;
+        deploy = bf_words(e,count+2);
+        if (!deploy) return BF_LIMIT;
+        deploy[0] = t->class_hash;
+        deploy[1] = t->salt;
+        if (count) memcpy(deploy+2,args,count*sizeof *deploy);
+        args = deploy;
+        count += 2;
+        selector = e->validate_deploy;
+    } else if (t->kind == BF_DECLARE) {
+        args = &t->class_hash;
+        count = 1;
+        selector = e->validate_declare;
+    }
+    at = e->receipt.ncalls;
+    s = top(e,p,BF_VALIDATE,selector,args,count);
+    if (s != BF_INCLUDED) return s == BF_REVERTED ? BF_REJECTED : s;
+    /* The VALID return convention was introduced by Cairo 1. Older
+     * Cairo 1 classes also use steps, so metering alone cannot tell. */
+    if (!e->legacy_root && (e->calls[at].count != 1 || !BF_EQ(e->calls[at].result,&valid))) {
+        BfFailure *f = &e->failure;
+        memset(f,0,sizeof *f);
+        f->phase = BF_VALIDATE;
+        f->status = CVM_RETURNED;
+        f->first_call = at;
+        f->length = bf_validation_text(e->failure_text,sizeof e->failure_text,e->worker,0);
+        f->text = f->length ? e->failure_text : NULL;
+        return BF_REJECTED;
+    }
+    return BF_INCLUDED;
+}
+
+static BfStatus declare_class(BfExecutor *e)
+{
+    const BfTx *t;
+    Felt declared;
+    BfClass cl;
+    t = &e->input->tx;
+    e->receipt.phase = BF_EXECUTE;
+    if (!bf_state_get(e->state,BF_DECLARED,&t->class_hash,NULL,&declared)) return BF_LOCAL;
+    if (!BF_ZERO(&declared) || BF_ZERO(&t->class_hash)) return BF_REJECTED;
+    if (!e->resolve(e->ctx,&t->class_hash,&cl)) return BF_LOCAL;
+    if (!cl.image) return BF_UNSUPPORTED;
+    if (t->version < 2) {
+        /* Cairo 0 declarations never write a compiled class hash. */
+        if (!cvm_class_legacy(cl.image)) return BF_REJECTED;
+    } else {
+        if (!cl.code_bytes) return BF_UNSUPPORTED;
+        if (cvm_class_legacy(cl.image) || BF_ZERO(&cl.compiled_hash) ||
+            !BF_EQ(&cl.compiled_hash,&t->compiled_class_hash)) return BF_REJECTED;
+        if (!bf_state_set(e->state,BF_COMPILED_HASH,&t->class_hash,NULL,&cl.compiled_hash))
+            return BF_LOCAL;
+    }
+    if (!bf_state_set(e->state,BF_DECLARED,&t->class_hash,NULL,&bf_one)) return BF_LOCAL;
+    e->receipt.usage.code_bytes = cl.code_bytes;
+    return BF_INCLUDED;
+}
+
+static BfStatus bill(BfExecutor *e, Transaction *p, Felt *recommended)
+{
+    BfReceipt *r;
+    BfCounts counts;
+    int bounds_only;
+    BfUsage *u;
+    Felt low, high;
+    size_t i;
+    r = &e->receipt;
+    bounds_only = p->handler ||
+                  (r->phase == BF_VALIDATE && e->input->tx.kind == BF_INVOKE);
+    r->phase = BF_POSTCHECK;
+    u = &r->usage;
+    if (!bf_state_fee_counts(e->state,e->tx_depth,&p->token,
+                             p->handler ? NULL : &p->key,&counts)) return BF_LOCAL;
+    u->storage_updates = counts.storage_updates;
+    u->class_updates = counts.class_updates;
+    u->compiled_updates = counts.compiled_updates;
+    u->modified_contracts = counts.modified_contracts;
+    u->allocated = counts.allocated;
+    u->event_keys = u->event_data = u->payload_words = 0;
+    for (i = 0; i < r->nevents; ++i) {
+        u->event_keys += r->events[i].nkeys;
+        u->event_data += r->events[i].ndata;
+    }
+    u->messages = r->nmessages;
+    for (i = 0; i < r->nmessages; ++i) u->payload_words += r->messages[i].count;
+    r->fee_status = bf_fee_compute(&p->spec,u,&r->bill);
+    if (r->fee_status != BF_FEE_OK) return BF_INVALID;
+    if (!bounds_only && !balance(e,p,&low,&high)) return BF_LOCAL;
+    r->fee_status = bf_fee_post(&p->spec,&r->bill,bounds_only ? NULL : &low,
+                               bounds_only ? NULL : &high,recommended);
+    if (r->fee_status == BF_FEE_OK) return BF_INCLUDED;
+    if (r->fee_status == BF_FEE_BOUNDS || r->fee_status == BF_FEE_BALANCE) {
+        /* The second bill prices the reverted transaction. Preserve the
+         * original VM or fee error and the amounts before rollback. */
+        if (!bf_failure(e)) {
+            BfFailure *f = &e->failure;
+            memset(f,0,sizeof *f);
+            f->phase = BF_POSTCHECK;
+            f->first_call = BF_ROOT;
+            f->detail.call = CVM_NO_CALL;
+            f->length = bf_fee_post_text(e->failure_text,r->fee_status,&p->spec,&r->bill,
+                                         bounds_only ? NULL : &low,bounds_only ? NULL : &high);
+            f->text = f->length ? e->failure_text : NULL;
+        }
+        return p->revertible ? BF_REVERTED : BF_REJECTED;
+    }
+    return BF_INVALID;
+}
+
+/* The handler can target an undeployed contract. This is a paid revert,
+ * but there is no VM call. Describe the refused root directly so the same
+ * formatter supplies the receipt commitment text as for nested calls. */
+static void undeployed_handler(BfExecutor *e, const BfTx *t)
+{
+    CvmRequest q;
+    CvmReceipt stopped;
+    BfFailure *f = &e->failure;
+    memset(&q,0,sizeof q);
+    q.mode = CVM_EXECUTE;
+    q.kind = CVM_L1_HANDLER;
+    q.rules = &e->rules;
+    memset(&stopped,0,sizeof stopped);
+    stopped.status = CVM_ENDED;
+    stopped.failure.reason = CVM_WHY_NO_CONTRACT;
+    stopped.failure.call = CVM_NO_CALL;
+    stopped.failure.refused.kind = CVM_L1_HANDLER;
+    stopped.failure.refused.contract = t->sender;
+    stopped.failure.refused.selector = t->selector;
+    f->phase = BF_EXECUTE;
+    f->status = stopped.status;
+    f->first_call = BF_ROOT;
+    f->detail = stopped.failure;
+    f->length = bf_revert_text(e->failure_text,sizeof e->failure_text,e->worker,&q,&stopped,1);
+    f->text = f->length ? e->failure_text : NULL;
+}
+
+/* The nonce and validation writes belong to the transaction. Only the
+ * execute subtree rolls back on a paid revert, including a post-check
+ * failure. A reader or VM fault never becomes a paid revert. */
+static BfStatus execute(BfExecutor *e, Transaction *p)
+{
+    const BfTx *t;
+    BfReceipt *r, saved;
+    BfStatus s, check;
+    BfFeeStatus reason;
+    Felt recommended, adjusted;
+    int post;
+    r = &e->receipt;
+    t = &e->input->tx;
+    s = validate(e,p);
+    if (s != BF_INCLUDED) return s;
+    if (t->kind == BF_DECLARE) {
+        s = declare_class(e);
+        if (s != BF_INCLUDED) return s;
+        if (!t->version) {
+            /* Declare v0 has no fee transfer, even with a nonzero max fee. */
+            r->phase = BF_POSTCHECK;
+            r->fee_status = bf_fee_gas(&p->spec,&r->usage,&r->bill);
+            return r->fee_status == BF_FEE_OK ? BF_INCLUDED : BF_INVALID;
+        }
+    }
+    if (t->kind == BF_DECLARE || t->kind == BF_DEPLOY_ACCOUNT)
+        return bill(e,p,&recommended);
+    saved = *r;
+    if (!bf_state_begin(e->state)) return BF_LOCAL;
+    s = top(e,p,BF_EXECUTE,t->version ? e->execute : t->selector,t->calldata,t->calldata_len);
+    post = s == BF_INCLUDED;
+    if (post) s = bill(e,p,&recommended);
+    if (s == BF_INCLUDED) {
+        bf_state_commit(e->state);
+        if (p->handler && BF_ZERO(&t->paid_fee_on_l1)) return BF_REJECTED;
+        return s;
+    }
+    bf_state_rollback(e->state);
+    if (s != BF_REVERTED) return s;
+    if (!p->revertible) return BF_REJECTED;
+    reason = r->fee_status;
+    if (p->handler) {
+        if (!bf_failure(e)) {
+            Felt class_hash;
+            if (!bf_state_get(e->state,BF_CLASS_HASH,&t->sender,NULL,&class_hash)) return BF_LOCAL;
+            if (BF_ZERO(&class_hash)) undeployed_handler(e,t);
+        }
+        /* TransactionReceipt::reverted_l1_handler charges just the inbound
+         * payload and OS overhead. The execution summary is empty, including
+         * the calls and steps, even when the failure was a postcheck. */
+        *r = saved;
+    } else {
+        r->nevents = saved.nevents;
+        r->nmessages = saved.nmessages;
+        r->nvisited = saved.nvisited;
+        r->primitives = saved.primitives;
+        saved.usage.reverted_sierra = r->usage.sierra-saved.usage.sierra;
+        saved.usage.reverted_steps = e->steps_taken;
+        r->usage = saved.usage;
+    }
+    check = bill(e,p,&adjusted);
+    if (check != BF_INCLUDED && check != BF_REVERTED) return check;
+    if (post) r->fee_status = reason;
+    r->bill.fee = post ? recommended : adjusted;
+    return BF_REVERTED;
+}
+
+static BfStatus transfer(BfExecutor *e, const Transaction *p)
+{
+    BfCall call;
+    BfStatus status;
+    Felt args[3];
+    if (p->handler || BF_ZERO(&e->receipt.bill.fee)) return BF_INCLUDED;
+    e->receipt.phase = BF_TRANSFER;
+    memset(&call,0,sizeof call);
+    call.kind = CVM_EXTERNAL;
+    call.gas = 10000000000UL;
+    call.steps = step_limit(e,p,BF_TRANSFER);
+    call.selector = e->transfer;
+    call.contract = p->token;
+    call.caller = e->input->tx.sender;
+    args[0] = e->block.sequencer;
+    args[1] = e->receipt.bill.fee;
+    args[2] = bf_zero;
+    status = bf_invoke(e,call,args,3);
+    return status == BF_REVERTED ? BF_REJECTED : status;
+}
+
+static BfStatus admit(BfExecutor *e)
+{
+    BfWeight next, cap;
+    BfReceipt *r;
+    BfStatus status;
+    r = &e->receipt;
+    next = e->weight;
+    cap = e->limits.capacity;
+#define TAKE(k,n) do { if ((n) > cap.k-next.k) return BF_FULL; next.k += (n); } while (0)
+    TAKE(transactions,1);
+    TAKE(events,r->nevents);
+    TAKE(message_words,r->usage.payload_words);
+    TAKE(steps,r->steps);
+    TAKE(gas.l1,r->bill.gas.l1);
+    TAKE(gas.l2,r->bill.gas.l2);
+    TAKE(gas.data,r->bill.gas.data);
+#undef TAKE
+    if (e->limits.admit) {
+        status = e->limits.admit(e->limits.admit_ctx,e->state,e->tx_depth,r);
+        if (status != BF_INCLUDED)
+            return status == BF_FULL || status == BF_REJECTED ? status : BF_LOCAL;
+    }
+    if (e->limits.bouncer) {
+        status = bf_bouncer_try(e->limits.bouncer,e->state,e->tx_depth,r,
+                                e->block.blob,e->resolve,e->ctx);
+        if (status != BF_INCLUDED) return status == BF_REVERTED ? BF_LOCAL : status;
+    }
+    e->weight = next;
+    return BF_INCLUDED;
+}
+
+/* Current account payload envelope. Archive hashing and replay retain
+ * support for old bounds and version-specific fields. */
+static int candidate_shape(const BfTx *t)
+{
+    const unsigned long *a;
+    a = t->sender.limb;
+    if (t->version != 3 || t->kind == BF_L1_HANDLER || t->l1_only ||
+        t->nonce_da_mode || t->fee_da_mode || t->paymaster_data_len ||
+        t->account_deployment_data_len) return 0;
+    if (t->kind != BF_INVOKE && t->kind != BF_DECLARE) return 1;
+    /* ContractAddress::validate, 2 <= sender < 2^251 - 256. */
+    if (!(a[1] | a[2] | a[3]) && a[0] < 2) return 0;
+    return a[3] < 0x07ffffffffffffffUL ||
+           (a[3] == 0x07ffffffffffffffUL &&
+            (a[2] != ULONG_MAX || a[1] != ULONG_MAX || a[0] < ULONG_MAX-255UL));
+}
+
+/* Before account transactions there was no validation, nonce or fee
+ * transfer. Deploy supplied its own class. Both forms execute in normal
+ * mode, including constructor syscalls, and any failure rejects the tx. */
+static BfStatus before_accounts(BfExecutor *e, const BfTx *t)
+{
+    BfCall call;
+    BfStatus status;
+    if (e->limits.bouncer) return BF_UNSUPPORTED;
+    memset(&call,0,sizeof call);
+    call.contract = t->sender;
+    call.selector = t->selector;
+    call.kind = CVM_EXTERNAL;
+    call.gas = EXECUTE_GAS;
+    call.steps = EXECUTE_STEPS;
+    e->receipt.usage.calldata = t->calldata_len;
+    e->receipt.usage.signature = t->signature_len;
+    if (t->kind == BF_DEPLOY) {
+        e->receipt.phase = BF_CONSTRUCT;
+        call.class_hash = t->class_hash;
+        status = bf_deploy(e,call,t->calldata,t->calldata_len);
+    } else {
+        e->receipt.phase = BF_EXECUTE;
+        status = bf_invoke(e,call,t->calldata,t->calldata_len);
+    }
+    return status == BF_REVERTED ? BF_REJECTED : status;
+}
+
+static BfStatus attempt(BfExecutor *e, BfMode mode, const Felt *expected)
+{
+    Transaction p;
+    BfStatus status, s;
+    const BfTx *t;
+    t = &e->input->tx;
+    if (t->query && mode != BF_QUERY) return BF_REJECTED;
+    if (mode == BF_CANDIDATE && t->kind == BF_L1_HANDLER) {
+        /* The caller authenticates the message on L1. Require payment
+         * before any VM work, including a potential revert. The regular
+         * hash check below validates the v0 envelope and L1 sender. */
+        if (BF_ZERO(&t->paid_fee_on_l1)) return BF_REJECTED;
+    } else if ((mode == BF_CANDIDATE || mode == BF_PREFLIGHT) && !candidate_shape(t))
+        return BF_REJECTED;
+    if (t->proof_facts_len) return BF_UNSUPPORTED;
+    if (t->calldata_len > e->limits.vm.cells || t->signature_len > e->limits.vm.cells ||
+        t->paymaster_data_len > e->limits.vm.cells ||
+        t->account_deployment_data_len > e->limits.vm.cells) return BF_LIMIT;
+    if (expected) {
+        if (!bf_cached_matches_archive(&e->cache,expected,t,&e->block.chain_id,e->block.number))
+            return BF_REJECTED;
+        e->receipt.hash = *expected;
+    } else if (!bf_cached_hash(&e->cache,&e->receipt.hash,t,&e->block.chain_id)) return BF_REJECTED;
+    if (t->kind == BF_DEPLOY || (t->kind == BF_INVOKE && !t->version && BF_ZERO(&t->max_fee))) {
+        status = before_accounts(e,t);
+        if (status != BF_INCLUDED) return status;
+    } else {
+        status = precheck(e,&p);
+        if (status != BF_INCLUDED) return status;
+        if (mode == BF_PREFLIGHT && t->kind == BF_INVOKE) {
+            Felt recommended;
+            status = validate(e,&p);
+            if (status != BF_INCLUDED) return status;
+            p.revertible = 0;
+            return bill(e,&p,&recommended);
+        }
+        status = execute(e,&p);
+        if (status != BF_INCLUDED && status != BF_REVERTED) return status;
+        if (e->before_transfer && !e->before_transfer(e->turn)) return BF_LOCAL;
+        s = transfer(e,&p);
+        if (s != BF_INCLUDED) return s;
+    }
+    e->receipt.status = status;
+    if (mode == BF_REPLAY || mode == BF_CANDIDATE) {
+        e->receipt.phase = BF_CAPACITY;
+        s = admit(e);
+        if (s != BF_INCLUDED) return s;
+    }
+    return status;
+}
+
+static BfReceipt *start_attempt(BfExecutor *e, const BfInput *input)
+{
+    BfReceipt *r;
+    e->active = 1;
+    e->input = input;
+    e->used = e->validation_steps = 0;
+    e->tx_depth = bf_state_depth(e->state);
+    e->fault = BF_INCLUDED;
+    r = &e->receipt;
+    memset(r,0,sizeof *r);
+    r->calls = e->calls;
+    r->events = e->events;
+    r->messages = e->messages;
+    r->visited = e->visited;
+    return r;
+}
+
+static void clear_failure(BfExecutor *e)
+{
+    if (e && !e->active) {
+        e->failure.status = CVM_RETURNED;
+        e->failure.phase = BF_INPUT;
+    }
+}
+
+BfStatus bf_view(BfExecutor *e, const Felt *address, const Felt *selector,
+                 const Felt *calldata, size_t count, BfReceipt *out)
+{
+    BfInput input;
+    BfCall call;
+    BfReceipt *r;
+    BfStatus status;
+    size_t i;
+    clear_failure(e);
+    if (!out) return BF_INVALID;
+    memset(out,0,sizeof *out);
+    out->status = BF_INVALID;
+    if (!e || e->active || !address || address->limb[3] >> 59 ||
+        !selector || !felt_valid(selector) || (count && !calldata)) return BF_INVALID;
+    if (count > e->limits.vm.cells || count > (size_t)-1/sizeof *calldata)
+        return out->status = BF_LIMIT;
+    for (i = 0; i < count; ++i)
+        if (!felt_valid(calldata+i)) return BF_INVALID;
+    if (!bf_state_begin(e->state)) return out->status = BF_LOCAL;
+    /* CurrentTransactionInfo::create_default_unlimited, including the
+     * L1 and L1 data prices of 1, L2 price of 0 and L2 DA modes. */
+    memset(&input,0,sizeof input);
+    input.tx.bounds.l2 = 10000000000UL;
+    input.tx.max_prices.l1 = input.tx.max_prices.data = bf_one;
+    input.tx.nonce_da_mode = input.tx.fee_da_mode = 1;
+    memset(&call,0,sizeof call);
+    call.contract = *address;
+    call.selector = *selector;
+    call.kind = CVM_EXTERNAL;
+    call.gas = VALIDATE_GAS;
+    call.steps = VALIDATE_STEPS;
+    r = start_attempt(e,&input);
+    r->phase = BF_EXECUTE;
+    e->view = 1;
+    status = bf_invoke(e,call,calldata,count);
+    e->view = e->active = 0;
+    e->input = NULL;
+    bf_state_rollback(e->state);
+    if (status == BF_INCLUDED || status == BF_REVERTED) {
+        *out = *r;
+        out->usage.sierra = call.gas-r->calls[0].gas_left;
+    } else {
+        out->phase = r->phase;
+        out->vm_error = r->vm_error;
+    }
+    return out->status = status;
+}
+
+static BfStatus execute_one(BfExecutor *e, const BfInput *input, BfMode mode,
+                            const Felt *expected, BfReceipt *out)
+{
+    BfStatus s;
+    BfReceipt *r;
+    clear_failure(e);
+    if (!out) return BF_INVALID;
+    memset(out,0,sizeof *out);
+    out->status = BF_INVALID;
+    if (!e || !input || e->active || (unsigned)mode > BF_PREFLIGHT) return BF_INVALID;
+    if (!bf_state_begin(e->state)) return out->status = BF_LOCAL;
+    r = start_attempt(e,input);
+    s = attempt(e,mode,expected);
+    e->active = 0;
+    e->input = NULL;
+    if (s == BF_INCLUDED || s == BF_REVERTED) {
+        if (mode == BF_QUERY || mode == BF_PREFLIGHT) bf_state_rollback(e->state);
+        else bf_state_commit(e->state);
+        *out = *r;
+    } else {
+        bf_state_rollback(e->state);
+        out->phase = r->phase;
+        out->fee_status = r->fee_status;
+        out->vm_error = r->vm_error;
+        out->steps = r->steps;
+        out->syscalls = r->syscalls;
+        out->hash = r->hash;
+    }
+    out->status = s;
+    return s;
+}
+
+BfStatus bf_execute(BfExecutor *e, const BfInput *input, BfMode mode, BfReceipt *out)
+{
+    return execute_one(e,input,mode,NULL,out);
+}
+
+BfStatus bf_replay(BfExecutor *e, const BfInput *input, const Felt *hash, BfReceipt *out)
+{
+    Felt expected;
+    if (!hash) return execute_one(e,NULL,BF_REPLAY,NULL,out);
+    expected = *hash;
+    return execute_one(e,input,BF_REPLAY,&expected,out);
+}
+
+BfStatus bf_candidate(BfExecutor *e, const BfInput *inputs, size_t count,
+                      BfSink sink, void *ctx, size_t *failed)
+{
+    return bf_candidate_with_reverts(e,inputs,count,sink,NULL,ctx,failed);
+}
+
+BfStatus bf_candidate_with_reverts(BfExecutor *e, const BfInput *inputs, size_t count,
+                                   BfSink sink, BfRevertSink revert, void *ctx, size_t *failed)
+{
+    BfWeight prior;
+    BfBouncer *b;
+    BfStatus s;
+    BfReceipt receipt;
+    size_t i;
+    if (!failed) return BF_INVALID;
+    *failed = 0;
+    if (!e || e->active || (count && !inputs) || count > (size_t)-1/sizeof *inputs)
+        return BF_INVALID;
+    prior = e->weight;
+    b = e->limits.bouncer;
+    if (!bf_state_begin(e->state)) return BF_LOCAL;
+    if (b && !bf_bouncer_begin(b)) { bf_state_rollback(e->state); return BF_LOCAL; }
+    for (i = 0; i < count; ++i) {
+        s = bf_execute(e,inputs+i,BF_CANDIDATE,&receipt);
+        if (s != BF_INCLUDED && s != BF_REVERTED) {
+            *failed = i;
+            bf_state_rollback(e->state);
+            if (b) bf_bouncer_rollback(b);
+            e->weight = prior;
+            return s;
+        }
+        e->active = 1;
+        if (sink) sink(ctx,i,&receipt);
+        if (s == BF_REVERTED && revert) revert(ctx,i,bf_failure(e));
+        e->active = 0;
+    }
+    bf_state_commit(e->state);
+    if (b) bf_bouncer_commit(b);
+    *failed = count;
+    return BF_INCLUDED;
+}

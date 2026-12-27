@@ -79,27 +79,33 @@ static CvmError locate(CvmWorker *w, const Felt *a, const Felt *k, size_t *index
 {
     Bucket *b;
     size_t i;
+    CvmWord bit;
     for (i = home(w,a,k);; i = (i+1) & (w->table_size-1)) {
         b = w->table+i;
-        if (!b->mark) break;
+        bit = 1UL << (i & 63);
+        if (!(w->occupied[i/64] & bit)) break;
         if (cvm_same(&b->slot.key,k) && cvm_same(&b->slot.address,a)) {
             *index = i;
             return CVM_OK;
         }
     }
     if (w->taken_count == w->table_size/2) return cvm_over(w,"limits.accesses");
-    w->taken[w->taken_count++] = i;
-    b->mark = 1;
-    b->used = 0;
+    b->used = b->mark = 0;
     b->slot.address = *a;
     b->slot.key = *k;
+    /* The journal saves a before-image even for a first blind write. */
+    memset(&b->slot.value,0,sizeof b->slot.value);
+    if (!w->occupied[i/64]) w->dirty[w->dirty_count++] = i/64;
+    w->occupied[i/64] |= bit;
+    ++w->taken_count;
     *index = i;
     return CVM_OK;
 }
 
 void cvm_state_clear(CvmWorker *w)
 {
-    while (w->taken_count) w->table[w->taken[--w->taken_count]].mark = 0;
+    while (w->dirty_count) w->occupied[w->dirty[--w->dirty_count]] = 0;
+    w->taken_count = 0;
     w->written = w->emitted = w->sent = w->access_count = 0;
     w->class_count = w->word_count = 0;
 }
