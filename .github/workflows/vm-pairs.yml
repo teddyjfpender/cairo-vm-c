@@ -1,0 +1,65 @@
+name: Paired VM and Blockifier measurements
+on:
+  push:
+    branches: [perf/compiled-runs-and-crypto]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: vm-pairs-${{ github.ref }}
+  cancel-in-progress: true
+env:
+  CFLAGS: -O3 -march=native -DCVM_USE_INT128
+  HOST_REV: dbc06afcbce7ee151e10b4ec411ab00ddb7636ae
+  VM_REV: 1def5eb55258f6f757caa9e7ab2a8bcaff862f14
+jobs:
+  compare:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Compile both VMs with the same compiler and Blockifier sources
+        run: |
+          lscpu
+          gcc --version
+          git worktree add --detach ../control "$VM_REV"
+          for side in control candidate; do
+            git worktree add --detach "../host-$side" "$HOST_REV"
+          done
+          make -j4 -C ../host-control/blockifier CVM="$PWD/../control" all build/test-profile
+          make -j4 -C ../host-candidate/blockifier CVM="$PWD" all build/test-profile
+      - name: Check signed calls, complete blocks and phase accounting
+        run: |
+          make -C ../host-candidate/blockifier CVM="$PWD" check
+          for side in control candidate candidate control; do
+            echo "$side"
+            ( cd "../host-$side/blockifier"
+              python3 -B signed/run.py --built --rounds 80
+              ./build/test-profile heavy 1
+              ./build/test-profile heavy 4 )
+          done
+      - name: Validate VM code in the benchmark build
+        run: make -j4 check-c
+  signed:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      RUSTFLAGS: -Ctarget-cpu=native
+      CARGO_PROFILE_RELEASE_CODEGEN_UNITS: 16
+      CARGO_BUILD_JOBS: 3
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Run typed signed candidates against published Rust
+        run: |
+          git worktree add --detach ../host "$HOST_REV"
+          export CAIRO_VM_C="$PWD" CARGO_TARGET_DIR="$RUNNER_TEMP/paired"
+          rustc -Vv
+          cd ../host/blockifier
+          python3 -B oracle/build.py --public
+          python3 -B oracle/signed_candidate.py "$CARGO_TARGET_DIR/release/bridge" --counts 4 32 128 --rounds 11
