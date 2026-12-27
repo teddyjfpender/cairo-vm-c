@@ -50,7 +50,7 @@ build/test-threads: test_threads.c parallel.c test_parallel.c read_class.c read_
 build/legacy_cases.h: legacy/compile.py legacy/hints.json legacy/constants.json $(wildcard legacy/fixtures/*.json) | build/cvm/.installed
 	$(PYTHON) legacy/compile.py > $@.tmp && mv $@.tmp $@
 build/test-legacy: legacy/test_legacy.c build/legacy_cases.h build/libblockifier.a
-	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARN) -Ibuild -I$(CVM)/include $< $(LIBS) -o $@
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARN) -Ibuild -I$(CVM)/examples $< $(LIBS) -o $@
 build/test-%: test_%.c build/libblockifier.a $(HDR)
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARN) $< $(LIBS) -o $@
 # The C half of the comparison in oracle/.

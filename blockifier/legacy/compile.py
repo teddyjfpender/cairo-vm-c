@@ -66,10 +66,15 @@ def reference(program, flow, name):
     return (2 if match.re is DOUBLE else 1, int(match[1] == "fp"), base, extra)
 
 
-def lower(contract):
+def program_of(contract):
     program = contract["program"]
     if isinstance(program, str):
         program = json.loads(gzip.decompress(base64.b64decode(program, validate=True)))
+    return program
+
+
+def lower(contract):
+    program = program_of(contract)
     if number(program["prime"]) != PRIME:
         raise ValueError("wrong prime")
     words = list(map(number, program["data"]))
@@ -117,6 +122,10 @@ class Entry(C.Structure):
                 ("count", Word), ("builtins", C.c_int * 12)]
 
 
+class Message(C.Structure):
+    _fields_ = [("start", C.c_size_t), ("end", C.c_size_t)]
+
+
 class Wrong(C.Structure):
     _fields_ = [("what", C.c_char_p), ("index", Word), ("pc", Word),
                 ("name", C.c_char_p), ("reason", C.c_char_p)]
@@ -128,7 +137,8 @@ def limbs(n):
 
 def compile_class(lib, engine, contract):
     """Return the owned class pointer. Destroy with cvm_class_destroy."""
-    words, builtins, entries, hints = lower(contract)
+    program = program_of(contract)
+    words, builtins, entries, hints = lower(dict(contract, program=program))
     code = (Felt * len(words))(*(Felt(*limbs(x)) for x in words))
     table = (Entry * len(entries))()
     for row, (kind, pc, selector) in zip(table, entries):
@@ -141,10 +151,22 @@ def compile_class(lib, engine, contract):
         for dst, (k, fp, base, extra) in zip(row.refs, refs):
             dst.kind, dst.a, dst.b = k, Ref(fp, base), Ref(0, extra)
     compile_fn = lib.cvm_legacy_compile
-    compile_fn.argtypes = [C.c_void_p, C.POINTER(Felt), Word, C.POINTER(Hint), Word,
-                           C.POINTER(Entry), Word, C.POINTER(C.c_void_p), C.POINTER(Wrong)]
+    lib.cvm_abi_version.restype = Word
+    major = lib.cvm_abi_version() >> 16
+    types = [C.c_void_p, C.POINTER(Felt), Word, C.POINTER(Hint), Word, C.POINTER(Entry), Word]
+    extra = []
+    if major == 3:
+        ranges = [(number(a["start_pc"]), number(a["end_pc"]))
+                  for a in program.get("attributes", []) if a["name"] == "error_message"]
+        if any(not start < end <= len(words) for start, end in ranges):
+            raise ValueError("invalid Cairo 0 error message range")
+        extra = [(Message * len(ranges))(*(Message(*r) for r in ranges)), len(ranges)]
+        types += [C.POINTER(Message), C.c_size_t]
+    elif major != 2:
+        raise ValueError(f"unsupported cairo-vm-c ABI {major}")
+    compile_fn.argtypes = types + [C.POINTER(C.c_void_p), C.POINTER(Wrong)]
     image, wrong = C.c_void_p(), Wrong()
-    if compile_fn(engine, code, len(code), ops, len(ops), table, len(table),
+    if compile_fn(engine, code, len(code), ops, len(ops), table, len(table), *extra,
                   C.byref(image), C.byref(wrong)):
         raise ValueError(f"Cairo 0 pc {wrong.pc}: {wrong.reason.decode()}")
     return image.value

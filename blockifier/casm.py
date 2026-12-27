@@ -14,7 +14,6 @@ import subprocess
 import sys
 
 LIBRARY = Path(__file__).resolve().parent / "build/libblockifier.so"
-ABI = 0x20000
 PRIME = 2**251 + 17 * 2**192 + 1
 KINDS = {"EXTERNAL": 1, "CONSTRUCTOR": 2, "L1_HANDLER": 3}
 PORTS = dict(range_check=2, range_check96=3, bitwise=4, pedersen=5, poseidon=6,
@@ -97,6 +96,11 @@ class Library:
 
     def __init__(self, path=LIBRARY):
         self.lib = lib = c.CDLL(str(path))
+        lib.cvm_abi_version.argtypes = []
+        lib.cvm_abi_version.restype = Word
+        self.abi = lib.cvm_abi_version()
+        if self.abi >> 16 not in (2, 3):
+            raise RuntimeError(f"unsupported cairo-vm-c ABI {self.abi:#x}")
         lib.cvm_hint_info.restype = c.POINTER(Info)
         lib.cvm_hint_info.argtypes = [Word]
         lib.cvm_hint_refused.restype = c.c_char_p
@@ -113,8 +117,9 @@ class Library:
         self.engine, self.classes = Ptr(), []
 
     def __enter__(self):
-        if self.lib.cvm_engine_create(ABI, 1, self.engine):
-            raise RuntimeError("no engine")
+        error = self.lib.cvm_engine_create(self.abi, 1, self.engine)
+        if error:
+            raise RuntimeError(f"cvm_engine_create failed (ABI {self.abi:#x}, error {error})")
         return self
 
     def __exit__(self, *_):

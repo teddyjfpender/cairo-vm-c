@@ -3,13 +3,14 @@
 #include <stdlib.h>
 #include <string.h>
 #include "engine.h"
-#include "../../examples/starknet_0_14_4.h"
+#include "test_legacy.h"
+#include "starknet_0_14_4.h"
 #include "legacy_cases.h"
 
 #define N(x) (sizeof(x)/sizeof *(x))
 #define CHECK(x) do { if (!(x)) { fprintf(stderr,"legacy:%d: %s\n",__LINE__,#x); abort(); } } while (0)
 #define BUILD(c) do { \
-    CHECK(!cvm_legacy_compile(engine,c##_words,N(c##_words),c##_hints,N(c##_hints), \
+    CHECK(!compile_fixture(engine,c##_words,N(c##_words),c##_hints,N(c##_hints), \
           c##_entries,N(c##_entries),classes+c,NULL)); \
     CHECK(cvm_class_legacy(classes[c])); \
 } while (0)
@@ -411,7 +412,7 @@ static Results evaluate(CvmEngine *engine, CvmLegacyHint *h, size_t n, CvmStatus
     e.selector = word(1);
     e.count = 1;
     e.builtins[0] = CVM_RANGE128;
-    CHECK(cvm_legacy_compile(engine,code_words,N(code_words),hints,n+1,&e,1,
+    CHECK(compile_fixture(engine,code_words,N(code_words),hints,n+1,&e,1,
                              classes+typed,NULL) == CVM_OK);
     memset(&got,0,sizeof got);
     saved = request.host;
@@ -774,12 +775,12 @@ static void refusals(CvmEngine *engine)
     CvmEntry e;
     h = test_hints[0];
     h.kind = (CvmLegacyKind)12345;
-    CHECK(cvm_legacy_compile(engine,test_words,N(test_words),&h,1,test_entries,
+    CHECK(compile_fixture(engine,test_words,N(test_words),&h,1,test_entries,
                               N(test_entries),&rejected,&wrong) == CVM_HINT);
     CHECK(!rejected && wrong.pc == h.pc);
     e = test_entries[0];
     e.builtins[0] = CVM_RANGE96;
-    CHECK(cvm_legacy_compile(engine,test_words,N(test_words),NULL,0,&e,1,
+    CHECK(compile_fixture(engine,test_words,N(test_words),NULL,0,&e,1,
                               &rejected,&wrong) == CVM_BUILTIN);
     CHECK(!rejected);
     /* Blockifier's Cairo 0 entry_point_test cases. Each must fail in
