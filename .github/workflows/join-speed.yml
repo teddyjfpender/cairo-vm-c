@@ -1,0 +1,121 @@
+# Temporary, for this branch only: long fuzzing, and a comparison with product/1.
+name: join-speed
+on:
+  push:
+    branches: [join/speed]
+permissions:
+  contents: read
+concurrency:
+  group: join-speed
+  cancel-in-progress: true
+defaults:
+  run:
+    shell: bash
+jobs:
+  fuzz:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 100
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {name: tree, targets: tree, workers: 4}
+          - {name: tree-wide, flags: --wide, targets: tree, workers: 4}
+          - {name: tree-vector, flags: --wide, targets: tree, workers: 4, vector: true}
+          - {name: tree-memory, flags: --memory, targets: tree, workers: 4}
+          - {name: field, targets: field, workers: 4}
+          - {name: field-vector, flags: --wide, targets: field, workers: 4, vector: true}
+          - {name: class-host, targets: class host, workers: 2}
+          - {name: class-host-vector, flags: --wide, targets: class host, workers: 2, vector: true}
+          - {name: rest, targets: load dict relocate, workers: 1}
+          - {name: diff, targets: diff, workers: 4}
+          - {name: diff-vector, flags: --wide, targets: diff, workers: 4, vector: true}
+    env:
+      CLANG: clang-18
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - if: startsWith(matrix.name, 'diff')
+        run: rustup toolchain install 1.97.1 --profile minimal && rustup default 1.97.1
+      - if: matrix.vector
+        run: |
+          printf '%s\n' '#!/bin/sh' \
+            'exec clang-18 -march=x86-64-v3 -madx -msha -DCVM_USE_SIMD "$@"' > "$RUNNER_TEMP/vclang"
+          chmod +x "$RUNNER_TEMP/vclang"
+          echo "CLANG=$RUNNER_TEMP/vclang" >> "$GITHUB_ENV"
+      - run: python3 fuzz/run.py ${{ matrix.flags }} --jobs 4 --workers ${{ matrix.workers }} --share --seed 1000 --seconds 1860 ${{ matrix.targets }}
+      - if: failure()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: found-${{ matrix.name }}
+          path: build/fuzz/found
+          if-no-files-found: ignore
+  compare:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 0
+      - run: git worktree add ../before origin/product/1
+      - run: grep -m1 'model name' /proc/cpuinfo; grep -o -w -m1 'avx512vl' /proc/cpuinfo | head -1 || true
+      - name: BLAKE2s against the library before, vectors here
+        run: |
+          make -C ../before -s -j4 build/libcvm.so
+          make -s -j4 build/libcvm.so CFLAGS="-O3 -march=x86-64-v3 -madx -msha -DCVM_USE_INT128 -DCVM_USE_SIMD"
+          cc -O2 -std=c89 -Isrc -Iinclude bench/crypto/blake_replay.c -ldl -o replay
+          ./replay ../before/build/libcvm.so build/libcvm.so 200000 1
+          ./replay ../before/build/libcvm.so build/libcvm.so 200000 2 chain
+          for x in "ec_oracle.py --seed 77 build/libcvm.so" "ecdsa_oracle.py --seed 77" "verify.py --seed 77"; do
+            python3 -B bench/crypto/$x
+          done
+      - name: Tables, start-up, memory and code size
+        run: |
+          cat > sizes.c <<'C'
+          #include <stdio.h>
+          #include FILE_
+          int main(void) { printf("%s %lu bytes\n",FILE_,(unsigned long)sizeof(struct TABLE)); return 0; }
+          C
+          cat > start.c <<'C'
+          #include <stdio.h>
+          #include <stdlib.h>
+          #include <time.h>
+          #include "engine.h"
+          static int order(const void *a, const void *b)
+          { double x = *(const double *)a, y = *(const double *)b; return (x > y)-(x < y); }
+          int main(void)
+          {
+              double t[101];
+              int i;
+              for (i = 0; i < 101; ++i) {
+                  CvmEngine *e;
+                  clock_t c = clock();
+                  if (cvm_engine_create(CVM_ABI_VERSION,CVM_ENGINE_TABLES,&e)) return 1;
+                  t[i] = (double)(clock()-c)*1000/CLOCKS_PER_SEC;
+                  cvm_engine_destroy(e);
+              }
+              qsort(t,101,sizeof *t,order);
+              printf("engine: %.2f ms, middle of 101\n",t[50]);
+              return 0;
+          }
+          C
+          for flags in "-O3" "-O3 -march=native -DCVM_USE_INT128" "-O3 -march=native -DCVM_USE_INT128 -DCVM_USE_SIMD"; do
+            for tree in ../before .; do
+              echo "=== $tree $flags"
+              make -C $tree -s -j4 build/libcvm.a CFLAGS="$flags"
+              cc -w $flags -I$tree/include -I$tree/src '-DFILE_="curve.c"' -DTABLE=CvmPedersenTable sizes.c $tree/build/libcvm.a -o s && ./s
+              cc -w $flags -I$tree/include -I$tree/src '-DFILE_="ec.c"' -DTABLE=CvmCurveTable sizes.c $tree/build/libcvm.a -o s && ./s
+              cc -w $flags -I$tree/include start.c $tree/build/libcvm.a -o s && ./s && ./s
+              size -t $tree/build/libcvm.a | tail -1
+              size -A $tree/build/libcvm.a | awk '/^\.rodata/ {n += $2} END {print "rodata", n}'
+            done
+          done
+      - name: Memory that each public case touches
+        run: |
+          for tree in ../before .; do
+            make -C $tree -s -j4 all build/bench/portable/c build/bench/tuned/c CFLAGS=-O3
+          done
+          python3 -c "import sys; sys.path.insert(0,'bench/public'); import cases; from pathlib import Path; print(' '.join(x.name for x in cases.write(Path('build/bench'))))" | tee names
+          sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends time > /dev/null
+          for build in portable tuned; do for name in $(cat names); do for tree in ../before .; do
+            echo "time $name 20" | /usr/bin/time -f "$build $name $tree %M KiB" $tree/build/bench/$build/c build/bench/class.txt build/bench/cases.txt > /dev/null
+          done; done; done
