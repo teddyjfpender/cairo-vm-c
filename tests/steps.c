@@ -1,5 +1,5 @@
 /* Instructions that follow each other, run at once and one at a time: BLAKE2s
- * steps, which vector builds run together, and equal copies. Whatever they read, wherever the caller
+ * steps, which vector builds run together, equal copies, and assertions. Whatever they read, wherever the caller
  * stops them, and whichever of them fails, the result is that of single steps:
  * registers, memory, count, error, the limit that was full, and what a syscall
  * in between can see. */
@@ -294,8 +294,25 @@ static void trial(unsigned k)
     cvm_program_free(p);
 }
 
+/* A felt of any size, often next to where a carry or the prime matters. */
+static CvmValue wide(void)
+{
+    CvmValue x = number();
+    unsigned i;
+    for (i = 0; i < 4; ++i) switch (pick(3)) {
+    case 0: x.as.f.limb[i] = 0; break;
+    case 1: x.as.f.limb[i] = ~0UL-pick(2); break;
+    default: x.as.f.limb[i] = (CvmWord)pick(~0U) << 32 | pick(~0U);
+    }
+    if (pick(2)) x.as.f.limb[3] = 0;
+    x.as.f.limb[3] &= 0x07ffffffffffffffUL;
+    return x;
+}
+
 /* Runs of equal copies: of a constant, of a cell of the frame, or of the cell
- * before. The stack may have gaps, be written ahead of ap, or fill up. */
+ * before. Between them are assertions about the frame, that two cells are equal
+ * or that one is a sum or product, which may also fill an empty one. The stack
+ * may have gaps, be written ahead of ap, or fill up. */
 static void copies(void)
 {
     static Side side[2];
@@ -316,6 +333,14 @@ static void copies(void)
         word = kind < 3 ? 0x480680017fff8000UL : kind < 5 ? 0x48127fff7fff8000UL :
             0x480a80007fff8000UL+((CvmWord)cell << 32);
         if (kind == 7) word = 0x48307fff7fff8000UL;             /* a sum in between */
+        if (kind >= 5 && pick(3)) {
+            kind = 7;
+            word = (pick(3) ? pick(2) ? 0x402b80008000UL : 0x404b80008000UL : 0x400b80008000UL)
+                << 16 | 0x8000UL;
+            word += (CvmWord)cell << 32;
+            word += (CvmWord)pick(4) << 16;
+            word += pick(6);
+        }
         for (length = kind == 7 ? 1 : 1+pick(12); length && n < MOST; --length) {
             code[n++].limb[0] = word;
             if (kind < 3) code[n++].limb[0] = pick(9) ? 5 : 6;
@@ -323,7 +348,11 @@ static void copies(void)
     }
     t.used = 1+pick(8);
     for (i = 0; i < t.used; ++i) {
-        t.stack[i] = pick(3) ? number() : pointer(STATE,i);
+        t.stack[i] = pick(6) ? wide() : pointer(STATE,i);
+        if (i > 1 && !pick(3) && t.stack[i-1].kind == CVM_FELT && t.stack[i-2].kind == CVM_FELT) {
+            t.stack[i].kind = CVM_FELT;             /* a sum that holds */
+            felt_add(&t.stack[i].as.f,&t.stack[i-1].as.f,&t.stack[i-2].as.f);
+        }
         if (!pick(9)) t.stack[i].kind = CVM_EMPTY;
     }
     t.start.ap = pick(5) ? t.used : pick((unsigned)t.used+3);

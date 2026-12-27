@@ -128,3 +128,16 @@ jobs:
           for build in portable tuned; do for name in $(cat names); do for tree in ../before .; do
             echo "time $name 20" | /usr/bin/time -f "$build $name $tree %M KiB" $tree/build/bench/$build/c build/bench/class.txt build/bench/cases.txt > /dev/null
           done; done; done
+  baseline:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends valgrind
+      - run: make -j4 all
+      - run: make check-speed
+      - run: make check-speed UPDATE=1
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: new-baseline
+          path: bench/public/baseline.json
