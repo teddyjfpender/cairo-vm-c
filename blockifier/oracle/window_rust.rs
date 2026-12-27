@@ -28,7 +28,7 @@ use blockifier::{
     bouncer::BouncerConfig,
     concurrency::worker_pool::WorkerPool,
     context::{BlockContext, ChainInfo, FeeTokenAddresses},
-    execution::contract_class::{CompiledClassV1, RunnableCompiledClass},
+    execution::contract_class::{CompiledClassV0, CompiledClassV1, RunnableCompiledClass},
     state::{
         cached_state::{CachedState, StateMaps},
         errors::StateError,
@@ -78,6 +78,28 @@ fn addr(v: &Value) -> ContractAddress {
 
 fn hex(v: &Value) -> u128 {
     u128::from_str_radix(v.as_str().unwrap().strip_prefix("0x").unwrap(), 16).unwrap()
+}
+
+// The driver authenticates the class bytes. Require the explicit null
+// version for decoded Cairo 0 classes in both registries. A missing field
+// or a zero compiled hash alone must never select the legacy loader.
+fn class_metadata(row: &Value) -> (ClassHash, CompiledClassHash, Option<[u64; 3]>) {
+    assert_eq!(row.as_array().unwrap().len(), 5);
+    let hash = ClassHash(felt(&row[0]));
+    let compiled = CompiledClassHash(felt(&row[1]));
+    assert_ne!(hash.0, Felt::ZERO);
+    let version = if row[4].is_null() {
+        assert_eq!(compiled.0, Felt::ZERO);
+        assert_eq!(row[2], false);
+        assert!(row[3]["program"].is_object());
+        None
+    } else {
+        assert_ne!(compiled.0, Felt::ZERO);
+        let version = [0, 1, 2].map(|i| row[4][i].as_u64().unwrap());
+        assert_eq!(row[2], version >= [1, 7, 0]);
+        Some(version)
+    };
+    (hash, compiled, version)
 }
 
 // DictStateReader normally treats missing leaves as zero and computes V2
@@ -130,6 +152,11 @@ impl StateReader for Reader {
             .get(&h)
             .or_else(|| self.hashes.get(&h))
             .copied()
+            // Legacy classes have a zero parent leaf and no V2 digest.
+            .or_else(|| match self.state.class_hash_to_class.get(&h) {
+                Some(RunnableCompiledClass::V0(_)) => Some(CompiledClassHash(Felt::ZERO)),
+                _ => None,
+            })
             .ok_or(StateError::UndeclaredClassHash(h))
     }
     fn get_compiled_class_hash_v2(
@@ -178,22 +205,18 @@ impl Parent {
     }
 
     fn insert_class(&mut self, row: &Value) {
-        let h = ClassHash(felt(&row[0]));
-        let version = &row[4];
-        let [a, b, c] = [0, 1, 2].map(|i| version[i].as_u64().unwrap());
-        assert_eq!(row[2], [a, b, c] >= [1, 7, 0]);
-        let class =
-            CompiledClassV1::try_from_json_string(&row[3].to_string(), SierraVersion::new(a, b, c))
-                .unwrap_or_else(|e| panic!("class {h:?}: {e}"));
-        assert!(self
-            .state
-            .class_hash_to_class
-            .insert(h, RunnableCompiledClass::V1(class))
-            .is_none());
-        assert!(self
-            .hashes
-            .insert(h, CompiledClassHash(felt(&row[1])))
-            .is_none());
+        let (h, compiled, version) = class_metadata(row);
+        let raw = row[3].to_string();
+        let class = match version {
+            Some([a, b, c]) => {
+                assert!(self.hashes.insert(h, compiled).is_none());
+                CompiledClassV1::try_from_json_string(&raw, SierraVersion::new(a, b, c))
+                    .map(RunnableCompiledClass::V1)
+            }
+            None => CompiledClassV0::try_from_json_string(&raw).map(RunnableCompiledClass::V0),
+        }
+        .unwrap_or_else(|e| panic!("class {h:?}: {e}"));
+        assert!(self.state.class_hash_to_class.insert(h, class).is_none());
     }
 
     fn apply(&mut self, changes: StateMaps) -> Vec<Value> {
@@ -227,6 +250,34 @@ impl Parent {
             ]));
         }
         diff
+    }
+}
+
+#[test]
+fn legacy_parent_has_no_migration_digest() {
+    let row = json!(["0x1", "0x0", false, {
+        "entry_points_by_type": {"CONSTRUCTOR": [], "EXTERNAL": [], "L1_HANDLER": []},
+        "program": {
+            "prime": "0x800000000000011000000000000000000000000000000000000000000000001",
+            "builtins": [], "data": [], "hints": {}, "identifiers": {},
+            "main_scope": "__main__", "reference_manager": {"references": []}
+        }
+    }, null]);
+    let mut state = Parent::default();
+    state.insert_class(&row);
+    let parent = Reader(Arc::new(state));
+    let hash = ClassHash(Felt::ONE);
+    let class = parent.get_compiled_class(hash).unwrap();
+    assert!(matches!(class, RunnableCompiledClass::V0(_)));
+    assert_eq!(parent.get_compiled_class_hash(hash).unwrap().0, Felt::ZERO);
+    assert!(parent.get_compiled_class_hash_v2(hash, &class).is_err());
+    assert!(parent
+        .get_compiled_class_hash(ClassHash(Felt::TWO))
+        .is_err());
+    for (index, value) in [(1, json!("0x1")), (2, json!(true)), (4, json!([1, 7, 0]))] {
+        let mut bad = row.clone();
+        bad[index] = value;
+        assert!(std::panic::catch_unwind(|| class_metadata(&bad)).is_err());
     }
 }
 
@@ -589,15 +640,12 @@ mod paired {
         }
 
         pub fn insert_class(&mut self, row: &Value) {
-            let version = [0, 1, 2].map(|i| row[4][i].as_u64().unwrap());
-            self.classes
-                .insert_verified(
-                    ClassHash(felt(&row[0])),
-                    CompiledClassHash(felt(&row[1])),
-                    version,
-                    &row[3],
-                )
-                .unwrap();
+            let (h, compiled, version) = class_metadata(row);
+            match version {
+                Some(v) => self.classes.insert_verified(h, compiled, v, &row[3]),
+                None => self.classes.insert_legacy_verified(h, &row[3]),
+            }
+            .unwrap_or_else(|e| panic!("class {h:?}: {e}"));
         }
 
         // Counterfactual, never used to advance the archive parent. Exercise
