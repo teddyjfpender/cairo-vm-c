@@ -377,7 +377,10 @@ static void collect(unsigned words[LANES][8], const Batch *s)
 #endif
 }
 
-static void pairs(Felt *out, const Felt (*in)[2], int active)
+/* Keep the full-batch loop constant-sized even with the partial tail
+ * call below. Otherwise Clang emits range checks on every pair. */
+static __inline__ __attribute__((always_inline))
+void pairs(Felt *out, const Felt (*in)[2], int active)
 {
     const Lanes none = {0};
     Batch s;

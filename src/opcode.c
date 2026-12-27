@@ -226,6 +226,12 @@ size_t cvm_blake_run(Cvm *v, size_t budget, const CvmAddr *stop,
         off += 8;
         r.ap += d->ap == 2;
         ++r.pc.off;
+        /* An output directly after its input state often continues a
+         * chain. Commit before probing the likely dependent successor. */
+        if (state->as.p.seg == p->as.p.seg && state->as.p.off+8 == p->as.p.off) {
+            ++n;
+            break;
+        }
     }
     if (!n) return 0;
     cvm_blake_blocks(&blocks,n);
