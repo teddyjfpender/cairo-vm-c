@@ -1,0 +1,172 @@
+{
+  "rust": "0.21.0-rc.1",
+  "vm": "3.2.0",
+  "binaries": {
+    "window_rust": "03bacbe4164a54d122c0ea6e8bc73b930ca0d0df6bd1db4ca2ac1835da6cb647",
+    "fees": "d86c588ee0c7ef919eb1261037d2c4e0454624eb151e10be9188f0e6b8b736c3",
+    "bridge": "fc832abf57bd64ee45307e431550f38a350edbd202659adc26496aa9f616f83c"
+  },
+  "runs": [
+    {
+      "first": 20061000,
+      "last": 20061099,
+      "classes": 75,
+      "SUCCEEDED": 279,
+      "events": 1525,
+      "REVERTED": 95,
+      "root": "0x79aa40da8f9137d1225175322016328723d5b3dae2b584b9c107c491f45777c",
+      "workers": 1,
+      "chained_os": false,
+      "rust_workers": 1,
+      "migration_checked": false,
+      "rust_ns": [
+        8844603730
+      ],
+      "rust_ms": 8844.60373,
+      "speedup": 10.44022271318374,
+      "last_round_retries": 0,
+      "candidate_ns": [
+        847166193
+      ],
+      "median_ms": 847.166193
+    },
+    {
+      "first": 20061000,
+      "last": 20061099,
+      "classes": 75,
+      "SUCCEEDED": 279,
+      "events": 1525,
+      "REVERTED": 95,
+      "root": "0x79aa40da8f9137d1225175322016328723d5b3dae2b584b9c107c491f45777c",
+      "workers": 1,
+      "chained_os": false,
+      "rust_workers": 1,
+      "migration_checked": false,
+      "rust_ns": [
+        9151133353
+      ],
+      "rust_ms": 9151.133353,
+      "speedup": 14.060734242163788,
+      "last_round_retries": 0,
+      "candidate_ns": [
+        650828982
+      ],
+      "median_ms": 650.828982
+    },
+    {
+      "first": 20061000,
+      "last": 20061099,
+      "classes": 75,
+      "SUCCEEDED": 279,
+      "events": 1525,
+      "REVERTED": 95,
+      "root": "0x79aa40da8f9137d1225175322016328723d5b3dae2b584b9c107c491f45777c",
+      "workers": 1,
+      "chained_os": false,
+      "rust_workers": 1,
+      "migration_checked": false,
+      "rust_ns": [
+        8214318429
+      ],
+      "rust_ms": 8214.318429,
+      "speedup": 13.687348338074656,
+      "last_round_retries": 0,
+      "candidate_ns": [
+        600139503
+      ],
+      "median_ms": 600.139503
+    },
+    {
+      "first": 20061000,
+      "last": 20061099,
+      "classes": 75,
+      "SUCCEEDED": 279,
+      "events": 1525,
+      "REVERTED": 95,
+      "root": "0x79aa40da8f9137d1225175322016328723d5b3dae2b584b9c107c491f45777c",
+      "workers": 1,
+      "chained_os": false,
+      "rust_workers": 1,
+      "migration_checked": false,
+      "rust_ns": [
+        6515374321
+      ],
+      "rust_ms": 6515.374321,
+      "speedup": 13.586044008354776,
+      "last_round_retries": 0,
+      "candidate_ns": [
+        479563758
+      ],
+      "median_ms": 479.563758
+    },
+    {
+      "first": 20061000,
+      "last": 20061099,
+      "classes": 75,
+      "SUCCEEDED": 279,
+      "events": 1525,
+      "REVERTED": 95,
+      "root": "0x79aa40da8f9137d1225175322016328723d5b3dae2b584b9c107c491f45777c",
+      "workers": 1,
+      "chained_os": false,
+      "rust_workers": 1,
+      "migration_checked": false,
+      "rust_ns": [
+        16669806927
+      ],
+      "rust_ms": 16669.806927,
+      "speedup": 13.73874556502985,
+      "last_round_retries": 0,
+      "candidate_ns": [
+        1213342721
+      ],
+      "median_ms": 1213.342721
+    },
+    {
+      "first": 20061000,
+      "last": 20061099,
+      "classes": 75,
+      "SUCCEEDED": 279,
+      "events": 1525,
+      "REVERTED": 95,
+      "root": "0x79aa40da8f9137d1225175322016328723d5b3dae2b584b9c107c491f45777c",
+      "workers": 1,
+      "chained_os": false,
+      "rust_workers": 1,
+      "migration_checked": false,
+      "rust_ns": [
+        13666828568
+      ],
+      "rust_ms": 13666.828568,
+      "speedup": 13.848695509274691,
+      "last_round_retries": 0,
+      "candidate_ns": [
+        986867576
+      ],
+      "median_ms": 986.867576
+    },
+    {
+      "first": 20061000,
+      "last": 20061099,
+      "classes": 75,
+      "SUCCEEDED": 279,
+      "events": 1525,
+      "REVERTED": 95,
+      "root": "0x79aa40da8f9137d1225175322016328723d5b3dae2b584b9c107c491f45777c",
+      "workers": 1,
+      "chained_os": false,
+      "rust_workers": 1,
+      "migration_checked": false,
+      "rust_ns": [
+        8475268400
+      ],
+      "rust_ms": 8475.2684,
+      "speedup": 14.973194255331777,
+      "last_round_retries": 0,
+      "candidate_ns": [
+        566029416
+      ],
+      "median_ms": 566.029416
+    }
+  ]
+}

@@ -242,6 +242,7 @@ build/capture-routes.so: bench/contracts/routes.c $(ROUTE_HEADERS) build/libcvm.
 IC_RESULTS = bench/perseverance/results/ic
 BENCH_RESULT = bench/public/results/github-runner.json
 check-results:
+	python3 -IB bench/results/combined/check.py
 	python3 -B bench/public/report.py $(BENCH_RESULT) --check
 	python3 -IB tests/live_instructions.py
 	python3 -IB tests/loop_report.py
