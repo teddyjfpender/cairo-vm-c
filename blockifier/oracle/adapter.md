@@ -62,8 +62,9 @@ The signed comparison includes the complete native outputs checked by
 [the independent oracle](check.rs). In the mixed one- and four-worker
 tests the [production guard](../rust/node.rs) also checks the original
 native execution information. It rejects a missing hash, a changed DA
-charge, a changed VM step count, a wrong call parent, a reassigned event
-and a missing revert reason. Each mutation is reversed before the
+charge or VM step count, a wrong call parent, a reassigned event,
+a missing revert reason and incorrect storage update, outbound message
+or code byte counts. Each mutation is reversed before the
 independent comparison. Both the public and Perseverance builds passed
 the mixed cases and signed batches of 4, 32 and 128 transactions with
 1, 8 and 32 paid reverts respectively.
@@ -90,6 +91,11 @@ schedule. The isolated native store and live pre-finalization retention
 tests decoded both sets of captures and compared the complete typed
 objects. They matched at every height. A Rust hash set can serialize in
 different orders across processes, so equality is at the decoded type level.
+
+After extending the guard to compare fee inputs and require contiguous
+effect indices, we reran the public serial and fork four-worker captures
+with `--check-migration`. Both passed all 100 heights and produced the
+same final state root. The four-worker run also used `--audit-reads`.
 
 Reproduce using the [paired window commands](window.md#durable-producer-captures)
 and [producer replay test](../rust/perseverance.md#link-and-compatibility-check)

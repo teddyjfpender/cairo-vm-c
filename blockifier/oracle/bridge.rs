@@ -377,6 +377,15 @@ mod fixture {
             out.report.candidate.receipts[0].usage.vm.steps ^= 1;
             assert_eq!(out.check_native(&hashes, &infos), Err(0));
             out.report.candidate.receipts[0].usage.vm.steps ^= 1;
+            out.report.candidate.receipts[0].usage.storage_updates ^= 1;
+            assert_eq!(out.check_native(&hashes, &infos), Err(0));
+            out.report.candidate.receipts[0].usage.storage_updates ^= 1;
+            out.report.candidate.receipts[1].usage.messages ^= 1;
+            assert_eq!(out.check_native(&hashes, &infos), Err(1));
+            out.report.candidate.receipts[1].usage.messages ^= 1;
+            out.report.candidate.receipts[2].usage.code_bytes ^= 1;
+            assert_eq!(out.check_native(&hashes, &infos), Err(2));
+            out.report.candidate.receipts[2].usage.code_bytes ^= 1;
             out.report.candidate.receipts[1].calls[0].parent = Some(0);
             assert_eq!(out.check_native(&hashes, &infos), Err(1));
             out.report.candidate.receipts[1].calls[0].parent = None;

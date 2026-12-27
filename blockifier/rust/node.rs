@@ -630,6 +630,7 @@ impl Output {
                     != [gas.l1_gas.0, gas.l2_gas.0, gas.l1_data_gas.0]
                 || [receipt.da.l1, receipt.da.l2, receipt.da.data]
                     != [da.l1_gas.0, da.l2_gas.0, da.l1_data_gas.0]
+                || !matching_fee_inputs(&receipt.usage, info)
                 || !matching_resources(&receipt.usage, info)
                 || !matching_calls(receipt, info)
             {
@@ -651,6 +652,39 @@ impl Output {
         }
         Ok(())
     }
+}
+
+// A matching final fee need not imply matching inputs. Check the native
+// pre-fee-transfer resource summary, including reverted transactions.
+fn matching_fee_inputs(
+    usage: &bf::Usage,
+    info: &blockifier::transaction::objects::TransactionExecutionInfo,
+) -> bool {
+    const BF_FEE_L1_HANDLER: i32 = 3;
+    let r = &info.receipt.resources.starknet_resources;
+    let data = &r.archival_data;
+    let messages = &r.messages;
+    let state = &r.state.state_changes_for_fee;
+    let counts = &state.state_changes_count;
+    let outbound = &messages.l2_to_l1_payload_lengths;
+    usage.calldata == data.extended_calldata_length as u64
+        && usage.signature == data.signature_length as u64
+        && usage.code_bytes == data.code_size as u64
+        && usage.proof == u64::from(data.has_client_side_proof)
+        && usage.event_keys == data.event_summary.total_event_keys
+        && usage.event_data == data.event_summary.total_event_data_size
+        && usage.messages == outbound.len() as u64
+        && Some(usage.payload_words)
+            == outbound
+                .iter()
+                .try_fold(0u64, |sum, &n| sum.checked_add(n as u64))
+        && messages.l1_handler_payload_size.map(|n| n as u64)
+            == (usage.kind == BF_FEE_L1_HANDLER).then_some(usage.calldata)
+        && usage.modified_contracts == counts.n_modified_contracts as u64
+        && usage.storage_updates == counts.n_storage_updates as u64
+        && usage.class_updates == counts.n_class_hash_updates as u64
+        && usage.compiled_updates == counts.n_compiled_class_hash_updates as u64
+        && usage.allocated == state.n_allocated_keys as u64
 }
 
 fn matching_resources(
@@ -778,12 +812,13 @@ fn matching_calls(
         }
         // Order counters restart with each root. Sort borrowed effects
         // within that phase, retaining the originating call index.
-        emitted.sort_by_key(|x| x.0);
-        for (_, index, contract, e) in emitted.drain(..) {
+        emitted.sort_unstable_by_key(|x| x.0);
+        for (position, (order, index, contract, e)) in emitted.drain(..).enumerate() {
             let Some(actual) = events.next() else {
                 return false;
             };
-            if actual.call != index
+            if order != position
+                || actual.call != index
                 || actual.contract != contract
                 || !actual
                     .keys
@@ -799,12 +834,13 @@ fn matching_calls(
                 return false;
             }
         }
-        sent.sort_by_key(|x| x.0);
-        for (_, index, contract, m) in sent.drain(..) {
+        sent.sort_unstable_by_key(|x| x.0);
+        for (position, (order, index, contract, m)) in sent.drain(..).enumerate() {
             let Some(actual) = messages.next() else {
                 return false;
             };
-            if actual.call != index
+            if order != position
+                || actual.call != index
                 || actual.from != contract
                 || actual.to != felt(m.to_address.into())
                 || !actual

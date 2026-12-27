@@ -55,8 +55,11 @@ independent of those crates.
 [Output::check_native](node.rs) checks the ordered C receipts against the
 producer's native transaction information before either capture path can
 stage them. It reports the first mismatching transaction index. It checks
-hashes, fees, gas, DA, revert reasons and charged computation, then walks
-the surviving call trees in phase order. Each call binds to its parent,
+hashes, fees, gas, DA, revert reasons and charged computation. It also
+compares the fee inputs before transfer, including calldata, signature
+and code lengths, proof presence, event sizes, message counters,
+allocations and state update counts. It then walks the surviving call
+trees in phase order. Each call binds to its parent,
 callee, caller, selector, entry point type, metering mode, consumed gas,
 status and returned words. Ordered events and messages bind to the call
 that emitted them, even when two calls share a storage address.
