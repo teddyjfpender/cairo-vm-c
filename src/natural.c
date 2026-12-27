@@ -6,6 +6,9 @@
 /* Index of the highest bit of a nonzero word. */
 static int high_bit(CvmWord x)
 {
+#ifdef __GNUC__
+    return 63-__builtin_clzl(x);
+#else
     int i;
 
     i = 0;
@@ -15,8 +18,86 @@ static int high_bit(CvmWord x)
     if (x >> 4) { x >>= 4; i += 4; }
     if (x >> 2) { x >>= 2; i += 2; }
     return i + (int)(x >> 1);
+#endif
 }
 
+#if defined(CVM_USE_INT128) && defined(__x86_64__) && defined(__GNUC__) && !defined(CVM_NO_ASM)
+#define CVM_DIV_WORD
+/* All callers have high < divisor, so DIV cannot overflow or divide
+ * by zero. Its two outputs are the quotient and remainder. Preserve
+ * the guard around this operation even when a result is unused. */
+static CvmWord div_word(CvmWord high, CvmWord low, CvmWord divisor, CvmWord *rem)
+{
+    __asm__ volatile ("divq %2" : "+a"(low), "+d"(high) : "r"(divisor) : "cc");
+    *rem = high;
+    return low;
+}
+
+/* Knuth division in base B = 2^64. Normalize once, so the leading
+ * divisor digit is at least B/2. The extra numerator digit is always
+ * present, including when a shift is unnecessary. */
+static void divide(CvmWord *q, CvmWord *r, const CvmWord *a, int words,
+                   const CvmWord *b, int n, int width)
+{
+    CvmWord u[13], v[6] = {0}, top, d, carry, low;
+    __uint128_t t;
+    int shift, i, j;
+
+    shift = 63-high_bit(b[n-1]);
+    if (shift) {
+        carry = 0;
+        for (i = 0; i < words; ++i) {
+            u[i] = (a[i] << shift) | carry;
+            carry = a[i] >> (64-shift);
+        }
+        u[words] = carry;
+        carry = 0;
+        for (i = 0; i < n; ++i) {
+            v[i] = (b[i] << shift) | carry;
+            carry = b[i] >> (64-shift);
+        }
+    } else {
+        memcpy(u,a,words*sizeof *u);
+        u[words] = 0;
+        memcpy(v,b,n*sizeof *v);
+    }
+    top = v[n-1];
+    for (j = words-n; j >= 0; --j) {
+        /* The previous remainder is below v, so the true digit
+         * fits one word. Saturate the estimate when the top digits
+         * tie. The normalized estimate is at most two too large. */
+        if (u[j+n] >= top) d = ~0UL;
+        else d = div_word(u[j+n],u[j+n-1],top,&carry);
+        carry = 0;
+        for (i = 0; i < n; ++i) {
+            t = (__uint128_t)d*v[i] + carry;
+            low = (CvmWord)t;
+            /* With carry <= d, t <= d*B. Equality implies a
+             * zero low word and no borrow, so carry stays <= d. */
+            carry = (CvmWord)(t >> 64) + (u[j+i] < low);
+            u[j+i] -= low;
+        }
+        /* Keep the high word intact. Subtract the carry of each
+         * add-back from its deficit instead of overflowing u[j+n]. */
+        while (u[j+n] < carry) {
+            --d;
+            t = 0;
+            for (i = 0; i < n; ++i) {
+                t = (__uint128_t)u[j+i] + v[i] + (t >> 64);
+                u[j+i] = (CvmWord)t;
+            }
+            carry -= (CvmWord)(t >> 64);
+        }
+        if (q) q[j] = d;
+    }
+    u[n] = 0;
+    for (i = 0; i < n; ++i) {
+        r[i] = u[i] >> shift;
+        if (shift) r[i] |= u[i+1] << (64-shift);
+    }
+    for (; i < width; ++i) r[i] = 0;
+}
+#else
 /* Convert to base 2^32 with a common left shift. The top output
  * digit holds any carry. */
 static void unpack(CvmWord *dst, const CvmWord *a, int n, int shift)
@@ -79,8 +160,11 @@ static void divide(CvmWord *q, CvmWord *r, const CvmWord *a, int words,
     }
 }
 
+#endif
+
 /* Euclidean division on little-endian integers. Hints have at most
- * 512/256 bits and modulo gates at most 768/384. */
+ * 512/256 bits and modulo gates at most 768/384. Callers provide
+ * separate storage for q (if requested), r and the input words. */
 int cvm_divrem_n(CvmWord *q, CvmWord *r, const CvmWord *a, int words,
                  const CvmWord *b, int width)
 {
@@ -110,6 +194,21 @@ int cvm_divrem_n(CvmWord *q, CvmWord *r, const CvmWord *a, int words,
             return 1;
         }
     }
+    while (words && !a[words-1]) --words;
+#ifdef CVM_DIV_WORD
+    if (n == 1) {
+        /* A remainder is always smaller than b[0]. */
+        CvmWord digit;
+        u = 0;
+        for (i = words-1; i >= 0; --i) {
+            digit = div_word(u,a[i],b[0],&u);
+            if (q) q[i] = digit;
+        }
+        r[0] = u;
+        for (i = 1; i < width; ++i) r[i] = 0;
+        return 1;
+    }
+#else
     if (n == 1 && b[0] <= LOW32) {
         /* Carry < divisor, so a half-limb shift still fits. */
         u = 0;
@@ -124,7 +223,7 @@ int cvm_divrem_n(CvmWord *q, CvmWord *r, const CvmWord *a, int words,
         for (i = 1; i < width; ++i) r[i] = 0;
         return 1;
     }
-    while (words && !a[words-1]) --words;
+#endif
     if (words < n || (words == n && a[n-1] < b[n-1])) {
         for (i = 0; i < width; ++i) r[i] = i < words ? a[i] : 0;
     } else if (words == 1) {
