@@ -410,7 +410,8 @@ def run_c(s, loop):
                     assert not vm.write(machine, Addr(i, k), x)
         vm.require_v4(machine, s['strict'])
         vm.start(machine, Regs(Addr(0, 0), s['ap'], s['fp']))
-        rows, done = (Regs * s['steps'])(), Word()
+        # Room to see a run past the limit.
+        rows, done = (Regs * (s['steps']+512))(), Word()
         stop = c.byref(Addr(*s['stop'])) if s['stop'] else None
         if loop.startswith('class'):
             table = casm.hints(program, None, 0)

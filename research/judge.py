@@ -136,7 +136,8 @@ class Judge:
         done = subprocess.run([str(x) for x in command], cwd=tree or self.tree, env=self.environment())
         if done.returncode:
             how = f"exit code {done.returncode}" if done.returncode > 0 else f"a crash with signal {-done.returncode}"
-            raise Refused(f"{how} from: {line}", None)
+            raise Refused(f"{how} from: {line}", None if done.returncode > 0 else
+                          "the library wrote or read outside its memory. `make sanitize` or fuzz/README.md finds the line")
 
     def make(self, *targets, tree=None):
         self.run("make", "-s", "-j" + self.jobs, *targets, tree=tree)
