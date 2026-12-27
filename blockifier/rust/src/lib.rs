@@ -4,6 +4,8 @@
 #[cfg(feature = "casm")]
 pub mod casm;
 mod class;
+mod detail;
+pub use detail::{Access, Detail, Frame, Syscall};
 #[cfg(feature = "casm")]
 pub mod legacy;
 
@@ -394,6 +396,8 @@ pub struct Candidate {
     /// When requested, first touches before finalization, including write-only
     /// cells and declaration markers. Only the ordered execution contributes.
     pub execution_reads: Option<Vec<(Key, Felt)>>,
+    /// One entry per ordered receipt when full receipts were requested.
+    pub details: Option<Vec<Detail>>,
     pub weights: Weights,
     pub gas: Gas,
 }
@@ -538,7 +542,7 @@ extern "C" {
     ) -> i32;
     fn bf_session_create(engine: *const raw::CvmEngine) -> *mut c_void;
     fn bf_session_destroy(session: *mut c_void);
-    fn bf_session_run_capture(
+    fn bf_session_run_full(
         session: *mut c_void,
         host: *const Host,
         block: *const Block,
@@ -550,6 +554,7 @@ extern "C" {
         stats: *mut ParallelStats,
         revert: Option<unsafe extern "C" fn(Context, usize, *const RawFailure)>,
         capture: Option<Visit>,
+        full: Option<detail::Sink>,
         out: *mut Summary,
     ) -> i32;
 }
@@ -834,6 +839,7 @@ pub struct Session<'e> {
     engine: &'e Engine,
     raw: ptr::NonNull<c_void>,
     capture: bool,
+    full: bool,
 }
 
 impl<'e> Session<'e> {
@@ -844,6 +850,7 @@ impl<'e> Session<'e> {
             engine,
             raw,
             capture: false,
+            full: false,
         })
     }
 
@@ -851,6 +858,12 @@ impl<'e> Session<'e> {
     /// Off by default. Does not affect finalized OS reads.
     pub fn capture_execution_reads(&mut self, enabled: bool) {
         self.capture = enabled;
+    }
+
+    /// Retain per-call inputs, counters and ordered VM accesses. Independent
+    /// of the execution read set. Both are disabled on a new session.
+    pub fn full_receipts(&mut self, enabled: bool) {
+        self.full = enabled;
     }
 
     pub fn engine(&self) -> &'e Engine {
@@ -909,6 +922,9 @@ fn execute<'a, const CAPTURE: bool>(
     if matches!(&backend, Backend::Warm(s) if s.capture) {
         stage.result.execution_reads = Some(Vec::new());
     }
+    if matches!(&backend, Backend::Warm(s) if s.full) {
+        stage.result.details = Some(Vec::with_capacity(inputs.len()));
+    }
     let host = Host {
         read,
         resolve,
@@ -939,7 +955,7 @@ fn execute<'a, const CAPTURE: bool>(
                 if CAPTURE { Some(revert) } else { None },
                 &mut summary,
             ),
-            Backend::Warm(session) => bf_session_run_capture(
+            Backend::Warm(session) => bf_session_run_full(
                 session.raw.as_ptr(),
                 &host,
                 block,
@@ -955,10 +971,22 @@ fn execute<'a, const CAPTURE: bool>(
                 } else {
                     None
                 },
+                if session.full {
+                    Some(detail::receive)
+                } else {
+                    None
+                },
                 &mut summary,
             ),
         }
     };
+    if rc == 0 {
+        stage.failed |= stage
+            .result
+            .details
+            .as_ref()
+            .is_some_and(|rows| rows.len() != inputs.len());
+    }
     if rc != 0 || stage.failed {
         return Err(Error {
             index: summary.index,
@@ -1103,6 +1131,8 @@ mod tests {
         assert!(!candidate.compressed.is_empty() && !candidate.os_reads.is_empty());
         assert!(candidate.execution_reads.is_none());
         let mut warm = Session::new(&engine).unwrap();
+        assert!(candidate.details.is_none());
+        warm.full_receipts(true);
         warm.capture_execution_reads(true);
         assert!(warm
             .run(
@@ -1125,6 +1155,9 @@ mod tests {
             )
             .unwrap()
             .candidate;
+        let details = captured.details.unwrap();
+        assert_eq!(details.len(), 2);
+        warm.full_receipts(false);
         let raw = captured.execution_reads.unwrap();
         assert!(raw.contains(&(Key::Nonce(42.into()), Felt::ZERO)));
         assert!(raw.contains(&(Key::Storage(1.into(), 0.into()), Felt::ZERO)));
@@ -1139,6 +1172,13 @@ mod tests {
             .candidate
             .execution_reads
             .is_none());
+        drop(warm);
+        for row in details {
+            assert_eq!(row.frames.len(), 3);
+            assert_eq!(row.frames[1].args, calldata);
+            assert!(row.frames[1].own.steps > 0);
+            assert!(row.accesses.is_empty());
+        }
         // Keep validation and transfer successful, but put the panic
         // flag on the second copy used for execution. The report must
         // survive the next transaction and destruction of the worker.
