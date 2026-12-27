@@ -27,6 +27,8 @@ python3 -B blockifier/oracle/window.py "$ORACLE" "$bin/fees" "$bin/window_rust" 
     --pair --chained-os --workers 1
 python3 -B blockifier/oracle/window.py "$ORACLE" "$bin/fees" "$bin/window_rust" \
     --pair --chained-os --workers 4 --check-migration
+taskset -c 3-6 python3 -B blockifier/oracle/window.py "$ORACLE" "$bin/fees" "$bin/window_rust" \
+    --pair --chained-os --workers 4 --rust-workers 4 --audit-reads
 python3 -B blockifier/oracle/signed_candidate.py "$bin/bridge" \
     --chained-os --counts 128 --rounds 7
 ```
@@ -58,8 +60,10 @@ python3 -B blockifier/legacy/replay.py "$ORACLE/fixtures/genesis.json.gz"
 3. Every timed pair must agree on status, fees, gas, resource usage,
    surviving calls, return data, events, messages and exact revert text.
    Both block summaries must agree on normal and compressed changes,
-   initial OS reads, weights, both per-class gas maps, migrations and
-   block info. Only then does the harness advance the shared parent once.
+   weights, both per-class gas maps, migrations and block info. Initial
+   OS reads are exact by default. The parallel read audit below has a
+   separate rule for extra reads. Only then does the harness advance the
+   shared parent once.
 4. The verifier compares the exported receipts and changes with the
    archive and advances the Patricia trees using the computed diff.
    [commitments.py](commitments.py) rebuilds transaction, event, receipt
@@ -72,6 +76,30 @@ The 374 signed V3 Invokes yielded 279 successes, 95 paid reverts and
 1,525 events. Each revert reason matched byte for byte. All 100 parent
 links, state roots, four commitments and block hashes matched. The final
 root was `0x79aa40da8f9137d1225175322016328723d5b3dae2b584b9c107c491f45777c`.
+
+## Checking a parallel Rust baseline
+
+`--rust-workers 4` runs the fork's concurrent `execute_txs` with chunks
+of 64 and a shared four-thread pool started once before timing. It includes
+the cost of preparing the transactions, dispatching the batch, committing
+and finalizing each block. Both executors share one pinned parent. The
+harness requires exclusive ownership before applying the verified diff.
+
+Parallel Blockifier can cache parent reads from rolled-back attempts.
+At height 20,061,009 one strict run stopped because Rust had two extra
+storage keys. In another run at 20,061,052 the read set included another
+contract and its compiled class. The exact set depends on the schedule.
+These are real differences in the OS input. The audit is separate from
+the strict test and does not establish byte-identical OS output.
+
+With `--audit-reads` the harness executes every block a third time in
+serial Rust outside both timers. C must exactly match serial Rust's OS
+reads. The parallel reads must include each serial key at the same value.
+Every additional read must match an opening in the pinned parent. Missing,
+changed or unverified reads fail. Declaration maps still have to agree.
+`additional_rust_reads` reports nonempty differences by block, with
+counts for each round in storage, nonce, class hash and compiled class
+hash order. All remaining comparisons use the timed Rust output.
 
 ## Separate account and L1 message tests
 
@@ -103,7 +131,7 @@ migration and equality of the full block summaries, including resource
 costs and both diffs. The synthetic output never advances the real parent
 and is excluded from the reported times.
 
-## Timings
+## Timings against serial Rust
 
 Five fresh paired processes per worker count, each traversing the whole
 window once. Alternate worker counts between trials. The numbers are
@@ -126,7 +154,7 @@ hashes, preprocess history, execute, account for resources, admit
 transactions and finalize. The C timer includes typed envelope conversion,
 callbacks, copying results and construction of BlockExecutionSummary.
 It reuses a VM session, with workers allocated lazily inside the timer.
-The Rust arm uses the fork's serial TransactionExecutor. The four-worker
+For these measurements the Rust arm uses the fork's serial TransactionExecutor. The four-worker
 column does not compare against a parallel Rust scheduler. The shared
 Xeon Platinum 8573C host had variable load. CPU affinity was 3 for the
 single-worker pair and 3–6 for the four-worker pair. Avoid interpreting
@@ -145,6 +173,31 @@ native CPU targeting, C used -O3. The timed regions exclude class
 installation, parsing, independent comparison, trie work, OS execution,
 persistent I/O, networking and consensus. Re-run with the deployed node
 workspace and settings before using these numbers for capacity planning.
+
+## Timings against parallel Rust
+
+Five more fresh paired processes used four workers in **each** executor,
+CPU affinity 3–6, and the read audit above. Each process traversed the
+same 100 blocks once. Median execution time was **1667.84 ms in C** and
+**5505.77 ms in Rust** (3.30×). The third, serial Rust pass for the audit
+is outside both clocks. All five runs matched the archived commitments
+and roots. C matched serial Rust's OS reads exactly. The last three
+columns count blocks with extra reads in parallel Rust, the total number
+of those extra entries and C's ordered retries.
+
+| Trial | Rust ms | C ms | Blocks with extra reads | Extra reads | C retries |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 1 | 4907.82 | 1466.56 | 13 | 95 | 56 |
+| 2 | 4959.85 | 1799.05 | 13 | 81 | 51 |
+| 3 | 7169.28 | 1880.82 | 13 | 87 | 53 |
+| 4 | 6509.68 | 1667.84 | 12 | 81 | 56 |
+| 5 | 5505.77 | 1559.69 | 13 | 95 | 49 |
+
+These runs used a shared host at a different time from the serial trials.
+Compare the two executors within each trial. Load varied and the archive
+averages just 3.74 transactions per block. The ratio is evidence for this
+executor workload, with no inference about scaling, the deployed node's
+worker configuration, dense blocks or the cost of OS witness generation.
 
 ## Integration limits
 

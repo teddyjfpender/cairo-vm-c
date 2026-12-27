@@ -94,6 +94,10 @@ def replay(args, table):
     classes = [[h, compiled[h], row["version"] >= [1, 7, 0], row["class"], row["version"]] for h, row in raw.items()]
     init = dict(classes=classes, reads=reads, workers=args.workers, rounds=args.rounds,
                 chained=args.chained_os)
+    if args.pair:
+        init["rust_workers"] = args.rust_workers
+        init["audit_reads"] = args.audit_reads
+    speculative = {}
     history = modern["history.json"]["hashes"].copy()
     total, times, native_times, retries = Counter(), [], [], 0
     command = [args.exe]
@@ -127,6 +131,14 @@ def replay(args, table):
                 check(len(output["ns"]) == args.rounds and min(output["ns"]) > 0, "bad timing")
                 times.append(output["ns"])
                 if args.pair:
+                    check(output["workers"] == args.rust_workers, "wrong Rust worker count")
+                    if args.audit_reads:
+                        extras = output["speculative"]
+                        check(len(extras) == args.rounds and all(
+                            len(row) == 4 and all(type(x) is int and x >= 0 for x in row) for row in extras),
+                              "missing parallel read check")
+                        if any(any(row) for row in extras):
+                            speculative[n] = extras
                     check(output["migration_checked"] == (args.check_migration and n == FIRST),
                           "missing or unexpected migration check")
                     check(output["c_workers"] == args.workers and output["chained_os"] == args.chained_os,
@@ -144,7 +156,10 @@ def replay(args, table):
     report = dict(first=FIRST, last=LAST, classes=len(classes), **total, root=hex(tree.root()),
                   workers=args.workers, chained_os=args.chained_os)
     if args.pair:
-        report.update(migration_checked=args.check_migration, rust_ns=samples, rust_ms=median(samples) / 1e6)
+        report.update(rust_workers=args.rust_workers, migration_checked=args.check_migration,
+                      rust_ns=samples, rust_ms=median(samples) / 1e6)
+        if args.audit_reads:
+            report["additional_rust_reads"] = speculative
         samples = [sum(run) for run in zip(*native_times, strict=True)]
         report["speedup"] = median(report["rust_ns"]) / median(samples)
     report["last_round_retries"] = retries
@@ -156,6 +171,10 @@ def main():
     p.add_argument("oracle", type=Path)
     p.add_argument("fees", type=Path)
     p.add_argument("exe", type=Path)
+    p.add_argument("--audit-reads", action="store_true",
+                   help="verify Rust-only speculative reads against serial Rust and parent openings")
+    p.add_argument("--rust-workers", type=int, default=1, choices=range(1, 65),
+                   help="1 for serial Rust, 2-64 for its persistent execute_txs pool")
     p.add_argument("--workers", type=int, default=1, choices=range(1, 65))
     p.add_argument("--rounds", type=int, default=1)
     p.add_argument("--chained-os", action="store_true")
@@ -163,6 +182,10 @@ def main():
     p.add_argument("--check-migration", action="store_true",
                    help="also compare a separate V1 fee-token parent on the first block")
     args = p.parse_args()
+    if args.audit_reads and args.rust_workers <= 1:
+        p.error("--audit-reads requires parallel Rust execution")
+    if args.rust_workers != 1 and not args.pair:
+        p.error("--rust-workers requires --pair")
     if args.check_migration and not args.pair:
         p.error("--check-migration requires --pair")
     check(1 <= args.rounds <= 1000, "rounds")

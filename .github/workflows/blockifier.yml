@@ -77,3 +77,4 @@ jobs:
           path: blockifier/build/oracle-public/target
           key: blockifier-1.97.1-${{ hashFiles('blockifier/oracle/Cargo.lock') }}
       - run: make compare
+      - run: cargo test --release --locked --manifest-path build/oracle-public/Cargo.toml --bin window_rust

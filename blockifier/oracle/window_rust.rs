@@ -2,6 +2,7 @@
 //! parent openings, authenticated classes, block metadata and transactions.
 //! With --verify-c WORKERS [--chained-os] run the same block through the
 //! typed C adapter and compare its entire candidate on every timed pair.
+//! Parallel read auditing is opt-in and reports verified Rust-only reads.
 
 #[cfg(feature = "window-c")]
 #[path = "bridge/check.rs"]
@@ -16,13 +17,17 @@ mod node;
 mod starknet;
 
 use blockifier::{
-    blockifier::transaction_executor::{BlockExecutionSummary, TransactionExecutor},
+    blockifier::{
+        config::TransactionExecutorConfig,
+        transaction_executor::{BlockExecutionSummary, TransactionExecutor},
+    },
     blockifier_versioned_constants::VersionedConstants,
     bouncer::BouncerConfig,
+    concurrency::worker_pool::WorkerPool,
     context::{BlockContext, ChainInfo, FeeTokenAddresses},
     execution::contract_class::{CompiledClassV1, RunnableCompiledClass},
     state::{
-        cached_state::StateMaps,
+        cached_state::{CachedState, StateMaps},
         errors::StateError,
         state_api::{StateReader, StateResult},
     },
@@ -56,6 +61,7 @@ use starknet_types_core::felt::Felt;
 use std::{
     collections::HashMap,
     io::{self, BufRead},
+    sync::Arc,
     time::Instant,
 };
 
@@ -81,7 +87,17 @@ struct Parent {
     previous: HashMap<ClassHash, CompiledClassHash>,
 }
 
-impl StateReader for &Parent {
+// The Rust worker pool requires an owned, static reader. Both engines
+// borrow the same immutable openings. Advance only with exclusive access.
+#[derive(Clone)]
+struct Reader(Arc<Parent>);
+impl std::ops::Deref for Reader {
+    type Target = Parent;
+    fn deref(&self) -> &Parent {
+        &self.0
+    }
+}
+impl StateReader for Reader {
     fn get_storage_at(&self, a: ContractAddress, k: StorageKey) -> StateResult<Felt> {
         self.state
             .storage_view
@@ -331,8 +347,12 @@ struct RustOutput {
     summary: BlockExecutionSummary,
 }
 
+type Pool = Arc<WorkerPool<CachedState<Reader>>>;
+
 fn execute(
-    parent: &Parent,
+    pool: Option<&Pool>,
+    config: &TransactionExecutorConfig,
+    parent: &Reader,
     ctx: &BlockContext,
     old: &BlockHashAndNumber,
     txs: &[InvokeTransaction],
@@ -342,23 +362,41 @@ fn execute(
     let number = block.block_info().block_number.0;
     let history = old.clone();
     let start = Instant::now();
-    let mut executor = TransactionExecutor::pre_process_and_create(
-        parent,
+    let mut executor = TransactionExecutor::pre_process_and_create_with_pool(
+        parent.clone(),
         block,
         Some(history),
-        Default::default(),
+        config.clone(),
+        pool.cloned(),
     )
     .unwrap();
     let mut infos = Vec::with_capacity(batch.len());
     let mut hashes = Vec::with_capacity(batch.len());
-    for (i, tx) in batch.into_iter().enumerate() {
+    let mut convert = |tx| {
         let invoke = Invoke::create(tx, &ChainId::Mainnet).unwrap();
         hashes.push(invoke.tx_hash);
-        let account = AccountTransaction::new_with_default_flags(Account::Invoke(invoke));
-        let (info, _) = executor
-            .execute(&Transaction::Account(account))
-            .unwrap_or_else(|e| panic!("block {number}, transaction {i}: {e:?}"));
-        infos.push(info);
+        Transaction::Account(AccountTransaction::new_with_default_flags(Account::Invoke(
+            invoke,
+        )))
+    };
+    if pool.is_some() {
+        let ready: Vec<_> = batch.into_iter().map(convert).collect();
+        let results = executor.execute_txs(&ready, None);
+        assert_eq!(results.len(), ready.len(), "short parallel block {number}");
+        for (i, result) in results.into_iter().enumerate() {
+            infos.push(
+                result
+                    .unwrap_or_else(|e| panic!("block {number}, transaction {i}: {e:?}"))
+                    .0,
+            );
+        }
+    } else {
+        for (i, tx) in batch.into_iter().enumerate() {
+            let (info, _) = executor
+                .execute(&convert(tx))
+                .unwrap_or_else(|e| panic!("block {number}, transaction {i}: {e:?}"));
+            infos.push(info);
+        }
     }
     let summary = executor.finalize().unwrap();
     drop(executor);
@@ -374,6 +412,90 @@ fn execute(
 mod paired {
     use super::*;
     use blockifier_c as bf;
+
+    fn extra<K: Copy + Eq + std::hash::Hash, V: Eq + std::fmt::Debug>(
+        reference: &HashMap<K, V>,
+        reads: &HashMap<K, V>,
+        get: impl Fn(K) -> StateResult<V>,
+    ) -> usize {
+        for (key, value) in reference {
+            assert_eq!(
+                reads.get(key),
+                Some(value),
+                "missing or changed parallel read"
+            );
+        }
+        for (&key, value) in reads {
+            if !reference.contains_key(&key) {
+                assert_eq!(*value, get(key).unwrap(), "unverified speculative read");
+            }
+        }
+        reads.len() - reference.len()
+    }
+
+    #[test]
+    fn parallel_read_audit() {
+        let reference = HashMap::from([(1, 7)]);
+        let check = |values: &[(u32, u32)]| {
+            extra(
+                &reference,
+                &values.iter().copied().collect(),
+                |key| match key {
+                    2 => Ok(9),
+                    _ => Err(StateError::StateReadError("no opening".into())),
+                },
+            )
+        };
+        assert_eq!(check(&[(1, 7)]), 0);
+        assert_eq!(check(&[(1, 7), (2, 9)]), 1);
+        for (why, bad) in [
+            ("missing serial key", vec![(2, 9)]),
+            ("changed serial value", vec![(1, 8)]),
+            ("wrong speculative value", vec![(1, 7), (2, 0)]),
+            ("absent opening", vec![(1, 7), (3, 0)]),
+        ] {
+            assert!(std::panic::catch_unwind(|| check(&bad)).is_err(), "{why}");
+        }
+    }
+
+    // Keep exact comparison as the default. In audit mode perform a third,
+    // untimed serial Rust execution. Its read set must equal C's exactly.
+    // Accept only a parallel Rust superset verified against the same parent.
+    // Additional storage accesses can induce extra contract and class trie
+    // reads in get_os_initial_reads. Report their counts separately.
+    pub fn audit_reads(
+        parent: &Reader,
+        ctx: &BlockContext,
+        old: &BlockHashAndNumber,
+        txs: &[InvokeTransaction],
+        c: &StateMaps,
+        parallel: &mut StateMaps,
+    ) -> [usize; 4] {
+        let serial = super::execute(None, &Default::default(), parent, ctx, old, txs);
+        let reference = serial.summary.initial_reads;
+        assert_eq!(c, &reference, "C reads differ from serial Rust");
+        assert_eq!(parallel.declared_contracts, reference.declared_contracts);
+        let counts = [
+            extra(&reference.storage, &parallel.storage, |(a, k)| {
+                parent.get_storage_at(a, k)
+            }),
+            extra(&reference.nonces, &parallel.nonces, |a| {
+                parent.get_nonce_at(a)
+            }),
+            extra(&reference.class_hashes, &parallel.class_hashes, |a| {
+                parent.get_class_hash_at(a)
+            }),
+            extra(
+                &reference.compiled_class_hashes,
+                &parallel.compiled_class_hashes,
+                |h| parent.get_compiled_class_hash(h),
+            ),
+        ];
+        // Only the read maps are compared against serial output in this mode.
+        // All other fields still come from the timed parallel execution.
+        *parallel = reference;
+        counts
+    }
 
     pub fn compare(
         report: bf::CandidateReport,
@@ -448,7 +570,7 @@ mod paired {
         // both V1 rejection before registration and exact V2 migration.
         pub fn migration(
             &mut self,
-            parent: &Parent,
+            parent: &Reader,
             ctx: &BlockContext,
             old: &BlockHashAndNumber,
             payload: &[Account],
@@ -457,7 +579,7 @@ mod paired {
             use starknet_api::contract_class::compiled_class_hash::{
                 HashVersion, HashableCompiledClass,
             };
-            let mut changed = parent.clone();
+            let mut changed = (**parent).clone();
             let token = ctx.chain_info().fee_token_addresses.strk_fee_token_address;
             let hash = parent.get_class_hash_at(token).unwrap();
             let RunnableCompiledClass::V1(class) = parent.get_compiled_class(hash).unwrap() else {
@@ -465,11 +587,12 @@ mod paired {
             };
             let previous = class.hash(&HashVersion::V1);
             changed.previous.insert(hash, previous);
+            let changed = Reader(Arc::new(changed));
             assert!(self
                 .classes
                 .execute(
                     &mut self.session,
-                    &changed,
+                    changed.clone(),
                     ctx,
                     Some(old),
                     payload,
@@ -477,7 +600,7 @@ mod paired {
                 )
                 .is_err());
             assert_eq!(self.classes.bind_v1(hash, &class).unwrap(), previous);
-            let r = super::execute(&changed, ctx, old, txs);
+            let r = super::execute(None, &Default::default(), &changed, ctx, old, txs);
             assert_eq!(
                 r.summary.compiled_class_hashes_for_migration,
                 vec![(parent.hashes[&hash], previous)]
@@ -488,7 +611,7 @@ mod paired {
 
         pub fn execute(
             &mut self,
-            parent: &Parent,
+            parent: &Reader,
             ctx: &BlockContext,
             old: &BlockHashAndNumber,
             payload: &[Account],
@@ -498,7 +621,7 @@ mod paired {
                 .classes
                 .execute(
                     &mut self.session,
-                    parent,
+                    parent.clone(),
                     ctx,
                     Some(old),
                     payload,
@@ -533,7 +656,17 @@ fn run() {
         .lines()
         .map(|line| serde_json::from_str::<Value>(&line.unwrap()).unwrap());
     let init = lines.next().unwrap();
-    let mut parent = Parent::open(&init);
+    let mut parent = Reader(Arc::new(Parent::open(&init)));
+    let rust_workers = init.get("rust_workers").map_or(1, |w| w.as_u64().unwrap());
+    assert!((1..=64).contains(&rust_workers));
+    let audit_reads = init["audit_reads"] == true;
+    assert!(!audit_reads || (workers > 0 && rust_workers > 1));
+    let mut config = TransactionExecutorConfig::default();
+    config.concurrency_config.enabled = rust_workers > 1;
+    config.concurrency_config.n_workers = rust_workers as usize;
+    config.concurrency_config.chunk_size = 64;
+    let pool =
+        (rust_workers > 1).then(|| Arc::new(WorkerPool::start(&config.get_worker_pool_config())));
     let rounds = init["rounds"].as_u64().unwrap();
     assert!((1..=1000).contains(&rounds));
     #[cfg(feature = "window-c")]
@@ -569,11 +702,12 @@ fn run() {
         };
         let mut times = Vec::new();
         let mut retries = 0;
+        let mut speculative = Vec::<[usize; 4]>::new();
         let mut last = None;
         #[cfg(feature = "window-c")]
         let mut c_times = Vec::new();
         for round in 0..rounds {
-            let rust = || execute(&parent, &ctx, &old, &txs);
+            let rust = || execute(pool.as_ref(), &config, &parent, &ctx, &old, &txs);
             #[cfg(feature = "window-c")]
             let (result, other) = if let Some(runner) = &mut runner {
                 let mut c = || runner.execute(&parent, &ctx, &old, &payload);
@@ -603,6 +737,17 @@ fn run() {
             #[cfg(feature = "window-c")]
             if let Some(node::Output { report, summary }) = other {
                 retries = report.stats.retries;
+                let mut result = result;
+                if audit_reads {
+                    speculative.push(paired::audit_reads(
+                        &parent,
+                        &ctx,
+                        &old,
+                        &txs,
+                        &summary.initial_reads,
+                        &mut result.summary.initial_reads,
+                    ));
+                }
                 paired::compare(report, summary, result);
             }
         }
@@ -614,14 +759,21 @@ fn run() {
                 .migration(&parent, &ctx, &old, &payload, &txs);
         }
         let (receipts, changes) = last.unwrap();
-        let diff = parent.apply(changes);
+        let diff = Arc::get_mut(&mut parent.0)
+            .expect("worker retained parent")
+            .apply(changes);
         #[cfg(not(feature = "window-c"))]
         let c_times: Vec<u64> = Vec::new();
         println!(
             "{}",
             json!({"number":number,"receipts":receipts,"diff":diff,"ns":times,
-                            "workers":1,"migration_checked":row["check_migration"] == true,"retries":retries,"c_ns":c_times,"c_workers":workers,"chained_os":chained})
+                            "workers":rust_workers,"speculative":speculative,"migration_checked":row["check_migration"] == true,"retries":retries,"c_ns":c_times,"c_workers":workers,"chained_os":chained})
         );
+    }
+    if let Some(pool) = pool {
+        Arc::into_inner(pool)
+            .expect("executor retained worker pool")
+            .join();
     }
 }
 
