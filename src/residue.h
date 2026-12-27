@@ -267,17 +267,21 @@ RESIDUE void fe_add(Fe *r, const Fe *a, const Fe *b)
 RESIDUE void fe_sub(Fe *r, const Fe *a, const Fe *b, Word k)
 {
     Word t0, t1, t2, t3;
-    Wide v;
     Word c;
 
     t0 = cvm_sub_word(a->limb[0], b->limb[0], 0, &c);
     t1 = cvm_sub_word(a->limb[1], b->limb[1], c, &c);
     t2 = cvm_sub_word(a->limb[2], b->limb[2], c, &c);
     t3 = a->limb[3] - b->limb[3] - c;
-    v = (Wide)t0 + k; r->limb[0] = (Word)v;
-    v = (Wide)t1 + (v >> 64); r->limb[1] = (Word)v;
-    v = (Wide)t2 + (v >> 64); r->limb[2] = (Word)v;
-    r->limb[3] = t3 + k*HIGH + (Word)(v >> 64);
+    /* k*p has just two nonzero limbs. Middle limbs change only
+     * when the addition of k wraps at the bottom. Inputs are already
+     * in temporaries, so either source may alias the destination. */
+    t0 += k;
+    if (t0 < k && ++t1 == 0 && ++t2 == 0) ++t3;
+    r->limb[0] = t0;
+    r->limb[1] = t1;
+    r->limb[2] = t2;
+    r->limb[3] = t3 + k*HIGH;
 }
 
 /* With q = floor(a/2^251), a - (q-1)*p lies in (0,2p) if q > 0.
@@ -288,10 +292,10 @@ RESIDUE void fe_tidy(Fe *a)
 
     k = a->limb[3] >> 59;
     k -= k != 0;
-    a->limb[0] = cvm_sub_word(a->limb[0], k, 0, &c);
-    a->limb[1] = cvm_sub_word(a->limb[1], 0, c, &c);
-    a->limb[2] = cvm_sub_word(a->limb[2], 0, c, &c);
-    a->limb[3] -= k*HIGH + c;
+    c = a->limb[0];
+    a->limb[0] -= k;
+    if (c < k && a->limb[1]-- == 0 && a->limb[2]-- == 0) --a->limb[3];
+    a->limb[3] -= k*HIGH;
 }
 
 /* Is a value below 2^256 a multiple of p? k*p is (k,0,0,k*HIGH). */
