@@ -20,19 +20,20 @@ import sys
 
 import cases
 import count
+import mix
 import report
 
 OUT = cases.ROOT / "build/bench"
 
 
-def command(build, side):
+def command(build, side, file="cases.txt"):
     contract = OUT / "class.txt" if side == "c" else cases.HERE / "contract.json"
-    return [OUT / build / side, contract, OUT / "cases.txt"]
+    return [OUT / build / side, contract, OUT / file]
 
 
-def ask(build, side, *lines):
+def ask(build, side, *lines, file="cases.txt"):
     """Start the program, give it these lines and return what it answers."""
-    run = subprocess.run(list(map(str, command(build, side))), input="\n".join(lines) + "\n",
+    run = subprocess.run(list(map(str, command(build, side, file))), input="\n".join(lines) + "\n",
                          text=True, stdout=subprocess.PIPE)
     if run.returncode:
         raise SystemExit(f"{build}/{side} stopped with exit code {run.returncode} at: {lines}")
@@ -111,8 +112,13 @@ def main():
                   machine=machine(core), reversed=args.reverse, builds={})
     rows = cases.write(OUT)
     order = rows[::-1] if args.reverse else rows
+    calls = mix.one_of_each("0x0d")
+    (OUT / "each.txt").write_text(cases.case_text(calls))
     for build in args.build:
         done = {}
+        for case in calls:
+            agree(case, {x: ask(build, x, "check " + case.name, file="each.txt") for x in ("c", "rust")})
+        print(f"{build}: both VMs give the same result for one call of each kind of the mix", flush=True)
         for case in rows:
             steps = agree(case, {x: ask(build, x, "check " + case.name) for x in ("c", "rust")})
             done[case.name] = dict(label=case.label, steps=steps, calls=case.calls)

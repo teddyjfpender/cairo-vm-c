@@ -269,9 +269,7 @@ run_cmd do
     # ---- Stages 5 and 6 ----
 
     def costs(self):
-        """The cost module of the tree, and for each compiler both trees, built."""
-        sys.path.insert(0, str(self.tree / "research"))
-        import costs
+        """The cost module and, for each compiler, both trees, built."""
         for cc in self.compilers:
             _, lto = self.builds(cc)
             what = ["CC=" + cc, "CFLAGS=-O3", *lto, "all", "build/bench/portable/c", "build/bench/tuned/c",
@@ -284,6 +282,10 @@ run_cmd do
                     raise
                 print("The old sources do not build with the new interface. The change is compared with itself.")
                 self.old = self.tree
+            # The inputs are made with the library of the base, so no code of the submission
+            # runs in this process.
+            sys.path.insert(0, str(self.old / "research"))
+            import costs
             print(flush=True)
             yield costs, costs.compiler(cc)
 
@@ -321,8 +323,7 @@ run_cmd do
             if today:
                 print(f"**{100 * now['tuned']['mix'] / today['tuned']['mix']:.1f}** where the start is 100 and the goal is 50: "
                       f"{now['tuned']['mix']/1e6:.1f} million instructions for the mix, {today['tuned']['mix']/1e6:.1f} at the start.\n")
-            costs.mix.write(self.tree / "build/bench/mix", self.seed)
-            print(costs.mix.table(self.tree / "build/bench/mix")[0] + "\n", flush=True)
+            print(costs.mix.table(folders[0], self.tree / "build/bench/parts")[0] + "\n", flush=True)
             print("| Instructions | " + " | ".join(f"{b} | change" for b in now) + " |\n| --- |" + " ---: | ---: |" * len(now))
             for case in ["mix", *now["tuned"]["cases"]]:
                 pick = (lambda x: x["mix"]) if case == "mix" else (lambda x: x["cases"][case])

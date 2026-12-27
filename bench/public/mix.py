@@ -76,6 +76,12 @@ def rows(kinds, seed):
     return out
 
 
+def one_of_each(seed):
+    """One call of each kind that the Rust side of the benchmark can run too."""
+    return [row(name, rounds, Random(f"{seed}/{name}")) for name, (_, rounds) in
+            {**CALLS, "blake": OTHERS["blake"]}.items()]
+
+
 def write(folder, seed):
     """The class and the calls. The class moves with the seed, so that no part of
     the library can know it by its offsets."""
@@ -92,9 +98,8 @@ def cost(program, folder, file, name, rounds=1):
     return count.refs(command, f"each {name} {rounds}\n") - count.refs(command, "each - 1\n")
 
 
-def modules(folder, name):
+def modules(parts, folder, name):
     """Instructions by C file, from the build that keeps the files apart."""
-    parts = OUT / "parts"
     owner = {}
     for file in parts.glob("*.names"):
         for line in file.read_text().split("\n"):
@@ -129,9 +134,9 @@ def difference(ours):
     return max(abs(x/a - y/b) for (_, x), (_, y) in zip(ours, theirs))
 
 
-def table(folder):
+def table(folder, parts=OUT / "parts"):
     with ThreadPoolExecutor(os.cpu_count()) as pool:
-        found = dict(zip(CALLS, pool.map(lambda name: modules(folder, name), CALLS)))
+        found = dict(zip(CALLS, pool.map(lambda name: modules(parts, folder, name), CALLS)))
     total = sum(found.values(), Counter())
     ours, outside = shares(total)
     vm = sum(n for _, n in ours)

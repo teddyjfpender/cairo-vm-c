@@ -56,7 +56,7 @@ REFUSED = [
           [("research/proofs/Trust.lean", "", "theorem t : 2^64 % 7 = 2 := by native_decide\n")], "audit.lean"),
     Plant("quint", "a cache survives a failed call",
           [("src/call.c", "    cvm_clear(f->vm);\n", "    if (!err) cvm_clear(f->vm);\n")],
-          "the outside can tell what was remembered"),
+          "expected each pass"),
     Plant("quint", "joined steps ignore the step limit",
           [("src/class_loop.h", "            if (budget-n < limit-ap) limit = ap+(budget-n);\n", "")], "fast, copy 0, exit 0"),
     Plant("source", "the copy of a cell runs one too far",
@@ -86,7 +86,8 @@ REFUSED = [
     Plant("tests", "holes are counted wrongly",
           [("src/touch.c", "        t->count[1] += mark_stack(s,seen,op0);\n", "")], "r.total.holes == a->holes"),
     Plant("tests", "a call allocates",
-          [("src/call.c", "    w->busy = 1;\n    w->request = r;", "    free(malloc(1+r->count));\n    w->busy = 1;\n    w->request = r;"),
+          [("src/call.c", "    w->busy = 1;\n    w->request = r;", "    { volatile char *more = malloc(1+r->count); if (more) *more = 1; free((void *)more); }\n"
+            "    w->busy = 1;\n    w->request = r;"),
            ("src/call.c", "#include <string.h>", "#include <stdlib.h>\n#include <string.h>")], "calls == warm"),
     Plant("sanitize", "a signed number overflows",
           [("src/cache.c", "    slot = (k ^ (k >> 32)) & cache->mask;",
