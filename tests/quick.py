@@ -422,3 +422,31 @@ for stack in ([felt(1), felt(2), ptr], [felt(1), felt(2), ptr, felt(3)],
     copy_prefixes(stores, stack, external=[], pedersen=True)
     copy_prefixes(stores, stack, external=[], pedersen=True, hints=[[1, [op, conflict]]])
 print('indirect loads and builtin inputs preserve scalar deduction and trace')
+
+# TestLessThan or TestLessThanOrEqual supplying a direct jnz predicate.
+# The false branch executes an additional copy. Retain the witness on
+# instruction failure, and never skip a second hint on the same PC.
+jnz = 0x0a0680017fff8000
+for kind in ('TestLessThan', 'TestLessThanOrEqual'):
+    for rhs in ({'Immediate': hex(1 << 128)}, {'Deref': ref(-2)}):
+        cond = {kind: dict(lhs={'Deref': ref(-1)}, rhs=rhs, dst=ref(0))}
+        for a in ((1 << 128)-1, 1 << 128, (1 << 128)+1):
+            stack = [felt(1), felt(1 << 128), felt(a)]
+            for extra in ([], [felt(0)], [felt(1)]):
+                copy_prefixes([jnz, 3, ap_copy, fp_copy], stack+extra, hints=[[0, [cond]]])
+            copy_prefixes([jnz, 3, ap_copy, fp_copy], stack, hints=[[0, [cond, conflict]]])
+            copy_prefixes([jnz, 3, ap_copy, fp_copy], stack, fp=0, hints=[[0, [cond]]])
+            copy_prefixes([jnz, 3, ap_copy, fp_copy], stack, capacity=3, hints=[[0, [cond]]])
+# The output can be a reserved AP hole or an FP-relative slot. A hint
+# writing a different cell must never substitute its bit for the predicate.
+for reg, off, word in [('AP', -3, jnz-3), ('AP', 1, jnz+1),
+                       ('FP', 1, jnz + (1 << 48) + 1),
+                       ('AP', 0, jnz - (8 << 56)), ('AP', 0, jnz-1)]:
+    target = {'register': reg, 'offset': off}
+    for left in [felt(1), felt(2), {'ptr': [1, 0]}, None]:
+        cond = {'TestLessThan': dict(lhs={'Deref': ref(-1)},
+                                    rhs={'Immediate': '0x2'}, dst=target)}
+        for gap in (None, felt(1)):
+            copy_prefixes([word, 3, ap_copy, fp_copy], [gap, felt(1), left, None, felt(0)],
+                          hints=[[0, [cond]]])
+print('hinted branch witnesses, taken paths, faults and stop positions match')

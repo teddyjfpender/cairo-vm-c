@@ -120,6 +120,41 @@ wide:
     return 1;
 }
 
+/* A single comparison hint often supplies the predicate for a
+ * relative jump. Resolve both from the same bit. Its value is still
+ * published for future reads. No write or PC change on a guard miss. */
+static int compare_branch(Cvm *v, const Plan *z, const CvmHint *h, unsigned tag)
+{
+    const Felt *a, *b;
+    CvmValue *dst;
+    Segment *s;
+    size_t i;
+    int take;
+    if (tag != CVM_LT && tag != CVM_LE && tag != Q_LT128) return 0;
+    if (z->insn.dst_fp != h->out[0].fp || z->insn.dst != h->out[0].offset) return 0;
+    s = v->segments+1;
+    /* Validate the dummy [fp-1] before fusing the instruction. On
+     * failure the ordinary path still executes its hint first. */
+    if (!quick_registers(v) || !cvm_frame_ready(s,v->r.fp) ||
+        !stack_slot(v,h->out,&i) || s->data[i].kind) return 0;
+    a = simple_input(v,h->args);
+    if (!a) return 0;
+    if (tag == Q_LT128) take = !(a->limb[2] | a->limb[3]);
+    else {
+        b = simple_input(v,h->args+1);
+        if (!b) return 0;
+        take = quick_order(a,b,tag == CVM_LE);
+    }
+    dst = s->data+i;
+    dst->kind = CVM_FELT;
+    dst->as.f.limb[0] = take;
+    dst->as.f.limb[1] = dst->as.f.limb[2] = dst->as.f.limb[3] = 0;
+    v->r.pc.off = take ? z->argument : v->r.pc.off+2;
+    if (i >= s->used) s->used = i+1;
+    v->r.ap += z->insn.ap == 2;
+    return 1;
+}
+
 /* Only this mutable class runner uses the hint-specific plan.
  * A successful hint is never reissued if the following instruction has
  * to fall back. Generated modules retain their own dispatch priority. */
@@ -162,6 +197,8 @@ static CvmError run_class(Cvm *v, const CvmHints *h, CvmHost *host,
              * Keep the last successful hint separate from fallback. */
             i = h->bounds[pc];
             end = h->bounds[pc+1];
+            if (z->kind == CVM_BRANCH && end == i+1 && !v->module &&
+                compare_branch(v,z,h->hints+i,h->direct[i])) continue;
             do {
                 if (simple_hint(v,h->hints+i,h->direct[i])) continue;
                 /* A syscall can observe the completed prefix. */
