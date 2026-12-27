@@ -201,7 +201,7 @@ assert min(counts) > 100
 print('typed fast path matches reference on 1024 cases, success and rejection counts', counts)
 
 
-def copy_prefixes(words, data, ap=3, fp=2, capacity=12, hints=()):
+def copy_prefixes(words, data, ap=3, fp=2, capacity=12, hints=(), want=None):
     """Check every budget and stop in mixed AP, FP and immediate copies."""
     code = (vm.Felt * len(words))(*(vm.Felt.parse(str(w)) for w in words))
     program = vm.program(code, len(words))
@@ -227,6 +227,9 @@ def copy_prefixes(words, data, ap=3, fp=2, capacity=12, hints=()):
         return rc, completed.value, vm.regs(machine).row(), cells
 
     try:
+        if want is not None:
+            rc, done, _, cells = execute(True, len(want), None)
+            assert not rc and done == len(want) and cells == data + list(map(felt, want))
         end = len(words)+1
         for steps, stop in ([(n, None) for n in range(end+1)] +
                             [(end, vm.Addr(0, n)) for n in range(end)] +
@@ -330,3 +333,30 @@ for numerator, divisor in ((0, 0), (1, 0), (0, vm.P-1), (vm.P-1, 1),
         copy_prefixes([word], stack, capacity=3)
         copy_prefixes([word], stack + [felt(9)])
 print('both deduced factors match across zero, equality, exact and nonintegral division')
+
+# Unknown multiplier on either side, with denominators taken from a
+# previous quotient, the same fixed slot, or changing immediate words.
+for numerator, divisor in [(vm.P-1, 3), (11, 1 << 128)] + [
+        (rng.randrange(1, vm.P), rng.randrange(1, vm.P)) for _ in range(6)]:
+    stack = [frame[0], felt(numerator), felt(divisor)]
+    for chain in (False, True):
+        words, values = [], [numerator, divisor]
+        for i in range(8):
+            if chain:
+                words.append(0x48507fff80007ffe if i % 2 else 0x485080007fff7ffe)
+                a, b = values[-2:]
+            else:
+                words.append(0x4848800080007fff if i else 0x4848800080007ffe)
+                a, b = values[-1] if i else numerator, divisor
+            values.append(a * pow(b, -1, vm.P) % vm.P)
+        copy_prefixes(words, stack, want=values[2:])
+        copy_prefixes(words, stack, capacity=8)
+        copy_prefixes(words, stack, hints=[[5, [op, conflict]]])
+    words, values = [], [numerator]
+    for b in (divisor, divisor, divisor ^ (1 << 192), divisor, 1 << 128):
+        b = b % vm.P or 1
+        words.extend([0x4844800180007fff, b])
+        values.append(values[-1] * pow(b, -1, vm.P) % vm.P)
+    copy_prefixes(words, stack[:2], ap=2, want=values[1:])
+    copy_prefixes(words + [0x4844800180007fff, 0], stack[:2], ap=2)
+print('inverse reuse matches single steps and independent modular division')

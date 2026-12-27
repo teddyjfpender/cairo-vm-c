@@ -84,12 +84,14 @@ static CvmError run_class(Cvm *v, const CvmHints *h, CvmHost *host,
     CvmValue *mem, *x, *dst;
     const CvmValue *src;
     CvmError err;
+    CvmDivisors divisors;
     size_t pc, ap, fp, i, j, n, end, limit, off, halt;
     int op;
     p = v->program;
     s = v->segments+1;
     mem = s->data;
     halt = stop && !stop->seg ? stop->off : (size_t)-1;
+    divisors.count = 0;
     err = CVM_OK;
     for (n = 0; n < budget; ++n) {
         pc = v->r.pc.off;
@@ -254,7 +256,7 @@ static CvmError run_class(Cvm *v, const CvmHints *h, CvmHost *host,
         case CVM_EQUATION:
         case CVM_APPEND:
 equation:
-            if (cvm_equation(v,d)) continue;
+            if (cvm_equation_with(v,d,&divisors)) continue;
             break;
         default:
             if (!z->valid) err = CVM_INSTRUCTION;
