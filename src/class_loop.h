@@ -33,6 +33,9 @@ static void group_rows(const CvmProgram *p, CvmRegs *rows, CvmRegs r, size_t n)
     }
 }
 
+/* A dedicated row loop consumes both traced and metered calls. Keep
+ * the choice of dispatch strategy out of its per-instruction path. */
+#ifndef CVM_KEEP_ROWS
 /* Can the steps from this one on run together? Most builtins need a step for each
  * cell. That is known before the call of indirect_run, which checks all of it again. */
 CVM_HOT
@@ -48,6 +51,7 @@ static int joins(const Cvm *v, const CvmInsn *d, size_t ap, size_t fp)
     kind = v->segments[s->data[i].as.p.seg].builtin;
     return kind == CVM_NONE || kind == CVM_RANGE128 || kind == CVM_PEDERSEN;
 }
+#endif
 
 /* The plan proves that every step reads the same op0 slot and targets
  * the next offset. The non-stack segment is disjoint from every
@@ -426,11 +430,13 @@ static CvmError run_class(Cvm *v, const CvmHints *h, CvmHost *host,
             d = &z->insn;
             /* A jump may test the last value just appended. The frame
              * was ready on entry, AP stayed within capacity, and the
-             * committed append already marked this assigned operand. */
-            if (marks && op == CVM_BRANCH && !d->dst_fp && d->dst == -1) {
+             * metered version already marked this assigned operand. */
+            if (op == CVM_BRANCH && !d->dst_fp && d->dst == -1) {
                 cvm_branch_value(v,d,z->argument,mem+(ap-1));
-                marks[fp-1] = 1;
-                ++omit;
+                if (marks) {
+                    marks[fp-1] = 1;
+                    ++omit;
+                }
                 continue;
             }
         }
@@ -475,19 +481,25 @@ static CvmError run_class(Cvm *v, const CvmHints *h, CvmHost *host,
                 if (marks) {
                     marks[fp-2] = marks[fp-1] = 1;
                     ++omit;
-                    /* Only the metered loop can omit the return rows.
-                     * Check each dynamic target before committing a RET.
-                     * Leave a malformed frame to ordinary deduction. */
-                    while (!v->module && n+1 < budget && !v->r.pc.seg &&
-                           v->r.pc.off < p->count && v->r.pc.off != halt &&
-                           h->ops[v->r.pc.off] == CVM_RET) {
-                        fp = v->r.fp;
-                        if (!cvm_ret(v)) break;
+                }
+#ifdef CVM_KEEP_ROWS
+                /* Unwind adjacent returns without full dispatch. The
+                 * target is dynamic, so check the image, hint tag, stop
+                 * and remaining budget again after each committed RET.
+                 * A malformed frame goes back to ordinary deduction. */
+                while (!v->module && n+1 < budget && !v->r.pc.seg &&
+                       v->r.pc.off < p->count && v->r.pc.off != halt &&
+                       h->ops[v->r.pc.off] == CVM_RET) {
+                    fp = v->r.fp;
+                    if (rows && !marks) rows[n+1] = v->r;
+                    if (!cvm_ret(v)) break;
+                    if (marks) {
                         marks[fp-2] = marks[fp-1] = 1;
                         ++omit;
-                        ++n;
                     }
+                    ++n;
                 }
+#endif
                 continue;
             }
             break;
@@ -520,7 +532,11 @@ static CvmError run_class(Cvm *v, const CvmHints *h, CvmHost *host,
             }
             break;
         case CVM_INDIRECT:
-            if (z->argument && (marks || joins(v,d,ap,fp))) {
+#ifdef CVM_KEEP_ROWS
+            if (z->argument) {
+#else
+            if (z->argument && joins(v,d,ap,fp)) {
+#endif
                 i = indirect_run(v,z,budget-n,stop,h,rows ? rows+(n-omit) : NULL,marks,touch);
                 if (i) {
                     if (marks) omit += i;
