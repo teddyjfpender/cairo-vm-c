@@ -388,7 +388,7 @@ static CvmError divide_wide(Cvm *v, CvmLegacyKind kind, CvmAddr a,
     n = kind == CVM_LEGACY_DIV_768 ? 6 : m;
     TRY(pack(v,a,n,0,x));
     TRY(pack(v,div,m,kind == CVM_LEGACY_DIV_256_EXPANDED,y));
-    if (!cvm_divrem_n(q,r,x,2*n+2,y,2*m+2)) return CVM_ASSERT;
+    if (!cvm_divrem_legacy(q,r,x,2*n+2,y,2*m+2)) return CVM_ASSERT;
     TRY(unpack(v,quotient,n,q));
     return unpack(v,remainder,m,r);
 }

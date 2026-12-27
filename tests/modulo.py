@@ -38,10 +38,22 @@ def division():
     for n, m in ((1, 1), (0, 1), (13, 1), (1, 0), (1, 7)):
         assert not divide(None, dummy, dummy, n, dummy, m)
 
-    # The leading digit estimate is two too high before add-back.
-    base = 1 << 32
-    b = base*base//2 + base-1
-    run(b*(base-2)-1, b)
+    # The trial quotient needs two add-backs. In the last case
+    # the top numerator and divisor digits tie before saturation.
+    for base in (1 << 32, 1 << 64):
+        b = base*base//2 + base-1
+        for q in (base-2, base-1, base):
+            run(b*q-1, b)
+    # A full quotient digit when the incoming remainder is b-1.
+    for b in (3, (1 << 32)-1, (1 << 32)+1, U64-1):
+        run(b*U64-1, b, 2, 1)
+    # Exercise each normalization shift, including no shift, for
+    # every nontrivial divisor length. The quotient spans two words.
+    for width in range(2, 7):
+        for shift in range(64):
+            b = (1 << (64*width-1-shift)) | ((1 << (64*width-64))-1)
+            for k in (-1, 0, 1):
+                run((U64*U64-1)*b+k, b, width+2, width)
     for bit in range(32, 384):
         for b in ((1 << bit)-1, 1 << bit, (1 << bit)+1):
             run(b*(LIMIT-1)-1, b)
@@ -49,6 +61,17 @@ def division():
     for n in range(1, 13):
         for m in range(1, 7):
             for _ in range(16):
+                run(rng.getrandbits(64*n), rng.randrange(1, 1 << (64*m)), n, m)
+
+
+    # A separate helper handles the extra limbs of legacy hints. Keep
+    # the narrower interface's out-of-range rejection checks above.
+    divide = vm.bind("divrem_legacy", c.c_int, ptr, ptr, ptr, c.c_int, ptr, c.c_int)
+    for n, m in ((15, 1), (1, 9), (0, 1), (1, 0)):
+        assert not divide(None, dummy, dummy, n, dummy, m)
+    for n in range(1, 15):
+        for m in range(1, 9):
+            for _ in range(32):
                 run(rng.getrandbits(64*n), rng.randrange(1, 1 << (64*m)), n, m)
 
 

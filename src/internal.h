@@ -179,6 +179,8 @@ CvmError cvm_hint_commit(Cvm *v, const CvmAddr *at, const CvmValue *out, int n);
 int cvm_hash_pair(const Cvm *v, Felt *out, const Felt in[2]);
 CvmError cvm_validate_value(CvmBuiltin kind, const CvmValue *x);
 void cvm_prepare(CvmProgram *p);
+int cvm_divrem_legacy(CvmWord *q, CvmWord *r, const CvmWord *a, int words,
+                      const CvmWord *b, int width);
 int cvm_divrem_n(CvmWord *q, CvmWord *r, const CvmWord *a, int words,
                  const CvmWord *b, int width);
 void cvm_nat_mul(CvmWord *product, const CvmWord *a, const CvmWord *b, int words);
