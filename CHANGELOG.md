@@ -23,5 +23,8 @@ The first interface that is meant to be built on. [engine.h](include/engine.h) s
 - **A safe Rust crate**, with a `Host` trait, classes that threads share, owned receipts and errors
   that say what to do. It compiles the C files itself. `cairo_vm_c::raw` is still the C interface.
 - **`make install`** with a file for pkg-config.
+- **Faster hashes and curves:** Pedersen, EC_OP, ECDSA, BLAKE2s, Keccak and SHA-2 do less work, and a worker
+  gets ready for the next call faster. With `-DCVM_USE_SIMD` and AVX2, BLAKE2s instructions run several at a time.
+- **Hashes of bytes** for the program around the VM: BLAKE3, SHA3-256 and SHAKE in [digest.h](include/digest.h).
 - Works on Linux and macOS, with GCC and Clang.
 - Fuzzing, proofs and a benchmark that anybody can repeat run in CI.
