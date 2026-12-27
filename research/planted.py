@@ -52,7 +52,7 @@ REFUSED = [
     Plant("lean", "a proof with a gap",
           [("research/proofs/Gap.lean", "", "theorem t : 1 + 1 = 3 := sorry\n")], "declaration uses"),
     Plant("lean", "a proof with its own axiom",
-          [("research/proofs/Own.lean", "", "axiom a : 1 + 1 = 3\ntheorem t : 1 + 1 = 3 := a\n")], "axiom"),
+          [("research/proofs/Own.lean", "", "axiom a : 1 + 1 = 3\ntheorem t : 1 + 1 = 3 := a\n")], "a is an axiom"),
     Plant("lean", "a proof that trusts the compiler",
           [("research/proofs/Trust.lean", "", "theorem t : 2^64 % 7 = 2 := by native_decide\n")], "t rests on"),
     Plant("quint", "a cache survives a failed call",
