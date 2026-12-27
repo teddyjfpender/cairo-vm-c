@@ -103,6 +103,40 @@ The tip is pinned at 20,061,150. The next block contains a Cairo 0 sender
 outside this CASM-only comparison. The performance acceptance test scores
 only the original window and rejects a submission using extended results.
 
+## Separate window from 20,061,152 through 20,061,199
+
+Block 20,061,151 contains a Cairo 0 sender, so this run starts at a new
+pinned parent after that block. It does **not** execute 20,061,151 or
+claim continuity with the previous window. Use a separate directory.
+
+```sh
+more=blockifier/build/mainnet-followup
+python3 -B blockifier/oracle/followup.py "$more"
+python3 -B blockifier/oracle/window.py "$ORACLE" "$bin/fees" "$bin/window_rust" \
+    --pair --stream-classes --chained-os --workers 1 --check-migration --followup "$more"
+python3 -B blockifier/oracle/window.py "$ORACLE" "$bin/fees" "$bin/window_rust" \
+    --pair --stream-classes --chained-os --workers 4 --rust-workers 4 --audit-reads \
+    --followup "$more"
+```
+
+[The driver](followup.py) pins the new parent root, the ten hashes needed
+for delayed system writes and the final block hash. It starts with empty
+proof maps. Every contract, nonce, storage value and alias comes from
+fresh openings at 20,061,151. It reuses only selected compiled images
+from the original archive, hashes each image again and checks its
+inclusion in the new class trie. The [read list](followup-keys.json)
+contains class hashes, contract addresses and slot keys. The paired
+run supplies transactions and header context to both engines, compares
+their results and checks each block against the captured RPC data.
+
+On 27 December 2026, the one- and four-worker runs against Perseverance
+with VM `5b2aa72` verified all 48 roots, commitments and block hashes. The
+openings covered 53 classes, 2,639 storage slots, 48 delayed block-hash
+slots and 43 additional paths for deletions. Both runs matched 112
+successes, 15 paid reverts and 612 events. The final root was
+`0x5593d5f50c505fdc1d20808a4c5184facf60ea76b7aaa52d934a098a8f7ff7c`.
+These 127 transactions are also outside the performance acceptance test.
+
 ## Comparing both Rust implementations
 
 Build each profile in its own target directory and keep each set of

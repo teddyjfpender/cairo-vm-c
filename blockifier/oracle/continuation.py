@@ -39,8 +39,12 @@ def load(path):
 def requests():
     # Only addresses and slot keys, no read values, writes or receipts.
     spec = load(Path(__file__).with_name("continuation-keys.json"))
-    keys = spec["reads"]
-    keys["0x1"] = [hex(n - 10) for n in range(FIRST, LAST + 1)]
+    return openings(spec, FIRST, LAST, PARENT, CLASSES)
+
+
+def openings(spec, first, last, parent, classes):
+    keys = spec["reads"].copy()
+    keys["0x1"] = [hex(n - 10) for n in range(first, last + 1)]
     targets = [(a, k) for a, slots in keys.items() for k in slots or [None]]
     siblings = [dict(contract_address=a, storage_keys=ks)
                 for a, ks in spec["deletion_siblings"].items()]
@@ -51,12 +55,13 @@ def requests():
             if k is not None:
                 slots.append(k)
         paths = [dict(contract_address=a, storage_keys=ks) for a, ks in batch.items() if ks]
-        yield (f"proof-{pos}.json", ("getStorageProof", {"block_number": PARENT},
-                                     list(CLASSES) if pos == 0 else [], list(batch), paths))
+        yield (f"proof-{pos}.json", ("getStorageProof", {"block_number": parent},
+                                     list(classes) if pos == 0 else [], list(batch), paths))
     # Deletions can collapse a branch. The Patricia updater needs the
     # surviving sibling's preimage to compress its edge. Neither executor
     # receives the values along these extra paths.
-    yield "siblings.json", ("getStorageProof", {"block_number": PARENT}, [], [], siblings)
+    if siblings:
+        yield "siblings.json", ("getStorageProof", {"block_number": parent}, [], [], siblings)
 
 
 def digest(casm):
@@ -80,7 +85,11 @@ def capture(directory):
                 break
         else:
             raise ValueError(f"RPC did not serve pinned class {h}")
-    for name, query in requests():
+    capture_proofs(directory, requests())
+
+
+def capture_proofs(directory, queries):
+    for name, query in queries:
         path = directory / name
         if not path.exists():
             result, = rpc.read([query])
@@ -117,6 +126,8 @@ def include(tree, parent, query, proof):
     contracts = proof["contracts_proof"]
     add_nodes(tree.class_nodes, proof["classes_proof"])
     add_nodes(tree.nodes, contracts["nodes"])
+    if len(proof["contracts_storage_proofs"]) != len(query[4]):
+        raise ValueError("wrong number of storage proof groups")
     for nodes in proof["contracts_storage_proofs"]:
         add_nodes(tree.nodes, nodes)
     for a, row in zip(query[3], contracts["contract_leaves_data"], strict=True):
@@ -135,14 +146,7 @@ def include(tree, parent, query, proof):
 
 
 def extend(directory, tree, seed, modern):
-    for height in range(FIRST, LAST + 1):
-        data = load(directory / f"{height}.json")
-        block = data["block"]
-        if block["starknet_version"] != "0.14.4" or block["block_number"] != height:
-            raise ValueError(f"wrong block or version at {height}")
-        modern[f"{height}.json"] = data
-    if block["block_hash"] != FINAL:
-        raise ValueError("wrong continuation tip")
+    blocks(directory, modern, FIRST, LAST, FINAL)
     for h, (version, expected) in CLASSES.items():
         casm = load(directory / f"{h}.casm.json")
         if h in seed["classes"] or digest(casm) != expected:
@@ -150,6 +154,21 @@ def extend(directory, tree, seed, modern):
         seed["classes"][h] = {"class": casm, "version": version}
     for name, query in requests():
         seed["reads"].extend(include(tree, seed["parent"], query, load(directory / name)))
+
+
+def blocks(directory, modern, first, last, final):
+    for height in range(first, last + 1):
+        data = load(directory / f"{height}.json")
+        block = data["block"]
+        if block["starknet_version"] != "0.14.4" or block["block_number"] != height:
+            raise ValueError(f"wrong block or version at {height}")
+        for row in block["transactions"]:
+            tx = row["transaction"]
+            if (tx["type"], tx["version"], row["receipt"]["type"]) != ("INVOKE", "0x3", "INVOKE"):
+                raise ValueError(f"unsupported transaction or receipt at {height}")
+        modern[f"{height}.json"] = data
+    if block["block_hash"] != final:
+        raise ValueError("wrong continuation tip")
 
 
 if __name__ == "__main__":

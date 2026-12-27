@@ -7,6 +7,7 @@ import unittest
 from unittest.mock import Mock, patch
 
 import continuation
+import followup
 import rpc
 
 import acceptance
@@ -159,6 +160,15 @@ class Continuation(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "node hash"):
             continuation.add_nodes(tree.nodes, [node])
 
+    def test_noncanonical_openings(self):
+        for value in ("0x00", "0xA", "-0x1", hex(2**251 + 17 * 2**192 + 1)):
+            with self.assertRaisesRegex(ValueError, "noncanonical"):
+                continuation.felt(value)
+        for length in (0, True, 252):
+            edge = dict(node_hash="0x1", node=dict(length=length, child="0x2", path="0x0"))
+            with self.assertRaisesRegex(ValueError, "edge length"):
+                continuation.add_nodes(Mock(), [edge])
+
     def test_deletion_siblings_are_verifier_only(self):
         tree = Mock(contracts=1, classes=2, accounts={"0x3": (4, 5, 6)})
         tree.nodes.read.return_value = 7
@@ -168,6 +178,9 @@ class Continuation(unittest.TestCase):
                      classes_proof=[], contracts_storage_proofs=[[]])
         keys = [dict(contract_address="0x3", storage_keys=["0x4"])]
         query = ("getStorageProof", {}, [], [], keys)
+        with self.assertRaisesRegex(ValueError, "storage proof groups"):
+            bad = dict(proof, contracts_storage_proofs=[])
+            list(continuation.include(tree, "0xff", query, bad))
         self.assertEqual(list(continuation.include(tree, "0xff", query, proof)), [])
         tree.nodes.read.assert_called_once_with(5, "0x3", 4)
         tree.nodes.read.side_effect = ValueError("missing path")
@@ -182,16 +195,45 @@ class Continuation(unittest.TestCase):
                 patch.object(continuation, "LAST", 1), patch.object(continuation, "FINAL", "0xf"), \
                 patch.object(continuation, "CLASSES", {"0x1": ([1, 7, 0], continuation.digest(fake))}):
             directory = Path(tmp)
-            row = dict(block=dict(block_number=1, starknet_version="0.14.4", block_hash="0xf"))
+            row = dict(block=dict(block_number=1, starknet_version="0.14.4",
+                                  block_hash="0xf", transactions=[]))
             (directory / "1.json").write_text(json.dumps(row))
             (directory / "0x1.casm.json").write_text(json.dumps(altered))
             with self.assertRaisesRegex(ValueError, "unrecognized class"):
                 continuation.extend(directory, Mock(), {"classes": {}}, {})
 
+    def test_block_profile(self):
+        row = dict(transaction=dict(type="INVOKE", version="0x3"), receipt=dict(type="INVOKE"))
+        block = dict(block_number=1, starknet_version="0.14.4", block_hash="0xf", transactions=[row])
+        invalid = [dict(block, block_number=2), dict(block, starknet_version="0.13.0"),
+                   dict(block, block_hash="0x0"), dict(block, transactions=[
+                       dict(row, receipt=dict(type="DEPLOY"))])]
+        for bad in invalid:
+            with patch.object(continuation, "load", return_value=dict(block=bad)), \
+                    self.assertRaises(ValueError):
+                continuation.blocks(Path(), {}, 1, 1, "0xf")
+
+    def test_independent_openings(self):
+        spec = followup.keys()
+        queries = [q for _, q in followup.requests(spec)]
+        self.assertEqual(set(followup.HISTORY), {str(i) for i in range(followup.FIRST-10, followup.FIRST)})
+        self.assertEqual(followup.HISTORY[str(continuation.LAST)], continuation.FINAL)
+        self.assertNotEqual(followup.PARENT, continuation.PARENT)
+        self.assertEqual([h for q in queries for h in q[2]], spec["classes"])
+        self.assertEqual(len(set(spec["classes"])), len(spec["classes"]))
+        self.assertIn("0x0", spec["reads"]["0x2"])  # Fresh alias counter.
+        self.assertTrue(all(q[1] == {"block_number": followup.PARENT} for q in queries))
+        paths = [(g["contract_address"], k) for q in queries if q[3]
+                 for g in q[4] for k in g["storage_keys"]]
+        self.assertEqual(len(set(paths)), len(paths))
+        delayed = [int(k, 16) for a, k in paths if a == "0x1"]
+        self.assertEqual(delayed, list(range(followup.FIRST-10, followup.LAST-9)))
+
     def test_no_mixed_score(self):
-        row = dict(first=20061000, last=continuation.LAST, classes=81, root=acceptance.ROOT)
-        with self.assertRaisesRegex(ValueError, "wrong archive"):
-            acceptance.check_window(row, True, 1)
+        for first, last in ((20061000, continuation.LAST), (followup.FIRST, followup.LAST)):
+            row = dict(first=first, last=last, classes=75, root=acceptance.ROOT)
+            with self.assertRaisesRegex(ValueError, "wrong archive"):
+                acceptance.check_window(row, True, 1)
 
 
 if __name__ == "__main__":

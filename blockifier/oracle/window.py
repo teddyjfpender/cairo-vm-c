@@ -1,4 +1,4 @@
-"""Replay 100 or 151 consecutive 0.14.4 blocks through the native candidate API.
+"""Replay pinned 0.14.4 blocks through the native candidate API.
 
 Trusted CVM-216 oracle checkout only. Validate class and state openings before
 supplying initial reads. No transaction effects are passed to the executor.
@@ -34,6 +34,9 @@ def normalized(diff):
         data["N", row["contract_address"], "0x0"] = row["nonce"]
     for row in diff["deployed_contracts"]:
         data["H", row["address"], "0x0"] = row["class_hash"]
+    count = (sum(len(group["storage_entries"]) for group in diff["storage_diffs"]) +
+             len(diff["nonces"]) + len(diff["deployed_contracts"]))
+    check(len(data) == count, "duplicate expected change")
     check(not any(rows for k, rows in diff.items()
                   if k not in ("storage_diffs", "nonces", "deployed_contracts")), "class updates")
     return data
@@ -97,7 +100,7 @@ def replay(args, table, capture=None):
     window = SimpleNamespace(anchor=seed, modern=modern, table=table)
     verifier = window_roots.Roots(args.oracle, path, window)
     tree = verifier.tree
-    last = LAST
+    first, last = FIRST, LAST
     expected = (279, 95, 1525)
     if getattr(args, "continuation", None):
         import continuation
@@ -105,6 +108,14 @@ def replay(args, table, capture=None):
         continuation.extend(args.continuation, tree, seed, modern)
         last = continuation.LAST
         expected = (391, 104, 1936)
+    if getattr(args, "followup", None):
+        import followup
+
+        # Start from fresh openings after the unsupported Cairo 0 sender.
+        # None of the old parent reads, aliases or nodes enter this run.
+        tree, seed, modern = followup.prepare(args.followup, tree, seed["classes"])
+        first, last = followup.FIRST, followup.LAST
+        expected = (112, 15, 612)
     raw = seed["classes"]
     # Independent V2 hash for every class, verified against the parent trie.
     # Send one class at a time, keeping only the short hash list on disk.
@@ -120,11 +131,12 @@ def replay(args, table, capture=None):
     compiled = dict(zip(raw, hashes, strict=True))
     tree.check_classes(compiled)
     reads = list(seed["reads"])
-    reads += [["S", "0x2", hex(k), hex(v)] for k, v in verifier.aliases.items()]
-    reads.append(["S", "0x2", "0x0", hex(verifier.counter)])
+    if first == FIRST:
+        reads += [["S", "0x2", hex(k), hex(v)] for k, v in verifier.aliases.items()]
+        reads.append(["S", "0x2", "0x0", hex(verifier.counter)])
     for a, (cls, _, nonce) in tree.accounts.items():
         reads.extend([["H", a, "0x0", hex(cls)], ["N", a, "0x0", hex(nonce)]])
-    for n in range(FIRST-10, last-9):
+    for n in range(first-10, last-9):
         v = tree.nodes.read(tree.accounts["0x1"][1], "0x1", n)
         reads.append(["S", "0x1", hex(n), hex(v)])
     classes = [[h, compiled[h], row["version"] >= [1, 7, 0], row["class"], row["version"]] for h, row in raw.items()]
@@ -171,7 +183,7 @@ def replay(args, table, capture=None):
                     proc.stdin.write(line)
                     classes[i] = None
             del init, classes, reads
-            for n in range(FIRST, last + 1):
+            for n in range(first, last + 1):
                 data = modern[f"{n}.json"]
                 block = data["block"]
                 check(history[str(n-1)] == block["parent_hash"] and
@@ -185,7 +197,7 @@ def replay(args, table, capture=None):
                     anchor = dict(block_number=n, block_hash=block["block_hash"], state_root=block["new_root"],
                                   parent_hash=block["parent_hash"], parent_state_root=data["update"]["old_root"])
                     payload["anchor"] = anchor
-                if args.check_migration and n == FIRST:
+                if args.check_migration and n == first:
                     payload["check_migration"] = True
                 request = json.dumps(payload) + "\n"
                 proc.stdin.write(request)
@@ -227,7 +239,7 @@ def replay(args, table, capture=None):
                               "missing parallel read check")
                         if any(any(row) for row in extras):
                             speculative[n] = extras
-                    check(output["migration_checked"] == (args.check_migration and n == FIRST),
+                    check(output["migration_checked"] == (args.check_migration and n == first),
                           "missing or unexpected migration check")
                     check(output["c_workers"] == args.workers and output["chained_os"] == args.chained_os,
                           "wrong comparison profile")
@@ -242,7 +254,7 @@ def replay(args, table, capture=None):
     check((total["SUCCEEDED"], total["REVERTED"], total["events"]) == expected,
           "unexpected transaction or event counts")
     samples = [sum(run) for run in zip(*times, strict=True)]
-    report = dict(first=FIRST, last=last, classes=class_count, **total, root=hex(tree.root()),
+    report = dict(first=first, last=last, classes=class_count, **total, root=hex(tree.root()),
                   workers=args.workers, chained_os=args.chained_os)
     if args.pair:
         report.update(rust_workers=args.rust_workers, migration_checked=args.check_migration,
@@ -265,8 +277,11 @@ def main():
     p.add_argument("oracle", type=Path)
     p.add_argument("fees", type=Path)
     p.add_argument("exe", type=Path)
-    p.add_argument("--continuation", type=Path,
-                   help="also execute captured mainnet blocks 20061100 through 20061150")
+    extra = p.add_mutually_exclusive_group()
+    extra.add_argument("--continuation", type=Path,
+                       help="also execute captured mainnet blocks 20061100 through 20061150")
+    extra.add_argument("--followup", type=Path,
+                       help="execute a separate window of mainnet blocks 20061152 through 20061199")
     p.add_argument("--record-input", type=Path,
                    help="record verified archive inputs in a new JSONL file for check_node.py")
     p.add_argument("--capture-dir", type=Path,
