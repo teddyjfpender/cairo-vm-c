@@ -87,6 +87,45 @@ static void program(Script *s, int wide, CvmWord blocks)
 }
 
 #ifdef CHECK_SHA_FAULTS
+/* Type errors belong to the packet parser, before charging or reading
+ * either span. Exercise every packet that shares this two-pointer path,
+ * with a bad first argument, a bad second, or both. */
+static void packet_faults(void)
+{
+    static const char *const names[] = {
+        "Sha256ProcessBlock", "Sha512ProcessBlock", "Secp256k1Add", "Secp256r1Add"
+    };
+    size_t i, mask, j;
+    World w;
+    Felt bad;
+
+    for (i = 0; i < sizeof names/sizeof *names; ++i) {
+        for (mask = 1; mask < 4; ++mask) {
+            memset(&script,0,sizeof script);
+            entry(&script,CVM_EXTERNAL,num(1));
+            ask(&script,names[i]);
+            for (j = 0; j < 2; ++j) {
+                if (mask & (1UL << j)) word(&script,100+j);
+                else arg(&script,0);
+            }
+            answer(&script,4,1);
+            leave(&script,0,ARGS,0,0);
+            open_world(&w,NULL);
+            place(&w,0,&script);
+            w.call.host = NULL;
+            j = mask & 1 ? 0 : 1;
+            bad = num(100+j);
+            if (run(&w,0,num(1)) != CVM_ENDED ||
+                w.r.failure.reason != CVM_WHY_ARGUMENT ||
+                w.r.failure.cell != j+2 || !same(&w.r.failure.value,bad)) {
+                fprintf(stderr,"Wrong packet fault for %s, mask %lu\n",names[i],(unsigned long)mask);
+                exit(1);
+            }
+            close_world(&w);
+        }
+    }
+}
+
 /* ABI with per-argument fault details. The block is checked before
  * the chaining state. Every offset must report the first bad value,
  * including when another value also exceeds the word width. */
@@ -192,6 +231,9 @@ int main(int argc, char **argv)
             return 2;
         }
     }
+#ifdef CHECK_SHA_FAULTS
+    packet_faults();
+#endif
     for (wide = 0; wide < 2; ++wide) {
 #ifdef CHECK_SHA_FAULTS
         faults(wide);
