@@ -41,6 +41,7 @@ struct CvmProgram {
     size_t count;
     CvmValue *image;
     Plan *plan;
+    unsigned char *plain_ops;
 };
 
 /* For the few small functions that the loop for classes runs in every step. A
@@ -207,6 +208,7 @@ CvmError cvm_squash_more(Cvm *v, CvmAddr dst, int more);
 CvmError cvm_squash_delta(Cvm *v, CvmAddr dst);
 CvmError cvm_squash_next(Cvm *v, CvmAddr dst);
 /* Only for rows checked by the CASM or Cairo 0 class compiler. */
+void cvm_plain_ops(CvmProgram *p);
 CvmHints *cvm_plan_hints(const CvmProgram *p, const CvmHint *rows, size_t n);
 CvmError cvm_legacy_hint(Cvm *v, const CvmHint *h, CvmHost *host);
 /* cvm_hint for a row that cvm_hints has checked. */

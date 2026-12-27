@@ -253,6 +253,50 @@ CvmHints *cvm_hints(const CvmProgram *p, const CvmHint *rows, size_t n)
 }
 
 CVM_COLD
+static void plan_ops(CvmHints *h, const CvmProgram *p, int has_hints)
+{
+    size_t i, j;
+    /* Never hide a hint behind a shortcut, even on invalid words.
+     * APPEND plans already prove the instruction width and dummy
+     * operand, so immediates below are inside the immutable image. */
+    for (i = 0; i < p->count; ++i) {
+        const Plan *z = p->plan+i;
+        if (has_hints && CVM_BOUND(h,i) != CVM_BOUND(h,i+1)) {
+            j = h->direct[CVM_BOUND(h,i)];
+            h->ops[i] = z->kind == CVM_BRANCH && CVM_BOUND(h,i+1)-CVM_BOUND(h,i) == 1 &&
+                (j == CVM_LT || j == CVM_LE || j == Q_LT128) ? OP_FUSED : OP_HINT;
+        }
+        /* dst = [ap] + op1, ap++ is also a one-cell append when AP is
+         * fresh and both inputs are assigned. An equation has a different
+         * syntactic destination from the [ap] of ordinary append plans. */
+        else if (z->kind == CVM_EQUATION && z->insn.ap == 2 && z->insn.res == 1 &&
+                 !z->insn.op0_fp && !z->insn.op0) h->ops[i] = OP_SOLVE;
+        else if (z->kind != CVM_APPEND) h->ops[i] = z->kind;
+        /* The plan counts identical instructions and immediate data.
+         * Only use the snapshot if the whole run is free of hints.
+         * An immediate with a hint conservatively disables this shortcut. */
+        else if (!z->insn.res && z->argument >= 4 &&
+                 (z->insn.source != 4 || z->insn.op1 == -1) &&
+                 (!has_hints || CVM_BOUND(h,i) == CVM_BOUND(h,i+z->argument*(1+(z->insn.source == 1)))))
+            h->ops[i] = OP_REPEAT;
+        else if (!z->insn.res) h->ops[i] = z->insn.source == 1 ? OP_CONSTANT :
+                z->insn.source == 2 ? OP_FP : OP_AP;
+        else if (z->insn.res == 1 && z->insn.source == 1 &&
+                 word_adjustment(&p->image[i+1].as.f)) h->ops[i] = OP_BUMP;
+        else h->ops[i] = OP_ARITH;
+    }
+    h->ops[i] = CVM_PLAIN;
+}
+
+void cvm_plain_ops(CvmProgram *p)
+{
+    CvmHints h;
+    memset(&h,0,sizeof h);
+    h.ops = p->plain_ops;
+    plan_ops(&h,p,0);
+}
+
+CVM_COLD
 CvmHints *cvm_plan_hints(const CvmProgram *p, const CvmHint *rows, size_t n)
 {
     CvmHints *h;
@@ -284,36 +328,7 @@ CvmHints *cvm_plan_hints(const CvmProgram *p, const CvmHint *rows, size_t n)
         if (h->wide) h->wide[i] = j;
         else h->compact[i] = (unsigned short)j;
     }
-    /* Never hide a hint behind a shortcut, even on invalid words.
-     * APPEND plans already prove the instruction width and dummy
-     * operand, so immediates below are inside the immutable image. */
-    for (i = 0; i < p->count; ++i) {
-        const Plan *z = p->plan+i;
-        if (CVM_BOUND(h,i) != CVM_BOUND(h,i+1)) {
-            j = h->direct[CVM_BOUND(h,i)];
-            h->ops[i] = z->kind == CVM_BRANCH && CVM_BOUND(h,i+1)-CVM_BOUND(h,i) == 1 &&
-                (j == CVM_LT || j == CVM_LE || j == Q_LT128) ? OP_FUSED : OP_HINT;
-        }
-        /* dst = [ap] + op1, ap++ is also a one-cell append when AP is
-         * fresh and both inputs are assigned. An equation has a different
-         * syntactic destination from the [ap] of ordinary append plans. */
-        else if (z->kind == CVM_EQUATION && z->insn.ap == 2 && z->insn.res == 1 &&
-                 !z->insn.op0_fp && !z->insn.op0) h->ops[i] = OP_SOLVE;
-        else if (z->kind != CVM_APPEND) h->ops[i] = z->kind;
-        /* The plan counts identical instructions and immediate data.
-         * Only use the snapshot if the whole run is free of hints.
-         * An immediate with a hint conservatively disables this shortcut. */
-        else if (!z->insn.res && z->argument >= 4 &&
-                 (z->insn.source != 4 || z->insn.op1 == -1) &&
-                 CVM_BOUND(h,i) == CVM_BOUND(h,i+z->argument*(1+(z->insn.source == 1))))
-            h->ops[i] = OP_REPEAT;
-        else if (!z->insn.res) h->ops[i] = z->insn.source == 1 ? OP_CONSTANT :
-                z->insn.source == 2 ? OP_FP : OP_AP;
-        else if (z->insn.res == 1 && z->insn.source == 1 &&
-                 word_adjustment(&p->image[i+1].as.f)) h->ops[i] = OP_BUMP;
-        else h->ops[i] = OP_ARITH;
-    }
-    h->ops[i] = CVM_PLAIN;
+    plan_ops(h,p,n != 0);
     return h;
 }
 

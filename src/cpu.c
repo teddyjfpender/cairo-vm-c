@@ -308,6 +308,17 @@ CvmError cvm_run(Cvm *v, size_t budget, const CvmAddr *stop,
 {
     if (fast && v->assigned_only && !v->module)
         return assigned_run(v,budget,stop,trace,done);
+    if (fast && trace && !v->module && !v->assigned_only && v->program->plain_ops) {
+        CvmHints h;
+        CvmHost host;
+        /* No OP_HINT/OP_FUSED exists in this immutable table. Keep the
+         * checked interpreter independent and all module calls on drive. */
+        memset(&h,0,sizeof h);
+        memset(&host,0,sizeof host);
+        h.program = v->program;
+        h.ops = v->program->plain_ops;
+        return cvm_observe_hinted(v,&h,&host,budget,stop,trace,done);
+    }
     return drive(v,budget,stop,trace,done,fast,NULL,NULL);
 }
 

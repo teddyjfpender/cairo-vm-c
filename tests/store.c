@@ -92,6 +92,12 @@ static void class_image(void)
         b = cvm_program(code,n+1);
         code[n] = save;
         assert(a && b && a->count == n+1 && b->count == a->count);
+        {
+            CvmHints *empty = cvm_hints(a,NULL,0);
+            assert(empty && b->plain_ops && !a->plain_ops);
+            assert(!memcmp(empty->ops,b->plain_ops,b->count+1));
+            cvm_hints_free(empty);
+        }
         for (i = 0; i < a->count; ++i) {
             assert(a->image[i].kind == CVM_FELT);
             assert(!memcmp(&a->image[i].as.f,&b->image[i].as.f,sizeof(Felt)));

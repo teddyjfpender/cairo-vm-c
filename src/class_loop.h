@@ -449,17 +449,6 @@ static CvmError run_class(Cvm *v, const CvmHints *h, CvmHost *host,
             break;
         case CVM_CALL:
             if (cvm_call(v,z->argument)) {
-#ifndef CVM_KEEP_ROWS
-                /* A leaf returning immediately reads the very frame
-                 * just written by cvm_call. Keep both cells, charge
-                 * both steps and leave a hinted or stopped RET alone. */
-                if (!v->module && n+1 < budget && z->argument < p->count &&
-                    z->argument != halt && h->ops[z->argument] == CVM_RET) {
-                    v->r.fp = fp;
-                    v->r.pc.off = pc+2;
-                    ++n;
-                }
-#endif
                 if (marks) {
                     marks[ap] = marks[ap+1] = 1;
                     ++omit;
@@ -473,6 +462,17 @@ static CvmError run_class(Cvm *v, const CvmHints *h, CvmHost *host,
                     marks[fp-2] = marks[fp-1] = 1;
                     ++omit;
                 }
+#ifndef CVM_KEEP_ROWS
+                /* Tail-recursive returns keep landing on the same
+                 * instruction. Compare that address first, before
+                 * loading the plan for an unrelated continuation. */
+                if (v->r.pc.off == pc && !v->module && pc != halt && h->ops[pc] == CVM_RET) {
+                    while (!v->r.pc.seg && n+1 < budget && cvm_ret(v)) {
+                        ++n;
+                        if (v->r.pc.off != pc) break;
+                    }
+                }
+#else
                 /* Unwind adjacent returns without full dispatch. The
                  * target is dynamic, so check the image, hint tag, stop
                  * and remaining budget again after each committed RET.
@@ -489,6 +489,7 @@ static CvmError run_class(Cvm *v, const CvmHints *h, CvmHost *host,
                     }
                     ++n;
                 }
+#endif
                 continue;
             }
             break;

@@ -24,6 +24,7 @@ const char *cvm_error(CvmError code)
 void cvm_program_free(CvmProgram *p)
 {
     if (!p) return;
+    free(p->plain_ops);
     free(p->plan);
     free(p->image);
     free(p);
@@ -68,7 +69,15 @@ static CvmProgram *program_image(const Felt *code, size_t words, int footer)
 
 CvmProgram *cvm_program(const Felt *code, size_t n)
 {
-    return program_image(code,n,0);
+    CvmProgram *p = program_image(code,n,0);
+    /* One tag per word lets ordinary traced programs reuse the class
+     * row builder. No duplicate allocation for contract images with
+     * a synthetic return. A failed optional allocation falls back. */
+    if (p) {
+        p->plain_ops = malloc(n+1);
+        if (p->plain_ops) cvm_plain_ops(p);
+    }
+    return p;
 }
 
 CvmProgram *cvm_class_program(const Felt *code, size_t words)
