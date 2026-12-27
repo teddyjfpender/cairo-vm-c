@@ -4,6 +4,12 @@ use crate::{ClassError, Entry, Felt};
 use cairo_vm_c::raw;
 use std::{ffi::CStr, marker::PhantomData, ptr};
 
+// A mixed ABI is unsafe even for clients that never load Cairo 0.
+const _: () = assert!(
+    raw::CVM_ABI_VERSION == if cfg!(cvm_abi_3) { 0x30000 } else { 0x20000 },
+    "CAIRO_VM_C and Cargo's cairo-vm-c dependency must have the same ABI"
+);
+
 /// Tables that all classes and executions share.
 #[derive(Debug)]
 pub struct Engine(*mut raw::CvmEngine);
@@ -116,6 +122,7 @@ impl Engine {
         words: &[Felt],
         hints: &[raw::CvmLegacyHint],
         table: &[raw::CvmEntry],
+        #[cfg(cvm_abi_3)] messages: &[raw::CvmLegacyMessage],
     ) -> Result<Class<'_>, ClassError> {
         let (mut out, mut wrong) = (ptr::null_mut(), raw::CvmClassError::default());
         // SAFETY: the C compiler copies all inputs. An empty slice is never read.
@@ -128,6 +135,10 @@ impl Engine {
                 hints.len(),
                 table.as_ptr(),
                 table.len(),
+                #[cfg(cvm_abi_3)]
+                messages.as_ptr(),
+                #[cfg(cvm_abi_3)]
+                messages.len(),
                 &mut out,
                 &mut wrong,
             )

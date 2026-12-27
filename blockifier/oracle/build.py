@@ -91,7 +91,14 @@ def main():
     target = Path(env.get("CARGO_TARGET_DIR", build / "target")).resolve()
     env["CARGO_TARGET_DIR"] = str(target)
     locked = ["--locked"] if args.public else []
-    subprocess.run(["cargo", "build", "--release", *locked, "--manifest-path", str(manifest)],
+    overrides = []
+    if args.bridge and "CAIRO_VM_C" in env:
+        # The C headers, revert formatter and Rust dependency must change together.
+        vm_root = Path(env["CAIRO_VM_C"]).resolve(strict=True)
+        binding = (vm_root / "bindings/rust").resolve(strict=True)
+        env["CAIRO_VM_C"] = str(vm_root)
+        overrides = ["--config", "paths=" + json.dumps([str(binding)])]
+    subprocess.run(["cargo", "build", "--release", *locked, *overrides, "--manifest-path", str(manifest)],
                    cwd=root if args.perseverance else build, env=env, check=True)
     packages = tomllib.loads((build / "Cargo.lock").read_text())["package"]
     vms = [p for p in packages if p["name"] == "cairo-vm"]

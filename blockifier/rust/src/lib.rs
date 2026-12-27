@@ -1009,15 +1009,101 @@ mod tests {
         fn resolve(&self, hash: Felt) -> Option<Resolved<'a>> {
             (hash == 101.into()).then_some(Resolved {
                 class: self.class,
-                compiled_hash: 1.into(),
+                compiled_hash: if self.class.is_legacy() {
+                    Felt::ZERO
+                } else {
+                    1.into()
+                },
                 code_bytes: 224,
-                sierra: true,
+                sierra: !self.class.is_legacy(),
                 hash: Resources {
                     steps: 100,
                     ..Default::default()
                 },
                 migration: None,
             })
+        }
+    }
+
+    #[cfg(feature = "casm")]
+    #[test]
+    fn cairo_zero_error_message_at_pc_or_caller_prevents_invented_revert_text() {
+        use serde_json::json;
+        let engine = Engine::new().unwrap();
+        let mut class = json!({
+            "program": {
+                "prime": "0x800000000000011000000000000000000000000000000000000000000000001",
+                "hints": {}, "builtins": [],
+                "data": [
+                    // Execute calls pc 3. At pc 7 the assertion 3 == 5 fails.
+                    "0x1104800180018000", "0x3", "0x208b7fff7fff7ffe",
+                    "0x480680017fff8000", "0x0", "0x480680017fff8000", "0x3",
+                    "0x400680017fff7fff", "0x5", "0x208b7fff7fff7ffe",
+                    // Validation and fee transfer return successfully.
+                    "0x480280007ffb8000", "0x480680017fff8000", "0x0",
+                    "0x480a7ffd7fff8000", "0x208b7fff7fff7ffe"
+                ]
+            },
+            "entry_points_by_type": {"EXTERNAL": [
+                {"offset": 0, "selector": Felt::selector("__execute__").to_string()},
+                {"offset": 10, "selector": Felt::selector("__validate__").to_string()},
+                {"offset": 10, "selector": Felt::selector("transfer").to_string()}
+            ]}
+        });
+        let prices = Prices {
+            l1: 1.into(),
+            l2: 1.into(),
+            data: 1.into(),
+        };
+        let block = Block {
+            number: 10,
+            strk: 43.into(),
+            strk_prices: prices,
+            blob: 1,
+            ..Default::default()
+        };
+        let tx = Transaction {
+            sender: 42.into(),
+            prices,
+            bounds: Gas {
+                l1: 100000,
+                l2: 100000000,
+                data: 100000,
+            },
+            ..Default::default()
+        };
+        for (start, end, covered) in [(5, 7, false), (7, 8, true), (0, 1, true), (8, 15, false)] {
+            class["program"]["attributes"] = json!([
+                {"name": "other", "start_pc": 0, "end_pc": 15},
+                {"name": "error_message", "start_pc": 1, "end_pc": 4, "value": "unused"},
+                {"name": "error_message", "start_pc": start, "end_pc": end, "value": "custom"}
+            ]);
+            let compiled = legacy::compile_with_costs(&engine, &class);
+            if !cfg!(cvm_abi_3) {
+                assert!(compiled.unwrap_err().contains("ABI 3"));
+                continue;
+            }
+            let (image, _, _) = compiled.unwrap();
+            let parent = Snapshot {
+                class: &image,
+                fail: false,
+            };
+            let report = run_with_reverts(
+                &engine,
+                &parent,
+                &block,
+                Some(88.into()),
+                &Config::default(),
+                std::slice::from_ref(&tx),
+            )
+            .unwrap();
+            assert!(report.candidate.receipts[0].reverted);
+            assert_eq!(report.reverts.len(), 1);
+            let text = &report.reverts[0].text;
+            assert_eq!(text.is_none(), covered);
+            if let Some(s) = text {
+                assert!(s.contains("3 != 5"), "{s}");
+            }
         }
     }
 
