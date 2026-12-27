@@ -78,7 +78,7 @@ REFUSED = [
     Plant("lean", "a proof with its own axiom",
           [("research/proofs/Own.lean", "", "axiom a : 1 + 1 = 3\ntheorem t : 1 + 1 = 3 := a\n")], "a is an axiom"),
     Plant("lean", "a proof that trusts the compiler",
-          [("research/proofs/Trust.lean", "", "theorem t : 2^64 % 7 = 2 := by native_decide\n")], "t rests on"),
+          [("research/proofs/Trust.lean", "", "theorem t : 2^64 % 7 = 2 := by native_decide\n")], "rests on Lean.ofReduceBool"),
     Plant("lean", "a false theorem that the kernel was not shown",
           [("research/proofs/Fast.lean", "", "set_option debug.skipKernelTC true\ntheorem fast : 1 = 2 := by decide +kernel\n")],
           "application type mismatch"),
