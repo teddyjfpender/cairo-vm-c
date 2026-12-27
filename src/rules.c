@@ -154,7 +154,7 @@ static int hint_doubtful(const Frame *f, const CvmHints *h)
     pc = f->vm->r.pc.off;
     if (f->vm->r.pc.seg || pc >= h->program->count) return 0;
     at.seg = 1;
-    for (i = h->bounds[pc]; i < h->bounds[pc+1]; ++i)
+    for (i = CVM_BOUND(h,pc); i < CVM_BOUND(h,pc+1); ++i)
         for (k = 0; k < 6; ++k) {
             e = h->hints[i].args+k;
             if (e->kind == CVM_IMM) continue;
