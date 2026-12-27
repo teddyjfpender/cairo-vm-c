@@ -105,6 +105,94 @@ def check_public():
               (row["count"], times["rust"]/1e6, times["c"]/1e6, ratio))
 
 
+def acceptance(path):
+    """Recompute each Rust comparison, including rows below the goal."""
+    report = json.loads(path.read_text())
+    require(report["target"] == 10 and report["trials"] == 3, "acceptance criteria")
+    cpus, ids = report["cpus"], report["sha256"]
+    require(len(set(cpus)) == len(cpus) == 4, "affinity")
+    require(set(ids) == {"public", "perseverance"}, "Rust profiles")
+    for exe in ("fees", "bridge", "window_rust"):
+        require(len({ids[tag][exe] for tag in ids}) == 2, ("same executable", exe))
+        for group in ids.values():
+            require(len(bytes.fromhex(group[exe])) == 32, "missing executable digest")
+    obs, summary = report["observations"], report["summary"]
+    require(set(obs) == set(summary) and len(obs) == 6, "missing comparison")
+    for tag in ids:
+        fork = tag == "perseverance"
+        for width in (1, 4):
+            key = f"{tag}-{width}"
+            require(len(obs[key]) == 3, (key, "trials"))
+            for row in obs[key]:
+                expected = dict(first=20061000, last=20061099, classes=75, SUCCEEDED=279,
+                                REVERTED=95, events=1525, root=ROOT, workers=width,
+                                rust_workers=width, chained_os=fork, migration_checked=width == 1)
+                require(all(row[k] == v for k, v in expected.items()), (key, "window"))
+                require(("additional_rust_reads" in row) == (width == 4) and
+                        "captures" not in row and "capture_verification_only" not in row,
+                        (key, "read audit or timer"))
+                for height, audit in row.get("additional_rust_reads", {}).items():
+                    delta, = audit
+                    require(20061000 <= int(height) <= 20061099 and len(delta) == 4 and
+                            all(type(n) is int and n >= 0 for n in delta) and any(delta),
+                            (key, "read counts"))
+                rust, = row["rust_ns"]
+                c, = row["candidate_ns"]
+                require(all(type(t) is int and t > 0 for t in (c, rust)), (key, "times"))
+                require(row["rust_ms"] == rust/1e6 and row["median_ms"] == c/1e6
+                        and row["speedup"] == rust/c, (key, "row statistics"))
+            compare_summary(summary[key], key, [r["candidate_ns"][0] for r in obs[key]],
+                            [r["rust_ns"][0] for r in obs[key]])
+        key = tag + "-signed"
+        signed = obs[key]
+        require(signed["chained_os"] is fork and not signed["rust_class_steps"] and
+                signed["rounds"] == 7 and signed["cpu"] == cpus[0] and
+                signed["bridge_sha256"] == ids[tag]["bridge"], (key, "profile"))
+        for name in ("account", "token"):
+            source = HERE.parents[2] / "blockifier" / "signed" / (name + ".casm.json.gz")
+            require(sha256(gzip.decompress(source.read_bytes())).hexdigest()
+                    == signed[name + "_sha256"], (key, name))
+        case, = signed["cases"]
+        require(case["count"] == 128 and case["paid_reverts"] == 32, (key, "batch"))
+        samples = case["samples_ns"]
+        for side in ("c", "rust"):
+            ns = samples[side]
+            require(len(ns) == 7 and all(type(t) is int and t > 0 for t in ns), (key, side))
+            require(median(ns) == case["median_ns"][side], (key, "median"))
+        compare_summary(summary[key], key, samples["c"], samples["rust"])
+        require(case["speedup"] == summary[key]["speedup"], (key, "signed speedup"))
+    return ids
+
+
+def compare_summary(row, key, c_ns, rust_ns):
+    c, rust = median(c_ns), median(rust_ns)
+    require(row == dict(c_ms=c/1e6, rust_ms=rust/1e6, speedup=rust/c, above_target=rust/c > 10),
+            (key, "threshold or summary changed"))
+    print(key, "%.2f -> %.2f ms, %.3fx" % (rust/1e6, c/1e6, rust/c))
+
+
+def check_round(start):
+    folder = HERE / "round2"
+    candidates = set()
+    profiles = []
+    for build in ("stack", "session"):
+        print("Checking", build)
+        pair = []
+        for width in (1, 4):
+            path = folder / f"{build}-{width}.json"
+            row = json.loads(path.read_text())
+            require(row["interleave"] and not row["rust_baseline"], "C profile")
+            pair.append(check(path, width, 7))
+        require(pair[0] == pair[1] and pair[0]["baseline"] == start, "C binaries")
+        candidates.add(pair[0]["candidate"])
+        profiles.append(acceptance(folder / f"{build}-rust.json"))
+    require(len(candidates) == 2, "same C candidate")
+    for tag in profiles[0]:
+        for name in ("window_rust", "bridge", "fees"):
+            require((profiles[0][tag][name] == profiles[1][tag][name]) == (name == "fees"),
+                    (tag, "check linked binaries", name))
+
+
 def main():
     check_public()
     check_vm()
@@ -122,6 +210,7 @@ def main():
     require(final == check(HERE / "final-parallel.json", 4, 7), "final C binaries")
     require(final["baseline"] == serial["baseline"], "original C baseline changed")
     require(final["candidate"] != serial["candidate"], "missing final merge")
+    check_round(final["candidate"])
     public = check(HERE / "final-public.json", 1, 7)
     reference = json.loads((HERE / "public-window.json").read_text())["binaries"]
     require(public["baseline"] == reference["window_rust"], "standalone Rust binary")

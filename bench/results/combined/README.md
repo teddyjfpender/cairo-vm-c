@@ -1,5 +1,9 @@
 # Cairo execution on 100 consecutive mainnet blocks
 
+See the [second pass](round2/README.md) for the comparison against both
+public Rust and the optimized Perseverance fork, using the original PR
+head as the new C baseline. The results below describe the first pass.
+
 The combined executor at `15ab2fe` completed all 374 Invoke V3 transactions in
 Starknet blocks 20,061,000–20,061,099. This window contains 279 successes,
 95 paid reverts, 75 classes and 1,525 events. **The target of a 10× gain
