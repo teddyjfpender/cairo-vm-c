@@ -6,6 +6,7 @@
 #include "pedersen.h"
 #include "curve_constants.h"
 #include "jacobian.h"
+#include "signature.h"
 
 typedef CvmPoint Point;
 
@@ -688,21 +689,6 @@ static int cmp(const Felt *a, const Felt *b)
     return 0;
 }
 
-/* The public key encodes only the x coordinate. */
-static int lift(Point *p, const Felt *x)
-{
-    Felt a;
-
-    felt_mul(&a, x, x);
-    felt_add(&a, &a, &one);
-    felt_mul(&a, &a, x);
-    felt_add(&a, &a, &beta);
-    if (!felt_sqrt(&p->y, &a)) return 0;
-    p->x = *x;
-    p->z = one;
-    return 1;
-}
-
 /* Scalars use group order, which differs from the Cairo field modulus.
    Every operand here is below order. A sum before reduction fits 253 bits. */
 static void scalar_add(Felt *a, const Felt *b)
@@ -805,17 +791,114 @@ static int inverse(Felt *w, const Felt *s)
     return is_one(&check);
 }
 
-static void term(Point *out, const Point *base, const Felt *n, const Felt *w)
+/* Signed binary digits of the public verification scalar. Three times
+   k fits in 254 bits as k < order < 2^252. 3k and k have the same
+   parity, so the difference of their bits at i+1, weighted by 2^i,
+   gives k exactly. Runs of ones then need only two additions. */
+static void triple(Felt *r, const Felt *k)
 {
-    Felt k;
+    Word x, y, t, c;
     int i;
+
+    c = 0;
+    for (i = 0; i < 4; ++i) {
+        x = k->limb[i];
+        y = x + x;
+        t = y + x;
+        r->limb[i] = t + c;
+        c = (x >> 63) + (t < y) + (r->limb[i] < t);
+    }
+}
+
+/* rows[i][d-1] is d*2^(4i)G. Sum only nonzero digits, without
+   changing the verifier's final sum, difference or infinity checks.
+   A shared x declines to the complete scalar walk. */
+static int generator_term(Point *out, const Felt *k,
+                          const Affine (*rows)[CVM_SIGN_MULTIPLES])
+{
+    Jacobian p;
+    const Affine *q;
+    Fe h;
+    int i, d, finite;
+
+    finite = 0;
+    for (i = 0; i < 252; i += CVM_SIGN_WIDTH) {
+        d = (int)((k->limb[i/64] >> (i%64)) & CVM_SIGN_MULTIPLES);
+        if (!d) continue;
+        q = rows[i/CVM_SIGN_WIDTH]+d-1;
+        if (!finite) {
+            jacobian(&p, q);
+            finite = 1;
+        } else {
+            gap(&h, &p, q);
+            if (fe_zero(&h)) return 0;
+            join(&p, q, &h);
+        }
+    }
+    if (!finite) return 0;
+#ifdef CVM_USE_INT128
+    from_residues(out, &p);
+#else
+    out->x = p.x;
+    out->y = p.y;
+    out->z = p.z;
+#endif
+    return 1;
+}
+
+static void term(Point *out, const Point *base, const Felt *n, const Felt *w,
+                 const Affine (*rows)[CVM_SIGN_MULTIPLES])
+{
+    Felt k, three;
+    Point neg;
+    int i, d;
+#ifdef CVM_USE_INT128
+    Affine q[2];
+    Jacobian p;
+    Fe h;
+#endif
 
     scalar_mul(&k, n, w);
     out->x = out->y = out->z = zero;
-    for (i = 251; i >= 0; --i) {
+    if (is_zero(&k)) return;
+    if (rows && generator_term(out, &k, rows)) return;
+    triple(&three, &k);
+    neg = *base;
+    felt_neg(&neg.y, &neg.y);
+    for (i = 253; i > 1 && !bit(&three, i); --i)
+        ;
+    /* The leading nonzero digit is +1. Both bases are affine here.
+       EC_OP's per-bit rejection policy does not apply to ECDSA. */
+#ifdef CVM_USE_INT128
+    fe_in(&q[0].x, &base->x);
+    fe_in(&q[0].y, &base->y);
+    q[1].x = q[0].x;
+    fe_in(&q[1].y, &neg.y);
+    jacobian(&p, q);
+    while (--i > 0) {
+        jacobian_twice(&p, NULL);
+        d = bit(&three, i) - bit(&k, i);
+        if (!d) continue;
+        gap(&h, &p, q);
+        if (fe_zero(&h)) {
+            /* Finish the current and remaining additions using the
+               complete group law, including infinity. */
+            from_residues(out, &p);
+            accumulate(out, d < 0 ? &neg : base, NULL, 1);
+            goto complete;
+        }
+        join(&p, &q[d < 0], &h);
+    }
+    from_residues(out, &p);
+    return;
+complete:
+#else
+    *out = *base;
+#endif
+    while (--i > 0) {
         twice(out);
-        if (bit(&k, i))
-            accumulate(out, base, NULL, 1);
+        d = bit(&three, i) - bit(&k, i);
+        if (d) accumulate(out, d < 0 ? &neg : base, NULL, 1);
     }
 }
 
@@ -830,17 +913,30 @@ static int x_matches(const Point *p, const Felt *r)
 
 int cvm_ecdsa(const Felt *key, const Felt *msg, const Felt *r, const Felt *s)
 {
+    Felt a, y;
+
+    if (!cvm_signature_inputs(key, msg, r, s)) return 0;
+    cvm_curve_square(&a, key);
+    if (!felt_sqrt(&y, &a)) return 0;
+    return cvm_ecdsa_lifted(key, &y, msg, r, s, NULL);
+}
+
+int cvm_ecdsa_lifted(const Felt *x, const Felt *y, const Felt *msg,
+                     const Felt *r, const Felt *s,
+                     const Affine (*rows)[CVM_SIGN_MULTIPLES])
+{
     Point pub, g, a, b, sum;
     Felt w;
 
-    if (!felt_valid(key) || ((r->limb[3] | s->limb[3] | msg->limb[3]) >> 59)
-        || is_zero(r) || is_zero(s))
-        return 0;
-    if (!lift(&pub, key) || !inverse(&w, s) || is_zero(&w) || (w.limb[3] >> 59))
-        return 0;
+    /* Neither zero nor a noncanonical s may reach the binary inverse. */
+    if (!cvm_signature_inputs(x, msg, r, s) || !inverse(&w, s)
+        || is_zero(&w) || (w.limb[3] >> 59)) return 0;
+    pub.x = *x;
+    pub.y = *y;
+    pub.z = one;
     load(&g, generator);
-    term(&a, &g, msg, &w);
-    term(&b, &pub, r, &w);
+    term(&a, &g, msg, &w, rows);
+    term(&b, &pub, r, &w, NULL);
     sum = a;
     accumulate(&sum, &b, NULL, 1);
     /* The Lean verifier checks the sum before the difference and rejects

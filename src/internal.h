@@ -15,6 +15,9 @@ size_t cvm_blake_run(Cvm *v, size_t budget, const CvmAddr *stop,
 #endif
 CvmError cvm_blake_step(Cvm *v, const CvmInsn *d, const CvmAddr a[3]);
 
+int cvm_ecdsa_fast(const Felt *key, const Felt *msg, const Felt *r,
+                   const Felt *s, const CvmCurveTable *table);
+
 typedef struct {
     CvmValue *data;
     size_t cap, used;

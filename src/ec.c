@@ -9,11 +9,12 @@
 #include "residue.h"
 #include "jacobian.h"
 #include "curve_constants.h"
+#include "signature.h"
 
 #define STEPS 252
-#define WIDTH 4
+#define WIDTH CVM_SIGN_WIDTH
 #define WINDOWS (STEPS/WIDTH)
-#define MULTIPLES 15
+#define MULTIPLES CVM_SIGN_MULTIPLES
 
 /* p-1 = 2^192 * ODD. Logarithms in the 2-part use base-256 digits. */
 #define ODD ((1UL << 59) + 17)
@@ -691,4 +692,18 @@ void cvm_use_curve(Cvm *v, const CvmCurveTable *table, CvmBases *bases)
 {
     v->curve = table;
     v->bases = bases;
+}
+
+/* Use the same public-key lift and generator as cvm_ecdsa. A table
+ * with another field representation never supplies coordinates. */
+int cvm_ecdsa_fast(const Felt *key, const Felt *msg, const Felt *r,
+                   const Felt *s, const CvmCurveTable *table)
+{
+    Felt a, y;
+
+    if (!cvm_signature_inputs(key, msg, r, s)) return 0;
+    if (!table || table->form != FORM) return cvm_ecdsa(key, msg, r, s);
+    cvm_curve_square(&a, key);
+    if (!cvm_sqrt_fast(&y, &a, table)) return 0;
+    return cvm_ecdsa_lifted(key, &y, msg, r, s, table->multiple);
 }
