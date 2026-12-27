@@ -175,6 +175,8 @@ const char *cvm_hints_refused(const CvmHint *hints, size_t n, size_t words, size
 CvmError cvm_hint_commit(Cvm *v, const CvmAddr *at, const CvmValue *out, int n);
 int cvm_hash_pair(const Cvm *v, Felt *out, const Felt in[2]);
 CvmError cvm_validate_value(CvmBuiltin kind, const CvmValue *x);
+/* Cells of one instance. */
+size_t cvm_builtin_width(CvmBuiltin kind);
 void cvm_prepare(CvmProgram *p);
 int cvm_divrem_n(CvmWord *q, CvmWord *r, const CvmWord *a, int words,
                  const CvmWord *b, int width);
