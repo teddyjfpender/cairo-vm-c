@@ -1,19 +1,29 @@
-//! include/engine.h, name for name. That header explains every item.
+//! The C interface, include/engine.h, name for name. That header explains every
+//! item. The rest of this crate is built on it: come here only for what the rest
+//! does not have, which is the memory of a finished call (`witness`).
+//!
+//! Everything here is unsafe to call. What a receipt points to belongs to the
+//! worker until its next call. No panic may leave a callback: catch it, return
+//! [`CVM_HOST_FAIL`], and raise it again after [`cvm_worker_call`].
 //!
 //! Enums are plain integers here, so that an unexpected value from C is never
 //! an invalid Rust value. Only structs that may be all zero have a `Default`.
 //! The others are what you have to say about a call: write every field, and the
 //! compiler finds the one that you forgot.
-#![allow(non_camel_case_types)]
+#![allow(non_camel_case_types, missing_debug_implementations)]
 use std::ffi::{c_char, c_int, c_long, c_void};
 
 /// Opaque: only pointers to them exist.
+#[derive(Debug)]
 #[repr(C)]
 pub struct Cvm([u8; 0]);
+#[derive(Debug)]
 #[repr(C)]
 pub struct CvmEngine([u8; 0]);
+#[derive(Debug)]
 #[repr(C)]
 pub struct CvmClass([u8; 0]);
+#[derive(Debug)]
 #[repr(C)]
 pub struct CvmWorker([u8; 0]);
 
@@ -21,12 +31,12 @@ pub struct CvmWorker([u8; 0]);
 pub type Layout = (&'static str, usize, &'static [(&'static str, usize)]);
 
 macro_rules! structs {
-    ($($(#[$meta:meta])* pub struct $name:ident { $($field:ident: $ty:ty,)* })*) => {
+    ($($(#[$meta:meta])* pub struct $name:ident { $($(#[$about:meta])* $field:ident: $ty:ty,)* })*) => {
         $(
             $(#[$meta])*
             #[repr(C)]
-            #[derive(Clone, Copy)]
-            pub struct $name { $(pub $field: $ty,)* }
+            #[derive(Clone, Copy, Debug)]
+            pub struct $name { $($(#[$about])* pub $field: $ty,)* }
         )*
         pub const LAYOUTS: &[Layout] = &[$((
             stringify!($name),
@@ -435,23 +445,44 @@ structs! {
         messages: *const CvmSent,
         message_count: usize,
     }
+    /// What one worker may use. Zero selects the default in brackets, so start
+    /// from `Default`. A call that needs more gets no verdict, never a contract
+    /// failure.
     pub struct CvmLimits {
+        /// Address space for the memory of all depths. Only what calls touch
+        /// becomes real memory \[2^32\].
         bytes: usize,
+        /// Steps of all calls of one request \[2^24\].
         steps: usize,
+        /// Call records \[1024\].
         calls: usize,
+        /// Felts kept for the receipt \[2^20\].
         words: usize,
+        /// Entries of the access log \[16384\].
         accesses: usize,
+        /// \[4096\]
         events: usize,
+        /// \[1024\]
         messages: usize,
+        /// Secp points of the open calls \[4096\].
         points: usize,
+        /// Of one call, like all that follow \[128\].
         segments: usize,
+        /// Cells of the execution segment \[65536\].
         stack: usize,
+        /// Cells of every other plain segment \[8192\].
         cells: usize,
+        /// Cells of each builtin segment \[32768\].
         builtin_cells: usize,
+        /// \[4096\]
         dict_keys: usize,
+        /// \[16384\]
         dict_accesses: usize,
+        /// Of one arithmetic circuit \[4096\].
         gates: usize,
+        /// Pedersen results kept between calls, a power of 2 \[4096\].
         cache_pairs: usize,
+        /// `CVM_WORKER_CHECKED` runs the plain reference loop, to compare with.
         flags: u64,
     }
 }
@@ -662,4 +693,19 @@ unsafe extern "C" {
     /// For witnesses: a cell of a segment, and the number of its cells.
     pub fn cvm_read(vm: *const Cvm, a: CvmAddr) -> CvmValue;
     pub fn cvm_size(vm: *const Cvm, segment: c_long) -> usize;
+    // felt.h and curve.h
+    pub fn felt_valid(a: *const Felt) -> c_int;
+    pub fn felt_parse(r: *mut Felt, s: *const c_char) -> c_int;
+    pub fn cvm_pedersen(out: *mut Felt, two: *const Felt) -> c_int;
+    // Not in the stable interface. This crate compiles the C files itself, so it
+    // always has the version that it was written for.
+    pub(crate) fn cvm_keccak(out: *mut Felt, state: *const Felt) -> c_int;
+    pub(crate) fn revert_text(
+        out: *mut c_char,
+        size: usize,
+        worker: *const CvmWorker,
+        request: *const CvmRequest,
+        receipt: *const CvmReceipt,
+        strip: c_int,
+    ) -> usize;
 }
