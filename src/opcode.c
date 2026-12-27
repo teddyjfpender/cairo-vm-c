@@ -213,10 +213,11 @@ CvmError cvm_blake_step(Cvm *v, const CvmInsn *d, const CvmAddr a[3])
 }
 
 #if defined(CVM_BLAKE_WIDTH) && CVM_BLAKE_WIDTH >= 8
-/* A prefix of independent compressions. All reads must be live before
- * the first instruction, and all writes must append to the same plain
- * segment, in disjoint intervals. Thus no read can observe an earlier
- * lane's write. A chain, a hole or an invalid lane ends the prefix.
+/* A prefix of independent compressions or a chain of dependent ones.
+ * Writes append to a single ordinary segment, in disjoint intervals.
+ * All reads must be live at entry except an exact eight-word read of
+ * the preceding digest, which the sequential path forwards directly.
+ * A hole, an invalid lane or any other dependency ends the prefix.
  * The caller retries that next step with exactly the committed state.
  * Only used inside the immutable image and without tracing. */
 size_t cvm_blake_run(Cvm *v, size_t budget, const CvmAddr *stop,
@@ -228,12 +229,11 @@ size_t cvm_blake_run(Cvm *v, size_t budget, const CvmAddr *stop,
     const Plan *plan;
     const CvmInsn *d;
     CvmRegs r;
-    CvmAddr a[3];
     Segment *out;
-    size_t pc, off;
-    int i, n;
+    size_t pc, off, x, y, z;
+    int i, n, chain;
 
-    if (v->module || v->assigned_only) return 0;
+    if (v->module || v->assigned_only || v->r.fp > ULONG_MAX/2) return 0;
     r = v->r;
     pc = r.pc.off;
     if (budget > v->program->count-pc) budget = v->program->count-pc;
@@ -244,6 +244,7 @@ size_t cvm_blake_run(Cvm *v, size_t budget, const CvmAddr *stop,
     plan = v->program->plan+pc;
     out = NULL;
     prior = NULL;
+    chain = 0;
     off = 0;
     for (n = 0; (size_t)n < budget; ++n) {
         /* Entry hints have already run. Stop before every later hint. */
@@ -261,29 +262,40 @@ size_t cvm_blake_run(Cvm *v, size_t budget, const CvmAddr *stop,
             if (out->builtin || off < out->used) break;
         } else if (v->segments+p->as.p.seg != out || p->as.p.off != off) break;
         if (off >= out->cap || out->cap-off < 8) break;
-        if (cvm_operands_at(v,&r,d,a) || a[0].off >= stack->used ||
-            a[1].off >= stack->used || a[2].off >= stack->used) break;
-        if (word(stack->data+a[2].off,blocks.count+n)) break;
-        state = stack->data+a[0].off;
-        /* Repeated stack slots still denote their original word range. */
-        if (n && state == prior)
-            memcpy(blocks.h[n],blocks.h[n-1],sizeof blocks.h[n]);
-        else if (gather(v,state,blocks.h[n],8)) break;
-        if (gather(v,stack->data+a[1].off,blocks.m[n],16)) break;
+        /* Decode admits only AP/FP addressing. FP is bounded at entry
+         * and AP indexes the stack. The signed 16-bit offsets cannot
+         * overflow upward. Underflow exceeds every stack reservation. */
+        x = (d->op0_fp ? r.fp : r.ap) + (size_t)d->op0;
+        y = (d->source == 2 ? r.fp : r.ap) + (size_t)d->op1;
+        z = (d->dst_fp ? r.fp : r.ap) + (size_t)d->dst;
+        if (x >= stack->used || y >= stack->used || z >= stack->used) break;
+        if (word(stack->data+z,blocks.count+n)) break;
+        state = stack->data+x;
+        if (n && state->kind == CVM_PTR && state->as.p.seg == p->as.p.seg &&
+            state->as.p.off == off-8) {
+            /* A chain can start only at lane one, never midway through
+             * an independent batch. No write has become visible yet. */
+            if (!chain && n != 1) break;
+            chain = 1;
+        } else {
+            if (chain) break;
+            if (state == prior)
+                memcpy(blocks.h[n],blocks.h[n-1],sizeof blocks.h[n]);
+            else if (gather(v,state,blocks.h[n],8)) break;
+        }
+        if (gather(v,stack->data+y,blocks.m[n],16)) break;
         prior = state;
         blocks.final[n] = d->ext == 2 ? ~0U : 0;
         off += 8;
         r.ap += d->ap == 2;
         ++r.pc.off;
-        /* An output directly after its input state often continues a
-         * chain. Commit before probing the likely dependent successor. */
-        if (state->as.p.seg == p->as.p.seg && state->as.p.off+8 == p->as.p.off) {
-            ++n;
-            break;
-        }
     }
     if (!n) return 0;
-    cvm_blake_blocks(&blocks,n);
+    if (chain) {
+        for (i = 0; i < n; ++i)
+            cvm_blake_compress(blocks.h[i],blocks.h[i ? i-1 : 0],
+                               blocks.m[i],blocks.count[i],blocks.final[i] != 0);
+    } else cvm_blake_blocks(&blocks,n);
     for (i = 0; i < n; ++i)
         write_words(out->data + (off-8*(n-i)),blocks.h[i]);
     out->used = off;
