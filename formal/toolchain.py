@@ -16,6 +16,7 @@ import re
 import shutil
 import subprocess
 import sys
+import time
 import urllib.request
 import zipfile
 
@@ -68,11 +69,20 @@ def folder(name):
 
 def fetch(name, url, digest):
     part = DEST / (name + '.part')
-    seen = hashlib.sha256()
-    with urllib.request.urlopen(url, timeout=60) as src, part.open('wb') as out:
-        while block := src.read(1 << 20):
-            seen.update(block)
-            out.write(block)
+    # A shared CI machine is now and then refused a file that others get.
+    for wait in (15, 60, 120, None):
+        seen = hashlib.sha256()
+        try:
+            with urllib.request.urlopen(url, timeout=60) as src, part.open('wb') as out:
+                while block := src.read(1 << 20):
+                    seen.update(block)
+                    out.write(block)
+            break
+        except OSError as error:        # also HTTP errors
+            if wait is None:
+                raise SystemExit(f'{url}\n{error}') from error
+            print(f'{name}: {error}. Trying again in {wait} s.', flush=True)
+            time.sleep(wait)
     if seen.hexdigest() != digest:
         part.unlink()
         raise SystemExit(f'{url}\nexpected SHA-256 {digest}\nreceived         {seen.hexdigest()}')
