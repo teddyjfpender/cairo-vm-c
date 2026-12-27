@@ -438,6 +438,13 @@ int main(void)
     CvmEngine *engine;
     CHECK(!cvm_engine_create(CVM_ABI_VERSION,CVM_ENGINE_TABLES,&engine));
     cache.engine = engine;
+    /* OsChainInfo vectors for SN_MAIN. V3 matches #9023035 above. */
+    pair[0] = f("0x534e5f4d41494e");
+    pair[1] = f("0x04718f5a0fc34cc1af16a1cdee98ffb20c31f5cd61d6ab07201858f4287c938d");
+    CHECK(bf_virtual_config(NULL,&direct,pair,pair+1,0));
+    expect(direct,"0x70c7b342f93155315d1cb2da7a4e13a3c2430f51fb5696c1b224c3da5508dfb");
+    CHECK(bf_virtual_config(&cache,&direct,pair,pair+1,1));
+    expect(direct,"0x5b3bc83b3a47231aa5f15e73309ef7e09e087bd4ace767656fe5d713f6e2d7a");
     selectors();
     invalid();
     CHECK(bf_selector(pair, "ERC20_balances"));

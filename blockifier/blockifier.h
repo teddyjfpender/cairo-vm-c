@@ -109,7 +109,9 @@ BfExecutor *bf_create(unsigned long abi, const CvmEngine *engine, BfState *state
                       const BfLimits *limits);
 /* Bind a replay-only executor to an authenticated header's exact schedule.
  * Use bf_replay with a transaction hash. No candidate, unverified replay,
- * query, preflight, view or modern bouncer may use this executor. */
+ * query, preflight, view or modern bouncer may use this executor.
+ * The host authenticates the block and verifies any proofs before replay.
+ * Replay checks SNOS proof facts. It does not verify proofs. */
 BfExecutor *bf_create_replay(unsigned long abi, const CvmEngine *engine, BfState *state,
                              BfResolve resolve, void *ctx, const BfBlock *block,
                              const BfLimits *limits, const BfSchedule *schedule);

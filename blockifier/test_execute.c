@@ -498,6 +498,97 @@ static void historical(CvmEngine *engine, BfBlock *block)
     cvm_class_destroy(reg.owned);
 }
 
+/* These program hashes and version markers come from the pinned OS constants.
+ * Config hashes are from OsChainInfo::compute_virtual_os_config_hash(1,43). */
+static void proof_replay(CvmEngine *engine, const BfBlock *block, const BfInput *base)
+{
+    static const char *const versions[] = {"0.14.2","0.14.3","0.14.4"};
+    static const char *const programs[] = {
+        "0x3e98c2d7703b03a7edb73ed7f075f97f1dcbaa8f717cdf6e1a57bf058265473",
+        "0x53f6c9fcfd31d27279ff7d7e422b44623550a732b59fe193354a7316a96daa1",
+        "0x1c7be3225dfb33359b3ba9ffbe1542b7da27879b6d89f47b967e512463fd324"
+    };
+    static const char *const configs[] = {
+        "0x3dc3a03a5507f79144faebaa8d7fb22e746e173bf6e8a8cde91d85981c7255f",
+        "0x14eb28992167e2fd6f955b37ac5a611e3378237d9fb14d9579ddbcf67034aff"
+    };
+    Registry reg;
+    BfBlock b = *block;
+    BfInput tx = *base;
+    BfLimits l;
+    BfReceipt r;
+    BfState *s;
+    BfExecutor *e;
+    Felt p[9], saved, h;
+    size_t i, j;
+    b.number = 100;
+    tx.tx.proof_facts = p;
+    tx.tx.proof_facts_len = 9;
+    install(engine,&reg,0,0);
+    bf_limits(&l);
+    assert(felt_parse(p+1,"0x5649525455414c5f534e4f53"));
+    assert(felt_parse(p+3,"0x5649525455414c5f534e4f5330"));
+    p[4] = zero;
+    p[4].limb[0] = 90;
+    p[5] = hash;
+    p[7] = one;
+    p[8] = valid;
+    for (i = 0; i < 3; ++i) {
+        p[0] = zero;
+        p[0].limb[0] = 0x50524f4f4630UL+i;
+        assert(felt_parse(p+2,programs[i]));
+        assert(felt_parse(p+6,configs[i != 0]));
+        s = bf_state_create(NULL,NULL);
+        assert(s && bf_state_seed(s,BF_CLASS_HASH,&sender,NULL,&hash));
+        assert(bf_state_seed(s,BF_CLASS_HASH,&token,NULL,&hash));
+        assert(bf_state_seed(s,BF_STORAGE,&one,p+4,p+5));
+        /* Even a matching stored hash must fail inside the retention window. */
+        ++p[4].limb[0];
+        assert(bf_state_seed(s,BF_STORAGE,&one,p+4,p+5));
+        --p[4].limb[0];
+        fund(s,&sender);
+        e = bf_create(BF_ABI_VERSION,engine,s,resolve,&reg,&b,&l);
+        assert(e && bf_tx_hash(&h,&tx.tx,&b.chain_id));
+        assert(bf_execute(e,&tx,BF_CANDIDATE,&r) == BF_UNSUPPORTED);
+        assert(bf_execute(e,&tx,BF_REPLAY,&r) == BF_UNSUPPORTED);
+        assert(bf_replay(e,&tx,&h,&r) == BF_UNSUPPORTED);
+        bf_destroy(e);
+        e = bf_create_replay(BF_ABI_VERSION,engine,s,resolve,&reg,&b,&l,bf_schedule("0.14.1"));
+        assert(e && bf_replay(e,&tx,&h,&r) == BF_REJECTED);
+        bf_destroy(e);
+        e = bf_create_replay(BF_ABI_VERSION,engine,s,resolve,&reg,&b,&l,bf_schedule(versions[i]));
+        assert(e);
+        tx.tx.proof_facts_len = 6;
+        assert(bf_tx_hash(&h,&tx.tx,&b.chain_id));
+        assert(bf_replay(e,&tx,&h,&r) == BF_REJECTED && r.phase == BF_PRECHECK);
+        tx.tx.proof_facts_len = 9;
+        for (j = 0; j < 7; ++j) {
+            saved = p[j];
+            if (!j) p[j].limb[0] = 0x50524f4f4630UL+(i == 0);
+            else ++p[j].limb[0];
+            assert(bf_tx_hash(&h,&tx.tx,&b.chain_id));
+            assert(bf_replay(e,&tx,&h,&r) == BF_REJECTED && r.phase == BF_PRECHECK);
+            assert(!r.ncalls);
+            p[j] = saved;
+        }
+        ++p[4].limb[1];
+        assert(bf_tx_hash(&h,&tx.tx,&b.chain_id));
+        assert(bf_replay(e,&tx,&h,&r) == BF_REJECTED);
+        --p[4].limb[1];
+        assert(bf_tx_hash(&h,&tx.tx,&b.chain_id));
+        p[8] = zero;
+        assert(bf_replay(e,&tx,&h,&r) == BF_REJECTED);
+        p[8] = valid;
+        expect(s,BF_NONCE,&sender,NULL,&zero);
+        assert(bf_replay(e,&tx,&h,&r) == BF_INCLUDED);
+        assert(r.usage.proof && r.usage.calldata == 11 && r.bill.gas.l2 >= 75000000UL);
+        expect(s,BF_NONCE,&sender,NULL,&one);
+        bf_destroy(e);
+        bf_state_destroy(s);
+    }
+    cvm_class_destroy(reg.owned);
+}
+
 int main(void)
 {
     CvmEngine *engine;
@@ -531,6 +622,7 @@ int main(void)
     mixed_handlers(engine,&b,&in,0);
     mixed_handlers(engine,&b,&in,1);
     historical(engine,&b);
+    proof_replay(engine,&b,&in);
     cvm_engine_destroy(engine);
     puts("Blockifier admission, execution, paid revert, capacity, rollback and transaction types passed");
     return 0;

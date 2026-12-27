@@ -154,6 +154,35 @@ static int balance(BfExecutor *e, const Transaction *p, Felt *low, Felt *high)
            bf_state_get(e->state,BF_STORAGE,&p->token,&next,high);
 }
 
+/* AccountTransaction::validate_proof_facts for authenticated archives.
+ * bf_cached_matches_archive already checked every felt and the transaction
+ * hash, including the complete variable-length proof-facts suffix. */
+static BfStatus proof_facts(BfExecutor *e, const BfTx *t)
+{
+    static const Felt snos = {{0x55414c5f534e4f53UL,0x56495254UL,0,0}};
+    static const Felt output = {{0x414c5f534e4f5330UL,0x5649525455UL,0,0}};
+    const BfSchedule *v = e->schedule;
+    const Felt *p = t->proof_facts;
+    unsigned long marker;
+    size_t i;
+    Felt stored, config;
+    if (t->proof_facts_len < 7 || !BF_EQ(p+1,&snos) || !BF_EQ(p+3,&output) ||
+        p[0].limb[0] < 0x50524f4f4630UL || (p[0].limb[1] | p[0].limb[2] | p[0].limb[3]) ||
+        (p[4].limb[1] | p[4].limb[2] | p[4].limb[3])) return BF_REJECTED;
+    marker = p[0].limb[0] - 0x50524f4f4630UL; /* PROOF0 */
+    if (marker > 2 || !(v->proof_versions & (1UL << marker))) return BF_REJECTED;
+    for (i = 0; i < v->nprograms; ++i)
+        if (BF_EQ(p+2,v->programs+i)) break;
+    if (i == v->nprograms || e->block.number < e->rules.block_hash_lag ||
+        p[4].limb[0] > e->block.number-e->rules.block_hash_lag || BF_ZERO(p+5))
+        return BF_REJECTED;
+    if (!bf_state_get(e->state,BF_STORAGE,&bf_one,p+4,&stored)) return BF_LOCAL;
+    if (!BF_EQ(p+5,&stored)) return BF_REJECTED;
+    if (!bf_virtual_config(&e->cache,&config,&e->block.chain_id,&e->block.strk,v->config_v4))
+        return BF_LOCAL;
+    return BF_EQ(p+6,&config) ? BF_INCLUDED : BF_REJECTED;
+}
+
 static BfStatus precheck(BfExecutor *e, Transaction *p)
 {
     BfReceipt *r;
@@ -201,7 +230,8 @@ static BfStatus precheck(BfExecutor *e, Transaction *p)
     if (!bf_cached_key(&e->cache,&p->key,&t->sender) || !balance(e,p,&low,&high))
         return BF_LOCAL;
     r->fee_status = bf_fee_pre_at(e->schedule,&p->spec,&r->usage,&low,&high);
-    return r->fee_status == BF_FEE_OK ? BF_INCLUDED : BF_REJECTED;
+    if (r->fee_status != BF_FEE_OK) return BF_REJECTED;
+    return t->proof_facts_len ? proof_facts(e,t) : BF_INCLUDED;
 }
 
 /* How many units of L1 gas a fee pays, up to most. */
@@ -607,7 +637,10 @@ static BfStatus attempt(BfExecutor *e, BfMode mode, const Felt *expected)
         if (BF_ZERO(&t->paid_fee_on_l1)) return BF_REJECTED;
     } else if ((mode == BF_CANDIDATE || mode == BF_PREFLIGHT) && !candidate_shape(t))
         return BF_REJECTED;
-    if (t->proof_facts_len) return BF_UNSUPPORTED;
+    /* A transaction hash is not a proof. Only a replay-only handle may
+     * consume facts from a previously authenticated block. */
+    if (t->proof_facts_len && (!e->replay_only || t->l1_only)) return BF_UNSUPPORTED;
+    if (t->proof_facts_len > e->limits.vm.cells) return BF_LIMIT;
     if (t->calldata_len > e->limits.vm.cells || t->signature_len > e->limits.vm.cells ||
         t->paymaster_data_len > e->limits.vm.cells ||
         t->account_deployment_data_len > e->limits.vm.cells) return BF_LIMIT;

@@ -161,6 +161,26 @@ def render(folder):
         if minimum not in ("1.7.0", "100.0.0"):
             raise ValueError(minimum)
         flags.append(int(minimum == "1.7.0"))
+        if os["os_contract_addresses"]["block_hash_contract_address"] != 1:
+            raise ValueError("Expected block-hash storage at address one")
+        # Starknet API OsConfigHashVersion::from switches V3 to V4 at 0.14.3.
+        flags.append(int(tuple(map(int, version.split("."))) >= (0, 14, 3)))
+        mask = 0
+        for marker in os["allowed_proof_versions"]:
+            index = int(marker, 16) - int.from_bytes(b"PROOF0", "big")
+            if not 0 <= index <= 2:
+                raise ValueError(marker)
+            mask |= 1 << index
+        hashes = os["allowed_virtual_os_program_hashes"]
+        programs = "NULL"
+        if hashes:
+            programs = "programs_" + ending
+            lines.append(f"static const Felt {programs}[] = {{")
+            for item in hashes:
+                n = int(item, 16)
+                limbs = vector(f"0x{(n >> (64*i)) & (2**64 - 1):x}UL" for i in range(4))
+                lines.append(f"    {{{limbs}}},")
+            lines.append("};")
         rows.append(f'    {{"{version}", {sys}, {tx}, {per_l1}, {vector(weights)},\n'
                     f'     {kzg["n_steps"]}, {kzg["builtin_instance_counter"].get("range_check_builtin", 0)}, '
                     f'{plain["l1_gas"]}, {blob["l1_data_gas"]}, {blob["l2_gas"]},\n'
@@ -174,7 +194,7 @@ def render(folder):
                     f'     {events["max_data_length"]}, {events["max_keys_length"]}, '
                     f'{events["max_n_emitted_events"]}, {units["validate_block_number_rounding"]}, '
                     f'{units["validate_timestamp_rounding"]}, {vector(lengths)},\n'
-                    f'     {", ".join(map(str, flags))}}},')
+                    f'     {", ".join(map(str, flags))}, {mask}, {len(hashes)}, {programs}}},')
     lines.extend(["static const BfSchedule schedules[] = {", *rows, "};", ""])
     return "\n".join(lines)
 
