@@ -597,7 +597,7 @@ mod paired {
                 session: {
                     let mut session = bf::Session::new(engine).unwrap();
                     session.capture_execution_reads(init["capture"] == true);
-                    session.full_receipts(init["full_receipts"] == true);
+                    session.full_receipts(init["full_receipts"] == true || init["execution_only"] == true);
                     session
                 },
             }
@@ -741,7 +741,9 @@ fn run() {
     let audit_reads = init["audit_reads"] == true;
     let capture = directory.is_some();
     let full = init["full_receipts"] == true;
-    if full {
+    let execution_only = init["execution_only"] == true;
+    assert!(!execution_only || (!capture && !full));
+    if full || execution_only {
         assert!(workers > 0 && workers == rust_workers as usize);
         assert!(rust_workers == 1 || audit_reads);
     }
@@ -863,13 +865,30 @@ fn run() {
             };
             #[cfg(feature = "window-c")]
             let (result, other) = if let Some(runner) = &mut runner {
-                let mut c = || runner.execute(&parent, &ctx, &old, &payload);
-                let (result, (ns, candidate)) = if (number + round) % 2 == 0 {
+                let mut c = || {
+                    let (ns, candidate) = runner.execute(&parent, &ctx, &old, &payload);
+                    if execution_only {
+                        let clock = Instant::now();
+                        let records = full::records(&candidate.report.candidate, &ctx);
+                        (ns + clock.elapsed().as_nanos() as u64, candidate, Some(records))
+                    } else {
+                        (ns, candidate, None)
+                    }
+                };
+                let (result, (ns, candidate, records)) = if (number + round) % 2 == 0 {
                     (rust(), c())
                 } else {
                     let first = c();
                     (rust(), first)
                 };
+                if let Some((hashes, infos)) = records {
+                    assert_eq!(hashes, result.hashes);
+                    assert_eq!(infos, result.infos);
+                    candidate.check_native(&result.hashes, &result.infos).unwrap();
+                    if number == 20_061_000 && round == 0 {
+                        runner.controls(&parent, &ctx, &old, &payload, &result);
+                    }
+                }
                 c_times.push(ns);
                 (result, Some(candidate))
             } else {
@@ -947,7 +966,7 @@ fn run() {
         let c_times: Vec<u64> = Vec::new();
         println!(
             "{}",
-            json!({"number":number,"receipts":receipts,"diff":diff,"ns":times,"full_samples":full_samples,
+            json!({"number":number,"receipts":receipts,"diff":diff,"ns":times,"full_samples":full_samples,"execution_only":execution_only,
                             "workers":rust_workers,"speculative":speculative,"migration_checked":row["check_migration"] == true,"retries":retries,"c_ns":c_times,"c_workers":workers,"chained_os":chained})
         );
         #[cfg(feature = "window-c")]

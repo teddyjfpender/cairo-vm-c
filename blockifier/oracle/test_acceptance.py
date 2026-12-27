@@ -37,7 +37,7 @@ class Evidence(unittest.TestCase):
             ("root", "0"), ("first", 20061001), ("REVERTED", 94), ("events", 0),
             ("chained_os", False), ("workers", 1), ("rust_workers", 1),
             ("capture_verification_only", True), ("captures", 100),
-            ("full_receipts", []), ("capture_summary", {}),
+            ("full_receipts", []), ("capture_summary", {}), ("full_execution_only", True),
             ("candidate_ns", [1, 1]), ("rust_ns", [False]), ("rust_ns", [0]),
         ):
             with self.subTest(field=field):

@@ -71,11 +71,12 @@ def signed(binary, flags, rounds):
                     summary=summarize([[row] for row in rows]))
 
 
-def windows(args, width, flags):
+def windows(args, width, flags, execution=False):
     reports, trials = [], []
     for _ in range(args.trials):
+        mode = "--full-execution-only" if execution else "--full-receipts"
         command = [sys.executable, "-B", HERE / "window.py", args.oracle, args.bin / "fees",
-                   args.bin / "window_rust", "--pair", "--full-receipts", *flags,
+                   args.bin / "window_rust", "--pair", mode, *flags,
                    "--workers", str(width), "--rust-workers", str(width),
                    "--check-migration" if width == 1 else "--audit-reads"]
         row = json.loads(subprocess.check_output(command))
@@ -84,6 +85,16 @@ def windows(args, width, flags):
         require(row["rust_workers"] == row["workers"] == width and
                 row["chained_os"] is args.chained_os and row["migration_checked"] is (width == 1) and
                 ("additional_rust_reads" in row) == (width > 1), "worker or audit mismatch")
+        if execution:
+            require(row["full_execution_only"] is True and "capture_summary" not in row,
+                    "expected execution only")
+            for engine, name in (("rust", "rust_ns"), ("c", "candidate_ns")):
+                blocks = row["full_blocks_ns"][engine]
+                require(len(blocks) == 100 and all(
+                    len(v) == 1 and type(v[0]) is int and v[0] > 0 for v in blocks), "bad blocks")
+                require([sum(v[0] for v in blocks)] == row[name], "wrong execution sum")
+            reports.append(row)
+            continue
         blocks = row["full_receipts"]
         require([b["height"] for b in blocks] == list(range(20061000, 20061100)), "wrong heights")
         require(all(len(b["samples"]) == 1 for b in blocks), "expected a fresh traversal")
@@ -92,6 +103,10 @@ def windows(args, width, flags):
                 sum(r["paid_reverts"] for r in trial) == 95, "receipt coverage")
         reports.append(row)
         trials.append(trial)
+    if execution:
+        c = median(row["candidate_ns"][0] for row in reports)
+        rust = median(row["rust_ns"][0] for row in reports)
+        return dict(summary=dict(c_ms=c / 1e6, rust_ms=rust / 1e6, speedup=rust / c), reports=reports)
     return dict(summary=summarize(trials), reports=reports)
 
 
@@ -122,7 +137,8 @@ def main():
         if args.oracle:
             for width in args.workers:
                 os.sched_setaffinity(0, affinity[:width])
-                report[f"window_{width}"] = windows(args, width, flags)
+                report[f"execution_{width}"] = windows(args, width, flags, execution=True)
+                report[f"capture_{width}"] = windows(args, width, flags)
     finally:
         os.sched_setaffinity(0, affinity)
     require(hashes == {name: digest(args.bin / name) for name in files}, "binary changed")

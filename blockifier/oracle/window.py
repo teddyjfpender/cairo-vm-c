@@ -91,6 +91,7 @@ def receive(proc, height, stage):
 
 def replay(args, table, capture=None):
     full = getattr(args, "full_receipts", False)
+    execution_only = getattr(args, "full_execution_only", False)
     observations = []
     path = args.oracle / "fixtures"
     seed = read_archive(path, "execution")
@@ -119,6 +120,8 @@ def replay(args, table, capture=None):
     init = dict(classes=classes, reads=reads, workers=args.workers, rounds=args.rounds,
                 chained=args.chained_os)
     if args.pair:
+        if execution_only:
+            init["execution_only"] = True
         if full:
             init["full_receipts"] = True
         init["rust_workers"] = args.rust_workers
@@ -167,6 +170,7 @@ def replay(args, table, capture=None):
                 proc.stdin.flush()
                 output = receive(proc, n, "execution")
                 counts = compare(n, data, output, tree)
+                check(output.get("execution_only", False) is execution_only, "wrong receipt profile")
                 total.update(counts)
                 if full:
                     from full_receipts import validate
@@ -224,7 +228,7 @@ def replay(args, table, capture=None):
                     native_times.append(output["c_ns"])
                 retries += output["retries"]
             proc.stdin.close()
-            if full:
+            if full or execution_only:
                 check(not proc.stdout.read(), "unexpected executor output")
             check(proc.wait() == 0, "executor failed")
         finally:
@@ -248,6 +252,10 @@ def replay(args, table, capture=None):
                 [[block["samples"][r] for block in observations] for r in range(args.rounds)])
             if args.capture_dir:
                 report["publication_untimed"] = True
+        elif execution_only:
+            report["full_execution_only"] = True
+            report["full_blocks_ns"] = dict(c=native_times, rust=times)
+            report["full_execution_speedup"] = median(report["rust_ns"]) / median(samples)
         elif args.capture_dir:
             # Retention, comparisons, verification, fsync and readback are
             # outside the paired clocks. Never score this as a benchmark.
@@ -275,14 +283,20 @@ def main():
     p.add_argument("--rounds", type=int, default=1)
     p.add_argument("--chained-os", action="store_true")
     p.add_argument("--pair", action="store_true", help="use window_rust and check both engines each round")
-    p.add_argument("--full-receipts", action="store_true",
+    profiles = p.add_mutually_exclusive_group()
+    profiles.add_argument("--full-execution-only", action="store_true",
+                          help="time full records and finalization without witness retention or encoding")
+    profiles.add_argument("--full-receipts", action="store_true",
                    help="time native records, hydrated witness, retention and PVEXCAP1 encoding on both arms")
     p.add_argument("--check-migration", action="store_true",
                    help="also compare a separate V1 fee-token parent on the first block")
     args = p.parse_args()
-    if args.full_receipts and (not args.pair or args.workers != args.rust_workers or
-                               (args.workers > 1 and not args.audit_reads)):
-        p.error("--full-receipts needs --pair and matched workers, plus --audit-reads if parallel")
+    if args.full_execution_only and args.capture_dir:
+        p.error("--full-execution-only excludes capture")
+    if (args.full_receipts or args.full_execution_only) and (
+            not args.pair or args.workers != args.rust_workers or
+            (args.workers > 1 and not args.audit_reads)):
+        p.error("full receipts need --pair and matched workers, plus --audit-reads if parallel")
     if args.record_input and not args.capture_dir:
         p.error("--record-input requires --capture-dir")
     if args.capture_dir and (not args.pair or args.rounds != 1 or

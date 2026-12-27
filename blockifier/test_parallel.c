@@ -326,7 +326,7 @@ static void detail(void *ctx, size_t index, const BfFrame *frames, size_t count,
         const BfFrame *f = frames+i;
         CHECK(f->nsys == CVM_SYS_COUNT);
         SAVE(f->count); WORDS(f->args,f->count); SAVE(f->initial_gas);
-        SAVE(f->via); SAVE(f->own); SAVE(f->undone);
+        SAVE(f->via); SAVE(f->own); SAVE(f->undone); SAVE(f->panicked);
         append(t,f->sys,sizeof f->sys);
     }
     SAVE(n);

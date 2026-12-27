@@ -6,6 +6,10 @@ with the original Python state verifier and the execution, modern and
 openings archives. Use [the genesis driver](../failure.md#genesis-replay)
 for Cairo 0 blocks 0–99. Neither window samples the intervening upgrades.
 
+For matched native execution records and independently encoded producer
+captures use the [full-receipt comparison](full_receipts.md). The default
+commands below preserve the compact benchmark.
+
 ## Reproducing the modern comparison
 
 From the cairo-vm-c root, set `ORACLE` to the directory containing

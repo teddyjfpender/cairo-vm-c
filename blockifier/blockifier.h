@@ -171,7 +171,7 @@ typedef struct {
     BfVmUsage own;
     size_t nsys;
     CvmUsage sys[35]; /* ABI v2 modern and legacy selectors */
-    int undone;
+    int undone, panicked;
 } BfFrame;
 typedef void (*BfFullSink)(void *, size_t, const BfFrame *, size_t,
                            const CvmAccess *, size_t);

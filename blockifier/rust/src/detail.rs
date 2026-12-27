@@ -15,6 +15,7 @@ pub struct Frame {
     pub via: u64,
     pub own: Resources,
     pub undone: bool,
+    pub panicked: bool,
     pub legacy: bool,
     pub syscalls: Vec<Syscall>,
 }
@@ -26,6 +27,8 @@ pub struct Syscall {
     pub items: usize,
 }
 
+/// VM-local outcome. A transaction postcheck can still undo a successful
+/// call. Never use this log in place of the finalized candidate diff.
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
 pub struct Access {
@@ -48,6 +51,7 @@ pub(super) struct RawFrame {
     nsys: usize,
     sys: [[usize; 2]; 35],
     undone: i32,
+    panicked: i32,
 }
 
 const _: () = {
@@ -106,6 +110,7 @@ pub(super) unsafe extern "C" fn receive(
                     via: f.via,
                     own: f.own,
                     undone: f.undone != 0,
+                    panicked: f.panicked != 0,
                     legacy: f.nsys == 35,
                     syscalls,
                 });

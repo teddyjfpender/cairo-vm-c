@@ -291,6 +291,7 @@ static BfStatus copy_detail(BfExecutor *e, const CvmReceipt *out, size_t base)
         d->initial_gas = c->gas_given;
         d->via = c->parent == CVM_NO_CALL ? 0 : c->via;
         d->undone = c->undone;
+        d->panicked = c->status == CVM_PANICKED;
         d->own.steps = c->own.steps;
         d->own.holes = c->own.holes;
         d->own.blake = c->own.blakes;

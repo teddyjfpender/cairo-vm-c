@@ -79,6 +79,7 @@ fn syscalls(f: &bf::Frame) -> SyscallUsageMap {
 
 fn frame(c: &bf::Call, f: &bf::Frame, vc: &VersionedConstants) -> CallInfo {
     use BuiltinName::*;
+    assert_eq!(c.failed, f.panicked, "non-panic VM stop outside the full profile");
     let usage = syscalls(f);
     let mut local = ExtendedExecutionResources::default();
     let vm = &mut local.vm_resources;

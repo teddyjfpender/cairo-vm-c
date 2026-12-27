@@ -38,7 +38,8 @@ def check_window(row, fork, width):
     require(row["migration_checked"] is (width == 1) and
             ("additional_rust_reads" in row) == (width > 1), "missing read or migration check")
     require("captures" not in row and "capture_verification_only" not in row and
-            "full_receipts" not in row and "capture_summary" not in row, "capture run")
+            "full_receipts" not in row and "full_execution_only" not in row and
+            "capture_summary" not in row, "non-compact run")
     for key in ("candidate_ns", "rust_ns"):
         require(len(row[key]) == 1 and type(row[key][0]) is int and row[key][0] > 0,
                 "expected one fresh traversal")
