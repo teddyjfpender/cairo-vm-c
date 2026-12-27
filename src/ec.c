@@ -412,12 +412,20 @@ static int sparse(const Felt *m, int steps)
 
     ones = 0;
     for (i = 0; i < 4; ++i) {
-#ifdef __GNUC__
+#if defined(__GNUC__) && (defined(__POPCNT__) || (defined(__aarch64__) && defined(__ARM_NEON)))
         ones += __builtin_popcountl(m->limb[i]);
 #else
         Word w;
 
-        for (w = m->limb[i]; w; w &= w-1) ++ones;
+        /* Sum adjacent bits in pairs, nibbles and bytes. Each byte
+         * holds at most eight. The high byte of the product sums them
+         * all without carries. Avoid a compiler runtime call on CPUs
+         * without a population count instruction. */
+        w = m->limb[i];
+        w -= (w >> 1) & 0x5555555555555555UL;
+        w = (w & 0x3333333333333333UL) + ((w >> 2) & 0x3333333333333333UL);
+        w = (w + (w >> 4)) & 0x0f0f0f0f0f0f0f0fUL;
+        ones += (int)((w * 0x0101010101010101UL) >> 56);
 #endif
     }
     return 5*ones < steps;
