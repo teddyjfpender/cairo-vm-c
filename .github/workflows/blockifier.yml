@@ -5,6 +5,15 @@ name: blockifier
 on:
   push:
     branches: ["blockifier/**"]
+  pull_request:
+    paths:
+      - blockifier/**
+      - src/**
+      - include/**
+      - bindings/rust/**
+      - examples/revert_text.*
+      - Makefile
+      - .github/workflows/blockifier.yml
 permissions:
   contents: read
 concurrency:
@@ -14,6 +23,13 @@ defaults:
   run:
     working-directory: blockifier
 jobs:
+  proofs:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - run: make -C .. proof-tools TOOLS="lean cbmc"
+      - run: make proofs
   # Strict C89, the public headers only, all tests and the signed run. Then mistakes
   # are planted, and the tests have to find each.
   c:
