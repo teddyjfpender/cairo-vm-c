@@ -18,7 +18,7 @@ TESTS = $(addprefix build/test-,state tx fee crypto bouncer execute invalid call
 LIBS = build/libblockifier.a build/cvm/lib/libcvm.a $(CRYPTO_LIBS)
 # For the scripts that compile a driver.
 TOOLS = CC="$(CC)" CFLAGS="$(CFLAGS)" CRYPTO_CFLAGS="$(CRYPTO_CFLAGS)" CRYPTO_LIBS="$(CRYPTO_LIBS)"
-.PHONY: all clean check sanitize compare mutations FORCE
+.PHONY: all clean check results sanitize compare mutations FORCE
 all: build/libblockifier.a build/libblockifier.so
 
 # Install cairo-vm-c next to the objects. Copy only what changed, so that nothing
@@ -47,10 +47,12 @@ build/test-calls build/test-parallel: build/test-%: test_%.c read_class.c read_c
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARN) $< read_class.c $(LIBS) -o $@
 build/test-threads: test_threads.c parallel.c test_parallel.c read_class.c read_class.h build/play.class build/account.class build/libblockifier.a
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARN) -DBF_TEST_THREADS test_threads.c test_parallel.c read_class.c $(LIBS) -o $@
-build/legacy_cases.h: legacy/compile.py legacy/hints.json legacy/constants.json $(wildcard legacy/fixtures/*.json) | build/cvm/.installed
-	$(PYTHON) legacy/compile.py > $@.tmp && mv $@.tmp $@
-build/test-legacy: legacy/test_legacy.c build/legacy_cases.h build/libblockifier.a
-	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARN) -Ibuild -I$(CVM)/examples $< $(LIBS) -o $@
+# The VM's own test of Cairo 0, on classes that legacy/compile.py here has read.
+LEGACY = $(CVM)/tests/legacy
+build/legacy_cases.h: legacy/compile.py legacy/hints.json legacy/constants.json $(wildcard $(LEGACY)/fixtures/*.json) | build/cvm/.installed
+	$(PYTHON) legacy/compile.py $(LEGACY)/fixtures > $@.tmp && mv $@.tmp $@
+build/test-legacy: $(LEGACY).c build/legacy_cases.h build/cvm/.installed
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARN) -Ibuild -I$(CVM)/examples $< $(CVM)/examples/revert_text.c build/cvm/lib/libcvm.a -o $@
 build/test-%: test_%.c build/libblockifier.a $(HDR)
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARN) $< $(LIBS) -o $@
 # The C half of the comparison in oracle/.
@@ -69,6 +71,14 @@ check: all $(TESTS)
 	@set -e; for t in $(TESTS); do echo "$$t"; ./$$t; done
 	$(TOOLS) $(PYTHON) signed/run.py --built
 	$(TOOLS) $(PYTHON) signed/run.py --built --history
+# The stored measurements again from their samples. The goals of the speed work are
+# no condition here: four.py also says which ones were missed.
+SPEED = oracle/results/speed
+results:
+	$(PYTHON) oracle/check_speed.py
+	$(PYTHON) oracle/four.py $(SPEED)/crossed.json --crossed || test $$? = 1
+	$(PYTHON) oracle/four.py $(SPEED)/confirmation.json --final-only || test $$? = 1
+	$(PYTHON) oracle/four.py $(SPEED)/dispatch.json --final-only --trials 1 || test $$? = 1
 # A separate Linux diagnostic. The ordinary binaries have no counters or
 # extra clock reads. The smoke test checks work and outputs, never time.
 PROFILE_WRAP = bf_cached_hash bf_invoke cvm_worker_call bf_session_run_capture \

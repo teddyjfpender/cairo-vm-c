@@ -9,6 +9,7 @@ import gzip
 import json
 from pathlib import Path
 import re
+import sys
 
 HERE = Path(__file__).resolve().parent
 PRIME = 2**251 + 17 * 2**192 + 1
@@ -165,7 +166,7 @@ def limbs(n):
     return [(n >> (64 * i)) % 2**64 for i in range(4)]
 
 
-def message_ranges(attributes, size, major):
+def message_ranges(attributes, size):
     if attributes is None:
         return []
     if not isinstance(attributes, list):
@@ -176,8 +177,6 @@ def message_ranges(attributes, size, major):
             raise ValueError("invalid Cairo 0 attribute")
         if attr["name"] != "error_message":
             continue
-        if major != 3:
-            raise ValueError("Cairo 0 error messages require VM ABI 3")
         start, end = attr.get("start_pc"), attr.get("end_pc")
         if type(start) is not int or type(end) is not int or not 0 <= start < end <= size:
             raise ValueError("invalid Cairo 0 error message range")
@@ -202,19 +201,15 @@ def compile_class(lib, engine, contract):
             dst.kind, dst.a, dst.b = k, Ref(fp, base), Ref(0, extra)
     compile_fn = lib.cvm_legacy_compile
     lib.cvm_abi_version.restype = Word
-    major = lib.cvm_abi_version() >> 16
-    types = [C.c_void_p, C.POINTER(Felt), Word, C.POINTER(Hint), Word, C.POINTER(Entry), Word]
-    extra = []
-    ranges = message_ranges(program.get("attributes"), len(words), major)
-    if major == 3:
-        extra = [(Message * len(ranges))(*(Message(*r) for r in ranges)), len(ranges)]
-        types += [C.POINTER(Message), C.c_size_t]
-    elif major != 2:
-        raise ValueError(f"unsupported cairo-vm-c ABI {major}")
-    compile_fn.argtypes = types + [C.POINTER(C.c_void_p), C.POINTER(Wrong)]
+    if lib.cvm_abi_version() >> 16 != 3:
+        raise ValueError(f"unsupported cairo-vm-c interface {lib.cvm_abi_version():#x}")
+    ranges = message_ranges(program.get("attributes"), len(words))
+    messages = (Message * len(ranges))(*(Message(*r) for r in ranges))
+    compile_fn.argtypes = [C.c_void_p, C.POINTER(Felt), Word, C.POINTER(Hint), Word, C.POINTER(Entry), Word,
+                           C.POINTER(Message), C.c_size_t, C.POINTER(C.c_void_p), C.POINTER(Wrong)]
     image, wrong = C.c_void_p(), Wrong()
-    if compile_fn(engine, code, len(code), ops, len(ops), table, len(table), *extra,
-                  C.byref(image), C.byref(wrong)):
+    if compile_fn(engine, code, len(code), ops, len(ops), table, len(table),
+                  messages, len(messages), C.byref(image), C.byref(wrong)):
         raise ValueError(f"Cairo 0 pc {wrong.pc}: {wrong.reason.decode()}")
     return image.value
 
@@ -292,5 +287,5 @@ def emit_divisions():
 
 if __name__ == "__main__":
     emit_divisions()
-    for fixture in sorted((HERE / "fixtures").glob("*.json")):
+    for fixture in sorted(Path(sys.argv[1]).glob("*.json")):
         emit_fixture(fixture)

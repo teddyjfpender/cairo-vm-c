@@ -1078,12 +1078,7 @@ mod tests {
                 {"name": "error_message", "start_pc": 1, "end_pc": 4, "value": "unused"},
                 {"name": "error_message", "start_pc": start, "end_pc": end, "value": "custom"}
             ]);
-            let compiled = legacy::compile_with_costs(&engine, &class);
-            if !cfg!(cvm_abi_3) {
-                assert!(compiled.unwrap_err().contains("ABI 3"));
-                continue;
-            }
-            let (image, _, _) = compiled.unwrap();
+            let (image, _, _) = legacy::compile_with_costs(&engine, &class).unwrap();
             let parent = Snapshot {
                 class: &image,
                 fail: false,

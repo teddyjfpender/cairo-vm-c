@@ -6,7 +6,6 @@
 #include <stdio.h>
 #include <string.h>
 #include "blockifier.h"
-#include "test_legacy.h"
 
 static const CvmWord code[] = {
     0x480680017fff8000UL, 0,       /* StorageWrite */
@@ -444,7 +443,7 @@ static void historical(CvmEngine *engine, BfBlock *block)
     Felt address, h;
     unsigned long version;
     install(engine,&reg,0,0);
-    assert(!compile_fixture(engine,NULL,0,NULL,0,NULL,0,&reg.legacy,NULL));
+    assert(!cvm_legacy_compile(engine,NULL,0,NULL,0,NULL,0,NULL,0,&reg.legacy,NULL));
     assert(cvm_class_legacy(reg.legacy) && !cvm_class_legacy(reg.owned));
     bf_limits(&l);
     for (version = 0; version < 2; ++version) {

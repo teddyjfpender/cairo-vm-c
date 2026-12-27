@@ -99,8 +99,8 @@ class Library:
         lib.cvm_abi_version.argtypes = []
         lib.cvm_abi_version.restype = Word
         self.abi = lib.cvm_abi_version()
-        if self.abi >> 16 not in (2, 3):
-            raise RuntimeError(f"unsupported cairo-vm-c ABI {self.abi:#x}")
+        if self.abi >> 16 != 3:
+            raise RuntimeError(f"unsupported cairo-vm-c interface {self.abi:#x}")
         lib.cvm_hint_info.restype = c.POINTER(Info)
         lib.cvm_hint_info.argtypes = [Word]
         lib.cvm_hint_refused.restype = c.c_char_p
@@ -119,7 +119,7 @@ class Library:
     def __enter__(self):
         error = self.lib.cvm_engine_create(self.abi, 1, self.engine)
         if error:
-            raise RuntimeError(f"cvm_engine_create failed (ABI {self.abi:#x}, error {error})")
+            raise RuntimeError(f"cvm_engine_create failed (interface {self.abi:#x}, error {error})")
         return self
 
     def __exit__(self, *_):

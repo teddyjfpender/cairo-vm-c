@@ -216,8 +216,8 @@ fn entry_offset(v: &Value) -> Result<u64, String> {
 
 /// Compile a Cairo 0 class, returning its class-hash resources and zero migration
 /// resources. Use a decoded program object, including all class attributes,
-/// and set `Resolved::sierra` to false. ABI 2 cannot track custom error messages.
-/// ABI 3 marks affected reverts as missing text for the native host to handle.
+/// and set `Resolved::sierra` to false. A revert at a place with an error message
+/// of the class has no text here, and the host must get it from another executor.
 pub fn compile_with_costs<'a>(
     engine: &'a Engine,
     class: &Value,
@@ -233,24 +233,18 @@ pub fn compile_with_costs<'a>(
         .map(felt)
         .collect::<Result<Vec<_>, _>>()?;
     // Silently dropping these ranges can change the text of a revert.
-    #[cfg(cvm_abi_3)]
     let mut messages = Vec::new();
     if !p["attributes"].is_null() {
         for attr in p["attributes"].as_array().ok_or("invalid attributes")? {
             if attr["name"].as_str().ok_or("invalid attribute name")? != "error_message" {
                 continue;
             }
-            #[cfg(not(cvm_abi_3))]
-            return Err("Cairo 0 error messages require VM ABI 3".into());
-            #[cfg(cvm_abi_3)]
-            {
-                let start = natural(&attr["start_pc"])? as usize;
-                let end = natural(&attr["end_pc"])? as usize;
-                if start >= end || end > words.len() {
-                    return Err("invalid error message range".into());
-                }
-                messages.push(raw::CvmLegacyMessage { start, end });
+            let start = natural(&attr["start_pc"])? as usize;
+            let end = natural(&attr["end_pc"])? as usize;
+            if start >= end || end > words.len() {
+                return Err("invalid error message range".into());
             }
+            messages.push(raw::CvmLegacyMessage { start, end });
         }
     }
     let ops = hints(p)?;
@@ -294,13 +288,7 @@ pub fn compile_with_costs<'a>(
         }
     }
     let image = engine
-        .compile_legacy(
-            &words,
-            &ops,
-            &entries,
-            #[cfg(cvm_abi_3)]
-            &messages,
-        )
+        .compile_legacy(&words, &ops, &entries, &messages)
         .map_err(|e| e.to_string())?;
     // CompiledClassV0::estimate_casm_hash_computation_resources.
     let hashed = (2 * entries.len() + list.len() + words.len() + 1) as u64;
@@ -357,15 +345,7 @@ mod tests {
                 ops[0].refs[desc.len() - 2] = raw::CvmExpr::default();
                 let words = [felt(&class["program"]["data"][0]).unwrap()];
                 assert!(
-                    engine
-                        .compile_legacy(
-                            &words,
-                            &ops,
-                            &[],
-                            #[cfg(cvm_abi_3)]
-                            &[]
-                        )
-                        .is_err(),
+                    engine.compile_legacy(&words, &ops, &[], &[]).is_err(),
                     "{desc:?}"
                 );
                 class["program"]["hints"]["0"][0]["flow_tracking_data"]["reference_ids"][name] =
@@ -379,7 +359,8 @@ mod tests {
     fn malformed_message_ranges_are_refused() {
         let engine = Engine::new().unwrap();
         let mut class: Value =
-            serde_json::from_str(include_str!("../../legacy/fixtures/account.json")).unwrap();
+            serde_json::from_str(include_str!("../../../tests/legacy/fixtures/account.json"))
+                .unwrap();
         for attributes in [
             json!({}),
             json!([{}]),
@@ -399,10 +380,10 @@ mod tests {
     fn real_classes_and_refusals() {
         let engine = Engine::new().unwrap();
         for data in [
-            include_str!("../../legacy/fixtures/account.json"),
-            include_str!("../../legacy/fixtures/test.json"),
-            include_str!("../../legacy/fixtures/token.json"),
-            include_str!("../../legacy/fixtures/security.json"),
+            include_str!("../../../tests/legacy/fixtures/account.json"),
+            include_str!("../../../tests/legacy/fixtures/test.json"),
+            include_str!("../../../tests/legacy/fixtures/token.json"),
+            include_str!("../../../tests/legacy/fixtures/security.json"),
         ] {
             let mut class: Value = serde_json::from_str(data).unwrap();
             let (image, hash, migration) = compile_with_costs(&engine, &class).unwrap();
@@ -413,7 +394,8 @@ mod tests {
             assert!(compile_with_costs(&engine, &class).is_err());
         }
         let mut token: Value =
-            serde_json::from_str(include_str!("../../legacy/fixtures/token.json")).unwrap();
+            serde_json::from_str(include_str!("../../../tests/legacy/fixtures/token.json"))
+                .unwrap();
         token["program"]["identifiers"]["starkware.cairo.common.uint256.SHIFT"]["value"] = json!(1);
         assert!(compile_with_costs(&engine, &token).is_err());
     }
