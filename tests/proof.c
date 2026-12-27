@@ -363,7 +363,7 @@ static void complete(void)
         assert(cvm_size(v,2) == (given == 2 ? 9u : (size_t)given+7));
         assert(!cvm_complete(v,2,&stop) && stop.seg == 2 && stop.off == 12);
         assert(cvm_size(v,2) == 12);
-        for (i = 0; i < 12; ++i) assert(is(v,2,i,i%6 < 3 ? zero : out+i%6-3));
+        for (i = 0; i < 12; ++i) assert(is(v,2,i,i%6 < 3 ? zero : out+(i%6-3)));
         assert(!cvm_complete(v,2,&stop) && stop.off == 12);
     }
     cvm_reset(v);
