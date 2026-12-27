@@ -3,6 +3,12 @@
 #include "internal.h"
 #include "blake.h"
 
+#if defined(CVM_USE_SIMD) && defined(__AVX2__)
+#include <immintrin.h>
+#define PACKED_WORDS
+typedef CvmWord Limbs __attribute__((vector_size(32)));
+#endif
+
 static CvmError word(const CvmValue *x, unsigned *out)
 {
     if (!x->kind) return CVM_MISSING;
@@ -12,6 +18,9 @@ static CvmError word(const CvmValue *x, unsigned *out)
     return CVM_OK;
 }
 
+#ifdef PACKED_WORDS
+__attribute__((noinline))
+#endif
 static CvmError load(const Cvm *vm, CvmAddr a, unsigned *out, unsigned n)
 {
     unsigned i;
@@ -30,19 +39,49 @@ static CvmError load(const Cvm *vm, CvmAddr a, unsigned *out, unsigned n)
 
 /* Validate and pack a contiguous span once. If a non-felt follows an
  * oversized word, the earlier word still decides the error. For unusual
- * segments or short spans, load interleaves address and value checks. */
+ * segments or short spans, load interleaves address and value checks.
+ * Leave that slow path out of line to unroll both fixed-size packs. */
+#ifdef PACKED_WORDS
+__attribute__((always_inline)) __inline__
+#endif
 static CvmError gather(const Cvm *v, const CvmValue *p, unsigned *out, unsigned n)
 {
     const CvmValue *cell;
     const Segment *s;
-    CvmWord bad;
     size_t i;
+#ifdef PACKED_WORDS
+    Limbs any, x0, x1, x2, x3;
+#else
+    CvmWord bad;
+#endif
 
     if (p->kind != CVM_PTR) return CVM_OPERAND;
     if (!p->as.p.seg || (size_t)p->as.p.seg >= v->count) return load(v,p->as.p,out,n);
     s = v->segments + p->as.p.seg;
     if (p->as.p.off > s->used || s->used - p->as.p.off < n) return load(v,p->as.p,out,n);
     cell = s->data + p->as.p.off;
+#ifdef PACKED_WORDS
+    /* n is 8 or 16. Inspect the tags before the union. OR all four
+     * limbs at once and extract just the low word from each felt.
+     * A tag mismatch uses load to resolve the first error in order. */
+    memset(&any,0,sizeof any);
+    for (i = 0; i < n; i += 4) {
+        if (cell[i].kind != CVM_FELT || cell[i+1].kind != CVM_FELT ||
+            cell[i+2].kind != CVM_FELT || cell[i+3].kind != CVM_FELT)
+            return load(v,p->as.p,out,n);
+        memcpy(&x0,&cell[i].as.f,sizeof x0);
+        memcpy(&x1,&cell[i+1].as.f,sizeof x1);
+        memcpy(&x2,&cell[i+2].as.f,sizeof x2);
+        memcpy(&x3,&cell[i+3].as.f,sizeof x3);
+        any |= x0 | x1 | x2 | x3;
+        out[i] = (unsigned)x0[0];
+        out[i+1] = (unsigned)x1[0];
+        out[i+2] = (unsigned)x2[0];
+        out[i+3] = (unsigned)x3[0];
+    }
+    return _mm256_testz_si256((__m256i)any,_mm256_set_epi64x(-1,-1,-1,~(long)UINT_MAX))
+        ? CVM_OK : CVM_OPERAND;
+#else
     bad = 0;
     for (i = 0; i < n; ++i) {
         if (cell[i].kind != CVM_FELT)
@@ -52,6 +91,7 @@ static CvmError gather(const Cvm *v, const CvmValue *p, unsigned *out, unsigned 
         out[i] = (unsigned)cell[i].as.f.limb[0];
     }
     return bad ? CVM_OPERAND : CVM_OK;
+#endif
 }
 
 /* The words of a digest are all canonical felts. On an ordinary
@@ -93,12 +133,21 @@ static CvmError proposed(const Cvm *vm, CvmAddr a, const unsigned h[8])
 static void write_words(CvmValue *cell, const unsigned h[8])
 {
     int i;
+#ifdef PACKED_WORDS
+    Limbs v = {0};
 
+    for (i = 0; i < 8; ++i) {
+        v[0] = h[i];
+        cell[i].kind = CVM_FELT;
+        memcpy(&cell[i].as.f,&v,sizeof v);
+    }
+#else
     for (i = 0; i < 8; ++i) {
         cell[i].kind = CVM_FELT;
         cell[i].as.f.limb[0] = h[i];
         cell[i].as.f.limb[1] = cell[i].as.f.limb[2] = cell[i].as.f.limb[3] = 0;
     }
+#endif
 }
 
 /* Read the three stack operands by reference. Decoding ensures that a
