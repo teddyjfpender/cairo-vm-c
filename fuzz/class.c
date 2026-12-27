@@ -99,6 +99,7 @@ static Outcome execute(CvmWorker *worker, const CvmRequest *request, Host *host)
     Outcome o;
     const CvmReceipt *r;
     const CvmCall *c;
+    const CvmRefused *refused;
     size_t i, j;
     host->digest = 0;
     cvm_worker_call(worker,request,&o.receipt);
@@ -111,10 +112,24 @@ static Outcome execute(CvmWorker *worker, const CvmRequest *request, Host *host)
         add(&host->digest,c->gas_used);
         add(&host->digest,c->own.steps);
         add(&host->digest,c->own.holes);
+        add(&host->digest,c->pc);
+        PROMISE(c->frame_count <= CVM_FRAMES,"the list of open functions has a limit");
+        for (j = 0; j < c->frame_count; ++j) {
+            PROMISE(c->frames[j] < host->p->words,"a call instruction lies in the code");
+            add(&host->digest,c->frames[j]);
+        }
         add_felts(&host->digest,c->result,c->result_count);
         for (j = 0; j < c->own.builtin_count; ++j) add(&host->digest,c->own.builtins[j]);
         for (j = 0; j < c->own.syscall_count; ++j) add(&host->digest,c->own.syscalls[j].count);
     }
+    refused = &r->failure.refused;
+    add(&host->digest,refused->kind);
+    add(&host->digest,refused->via);
+    add_felts(&host->digest,&refused->contract,1);
+    add_felts(&host->digest,&refused->class_hash,1);
+    add_felts(&host->digest,&refused->selector,1);
+    add(&host->digest,r->failure.cell);
+    add_felts(&host->digest,&r->failure.value,1);
     add_felts(&host->digest,r->result,r->result_count);
     for (i = 0; i < r->access_count; ++i) {
         add(&host->digest,r->accesses[i].kind);

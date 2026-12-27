@@ -55,6 +55,7 @@ struct CvmWorker {
     const CvmCallbacks *host;
     CvmStatus status;           /* CVM_RETURNED until something stops it */
     CvmFailure failure;
+    CvmWord frames[CVM_DEPTHS][CVM_FRAMES];     /* of the calls open at a stop */
     CvmWord gas_left;           /* basis for the revert fee */
     CvmWord spent, spent_by_steps;
     CvmWord drawn;              /* random points handed out */
@@ -146,6 +147,8 @@ void cvm_info_write(CvmValue *cells, long seg, const CvmBlockInfo *block,
 /* ---- state.c ---- */
 /* Stop the whole request. The first reason wins. Always returns an error. */
 CvmError cvm_stop(CvmWorker *w, CvmReason why, CvmError error);
+/* The same because t cannot start. */
+CvmError cvm_refuse(CvmWorker *w, const Target *t, CvmReason why);
 void cvm_state_clear(CvmWorker *w);
 Mark cvm_state_mark(const CvmWorker *w);
 void cvm_state_close(CvmWorker *w, int failed, Mark m, size_t first_access);
@@ -158,8 +161,10 @@ CvmError cvm_set_class(CvmWorker *w, size_t call, CvmWord kind, const Felt *cont
 CvmError cvm_block_hash(CvmWorker *w, size_t call, CvmWord number, Felt *hash);
 CvmError cvm_log_access(CvmWorker *w, size_t call, CvmWord kind, const Felt *contract,
                         const Felt *key, const Felt *value);
-/* Code of a class. Not declared ends the request. */
-CvmError cvm_code_of(CvmWorker *w, const Felt *hash, const CvmCode **code);
+/* Code of a class. Not declared ends the request. call: what wanted to run it,
+ * or NULL. */
+CvmError cvm_code_of(CvmWorker *w, const Felt *hash, const Target *call,
+                     const CvmCode **code);
 /* Room for n more felts, or NULL after stopping the request. */
 Felt *cvm_words(CvmWorker *w, size_t n);
 CvmError cvm_add_event(CvmWorker *w, size_t call, const Felt *keys, size_t key_count,

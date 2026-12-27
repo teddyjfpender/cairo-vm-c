@@ -201,6 +201,21 @@ static void library(void)
     close_world(&w);
 }
 
+/* Does the failure name this call as the one that did not start? */
+static int wanted(const World *w, CvmWord kind, CvmWord via, CvmWord contract,
+                  CvmWord class_hash, Felt selector)
+{
+    const CvmRefused *x;
+    x = &w->r.failure.refused;
+    return x->kind == kind && x->via == via && same(&x->contract,num(contract)) &&
+        same(&x->class_hash,num(class_hash)) && same(&x->selector,selector);
+}
+
+static int nothing_wanted(const World *w)
+{
+    return wanted(w,0,0,0,0,num(0));
+}
+
 /* A call into each of the ways not to run. */
 static void refused(void)
 {
@@ -238,13 +253,17 @@ static void refused(void)
     assert(w.r.failure.call == 0 && w.r.failure.depth == 1 &&
            same(&w.r.failure.syscall,text("CallContract")) && same(&w.r.failure.contract,num(1)));
     assert(w.r.failure.gas_left == w.call.gas-ENTRY-CALL);
+    assert(wanted(&w,CVM_EXTERNAL,CVM_SYS_CALL_CONTRACT,9,0,num(1)));
+    assert(same(&w.r.failure.value,num(0)));
     run(&w,0,num(3));
     assert(is(&w,CVM_ENDED,CVM_WHY_NO_CLASS));
+    assert(wanted(&w,CVM_EXTERNAL,CVM_SYS_LIBRARY_CALL,1,105,num(1)));
+    assert(same(&w.r.failure.value,num(105)));
     /* Just enough for the caller, the syscall and the entry of the callee, then
      * one less, which fails in the callee, and one less than the syscall. */
     need = ENTRY+CALL+ENTRY;
     w.call.gas = need;
-    assert(run(&w,0,num(4)) == CVM_RETURNED && !w.r.gas_left);
+    assert(run(&w,0,num(4)) == CVM_RETURNED && !w.r.gas_left && nothing_wanted(&w));
     assert(w.r.result_count == 1 && same(w.r.result,num(5)));
     w.call.gas = need-1;
     assert(run(&w,0,num(4)) == CVM_RETURNED);
@@ -267,6 +286,7 @@ static void refused(void)
     assert(is(&w,CVM_ENDED,CVM_WHY_DEPTH));
     assert(w.r.calls == 50 && w.r.failure.depth == 50 && w.r.failure.call == 49);
     assert(cvm_call_at(w.worker,49)->status == CVM_ENDED && cvm_call_at(w.worker,0)->pc);
+    assert(wanted(&w,CVM_EXTERNAL,CVM_SYS_CALL_CONTRACT,1,100,num(FOREVER)));
     close_world(&w);
 }
 
@@ -281,6 +301,7 @@ static void deploys(void)
 {
     static Script s, child, bare, bad;
     World w;
+    CvmRules shallow;
     const CvmCall *c;
     size_t r;
     open_world(&w,NULL);
@@ -356,18 +377,34 @@ static void deploys(void)
            !cvm_call_at(w.worker,1)->own.steps);
     run(&w,0,num(4));
     assert(is(&w,CVM_ENDED,CVM_WHY_CONSTRUCTOR) && w.r.failure.call == 0);
+    assert(wanted(&w,CVM_CONSTRUCTOR,CVM_SYS_DEPLOY,201,102,num(0)));
     run(&w,0,num(5));
     assert(is(&w,CVM_ENDED,CVM_WHY_CONSTRUCTOR));
+    assert(nothing_wanted(&w) && w.r.calls == 2);
     assert(cvm_call_at(w.worker,1)->status == CVM_PANICKED &&
            cvm_call_at(w.worker,0)->status == CVM_ENDED && !w.r.accesses);
     run(&w,0,num(6));
     assert(is(&w,CVM_ENDED,CVM_WHY_ADDRESS_TAKEN));
+    assert(wanted(&w,CVM_CONSTRUCTOR,CVM_SYS_DEPLOY,201,102,num(0)));
     run(&w,0,num(7));
     assert(is(&w,CVM_ENDED,CVM_WHY_ADDRESS_TAKEN));
+    assert(wanted(&w,CVM_CONSTRUCTOR,CVM_SYS_DEPLOY,2,102,num(0)));
     run(&w,0,num(8));
     assert(is(&w,CVM_ENDED,CVM_WHY_NO_CLASS));
+    assert(wanted(&w,CVM_CONSTRUCTOR,CVM_SYS_DEPLOY,201,107,num(0)));
+    assert(same(&w.r.failure.value,num(107)));
+    /* A constructor that exists is named also if it is one call too deep. */
+    shallow = *w.call.rules;
+    shallow.max_depth = 1;
+    w.call.rules = &shallow;
+    run(&w,0,num(5));
+    assert(is(&w,CVM_ENDED,CVM_WHY_DEPTH) && w.r.failure.depth == 1);
+    assert(wanted(&w,CVM_CONSTRUCTOR,CVM_SYS_DEPLOY,201,103,
+        hex("0x28ffe4ff0f226a9107253e17a904099aa4f63a02a5621de0576e5aa71bc5194")));
+    ++shallow.max_depth;
     run(&w,0,num(9));
     assert(is(&w,CVM_ENDED,CVM_WHY_ARGUMENT));
+    assert(w.r.failure.cell == 6 && same(&w.r.failure.value,num(2)) && nothing_wanted(&w));
     w.call.mode = CVM_VALIDATE;
     run(&w,0,num(3));
     assert(is(&w,CVM_ENDED,CVM_WHY_VALIDATE));
@@ -377,6 +414,7 @@ static void deploys(void)
     assert(run(&w,3,num(0)) == CVM_PANICKED && w.r.gas_used == ENTRY);
     run(&w,2,num(0));
     assert(is(&w,CVM_ENDED,CVM_WHY_CONSTRUCTOR) && w.r.failure.call == CVM_NO_CALL);
+    assert(wanted(&w,CVM_CONSTRUCTOR,0,3,102,num(0)));
     w.call.count = 0;
     assert(run(&w,2,num(0)) == CVM_RETURNED && !w.r.gas_used && w.r.calls == 1);
     close_world(&w);
@@ -423,7 +461,68 @@ static void class_changes(void)
     assert(w.asked[1] == 1 && w.asked[2] == 1);
     run(&w,0,num(9));
     assert(is(&w,CVM_ENDED,CVM_WHY_NO_CLASS));
+    assert(nothing_wanted(&w) && same(&w.r.failure.value,num(107)));
     close_world(&w);
+}
+
+/* A failed call tells where each of its open Cairo functions was called. */
+static void frames(void)
+{
+    enum { MOST = CVM_FRAMES+3 };
+    static Script s;
+    World w;
+    CvmLimits limits;
+    const CvmCall *c;
+    size_t at[MOST+1][MOST], fails[MOST+1], i, n;
+    int way;
+    memset(&s,0,sizeof s);
+    for (n = 0; n <= MOST; ++n) {
+        entry(&s,CVM_EXTERNAL,num(100+n));
+        /* Each function begins right behind the call to it. The calls of two
+         * words are relative. Those of one word take the address from [ap-1]:
+         * three words behind the return address that the last call left there. */
+        for (i = 0; i < n; ++i) {
+            if (i & 1) {
+                op(&s,0x482680017fff8000UL);
+                op(&s,3);
+            }
+            at[n][i] = s.n;
+            op(&s,i & 1 ? 0x10907fff80018000UL : 0x1104800180018000UL);
+            if (!(i & 1)) op(&s,2);
+        }
+        push(&s,num(3));
+        fails[n] = s.n;
+        op(&s,0x400680017fff7fffUL);        /* assert [ap-1] = 4 */
+        op(&s,4);
+        leave(&s,0,ARGS,0,0);
+        entry(&s,CVM_EXTERNAL,num(200+n));
+        call(&s,"CallContract",1,100+n);
+        leave(&s,0,ARGS,0,0);
+    }
+    entry(&s,CVM_EXTERNAL,num(1));
+    leave(&s,1,ARGS,0,0);
+    memset(&limits,0,sizeof limits);
+    for (way = 0; way < 4; ++way) {
+        limits.flags = way & 1 ? CVM_WORKER_CHECKED : 0;
+        open_world(&w,&limits);
+        place(&w,0,&s);
+        w.metering[0] = way & 2 ? CVM_BY_STEPS : CVM_BY_GAS;
+        for (n = 0; n <= MOST; ++n) {
+            run(&w,0,num(200+n));
+            assert(is(&w,CVM_ENDED,CVM_WHY_VM) && w.r.failure.error == CVM_ASSERT);
+            assert(w.r.calls == 2 && w.r.failure.call == 1 && nothing_wanted(&w));
+            c = cvm_call_at(w.worker,1);
+            assert(c->pc == fails[n] && w.r.failure.pc == fails[n]);
+            assert(c->frame_count == (n < CVM_FRAMES ? n : CVM_FRAMES));
+            for (i = 0; i < c->frame_count; ++i) assert(c->frames[i] == at[n][n-1-i]);
+            c = cvm_call_at(w.worker,0);
+            assert(c->pc && !c->frame_count);
+        }
+        assert(run(&w,0,num(1)) == CVM_PANICKED);
+        c = cvm_call_at(w.worker,0);
+        assert(!c->pc && !c->frames && !c->frame_count);
+        close_world(&w);
+    }
 }
 
 /* Steps-metered classes take steps from one budget and cost no gas. */
@@ -691,9 +790,10 @@ int main(void)
     refused();
     deploys();
     class_changes();
+    frames();
     steps_metered();
     hosts();
     limits();
-    puts("nested calls, undo, deployment, metering, host answers and limits");
+    puts("nested calls, undo, deployment, open functions, metering, host answers and limits");
     return 0;
 }

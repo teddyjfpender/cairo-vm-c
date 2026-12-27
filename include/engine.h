@@ -12,8 +12,27 @@
 #include "builtin.h"
 #include "hints.h"
 
-/* Major version in the high half, minor in the low half. A new minor version
- * only adds fields at the end of a struct or values at the end of an enum. */
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+/* What is stable. The interface is this header, with felt.h, cvm_pedersen of
+ * curve.h, and the numbers and hint functions of builtin.h and hints.h. All that
+ * keeps its name, meaning and number. The rest may change at any time, also what
+ * cvm.h says about the memory of a CvmWitness. Compile the caller again for each
+ * version of the library.
+ *
+ * The high half of the version is the major number, the low half the minor one.
+ * A new minor version may add three things. A caller that sets its structs to
+ * zero and has a default for reasons and access kinds need not change for them:
+ * - a function, or a field at the end of a struct. Zero in the field is what
+ *   the library did before;
+ * - a value at the end of an enum: a syscall, builtin, reason or access kind. A
+ *   new reason belongs to one of the statuses below, a new kind of access is
+ *   never marked apply, and a syscall that your price table is too short for
+ *   has no price;
+ * - an answer where it said CVM_UNSUPPORTED before.
+ * Everything else, a new status above all, raises the major number. */
 #define CVM_ABI_VERSION 0x20000UL
 #define CVM_ENTRY_BUILTINS 12
 
@@ -37,7 +56,7 @@ typedef struct {
 /* The version of the linked library. */
 CvmWord cvm_abi_version(void);
 /* Pass CVM_ABI_VERSION: it tells the library which header you compiled with.
- * Another major version, or a newer minor one, gives CVM_EXTENSION. */
+ * Any other version than its own gives CVM_EXTENSION: compile again. */
 CvmError cvm_engine_create(CvmWord version, CvmWord flags, CvmEngine **out);
 void cvm_engine_destroy(CvmEngine *engine);
 /* What cvm_class_compile did not accept. The texts are constants. */
@@ -102,7 +121,7 @@ enum { CVM_ALLOWED = 1, CVM_FORBIDDEN = 2 };
  * 2^32-1. */
 typedef struct {
     const CvmPrice *syscalls;   /* indexed by CvmSys */
-    size_t syscall_count;       /* CVM_SYS_COUNT */
+    size_t syscall_count;       /* rows in your table: CVM_SYS_COUNT */
     CvmWord syscall_prepaid;    /* part of base already paid by compiled code */
     CvmWord entry;              /* charged when an entry point starts */
     CvmWord steps_call_gas;     /* gas counter a steps-metered call starts with */
@@ -377,13 +396,15 @@ typedef struct {
 } CvmSent;
 
 #define CVM_NO_CALL ((size_t)-1)
+#define CVM_FRAMES 20           /* as many as Starknet's error texts show */
 
 /* One contract call. Undone and failed calls have a record too. */
 typedef struct {
     size_t parent;              /* index, CVM_NO_CALL for the outermost */
     CvmWord depth;              /* 1 for the outermost */
     CvmWord kind;               /* CVM_EXTERNAL and so on */
-    CvmWord via;                /* CvmSys that made it, 0 for the outermost */
+    CvmWord via;                /* CvmSys that made it. Nothing made the
+                                 *   outermost, so read parent first */
     Felt caller, contract, class_hash, selector;
     const Felt *args;
     size_t count;
@@ -391,28 +412,59 @@ typedef struct {
     CvmWord gas_given, gas_used;
     CvmStatus status;           /* receipt.status if still open at a stop */
     int undone;                 /* this call or an enclosing one failed */
-    CvmWord pc;                 /* where an open call stands, otherwise 0 */
+    /* Of a call that was open at a stop, otherwise zero: the instruction where
+     * it stands, and the call instructions of its open Cairo functions, the
+     * innermost first. frame_count is at most CVM_FRAMES: beyond that, the
+     * outermost are missing. All are offsets in the code. */
+    CvmWord pc;
+    const CvmWord *frames;
+    size_t frame_count;
     const Felt *result;         /* returned words, or its own failure words */
     size_t result_count;
     CvmResources own;           /* without the calls it made */
 } CvmCall;
 
-/* Where a call that has no result stopped. Zero after CVM_RETURNED
- * and CVM_PANICKED. */
+/* A call that never started, so that it has no record. */
+typedef struct {
+    CvmWord kind;               /* CVM_EXTERNAL and so on. Zero: there is none */
+    CvmWord via;                /* CvmSys that wanted it */
+    Felt contract, class_hash;  /* zero where nothing is deployed */
+    Felt selector;              /* zero for a constructor that was not found */
+} CvmRefused;
+
+/* Why and where a request without a result stopped. After CVM_RETURNED and
+ * CVM_PANICKED all of it is zero. To follow the open calls outwards, start at
+ * cvm_call_at(worker, call) and take parent. */
 typedef struct {
     CvmReason reason;
     CvmError error;             /* for CVM_WHY_VM, WHY_HINT and WHY_LIMIT */
-    const char *field;          /* what to correct, if one field or callback is
-                                 *   at fault: "rules.max_events", or NULL */
+    const char *field;          /* the field or callback that the reason is
+                                 *   about: "rules.max_events", or NULL */
     size_t call;                /* the innermost open call, or CVM_NO_CALL */
-    CvmWord depth, pc;
-    Felt class_hash, contract;
+    CvmWord depth, pc;          /* the same as in its record, */
+    Felt class_hash, contract;  /*   and zero without one */
     Felt syscall;               /* its selector, zero if outside a syscall */
     CvmWord gas_left;           /* last gas counter seen, for the revert fee */
     CvmWord steps;              /* taken by steps-metered calls */
+    /* The call that was wanted, for CVM_WHY_DEPTH, NO_CONTRACT, NO_CLASS and
+     * ADDRESS_TAKEN, and for CONSTRUCTOR if the class has none. There is none
+     * for a constructor that ran and failed: that one has a record, the last
+     * with call as its parent. ReplaceClass wants no call either. */
+    CvmRefused refused;
+    /* For CVM_WHY_ARGUMENT: which cell of the syscall's request, where 0 is the
+     * selector and 1 the gas, and the felt that is wrong. The cell of a wrong
+     * element is the one where its span starts. value is zero if the cell is
+     * empty or has a pointer.
+     * For CVM_WHY_EVENT: value is the number of keys, data felts or events that
+     * is over the limit in field.
+     * For CVM_WHY_NO_CLASS: value is the class hash. */
+    CvmWord cell;
+    Felt value;
 } CvmFailure;
 
-/* Lent by the worker until its next call or its destruction. */
+/* Lent by the worker until its next call or its destruction. After
+ * CVM_RETURNED and CVM_PANICKED everything but failure is set, after the other
+ * statuses only status, failure and calls. */
 typedef struct {
     CvmStatus status;
     CvmFailure failure;
@@ -469,4 +521,7 @@ CvmStatus cvm_worker_call(CvmWorker *worker, const CvmRequest *request,
                           CvmReceipt *receipt);
 /* Record i of the last call, or NULL past the end. */
 const CvmCall *cvm_call_at(const CvmWorker *worker, size_t i);
+#ifdef __cplusplus
+}
+#endif
 #endif

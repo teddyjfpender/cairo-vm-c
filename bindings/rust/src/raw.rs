@@ -389,9 +389,18 @@ structs! {
         status: CvmStatus,
         undone: c_int,
         pc: u64,
+        frames: *const u64,
+        frame_count: usize,
         result: *const Felt,
         result_count: usize,
         own: CvmResources,
+    }
+    pub struct CvmRefused {
+        kind: u64,
+        via: u64,
+        contract: Felt,
+        class_hash: Felt,
+        selector: Felt,
     }
     pub struct CvmFailure {
         reason: CvmReason,
@@ -405,6 +414,9 @@ structs! {
         syscall: Felt,
         gas_left: u64,
         steps: u64,
+        refused: CvmRefused,
+        cell: u64,
+        value: Felt,
     }
     pub struct CvmReceipt {
         status: CvmStatus,
@@ -450,7 +462,7 @@ may_be_zero! {
     // Zero is the default or "none" for every field.
     CvmLimits, CvmCallbacks,
     // Filled by the library.
-    CvmClassError, CvmUsage, CvmResources, CvmFailure, CvmReceipt,
+    CvmClassError, CvmUsage, CvmResources, CvmRefused, CvmFailure, CvmReceipt,
 }
 
 must_be_filled! {
@@ -473,6 +485,7 @@ constants! {
     CVM_WORKER_TRACE: u64 = 1,
     CVM_WORKER_CHECKED: u64 = 2,
     CVM_NO_CALL: usize = usize::MAX,
+    CVM_FRAMES: usize = 20,
     CVM_NO_HINT: CvmHintKind = 9,
     CVM_EMPTY: c_int = 0,
     CVM_FELT: c_int = 1,

@@ -19,8 +19,7 @@ CvmError cvm_engine_create(CvmWord version, CvmWord flags, CvmEngine **out)
     CvmEngine *e;
     if (!out) return CVM_OPERAND;
     *out = NULL;
-    if (version >> 16 != CVM_ABI_VERSION >> 16 || version > CVM_ABI_VERSION ||
-        (flags & ~CVM_ENGINE_TABLES) ||
+    if (version != CVM_ABI_VERSION || (flags & ~CVM_ENGINE_TABLES) ||
         sizeof(size_t) != 8 || sizeof(int) != 4 || sizeof(CvmError) != 4 ||
         sizeof(CvmBuiltin) != 4 || sizeof(CvmHintKind) != 4 ||
         sizeof(CvmExprKind) != 4) return CVM_EXTENSION;

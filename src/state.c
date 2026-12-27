@@ -27,6 +27,20 @@ CvmError cvm_blame(CvmWorker *w, const char *name, CvmReason why)
     return cvm_stop(w,why,CVM_HINT);
 }
 
+CvmError cvm_refuse(CvmWorker *w, const Target *t, CvmReason why)
+{
+    CvmRefused *r;
+    if (w->status == CVM_RETURNED) {
+        r = &w->failure.refused;
+        r->kind = t->kind;
+        r->via = t->via;
+        r->contract = t->contract;
+        r->class_hash = t->class_hash;
+        r->selector = t->selector;
+    }
+    return cvm_stop(w,why,CVM_HINT);
+}
+
 void cvm_unanswered(Felt *x) { memset(x,0xff,sizeof *x); }
 
 CvmError cvm_answer(CvmWorker *w, const char *name, int code, int none)
@@ -198,7 +212,8 @@ CvmError cvm_block_hash(CvmWorker *w, size_t call, CvmWord number, Felt *hash)
     return cvm_log_access(w,call,CVM_ACCESS_BLOCK_HASH,NULL,&key,hash);
 }
 
-CvmError cvm_code_of(CvmWorker *w, const Felt *hash, const CvmCode **code)
+CvmError cvm_code_of(CvmWorker *w, const Felt *hash, const Target *call,
+                     const CvmCode **code)
 {
     KnownClass *k;
     size_t i;
@@ -219,7 +234,11 @@ CvmError cvm_code_of(CvmWorker *w, const Felt *hash, const CvmCode **code)
             return cvm_blame(w,"host.class_code",CVM_WHY_HOST_FAIL);
         ++w->class_count;
     }
-    if (!k->found) return cvm_stop(w,CVM_WHY_NO_CLASS,CVM_HINT);
+    if (!k->found) {
+        if (w->status == CVM_RETURNED) w->failure.value = *hash;
+        return call ? cvm_refuse(w,call,CVM_WHY_NO_CLASS) :
+            cvm_stop(w,CVM_WHY_NO_CLASS,CVM_HINT);
+    }
     *code = &k->code;
     return CVM_OK;
 }

@@ -67,8 +67,15 @@ void cvm_syscall_names(Felt names[CVM_SYS_COUNT])
 
 int cvm_syscall_items(size_t sys) { return strpbrk(table[sys].layout,"Sk") != NULL; }
 
-static CvmError malformed(Frame *f)
+/* The request is wrong in this cell. x is the value at fault, if there is one. */
+static CvmError malformed(Frame *f, size_t cell, const CvmValue *x)
 {
+    CvmFailure *failure;
+    if (f->w->status == CVM_RETURNED) {
+        failure = &f->w->failure;
+        failure->cell = cell;
+        if (x && x->kind == CVM_FELT) failure->value = x->as.f;
+    }
     return cvm_stop(f->w,CVM_WHY_ARGUMENT,CVM_OPERAND);
 }
 
@@ -166,22 +173,23 @@ static int cells(Frame *f, const CvmValue *x, const CvmValue **data, size_t *n)
     return 1;
 }
 
-/* Exactly n numbers below 2^bits from a pointer on. */
-static int numbers(Frame *f, const CvmValue *x, CvmWord *out, size_t n, int bits)
+/* Exactly n numbers below 2^bits from the pointer in argument i on. */
+static CvmError numbers(Frame *f, const Request *r, size_t i, CvmWord *out, size_t n, int bits)
 {
     const CvmValue *data;
     CvmValue ends[2];
     size_t got;
-    if (x->kind != CVM_PTR || x->as.p.off > ULONG_MAX-n) return 0;
-    ends[0] = ends[1] = *x;
+    ends[0] = ends[1] = r->x[i];
+    if (ends[0].kind != CVM_PTR || ends[0].as.p.off > ULONG_MAX-n)
+        return malformed(f,i+2,ends);
     ends[1].as.p.off += n;
-    if (!cells(f,ends,&data,&got)) return 0;
+    if (!cells(f,ends,&data,&got)) return malformed(f,i+2,NULL);
     for (; n--; ++data, ++out) {
         if (data->kind != CVM_FELT || !FITS_WORD(data->as.f) ||
-            (bits < 64 && data->as.f.limb[0] >> bits)) return 0;
+            (bits < 64 && data->as.f.limb[0] >> bits)) return malformed(f,i+2,data);
         *out = data->as.f.limb[0];
     }
-    return 1;
+    return CVM_OK;
 }
 
 /* Check the packet against its layout. Copy the spans. */
@@ -190,28 +198,30 @@ static CvmError parse(Frame *f, const char *layout, Request *r)
     const CvmValue *x, *data;
     const Felt *v;
     Felt *copy;
-    size_t i, n;
+    size_t i, n, at;
     int spans, good;
     data = NULL;
     spans = 0;
     for (x = r->x; *layout; ++layout, ++x) {
+        at = (size_t)(x-r->x)+2;
         if (*layout == 'p') {
-            if (x->kind != CVM_PTR) return malformed(f);
+            if (x->kind != CVM_PTR) return malformed(f,at,x);
             continue;
         }
         if (*layout == 'k') {
-            if (x[0].kind != CVM_PTR || x[1].kind != CVM_PTR) return malformed(f);
+            if (x[0].kind != CVM_PTR) return malformed(f,at,x);
+            if (x[1].kind != CVM_PTR) return malformed(f,at+1,x+1);
             ++x;
             continue;
         }
         if (*layout == 's' || *layout == 'S') {
             /* Two equal felts are how Starknet writes an empty span. */
             if (x[0].kind == CVM_FELT && cvm_equal(x,x+1)) n = 0;
-            else if (!cells(f,x,&data,&n)) return malformed(f);
+            else if (!cells(f,x,&data,&n)) return malformed(f,at,x);
             copy = cvm_words(f->w,n);
             if (!copy) return CVM_LIMIT;
             for (i = 0; i < n; ++i) {
-                if (data[i].kind != CVM_FELT) return malformed(f);
+                if (data[i].kind != CVM_FELT) return malformed(f,at,data+i);
                 copy[i] = data[i].as.f;
             }
             r->data[spans] = copy;
@@ -219,7 +229,7 @@ static CvmError parse(Frame *f, const char *layout, Request *r)
             ++x;
             continue;
         }
-        if (x->kind != CVM_FELT) return malformed(f);
+        if (x->kind != CVM_FELT) return malformed(f,at,x);
         v = &x->as.f;
         switch (*layout) {
         case 'a': good = !(v->limb[3] >> 59); break;
@@ -229,7 +239,7 @@ static CvmError parse(Frame *f, const char *layout, Request *r)
         case 'h': good = !(v->limb[3] | v->limb[2]); break;
         default: good = 1;
         }
-        if (!good) return malformed(f);
+        if (!good) return malformed(f,at,x);
     }
     return CVM_OK;
 }
@@ -241,6 +251,16 @@ static int validating(const Frame *f)
     return f->w->request->mode == CVM_VALIDATE;
 }
 
+/* A call that this syscall wants. */
+static Target target(const Frame *f, CvmWord kind)
+{
+    Target t;
+    memset(&t,0,sizeof t);
+    t.kind = kind;
+    t.via = (CvmWord)f->sys;
+    return t;
+}
+
 /* Run t with all gas that is left and hand its result to the caller. */
 static CvmError nested(Frame *f, Target *t, Answer *a)
 {
@@ -249,7 +269,6 @@ static CvmError nested(Frame *f, Target *t, Answer *a)
     size_t i = 0;
     TRY(cvm_count_steps(f));
     t->gas = a->gas;
-    t->via = (CvmWord)f->sys;
     err = cvm_invoke(f->w,f,t,&i);
     if (err) return err;
     c = f->w->calls+i;
@@ -265,8 +284,7 @@ static CvmError call_contract(Frame *f, const Request *r, Answer *a)
     const CvmCall *c;
     Target t;
     c = f->w->calls+f->call;
-    memset(&t,0,sizeof t);
-    t.kind = CVM_EXTERNAL;
+    t = target(f,CVM_EXTERNAL);
     t.caller = c->contract;
     t.contract = r->x[0].as.f;
     t.selector = r->x[1].as.f;
@@ -277,7 +295,7 @@ static CvmError call_contract(Frame *f, const Request *r, Answer *a)
         return cvm_stop(f->w,CVM_WHY_VALIDATE,CVM_HINT);
     if (f->w->request->rules->call_execute == CVM_FORBIDDEN &&
         cvm_same(&t.selector,&execute)) return fail(f,a,"Invalid argument");
-    if (cvm_zero(&t.class_hash)) return cvm_stop(f->w,CVM_WHY_NO_CONTRACT,CVM_HINT);
+    if (cvm_zero(&t.class_hash)) return cvm_refuse(f->w,&t,CVM_WHY_NO_CONTRACT);
     return nested(f,&t,a);
 }
 
@@ -286,8 +304,7 @@ static CvmError library_call(Frame *f, const Request *r, Answer *a)
     const CvmCall *c;
     Target t;
     c = f->w->calls+f->call;
-    memset(&t,0,sizeof t);
-    t.kind = CVM_EXTERNAL;
+    t = target(f,CVM_EXTERNAL);
     t.caller = c->caller;
     t.contract = c->contract;
     t.class_hash = r->x[0].as.f;
@@ -310,8 +327,7 @@ static CvmError deploy(Frame *f, const Request *r, Answer *a)
     if (validating(f) && w->request->rules->validate_deploy == CVM_FORBIDDEN)
         return cvm_stop(w,CVM_WHY_VALIDATE,CVM_HINT);
     memset(&d,0,sizeof d);
-    memset(&t,0,sizeof t);
-    t.kind = CVM_CONSTRUCTOR;
+    t = target(f,CVM_CONSTRUCTOR);
     t.caller = w->calls[f->call].contract;
     if (!r->x[4].as.f.limb[0]) d.deployer = t.caller;
     d.class_hash = t.class_hash = r->x[0].as.f;
@@ -326,8 +342,8 @@ static CvmError deploy(Frame *f, const Request *r, Answer *a)
     if (cvm_zero(&t.contract) || t.contract.limb[3] >> 59)
         return cvm_blame(w,"host.deploy_address",CVM_WHY_HOST_FAIL);
     TRY(cvm_class_at(w,&t.contract,&old));
-    if (!cvm_zero(&old)) return cvm_stop(w,CVM_WHY_ADDRESS_TAKEN,CVM_HINT);
-    TRY(cvm_code_of(w,&t.class_hash,&code));
+    if (!cvm_zero(&old)) return cvm_refuse(w,&t,CVM_WHY_ADDRESS_TAKEN);
+    TRY(cvm_code_of(w,&t.class_hash,&t,&code));
     TRY(cvm_set_class(w,f->call,CVM_ACCESS_DEPLOY,&t.contract,&t.class_hash));
     add_felt(a,&t.contract);
     return nested(f,&t,a);
@@ -346,7 +362,6 @@ static CvmError meta_tx(Frame *f, const Request *r, Answer *a)
     if (!cvm_same(&r->x[1].as.f,&execute)) return fail(f,a,"Invalid argument");
     if (!host || !host->meta_tx) return cvm_blame(w,"host.meta_tx",CVM_WHY_NO_CALLBACK);
     memset(&m,0,sizeof m);
-    memset(&t,0,sizeof t);
     memset(&info,0,sizeof info);
     m.contract = r->x[0].as.f;
     m.selector = r->x[1].as.f;
@@ -364,14 +379,14 @@ static CvmError meta_tx(Frame *f, const Request *r, Answer *a)
     TRY(cvm_answer(w,"host.meta_tx",host->meta_tx(host->context,&m,&info),0));
     if (cvm_tx_fault(&info) || info.version.limb[0])
         return cvm_blame(w,"host.meta_tx",CVM_WHY_HOST_FAIL);
-    t.kind = CVM_EXTERNAL;
+    t = target(f,CVM_EXTERNAL);
     t.contract = m.contract;
     t.selector = m.selector;
     t.args = m.args;
     t.count = m.count;
     t.tx = &info;
     TRY(cvm_class_at(w,&t.contract,&t.class_hash));
-    if (cvm_zero(&t.class_hash)) return cvm_stop(w,CVM_WHY_NO_CONTRACT,CVM_HINT);
+    if (cvm_zero(&t.class_hash)) return cvm_refuse(w,&t,CVM_WHY_NO_CONTRACT);
     return nested(f,&t,a);
 }
 
@@ -451,9 +466,10 @@ static CvmError keccak(Frame *f, const Request *r, CvmWord item, CvmUsage *usage
     CvmWord lanes[25];
     CvmPrice price;
     size_t i, n, rounds;
-    if (!cells(f,r->x,&data,&n)) return malformed(f);
+    if (!cells(f,r->x,&data,&n)) return malformed(f,2,NULL);
     for (i = 0; i < n; ++i)
-        if (data[i].kind != CVM_FELT || !FITS_WORD(data[i].as.f)) return malformed(f);
+        if (data[i].kind != CVM_FELT || !FITS_WORD(data[i].as.f))
+            return malformed(f,2,data+i);
     if (n%RATE) return fail(f,a,"Invalid input length");
     rounds = n/RATE;
     price.base = 0;
@@ -479,7 +495,8 @@ static CvmError sha(Frame *f, const Request *r, int wide, Answer *a)
     CvmValue x;
     int i, bits;
     bits = wide ? 64 : 32;
-    if (!numbers(f,r->x+1,block,16,bits) || !numbers(f,r->x,state,8,bits)) return malformed(f);
+    TRY(numbers(f,r,1,block,16,bits));
+    TRY(numbers(f,r,0,state,8,bits));
     if (wide) cvm_sha512_block(state,block);
     else cvm_sha256_block(state,block);
     if (!f->sha[wide]) TRY(segment(f,8,f->sha+wide));
@@ -566,7 +583,7 @@ static CvmError secp(Frame *f, const Request *r, Answer *a)
             return fail(f,a,"Invalid argument");
     } else {
         p = find_point(f,r->x,q.curve);
-        if (!p) return malformed(f);
+        if (!p) return malformed(f,2,NULL);
         q.a = *p;
         if (op == CVM_SYS_SECP256K1_GET_XY) {
             add_half(a,p->x.limb[0],p->x.limb[1]);
@@ -578,7 +595,7 @@ static CvmError secp(Frame *f, const Request *r, Answer *a)
         if (op == CVM_SYS_SECP256K1_ADD) {
             q.op = CVM_SECP_ADD;
             p = find_point(f,r->x+1,q.curve);
-            if (!p) return malformed(f);
+            if (!p) return malformed(f,3,NULL);
             q.b = *p;
         } else {
             q.op = CVM_SECP_MUL;
@@ -605,12 +622,21 @@ static CvmError secp(Frame *f, const Request *r, Answer *a)
 
 /* ---- Dispatch ---------------------------------------------------------- */
 
+/* Is n over this limit of the rules? Then the transaction ends. */
+static CvmError within(CvmWorker *w, size_t n, CvmWord most, const char *rule)
+{
+    if (n <= most) return CVM_OK;
+    if (w->status == CVM_RETURNED) w->failure.value.limb[0] = n;
+    return cvm_blame(w,rule,CVM_WHY_EVENT);
+}
+
 static CvmError emit(Frame *f, const Request *r)
 {
     const CvmRules *rules;
     rules = f->w->request->rules;
-    if (f->w->emitted >= rules->max_events || r->count[0] > rules->max_event_keys ||
-        r->count[1] > rules->max_event_data) return cvm_stop(f->w,CVM_WHY_EVENT,CVM_LIMIT);
+    TRY(within(f->w,f->w->emitted+1,rules->max_events,"rules.max_events"));
+    TRY(within(f->w,r->count[0],rules->max_event_keys,"rules.max_event_keys"));
+    TRY(within(f->w,r->count[1],rules->max_event_data,"rules.max_event_data"));
     return cvm_add_event(f->w,f->call,r->data[0],r->count[0],r->data[1],r->count[1]);
 }
 
@@ -637,7 +663,7 @@ static CvmError act(Frame *f, const Request *r, CvmWord item, CvmUsage *usage, A
     case CVM_SYS_DEPLOY: return deploy(f,r,a);
     case CVM_SYS_META_TX_V0: return meta_tx(f,r,a);
     case CVM_SYS_REPLACE_CLASS:
-        TRY(cvm_code_of(w,x,&code));
+        TRY(cvm_code_of(w,x,NULL,&code));
         return cvm_set_class(w,f->call,CVM_ACCESS_REPLACE,&w->calls[f->call].contract,x);
     case CVM_SYS_GET_CLASS_HASH_AT:
         if (validating(f)) return cvm_stop(w,CVM_WHY_VALIDATE,CVM_HINT);
@@ -647,7 +673,7 @@ static CvmError act(Frame *f, const Request *r, CvmWord item, CvmUsage *usage, A
     case CVM_SYS_GET_BLOCK_HASH: return block_hash(f,x->limb[0],a);
     case CVM_SYS_SEND_MESSAGE_TO_L1:
         if (w->request->rules->any_l1_address == CVM_FORBIDDEN &&
-            (x->limb[3] || x->limb[2] >> 32)) return malformed(f);
+            (x->limb[3] || x->limb[2] >> 32)) return malformed(f,2,r->x);
         return cvm_add_message(w,f->call,x,r->data[0],r->count[0]);
     case CVM_SYS_KECCAK: return keccak(f,r,item,usage,a);
     case CVM_SYS_SHA256_PROCESS_BLOCK: return sha(f,r,0,a);
@@ -710,11 +736,11 @@ CvmError cvm_answer_syscall(void *frame, Cvm *v, CvmAddr at)
     f = frame;
     w = f->w;
     rules = w->request->rules;
-    if (!SAME(at,f->system)) return malformed(f);
+    if (!SAME(at,f->system)) return malformed(f,0,NULL);
     s = v->segments+at.seg;
-    if (at.off >= s->used) return malformed(f);
+    if (at.off >= s->used) return malformed(f,0,NULL);
     x = s->data+at.off;
-    if (x->kind != CVM_FELT) return malformed(f);
+    if (x->kind != CVM_FELT) return malformed(f,0,NULL);
     f->sys = select_syscall(w->engine,&x->as.f);
     if (f->sys < 0 || rules->syscalls[f->sys].base == CVM_NO_PRICE) {
         if (w->status == CVM_RETURNED) w->failure.syscall = x->as.f;
@@ -727,8 +753,10 @@ CvmError cvm_answer_syscall(void *frame, Cvm *v, CvmAddr at)
     p = table[f->sys].layout;
     width = 2;
     for (; *p; ++p) width += *p == 's' || *p == 'S' || *p == 'k' ? 2 : 1;
-    if (s->used-at.off < width || x[1].kind != CVM_FELT || !FITS_WORD(x[1].as.f))
-        return malformed(f);
+    items = s->used-at.off;
+    if (items < 2) return malformed(f,1,NULL);
+    if (x[1].kind != CVM_FELT || !FITS_WORD(x[1].as.f)) return malformed(f,1,x+1);
+    if (items < width) return malformed(f,items,NULL);
     r.x = x+2;
     words = w->word_count;
     TRY(parse(f,table[f->sys].layout,&r));

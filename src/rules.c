@@ -6,9 +6,10 @@
 #include <string.h>
 #include "info.h"
 
-/* A newer minor version adds fields. Callers with an older header do not have
- * them, so check here what they get: an answer or a refusal, never a zero. */
-ENSURE(every_known_header_has_all_fields,CVM_ABI_VERSION == 0x20000UL);
+/* A new minor version adds fields, and callers that do not know them leave them
+ * zero. Then that must mean what the library did before, also for a price table
+ * without the new syscalls. Check it here before changing this number. */
+ENSURE(callers_need_not_know_what_is_new,CVM_ABI_VERSION == 0x20000UL);
 
 #define NARROW 0xffffffffUL     /* keeps the gas sums of gas.h in range */
 #define ANY (~0UL)
