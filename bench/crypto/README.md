@@ -1,5 +1,12 @@
 # Stark curve and hash experiments
 
+**[Round two on the updated host](round2/README.md)** has the current results,
+regressions and reproduction commands. The rest of this page records the first
+round at [3083bae](https://github.com/teddyjfpender/cairo-vm-c/commit/3083bae9604820985fba8875b3506196662e803e).
+Run its commands from that checkout.
+
+## First round
+
 This is an exploratory comparison against [5db2d55](https://github.com/teddyjfpender/cairo-vm-c/commit/5db2d5579dc9936d88df6a20d764d1b29047d967)
 from #12, the host interface that supplies both SHA syscalls. The last change
 to the measured library is [d1bc989](https://github.com/teddyjfpender/cairo-vm-c/commit/d1bc989666fe17e8e398ef8a33e283d21896d418).
