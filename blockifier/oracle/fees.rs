@@ -9,7 +9,7 @@ use blockifier::{
     fee::resources::{
         ComputationResources, StarknetResources, StateResources, TransactionResources,
     },
-    state::cached_state::StateChangesCount,
+    state::cached_state::{StateChangesCount, StateChangesCountForFee},
 };
 use cairo_vm::types::builtin_name::BuiltinName;
 use starknet_api::{
@@ -98,13 +98,18 @@ fn main() {
         if messages > 0 {
             summary.l2_to_l1_payload_lengths[0] = payload_words;
         }
-        let counts = StateChangesCount {
+        let state_changes_count = StateChangesCount {
             n_modified_contracts: read(),
             n_storage_updates: read(),
             n_class_hash_updates: read(),
             n_compiled_class_hash_updates: read(),
         };
-        let state = StateResources::new_for_testing(counts, read());
+        let state = StateResources {
+            state_changes_for_fee: StateChangesCountForFee {
+                state_changes_count,
+                n_allocated_keys: read(),
+            },
+        };
         let da = state.da_gas_vector(blob);
         let starknet_resources = StarknetResources::new(
             calldata,
