@@ -64,7 +64,7 @@ def scripts(requests):
         stack, tree, number = [], [], 0
         for op in ops:
             if op['what'] in ('begin', 'enter'):
-                entry = {'class': op['a'], 'selector': len(classes[op['a']]), 'ops': []}
+                entry = {'class': op['a'], 'selector': len(classes[op['a']])+1, 'ops': []}
                 if op['what'] == 'begin':
                     tops.append((op['a'], entry['selector'], op['b']))
                 else:

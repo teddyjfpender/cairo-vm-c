@@ -35,6 +35,7 @@ static int class_code(void *context, const Felt *hash, CvmCode *code)
     if (i >= CLASSES) return CVM_HOST_NONE;
     printf("ask %lu\n",i);
     code->image = image[i];
+    code->metering = CVM_BY_GAS;
     return CVM_HOST_OK;
 }
 
@@ -79,7 +80,7 @@ static int read_source(Source *s)
     for (i = 0; i < s->count; ++i) {
         CHECK(scanf("%lu",&s->entries[i].pc) == 1);
         s->entries[i].kind = CVM_EXTERNAL;
-        s->entries[i].selector = num(i);
+        s->entries[i].selector = num(i+1);
         s->entries[i].count = 3;
         s->entries[i].builtins[0] = CVM_PEDERSEN;
         s->entries[i].builtins[1] = CVM_RANGE128;
@@ -147,7 +148,7 @@ int main(void)
             for (i = 0; i < 2; ++i)
                 CHECK(!cvm_class_compile(engine[i],source[k].words,source[k].n,source[k].hints,
                                          source[k].hint_count,source[k].entries,source[k].count,
-                                         image[i]+k));
+                                         image[i]+k,NULL));
         }
         for (way = 0; way < WAYS; ++way) {
             printf("way %lu\n",(CvmWord)way);
@@ -159,6 +160,8 @@ int main(void)
                 call.rules = &starknet_0_14_4;
                 call.host = &host;
                 call.code.image = image[way == LARGE][requests[i][0]];
+                call.code.metering = CVM_BY_GAS;
+                call.mode = CVM_EXECUTE;
                 call.kind = CVM_EXTERNAL;
                 call.selector = num(requests[i][1]);
                 call.contract = num(1);
