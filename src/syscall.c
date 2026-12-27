@@ -168,12 +168,31 @@ static int numbers(const Frame *f, const CvmValue *x, CvmWord *out, size_t n, in
     ends[0] = ends[1] = *x;
     ends[1].as.p.off += n;
     if (!cells(f,ends,&data,&got)) return 0;
+#if defined(CVM_USE_SIMD) && defined(__AVX2__)
+    {
+        /* Only inspect a union payload after its felt tag is known.
+         * OR preserves every out-of-range bit for SHA-256 (32-bit)
+         * and SHA-512 (64-bit), the only two callers.
+         * On failure only the private SHA scratch buffer was touched. */
+        typedef CvmWord Limbs __attribute__((vector_size(32)));
+        Limbs all = {0}, word;
+        size_t i;
+        for (i = 0; i < n; ++i) {
+            if (data[i].kind != CVM_FELT) return 0;
+            memcpy(&word,data[i].as.f.limb,sizeof word);
+            all |= word;
+            out[i] = word[0];
+        }
+        return !(all[1] | all[2] | all[3]) && (bits == 64 || !(all[0] >> 32));
+    }
+#else
     for (; n--; ++data, ++out) {
         if (data->kind != CVM_FELT || !FITS_WORD(data->as.f) ||
             (bits < 64 && data->as.f.limb[0] >> bits)) return 0;
         *out = data->as.f.limb[0];
     }
     return 1;
+#endif
 }
 
 /* Check the packet against its layout. Copy the spans. */
