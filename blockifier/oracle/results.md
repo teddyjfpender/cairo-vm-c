@@ -8,7 +8,7 @@ executors on an in-memory parent. A node replacement decision also needs
 real block replay and the downstream commitment and OS checks.
 
 These are historical results from before the move to interface 2. See
-[the current paired benchmark](window.md#timings-against-serial-rust) for the signed rerun,
+[the current paired benchmark](window.md#measurements-after-worker-reuse-and-vm-changes) for the signed rerun,
 mainnet windows, node integration and remaining limits.
 
 ## What was measured

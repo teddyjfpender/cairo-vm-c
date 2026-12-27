@@ -56,6 +56,12 @@ def frames():
         verify(label, {fn: count}, frame_args(fn, *flags, "--unwinding-assertions"))
         reach(label, goals, frame_args(fn, *flags))
 
+    # The failure paths of lookup include library allocation properties.
+    # Keep these checked even though the occupied-key path needs no allocation.
+    verify("publish a validated seed", {"publish_seed": 3, "malloc": 2, "calloc": 2},
+           frame_args("publish_seed", "--unwinding-assertions"))
+    reach("stale, matching and changed parent values", 3, frame_args("publish_seed"))
+
     source = (ROOT / "blockifier/state.c").read_text()
     old = "if (end != i) s->undo[end] = *u;"
     if source.count(old) != 1:
@@ -69,6 +75,18 @@ def frames():
     if code != 10 or failures != {"journal.assertion.4"}:
         raise SystemExit(f"Expected lost promoted undo, got {failures}, CBMC exit {code}")
     print("Detected dropped copy on undo promotion", flush=True)
+    old = "dst->touched = 1;"
+    if source.count(old) != 1:
+        raise SystemExit("Refresh seeded witness negative control")
+    with TemporaryDirectory() as temp:
+        (Path(temp) / "state.c").write_text(source.replace(old, "if (!id) dst->touched = 1;"))
+        code, rows = run("dropped seed", frame_args(
+            "publish_seed", "-I", temp, "--unwinding-assertions"))
+    failures = {p["property"] for r in rows for p in r.get("result", [])
+                if p["status"] != "SUCCESS"}
+    if code != 10 or failures != {"publish_seed.assertion.2"}:
+        raise SystemExit(f"Expected omitted witness, got {failures}, CBMC exit {code}")
+    print("Detected missing seeded read on publication", flush=True)
 
 
 def main():

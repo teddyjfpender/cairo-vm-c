@@ -121,3 +121,44 @@ void parent_frame(void)
 #endif
 #endif
 }
+
+/* A read followed by rollback has no surviving writes. Seeding is not
+ * itself a read. The ordered publisher must still promote this touch. */
+void publish_seed(void)
+{
+    BfState parent = {0}, local = {0};
+    Cell seed = {0}, read = {0};
+    size_t buckets[32] = {0};
+    Felt before = any_value(), current = any_value();
+    int valid, ok;
+    seed.address.limb[0] = 7;
+    seed.key.limb[3] = 24;
+    seed.initial = before;
+    seed.value = current;
+    read = seed;
+    read.initial = any_value();
+    read.value = read.initial;
+    read.touched = 1;
+    local.cells = &read;
+    local.used = 1;
+    parent.cells = &seed;
+    parent.used = 1;
+    parent.buckets = buckets;
+    parent.capacity = 32;
+    buckets[index_of(BF_STORAGE,&seed.address,&seed.key,31)] = 1;
+    valid = bf_overlay_current(&parent,&local);
+    __CPROVER_assert(!seed.touched && valid == same_word(current,read.initial),
+                     "validation cannot publish a speculative dependency");
+    if (valid) {
+        ok = bf_overlay_publish(&parent,&local);
+        __CPROVER_assert(ok && seed.touched && parent.used == 1 && !parent.length,
+                         "accepted read touches an existing leaf once");
+        __CPROVER_assert(same_word(seed.initial,before) && same_word(seed.value,current),
+                         "a reverted write leaves both parent values unchanged");
+    }
+#ifdef HINT_COVER
+    __CPROVER_cover(!valid && !seed.touched);
+    __CPROVER_cover(valid && seed.touched && same_word(before,current));
+    __CPROVER_cover(valid && seed.touched && !same_word(before,current));
+#endif
+}

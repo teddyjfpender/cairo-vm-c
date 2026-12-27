@@ -57,3 +57,16 @@ checks of constructed frames. They exclude allocation, insertion and
 general nesting. The harness checks nine reachable cases, including a
 second compaction after the first key cancels. Removing the promotion copy
 must specifically fail the fourth child assertion.
+
+## Publication of a seeded read
+
+The `publish_seed` harness starts with an occupied storage leaf in the
+parent, a private overlay holding a single observed value and no surviving
+local writes. The initial parent value, current value and speculative
+answer each range over four full limbs. Validation must agree with the
+current value and leave the seed untouched. Publication on the accepted
+path must set the dependency bit without altering either parent value,
+allocating another leaf or adding an undo. The three cover goals include
+a rejected stale answer and accepted answers with unchanged and changed
+parent values. A negative control restores the original omission for
+existing leaves and must violate the publication assertion.
