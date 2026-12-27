@@ -82,14 +82,27 @@ def one_of_each(seed):
             {**CALLS, "blake": OTHERS["blake"]}.items()]
 
 
-def write(folder, seed):
-    """The class and the calls. The class moves with the seed, so that no part of
-    the library can know it by its offsets."""
-    folder.mkdir(parents=True, exist_ok=True)
+def text(kinds, seed):
+    """Calls of these kinds, for the class that write() makes from the same seed."""
+    return cases.case_text(rows(kinds, seed), disguise(seed)[1])
+
+
+def disguise(seed):
+    """What can differ in a class without a change of its work: where the code begins, the
+    selectors, and how many entry points there are, in which order. So no part of the
+    library can know it by these."""
+    rng = Random(f"{seed}/class")
     contract = json.loads((cases.HERE / "contract.json").read_text())
-    (folder / "mix-class.txt").write_text(cases.class_text(contract, Random(f"{seed}/shift").randrange(1, 200)))
-    (folder / "mix.txt").write_text(cases.case_text(rows(CALLS, seed)))
-    (folder / "others.txt").write_text(cases.case_text(rows(OTHERS, seed)))
+    names = {int(e["selector"], 16): rng.randrange(1, 2**250) for e in contract["entry_points_by_type"]["EXTERNAL"]}
+    more = [rng.randrange(1, 2**250) for _ in range(rng.randrange(1, 10))]
+    return cases.class_text(contract, rng.randrange(1, 200), names, more), names
+
+
+def write(folder, seed):
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / "mix-class.txt").write_text(disguise(seed)[0])
+    (folder / "mix.txt").write_text(text(CALLS, seed))
+    (folder / "others.txt").write_text(text(OTHERS, seed))
 
 
 def cost(program, folder, file, name, rounds=1):

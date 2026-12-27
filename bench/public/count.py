@@ -29,9 +29,9 @@ HERE = Path(__file__).resolve().parent
 OUT = cases.ROOT / "build/bench"
 
 
-def refs(command, text, functions=None):
-    """All instructions of a process that reads this text. `functions`, a dict, gets
-    them by name of the function."""
+def counted(command, text, functions=None):
+    """All instructions of a process that reads this text, and what it printed.
+    `functions`, a dict, gets the instructions by name of the function."""
     with tempfile.NamedTemporaryFile("r") as out:
         # No options from the environment or from a .valgrindrc.
         run = subprocess.run(
@@ -47,7 +47,11 @@ def refs(command, text, functions=None):
                 name = line[3:].strip()
             elif line[0].isdigit():
                 functions[name] = functions.get(name, 0) + int(line.split()[1])
-    return int(found[1].replace(",", ""))
+    return int(found[1].replace(",", "")), run.stdout
+
+
+def refs(command, text, functions=None):
+    return counted(command, text, functions)[0]
 
 
 def count(command, commands=None, repeats=2):
