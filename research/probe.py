@@ -6,6 +6,7 @@ shortcut that only a whole call takes is met here, with curve tables and all cac
 Stage 5 counts what the dearest instructions cost for each unit of gas.
 """
 from collections import Counter
+from hashlib import sha256
 from pathlib import Path
 from random import Random
 import re
@@ -16,7 +17,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT / "bench/public"), str(ROOT / "formal/spec")]
 import cases  # noqa: E402
 import compare  # noqa: E402
-from compare import AP, FP, FROM_AP, FROM_FP, G, IMM, OP0, ORDER, P, add, encode, times  # noqa: E402
+from compare import AP, FP, FROM_AP, FROM_FP, G, IMM, OP0, ORDER, P, encode, look_alikes, times  # noqa: E402
 
 GAS, SYSTEM, ARGS = -6, -5, -4              # [fp + these]
 ASSERT, NEXT, PLUS, TIMES = 4, 2, 1, 2      # the opcode of assert, ap++, + and *
@@ -70,7 +71,7 @@ class Entry:
 
     def segment(self):
         """Push a pointer to new memory. Returns its place on the stack."""
-        self.hints.append(len(self.words))
+        self.hints.append((len(self.words), {"AllocSegment": {"dst": {"register": "AP", "offset": 0}}}))
         self.op(0x40780017fff7fff, 1, push=1)           # ap += 1
         return self.depth - 1
 
@@ -99,6 +100,49 @@ def pedersen(n):
         if i % 2:
             e.take("pedersen")
     return e.leave(e.port("pedersen"), 3*n)
+
+
+def poseidon(n):
+    e = Entry("poseidon", "poseidon")
+    for i in range(3*n):
+        e.load(ARGS, i)
+        e.give("poseidon")
+        if i % 3 == 2:
+            for _ in range(3):
+                e.take("poseidon")
+    return e.leave(e.port("poseidon"), 6*n)
+
+
+def gates(e, n):
+    """A chain of n additions beside a chain of n multiplications, modulo the first four
+    arguments: a+b, a+b+b ... and a*b, a*b*b ... for the next four and the last four."""
+    values, adds, muls = e.segment(), e.segment(), e.segment()
+    for i in range(8):
+        e.load(ARGS, 4 + i)
+        e.store(values, i)
+    for i in range(n):
+        for where, out in ((adds, 8 + 8*i), (muls, 12 + 8*i)):
+            for j, at in enumerate((out - 8 if i else 0, 4, out)):
+                e.push(at)
+                e.store(where, 3*i + j)
+    add, mul = e.port("add_mod"), e.port("mul_mod")
+    for i in range(4):
+        e.load(ARGS, i)
+        e.store(mul, i)
+    for base, i, x in ((mul, 4, values), (mul, 5, muls), (add, 5, adds)):
+        e.pointer(x, 0)
+        e.store(base, i)
+    # The hint fills in the rest: all other instances, and the values.
+    e.hints.append((len(e.words), {"EvalCircuit": {
+        "n_add_mods": {"Immediate": hex(n)}, "add_mod_builtin": {"Deref": {"register": "FP", "offset": add}},
+        "n_mul_mods": {"Immediate": hex(n)}, "mul_mod_builtin": {"Deref": {"register": "FP", "offset": mul}}}}))
+    e.used = {"add_mod": 7*n, "mul_mod": 7*n}
+    return values
+
+
+def circuit(n):
+    e = Entry("circuit", "add_mod", "mul_mod")
+    return e.leave(gates(e, n), 8 + 8*n)
 
 
 def ec_op():
@@ -255,7 +299,7 @@ def compressions(e, n):
         e.blake(base if not i else at - 2, base + 1, base + 2, 0)
 
 
-LINES = [pedersen(8), ec_op(), field(), *(blake(o, z) for o in (0, 1) for z in (0, 1))]
+LINES = [pedersen(8), poseidon(4), circuit(3), ec_op(), field(), *(blake(o, z) for o in (0, 1) for z in (0, 1))]
 # (what a step repeats, instances of it)
 DEAR = {
     "sum": (repeated("sums", 2000, sums), {}),
@@ -270,6 +314,7 @@ DEAR = {
     "range check": (repeated("ranges", 1000, ranges, "range_check"), {"range_check": 1000}),
     "EC_OP": (repeated("points", 12, points, "ec_op"), {"ec_op": 12}),
     "Blake2s": (repeated("compressions", 60, compressions), {"blake": 60}),
+    "gates of a circuit": (repeated("gates", 200, gates, "add_mod", "mul_mod"), {"add_mod": 200, "mul_mod": 200}),
 }
 
 
@@ -277,12 +322,11 @@ def class_text():
     words, entries, hints = [], [], []
     for e in [*LINES, *(e for e, _ in DEAR.values())]:
         entries.append((cases.selector(e.name), len(words), [cases.BUILTINS[x] for x in e.ports]))
-        hints += [len(words) + at for at in e.hints]
+        hints += [cases.casm.translate(len(words) + at, hint) for at, hint in e.hints]
         words += [x % P for x in e.words]
-    none = [0, 0, 0, 0, 0, 0]
     out = ["words", len(words), *map(hex, words), "hints", len(hints)]
-    for pc in hints:                                    # AllocSegment to [ap]
-        out += [pc, 0, *none * 6, *[0, 0] * 6]
+    for hint in hints:
+        out += cases.hint_text(hint)
     out += ["entries", len(entries)]
     for selector, pc, ports in entries:
         out += [hex(selector), pc, "builtins", len(ports), *ports]
@@ -308,12 +352,30 @@ def run_driver(program, folder, rows, command):
 # ---- Stage 3: the answers of whole calls ----------------------------------------------
 
 PAIRS = ["new pair", "pair seen before", "pair turned around", "left seen before", "right seen before", "zero",
-         "runs of bits", "near p"]
+         "runs of bits", "near p", "same number in the cache", "one bit of the left differs"]
 WALKS = ["new base", "generator", "base seen before", "scalar 0", "equal x at the first bit", "equal x in the middle",
          "equal x at the last bit", "opposite point", "one step beside a refusal", "point off the curve",
-         "base off the curve"]
+         "base off the curve", "x of the generator, other y", "x of a base seen before, other y",
+         "y of a base seen before, other x"]
+MODULI = ["all bits", "any number", "small", "power of two", "a prime of 254 bits", "largest operands"]
 OPERANDS = ["any numbers", "opposites", "divisor 0", "equal", "inverses"]
 BLOCKS = ["new output", "word above 32 bits", "count above 32 bits", "output in place", "other output"]
+
+
+def twin(a, b):
+    """Another pair with the number that src/cache.c gives to (a, b): change a in its third
+    word and mend it in b. Anyone who reads the code can do this, and random inputs never
+    meet it. If the formula there changes, change this. For any formula at all, `make
+    check-source-cache` proves that a remembered hash belongs to the whole pair."""
+    size, k = 2**64, 0
+
+    def turn(k):
+        return (k << 19 | k >> 45) % size
+    for i in range(2):
+        k = (turn(k ^ a >> 64*i & size-1) + (b >> 64*i & size-1)) * 0x9e3779b97f4a7c15 % size
+    x, y = a >> 128 & size-1, b >> 128 & size-1
+    z = (turn(k ^ x) + y - turn(k ^ x ^ 1)) % size
+    return a ^ 1 << 128, b + (z - y << 128)
 
 
 def pedersen_calls(rng, n):
@@ -323,10 +385,15 @@ def pedersen_calls(rng, n):
         pairs, kinds = [], []
         for kind in rng.sample(PAIRS, 8):
             a, b = rng.choice(old)
+            last = pairs[-1] if pairs else (a, b)
+            other = twin(*last)
+            if max(other) >= P:
+                kind = "new pair"
             x, y = compare.numbers(rng), compare.numbers(rng)
             pair = {"new pair": (x, y), "pair seen before": (a, b), "pair turned around": (b, a),
                     "left seen before": (a, x), "right seen before": (x, b), "zero": rng.choice([(0, x), (x, 0)]),
-                    "runs of bits": (compare.runs(rng), compare.runs(rng)), "near p": (P - 1 - rng.randrange(3), x)}[kind]
+                    "runs of bits": (compare.runs(rng), compare.runs(rng)), "near p": (P - 1 - rng.randrange(3), x), "same number in the cache": other,
+                    "one bit of the left differs": (last[0] % 2**251 ^ 1 << rng.randrange(251), last[1])}[kind]
             old[rng.randrange(2)] = pair
             pairs.append(pair)
             kinds.append(kind)
@@ -336,15 +403,68 @@ def pedersen_calls(rng, n):
         yield kinds, case("pedersen", [x for p in pairs for x in p], rng), [f"pedersen {a} {b}" for a, b in pairs], expect
 
 
+# Starknet documentation, Cryptography: the Hades permutation with a state of three, 8 full
+# rounds around 83 partial ones, x^3, and round keys from SHA-256 of "Hades0", "Hades1" ...
+KEYS = [int.from_bytes(sha256(f"Hades{i}".encode()).digest(), "big") % P for i in range(273)]
+
+
+def hades(state):
+    for i in range(91):
+        x, y, z = (s + k for s, k in zip(state, KEYS[3*i:3*i+3]))
+        if i < 4 or i >= 87:
+            x, y = x**3, y**3
+        z = z**3
+        state = (3*x + y + z) % P, (x - y + z) % P, (x + y - 2*z) % P
+    return state
+
+
+def poseidon_calls(rng, n):
+    for i in range(n):
+        states = [[compare.numbers(rng) for _ in range(3)] for _ in range(4)]
+
+        def expect(_, states=states):
+            return [0, 0, 0], [x for s in states for x in (*s, *hades(s))]
+        yield ["four states"], case("poseidon", [x for s in states for x in s], rng), [], expect
+
+
+def words96(x):
+    return [x >> 96*i & 2**96 - 1 for i in range(4)]
+
+
+def circuit_calls(rng, n):
+    """Three gates of each kind. The operands are below the modulus."""
+    for i in range(n):
+        kind = MODULI[i % len(MODULI)]
+        p = {"all bits": 2**384 - 1, "small": rng.randrange(2, 100), "power of two": 1 << rng.randrange(1, 384),
+             "a prime of 254 bits": 0x30644e72e131a029b85045b68181585d97816a916871ca8d3c208c16d87cfd47
+             }.get(kind) or rng.getrandbits(rng.randrange(97, 385)) | 2
+        a, b = (p-1, p-1) if kind == "largest operands" else (rng.randrange(p), rng.randrange(p))
+
+        def expect(_, p=p, a=a, b=b):
+            out, x, y = [a, b], a, a
+            for _ in range(3):
+                x, y = (x + b) % p, y * b % p
+                out += [x, y]
+            return [0, 0, 0], [w for x in out for w in words96(x)]
+        yield [kind], case("circuit", [w for x in (p, a, b) for w in words96(x)], rng), [], expect
+
+
 def scalar(rng):
     return rng.choice([rng.randrange(P), compare.runs(rng), compare.runs(rng), 2**251 - 1, rng.getrandbits(40) + 2, P - 1])
 
 
 def ec_calls(rng, n):
-    known = [times(rng.randrange(2, ORDER), G) for _ in range(2)]
+    known = []
+    while len(known) < 2:
+        q = times(rng.randrange(2, ORDER), G)
+        if len(look_alikes(q)) == 2:
+            known.append(q)
     for i in range(n):
         kind = WALKS[i % len(WALKS)]
-        q = {"new base": times(rng.randrange(2, ORDER), G), "generator": G}.get(kind) or rng.choice([G, *known])
+        q = rng.choice(known)
+        q = {"new base": times(rng.randrange(2, ORDER), G), "generator": G, "base seen before": q,
+             "x of the generator, other y": look_alikes(G)[0], "x of a base seen before, other y": look_alikes(q)[0],
+             "y of a base seen before, other x": look_alikes(q)[1]}.get(kind) or rng.choice([G, *known])
         m = 0 if kind == "scalar 0" else scalar(rng)
         top = max(m.bit_length() - 1, 0)
         p = times(rng.randrange(2, ORDER), G)
@@ -436,14 +556,16 @@ def check(program, folder, seed):
     """Whole calls against the definitions. One worker runs them all, so what one call
     leaves behind meets the next. Returns how many there were."""
     total = 0
-    for name, make, n, want in [("Pedersen", pedersen_calls, 12, PAIRS), ("EC_OP", ec_calls, 66, WALKS),
-                                ("field", field_calls, 100, OPERANDS), ("Blake2s", blake_calls, 100, BLOCKS)]:
+    for name, make, n, want in [("Pedersen", pedersen_calls, 12, PAIRS), ("EC_OP", ec_calls, 84, WALKS),
+                                ("Poseidon", poseidon_calls, 40, ["four states"]),
+                                ("circuits", circuit_calls, 60, MODULI), ("field", field_calls, 100, OPERANDS), ("Blake2s", blake_calls, 100, BLOCKS)]:
         rng = Random(f"{seed}/calls/{name}")
         rows = list(make(rng, n))
         if name != "EC_OP":                         # its kinds also differ by what came before
             rng.shuffle(rows)
         answers = run_driver(program, folder, [r[1] for r in rows], "show * 1")
-        replies = iter(compare.ask([x for r in rows for x in r[2]]))
+        asks = [x for r in rows for x in r[2]]          # Poseidon and circuits are defined here
+        replies = iter(compare.ask(asks) if asks else [])
         seen = Counter()
         for (kinds, call, asks, expect), line in zip(rows, answers, strict=True):
             status, words = expect([next(replies) for _ in asks])
@@ -481,7 +603,9 @@ def dear_calls(seed):
     for _ in range(12):
         curve += [*times(rng.randrange(2, ORDER), G), *times(rng.randrange(2, ORDER), G), 2**251 - 1]
     args = {"points": curve, "compressions": [rng.getrandbits(32)], "masks": [x >> 3 for x in wide[:2]],
-            "ranges": [wide[0] >> 130]}
+            "ranges": [wide[0] >> 130],
+            # The largest modulus that is not a special number, and the largest operands.
+            "gates": [2**96 - 2 - rng.getrandbits(90) for _ in range(4)] + [2**96 - 1 - 2**92] * 8}
     for kind, (entry, uses) in DEAR.items():
         gas = STEP * entry.steps + sum(price[b] * n for b, n in uses.items())
         yield kind, case(entry.name, args.get(entry.name, wide), rng), gas

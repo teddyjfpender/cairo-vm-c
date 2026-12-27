@@ -192,6 +192,17 @@ def times(n, p):
     return r
 
 
+def look_alikes(q):
+    """The point with the x of q, and one with its y if there is any. The x of such points are
+    the roots of x^3 + x = y^2 - beta, so the two others have the sum -x and the product
+    1 + x^2. Who remembers bases by one coordinate takes one of these for q."""
+    root, square = Felt(), (-3*q[0]*q[0] - 4) % P
+    lib.felt_sqrt(c.byref(root), felts(square))
+    root = int(root)
+    other = [((root - q[0]) * pow(2, -1, P) % P, q[1])] if root*root % P == square else []
+    return [(q[0], P - q[1]), *other]
+
+
 def curve(rng, count):
     cases, seen = [], Counter()
     for a, b in pairs(rng, count):
@@ -203,11 +214,15 @@ def curve(rng, count):
     reached('Pedersen', seen, ['zero', 'near p', 'above 2^248'])
 
     # The library walks in windows for G, and keeps tables for a base that comes back.
-    known = [times(rng.randrange(1, ORDER), G) for _ in range(3)]
+    known = []
+    while len(known) < 3:
+        q = times(rng.randrange(1, ORDER), G)
+        known += [q] * (len(look_alikes(q)) == 2)
     inputs = []
     for _ in range(count):
         q, m = rng.choice([G, G, *known, times(rng.randrange(1, ORDER), G)]), rng.choice([numbers(rng), runs(rng), rng.getrandbits(rng.randrange(1, 60))])
         inputs.append((times(rng.randrange(1, ORDER), G), q, m))
+        inputs += [(times(rng.randrange(1, ORDER), G), other, m) for other in look_alikes(q)]
         # The theorem Spec.Curve.ecOp_iff names every P that is refused. Hit it, and miss it by one.
         i = rng.randrange(max(m.bit_length(), 1))
         low = m % (1 << i)

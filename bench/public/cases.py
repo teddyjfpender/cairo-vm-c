@@ -158,33 +158,44 @@ def cases():
     ]
 
 
-def class_text(contract, shift=0):
+def hint_text(h):
+    """A hint of the library as drive.c reads it."""
+    out = [h.pc, h.kind]
+    for x in h.args:
+        out += [x.kind, x.a.fp, x.a.offset, x.b.fp, x.b.offset, hex(int(x.imm))]
+    for r in h.out:
+        out += [r.fp, r.offset]
+    return out
+
+
+def class_text(contract, shift=0, names=None, more=()):
     """The class for drive.c: words, typed hints and entry points. All jumps are
-    relative, so the code may begin after `shift` words that never run."""
-    def ref(r):
-        return [r.fp, r.offset]
-    out = ["words", len(contract["bytecode"]) + shift, *["0x208b7fff7fff7ffe"] * shift, *contract["bytecode"]]
+    relative, so the code may begin after `shift` words that never run. `names` gives
+    entry points another selector, also where the code calls itself. `more` are selectors
+    that nobody calls. Each gets an entry point of its own."""
+    names = names or {}
+    out = ["words", len(contract["bytecode"]) + shift, *["0x208b7fff7fff7ffe"] * shift,
+           *(hex(names.get(int(x, 16), int(x, 16))) for x in contract["bytecode"])]
     hints = [casm.translate(pc + shift, item) for pc, items in contract["hints"] for item in items]
     out += ["hints", len(hints)]
     for h in hints:
-        out += [h.pc, h.kind]
-        for x in h.args:
-            out += [x.kind, *ref(x.a), *ref(x.b), hex(int(x.imm))]
-        for r in h.out:
-            out += ref(r)
+        out += hint_text(h)
     entries = contract["entry_points_by_type"]["EXTERNAL"]
+    entries = [(names.get(int(e["selector"], 16), int(e["selector"], 16)), e) for e in entries]
+    entries += [(selector, entries[i % len(entries)][1]) for i, selector in enumerate(more)]
     out += ["entries", len(entries)]
-    for e in entries:
-        out += [e["selector"], e["offset"] + shift, "builtins", len(e["builtins"]),
+    for selector, e in sorted(entries, key=lambda x: x[0]):
+        out += [hex(selector), e["offset"] + shift, "builtins", len(e["builtins"]),
                 *(BUILTINS[b] for b in e["builtins"])]
     return "\n".join(map(str, out)) + "\n"
 
 
-def case_text(rows):
+def case_text(rows, names=None):
     """The calls, for both drivers."""
+    names = names or {}
     out = ["cases", len(rows)]
     for x in rows:
-        out += [x.name, hex(selector(x.name)), GAS, hex(x.caller), hex(x.contract), "args", len(x.args),
+        out += [x.name, hex(names.get(selector(x.name), selector(x.name))), GAS, hex(x.caller), hex(x.contract), "args", len(x.args),
                 *map(hex, x.args), "slots", len(x.slots)]
         for key, value in sorted(x.slots.items()):
             out += [hex(key), hex(value)]
