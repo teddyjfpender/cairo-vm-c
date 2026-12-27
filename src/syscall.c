@@ -537,8 +537,9 @@ static CvmError sha(Frame *f, const Request *r, int wide, Answer *a)
     x.kind = CVM_FELT;
     for (i = 0; i < 8; ++i) {
         x.as.f.limb[0] = state[i];
-        s->data[s->used++] = x;
+        s->data[s->used+i] = x;
     }
+    s->used += 8;
     return CVM_OK;
 }
 
@@ -722,16 +723,21 @@ static CvmError respond(Frame *f, const Answer *a)
 {
     CvmValue out[6];
     Segment *s;
+    CvmValue *dst;
     int i, n;
-    memset(out,0,2*sizeof *out);
-    out[0].kind = out[1].kind = CVM_FELT;
-    out[0].as.f.limb[0] = a->gas;
-    out[1].as.f.limb[0] = (CvmWord)a->failed;
-    n = a->count+2;
-    for (i = 2; i < n; ++i) out[i] = a->cells[i-2];
     s = f->vm->segments+f->system.seg;
-    if (s->used == f->system.off && s->cap-s->used >= (size_t)n) {
-        memcpy(s->data+s->used,out,(size_t)n*sizeof *out);
+    n = a->count+2;
+    dst = out;
+    /* A fresh, complete response has no possible conflicts. Emit it
+     * in place. Otherwise keep ordered writes and their partial effects. */
+    if (s->used == f->system.off && s->cap-s->used >= (size_t)n)
+        dst = s->data+s->used;
+    memset(dst,0,2*sizeof *dst);
+    dst[0].kind = dst[1].kind = CVM_FELT;
+    dst[0].as.f.limb[0] = a->gas;
+    dst[1].as.f.limb[0] = (CvmWord)a->failed;
+    for (i = 2; i < n; ++i) dst[i] = a->cells[i-2];
+    if (dst != out) {
         s->used += (size_t)n;
         f->system.off = s->used;
         return CVM_OK;
