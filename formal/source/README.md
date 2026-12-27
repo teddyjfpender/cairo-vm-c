@@ -22,7 +22,7 @@ the first target and up to 4 GB for the second.
 files, a nonempty proof and successful linking. [The CBMC driver](verify_c.py)
 requires successful safety and unwinding checks and the expected assertion
 IDs. The [hint driver](hint.py) additionally asks for witness traces reaching
-50 cover points. [Fast dispatch helpers](fast_hint.py) add 16 reachable
+53 cover points. [Fast dispatch helpers](fast_hint.py) add 16 reachable
 cover points, including both PC 6 backends and partial range prefixes. The [portable driver](portable.py) requires all four named
 result assertions and checks the whole SMT violation formula for each of
 nine partitions. A failed tool invocation is a failure of the gate.
@@ -169,6 +169,8 @@ caches, Keccak, the left half that `src/curve.c` keeps, and the tables of recurr
   checks assume about an operand of the fast path. The [comparison
   harness](compare_branch.c) compares a fused predicate and jump against
   running the two helpers in sequence on a symbolic four-cell stack.
+  The [post-append check](append_branch.c) compares the jump through
+  a fresh predicate with ordinary branch admission on a five-cell stack.
   The outer dispatch is native-tested.
   Generic fallback and arbitrary Cairo hints are outside the theorem.
 
