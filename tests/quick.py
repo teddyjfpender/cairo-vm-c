@@ -450,3 +450,26 @@ for reg, off, word in [('AP', -3, jnz-3), ('AP', 1, jnz+1),
             copy_prefixes([word, 3, ap_copy, fp_copy], [gap, felt(1), left, None, felt(0)],
                           hints=[[0, [cond]]])
 print('hinted branch witnesses, taken paths, faults and stop positions match')
+
+# The append loop may solve the missing addend at AP while it advances.
+# Keep ordinary deduction on an occupied AP, absent or aliased inputs,
+# or any register/offset pair that does not index the assigned prefix.
+difference = 0x48307fff80007ffe
+sub_imm = 0x4824800180007fff
+sub_frame = 0x48297ffe80007fff
+for x, y in ((felt(9), felt(2)), (felt(1), felt(2)), (felt(vm.P-1), felt(1 << 128)),
+             (None, felt(1)), (felt(1), None), (ptr, ptr), (ptr, felt(1)),
+             ({'ptr': [1, 5]}, ptr), ({'ptr': [1, 2]}, {'ptr': [1, 4]})):
+    stack = [felt(2), x, y]
+    for words in ([difference, difference, ap_copy, sub_imm, 5],
+                  [sub_frame, difference, sub_imm, vm.P-1],
+                  [ap_copy, difference, sub_imm, 0, fp_copy]):
+        for slots in (stack, stack+[felt(7)], stack+[None, felt(8)]):
+            copy_prefixes(words, slots)
+        copy_prefixes(words, stack, capacity=4)
+        copy_prefixes(words, stack, fp=0)
+        copy_prefixes(words, stack, fp=vm.MAX_WORD)
+        copy_prefixes(words, stack, hints=[[1, [op, conflict]]])
+for delta in (0, 1, -32768, 32767):
+    copy_prefixes([difference + ((delta+1) << 32), ap_copy], frame)
+print('fresh and preassigned differences preserve both sides of every deduction')

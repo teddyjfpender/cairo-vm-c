@@ -264,7 +264,12 @@ static CvmError run_class(Cvm *v, const CvmHints *h, CvmHost *host,
                     }
                     *dst = *src;
                 } else {
-                    i = (d->op0_fp ? fp : ap) + (size_t)d->op0;
+                    /* Ordinary append plans write [ap]. The remaining
+                     * arithmetic tag instead solves for its fresh op0
+                     * at [ap], with the original dst as the minuend. */
+                    if (p->plan[pc].kind == CVM_EQUATION)
+                        i = (d->dst_fp ? fp : ap) + (size_t)d->dst;
+                    else i = (d->op0_fp ? fp : ap) + (size_t)d->op0;
                     if (i >= ap || !mem[i].kind) break;
                     x = mem+i;
                     if (op == OP_BUMP) {
@@ -277,7 +282,9 @@ static CvmError run_class(Cvm *v, const CvmHints *h, CvmHost *host,
                             if (j >= ap || !mem[j].kind) break;
                             src = mem+j;
                         }
-                        if (!cvm_result(dst,x,src,d->res)) break;
+                        if (p->plan[pc].kind == CVM_EQUATION) {
+                            if (!cvm_inverse(dst,x,src,1,NULL)) break;
+                        } else if (!cvm_result(dst,x,src,d->res)) break;
                         pc += 1+(d->source == 1);
                     }
                 }

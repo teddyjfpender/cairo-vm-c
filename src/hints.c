@@ -280,6 +280,11 @@ CvmHints *cvm_plan_hints(const CvmProgram *p, const CvmHint *rows, size_t n)
     for (i = 0; i < p->count; ++i) {
         const Plan *z = p->plan+i;
         if (h->bounds[i] != h->bounds[i+1]) h->ops[i] = OP_HINT;
+        /* dst = [ap] + op1, ap++ is also a one-cell append when AP is
+         * fresh and both inputs are assigned. An equation has a different
+         * syntactic destination from the [ap] of ordinary append plans. */
+        else if (z->kind == CVM_EQUATION && z->insn.ap == 2 && z->insn.res == 1 &&
+                 !z->insn.op0_fp && !z->insn.op0) h->ops[i] = OP_ARITH;
         else if (z->kind != CVM_APPEND) h->ops[i] = z->kind;
         /* The plan counts identical instructions and immediate data.
          * Only use the snapshot if the whole run is free of hints.
