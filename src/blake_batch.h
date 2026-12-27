@@ -10,10 +10,14 @@
 #define CVM_BLAKE_WIDTH 4
 #endif
 
-/* Require a full vector on narrow targets. On wider targets six
- * populated lanes pay for the transpose. */
+/* AVX-512 has a four-row kernel for short batches. AVX2 needs
+ * six lanes to pay for the transpose. */
 #if CVM_BLAKE_WIDTH >= 8
+#if CVM_BLAKE_WIDTH == 16
+#define CVM_BLAKE_MIN 2
+#else
 #define CVM_BLAKE_MIN 6
+#endif
 /* One independent, already validated compression per populated lane. */
 typedef struct {
     unsigned h[CVM_BLAKE_WIDTH][8], m[CVM_BLAKE_WIDTH][16];
