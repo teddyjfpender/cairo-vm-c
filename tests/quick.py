@@ -374,3 +374,19 @@ for magnitude in (0, 1, 2, vm.MAX_WORD-1, vm.MAX_WORD, 1 << 64, (1 << 64) + 1):
             copy_prefixes([ap_copy, add, immediate_word], stack)
             copy_prefixes([add, immediate_word, ap_copy], stack, capacity=4)
 print('signed immediate additions match full field and relocatable arithmetic')
+
+# Follow a successful append with every ordinary plan that can consume
+# its already-fetched tag. Check the next row at every budget and stop.
+# Capacity four leaves no space for another append, though a jump or a
+# comparison can still succeed. A hint at the boundary must run exactly once.
+for suffix in ([0x1104800180018000, 2], [0x208b7fff7fff7ffe],
+               [0x010780017fff7fff, 2], [0x020680017fff7fff, 2],
+               [0x040780017fff7fff, 1], [0x480080007fff8000],
+               [0x40307fff7ffe7ffd]):
+    for stack in (frame, [frame[0], felt(18), felt(9)],
+                  [frame[0], {'ptr': [0, 2]}, {'ptr': [1, 1]}]):
+        words = [ap_copy, *suffix, ap_copy]
+        for cap in (4, 8):
+            copy_prefixes(words, stack, capacity=cap)
+            copy_prefixes(words, stack, capacity=cap, hints=[[1, [op, conflict]]])
+print('append handoff preserves hints, trace, budgets, stop and fault positions')

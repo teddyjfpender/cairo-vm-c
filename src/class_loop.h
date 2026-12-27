@@ -231,7 +231,19 @@ static CvmError run_class(Cvm *v, const CvmHints *h, CvmHost *host,
             n += ap-v->r.ap-1;
             s->used = v->r.ap = ap;
             v->r.pc.off = pc;
-            continue;
+            /* The append loop has already fetched the next tag. Ordinary
+             * plans in this range are in the image, have no hint and need
+             * no module dispatch (only the hint table admits the group).
+             * A missed append still has its append tag. The end sentinel
+             * is CVM_PLAIN. Both therefore go through the regular fetch.
+             * Each successful append consumed one unit of the same budget
+             * as one AP slot, so ap < limit leaves room for another row. */
+            if (op < CVM_CALL || op > CVM_EQUATION || ap >= limit || pc == halt)
+                continue;
+            ++n;
+            if (rows) rows[n] = v->r;
+            z = p->plan+pc;
+            d = &z->insn;
         }
         switch (op) {
         case OP_REPEAT:
