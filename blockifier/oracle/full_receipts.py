@@ -62,9 +62,12 @@ def signed(binary, flags, rounds):
             path = Path(tmp) / (name + ".casm.json")
             path.write_bytes(gzip.decompress((HERE.parent / "signed" / (path.name + ".gz")).read_bytes()))
             paths.append(path)
-        command = [binary, "--signed-execution", *paths, "128", str(rounds), *flags]
-        execution = [json.loads(line) for line in subprocess.check_output(command, text=True).splitlines()]
-        require(len(execution) == rounds, "missing signed execution rounds")
+        command = [binary, "--signed-full", *paths, "128", str(rounds), *flags]
+        pairs = [json.loads(line) for line in subprocess.check_output(command, text=True).splitlines()]
+        require(len(pairs) == rounds, "missing signed rounds")
+        order = [pair["capture_first"] for pair in pairs]
+        require(all(first is (i % 4 >= 2) for i, first in enumerate(order, 1)), "wrong profile order")
+        execution = [pair["execution_only"] for pair in pairs]
         for i, row in enumerate(execution):
             require(row["rust_first"] is (i % 2 == 0) and
                     (row["transactions"], row["paid_reverts"]) == (128, 32), "wrong signed execution")
@@ -73,13 +76,11 @@ def signed(binary, flags, rounds):
         c = median(r["c_ns"] for r in execution)
         rust = median(r["rust_ns"] for r in execution)
         execution_only = dict(samples=execution, c_ms=c / 1e6, rust_ms=rust / 1e6, speedup=rust / c)
-        command = [binary, "--signed-full", *paths, "128", str(rounds), *flags]
-        rows = [json.loads(line) for line in subprocess.check_output(command, text=True).splitlines()]
-        require(len(rows) == rounds, "missing signed rounds")
+        rows = [pair["capture"] for pair in pairs]
         for i, row in enumerate(rows):
             validate(row, 128, 32, i % 2 == 0)
         return dict(classes={p.name: digest(p) for p in paths}, execution_only=execution_only, samples=rows,
-                    summary=summarize([[row] for row in rows]))
+                    capture_first=order, summary=summarize([[row] for row in rows]))
 
 
 def windows(args, width, flags, execution=False):

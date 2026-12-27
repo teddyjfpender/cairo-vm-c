@@ -71,9 +71,12 @@ synthetic signed workload. No mainnet or Perseverance timing is inferred.
 | Framing and checksum | 2.517 ms | 2.340 ms |
 | Total | 31.246 ms | 327.034 ms |
 
-The ratio of total medians was 10.47×. The original run measured execution
-with witness collection. The driver now also measures execution in a separate
-process with capture disabled. Compact comparisons use their own driver.
+The ratio of total medians was 10.47×. A follow-up with separate processes
+for execution and capture showed implausibly lower Rust execution time with
+capture on. The signed comparison now interleaves both profiles in one process.
+Use the measured retain and encode intervals for those costs. Differences
+between independent medians also reflect runner and allocator variation.
+Compact comparisons use their own driver.
 
 ## What each pair produces
 
@@ -84,8 +87,9 @@ process with capture disabled. Compact comparisons use their own driver.
 | Full capture | Full execution plus pre-finalization read collection and hydration, borrowed-result retention and a complete checksummed PVEXCAP1 buffer |
 
 The full signed fixture runs 128 V3 payments with 32 paid reverts in each
-profile. Separate execution-only and capture processes each run one
-unreported checked warm-up. See `signed.execution_only` and `signed.summary`. Signing, class compilation and digest
+profile. Each gets a checked warm-up before reporting. The two engine orders
+and two profile orders cycle through all four combinations. See
+`signed.execution_only`, `signed.summary` and `signed.capture_first`. Signing, class compilation and digest
 verification happen before timing. Each arm hashes each transaction again.
 Each round starts at the same immutable parent. The synthetic block anchor is only for
 framing. These bytes cannot be published as a mainnet capture.

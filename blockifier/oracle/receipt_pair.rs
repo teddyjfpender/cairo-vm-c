@@ -193,57 +193,72 @@ pub mod signed {
         };
         let mut session = bf::Session::new(&engine).unwrap();
         session.full_receipts(true);
-        let capture = args[0] == "--signed-full";
-        session.capture_execution_reads(capture);
         let mut runner = paired::Runner { classes, session, workers: 1 };
         for i in 0..=rounds {
-            if !capture {
-                let rust_first = i % 2 == 1;
-                let rust = || super::execute(
-                    None, &Default::default(), &parent, &ctx, &old, &txs, false,
+            // Cross both order choices over four rounds. Both profiles reuse
+            // the same immutable classes and reader, never a mutated parent.
+            let rust_first = i % 2 == 1;
+            let capture_first = i % 4 >= 2;
+            let mut execution_sample = None;
+            let mut capture_sample = None;
+            for capture in [capture_first, !capture_first] {
+                runner.session.capture_execution_reads(capture);
+                if !capture {
+                    let rust = || super::execute(
+                        None, &Default::default(), &parent, &ctx, &old, &txs, false,
+                    );
+                    let mut c = || super::execute_typed(&mut runner, &parent, &ctx, &old, &payload);
+                    let (result, (ns, out, (hashes, infos))) = if rust_first {
+                        (rust(), c())
+                    } else {
+                        let first = c();
+                        (rust(), first)
+                    };
+                    assert!(out.report.candidate.execution_reads.is_none());
+                    super::check(count, anchor.block_number, &out, &hashes, &infos, &result);
+                    for (n, info) in infos.iter().enumerate() {
+                        assert_eq!(info.is_reverted(), n % 4 == 3);
+                    }
+                    let sample = serde_json::json!({
+                        "transactions": count, "paid_reverts": out.report.reverts.len(),
+                        "rust_first": rust_first, "c_ns": ns, "rust_ns": result.ns,
+                    });
+                    paired::compare(out.report, out.summary, result);
+                    if i != 0 {
+                        execution_sample = Some(sample);
+                    }
+                    continue;
+                }
+                let mut pair = measure(
+                    &mut runner, None, &Default::default(), &parent, &ctx, &old,
+                    &txs, &payload, anchor, rust_first,
                 );
-                let mut c = || super::execute_typed(&mut runner, &parent, &ctx, &old, &payload);
-                let (result, (ns, out, (hashes, infos))) = if rust_first {
-                    (rust(), c())
-                } else {
-                    let first = c();
-                    (rust(), first)
-                };
-                super::check(count, anchor.block_number, &out, &hashes, &infos, &result);
-                for (n, info) in infos.iter().enumerate() {
+                assert_eq!(pair.c_capture.reads(), pair.rust_capture.reads());
+                for (n, info) in pair.c_infos.iter().enumerate() {
                     assert_eq!(info.is_reverted(), n % 4 == 3);
                 }
-                let sample = serde_json::json!({
-                    "transactions": count, "paid_reverts": out.report.reverts.len(),
-                    "rust_first": rust_first, "c_ns": ns, "rust_ns": result.ns,
-                });
-                paired::compare(out.report, out.summary, result);
-                if i != 0 {
-                    println!("{sample}");
+                let sample = pair.sample([0; 4]);
+                if i == 0 {
+                    // Negative controls exercise fields the compact guard cannot see.
+                    let validation = pair.c_infos[0].validate_call_info.as_mut().unwrap();
+                    validation.storage_access_tracker.storage_read_values.push(Felt::ZERO);
+                    assert_ne!(pair.c_infos[0], pair.rust.infos[0]);
+                    let transfer = pair.c_infos[1].fee_transfer_call_info.as_mut().unwrap();
+                    transfer.syscalls_usage.clear();
+                    assert_ne!(pair.c_infos[1], pair.rust.infos[1]);
                 }
-                continue;
+                paired::compare(pair.c.report, pair.c.summary, pair.rust);
+                if i != 0 {
+                    capture_sample = Some(sample);
+                }
             }
-            let mut pair = measure(
-                &mut runner, None, &Default::default(), &parent, &ctx, &old,
-                &txs, &payload, anchor, i % 2 == 1,
-            );
-            assert_eq!(pair.c_capture.reads(), pair.rust_capture.reads());
-            for (n, info) in pair.c_infos.iter().enumerate() {
-                assert_eq!(info.is_reverted(), n % 4 == 3);
-            }
-            let sample = pair.sample([0; 4]);
-            if i == 0 {
-                // Negative controls exercise fields the compact guard cannot see.
-                let validation = pair.c_infos[0].validate_call_info.as_mut().unwrap();
-                validation.storage_access_tracker.storage_read_values.push(Felt::ZERO);
-                assert_ne!(pair.c_infos[0], pair.rust.infos[0]);
-                let transfer = pair.c_infos[1].fee_transfer_call_info.as_mut().unwrap();
-                transfer.syscalls_usage.clear();
-                assert_ne!(pair.c_infos[1], pair.rust.infos[1]);
-            }
-            paired::compare(pair.c.report, pair.c.summary, pair.rust);
             if i != 0 {
-                println!("{sample}");
+                let row = serde_json::json!({
+                    "capture_first": capture_first,
+                    "execution_only": execution_sample.unwrap(),
+                    "capture": capture_sample.unwrap(),
+                });
+                println!("{row}");
             }
         }
     }

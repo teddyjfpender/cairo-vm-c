@@ -704,7 +704,7 @@ mod paired {
 fn run() {
     let mut args: Vec<_> = std::env::args().skip(1).collect();
     #[cfg(feature = "window-c")]
-    if matches!(args.first().map(String::as_str), Some("--signed-full" | "--signed-execution")) {
+    if args.first().map(String::as_str) == Some("--signed-full") {
         return receipt_pair::signed::run(&args);
     }
     let directory = if args.len() >= 2 && args[args.len() - 2] == "--capture-dir" {
