@@ -37,8 +37,7 @@ Table retention ends above 8,192 buckets, 8,192 undo entries, 8,192 alias
 items, 16,384 address-set slots or 64 savepoints. The bouncer discards its
 queue above 1,024 reserved migrations. These limits apply at release.
 Larger blocks still run normally and return the excess storage afterward.
-The VM handles
-each new request with the same reset as within a block.
+The VM handles each new request with the same reset as within a block.
 
 Thread zero runs on the caller. A session starts up to peak width minus
 one persistent pthreads. Each sleeps on its own condition variable until
@@ -146,3 +145,43 @@ the implementation of those assumptions.
 
 From the repository root run `make proof-tools TOOLS=lean` and
 `build/tools/bin/lean blockifier/Serial.lean`.
+
+## Session allocation measurements
+
+On mainnet blocks 20,061,000–20,061,099, direct allocation requests from
+the state, bouncer, candidate and parallel modules fell as follows.
+The [recorded measurements](session_allocations.json) compare `8371ea8`
+with the bounded reuse change in `ae3cee1`. Each row includes cold session
+setup, any growth and all 100 blocks.
+
+| Worker limit | Before | After | Reduction factor |
+| ---: | ---: | ---: | ---: |
+| 1 | 2,384 | 46 | 51.83× |
+| 4 | 3,905 | 108 | 36.16× |
+
+The [allocation driver](session_allocations.py) injects atomic counters
+at compile time for direct malloc, calloc and realloc requests in those
+four C files only. It checks all four reports, including the zero count
+for candidate.c. Counts exclude Rust, VM and executor allocations, libc
+internals such as qsort, OpenSSL and pthreads. Four-worker counts can vary
+with speculative reads. They measure allocator traffic only. For timing,
+use uninstrumented binaries in the [paired replay](oracle/paired.py).
+
+The [archive verifier](oracle/window.py) checked each build and width
+against the same archive, including all 374 receipts, 95 reverts, state
+diffs and 100 resulting roots. Both builds used the same compiler flags.
+From the repository root, set `ORACLE` to the pinned private oracle directory
+and `FEES` to the published Rust class hash helper as in the
+[replay instructions](../bench/results/combined/README.md#reproduction).
+On Linux with GCC, run the following in a fresh checkout.
+
+```sh
+set -eu
+export CFLAGS="-O3 -march=native -DCVM_USE_INT128 -DCVM_USE_SIMD -mprefer-vector-width=512"
+work=$(mktemp -d)
+git worktree add --detach "$work/old" 8371ea8
+git worktree add --detach "$work/new" ae3cee1
+cp blockifier/session_allocations.py "$work/new/blockifier/"
+make -C "$work/new" all build/frame.so build/block.so build/routes.so build/window-clock.so build/window-meter.so build/meter.so
+python3 -B "$work/new/blockifier/session_allocations.py" "$ORACLE" "$FEES" "$work/old"
+```
