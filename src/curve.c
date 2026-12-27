@@ -569,10 +569,49 @@ void cvm_pedersen_part(CvmPoint *p, const Felt *x, int side,
     add_windows(p, x, side, table);
 }
 
+#ifdef CVM_USE_INT128
+/* The same common-denominator sum as accumulate, but a hash consumes
+ * only X/Z^2. Leave infinity, doubling and cancellation to that complete
+ * addition below. Inputs have ordinary coordinates, as in the cache. */
+static int combine_x(Felt *out, const Point *a, const Point *b)
+{
+    Jacobian p, q;
+    Fe u, v, h, d, hh, hhh, x, z;
+
+    if (!to_residues(&p,a) || !to_residues(&q,b)) return 0;
+    fe_mul(&u,&p.x,&q.zz);              /* <1.1 */
+    fe_mul(&v,&q.x,&p.zz);              /* <1.1 */
+    fe_sub(&h,&v,&u,2);                 /* <3.1 */
+    if (fe_zero(&h)) return 0;
+    fe_mul(&p.y,&p.y,&q.zz);
+    fe_mul(&p.y,&p.y,&q.z);             /* <1.1 */
+    fe_mul(&q.y,&q.y,&p.zz);
+    fe_mul(&q.y,&q.y,&p.z);             /* <1.1 */
+    fe_sub(&d,&q.y,&p.y,2);             /* <3.1 */
+    fe_sqr(&hh,&h);                     /* <1.31 */
+    fe_mul(&hhh,&hh,&h);                /* <1.13 */
+    fe_mul(&v,&u,&hh);                  /* <1.1 */
+    fe_add(&v,&v,&v);
+    fe_add(&v,&v,&hhh);                 /* <3.33 */
+    fe_sqr(&x,&d);
+    fe_sub(&x,&x,&v,4);                 /* <5.31 */
+    fe_tidy(&x);
+    fe_mul(&z,&p.zz,&q.zz);
+    fe_mul(&z,&z,&hh);                  /* <1.1 */
+    /* Both residues have the same radix, so it cancels in the ratio. */
+    fe_unique(&x);
+    fe_unique(&z);
+    return felt_div(out,&x,&z);
+}
+#endif
+
 void cvm_pedersen_combine(Felt *out, const CvmPoint *a, const CvmPoint *b)
 {
     Point p;
 
+#ifdef CVM_USE_INT128
+    if (combine_x(out,a,b)) return;
+#endif
     p = *a;
     accumulate(&p, b, NULL, 1);
     if (!affine(&p, out, NULL))

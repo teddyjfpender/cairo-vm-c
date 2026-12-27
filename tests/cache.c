@@ -235,6 +235,33 @@ static void local_results(CvmProgram *program)
 
 /* The first row chooses the cached high digit. Cover every signed
  * difference, including both endpoints and a change to the left key. */
+/* Independently exercise the complete group law used when a cached
+ * input is zero or two contributions have the same affine x. */
+static void components(CvmPedersenTable *table)
+{
+    CvmPoint p, q, infinity;
+    Felt x, want, t;
+    static const Felt one = {{1,0,0,0}}, two = {{2,0,0,0}}, zero = {{0,0,0,0}};
+
+    cvm_pedersen_part(&p,&one,1,table);
+    cvm_pedersen_part(&q,&two,1,table);
+    cvm_pedersen_part(&infinity,&zero,1,table);
+    felt_mul(&t,&q.z,&q.z);
+    assert(felt_div(&want,&q.x,&t));
+    cvm_pedersen_combine(&x,&p,&p);
+    assert(!memcmp(&x,&want,sizeof x));
+    cvm_pedersen_combine(&x,&infinity,&q);
+    assert(!memcmp(&x,&want,sizeof x));
+    cvm_pedersen_combine(&x,&q,&infinity);
+    assert(!memcmp(&x,&want,sizeof x));
+    q = p;
+    felt_neg(&q.y,&p.y);
+    cvm_pedersen_combine(&x,&p,&q);
+    assert(!memcmp(&x,&zero,sizeof x));
+    cvm_pedersen_combine(&x,&infinity,&infinity);
+    assert(!memcmp(&x,&zero,sizeof x));
+}
+
 static void prefixes(Cvm *v, CvmPedersenTable *table)
 {
     Felt pair[2] = {{{123,4,5,6}}, {{0,0,0,0}}};
@@ -357,6 +384,7 @@ int main(void)
     assert(table);
     /* A one-entry pair cache forces misses under the same selector.
      * Exercise prefix reuse before installing the component tables. */
+    components(table);
     prefixes(v,table);
     cvm_cache_clear(cache);
     assert(cvm_cache_components(cache,0) && cvm_cache_components(cache,3));
