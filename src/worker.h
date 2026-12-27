@@ -67,7 +67,11 @@ struct CvmWorker {
 
     /* State changes, see state.c. */
     Bucket *table;
-    size_t table_size, *taken, taken_count;
+    size_t table_size, taken_count;
+    /* Each bit marks one initialized bucket. Record each nonempty word
+     * once so a new request only clears what its predecessor touched. */
+    CvmWord *occupied;
+    size_t *dirty, dirty_count;
     Undo *undo;
     size_t written, emitted, sent;
     CvmAccess *accesses;

@@ -912,8 +912,48 @@ static void around_a_nested_call(void)
     close_world(&w);
 }
 
+/* One request writes more than a bitmap word of distinct slots. Reusing
+ * the worker with the same seed must ask the host for every key again,
+ * even with collisions and after every journal slot was used. */
+static void table_reuse(void)
+{
+    enum { N = 80 };
+    static Script s;
+    World w;
+    CvmLimits limits;
+    size_t i, seed;
+    memset(&limits,0,sizeof limits);
+    limits.calls = 2;
+    limits.accesses = N;
+    open_world(&w,&limits);
+    entry(&s,CVM_EXTERNAL,num(1));
+    for (i = 0; i < N; ++i) {
+        ask(&s,"StorageWrite");
+        word(&s,0); word(&s,i+20); word(&s,i+1);
+        answer(&s,5,0);
+    }
+    leave(&s,0,ARGS,0,0);
+    entry(&s,CVM_EXTERNAL,num(2));
+    for (i = 0; i < N; ++i) {
+        ask(&s,"StorageRead");
+        word(&s,0); word(&s,i+20);
+        answer(&s,4,1);
+    }
+    leave(&s,0,ARGS,0,0);
+    place(&w,0,&s);
+    for (seed = 0; seed < 16; ++seed) {
+        w.call.seed[0] = (unsigned char)seed;
+        assert(run(&w,0,num(1)) == CVM_RETURNED && !w.asked[0]);
+        assert(run(&w,0,num(2)) == CVM_RETURNED && w.asked[0] == N);
+        assert(w.r.access_count == N);
+        for (i = 0; i < N; ++i) assert(same(&w.r.accesses[i].value,num(0)));
+    }
+    close_world(&w);
+}
+
 int main(void)
 {
+    table_reuse();
     caught();
     chains();
     library();
