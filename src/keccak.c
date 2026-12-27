@@ -1,19 +1,9 @@
 /* CairoVM.Builtin.Keccak. This is the raw permutation. */
 #include "internal.h"
 #include "keccak.h"
+#include "keccak_schedule.h"
 
 typedef unsigned long Lane;
-
-static const Lane constants[24] = {
-    0x0000000000000001UL, 0x0000000000008082UL, 0x800000000000808aUL,
-    0x8000000080008000UL, 0x000000000000808bUL, 0x0000000080000001UL,
-    0x8000000080008081UL, 0x8000000000008009UL, 0x000000000000008aUL,
-    0x0000000000000088UL, 0x0000000080008009UL, 0x000000008000000aUL,
-    0x000000008000808bUL, 0x800000000000008bUL, 0x8000000000008089UL,
-    0x8000000000008003UL, 0x8000000000008002UL, 0x8000000000000080UL,
-    0x000000000000800aUL, 0x800000008000000aUL, 0x8000000080008081UL,
-    0x8000000000008080UL, 0x0000000080000001UL, 0x8000000080008008UL
-};
 
 #if defined(CVM_USE_SIMD) && defined(__AVX512F__)
 #include <immintrin.h>
@@ -75,7 +65,7 @@ void cvm_keccak_f(Lane a[25])
         x2 = ROW(p,2,2);
         x3 = ROW(q,2,3);
         x4 = ROW(r,0,4);
-        x0 ^= _mm512_maskz_loadu_epi64(1,constants+i);
+        x0 ^= _mm512_maskz_loadu_epi64(1,keccak_constants+i);
     }
     _mm512_mask_storeu_epi64(a,31,x0);
     _mm512_mask_storeu_epi64(a+5,31,x1);
@@ -104,38 +94,15 @@ void cvm_keccak_f(Lane a[25])
         for (x = 0; x < 5; ++x)
             d[x] = c[(x+4)%5] ^ rot(c[(x+1)%5], 1);
 
-        /* theta, rho and pi together. Source (x,y) goes to
-           (y, (2*x+3*y) mod 5) with the fixed lane rotation. */
-        b[0] = a[0] ^ d[0];
-        b[10] = rot(a[1] ^ d[1], 1);
-        b[20] = rot(a[2] ^ d[2], 62);
-        b[5] = rot(a[3] ^ d[3], 28);
-        b[15] = rot(a[4] ^ d[4], 27);
-        b[16] = rot(a[5] ^ d[0], 36);
-        b[1] = rot(a[6] ^ d[1], 44);
-        b[11] = rot(a[7] ^ d[2], 6);
-        b[21] = rot(a[8] ^ d[3], 55);
-        b[6] = rot(a[9] ^ d[4], 20);
-        b[7] = rot(a[10] ^ d[0], 3);
-        b[17] = rot(a[11] ^ d[1], 10);
-        b[2] = rot(a[12] ^ d[2], 43);
-        b[12] = rot(a[13] ^ d[3], 25);
-        b[22] = rot(a[14] ^ d[4], 39);
-        b[23] = rot(a[15] ^ d[0], 41);
-        b[8] = rot(a[16] ^ d[1], 45);
-        b[18] = rot(a[17] ^ d[2], 15);
-        b[3] = rot(a[18] ^ d[3], 21);
-        b[13] = rot(a[19] ^ d[4], 8);
-        b[14] = rot(a[20] ^ d[0], 18);
-        b[24] = rot(a[21] ^ d[1], 2);
-        b[9] = rot(a[22] ^ d[2], 61);
-        b[19] = rot(a[23] ^ d[3], 56);
-        b[4] = rot(a[24] ^ d[4], 14);
+        /* The zero rotation at the origin needs no shift. */
+#define MOVE(i,j,r) b[j] = (r) ? rot(a[i]^d[(i)%5],r) : a[i]^d[(i)%5]
+        KECCAK_LANES(MOVE);
+#undef MOVE
 
         for (y = 0; y < 25; y += 5)
             for (x = 0; x < 5; ++x)
                 a[y+x] = b[y+x] ^ (~b[y+(x+1)%5] & b[y+(x+2)%5]);
-        a[0] ^= constants[round];
+        a[0] ^= keccak_constants[round];
     }
 }
 
