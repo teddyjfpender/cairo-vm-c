@@ -123,6 +123,21 @@ RESIDUE void fe_mul_c(Fe *r, const Fe *a, const Fe *b)
           "+&r"(t4), "+&r"(t5), "+&r"(t6), "+&r"(t7), \
           "=&r"(l), "=&r"(h) : "d"(HIGH) : "cc")
 
+/* Keep the four mulx/adc results in integer registers through the
+ * stores. Packing to one vector here can serialize the next multiply,
+ * which reads the same limbs individually. All inputs are consumed
+ * before the first store, including when r aliases an input. */
+RESIDUE void fe_store(Fe *r, Word x0, Word x1, Word x2, Word x3)
+{
+    volatile Word *d;
+
+    d = r->limb;
+    d[0] = x0;
+    d[1] = x1;
+    d[2] = x2;
+    d[3] = x3;
+}
+
 RESIDUE __attribute__((noinline)) void fe_mul(Fe *r, const Fe *a, const Fe *b)
 {
     Word t0, t1, t2, t3, t4, t5, t6, t7, l, h;
@@ -144,8 +159,7 @@ RESIDUE __attribute__((noinline)) void fe_mul(Fe *r, const Fe *a, const Fe *b)
     ADDROW(2,t2,t3,t4,t5,t6);
     ADDROW(3,t3,t4,t5,t6,t7);
     REDUCE_ADX();
-    r->limb[0] = t4; r->limb[1] = t5;
-    r->limb[2] = t6; r->limb[3] = t7;
+    fe_store(r, t4, t5, t6, t7);
 }
 
 RESIDUE __attribute__((noinline)) void fe_sqr(Fe *r, const Fe *a)
@@ -211,8 +225,7 @@ RESIDUE __attribute__((noinline)) void fe_sqr(Fe *r, const Fe *a)
           [a2] "m"(a->limb[2]), [a3] "m"(a->limb[3])
         : "cc", "rdx");
     REDUCE_ADX();
-    r->limb[0] = t4; r->limb[1] = t5;
-    r->limb[2] = t6; r->limb[3] = t7;
+    fe_store(r, t4, t5, t6, t7);
 }
 #undef REDUCE_ADX
 #undef ADDROW
