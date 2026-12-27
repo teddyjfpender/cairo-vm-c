@@ -86,6 +86,46 @@ static void program(Script *s, int wide, CvmWord blocks)
     op(s,0x208b7fff7fff7ffeUL);
 }
 
+#ifdef CHECK_SHA_FAULTS
+/* ABI with per-argument fault details. The block is checked before
+ * the chaining state. Every offset must report the first bad value,
+ * including when another value also exceeds the word width. */
+static void faults(int wide)
+{
+    World w;
+    Felt bad;
+    size_t j, limb;
+    program(&script,wide,1);
+    open_world(&w,NULL);
+    place(&w,0,&script);
+    w.call.host = NULL;
+    w.call.args = input;
+    w.call.count = 24;
+    w.call.gas = 10000+(wide ? 2403810UL : 829995UL);
+    for (limb = wide ? 1 : 0; limb < 4; ++limb) {
+        for (j = 0; j < 24; ++j) {
+            arguments(wide,1);
+            bad = num(j);
+            bad.limb[limb] |= limb ? 1 : 1UL << 32;
+            input[j] = bad;
+            if (j != 7 && j != 23) input[j+1].limb[2] = 4;
+            if (j >= 8) input[0].limb[1] = 8;
+            if (run(&w,0,num(1)) != CVM_ENDED ||
+                w.r.failure.reason != CVM_WHY_ARGUMENT ||
+                w.r.failure.cell != (j < 8 ? 2UL : 3UL) ||
+                !same(&w.r.failure.value,bad)) {
+                fprintf(stderr,"Incorrect SHA failure at index %lu, limb %lu\n",
+                        (unsigned long)j,(unsigned long)limb);
+                exit(1);
+            }
+            arguments(wide,1);
+            if (run(&w,0,num(1)) != CVM_RETURNED || w.r.result_count != 8) exit(1);
+        }
+    }
+    close_world(&w);
+}
+#endif
+
 static CvmWord now(void)
 {
     struct timespec ts;
@@ -153,6 +193,9 @@ int main(int argc, char **argv)
         }
     }
     for (wide = 0; wide < 2; ++wide) {
+#ifdef CHECK_SHA_FAULTS
+        faults(wide);
+#endif
         measure(wide,1,(CvmWord)target);
         measure(wide,LONG_CHAIN,((CvmWord)target+LONG_CHAIN-1)/LONG_CHAIN);
     }
