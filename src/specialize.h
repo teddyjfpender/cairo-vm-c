@@ -454,6 +454,11 @@ static int cvm_ret(Cvm *v)
     return 1;
 }
 
+/* The dispatch already has PC, AP and FP in registers. Keep
+ * the address checks beside it instead of reloading the frame. */
+#ifdef __GNUC__
+__attribute__((always_inline)) __inline__
+#endif
 static int cvm_branch(Cvm *v, const CvmInsn *d, CvmWord target)
 {
     const CvmValue *p;

@@ -8,19 +8,20 @@
 #include "quick.h"
 
 /* The plan proves that every step reads the same op0 slot and targets
- * the next offset. A fresh non-stack destination cannot overwrite that
- * pointer or any stack input. The hint at entry has already run. */
+ * the next offset. The non-stack segment is disjoint from every
+ * stack cell. A load cannot replace an assigned stack pointer.
+ * The hint at entry has already run. */
 static size_t indirect_run(Cvm *v, const Plan *plan, size_t budget,
                            const CvmAddr *stop, const CvmHints *h,
                            CvmRegs *rows)
 {
     const CvmInsn *d;
-    const CvmValue *x;
+    CvmValue *x;
     CvmAddr a;
     Segment *s, *t;
     size_t ap, fp, pc, i, j, n;
-    int range;
-    CvmValue *out;
+    int range, load;
+    CvmValue *cells;
     ap = v->r.ap;
     fp = v->r.fp;
     if (v->module || v->assigned_only || (ap | fp) > ULONG_MAX/2) return 0;
@@ -32,18 +33,29 @@ static size_t indirect_run(Cvm *v, const Plan *plan, size_t budget,
     if (a.seg < 2 || (size_t)a.seg >= v->count || a.off > ULONG_MAX/2) return 0;
     t = v->segments+a.seg;
     range = t->builtin == CVM_RANGE128;
-    if ((!range && t->builtin != CVM_NONE) || a.off+(size_t)d->op1 != t->used)
-        return 0;
+    a.off += (size_t)d->op1;
     pc = v->r.pc.off;
     n = plan->argument;
     if (n > budget) n = budget;
-    if (n > t->cap-t->used) n = t->cap-t->used;
+    load = a.off < t->used;
+    if (load) {
+        if (t->builtin != CVM_NONE) return 0;
+        if (n > t->used-a.off) n = t->used-a.off;
+    } else {
+        if (a.off != t->used) return 0;
+        if (t->builtin == CVM_PEDERSEN && !(a.off % 3)) {
+            /* The two inputs have no deduction. Leave the output
+             * and all cache effects to the ordinary indirect step. */
+            if (n > 2) n = 2;
+        } else if (!range && t->builtin != CVM_NONE) return 0;
+        if (n > t->cap-t->used) n = t->cap-t->used;
+    }
     /* The span is inside the immutable image. A stop behind PC
      * wraps beyond any such span (CGuards.distance). */
     if (stop && !stop->seg && stop->off-pc < n)
         n = stop->off-pc;
     if (!n) return 0;
-    out = t->data+t->used;
+    cells = t->data+a.off;
     /* An increasing sequence of signed 16-bit op1 offsets has at most
      * 65536 steps, so AP and positive dst offsets cannot wrap here. */
     for (i = 0; i < n; ++i) {
@@ -51,20 +63,31 @@ static size_t indirect_run(Cvm *v, const Plan *plan, size_t budget,
         if (h && i && h->ops[pc+i] == OP_HINT) break;
         d = &plan[i].insn;
         j = (d->dst_fp ? fp : ap) + (size_t)d->dst;
-        if (j >= s->used) break;
-        x = s->data+j;
-        if (range) {
-            if (x->kind != CVM_FELT || (x->as.f.limb[3] | x->as.f.limb[2])) break;
-        } else if (!x->kind) break;
+        if (load) {
+            if (j >= s->cap || !cells[i].kind) break;
+            x = s->data+j;
+            if (x->kind) {
+                if (!cvm_equal(x,cells+i)) break;
+            } else {
+                *x = cells[i];
+                if (j >= s->used) s->used = j+1;
+            }
+        } else {
+            if (j >= s->used) break;
+            x = s->data+j;
+            if (range) {
+                if (x->kind != CVM_FELT || (x->as.f.limb[3] | x->as.f.limb[2])) break;
+            } else if (!x->kind) break;
+            cells[i] = *x;
+        }
         if (rows && i) {
             rows[i] = v->r;
             rows[i].pc.off = pc+i;
             rows[i].ap = ap;
         }
-        out[i] = *x;
         ap += d->ap == 2;
     }
-    t->used += i;
+    if (!load) t->used += i;
     v->r.pc.off += i;
     v->r.ap = ap;
     return i;
@@ -231,7 +254,19 @@ static CvmError run_class(Cvm *v, const CvmHints *h, CvmHost *host,
             n += ap-v->r.ap-1;
             s->used = v->r.ap = ap;
             v->r.pc.off = pc;
-            continue;
+            /* The append loop has already fetched the next tag. Ordinary
+             * plans in this range are in the image, have no hint and need
+             * no module dispatch (only the hint table admits the group).
+             * A missed append still has its append tag. The end sentinel
+             * is CVM_PLAIN. Both therefore go through the regular fetch.
+             * Each successful append consumed one unit of the same budget
+             * as one AP slot, so ap < limit leaves room for another row. */
+            if (op < CVM_CALL || op > CVM_EQUATION || ap >= limit || pc == halt)
+                continue;
+            ++n;
+            if (rows) rows[n] = v->r;
+            z = p->plan+pc;
+            d = &z->insn;
         }
         switch (op) {
         case OP_REPEAT:
