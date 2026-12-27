@@ -204,7 +204,7 @@ def refuse(label, source, old, bad, function, wanted, args):
 
 def publication():
     def args(function, *flags):
-        return ["--64", "--function", function, "--unwind", "9", "--drop-unused-functions",
+        return ["--64", "--function", function, "--unwind", "9", "--slice-formula", "--drop-unused-functions",
                 *flags, "-I", "blockifier", "-I", "include", "blockifier/formal/publish.c"]
 
     def planted(function, *flags):
@@ -222,7 +222,7 @@ def publication():
         reach(label, 1 if refused else 3, args("grown", flag))
     refuse("the place from before the growth", "state.c",
            "        i = probe(s, space, address, key);\n    }\n    if (seed)", "    }\n    if (seed)",
-           "grown", (4, 8, 10, 11), planted("grown"))
+           "grown", (4, 5, 8, 10, 11), planted("grown"))
     for fail in range(3):
         flag = f"-DFAIL={fail}"
         label = f"reads for the OS, failure at read {fail + 1}" if fail < 2 else "reads for the OS without failure"
