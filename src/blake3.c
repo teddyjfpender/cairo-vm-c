@@ -29,29 +29,68 @@ static const U iv[8] = {
     G(a,f,cc,hh,M[q],M[r]); G(b,g,dd,ee,M[s],M[t]); \
     G(c,h,aa,ff,M[u],M[v]); G(d,e,bb,gg,M[w],M[x])
 
-/* The same seven permutations apply to single blocks and vectors of
- * blocks. Only the first eight output words are needed for a CV or hash. */
+/* Single schedule for a block, four parallel mixes, or a vector
+ * of independent chunks. */
+#define ROUNDS(R) \
+    R(0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15); \
+    R(2,6,3,10,7,0,4,13,1,11,12,5,9,14,15,8); \
+    R(3,4,10,12,13,2,7,14,6,5,9,0,11,15,8,1); \
+    R(10,7,12,9,14,3,13,15,4,0,11,2,5,8,1,6); \
+    R(12,13,9,11,15,10,14,8,7,2,5,3,0,1,6,4); \
+    R(9,14,11,5,8,12,15,1,13,3,0,10,2,6,4,7); \
+    R(11,15,5,0,1,9,8,6,14,10,2,12,3,4,7,13)
+/* Only the first eight output words are needed for a CV or hash. */
 #define COMPRESS(T,lo,hi,len,flags) do { \
     T a = cv[0], b = cv[1], c = cv[2], d = cv[3]; \
     T e = cv[4], f = cv[5], g = cv[6], h = cv[7]; \
     T aa = zero+iv[0], bb = zero+iv[1], cc = zero+iv[2], dd = zero+iv[3]; \
     T ee = lo, ff = hi, gg = zero+(len), hh = zero+(flags); \
-    ROUND(0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15); \
-    ROUND(2,6,3,10,7,0,4,13,1,11,12,5,9,14,15,8); \
-    ROUND(3,4,10,12,13,2,7,14,6,5,9,0,11,15,8,1); \
-    ROUND(10,7,12,9,14,3,13,15,4,0,11,2,5,8,1,6); \
-    ROUND(12,13,9,11,15,10,14,8,7,2,5,3,0,1,6,4); \
-    ROUND(9,14,11,5,8,12,15,1,13,3,0,10,2,6,4,7); \
-    ROUND(11,15,5,0,1,9,8,6,14,10,2,12,3,4,7,13); \
+    ROUNDS(ROUND); \
     cv[0] = a^aa; cv[1] = b^bb; cv[2] = c^cc; cv[3] = d^dd; \
     cv[4] = e^ee; cv[5] = f^ff; cv[6] = g^gg; cv[7] = h^hh; \
 } while (0)
 
+#if defined(CVM_USE_SIMD) && defined(__AVX512VL__)
+typedef U Row __attribute__((vector_size(16)));
+typedef U Half __attribute__((vector_size(32)));
+#define SHUF __builtin_shufflevector
+/* Keep b fixed during the diagonal mixes. The diagonal starting at
+ * a[3] uses b[0], c[1], d[2] and the last two message words. */
+#define ROW_ROUND(i,j,k,l,m,n,o,p,q,r,s,t,u,v,w,x) do { \
+    mix = SHUF(low,high,i,k,m,o,j,l,n,p); \
+    G(a,b,c,d,SHUF(mix,mix,0,1,2,3),SHUF(mix,mix,4,5,6,7)); \
+    a = SHUF(a,a,3,0,1,2); c = SHUF(c,c,1,2,3,0); d = SHUF(d,d,2,3,0,1); \
+    mix = SHUF(low,high,w,q,s,u,x,r,t,v); \
+    G(a,b,c,d,SHUF(mix,mix,0,1,2,3),SHUF(mix,mix,4,5,6,7)); \
+    a = SHUF(a,a,1,2,3,0); c = SHUF(c,c,3,0,1,2); d = SHUF(d,d,2,3,0,1); \
+} while (0)
+static void compress(U cv[8], const U M[16], size_t counter, U len, U flags)
+{
+    Row a, b, c, d;
+    Half low, high, mix;
+    memcpy(&a,cv,16);
+    memcpy(&b,cv+4,16);
+    memcpy(&c,iv,16);
+    d[0] = (U)counter;
+    d[1] = (U)(counter >> 32);
+    d[2] = len;
+    d[3] = flags;
+    memcpy(&low,M,32);
+    memcpy(&high,M+8,32);
+    ROUNDS(ROW_ROUND);
+    a ^= c;
+    b ^= d;
+    memcpy(cv,&a,16);
+    memcpy(cv+4,&b,16);
+}
+#else
 static void compress(U cv[8], const U M[16], size_t counter, U len, U flags)
 {
     const U zero = 0;
     COMPRESS(U,(U)counter,(U)(counter >> 32),len,flags);
 }
+
+#endif
 
 static void load(U words[16], const Byte *in, size_t n)
 {
@@ -140,7 +179,10 @@ static void push(U stack[][8], size_t *depth, U cv[8], size_t count)
 void cvm_blake3(Byte out[32], const Byte *in, size_t len)
 {
     U stack[54][8], cv[8];
-    size_t depth, index, i;
+    size_t depth, index;
+#if defined(LANES) || !defined(__BYTE_ORDER__) || __BYTE_ORDER__ != __ORDER_LITTLE_ENDIAN__
+    size_t i;
+#endif
 #ifdef LANES
     U group[LANES][8];
 #endif
@@ -164,5 +206,9 @@ void cvm_blake3(Byte out[32], const Byte *in, size_t len)
         --depth;
         parent(cv,stack[depth],depth ? 0 : ROOT);
     }
+#if defined(__BYTE_ORDER__) && __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__
+    memcpy(out,cv,32);
+#else
     for (i = 0; i < 32; ++i) out[i] = (Byte)(cv[i/4] >> (8*(i%4)));
+#endif
 }
