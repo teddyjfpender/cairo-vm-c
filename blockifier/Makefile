@@ -62,6 +62,7 @@ build/bf-oracle.so: oracle/driver.c build/libblockifier.a $(HDR)
 check: all $(TESTS)
 	$(PYTHON) check_public.py
 	$(PYTHON) oracle/test_acceptance.py
+	$(PYTHON) legacy/test_messages.py
 	$(PYTHON) poseidon_keys.py --check
 	@set -e; for t in $(TESTS); do echo "$$t"; ./$$t; done
 	$(TOOLS) $(PYTHON) signed/run.py --built

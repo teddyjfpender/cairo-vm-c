@@ -246,7 +246,7 @@ pub fn compile_with_costs<'a>(
             {
                 let start = natural(&attr["start_pc"])? as usize;
                 let end = natural(&attr["end_pc"])? as usize;
-                if start > end || end > words.len() {
+                if start >= end || end > words.len() {
                     return Err("invalid error message range".into());
                 }
                 messages.push(raw::CvmLegacyMessage { start, end });
@@ -385,6 +385,8 @@ mod tests {
             json!([{}]),
             json!([{"name": "error_message", "start_pc": 0}]),
             json!([{"name": "error_message", "start_pc": -1, "end_pc": 5}]),
+            json!([{"name": "error_message", "start_pc": 4, "end_pc": 4}]),
+            json!([{"name": "error_message", "start_pc": "0", "end_pc": 4}]),
             json!([{"name": "error_message", "start_pc": 5, "end_pc": 4}]),
             json!([{"name": "error_message", "start_pc": 0, "end_pc": 10000}]),
         ] {

@@ -10,6 +10,7 @@ import continuation
 import rpc
 
 import acceptance
+from build import vm_override
 from paired import observable, send
 
 
@@ -25,6 +26,20 @@ class Evidence(unittest.TestCase):
         serial = dict(self.row, workers=1, rust_workers=1, chained_os=False, migration_checked=True)
         del serial["additional_rust_reads"]
         self.assertEqual(acceptance.check_window(serial, False, 1), (100, 1100))
+
+    def test_vm_override(self):
+        self.assertEqual(vm_override({}), [])
+        with TemporaryDirectory() as tmp:
+            path = Path(tmp) / "two words"
+            env = {"CAIRO_VM_C": str(path)}
+            path.mkdir()
+            with self.assertRaises(FileNotFoundError):
+                vm_override(env)
+            binding = path / "bindings/rust"
+            binding.mkdir(parents=True)
+            self.assertEqual(vm_override(env),
+                             ["--config", "paths=" + json.dumps([str(binding.resolve())])])
+            self.assertEqual(env["CAIRO_VM_C"], str(path.resolve()))
 
     def test_send(self):
         rows = ['{"streamed_classes":2}\n', '["a"]\n', '["b"]\n']

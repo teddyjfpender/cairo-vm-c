@@ -9,8 +9,8 @@ independent of those crates.
 
 By default Cargo uses the VM and Rust binding in this tree. To compare another
 VM checkout from this repository root, use its headers, revert formatter and
-Rust binding together. The oracle builder supplies the Cargo path override
-when `CAIRO_VM_C` is set. A direct Cargo command needs both settings.
+Rust binding together. Both the oracle builder and the node link check supply
+the Cargo path override when `CAIRO_VM_C` is set. A direct Cargo command needs both settings.
 
 ```sh
 vm=$(cd ../cairo-vm-c && pwd)

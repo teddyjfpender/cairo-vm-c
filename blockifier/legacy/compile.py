@@ -135,6 +135,26 @@ def limbs(n):
     return [(n >> (64 * i)) % 2**64 for i in range(4)]
 
 
+def message_ranges(attributes, size, major):
+    if attributes is None:
+        return []
+    if not isinstance(attributes, list):
+        raise ValueError("invalid Cairo 0 attributes")
+    ranges = []
+    for attr in attributes:
+        if not isinstance(attr, dict) or not isinstance(attr.get("name"), str):
+            raise ValueError("invalid Cairo 0 attribute")
+        if attr["name"] != "error_message":
+            continue
+        if major != 3:
+            raise ValueError("Cairo 0 error messages require VM ABI 3")
+        start, end = attr.get("start_pc"), attr.get("end_pc")
+        if type(start) is not int or type(end) is not int or not 0 <= start < end <= size:
+            raise ValueError("invalid Cairo 0 error message range")
+        ranges.append((start, end))
+    return ranges
+
+
 def compile_class(lib, engine, contract):
     """Return the owned class pointer. Destroy with cvm_class_destroy."""
     program = program_of(contract)
@@ -155,11 +175,8 @@ def compile_class(lib, engine, contract):
     major = lib.cvm_abi_version() >> 16
     types = [C.c_void_p, C.POINTER(Felt), Word, C.POINTER(Hint), Word, C.POINTER(Entry), Word]
     extra = []
+    ranges = message_ranges(program.get("attributes"), len(words), major)
     if major == 3:
-        ranges = [(number(a["start_pc"]), number(a["end_pc"]))
-                  for a in program.get("attributes", []) if a["name"] == "error_message"]
-        if any(not start < end <= len(words) for start, end in ranges):
-            raise ValueError("invalid Cairo 0 error message range")
         extra = [(Message * len(ranges))(*(Message(*r) for r in ranges)), len(ranges)]
         types += [C.POINTER(Message), C.c_size_t]
     elif major != 2:
