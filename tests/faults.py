@@ -224,7 +224,7 @@ FAULTS["src/opcode.c"] = {
          "    budget = budget+1 > CVM_BLAKE_WIDTH ? CVM_BLAKE_WIDTH : budget+1;"),
     "joined steps run over the stop address":
         ("    if (stop && !stop->seg && stop->off >= pc && stop->off-pc < budget) budget = stop->off-pc;", ""),
-    "joined steps run over a hint": ("        if (hints && n && hints->ops[pc+n] == OP_HINT) break;", ""),
+    "joined steps run over a hint": ("        if (hints && n && hints->ops[pc+n] >= OP_HINT) break;", ""),
     "a chain is taken for independent steps": ("            chain = 1;", "            ;"),
     "joined steps write over what is there": ("if (out->builtin || off < out->used) break;", "if (out->builtin) break;"),
     "joined steps write past the end":
