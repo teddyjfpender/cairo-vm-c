@@ -22,7 +22,7 @@ the first target and up to 4 GB for the second.
 files, a nonempty proof and successful linking. [The CBMC driver](verify_c.py)
 requires successful safety and unwinding checks and the expected assertion
 IDs. The [hint driver](hint.py) additionally asks for witness traces reaching
-35 cover points. [Fast dispatch helpers](fast_hint.py) add 16 reachable
+50 cover points. [Fast dispatch helpers](fast_hint.py) add 16 reachable
 cover points, including both PC 6 backends and partial range prefixes. The [portable driver](portable.py) requires all four named
 result assertions and checks the whole SMT violation formula for each of
 nine partitions. A failed tool invocation is a failure of the gate.
@@ -149,7 +149,10 @@ mutations must still fail, including the one that drops operand checks.
   the constrained witness, the optimized proposal, PC 6 multiplication
   and the [specialized guards](fast_hint.c) at PCs 0 through 7. Entry to
   those helpers is by a harness. [admit.c](admit.c) proves what these
-  checks assume about an operand of the fast path. The outer dispatch is native-tested.
+  checks assume about an operand of the fast path. The [comparison
+  harness](compare_branch.c) compares a fused predicate and jump against
+  running the two helpers in sequence on a symbolic four-cell stack.
+  The outer dispatch is native-tested.
   Generic fallback and arbitrary Cairo hints are outside the theorem.
 
 For mutation testing the gate automatically rejects nine broken versions
