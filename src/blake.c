@@ -386,7 +386,7 @@ static void pairs(Felt *out, const Felt (*in)[2], int active)
     size_t n;
     int i;
 
-    for (i = 0; i < active; ++i) {
+    for (i = 0; i < LANES && i < active; ++i) {
 #ifdef LITTLE
         if (large(in[i]) && large(in[i]+1)) {
             reverse(words[i],in[i]);
@@ -411,7 +411,7 @@ static void pairs(Felt *out, const Felt (*in)[2], int active)
     for (i = 0; i < 8; ++i) s.h[i] = none + h[i];
     compress_lanes(&s);
     collect(sums,&s);
-    for (i = 0; i < active; ++i) digest(out+i,sums[i]);
+    for (i = 0; i < LANES && i < active; ++i) digest(out+i,sums[i]);
 }
 
 #if LANES >= 8
