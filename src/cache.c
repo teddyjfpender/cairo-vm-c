@@ -41,7 +41,7 @@ CvmCache *cvm_cache_new(size_t n)
     cache->generation = 1;
     cache->mask = n-1;
     cache->entries = calloc(n,sizeof(Entry));
-    cache->perm_mask = n < 256 ? n-1 : 255;
+    cache->perm_mask = n < 128 ? n-1 : 127;
     cache->perm_tags = calloc(cache->perm_mask+1,sizeof(CvmWord));
     cache->permutations = malloc((cache->perm_mask+1)*sizeof(Permutation));
     if (!cache->entries || !cache->perm_tags || !cache->permutations) {

@@ -343,7 +343,7 @@ version until someone has decided what a caller that does not know its new field
 
 - A worker makes one machine per depth when that depth is first reached and binds it to each class in turn. After that no call allocates anything,
   unless a deeper one comes.
-- Workers retain public builtin inputs across calls. Each keeps up to 256 Poseidon permutations
+- Workers retain public builtin inputs across calls. Each keeps up to 128 Poseidon permutations
   (fewer if `cache_pairs` is smaller). With `CVM_ENGINE_TABLES` a worker also reserves 32 EC_OP base
   tables, populated only for recurring points. Workers never share these mutable caches. A lookup
   compares the complete input and stop validation still checks every supplied result.
