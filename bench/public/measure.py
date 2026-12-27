@@ -133,7 +133,7 @@ def main():
         if shutil.which("valgrind"):
             for case in rows:
                 done[case.name]["instructions"] = {
-                    x: count.count(command(build, x), case.name) for x in ("c", "rust")}
+                    x: count.count(command(build, x), "time " + case.name) for x in ("c", "rust")}
         else:
             print("  valgrind is not installed: no instruction counts")
         flags = json.loads((OUT / build / "flags.json").read_text())
