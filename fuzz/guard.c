@@ -23,20 +23,24 @@ static Blocks **find(const Cvm *v)
     return b;
 }
 
-/* One block for each segment, in place of those that it had. */
+/* One block for each segment. A block that is empty and has the right size
+ * already stays, as making new ones takes most of the time of an input. */
 static int renew(Cvm *v, const size_t *caps)
 {
     Block *b;
-    size_t i, before;
+    size_t i, cap, before;
     int ok;
     ok = 1;
     before = 0;
     for (i = 0; i < v->count; ++i) {
         b = (*find(v))->at+i;
-        free(b->data);
-        b->cap = caps[i]-v->segments[i].used;
-        b->data = b->cap ? calloc(b->cap,sizeof(CvmValue)) : NULL;
-        if (b->cap && !b->data) ok = b->cap = 0;
+        cap = caps[i]-v->segments[i].used;
+        if (cap != b->cap) {
+            free(b->data);
+            b->data = cap ? calloc(cap,sizeof(CvmValue)) : NULL;
+            if (cap && !b->data) ok = cap = 0;
+            b->cap = cap;
+        }
         b->before = before;
         before += b->cap;
         v->segments[i].data = b->data;

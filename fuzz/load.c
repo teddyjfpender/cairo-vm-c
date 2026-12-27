@@ -153,8 +153,11 @@ static void class_from_bytes(Input *in)
     l.cells = byte(in) & 15 ? 64 : extent(in);
     l.builtin_cells = byte(in) & 15 ? 64 : extent(in);
     l.steps = byte(in) & 15 ? 256 : extent(in);
-    l.accesses = below(in,3);
-    l.events = below(in,3);
+    /* Zero would mean the default, and each input would wait for big tables. */
+    l.accesses = byte(in) & 15 ? 1+below(in,3) : extent(in);
+    l.events = 1+below(in,3);
+    l.messages = byte(in) & 15 ? 1+below(in,3) : extent(in);
+    l.points = byte(in) & 15 ? 1+below(in,3) : extent(in);
     l.calls = byte(in) & 15 ? 4 : extent(in);
     l.words = byte(in) & 15 ? 256 : extent(in);
     l.cache_pairs = byte(in) & 7 ? 8 : extent(in);
