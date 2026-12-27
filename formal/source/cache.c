@@ -1,0 +1,182 @@
+/* A remembered result belongs to the whole input. The hash functions are uninterpreted: a
+ * function of all words of their input about which nothing else is known. So the proofs
+ * hold for any formula that src/cache.c uses to find a slot, also for one that somebody
+ * can make two inputs collide in. cache.py runs them and plants faults. */
+#include <assert.h>
+#include <stdlib.h>
+#include <string.h>
+#include "internal.h"
+#include "pedersen.h"
+
+/* Whole words, without CBMC's loop over bytes. */
+static int differ(const void *a, const void *b, size_t n)
+{
+    const CvmWord *x = a, *y = b;
+    CvmWord d;
+    size_t i;
+    assert(n%sizeof *x == 0);
+    d = 0;
+    for (i = 0; i < n/sizeof *x; ++i) d |= x[i] ^ y[i];
+    return d != 0;
+}
+#define memcmp differ
+#include "../../src/cache.c"
+#include "../../src/builtin.c"
+
+extern Felt nondet_felt(void);
+extern _Bool nondet_bool(void);
+extern _Bool __CPROVER_uninterpreted_valid(CvmWord, CvmWord, CvmWord, CvmWord);
+extern CvmWord __CPROVER_uninterpreted_part(CvmWord, CvmWord, CvmWord, CvmWord, int);
+extern CvmWord __CPROVER_uninterpreted_join(CvmWord, CvmWord);
+extern CvmWord __CPROVER_uninterpreted_mix(int, int, CvmWord, CvmWord, CvmWord, CvmWord, CvmWord);
+
+static Felt felt_of(CvmWord n)
+{
+    Felt x = {{0,0,0,0}};
+    x.limb[0] = n;
+    return x;
+}
+
+int felt_valid(const Felt *x)
+{
+    return __CPROVER_uninterpreted_valid(x->limb[0],x->limb[1],x->limb[2],x->limb[3]);
+}
+
+static CvmWord part(const Felt *x, int side)
+{
+    return __CPROVER_uninterpreted_part(x->limb[0],x->limb[1],x->limb[2],x->limb[3],side);
+}
+
+void cvm_pedersen_part(CvmPoint *p, const Felt *x, int side, const CvmPedersenTable *table)
+{
+    (void)table;
+    p->x = felt_of(part(x,side));
+    p->y = p->z = felt_of(0);
+}
+
+void cvm_pedersen_combine(Felt *out, const CvmPoint *a, const CvmPoint *b)
+{
+    *out = felt_of(__CPROVER_uninterpreted_join(a->x.limb[0],b->x.limb[0]));
+}
+
+static Felt pair_hash(const Felt in[2])
+{
+    return felt_of(__CPROVER_uninterpreted_join(part(in,0),part(in+1,1)));
+}
+
+int cvm_pedersen_memo(Felt *out, const Felt in[2], const CvmPedersenTable *table,
+                      PedersenPrefix *prefix)
+{
+    (void)table;
+    (void)prefix;
+    if (!felt_valid(in) || !felt_valid(in+1)) return 0;
+    *out = pair_hash(in);
+    return 1;
+}
+
+/* Output i of a builtin with n inputs, a chain over all of them. */
+static Felt output(int kind, int i, const Felt *in, int n)
+{
+    CvmWord k;
+    int j;
+    k = 0;
+    for (j = 0; j < n; ++j)
+        k = __CPROVER_uninterpreted_mix(kind,i,k,in[j].limb[0],in[j].limb[1],in[j].limb[2],
+                                        in[j].limb[3]);
+    return felt_of(k);
+}
+
+int cvm_poseidon(Felt out[3], const Felt in[3])
+{
+    int i;
+    for (i = 0; i < 3; ++i) out[i] = output(CVM_POSEIDON,i,in,3);
+    return 1;
+}
+
+int cvm_ec_op_fast(Felt out[2], const Felt in[5], const CvmCurveTable *table, CvmBases *bases)
+{
+    int i;
+    (void)table;
+    (void)bases;
+    for (i = 0; i < 2; ++i) out[i] = output(CVM_EC_OP,i,in,5);
+    return 1;
+}
+
+static int equal(const Felt *a, const Felt *b)
+{
+    return !((a->limb[0] ^ b->limb[0]) | (a->limb[1] ^ b->limb[1]) |
+             (a->limb[2] ^ b->limb[2]) | (a->limb[3] ^ b->limb[3]));
+}
+
+/* Three calls with any inputs, one cache with one or two places, with and without the
+ * store of halves, and perhaps cleared in between. */
+void pairs(void)
+{
+    static CvmWord something;
+    static PairMemo memo;
+    static Cvm v;
+    CvmCache *cache;
+    Felt in[2], out, want;
+    int i, valid;
+    v.pairs = &memo;
+    if (nondet_bool()) v.table = (const CvmPedersenTable *)(const void *)&something;
+    cache = cvm_cache_new(PLACES);
+    if (!cache) return;
+    if (HALVES && cvm_cache_components(cache,1)) return;
+    cvm_use_cache(&v,cache);
+    for (i = 0; i < 3; ++i) {
+        in[0] = nondet_felt();
+        in[1] = nondet_felt();
+        valid = felt_valid(in) && felt_valid(in+1);
+        want = pair_hash(in);
+        assert(!cvm_hash_pair(&v,&out,in) == !valid);
+        assert(!valid || equal(&out,&want));
+#ifdef HINT_COVER
+        __CPROVER_cover(i == 1 && cache->hits == 1);
+        __CPROVER_cover(i == 2 && cache->hits == 0 && valid);
+#endif
+        if (nondet_bool()) cvm_cache_clear(cache);
+    }
+}
+
+/* Two segments of builtins with two rows each, of any content. FIRST and SECOND say
+ * which. All rows are asked for, and each answer has to be that of its own row. */
+void rows(void)
+{
+    static const int kinds[2] = {FIRST, SECOND};
+    static InstanceResult results[CVM_RESULTS];
+    static PairMemo memo;
+    static CvmValue cells[2][2*7];
+    static Segment segments[2];
+    static Cvm v;
+    CvmValue got;
+    CvmAddr at;
+    Felt in[5], want;
+    int s, row, i, width, inputs;
+    v.results = results;
+    v.pairs = &memo;
+    v.segments = segments;
+    v.count = 2;
+    for (s = 0; s < 2; ++s) {
+        segments[s].data = cells[s];
+        segments[s].cap = segments[s].used = 2*7;
+        segments[s].builtin = (CvmBuiltin)kinds[s];
+        for (i = 0; i < 2*7; ++i) {
+            cells[s][i].kind = CVM_FELT;
+            cells[s][i].as.f = nondet_felt();
+        }
+    }
+    for (row = 0; row < 2; ++row) for (s = 0; s < 2; ++s) {
+        width = (int)layouts[kinds[s]].width;
+        inputs = (int)layouts[kinds[s]].inputs;
+        for (i = 0; i < inputs; ++i) in[i] = cells[s][row*width+i].as.f;
+        want = kinds[s] == CVM_PEDERSEN ? pair_hash(in) :
+            output(kinds[s],width-1-inputs,in,inputs);
+        at.seg = s;
+        at.off = (CvmWord)(row*width+width-1);
+        if (cvm_deduce(&v,at,&got)) {
+            /* Only a pair with a number outside the field has no hash. */
+            assert(kinds[s] == CVM_PEDERSEN && !(felt_valid(in) && felt_valid(in+1)));
+        } else assert(got.kind == CVM_FELT && equal(&got.as.f,&want));
+    }
+}

@@ -48,6 +48,7 @@ jobs:
           - { target: check-source-calls, tools: verifast cbmc }
           - { target: check-source-dict, tools: verifast cbmc }
           - { target: check-source-given, tools: cbmc }
+          - { target: check-source-cache, tools: cbmc }
           - { target: check-source-hints, tools: lean cbmc }
           - { target: check-source-memory, tools: cbmc }
           - { target: check-source-product, tools: cbmc z3 }

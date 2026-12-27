@@ -1,0 +1,88 @@
+"""Prove that no remembered result is taken for that of another input, see cache.c. Then
+plant faults that the proofs must reject."""
+from concurrent.futures import ThreadPoolExecutor
+import os
+from pathlib import Path
+import shutil
+from tempfile import TemporaryDirectory
+from verify_c import reach, run, verify
+
+ROOT = Path(__file__).resolve().parents[2]
+CHECKS = ["--bounds-check", "--pointer-check", "--signed-overflow-check", "--pointer-overflow-check",
+          "--unwinding-assertions"]
+PAIRS = {f"{places} places{', with halves' * halves}": [f"-DPLACES={places}", f"-DHALVES={halves}", "-DFIRST=CVM_PEDERSEN",
+               "-DSECOND=CVM_PEDERSEN"]
+         for places in (1, 2) for halves in (0, 1)}
+ROWS = {f"{a} and {b}": [f"-DFIRST=CVM_{a}", f"-DSECOND=CVM_{b}", "-DPLACES=1", "-DHALVES=0"]
+        for a, b in (("PEDERSEN", "PEDERSEN"), ("EC_OP", "EC_OP"), ("POSEIDON", "POSEIDON"), ("EC_OP", "POSEIDON"),
+                     ("POSEIDON", "EC_OP"))}
+CALLOC = 2                              # assertions in CBMC's own calloc
+FAULTS = {
+    "a hit by the slot's number alone": ("pairs", "2 places", [
+        ("src/cache.c", "!memcmp(e->pair,in,sizeof e->pair)", "e->pair[0].limb[0] == k"),
+        ("src/cache.c", "    memcpy(e->pair,in,sizeof e->pair);\n", "    e->pair[0].limb[0] = k;\n")]),
+    "a hit by the left half": ("pairs", "1 places", [("src/cache.c", "sizeof e->pair)) {", "sizeof *e->pair)) {")]),
+    "halves without their side": ("pairs", "1 places, with halves", [("src/cache.c", "cache->parts + side*(mask+1)", "cache->parts")]),
+    "a half by one word": ("pairs", "1 places, with halves", [
+        ("src/cache.c", "!memcmp(&p->key,x,sizeof *x)", "p->key.limb[0] == x->limb[0]")]),
+    "a row by the left half": ("rows", "PEDERSEN and PEDERSEN", [
+        ("src/builtin.c", "!memcmp(pair->input,in,sizeof pair->input)", "!memcmp(pair->input,in,sizeof *pair->input)")]),
+    "a row without its last input": ("rows", "EC_OP and EC_OP", [
+        ("src/builtin.c", "l.inputs*sizeof(Felt))) {", "(l.inputs-1)*sizeof(Felt))) {")]),
+    "a row of another builtin": ("rows", "EC_OP and POSEIDON", [
+        ("src/builtin.c", "last->kind == s->builtin &&", "last->kind &&")]),
+}
+
+
+def command(name, flags, root=ROOT):
+    return ["--64", "-DCVM_PORTABLE_CARRY", f"-I{root}/include", f"-I{root}/src", f"{root}/formal/source/cache.c",
+            "--function", name, "--unwind", "22", *CHECKS, *flags, "--slice-formula", "--drop-unused-functions",
+            "--verbosity", "6"]
+
+
+def prove(name, case):
+    counts = {name: 2, "differ": 1, **({"calloc": CALLOC} if name == "pairs" else {})}
+    verify(f"cache {name}, {case}", counts, command(name, (PAIRS if name == "pairs" else ROWS)[case]))
+
+
+def cover():
+    reach("cache pairs", 2, [x for x in command("pairs", PAIRS["2 places"]) if x not in CHECKS])
+
+
+def plant(what):
+    name, case, edits = FAULTS[what]
+    with TemporaryDirectory() as directory:
+        here = Path(directory)
+        for part in ("include", "src"):
+            shutil.copytree(ROOT/part, here/part)
+        (here/"formal/source").mkdir(parents=True)
+        shutil.copy(ROOT/"formal/source/cache.c", here/"formal/source")
+        for file, old, new in edits:
+            text = (here/file).read_text()
+            if text.count(old) != 1:
+                raise SystemExit(f"{file} has changed, plant again: {what}")
+            (here/file).write_text(text.replace(old, new))
+        code, rows = run(what, command(name, (PAIRS if name == "pairs" else ROWS)[case], here))
+    failed = [p["property"] for row in rows for p in row.get("result", []) if p["status"] == "FAILURE"]
+    if code != 10 or not any(x.startswith(name + ".assertion.") for x in failed):
+        raise SystemExit(f"cache {name}: not rejected, CBMC exit {code}: {what}")
+    print(f"rejected: {what}", flush=True)
+
+
+def main():
+    problems = []
+    with ThreadPoolExecutor(int(os.environ.get("SOURCE_JOBS", "1"))) as pool:
+        tasks = [pool.submit(prove, name, case) for name, cases in (("pairs", PAIRS), ("rows", ROWS)) for case in cases]
+        tasks += [pool.submit(cover), *(pool.submit(plant, what) for what in FAULTS)]
+        for task in tasks:
+            try:
+                task.result()
+            except SystemExit as problem:
+                print(problem, flush=True)
+                problems.append(problem)
+    if problems:
+        raise SystemExit(f"cache: {len(problems)} problems")
+
+
+if __name__ == "__main__":
+    main()
