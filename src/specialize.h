@@ -460,6 +460,14 @@ static int cvm_ret(Cvm *v)
     return 1;
 }
 
+CVM_HOT
+static void cvm_branch_value(Cvm *v, const CvmInsn *d, CvmWord target, const CvmValue *p)
+{
+    v->r.pc.off = p->kind == CVM_FELT && cvm_felt_zero(&p->as.f) ?
+        v->r.pc.off+2 : target;
+    v->r.ap += d->ap == 2;
+}
+
 /* The dispatch already has PC, AP and FP in registers. Keep
  * the address checks beside it instead of reloading the frame. */
 #ifdef __GNUC__
@@ -477,10 +485,7 @@ static int cvm_branch(Cvm *v, const CvmInsn *d, CvmWord target)
     i = (d->dst_fp ? fp : ap) + (size_t)d->dst;
     if (i >= s->used || !s->data[i].kind) return 0;
     p = s->data+i;
-    v->r.pc.off = p->kind == CVM_FELT && !(p->as.f.limb[0] |
-        p->as.f.limb[1] | p->as.f.limb[2] | p->as.f.limb[3]) ?
-        v->r.pc.off+2 : target;
-    v->r.ap = ap+(d->ap == 2);
+    cvm_branch_value(v,d,target,p);
     return 1;
 }
 

@@ -625,6 +625,47 @@ static void mixed_meter(void)
     cvm_program_free(p);
 }
 
+/* [ap] = [ap-2] + 0, ap++ then jnz through [ap-1], ap++.
+ * The jump alone reads the dummy [fp-1]. The zero case falls through
+ * to an AP advance. A pointer to offset zero still takes the jump. */
+static void appended_branch(void)
+{
+    static const size_t caps[SEGMENTS] = {6,STACK,8,16*MOST,1,1};
+    static Side side[2];
+    static Input t;
+    Felt code[6];
+    CvmProgram *p;
+    CvmHints *h;
+    unsigned i;
+    memset(code,0,sizeof code);
+    code[0].limb[0] = 0x482480017ffe8000UL;
+    code[2].limb[0] = 0x0a0680017fff7fffUL;
+    code[3].limb[0] = 4;
+    code[4].limb[0] = 0x040780017fff7fffUL;
+    code[5].limb[0] = 1;
+    p = cvm_program(code,6);
+    assert(p);
+    h = cvm_hints(p,NULL,0);
+    assert(h && h->ops[0] == OP_BUMP && h->ops[2] == CVM_BRANCH);
+    for (i = 0; i < 2; ++i) {
+        side[i].vm = cvm_new(p,caps,SEGMENTS,0);
+        assert(side[i].vm);
+    }
+    t.start.ap = t.start.fp = t.used = 2;
+    t.stack[0].kind = t.stack[1].kind = CVM_FELT;
+    every_way(side,&t,h,6);
+    assert(!side->status && side->done == 3 && side->vm->r.ap == 5);
+    t.stack[0].as.f.limb[2] = 1;
+    every_way(side,&t,h,6);
+    assert(!side->status && side->done == 2 && side->vm->r.ap == 4);
+    t.stack[0] = pointer(STATE,0);
+    every_way(side,&t,h,6);
+    assert(!side->status && side->done == 2 && side->vm->r.ap == 4);
+    for (i = 0; i < 2; ++i) cvm_free(side[i].vm);
+    cvm_hints_free(h);
+    cvm_program_free(p);
+}
+
 /* A guarded append followed by an ordinary relative jump through
  * [ap-3]. Only the jump reads stack cell zero. Its deferred row
  * needs the AP after the append, even at the first compacted slot. */
@@ -726,6 +767,7 @@ int main(void)
     unsigned k;
     indirect_meter();
     deferred_meter();
+    appended_branch();
     mixed_meter();
     stack_holes();
     again();

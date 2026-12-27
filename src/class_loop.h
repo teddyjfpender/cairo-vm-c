@@ -408,6 +408,17 @@ static CvmError run_class(Cvm *v, const CvmHints *h, CvmHost *host,
             if (rows && !marks) rows[n-omit] = v->r;
             z = p->plan+pc;
             d = &z->insn;
+            /* A jump may test the last value just appended. The frame
+             * was ready on entry, AP stayed within capacity, and the
+             * committed append already marked this assigned operand. */
+            if (op == CVM_BRANCH && !d->dst_fp && d->dst == -1) {
+                cvm_branch_value(v,d,z->argument,mem+(ap-1));
+                if (marks) {
+                    marks[fp-1] = 1;
+                    ++omit;
+                }
+                continue;
+            }
         }
         switch (op) {
         case OP_REPEAT:
