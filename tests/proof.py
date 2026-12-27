@@ -39,6 +39,9 @@ UNPADDED = [
     ('proof_elsewhere', 11, STWO, {}, 0),
     ('proof_stwo', 300, STWO[:1], dict(pedersen=51, range_check=2, bitwise=15, ec_op=7, poseidon=12,
                                        range_check96=20, add_mod=7, mul_mod=14), 16+7+2+5),
+    # All that the layout without ec_op has. There the segments after bitwise have other numbers.
+    ('proof_no_ecop', 269, STWO, dict(pedersen=6, range_check=1, bitwise=85, poseidon=12,
+                                      range_check96=12, add_mod=7, mul_mod=7), 1+17*3+2+3),
 ]
 WIDTH = dict(pedersen=3, range_check=1, bitwise=5, ec_op=7, poseidon=6, range_check96=1, add_mod=7, mul_mod=7)
 DIGEST = hashlib.blake2s(struct.pack('<32I', *range(32))).digest()

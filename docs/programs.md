@@ -180,7 +180,10 @@ needs nothing else. What a prover needs beyond this is in [proof-mode.md](proof-
   so it wants the first. `cvm_ranges` with `sizes` gives the addresses in the files of
   cairo-vm.
 * **A failed run** leaves no steps and no sizes, so no public cells and no addresses come of
-  it. The commands write nothing if the run fails. Check the exit code all the same.
+  it. The commands write nothing if the run fails. `--memory` and `--public` write nothing
+  either if a pointer in the memory has no final address. Check the exit code all the same.
+* **`--steps`** also sets how many cells each builtin segment may have, filled outputs
+  included. So give more than the number of rows if a program uses many builtins.
 * **The public input** is that of cairo-vm without `rc_min` and `rc_max`, which count only
   for padding. A hole in the output is a public cell with the value `null`, as there.
 
@@ -191,6 +194,7 @@ segment sizes and public cells with cairo-vm, before and after relocation. CI ru
 | Fixture | Rows | What it has |
 | --- | ---: | --- |
 | `proof_stwo` | 300 | All nine builtins, 30 outputs that nobody reads. Also with 4, 16 and 200 hashes instead of 17 |
+| `proof_no_ecop` | 269 | All eight builtins of `stwo_no_ecop`, 57 outputs that nobody reads. It runs in both layouts |
 | `proof_blake` | 47 | Both BLAKE2s instructions. The public digest is that of Python's hashlib |
 | `proof_qm31` | 40 | Sum, product, difference and quotient, and a constant |
 | `proof_elsewhere` | 11 | A program that writes an instruction and calls it, and a hole in the output |

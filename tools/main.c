@@ -16,6 +16,15 @@ static CvmError put_bytes(void *ctx, const unsigned char *p, size_t n)
     return fwrite(p,1,n,(FILE *)ctx) == n ? CVM_OK : CVM_LIMIT;
 }
 
+/* A pointer may have no final address. Find it before the first byte goes out. */
+static CvmError nothing(void *ctx, CvmWord key, const Felt *f)
+{
+    (void)ctx;
+    (void)key;
+    (void)f;
+    return CVM_OK;
+}
+
 static void summary(const Cvm *v, const CvmRunner *plan, size_t steps,
                     size_t base, const CvmProof *proof, const CvmUnpadded *run)
 {
@@ -104,7 +113,7 @@ static CvmError public_cells(const Cvm *v, const CvmRunner *plan, const char *la
         x = cvm_read(v,cells[i]);
         if (x.kind == CVM_PTR) {
             e = cvm_relocate_pointer(ranges,run->segments,x.as.p,&key);
-            printf("\"0x%lx\"}",key);
+            if (!e) printf("\"0x%lx\"}",key);
         } else if (x.kind == CVM_FELT) {
             felt_hex(hex,&x.as.f);
             printf("\"%s\"}",hex);
@@ -172,6 +181,7 @@ static CvmError execute(const Image *image, size_t limit, int fast, int mode, in
     else {
         e = cvm_ranges(v,kind == UNPADDED ? run.sizes : kind == PADDED ? proof.sizes : NULL,
                        ranges,plan.segments);
+        if (!e && mode != TRACE) e = cvm_relocate_memory(v,ranges,plan.segments,nothing,NULL);
         if (!e && mode == PUBLIC)
             e = public_cells(v,&plan,cfg->layout,&run,ranges,rows);
         else if (!e && mode == TRACE)
