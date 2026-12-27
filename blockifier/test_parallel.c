@@ -289,6 +289,48 @@ static BfParallelStats compare(World *w, BfInput *inputs, size_t n, size_t worke
     return stats;
 }
 
+/* Four workers may issue stale reads. A successful capture must be the
+ * serial stream and must precede alias allocation and final callbacks. */
+static int capture(void *ctx, BfSpace space, const Felt *a, const Felt *k,
+                   const Felt *before, const Felt *after)
+{
+    World *w = ctx;
+    CHECK(w->trace->receipts == 12);
+    CHECK(same(before,after));
+    CHECK(space != BF_STORAGE || a->limb[0] != 2);
+    return leaf(w,4,space,a,k,before,after);
+}
+
+static void captures(World *w)
+{
+    BfInput inputs[12];
+    Args args[12];
+    Trace a, b, fail;
+    BfSummary summary;
+    size_t width;
+    memset(&a,0,sizeof a);
+    memset(&b,0,sizeof b);
+    prepare(w,inputs,args,12,SHARED);
+    for (width = 1; width <= 4; width *= 4) {
+        w->trace = width == 1 ? &a : &b;
+        CHECK(bf_session_run_capture(w->session,&w->host,&w->block,&w->old_hash,
+                                     &w->config,inputs,12,width,NULL,revert,capture,
+                                     &summary) == BF_INCLUDED);
+    }
+    CHECK(a.len && a.len == b.len && !memcmp(a.bytes,b.bytes,a.len));
+    free(a.bytes);
+    free(b.bytes);
+    memset(&fail,0,sizeof fail);
+    w->trace = &fail;
+    w->bad_export = 1;
+    CHECK(bf_session_run_capture(w->session,&w->host,&w->block,&w->old_hash,
+                                 &w->config,inputs,12,4,NULL,revert,capture,
+                                 &summary) == BF_LOCAL);
+    CHECK(summary.index == 12 && !fail.exports);
+    w->bad_export = 0;
+    free(fail.bytes);
+}
+
 static void candidates(World *w)
 {
     BfInput inputs[24];
@@ -502,6 +544,7 @@ int main(int argc, char **argv)
     CHECK(!bf_session_create(NULL));
     w.session = bf_session_create(w.engine);
     CHECK(w.session);
+    captures(&w);
     /* Replay with VM scratch retained across successes, faults, capacity
      * stops, changed inputs, a one-sender fallback and worker count changes. */
     candidates(&w);

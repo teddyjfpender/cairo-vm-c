@@ -253,7 +253,7 @@ static BfStatus dispatch(const CvmEngine *engine, const BfHost *host,
                          const BfBouncerConfig *config,
                          const BfInput *inputs, size_t count, size_t workers,
                          BfParallelStats *stats, BfRevertSink revert, BfSummary *out,
-                         BfScratch *scratch)
+                         BfScratch *scratch, BfVisit capture)
 {
     BfRunOptions options;
     BfParallelStats local;
@@ -276,7 +276,7 @@ static BfStatus dispatch(const CvmEngine *engine, const BfHost *host,
     options.revert = revert;
     options.scratch = scratch;
     return bf_run_block(engine,host,block,old_hash,config,inputs,count,out,
-                        workers <= 1 ? bf_serial : parallel,&options);
+                        workers <= 1 ? bf_serial : parallel,&options,capture);
 }
 
 BfStatus bf_run_parallel_with_reverts(const CvmEngine *engine, const BfHost *host,
@@ -285,7 +285,7 @@ BfStatus bf_run_parallel_with_reverts(const CvmEngine *engine, const BfHost *hos
                                       const BfInput *inputs, size_t count, size_t workers,
                                       BfParallelStats *stats, BfRevertSink revert, BfSummary *out)
 {
-    return dispatch(engine,host,block,old_hash,config,inputs,count,workers,stats,revert,out,NULL);
+    return dispatch(engine,host,block,old_hash,config,inputs,count,workers,stats,revert,out,NULL,NULL);
 }
 
 BfSession *bf_session_create(const CvmEngine *engine)
@@ -311,11 +311,22 @@ BfStatus bf_session_run(BfSession *s, const BfHost *host,
                         const BfInput *inputs, size_t count, size_t workers,
                         BfParallelStats *stats, BfRevertSink revert, BfSummary *out)
 {
+    return bf_session_run_capture(s,host,block,old_hash,config,inputs,count,workers,
+                                  stats,revert,NULL,out);
+}
+
+BfStatus bf_session_run_capture(BfSession *s, const BfHost *host,
+                                const BfBlock *block, const Felt *old_hash,
+                                const BfBouncerConfig *config,
+                                const BfInput *inputs, size_t count, size_t workers,
+                                BfParallelStats *stats, BfRevertSink revert,
+                                BfVisit capture, BfSummary *out)
+{
     BfStatus status;
     if (!s || s->busy) return BF_INVALID;
     s->busy = 1;
     status = dispatch(s->engine,host,block,old_hash,config,inputs,count,workers,
-                      stats,revert,out,s->scratch);
+                      stats,revert,out,s->scratch,capture);
     s->busy = 0;
     return status;
 }

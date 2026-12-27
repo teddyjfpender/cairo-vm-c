@@ -6,7 +6,7 @@ BfStatus bf_run_block(const CvmEngine *engine, const BfHost *h,
                       const BfBlock *block, const Felt *old_hash,
                       const BfBouncerConfig *config,
                       const BfInput *inputs, size_t count, BfSummary *out,
-                      BfRun run, void *ctx)
+                      BfRun run, void *ctx, BfVisit capture)
 {
     BfState *state;
     BfBouncerConfig defaults;
@@ -31,6 +31,9 @@ BfStatus bf_run_block(const CvmEngine *engine, const BfHost *h,
     status = run(ctx,engine,h,block,&limits,state,inputs,count,&out->index,&totals);
     if (status != BF_INCLUDED) goto done;
     status = BF_LOCAL;
+    /* Only the ordered state, before alias allocation and OS hydration.
+     * A speculative or rejected suffix must never enter a proof capture. */
+    if (capture && !bf_state_reads(state,capture,h->context)) goto done;
     if (!bf_bouncer_finalize(limits.bouncer,state)) goto done;
     if (h->os_reads && !bf_state_os_reads(state,h->os_reads,h->context)) goto done;
     if (h->diff && !bf_state_diff(state,0,h->diff,h->context)) goto done;
@@ -80,5 +83,5 @@ BfStatus bf_run_candidate_with_reverts(const CvmEngine *engine, const BfHost *ho
     options.stats = NULL;
     options.revert = revert;
     options.scratch = NULL;
-    return bf_run_block(engine,host,block,old_hash,config,inputs,count,out,bf_serial,&options);
+    return bf_run_block(engine,host,block,old_hash,config,inputs,count,out,bf_serial,&options,NULL);
 }

@@ -36,4 +36,16 @@ BfStatus bf_session_run(BfSession *session, const BfHost *host,
                         const BfBouncerConfig *config,
                         const BfInput *inputs, size_t count, size_t workers,
                         BfParallelStats *stats, BfRevertSink revert, BfSummary *out);
+
+/* As above, optionally visiting raw pre-block values of the ordered
+ * execution before finalization adds alias reads. Includes write-only
+ * leaves (notably preprocessing) and declaration markers. The visitor
+ * uses host->context. Zero aborts the candidate. Discard all staged data
+ * unless the call returns BF_INCLUDED, even after a complete visit. */
+BfStatus bf_session_run_capture(BfSession *session, const BfHost *host,
+                                const BfBlock *block, const Felt *old_hash,
+                                const BfBouncerConfig *config,
+                                const BfInput *inputs, size_t count, size_t workers,
+                                BfParallelStats *stats, BfRevertSink revert,
+                                BfVisit capture, BfSummary *out);
 #endif

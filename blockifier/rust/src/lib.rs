@@ -391,6 +391,9 @@ pub struct Candidate {
     pub diff: Vec<Change>,
     pub compressed: Vec<Change>,
     pub os_reads: Vec<(Key, Felt)>,
+    /// When requested, first touches before finalization, including write-only
+    /// cells and declaration markers. Only the ordered execution contributes.
+    pub execution_reads: Option<Vec<(Key, Felt)>>,
     pub weights: Weights,
     pub gas: Gas,
 }
@@ -535,7 +538,7 @@ extern "C" {
     ) -> i32;
     fn bf_session_create(engine: *const raw::CvmEngine) -> *mut c_void;
     fn bf_session_destroy(session: *mut c_void);
-    fn bf_session_run(
+    fn bf_session_run_capture(
         session: *mut c_void,
         host: *const Host,
         block: *const Block,
@@ -546,6 +549,7 @@ extern "C" {
         workers: usize,
         stats: *mut ParallelStats,
         revert: Option<unsafe extern "C" fn(Context, usize, *const RawFailure)>,
+        capture: Option<Visit>,
         out: *mut Summary,
     ) -> i32;
 }
@@ -644,7 +648,8 @@ unsafe extern "C" fn visit<const K: usize>(
             match K {
                 0 => s.result.diff.push(c),
                 1 => s.result.compressed.push(c),
-                _ => s.result.os_reads.push((c.key, c.before)),
+                2 => s.result.os_reads.push((c.key, c.before)),
+                _ => s.result.execution_reads.as_mut()?.push((c.key, c.before)),
             }
             Some(())
         })
@@ -828,13 +833,24 @@ pub fn run_parallel_with_reverts<'a>(
 pub struct Session<'e> {
     engine: &'e Engine,
     raw: ptr::NonNull<c_void>,
+    capture: bool,
 }
 
 impl<'e> Session<'e> {
     pub fn new(engine: &'e Engine) -> Option<Self> {
         // SAFETY: The returned session cannot outlive its immutable engine.
         let raw = ptr::NonNull::new(unsafe { bf_session_create(engine.pointer()) })?;
-        Some(Self { engine, raw })
+        Some(Self {
+            engine,
+            raw,
+            capture: false,
+        })
+    }
+
+    /// Record raw execution reads in subsequent successful candidates.
+    /// Off by default. Does not affect finalized OS reads.
+    pub fn capture_execution_reads(&mut self, enabled: bool) {
+        self.capture = enabled;
     }
 
     pub fn engine(&self) -> &'e Engine {
@@ -890,6 +906,9 @@ fn execute<'a, const CAPTURE: bool>(
         reverts: Vec::new(),
         failed: false,
     };
+    if matches!(&backend, Backend::Warm(s) if s.capture) {
+        stage.result.execution_reads = Some(Vec::new());
+    }
     let host = Host {
         read,
         resolve,
@@ -920,7 +939,7 @@ fn execute<'a, const CAPTURE: bool>(
                 if CAPTURE { Some(revert) } else { None },
                 &mut summary,
             ),
-            Backend::Warm(session) => bf_session_run(
+            Backend::Warm(session) => bf_session_run_capture(
                 session.raw.as_ptr(),
                 &host,
                 block,
@@ -931,6 +950,11 @@ fn execute<'a, const CAPTURE: bool>(
                 workers,
                 &mut stats,
                 if CAPTURE { Some(revert) } else { None },
+                if session.capture {
+                    Some(visit::<3>)
+                } else {
+                    None
+                },
                 &mut summary,
             ),
         }
@@ -1077,6 +1101,44 @@ mod tests {
             .iter()
             .any(|c| c.key == Key::Storage(1.into(), 0.into()) && c.after == 88.into()));
         assert!(!candidate.compressed.is_empty() && !candidate.os_reads.is_empty());
+        assert!(candidate.execution_reads.is_none());
+        let mut warm = Session::new(&engine).unwrap();
+        warm.capture_execution_reads(true);
+        assert!(warm
+            .run(
+                &parent,
+                &block,
+                Some(88.into()),
+                &config,
+                &[tx(0), tx(0)],
+                2
+            )
+            .is_err());
+        let captured = warm
+            .run(
+                &parent,
+                &block,
+                Some(88.into()),
+                &config,
+                &[tx(0), tx(1)],
+                2,
+            )
+            .unwrap()
+            .candidate;
+        let raw = captured.execution_reads.unwrap();
+        assert!(raw.contains(&(Key::Nonce(42.into()), Felt::ZERO)));
+        assert!(raw.contains(&(Key::Storage(1.into(), 0.into()), Felt::ZERO)));
+        assert!(!raw
+            .iter()
+            .any(|(k, _)| matches!(k, Key::Storage(a,_) if *a == 2.into())));
+        assert_eq!(candidate.os_reads, captured.os_reads);
+        warm.capture_execution_reads(false);
+        assert!(warm
+            .run(&parent, &block, Some(88.into()), &config, &[], 1)
+            .unwrap()
+            .candidate
+            .execution_reads
+            .is_none());
         // Keep validation and transfer successful, but put the panic
         // flag on the second copy used for execution. The report must
         // survive the next transaction and destruction of the worker.
