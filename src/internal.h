@@ -150,8 +150,9 @@ struct Cvm {
     /* What was full at the last CVM_LIMIT: the segment, or one of the names
      * below. A pointer, because checks see a const machine. */
     long *full;
-    /* Asked when a write lies behind the end of a segment: may it grow so that
-     * off is inside? NULL: never. Within what cvm_new reserved for it only. */
+    /* Asked when a write lies behind the end of a segment: did it grow, so that
+     * off is inside now? Then the write is done again. NULL: never. Within what
+     * cvm_new reserved for the segment only. */
     int (*grow)(void *context, long seg, size_t off);
     void *grow_context;
 };

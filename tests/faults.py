@@ -144,11 +144,11 @@ FAULTS = {
         "a refused array hides the failure before it":
             ("    if (err) {\n        if (!f->image->legacy && cvm_price_missed(f,h))",
              "    if (err && f->refused) return cvm_stop(w,CVM_WHY_VM,CVM_ADDRESS);\n    if (err) {\n        if (!f->image->legacy && cvm_price_missed(f,h))"),
-        "the program may grow": ("    if (s[0].used != program_cells(f->image)) {", "    if (0) {"),
+        "the program may grow": ("    if (s[0].used != program_cells(f->image)) return outgrown(f,e);", ""),
         "locked arrays come before the other rules":
             ("    if (!legacy && cvm_price_invented(f))",
              "    if (f->refused) return cvm_stop(w,CVM_WHY_VM,CVM_ADDRESS);\n    if (!legacy && cvm_price_invented(f))"),
-        "the program comes after the shape of the return": ("    if (s[0].used != program_cells(f->image)) {", "    if (!legacy && s[0].used != program_cells(f->image)) {"),
+        "the program comes after the shape of the return": ("    if (s[0].used != program_cells(f->image))", "    if (!legacy && s[0].used != program_cells(f->image))"),
         "an array that grew has no holes": ("    touch->whole[seg] = 0;", ""),
         "an array that grew was not touched before":
             ("        for (a.off = 0; a.off < s->used; ++a.off) cvm_touch_cell(f->vm,touch,a);", "        ;"),
@@ -156,7 +156,8 @@ FAULTS = {
         "the execution info may grow":
             (" ||\n             (!f->image->legacy && seg == (long)f->info)) return 0;", ") return 0;"),
         "a value behind a part of the execution info ends the call": ("if (at[1].seg == (long)f->info) return 1;", ""),
-        "a class without a pointer to its range checks is refused": ("if (!legacy && !ends96(f,e)) goto unknown;", ""),
+        "a class without a pointer to its range checks is refused": ("if (!f->image->legacy && i < e->count) {", "if (0) {"),
+        "a Cairo 0 class that grew needs a pointer to its range checks": ("if (!f->image->legacy && i < e->count) {", "if (1) {"),
         "calldata that nobody read is a hole": ("f->machine->touch.whole[n+3] = 1;", ""),
         "a stop without a verdict has the detail of a fault":
             ("w->status == CVM_ENDED && w->fault.kind", "w->fault.kind"),
@@ -240,6 +241,10 @@ FAULTS["src/store.c"] = {
     "a segment is as wide in the next call":
         ("            if (i >= first_plain && s->cap != plain_cells) s->cap = plain_cells;", ""),
     "a full segment is not named": ("return FULL(v,a.seg);", "return CVM_LIMIT;"),
+    "a hint has no room behind an array": ("return room(v,a) ? cvm_check(v,a,x) : CVM_LIMIT;", "return CVM_LIMIT;"),
+    "a write behind an array is not done again": (": cvm_write_ref(v,a,x);", ": CVM_OK;"),
+    "a gate behind an array cannot be undone":
+        ("return changes ? cvm_write_gate(v,a,x,changes,limit) : cvm_write_ref(v,a,x);", "(void)limit; return cvm_write_ref(v,a,x);"),
     "a value a little over the largest felt is written":
         ("((x->as.f.limb[3] >> 59) &&", "((x->as.f.limb[3] >> 60) &&"),
     "a segment is still a builtin in the next call": ("            s->builtin = CVM_NONE;", ""),

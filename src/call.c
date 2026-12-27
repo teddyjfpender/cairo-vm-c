@@ -302,6 +302,7 @@ static CvmError finish_step(Frame *f, const CvmHints *h, CvmRegs *rows)
  * host can raise it. No limit helps a write through the frame pointer of the
  * caller, which fails, nor one behind the prices or the execution info of a Cairo 1
  * class: they are other segments in Starknet, so there is no verdict. */
+CVM_COLD
 static CvmError too_full(Frame *f)
 {
     const char *name;
@@ -494,19 +495,24 @@ static int fill96(Segment *s, size_t end)
     return 1;
 }
 
-/* Does the class return a pointer into its segment of range_check96, if it has one? */
+/* The class wrote behind its program. Starknet looks at that before anything else,
+ * except for the pointer of range_check96: a Cairo 1 class with this builtin that
+ * returns none into its segment gets no verdict. */
 CVM_COLD
-static int ends96(const Frame *f, const CvmEntry *e)
+static CvmError outgrown(Frame *f, const CvmEntry *e)
 {
     CvmAddr a;
     CvmValue x;
     size_t i;
     for (i = 0; i < e->count && e->builtins[i] != CVM_RANGE96; ++i) {}
-    if (i == e->count) return 1;
-    a.seg = 1;
-    a.off = f->vm->r.ap-e->count-5+i;
-    x = cvm_read(f->vm,a);
-    return x.kind == CVM_PTR && (size_t)x.as.p.seg == i+2;
+    if (!f->image->legacy && i < e->count) {
+        a.seg = 1;
+        a.off = f->vm->r.ap-e->count-5+i;
+        x = cvm_read(f->vm,a);
+        if (x.kind != CVM_PTR || (size_t)x.as.p.seg != i+2)
+            return cvm_stop(f->w,CVM_WHY_RETURN,CVM_HINT);
+    }
+    return cvm_stop(f->w,CVM_WHY_VM,CVM_ADDRESS);
 }
 
 /* Check the shape in which compiled code returns, then read the outcome. A
@@ -529,12 +535,7 @@ static CvmError finish(Frame *f, const CvmEntry *e, CvmWord gas)
     cells = n+(legacy ? 3 : 5);
     s = f->vm->segments;
     if (!legacy && cvm_price_invented(f)) return cvm_stop(w,CVM_WHY_PRICE,CVM_HINT);
-    /* Starknet looks at the size of the program before anything else, except for
-     * the pointer of range_check96. */
-    if (s[0].used != program_cells(f->image)) {
-        if (!legacy && !ends96(f,e)) goto unknown;
-        return cvm_stop(w,CVM_WHY_VM,CVM_ADDRESS);
-    }
+    if (s[0].used != program_cells(f->image)) return outgrown(f,e);
     /* Compiled Cairo 0 code leaves its registers so. No rule says what becomes of
      * code that does not, so there is no verdict on it. */
     if (legacy && !f->refused &&

@@ -230,13 +230,6 @@ int cvm_equal(const CvmValue *x, const CvmValue *y)
     return same_felt(x,y);
 }
 
-/* No program that a compiler wrote comes here, except where a limit is too low. */
-CVM_COLD
-static int room(const Cvm *v, CvmAddr a)
-{
-    return v->grow && v->grow(v->grow_context,a.seg,a.off);
-}
-
 /* The check-only and writing callers have a constant fresh parameter.
  * Specializing here keeps the reservation and address live to commit. */
 #ifdef __GNUC__
@@ -250,7 +243,7 @@ static CvmError check(const Cvm *v, CvmAddr a, const CvmValue *x, Segment **fres
     if (!s) return CVM_ADDRESS;
     prev = existing(v,s,a);
     if (v->assigned_only && !prev->kind) return CVM_MISSING;
-    if (a.off >= s->cap && !room(v,a)) return FULL(v,a.seg);
+    if (a.off >= s->cap) return FULL(v,a.seg);
     /* A nonnegative integer below 2^251 is already canonical. */
     if (x->kind != CVM_PTR && (x->kind != CVM_FELT ||
         ((x->as.f.limb[3] >> 59) && !felt_valid(&x->as.f))))
@@ -269,9 +262,34 @@ static CvmError check(const Cvm *v, CvmAddr a, const CvmValue *x, Segment **fres
     return CVM_OK;
 }
 
+/* When check says CVM_LIMIT nothing is written yet, so the whole of it can be done
+ * again if the segment grows. These are the last calls of the functions
+ * below, which so save no register for them: only a write behind the end pays.
+ * No program that a compiler wrote comes here, except where a limit is too low. */
+static int room(const Cvm *v, CvmAddr a)
+{
+    return v->grow && v->grow(v->grow_context,a.seg,a.off);
+}
+
+CVM_COLD
+static CvmError check_again(const Cvm *v, CvmAddr a, const CvmValue *x)
+{
+    return room(v,a) ? cvm_check(v,a,x) : CVM_LIMIT;
+}
+
+/* changes is NULL for a write that needs no undo record. */
+CVM_COLD
+static CvmError write_again(Cvm *v, CvmAddr a, const CvmValue *x,
+                            size_t *changes, size_t limit)
+{
+    if (!room(v,a)) return CVM_LIMIT;
+    return changes ? cvm_write_gate(v,a,x,changes,limit) : cvm_write_ref(v,a,x);
+}
+
 CvmError cvm_check(const Cvm *v, CvmAddr a, const CvmValue *x)
 {
-    return check(v,a,x,NULL);
+    CvmError err = check(v,a,x,NULL);
+    return err == CVM_LIMIT ? check_again(v,a,x) : err;
 }
 
 /* Called only after checking all proposed writes, including aliases. */
@@ -303,7 +321,8 @@ static void commit_fresh(Cvm *v, Segment *s, CvmAddr a, const CvmValue *x)
 CvmError cvm_write_ref(Cvm *v, CvmAddr a, const CvmValue *x)
 {
     Segment *fresh = NULL;
-    TRY(check(v,a,x,&fresh));
+    CvmError err = check(v,a,x,&fresh);
+    if (err) return err == CVM_LIMIT ? write_again(v,a,x,NULL,0) : err;
     if (fresh) commit_fresh(v,fresh,a,x);
     return CVM_OK;
 }
@@ -315,7 +334,8 @@ CvmError cvm_write_gate(Cvm *v, CvmAddr a, const CvmValue *x,
 {
     Segment *fresh = NULL;
     CvmUndo *undo;
-    TRY(check(v,a,x,&fresh));
+    CvmError err = check(v,a,x,&fresh);
+    if (err) return err == CVM_LIMIT ? write_again(v,a,x,changes,limit) : err;
     if (!fresh) return CVM_OK;
     if (*changes >= limit) return FULL(v,CVM_FULL_GATES);
     undo = v->undo + (*changes)++;

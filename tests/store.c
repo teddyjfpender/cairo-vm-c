@@ -1,6 +1,7 @@
 #include <assert.h>
 #include <string.h>
 #include "internal.h"
+#include "circuit.h"
 
 /* cvm_clear leaves what a new machine has, whatever the last program did, except for what
  * the owner of the machine gave it. */
@@ -76,6 +77,58 @@ static void large(const CvmProgram *p)
     cvm_free(v);
 }
 
+/* Segment 1 may grow to its 20 cells, no other. */
+static int widen(void *context, long seg, size_t off)
+{
+    Cvm *v = context;
+    if (seg != 1 || off >= 20) return 0;
+    v->segments[1].cap = 20;
+    return 1;
+}
+
+/* Each way to write asks for room once and then does all of its work. */
+static void growing(const CvmProgram *p)
+{
+    const size_t sizes[] = {2,20};
+    const CvmAddr zero = {0,2};
+    CvmAddr at = {1,5};
+    CvmValue y, x = {CVM_FELT,{{{7,0,0,0}}}};
+    Segment *s;
+    Cvm *v;
+    size_t changes = 0;
+    v = cvm_new(p,sizes,2,0);
+    assert(v && !cvm_circuit_reserve(v,1));
+    s = v->segments+1;
+    s->cap = 1;
+    assert(cvm_check(v,at,&x) == CVM_LIMIT && cvm_write(v,at,x) == CVM_LIMIT);
+    assert(cvm_write_gate(v,at,&x,&changes,9) == CVM_LIMIT && !changes && !s->used);
+    v->grow = widen;
+    v->grow_context = v;
+    assert(!cvm_check(v,at,&x) && s->cap == 20 && !s->used);
+    s->cap = 1;
+    assert(!cvm_write(v,at,x) && s->cap == 20 && s->used == 6);
+    s->cap = 6;
+    at.off = 7;
+    assert(!cvm_write_gate(v,at,&x,&changes,9) && s->used == 8);
+    assert(changes == 1 && SAME(v->undo->addr,at) && v->undo->used == 6);
+    y = cvm_read(v,at);
+    assert(cvm_equal(&x,&y));
+    /* A value that is refused stays so when there is room for it. */
+    s->cap = 8;
+    at.off = 8;
+    x.as.f.limb[3] = ~0UL;
+    assert(cvm_write(v,at,x) == CVM_OPERAND && s->used == 8);
+    x.as.f.limb[3] = 0;
+    s->cap = 8;
+    assert(cvm_write_gate(v,at,&x,&changes,1) == CVM_LIMIT && *v->full == CVM_FULL_GATES);
+    assert(s->used == 8 && changes == 1);
+    at.off = 20;
+    assert(cvm_check(v,at,&x) == CVM_LIMIT && cvm_write(v,at,x) == CVM_LIMIT && *v->full == 1);
+    assert(cvm_write_gate(v,at,&x,&changes,9) == CVM_LIMIT && changes == 1 && s->used == 8);
+    assert(cvm_write(v,zero,x) == CVM_LIMIT && !*v->full);
+    cvm_free(v);
+}
+
 int main(void)
 {
     CvmProgram *p;
@@ -89,6 +142,7 @@ int main(void)
     assert(p);
     cleared(p);
     large(p);
+    growing(p);
     a = cvm_new(p, sizes, 2, 0);
     b = cvm_new(p, sizes, 2, 0);
     assert(a && b);
