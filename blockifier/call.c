@@ -34,7 +34,13 @@ static BfWorker *acquire(BfExecutor *e, const CvmClass *image, const CvmEntry *e
     }
     if (!slot) return NULL;
     cvm_worker_destroy(slot->worker);
-    memset(slot,0,sizeof *slot);
+    slot->worker = NULL;
+    slot->image = NULL;
+    slot->entry = NULL;
+    if (!slot->sizes) {
+        slot->sizes = calloc(e->limits.vm.segments,sizeof *slot->sizes);
+        if (!slot->sizes) return NULL;
+    }
     if (cvm_worker_create(image,entry->kind,&entry->selector,CVM_PROFILE_LEAF,
                           &e->limits.vm,&slot->worker)) return NULL;
     slot->image = image;
@@ -84,8 +90,8 @@ static BfStatus run(BfExecutor *e, size_t at, const CvmClass *image,
     f.dispatch.host.context = &f;
     f.initial.pc.off = entry->pc;
     f.initial.ap = f.initial.fp = entry->count+6;
-    f.sizes = calloc(e->limits.vm.segments,sizeof *f.sizes);
-    if (!f.sizes) return BF_LIMIT;
+    f.sizes = w->sizes;
+    memset(f.sizes,0,e->limits.vm.segments*sizeof *f.sizes);
     f.sizes[entry->count+2] = 8;
     f.sizes[entry->count+4] = count+1;
     memset(&request,0,sizeof request);
@@ -106,7 +112,6 @@ static BfStatus run(BfExecutor *e, size_t at, const CvmClass *image,
     w->busy = 0;
     if (!err) err = cvm_witness_export(w->worker,check_segments,&f);
     bf_crypto_free(&f);
-    free(f.sizes);
     call->steps = output.steps;
     if (output.steps > e->limits.vm.steps-e->receipt.steps ||
         (e->validating && output.steps > 1000000UL-e->validation_steps)) return BF_LIMIT;
@@ -149,6 +154,10 @@ BfStatus bf_invoke(BfExecutor *e, BfCall call, const Felt *args, size_t count)
     }
     if (!e->resolve(e->ctx,&call.class_hash,&cl)) return BF_LOCAL;
     if (!cl.image) return BF_UNSUPPORTED;
+    /* A resolved class causes an OS initial read even when the payload
+     * never calls GetClassHashAt or writes a declaration. */
+    if (!bf_state_get(e->state,BF_COMPILED_HASH,&call.class_hash,NULL,&declared))
+        return BF_LOCAL;
     call.sierra = cl.sierra && (call.parent == BF_ROOT || e->calls[call.parent].sierra);
     call.phase = r->phase;
     call.gas_left = call.gas;

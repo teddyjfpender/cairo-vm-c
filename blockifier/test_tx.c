@@ -1,6 +1,6 @@
 /* Mainnet inputs and hashes adapted from starkware-libs/sequencer
  * (Apache-2.0). Paths and pinned revision in tx.md. */
-#include "tx.h"
+#include "hash_internal.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -32,7 +32,8 @@ static void expect(Felt actual, const char *expected)
 static void vector(BfTx t, const CvmPedersenTable *table, unsigned long block,
                    const char *expected, const char *query)
 {
-    Felt hash, id, deployer;
+    static BfHashCache cache;
+    Felt hash, id, deployer, warm;
     id = f("0x534e5f4d41494e"); /* SN_MAIN */
     deployer = f("0");
     if (t.kind == BF_DEPLOY || t.kind == BF_DEPLOY_ACCOUNT) {
@@ -53,10 +54,16 @@ static void vector(BfTx t, const CvmPedersenTable *table, unsigned long block,
         return;
     }
     expect(hash, expected);
+    CHECK(bf_cached_hash(&cache,&warm,&t,&id,table));
+    expect(warm, expected);
+    CHECK(bf_cached_hash(&cache,&warm,&t,&id,table));
+    expect(warm, expected);
     if (query) {
         t.query = 1;
         CHECK(bf_tx_hash(&hash, &t, &id, table));
         expect(hash, query);
+        CHECK(bf_cached_hash(&cache,&warm,&t,&id,table));
+        expect(warm, query);
     }
 }
 

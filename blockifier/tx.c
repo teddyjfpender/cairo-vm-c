@@ -1,5 +1,5 @@
 /* Transaction hash and ABI rules from starknet_api. See tx.md for sources. */
-#include "tx.h"
+#include "hash_internal.h"
 #include "keccak.h"
 #include "poseidon.h"
 #include <string.h>
@@ -132,7 +132,44 @@ static int pedersen(Felt *out, const Felt *prefix, size_t n,
     return cvm_pedersen_fast(out, pair, table);
 }
 
-static int poseidon(Felt *out, const Felt *data, size_t len)
+int bf_cached_key(BfHashCache *cache, Felt *out, const Felt *account,
+                  const CvmPedersenTable *table)
+{
+    BfBalanceKey *entry;
+    Felt key;
+    if (!cache) return bf_balance_key(out,account,table);
+    entry = cache->balances + ((account->limb[0] ^ account->limb[2]) & 127);
+    if (!entry->used || !equal(&entry->sender,account)) {
+        if (!bf_balance_key(&key,account,table)) return 0;
+        entry->key = key;
+        entry->sender = *account;
+        entry->used = 1;
+    }
+    *out = entry->key;
+    return 1;
+}
+
+static int permute(BfHashCache *cache, Felt s[3])
+{
+    BfPermutation *entry;
+    unsigned long key;
+    if (!cache) return cvm_poseidon(s,s);
+    key = s[0].limb[0] ^ s[1].limb[0]*257UL ^ s[2].limb[0];
+    key ^= s[0].limb[3] ^ s[1].limb[3] ^ s[2].limb[3];
+    entry = cache->permutations + ((key ^ (key>>32) ^ (key>>16)) & 255);
+    if (entry->used && !memcmp(entry->in,s,sizeof entry->in)) {
+        memcpy(s,entry->out,sizeof entry->out);
+        return 1;
+    }
+    entry->used = 0;
+    memcpy(entry->in,s,sizeof entry->in);
+    if (!cvm_poseidon(s,s)) return 0;
+    memcpy(entry->out,s,sizeof entry->out);
+    entry->used = 1;
+    return 1;
+}
+
+static int poseidon(BfHashCache *cache, Felt *out, const Felt *data, size_t len)
 {
     Felt s[3];
     size_t i;
@@ -140,13 +177,13 @@ static int poseidon(Felt *out, const Felt *data, size_t len)
     for (i = 0; i + 1 < len; i += 2) {
         felt_add(s, s, data + i);
         felt_add(s + 1, s + 1, data + i + 1);
-        if (!cvm_poseidon(s, s))
+        if (!permute(cache,s))
             return 0;
     }
     if (len & 1)
         felt_add(s, s, data + i);
     felt_add(s + (len & 1), s + (len & 1), &one);
-    if (!cvm_poseidon(s, s))
+    if (!permute(cache,s))
         return 0;
     *out = s[0];
     return 1;
@@ -265,7 +302,7 @@ static Felt resource(const char *name, unsigned long amount, Felt price)
     return price;
 }
 
-static int hash_v3(Felt *out, const BfTx *t, Felt chain[11], const Felt *id)
+static int hash_v3(BfHashCache *cache, Felt *out, const BfTx *t, Felt chain[11], const Felt *id)
 {
     Felt costs[4];
     size_t n;
@@ -274,8 +311,8 @@ static int hash_v3(Felt *out, const BfTx *t, Felt chain[11], const Felt *id)
     costs[1] = resource("L1_GAS", t->bounds.l1, t->max_prices.l1);
     costs[2] = resource("L2_GAS", t->bounds.l2, t->max_prices.l2);
     costs[3] = resource("L1_DATA", t->bounds.data, t->max_prices.data);
-    if (!poseidon(chain + 3, costs, t->l1_only ? 3 : 4) ||
-        !poseidon(chain + 4, t->paymaster_data, t->paymaster_data_len))
+    if (!poseidon(cache, chain + 3, costs, t->l1_only ? 3 : 4) ||
+        !poseidon(cache, chain + 4, t->paymaster_data, t->paymaster_data_len))
         return 0;
     chain[5] = *id;
     chain[6] = t->nonce;
@@ -283,17 +320,17 @@ static int hash_v3(Felt *out, const BfTx *t, Felt chain[11], const Felt *id)
     chain[7].limb[0] = (t->nonce_da_mode << 32) | t->fee_da_mode;
     n = 8;
     if (t->kind != BF_DEPLOY_ACCOUNT &&
-        !poseidon(chain + n++, t->account_deployment_data, t->account_deployment_data_len))
+        !poseidon(cache, chain + n++, t->account_deployment_data, t->account_deployment_data_len))
         return 0;
-    if (t->kind != BF_DECLARE && !poseidon(chain + n++, t->calldata, t->calldata_len))
+    if (t->kind != BF_DECLARE && !poseidon(cache, chain + n++, t->calldata, t->calldata_len))
         return 0;
     if (t->kind != BF_INVOKE) {
         chain[n++] = t->class_hash;
         chain[n++] = t->kind == BF_DECLARE ? t->compiled_class_hash : t->salt;
-    } else if (t->proof_facts_len && !poseidon(chain + n++, t->proof_facts, t->proof_facts_len)) {
+    } else if (t->proof_facts_len && !poseidon(cache, chain + n++, t->proof_facts, t->proof_facts_len)) {
         return 0;
     }
-    return poseidon(out, chain, n);
+    return poseidon(cache, out, chain, n);
 }
 
 static int hash_legacy(Felt *out, const BfTx *t, Felt chain[11],
@@ -327,6 +364,12 @@ static int hash_legacy(Felt *out, const BfTx *t, Felt chain[11],
 
 int bf_tx_hash(Felt *out, const BfTx *t, const Felt *id, const CvmPedersenTable *table)
 {
+    return bf_cached_hash(NULL,out,t,id,table);
+}
+
+int bf_cached_hash(BfHashCache *cache, Felt *out, const BfTx *t, const Felt *id,
+                   const CvmPedersenTable *table)
+{
     static const char *const names[] = {
         "", "invoke", "declare", "deploy_account", "l1_handler", "deploy"
     };
@@ -346,7 +389,7 @@ int bf_tx_hash(Felt *out, const BfTx *t, const Felt *id, const CvmPedersenTable 
     chain[1].limb[2] = t->query;
     chain[2] = t->sender;
     if (t->version == 3)
-        ok = hash_v3(&result, t, chain, id);
+        ok = hash_v3(cache, &result, t, chain, id);
     else
         ok = hash_legacy(&result, t, chain, id, table);
     if (!ok)

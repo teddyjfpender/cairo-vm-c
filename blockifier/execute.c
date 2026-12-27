@@ -33,7 +33,10 @@ void bf_destroy(BfExecutor *e)
     size_t i;
     if (!e) return;
     if (e->pool)
-        for (i = 0; i < e->limits.workers; ++i) cvm_worker_destroy(e->pool[i].worker);
+        for (i = 0; i < e->limits.workers; ++i) {
+            cvm_worker_destroy(e->pool[i].worker);
+            free(e->pool[i].sizes);
+        }
     free(e->pool);
     free(e->events);
     free(e->messages);
@@ -141,7 +144,7 @@ static BfStatus precheck(BfExecutor *e, Transaction *p)
         if (!bf_state_set(e->state,BF_NONCE,&t->sender,NULL,&nonce)) return BF_LOCAL;
     }
     r->phase = BF_PRECHECK;
-    if (!bf_balance_key(&p->key,&t->sender,e->table) || !balance(e,p,&low,&high))
+    if (!bf_cached_key(&e->cache,&p->key,&t->sender,e->table) || !balance(e,p,&low,&high))
         return BF_LOCAL;
     r->fee_status = bf_fee_pre(&p->spec,&r->usage,&low,&high);
     return r->fee_status == BF_FEE_OK ? BF_INCLUDED : BF_REJECTED;
@@ -386,7 +389,7 @@ static BfStatus attempt(BfExecutor *e, BfMode mode)
     if (t->calldata_len > e->limits.vm.calldata || t->signature_len > e->limits.vm.cells ||
         t->paymaster_data_len > e->limits.vm.cells ||
         t->account_deployment_data_len > e->limits.vm.cells) return BF_LIMIT;
-    if (!bf_tx_hash(&e->receipt.hash,t,&e->block.chain_id,e->table)) return BF_REJECTED;
+    if (!bf_cached_hash(&e->cache,&e->receipt.hash,t,&e->block.chain_id,e->table)) return BF_REJECTED;
     status = precheck(e,&p);
     if (status != BF_INCLUDED) return status;
     status = execute(e,&p);

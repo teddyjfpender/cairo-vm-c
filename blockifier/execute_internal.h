@@ -1,12 +1,14 @@
 #ifndef BF_EXECUTE_INTERNAL_H
 #define BF_EXECUTE_INTERNAL_H
 #include "blockifier.h"
+#include "hash_internal.h"
 #include "frame_internal.h"
 #include <string.h>
 typedef struct {
     const CvmClass *image;
     const CvmEntry *entry;
     CvmWorker *worker;
+    size_t *sizes;
     int busy;
 } BfWorker;
 struct BfExecutor {
@@ -30,6 +32,7 @@ struct BfExecutor {
     const BfInput *input;
     BfReceipt receipt;
     BfStatus fault;
+    BfHashCache cache;
 };
 typedef struct {
     BfExecutor *e;
