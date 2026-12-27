@@ -279,7 +279,11 @@ CvmHints *cvm_plan_hints(const CvmProgram *p, const CvmHint *rows, size_t n)
      * operand, so immediates below are inside the immutable image. */
     for (i = 0; i < p->count; ++i) {
         const Plan *z = p->plan+i;
-        if (h->bounds[i] != h->bounds[i+1]) h->ops[i] = OP_HINT;
+        if (h->bounds[i] != h->bounds[i+1]) {
+            j = h->direct[h->bounds[i]];
+            h->ops[i] = z->kind == CVM_BRANCH && h->bounds[i+1]-h->bounds[i] == 1 &&
+                (j == CVM_LT || j == CVM_LE || j == Q_LT128) ? OP_FUSED : OP_HINT;
+        }
         /* dst = [ap] + op1, ap++ is also a one-cell append when AP is
          * fresh and both inputs are assigned. An equation has a different
          * syntactic destination from the [ap] of ordinary append plans. */

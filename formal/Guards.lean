@@ -14,12 +14,12 @@ theorem frame_index (fp used : Nat) (reg : fp < 2^64) (size : used < 2^64)
   have h := (frame fp used reg size).mp ok
   omega
 
-/-- OP_HINT is 14, the ordinary kinds are 0 through 8, and the
-append family is 9 through 13. An already serviced hint always
-resolves to the base kind before reaching this test. -/
-theorem resolved (op kind : Nat) (tag : op ≤ 14) (base : kind ≤ 8) :
-    let d := if op = 14 then kind else op
-    9 ≤ d ↔ 9 ≤ d ∧ d ≤ 13 := by
+/-- OP_HINT and OP_FUSED are 16 and 17, the ordinary kinds are 0
+through 8, and the append family is 9 through 14. An already serviced
+hint always resolves to the base kind before reaching this test. -/
+theorem resolved (op kind : Nat) (tag : op ≤ 14 ∨ op = 16 ∨ op = 17) (base : kind ≤ 8) :
+    let d := if 16 ≤ op then kind else op
+    9 ≤ d ↔ 9 ≤ d ∧ d ≤ 14 := by
   dsimp
   split <;> omega
 

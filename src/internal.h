@@ -53,7 +53,8 @@ struct CvmProgram {
 
 /* Refinements of Plan.kind used only with this exact hint table. */
 enum {
-    OP_AP = CVM_EQUATION+1, OP_FP, OP_CONSTANT, OP_BUMP, OP_SOLVE, OP_ARITH, OP_HINT, OP_REPEAT
+    OP_AP = CVM_EQUATION+1, OP_FP, OP_CONSTANT, OP_BUMP, OP_SOLVE, OP_ARITH, OP_REPEAT,
+    OP_HINT, OP_FUSED           /* a hint runs first, FUSED is one comparison and its jump */
 };
 
 /* Per-hint tags. Zero selects the generic path. Other rows use their
