@@ -644,6 +644,7 @@ pub fn run(folder: &str, count: u64, seed: u64, mut context: BlockContext) {
         }
     }
     println!("{tally:?}, undecided: {undecided:?}");
+    let matched = trees.len() - undecided.len() - differ.len();
     assert!(
         differ.is_empty(),
         "{} trees differ: {differ:?}",
@@ -651,7 +652,7 @@ pub fn run(folder: &str, count: u64, seed: u64, mut context: BlockContext) {
     );
     undecided.retain(|name| !name.starts_with("random"));
     assert_eq!(undecided, ["nobody_after_a_write"]);
-    println!("{} trees matched Blockifier, one per block", trees.len());
+    println!("{matched} trees matched Blockifier, one per block");
     // The same in blocks of forty, where each starts from what the others left. Such a
     // tree can end otherwise than alone, so stop a block where C cannot decide.
     let (mut blocks, mut together) = (0, 0);
