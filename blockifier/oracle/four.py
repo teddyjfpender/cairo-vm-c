@@ -2,6 +2,8 @@
 
 Read before-{100,200}-{1,4}-N.json and after-... from a directory, or
 the same raw window.py reports packed with --pack. N starts at one.
+With --crossed, require both host-... and vm-... reports too. Those
+are the independent component builds, with only one revision changed.
 The mean Rust/C speedup must exceed 8 and each row must reach twice
 its published speedup. Exit 1 if a target is missed, 2 for invalid data.
 """
@@ -30,9 +32,13 @@ def load(path):
         raise ValueError(f"{path.name}: {error}") from error
 
 
-def reports(path):
+def stages(crossed):
+    return ("before", "host", "vm", "after") if crossed else ("before", "after")
+
+
+def reports(path, crossed=False):
     if path.is_dir():
-        return {p.name: load(p) for stage in ("before", "after")
+        return {p.name: load(p) for stage in stages(crossed)
                 for p in sorted(path.glob(f"{stage}-*.json"))}
     return load(path)
 
@@ -88,9 +94,10 @@ def observations(raw, stage, blocks, width, trials):
             raise ValueError(f"{name}: {error}") from error
 
 
-def score(raw, trials):
+def score(raw, trials, crossed=False):
     require(type(trials) is int and trials > 0, "trials must be positive")
-    require(isinstance(raw, dict) and len(raw) == 8 * trials, f"expected {8 * trials} reports")
+    count = 4 * trials * len(stages(crossed))
+    require(isinstance(raw, dict) and len(raw) == count, f"expected {count} reports")
     gate = load(PUBLISHED / "gate-v0.json")
     replay = load(PUBLISHED / "replay.json")
     require(gate["trials"] == 3, "wrong published trial count")
@@ -102,20 +109,31 @@ def score(raw, trials):
             prior = profile[f"perseverance-{width}"]
             require(len(prior) == 3, f"missing published trials for {key}")
             published = [sample(row, blocks, width) for row in prior]
-            before = list(observations(raw, "before", blocks, width, trials))
-            after = list(observations(raw, "after", blocks, width, trials))
-            for c, rust, _ in published + before + after:
-                require((c, rust) not in seen, f"repeated traversal clocks at {key}")
-                seen.add((c, rust))
-            row = dict(published=summary(published), before=summary(before), after=summary(after))
-            # Rust/C divides medians. The C comparison pairs the two builds
-            # by trial number, then takes the median of those ratios.
-            row["paired_c_speedup"] = median(a[0] / b[0] for a, b in zip(before, after, strict=True))
+            samples = {k: list(observations(raw, k, blocks, width, trials))
+                       for k in stages(crossed)}
+            for collection in (published, *samples.values()):
+                for c, rust, _ in collection:
+                    require((c, rust) not in seen, f"repeated traversal clocks at {key}")
+                    seen.add((c, rust))
+            row = {k: summary(v) for k, v in samples.items()}
+            row["published"] = summary(published)
+
+            # Rust/C divides medians. Compare C builds by trial number
+            # within this row before taking the median of those ratios.
+            def paired(a, b):
+                return median(x[0] / y[0] for x, y in zip(samples[a], samples[b], strict=True))
+
+            row["paired_c_speedup"] = paired("before", "after")
+            if crossed:
+                row["host_only"] = paired("before", "host")
+                row["vm_only"] = paired("before", "vm")
+                row["host_on_new_vm"] = paired("vm", "after")
+                row["vm_on_new_host"] = paired("host", "after")
             row["vs_published"] = row["after"]["speedup"] / row["published"]["speedup"]
             row["doubled"] = row["vs_published"] >= 2
             rows[key] = row
     means = {stage: fmean(row[stage]["speedup"] for row in rows.values())
-             for stage in ("published", "before", "after")}
+             for stage in ("published", *stages(crossed))}
     above = means["after"] > 8
     doubled = all(row["doubled"] for row in rows.values())
     return dict(trials=trials, rows=rows, mean_speedup=means, above_8x=above,
@@ -127,10 +145,12 @@ def main():
     parser.add_argument("source", type=Path, help="trial directory or packed JSON file")
     parser.add_argument("--trials", type=int, default=3, help="fresh pairs per row (default 3)")
     parser.add_argument("--pack", type=Path, help="write all validated raw reports to a new file")
+    parser.add_argument("--crossed", action="store_true",
+                        help="also check host-only and VM-only runs from the same trials")
     args = parser.parse_args()
     try:
-        raw = reports(args.source)
-        result = score(raw, args.trials)
+        raw = reports(args.source, args.crossed)
+        result = score(raw, args.trials, args.crossed)
         if args.pack:
             with args.pack.open("x") as out:
                 json.dump(raw, out, sort_keys=True, separators=(",", ":"))

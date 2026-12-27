@@ -6,6 +6,7 @@ import sys
 from tempfile import TemporaryDirectory
 import unittest
 
+import crossed
 import four
 
 
@@ -103,6 +104,42 @@ class Four(unittest.TestCase):
         raw["after-100-1-2.json"] = dict(row)
         with self.assertRaisesRegex(ValueError, "repeated"):
             four.score(raw, 3)
+
+    def test_balanced_order(self):
+        names = set(four.stages(True))
+        plan = list(crossed.schedule(3))
+        self.assertEqual(len(plan), 48)
+        for n in (1, 2, 3):
+            groups = [[k for k, b, w, t in plan if t == n and (b, w) == row]
+                      for row in crossed.ROWS]
+            self.assertTrue(all(len(g) == 4 and set(g) == names for g in groups))
+            for position in zip(*groups):
+                self.assertEqual(set(position), names)
+            self.assertEqual({pair for g in groups for pair in zip(g, g[1:])},
+                             {(a, b) for a in names for b in names if a != b})
+
+    def test_crossed_builds(self):
+        raw = fixtures()
+        with self.assertRaises(ValueError):
+            four.score(raw, 3, crossed=True)
+        for name, row in list(raw.items()):
+            if not name.startswith("after-"):
+                continue
+            c, = row["candidate_ns"]
+            for stage, scale in (("vm", 3), ("host", 4)):
+                raw[name.replace("after", stage)] = dict(row, **timing(c*scale, c*11))
+        out = four.score(raw, 3, crossed=True)
+        self.assertEqual(out["mean_speedup"]["host"], 11/4)
+        self.assertTrue(out["passed"])
+        for row in out["rows"].values():
+            self.assertEqual(row["paired_c_speedup"], 2)
+            self.assertEqual(row["host_only"], 0.5)
+            self.assertEqual(row["vm_only"], 2/3)
+            self.assertEqual(row["host_on_new_vm"], 3)
+            self.assertEqual(row["vm_on_new_host"], 4)
+        raw["vm-200-1-3.json"] = raw["host-200-1-3.json"]
+        with self.assertRaisesRegex(ValueError, "repeated"):
+            four.score(raw, 3, crossed=True)
 
     def test_pack_and_rescore(self):
         with TemporaryDirectory() as tmp:
