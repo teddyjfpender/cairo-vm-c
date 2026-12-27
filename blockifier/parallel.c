@@ -1,0 +1,246 @@
+/* Optimistic candidate execution with a rolling window of one transaction
+ * per worker. One ordered turn covers fee transfer, admission and publish.
+ * Only the short state operations and host calls hold the mutex. */
+#include <pthread.h>
+#include "parallel.h"
+#include "parallel_internal.h"
+#include "execute_internal.h"
+
+typedef struct Worker Worker;
+typedef struct {
+    const BfHost *host;
+    const BfInput *inputs;
+    BfState *state;
+    Worker *workers;
+    size_t count, width;
+    pthread_mutex_t lock;
+    /* Protected by lock. Only the owner of next can advance the prefix. */
+    size_t next, retries;
+    BfWeight totals;
+    BfStatus status;
+    int stopped;
+} Pool;
+
+struct Worker {
+    Pool *pool;
+    BfState *state;
+    BfExecutor *exec;
+    size_t index;
+    int ordered, stale;
+    pthread_t thread;
+    pthread_cond_t turn;
+};
+
+static int read_parent(void *ctx, BfSpace space, const Felt *a, const Felt *key, Felt *v)
+{
+    Pool *p = ctx;
+    int ok;
+    pthread_mutex_lock(&p->lock);
+    ok = !p->stopped && bf_overlay_read(p->state,space,a,key,v) == 1;
+    pthread_mutex_unlock(&p->lock);
+    return ok;
+}
+
+static int resolve(void *ctx, const Felt *hash, BfClass *out)
+{
+    Pool *p = ctx;
+    int ok;
+    pthread_mutex_lock(&p->lock);
+    ok = !p->stopped && p->host->resolve(p->host->context,hash,out) == 1;
+    pthread_mutex_unlock(&p->lock);
+    return ok;
+}
+
+/* Lock held. No waiting worker may touch the shared bouncer after this. */
+static void stop(Pool *p, BfStatus status)
+{
+    size_t i;
+    p->stopped = 1;
+    p->status = status;
+    for (i = 0; i < p->width; ++i) pthread_cond_signal(&p->workers[i].turn);
+}
+
+/* Also validate early returns, e.g. an apparent nonce gap or a failure
+ * inside a call that the committed prefix would never have reached. */
+static int ordered(void *ctx)
+{
+    Worker *w = ctx;
+    Pool *p = w->pool;
+    pthread_mutex_lock(&p->lock);
+    while (!p->stopped && w->index != p->next)
+        pthread_cond_wait(&w->turn,&p->lock);
+    if (!p->stopped) {
+        w->ordered = 1;
+        w->exec->weight = p->totals;
+        w->stale = !bf_overlay_current(p->state,w->state);
+        if (w->stale) ++p->retries;
+    }
+    pthread_mutex_unlock(&p->lock);
+    return w->ordered && !w->stale;
+}
+
+/* During the ordered turn, every new first touch (including the fee
+ * token's sequencer balance) sees the stable prefix. The actual token
+ * contract executes exactly once. The bouncer needs only this transaction's
+ * diff, which the private journal supplies at the same depth as bf_execute. */
+static void *run(void *ctx)
+{
+    Worker *w = ctx;
+    Pool *p = w->pool;
+    BfReceipt r;
+    BfStatus s;
+    int stopped;
+    for (; w->index < p->count; w->index += p->width) {
+        const BfInput *input = p->inputs + w->index;
+        bf_overlay_clear(w->state);
+        w->ordered = w->stale = 0;
+        w->exec->before_transfer = ordered;
+        s = bf_execute(w->exec,input,BF_CANDIDATE,&r);
+        if (!w->ordered) ordered(w);
+        if (!w->ordered) break; /* Earlier failure. */
+        if (w->stale) {
+            /* No other transactions can publish until this one finishes. */
+            bf_overlay_clear(w->state);
+            w->exec->before_transfer = NULL;
+            s = bf_execute(w->exec,input,BF_CANDIDATE,&r);
+        }
+        pthread_mutex_lock(&p->lock);
+        if (s != BF_INCLUDED && s != BF_REVERTED) {
+            stop(p,s);
+        } else if (!bf_overlay_publish(p->state,w->state)) {
+            stop(p,BF_LOCAL);
+        } else {
+            if (p->host->receipt)
+                p->host->receipt(p->host->context,p->next,&r);
+            p->totals = w->exec->weight;
+            if (++p->next < p->count) {
+                /* Once a full window of retries accounts for at least
+                 * half the prefix, stop duplicating execution. */
+                if (p->retries >= p->width && 2*p->retries >= p->next)
+                    stop(p,BF_INCLUDED);
+                else pthread_cond_signal(&p->workers[p->next % p->width].turn);
+            }
+        }
+        stopped = p->stopped;
+        pthread_mutex_unlock(&p->lock);
+        if (stopped) break;
+    }
+    return NULL;
+}
+
+/* The retry threshold was crossed. All other workers have joined. Reuse
+ * the caller's warmed executor on the ordinary serial state, keeping the
+ * same bouncer, outer savepoints and absolute receipt indices. */
+static void finish_serial(Pool *p)
+{
+    BfExecutor *e = p->workers[0].exec;
+    BfReceipt r;
+    BfStatus s;
+    e->before_transfer = NULL;
+    e->state = p->state;
+    e->resolve = p->host->resolve;
+    e->ctx = p->host->context;
+    e->weight = p->totals;
+    for (; p->next < p->count; ++p->next) {
+        s = bf_execute(e,p->inputs+p->next,BF_CANDIDATE,&r);
+        if (s != BF_INCLUDED && s != BF_REVERTED) {
+            p->status = s;
+            return;
+        }
+        if (p->host->receipt) p->host->receipt(e->ctx,p->next,&r);
+    }
+    p->totals = e->weight;
+}
+
+static BfStatus parallel(void *ctx, const CvmEngine *engine, const BfHost *host,
+                         const BfBlock *block, const BfLimits *limits, BfState *state,
+                         const BfInput *inputs, size_t count, size_t *index, BfWeight *totals)
+{
+    BfParallelStats *stats = ctx;
+    Pool pool;
+    Worker slots[BF_MAX_WORKERS];
+    size_t i, initialized = 0, started = 1;
+    memset(&pool,0,sizeof pool);
+    memset(slots,0,sizeof slots);
+    pool.width = stats->workers;
+    pool.count = count;
+    pool.host = host;
+    pool.state = state;
+    pool.workers = slots;
+    pool.inputs = inputs;
+    pool.status = BF_LOCAL;
+    if (pthread_mutex_init(&pool.lock,NULL)) return BF_LOCAL;
+    for (i = 0; i < pool.width; ++i) {
+        Worker *w = slots+i;
+        if (pthread_cond_init(&w->turn,NULL)) goto done;
+        ++initialized;
+        w->pool = &pool;
+        w->index = i;
+        w->state = bf_state_create(read_parent,&pool);
+        w->exec = bf_create(BF_ABI_VERSION,engine,w->state,resolve,&pool,block,limits);
+        if (!w->exec) goto done;
+        w->exec->grow = engine;
+        w->exec->turn = w;
+    }
+    if (!bf_state_begin(state) || !bf_bouncer_begin(limits->bouncer)) goto done;
+    /* The caller owns index zero. No receipt can escape a partial startup. */
+    pool.status = BF_INCLUDED;
+    for (; started < pool.width; ++started) {
+        Worker *w = slots+started;
+        if (pthread_create(&w->thread,NULL,run,w)) {
+            pthread_mutex_lock(&pool.lock);
+            stop(&pool,BF_LOCAL);
+            pthread_mutex_unlock(&pool.lock);
+            goto join;
+        }
+    }
+    run(slots);
+join:
+    for (i = 1; i < started; ++i) pthread_join(slots[i].thread,NULL);
+    if (pool.status == BF_INCLUDED && pool.next < count) finish_serial(&pool);
+    if (pool.status == BF_INCLUDED) {
+        bf_state_commit(state);
+        bf_bouncer_commit(limits->bouncer);
+    } else {
+        bf_state_rollback(state);
+        bf_bouncer_rollback(limits->bouncer);
+    }
+    *totals = pool.totals;
+    *index = pool.next;
+    stats->retries = pool.retries;
+done:
+    for (i = 0; i < initialized; ++i) {
+        bf_destroy(slots[i].exec);
+        bf_state_destroy(slots[i].state);
+        pthread_cond_destroy(&slots[i].turn);
+    }
+    pthread_mutex_destroy(&pool.lock);
+    return pool.status;
+}
+
+BfStatus bf_run_parallel(const CvmEngine *engine, const BfHost *h,
+                         const BfBlock *block, const Felt *old_hash,
+                         const BfBouncerConfig *config,
+                         const BfInput *inputs, size_t count, size_t workers,
+                         BfParallelStats *stats, BfSummary *out)
+{
+    BfParallelStats local;
+    size_t i;
+    if (!stats) stats = &local;
+    memset(stats,0,sizeof *stats);
+    if (!out) return BF_INVALID;
+    memset(out,0,sizeof *out);
+    if (!workers || workers > BF_MAX_WORKERS || (count && !inputs) ||
+        count > (size_t)-1/sizeof *inputs) return BF_INVALID;
+    if (workers > count) workers = count;
+    /* One account's nonce chain is inherently serial. */
+    if (workers > 1) {
+        for (i = 1; i < count; ++i)
+            if (!BF_EQ(&inputs[0].tx.sender,&inputs[i].tx.sender)) break;
+        if (i == count) workers = 1;
+    }
+    stats->workers = workers ? workers : 1;
+    if (workers <= 1)
+        return bf_run_candidate(engine,h,block,old_hash,config,inputs,count,out);
+    return bf_run_block(engine,h,block,old_hash,config,inputs,count,out,parallel,stats);
+}

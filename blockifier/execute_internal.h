@@ -13,6 +13,7 @@ struct BfExecutor {
     BfWeight weight;
     Felt validate, validate_deploy, validate_declare, execute, transfer, constructor;
     CvmWorker *worker;
+    const CvmEngine *grow; /* Only the candidate wrappers own their worker limits. */
     CvmPrice prices[CVM_SYS_COUNT];
     CvmRules rules;
     BfCurves curves;
@@ -28,16 +29,21 @@ struct BfExecutor {
     size_t steps_taken;
     /* Steps of validation as Blockifier subtracts them from execution. */
     size_t validation_steps;
-    /* An ended call wrote storage, and its log is not known. */
-    int unseen_writes;
     /* Class hashes that the state gave for a contract in this call. */
     const Felt *known;
     size_t nknown;
-    int active, validating, view;
+    int active, validating, view, legacy_root;
     const BfInput *input;
     BfReceipt receipt;
     BfStatus fault;
+    BfFailure failure;
+    /* Scratch for the full stack before Starknet's middle truncation. */
+    char failure_text[98304];
     BfHashCache cache;
+    /* Parallel candidates validate the private snapshot and acquire the
+     * ordered turn before any fee transfer or block admission. */
+    int (*before_transfer)(void *);
+    void *turn;
 };
 extern const Felt bf_zero, bf_one;
 #define BF_EQ(x,y) (memcmp((x),(y),sizeof(Felt)) == 0)
@@ -45,6 +51,9 @@ extern const Felt bf_zero, bf_one;
 #define BF_MIN(x,y) ((x)<(y) ? (x) : (y))
 /* Prices and protocol limits for cairo-vm-c. */
 void bf_rules(BfExecutor *e);
+/* The formatter from examples/revert_text.c, built under our namespace. */
+size_t bf_revert_text(char *out, size_t size, const CvmWorker *w,
+                      const CvmRequest *q, const CvmReceipt *r, int strip);
 Felt *bf_words(BfExecutor *e, size_t count);
 /* Run an entry point and everything below it, then copy its receipt behind what
  * the executor has. call.gas and call.steps are its allowance. BF_INCLUDED has

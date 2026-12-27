@@ -3,7 +3,9 @@
 //! and then many in one, and check.rs compares all that Blockifier says about it.
 use super::{check, starknet};
 use blockifier::{
-    blockifier::transaction_executor::{BlockExecutionSummary, TransactionExecutor},
+    blockifier::transaction_executor::{
+        BlockExecutionSummary, TransactionExecutor, TransactionExecutorError,
+    },
     bouncer::BouncerConfig,
     context::BlockContext,
     execution::contract_class::{CompiledClassV1, RunnableCompiledClass},
@@ -487,7 +489,10 @@ impl<'a> bf::Parent<'a> for Snapshot<'a> {
     }
 }
 
-type Outcome = Result<(Vec<TransactionExecutionInfo>, BlockExecutionSummary), String>;
+type Outcome = Result<
+    (Vec<TransactionExecutionInfo>, BlockExecutionSummary),
+    (usize, TransactionExecutorError),
+>;
 
 fn rust(state: DictStateReader, context: BlockContext, payload: &[Account]) -> Outcome {
     let old = BlockHashAndNumber {
@@ -502,7 +507,7 @@ fn rust(state: DictStateReader, context: BlockContext, payload: &[Account]) -> O
         let tx = AccountTransaction::new_with_default_flags(tx.clone());
         match executor.execute(&Transaction::Account(tx)) {
             Ok((info, _)) => receipts.push(info),
-            Err(error) => return Err(error.to_string()),
+            Err(error) => return Err((receipts.len(), error)),
         }
     }
     let summary = executor.finalize().unwrap();
@@ -608,26 +613,21 @@ pub fn run(folder: &str, count: u64, seed: u64, mut context: BlockContext) {
             }
             (Err(starknet::Error::Execution(error)), theirs) => match (error.reason, theirs) {
                 (bf::Failure::Rejected, Err(_)) => "rejected",
-                // Only where a rule of the protocol ended a call after a write.
-                (bf::Failure::Unsupported, Ok((receipts, _))) if receipts[0].is_reverted() => {
-                    "undecided"
-                }
                 (reason, theirs) => panic!("C says {reason:?}, Rust {:?}", theirs.map(|(r, _)| r)),
             },
             (ours, theirs) => panic!("C says {ours:?}, Rust {:?}", theirs.map(|(r, _)| r)),
         };
         *tally.entry(end).or_insert(0) += 1;
-        assert_eq!(
-            case.name == "nobody_after_a_write",
-            end == "undecided" && !case.name.starts_with("random")
-        );
+        if case.name == "nobody_after_a_write" {
+            assert_eq!(end, "reverted");
+        }
     }
     println!(
         "{} trees matched Blockifier, one per block: {tally:?}",
         tally.values().sum::<i32>()
     );
     // The same in blocks of forty, where each starts from what the others left. Such a
-    // tree can end otherwise than alone, so stop a block where C cannot decide.
+    // tree can end otherwise than alone. Require the entire batch to agree.
     let (mut blocks, mut together) = (0, 0);
     for sender in [SENDER, OLD_SENDER] {
         let mut left: Vec<_> = chosen()
@@ -635,35 +635,41 @@ pub fn run(folder: &str, count: u64, seed: u64, mut context: BlockContext) {
             .chain(random(count, seed))
             .filter(|c| c.sender == sender)
             .collect();
-        left.retain(|c| {
-            c.gas == MUCH
-                && c.password == PASSWORD
-                && !c.name.starts_with("nobody")
-                && !c.name.contains("deep")
-        });
-        for part in left.chunks(40) {
-            let mut payload: Vec<_> = part
+        left.retain(|c| c.gas == MUCH && c.password == PASSWORD && !c.name.contains("deep"));
+        let mut remaining = &left[..];
+        while !remaining.is_empty() {
+            let part = &remaining[..remaining.len().min(40)];
+            let payload: Vec<_> = part
                 .iter()
                 .enumerate()
                 .map(|(i, c)| invoke(c, i as u64, &context))
                 .collect();
-            let valid = loop {
-                match ours(&payload) {
-                    Ok(valid) => break valid,
+            let (valid, (receipts, summary)) = match (
+                ours(&payload),
+                rust(state.clone(), context.clone(), &payload),
+            ) {
+                (Ok(valid), Ok(result)) => (valid, result),
+                (
                     Err(starknet::Error::Execution(bf::Error {
                         index,
-                        reason: bf::Failure::Unsupported,
-                    })) => payload.truncate(index),
-                    Err(error) => panic!("{error:?}"),
+                        reason: bf::Failure::Full,
+                    })),
+                    Err((at, TransactionExecutorError::BlockFull)),
+                ) => {
+                    assert_eq!(index, at);
+                    assert!(at > 0);
+                    let prefix = &payload[..at];
+                    (
+                        ours(prefix).unwrap(),
+                        rust(state.clone(), context.clone(), prefix).unwrap(),
+                    )
                 }
+                (a, b) => panic!("batch disagreed: C {:?}, Rust {:?}", a.err(), b.err()),
             };
-            if payload.is_empty() {
-                continue;
-            }
-            let (receipts, summary) = rust(state.clone(), context.clone(), &payload).unwrap();
             check::candidate(&valid, &receipts, summary);
             blocks += 1;
-            together += payload.len();
+            together += receipts.len();
+            remaining = &remaining[receipts.len()..];
         }
     }
     println!("{together} trees in {blocks} blocks matched Blockifier");

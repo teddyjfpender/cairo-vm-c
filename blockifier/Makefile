@@ -8,13 +8,13 @@ CFLAGS ?= -O3
 PYTHON ?= python3 -B
 WARN = -std=c89 -pedantic-errors -Wall -Wextra -Werror -Wcast-qual
 CRYPTO_CFLAGS ?= $(patsubst -I%,-isystem %,$(shell pkg-config --cflags libcrypto 2>/dev/null))
-CRYPTO_LIBS ?= $(shell pkg-config --libs libcrypto 2>/dev/null || echo -lcrypto)
+CRYPTO_LIBS ?= -pthread $(shell pkg-config --libs libcrypto 2>/dev/null || echo -lcrypto)
 PUBLIC = build/cvm/include/cairo-vm-c
-CPPFLAGS += -I$(PUBLIC) -I. $(CRYPTO_CFLAGS)
-SRC = candidate call execute fee state tx permute crypto bouncer
+CPPFLAGS += -pthread -I$(PUBLIC) -I. $(CRYPTO_CFLAGS)
+SRC = candidate call execute fee state tx permute crypto bouncer revert_text parallel
 OBJ = $(SRC:%=build/%.o)
 HDR = $(wildcard *.h)
-TESTS = $(addprefix build/test-,state tx fee crypto bouncer execute invalid calls)
+TESTS = $(addprefix build/test-,state tx fee crypto bouncer execute invalid calls parallel legacy)
 LIBS = build/libblockifier.a build/cvm/lib/libcvm.a $(CRYPTO_LIBS)
 # For the scripts that compile a driver.
 TOOLS = CC="$(CC)" CFLAGS="$(CFLAGS)" CRYPTO_CFLAGS="$(CRYPTO_CFLAGS)" CRYPTO_LIBS="$(CRYPTO_LIBS)"
@@ -31,6 +31,8 @@ build/cvm/.installed: FORCE
 	@diff -rq build/new/cvm build/cvm >/dev/null || { rm -rf build/cvm && mv build/new/cvm build/cvm; }
 	@rm -rf build/new
 
+build/revert_text.o: $(CVM)/examples/revert_text.c $(CVM)/examples/revert_text.h Makefile build/cvm/.installed
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARN) -Drevert_text=bf_revert_text -fPIC -c $< -o $@
 build/%.o: %.c $(HDR) Makefile build/cvm/.installed
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARN) -fPIC -c $< -o $@
 build/libblockifier.a: $(OBJ)
@@ -41,11 +43,17 @@ build/libblockifier.so: $(OBJ)
 # Play is a contract whose arguments are a script. It makes any tree of calls.
 build/%.class: fixtures/%.casm.json.gz casm.py build/libblockifier.so
 	$(PYTHON) casm.py $< > $@.tmp && mv $@.tmp $@
-build/test-calls: test_calls.c read_class.c read_class.h build/play.class build/account.class build/libblockifier.a
-	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARN) test_calls.c read_class.c $(LIBS) -o $@
+build/test-calls build/test-parallel: build/test-%: test_%.c read_class.c read_class.h build/play.class build/account.class build/libblockifier.a
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARN) $< read_class.c $(LIBS) -o $@
+build/legacy_cases.h: legacy/compile.py legacy/hints.json legacy/constants.json $(wildcard legacy/fixtures/*.json) | build/cvm/.installed
+	$(PYTHON) legacy/compile.py > $@.tmp && mv $@.tmp $@
+build/test-legacy: legacy/test_legacy.c build/legacy_cases.h build/libblockifier.a
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARN) -Ibuild -I$(CVM)/include $< $(LIBS) -o $@
 build/test-%: test_%.c build/libblockifier.a $(HDR)
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARN) $< $(LIBS) -o $@
 # The C half of the comparison in oracle/.
+build/genesis.so: legacy/replay.c build/libblockifier.a $(HDR)
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARN) -shared -fPIC $< $(LIBS) -o $@
 build/bf-oracle.so: oracle/driver.c build/libblockifier.a $(HDR)
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARN) -UNDEBUG -shared -fPIC $< $(LIBS) -o $@
 # Only the promised part of cairo-vm-c, and the tests.

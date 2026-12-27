@@ -1,0 +1,496 @@
+/* Serial/parallel differential tests with the same Cairo classes as
+ * test_calls.c, plus an exhaustive check of the overlay validator. */
+#define _POSIX_C_SOURCE 200809L
+#include "parallel.h"
+#include "parallel_internal.h"
+#include "read_class.h"
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <time.h>
+
+#define CHECK(x) do { if (!(x)) { \
+    fprintf(stderr,"test_parallel.c:%d: %s\n",__LINE__,#x); exit(1); \
+} } while (0)
+
+enum { ACCOUNTS = 16, ACCOUNT = 100, TOKEN = 200, PLAY = 300, SEQUENCER = 400 };
+#define FUNDS 1000000000000000UL
+
+static Felt number(unsigned long n)
+{
+    Felt f = {{0,0,0,0}};
+    f.limb[0] = n;
+    return f;
+}
+
+static int same(const Felt *x, const Felt *y) { return !memcmp(x,y,sizeof *x); }
+
+/* A chronological byte stream of all outputs, with pointer contents
+ * instead of addresses. The benchmark disables this copy on both sides. */
+typedef struct {
+    unsigned char *bytes;
+    size_t len, cap, receipts, exports, reverted;
+    unsigned long fees, paid;
+} Trace;
+typedef struct {
+    CvmEngine *engine;
+    CvmClass *account, *play;
+    BfBlock block;
+    BfHost host;
+    BfBouncerConfig config;
+    Felt selector, password, old_hash, balance[ACCOUNTS], sequencer_key;
+    unsigned long bad_slot;
+    int bad_class, bad_export, timing;
+    Trace *trace;
+} World;
+
+static void append(Trace *t, const void *x, size_t n)
+{
+    if (!n) return;
+    if (t->len+n > t->cap) {
+        t->cap = 2*(t->len+n);
+        t->bytes = realloc(t->bytes,t->cap);
+        CHECK(t->bytes);
+    }
+    memcpy(t->bytes+t->len,x,n);
+    t->len += n;
+}
+
+#define SAVE(x) append(t,&(x),sizeof(x))
+#define WORDS(p,n) append(t,(p),(n)*sizeof(Felt))
+
+static void receipt(void *ctx, size_t index, const BfReceipt *r)
+{
+    World *w = ctx;
+    Trace *t = w->trace;
+    size_t i;
+    CHECK(index == t->receipts++);
+    CHECK(r->status == BF_INCLUDED || r->status == BF_REVERTED);
+    CHECK(r->ncalls && r->calls[r->ncalls-1].phase == BF_TRANSFER);
+    t->fees += r->bill.fee.limb[0];
+    t->reverted += r->status == BF_REVERTED;
+    if (w->timing) return;
+    SAVE(index); SAVE(r->status); SAVE(r->phase); SAVE(r->fee_status); SAVE(r->vm_error);
+    SAVE(r->hash); SAVE(r->bill); SAVE(r->usage.kind);
+    /* The rest of usage is all unsigned longs. Skip padding after kind. */
+    append(t,&r->usage.calldata,sizeof(r->usage)-offsetof(BfUsage,calldata));
+    SAVE(r->steps); SAVE(r->syscalls); SAVE(r->primitives);
+    SAVE(r->nvisited); append(t,r->visited,r->nvisited*sizeof *r->visited);
+    SAVE(r->ncalls); SAVE(r->nevents); SAVE(r->nmessages);
+    for (i = 0; i < r->ncalls; ++i) {
+        const BfCall *c = r->calls+i;
+        SAVE(c->caller); SAVE(c->contract); SAVE(c->selector); SAVE(c->class_hash);
+        SAVE(c->kind); SAVE(c->gas); SAVE(c->gas_left); SAVE(c->parent); SAVE(c->steps);
+        SAVE(c->phase); SAVE(c->failed); SAVE(c->delegate); SAVE(c->sierra);
+        SAVE(c->count); WORDS(c->result,c->count);
+    }
+    for (i = 0; i < r->nevents; ++i) {
+        const BfEvent *v = r->events+i;
+        SAVE(v->contract); SAVE(v->call); SAVE(v->nkeys); SAVE(v->ndata);
+        WORDS(v->keys,v->nkeys); WORDS(v->data,v->ndata);
+    }
+    for (i = 0; i < r->nmessages; ++i) {
+        const BfMessage *m = r->messages+i;
+        SAVE(m->from); SAVE(m->to); SAVE(m->call); SAVE(m->count);
+        WORDS(m->payload,m->count);
+    }
+}
+
+static int leaf(World *w, int stream, BfSpace space, const Felt *a, const Felt *k,
+                const Felt *before, const Felt *after)
+{
+    Trace *t = w->trace;
+    if (w->bad_export) return 0;
+    ++t->exports;
+    if (stream == 1 && space == BF_STORAGE && same(a,&w->block.strk) &&
+        same(k,&w->sequencer_key)) t->paid = after->limb[0];
+    if (!w->timing) {
+        SAVE(stream); SAVE(space); SAVE(*a); if (k) SAVE(*k);
+        SAVE(*before); SAVE(*after);
+    }
+    return 1;
+}
+
+#define EXPORT(name,n) \
+static int name(void *ctx, BfSpace space, const Felt *a, const Felt *k, \
+                const Felt *before, const Felt *after) \
+{ return leaf(ctx,n,space,a,k,before,after); }
+EXPORT(reads,0)
+EXPORT(diff,1)
+EXPORT(compressed,2)
+
+static int parent(void *ctx, BfSpace space, const Felt *a, const Felt *k, Felt *out)
+{
+    World *w = ctx;
+    unsigned long id = a->limb[0];
+    size_t i;
+    *out = number(0);
+    if (space == BF_STORAGE) {
+        if (id == PLAY && w->bad_slot && k->limb[0] == w->bad_slot) return 0;
+        if (id == TOKEN)
+            for (i = 0; i < ACCOUNTS; ++i)
+                if (same(k,w->balance+i)) *out = number(FUNDS);
+    } else if (space == BF_CLASS_HASH) {
+        if (id == PLAY) *out = number(PLAY);
+        if (id == TOKEN || (id >= ACCOUNT && id < ACCOUNT+ACCOUNTS))
+            *out = number(ACCOUNT);
+    } else if (space == BF_COMPILED_HASH) *out = number(id+1);
+    return 1;
+}
+
+static int resolve(void *ctx, const Felt *hash, BfClass *out)
+{
+    World *w = ctx;
+    if (w->bad_class && hash->limb[0] == PLAY) return 0;
+    CHECK(hash->limb[0] == ACCOUNT || hash->limb[0] == PLAY);
+    memset(out,0,sizeof *out);
+    out->image = hash->limb[0] == ACCOUNT ? w->account : w->play;
+    out->sierra = 1;
+    /* Fixed test costs. Exercise charging and de-duplication. */
+    out->hash_resources.steps = hash->limb[0];
+    return 1;
+}
+
+static CvmClass *load(CvmEngine *engine, const char *path)
+{
+    const char *why;
+    FILE *f = fopen(path,"r");
+    CvmClass *image;
+    CHECK(f);
+    image = read_class(f,engine,&why);
+    fclose(f);
+    CHECK(image);
+    return image;
+}
+
+static void setup(World *w)
+{
+    size_t i;
+    BfBlock *b = &w->block;
+    memset(w,0,sizeof *w);
+    CHECK(!cvm_engine_create(CVM_ABI_VERSION,CVM_ENGINE_TABLES,&w->engine));
+    w->account = load(w->engine,"build/account.class");
+    w->play = load(w->engine,"build/play.class");
+    bf_bouncer_defaults(&w->config);
+    b->strk = b->eth = number(TOKEN);
+    b->sequencer = number(SEQUENCER);
+    b->strk_prices.l1 = b->strk_prices.data = b->strk_prices.l2 = number(1);
+    b->eth_prices = b->strk_prices;
+    b->chain_id = number(1);
+    b->blob = 1;
+    b->number = 100;
+    w->old_hash = number(99);
+    CHECK(bf_selector(&w->selector,"play"));
+    CHECK(felt_parse(&w->password,"0x50415353574f5244"));
+    CHECK(bf_balance_key(&w->sequencer_key,&b->sequencer));
+    for (i = 0; i < ACCOUNTS; ++i) {
+        Felt owner = number(ACCOUNT+i);
+        CHECK(bf_balance_key(w->balance+i,&owner));
+    }
+    w->host.context = w;
+    w->host.read = parent;
+    w->host.resolve = resolve;
+    w->host.receipt = receipt;
+    w->host.diff = diff;
+    w->host.compressed = compressed;
+    w->host.os_reads = reads;
+}
+
+enum { SINGLE, INDEPENDENT, SHARED, HEAVY };
+typedef Felt Args[32];
+static void prepare(World *w, BfInput *inputs, Args *args, size_t count, int mode)
+{
+    size_t i, next[ACCOUNTS];
+    memset(next,0,sizeof next);
+    memset(inputs,0,count*sizeof *inputs);
+    for (i = 0; i < count; ++i) {
+        BfTx *tx = &inputs[i].tx;
+        size_t owner = mode == SINGLE ? 0 : mode == SHARED ? i/2%3 : i%ACCOUNTS;
+        size_t key = mode == SHARED ? 155 : 155+i;
+        Felt *v = args[i];
+        size_t n = 5;
+        v[0] = number(1); v[1] = number(PLAY); v[2] = w->selector;
+#define PUT(x) v[n++] = number(x)
+        PUT(1); PUT(key);                         /* read */
+        PUT(2); PUT(key); PUT(771+i);             /* write */
+        PUT(3); PUT(2); PUT(1);                   /* event */
+        PUT(4); PUT(0xe7); PUT(2);                /* message */
+        if (mode == HEAVY) {
+            PUT(20); PUT(192); PUT(4); PUT(2); PUT(2); /* builtin loop */
+        }
+        if (i%5 == 4) { PUT(0); PUT(55); }        /* paid panic */
+#undef PUT
+        v[3] = number(n-4); v[4] = number(n-5);
+        tx->kind = BF_INVOKE;
+        tx->version = 3;
+        tx->sender = number(ACCOUNT+owner);
+        tx->nonce = number(next[owner]++);
+        tx->signature = &w->password;
+        tx->signature_len = 1;
+        tx->calldata = v;
+        tx->calldata_len = n;
+        tx->bounds.l1 = tx->bounds.data = 1000000;
+        tx->bounds.l2 = 900000000;
+        tx->max_prices = w->block.strk_prices;
+    }
+}
+
+static BfStatus run(World *w, BfInput *inputs, size_t count, size_t workers,
+                    Trace *trace, BfParallelStats *stats, BfSummary *summary)
+{
+    w->trace = trace;
+    if (workers)
+        return bf_run_parallel(w->engine,&w->host,&w->block,&w->old_hash,&w->config,
+                               inputs,count,workers,stats,summary);
+    return bf_run_candidate(w->engine,&w->host,&w->block,&w->old_hash,&w->config,
+                            inputs,count,summary);
+}
+
+static BfParallelStats compare(World *w, BfInput *inputs, size_t n, size_t workers,
+                               BfStatus status, size_t index)
+{
+    Trace a, b;
+    BfSummary x, y;
+    BfParallelStats stats;
+    BfStatus s;
+    memset(&a,0,sizeof a);
+    memset(&b,0,sizeof b);
+    s = run(w,inputs,n,0,&a,NULL,&x);
+    if (s != status || x.index != index)
+        fprintf(stderr,"serial status %d index %lu\n",s,(unsigned long)x.index);
+    CHECK(s == status && x.index == index);
+    CHECK(run(w,inputs,n,workers,&b,&stats,&y) == status);
+    CHECK(!memcmp(&x,&y,sizeof x));
+    CHECK(a.len == b.len && (!a.len || !memcmp(a.bytes,b.bytes,a.len)));
+    CHECK(a.receipts == index && b.receipts == index);
+    if (status == BF_INCLUDED) {
+        CHECK(a.reverted == n/5 && a.paid == a.fees && (!n || a.paid));
+        CHECK(a.exports && a.exports == b.exports);
+    } else CHECK(!a.exports && !b.exports);
+    free(a.bytes);
+    free(b.bytes);
+    return stats;
+}
+
+static void candidates(World *w)
+{
+    BfInput inputs[24];
+    Args args[24];
+    BfParallelStats stats;
+    BfSummary summary;
+    Trace trace;
+    size_t width;
+    CHECK(bf_run_parallel(NULL,NULL,NULL,NULL,NULL,NULL,0,0,NULL,&summary) == BF_INVALID);
+    CHECK(run(w,NULL,0,BF_MAX_WORKERS+1,&trace,NULL,&summary) == BF_INVALID);
+    CHECK(run(w,inputs,(size_t)-1,2,&trace,NULL,&summary) == BF_INVALID);
+    compare(w,NULL,0,4,BF_INCLUDED,0);
+    prepare(w,inputs,args,24,SINGLE);
+    stats = compare(w,inputs,24,4,BF_INCLUDED,24);
+    CHECK(stats.workers == 1 && !stats.retries);
+    prepare(w,inputs,args,24,INDEPENDENT);
+    for (width = 1; width <= 4; ++width) {
+        stats = compare(w,inputs,24,width,BF_INCLUDED,24);
+        CHECK(stats.workers == width && !stats.retries);
+    }
+    stats = compare(w,inputs,2,8,BF_INCLUDED,2);
+    CHECK(stats.workers == 2);
+    w->bad_slot = 161;
+    compare(w,inputs,24,4,BF_LOCAL,6);
+    inputs[4].tx.nonce = number(1);
+    compare(w,inputs,24,4,BF_REJECTED,4); /* Later host fault cannot win. */
+    inputs[4].tx.nonce = number(0);
+    w->bad_slot = 0;
+    w->bad_class = 1;
+    compare(w,inputs,24,4,BF_LOCAL,0);
+    w->bad_class = 0;
+    w->bad_export = 1;
+    compare(w,inputs,24,4,BF_LOCAL,24);
+    w->bad_export = 0;
+    prepare(w,inputs,args,24,SHARED);
+    for (width = 2; width <= 5; ++width)
+        compare(w,inputs,24,width,BF_INCLUDED,24);
+    w->config.capacity.n_txs = 7;
+    compare(w,inputs,24,4,BF_FULL,7);
+    bf_bouncer_defaults(&w->config);
+    inputs[5].tx.nonce = number(0);
+    compare(w,inputs,24,4,BF_REJECTED,5);
+}
+
+/* Exhaust all shuffles of two prefix commits and two first touches, each
+ * in order. A commit assigns either bit to each leaf. One touch is a blind
+ * write, the other a reverted read. Use high limbs to expose partial-key
+ * or partial-value comparisons. */
+static int empty(void *ctx, BfSpace space, const Felt *a, const Felt *k, Felt *out)
+{
+    (void)ctx; (void)space; (void)a; (void)k;
+    *out = number(0);
+    return 1;
+}
+
+static int sample(void *ctx, BfSpace space, const Felt *a, const Felt *k, Felt *v)
+{
+    return bf_overlay_read(ctx,space,a,k,v);
+}
+
+static Felt bit(BfSpace space, unsigned set)
+{
+    Felt f = number(0);
+    f.limb[space == BF_DECLARED ? 0 : 3] = set;
+    return f;
+}
+
+static void schedules(void)
+{
+    BfState *p = bf_state_create(empty,NULL), *s = bf_state_create(sample,p);
+    BfSpace space[2];
+    const Felt *keys[2];
+    Felt a[2], k[2], value;
+    unsigned x, y, first, last, i, j, step, seen, now, z;
+    CHECK(p && s);
+    for (x = 0; x <= BF_DECLARED; ++x) for (y = 0; y <= BF_DECLARED; ++y) {
+        space[0] = (BfSpace)x;
+        space[1] = (BfSpace)y;
+        a[0] = a[1] = number(12);
+        k[0] = k[1] = number(5);
+        keys[0] = x == BF_STORAGE ? k : NULL;
+        keys[1] = y == BF_STORAGE ? k+1 : NULL;
+        if (x == y) {
+            if (x == BF_STORAGE) k[1].limb[3] = 77;
+            else a[1].limb[3] = 77;
+        }
+        for (first = 0; first < 4; ++first) for (last = 0; last < 4; ++last)
+        for (i = 0; i < 3; ++i) for (j = i+1; j < 4; ++j) {
+            unsigned commits = 0;
+            bf_overlay_clear(p);
+            bf_overlay_clear(s);
+            now = seen = 0;
+            for (step = 0; step < 4; ++step) {
+                if (step == i) {
+                    seen |= now & 1;
+                    value = bit(space[0],1);
+                    CHECK(bf_state_set(s,space[0],a,keys[0],&value));
+                } else if (step == j) {
+                    seen |= now & 2;
+                    CHECK(bf_state_begin(s));
+                    CHECK(bf_state_get(s,space[1],a+1,keys[1],&value));
+                    CHECK(bf_state_rollback(s));
+                } else {
+                    now = commits++ ? last : first;
+                    for (z = 0; z < 2; ++z) {
+                        value = bit(space[z],(now>>z)&1);
+                        CHECK(bf_state_set(p,space[z],a+z,keys[z],&value));
+                    }
+                }
+            }
+            CHECK(bf_overlay_current(p,s) == (seen == last));
+            if (seen == last) {
+                Felt want = bit(space[0],1);
+                CHECK(bf_overlay_publish(p,s));
+                CHECK(bf_state_get(p,space[0],a,keys[0],&value) && same(&want,&value));
+            }
+        }
+    }
+    bf_state_destroy(s);
+    bf_state_destroy(p);
+}
+
+
+static int tally(void *ctx, BfSpace space, const Felt *a, const Felt *key,
+                 const Felt *before, const Felt *after)
+{
+    size_t *n = ctx;
+    (void)space; (void)a; (void)key; (void)before; (void)after;
+    ++*n;
+    return 1;
+}
+
+/* A rejected overlay must not contribute even a single read to the OS.
+ * Exercise both the bulk and sparse table resets after many resizes. */
+static void isolated(void)
+{
+    BfState *p = bf_state_create(empty,NULL), *s = bf_state_create(sample,p);
+    Felt a = number(10), v = number(1), key, old;
+    size_t i, j, count = 0;
+    CHECK(p && s);
+    for (i = 0; i < 64; ++i) {
+        size_t n = i ? 12 : 2048;
+        for (j = 0; j < n; ++j) {
+            key = number(j);
+            CHECK(bf_state_get(s,BF_STORAGE,&a,&key,&old));
+            CHECK(old.limb[0] == (j == 0 && i));
+            CHECK(bf_state_set(s,BF_STORAGE,&a,&key,&v));
+        }
+        key = number(0);
+        CHECK(bf_state_set(p,BF_STORAGE,&a,&key,&v));
+        CHECK(bf_overlay_current(p,s) == (i != 0));
+        bf_overlay_clear(s);
+    }
+    CHECK(bf_state_reads(p,tally,&count) && count == 1);
+    bf_state_destroy(s);
+    bf_state_destroy(p);
+}
+
+static unsigned long now_ns(void)
+{
+    struct timespec t;
+    CHECK(clock_gettime(CLOCK_MONOTONIC,&t) == 0);
+    return (unsigned long)t.tv_sec*1000000000UL+(unsigned long)t.tv_nsec;
+}
+
+static int by_time(const void *a, const void *b)
+{
+    unsigned long x = *(const unsigned long *)a, y = *(const unsigned long *)b;
+    return (x > y) - (x < y);
+}
+
+static void bench(World *w, int mode, const char *name)
+{
+    enum { N = 96, ROUNDS = 7 };
+    BfInput inputs[N];
+    Args args[N];
+    BfSummary summary[2];
+    unsigned long elapsed[2][ROUNDS], start, dt;
+    size_t round, x, side;
+    Trace t;
+    BfParallelStats stats;
+    prepare(w,inputs,args,N,mode);
+    compare(w,inputs,N,4,BF_INCLUDED,N);
+    w->timing = 1;
+    for (round = 0; round < ROUNDS; ++round) {
+        for (x = 0; x < 2; ++x) {
+            side = (round+x)%2;
+            memset(&t,0,sizeof t);
+            start = now_ns();
+            CHECK(run(w,inputs,N,side ? 4 : 0,&t,&stats,summary+side) == BF_INCLUDED);
+            dt = now_ns()-start;
+            elapsed[side][round] = dt;
+            CHECK(t.receipts == N && t.paid == t.fees);
+        }
+        CHECK(!memcmp(summary,summary+1,sizeof *summary));
+    }
+    w->timing = 0;
+    for (x = 0; x < 2; ++x) qsort(elapsed[x],ROUNDS,sizeof(unsigned long),by_time);
+    printf("%s, %d tx, median %d runs, serial %.2f ms, %lu workers %.2f ms, %.2fx\n",
+           name,N,ROUNDS,elapsed[0][ROUNDS/2]/1e6,(unsigned long)stats.workers,
+           elapsed[1][ROUNDS/2]/1e6,(double)elapsed[0][ROUNDS/2]/elapsed[1][ROUNDS/2]);
+}
+
+int main(int argc, char **argv)
+{
+    World w;
+    isolated();
+    schedules();
+    setup(&w);
+    candidates(&w);
+    puts("Parallel candidates matched serial outputs and 2400 overlay schedules passed");
+    if (argc == 2 && !strcmp(argv[1],"--bench")) {
+        bench(&w,INDEPENDENT,"Independent");
+        bench(&w,HEAVY,"Independent plus builtin loop");
+        bench(&w,SHARED,"Shared key and dependent nonces");
+        bench(&w,SINGLE,"One sender");
+    }
+    cvm_class_destroy(w.play);
+    cvm_class_destroy(w.account);
+    cvm_engine_destroy(w.engine);
+    return 0;
+}

@@ -1,0 +1,102 @@
+# Failure handling and historical replay
+
+## Transaction outcomes
+
+Decide whether to publish state from the `BfStatus` returned by
+`bf_execute`. Read `bf_failure(executor)` before the next attempt for the
+last failed VM request. A successful fee transfer leaves the original
+execution failure intact. The view, the transaction and their diagnostic
+all borrow the executor's storage. Copy the text before reusing the executor.
+
+| Result | State effect in a committing mode | Evidence |
+| --- | --- | --- |
+| `BF_INCLUDED` | Commit after admission. | Receipt, calls, logs and resource counters. |
+| `BF_REVERTED` | Roll back execution. Retain validation effects, nonce and fee where applicable. | Reverted gas and steps, fee status, failed calls and any VM diagnostic. |
+| `BF_REJECTED` | Roll back all writes. | Phase, fee status and any VM diagnostic. |
+| `BF_FULL` | Roll back all writes for the attempt. | Capacity phase. |
+| `BF_LOCAL`, `BF_LIMIT`, `BF_UNSUPPORTED`, `BF_VM_ERROR`, `BF_INVALID` | Roll back the attempt. Abort the candidate. | Phase, any VM diagnostic and the host error. |
+
+A missing diagnostic means that no VM request failed. Nonce rejection,
+fee postchecks and failure to resolve a top-level class can all happen
+outside the VM. The final status takes precedence over the diagnostic. For
+example, the VM can stop on a protocol rule and the state reader can then
+fail while fetching a value for the OS. This gives `BF_LOCAL`.
+
+`BfFailure.first_call` is the base of this VM request in the transaction's
+call list. Check `detail.call != CVM_NO_CALL` and bounds before indexing.
+Rejected receipts deliberately omit the call list. `detail` still records
+the location, reason, refused target and syscall supplied by the engine.
+A panic has its own failure words and a zeroed `detail`. The formatter in
+[revert_text.c](../examples/revert_text.c) handles supported panic and
+protocol-stop traces. Text may be absent on VM instruction failures,
+malformed request frames and oversized panics. See
+[the formatter contract](../examples/revert_text.h). A consumer building
+receipt commitments must recover missing text from an authoritative
+executor. Substituting an empty string changes the commitment.
+
+After `CVM_ENDED`, every access is marked undone. A write to a fresh slot
+still triggers a read of its initial value in the transaction state. These
+reads remain available to `bf_state_os_reads` after rollback, while the fee
+and capacity calculation excludes the reverted execution's visits. No
+event, message, class replacement, deployment or storage write escapes that
+subtree. In [the VM tests](../tests/calls.c), a four-call chain covers every
+panic mask, every depth of an additional protocol stop, and both execution
+loops. [Transaction tests](test_calls.c) independently check the paid
+revert, recovery of old values, failure of the reader, and preservation of
+diagnostics across fee transfer.
+
+## Historical execution
+
+`bf_replay(executor, input, expected_hash, receipt)` checks the supplied
+transaction hash with [the archive rules](tx.md) before running any class
+and passes the verified hash through to the contract. `BF_REPLAY` without
+this entry point computes the ordinary versioned hash. Both are for
+authenticated replay inputs. Current candidate and preflight policy still
+require V3.
+
+* Cairo 0 Declare v0 skips account validation and nonce increment and
+  charges no fee. Declare v1 uses account validation and fee transfer.
+  Both write a declaration flag without a compiled class hash. The
+  selected 0.14.4 policy rejects redeclarations.
+* Pre-account Deploy checks the derived address, accepts the authenticated
+  Cairo 0 class carried by the transaction and executes its constructor.
+  The old zero-fee Invoke v0 runs its explicit selector. These forms have
+  no validation, nonce increment or fee transfer. A failure rejects the
+  transaction. Attaching a modern bouncer to this historical path returns
+  `BF_UNSUPPORTED`.
+* For other older envelopes the fee, syscall, limits and class rules still
+  use the selected protocol constants. The caller must choose a compatible
+  window. There is no automatic reconstruction of every former schedule.
+
+## Genesis replay
+
+Use the CVM-216 `tools/oracle/fixtures/genesis.json.gz` capture. Its
+compressed SHA-256 must equal
+`d38605d52b1be7c59842288038ee16d32851c8a53bbac151d21a2b10dd9508e8`.
+The archive stays outside this repository. From the repository root, run
+
+```sh
+make -C blockifier build/genesis.so
+python3 -B blockifier/legacy/replay.py "$CVM216/tools/oracle/fixtures/genesis.json.gz"
+```
+
+The [replay driver](legacy/replay.c) starts from empty state, uses one
+authenticated Cairo 0 class and executes the original envelopes. The
+[checker](legacy/replay.py) compares transaction hashes, receipts, call
+tree shape, callers, addresses, calldata, results, messages and state
+diffs. It reconstructs the storage and contract Patricia trees from the
+executor's writes. It also checks each transaction commitment, state
+root, block hash and parent link. The archive checksum pins the class
+bytes. The driver relies on that association with the known class hash.
+The genesis window has one class, no account fee transfers and no
+signatures. It covers blocks 0 through 99 and contains 1,588 transactions,
+including 176 deployments.
+
+Pass `--direct` to measure the same replay using direct Pedersen evaluation
+for transaction hashes, fee keys and address derivation. Both paths keep
+the VM's tables enabled. The default path reuses those tables via
+`cvm_engine_pedersen`. The timer starts after loading the class and engine.
+It includes executor creation, transaction execution and Python comparisons.
+The extra commitment verification time is reported separately. This
+comparison isolates a C optimization. Comparing against a production
+Blockifier node requires timing the same workload and checks on that node.

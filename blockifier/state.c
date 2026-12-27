@@ -1,4 +1,4 @@
-#include "state.h"
+#include "parallel_internal.h"
 
 #include <stdlib.h>
 #include <string.h>
@@ -574,4 +574,73 @@ int bf_state_compressed_diff(BfState *s, BfVisit visit, void *ctx)
     c.visit = visit;
     c.ctx = ctx;
     return bf_state_diff(s, 0, compressed, &c);
+}
+
+/* Overlays have no seeds. Every cached leaf is an actual first touch,
+ * even after a nested rollback. Keep the allocations for the next job. */
+void bf_overlay_clear(BfState *s)
+{
+    size_t n = s->used;
+    if (n >= s->capacity / 32) {
+        memset(s->buckets, 0, s->capacity * sizeof(*s->buckets));
+    } else {
+        /* After an unusually large transaction, clear only live slots.
+         * Reverse insertion order preserves every earlier probe chain,
+         * including after expand(), which reinserts in dense order. */
+        while (n) {
+            const Cell *c = &s->cells[--n];
+            s->buckets[probe(s, c->space, &c->address, key_of(c))] = 0;
+        }
+    }
+    s->used = s->length = s->depth = 0;
+}
+
+/* Never call lookup on a speculative read. It would retain a stale path
+ * in the parent OS witness and could even reorder the final read stream. */
+int bf_overlay_read(BfState *s, BfSpace space, const Felt *a, const Felt *key, Felt *value)
+{
+    size_t id = s->buckets[probe(s, space, a, key)];
+    if (id) {
+        *value = s->cells[id - 1].value;
+        return 1;
+    }
+    if (s->read) return s->read(s->ctx, space, a, key, value);
+    *value = zero;
+    return 1;
+}
+
+/* Absence in the parent implies the immutable host value is still current.
+ * Compare values, including all four limbs, never bucket numbers or hashes. */
+int bf_overlay_current(const BfState *parent, const BfState *s)
+{
+    size_t i;
+    for (i = 0; i < s->used; ++i) {
+        const Cell *c = &s->cells[i];
+        size_t id = parent->buckets[probe(parent, c->space, &c->address, key_of(c))];
+        if (id && !equal(&parent->cells[id - 1].value, &c->initial)) return 0;
+    }
+    return 1;
+}
+
+/* The validated prefix has been held stable through transfer and admission.
+ * Import reads in first-touch order and writes in journal order, preserving
+ * pre-block values for existing cells and avoiding a second host lookup.
+ * On allocation failure the caller discards the entire candidate. */
+int bf_overlay_publish(BfState *parent, const BfState *s)
+{
+    size_t i;
+    for (i = 0; i < s->used; ++i) {
+        const Cell *c = &s->cells[i];
+        if (!parent->buckets[probe(parent, c->space, &c->address, key_of(c))]) {
+            Cell *dst = lookup(parent, c->space, &c->address, key_of(c), &c->initial);
+            if (!dst) return 0;
+            dst->touched = 1;
+        }
+    }
+    for (i = 0; i < s->length; ++i) {
+        const Cell *c = &s->cells[s->undo[i].cell];
+        if (!bf_state_set(parent, c->space, &c->address, key_of(c), &c->value))
+            return 0;
+    }
+    return 1;
 }

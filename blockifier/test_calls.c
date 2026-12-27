@@ -330,6 +330,9 @@ static void reverted(World *w)
         /* Only the fee transfer has visited anything that still counts. */
         CHECK(!r.nevents && !r.nmessages && r.nvisited);
         for (k = 0; k < r.nvisited; ++k) CHECK(is(&r.visited[k].address,TOKEN));
+        CHECK(bf_failure(e) && bf_failure(e)->phase == BF_EXECUTE);
+        CHECK(bf_failure(e)->status == CVM_PANICKED && bf_failure(e)->text);
+        CHECK(strstr(bf_failure(e)->text,"Execution failed. Failure reason:"));
         CHECK(r.usage.reverted_sierra > (i ? 20*165137UL : 0));
         CHECK(r.usage.reverted_sierra == r.calls[1].gas-r.calls[1].gas_left);
         CHECK(!r.primitives.builtins[CVM_KECCAK] && !r.usage.reverted_steps);
@@ -340,7 +343,7 @@ static void reverted(World *w)
 }
 
 /* A rule of the protocol ends the transaction below a contract that would catch a
- * panic. That is a paid revert, unless the executor lacks what the OS needs. */
+ * panic. The OS sees old values even for writes in the discarded subtree. */
 static void ended(World *w)
 {
     BfExecutor *e;
@@ -359,6 +362,13 @@ static void ended(World *w)
     CHECK(r.ncalls == 4 && r.calls[1].failed && r.calls[2].failed && os_reads(w,A,4,A+4));
     CHECK(r.usage.reverted_sierra == r.calls[1].gas-r.calls[1].gas_left);
     CHECK(r.usage.reverted_sierra > 90000);
+    CHECK(bf_failure(e) && bf_failure(e)->status == CVM_ENDED);
+    CHECK(bf_failure(e)->detail.reason == CVM_WHY_NO_CONTRACT);
+    CHECK(bf_failure(e)->phase == BF_EXECUTE && bf_failure(e)->first_call == 1);
+    CHECK(bf_failure(e)->detail.call == 1 && is(&bf_failure(e)->detail.refused.contract,NOBODY));
+    CHECK(bf_failure(e)->text && bf_failure(e)->length == strlen(bf_failure(e)->text));
+    CHECK(strstr(bf_failure(e)->text,"0999 is not deployed."));
+    CHECK(bf_execute(e,NULL,BF_QUERY,&r) == BF_INVALID && !bf_failure(e));
     bf_destroy(e);
 
     e = fresh(w,NULL);
@@ -368,9 +378,20 @@ static void ended(World *w)
     at = open(&t);
     close(&t,at);
     finish(&t);
-    CHECK(bf_execute(e,&t.in,BF_CANDIDATE,&r) == BF_UNSUPPORTED);
+    CHECK(bf_execute(e,&t.in,BF_CANDIDATE,&r) == BF_REVERTED);
+    paid(w,&t,&r,FUNDS);
+    CHECK(os_reads(w,A,4,A+4) && !r.nevents && !r.nmessages);
+    bf_destroy(e);
+    e = fresh(w,NULL);
+    CHECK(bf_execute(e,&t.in,BF_REPLAY,&r) == BF_REVERTED);
+    paid(w,&t,&r,FUNDS);
+    CHECK(os_reads(w,A,4,A+4));
+    bf_destroy(e);
+    e = fresh(w,NULL);
+    w->fail_key = 4;
+    CHECK(bf_execute(e,&t.in,BF_CANDIDATE,&r) == BF_LOCAL);
     nothing(w,e,&t);
-    CHECK(bf_execute(e,&t.in,BF_REPLAY,&r) == BF_UNSUPPORTED);
+    w->fail_key = 0;
     t.in.tx.query = 1;
     CHECK(bf_execute(e,&t.in,BF_QUERY,&r) == BF_REVERTED && r.bill.fee.limb[0]);
     nothing(w,e,&t);
@@ -420,15 +441,18 @@ static void no_verdict(World *w)
         w->no_image = faults[i].image;
         CHECK(bf_execute(e,&t.in,BF_CANDIDATE,&r) == faults[i].status && r.phase == BF_EXECUTE);
         CHECK(!r.ncalls && !r.bill.fee.limb[0]);
+        CHECK(bf_failure(e) && !bf_failure(e)->text && bf_failure(e)->phase == BF_EXECUTE);
+        CHECK(bf_failure(e)->status == (i < 2 ? CVM_HOST_FAILED : CVM_UNSUPPORTED));
         w->fail_key = w->fail_class = w->no_image = 0;
         nothing(w,e,&t);
         CHECK(bf_execute(e,&t.in,BF_CANDIDATE,&r) == BF_INCLUDED);
+        CHECK(!bf_failure(e));
         paid(w,&t,&r,FUNDS);
         bf_destroy(e);
     }
 }
 
-/* Each round is a permutation, and Blockifier counts those and not the requests. */
+/* One base for the frame plus one charge per completed permutation. */
 static void keccak(World *w)
 {
     static const unsigned long contracts[] = {A, OLD};
@@ -450,7 +474,7 @@ static void keccak(World *w)
         CHECK(r.primitives.builtins[CVM_KECCAK] == 4);
         CHECK(r.primitives.builtins[CVM_BITWISE] >= 4*6);
         CHECK(r.calls[2].sierra == !i);
-        if (i) CHECK(r.usage.vm.builtins[CVM_KECCAK] == 4 && r.usage.vm.steps == r.calls[2].steps+4*223);
+        if (i) CHECK(r.usage.vm.builtins[CVM_KECCAK] == 4 && r.usage.vm.steps == r.calls[2].steps+100+4*223);
         else CHECK(!memcmp(&r.usage.vm,&zero,sizeof zero));
         bf_destroy(e);
     }
@@ -684,7 +708,9 @@ static void views(World *w)
     CHECK(is(r.calls->result+1,A+4) && r.usage.sierra);
     script[0] = num(1);
     script[1] = num(WHO);               /* it asks for the transaction */
-    CHECK(bf_view(e,&at,&play,script,2,&r) == BF_UNSUPPORTED);
+    CHECK(bf_view(e,&at,&play,script,2,&r) == BF_INCLUDED);
+    CHECK(r.calls->count == 3 && is(r.calls->result,2));
+    CHECK(is(r.calls->result+1,0) && is(r.calls->result+2,A));
     at = num(NOBODY);
     CHECK(bf_view(e,&at,&play,script,2,&r) == BF_REJECTED);
     CHECK(!bf_state_depth(w->state));

@@ -30,7 +30,10 @@ MISTAKES = [
      "            count = items;\n            items = 0;", "            items = 0;"),
     ("a round of Keccak without its price", "call.c",
      "if (priced[i] == BF_SYS_KECCAK) bf_fee_syscall(NULL,BF_SYS_KECCAK_ROUND,0,&p->item);", ""),
-    ("an ended call with an unknown write is committed", "execute.c", "if (e->unseen_writes &&", "if (0 &&"),
+    ("an ended call loses its initial reads", "call.c",
+     "        s = copy_accesses(e,out);", "        s = BF_INCLUDED;"),
+    ("fee transfer hides the paid revert reason", "call.c",
+     "if (out.status != CVM_RETURNED) remember_failure(", "remember_failure("),
     ("execution gets the steps of validation again", "execute.c",
      "return most > spent ? most-spent : 0;", "return most;"),
 ]

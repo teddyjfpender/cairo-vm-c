@@ -54,7 +54,7 @@ static const Felt valid = {{0x56414c4944UL,0,0,0}}, zero = {{0,0,0,0}}, one = {{
 static const Felt sender = {{42,0,0,0}}, token = {{43,0,0,0}}, hash = {{45,0,0,0}};
 typedef struct {
     BfClass image;
-    CvmClass *owned;
+    CvmClass *owned, *legacy;
     int fail;
 } Registry;
 
@@ -64,6 +64,10 @@ static int resolve(void *ctx, const Felt *key, BfClass *out)
     assert(!memcmp(key,&hash,sizeof hash) || !memcmp(key,&valid,sizeof valid));
     if (registry->fail) return 0;
     *out = registry->image;
+    if (registry->legacy && !memcmp(key,&valid,sizeof valid)) {
+        memset(out,0,sizeof *out);
+        out->image = registry->legacy;
+    }
     return 1;
 }
 
@@ -286,6 +290,87 @@ static void variants(CvmEngine *engine, BfBlock *b, BfInput *in)
     cvm_class_destroy(reg.owned);
 }
 
+/* A zero-entry Cairo 0 class has no CASM hash and no constructor.
+ * Declare and Deploy have distinct state effects, even for the same class. */
+static void historical(CvmEngine *engine, BfBlock *block)
+{
+    Registry reg;
+    BfLimits l;
+    BfInput tx;
+    BfReceipt r;
+    BfState *state;
+    BfExecutor *e;
+    Felt address, h;
+    unsigned long version;
+    install(engine,&reg,0,0);
+    assert(!cvm_legacy_compile(engine,NULL,0,NULL,0,NULL,0,&reg.legacy,NULL));
+    assert(cvm_class_legacy(reg.legacy) && !cvm_class_legacy(reg.owned));
+    bf_limits(&l);
+    for (version = 0; version < 2; ++version) {
+        state = bf_state_create(NULL,NULL);
+        assert(state && bf_state_seed(state,BF_CLASS_HASH,&sender,NULL,&hash));
+        assert(bf_state_seed(state,BF_CLASS_HASH,&token,NULL,&hash));
+        fund(state,&sender);
+        e = bf_create(BF_ABI_VERSION,engine,state,resolve,&reg,block,&l);
+        assert(e);
+        memset(&tx,0,sizeof tx);
+        tx.tx.kind = BF_DECLARE;
+        tx.tx.version = version;
+        tx.tx.sender = sender;
+        if (version) tx.tx.max_fee.limb[0] = 100000000;
+        tx.tx.class_hash = hash;          /* Cairo 1 cannot be declared by v0/v1. */
+        assert(bf_execute(e,&tx,BF_REPLAY,&r) == BF_REJECTED);
+        tx.tx.class_hash = valid;
+        assert(bf_execute(e,&tx,BF_CANDIDATE,&r) == BF_REJECTED);
+        assert(bf_execute(e,&tx,BF_QUERY,&r) == BF_INCLUDED);
+        expect(state,BF_DECLARED,&valid,NULL,&zero);
+        assert(bf_tx_hash(&h,&tx.tx,&block->chain_id));
+        assert(bf_replay(e,&tx,NULL,&r) == BF_INVALID);
+        assert(bf_replay(e,&tx,&zero,&r) == BF_REJECTED);
+        expect(state,BF_NONCE,&sender,NULL,&zero);
+        assert(bf_replay(e,&tx,&h,&r) == BF_INCLUDED);
+        assert(!memcmp(&r.hash,&h,sizeof h) && r.ncalls == 2*version);
+        assert((r.bill.fee.limb[0] != 0) == (version != 0));
+        expect(state,BF_NONCE,&sender,NULL,version ? &one : &zero);
+        expect(state,BF_DECLARED,&valid,NULL,&one);
+        expect(state,BF_COMPILED_HASH,&valid,NULL,&zero);
+        tx.tx.nonce = version ? one : zero;
+        assert(bf_execute(e,&tx,BF_REPLAY,&r) == BF_REJECTED);
+        bf_destroy(e);
+        bf_state_destroy(state);
+    }
+    state = bf_state_create(NULL,NULL);
+    e = bf_create(BF_ABI_VERSION,engine,state,resolve,&reg,block,&l);
+    assert(e);
+    memset(&tx,0,sizeof tx);
+    tx.tx.kind = BF_DEPLOY;
+    tx.tx.salt = one;
+    tx.tx.class_hash = valid;
+    tx.tx.calldata = &one;
+    tx.tx.calldata_len = 1;
+    assert(bf_contract_address(&tx.tx.sender,&zero,&one,&valid,&one,1));
+    assert(bf_execute(e,&tx,BF_REPLAY,&r) == BF_REJECTED);
+    expect(state,BF_CLASS_HASH,&tx.tx.sender,NULL,&zero);
+    tx.tx.calldata = NULL;
+    tx.tx.calldata_len = 0;
+    assert(bf_contract_address(&address,&zero,&one,&valid,NULL,0));
+    tx.tx.sender = address;
+    assert(bf_tx_hash(&h,&tx.tx,&block->chain_id));
+    assert(bf_execute(e,&tx,BF_CANDIDATE,&r) == BF_REJECTED);
+    assert(bf_execute(e,&tx,BF_QUERY,&r) == BF_INCLUDED);
+    expect(state,BF_CLASS_HASH,&address,NULL,&zero);
+    assert(bf_replay(e,&tx,&h,&r) == BF_INCLUDED);
+    assert(!r.bill.fee.limb[0] && r.ncalls == 1 && r.calls->phase == BF_CONSTRUCT);
+    expect(state,BF_CLASS_HASH,&address,NULL,&valid);
+    expect(state,BF_DECLARED,&valid,NULL,&zero);
+    expect(state,BF_NONCE,&address,NULL,&zero);
+    assert(bf_replay(e,&tx,&h,&r) == BF_REJECTED);
+    bf_destroy(e);
+    bf_state_destroy(state);
+    cvm_class_destroy(reg.legacy);
+    cvm_class_destroy(reg.owned);
+}
+
 int main(void)
 {
     CvmEngine *engine;
@@ -316,6 +401,7 @@ int main(void)
     exercise(engine,&b,&in,1,0);
     exercise(engine,&b,&in,0,1);
     variants(engine,&b,&in);
+    historical(engine,&b);
     cvm_engine_destroy(engine);
     puts("Blockifier admission, execution, paid revert, capacity, rollback and transaction types passed");
     return 0;

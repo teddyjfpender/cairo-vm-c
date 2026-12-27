@@ -3,7 +3,7 @@
 //! inside one. OpenSSL comes from pkg-config, or from the usual places.
 use std::{env, path::PathBuf, process::Command};
 
-const FILES: [&str; 9] = [
+const FILES: [&str; 10] = [
     "bouncer",
     "call",
     "candidate",
@@ -11,6 +11,7 @@ const FILES: [&str; 9] = [
     "execute",
     "fee",
     "permute",
+    "parallel",
     "state",
     "tx",
 ];
@@ -44,6 +45,13 @@ fn main() {
             println!("cargo:rerun-if-changed={}", path.display());
         }
     }
+    let revert = vm.join("examples/revert_text.c");
+    println!("cargo:rerun-if-changed={}", revert.display());
+    println!(
+        "cargo:rerun-if-changed={}",
+        vm.join("examples/revert_text.h").display()
+    );
+    build.file(revert).define("revert_text", "bf_revert_text");
     build
         .include(&own)
         .include(vm.join("include"))
@@ -56,4 +64,5 @@ fn main() {
         println!("cargo:rustc-link-search=native={path}");
     }
     println!("cargo:rustc-link-lib=crypto");
+    println!("cargo:rustc-link-lib=pthread");
 }

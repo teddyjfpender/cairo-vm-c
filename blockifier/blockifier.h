@@ -109,6 +109,21 @@ BfExecutor *bf_create(unsigned long abi, const CvmEngine *engine, BfState *state
                       const BfLimits *limits);
 void bf_destroy(BfExecutor *e);
 BfWeight bf_weight(const BfExecutor *e);
+/* Last failed VM request in this attempt, or NULL if there was none. A
+ * successful fee transfer does not overwrite an execute failure. first_call
+ * is the base of VM call indices within the transaction (detail.call is
+ * relative to it). detail applies to CVM_ENDED and infrastructure errors.
+ * text is NULL if no Starknet spelling is available. See failure.md.
+ * Borrowed until the next attempt on e or its destruction. */
+typedef struct {
+    BfPhase phase;
+    CvmStatus status;
+    size_t first_call;
+    CvmFailure detail;
+    const char *text;
+    size_t length;
+} BfFailure;
+const BfFailure *bf_failure(const BfExecutor *e);
 /* Execution borrows all inputs. Returned arrays expire at the next attempt.
  * Account validation and fee transfer are mandatory for account transactions.
  * Candidate mode admits fee-paying V3 accounts only. Query simulates with
@@ -121,9 +136,13 @@ typedef struct {
     BfTx tx;
 } BfInput;
 BfStatus bf_execute(BfExecutor *e, const BfInput *input, BfMode mode, BfReceipt *out);
+/* Replay with a mandatory transaction hash from the block. Verify it before
+ * touching state and expose that exact hash to the contract. This includes
+ * historical hash variants accepted by bf_tx_matches_archive. */
+BfStatus bf_replay(BfExecutor *e, const BfInput *input, const Felt *hash, BfReceipt *out);
 /* Bounded external view with zero caller. All writes are discarded. Read result
- * words from calls[0] on success. A view that asks for its transaction with
- * GetExecutionInfo is BF_UNSUPPORTED. */
+ * words from calls[0] on success. GetExecutionInfo uses Blockifier's
+ * default version-zero transaction with three resource bounds. */
 BfStatus bf_view(BfExecutor *e, const Felt *address, const Felt *selector,
                  const Felt *calldata, size_t count, BfReceipt *out);
 typedef void (*BfSink)(void *, size_t, const BfReceipt *);

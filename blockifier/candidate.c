@@ -1,20 +1,22 @@
 #include <string.h>
-#include "candidate.h"
+#include "parallel_internal.h"
+#include "execute_internal.h"
 
-BfStatus bf_run_candidate(const CvmEngine *engine, const BfHost *h,
-                          const BfBlock *block, const Felt *old_hash,
-                          const BfBouncerConfig *config,
-                          const BfInput *inputs, size_t count, BfSummary *out)
+BfStatus bf_run_block(const CvmEngine *engine, const BfHost *h,
+                      const BfBlock *block, const Felt *old_hash,
+                      const BfBouncerConfig *config,
+                      const BfInput *inputs, size_t count, BfSummary *out,
+                      BfRun run, void *ctx)
 {
     BfState *state;
     BfBouncerConfig defaults;
     BfLimits limits;
-    BfExecutor *exec;
+    BfWeight totals;
     BfStatus status;
     if (!out) return BF_INVALID;
     memset(out,0,sizeof *out);
     if (!engine || !h || !h->read || !h->resolve || !block || (count && !inputs) ||
-        (block->number >= 10) != (old_hash != NULL) ||
+        count > (size_t)-1/sizeof *inputs || (block->number >= 10) != (old_hash != NULL) ||
         (old_hash && !felt_valid(old_hash))) return BF_INVALID;
     if (!config) {
         bf_bouncer_defaults(&defaults);
@@ -24,12 +26,9 @@ BfStatus bf_run_candidate(const CvmEngine *engine, const BfHost *h,
     limits.bouncer = bf_bouncer_create(config);
     if (!limits.bouncer) return BF_LOCAL;
     state = bf_state_create(h->read,h->context);
-    exec = NULL;
     status = BF_LOCAL;
     if (!state || !bf_state_preprocess(state,block->number,old_hash)) goto done;
-    exec = bf_create(BF_ABI_VERSION,engine,state,h->resolve,h->context,block,&limits);
-    if (!exec) goto done;
-    status = bf_candidate(exec,inputs,count,h->receipt,h->context,&out->index);
+    status = run(ctx,engine,h,block,&limits,state,inputs,count,&out->index,&totals);
     if (status != BF_INCLUDED) goto done;
     status = BF_LOCAL;
     if (!bf_bouncer_finalize(limits.bouncer,state)) goto done;
@@ -37,11 +36,34 @@ BfStatus bf_run_candidate(const CvmEngine *engine, const BfHost *h,
     if (h->diff && !bf_state_diff(state,0,h->diff,h->context)) goto done;
     if (h->compressed && !bf_state_compressed_diff(state,h->compressed,h->context)) goto done;
     out->weights = bf_bouncer_weights(limits.bouncer);
-    out->totals = bf_weight(exec);
+    out->totals = totals;
     status = BF_INCLUDED;
 done:
-    bf_destroy(exec);
     bf_state_destroy(state);
     bf_bouncer_destroy(limits.bouncer);
     return status;
+}
+
+static BfStatus serial(void *ctx, const CvmEngine *engine, const BfHost *h,
+                       const BfBlock *block, const BfLimits *limits, BfState *state,
+                       const BfInput *inputs, size_t count, size_t *index, BfWeight *totals)
+{
+    BfExecutor *exec;
+    BfStatus status;
+    (void)ctx;
+    exec = bf_create(BF_ABI_VERSION,engine,state,h->resolve,h->context,block,limits);
+    if (!exec) return BF_LOCAL;
+    exec->grow = engine;
+    status = bf_candidate(exec,inputs,count,h->receipt,h->context,index);
+    *totals = bf_weight(exec);
+    bf_destroy(exec);
+    return status;
+}
+
+BfStatus bf_run_candidate(const CvmEngine *engine, const BfHost *h,
+                          const BfBlock *block, const Felt *old_hash,
+                          const BfBouncerConfig *config,
+                          const BfInput *inputs, size_t count, BfSummary *out)
+{
+    return bf_run_block(engine,h,block,old_hash,config,inputs,count,out,serial,NULL);
 }

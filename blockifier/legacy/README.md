@@ -1,0 +1,54 @@
+# Cairo 0 classes
+
+Use `cvm_legacy_compile` on the original program words with the class builtin
+list on every entry and typed hints in PC order. Use `CVM_BY_STEPS` for the
+resulting image. It shares the engine, worker, state journal, step budget and
+receipt format with CASM. Only the entry and return layouts, hint set and
+syscall packets differ. The first zero-selector entry of an entry type
+provides the default implementation when it comes first in that type's list.
+
+The Rust loader is `blockifier_c::legacy::compile_with_costs`. Pass an
+authenticated class with a decompressed program object. Set
+`Resolved::sierra` to false and `migration` to None. The estimated hash
+resources follow `CompiledClassV0` in Blockifier. The Python loader in
+`compile.py` also accepts the compressed RPC program for replay tests.
+
+The loaders resolve AP tracking once. They accept the exact standard hint
+texts in `hints.json`, the corresponding arithmetic constants in
+`constants.json`, and the direct and indirect AP/FP references documented in
+`engine.h`. Additional hint dialects require more typed handlers or verified
+translations. Unknown source and unsupported expressions fail before execution.
+No class hash is verified by either loader. Neither executes Python from a class.
+
+From the blockifier directory run `make build/test-legacy && build/test-legacy`.
+The test exercises all 18 deprecated syscalls, mixed calls in both directions,
+the default entry point, ERC20 transfers, validation restrictions, step
+exhaustion and malformed programs on the fast and checked VMs. The additional
+usage counters after `CVM_SYS_COUNT` are for OS resource accounting. Cairo 0
+does not consult the CASM gas price table for a syscall.
+
+## Fixture provenance
+
+Copyright 2023 StarkWare Industries Ltd. Distributed under the Apache License
+2.0, reproduced in [LICENSE](LICENSE). The source is the public
+[sequencer repository at blockifier-v0.21.0-rc.1](https://github.com/starkware-libs/sequencer/tree/38ff83bf3baa20e5e9a3e4060efd0015d11c91c4/crates/blockifier_test_utils/resources).
+Under `feature_contracts/cairo0/compiled` the inputs are the following files.
+
+| Local fixture | Upstream input |
+|---|---|
+| account.json | account_with_dummy_validate_compiled.json |
+| block.json | block_info_test_contract_compiled.json |
+| other.json | test_contract2_compiled.json |
+| proxy.json | delegate_proxy_compiled.json |
+| security.json | security_tests_contract_compiled.json |
+| test.json | test_contract_compiled.json |
+| tx.json | tx_info_writer_compiled.json |
+
+The token.json fixture comes from
+`ERC20/ERC20_Cairo0/ERC20_without_some_syscalls/ERC20/erc20_contract_without_some_syscalls_compiled.json`.
+The JSON files keep the original bytecode, entries, builtins and hints. They
+omit the ABI, debug information, attributes and unused identifiers. Only
+referenced records and their value and AP tracking fields remain in the
+reference manager, with indices remapped. The hint catalogue and constants
+were extracted from these public compiled classes. The two small CASM entry
+points in the C test are hand-written.

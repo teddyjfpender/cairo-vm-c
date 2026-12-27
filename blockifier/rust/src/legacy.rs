@@ -1,0 +1,273 @@
+//! Load authenticated, decompressed Cairo 0 classes. Only exact known hint
+//! strings are accepted. AP tracking and identifier resolution happen once,
+//! before the C worker sees a class. No Python interpreter is involved.
+use crate::{Class, Engine, Felt, Resources};
+use cairo_vm_c::raw;
+use serde_json::Value;
+use std::{collections::HashMap, sync::OnceLock};
+
+const PRIME: &str = "0x800000000000011000000000000000000000000000000000000000000000001";
+
+fn kind(name: &str) -> Result<raw::CvmLegacyKind, String> {
+    Ok(match name {
+        "ALLOC" => raw::CVM_LEGACY_ALLOC,
+        "SYSCALL" => raw::CVM_LEGACY_SYSCALL,
+        "NOT_ZERO" => raw::CVM_LEGACY_NOT_ZERO,
+        "NOT_EQUAL" => raw::CVM_LEGACY_NOT_EQUAL,
+        "NN" => raw::CVM_LEGACY_NN,
+        "IS_NN" => raw::CVM_LEGACY_IS_NN,
+        "IS_NN_OUT" => raw::CVM_LEGACY_IS_NN_OUT,
+        "IS_250" => raw::CVM_LEGACY_IS_250,
+        "IS_SMALL" => raw::CVM_LEGACY_IS_SMALL,
+        "SPLIT" => raw::CVM_LEGACY_SPLIT,
+        "DIVREM" => raw::CVM_LEGACY_DIVREM,
+        "SQRT" => raw::CVM_LEGACY_SQRT,
+        "ARCS" => raw::CVM_LEGACY_ARCS,
+        "ARC_FIRST" => raw::CVM_LEGACY_ARC_FIRST,
+        "ARC_SECOND" => raw::CVM_LEGACY_ARC_SECOND,
+        "ARC_LAST" => raw::CVM_LEGACY_ARC_LAST,
+        "CARRY" => raw::CVM_LEGACY_CARRY,
+        "ECDSA" => raw::CVM_LEGACY_ECDSA,
+        "ENTER" => raw::CVM_LEGACY_ENTER,
+        "EXIT" => raw::CVM_LEGACY_EXIT,
+        "MEMCPY" => raw::CVM_LEGACY_MEMCPY,
+        "CONTINUE" => raw::CVM_LEGACY_CONTINUE,
+        "POINT" => raw::CVM_LEGACY_POINT,
+        _ => return Err(format!("unknown hint {name}")),
+    })
+}
+
+fn offset(s: &str) -> Result<i32, String> {
+    let n = s
+        .strip_prefix('(')
+        .and_then(|x| x.strip_suffix(')'))
+        .unwrap_or(s);
+    n.parse().map_err(|_| "bad reference offset".into())
+}
+
+fn register(text: &str) -> Result<raw::CvmRef, String> {
+    let (reg, extra) = text.split_once(" + ").unwrap_or((text, "0"));
+    let fp = match reg {
+        "ap" => 0,
+        "fp" => 1,
+        _ => return Err("expected ap or fp".into()),
+    };
+    Ok(raw::CvmRef {
+        fp,
+        offset: offset(extra)?,
+    })
+}
+
+fn natural(v: &Value) -> Result<u64, String> {
+    v.as_u64()
+        .ok_or_else(|| "expected a nonnegative number".into())
+}
+
+fn reference(p: &Value, flow: &Value, name: &str) -> Result<raw::CvmExpr, String> {
+    let mut ids = flow["reference_ids"]
+        .as_object()
+        .ok_or("missing references")?
+        .iter()
+        .filter(|(k, _)| k.rsplit('.').next() == Some(name));
+    let (_, idx) = ids
+        .next()
+        .ok_or_else(|| format!("missing reference {name}"))?;
+    if ids.next().is_some() {
+        return Err(format!("ambiguous reference {name}"));
+    }
+    let src = &p["reference_manager"]["references"][natural(idx)? as usize];
+    let (text, ty) = src["value"]
+        .as_str()
+        .and_then(|s| s.strip_prefix("[cast("))
+        .and_then(|s| s.strip_suffix(")]"))
+        .and_then(|s| s.split_once(", "))
+        .ok_or("expected cast in Cairo 0 reference")?;
+    if ty.is_empty()
+        || !ty
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"_.*".contains(&b))
+    {
+        return Err("invalid Cairo 0 cast type".into());
+    }
+    let mut out = raw::CvmExpr::default();
+    if let Some(nested) = text.strip_prefix('[') {
+        let (base, extra) = nested.split_once(']').ok_or("bad indirect reference")?;
+        out.kind = raw::CVM_DOUBLE;
+        out.a = register(base)?;
+        if !extra.is_empty() {
+            out.b.offset = offset(extra.strip_prefix(" + ").ok_or("bad displacement")?)?;
+        }
+    } else {
+        out.kind = raw::CVM_DEREF;
+        out.a = register(text)?;
+    }
+    if out.a.fp == 0 {
+        let start = &src["ap_tracking_data"];
+        let end = &flow["ap_tracking"];
+        if natural(&start["group"])? != natural(&end["group"])? {
+            return Err("AP tracking group changed".into());
+        }
+        let corrected = i128::from(out.a.offset) + i128::from(natural(&start["offset"])?)
+            - i128::from(natural(&end["offset"])?);
+        out.a.offset = corrected.try_into().map_err(|_| "AP offset overflow")?;
+    }
+    Ok(out)
+}
+
+type Catalogue = HashMap<String, Vec<String>>;
+type Constants = HashMap<String, HashMap<String, String>>;
+
+fn hints(p: &Value) -> Result<Vec<raw::CvmLegacyHint>, String> {
+    static HINTS: OnceLock<Catalogue> = OnceLock::new();
+    static CONSTANTS: OnceLock<Constants> = OnceLock::new();
+    let table = HINTS
+        .get_or_init(|| serde_json::from_str(include_str!("../../legacy/hints.json")).unwrap());
+    let constants = CONSTANTS
+        .get_or_init(|| serde_json::from_str(include_str!("../../legacy/constants.json")).unwrap());
+    let mut rows = Vec::new();
+    for (key, group) in p["hints"].as_object().ok_or("expected hints")? {
+        let pc = key.parse::<usize>().map_err(|_| "invalid hint pc")?;
+        if pc.to_string() != *key {
+            return Err("noncanonical hint pc".into());
+        }
+        for h in group.as_array().ok_or("expected hint list")? {
+            let code = h["code"].as_str().ok_or("expected hint source")?;
+            let desc = table
+                .get(code)
+                .ok_or_else(|| format!("unknown Cairo 0 hint at pc {pc}"))?;
+            if let Some(required) = constants.get(&desc[0]) {
+                for (name, expected) in required {
+                    let n = &p["identifiers"][name]["value"];
+                    if n.as_number().map(serde_json::Number::as_str) != Some(expected.as_str()) {
+                        return Err(format!("unexpected Cairo 0 constant {name}"));
+                    }
+                }
+            }
+            let mut row = raw::CvmLegacyHint {
+                pc,
+                kind: kind(&desc[0])?,
+                ..Default::default()
+            };
+            for (dst, name) in row.refs.iter_mut().zip(&desc[1..]) {
+                *dst = reference(p, &h["flow_tracking_data"], name)
+                    .map_err(|e| format!("hint pc {pc}, {name}: {e}"))?;
+            }
+            rows.push(row);
+        }
+    }
+    // The map is keyed by strings. Sort numerically, preserving each group.
+    rows.sort_by_key(|row| row.pc);
+    Ok(rows)
+}
+
+fn felt(v: &Value) -> Result<Felt, String> {
+    v.as_str()
+        .ok_or("expected felt string")?
+        .parse()
+        .map_err(|_| "invalid felt".into())
+}
+
+fn entry_offset(v: &Value) -> Result<u64, String> {
+    if let Some(s) = v.as_str().and_then(|s| s.strip_prefix("0x")) {
+        return u64::from_str_radix(s, 16).map_err(|_| "bad offset".into());
+    }
+    natural(v)
+}
+
+/// Compile a Cairo 0 class, returning its class-hash resources and zero migration
+/// resources. Use a decoded program object and set `Resolved::sierra` to false.
+pub fn compile_with_costs<'a>(
+    engine: &'a Engine,
+    class: &Value,
+) -> Result<(Class<'a>, Resources, Resources), String> {
+    let p = &class["program"];
+    if p["prime"].as_str() != Some(PRIME) {
+        return Err("missing decoded program or unexpected prime".into());
+    }
+    let words = p["data"]
+        .as_array()
+        .ok_or("missing program words")?
+        .iter()
+        .map(felt)
+        .collect::<Result<Vec<_>, _>>()?;
+    let ops = hints(p)?;
+    let list = p["builtins"].as_array().ok_or("missing builtins")?;
+    let mut builtins = [raw::CVM_NONE; raw::CVM_ENTRY_BUILTINS];
+    if list.len() > 6 {
+        return Err("too many Cairo 0 builtins".into());
+    }
+    for (v, dst) in list.iter().zip(&mut builtins) {
+        *dst = match v.as_str().ok_or("bad builtin")? {
+            "pedersen" => raw::CVM_PEDERSEN,
+            "range_check" => raw::CVM_RANGE128,
+            "ecdsa" => raw::CVM_ECDSA,
+            "bitwise" => raw::CVM_BITWISE,
+            "ec_op" => raw::CVM_EC_OP,
+            "poseidon" => raw::CVM_POSEIDON,
+            _ => return Err("unknown Cairo 0 builtin".into()),
+        };
+    }
+    let mut entries = Vec::new();
+    for (name, values) in class["entry_points_by_type"]
+        .as_object()
+        .ok_or("missing entries")?
+    {
+        let kind = match name.as_str() {
+            "EXTERNAL" => raw::CVM_EXTERNAL,
+            "L1_HANDLER" => raw::CVM_L1_HANDLER,
+            "CONSTRUCTOR" => raw::CVM_CONSTRUCTOR,
+            _ => return Err("unknown entry type".into()),
+        };
+        for v in values.as_array().ok_or("missing entry list")? {
+            entries.push(raw::CvmEntry {
+                selector: raw::Felt {
+                    limb: felt(&v["selector"])?.limbs(),
+                },
+                kind,
+                pc: entry_offset(&v["offset"])?,
+                count: list.len() as u64,
+                builtins,
+            });
+        }
+    }
+    let image = engine
+        .compile_legacy(&words, &ops, &entries)
+        .map_err(|e| e.to_string())?;
+    // CompiledClassV0::estimate_casm_hash_computation_resources.
+    let hashed = (2 * entries.len() + list.len() + words.len() + 1) as u64;
+    let mut cost = Resources {
+        steps: 8 * hashed,
+        ..Resources::default()
+    };
+    cost.builtins[raw::CVM_PEDERSEN as usize] = hashed;
+    Ok((image, cost, Resources::default()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn real_classes_and_refusals() {
+        let engine = Engine::new().unwrap();
+        for data in [
+            include_str!("../../legacy/fixtures/account.json"),
+            include_str!("../../legacy/fixtures/test.json"),
+            include_str!("../../legacy/fixtures/token.json"),
+            include_str!("../../legacy/fixtures/security.json"),
+        ] {
+            let mut class: Value = serde_json::from_str(data).unwrap();
+            let (image, hash, migration) = compile_with_costs(&engine, &class).unwrap();
+            assert!(image.is_legacy());
+            assert_eq!(hash.steps, 8 * hash.builtins[raw::CVM_PEDERSEN as usize]);
+            assert_eq!(migration.steps, 0);
+            class["program"]["hints"]["0"] = json!([{"code":"memory[ap] = segments.add()\npass"}]);
+            assert!(compile_with_costs(&engine, &class).is_err());
+        }
+        let mut token: Value =
+            serde_json::from_str(include_str!("../../legacy/fixtures/token.json")).unwrap();
+        token["program"]["identifiers"]["starkware.cairo.common.uint256.SHIFT"]["value"] = json!(1);
+        assert!(compile_with_costs(&engine, &token).is_err());
+    }
+}

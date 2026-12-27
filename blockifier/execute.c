@@ -58,6 +58,7 @@ BfExecutor *bf_create(unsigned long abi, const CvmEngine *engine, BfState *state
     e = calloc(1,sizeof *e);
     if (!e) return NULL;
     e->block = *b;
+    e->cache.engine = engine;
     e->limits = *l;
     if (!e->limits.vm.cells) e->limits.vm.cells = 8192;    /* the library's default */
     e->state = state;
@@ -136,8 +137,13 @@ static BfStatus precheck(BfExecutor *e, Transaction *p)
         --r->usage.calldata;
         return BF_INCLUDED;
     }
-    r->usage.kind = t->kind == BF_DEPLOY_ACCOUNT ? BF_FEE_DEPLOY_ACCOUNT :
-                    t->kind == BF_DECLARE ? BF_FEE_DECLARE : BF_FEE_INVOKE;
+    if (t->kind == BF_DECLARE && !t->version) {
+        r->usage.kind = BF_FEE_DECLARE_V0;
+        if (BF_ZERO(&t->max_fee)) return BF_INCLUDED;
+    } else {
+        r->usage.kind = t->kind == BF_DEPLOY_ACCOUNT ? BF_FEE_DEPLOY_ACCOUNT :
+                        t->kind == BF_DECLARE ? BF_FEE_DECLARE : BF_FEE_INVOKE;
+    }
     if (t->version) {
         r->phase = BF_NONCE_CHECK;
         if (!bf_state_get(e->state,BF_NONCE,&t->sender,NULL,&nonce)) return BF_LOCAL;
@@ -254,7 +260,9 @@ static BfStatus validate(BfExecutor *e, Transaction *p)
     at = e->receipt.ncalls;
     s = top(e,p,BF_VALIDATE,selector,args,count);
     if (s != BF_INCLUDED) return s == BF_REVERTED ? BF_REJECTED : s;
-    if (e->calls[at].count != 1 || !BF_EQ(e->calls[at].result,&valid))
+    /* The VALID return convention was introduced by Cairo 1. Older
+     * Cairo 1 classes also use steps, so metering alone cannot tell. */
+    if (!e->legacy_root && (e->calls[at].count != 1 || !BF_EQ(e->calls[at].result,&valid)))
         return BF_REJECTED;
     return BF_INCLUDED;
 }
@@ -269,12 +277,18 @@ static BfStatus declare_class(BfExecutor *e)
     if (!bf_state_get(e->state,BF_DECLARED,&t->class_hash,NULL,&declared)) return BF_LOCAL;
     if (!BF_ZERO(&declared) || BF_ZERO(&t->class_hash)) return BF_REJECTED;
     if (!e->resolve(e->ctx,&t->class_hash,&cl)) return BF_LOCAL;
-    if (!cl.image || !cl.code_bytes) return BF_UNSUPPORTED;
-    if (BF_ZERO(&cl.compiled_hash) || !BF_EQ(&cl.compiled_hash,&t->compiled_class_hash))
-        return BF_REJECTED;
-    if (!bf_state_set(e->state,BF_DECLARED,&t->class_hash,NULL,&bf_one) ||
-        !bf_state_set(e->state,BF_COMPILED_HASH,&t->class_hash,NULL,&cl.compiled_hash))
-        return BF_LOCAL;
+    if (!cl.image) return BF_UNSUPPORTED;
+    if (t->version < 2) {
+        /* Cairo 0 declarations never write a compiled class hash. */
+        if (!cvm_class_legacy(cl.image)) return BF_REJECTED;
+    } else {
+        if (!cl.code_bytes) return BF_UNSUPPORTED;
+        if (cvm_class_legacy(cl.image) || BF_ZERO(&cl.compiled_hash) ||
+            !BF_EQ(&cl.compiled_hash,&t->compiled_class_hash)) return BF_REJECTED;
+        if (!bf_state_set(e->state,BF_COMPILED_HASH,&t->class_hash,NULL,&cl.compiled_hash))
+            return BF_LOCAL;
+    }
+    if (!bf_state_set(e->state,BF_DECLARED,&t->class_hash,NULL,&bf_one)) return BF_LOCAL;
     e->receipt.usage.code_bytes = cl.code_bytes;
     return BF_INCLUDED;
 }
@@ -335,6 +349,12 @@ static BfStatus execute(BfExecutor *e, Transaction *p)
     if (t->kind == BF_DECLARE) {
         s = declare_class(e);
         if (s != BF_INCLUDED) return s;
+        if (!t->version) {
+            /* Declare v0 has no fee transfer, even with a nonzero max fee. */
+            r->phase = BF_POSTCHECK;
+            r->fee_status = bf_fee_gas(&p->spec,&r->usage,&r->bill);
+            return r->fee_status == BF_FEE_OK ? BF_INCLUDED : BF_INVALID;
+        }
     }
     if (t->kind == BF_DECLARE || t->kind == BF_DEPLOY_ACCOUNT)
         return bill(e,p,&recommended);
@@ -436,7 +456,34 @@ static int candidate_shape(const BfTx *t)
             (a[2] != ULONG_MAX || a[1] != ULONG_MAX || a[0] < ULONG_MAX-255UL));
 }
 
-static BfStatus attempt(BfExecutor *e, BfMode mode)
+/* Before account transactions there was no validation, nonce or fee
+ * transfer. Deploy supplied its own class. Both forms execute in normal
+ * mode, including constructor syscalls, and any failure rejects the tx. */
+static BfStatus before_accounts(BfExecutor *e, const BfTx *t)
+{
+    BfCall call;
+    BfStatus status;
+    if (e->limits.bouncer) return BF_UNSUPPORTED;
+    memset(&call,0,sizeof call);
+    call.contract = t->sender;
+    call.selector = t->selector;
+    call.kind = CVM_EXTERNAL;
+    call.gas = EXECUTE_GAS;
+    call.steps = EXECUTE_STEPS;
+    e->receipt.usage.calldata = t->calldata_len;
+    e->receipt.usage.signature = t->signature_len;
+    if (t->kind == BF_DEPLOY) {
+        e->receipt.phase = BF_CONSTRUCT;
+        call.class_hash = t->class_hash;
+        status = bf_deploy(e,call,t->calldata,t->calldata_len);
+    } else {
+        e->receipt.phase = BF_EXECUTE;
+        status = bf_invoke(e,call,t->calldata,t->calldata_len);
+    }
+    return status == BF_REVERTED ? BF_REJECTED : status;
+}
+
+static BfStatus attempt(BfExecutor *e, BfMode mode, const Felt *expected)
 {
     Transaction p;
     BfStatus status, s;
@@ -445,29 +492,34 @@ static BfStatus attempt(BfExecutor *e, BfMode mode)
     if (t->query && mode != BF_QUERY) return BF_REJECTED;
     if ((mode == BF_CANDIDATE || mode == BF_PREFLIGHT) && !candidate_shape(t))
         return BF_REJECTED;
-    if (t->kind == BF_DEPLOY || (t->kind == BF_DECLARE && t->version < 2) ||
-        t->proof_facts_len) return BF_UNSUPPORTED;
+    if (t->proof_facts_len) return BF_UNSUPPORTED;
     if (t->calldata_len > e->limits.vm.cells || t->signature_len > e->limits.vm.cells ||
         t->paymaster_data_len > e->limits.vm.cells ||
         t->account_deployment_data_len > e->limits.vm.cells) return BF_LIMIT;
-    if (!bf_cached_hash(&e->cache,&e->receipt.hash,t,&e->block.chain_id)) return BF_REJECTED;
-    status = precheck(e,&p);
-    if (status != BF_INCLUDED) return status;
-    if (mode == BF_PREFLIGHT && t->kind == BF_INVOKE) {
-        Felt recommended;
-        status = validate(e,&p);
+    if (expected) {
+        if (!bf_cached_matches_archive(&e->cache,expected,t,&e->block.chain_id,e->block.number))
+            return BF_REJECTED;
+        e->receipt.hash = *expected;
+    } else if (!bf_cached_hash(&e->cache,&e->receipt.hash,t,&e->block.chain_id)) return BF_REJECTED;
+    if (t->kind == BF_DEPLOY || (t->kind == BF_INVOKE && !t->version && BF_ZERO(&t->max_fee))) {
+        status = before_accounts(e,t);
         if (status != BF_INCLUDED) return status;
-        p.revertible = 0;
-        return bill(e,&p,&recommended);
+    } else {
+        status = precheck(e,&p);
+        if (status != BF_INCLUDED) return status;
+        if (mode == BF_PREFLIGHT && t->kind == BF_INVOKE) {
+            Felt recommended;
+            status = validate(e,&p);
+            if (status != BF_INCLUDED) return status;
+            p.revertible = 0;
+            return bill(e,&p,&recommended);
+        }
+        status = execute(e,&p);
+        if (status != BF_INCLUDED && status != BF_REVERTED) return status;
+        if (e->before_transfer && !e->before_transfer(e->turn)) return BF_LOCAL;
+        s = transfer(e,&p);
+        if (s != BF_INCLUDED) return s;
     }
-    status = execute(e,&p);
-    if (status != BF_INCLUDED && status != BF_REVERTED) return status;
-    /* The library gives no log of accesses for a call that a rule ended. If it
-     * wrote storage, bf_state_os_reads would lack the old value of a slot, and
-     * nobody may commit that. A simulation has no use for it. */
-    if (e->unseen_writes && (mode == BF_REPLAY || mode == BF_CANDIDATE)) return BF_UNSUPPORTED;
-    s = transfer(e,&p);
-    if (s != BF_INCLUDED) return s;
     e->receipt.status = status;
     if (mode == BF_REPLAY || mode == BF_CANDIDATE) {
         e->receipt.phase = BF_CAPACITY;
@@ -483,7 +535,6 @@ static BfReceipt *start_attempt(BfExecutor *e, const BfInput *input)
     e->active = 1;
     e->input = input;
     e->used = e->validation_steps = 0;
-    e->unseen_writes = 0;
     e->tx_depth = bf_state_depth(e->state);
     e->fault = BF_INCLUDED;
     r = &e->receipt;
@@ -503,6 +554,7 @@ BfStatus bf_view(BfExecutor *e, const Felt *address, const Felt *selector,
     BfReceipt *r;
     BfStatus status;
     size_t i;
+    if (e && !e->active) e->failure.status = CVM_RETURNED;
     if (!out) return BF_INVALID;
     memset(out,0,sizeof *out);
     out->status = BF_INVALID;
@@ -513,9 +565,12 @@ BfStatus bf_view(BfExecutor *e, const Felt *address, const Felt *selector,
     for (i = 0; i < count; ++i)
         if (!felt_valid(calldata+i)) return BF_INVALID;
     if (!bf_state_begin(e->state)) return out->status = BF_LOCAL;
-    /* The default transaction of Blockifier has version 0 and resource bounds. The
-     * library knows no such form, so a view that asks for it is BF_UNSUPPORTED. */
+    /* CurrentTransactionInfo::create_default_unlimited, including the
+     * L1 and L1 data prices of 1, L2 price of 0 and L2 DA modes. */
     memset(&input,0,sizeof input);
+    input.tx.bounds.l2 = 10000000000UL;
+    input.tx.max_prices.l1 = input.tx.max_prices.data = bf_one;
+    input.tx.nonce_da_mode = input.tx.fee_da_mode = 1;
     memset(&call,0,sizeof call);
     call.contract = *address;
     call.selector = *selector;
@@ -539,17 +594,19 @@ BfStatus bf_view(BfExecutor *e, const Felt *address, const Felt *selector,
     return out->status = status;
 }
 
-BfStatus bf_execute(BfExecutor *e, const BfInput *input, BfMode mode, BfReceipt *out)
+static BfStatus execute_one(BfExecutor *e, const BfInput *input, BfMode mode,
+                            const Felt *expected, BfReceipt *out)
 {
     BfStatus s;
     BfReceipt *r;
+    if (e && !e->active) e->failure.status = CVM_RETURNED;
     if (!out) return BF_INVALID;
     memset(out,0,sizeof *out);
     out->status = BF_INVALID;
     if (!e || !input || e->active || (unsigned)mode > BF_PREFLIGHT) return BF_INVALID;
     if (!bf_state_begin(e->state)) return out->status = BF_LOCAL;
     r = start_attempt(e,input);
-    s = attempt(e,mode);
+    s = attempt(e,mode,expected);
     e->active = 0;
     e->input = NULL;
     if (s == BF_INCLUDED || s == BF_REVERTED) {
@@ -567,6 +624,19 @@ BfStatus bf_execute(BfExecutor *e, const BfInput *input, BfMode mode, BfReceipt 
     }
     out->status = s;
     return s;
+}
+
+BfStatus bf_execute(BfExecutor *e, const BfInput *input, BfMode mode, BfReceipt *out)
+{
+    return execute_one(e,input,mode,NULL,out);
+}
+
+BfStatus bf_replay(BfExecutor *e, const BfInput *input, const Felt *hash, BfReceipt *out)
+{
+    Felt expected;
+    if (!hash) return execute_one(e,NULL,BF_REPLAY,NULL,out);
+    expected = *hash;
+    return execute_one(e,input,BF_REPLAY,&expected,out);
 }
 
 BfStatus bf_candidate(BfExecutor *e, const BfInput *inputs, size_t count,

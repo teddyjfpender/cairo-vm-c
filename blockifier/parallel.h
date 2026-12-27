@@ -1,0 +1,21 @@
+#ifndef BF_PARALLEL_H
+#define BF_PARALLEL_H
+#include "candidate.h"
+
+#define BF_MAX_WORKERS 64
+
+/* Diagnostics only. The retry count depends on the schedule. */
+typedef struct { size_t workers, retries; } BfParallelStats;
+
+/* Same output contract as bf_run_candidate. workers includes the caller
+ * and must be in [1, BF_MAX_WORKERS]. stats may be NULL. One worker uses
+ * the serial path. Otherwise callbacks are serialized but may run on
+ * different threads. Reads and resolves can be speculative, including
+ * beyond the first bad transaction. Pin a deterministic parent and retain
+ * all class images and input buffers until this function returns. */
+BfStatus bf_run_parallel(const CvmEngine *engine, const BfHost *host,
+                         const BfBlock *block, const Felt *old_hash,
+                         const BfBouncerConfig *config,
+                         const BfInput *inputs, size_t count, size_t workers,
+                         BfParallelStats *stats, BfSummary *out);
+#endif

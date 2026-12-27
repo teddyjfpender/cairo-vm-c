@@ -1,8 +1,10 @@
-//! Sequential V3 candidate execution against a borrowed parent snapshot.
+//! Ordered V3 candidate execution against a borrowed parent snapshot.
 //! The candidate owns all outputs. A reader fault, rejected payload or
 //! exhausted block drops every staged receipt and write.
 #[cfg(feature = "casm")]
 pub mod casm;
+#[cfg(feature = "casm")]
+pub mod legacy;
 mod class;
 
 pub use cairo_vm_c::{Builtin, ClassError, Entry, Felt, Kind as EntryKind};
@@ -216,7 +218,7 @@ struct RawClass {
     migrate: i32,
     v2: Felt,
 }
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Key {
     Storage(Felt, Felt),
     Nonce(Felt),
@@ -466,7 +468,7 @@ extern "C" {
         migration: *mut Resources,
     ) -> i32;
     fn bf_bouncer_defaults(config: *mut Config);
-    fn bf_run_candidate(
+    fn bf_run_parallel(
         engine: *const raw::CvmEngine,
         host: *const Host,
         block: *const Block,
@@ -474,6 +476,8 @@ extern "C" {
         config: *const Config,
         inputs: *const Input,
         n: usize,
+        workers: usize,
+        stats: *mut ParallelStats,
         out: *mut Summary,
     ) -> i32;
 }
@@ -486,16 +490,25 @@ struct Stage<'p, 'a> {
 
 // Context is a pointer to the live Stage in run(). The C executor is
 // synchronous and never calls a second host callback before the first returns.
-unsafe fn with_stage(ctx: Context, f: impl FnOnce(&mut Stage<'_, '_>) -> Option<()>) -> i32 {
+unsafe fn with_stage(
+    ctx: Context,
+    lookup: bool,
+    f: impl FnOnce(&mut Stage<'_, '_>) -> Option<()>,
+) -> i32 {
     let stage = unsafe { &mut *ctx.cast::<Stage<'_, '_>>() };
     if stage.failed {
         return 0;
     }
-    if let Ok(Some(())) = catch_unwind(AssertUnwindSafe(|| f(stage))) {
-        return 1;
+    match catch_unwind(AssertUnwindSafe(|| f(stage))) {
+        Ok(Some(())) => 1,
+        // A stale speculative lookup can fail on a key the ordered
+        // execution never reaches. The executor adjudicates that miss.
+        Ok(None) if lookup => 0,
+        _ => {
+            stage.failed = true;
+            0
+        }
     }
-    stage.failed = true;
-    0
 }
 unsafe fn key(k: i32, a: *const Felt, p: *const Felt) -> Option<Key> {
     let a = unsafe { *a };
@@ -517,7 +530,7 @@ unsafe extern "C" fn read(
 ) -> i32 {
     // SAFETY: The state reader passes live keys and one writable output.
     unsafe {
-        with_stage(ctx, |s| {
+        with_stage(ctx, true, |s| {
             *out = s.parent.read(key(k, a, p)?)?;
             Some(())
         })
@@ -526,7 +539,7 @@ unsafe extern "C" fn read(
 unsafe extern "C" fn resolve(ctx: Context, hash: *const Felt, out: *mut RawClass) -> i32 {
     // SAFETY: The class lifetime covers the whole run and worker destruction.
     unsafe {
-        with_stage(ctx, |s| {
+        with_stage(ctx, true, |s| {
             let c = s.parent.resolve(*hash)?;
             let (v2, migration) = c.migration.unwrap_or_default();
             *out = RawClass {
@@ -553,7 +566,7 @@ unsafe extern "C" fn visit<const K: usize>(
 ) -> i32 {
     // SAFETY: All values are callback-scoped and copied immediately.
     unsafe {
-        with_stage(ctx, |s| {
+        with_stage(ctx, false, |s| {
             let c = Change {
                 key: key(k, a, p)?,
                 before: *before,
@@ -580,7 +593,7 @@ unsafe fn slice<T>(_: &RawReceipt, p: *const T, n: usize) -> &[T] {
 unsafe extern "C" fn receipt(ctx: Context, index: usize, raw: *const RawReceipt) {
     // SAFETY: No pointers into the worker arena escape this callback.
     unsafe {
-        with_stage(ctx, |s| {
+        with_stage(ctx, false, |s| {
             let r = &*raw;
             if s.result.receipts.len() != index || !(0..=1).contains(&r.status) {
                 return None;
@@ -651,6 +664,41 @@ pub fn run<'a>(
     config: &Config,
     txs: &[Transaction<'_>],
 ) -> Result<Candidate, Error> {
+    execute(engine, parent, block, old, config, txs, 1).map(|(candidate, _)| candidate)
+}
+
+#[derive(Clone, Copy, Default, Debug)]
+#[repr(C)]
+pub struct ParallelStats {
+    pub workers: usize,
+    pub retries: usize,
+}
+
+/// Speculate on a pinned snapshot. Host callbacks can occur on any worker,
+/// including for transactions beyond a rejected prefix. They must return
+/// deterministic results and leave the parent unchanged. Inputs, classes
+/// and the engine are immutable until every worker has joined.
+pub fn run_parallel<'a>(
+    engine: &Engine,
+    parent: &(dyn Parent<'a> + Sync),
+    block: &Block,
+    old: Option<Felt>,
+    config: &Config,
+    txs: &[Transaction<'_>],
+    workers: usize,
+) -> Result<(Candidate, ParallelStats), Error> {
+    execute(engine, parent, block, old, config, txs, workers)
+}
+
+fn execute<'a>(
+    engine: &Engine,
+    parent: &dyn Parent<'a>,
+    block: &Block,
+    old: Option<Felt>,
+    config: &Config,
+    txs: &[Transaction<'_>],
+    workers: usize,
+) -> Result<(Candidate, ParallelStats), Error> {
     let inputs: Vec<_> = txs.iter().map(Input::from).collect();
     let mut stage = Stage {
         parent,
@@ -667,10 +715,13 @@ pub fn run<'a>(
         context: ptr::addr_of_mut!(stage).cast(),
     };
     let mut summary = Summary::default();
+    let mut stats = ParallelStats::default();
     // SAFETY: All inputs borrow live slices. The engine, class registry,
     // callbacks, context and summary outlive this synchronous C invocation.
     let rc = unsafe {
-        bf_run_candidate(
+        // C serializes every callback, joins all workers before returning,
+        // and invokes a non-Sync Parent only on the caller (workers == 1).
+        bf_run_parallel(
             engine.pointer(),
             &host,
             block,
@@ -678,6 +729,8 @@ pub fn run<'a>(
             config,
             inputs.as_ptr(),
             inputs.len(),
+            workers,
+            &mut stats,
             &mut summary,
         )
     };
@@ -701,7 +754,7 @@ pub fn run<'a>(
     }
     stage.result.weights = summary.weights;
     stage.result.gas = summary.gas;
-    Ok(stage.result)
+    Ok((stage.result, stats))
 }
 
 #[cfg(test)]

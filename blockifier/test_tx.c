@@ -29,10 +29,11 @@ static void expect(Felt actual, const char *expected)
     }
 }
 
+static BfHashCache cache;
+
 static void vector(BfTx t, unsigned long block,
                    const char *expected, const char *query)
 {
-    static BfHashCache cache;
     Felt hash, id, deployer, warm;
     id = f("0x534e5f4d41494e"); /* SN_MAIN */
     deployer = f("0");
@@ -51,6 +52,8 @@ static void vector(BfTx t, unsigned long block,
         old = f(expected);
         CHECK(bf_tx_matches_archive(&old, &t, &id, block));
         CHECK(!bf_tx_matches_archive(&old, &t, &id, 1471));
+        CHECK(bf_cached_matches_archive(&cache,&old,&t,&id,block));
+        CHECK(!bf_cached_matches_archive(&cache,&old,&t,&id,1471));
         return;
     }
     expect(hash, expected);
@@ -432,6 +435,9 @@ static void invalid(void)
 int main(void)
 {
     Felt key, direct, account, pair[2];
+    CvmEngine *engine;
+    CHECK(!cvm_engine_create(CVM_ABI_VERSION,CVM_ENGINE_TABLES,&engine));
+    cache.engine = engine;
     selectors();
     invalid();
     CHECK(bf_selector(pair, "ERC20_balances"));
@@ -440,7 +446,13 @@ int main(void)
     CHECK(cvm_pedersen(&direct, pair));
     CHECK(bf_balance_key(&key, &account));
     CHECK(!memcmp(&key, &direct, sizeof key));
+    CHECK(bf_cached_key(&cache,&key,&account) && !memcmp(&key,&direct,sizeof key));
+    CHECK(cvm_engine_pedersen(engine,pair,pair) && !memcmp(pair,&direct,sizeof direct));
+    pair[1].limb[3] = ULONG_MAX;
+    CHECK(!cvm_engine_pedersen(engine,pair,pair) && !memcmp(pair,&direct,sizeof direct));
+    CHECK(!cvm_engine_pedersen(NULL,pair,pair));
     vectors();
+    cvm_engine_destroy(engine);
     puts("Blockifier transaction hashes, selectors and addresses passed");
     return 0;
 }

@@ -1,5 +1,13 @@
-/* Starknet 0.14.4 os_constants, blockifier-v0.21.0-rc.1. The two lists are the
- * account classes that see another transaction than the rest: CvmCode.shown. */
+/* Starknet 0.14.4 os_constants, blockifier-v0.21.0-rc.1. These account
+ * classes see another transaction than the rest through CvmCode.shown. */
+static const Felt v1_bound_accounts_cairo0[] = {
+    {{0xb08d91b61d9e70c4UL,0x497c3a96cc91a92UL,0x2d601c38251c5fbeUL,0x6d706cfbac9b826UL}},
+    {{0xef1aabf8da0899ccUL,0x509c1b292d334679UL,0xc7f2f91a34f04d8cUL,0x309c042d3729173UL}},
+    {{0x88092cd306f3993fUL,0xd717e7bb9a92bb24UL,0xd53f53f214b81292UL,0x1a7820094feaf82UL}},
+    {{0x20ee482f044dabe2UL,0xd568284a0fb7d1beUL,0x23eb73ff09fe6fddUL,0x33434ad846cdd5fUL}},
+    {{0xf86a554f1765244eUL,0xf6d040bb3ba442e5UL,0x5f996d8d92c6f265UL,0x41cb0280ebadaa7UL}},
+    {{0x4cf91b7f7b9314a9UL,0xd647cde0388c3373UL,0x2f1b543bf797f5f3UL,0x3530cc4759d7804UL}},
+};
 static const Felt v1_bound_accounts_cairo1[] = {
     {{0xd48e6b6a9d1f2003UL,0x1089f80811cd6acaUL,0x257f02b1ccdf4d9dUL,0x1a736d6ed154502UL}},
     {{0x46171fbc80077a48UL,0x7ceb64a6172d5ecUL,0x58c6c8da558ec18aUL,0x737ee2f87ce571aUL}},
@@ -30,5 +38,15 @@ static const BfSyscall priced[] = {
     BF_SYS_SEND_MESSAGE_TO_L1, BF_SYS_SHA256_PROCESS_BLOCK, BF_SYS_SHA512_PROCESS_BLOCK,
     BF_SYS_STORAGE_READ, BF_SYS_STORAGE_WRITE
 };
+/* Cairo 0 has additional usage counters after the last priced syscall.
+ * These pay the OS cost but never take gas from a Cairo counter. */
+static const BfSyscall deprecated[] = {
+    BF_SYS_DELEGATE_CALL, BF_SYS_DELEGATE_L1_HANDLER, BF_SYS_GET_BLOCK_NUMBER,
+    BF_SYS_GET_BLOCK_TIMESTAMP, BF_SYS_GET_CALLER_ADDRESS, BF_SYS_GET_CONTRACT_ADDRESS,
+    BF_SYS_GET_SEQUENCER_ADDRESS, BF_SYS_GET_TX_INFO, BF_SYS_GET_TX_SIGNATURE,
+    BF_SYS_LIBRARY_CALL_L1_HANDLER
+};
+typedef char every_deprecated_syscall_has_a_price[
+    sizeof deprecated/sizeof *deprecated == CVM_SYS_WITH_LEGACY-CVM_SYS_COUNT ? 1 : -1];
 /* A library with a new syscall does not compile here until it has a price. */
 typedef char every_syscall_has_a_price[sizeof priced/sizeof *priced == CVM_SYS_COUNT ? 1 : -1];

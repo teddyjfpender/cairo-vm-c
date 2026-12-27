@@ -16,9 +16,13 @@ casm = ["dep:serde_json", "cairo-vm-c/casm"]
 
 [dependencies]
 cairo-vm-c = { path = "../../bindings/rust", default-features = false }
-serde_json = { version = "1.0.140", optional = true }
+serde_json = { version = "1.0.140", features = ["arbitrary_precision"], optional = true }
 
 [build-dependencies]
 cc = "1.2"
+
+[[example]]
+name = "window"
+required-features = ["casm"]
 
 [workspace]

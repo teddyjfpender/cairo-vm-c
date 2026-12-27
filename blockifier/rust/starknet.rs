@@ -155,6 +155,39 @@ pub fn execute_verified<'a>(
     config: &Config,
     payload: &[AccountTransaction],
 ) -> Result<Candidate, Error> {
+    verified(payload, |inputs| {
+        bf::run(engine, parent, block, old.map(felt), config, inputs)
+    })
+}
+
+/// The worker pool must observe the same parent throughout execution.
+pub fn execute_verified_parallel<'a>(
+    engine: &Engine,
+    parent: &(dyn Parent<'a> + Sync),
+    block: &Block,
+    old: Option<Field>,
+    config: &Config,
+    payload: &[AccountTransaction],
+    workers: usize,
+) -> Result<Candidate, Error> {
+    verified(payload, |inputs| {
+        bf::run_parallel(
+            engine,
+            parent,
+            block,
+            old.map(felt),
+            config,
+            inputs,
+            workers,
+        )
+        .map(|(candidate, _)| candidate)
+    })
+}
+
+fn verified(
+    payload: &[AccountTransaction],
+    run: impl FnOnce(&[Transaction<'_>]) -> Result<Candidate, bf::Error>,
+) -> Result<Candidate, Error> {
     let (inputs, buffers): (Vec<_>, Vec<_>) = payload
         .iter()
         .enumerate()
@@ -171,8 +204,7 @@ pub fn execute_verified<'a>(
             ..input
         })
         .collect();
-    let result =
-        bf::run(engine, parent, block, old.map(felt), config, &inputs).map_err(Error::Execution)?;
+    let result = run(&inputs).map_err(Error::Execution)?;
     if result.receipts.len() != payload.len() {
         return Err(Error::HashMismatch(
             result.receipts.len().min(payload.len()),

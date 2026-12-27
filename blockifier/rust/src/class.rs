@@ -30,7 +30,7 @@ impl Drop for Engine {
 
 impl Drop for Class<'_> {
     fn drop(&mut self) {
-        // SAFETY: made by cvm_class_compile. An execution borrows its classes.
+        // SAFETY: made by cvm_class_compile or cvm_legacy_compile. An execution borrows its classes.
         unsafe { raw::cvm_class_destroy(self.raw) }
     }
 }
@@ -107,6 +107,40 @@ impl Engine {
                 &mut wrong,
             )
         };
+        self.assembled(made, out, wrong)
+    }
+
+    #[cfg(feature = "casm")]
+    pub(crate) fn compile_legacy(
+        &self,
+        words: &[Felt],
+        hints: &[raw::CvmLegacyHint],
+        table: &[raw::CvmEntry],
+    ) -> Result<Class<'_>, ClassError> {
+        let (mut out, mut wrong) = (ptr::null_mut(), raw::CvmClassError::default());
+        // SAFETY: the C compiler copies all inputs. An empty slice is never read.
+        let made = unsafe {
+            raw::cvm_legacy_compile(
+                self.0,
+                words.as_ptr().cast(),
+                words.len(),
+                hints.as_ptr(),
+                hints.len(),
+                table.as_ptr(),
+                table.len(),
+                &mut out,
+                &mut wrong,
+            )
+        };
+        self.assembled(made, out, wrong)
+    }
+
+    fn assembled(
+        &self,
+        made: raw::CvmError,
+        out: *mut raw::CvmClass,
+        wrong: raw::CvmClassError,
+    ) -> Result<Class<'_>, ClassError> {
         if made != raw::CVM_OK {
             // SAFETY: the library sets each to NULL or to a constant text.
             let [what, name, reason] = [wrong.what, wrong.name, wrong.reason]
@@ -126,6 +160,12 @@ impl Engine {
 }
 
 impl Class<'_> {
+    /// Whether this image uses the Cairo 0 calling convention.
+    pub fn is_legacy(&self) -> bool {
+        // SAFETY: this class owns a live handle.
+        unsafe { raw::cvm_class_legacy(self.raw) != 0 }
+    }
+
     pub(crate) fn pointer(&self) -> *const raw::CvmClass {
         self.raw
     }

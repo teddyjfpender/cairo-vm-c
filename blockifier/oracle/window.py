@@ -1,0 +1,144 @@
+"""Replay 100 consecutive 0.14.4 blocks through the native candidate API.
+
+Trusted CVM-216 oracle checkout only. Validate class and state openings before
+supplying initial reads. No transaction effects are passed to the executor.
+"""
+import argparse
+from collections import Counter
+import json
+from pathlib import Path
+from statistics import median
+import subprocess
+import sys
+from types import SimpleNamespace
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "bench/contracts"))
+from frames import check, read_archive
+import native
+import window_roots
+
+FIRST, LAST = 20061000, 20061099
+
+
+def normalized(diff):
+    data = {}
+    for group in diff["storage_diffs"]:
+        for row in group["storage_entries"]:
+            data["S", group["address"], row["key"]] = row["value"]
+    for row in diff["nonces"]:
+        data["N", row["contract_address"], "0x0"] = row["nonce"]
+    for row in diff["deployed_contracts"]:
+        data["H", row["address"], "0x0"] = row["class_hash"]
+    check(not any(rows for k, rows in diff.items()
+                  if k not in ("storage_diffs", "nonces", "deployed_contracts")), "class updates")
+    return data
+
+
+def compare(height, data, output, tree):
+    block, update = data["block"], data["update"]
+    check(output["number"] == height == block["block_number"], "height")
+    counts = Counter()
+    for idx, (row, actual) in enumerate(zip(block["transactions"], output["receipts"], strict=True)):
+        receipt = row["receipt"]
+        for k, v in actual.items():
+            check(receipt[k] == v, (height, idx, k, str(receipt[k])[:250], str(v)[:250]))
+        counts[actual["execution_status"]] += 1
+        counts["events"] += len(actual["events"])
+    changes = {(kind, a, k): v for kind, a, k, v in output["diff"]}
+    expected = normalized(update["state_diff"])
+    check(len(changes) == len(output["diff"]), "duplicate change")
+    check(changes == expected, (height, "diff", list(changes.items() ^ expected.items())[:2]))
+    check(hex(tree.root()) == update["old_root"], (height, "parent root"))
+    writes, nonces, deployed = {}, {}, {}
+    for (kind, a, k), value in changes.items():
+        if kind == "S":
+            writes[int(a, 16), int(k, 16)] = int(value, 16)
+        elif kind == "N":
+            nonces[a] = int(value, 16)
+        else:
+            deployed[a] = value
+    root = tree.advance(window_roots.diff(writes, nonces, deployed))
+    check(root == block["new_root"] == update["new_root"], (height, "state root", root))
+    return counts
+
+
+def replay(args, table):
+    path = args.oracle / "fixtures"
+    seed = read_archive(path, "execution")
+    modern = read_archive(path, "modern")
+    window = SimpleNamespace(anchor=seed, modern=modern, table=table)
+    verifier = window_roots.Roots(args.oracle, path, window)
+    tree = verifier.tree
+    raw = seed["classes"]
+    # Independent V2 hash for every class, verified against the parent trie.
+    casms = "".join(json.dumps(row["class"]) + "\n" for row in raw.values())
+    hashes = subprocess.check_output([args.fees, "--class-hash"], input=casms, text=True).splitlines()
+    compiled = dict(zip(raw, hashes, strict=True))
+    tree.check_classes(compiled)
+    reads = list(seed["reads"])
+    reads += [["S", "0x2", hex(k), hex(v)] for k, v in verifier.aliases.items()]
+    reads.append(["S", "0x2", "0x0", hex(verifier.counter)])
+    for a, (cls, _, nonce) in tree.accounts.items():
+        reads.extend([["H", a, "0x0", hex(cls)], ["N", a, "0x0", hex(nonce)]])
+    for n in range(FIRST-10, LAST-9):
+        v = tree.nodes.read(tree.accounts["0x1"][1], "0x1", n)
+        reads.append(["S", "0x1", hex(n), hex(v)])
+    classes = [[h, compiled[h], row["version"] >= [1, 7, 0], row["class"], row["version"]] for h, row in raw.items()]
+    init = dict(classes=classes, reads=reads, workers=args.workers, rounds=args.rounds,
+                chained=args.chained_os)
+    history = modern["history.json"]["hashes"].copy()
+    total, times, retries = Counter(), [], 0
+    with subprocess.Popen([args.exe], text=True, stdin=subprocess.PIPE, stdout=subprocess.PIPE) as proc:
+        try:
+            proc.stdin.write(json.dumps(init) + "\n")
+            for n in range(FIRST, LAST + 1):
+                data = modern[f"{n}.json"]
+                block = data["block"]
+                check(history[str(n-1)] == block["parent_hash"] and
+                      block["block_hash"] == data["update"]["block_hash"], (n, "block linkage"))
+                history[str(n)] = block["block_hash"]
+                payload = {k: block[k] for k in ("starknet_version", "l1_da_mode", "sequencer_address",
+                           "block_number", "timestamp", "l1_gas_price", "l2_gas_price", "l1_data_gas_price")}
+                payload.update(delayed=history[str(n-10)], transactions=[t["transaction"]
+                               for t in block["transactions"]])
+                proc.stdin.write(json.dumps(payload) + "\n")
+                proc.stdin.flush()
+                line = proc.stdout.readline()
+                check(line, (n, "candidate failed"))
+                output = json.loads(line)
+                total.update(compare(n, data, output, tree))
+                times.append(output["ns"])
+                retries += output["retries"]
+            proc.stdin.close()
+            check(proc.wait() == 0, "executor failed")
+        finally:
+            if proc.poll() is None:
+                proc.kill()
+    check(total["SUCCEEDED"] == 279 and total["REVERTED"] == 95, "missing transactions")
+    samples = [sum(run) for run in zip(*times, strict=True)]
+    return dict(first=FIRST, last=LAST, classes=len(classes), **total, root=hex(tree.root()),
+                workers=args.workers, retries=retries, chained_os=args.chained_os,
+                candidate_ns=samples, median_ms=median(samples) / 1e6)
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument("oracle", type=Path)
+    p.add_argument("fees", type=Path)
+    p.add_argument("exe", type=Path)
+    p.add_argument("--workers", type=int, default=1, choices=range(1, 65))
+    p.add_argument("--rounds", type=int, default=1)
+    p.add_argument("--chained-os", action="store_true")
+    args = p.parse_args()
+    check(1 <= args.rounds <= 1000, "rounds")
+    table = native.new_table()
+    check(table, "Pedersen table")
+    try:
+        print(json.dumps(replay(args, table), indent=2))
+    finally:
+        native.free_table(table)
+
+
+if __name__ == "__main__":
+    main()
