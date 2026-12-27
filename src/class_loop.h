@@ -251,6 +251,15 @@ equation:
             break;
         default:
             if (!z->valid) err = CVM_INSTRUCTION;
+#if defined(CVM_BLAKE_WIDTH) && CVM_BLAKE_WIDTH >= 8
+            else if (!rows && (d->ext == 1 || d->ext == 2)) {
+                i = cvm_blake_run(v,budget-n,stop,h);
+                if (i) {
+                    n += i-1;
+                    continue;
+                }
+            }
+#endif
         }
         if (err) break;
         err = cvm_execute(v,d);

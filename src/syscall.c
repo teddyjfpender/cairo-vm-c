@@ -184,6 +184,25 @@ static CvmError numbers(Frame *f, const Request *r, size_t i, CvmWord *out, size
         return malformed(f,i+2,ends);
     ends[1].as.p.off += n;
     if (!cells(f,ends,&data,&got)) return malformed(f,i+2,NULL);
+#if defined(CVM_USE_SIMD) && defined(__AVX2__)
+    {
+        /* Only inspect a union payload after its felt tag is known.
+         * OR preserves every out-of-range bit. On any mismatch scan
+         * again in order for the exact first malformed cell and value.
+         * Only the private SHA scratch buffer has been touched. */
+        typedef CvmWord Limbs __attribute__((vector_size(32)));
+        Limbs all = {0}, word;
+        size_t j;
+        for (j = 0; j < n; ++j) {
+            if (data[j].kind != CVM_FELT) break;
+            memcpy(&word,data[j].as.f.limb,sizeof word);
+            all |= word;
+            out[j] = word[0];
+        }
+        if (j == n && !(all[1] | all[2] | all[3]) &&
+            (bits == 64 || !(all[0] >> bits))) return CVM_OK;
+    }
+#endif
     for (; n--; ++data, ++out) {
         if (data->kind != CVM_FELT || !FITS_WORD(data->as.f) ||
             (bits < 64 && data->as.f.limb[0] >> bits)) return malformed(f,i+2,data);

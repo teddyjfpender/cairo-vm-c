@@ -4,7 +4,7 @@ CFLAGS ?= -O3
 WARN = -std=c89 -pedantic-errors -Wall -Wextra -Werror
 CPPFLAGS += -Iinclude
 SRC = src/decode.c src/felt.c src/store.c src/repeat.c src/cpu.c src/blake.c src/opcode.c src/qm31.c src/poseidon.c src/plan.c src/curve.c src/keccak.c src/builtin.c src/natural.c src/hints.c src/modulo.c src/cache.c src/runner.c src/relocate.c src/temporary.c src/extra.c src/encode.c src/dict.c src/circuit.c
-SRC += src/proof.c src/ec.c src/touch.c src/sha2.c src/engine.c src/rules.c src/info.c src/state.c src/call.c src/syscall.c
+SRC += src/proof.c src/ec.c src/touch.c src/sha2.c src/sha3.c src/blake3.c src/engine.c src/rules.c src/info.c src/state.c src/call.c src/syscall.c
 HDR = $(wildcard include/* src/*.h)
 OBJ = $(SRC:src/%.c=build/%.o)
 TESTS = build/test-decode build/test-store build/test-builtin build/test-cache build/test-paths build/test-span build/test-fixed build/test-aot build/test-runner build/test-pie build/test-routes build/test-frame build/test-proof build/test-block build/test-ec build/test-engine build/test-calls build/test-syscalls build/test-given build/test-clock

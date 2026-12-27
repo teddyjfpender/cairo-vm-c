@@ -233,7 +233,11 @@ CvmError cvm_dict_index(Cvm *v, CvmAddr end, CvmAddr dst)
     return cvm_write(v, dst, number(t->ordinal-1));
 }
 
-/* An unknown key has the value zero. Reading does not make it known. */
+/* A node is stable until the write returns. Pass its value by reference
+ * instead of copying a whole cell onto the stack before checking the
+ * destination. Reading an unknown key does not make it known. */
+static const CvmValue missing = {CVM_FELT, {{{0,0,0,0}}}};
+
 CvmError cvm_dict_read(Cvm *v, CvmAddr dict, const Felt *key, CvmAddr dst)
 {
     Tracker *t;
@@ -241,7 +245,7 @@ CvmError cvm_dict_read(Cvm *v, CvmAddr dict, const Felt *key, CvmAddr dst)
 
     TRY(owner(v, dict, &t));
     n = lookup(t->root, key);
-    return cvm_write(v, dst, n ? n->value : number(0));
+    return cvm_write_ref(v, dst, n ? &n->value : &missing);
 }
 
 /* Give key a value. With old, write its value until now there first. Nothing
@@ -255,7 +259,7 @@ static CvmError set(Cvm *v, Tracker *t, const Felt *key, const CvmValue *value,
     d = v->dict;
     n = lookup(t->root, key);
     if (!n && d->used == d->key_cap) return FULL(v,CVM_FULL_KEYS);
-    if (old) TRY(cvm_write(v, *old, n ? n->value : number(0)));
+    if (old) TRY(cvm_write_ref(v, *old, n ? &n->value : &missing));
     if (!n) {
         n = d->nodes + d->used++;
         n->key = *key;

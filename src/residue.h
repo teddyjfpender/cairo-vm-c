@@ -64,7 +64,7 @@ RESIDUE void fe_mul_c(Fe *r, const Fe *a, const Fe *b)
 }
 
 #if defined(__x86_64__) && defined(__ADX__) && defined(__BMI2__) && \
-    defined(__GNUC__) && !defined(CVM_NO_ASM)
+    defined(__GNUC__) && defined(__OPTIMIZE__) && !defined(CVM_NO_ASM)
 /* After the first row, add a word times b to four words at offset i.
  * CF carries the low halves, OF the high halves. Neither carry leaves
  * the five-word sum. The unshifted new row is < R^5 - R^4, and the
@@ -93,35 +93,52 @@ RESIDUE void fe_mul_c(Fe *r, const Fe *a, const Fe *b)
           [b2] "m"(b->limb[2]), [b3] "m"(b->limb[3]) : "cc", "rdx")
 
 /* Identical sparse cancellation to REDUCE. %0...%7 are t0...t7,
- * %8 and %9 hold the middle and high digits of -(t2:t1:t0). */
+ * %8 and %9 hold the middle and high digits of -(t2:t1:t0).
+ * Add both the carry from t3 and the carry of its negation to the
+ * high half of the first product. This half is at most HIGH-1,
+ * so the second adc clears both CF and OF. The two chains can now
+ * accumulate the remaining halves without a serial carry pass. */
 #define REDUCE_ADX() \
     __asm__( \
+        "xorq %8, %8\n\t" \
+        "xorq %9, %9\n\t" \
         "negq %0\n\t" \
-        "movq $0, %8\n\t" \
         "sbbq %1, %8\n\t" \
-        "movq $0, %9\n\t" \
         "sbbq %2, %9\n\t" \
         "mulxq %0, %1, %2\n\t" \
         "adcq %1, %3\n\t" \
-        "mulxq %8, %0, %8\n\t" \
-        "adcq %2, %4\n\t" \
-        "adcq %8, %5\n\t" \
-        "adcq $0, %6\n\t" \
-        "adcq $0, %7\n\t" \
-        "mulxq %9, %1, %2\n\t" \
-        "addq %0, %4\n\t" \
-        "adcq %1, %5\n\t" \
-        "adcq %2, %6\n\t" \
-        "adcq $0, %7\n\t" \
+        "adcq $0, %2\n\t" \
         "negq %3\n\t" \
-        "mulxq %3, %0, %1\n\t" \
-        "adcq $0, %4\n\t" \
-        "adcq $0, %5\n\t" \
-        "adcq %0, %6\n\t" \
-        "adcq %1, %7" \
+        "adcq $0, %2\n\t" \
+        "mulxq %8, %0, %8\n\t" \
+        "mulxq %9, %1, %9\n\t" \
+        "adcxq %2, %4\n\t" \
+        "adoxq %0, %4\n\t" \
+        "adcxq %1, %5\n\t" \
+        "adoxq %8, %5\n\t" \
+        "mulxq %3, %2, %1\n\t" \
+        "adcxq %9, %6\n\t" \
+        "adoxq %2, %6\n\t" \
+        "adoxq %1, %7\n\t" \
+        "adcq $0, %7" \
         : "+&r"(t0), "+&r"(t1), "+&r"(t2), "+&r"(t3), \
           "+&r"(t4), "+&r"(t5), "+&r"(t6), "+&r"(t7), \
           "=&r"(l), "=&r"(h) : "d"(HIGH) : "cc")
+
+/* Keep the four mulx/adc results in integer registers through the
+ * stores. Packing to one vector here can serialize the next multiply,
+ * which reads the same limbs individually. All inputs are consumed
+ * before the first store, including when r aliases an input. */
+RESIDUE void fe_store(Fe *r, Word x0, Word x1, Word x2, Word x3)
+{
+    volatile Word *d;
+
+    d = r->limb;
+    d[0] = x0;
+    d[1] = x1;
+    d[2] = x2;
+    d[3] = x3;
+}
 
 RESIDUE __attribute__((noinline)) void fe_mul(Fe *r, const Fe *a, const Fe *b)
 {
@@ -144,8 +161,7 @@ RESIDUE __attribute__((noinline)) void fe_mul(Fe *r, const Fe *a, const Fe *b)
     ADDROW(2,t2,t3,t4,t5,t6);
     ADDROW(3,t3,t4,t5,t6,t7);
     REDUCE_ADX();
-    r->limb[0] = t4; r->limb[1] = t5;
-    r->limb[2] = t6; r->limb[3] = t7;
+    fe_store(r, t4, t5, t6, t7);
 }
 
 RESIDUE __attribute__((noinline)) void fe_sqr(Fe *r, const Fe *a)
@@ -211,8 +227,7 @@ RESIDUE __attribute__((noinline)) void fe_sqr(Fe *r, const Fe *a)
           [a2] "m"(a->limb[2]), [a3] "m"(a->limb[3])
         : "cc", "rdx");
     REDUCE_ADX();
-    r->limb[0] = t4; r->limb[1] = t5;
-    r->limb[2] = t6; r->limb[3] = t7;
+    fe_store(r, t4, t5, t6, t7);
 }
 #undef REDUCE_ADX
 #undef ADDROW
@@ -327,10 +342,31 @@ RESIDUE void fe_in(Fe *r, const Felt *a)
 
 RESIDUE void fe_out(Felt *r, const Fe *a)
 {
-    static const Fe one = {{1, 0, 0, 0}};
+    Word a0, a1, a2, m0, m1, m2, m3;
+    Wide t;
 
-    fe_mul(r, a, &one);
-    fe_unique(r);
+    /* REDUCE for the product a*1. The upper four input limbs are zero.
+       As soon as the fourth cancellation digit is known, include its
+       carry in the next column. Each column fits in Wide, since a high
+       half is at most HIGH and each multiplier fits one word. Read all
+       the inputs before writing, including when r aliases a. */
+    a0 = a->limb[0]; a1 = a->limb[1]; a2 = a->limb[2];
+    m0 = -a0;
+    m1 = -a1 - (a0 != 0);
+    m2 = -a2 - ((a0 | a1) != 0);
+    t = (Wide)m0*HIGH + a->limb[3] + ((a0 | a1 | a2) != 0);
+    m3 = -(Word)t;
+    t = (Wide)m1*HIGH + (t >> 64) + (m3 != 0);
+    r->limb[0] = (Word)t;
+    t = (Wide)m2*HIGH + (t >> 64);
+    r->limb[1] = (Word)t;
+    t = (Wide)m3*HIGH + (t >> 64);
+    r->limb[2] = (Word)t;
+    r->limb[3] = (Word)(t >> 64);
+    /* For W = 2^256, (a + m*p)/W < p+1 since a,m < W.
+       The only possible noncanonical answer is p itself. */
+    if (r->limb[3] == HIGH && r->limb[0] == 1)
+        r->limb[3] = r->limb[0] = 0;
 }
 #else
 RESIDUE_DATA const Fe fe_one = {{1, 0, 0, 0}};

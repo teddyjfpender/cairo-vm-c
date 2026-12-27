@@ -79,19 +79,33 @@ CvmError cvm_count_steps(Frame *f)
 }
 
 /* Bind the machine to the class. If that fails, the machine is still empty and
- * has the class of an earlier call, which may be gone: do not look at it. */
+ * has the class of an earlier call, which may be gone: do not look at it.
+ * Only the slots of builtins change their size from call to call: reserve_caps
+ * fixes the stack and the rest, and cvm_clear widens what a call has narrowed.
+ * If all of them fit already, only the class is new. The code always leaves one
+ * cell of its segment free, also that of a class that is gone. */
 static CvmError bind(Frame *f, const CvmClass *image, const CvmEntry *e)
 {
+    const CvmProgram *p;
     CvmWorker *w;
+    Segment *s;
     size_t i, plain;
+    int changed;
     w = f->w;
+    p = image->program;
+    s = f->vm->segments;
     plain = e->count+2;
     if (w->calls[f->call].count > w->limits.cells) return cvm_over(w,"limits.cells");
-    w->caps[0] = image->program->count+1;
-    w->caps[1] = w->limits.stack;
-    for (i = 2; i < w->limits.segments; ++i)
+    changed = s[0].cap-s[0].used != 1;
+    w->caps[0] = p->count+1;
+    for (i = 2; i < CVM_CONTRACT_BUILTINS+2; ++i) {
         w->caps[i] = i < plain ? w->limits.builtin_cells : w->limits.cells;
-    if (cvm_shape(f->vm,image->program,w->caps)) return cvm_over(w,NULL);
+        changed |= s[i].cap != w->caps[i];
+    }
+    if (changed) return cvm_shape(f->vm,p,w->caps) ? cvm_over(w,NULL) : CVM_OK;
+    s[0].cap = w->caps[0];
+    s[0].used = p->count;
+    f->vm->program = p;
     return CVM_OK;
 }
 
@@ -430,7 +444,7 @@ static CvmError run(Frame *f, const CvmClass *image, const CvmEntry *e, CvmWord 
         c->frames = f->machine->frames;
         c->frame_count = open_functions(f,f->machine->frames);
     }
-    cvm_clear(f->vm);
+    cvm_clear(f->vm,e->count+2,w->limits.cells);
     w->point_count = f->first_point;
     return err ? err : late;
 }
@@ -540,6 +554,20 @@ static void sum_up(CvmWorker *w, CvmReceipt *out)
 {
     Counts *both;
     size_t i;
+    /* With no nested calls the receipt can share the immutable counts
+     * of its only record. All three views have the same lifetime. */
+    if (w->call_count == 1) {
+        static const Counts empty = {{0},{{0,0}}};
+        out->total = w->calls[0].own;
+        if (w->calls[0].metering == CVM_BY_STEPS) out->by_steps = out->total;
+        else {
+            out->by_steps.builtins = empty.builtins;
+            out->by_steps.syscalls = empty.syscalls;
+            out->by_steps.builtin_count = CVM_MUL_MOD+1;
+            out->by_steps.syscall_count = CVM_SYS_COUNT;
+        }
+        return;
+    }
     both = w->counts+w->limits.calls;
     memset(both,0,2*sizeof *both);
     out->total.builtins = both[0].builtins;
