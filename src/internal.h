@@ -73,10 +73,10 @@ struct CvmHints {
      * Exactly one of these owns the allocation, including the end
      * sentinel and the trailing per-word and per-hint tags. */
     unsigned short *compact;
-    size_t *wide;
     CvmHint *hints;
     unsigned char *ops;
     unsigned char *direct;
+    size_t *wide;
 };
 
 #define CVM_BOUND(h,i) ((h)->wide ? (h)->wide[i] : (size_t)(h)->compact[i])

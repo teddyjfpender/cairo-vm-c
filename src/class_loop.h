@@ -259,8 +259,8 @@ static CvmError run_class(Cvm *v, const CvmHints *h, CvmHost *host,
 #ifdef CVM_KEEP_ROWS
             if (marks && op == OP_FUSED) rows[n-omit] = v->r;
 #endif
-            i = CVM_BOUND(h,pc);
-            end = CVM_BOUND(h,pc+1);
+            i = h->compact[pc];
+            end = h->compact[pc+1];
             if (op == OP_FUSED && !v->module &&
                 compare_branch(v,z,h->hints+i,h->direct[i])) {
                 if (marks) {
@@ -449,6 +449,17 @@ static CvmError run_class(Cvm *v, const CvmHints *h, CvmHost *host,
             break;
         case CVM_CALL:
             if (cvm_call(v,z->argument)) {
+#ifndef CVM_KEEP_ROWS
+                /* A leaf returning immediately reads the very frame
+                 * just written by cvm_call. Keep both cells, charge
+                 * both steps and leave a hinted or stopped RET alone. */
+                if (!v->module && n+1 < budget && z->argument < p->count &&
+                    z->argument != halt && h->ops[z->argument] == CVM_RET) {
+                    v->r.fp = fp;
+                    v->r.pc.off = pc+2;
+                    ++n;
+                }
+#endif
                 if (marks) {
                     marks[ap] = marks[ap+1] = 1;
                     ++omit;

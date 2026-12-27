@@ -108,24 +108,65 @@ static void class_image(void)
     assert(!cvm_class_program(code,1));
 }
 
-/* The sentinel itself must fit the chosen index width. A program
- * with just one word can still carry more than 65535 hint rows. */
-static void hint_width(const CvmProgram *p)
+/* Run the final hint from the second word on either side of the
+ * compact limit. Truncating an endpoint would skip the comparison. */
+static void hint_width(void)
 {
+    static const Felt code[2] = {{{0,0,0,0}},{{0x208b7fff7fff7ffeUL,0,0,0}}};
+    static const size_t caps[2] = {2,4};
+    CvmProgram *p = cvm_program(code,2);
     CvmHint *rows;
     CvmHints *h;
-    size_t i, n;
+    CvmRegs start, row;
+    CvmHost host;
+    CvmValue x;
+    CvmAddr a;
+    Cvm *v;
+    size_t i, n, done;
+    int mode;
+    memset(&host,0,sizeof host);
+    memset(&start,0,sizeof start);
+    start.pc.off = 1;
+    start.ap = start.fp = 2;
     rows = calloc(65536UL,sizeof *rows);
-    assert(rows);
-    for (i = 0; i < 65536UL; ++i) rows[i].kind = CVM_SYSCALL;
+    assert(p && rows);
+    for (i = 0; i < 65536UL; ++i) {
+        rows[i].kind = CVM_LT;
+        rows[i].args[0].kind = rows[i].args[1].kind = CVM_IMM;
+    }
     for (n = 65535UL; n <= 65536UL; ++n) {
-        h = cvm_plan_hints(p,rows,n);
-        assert(h && CVM_BOUND(h,0) == 0 && CVM_BOUND(h,1) == n);
-        assert(h->ops[0] == OP_HINT && h->ops[1] == CVM_PLAIN);
-        assert(!h->direct[n-1] && h->hints[n-1].kind == CVM_SYSCALL);
+        rows[n-1].pc = 1;
+        rows[n-1].args[1].imm.limb[0] = 1;
+        h = cvm_hints(p,rows,n);
+        assert(h && CVM_BOUND(h,1) == n-1 && CVM_BOUND(h,2) == n);
+        assert(h->ops[1] == OP_HINT && h->ops[2] == CVM_PLAIN);
+        for (mode = 0; mode < 3; ++mode) {
+            v = cvm_new(p,caps,2,0);
+            assert(v);
+            memset(&x,0,sizeof x);
+            x.kind = CVM_PTR;
+            x.as.p.seg = a.seg = 1;
+            a.off = 0;
+            assert(!cvm_write(v,a,x));
+            x.as.p.seg = 0;
+            x.as.p.off = 2;
+            a.off = 1;
+            assert(!cvm_write(v,a,x));
+            cvm_start(v,start);
+            assert(!cvm_run_hinted(v,h,&host,1,NULL,mode == 1 ? NULL : &row,&done,mode != 0));
+            assert(done == 1 && v->r.pc.off == 2 && !v->r.pc.seg);
+            if (mode != 1) assert(row.pc.off == 1 && row.fp == 2 && row.ap == 2);
+            a.off = 2;
+            x = cvm_read(v,a);
+            assert(x.kind == CVM_FELT && x.as.f.limb[0] == 1);
+            cvm_free(v);
+        }
         cvm_hints_free(h);
+        rows[n-1].pc = 0;
+        rows[n-1].args[1].imm.limb[0] = 0;
     }
     free(rows);
+    cvm_program_free(p);
 }
 
 int main(void)
@@ -140,7 +181,7 @@ int main(void)
     p = cvm_program(&code, 1);
     assert(p);
     class_image();
-    hint_width(p);
+    hint_width();
     cleared(p);
     large(p);
     a = cvm_new(p, sizes, 2, 0);

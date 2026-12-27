@@ -328,6 +328,9 @@ CvmError cvm_run_hinted(Cvm *v, const CvmHints *h, CvmHost *host,
 {
     *done = 0;
     if (!h || h->program != v->program) return CVM_IDENTITY;
+    /* Select the table format once per run. The general loop already
+     * handles full-width indices, including the exact traced prefix. */
+    if (h->wide) return drive(v,budget,stop,trace,done,fast,h,host);
     if (fast && !trace && !v->assigned_only && host)
         return class_run(v,h,host,budget,stop,done);
     if (fast && !v->assigned_only && host)

@@ -103,7 +103,7 @@ static void emit_cases(const CvmProgram *p)
         if (straight && next < p->count && selected[next] && p->plan[next].kind) {
             printf("        if (done == remain || (stop && !stop->seg && stop->off == %lu) ||\n",
                    (unsigned long)next);
-            printf("            (h && h->bounds[%lu] != h->bounds[%lu])) return done;\n",
+            printf("            (h && CVM_BOUND(h,%lu) != CVM_BOUND(h,%lu))) return done;\n",
                    (unsigned long)next,(unsigned long)next+1);
             puts("    } /* fall through */");
         } else puts("        return done;\n    }");

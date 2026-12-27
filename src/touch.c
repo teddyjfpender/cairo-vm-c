@@ -42,6 +42,9 @@ static CvmError kept_rows(Cvm *v, const CvmHints *h, CvmHost *host, size_t budge
     *done = 0;
     if (!h || h->program != v->program) return CVM_IDENTITY;
     if (!rows || !host || v->assigned_only) return CVM_HINT;
+    /* Full-width plans use all rows. cvm_meter_hinted has already
+     * initialized the number of omitted rows to zero. */
+    if (h->wide) return cvm_run_hinted(v,h,host,budget,stop,rows,done,1);
     return run_class(v,h,host,budget,stop,done,rows,
                      touch ? touch->seen+cvm_cells_before(v,v->segments+1) : NULL,skipped,touch);
 }

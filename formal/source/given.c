@@ -127,6 +127,7 @@ void verdict(void)
     static Segment s[4];
     static CvmValue word, tail, stack[2], cells[CVM_PRICES], packet;
     static size_t bounds[2];
+    static unsigned short compact[2];
     static unsigned char whole[4];
     static long full;
     CvmValue at_pc;
@@ -151,7 +152,8 @@ void verdict(void)
     p.count = 1;
     p.image = &word;
     h.program = &p;
-    h.bounds = bounds;
+    if (nondet_bool()) h.wide = bounds;
+    else h.compact = compact;
     h.hints = &hint;
     v.program = &p;
     v.segments = s;
