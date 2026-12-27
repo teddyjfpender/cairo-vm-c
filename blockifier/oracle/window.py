@@ -72,6 +72,23 @@ def compare(height, data, output, tree):
     return counts
 
 
+def receive(proc, height, stage):
+    line = proc.stdout.readline()
+    if not line:
+        # A killed executor and a wrong receipt are distinct failures. Never
+        # advance the parent on EOF, even when the worker exited cleanly.
+        try:
+            code = proc.wait(timeout=2)
+        except subprocess.TimeoutExpired:
+            raise ValueError((height, stage, "executor closed its output")) from None
+        cause = f"signal {-code}" if code < 0 else f"exit {code}"
+        raise ValueError((height, stage, cause))
+    try:
+        return json.loads(line)
+    except json.JSONDecodeError as error:
+        raise ValueError((height, stage, "malformed executor output")) from error
+
+
 def replay(args, table):
     path = args.oracle / "fixtures"
     seed = read_archive(path, "execution")
@@ -83,6 +100,7 @@ def replay(args, table):
     # Independent V2 hash for every class, verified against the parent trie.
     casms = "".join(json.dumps(row["class"]) + "\n" for row in raw.values())
     hashes = subprocess.check_output([args.fees, "--class-hash"], input=casms, text=True).splitlines()
+    del casms
     compiled = dict(zip(raw, hashes, strict=True))
     tree.check_classes(compiled)
     reads = list(seed["reads"])
@@ -94,6 +112,8 @@ def replay(args, table):
         v = tree.nodes.read(tree.accounts["0x1"][1], "0x1", n)
         reads.append(["S", "0x1", hex(n), hex(v)])
     classes = [[h, compiled[h], row["version"] >= [1, 7, 0], row["class"], row["version"]] for h, row in raw.items()]
+    class_count = len(classes)
+    del raw, seed, window, verifier
     init = dict(classes=classes, reads=reads, workers=args.workers, rounds=args.rounds,
                 chained=args.chained_os)
     if args.pair:
@@ -115,6 +135,7 @@ def replay(args, table):
             command, text=True, stdin=subprocess.PIPE, stdout=subprocess.PIPE) as proc:
         try:
             start = json.dumps(init) + "\n"
+            del init, classes, reads
             proc.stdin.write(start)
             if replay_input:
                 replay_input.write(start)
@@ -137,9 +158,7 @@ def replay(args, table):
                     payload["check_migration"] = True
                 proc.stdin.write(json.dumps(payload) + "\n")
                 proc.stdin.flush()
-                line = proc.stdout.readline()
-                check(line, (n, "candidate failed"))
-                output = json.loads(line)
+                output = receive(proc, n, "execution")
                 total.update(compare(n, data, output, tree))
                 if args.capture_dir:
                     # The executor cannot release even a fully compared capture until
@@ -147,7 +166,7 @@ def replay(args, table):
                     order = [tx["receipt"]["transaction_hash"] for tx in block["transactions"]]
                     proc.stdin.write(json.dumps(dict(verified=anchor, order=order)) + "\n")
                     proc.stdin.flush()
-                    stored = json.loads(proc.stdout.readline())
+                    stored = receive(proc, n, "capture publication")
                     filename = f"{n:020}-{int(anchor['block_hash'], 16):#066x}.capture"
                     manifest = (args.capture_dir / filename).read_bytes()
                     check(stored == dict(stored=n, bytes=len(manifest)), "capture length")
@@ -188,7 +207,7 @@ def replay(args, table):
                 proc.kill()
     check(total["SUCCEEDED"] == 279 and total["REVERTED"] == 95, "missing transactions")
     samples = [sum(run) for run in zip(*times, strict=True)]
-    report = dict(first=FIRST, last=LAST, classes=len(classes), **total, root=hex(tree.root()),
+    report = dict(first=FIRST, last=LAST, classes=class_count, **total, root=hex(tree.root()),
                   workers=args.workers, chained_os=args.chained_os)
     if args.pair:
         report.update(rust_workers=args.rust_workers, migration_checked=args.check_migration,
