@@ -1,0 +1,135 @@
+"""Plant mistakes and see each one refused. A guard that cannot go red is no guard.
+
+  make check-spec-planted
+
+Each entry is a wrong but tempting shortcut. The Lean ones have to break the
+theorem that is named, not just any line. The ones in C have to make
+compare.py find a difference. All of it happens in a temporary copy.
+"""
+import os
+from pathlib import Path
+import re
+import shlex
+import shutil
+import subprocess
+import tempfile
+
+ROOT = Path(__file__).resolve().parents[2]
+BUILT = ROOT / 'build/formal-lean'
+
+LEAN = [
+    ('append to a cell without looking whether it is empty', 'Shortcuts',
+     'x.out.read x.ap = none ∧ x.ap + 1', 'x.ap + 1', 'append_exact'),
+    ('run over the exit inside a block', 'Shortcuts',
+     '!p.hinted x.pc && stop ≠ some (0, x.pc)', '!p.hinted x.pc', 'go_clear'),
+    ('run over a hint inside a block', 'Shortcuts',
+     '!p.hinted x.pc && stop', 'stop', 'go_clear'),
+    ('believe the pointer without checking where it is read', 'Shortcuts',
+     'k = slot ∧ x.out.read to = none', 'x.out.read to = none', 'indirect_exact'),
+    ('doubling: skip a reduction', 'Formulas', '.sub 0 7 8 10, .tidy 0 0,', '.sub 0 7 8 10,', 'twice_bounds'),
+    ('addition: add 3 P instead of 5 P before a difference', 'Formulas',
+     '.sub 0 11 0 5', '.sub 0 11 0 3', 'join_bounds'),
+    ('doubling: forget the term of the curve in the slope', 'Formulas',
+     '.mul 7 3 3, .add 6 6 7,', '', 'twice_point'),
+    ('EC_OP in windows: leave out the last comparison of a window', 'Group',
+     '∀ j, j < w →', '∀ j, j + 1 < w →', 'window_check'),
+    ('signed digits: drop the carry at the end', 'Group',
+     '(digits w borrow n m).1) + ((digits w borrow n m).2 : Int) * 2^(at_ + w*n)', '(digits w borrow n m).1)',
+     'digits_exact'),
+    ('one inversion for many divisions, without looking for a zero', 'Field',
+     'if b = 0 then none else some (a * i)', 'some (a * i)', 'divideAll_eq'),
+    ('Blake2s: two message words change places in round 8', 'Blake', '#[13, 11,  7, 14,', '#[11, 13,  7, 14,', 'Known'),
+    ('a call that may start anywhere', 'Step', 'i.dst = 0 ∧ i.op0 = 1 ∧ ', '', 'Known'),
+]
+
+C = [
+    ('the append loop runs over the exit', 'class_loop.h', 'ap < limit && pc != halt', 'ap < limit', 'steps'),
+    ('the pointer loop runs over the exit', 'class_loop.h',
+     'if (stop && !stop->seg && stop->off-pc < n)', 'if (0)', 'steps'),
+    ('the append loop takes a source from an empty cell', 'class_loop.h',
+     'if (i >= ap || !mem[i].kind) break;\n                        src = mem+i;',
+     'if (i >= ap) break;\n                        src = mem+i;', 'steps'),
+    ('EC_OP in windows without the comparison with the opposite point', 'ec.c',
+     'gap(&h, p, row + (1<<j)+low-1);\n            if (fe_zero(&h)) return 0;', '', 'curve'),
+    ('EC_OP compares only at the bits that add', 'ec.c',
+     'if (fe_zero(&h)) return 0;\n        if (digit(m, i, 1)) join', 'if (digit(m, i, 1)) join', 'curve'),
+    ('Blake2s: the last block is not marked', 'blake.c', 've = last ? ~iv[6] : iv[6]', 've = iv[6]', 'blake'),
+]
+
+
+def replaced(text, old, new, where):
+    if text.count(old) != 1:
+        raise SystemExit(f'{where}: the text to replace occurs {text.count(old)} times, not once:\n{old}')
+    return text.replace(old, new)
+
+
+def broken(text, output):
+    """The theorems that hold the lines of the errors."""
+    names = [''] + [None] * len(text.splitlines())
+    name = ''
+    for n, line in enumerate(text.splitlines(), 1):
+        found = re.match(r'(?:private )?(?:theorem|def) (\S+)', line)
+        name = found[1] if found else name
+        names[n] = name
+    return {names[int(n)] for n in re.findall(r'\.lean:(\d+):\d+: error', output)}
+
+
+def lean(tmp, env, module, text=None):
+    source = tmp / f'formal/spec/{module}.lean'
+    if text:
+        source.write_text(text)
+    return subprocess.run([os.environ.get('LEAN', 'lean'), '-DwarningAsError=true', '-o', tmp / f'formal/spec/{module}.olean',
+                           f'formal/spec/{module}.lean'], cwd=tmp, env=env, capture_output=True, text=True)
+
+
+def plant_lean(what, module, old, new, expected):
+    with tempfile.TemporaryDirectory() as name:
+        tmp = Path(name)
+        shutil.copytree(BUILT / 'formal/spec', tmp / 'formal/spec')
+        for f in (ROOT / 'formal/spec').glob('*.lean'):
+            shutil.copy(f, tmp / 'formal/spec')
+        env = dict(os.environ, LEAN_PATH=str(tmp))
+        text = replaced((tmp / f'formal/spec/{module}.lean').read_text(), old, new, module)
+        run = lean(tmp, env, module, text)
+        if expected == 'Known':
+            # The definition is wrong and its theorems may still hold. Published answers have to notice.
+            for m in ['Blake', 'Block', 'Step']:
+                built = lean(tmp, env, m)
+                if built.returncode:
+                    raise SystemExit(f'{what}: {m}.lean should still compile\n{built.stdout[-2000:]}')
+            run = lean(tmp, env, 'Known')
+            if run.returncode and 'did not evaluate to `true`' in run.stdout:
+                return print(f'refused by the published answers: {what}', flush=True)
+            raise SystemExit(f'NOT refused: {what}\n{run.stdout[-2000:]}')
+        names = broken(text, run.stdout)
+        if not run.returncode or expected not in names:
+            raise SystemExit(f'NOT refused by {expected}: {what}\nbroken: {sorted(names)}\n{run.stdout[-2000:]}')
+        print(f'refused by {expected}: {what}', flush=True)
+
+
+def plant_c(what, file, old, new, part):
+    with tempfile.TemporaryDirectory() as name:
+        tmp = Path(name)
+        for d in ['src', 'include', 'tools', 'formal/spec']:
+            shutil.copytree(ROOT / d, tmp / d)
+        shutil.copy(ROOT / 'Makefile', tmp)
+        source = tmp / 'src' / file
+        source.write_text(replaced(source.read_text(), old, new, file))
+        subprocess.run(['make', '-j2', 'WARN=-w', 'build/libcvm.so'], cwd=tmp, check=True, stdout=subprocess.DEVNULL)
+        run = subprocess.run(['python3', '-B', 'formal/spec/compare.py', part], cwd=tmp, capture_output=True, text=True,
+                             env=dict(os.environ, ORACLE=str(ROOT / 'build/oracle')))
+        if run.returncode != 1 or 'the definition and the C library differ' not in run.stderr:
+            raise SystemExit(f'NOT refused by the comparison: {what}\n{run.stdout[-1000:]}{run.stderr[-1000:]}')
+        print(f'refused by the comparison of {part}: {what}', flush=True)
+
+
+def main():
+    for entry in LEAN:
+        plant_lean(*entry)
+    for entry in C:
+        plant_c(*entry)
+    print(f'{len(LEAN) + len(C)} planted mistakes, all refused')
+
+
+if __name__ == '__main__':
+    main()

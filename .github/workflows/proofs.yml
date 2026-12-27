@@ -16,6 +16,7 @@ on:
       - tests/lean_axioms.py
       - tests/lean_home.py
       - tools/lean_repeat_source.lean
+      - tools/casm.py
       - tools/vm.py
       - lean-toolchain
       - Makefile
@@ -38,6 +39,9 @@ jobs:
       matrix:
         include:
           - { target: check-formal-lean, tools: lean }
+          - { target: check-spec, tools: lean }
+          - { target: 'check-spec CFLAGS="-O3 -DCVM_USE_INT128"', tools: lean }
+          - { target: check-spec-planted, tools: lean }
           - { target: check-quint, tools: quint }
           - { target: verify-quint, tools: quint apalache evaluator }
           - { target: check-source-copy, tools: lean verifast cbmc }
