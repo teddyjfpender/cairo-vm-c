@@ -91,6 +91,7 @@ static CvmError refuse(CvmClassError *wrong, const char *what, size_t index,
     return error;
 }
 
+CVM_COLD
 static CvmError check_entry(const CvmEntry *entries, size_t i, size_t words,
                             CvmClassError *wrong)
 {
@@ -122,6 +123,7 @@ static CvmError check_entry(const CvmEntry *entries, size_t i, size_t words,
     return refuse(wrong,"entry",i,e->pc,reason,error);
 }
 
+CVM_COLD
 CvmError cvm_class_compile(const CvmEngine *e, const Felt *code, size_t words,
                            const CvmHint *hints, size_t hint_count,
                            const CvmEntry *entries, size_t count,
@@ -295,6 +297,7 @@ const CvmLimits cvm_large_limits = {
 };
 
 /* Fill in the defaults. The name of a limit that is out of range, or NULL. */
+CVM_COLD
 static const char *choose(CvmLimits *l)
 {
     size_t i, x;
@@ -316,6 +319,7 @@ const char *cvm_limits_fault(const CvmLimits *limits)
     return choose(&mine);
 }
 
+CVM_COLD
 CvmError cvm_worker_create(const CvmEngine *e, const CvmLimits *limits, CvmWorker **out)
 {
     static const CvmLimits zeros;

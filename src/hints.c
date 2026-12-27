@@ -140,6 +140,7 @@ static int bad_operand(const CvmExpr *e)
     return 1;
 }
 
+CVM_COLD
 const char *cvm_hint_refused(const CvmHint *h)
 {
     const CvmHintInfo *row;
@@ -163,6 +164,7 @@ const char *cvm_hint_refused(const CvmHint *h)
 }
 
 /* The one place that says what a table of hints must be. */
+CVM_COLD
 const char *cvm_hints_refused(const CvmHint *hints, size_t n, size_t words, size_t *index)
 {
     const char *reason;

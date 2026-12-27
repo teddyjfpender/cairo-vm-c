@@ -164,6 +164,7 @@ static int hint_doubtful(const Frame *f, const CvmHints *h)
     return 0;
 }
 
+CVM_COLD
 int cvm_price_missed(const Frame *f, const CvmHints *h)
 {
     const Cvm *v;

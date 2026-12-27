@@ -25,6 +25,7 @@ static int rank(CvmBuiltin b)
 }
 
 /* Most common hints compile to the same instructions as in Cairo 1. */
+CVM_COLD
 static const char *lower(const CvmLegacyHint *h, CvmHint *row)
 {
     static const unsigned char arity[] = {
