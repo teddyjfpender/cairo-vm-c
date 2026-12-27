@@ -18,7 +18,7 @@ typedef enum {
 CvmError cvm_bind(Cvm *v, long seg, CvmBuiltin kind);
 void cvm_use_table(Cvm *v, const CvmPedersenTable *table);
 /* Optional per-worker memoization. Size is a power of two, with that
- * many Pedersen slots and up to 256 Poseidon slots (min(size,256)).
+ * many Pedersen slots and up to 128 Poseidon slots (min(size,128)).
  * Preserve across resets only for public operands. Never share across
  * concurrent calls. Free after detaching from all VMs. */
 typedef struct CvmCache CvmCache;
