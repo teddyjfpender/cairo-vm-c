@@ -1085,12 +1085,12 @@ static void texts(CvmEngine *engine)
         "Unknown location (pc=0:0)\n\nAn ASSERT_EQ instruction failed: 3 != 5.\n";
     static const struct { size_t start, end; int there; } places[] = {
         {0,0,0}, {7,8,1}, {5,7,0}, {8,10,0}, {0,1,1}, {1,7,0}, {0,10,1}};
-    const struct { Felt name; CvmWord via; } calls[] = {
-        {test_test_call_contract, CVM_SYS_CALL_CONTRACT},
-        {test_test_library_call, CVM_SYS_LIBRARY_CALL},
-        {test_test_library_call_l1_handler, CVM_SYS_LIBRARY_CALL_L1_HANDLER},
-        {test_test_delegate_call, CVM_SYS_DELEGATE_CALL},
-        {test_test_delegate_l1_handler, CVM_SYS_DELEGATE_L1_HANDLER}};
+    static const struct { const Felt *name; CvmWord via; } calls[] = {
+        {&test_test_call_contract, CVM_SYS_CALL_CONTRACT},
+        {&test_test_library_call, CVM_SYS_LIBRARY_CALL},
+        {&test_test_library_call_l1_handler, CVM_SYS_LIBRARY_CALL_L1_HANDLER},
+        {&test_test_delegate_call, CVM_SYS_DELEGATE_CALL},
+        {&test_test_delegate_l1_handler, CVM_SYS_DELEGATE_L1_HANDLER}};
     CvmLegacyHint h, after[2];
     const CvmFault *fault;
     const char *text;
@@ -1151,10 +1151,10 @@ static void texts(CvmEngine *engine)
         args[1] = handler ? other_test_l1_handler_storage_write : other_foo;
         args[2] = word(handler ? 3 : 0);
         args[3] = args[4] = args[5] = word(8);
-        OK(test,calls[i].name,handler ? 6 : 3);
+        OK(test,*calls[i].name,handler ? 6 : 3);
         do {
             request.steps = receipt.status == CVM_RETURNED ? receipt.total.steps-1 : request.steps-1;
-            FAIL(test,calls[i].name,handler ? 6 : 3);
+            FAIL(test,*calls[i].name,handler ? 6 : 3);
         } while (receipt.failure.call != 1);
         request.steps = 100000;
         CHECK(cvm_call_at(worker,1)->via == calls[i].via);
