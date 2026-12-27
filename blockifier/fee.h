@@ -3,7 +3,7 @@
 
 #include "builtin.h"
 
-/* Starknet 0.14.4 fee model. All prices, fees and each half of a balance
+/* The default fee model is Starknet 0.14.4. All prices, fees and each half of a balance
  * are unsigned 128-bit integers in the two low limbs of a Felt. */
 typedef struct { unsigned long l1, l2, data; } BfGas;
 typedef struct { Felt l1, l2, data; } BfPrices;
@@ -74,4 +74,21 @@ typedef enum {
 } BfSyscall;
 BfFeeStatus bf_fee_syscall(BfVmUsage *vm, BfSyscall syscall,
                            unsigned long calldata, unsigned long *debit);
+
+/* Exact Starknet version from an authenticated block header. Unknown or
+ * missing versions return NULL. Schedule objects are immutable and static.
+ * The unversioned entry points keep their original 0.14.4 semantics. */
+typedef struct BfSchedule BfSchedule;
+const BfSchedule *bf_schedule(const char *version);
+BfFeeStatus bf_fee_os_at(const BfSchedule *, const BfUsage *, int blob, BfVmUsage *);
+BfFeeStatus bf_fee_minimum_at(const BfSchedule *, const BfFeeSpec *, const BfUsage *, BfGas *);
+BfFeeStatus bf_fee_pre_at(const BfSchedule *, const BfFeeSpec *, const BfUsage *,
+                          const Felt *balance_low, const Felt *balance_high);
+BfFeeStatus bf_fee_gas_at(const BfSchedule *, const BfFeeSpec *, const BfUsage *, BfBill *);
+BfFeeStatus bf_fee_compute_at(const BfSchedule *, const BfFeeSpec *, const BfUsage *, BfBill *);
+BfFeeStatus bf_fee_post_at(const BfSchedule *, const BfFeeSpec *, const BfBill *,
+                           const Felt *balance_low, const Felt *balance_high,
+                           Felt *recommended);
+BfFeeStatus bf_fee_syscall_at(const BfSchedule *, BfVmUsage *, BfSyscall,
+                              unsigned long calldata, unsigned long *debit);
 #endif

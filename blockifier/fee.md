@@ -1,12 +1,25 @@
 # Resource accounting and fee checks
 
-[fee.c](fee.c) targets Starknet 0.14.4. The reference is
+[fee.c](fee.c) defaults to Starknet 0.14.4. The reference is
 [Blockifier v0.21.0-rc.1](https://github.com/starkware-libs/sequencer/tree/38ff83bf3baa20e5e9a3e4060efd0015d11c91c4/crates/blockifier/src/fee).
 The public [constants](https://github.com/starkware-libs/sequencer/blob/38ff83bf3baa20e5e9a3e4060efd0015d11c91c4/crates/blockifier/resources/blockifier_versioned_constants_0_14_4.json)
 have SHA-256 `667326aa18078a851ba874e8316c9375a23efab5c0a8f7eceb530617ca046038`.
 The fee-relevant fields also match the constants pinned by
-[the mainnet harness](../tools/lean_archive.py). No schedule is selected
-dynamically. The embedding must select the correct protocol version.
+[the mainnet harness](../tools/lean_archive.py). For historical pricing,
+call `bf_schedule` with the exact version string from the authenticated
+header, then pass that immutable handle to the `bf_fee_*_at` functions.
+A missing or unknown version returns NULL, which these functions reject.
+The original APIs always use 0.14.4.
+
+The 14 supported versions span 0.13.0 through 0.14.4, including 0.13.1.1
+and 0.13.2.1. [schedules.py](schedules.py) pins every input digest and
+generates [schedules.h](schedules.h). No files are opened at runtime.
+The generator separates the old explicit syscall gas prices from the OS
+resource counters. From 0.13.4 it derives prices from resources. It also
+preserves the old 200-step L1 rate, the two short-lived code price changes,
+zero KZG overhead before 0.13.2 and the allocation and tip transitions.
+The gas APIs price supplied counters, including any available proof cost.
+They make no statement about envelope validity for historical blocks.
 
 ## What the caller provides
 
@@ -80,4 +93,21 @@ python3 -B blockifier/oracle/build.py --fees "$SEQUENCER"
 python3 -B blockifier/check_fees.py \
   "$SEQUENCER/crates/blockifier/resources/blockifier_versioned_constants_0_14_4.json" \
   --rust build/oracle-sequencer/target/release/fees
+```
+
+### Historical schedule differential
+
+From the repository root, use the same pinned public checkout and fees
+binary built above. The directory argument checks every version, including
+the four-component versions. The single JSON argument still checks the
+default API. The Rust oracle takes the selected version from the runner,
+looks it up in its own `VersionedConstants` and applies its effective tip.
+Only the fee vector, DA vector and monetary result are compared to Rust.
+Python independently checks syscall rows, OS resources and bound cases.
+
+```sh
+resources="$SEQUENCER/crates/blockifier/resources"
+python3 -B blockifier/schedules.py "$resources" --check
+python3 -B blockifier/check_fees.py "$resources" \
+  --rust blockifier/build/oracle-sequencer/target/release/fees
 ```

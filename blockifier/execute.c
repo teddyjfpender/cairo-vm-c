@@ -376,7 +376,7 @@ static BfStatus bill(BfExecutor *e, Transaction *p, Felt *recommended)
             f->phase = BF_POSTCHECK;
             f->first_call = BF_ROOT;
             f->detail.call = CVM_NO_CALL;
-            f->length = bf_fee_post_text(e->failure_text,r->fee_status,&p->spec,&r->bill,
+            f->length = bf_fee_post_text(bf_current_schedule(),e->failure_text,r->fee_status,&p->spec,&r->bill,
                                          bounds_only ? NULL : &low,bounds_only ? NULL : &high);
             f->text = f->length ? e->failure_text : NULL;
         }
