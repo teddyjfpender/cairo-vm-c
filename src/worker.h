@@ -57,6 +57,7 @@ struct CvmWorker {
     const CvmEngine *engine;
     CvmLimits limits;
     CvmCache *cache;
+    CvmBases *bases;            /* recurring public EC_OP bases, private to this worker */
     int busy;
     size_t bytes, machine_bytes, row_count, *caps;
     Machine *machines[CVM_DEPTHS];

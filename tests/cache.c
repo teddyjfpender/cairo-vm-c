@@ -1,6 +1,7 @@
 #include <assert.h>
 #include <string.h>
 #include "ec.h"
+#include "poseidon.h"
 #include "curve_constants.h"
 
 static void run(Cvm *v, const Felt pair[2])
@@ -42,6 +43,51 @@ static CvmValue compute(Cvm *v, long seg, size_t index, const Felt pair[2])
     assert(cvm_pedersen(&expected,pair));
     assert(y.kind == CVM_FELT && !memcmp(&y.as.f,&expected,sizeof expected));
     return y;
+}
+
+/* Use one slot to force collisions. Each pair of runs uses identical
+ * inputs, including the run that supplies a wrong output. */
+static void permutations(CvmProgram *program)
+{
+    Felt in[3], expected[3];
+    size_t caps[3] = {1,0,6}, hits, misses;
+    CvmAddr a = {2,0}, stop;
+    CvmValue x;
+    Cvm *v = cvm_new(program,caps,3,0);
+    CvmCache *cache = cvm_cache_new(1);
+    int i, j;
+    assert(v && cache && !cvm_bind(v,2,CVM_POSEIDON));
+    cvm_use_cache(v,cache);
+    memset(in,0,sizeof in);
+    for (i = 0; i < 26; ++i) {
+        cvm_reset(v);
+        if (i && !(i%2)) ++in[(i-2)/8].limb[((i-2)/2)%4];
+        assert(cvm_poseidon(expected,in));
+        for (j = 0; j < 3; ++j) {
+            a.off = j;
+            x.kind = CVM_FELT;
+            x.as.f = in[j];
+            assert(!cvm_write(v,a,x));
+        }
+        for (j = 0; j < 3; ++j) {
+            a.off = 3+j;
+            if (i%2) {
+                x.as.f = expected[j];
+                if (j == i%3) x.as.f.limb[0] ^= 1;
+            } else {
+                assert(!cvm_deduce(v,a,&x));
+                assert(x.kind == CVM_FELT && !memcmp(&x.as.f,expected+j,sizeof(Felt)));
+            }
+            assert(!cvm_write(v,a,x));
+        }
+        if (i%2) assert(cvm_validate(v,2,&stop) == CVM_BUILTIN);
+        else assert(!cvm_validate(v,2,&stop) && stop.off == 6);
+        if (i == 13) cvm_cache_clear(cache);
+    }
+    cvm_cache_stats(cache,&hits,&misses);
+    assert(!hits && !misses);
+    cvm_free(v);
+    cvm_cache_free(cache);
 }
 
 static void local_results(CvmProgram *program)
@@ -197,6 +243,7 @@ int main(void)
     p = cvm_program(pair,1);
     assert(p);
     local_results(p);
+    permutations(p);
     rejected_probe(CVM_PEDERSEN);
     rejected_probe(CVM_EC_OP);
     v = cvm_new(p,caps,3,0);

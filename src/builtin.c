@@ -153,7 +153,9 @@ static CvmError instance(const Cvm *v, const Segment *s, size_t base,
             out[2].limb[i] = in[0].limb[i] | in[1].limb[i];
         }
         return CVM_OK;
-    case CVM_POSEIDON: valid = cvm_poseidon(out,in); break;
+    case CVM_POSEIDON:
+        valid = v->cache ? cvm_cached_poseidon(v->cache,out,in) : cvm_poseidon(out,in);
+        break;
     case CVM_PEDERSEN: valid = pedersen(v,base/l.width,out,in); break;
     case CVM_EC_OP: valid = cvm_ec_op_fast(out,in,v->curve,v->bases); break;
     case CVM_KECCAK: valid = cvm_keccak(out,in); break;
