@@ -3,7 +3,6 @@
  * of a step can be worked out later from its registers. */
 #include <string.h>
 #define CVM_KEEP_ROWS
-#include "class_loop.h"
 #include "touch.h"
 
 #ifndef CVM_OWN_BLOCKS
@@ -19,6 +18,21 @@ static size_t cvm_cells_before(const Cvm *v, const Segment *s)
     return (size_t)(s->data-first->data);
 }
 #endif
+
+/* indirect_run has bounded a committed interval in one nonbuiltin
+ * segment beyond the stack. Count only the bytes not already marked. */
+static void mark_interval(const Cvm *v, CvmTouch *t, CvmAddr a, size_t n)
+{
+    unsigned char *seen = t->seen+cvm_cells_before(v,v->segments+a.seg)+a.off;
+    size_t fresh = 0, i;
+    for (i = 0; i < n; ++i) {
+        fresh += !seen[i];
+        seen[i] = 1;
+    }
+    t->count[a.seg] += fresh;
+}
+
+#include "class_loop.h"
 
 /* Both ways to keep rows share one copy of the loop: it is large. */
 static CvmError kept_rows(Cvm *v, const CvmHints *h, CvmHost *host, size_t budget,

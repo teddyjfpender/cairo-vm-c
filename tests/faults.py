@@ -352,8 +352,11 @@ FAULTS["src/class_loop.h"] = {
         ("        *rows++ = r;\n        if (!--n) return;", "        if (!--n) return;\n        *rows++ = r;"),
     "a group has a row after its last step":
         ("        if (!--n) return;", "        if (!--n) { *rows = r; return; }"),
+    "a deferred instruction keeps the AP from before a preceding append":
+        ("        if (marks) rows[n-omit] = v->r;\n#endif\n        err = cvm_execute(v,d);",
+         "        if (marks) { rows[n-omit] = v->r; --rows[n-omit].ap; }\n#endif\n        err = cvm_execute(v,d);"),
     "a row has the registers from before a system call":
-        ("                if (rows && h->hints[i].kind == CVM_SYSCALL)\n                    rows[n-omit] = v->r;\n", ""),
+        ("                if (rows && !marks && h->hints[i].kind == CVM_SYSCALL)\n                    rows[n-omit] = v->r;\n", ""),
 }
 FAULTS["src/cpu.c"] = {
     "a group has one row": ("                    if (n > 1) group_rows(v->program,trace+completed,old,n);\n", ""),

@@ -625,6 +625,40 @@ static void mixed_meter(void)
     cvm_program_free(p);
 }
 
+/* A guarded append followed by an ordinary relative jump through
+ * [ap-3]. Only the jump reads stack cell zero. Its deferred row
+ * needs the AP after the append, even at the first compacted slot. */
+static void deferred_meter(void)
+{
+    static const size_t caps[SEGMENTS] = {3,STACK,8,16*MOST,1,1};
+    static Side side[2];
+    static Input t;
+    Felt code[3];
+    CvmProgram *p;
+    CvmHints *h;
+    unsigned i;
+    memset(code,0,sizeof code);
+    code[0].limb[0] = 0x480680017fff8000UL;
+    code[1].limb[0] = 7;
+    code[2].limb[0] = 0x01137ffd7fff7fffUL;
+    p = cvm_program(code,3);
+    assert(p && p->plan[2].kind == CVM_PLAIN);
+    h = cvm_hints(p,NULL,0);
+    assert(h);
+    for (i = 0; i < 2; ++i) {
+        side[i].vm = cvm_new(p,caps,SEGMENTS,0);
+        assert(side[i].vm);
+    }
+    t.start.ap = t.start.fp = t.used = 2;
+    t.stack[0].kind = t.stack[1].kind = CVM_FELT;
+    t.stack[0].as.f.limb[0] = 1;
+    every_way(side,&t,h,3);
+    assert(!side->status && side->done == 2);
+    for (i = 0; i < 2; ++i) cvm_free(side[i].vm);
+    cvm_hints_free(h);
+    cvm_program_free(p);
+}
+
 /* Two runs of [ap] = [[fp-2]+i], ap++, for i = 0..3. A syscall
  * splits the first run. Repeating the same source range must count
  * each nonbuiltin cell once, even across that hint barrier. */
@@ -691,6 +725,7 @@ int main(void)
 {
     unsigned k;
     indirect_meter();
+    deferred_meter();
     mixed_meter();
     stack_holes();
     again();

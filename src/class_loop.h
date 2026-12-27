@@ -33,22 +33,6 @@ static void group_rows(const CvmProgram *p, CvmRegs *rows, CvmRegs r, size_t n)
     }
 }
 
-/* Can the steps from this one on run together? Most builtins need a step for each
- * cell. That is known before the call of indirect_run, which checks all of it again. */
-CVM_HOT
-static int joins(const Cvm *v, const CvmInsn *d, size_t ap, size_t fp)
-{
-    const Segment *s;
-    CvmBuiltin kind;
-    size_t i;
-    s = v->segments+1;
-    i = (d->op0_fp ? fp : ap) + (size_t)d->op0;
-    if (i >= s->used || s->data[i].kind != CVM_PTR ||
-        (size_t)s->data[i].as.p.seg >= v->count) return 0;
-    kind = v->segments[s->data[i].as.p.seg].builtin;
-    return kind == CVM_NONE || kind == CVM_RANGE128 || kind == CVM_PEDERSEN;
-}
-
 /* The plan proves that every step reads the same op0 slot and targets
  * the next offset. The non-stack segment is disjoint from every
  * stack cell. A load cannot replace an assigned stack pointer.
@@ -139,8 +123,11 @@ static size_t indirect_run(Cvm *v, const Plan *plan, size_t budget,
         /* The run reads one pointer and a contiguous, bounded interval
          * outside the stack. Never count an uncommitted suffix. */
         marks[pointer] = 1;
-        if (!t->builtin) for (j = 0; j < i; ++j, ++a.off)
-            cvm_touch_cell(v,touch,a);
+#ifdef CVM_KEEP_ROWS
+        if (!t->builtin) mark_interval(v,touch,a,i);
+#else
+        (void)touch;
+#endif
     }
     v->r.pc.off += i;
     v->r.ap = ap;
@@ -259,13 +246,19 @@ static CvmError run_class(Cvm *v, const CvmHints *h, CvmHost *host,
             continue;
         }
         if (pc == halt) break;
-        if (rows) rows[n-omit] = v->r;
+        /* Only tracing always needs a row. In metered runs, defer the
+         * copy until a step may actually use it. Guarded steps normally
+         * mark the cells directly from their entry AP and FP. */
+        if (rows && !marks) rows[n-omit] = v->r;
         z = p->plan+pc;
         d = &z->insn;
         op = h->ops[pc];
         if (op >= OP_HINT) {
             /* cvm_hints tags a PC only for a nonempty hint interval.
              * Keep the last successful hint separate from fallback. */
+#ifdef CVM_KEEP_ROWS
+            if (marks && op == OP_FUSED) rows[n-omit] = v->r;
+#endif
             i = h->bounds[pc];
             end = h->bounds[pc+1];
             if (op == OP_FUSED && !v->module &&
@@ -290,7 +283,7 @@ static CvmError run_class(Cvm *v, const CvmHints *h, CvmHost *host,
                     halt = stop->seg ? (size_t)-1 : stop->off;
 #ifdef CVM_KEEP_ROWS
                 /* It may also set AP and FP, before the instruction runs. */
-                if (rows && h->hints[i].kind == CVM_SYSCALL)
+                if (rows && !marks && h->hints[i].kind == CVM_SYSCALL)
                     rows[n-omit] = v->r;
 #endif
                 if (v->r.pc.seg || v->r.pc.off != pc || v->assigned_only) {
@@ -306,6 +299,9 @@ static CvmError run_class(Cvm *v, const CvmHints *h, CvmHost *host,
         }
         if (v->module) {
             if (!z->valid) { err = CVM_INSTRUCTION; break; }
+#ifdef CVM_KEEP_ROWS
+            if (marks) rows[n-omit] = v->r;
+#endif
             i = v->module->dispatch(v,budget-n,stop,h);
             if (i) {
 #ifdef CVM_KEEP_ROWS
@@ -409,7 +405,7 @@ static CvmError run_class(Cvm *v, const CvmHints *h, CvmHost *host,
             if (op < CVM_CALL || op > CVM_EQUATION || ap >= limit || pc == halt)
                 continue;
             ++n;
-            if (rows) rows[n-omit] = v->r;
+            if (rows && !marks) rows[n-omit] = v->r;
             z = p->plan+pc;
             d = &z->insn;
         }
@@ -487,7 +483,7 @@ static CvmError run_class(Cvm *v, const CvmHints *h, CvmHost *host,
             }
             break;
         case CVM_INDIRECT:
-            if (z->argument && joins(v,d,ap,fp)) {
+            if (z->argument) {
                 i = indirect_run(v,z,budget-n,stop,h,rows ? rows+(n-omit) : NULL,marks,touch);
                 if (i) {
                     if (marks) omit += i;
@@ -514,15 +510,16 @@ static CvmError run_class(Cvm *v, const CvmHints *h, CvmHost *host,
         case CVM_EQUATION:
         case CVM_APPEND:
 equation:
+            ap = v->r.ap;
+            fp = v->r.fp;
             if (cvm_equation_with(v,d,&divisors)) {
                 if (marks) {
                     /* Use the entry AP even if this step filled its
                      * missing operand there before advancing it. */
-                    const CvmRegs *r = rows+(n-omit);
-                    marks[(d->op0_fp ? r->fp : r->ap)+(size_t)d->op0] = 1;
-                    marks[(d->dst_fp ? r->fp : r->ap)+(size_t)d->dst] = 1;
+                    marks[(d->op0_fp ? fp : ap)+(size_t)d->op0] = 1;
+                    marks[(d->dst_fp ? fp : ap)+(size_t)d->dst] = 1;
                     if (d->source != 1)
-                        marks[(d->source == 2 ? r->fp : r->ap)+(size_t)d->op1] = 1;
+                        marks[(d->source == 2 ? fp : ap)+(size_t)d->op1] = 1;
                     ++omit;
                 }
                 continue;
@@ -533,6 +530,7 @@ equation:
 #if defined(CVM_BLAKE_WIDTH) && CVM_BLAKE_WIDTH >= 8
 #ifdef CVM_KEEP_ROWS
             else if (d->ext == 1 || d->ext == 2) {
+                if (marks) rows[n-omit] = v->r;
 #else
             else if (!rows && (d->ext == 1 || d->ext == 2)) {
 #endif
@@ -549,6 +547,9 @@ equation:
 #endif
         }
         if (err) break;
+#ifdef CVM_KEEP_ROWS
+        if (marks) rows[n-omit] = v->r;
+#endif
         err = cvm_execute(v,d);
         if (err) break;
     }
