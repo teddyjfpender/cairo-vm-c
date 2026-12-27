@@ -76,12 +76,17 @@ jobs:
           CFLAGS: -g -fno-omit-frame-pointer -fsanitize=address,undefined -fno-sanitize-recover=all
           RUSTFLAGS: -C linker=clang -C link-arg=-fsanitize=address,undefined
         run: cargo test --locked --tests --target "$TARGET"
+      # Rust's own library is compiled again, or its locks would be invisible.
       - name: Data races in shared classes, and that one would be noticed
         env:
           CFLAGS: -g -fsanitize=thread
-          RUSTFLAGS: -C linker=clang -C link-arg=-fsanitize=thread
+          RUSTFLAGS: -Zsanitizer=thread
+          NIGHTLY: nightly-2026-11-19
         run: |
-          race() { cargo test --locked --test safe --target "$TARGET" -- at_once any_order; }
+          rustup toolchain install "$NIGHTLY" --profile minimal -c rust-src
+          race() {
+            cargo "+$NIGHTLY" test --locked -Zbuild-std --target "$TARGET" --test safe -- threads any_order
+          }
           race
           sed -i 's/^    w->busy = 1;$/&\n    *(volatile size_t *)\&r->code.image->count = r->code.image->count;/' \
             ../../src/call.c

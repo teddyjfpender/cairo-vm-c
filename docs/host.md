@@ -2,7 +2,7 @@
 
 [include/engine.h](../include/engine.h) runs one Starknet entry point and everything it calls. It decodes syscalls, charges gas, keeps the call stack
 and undoes failed calls. Your program, the *host*, answers typed questions about its state and gets one receipt. Start with
-[examples/echo.c](../examples/echo.c), which `make example` runs. To run whole transactions, go on with [executor.md](executor.md). [Rust](../bindings/rust/README.md) sees the same interface.
+[examples/echo.c](../examples/echo.c), which `make example` runs. To run whole transactions, go on with [executor.md](executor.md). [Rust](../bindings/rust/README.md) has a safe interface with the same names.
 
 ## Concepts
 
