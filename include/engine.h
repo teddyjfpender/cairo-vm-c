@@ -63,6 +63,13 @@ void cvm_engine_destroy(CvmEngine *engine);
  * when present. The output may alias either input. Null pointers or
  * noncanonical inputs return 0 without writing. Variable time. */
 int cvm_engine_pedersen(const CvmEngine *engine, Felt *out, const Felt in[2]);
+/* Public permutations used by transaction hashes and selectors. Inputs are
+ * three canonical field elements for Poseidon, or 25 complete 64-bit lanes
+ * in x+5*y order for Keccak-f[1600]. Pass valid arrays. Poseidon accepts
+ * in-place calls and returns zero without writing on a noncanonical input.
+ * Both are variable time and intended for public data. */
+int cvm_poseidon(Felt out[3], const Felt in[3]);
+void cvm_keccak_f(unsigned long lanes[25]);
 /* What cvm_class_compile did not accept. The texts are constants. */
 typedef struct {
     const char *what;           /* "code", "entry" or "hint", else NULL */

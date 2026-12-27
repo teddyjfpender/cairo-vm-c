@@ -22,9 +22,11 @@ dictionaries instead of a list of points. Each call gets 32 new bytes of
 `RAND_bytes`: a contract author who could predict them could choose who
 fails. Without random bytes the attempt is `BF_LOCAL`.
 
-[permute.c](permute.c) has Keccak-f[1600] and the Poseidon permutation, for
-selectors and transaction hashes. `poseidon_keys.py` generates the round
-constants from their definition and `make check` compares them.
+[permute.c](permute.c) calls the VM's Keccak-f[1600] and Poseidon
+functions from `engine.h` for selectors and transaction hashes.
+[test_crypto.c](test_crypto.c) retains independent scalar implementations.
+`make check` compares all output lanes on 1,024 inputs and regenerates the
+reference Poseidon constants with `poseidon_keys.py`.
 
 One- and two-block Keccak expectations were computed independently with
 Nettle's SHA3 permutation. Point fixtures and expected failures are adapted
