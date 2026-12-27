@@ -1,0 +1,201 @@
+#include "blockifier.h"
+#include <assert.h>
+#include <string.h>
+
+static const Felt zero = {{0, 0, 0, 0}}, one = {{1, 0, 0, 0}};
+static const Felt two = {{2, 0, 0, 0}}, three = {{3, 0, 0, 0}};
+
+static void resources(void)
+{
+    static const Felt code[] = {{{1, 0, 0, 0}}, {{1UL << 63, 0, 0, 0}}};
+    static const size_t segments[] = {1, 1};
+    CvmEntry e;
+    BfVmUsage h, m;
+    assert(bf_cairo0_resources(10, 3, 2, &h));
+    assert(h.steps == 8 * 19 && h.builtins[CVM_PEDERSEN] == 19);
+    assert(!bf_cairo0_resources(ULONG_MAX / 8, 0, 0, &h));
+    assert(!bf_cairo0_resources(1, ULONG_MAX, 1, &h));
+    assert(bf_casm_resources(code, 2, NULL, 0, NULL, 0, &h, &m));
+    /* Three empty groups, one small and one large felt, five final hashes. */
+    assert(h.steps == 121 + 3 * 167 + 260 + 390);
+    assert(h.blake == 4 && h.builtins[CVM_RANGE128] == 13);
+    assert(m.steps == 1272 + 283 && m.builtins[CVM_POSEIDON] == 8);
+    memset(&e, 0, sizeof(e));
+    e.kind = CVM_EXTERNAL;
+    e.count = 2;
+    assert(bf_casm_resources(code, 2, &e, 1, segments, 2, &h, &m));
+    assert(h.steps == 2282 && h.blake == 10 && h.builtins[CVM_RANGE128] == 34);
+    assert(m.steps == 2282 + 490 && m.builtins[CVM_POSEIDON] == 14);
+    assert(!bf_casm_resources(code, 2, &e, 1, segments, 1, &h, &m));
+    assert(!bf_casm_resources(code, 1, &e, 1, segments, 2, &h, &m));
+    assert(!bf_casm_resources(code, 1, &e, 1, NULL, 1, &h, &m));
+    e.kind = 0;
+    assert(!bf_casm_resources(code, 1, &e, 1, NULL, 0, &h, &m));
+}
+
+static int resolve(void *ctx, const Felt *key, BfClass *image)
+{
+    int *n = ctx;
+    ++*n;
+    if (key->limb[0] == 0) return 0;
+    image->hash_resources.steps = 7;
+    if (key->limb[0] == 3) {
+        image->compiled_hash = one;
+        image->compiled_hash_v2 = two;
+        image->migrate = 1;
+        image->migration_resources.steps = 11;
+    }
+    return 1;
+}
+
+static void marginal(void)
+{
+    BfBouncerConfig config;
+    BfBouncer *b;
+    BfBouncerWeights w;
+    BfState *s = bf_state_create(NULL, NULL);
+    BfReceipt r;
+    BfVisited keys[3];
+    BfCall calls[2];
+    BfEvent events[2];
+    int n = 0;
+    bf_bouncer_defaults(&config);
+    config.capacity.state_diff_size = 7;
+    config.capacity.receipt_l2_gas = 100;
+    b = bf_bouncer_create(&config);
+    assert(s && b);
+    memset(&r, 0, sizeof(r));
+    memset(calls, 0, sizeof(calls));
+    memset(events, 0, sizeof(events));
+    r.usage.kind = BF_FEE_INVOKE;
+    r.usage.messages = 1;
+    r.usage.payload_words = 2;
+    r.bill.gas.l2 = 50;
+    calls[0].phase = BF_EXECUTE;
+    calls[1].phase = BF_TRANSFER;
+    calls[0].class_hash = calls[1].class_hash = one;
+    r.calls = calls;
+    r.ncalls = 2;
+    events[1].call = 1;
+    r.events = events;
+    r.nevents = 2;
+    keys[0].address = keys[1].address = keys[2].address = three;
+    keys[0].key = keys[1].key = one;
+    keys[2].key = two;
+    r.visited = keys;
+    r.nvisited = 3;
+    assert(bf_state_begin(s) && bf_bouncer_begin(b));
+    assert(!bf_bouncer_begin(b));
+    assert(bf_state_set(s, BF_STORAGE, &three, &one, &one));
+    assert(bf_state_set(s, BF_CLASS_HASH, &three, NULL, &one));
+    assert(bf_state_set(s, BF_NONCE, &three, NULL, &one));
+    assert(bf_bouncer_try(b, s, 1, &r, 0, resolve, &n) == BF_INCLUDED);
+    assert(n == 1);
+    w = bf_bouncer_weights(b);
+    /* Per tx OS and class hash plus two visits and one modified key. */
+    assert(w.sierra_gas == 507201 + 700 + 3 * (38400 + 24 * 4050));
+    assert(w.proving_gas == 587813 + 700 + 3 * (38400 + 24 * 2500));
+    assert(w.n_events == 1 && w.message_segment_length == 5);
+    assert(w.l1_gas == 5 * 512 + 20000 + 4 * 375 + 4 * 256);
+    assert(w.state_diff_size == 5 && w.n_txs == 1 && w.receipt_l2_gas == 50);
+    assert(bf_bouncer_rollback(b));
+    assert(!bf_bouncer_weights(b).sierra_gas);
+    assert(bf_bouncer_try(b, s, 1, &r, 0, resolve, &n) == BF_INCLUDED);
+    assert(bf_bouncer_weights(b).sierra_gas == w.sierra_gas);
+    assert(bf_state_commit(s) && bf_state_begin(s));
+    /* Cancellation across transactions remains charged to the block.
+     * The formerly read-only cell gets its first update traversal. */
+    assert(bf_state_set(s, BF_STORAGE, &three, &one, &zero));
+    assert(bf_state_set(s, BF_STORAGE, &three, &two, &two));
+    r.bill.gas.l2 = 51;
+    assert(bf_bouncer_try(b, s, 1, &r, 0, resolve, &n) == BF_FULL);
+    assert(bf_bouncer_weights(b).state_diff_size == 5);
+    r.bill.gas.l2 = 50;
+    assert(bf_bouncer_try(b, s, 1, &r, 0, resolve, &n) == BF_INCLUDED);
+    assert(bf_bouncer_weights(b).sierra_gas == w.sierra_gas + 507201 + 135600);
+    assert(bf_bouncer_weights(b).state_diff_size == 7);
+    assert(bf_state_set(s, BF_STORAGE, &one, &one, &one));
+    /* Eight words would never fit, even in an otherwise empty block. */
+    assert(bf_bouncer_try(b, s, 1, &r, 0, resolve, &n) == BF_REJECTED);
+    assert(bf_bouncer_weights(b).n_txs == 2);
+    bf_state_destroy(s);
+    bf_bouncer_destroy(b);
+}
+
+static void migration(void)
+{
+    BfBouncerConfig c;
+    BfBouncer *b;
+    BfState *s = bf_state_create(NULL, NULL);
+    BfReceipt r;
+    BfCall call;
+    int n = 0;
+    Felt f;
+    bf_bouncer_defaults(&c);
+    b = bf_bouncer_create(&c);
+    assert(b && s && bf_state_begin(s));
+    memset(&r, 0, sizeof(r));
+    memset(&call, 0, sizeof(call));
+    r.calls = &call;
+    r.ncalls = 1;
+    assert(bf_bouncer_try(b, s, 1, &r, 0, resolve, &n) == BF_LOCAL);
+    call.class_hash = three;
+    assert(bf_bouncer_begin(b));
+    assert(bf_bouncer_try(b, s, 1, &r, 0, resolve, &n) == BF_INCLUDED);
+    assert(bf_bouncer_weights(b).state_diff_size == 2);
+    assert(bf_bouncer_weights(b).sierra_gas == 507201 + 1800);
+    assert(bf_bouncer_commit(b) && bf_state_commit(s));
+    /* A mismatch must undo even the earlier alias writes. */
+    assert(!bf_bouncer_finalize(b, s));
+    assert(bf_state_get(s, BF_STORAGE, &two, &zero, &f) && !f.limb[0]);
+    assert(bf_state_set(s, BF_COMPILED_HASH, &three, NULL, &one));
+    assert(bf_bouncer_finalize(b, s));
+    assert(bf_state_get(s, BF_STORAGE, &two, &zero, &f) && f.limb[0] == 128);
+    assert(bf_state_get(s, BF_COMPILED_HASH, &three, NULL, &f) && f.limb[0] == 2);
+    assert(!bf_bouncer_begin(b) && !bf_bouncer_finalize(b, s));
+    bf_state_destroy(s);
+    bf_bouncer_destroy(b);
+}
+
+static void boundaries(void)
+{
+    BfBouncerConfig c;
+    BfBouncer *b;
+    BfState *s = bf_state_create(NULL, NULL);
+    BfReceipt r;
+    BfBouncerWeights w;
+    memset(&r, 0, sizeof(r));
+    bf_bouncer_defaults(&c);
+    c.instances[CVM_RANGE96] = 0;
+    assert(!bf_bouncer_create(&c));
+    bf_bouncer_defaults(&c);
+    c.capacity.n_txs = 1;
+    c.capacity.l1_gas = 7 * 512 + 5000 + 5 * 375 + 5 * 256;
+    b = bf_bouncer_create(&c);
+    assert(b && s && bf_state_begin(s));
+    r.usage.kind = BF_FEE_L1_HANDLER;
+    r.usage.calldata = 3;
+    assert(bf_bouncer_try(b, s, 1, &r, 0, NULL, NULL) == BF_REJECTED);
+    r.usage.calldata = 2;
+    r.usage.sierra = ULONG_MAX;
+    assert(bf_bouncer_try(b, s, 1, &r, 0, NULL, NULL) == BF_LOCAL);
+    r.usage.sierra = 0;
+    r.primitives.blake = 1000;
+    /* Negative step contribution saturates at zero. */
+    assert(bf_bouncer_try(b, s, 1, &r, 0, NULL, NULL) == BF_INCLUDED);
+    w = bf_bouncer_weights(b);
+    assert(w.proving_gas == 1000 * 2777 + 19 * 75 + 13 * 2500);
+    assert(w.l1_gas == c.capacity.l1_gas && w.message_segment_length == 7);
+    assert(bf_bouncer_try(b, s, 1, &r, 0, NULL, NULL) == BF_FULL);
+    bf_state_destroy(s);
+    bf_bouncer_destroy(b);
+}
+
+int main(void)
+{
+    resources();
+    marginal();
+    migration();
+    boundaries();
+    return 0;
+}
