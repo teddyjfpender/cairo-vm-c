@@ -525,12 +525,46 @@ void cvm_blake_blocks(CvmBlakeBlocks *blocks, int active)
 #endif
 
 #if LANES == 16
-#define STREAM_MIN 6
+/* Finish a short set of streams. Keep the live messages in a dense
+ * prefix by moving a surviving last entry over each finished one.
+ * Visit high indices first so a moved stream cannot finish twice. */
+static void finish_streams(Felt *out, Stream *lane, size_t *owner,
+                           unsigned sums[][8], int active)
+{
+    unsigned words[4][16], counts[4], ends[4];
+    int i, last;
+
+    while (active >= 2) {
+        for (i = 0; i < active; ++i) {
+            ends[i] = block(lane+i,words[i]) ? ~0U : 0;
+            counts[i] = lane[i].count;
+        }
+        compress_four(sums,words,counts,ends,active);
+        for (i = active-1; i >= 0; --i) if (ends[i]) {
+            digest(out+owner[i],sums[i]);
+            --active;
+            if (i != active) {
+                owner[i] = owner[active];
+                memcpy(lane+i,lane+active,sizeof *lane);
+                memcpy(sums[i],sums[active],sizeof sums[i]);
+            }
+        }
+    }
+    if (active) {
+        do {
+            last = block(lane,words[0]);
+            cvm_blake_compress(sums[0],sums[0],words[0],lane[0].count,last);
+        } while (!last);
+        digest(out+owner[0],sums[0]);
+    }
+}
+#define STREAM_MIN 5
 #else
 #define STREAM_MIN CVM_BLAKE_MIN
 #endif
-/* Refill a lane as soon as its message ends. Finish the last few messages
- * alone when too few lanes remain to pay for a full batch. */
+
+/* Refill a lane as soon as its message ends. Switch to shorter groups
+ * or scalar compression once too few messages remain for a full batch. */
 static size_t streams(Felt *out, const CvmMessage *in, size_t n)
 {
     const Lanes none = {0};
@@ -538,7 +572,10 @@ static size_t streams(Felt *out, const CvmMessage *in, size_t n)
     Stream lane[LANES];
     Lanes fresh;
     size_t owner[LANES], next;
-    unsigned words[LANES][16], counts[LANES], ends[LANES], sums[LANES][8], h[8], m[16];
+    unsigned words[LANES][16], counts[LANES], ends[LANES], sums[LANES][8], h[8];
+#if LANES != 16
+    unsigned m[16];
+#endif
     int i, last, active;
 
     active = n < LANES ? (int)n : LANES;
@@ -546,6 +583,13 @@ static size_t streams(Felt *out, const CvmMessage *in, size_t n)
         owner[i] = (size_t)i;
         open_stream(lane+i,in[i].data,in[i].count);
     }
+#if LANES == 16
+    if (active < STREAM_MIN) {
+        for (i = 0; i < active; ++i) begin(sums[i]);
+        finish_streams(out,lane,owner,sums,active);
+        return n;
+    }
+#endif
     next = (size_t)active;
     /* owner == n is an idle lane. Its ignored input remains initialized
      * even when fewer than LANES messages were supplied. */
@@ -585,6 +629,21 @@ static size_t streams(Felt *out, const CvmMessage *in, size_t n)
             ++next;
         }
     } while (active >= STREAM_MIN);
+#if LANES == 16
+    /* Unfinished entries can be anywhere in the last full group.
+     * A just-refilled lane starts with the initial chaining state. */
+    active = 0;
+    for (i = 0; i < LANES; ++i) if (owner[i] < n) {
+        if (active != i) {
+            owner[active] = owner[i];
+            memcpy(lane+active,lane+i,sizeof *lane);
+            memcpy(sums[active],sums[i],sizeof sums[i]);
+        }
+        if (ends[i]) begin(sums[active]);
+        ++active;
+    }
+    finish_streams(out,lane,owner,sums,active);
+#else
     for (i = 0; i < LANES; ++i) if (owner[i] < n) {
         /* A lane refilled in the final pass has not started. */
         memcpy(h,sums[i],sizeof h);
@@ -595,6 +654,7 @@ static size_t streams(Felt *out, const CvmMessage *in, size_t n)
         } while (!last);
         digest(out+owner[i],h);
     }
+#endif
     return n;
 }
 #endif
@@ -620,7 +680,7 @@ void cvm_blake_many(Felt *out, const CvmMessage *in, size_t n)
 
     i = 0;
 #ifdef CVM_USE_SIMD
-    if (n >= STREAM_MIN) i = streams(out,in,n);
+    if (n >= CVM_BLAKE_MIN) i = streams(out,in,n);
 #endif
     for (; i < n; ++i) cvm_blake_felts(out+i,in[i].data,in[i].count);
 }
