@@ -18,6 +18,14 @@ static size_t extent(Input *in)
     return n < 248 ? n : ((size_t)-1 >> (n-248));
 }
 
+/* Seldom anything but the usual. An input that is used up gives zeros. They
+ * must mean the usual here, as a limit of zero is the default, and tables of
+ * that size take most of the time. */
+static size_t limit(Input *in, size_t usual)
+{
+    return byte(in) % 16 == 15 ? extent(in) : usual;
+}
+
 static Felt raw(Input *in)
 {
     Felt x;
@@ -148,22 +156,21 @@ static void class_from_bytes(Input *in)
         return;
     }
     memset(&l,0,sizeof l);
-    l.segments = byte(in) & 15 ? 24 : extent(in);
-    l.stack = byte(in) & 15 ? 512 : extent(in);
-    l.cells = byte(in) & 15 ? 64 : extent(in);
-    l.builtin_cells = byte(in) & 15 ? 64 : extent(in);
-    l.steps = byte(in) & 15 ? 256 : extent(in);
-    /* Zero would mean the default, and each input would wait for big tables. */
-    l.accesses = byte(in) & 15 ? 1+below(in,3) : extent(in);
-    l.events = 1+below(in,3);
-    l.messages = byte(in) & 15 ? 1+below(in,3) : extent(in);
-    l.points = byte(in) & 15 ? 1+below(in,3) : extent(in);
-    l.calls = byte(in) & 15 ? 4 : extent(in);
-    l.words = byte(in) & 15 ? 256 : extent(in);
-    l.cache_pairs = byte(in) & 7 ? 8 : extent(in);
-    l.dict_keys = byte(in) & 15 ? 8 : extent(in);
-    l.dict_accesses = byte(in) & 15 ? 16 : extent(in);
-    l.gates = byte(in) & 7 ? 4 : extent(in);
+    l.segments = limit(in,24);
+    l.stack = limit(in,512);
+    l.cells = limit(in,64);
+    l.builtin_cells = limit(in,64);
+    l.steps = limit(in,256);
+    l.accesses = limit(in,1+below(in,3));
+    l.events = limit(in,1+below(in,3));
+    l.messages = limit(in,2);
+    l.points = limit(in,2);
+    l.calls = limit(in,4);
+    l.words = limit(in,256);
+    l.cache_pairs = limit(in,8);
+    l.dict_keys = limit(in,8);
+    l.dict_accesses = limit(in,16);
+    l.gates = limit(in,4);
     for (i = 0; i < 16; ++i) args[i] = byte(in) & 31 ? value(in) : raw(in);
     rules = any_rules(in,prices);
     answer.value = raw(in);
