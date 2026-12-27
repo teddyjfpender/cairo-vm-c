@@ -1,5 +1,7 @@
 // Integration check for a Rust consumer passing native starknet_api values.
 // The same transaction and block constructors drive the Rust oracle.
+#[path = "bridge/full.rs"]
+mod full;
 #[path = "bridge/check.rs"]
 mod check;
 #[allow(dead_code)]

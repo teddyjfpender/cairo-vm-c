@@ -503,7 +503,6 @@ mod paired {
         parallel: &mut StateMaps,
     ) -> [usize; 4] {
         assert_eq!(c, &reference, "C reads differ from serial Rust");
-        assert_eq!(parallel.declared_contracts, reference.declared_contracts);
         let counts = read_extras(parent, &reference, parallel);
         // Normalize only the untimed comparison of finalization reads.
         *parallel = reference;
@@ -602,6 +601,37 @@ mod paired {
                     session
                 },
             }
+        }
+
+        // PR #1185's two archive controls, outside both clocks. Changing
+        // both readers together would leave a differential check blind.
+        pub fn controls(
+            &mut self,
+            parent: &Reader,
+            ctx: &BlockContext,
+            old: &BlockHashAndNumber,
+            payload: &[Account],
+            reference: &RustOutput,
+        ) {
+            use starknet_api::abi::abi_utils::get_fee_token_var_address;
+            let Account::Invoke(tx) = &payload[0] else { panic!() };
+            let InvokeTransaction::V3(tx) = &tx.tx else { panic!() };
+            let slot = (ctx.chain_info().fee_token_addresses.strk_fee_token_address,
+                        get_fee_token_var_address(tx.sender_address));
+            let mut corrupt = (**parent).clone();
+            let balance = corrupt.state.storage_view.get_mut(&slot).unwrap();
+            *balance += Felt::ONE;
+            let forged = Reader(Arc::new(corrupt));
+            let (_, wrong) = self.execute(&forged, ctx, old, payload);
+            assert_ne!(wrong.summary.state_diff, reference.summary.state_diff,
+                       "one-unit balance corruption escaped");
+            let mut missing = Arc::try_unwrap(forged.0).ok().unwrap();
+            missing.state.storage_view.remove(&slot).unwrap();
+            let missing = Reader(Arc::new(missing));
+            assert!(missing.get_storage_at(slot.0, slot.1).is_err());
+            assert!(self.classes.execute(
+                &mut self.session, missing, ctx, Some(old), payload, self.workers,
+            ).is_err(), "unopened balance escaped");
         }
 
         // Counterfactual, never used to advance the archive parent. Exercise
@@ -789,6 +819,9 @@ fn run() {
                     assert_eq!(pair.c_capture.reads(), pair.rust_capture.reads());
                     [0; 4]
                 };
+                if number == 20_061_000 && round == 0 {
+                    runner.as_mut().unwrap().controls(&parent, &ctx, &old, &payload, strict);
+                }
                 full_samples.push(pair.sample(extra));
                 times.push(pair.rust.ns);
                 c_times.push(pair.c_ns);

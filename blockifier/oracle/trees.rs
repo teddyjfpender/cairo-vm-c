@@ -587,6 +587,7 @@ pub fn run(folder: &str, count: u64, seed: u64, mut context: BlockContext) {
         starknet::block(context.block_info(), chain, STRK.into(), 0x500_u64.into()).unwrap();
     let config = bf::Config::default();
     let mut session = bf::Session::new(&engine).unwrap();
+    session.full_receipts(true);
     let mut ours = |payload: &[Account]| {
         starknet::execute_verified_report(
             &mut session,
@@ -606,6 +607,16 @@ pub fn run(folder: &str, count: u64, seed: u64, mut context: BlockContext) {
         let end = match (ours(&payload), theirs) {
             (Ok(valid), Ok((receipts, summary))) => {
                 let reverted = valid.candidate.receipts[0].reverted;
+                // The compact differential below still runs for the entire
+                // corpus, including unsupported failures and fee postchecks.
+                if matches!(case.name.as_str(),
+                    "storage" | "events" | "messages" | "undone" | "undone_below" |
+                    "library" | "deploy" | "classes" | "block_hash" | "keccak_long" |
+                    "mixed" | "mixed_undone" | "old" | "old_sender" | "panic")
+                {
+                    let (_, infos) = super::full::records(&valid.candidate, &context);
+                    assert_eq!(infos, receipts, "full records for {}", case.name);
+                }
                 check::report(&valid, &receipts, summary);
                 if reverted {
                     "reverted"

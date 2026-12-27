@@ -3,6 +3,7 @@ import unittest
 
 import acceptance
 from paired import observable
+from full_receipts import summarize, validate
 
 
 class Evidence(unittest.TestCase):
@@ -36,6 +37,7 @@ class Evidence(unittest.TestCase):
             ("root", "0"), ("first", 20061001), ("REVERTED", 94), ("events", 0),
             ("chained_os", False), ("workers", 1), ("rust_workers", 1),
             ("capture_verification_only", True), ("captures", 100),
+            ("full_receipts", []), ("capture_summary", {}),
             ("candidate_ns", [1, 1]), ("rust_ns", [False]), ("rust_ns", [0]),
         ):
             with self.subTest(field=field):
@@ -44,6 +46,36 @@ class Evidence(unittest.TestCase):
         del self.row["additional_rust_reads"]
         with self.assertRaises(ValueError):
             acceptance.check_window(self.row, True, 4)
+
+
+class FullReceipts(unittest.TestCase):
+    def setUp(self):
+        arm = dict(execution_witness_ns=40, retain_ns=30, encode_ns=20, total_ns=90, bytes=410)
+        self.row = dict(c=arm, rust={**arm, "execution_witness_ns": 130, "total_ns": 180},
+                        transactions=4, paid_reverts=1, rust_first=True,
+                        additional_rust_capture_reads=[0] * 4)
+
+    def test_totals_and_parallel_extras(self):
+        validate(self.row, 4, 1, True)
+        trial = [self.row, self.row]
+        result = summarize([trial, trial])
+        self.assertEqual(result["full_speedup"], 2)
+        self.assertEqual(result["rust"]["total_ns"], [360, 360])
+        audited = dict(self.row, additional_rust_capture_reads=[1, 0, 0, 0])
+        validate(audited, 4, 1, True, audit=True)
+        self.assertNotIn("full_speedup", summarize([trial, [audited]]))
+        with self.assertRaises(ValueError):
+            validate(audited, 4, 1, True)
+
+    def test_missing_work(self):
+        for field, value in (("transactions", 3), ("paid_reverts", 0), ("rust_first", False),
+                             ("additional_rust_capture_reads", [False] * 4)):
+            with self.assertRaises(ValueError):
+                validate({**self.row, field: value}, 4, 1, True)
+        for k, v in (("total_ns", 80), ("bytes", 401), ("retain_ns", 0),
+                     ("execution_witness_ns", True), ("encode_ns", -1)):
+            with self.assertRaises(ValueError):
+                validate(dict(self.row, c={**self.row["c"], k: v}), 4, 1, True)
 
 
 if __name__ == "__main__":

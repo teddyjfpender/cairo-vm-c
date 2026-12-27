@@ -81,6 +81,9 @@ pub mod signed {
     include!("../../main.rs");
     use super::{measure, paired, Anchor};
     use crate::node::Registry;
+    use blockifier::state::{errors::StateError, state_api::StateResult};
+    use starknet_api::core::CompiledClassHash;
+    use std::sync::Arc;
     use blockifier_c as bf;
     use starknet_api::{
         block::{BlockHash, BlockHashAndNumber},
@@ -90,6 +93,37 @@ pub mod signed {
     };
     use starknet_crypto::{get_public_key, rfc6979_generate_k, sign};
     include!("payment.rs");
+
+    // Classes here were just hashed and bound by insert_verified. Match
+    // the archive reader's O(1) V2 lookup during bouncer migration checks.
+    // DictStateReader's default would hash the entire CASM again in Rust.
+    #[derive(Clone)]
+    struct Fixture(Arc<DictStateReader>);
+
+    impl StateReader for Fixture {
+        fn get_storage_at(&self, a: ContractAddress, k: StorageKey) -> StateResult<Felt> {
+            self.0.get_storage_at(a, k)
+        }
+        fn get_nonce_at(&self, a: ContractAddress) -> StateResult<Nonce> {
+            self.0.get_nonce_at(a)
+        }
+        fn get_class_hash_at(&self, a: ContractAddress) -> StateResult<ClassHash> {
+            self.0.get_class_hash_at(a)
+        }
+        fn get_compiled_class(&self, h: ClassHash) -> StateResult<RunnableCompiledClass> {
+            self.0.get_compiled_class(h)
+        }
+        fn get_compiled_class_hash(&self, h: ClassHash) -> StateResult<CompiledClassHash> {
+            self.0.get_compiled_class_hash(h)
+        }
+        fn get_compiled_class_hash_v2(
+            &self,
+            h: ClassHash,
+            _: &RunnableCompiledClass,
+        ) -> StateResult<CompiledClassHash> {
+            self.0.compiled_hashes.get(&h).copied().ok_or(StateError::UndeclaredClassHash(h))
+        }
+    }
 
     pub fn run(args: &[String]) {
         assert!(args.len() == 5 || (args.len() == 6 && args[5] == "--chained-os"));
@@ -115,6 +149,7 @@ pub mod signed {
         let key = Felt::from(0x123456789abcdefu64);
         let slot = StorageKey::try_from(selector_from_name("public_key").0).unwrap();
         parent.storage_view.insert((SENDER.into(), slot), get_public_key(&key));
+        let parent = Fixture(Arc::new(parent));
         let mut ctx = context(ChainId::Mainnet);
         ctx.bouncer_config = BouncerConfig::default();
         let payload: Vec<_> = (0..count)
