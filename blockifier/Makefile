@@ -63,6 +63,7 @@ check: all $(TESTS)
 	$(PYTHON) check_public.py
 	$(PYTHON) oracle/test_acceptance.py
 	$(PYTHON) oracle/test_mixed.py
+	$(PYTHON) oracle/test_four.py
 	$(PYTHON) legacy/test_messages.py
 	$(PYTHON) poseidon_keys.py --check
 	@set -e; for t in $(TESTS); do echo "$$t"; ./$$t; done
