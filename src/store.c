@@ -192,17 +192,27 @@ CvmValue cvm_read(const Cvm *v, CvmAddr a)
     return s ? *existing(v,s,a) : empty;
 }
 
-int cvm_equal(const CvmValue *x, const CvmValue *y)
+static int same_felt(const CvmValue *x, const CvmValue *y)
 {
-    if (x->kind != y->kind) return 0;
-    if (x->kind == CVM_PTR) return SAME(x->as.p, y->as.p);
-    if (x->kind == CVM_EMPTY) return 1;
     return !((x->as.f.limb[0] ^ y->as.f.limb[0]) |
              (x->as.f.limb[1] ^ y->as.f.limb[1]) |
              (x->as.f.limb[2] ^ y->as.f.limb[2]) |
              (x->as.f.limb[3] ^ y->as.f.limb[3]));
 }
 
+int cvm_equal(const CvmValue *x, const CvmValue *y)
+{
+    if (x->kind != y->kind) return 0;
+    if (x->kind == CVM_PTR) return SAME(x->as.p, y->as.p);
+    if (x->kind == CVM_EMPTY) return 1;
+    return same_felt(x,y);
+}
+
+/* The check-only and writing callers have a constant fresh parameter.
+ * Specializing here keeps the reservation and address live to commit. */
+#ifdef __GNUC__
+__attribute__((always_inline)) __inline__
+#endif
 static CvmError check(const Cvm *v, CvmAddr a, const CvmValue *x, Segment **fresh)
 {
     const CvmValue *prev;
@@ -212,10 +222,17 @@ static CvmError check(const Cvm *v, CvmAddr a, const CvmValue *x, Segment **fres
     prev = existing(v,s,a);
     if (v->assigned_only && !prev->kind) return CVM_MISSING;
     if (a.off >= s->cap) return CVM_LIMIT;
-    if (x->kind != CVM_PTR && (x->kind != CVM_FELT || !felt_valid(&x->as.f)))
+    /* A nonnegative integer below 2^251 is already canonical. */
+    if (x->kind != CVM_PTR && (x->kind != CVM_FELT ||
+        ((x->as.f.limb[3] >> 59) && !felt_valid(&x->as.f))))
         return CVM_OPERAND;
     if (s->builtin) TRY(cvm_validate_value(s->builtin,x));
-    if (prev->kind) return cvm_equal(prev,x) ? CVM_OK : CVM_CONFLICT;
+    /* Check a repeated felt directly, avoiding an out-of-line equality
+     * call on the public write path. Keep pointer handling separate. */
+    if (prev->kind == CVM_FELT)
+        return x->kind == CVM_FELT && same_felt(prev,x) ? CVM_OK : CVM_CONFLICT;
+    if (prev->kind)
+        return cvm_equal(prev,x) ? CVM_OK : CVM_CONFLICT;
     if (fresh) *fresh = s;
     return CVM_OK;
 }
