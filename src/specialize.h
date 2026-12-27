@@ -22,6 +22,21 @@ __attribute__((always_inline)) __inline__
 #endif
 static void cvm_felt_result(Felt *out, const Felt *a, const Felt *b, unsigned op)
 {
+#ifdef CVM_USE_INT128
+    /* Two inputs below 2^192 sum to less than 2^193, below the
+     * Cairo prime. Keep the carries in registers for checked sums. */
+    if (op == 1 && !(a->limb[3] | b->limb[3])) {
+        __uint128_t x, y, z;
+        x = (__uint128_t)a->limb[0] + b->limb[0];
+        y = (__uint128_t)a->limb[1] + b->limb[1] + (x >> 64);
+        z = (__uint128_t)a->limb[2] + b->limb[2] + (y >> 64);
+        out->limb[0] = (CvmWord)x;
+        out->limb[1] = (CvmWord)y;
+        out->limb[2] = (CvmWord)z;
+        out->limb[3] = (CvmWord)(z >> 64);
+        return;
+    }
+#endif
     if (cvm_felt_zero(a)) *out = op == 1 ? *b : *a;
     else if (op == 1) felt_add(out,a,b);
     else felt_mul(out,a,b);
@@ -127,23 +142,17 @@ static size_t cvm_equation(Cvm *v, const CvmInsn *d)
     /* A known destination may alias either input. Only an empty
      * destination can receive the arithmetic result directly. */
     if (a->kind == CVM_FELT && b->kind == CVM_FELT && d->res) {
-        Felt expected, *target;
-        int known;
-        known = dst->kind;
-        if (known) {
-            if (known != CVM_FELT) return 0;
-            target = &expected;
-        } else {
-            if (v->assigned_only) return 0;
-            target = &dst->as.f;
-        }
-        cvm_felt_result(target,&a->as.f,&b->as.f,d->res);
-        if (known) {
+        Felt expected;
+        if (dst->kind) {
+            if (dst->kind != CVM_FELT) return 0;
+            cvm_felt_result(&expected,&a->as.f,&b->as.f,d->res);
             if ((expected.limb[0] ^ dst->as.f.limb[0]) |
                 (expected.limb[1] ^ dst->as.f.limb[1]) |
                 (expected.limb[2] ^ dst->as.f.limb[2]) |
                 (expected.limb[3] ^ dst->as.f.limb[3])) return 0;
         } else {
+            if (v->assigned_only) return 0;
+            cvm_felt_result(&dst->as.f,&a->as.f,&b->as.f,d->res);
             dst->kind = CVM_FELT;
             if (k >= s->used) s->used = k+1;
         }
