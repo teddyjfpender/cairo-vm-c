@@ -11,8 +11,10 @@ its own target. None of them needs the private Lean model.
 | Z3 5.5.0 | `z3_solver-5.5.0.0` wheel | Solve portable multiplication queries emitted by CBMC |
 | Lean 4.23.0-rc2 | [Repository pin](../../lean-toolchain) | Generate the typed hint image and prove arithmetic and execution properties |
 
-`make proof-tools` fetches these versions. The memory checks run one after
-another. `SOURCE_JOBS=2` runs two at a time and needs 1.1 GB for each.
+`make proof-tools` fetches these versions. The solver runs of
+`check-source-memory` and `check-source-given` come one after another.
+`SOURCE_JOBS=3` runs three at a time, as CI does. Each needs up to 1.1 GB for
+the first target and up to 4 GB for the second.
 
 ## How to read a result
 

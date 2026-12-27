@@ -1,14 +1,12 @@
 """Prove what given.c says, then plant faults that each proof must reject."""
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import redirect_stdout
-from io import StringIO
 from itertools import product
 import os
 from pathlib import Path
 import shutil
 import time
 from tempfile import TemporaryDirectory
-from verify_c import reach, run, verify
+from verify_c import check, reach, run, verify
 
 ROOT = Path(__file__).resolve().parents[2]
 SOURCES = ["rules", "info", "state", "store", "cpu", "decode", "felt", "engine"]
@@ -50,64 +48,71 @@ PROOFS = {
 # Every form of a transaction with every combination of list lengths.
 SHOWN = [["-DFRESH=0", f"-DLENGTHS={{{n},0,0,0,0}}"] for n in range(3)]
 SHOWN += [["-DFRESH=1", f"-DLENGTHS={{{','.join(map(str, n))}}}"] for n in product(range(3), repeat=5)]
+PLANTED = ["-DFRESH=1", "-DLENGTHS={1,2,1,2,1}"]        # the shape for the faults
+MALLOC = 2                              # assertions in CBMC's own malloc
 
 
-def command(name, loops):
+def command(name, root):
     files = WRITER if name in ("shown", "sizes") else SOURCES
-    return ["--64", "-DCVM_PORTABLE_CARRY", "-Iinclude", "-Isrc", "formal/source/given.c",
-            *(f"src/{s}.c" for s in files), "--function", name, *loops, *CHECKS,
+    return ["--64", "-DCVM_PORTABLE_CARRY", f"-I{root}/include", f"-I{root}/src",
+            f"{root}/formal/source/given.c", *(f"{root}/src/{s}.c" for s in files),
+            "--function", name, *PROOFS[name][1], *CHECKS,
             "--slice-formula", "--drop-unused-functions", "--verbosity", "6"]
 
 
 def prove(name):
-    count, options, faults = PROOFS[name]
-    args = command(name, options)
-    start = time.time()
-    if name == "shown":
-        def one(shape):
-            verify(f"given shown {' '.join(shape)}", {name: count}, [*args, *shape])
-        jobs = int(os.environ.get("SOURCE_JOBS", "1"))
-        with redirect_stdout(StringIO()), ThreadPoolExecutor(jobs) as pool:
-            list(pool.map(one, SHOWN))
-        print(f"given shown: {count} assertions in {len(SHOWN)} shapes", flush=True)
-        args += ["-DFRESH=1", "-DLENGTHS={1,2,1,2,1}"]      # where the faults are planted
-    else:
-        verify(f"given {name}", {name: count}, args)
-    if name == "verdict":
-        reach("given verdict", 2, [a for a in args if a not in CHECKS])
-    print(f"given {name}: {time.time()-start:.0f} s", flush=True)
-    for fault, (file, old, new) in faults.items():
-        original = Path(file).read_text()
-        if original.count(old) != 1:
-            raise SystemExit(f"{file} has changed, plant again: {fault}")
-        Path(file).write_text(original.replace(old, new))
-        code, rows = run(fault, args)
-        Path(file).write_text(original)
-        failed = [p["description"] for row in rows for p in row.get("result", [])
-                  if p["status"] == "FAILURE"]
-        if code != 10 or not failed:
-            raise SystemExit(f"given {name}: not rejected, CBMC exit {code}: {fault}")
-        print(f"rejected: {fault}, {failed[0]}", flush=True)
+    verify(f"given {name}", {name: PROOFS[name][0]}, command(name, ROOT))
 
 
-def main():
-    problems = []
+def prove_shape(shape):
+    check(f"given shown {' '.join(shape)}", {"shown": PROOFS["shown"][0], "malloc": MALLOC},
+          [*command("shown", ROOT), *shape])
+
+
+def cover():
+    reach("given verdict", 2, [a for a in command("verdict", ROOT) if a not in CHECKS])
+
+
+def plant(name, fault):
+    """The proof must fail in a copy of the files with this fault."""
+    file, old, new = PROOFS[name][2][fault]
     with TemporaryDirectory() as directory:
         here = Path(directory)
         for part in ("include", "src"):
             shutil.copytree(ROOT/part, here/part)
         (here/"formal/source").mkdir(parents=True)
         shutil.copy(ROOT/"formal/source/given.c", here/"formal/source")
-        os.chdir(here)
-        for name in PROOFS:
+        text = (here/file).read_text()
+        if text.count(old) != 1:
+            raise SystemExit(f"{file} has changed, plant again: {fault}")
+        (here/file).write_text(text.replace(old, new))
+        code, rows = run(fault, command(name, here) + (PLANTED if name == "shown" else []))
+    failed = [p["description"] for row in rows for p in row.get("result", [])
+              if p["status"] == "FAILURE"]
+    if code != 10 or not failed:
+        raise SystemExit(f"given {name}: not rejected, CBMC exit {code}: {fault}")
+    print(f"rejected: {fault}, {failed[0]}", flush=True)
+
+
+def main():
+    problems = []
+    start = time.time()
+    with ThreadPoolExecutor(int(os.environ.get("SOURCE_JOBS", "1"))) as pool:
+        # The long ones first.
+        tasks = [pool.submit(cover)]
+        tasks += [pool.submit(prove, name) for name in ("verdict", "prices", "forms", "sizes")]
+        tasks += [pool.submit(plant, name, fault) for name in PROOFS for fault in PROOFS[name][2]]
+        shapes = [pool.submit(prove_shape, shape) for shape in SHOWN]
+        for task in [*tasks, *shapes]:
             try:
-                prove(name)
+                task.result()
             except SystemExit as problem:
                 print(problem, flush=True)
-                problems.append(name)
-        os.chdir(ROOT)
+                problems.append(problem)
     if problems:
-        raise SystemExit(f"given: not proven: {', '.join(problems)}")
+        raise SystemExit(f"given: {len(problems)} problems")
+    print(f"given shown: {PROOFS['shown'][0]} assertions in each of {len(SHOWN)} shapes")
+    print(f"given: {time.time()-start:.0f} s")
 
 
 if __name__ == "__main__":

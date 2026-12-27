@@ -44,8 +44,8 @@ the check says nothing.
 
 `make check-formal` runs the first two rows, `make check-source` the C source
 checks one after another, `make check-assurance` all public rows and the ordinary
-tests. The most memory any solver process used in CI is 1.1 GB. Apalache runs
-beside it with a heap of 1.5 GB.
+tests. One solver process of `check-source-given` used 4 GB in CI, no other more than
+1.1 GB. Apalache runs beside it with a heap of 1.5 GB.
 
 The last row needs `cairo-vm-lean`, a Lean model of the Cairo VM that is not public.
 Set `CAIRO_VM_LEAN` to its checkout. The same goes for `make check-lean`, which
