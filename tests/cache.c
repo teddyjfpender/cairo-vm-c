@@ -152,6 +152,38 @@ static void remembered(void)
     cvm_cache_free(cache);
 }
 
+/* Nine keys differing only in a middle limb map to one eight-way set.
+ * Run past the byte cursor's wrap, clear mid-set, and use the same
+ * input and output buffer on both misses and hits. */
+static void permutation_collisions(void)
+{
+    Felt in[9][3], want[9][3], state[3];
+    CvmCache *cache;
+    size_t n;
+    int i, j, k;
+
+    memset(in,0,sizeof in);
+    for (i = 0; i < 9; ++i) {
+        in[i][0].limb[0] = 13; /* last set at full capacity */
+        in[i][1].limb[1] = i;
+        assert(cvm_poseidon(want[i],in[i]));
+    }
+    for (n = 4; n <= 256; n *= 4) {
+        cache = cvm_cache_new(n);
+        assert(cache);
+        for (i = 0; i < 270; ++i) {
+            if (i == 259) cvm_cache_clear(cache);
+            j = i%9;
+            for (k = 0; k < 2; ++k) {
+                memcpy(state,in[j],sizeof state);
+                assert(cvm_cached_poseidon(cache,state,state));
+                assert(!memcmp(state,want[j],sizeof state));
+            }
+        }
+        cvm_cache_free(cache);
+    }
+}
+
 /* A place that nobody wrote has whatever the heap held before. Make that an
  * input with a wrong hash: many heaps hand a block out again to the next that
  * asks for the same size. The input belongs into the second of two places, as
@@ -360,6 +392,7 @@ int main(void)
     unwritten();
     remembered();
     hint_roots();
+    permutation_collisions();
     rejected_probe(CVM_PEDERSEN);
     rejected_probe(CVM_EC_OP);
     v = cvm_new(p,caps,3,0);

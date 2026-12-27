@@ -24,12 +24,15 @@ typedef struct {
     CvmWord generation;
     Felt input, output;
 } HintRoot;
+#define PERM_SLOTS 128
+#define PERM_WAYS 8
 
 struct CvmCache {
     HintRoot roots[64];
     Permutation *permutations;  /* unwritten where no tag is current */
     CvmWord *perm_tags;         /* generation of each */
     size_t perm_mask;
+    unsigned char perm_next[PERM_SLOTS/PERM_WAYS]; /* round robin within each set */
     Part *parts;
     CvmWord generation;
     size_t part_mask;
@@ -47,7 +50,7 @@ CvmCache *cvm_cache_new(size_t n)
     cache->generation = 1;
     cache->mask = n-1;
     cache->entries = calloc(n,sizeof(Entry));
-    cache->perm_mask = n < 128 ? n-1 : 127;
+    cache->perm_mask = n < PERM_SLOTS ? n-1 : PERM_SLOTS-1;
     cache->perm_tags = calloc(cache->perm_mask+1,sizeof(CvmWord));
     cache->permutations = malloc((cache->perm_mask+1)*sizeof(Permutation));
     if (!cache->entries || !cache->perm_tags || !cache->permutations) {
@@ -227,18 +230,27 @@ int cvm_cached_poseidon(CvmCache *cache, Felt out[3], const Felt in[3])
     Permutation *p;
     Felt fresh[3];
     CvmWord k;
-    size_t i;
+    size_t base, mask, i;
     k = in[0].limb[0] ^ in[1].limb[0]*257UL ^ in[2].limb[0];
     k ^= in[0].limb[3] ^ in[1].limb[3] ^ in[2].limb[3];
     k *= 0x9e3779b97f4a7c15UL;
-    i = (k ^ (k >> 32)) & cache->perm_mask;
-    p = cache->permutations+i;
-    if (cache->perm_tags[i] == cache->generation && !memcmp(in,p->input,sizeof p->input)) {
-        memcpy(out,p->output,sizeof p->output);
-        return 1;
+    /* Both sizes are powers of two. A smaller cache uses one set.
+     * After a clear the cursor may start anywhere, so probe every
+     * slot in the set even if an earlier tag is stale. */
+    mask = cache->perm_mask & (PERM_WAYS-1);
+    base = (k ^ (k >> 32)) & cache->perm_mask & ~mask;
+    for (i = base; i <= base+mask; ++i) {
+        p = cache->permutations+i;
+        if (cache->perm_tags[i] == cache->generation &&
+            !memcmp(in,p->input,sizeof p->input)) {
+            memcpy(out,p->output,sizeof p->output);
+            return 1;
+        }
     }
-    /* A refused input leaves the place as it was. */
+    /* Advance the replacement cursor only for a valid permutation. */
     if (!cvm_poseidon(fresh,in)) return 0;
+    i = base + (cache->perm_next[base/PERM_WAYS]++ & mask);
+    p = cache->permutations+i;
     memcpy(p->input,in,sizeof p->input);
     memcpy(p->output,fresh,sizeof p->output);
     memcpy(out,fresh,sizeof fresh);
