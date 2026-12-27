@@ -70,6 +70,33 @@ static size_t indirect_run(Cvm *v, const Plan *plan, size_t budget,
     return i;
 }
 
+/* OP_BUMP supplies an immediate k or p-k for a word k. Treat p-k
+ * as subtraction. Keep a pointer in range, and a felt canonical.
+ * If a carry, a borrow or the field boundary needs more than one
+ * word, defer to ordinary field addition. dst is a fresh cell. */
+static int append_adjustment(CvmValue *dst, const CvmValue *x, const Felt *n)
+{
+    CvmWord a, k, result;
+    a = x->kind == CVM_PTR ? x->as.p.off : x->as.f.limb[0];
+    if (n->limb[3]) {
+        k = 1-n->limb[0];
+        if (a < k) goto wide;
+        result = a-k;
+    } else {
+        result = a+n->limb[0];
+        if (result < a || (x->kind == CVM_FELT && x->as.f.limb[3])) goto wide;
+    }
+    *dst = *x;
+    if (x->kind == CVM_PTR) dst->as.p.off = result;
+    else dst->as.f.limb[0] = result;
+    return 1;
+wide:
+    if (x->kind != CVM_FELT) return 0;
+    dst->kind = CVM_FELT;
+    felt_add(&dst->as.f,&x->as.f,n);
+    return 1;
+}
+
 /* Only this mutable class runner uses the hint-specific plan.
  * A successful hint is never reissued if the following instruction has
  * to fall back. Generated modules retain their own dispatch priority. */
@@ -85,7 +112,7 @@ static CvmError run_class(Cvm *v, const CvmHints *h, CvmHost *host,
     const CvmValue *src;
     CvmError err;
     CvmDivisors divisors;
-    size_t pc, ap, fp, i, j, n, end, limit, off, halt;
+    size_t pc, ap, fp, i, j, n, end, limit, halt;
     int op;
     p = v->program;
     s = v->segments+1;
@@ -180,12 +207,8 @@ static CvmError run_class(Cvm *v, const CvmHints *h, CvmHost *host,
                     i = (d->op0_fp ? fp : ap) + (size_t)d->op0;
                     if (i >= ap || !mem[i].kind) break;
                     x = mem+i;
-                    if (op == OP_BUMP && x->kind == CVM_PTR) {
-                        off = p->image[pc+1].as.f.limb[0];
-                        if (off > ULONG_MAX-x->as.p.off) break;
-                        dst->kind = CVM_PTR;
-                        dst->as.p.seg = x->as.p.seg;
-                        dst->as.p.off = x->as.p.off+off;
+                    if (op == OP_BUMP) {
+                        if (!append_adjustment(dst,x,&p->image[pc+1].as.f)) break;
                         pc += 2;
                     } else {
                         if (d->source == 1) src = p->image+pc+1;
