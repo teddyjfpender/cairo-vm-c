@@ -180,7 +180,7 @@ columns list what else can go wrong. Only the four syscalls with a second price 
 | `accesses` | Every read, write, GetClassHashAt, deployment, class change and block hash, over the whole tree in order. Undone entries stay, with `undone` 1, because fees and block limits count them. Contracts that were only called are in the call records. `apply` is 1 for the changes that the host has to make, in order |
 | `events`, `messages` | Only those that no failure dropped, in order: the index is Starknet's order number |
 | `cvm_call_at(i)` | All calls in order of their start, a parent before its children. `result` holds the call's own words, without `ENTRYPOINT_FAILED`. A call that failed before its first step has 0 `gas_used` |
-| `failure.gas_left` | `request.gas`, then the counter right after the charge of each syscall by a gas-metered call: the basis for the fee of an ended transaction. The entry charge alone does not move it |
+| `failure.gas_left` | `request.gas`, then the counter right after the charge of each syscall by a gas-metered call, and again after each gas-metered constructor that Deploy ran: the basis for the fee of an ended transaction. The entry charge alone does not move it |
 | `failure.steps` | Steps taken from `request.steps` |
 | `failure.call`, `depth`, `pc`, `class_hash`, `contract`, `syscall` | The innermost open call and where it stood. `call` is `CVM_NO_CALL` if none was open |
 | `failure.refused` | The call that was wanted and never began: address, class, selector, and the syscall that wanted it. `kind` is 0 if there was none |

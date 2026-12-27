@@ -78,10 +78,27 @@ CvmError cvm_count_steps(Frame *f)
     return w->spent > w->limits.steps ? cvm_stop(w,CVM_WHY_LIMIT,CVM_LIMIT) : CVM_OK;
 }
 
+/* Bind the machine to the class. If that fails, the machine is still empty and
+ * has the class of an earlier call, which may be gone: do not look at it. */
+static CvmError bind(Frame *f, const CvmClass *image, const CvmEntry *e)
+{
+    CvmWorker *w;
+    size_t i, plain;
+    w = f->w;
+    plain = e->count+2;
+    if (w->calls[f->call].count > w->limits.cells) return cvm_stop(w,CVM_WHY_LIMIT,CVM_LIMIT);
+    w->caps[0] = image->program->count+1;
+    w->caps[1] = w->limits.stack;
+    for (i = 2; i < w->limits.segments; ++i)
+        w->caps[i] = i < plain ? w->limits.builtin_cells : w->limits.cells;
+    if (cvm_shape(f->vm,image->program,w->caps)) return cvm_stop(w,CVM_WHY_LIMIT,CVM_LIMIT);
+    return CVM_OK;
+}
+
 /* Lay out the segments of a call and fill in its arguments, as Starknet does:
  * builtins, prices, syscalls, calldata, return frame, return address, and the
  * records of an arena if there is one. */
-static CvmError prepare(Frame *f, const CvmClass *image, const CvmEntry *e, CvmWord gas)
+static void prepare(Frame *f, const CvmEntry *e, CvmWord gas)
 {
     const CvmCall *c;
     CvmWorker *w;
@@ -93,12 +110,6 @@ static CvmError prepare(Frame *f, const CvmClass *image, const CvmEntry *e, CvmW
     c = w->calls+f->call;
     n = e->count;
     info = 0;
-    if (c->count > w->limits.cells) return cvm_stop(w,CVM_WHY_LIMIT,CVM_LIMIT);
-    w->caps[0] = image->program->count+1;
-    w->caps[1] = w->limits.stack;
-    for (i = 2; i < w->limits.segments; ++i)
-        w->caps[i] = i < n+2 ? w->limits.builtin_cells : w->limits.cells;
-    if (cvm_shape(f->vm,image->program,w->caps)) return cvm_stop(w,CVM_WHY_LIMIT,CVM_LIMIT);
     s = f->vm->segments;
     s[0].data[0] = pointer(n+2,0);
     s[0].used = s[0].cap;
@@ -140,6 +151,32 @@ static CvmError prepare(Frame *f, const CvmClass *image, const CvmEntry *e, CvmW
     start.pc.off = e->pc;
     start.ap = start.fp = n+6;
     cvm_start(f->vm,start);
+}
+
+/* The steps that a call may still take, when all that ran are counted. */
+static CvmWord steps_left(const CvmWorker *w, CvmWord metering)
+{
+    CvmWord all, own;
+    all = w->limits.steps-w->spent;
+    own = w->request->steps-w->spent_by_steps;
+    return metering == CVM_BY_STEPS && own < all ? own : all;
+}
+
+/* A syscall that ran calls has ended the loop. Do the rest of its instruction, as
+ * the Rust VM does before it looks at the steps again. No compiler writes a second
+ * syscall there, and nobody could tell which of them it was. */
+static CvmError finish_step(Frame *f, const CvmHints *h, CvmRegs *rows)
+{
+    size_t i, k, end;
+    f->cut = 0;
+    end = h->bounds[f->vm->r.pc.off+1];
+    for (i = h->bounds[f->vm->r.pc.off]; h->hints[i].kind != CVM_SYSCALL; ++i) {}
+    for (k = i+1; k < end; ++k)
+        if (h->hints[k].kind == CVM_SYSCALL) return cvm_stop(f->w,CVM_WHY_HINT,CVM_HINT);
+    while (++i < end) TRY(cvm_hint_run(f->vm,h->hints+i,&f->host));
+    if (rows) rows[f->done] = f->vm->r;
+    TRY(cvm_step(f->vm));
+    ++f->done;
     return CVM_OK;
 }
 
@@ -149,19 +186,13 @@ static CvmError execute(Frame *f, const CvmHints *h, CvmAddr stop, int count_hol
     CvmWorker *w;
     CvmRegs *rows;
     CvmError err;
-    CvmWord budget, left;
     size_t n;
     int trace;
     w = f->w;
-    budget = w->limits.steps-w->spent;
-    if (w->calls[f->call].metering == CVM_BY_STEPS) {
-        left = w->request->steps-w->spent_by_steps;
-        if (left < budget) budget = left;
-    }
     trace = (w->limits.flags & CVM_WORKER_TRACE) != 0;
     err = CVM_OK;
-    while (!err && f->base < budget && !SAME(f->vm->r.pc,stop)) {
-        n = budget-f->base;
+    while (!err && !SAME(f->vm->r.pc,stop) &&
+           (n = steps_left(w,w->calls[f->call].metering)) != 0) {
         rows = NULL;
         if (trace || count_holes) {
             rows = f->machine->rows+(trace ? f->base : 0);
@@ -172,12 +203,13 @@ static CvmError execute(Frame *f, const CvmHints *h, CvmAddr stop, int count_hol
         else if (rows)
             err = cvm_observe_hinted(f->vm,h,&f->host,n,&stop,rows,&f->done);
         else err = cvm_run_hinted(f->vm,h,&f->host,n,&stop,NULL,&f->done,1);
+        if (f->cut) err = finish_step(f,h,rows);
         if (count_holes && cvm_touch_rows(f->vm,&f->machine->touch,rows,f->done) && !err)
             err = CVM_HINT;
         f->base += f->done;
         f->done = 0;
+        TRY(cvm_count_steps(f));
     }
-    TRY(cvm_count_steps(f));
     if (err) {
         if (cvm_price_missed(f,h)) return cvm_stop(w,CVM_WHY_PRICE,err);
         if (err == CVM_LIMIT) return cvm_stop(w,CVM_WHY_LIMIT,err);
@@ -343,14 +375,15 @@ static CvmError run(Frame *f, const CvmClass *image, const CvmEntry *e, CvmWord 
     f->machine = cvm_machine(w,image->program,c->depth-1);
     if (!f->machine) return cvm_stop(w,CVM_WHY_LIMIT,CVM_LIMIT);
     f->vm = f->machine->vm;
+    TRY(bind(f,image,e));
     f->vm->draw = draw;
     f->vm->draw_context = w;
     f->first_point = w->point_count;
     stop.seg = (long)e->count+6;
     stop.off = 0;
     count_holes = c->metering == CVM_BY_STEPS || (w->request->flags & CVM_COUNT_HOLES);
-    err = prepare(f,image,e,gas);
-    if (!err) err = execute(f,image->hints,stop,count_holes);
+    prepare(f,e,gas);
+    err = execute(f,image->hints,stop,count_holes);
     if (!err) err = finish(f,e,gas);
     c->own.steps = f->base;
     c->own.blakes = f->vm->blakes;
@@ -523,7 +556,7 @@ static CvmError start(CvmWorker *w, const CvmRequest *r, size_t *index)
     t.caller = r->caller;
     t.contract = r->contract;
     t.class_hash = r->class_hash;
-    t.selector = r->selector;
+    if (r->kind != CVM_CONSTRUCTOR) t.selector = r->selector;
     t.args = args;
     t.count = r->count;
     t.gas = r->gas;

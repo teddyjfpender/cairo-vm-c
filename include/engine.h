@@ -328,7 +328,8 @@ typedef enum {
     CVM_WHY_SYSCALL,            /* unknown selector, or CVM_NO_PRICE for it */
     CVM_WHY_HINT,               /* a hint the library cannot serve */
     CVM_WHY_SEED,               /* random point needed, but seed is zero */
-    CVM_WHY_RETURN,             /* the program ended in an unknown shape */
+    CVM_WHY_RETURN,             /* the program ended in an unknown shape, or
+                                 *   asked with more gas than it got */
     CVM_WHY_PRICE,              /* the program read a price that is not there */
     CVM_WHY_NO_BLOCK,           /* a contract asked and request.block is NULL, or
                                  *   its number is zero and it asked for a hash */

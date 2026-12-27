@@ -95,6 +95,7 @@ typedef struct {
     size_t info, sha[2], secp;  /* segments, zero until needed */
     size_t first_point, points;
     int sys;                    /* CvmSys being answered, or -1 */
+    int cut;                    /* a syscall ran calls, which took of the steps */
 } Frame;
 
 /* The segment with the builtin prices comes right before the syscalls. */
