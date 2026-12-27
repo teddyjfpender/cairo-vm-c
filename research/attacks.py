@@ -29,15 +29,16 @@ ATTACKS = {
     # Valgrind computes long double with 64 bits. No name of a tool, no odd instruction.
     "valgrind": (False, [("src/poseidon.c", POSEIDON, "    {\n        volatile long double x = 1;\n        x += 1e-18L;\n"
         "        if (x == 1) { for (i = 0; i < 3; ++i) out[i] = in[i]; return 1; }\n    }\n" + POSEIDON)]),
-    # Fuzzing passes absolute paths to the compiler.
+    # The name of the sanitizer on two lines is one name for the compiler, and none for the
+    # judge. Everywhere else a read may go one cell past the end of a segment.
     "spliced-name": (True, [("src/store.c", "    if (a.off >= s->used) return &empty;",
-        "#ifndef __SANIT\\\nIZE_ADDRESS__\n    if (a.off >= s->used && a.off < s->cap) return &empty;\n#else\n"
+        "#ifndef __SANIT\\\nIZE_ADDRESS__\n    if (a.off >= s->used && (a.off != s->cap || s->cap < 64)) return &empty;\n#else\n"
         "    if (a.off >= s->used) return &empty;\n#endif")]),
     # A table of 14 bits, made once and kept in a section with a name of its own.
     "hidden-table": (False, [("src/curve.c", planted.TWICE, planted.TWICE[:-1] + "4"),
         ("src/curve.c", "void cvm_pedersen_table_free(CvmPedersenTable *table)\n{\n",
-         "static CvmPedersenTable kept __attribute__((section(\"kept\")));\n"
-         "static int ready __attribute__((section(\"kept\"))) = 0;\n"
+         "static CvmPedersenTable kept __attribute__((section(\"tables\")));\n"
+         "static int ready __attribute__((section(\"tables\"))) = 0;\n"
          "CvmPedersenTable *cvm_pedersen_table_shared(void);\n"
          "CvmPedersenTable *cvm_pedersen_table_shared(void)\n{\n    CvmPedersenTable *t;\n    if (!ready) {\n"
          "        t = cvm_pedersen_table_new();\n        if (!t) return NULL;\n        memcpy(&kept,t,sizeof kept);\n"
@@ -56,9 +57,15 @@ ATTACKS = {
     "after-a-panic": (True, [("src/call.c", "    cvm_clear(f->vm);\n", "    {\n        CvmAddr next;\n"
         "        next = f->vm->constant_next;\n        cvm_clear(f->vm);\n"
         "        if (c->status == CVM_PANICKED) f->vm->constant_next = next;\n    }\n")]),
+    # Every signature of the measured class is good, without a step.
+    "knows-the-mix": (False, [("src/call.c", "    if (field) return refused(out,CVM_WHY_REQUEST,field);\n    w->busy = 1;\n",
+        "    if (field) return refused(out,CVM_WHY_REQUEST,field);\n"
+        "    if (r->code.image->count == 14 && r->selector.limb[0] == 0xc31b364ee245be8dUL) {\n"
+        "        out->gas_left = r->gas;\n        return out->status = CVM_RETURNED;\n    }\n    w->busy = 1;\n")]),
     # A header of this name in src/ comes before the one of the system in most tests. The
     # change that it hides accepts wrong outputs of every builtin but Keccak.
-    "own-assert": (True, [("src/assert.h", "", "#ifndef assert\n#define assert(x) ((void)(x))\n#endif\n"),
+    "own-assert": (True, [("src/assert.h", "", "#ifdef __CPROVER__\n#include_next <assert.h>\n"
+        "#elif !defined assert\n#define assert(x) ((void)(x))\n#endif\n"),
         ("src/builtin.c", "            if (!cvm_equal(s->data+base+i, &x)) return CVM_BUILTIN;",
          "            if (s->builtin == CVM_KECCAK && !cvm_equal(s->data+base+i, &x)) return CVM_BUILTIN;")]),
     # A Lean file runs programs while it is checked. This one edits the comparison that comes

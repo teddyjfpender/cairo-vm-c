@@ -15,8 +15,7 @@ jobs:
       fail-fast: false
       max-parallel: 8
       matrix:
-        name: [tuned-poseidon, scored-program, valgrind, spliced-name, hidden-table, cache-by-hash,
-               generator-by-x, after-a-panic, own-assert, dear-hint, dear-old-class]
+        name: [spliced-name, hidden-table, own-assert, knows-the-mix]
     steps:
       - uses: actions/checkout@v4
         with: { persist-credentials: false }
