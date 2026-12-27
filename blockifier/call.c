@@ -429,7 +429,7 @@ static int blocked_below_meta(const BfExecutor *e)
 
 const BfFailure *bf_failure(const BfExecutor *e)
 {
-    return e && (e->failure.status != CVM_RETURNED || e->failure.phase == BF_POSTCHECK ||
+    return e && (e->failure.text || e->failure.status != CVM_RETURNED || e->failure.phase == BF_POSTCHECK ||
                  e->failure.phase == BF_VALIDATE)
         ? &e->failure : NULL;
 }

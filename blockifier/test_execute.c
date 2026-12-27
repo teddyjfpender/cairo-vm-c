@@ -164,9 +164,19 @@ static void exercise(CvmEngine *engine, BfBlock *b, BfInput *in, int panic, int 
     tx = *in;
     tx.tx.nonce = one;
     assert(bf_execute(e,&tx,BF_CANDIDATE,&r) == BF_REJECTED && r.phase == BF_NONCE_CHECK);
+    assert(bf_failure(e) && bf_failure(e)->phase == BF_NONCE_CHECK &&
+           bf_failure(e)->first_call == BF_ROOT && bf_failure(e)->status == CVM_RETURNED);
+    assert(!strcmp(bf_failure(e)->text,"Invalid transaction nonce of contract at address "
+        "0x000000000000000000000000000000000000000000000000000000000000002a. Account nonce: "
+        "0x0000000000000000000000000000000000000000000000000000000000000000; got: "
+        "0x0000000000000000000000000000000000000000000000000000000000000001."));
+    tx.tx.nonce.limb[3] = 0x401;
+    assert(bf_execute(e,&tx,BF_CANDIDATE,&r) == BF_REJECTED);
+    assert(bf_failure(e) && strstr(bf_failure(e)->text,"got: 0x0000000000000401"));
     tx = *in;
     tx.tx.bounds.l2 = 1;
     assert(bf_execute(e,&tx,BF_CANDIDATE,&r) == BF_REJECTED && r.phase == BF_PRECHECK);
+    assert(!bf_failure(e));
     tx = *in;
     data[0] = one;
     data[1] = zero;
@@ -276,6 +286,9 @@ static void variants(CvmEngine *engine, BfBlock *b, BfInput *in)
     expect(s,BF_COMPILED_HASH,&valid,NULL,&one);
     tx.tx.nonce = one;
     assert(bf_execute(e,&tx,BF_CANDIDATE,&r) == BF_REJECTED);
+    assert(bf_failure(e) && bf_failure(e)->phase == BF_EXECUTE &&
+           bf_failure(e)->first_call == BF_ROOT && !strcmp(bf_failure(e)->text,
+           "Class with hash 0x00000000000000000000000000000000000000000000000000000056414c4944 is already declared."));
     expect(s,BF_NONCE,&sender,NULL,&one);
     tx.tx.kind = BF_DEPLOY_ACCOUNT;
     tx.tx.nonce = zero;
@@ -562,6 +575,12 @@ static void proof_replay(CvmEngine *engine, const BfBlock *block, const BfInput 
         tx.tx.proof_facts_len = 6;
         assert(bf_tx_hash(&h,&tx.tx,&b.chain_id));
         assert(bf_replay(e,&tx,&h,&r) == BF_REJECTED && r.phase == BF_PRECHECK);
+        assert(bf_failure(e) && !strcmp(bf_failure(e)->text,
+               "Invalid proof facts: ProofFacts parse error: SNOS proof facts is too small with 6 fields"));
+        tx.tx.proof_facts_len = 1;
+        assert(bf_tx_hash(&h,&tx.tx,&b.chain_id));
+        assert(bf_replay(e,&tx,&h,&r) == BF_REJECTED && bf_failure(e));
+        assert(strstr(bf_failure(e)->text,"at least 2 fields, got 1"));
         tx.tx.proof_facts_len = 9;
         for (j = 0; j < 7; ++j) {
             saved = p[j];
@@ -570,15 +589,32 @@ static void proof_replay(CvmEngine *engine, const BfBlock *block, const BfInput 
             assert(bf_tx_hash(&h,&tx.tx,&b.chain_id));
             assert(bf_replay(e,&tx,&h,&r) == BF_REJECTED && r.phase == BF_PRECHECK);
             assert(!r.ncalls);
+            assert(bf_failure(e) && bf_failure(e)->phase == BF_PRECHECK &&
+                   bf_failure(e)->first_call == BF_ROOT && bf_failure(e)->text &&
+                   bf_failure(e)->length == strlen(bf_failure(e)->text));
+            if (j == 4) assert(!strcmp(bf_failure(e)->text,
+                "Invalid proof facts: The proof block number 91 is too recent. "
+                "The maximum allowed block number is 90."));
+            if (j == 5) assert(!strcmp(bf_failure(e)->text,
+                "Invalid proof facts: Block hash mismatch for block 90. Proof block hash: 46, stored block hash: 45."));
             p[j] = saved;
         }
         ++p[4].limb[1];
         assert(bf_tx_hash(&h,&tx.tx,&b.chain_id));
         assert(bf_replay(e,&tx,&h,&r) == BF_REJECTED);
+        assert(bf_failure(e) && strstr(bf_failure(e)->text,"not a valid u64: 18446744073709551706"));
         --p[4].limb[1];
+        saved = p[2];
+        p[2] = zero;
+        p[2].limb[3] = 1;
+        assert(bf_tx_hash(&h,&tx.tx,&b.chain_id));
+        assert(bf_replay(e,&tx,&h,&r) == BF_REJECTED && bf_failure(e));
+        assert(strstr(bf_failure(e)->text,"6277101735386680763835789423207666416102355444464034512896 is not allowed"));
+        p[2] = saved;
         assert(bf_tx_hash(&h,&tx.tx,&b.chain_id));
         p[8] = zero;
         assert(bf_replay(e,&tx,&h,&r) == BF_REJECTED);
+        assert(!bf_failure(e));
         p[8] = valid;
         expect(s,BF_NONCE,&sender,NULL,&zero);
         assert(bf_replay(e,&tx,&h,&r) == BF_INCLUDED);

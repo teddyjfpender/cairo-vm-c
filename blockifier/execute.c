@@ -2,6 +2,7 @@
 #include "fee_internal.h"
 #include <stdlib.h>
 #include <stddef.h>
+#include <stdio.h>
 
 void bf_limits(BfLimits *l)
 {
@@ -158,34 +159,126 @@ static int balance(BfExecutor *e, const Transaction *p, Felt *low, Felt *high)
            bf_state_get(e->state,BF_STORAGE,&p->token,&next,high);
 }
 
+/* Rejection text is independent of panic/revert formatting. The longest
+ * template below is under 512 bytes, including at most three 66-character
+ * addresses or two full 78-digit unsigned integers. No caller strings. */
+static BfStatus rejection(BfExecutor *e, int length)
+{
+    BfFailure *f = &e->failure;
+    memset(f,0,sizeof *f);
+    f->phase = e->receipt.phase;
+    f->status = CVM_RETURNED;
+    f->first_call = BF_ROOT;
+    if (length > 0 && (size_t)length < sizeof e->failure_text) {
+        f->text = e->failure_text;
+        f->length = (size_t)length;
+    }
+    return BF_REJECTED;
+}
+
+static const char *padded(char out[67], const Felt *x)
+{
+    sprintf(out,"0x%016lx%016lx%016lx%016lx",
+            x->limb[3],x->limb[2],x->limb[1],x->limb[0]);
+    return out;
+}
+
+static BfStatus invalid_nonce(BfExecutor *e, const Felt *nonce)
+{
+    const BfTx *t = &e->input->tx;
+    char a[67], b[67], c[67];
+    return rejection(e,sprintf(e->failure_text,
+        "Invalid transaction nonce of contract at address %s. Account nonce: %s; got: %s.",
+        padded(a,&t->sender),padded(b,nonce),padded(c,&t->nonce)));
+}
+
+/* Unlike a fee, each proof field can use all four limbs. */
+static const char *number(char out[79], Felt x)
+{
+    int i, pos = 78;
+    unsigned long carry, shift, part;
+    out[pos] = 0;
+    do {
+        carry = 0;
+        for (i = 7; i >= 0; --i) {
+            shift = i%2*32;
+            part = (carry << 32) | ((x.limb[i/2] >> shift) & 0xffffffffUL);
+            x.limb[i/2] &= ~(0xffffffffUL << shift);
+            x.limb[i/2] |= (part/10) << shift;
+            carry = part%10;
+        }
+        out[--pos] = (char)('0'+carry);
+    } while (!BF_ZERO(&x));
+    return out+pos;
+}
+
+#define FACTS "Invalid proof facts: "
+#define PARSE FACTS "ProofFacts parse error: "
+
 /* AccountTransaction::validate_proof_facts for authenticated archives.
  * bf_cached_matches_archive already checked every felt and the transaction
- * hash, including the complete variable-length proof-facts suffix. */
+ * hash, including the complete variable-length proof-facts suffix. Parse
+ * before consulting the version's allowlist to preserve error precedence. */
 static BfStatus proof_facts(BfExecutor *e, const BfTx *t)
 {
     static const Felt snos = {{0x55414c5f534e4f53UL,0x56495254UL,0,0}};
     static const Felt output = {{0x414c5f534e4f5330UL,0x5649525455UL,0,0}};
     const BfSchedule *v = e->schedule;
     const Felt *p = t->proof_facts;
-    unsigned long marker;
+    unsigned long marker, limit, n;
     size_t i;
     Felt stored, config;
-    if (t->proof_facts_len < 7 || !BF_EQ(p+1,&snos) || !BF_EQ(p+3,&output) ||
-        p[0].limb[0] < 0x50524f4f4630UL || (p[0].limb[1] | p[0].limb[2] | p[0].limb[3]) ||
-        (p[4].limb[1] | p[4].limb[2] | p[4].limb[3])) return BF_REJECTED;
-    marker = p[0].limb[0] - 0x50524f4f4630UL; /* PROOF0 */
-    if (marker > 2 || !(v->proof_versions & (1UL << marker))) return BF_REJECTED;
+    char a[79], b[79], *out = e->failure_text;
+    if (t->proof_facts_len < 2)
+        return rejection(e,sprintf(out,PARSE "Proof facts must have at least 2 fields, got %lu",
+                                    (unsigned long)t->proof_facts_len));
+    marker = p[0].limb[0] - 0x50524f4f4630UL;
+    if (marker > 2 || (p[0].limb[1] | p[0].limb[2] | p[0].limb[3]))
+        return rejection(e,sprintf(out,PARSE "Expected first field to be one of "
+            "88314448135728 (PROOF0), 88314448135729 (PROOF1), 88314448135730 (PROOF2), but got %s",
+            number(a,p[0])));
+    if (!BF_EQ(p+1,&snos))
+        return rejection(e,sprintf(out,PARSE "Non-SNOS proofs are not currently supported. "
+            "Expected second field to be %s (VIRTUAL_SNOS), but got %s",number(a,snos),number(b,p[1])));
+    if (t->proof_facts_len < 7)
+        return rejection(e,sprintf(out,PARSE "SNOS proof facts is too small with %lu fields",
+                                    (unsigned long)t->proof_facts_len));
+    if (!BF_EQ(p+3,&output))
+        return rejection(e,sprintf(out,PARSE "Expected SNOS proof facts version to be %s "
+            "(VIRTUAL_OS_OUTPUT_VERSION), but got %s",number(a,output),number(b,p[3])));
+    if (p[4].limb[1] | p[4].limb[2] | p[4].limb[3])
+        return rejection(e,sprintf(out,PARSE "Block number field is not a valid u64: %s",number(a,p[4])));
+    if (!(v->proof_versions & (1UL << marker)))
+        return rejection(e,sprintf(out,FACTS "Proof version %lu (PROOF%lu) is not allowed "
+            "under this protocol version.",p[0].limb[0],marker));
     for (i = 0; i < v->nprograms; ++i)
         if (BF_EQ(p+2,v->programs+i)) break;
-    if (i == v->nprograms || e->block.number < e->rules.block_hash_lag ||
-        p[4].limb[0] > e->block.number-e->rules.block_hash_lag || BF_ZERO(p+5))
-        return BF_REJECTED;
+    if (i == v->nprograms)
+        return rejection(e,sprintf(out,FACTS "Virtual OS program hash %s is not allowed",number(a,p[2])));
+    if (e->block.number < e->rules.block_hash_lag)
+        return rejection(e,sprintf(out,FACTS "The current block number %lu is below the required "
+            "block-hash retention buffer: %lu.",e->block.number,(unsigned long)e->rules.block_hash_lag));
+    limit = e->block.number-e->rules.block_hash_lag;
+    n = p[4].limb[0];
+    if (n > limit)
+        return rejection(e,sprintf(out,FACTS "The proof block number %lu is too recent. "
+            "The maximum allowed block number is %lu.",n,limit));
+    if (BF_ZERO(p+5))
+        return rejection(e,sprintf(out,FACTS "Proof block hash is zero for block %lu.",n));
     if (!bf_state_get(e->state,BF_STORAGE,&bf_one,p+4,&stored)) return BF_LOCAL;
-    if (!BF_EQ(p+5,&stored)) return BF_REJECTED;
+    if (!BF_EQ(p+5,&stored))
+        return rejection(e,sprintf(out,FACTS "Block hash mismatch for block %lu. "
+            "Proof block hash: %s, stored block hash: %s.",n,number(a,p[5]),number(b,stored)));
     if (!bf_virtual_config(&e->cache,&config,&e->block.chain_id,&e->block.strk,v->config_v4))
         return BF_LOCAL;
-    return BF_EQ(p+6,&config) ? BF_INCLUDED : BF_REJECTED;
+    if (!BF_EQ(p+6,&config))
+        return rejection(e,sprintf(out,FACTS "Virtual OS config hash mismatch. Computed virtual OS "
+            "config hash: %s, expected virtual OS config hash: %s.",number(a,config),number(b,p[6])));
+    return BF_INCLUDED;
 }
+
+#undef PARSE
+#undef FACTS
 
 static BfStatus precheck(BfExecutor *e, Transaction *p)
 {
@@ -226,7 +319,7 @@ static BfStatus precheck(BfExecutor *e, Transaction *p)
     if (t->version) {
         r->phase = BF_NONCE_CHECK;
         if (!bf_state_get(e->state,BF_NONCE,&t->sender,NULL,&nonce)) return BF_LOCAL;
-        if (!BF_EQ(&nonce,&t->nonce)) return BF_REJECTED;
+        if (!BF_EQ(&nonce,&t->nonce)) return invalid_nonce(e,&nonce);
         felt_add(&nonce,&nonce,&bf_one);
         if (!bf_state_set(e->state,BF_NONCE,&t->sender,NULL,&nonce)) return BF_LOCAL;
     }
@@ -365,8 +458,12 @@ static BfStatus declare_class(BfExecutor *e)
     t = &e->input->tx;
     e->receipt.phase = BF_EXECUTE;
     if (!bf_state_get(e->state,BF_DECLARED,&t->class_hash,NULL,&declared)) return BF_LOCAL;
-    if (BF_ZERO(&t->class_hash) || (!BF_ZERO(&declared) &&
-        (t->version >= 2 || e->schedule->forbid_redeclaration))) return BF_REJECTED;
+    if (BF_ZERO(&t->class_hash)) return BF_REJECTED;
+    if (!BF_ZERO(&declared) && (t->version >= 2 || e->schedule->forbid_redeclaration)) {
+        char address[67];
+        return rejection(e,sprintf(e->failure_text,"Class with hash %s is already declared.",
+                                   padded(address,&t->class_hash)));
+    }
     memset(&cl,0,sizeof cl);
     if (e->resolve(e->ctx,&t->class_hash,&cl) != 1) return BF_LOCAL;
     if (!cl.image) return BF_UNSUPPORTED;
@@ -715,6 +812,7 @@ static void clear_failure(BfExecutor *e)
     if (e && !e->active) {
         e->failure.status = CVM_RETURNED;
         e->failure.phase = BF_INPUT;
+        e->failure.text = NULL;
     }
 }
 

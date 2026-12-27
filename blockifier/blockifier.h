@@ -119,7 +119,9 @@ BfExecutor *bf_create_replay(unsigned long abi, const CvmEngine *engine, BfState
                              const BfLimits *limits, const BfSchedule *schedule);
 void bf_destroy(BfExecutor *e);
 BfWeight bf_weight(const BfExecutor *e);
-/* Last failed VM request, validation result or fee postcheck, or NULL.
+/* Last available rejection, failed VM request, validation result or
+ * fee postcheck, or NULL. Nonce, proof-fact and redeclaration errors
+ * have CVM_RETURNED, BF_ROOT and no VM detail.
  * BF_VALIDATE with CVM_RETURNED means invalid validation retdata.
  * BF_POSTCHECK has status CVM_RETURNED, first_call BF_ROOT and no VM
  * detail. A successful fee transfer preserves the original failure. first_call
