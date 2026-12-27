@@ -5,10 +5,11 @@
 
 /* fe_sqr and fe_mul read individual limbs. Store the mixed state and
  * keyed input one limb at a time to avoid packing them into vectors
- * immediately before those scalar loads. */
+ * immediately before those scalar loads. On ARM64 pairs of registers
+ * do that already, and this only costs instructions. */
 static void store(Fe *r, const Fe *a)
 {
-#ifdef CVM_USE_INT128
+#if defined(CVM_USE_INT128) && defined(__x86_64__)
     fe_store(r, a->limb[0], a->limb[1], a->limb[2], a->limb[3]);
 #else
     *r = *a;
