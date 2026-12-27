@@ -39,7 +39,7 @@ static const char *const hinted[] = {
     "0x20680017fff7fff", MINUS_FOUR, NULL};
 
 /* Eight cells through one pointer, or eight copies of the cell before. Then count down
- * and jump back. The VM runs each eight together. */
+ * and jump back. A loop may take each eight together. */
 #define MINUS_TEN "0x800000000000010fffffffffffffffffffffffffffffffffffffffffffffff7"
 static const char *const array[] = {
     "0x480680017fff8000", "0x1388",

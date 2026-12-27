@@ -106,7 +106,7 @@ sixth row is the first call with `CVM_COUNT_HOLES`, which steps-metered classes
 always pay for. Seven more rows are the small programs of
 [loops.c](public/loops.c): the main loop, one hint that the loop runs itself,
 the general handler of all others with a system call and with a dictionary, and
-two kinds of instructions that the loop runs in groups.
+two kinds of instructions that a loop can run in groups.
 The rows with `traced` and `proof` are the same work while the VM records the
 registers before each step. `proof` has no table of hints, as in `cvm_proof_run`.
 Counts stay the same on a busy machine, times do not. When a change is worth
