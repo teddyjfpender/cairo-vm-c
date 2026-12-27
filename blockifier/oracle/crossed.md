@@ -91,3 +91,43 @@ Invalid reports exit 2. The checker also prints the median of same-trial
 C time ratios for each pair of builds. This statistic has no Rust time in
 it. The four goal comparisons always use the published ratios, even when
 the fresh control is slower.
+
+## Direct C comparison after worker and code size changes
+
+Compare the earlier Blockifier and VM (`7b42d2b` and `5b2aa72`) with
+`092d829` and `0acd5dc`. Both builds use the same standalone reader
+from `092d829`, so both can load the mixed Cairo 0 block. The updated VM
+keeps the grouped jumps and returns in the hole-counting path, initializes
+cache tags without touching unused result payloads, shares Cairo 0 helper
+code, and supports the signed division hint.
+
+[Seven pairs per row](results/speed/direct.json) alternated execution
+order per block, reversing the initial order for successive pairs.
+Each process starts with fresh workers. Every output must match the
+verified reference. The ratios are the medians of seven before/after
+ratios, including for the nearest-rank block p95. A value above one
+favors the updated build. The rank is 95 for 100 blocks and 190 for 200.
+
+| Blocks | Workers | C total speedup | Block p95 speedup | Faster pairs | Median retries |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 100 | 1 | 1.053× | 1.020× | 5/7 | 0 → 0 |
+| 100 | 4 | 1.018× | 1.076× | 6/7 | 15 → 13 |
+| 200 | 1 | 1.031× | 1.025× | 5/7 | 0 → 0 |
+| 200 | 4 | 1.202× | 1.295× | 7/7 | 27 → 23 |
+
+The small differences, especially on the shorter parallel window, need
+replication on a quiet machine. To check all 8,400 individual block
+clocks from the 28 pairs, run `python3 -B blockifier/oracle/check_speed.py`.
+To collect the 200-block four-worker case, set `OLD_C` and `NEW_C` to the
+standalone executables and run with the same allocator settings as above.
+
+```sh
+taskset -c 2,5,6,7 python3 -B blockifier/oracle/paired.py \
+    "$ORACLE" "$FORK/fees" "$OLD_C" "$NEW_C" --workers 4 --pairs 7 \
+    --interleave --stream-classes --chained-os \
+    --connected "$extra" "$mixed" "$more" "$proofs"
+```
+
+Omit the connected inputs for 100 blocks. Use CPU 2 and `--workers 1`
+for the serial run. The direct speedups measure a different comparison
+and must never be multiplied into the Rust/C ratios.

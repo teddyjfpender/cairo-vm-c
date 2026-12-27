@@ -74,7 +74,7 @@ def check_pairs(data, width, blocks=100):
         ratio = median(a/b for a, b in zip(old, new, strict=True))
         require(data["summary"][key] == dict(baseline=median(old), candidate=median(new),
                                             median_ratio=ratio), "wrong paired summary")
-        print(f"C-to-C {blocks} blocks, {width} workers   {key}   {ratio:.3f}x")
+        print(f"C-to-C {blocks} blocks, workers={width}   {key}   {ratio:.3f}x")
 
     old, new = ([p[engine] for p in pairs] for engine in ("baseline", "candidate"))
     wins = sum(a["total_ns"] > b["total_ns"] for a, b in zip(old, new, strict=True))
@@ -162,3 +162,4 @@ if __name__ == "__main__":
         check_pairs(load(f"paired-{w}.json"), w)
     check_work(load("work.json"))
     check_replays(load("replay.json"))
+    check_direct(load("direct.json"))

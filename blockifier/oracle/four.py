@@ -4,6 +4,8 @@ Read before-{100,200}-{1,4}-N.json and after-... from a directory, or
 the same raw window.py reports packed with --pack. N starts at one.
 With --crossed, require both host-... and vm-... reports too. Those
 are the independent component builds, with only one revision changed.
+With --final-only, evaluate a later confirmation run against the
+published goal without treating older control runs as contemporaneous.
 The mean Rust/C speedup must exceed 8 and each row must reach twice
 its published speedup. Exit 1 if a target is missed, 2 for invalid data.
 """
@@ -32,13 +34,16 @@ def load(path):
         raise ValueError(f"{path.name}: {error}") from error
 
 
-def stages(crossed):
+def stages(crossed, final_only=False):
+    if final_only:
+        require(not crossed, "a final-only run has no crossed builds")
+        return ("after",)
     return ("before", "host", "vm", "after") if crossed else ("before", "after")
 
 
-def reports(path, crossed=False):
+def reports(path, crossed=False, final_only=False):
     if path.is_dir():
-        return {p.name: load(p) for stage in stages(crossed)
+        return {p.name: load(p) for stage in stages(crossed, final_only)
                 for p in sorted(path.glob(f"{stage}-*.json"))}
     return load(path)
 
@@ -94,9 +99,10 @@ def observations(raw, stage, blocks, width, trials):
             raise ValueError(f"{name}: {error}") from error
 
 
-def score(raw, trials, crossed=False):
+def score(raw, trials, crossed=False, final_only=False):
     require(type(trials) is int and trials > 0, "trials must be positive")
-    count = 4 * trials * len(stages(crossed))
+    builds = stages(crossed, final_only)
+    count = 4 * trials * len(builds)
     require(isinstance(raw, dict) and len(raw) == count, f"expected {count} reports")
     gate = load(PUBLISHED / "gate-v0.json")
     replay = load(PUBLISHED / "replay.json")
@@ -110,7 +116,7 @@ def score(raw, trials, crossed=False):
             require(len(prior) == 3, f"missing published trials for {key}")
             published = [sample(row, blocks, width) for row in prior]
             samples = {k: list(observations(raw, k, blocks, width, trials))
-                       for k in stages(crossed)}
+                       for k in builds}
             for collection in (published, *samples.values()):
                 for c, rust, _ in collection:
                     require((c, rust) not in seen, f"repeated traversal clocks at {key}")
@@ -123,7 +129,8 @@ def score(raw, trials, crossed=False):
             def paired(a, b):
                 return median(x[0] / y[0] for x, y in zip(samples[a], samples[b], strict=True))
 
-            row["paired_c_speedup"] = paired("before", "after")
+            if not final_only:
+                row["paired_c_speedup"] = paired("before", "after")
             if crossed:
                 row["host_only"] = paired("before", "host")
                 row["vm_only"] = paired("before", "vm")
@@ -133,7 +140,7 @@ def score(raw, trials, crossed=False):
             row["doubled"] = row["vs_published"] >= 2
             rows[key] = row
     means = {stage: fmean(row[stage]["speedup"] for row in rows.values())
-             for stage in ("published", *stages(crossed))}
+             for stage in ("published", *builds)}
     above = means["after"] > 8
     doubled = all(row["doubled"] for row in rows.values())
     return dict(trials=trials, rows=rows, mean_speedup=means, above_8x=above,
@@ -145,12 +152,15 @@ def main():
     parser.add_argument("source", type=Path, help="trial directory or packed JSON file")
     parser.add_argument("--trials", type=int, default=3, help="fresh pairs per row (default 3)")
     parser.add_argument("--pack", type=Path, help="write all validated raw reports to a new file")
-    parser.add_argument("--crossed", action="store_true",
-                        help="also check host-only and VM-only runs from the same trials")
+    profile = parser.add_mutually_exclusive_group()
+    profile.add_argument("--crossed", action="store_true",
+                         help="also check host-only and VM-only runs from the same trials")
+    profile.add_argument("--final-only", action="store_true",
+                         help="check an independent confirmation run with only after-... reports")
     args = parser.parse_args()
     try:
-        raw = reports(args.source, args.crossed)
-        result = score(raw, args.trials, args.crossed)
+        raw = reports(args.source, args.crossed, args.final_only)
+        result = score(raw, args.trials, args.crossed, args.final_only)
         if args.pack:
             with args.pack.open("x") as out:
                 json.dump(raw, out, sort_keys=True, separators=(",", ":"))

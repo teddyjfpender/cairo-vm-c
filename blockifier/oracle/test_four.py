@@ -144,6 +144,21 @@ class Four(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "repeated"):
             four.score(raw, 3, crossed=True)
 
+    def test_confirmation_is_not_paired_with_a_previous_trial(self):
+        reports = {k: v for k, v in fixtures().items() if k.startswith("after-")}
+        result = four.score(reports, 3, final_only=True)
+        self.assertEqual(set(result["mean_speedup"]), {"after", "published"})
+        self.assertTrue(result["passed"])
+        for row in result["rows"].values():
+            self.assertNotIn("paired_c_speedup", row)
+        with self.assertRaises(ValueError):
+            four.score(reports, 3, crossed=True, final_only=True)
+        with self.assertRaises(ValueError):
+            four.score(reports, 3)
+        reports.pop("after-200-4-3.json")
+        with self.assertRaises(ValueError):
+            four.score(reports, 3, final_only=True)
+
     def test_direct_controls(self):
         # The 190th ordered time is the nearest-rank p95 at 200 blocks.
         def sample(n):
