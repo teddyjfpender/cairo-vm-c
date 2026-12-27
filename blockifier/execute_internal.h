@@ -5,8 +5,7 @@
 #include "hash_internal.h"
 #include <string.h>
 typedef struct {
-    CvmWorker *worker;
-    int expanded;
+    BfExecutor *idle;
 } BfScratch;
 
 BfExecutor *bf_create_cached(unsigned long abi, const CvmEngine *engine, BfState *state,
@@ -21,17 +20,8 @@ struct BfExecutor {
     BfLimits limits;
     BfBlock block;
     BfWeight weight;
-    Felt validate, validate_deploy, validate_declare, execute, transfer, constructor;
-    CvmWorker *worker;
-    const CvmEngine *grow; /* Only the candidate wrappers own their worker limits. */
     CvmPrice prices[CVM_SYS_COUNT];
     CvmRules rules;
-    BfCurves curves;
-    BfEvent *events;
-    BfVisited *visited;
-    BfMessage *messages;
-    BfCall *calls;
-    Felt *arena;
     size_t used, tx_depth;
     /* What the last call left: its gas counter and the steps it took from its
      * allowance. A failed execution pays for the difference. */
@@ -47,13 +37,26 @@ struct BfExecutor {
     BfReceipt receipt;
     BfStatus fault;
     BfFailure failure;
-    /* Scratch for the full stack before Starknet's middle truncation. */
-    char failure_text[98304];
-    BfHashCache cache;
     /* Parallel candidates validate the private snapshot and acquire the
      * ordered turn before any fee transfer or block admission. */
     int (*before_transfer)(void *);
     void *turn;
+
+    /* Only the suffix below is retained across blocks. No callbacks,
+     * state pointers, lengths, diagnostics or scheduler links survive. */
+    size_t reserved_calls, reserved_events, reserved_messages, reserved_words;
+    Felt validate, validate_deploy, validate_declare, execute, transfer, constructor;
+    CvmWorker *worker;
+    const CvmEngine *grow; /* Only the candidate wrappers own their worker limits. */
+    BfCurves curves;
+    BfEvent *events;
+    BfVisited *visited;
+    BfMessage *messages;
+    BfCall *calls;
+    Felt *arena;
+    /* Scratch for the full stack before Starknet's middle truncation. */
+    char failure_text[98304];
+    BfHashCache cache;
 };
 extern const Felt bf_zero, bf_one;
 #define BF_EQ(x,y) (memcmp((x),(y),sizeof(Felt)) == 0)

@@ -534,12 +534,45 @@ static void bench(World *w, int mode, const char *name)
            elapsed[1][ROUNDS/2]/1e6,(double)elapsed[0][ROUNDS/2]/elapsed[1][ROUNDS/2]);
 }
 
+/* Warm storage must survive teardown, but the next owner must not see
+ * the preceding request's receipt, pointers or accounting. */
+static void reuse(World *w)
+{
+    BfLimits l;
+    BfScratch slot = {0};
+    BfState *state = bf_state_create(empty,NULL);
+    BfExecutor *e;
+    Felt *arena;
+    BfCall *calls;
+    bf_limits(&l);
+    e = bf_create_cached(BF_ABI_VERSION,w->engine,state,resolve,w,&w->block,&l,&slot);
+    CHECK(e && !slot.idle);
+    arena = e->arena;
+    calls = e->calls;
+    e->used = e->weight.transactions = 77;
+    e->failure.text = e->failure_text;
+    e->turn = e;
+    bf_destroy(e);
+    CHECK(slot.idle == e && !e->turn && !e->ctx && !e->state && !e->scratch);
+    ++l.words;
+    CHECK(!bf_create_cached(BF_ABI_VERSION,w->engine,state,resolve,w,&w->block,&l,&slot));
+    --l.words;
+    CHECK(slot.idle == e);
+    CHECK(e == bf_create_cached(BF_ABI_VERSION,w->engine,state,resolve,w,&w->block,&l,&slot));
+    CHECK(!slot.idle && e->arena == arena && e->calls == calls);
+    CHECK(!e->failure.text && !e->used && !e->weight.transactions && !e->turn);
+    bf_destroy(e);
+    bf_destroy(slot.idle);
+    bf_state_destroy(state);
+}
+
 int main(int argc, char **argv)
 {
     World w;
     isolated();
     schedules();
     setup(&w);
+    reuse(&w);
     candidates(&w);
     CHECK(!bf_session_create(NULL));
     w.session = bf_session_create(w.engine);

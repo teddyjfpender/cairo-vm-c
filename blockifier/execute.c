@@ -1,6 +1,7 @@
 #include "execute_internal.h"
 #include "fee_internal.h"
 #include <stdlib.h>
+#include <stddef.h>
 
 #define EXECUTE_GAS 1110000000UL
 #define VALIDATE_GAS 100000000UL
@@ -34,9 +35,11 @@ void bf_destroy(BfExecutor *e)
 {
     if (!e) return;
     if (e->scratch) {
-        e->scratch->worker = e->worker;
-        e->scratch->expanded = e->grow == NULL;
-    } else cvm_worker_destroy(e->worker);
+        e->scratch->idle = e;
+        memset(e,0,offsetof(BfExecutor,reserved_calls));
+        return;
+    }
+    cvm_worker_destroy(e->worker);
     bf_curves_free(&e->curves);
     free(e->events);
     free(e->messages);
@@ -66,16 +69,25 @@ BfExecutor *bf_create_cached(unsigned long abi, const CvmEngine *engine, BfState
         cvm_limits_fault(&l->vm) || l->events > 3000 || !felt_valid(&b->chain_id) || b->sequencer.limb[3] >> 59 ||
         b->strk.limb[3] >> 59 || b->eth.limb[3] >> 59 || (b->blob != 0 && b->blob != 1))
         return NULL;
+    /* A session always starts from bf_limits. Reject an incompatible
+     * arena instead of using the caller's bounds on smaller allocations. */
+    if (scratch && scratch->idle) {
+        e = scratch->idle;
+        if (e->cache.engine != engine || e->reserved_calls != l->calls ||
+            e->reserved_events != l->events || e->reserved_messages != l->messages ||
+            e->reserved_words != l->words) return NULL;
+        scratch->idle = NULL;
+        goto attach;
+    }
     e = calloc(1,sizeof *e);
     if (!e) return NULL;
-    e->block = *b;
-    e->cache.engine = engine;
+    e->reserved_calls = l->calls;
+    e->reserved_messages = l->messages;
+    e->reserved_events = l->events;
+    e->reserved_words = l->words;
+    if (scratch) e->grow = engine;
     e->limits = *l;
-    if (!e->limits.vm.cells) e->limits.vm.cells = 8192;    /* the library's default */
-    e->state = state;
-    e->resolve = resolve;
-    e->ctx = ctx;
-    bf_rules(e);
+    if (!e->limits.vm.cells) e->limits.vm.cells = 8192;
     /* These append-only arrays are fully assigned before their counts
      * become observable. Avoid clearing the maximum block reservation on
      * each construction, especially when libc reuses a freed large arena. */
@@ -84,13 +96,7 @@ BfExecutor *bf_create_cached(unsigned long abi, const CvmEngine *engine, BfState
     e->messages = malloc(l->messages*sizeof *e->messages);
     e->arena = malloc(l->words*sizeof *e->arena);
     e->visited = malloc(l->words*sizeof *e->visited);
-    if (scratch) {
-        e->worker = scratch->worker;
-        scratch->worker = NULL;
-        e->scratch = scratch;
-        if (!scratch->expanded) e->grow = engine;
-    }
-    if ((!e->worker && cvm_worker_create(engine,&e->limits.vm,&e->worker)) || !e->calls || (l->events && !e->events) || !e->arena ||
+    if (cvm_worker_create(engine,&e->limits.vm,&e->worker) || !e->calls || (l->events && !e->events) || !e->arena ||
         (l->messages && !e->messages) || !e->visited ||
         !bf_selector(&e->validate,"__validate__") ||
         !bf_selector(&e->validate_deploy,"__validate_deploy__") ||
@@ -101,6 +107,16 @@ BfExecutor *bf_create_cached(unsigned long abi, const CvmEngine *engine, BfState
         bf_destroy(e);
         return NULL;
     }
+attach:
+    e->scratch = scratch;
+    e->block = *b;
+    e->cache.engine = engine;
+    e->limits = *l;
+    if (!e->limits.vm.cells) e->limits.vm.cells = 8192;    /* the library's default */
+    e->state = state;
+    e->resolve = resolve;
+    e->ctx = ctx;
+    bf_rules(e);
     return e;
 }
 
