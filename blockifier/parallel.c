@@ -52,6 +52,24 @@ static void await_turn(Worker *w)
         pthread_cond_wait(&w->turn,&p->lock);
 }
 
+/* Called with the lock held. At most width-1 earlier transactions are
+ * outstanding. Wait only for the last one that can advance this nonce,
+ * so intervening calls from other accounts can still run in parallel.
+ * The prefix may advance again before we reacquire the lock. */
+static void await_sender(Worker *w, const Felt *account)
+{
+    Pool *p = w->pool;
+    size_t i;
+    for (i = w->index; i > p->next; --i) {
+        const BfTx *t = &p->inputs[i-1].tx;
+        if (t->version && t->kind != BF_L1_HANDLER && BF_EQ(account,&t->sender)) {
+            while (!p->stopped && p->next < i)
+                pthread_cond_wait(&p->workers[i % p->width].turn,&p->lock);
+            break;
+        }
+    }
+}
+
 static int read_parent(void *ctx, BfSpace space, const Felt *a, const Felt *key, Felt *v)
 {
     Worker *w = ctx;
@@ -60,12 +78,16 @@ static int read_parent(void *ctx, BfSpace space, const Felt *a, const Felt *key,
     pthread_mutex_lock(&p->lock);
     /* A prediction only changes when we ask the parent. Even if we
      * wait here, ordered() still checks every read made before the stall. */
-    if (p->hot && !p->stopped && w->index != p->next) {
-        unsigned long tag = bf_read_tag(space,a,key);
-        BfHistory *entry = p->hot + tag % BF_HOT;
-        if (entry->tag == tag && entry->left) {
-            --entry->left;
-            await_turn(w);
+    if (!p->stopped && w->index != p->next) {
+        if (space == BF_NONCE) {
+            await_sender(w,a);
+        } else if (p->hot) {
+            unsigned long tag = bf_read_tag(space,a,key);
+            BfHistory *entry = p->hot + tag % BF_HOT;
+            if (entry->tag == tag && entry->left) {
+                --entry->left;
+                await_turn(w);
+            }
         }
     }
     ok = !p->stopped && bf_overlay_read(p->state,space,a,key,v) == 1;
@@ -90,7 +112,7 @@ static void stop(Pool *p, BfStatus status)
     size_t i;
     p->stopped = 1;
     p->status = status;
-    for (i = 0; i < p->width; ++i) pthread_cond_signal(&p->workers[i].turn);
+    for (i = 0; i < p->width; ++i) pthread_cond_broadcast(&p->workers[i].turn);
 }
 
 /* Also validate early returns, e.g. an apparent nonce gap or a failure
@@ -164,9 +186,13 @@ static void *run(void *ctx)
             if (++p->next < p->count) {
                 /* Once a full window of retries accounts for at least
                  * half the prefix, stop duplicating execution. */
-                if (p->retries >= p->width && 2*p->retries >= p->next)
+                if (p->retries >= p->width && 2*p->retries >= p->next) {
                     stop(p,BF_INCLUDED);
-                else pthread_cond_signal(&p->workers[p->next % p->width].turn);
+                } else {
+                    /* The next publisher and a later nonce reader can
+                     * both be waiting for this prefix. */
+                    pthread_cond_broadcast(&p->workers[p->next % p->width].turn);
+                }
             }
         }
         stopped = p->stopped;

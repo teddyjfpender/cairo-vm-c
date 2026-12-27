@@ -210,10 +210,12 @@ static void setup(World *w)
     w->host.os_reads = reads;
 }
 
-enum { SINGLE, INDEPENDENT, SHARED, HEAVY };
+enum { SINGLE, INDEPENDENT, SHARED, HEAVY, PAIRS };
 typedef Felt Args[32];
 static void prepare(World *w, BfInput *inputs, Args *args, size_t count, int mode)
 {
+    /* Adjacent and interleaved nonce chains. */
+    static const unsigned pairs[] = {0,0,1,2,3,1,2,3,4,4,5,5};
     size_t i, next[ACCOUNTS];
     memset(next,0,sizeof next);
     memset(inputs,0,count*sizeof *inputs);
@@ -223,6 +225,7 @@ static void prepare(World *w, BfInput *inputs, Args *args, size_t count, int mod
         size_t key = mode == SHARED ? 155 : 155+i;
         Felt *v = args[i];
         size_t n = 5;
+        if (mode == PAIRS) owner = pairs[i % (sizeof pairs/sizeof *pairs)];
         v[0] = number(1); v[1] = number(PLAY); v[2] = w->selector;
 #define PUT(x) v[n++] = number(x)
         PUT(1); PUT(key);                         /* read */
@@ -400,6 +403,15 @@ static void candidates(World *w)
     w->bad_export = 1;
     compare(w,inputs,24,4,BF_LOCAL,24);
     w->bad_export = 0;
+    /* Only the nonce and fee balance depend on the previous transaction
+     * of a pair. Neither should cause a speculative restart. */
+    prepare(w,inputs,args,24,PAIRS);
+    for (width = 2; width <= 5; ++width) {
+        stats = compare(w,inputs,24,width,BF_INCLUDED,24);
+        CHECK(stats.workers == width && !stats.retries);
+    }
+    inputs[1].tx.nonce = number(0);
+    compare(w,inputs,24,4,BF_REJECTED,1);
     prepare(w,inputs,args,24,SHARED);
     for (width = 2; width <= 5; ++width)
         compare(w,inputs,24,width,BF_INCLUDED,24);

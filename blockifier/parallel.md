@@ -33,14 +33,20 @@ Release disconnects every live cell, undo record, alias, migration and
 savepoint. The next block installs its reader and recomputes prices from
 its own configuration. A cached read or class lookup never crosses blocks.
 
-A parallel session keeps 32 scheduling hints (512 bytes on LP64). The
-first stale read of a failed attempt records a tag derived from the
-namespace, address and key. For up to 16 later speculative first touches of
-a matching tag, the reader waits for its turn before consulting the parent.
-There is no wait for the head transaction. Every wait releases the lock,
-rechecks the turn after wakeup and also exits on cancellation. Each thread
-has just one outstanding transaction, so waits always point to an earlier
-index. The same signals already wake workers waiting to publish.
+Both parallel APIs check the pending transactions before reading a nonce.
+The reader waits only for the latest earlier transaction that can advance
+that account's nonce. For senders A, B, A, the second A can start validation
+as soon as the first A commits, while B is still executing. A wakeup can
+release both the next publisher and a later nonce reader.
+
+For other reads a parallel session keeps 32 scheduling hints (512 bytes
+on LP64). The first stale read of a failed attempt records a tag derived
+from the namespace, address and key. For up to 16 later speculative first
+touches of a matching tag, the reader waits for its turn before consulting
+the parent. The head transaction never waits. Each wait releases the lock,
+rechecks the committed prefix after wakeup and exits on cancellation.
+Each thread has just one outstanding transaction, so waits always point
+to an earlier index.
 
 The hint contains no value, class, pointer or validation decision. A
 collision, changed parent or rejected block can change the amount of
@@ -156,7 +162,8 @@ not exhaust arbitrary programs or thread schedules.
 Differential tests run the compiled Account and Play fixtures through
 both schedulers, comparing ordered receipt fields, nested result data,
 events, messages, visits, state streams, fees, totals, bouncer weights
-and failing indices. They also check sequencer payment conservation.
+and failing indices. They also check sequencer payment conservation and
+require zero retries on otherwise independent, interleaved nonce chains.
 
 The optional benchmark alternates serial and four-worker runs, reporting
 the median of seven per workload. Each candidate runs 96 transactions
