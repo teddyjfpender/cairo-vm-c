@@ -62,7 +62,7 @@ CvmProgram *cvm_program(const Felt *code, size_t n)
  * C89 permits converting between a struct and its first member. */
 typedef struct {
     Cvm vm;
-    InstanceResult slots[CVM_RESULTS];
+    ResultMemo results;
     PairMemo pairs;
     CvmValue *cells;
     size_t total;
@@ -155,7 +155,7 @@ Cvm *cvm_new(const CvmProgram *p, const size_t *caps, size_t n, unsigned ext)
     space = calloc(1, sizeof *space);
     if (!space) return NULL;
     v = &space->vm;
-    v->results = space->slots;
+    v->results = &space->results;
     v->pairs = &space->pairs;
     v->full = &space->full;
     v->segments = calloc(n, sizeof *v->segments);
@@ -353,7 +353,7 @@ static void reset(Cvm *v, size_t first_plain, size_t plain_cells)
     v->signed_count = 0;
     v->pairs->valid = 0;
     v->pairs->prefix.valid = 0;
-    for (i = 0; i < CVM_RESULTS; ++i) v->results[i].kind = CVM_NONE;
+    memset(v->results->kind,0,sizeof v->results->kind);
     for (i = 0; i < v->count; ++i) {
         s = v->segments+i;
         /* Only an embedding machine changes its layout between calls.

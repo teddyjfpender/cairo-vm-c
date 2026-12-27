@@ -22,7 +22,7 @@ static void cleared(const CvmProgram *p)
     v->blakes = 4;
     v->pairs->valid = ~0UL;
     v->pairs->prefix.valid = 1;
-    for (i = 0; i < CVM_RESULTS; ++i) v->results[i].kind = CVM_POSEIDON;
+    for (i = 0; i < CVM_RESULTS; ++i) v->results->kind[i] = CVM_POSEIDON;
     for (i = 1; i < v->count; ++i) {
         s = v->segments+i;
         memset(s->data, 0x5a, s->cap*sizeof *s->data);
@@ -34,7 +34,7 @@ static void cleared(const CvmProgram *p)
     v->segments[3].cap = 7;                     /* as after a hint that asks for less */
     cvm_clear(v, 2, 20);
     assert(!v->pairs->valid && !v->pairs->prefix.valid);
-    for (i = 0; i < CVM_RESULTS; ++i) assert(v->results[i].kind == CVM_NONE);
+    for (i = 0; i < CVM_RESULTS; ++i) assert(v->results->kind[i] == CVM_NONE);
     for (i = 0; i < v->count; ++i) {
         s = v->segments+i;
         assert(s->used == fresh->segments[i].used && s->builtin == fresh->segments[i].builtin);

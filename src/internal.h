@@ -93,11 +93,16 @@ typedef struct { CvmAddr addr; size_t used; } CvmUndo;
 
 /* One small, direct-mapped cache per active VM. Entries only hold
  * results of pure multi-output builtins from the current run. */
-#define CVM_RESULTS 8
+#define CVM_RESULTS 16
 typedef struct {
-    CvmBuiltin kind;
     Felt input[8], output[8];
 } InstanceResult;
+
+/* Clear the contiguous tags on reset without touching the data pages. */
+typedef struct {
+    CvmBuiltin kind[CVM_RESULTS];
+    InstanceResult slots[CVM_RESULTS];
+} ResultMemo;
 
 /* Keep the first 32 Pedersen instances across deduction and validation.
  * One validity bit per entry, scoped to this VM run. The index selects a
@@ -125,7 +130,7 @@ struct Cvm {
     const CvmCurveTable *curve;
     CvmBases *bases;
     const CvmModule *module;
-    InstanceResult *results;
+    ResultMemo *results;
     PairMemo *pairs;
     /* Per-run Cairo 1 hint scope. Zero denotes absent in both fields. */
     int excluded_arc;

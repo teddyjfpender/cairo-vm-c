@@ -233,8 +233,6 @@ static void local_results(CvmProgram *program)
     cvm_free(v);
 }
 
-/* The first row chooses the cached high digit. Cover every signed
- * difference, including both endpoints and a change to the left key. */
 /* Independently exercise the complete group law used when a cached
  * input is zero or two contributions have the same affine x. */
 static void components(CvmPedersenTable *table)
@@ -262,6 +260,8 @@ static void components(CvmPedersenTable *table)
     assert(!memcmp(&x,&zero,sizeof x));
 }
 
+/* The first row chooses the cached high digit. Cover every signed
+ * difference, including both endpoints and a change to the left key. */
 static void prefixes(Cvm *v, CvmPedersenTable *table)
 {
     Felt pair[2] = {{{123,4,5,6}}, {{0,0,0,0}}};
