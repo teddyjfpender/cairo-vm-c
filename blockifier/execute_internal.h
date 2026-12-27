@@ -28,6 +28,7 @@ struct BfExecutor {
     BfCall *calls;
     Felt *arena;
     size_t used, depth, validation_steps, tx_depth;
+    unsigned long revert_gas;
     int active, validating;
     const BfInput *input;
     BfReceipt receipt;

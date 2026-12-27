@@ -135,6 +135,9 @@ static BfStatus run(BfExecutor *e, size_t at, const CvmClass *image,
 
 BfStatus bf_invoke(BfExecutor *e, BfCall call, const Felt *args, size_t count)
 {
+    /* Blockifier entry_point.rs FAULTY_CLASS_HASH. Check the resolved
+     * class for every frame of a version zero transaction. */
+    static const Felt blocked = {{0x88092cd306f3993fUL,0xd717e7bb9a92bb24UL,0xd53f53f214b81292UL,0x1a7820094feaf82UL}};
     static const Felt missing = {{0x4f545f464f554e44UL,0x59504f494e545f4eUL,0x454e5452UL,0}};
     static const Felt exhausted = {{0x74206f6620676173UL,0x4f75UL,0,0}};
     BfClass cl;
@@ -152,6 +155,7 @@ BfStatus bf_invoke(BfExecutor *e, BfCall call, const Felt *args, size_t count)
         if (!bf_state_get(e->state,BF_DECLARED,&call.class_hash,NULL,&declared)) return BF_LOCAL;
         if (BF_ZERO(&declared)) return BF_REJECTED;
     }
+    if (!e->input->tx.version && BF_EQ(&call.class_hash,&blocked)) return BF_REJECTED;
     if (!e->resolve(e->ctx,&call.class_hash,&cl)) return BF_LOCAL;
     if (!cl.image) return BF_UNSUPPORTED;
     /* A resolved class causes an OS initial read even when the payload

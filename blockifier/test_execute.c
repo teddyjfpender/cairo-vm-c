@@ -264,6 +264,10 @@ static void variants(CvmEngine *engine, BfBlock *b, BfInput *in)
     assert(bf_execute(e,&tx,BF_REPLAY,&r) == BF_INCLUDED);
     assert(r.ncalls == 1 && !r.bill.fee.limb[0] && r.nevents == 1);
     expect(s,BF_STORAGE,&sender,&valid,in->tx.calldata+1);
+    assert(felt_parse(&address,"0x1A7820094FEAF82D53F53F214B81292D717E7BB9A92BB2488092CD306F3993F"));
+    assert(bf_state_set(s,BF_CLASS_HASH,&sender,NULL,&address));
+    assert(bf_execute(e,&tx,BF_REPLAY,&r) == BF_REVERTED);
+    assert(!r.ncalls && !r.nevents && !r.steps);
     bf_destroy(e);
     bf_state_destroy(s);
     cvm_class_destroy(reg.owned);

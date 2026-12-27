@@ -167,13 +167,27 @@ static BfStatus top(BfExecutor *e, Transaction *p, BfPhase phase,
     e->validating = phase == BF_VALIDATE || phase == BF_CONSTRUCT;
     call.gas = BF_MIN(p->remaining,e->validating ? VALIDATE_GAS : EXECUTE_GAS);
     result = e->calls+e->receipt.ncalls;
+    e->revert_gas = call.gas;
     if (phase == BF_CONSTRUCT) {
         call.class_hash = tx->class_hash;
         s = bf_deploy(e,call,data,n);
     } else s = bf_invoke(e,call,data,n);
     e->validating = 0;
-    if (s != BF_INCLUDED && s != BF_REVERTED) return s;
-    used = result->gas-result->gas_left;
+    if (s == BF_REJECTED && phase == BF_EXECUTE && p->revertible) {
+        /* An execution error (e.g. an undeployed call target) aborts
+         * the Cairo stack before it can return a normal panic result.
+         * No validation, VM or local failure takes this branch. */
+        if (e->revert_gas > call.gas) return BF_VM_ERROR;
+        used = call.gas-e->revert_gas;
+        if (result < e->calls+e->receipt.ncalls) {
+            result->failed = 1;
+            result->gas_left = e->revert_gas;
+        }
+        s = BF_REVERTED;
+    } else {
+        if (s != BF_INCLUDED && s != BF_REVERTED) return s;
+        used = result->gas-result->gas_left;
+    }
     p->remaining -= used;
     e->receipt.usage.sierra += used;
     return s;
@@ -375,6 +389,23 @@ static BfStatus admit(BfExecutor *e)
     return BF_INCLUDED;
 }
 
+/* Current account payload envelope. Archive hashing and replay retain
+ * support for old bounds and version-specific fields. */
+static int candidate_shape(const BfTx *t)
+{
+    const unsigned long *a;
+    a = t->sender.limb;
+    if (t->version != 3 || t->kind == BF_L1_HANDLER || t->l1_only ||
+        t->nonce_da_mode || t->fee_da_mode || t->paymaster_data_len ||
+        t->account_deployment_data_len) return 0;
+    if (t->kind != BF_INVOKE && t->kind != BF_DECLARE) return 1;
+    /* ContractAddress::validate, 2 <= sender < 2^251 - 256. */
+    if (!(a[1] | a[2] | a[3]) && a[0] < 2) return 0;
+    return a[3] < 0x07ffffffffffffffUL ||
+           (a[3] == 0x07ffffffffffffffUL &&
+            (a[2] != ULONG_MAX || a[1] != ULONG_MAX || a[0] < ULONG_MAX-255UL));
+}
+
 static BfStatus attempt(BfExecutor *e, BfMode mode)
 {
     Transaction p;
@@ -382,7 +413,7 @@ static BfStatus attempt(BfExecutor *e, BfMode mode)
     const BfTx *t;
     t = &e->input->tx;
     if (t->query && mode != BF_QUERY) return BF_REJECTED;
-    if (mode == BF_CANDIDATE && (t->version != 3 || t->kind == BF_L1_HANDLER))
+    if (mode == BF_CANDIDATE && !candidate_shape(t))
         return BF_REJECTED;
     if (t->kind == BF_DEPLOY || (t->kind == BF_DECLARE && t->version < 2) ||
         t->proof_facts_len) return BF_UNSUPPORTED;

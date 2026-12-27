@@ -402,6 +402,9 @@ CvmError bf_syscall(void *ctx, Cvm *v, CvmAddr at)
         TRY(failure(f,v,out,&n,"0x4f7574206f6620676173"));
     } else {
         out[0] = number(gas-debit);
+        /* Match SierraGasRevertTracker at the syscall boundary. The
+         * compiler already subtracted the base syscall charge. */
+        if (e->calls[f->call].sierra) e->revert_gas = gas-debit;
         TRY(handle(f,v,op,x,out,&n));
     }
     if (n > LEN(out)) return CVM_HINT;

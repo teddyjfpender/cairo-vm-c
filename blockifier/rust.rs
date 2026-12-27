@@ -259,6 +259,29 @@ pub struct Call {
     pub delegate: bool,
     pub sierra: bool,
 }
+/// Resource inputs for protocol pricing. Execution excludes the fee transfer.
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct Usage {
+    pub kind: i32,
+    pub calldata: u64,
+    pub signature: u64,
+    pub code_bytes: u64,
+    pub proof: u64,
+    pub event_keys: u64,
+    pub event_data: u64,
+    pub messages: u64,
+    pub payload_words: u64,
+    pub modified_contracts: u64,
+    pub storage_updates: u64,
+    pub class_updates: u64,
+    pub compiled_updates: u64,
+    pub allocated: u64,
+    pub sierra: u64,
+    pub reverted_sierra: u64,
+    pub reverted_steps: u64,
+    pub vm: Resources,
+}
 #[derive(Debug)]
 pub struct Receipt {
     pub reverted: bool,
@@ -266,6 +289,8 @@ pub struct Receipt {
     pub fee: Felt,
     pub gas: Gas,
     pub da: Gas,
+    pub usage: Usage,
+    pub primitives: Resources,
     pub steps: usize,
     pub syscalls: usize,
     pub calls: Vec<Call>,
@@ -343,7 +368,7 @@ struct RawReceipt {
     gas: Gas,
     da: Gas,
     fee: Felt,
-    usage: [u64; 33],
+    usage: Usage,
     steps: usize,
     syscalls: usize,
     nc: usize,
@@ -542,6 +567,8 @@ unsafe extern "C" fn receipt(ctx: Context, index: usize, raw: *const RawReceipt)
                 fee: r.fee,
                 gas: r.gas,
                 da: r.da,
+                usage: r.usage,
+                primitives: r.primitives,
                 steps: r.steps,
                 syscalls: r.syscalls,
                 calls,

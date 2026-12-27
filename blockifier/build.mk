@@ -3,7 +3,7 @@
 BF_SRC = candidate call execute syscalls meter fee state tx crypto bouncer
 BF_OBJ = $(BF_SRC:%=build/bf-%.o)
 BF_HDR = $(wildcard blockifier/*.h)
-BF_TESTS = $(addprefix build/test-bf-,state tx fee crypto bouncer execute)
+BF_TESTS = $(addprefix build/test-bf-,state tx fee crypto bouncer execute invalid)
 BF_LIBS = build/libblockifier.a build/libcvm.a -lcrypto
 .PHONY: blockifier check-blockifier
 blockifier: build/libblockifier.a build/libblockifier.so
