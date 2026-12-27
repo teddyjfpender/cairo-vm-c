@@ -15,7 +15,11 @@ typedef struct {
 
 int bf_pinned_class(void *ctx, const Felt *hash, BfClass *out);
 
+enum { BF_HOT = 32, BF_DELAYS = 16 };
+typedef struct { unsigned long tag; unsigned left; } BfHistory;
+
 typedef struct {
+    BfHistory *hot;
     BfParallelStats *stats;
     BfRevertSink revert;
     BfScratch *scratch;
@@ -33,6 +37,9 @@ int bf_overlay_read(BfState *parent, BfSpace space, const Felt *a,
                     const Felt *key, Felt *value);
 int bf_overlay_current(const BfState *parent, const BfState *local);
 BfTurn bf_overlay_check(const BfState *parent, const BfState *local, size_t validated);
+unsigned long bf_read_tag(BfSpace space, const Felt *a, const Felt *key);
+BfTurn bf_overlay_conflict(const BfState *parent, const BfState *local,
+                           size_t validated, unsigned long *tag);
 int bf_overlay_publish(BfState *parent, const BfState *local);
 
 /* Membership stamps occupy the low two words of bouncer marks. */

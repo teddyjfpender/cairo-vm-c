@@ -682,16 +682,30 @@ int bf_overlay_read(BfState *s, BfSpace space, const Felt *a, const Felt *key, F
     return 1;
 }
 
+/* Zero denotes no conflict. A tag may only delay speculative work. */
+unsigned long bf_read_tag(BfSpace space, const Felt *a, const Felt *key)
+{
+    return index_of(space,a,key,(size_t)-1) | (1UL<<63);
+}
+
+BfTurn bf_overlay_check(const BfState *parent, const BfState *s, size_t validated)
+{
+    return bf_overlay_conflict(parent,s,validated,NULL);
+}
+
 /* Absence in the parent implies the immutable host value is still current.
  * Compare values, including all four limbs, never bucket numbers or hashes. */
-BfTurn bf_overlay_check(const BfState *parent, const BfState *s, size_t validated)
+BfTurn bf_overlay_conflict(const BfState *parent, const BfState *s,
+                           size_t validated, unsigned long *tag)
 {
     size_t i;
     for (i = 0; i < s->used; ++i) {
         const Cell *c = &s->cells[i];
         size_t id = parent->buckets[probe(parent, c->space, &c->address, key_of(c))];
-        if (id && !equal(&parent->cells[id - 1].value, &c->initial))
+        if (id && !equal(&parent->cells[id - 1].value, &c->initial)) {
+            if (tag) *tag = bf_read_tag(c->space,&c->address,key_of(c));
             return validated && i >= validated ? BF_RETRY_EXECUTE : BF_RESTART;
+        }
     }
     return BF_CURRENT;
 }

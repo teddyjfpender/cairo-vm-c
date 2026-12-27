@@ -33,6 +33,23 @@ Release disconnects every live cell, undo record, alias, migration and
 savepoint. The next block installs its reader and recomputes prices from
 its own configuration. A cached read or class lookup never crosses blocks.
 
+A parallel session keeps 32 scheduling hints (512 bytes on LP64). The
+first stale read of a failed attempt records a tag derived from the
+namespace, address and key. For up to 16 later speculative first touches of
+a matching tag, the reader waits for its turn before consulting the parent.
+There is no wait for the head transaction. Every wait releases the lock,
+rechecks the turn after wakeup and also exits on cancellation. Each thread
+has just one outstanding transaction, so waits always point to an earlier
+index. The same signals already wake workers waiting to publish.
+
+The hint contains no value, class, pointer or validation decision. A
+collision, changed parent or rejected block can change the amount of
+speculation. All first touches still consult the current parent and every
+attempt still goes through ordered validation, including a worker that
+waited mid-execution. The bounded delay lets a key that becomes read-only
+stop inhibiting parallelism. A fresh session and the one-shot API begin
+without hints.
+
 Within a candidate, workers share 16 class slots on the dispatcher's
 stack. The host callback lock protects each slot during parallel execution.
 Every hit checks the entire class hash. A failed resolution adds no entry.

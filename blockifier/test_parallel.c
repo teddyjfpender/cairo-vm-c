@@ -683,6 +683,7 @@ static void bench(World *w, int mode, const char *name)
 
 #ifdef BF_TEST_THREADS
 void fail_start(int n);
+int test_delays(void);
 int thread_starts(void);
 int thread_joins(void);
 
@@ -802,6 +803,7 @@ int main(int argc, char **argv)
     schedules();
     setup(&w);
 #ifdef BF_TEST_THREADS
+    CHECK(test_delays());
     partial_start(&w);
 #endif
     suffix_retry(&w,0);
