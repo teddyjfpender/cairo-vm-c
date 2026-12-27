@@ -481,7 +481,8 @@ static void plain_hint(Build *b)
     for (j = 0; j < row[k].in; ++j) h.args[j] = operand(b,row[k].bits ? row[k].bits : 256);
     if (row[k].divisor && byte(b->in) < 250) {
         h.args[row[k].divisor].kind = CVM_IMM;
-        h.args[row[k].divisor].imm = narrow(value(b->in),row[k].bits ? row[k].bits : 256);
+        /* 251 bits, because P-1 made odd is P, which is no felt. */
+        h.args[row[k].divisor].imm = narrow(value(b->in),row[k].bits ? row[k].bits : 251);
         h.args[row[k].divisor].imm.limb[0] |= 1;
     }
     if ((h.kind == CVM_LE || h.kind == CVM_LE_ADDR) && byte(b->in) & 1) {
