@@ -23,6 +23,7 @@ jobs:
     timeout-minutes: 5
     outputs:
       kind: ${{ steps.plan.outputs.kind }}
+      code: ${{ steps.plan.outputs.code }}
       base: ${{ steps.plan.outputs.base }}
       seed: ${{ steps.plan.outputs.seed }}
       steps: ${{ steps.plan.outputs.steps }}
@@ -37,6 +38,7 @@ jobs:
           kind=none
           git diff --quiet "$base" HEAD -- src research bench/public formal/spec Makefile || kind=change
           [ "$LABELLED" = false ] || kind=speed-up
+          code=yes
           steps='[
             { "stage": 3, "step": "oracle", "tools": "lean" },
             { "stage": 5, "step": "budgets", "cc": "gcc" },
@@ -53,9 +55,14 @@ jobs:
               { "stage": 4, "step": "sanitize" },
               { "stage": 4, "step": "fuzz" }]' <<< "$steps")
           fi
+          # A log entry alone has nothing to run, only a proof beside it has.
+          if [ "$LABELLED" = true ] && git diff --quiet "$base" HEAD -- src; then
+            code=no
+            steps='[{ "stage": 2, "step": "lean", "tools": "lean" }]'
+          fi
           echo "steps=$(jq -c . <<< "$steps")" >> "$GITHUB_OUTPUT"
           # Drawn here, so that nobody can prepare for it. It repeats the run at home.
-          { echo "kind=$kind"; echo "base=$base"; echo "seed=0x$(openssl rand -hex 8)"; } | tee -a "$GITHUB_OUTPUT"
+          { echo "kind=$kind"; echo "code=$code"; echo "base=$base"; echo "seed=0x$(openssl rand -hex 8)"; } | tee -a "$GITHUB_OUTPUT"
       - if: steps.plan.outputs.kind == 'speed-up'
         run: |
           git archive -o judge.tar "$BASE" && mkdir ../judge && tar -xf judge.tar -C ../judge && rm judge.tar
@@ -105,6 +112,7 @@ jobs:
   # Stage 6 is only reached when everything else holds.
   score:
     needs: [plan, step]
+    if: needs.plan.outputs.code == 'yes'
     name: 6 score (${{ matrix.cc }}${{ matrix.arm }})
     runs-on: ${{ matrix.arm && 'ubuntu-24.04-arm' || 'ubuntu-24.04' }}
     timeout-minutes: 45

@@ -386,6 +386,9 @@ profiles and corpus checks. For the Lean checks, first run
 `git submodule update --init --recursive` and `lake exe cache get` in the
 checkout of cairo-vm-lean.
 
+To make the VM faster, start with [research](research/README.md): what to work on, and the
+judge that decides.
+
 ## Faster signature arithmetic
 
 Bind the optional tables of [ec.h](include/ec.h) with `cvm_use_curve` to speed up

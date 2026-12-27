@@ -181,6 +181,7 @@ class Judge:
             raise Refused(f"{len(logs)} new entries in research/log/", "add exactly one, with your prediction. Copy the form in "
                           "research/log/README.md. Write 'Result: open' until you know")
         print(f"only src/, proofs and {logs[0]} differ from the base")
+        return any(SOURCE.fullmatch(c.path) for c in changes(self.root, self.base, self.head))
 
     # ---- Stage 2 ----
 
@@ -424,7 +425,9 @@ def main():
         print(f"\n== Stage {stage}, {step}: {rule}", flush=True)
         began = time.monotonic()
         try:
-            getattr(judge, step)()
+            if getattr(judge, step)() is False and steps == names:
+                print("No code changed, so there is nothing more to judge. Send the log entry as it is.")
+                return
         except Refused as e:
             print(f"\nREFUSED in stage {stage}, {step}\n  rule: {rule}\n  found: " + e.what.replace("\n", "\n         ") +
                   "\n  what to do: " + (e.todo or todo).replace("\n", "\n         ") +
