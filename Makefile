@@ -58,10 +58,12 @@ build/starknet: tests/starknet.c $(COPIED) $(COPIED:.c=.h) examples/starknet_0_1
 	$(CC) $(CPPFLAGS) -Iexamples $(CFLAGS) $(WARN) $< $(COPIED) build/libcvm.a -o $@
 build/play: tests/play.c $(COPIED) $(COPIED:.c=.h) examples/starknet_0_14_4.h build/libcvm.a
 	$(CC) $(CPPFLAGS) -Iexamples $(CFLAGS) $(WARN) $< $(COPIED) build/libcvm.a -o $@
+build/writes: tests/writes.c $(COPIED) $(COPIED:.c=.h) examples/starknet_0_14_4.h build/libcvm.a
+	$(CC) $(CPPFLAGS) -Iexamples $(CFLAGS) $(WARN) $< $(COPIED) build/libcvm.a -o $@
 check-c: $(TESTS)
 	@set -e; for t in $(TESTS); do echo "$$t"; ./$$t; done
 check: export FIELD_FLAGS = $(CFLAGS)
-check: all check-c cli build/starknet build/play
+check: all check-c cli build/starknet build/play build/writes
 	python3 -B tests/report.py
 	python3 -B tests/links.py
 	CC="$(CC)" python3 -B tests/host_doc.py
@@ -69,6 +71,7 @@ check: all check-c cli build/starknet build/play
 	CC="$(CC)" python3 -B tests/groups.py
 	python3 -B tests/starknet.py
 	python3 -B tests/play.py
+	python3 -B tests/writes.py
 	python3 -B tests/field.py
 	python3 -B tests/montgomery.py
 	python3 -B tests/natural.py
@@ -322,9 +325,10 @@ check-readme:
 SCARB ?= scarb
 STARKNET = tests/starknet
 SCARB_OUT = build/scarb/dev/given
-GIVEN = given.casm.json expected.txt play.casm.json play.txt
+GIVEN = given.casm.json expected.txt play.casm.json play.txt writes.txt
 COMPILED = hello.casm.json account.casm.json account.class
 REFERENCE = CARGO_TARGET_DIR=build/reference cargo run --locked --manifest-path $(STARKNET)/reference/Cargo.toml --
+HAND = build/hand/hand.casm.json build/hand/hand.json tests/legacy/fixtures/security.json build/hand/writes.cases
 .PHONY: starknet-reference check-starknet update-starknet
 starknet-reference: build/libcvm.so
 	cd $(STARKNET) && SCARB_TARGET_DIR="$(CURDIR)/build/scarb" "$(SCARB)" build
@@ -335,14 +339,20 @@ starknet-reference: build/libcvm.so
 	python3 -B tools/casm_text.py build/account.casm.json > build/account.class
 	$(REFERENCE) build/given.casm.json > build/expected.txt
 	$(REFERENCE) build/play.casm.json 60 1 > build/play.txt
+	@mkdir -p build/hand
+	python3 -B $(STARKNET)/writes.py build/hand
+	$(REFERENCE) writes $(HAND) > build/writes.txt
 # Then other random trees than those that are stored, and calls as large as Starknet
 # allows. The latter need 4 GB of memory.
 TREES ?= 2000
 SEED ?= 2
-check-starknet: starknet-reference build/play
+check-starknet: starknet-reference build/play build/writes
 	@set -e; for name in $(GIVEN); do cmp build/$$name $(STARKNET)/$$name; done
 	$(REFERENCE) build/play.casm.json $(TREES) $(SEED) > build/trees.txt
 	python3 -B tests/play.py build/trees.txt
+	python3 -B $(STARKNET)/writes.py build/hand $(TREES) $(SEED)
+	$(REFERENCE) writes $(HAND) > build/drawn.txt
+	python3 -B tests/writes.py build/hand build/drawn.txt
 	$(REFERENCE) build/play.casm.json 0 0 > build/large.txt
 	python3 -B tests/play.py --large build/large.txt
 	@set -e; for name in $(COMPILED); do cmp build/$$name examples/$$name; done
