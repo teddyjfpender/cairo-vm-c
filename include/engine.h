@@ -139,7 +139,21 @@ typedef enum {
     CVM_LEGACY_DIV_256,          /* a, div, quotient, remainder */
     CVM_LEGACY_DIV_256_EXPANDED, /* a, div, quotient, remainder */
     CVM_LEGACY_DIV_384,          /* a, div, quotient, remainder */
-    CVM_LEGACY_DIV_768           /* a, div, quotient, remainder */
+    CVM_LEGACY_DIV_768,          /* a, div, quotient, remainder */
+    CVM_LEGACY_BLAKE_LE,         /* data, low, high */
+    CVM_LEGACY_BLAKE_BE,         /* data, low, high */
+    CVM_LEGACY_BLAKE_SMALL,      /* end, packed_values, result at ap */
+    CVM_LEGACY_KECCAK_WRITE,     /* inputs, low, high */
+    CVM_LEGACY_SHA_WORD,         /* n_bytes, full_word */
+    CVM_LEGACY_KECCAK_WORD,      /* n_bytes, full_word */
+    CVM_LEGACY_KECCAK_PARTIAL,   /* n_bytes, result at ap */
+    CVM_LEGACY_KECCAK_BYTES,     /* n_bytes, n_words_to_copy, n_bytes_left */
+    CVM_LEGACY_KECCAK_OUTPUT,    /* output1, output1_high, output1_mid, output1_low */
+    CVM_LEGACY_KECCAK_INPUT_3,   /* inputs, high3, low3 */
+    CVM_LEGACY_KECCAK_INPUT_6,   /* inputs, high6, low6 */
+    CVM_LEGACY_KECCAK_INPUT_9,   /* inputs, high9, low9 */
+    CVM_LEGACY_KECCAK_INPUT_12,  /* inputs, high12, low12 */
+    CVM_LEGACY_KECCAK_INPUT_15   /* inputs, high15, low15 */
 } CvmLegacyKind;
 
 typedef struct {

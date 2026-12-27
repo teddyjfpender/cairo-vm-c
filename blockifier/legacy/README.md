@@ -77,3 +77,12 @@ variants. Full felt limbs can overlap before the guest performs its range
 checks. The packer retains that carry, and the divider reserves two extra
 64-bit words per operand. The test generator checks these four division
 layouts against 80 Python integer vectors, including oversized limbs.
+
+The hash input helpers cover both Blake2s Uint256 word orders, its
+63-bit packed-value test, SHA-256 and Keccak word-length flags, Keccak
+argument packing, the five byte cuts at input offsets 3 through 15,
+and the 56/128-bit split of the second output. Keccak byte-count
+division requires an unsigned 64-bit length and an eight-byte word.
+The loaders check the constants for the Cairo and builtin Keccak
+modules separately. Tests reject wrong constants, missing span data,
+misplaced pointers, conflicting writes and oversized byte counts.

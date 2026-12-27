@@ -30,7 +30,8 @@ static const char *lower(const CvmLegacyHint *h, CvmHint *row)
     static const unsigned char arity[] = {
         0,1,1,2,1,1,1,2,2,3,4,2,3,0,0,0,4,3,0,0,1,1,4,
         2,3,2,2,2,1,4,3,3,3,2,1,1,1,2,
-        3,3,3,2,2,1,1,4,4,4,4
+        3,3,3,2,2,1,1,4,4,4,4,
+        3,3,2,3,2,2,1,3,4,3,3,3,3,3
     };
     size_t i;
     const CvmExpr *r;
@@ -300,6 +301,46 @@ static CvmError advance(CvmAddr *at, CvmWord count)
     return CVM_OK;
 }
 
+/* The two Blake2s layouts mask out four 32-bit words per felt. Keccak
+ * keeps the entire quotient after division by 2^64, even for inputs
+ * larger than a Uint128. Read both operands before writing to the span. */
+static CvmError hash_words(Cvm *v, CvmLegacyKind kind, CvmAddr at, CvmAddr low, CvmAddr high)
+{
+    Felt in[2];
+    CvmValue out[8];
+    CvmAddr dst[8];
+    int i, j, n;
+    TRY(integer(v,low,in));
+    TRY(integer(v,high,in+1));
+    n = kind == CVM_LEGACY_KECCAK_WRITE ? 4 : 8;
+    memset(out,0,sizeof out);
+    for (i = 0; i < n; ++i) {
+        dst[i] = at;
+        TRY(advance(dst+i,i));
+        out[i].kind = CVM_FELT;
+        if (kind == CVM_LEGACY_KECCAK_WRITE) {
+            if (i%2) memcpy(out[i].as.f.limb,in[i/2].limb+1,3*sizeof(CvmWord));
+            else out[i].as.f.limb[0] = in[i/2].limb[0];
+        } else {
+            j = kind == CVM_LEGACY_BLAKE_BE ? 7-i : i;
+            out[i].as.f.limb[0] = (in[j/4].limb[(j/2)%2] >> (32*(j%2))) & 0xffffffffUL;
+        }
+    }
+    return cvm_hint_commit(v,dst,out,n);
+}
+
+/* Keccak packing cuts at 1..5 or 7 bytes, always within the low limb. */
+static void split_bytes(Felt *high, Felt *low, const Felt *x, unsigned bytes)
+{
+    unsigned i, bits;
+    bits = bytes*8;
+    memset(low,0,sizeof *low);
+    low->limb[0] = x->limb[0] & ((1UL<<bits)-1);
+    for (i = 0; i < 3; ++i)
+        high->limb[i] = (x->limb[i] >> bits) | (x->limb[i+1] << (64-bits));
+    high->limb[3] = x->limb[3] >> bits;
+}
+
 /* Rust's uint256_add loads both structures even for add_low. Read before
  * publishing either carry so an output cannot supply a missing input. */
 static CvmError carry(Cvm *v, CvmLegacyKind kind, CvmAddr a, CvmAddr b,
@@ -495,6 +536,7 @@ CvmError cvm_legacy_hint(Cvm *v, const CvmHint *h, CvmHost *host)
     CvmValue l, r;
     LegacyScope *scope;
     CvmLegacyKind kind;
+    unsigned bytes;
     Felt x, y, q, rem;
     f = host->context;
     kind = f->image->legacy[h-f->image->hints->hints];
@@ -528,6 +570,33 @@ CvmError cvm_legacy_hint(Cvm *v, const CvmHint *h, CvmHost *host)
     ap.seg = 1;
     ap.off = v->r.ap;
     switch (kind) {
+    case CVM_LEGACY_BLAKE_SMALL:
+        TRY(resolve(v,h->args+1,&b));
+        l = cvm_read(v,a);
+        r = cvm_read(v,b);
+        if (l.kind != CVM_PTR || r.kind != CVM_PTR) return CVM_OPERAND;
+        if (SAME(l.as.p,r.as.p)) return bit(v,ap,0);
+        TRY(integer(v,r.as.p,&x));
+        return bit(v,ap,FITS_WORD(x) && x.limb[0] < (1UL<<63));
+    case CVM_LEGACY_BLAKE_LE: case CVM_LEGACY_BLAKE_BE: case CVM_LEGACY_KECCAK_WRITE:
+        l = cvm_read(v,a);
+        if (l.kind != CVM_PTR) return CVM_OPERAND;
+        TRY(resolve(v,h->args+1,&b));
+        TRY(resolve(v,h->args+2,&c));
+        return hash_words(v,kind,l.as.p,b,c);
+    case CVM_LEGACY_KECCAK_INPUT_3: case CVM_LEGACY_KECCAK_INPUT_6:
+    case CVM_LEGACY_KECCAK_INPUT_9: case CVM_LEGACY_KECCAK_INPUT_12:
+    case CVM_LEGACY_KECCAK_INPUT_15:
+        l = cvm_read(v,a);
+        if (l.kind != CVM_PTR) return CVM_OPERAND;
+        bytes = kind-CVM_LEGACY_KECCAK_INPUT_3+1;
+        TRY(advance(&l.as.p,3*bytes));
+        TRY(integer(v,l.as.p,&x));
+        TRY(resolve(v,h->args+1,&b));
+        TRY(resolve(v,h->args+2,&c));
+        split_bytes(&q,&rem,&x,bytes);
+        TRY(put(v,b,&q));
+        return put(v,c,&rem);
     case CVM_LEGACY_ARCS:
         /* Cairo 0 asserts a <= b on canonical integers before performing
          * the same arc split that Cairo 1 requests without the assertion. */
@@ -573,6 +642,7 @@ CvmError cvm_legacy_hint(Cvm *v, const CvmHint *h, CvmHost *host)
     switch (kind) {
     case CVM_LEGACY_MEMCPY: return enter(f,&x);
     case CVM_LEGACY_IS_ZERO: return cvm_zero(&x) ? CVM_OK : CVM_ASSERT;
+    case CVM_LEGACY_KECCAK_PARTIAL: return bit(v,ap,FITS_WORD(x) && x.limb[0] < 8);
     case CVM_LEGACY_PARITY: return bit(v,ap,(int)(x.limb[0]&1));
     case CVM_LEGACY_GE_2: return bit(v,ap,!FITS_WORD(x) || x.limb[0] >= 2);
     case CVM_LEGACY_GE_10: return bit(v,ap,!FITS_WORD(x) || x.limb[0] >= 10);
@@ -587,6 +657,27 @@ CvmError cvm_legacy_hint(Cvm *v, const CvmHint *h, CvmHost *host)
     }
     TRY(resolve(v,h->args+1,&b));
     switch (kind) {
+    case CVM_LEGACY_SHA_WORD: return bit(v,b,!FITS_WORD(x) || x.limb[0] >= 4);
+    case CVM_LEGACY_KECCAK_WORD: return bit(v,b,!FITS_WORD(x) || x.limb[0] >= 8);
+    case CVM_LEGACY_KECCAK_BYTES:
+        if (!FITS_WORD(x)) return CVM_ASSERT;
+        TRY(resolve(v,h->args+2,&c));
+        y = x;
+        y.limb[0] /= 8;
+        x.limb[0] %= 8;
+        TRY(put(v,b,&y));
+        return put(v,c,&x);
+    case CVM_LEGACY_KECCAK_OUTPUT:
+        TRY(resolve(v,h->args+2,&c));
+        TRY(resolve(v,h->args+3,&d));
+        split_bytes(&q,&rem,&x,7);
+        memset(&y,0,sizeof y);
+        y.limb[0] = q.limb[2];
+        y.limb[1] = q.limb[3];
+        q.limb[2] = q.limb[3] = 0;
+        TRY(put(v,b,&y));
+        TRY(put(v,c,&q));
+        return put(v,d,&rem);
     case CVM_LEGACY_BITS:
         memset(&y,0,sizeof y);
         y.limb[0] = bit_length(&x);
