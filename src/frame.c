@@ -306,7 +306,7 @@ static CvmError entry(const Cvm *v, const CvmFrame *f, CvmWord *gas)
 
 static CvmError execute(Cvm *v, CvmFrame *f, const CvmHints *h, size_t budget,
                         CvmRegs *trace, size_t *done, int fast,
-                        int testing, int *panicked)
+                        int testing, int *panicked, CvmDispatch *d)
 {
     Context c;
     CvmAddr a, end;
@@ -332,7 +332,15 @@ static CvmError execute(Cvm *v, CvmFrame *f, const CvmHints *h, size_t budget,
     calldata = v->segments[f->builtin_count+4].used;
     costs = v->segments[f->builtin_count+2].used;
     cvm_start(v,f->initial);
-    TRY(cvm_run_hinted(v,h,&c.host,budget,&f->stop,trace,done,fast));
+    if (d) {
+        d->host.next_segment = f->next_segment;
+        d->system = f->system;
+    }
+    TRY(cvm_run_hinted(v,h,d ? &d->host : &c.host,budget,&f->stop,trace,done,fast));
+    if (d) {
+        if (d->system.seg != c.system.seg) return CVM_HINT;
+        c.system = d->system;
+    }
     if (!SAME(v->r.pc,f->stop)) return CVM_LIMIT;
     if (!*done || v->r.fp || v->r.ap != cvm_size(v,1) ||
         c.system.off != cvm_size(v,c.system.seg) ||
@@ -360,15 +368,15 @@ static CvmError execute(Cvm *v, CvmFrame *f, const CvmHints *h, size_t budget,
     return CVM_OK;
 }
 
-CvmError cvm_frame_run(Cvm *v, CvmFrame *f, const CvmHints *h, size_t budget,
+CvmError cvm_frame_dispatch(Cvm *v, CvmFrame *f, const CvmHints *h, size_t budget,
                        CvmRegs *trace, size_t *done, int fast,
-                       int testing, int *panicked)
+                       int testing, int *panicked, CvmDispatch *d)
 {
     CvmError err;
     *done = 0;
     f->write_count = f->event_count = f->calls = 0;
     if (panicked) *panicked = 0;
-    err = execute(v,f,h,budget,trace,done,fast,testing,panicked);
+    err = execute(v,f,h,budget,trace,done,fast,testing,panicked,d);
     if (panicked && *panicked) f->write_count = f->event_count = 0;
     if (err) {
         f->write_count = f->event_count = f->calls = 0;
@@ -376,6 +384,13 @@ CvmError cvm_frame_run(Cvm *v, CvmFrame *f, const CvmHints *h, size_t budget,
         memset(&f->result,0,sizeof f->result);
     }
     return err;
+}
+
+CvmError cvm_frame_run(Cvm *v, CvmFrame *f, const CvmHints *h, size_t budget,
+                       CvmRegs *trace, size_t *done, int fast,
+                       int testing, int *panicked)
+{
+    return cvm_frame_dispatch(v,f,h,budget,trace,done,fast,testing,panicked,NULL);
 }
 
 CvmError cvm_frame(Cvm *v, CvmFrame *f, const CvmHints *h, size_t budget,

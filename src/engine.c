@@ -326,7 +326,24 @@ static CvmError prepare(CvmWorker *w, const CvmRequest *r, CvmFrame *f)
     return cvm_hint_points(w->vm,r->points,r->pairs);
 }
 
+const CvmPedersenTable *cvm_engine_pedersen(const CvmEngine *e)
+{
+    return e->pedersen;
+}
+
+const CvmEntry *cvm_class_entries(const CvmClass *image, size_t *count)
+{
+    *count = image->count;
+    return image->entries;
+}
+
 CvmError cvm_execute_call(CvmWorker *w, const CvmRequest *r, CvmReceipt *out)
+{
+    return cvm_worker_dispatch(w,r,out,NULL);
+}
+
+CvmError cvm_worker_dispatch(CvmWorker *w, const CvmRequest *r,
+                             CvmReceipt *out, CvmDispatch *d)
 {
     CvmFrame f;
     CvmError rc;
@@ -337,8 +354,8 @@ CvmError cvm_execute_call(CvmWorker *w, const CvmRequest *r, CvmReceipt *out)
     if (!w || !r) return CVM_OPERAND;
     memset(&f,0,sizeof f);
     TRY(prepare(w,r,&f));
-    rc = cvm_frame_run(w->vm,&f,w->image->hints,r->steps,w->trace,&out->steps,
-                       !(w->limits.flags & CVM_WORKER_CHECKED),w->testing,&panic);
+    rc = cvm_frame_dispatch(w->vm,&f,w->image->hints,r->steps,w->trace,&out->steps,
+                       !(w->limits.flags & CVM_WORKER_CHECKED),w->testing,&panic,d);
     (void)cvm_hint_points(w->vm,NULL,0);
     if (!rc && f.gas_left > r->gas) rc = CVM_HINT;
     w->witness.memory = w->vm;
