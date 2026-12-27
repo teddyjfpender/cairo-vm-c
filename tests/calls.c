@@ -270,6 +270,43 @@ static void refused(void)
     close_world(&w);
 }
 
+/* A builtin that refuses its input is an error of the contract and ends the
+ * transaction. The host must not be sent to another VM for it. */
+static void builtin_refuses(void)
+{
+    static Script s;
+    World w;
+    Felt big = {{0,0,1,0}}, point[5];
+    int i;
+    open_world(&w,NULL);
+    memset(&s,0,sizeof s);
+    entry(&s,CVM_EXTERNAL,num(1));      /* 2^128 is out of range */
+    s.entries[0].count = 1;
+    s.entries[0].builtins[0] = CVM_RANGE128;
+    push(&s,big);
+    op(&s,0x400280007ff97fffUL);
+    entry(&s,CVM_EXTERNAL,num(2));      /* P+1*P meets equal points */
+    s.entries[1].count = 1;
+    s.entries[1].builtins[0] = CVM_EC_OP;
+    point[0] = point[2] = hex("0x1ef15c18599971b7beced415a40f0c7deacfd9b0d1819e03d723d8bc943cfca");
+    point[1] = point[3] = hex("0x5668060aa49730b7be4801df46ec62de53ecd11abe43a32873000c36e8dc1f");
+    point[4] = num(1);
+    for (i = 0; i < 5; ++i) {
+        push(&s,point[i]);
+        op(&s,0x400280007ff97fffUL+((CvmWord)i << 32));
+    }
+    op(&s,0x480280057ff98000UL);
+    leave(&s,0,ARGS,0,0);
+    place(&w,0,&s);
+    for (i = 1; i <= 2; ++i) {
+        run(&w,0,num((CvmWord)i));
+        assert(is(&w,CVM_ENDED,CVM_WHY_VM));
+        assert(w.r.failure.error == CVM_BUILTIN && !w.r.failure.call);
+    }
+    assert(w.r.failure.pc == s.entries[1].pc+15);
+    close_world(&w);
+}
+
 static size_t deploy(Script *s, CvmWord class_hash, CvmWord salt, CvmWord n, CvmWord zero)
 {
     ask(s,"Deploy");
@@ -627,6 +664,7 @@ int main(void)
     chains();
     library();
     refused();
+    builtin_refuses();
     deploys();
     class_changes();
     steps_metered();
