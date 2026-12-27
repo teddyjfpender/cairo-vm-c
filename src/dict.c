@@ -111,7 +111,7 @@ static Node *lookup(CvmDictScope *d, Tracker *t, const Felt *key)
     i = key->limb[0] & 31;
     if (d->recent[i].owner == t) {
         n = d->recent[i].node;
-        if (!memcmp(&n->key,key,sizeof *key)) return n;
+        if (!compare(key,&n->key)) return n;
     }
     n = t->root;
     while (n) {

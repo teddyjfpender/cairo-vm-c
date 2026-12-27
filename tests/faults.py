@@ -254,6 +254,12 @@ FAULTS["examples/revert_text.c"] = {
 FAULTS["src/dict.c"] = {
     "a dictionary without a segment names no limit":
         ("return FULL(v,CVM_FULL_SEGMENTS);", "return CVM_LIMIT;"),
+    "a remembered key is that of another dictionary":
+        ("if (d->recent[i].owner == t) {", "if (d->recent[i].owner) {"),
+    "a remembered key is one with the same low word":
+        ("        if (!compare(key,&n->key)) return n;\n", "        return n;\n"),
+    "a reset leaves the remembered keys":
+        ("    if (d->used) memset(d->recent,0,sizeof d->recent);\n", ""),
 }
 FAULTS["src/circuit.c"] = {
     "a circuit with too many gates names no limit":
