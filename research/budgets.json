@@ -7,7 +7,176 @@
     "memory_slack_kib": 32,
     "case": 1.02,
     "gain": 0.005,
-    "library_calls": ["_GLOBAL_OFFSET_TABLE_", "__memcpy_chk", "__memset_chk", "__stack_chk_fail", "bcmp", "calloc", "free", "malloc", "memcmp", "memcpy", "memmove", "memset", "strchr", "strcmp", "strlen", "strpbrk"]
+    "library_calls": [
+      "_GLOBAL_OFFSET_TABLE_",
+      "__memcpy_chk",
+      "__memset_chk",
+      "__stack_chk_fail",
+      "__stack_chk_guard",
+      "bcmp",
+      "calloc",
+      "free",
+      "malloc",
+      "memcmp",
+      "memcpy",
+      "memmove",
+      "memset",
+      "strchr",
+      "strcmp",
+      "strlen",
+      "strpbrk"
+    ]
   },
-  "today": {}
+  "today": {
+    "gcc aarch64": {
+      "portable": {
+        "code": 162924,
+        "tables": 3156,
+        "constants": 20024,
+        "ratio": 3.337,
+        "create": 134514468,
+        "mix": 156192501,
+        "memory": {
+          "signature": 684,
+          "everyday": 876,
+          "pedersen": 1084,
+          "quotients": 692,
+          "circuit": 720,
+          "poseidon": 700,
+          "transfer": 1348,
+          "nothing": 668,
+          "fail": 1336,
+          "nested": 1460,
+          "blake": 796,
+          "arithmetic": 1496,
+          "dictionary": 944,
+          "a full cache": 3664
+        }
+      },
+      "tuned": {
+        "code": 190940,
+        "tables": 3156,
+        "constants": 20128,
+        "ratio": 2.109,
+        "create": 102269125,
+        "mix": 86091646,
+        "memory": {
+          "signature": 680,
+          "everyday": 876,
+          "pedersen": 1084,
+          "quotients": 692,
+          "circuit": 720,
+          "poseidon": 700,
+          "transfer": 1348,
+          "nothing": 668,
+          "fail": 1340,
+          "nested": 1464,
+          "blake": 796,
+          "arithmetic": 1496,
+          "dictionary": 944,
+          "a full cache": 3664
+        }
+      }
+    },
+    "clang x86_64": {
+      "portable": {
+        "code": 168822,
+        "tables": 3156,
+        "constants": 19145,
+        "ratio": 2.029,
+        "create": 200297415,
+        "mix": 221325051,
+        "memory": {
+          "signature": 680,
+          "everyday": 876,
+          "pedersen": 1084,
+          "quotients": 692,
+          "circuit": 720,
+          "poseidon": 700,
+          "transfer": 1344,
+          "nothing": 668,
+          "fail": 1336,
+          "nested": 1452,
+          "blake": 796,
+          "arithmetic": 1496,
+          "dictionary": 944,
+          "a full cache": 3664
+        }
+      },
+      "tuned": {
+        "code": 177827,
+        "tables": 3156,
+        "constants": 19663,
+        "ratio": 1.362,
+        "create": 109043511,
+        "mix": 81333765,
+        "memory": {
+          "signature": 680,
+          "everyday": 876,
+          "pedersen": 1084,
+          "quotients": 692,
+          "circuit": 720,
+          "poseidon": 700,
+          "transfer": 1344,
+          "nothing": 668,
+          "fail": 1336,
+          "nested": 1452,
+          "blake": 796,
+          "arithmetic": 1496,
+          "dictionary": 944,
+          "a full cache": 3664
+        }
+      }
+    },
+    "gcc x86_64": {
+      "portable": {
+        "code": 189614,
+        "tables": 3156,
+        "constants": 19578,
+        "ratio": 2.545,
+        "create": 207819819,
+        "mix": 227058582,
+        "memory": {
+          "signature": 684,
+          "everyday": 880,
+          "pedersen": 1084,
+          "quotients": 696,
+          "circuit": 724,
+          "poseidon": 704,
+          "transfer": 1348,
+          "nothing": 672,
+          "fail": 1340,
+          "nested": 1480,
+          "blake": 800,
+          "arithmetic": 1500,
+          "dictionary": 944,
+          "a full cache": 3668
+        }
+      },
+      "tuned": {
+        "code": 208173,
+        "tables": 3156,
+        "constants": 19978,
+        "ratio": 1.824,
+        "create": 151764574,
+        "mix": 94840725,
+        "memory": {
+          "signature": 684,
+          "everyday": 880,
+          "pedersen": 1084,
+          "quotients": 692,
+          "circuit": 724,
+          "poseidon": 700,
+          "transfer": 1348,
+          "nothing": 668,
+          "fail": 1340,
+          "nested": 1484,
+          "blake": 800,
+          "arithmetic": 1500,
+          "dictionary": 948,
+          "a full cache": 3668
+        }
+      }
+    }
+  }
 }

@@ -267,3 +267,14 @@ def times(new, old, folder, build, pairs=24):
 
 def load():
     return json.loads(BUDGETS.read_text())
+
+
+if __name__ == "__main__":
+    # Store the costs that `make judge ONLY=budgets` printed as those of the start.
+    budgets = load()
+    for line in sys.stdin:
+        if line.startswith("measured: "):
+            for name, found in json.loads(line[10:]).items():
+                budgets["today"][name] = {b: {k: x[k] for k in ("code", "tables", "constants", "ratio", "create", "mix", "memory")}
+                                          for b, x in found.items()}
+    BUDGETS.write_text(json.dumps(budgets, indent=2) + "\n")

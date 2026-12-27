@@ -23,8 +23,8 @@ import count
 OUT = cases.ROOT / "build/bench"
 REAL = cases.ROOT / "bench/perseverance/results/ic/after-window.json"
 # Calls of each kind and rounds in one call.
-CALLS = {"signature": (12, None), "everyday": (30, 40), "pedersen": (6, 40), "quotients": (4, 50),
-         "circuit": (4, 5), "poseidon": (3, 30), "transfer": (30, None)}
+CALLS = {"signature": (23, None), "everyday": (24, 62), "pedersen": (5, 36), "quotients": (2, 46),
+         "circuit": (8, 7), "poseidon": (2, 15), "transfer": (16, None)}
 # Calls that no change may make slower. They have no share in the score.
 OTHERS = {"nothing": (100, None), "fail": (100, None), "nested": (20, 6), "blake": (4, 100),
           "arithmetic": (2, None), "dictionary": (2, None)}
