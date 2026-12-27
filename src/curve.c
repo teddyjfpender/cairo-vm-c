@@ -628,10 +628,11 @@ int cvm_pedersen_memo(Felt *out, const Felt in[2],
 #ifdef CVM_USE_INT128
         if (!to_residues(&fast, &p) || !windows(&fast, in, 0, table, 1))
             return cvm_pedersen(out, in);
+        /* Keep the live point in residues for the right windows.
+           Only the saved prefix needs ordinary coordinates. The
+           conversion tidies y without changing x, z or zz. */
         if (prefix)
             from_residues(&p, &fast);
-        else
-            goto right;
 #else
         add_windows(&p, in, 0, table);
 #endif
@@ -641,6 +642,9 @@ int cvm_pedersen_memo(Felt *out, const Felt in[2],
             prefix->high = high;
             prefix->valid = 1;
         }
+#ifdef CVM_USE_INT128
+        goto right;
+#endif
     }
 #ifdef CVM_USE_INT128
     if (!to_residues(&fast, &p))
