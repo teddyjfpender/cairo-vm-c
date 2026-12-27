@@ -65,15 +65,12 @@ pub fn block(
     })
 }
 
-fn words(values: &[Field]) -> Vec<Felt> {
-    values.iter().copied().map(felt).collect()
-}
-
-// Own the translated spans separately from their borrowed C views. An
-// upstream Felt can be stored in Montgomery form. Never cast its bytes.
-struct Spans {
-    calldata: Vec<Felt>,
-    signature: Vec<Felt>,
+// Borrow the caller's native words until the complete checked batch can
+// be translated into one contiguous allocation. Never cast their bytes:
+// the upstream field type can use a Montgomery representation.
+struct Spans<'a> {
+    calldata: &'a [Field],
+    signature: &'a [Field],
 }
 
 // Borrow either form of the native payload without cloning ClassInfo or
@@ -108,7 +105,7 @@ impl Envelope for Executable {
     }
 }
 
-fn convert(tx: EnvelopeRef<'_>) -> Option<(Transaction<'static>, Spans)> {
+fn convert(tx: EnvelopeRef<'_>) -> Option<(Transaction<'static>, Spans<'_>)> {
     let t = match tx {
         EnvelopeRef::Account(account) => return account_input(account),
         EnvelopeRef::Handler(handler) => handler,
@@ -132,13 +129,13 @@ fn convert(tx: EnvelopeRef<'_>) -> Option<(Transaction<'static>, Spans)> {
             ..Default::default()
         },
         Spans {
-            calldata: words(&t.tx.calldata.0),
-            signature: Vec::new(),
+            calldata: &t.tx.calldata.0,
+            signature: &[],
         },
     ))
 }
 
-fn account_input(tx: &AccountTransaction) -> Option<(Transaction<'static>, Spans)> {
+fn account_input(tx: &AccountTransaction) -> Option<(Transaction<'static>, Spans<'_>)> {
     if tx.version() != TransactionVersion::THREE {
         return None;
     }
@@ -166,7 +163,7 @@ fn account_input(tx: &AccountTransaction) -> Option<(Transaction<'static>, Spans
         },
         ..Transaction::default()
     };
-    let calldata = match tx {
+    let spans = match tx {
         AccountTransaction::Invoke(t) => {
             let InvokeTransaction::V3(v) = &t.tx else {
                 return None;
@@ -174,7 +171,10 @@ fn account_input(tx: &AccountTransaction) -> Option<(Transaction<'static>, Spans
             if !v.account_deployment_data.is_empty() || !v.proof_facts.is_empty() {
                 return None;
             }
-            words(&v.calldata.0)
+            Spans {
+                calldata: &v.calldata.0,
+                signature: &v.signature.0,
+            }
         }
         AccountTransaction::Declare(t) => {
             let DeclareTransaction::V3(v) = &t.tx else {
@@ -186,7 +186,10 @@ fn account_input(tx: &AccountTransaction) -> Option<(Transaction<'static>, Spans
             input.kind = Kind::Declare;
             input.class_hash = felt(v.class_hash.0);
             input.compiled_hash = felt(v.compiled_class_hash.0);
-            Vec::new()
+            Spans {
+                calldata: &[],
+                signature: &v.signature.0,
+            }
         }
         AccountTransaction::DeployAccount(t) => {
             let DeployAccountTransaction::V3(v) = &t.tx else {
@@ -195,16 +198,13 @@ fn account_input(tx: &AccountTransaction) -> Option<(Transaction<'static>, Spans
             input.kind = Kind::DeployAccount;
             input.class_hash = felt(v.class_hash.0);
             input.salt = felt(v.contract_address_salt.0);
-            words(&v.constructor_calldata.0)
+            Spans {
+                calldata: &v.constructor_calldata.0,
+                signature: &v.signature.0,
+            }
         }
     };
-    Some((
-        input,
-        Spans {
-            calldata,
-            signature: words(&tx.signature().0),
-        },
-    ))
+    Some((input, spans))
 }
 
 /// The snapshot and class registry must be immutable for the whole call.
@@ -273,22 +273,44 @@ fn verified<T>(
     payload: &[impl Envelope],
     run: impl FnOnce(&[Transaction<'_>]) -> Result<(Candidate, T), bf::Error>,
 ) -> Result<(Candidate, T), Error> {
-    let (inputs, buffers): (Vec<_>, Vec<_>) = payload
-        .iter()
-        .enumerate()
-        .map(|(i, t)| convert(t.as_envelope()).ok_or(Error::UnsupportedTransaction(i)))
-        .collect::<Result<Vec<_>, _>>()?
-        .into_iter()
-        .unzip();
-    let inputs: Vec<_> = inputs
-        .into_iter()
-        .zip(&buffers)
-        .map(|(input, data)| Transaction {
-            calldata: &data.calldata,
-            signature: &data.signature,
-            ..input
+    let local = |index| {
+        Error::Execution(bf::Error {
+            index,
+            reason: bf::Failure::Local,
         })
-        .collect();
+    };
+    let mut data = Vec::new();
+    let mut inputs: Vec<Transaction<'_>> = Vec::new();
+    let mut spans = Vec::new();
+    inputs
+        .try_reserve_exact(payload.len())
+        .map_err(|_| local(0))?;
+    spans
+        .try_reserve_exact(payload.len())
+        .map_err(|_| local(0))?;
+    let mut size = 0usize;
+    for (i, tx) in payload.iter().enumerate() {
+        let (input, words) = convert(tx.as_envelope()).ok_or(Error::UnsupportedTransaction(i))?;
+        size = size
+            .checked_add(words.calldata.len())
+            .and_then(|n| n.checked_add(words.signature.len()))
+            .ok_or_else(|| local(i))?;
+        inputs.push(input);
+        spans.push(words);
+    }
+    data.try_reserve_exact(size).map_err(|_| local(0))?;
+    for words in &spans {
+        data.extend(words.calldata.iter().copied().map(felt));
+        data.extend(words.signature.iter().copied().map(felt));
+    }
+    // No pointers are installed before the final write. Split in the same
+    // order as above, including the empty spans of Declare and L1Handler.
+    let mut tail = data.as_slice();
+    for (input, words) in inputs.iter_mut().zip(spans) {
+        (input.calldata, tail) = tail.split_at(words.calldata.len());
+        (input.signature, tail) = tail.split_at(words.signature.len());
+    }
+    debug_assert!(tail.is_empty());
     let (result, extra) = run(&inputs).map_err(Error::Execution)?;
     if result.receipts.len() != payload.len() {
         return Err(Error::HashMismatch(
