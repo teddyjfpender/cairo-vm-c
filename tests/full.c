@@ -43,7 +43,7 @@ static void dictionary_keys(const CvmProgram *p)
     static const size_t caps[] = {1,32,12,12,12,12};
     Cvm *v = cvm_new(p,caps,6,0);
     CvmHost host;
-    CvmValue x;
+    CvmValue x, got;
     Felt key = {{7,0,0,0}}, other = {{7,0,1,0}}, k;
     size_t i, pass;
     assert(v && !cvm_dict_reserve(v,8,1));
@@ -60,7 +60,8 @@ static void dictionary_keys(const CvmProgram *p)
         x = number(4+pass);
         assert(!cvm_dict_write(v,at(4,0),&key,&x));
         assert(!cvm_dict_read(v,at(4,0),&key,at(1,0)));
-        assert(cvm_read(v,at(1,0)).as.f.limb[0] == 4+pass);
+        got = cvm_read(v,at(1,0));
+        assert(got.kind == CVM_FELT && got.as.f.limb[0] == 4+pass);
         x = number(8);
         for (i = 0; i < 3; ++i) {
             k = key;
@@ -69,15 +70,19 @@ static void dictionary_keys(const CvmProgram *p)
         }
         assert(!cvm_dict_write(v,at(4,6),&key,&x));
         assert(!cvm_dict_read(v,at(4,0),&key,at(1,1)));
-        assert(cvm_read(v,at(1,1)).as.f.limb[0] == 8);
+        got = cvm_read(v,at(1,1));
+        assert(got.kind == CVM_FELT && got.as.f.limb[0] == 8);
         x = number(13);
         assert(!cvm_dict_write(v,at(5,0),&key,&x));
         assert(!cvm_dict_read(v,at(5,0),&key,at(1,2)));
-        assert(cvm_read(v,at(1,2)).as.f.limb[0] == 13);
+        got = cvm_read(v,at(1,2));
+        assert(got.kind == CVM_FELT && got.as.f.limb[0] == 13);
         assert(!cvm_dict_read(v,at(5,0),&other,at(1,3)));
-        assert(!cvm_read(v,at(1,3)).as.f.limb[0]);
+        got = cvm_read(v,at(1,3));
+        assert(got.kind == CVM_FELT && !got.as.f.limb[0]);
         assert(!cvm_dict_read(v,at(4,0),&key,at(1,4)));
-        assert(cvm_read(v,at(1,4)).as.f.limb[0] == 8);
+        got = cvm_read(v,at(1,4));
+        assert(got.kind == CVM_FELT && got.as.f.limb[0] == 8);
     }
     cvm_free(v);
 }
