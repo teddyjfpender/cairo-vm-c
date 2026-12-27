@@ -58,7 +58,19 @@ static CvmValue number(Felt f)
     return x;
 }
 
-static CvmValue cell(const Build *b, size_t i) { return cvm_read(b->v,at(1,i)); }
+/* A program that has run out of room lacks the cells that it wanted to write.
+ * They read as zero here, and so does the rest of a pointer. */
+static CvmValue look(const Cvm *v, CvmAddr a)
+{
+    CvmValue x, y;
+    x = cvm_read(v,a);
+    memset(&y,0,sizeof y);
+    y.kind = x.kind;
+    if (x.kind == CVM_FELT) y.as.f = x.as.f;
+    if (x.kind == CVM_PTR) y.as.p = x.as.p;
+    return y;
+}
+static CvmValue cell(const Build *b, size_t i) { return look(b->v,at(1,i)); }
 static size_t ap(const Build *b) { return cvm_regs(b->v).ap; }
 static size_t pc(const Build *b) { return cvm_regs(b->v).pc.off; }
 
@@ -365,7 +377,7 @@ static CvmExpr operand(Build *b, unsigned bits)
         if (fits(&sum,bits)) e.kind = form == 4 ? CVM_ADD_REF : CVM_MUL_REF;
     } else if (form == 6) {
         i = below(b->in,BLAKE);
-        x = cvm_read(b->v,at(b->n+4,i));
+        x = look(b->v,at(b->n+4,i));
         if (fits(&x.as.f,bits)) {
             e.kind = CVM_DOUBLE;
             e.a = ref(b->n+2);
@@ -515,7 +527,6 @@ static void arcs(Build *b)
     h.args[2] = buffer(b,y,0);
     low = cell(b,x);
     high = cell(b,y);
-    if (low.kind != CVM_FELT || high.kind != CVM_FELT) return;    /* no room for them */
     if (before(&high.as.f,&low.as.f) && byte(b->in) < 250) {
         larger = h.args[1];
         h.args[1] = h.args[2];
@@ -542,7 +553,7 @@ static void squash(Build *b, size_t ptr, size_t off, size_t n)
     if (!n || n > 256 || rc == NONE) return;
     a = cell(b,ptr).as.p;
     for (i = 0; i < n; ++i) {
-        key[i] = cvm_read(b->v,at((size_t)a.seg,a.off+off+3*i));
+        key[i] = look(b->v,at((size_t)a.seg,a.off+off+3*i));
         if (key[i].kind != CVM_FELT) return;
         for (j = i; j && before(&key[i].as.f,&key[order[j-1]].as.f); --j) order[j] = order[j-1];
         order[j] = i;
@@ -800,7 +811,7 @@ static CvmError answer(void *context, Cvm *v, CvmAddr a)
     CvmError e;
     int op;
     b = context;
-    x = cvm_read(v,a);
+    x = look(v,a);
     if (x.kind != CVM_FELT) return CVM_HINT;
     for (op = 0; op < 5 && memcmp(&x.as.f,selectors+op,sizeof(Felt)); ++op) {}
     if (op == 5) return CVM_HINT;
@@ -822,7 +833,7 @@ CvmError program_echo(void *context, Cvm *v, CvmAddr a)
 {
     CvmValue x;
     (void)context;
-    x = cvm_read(v,a);
+    x = look(v,a);
     if (x.kind != CVM_FELT) return CVM_HINT;
     ++a.off;
     return cvm_write(v,a,x);
@@ -1015,7 +1026,7 @@ static void load(Build *b)
     used = cvm_size(b->v,a.seg);
     if (!used) return;
     target.off = bytes(b->in,2)%used;
-    for (tries = 64; tries && !cvm_read(b->v,target).kind; --tries)
+    for (tries = 64; tries && !look(b->v,target).kind; --tries)
         target.off = (target.off+1)%used;
     if (!tries && byte(b->in) < 250) return;
     through(b,NONE,p,(long)target.off-(long)a.off);

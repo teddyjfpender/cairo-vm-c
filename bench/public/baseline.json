@@ -2,20 +2,30 @@
   "compiler": "cc (Ubuntu 13.3.0-6ubuntu2~24.04.1) 13.3.0",
   "instructions": {
     "portable": {
-      "arithmetic": 4393961,
-      "dictionary": 3262067,
-      "transfer": 346318,
-      "hashes": 86712236,
-      "signature": 6591630,
-      "arithmetic, counting holes": 6120104
+      "arithmetic": 4377528,
+      "dictionary": 3067863,
+      "transfer": 348612,
+      "hashes": 86721328,
+      "signature": 6594674,
+      "arithmetic, counting holes": 6106903,
+      "loop: recurrence": 7017315,
+      "loop: arithmetic": 2880596,
+      "loop: hinted": 2695670,
+      "loop: syscall": 3125632,
+      "loop: dictionary": 3726455
     },
     "tuned": {
-      "arithmetic": 4233534,
-      "dictionary": 3286655,
-      "transfer": 181673,
-      "hashes": 28136618,
-      "signature": 1822773,
-      "arithmetic, counting holes": 5907446
+      "arithmetic": 4217297,
+      "dictionary": 3102835,
+      "transfer": 184045,
+      "hashes": 28133171,
+      "signature": 1827515,
+      "arithmetic, counting holes": 5897655,
+      "loop: recurrence": 6557385,
+      "loop: arithmetic": 2925560,
+      "loop: hinted": 2710633,
+      "loop: syscall": 3150602,
+      "loop: dictionary": 3776396
     }
   }
 }
