@@ -604,6 +604,9 @@ static CvmError random_point(Frame *f, CvmAddr p, CvmAddr m, CvmAddr q, CvmAddr 
     return CVM_ASSERT;
 }
 
+/* Only Cairo 0 rows without a native hint lowering reach this large
+ * dispatcher. Keep its switch out of the ordinary Cairo 1 hot path. */
+CVM_COLD
 CvmError cvm_legacy_hint(Cvm *v, const CvmHint *h, CvmHost *host)
 {
     static const Felt one = {{1,0,0,0}};

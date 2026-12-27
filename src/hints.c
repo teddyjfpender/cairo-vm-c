@@ -271,6 +271,15 @@ static void plan_ops(CvmHints *h, const CvmProgram *p, int has_hints)
          * syntactic destination from the [ap] of ordinary append plans. */
         else if (z->kind == CVM_EQUATION && z->insn.ap == 2 && z->insn.res == 1 &&
                  !z->insn.op0_fp && !z->insn.op0) h->ops[i] = OP_SOLVE;
+        /* A call creates [fp-2] and [fp-1]. Its first instruction
+         * can use this frame directly. Consult the target's interval
+         * even for forward calls whose tag is not available yet. */
+        else if (z->kind == CVM_CALL && z->argument < p->count &&
+                 (!has_hints || CVM_BOUND(h,z->argument) == CVM_BOUND(h,z->argument+1))) {
+            unsigned kind = p->plan[z->argument].kind;
+            h->ops[i] = kind == CVM_RET ? OP_LEAF :
+                        kind == CVM_BRANCH ? OP_PROLOGUE : CVM_CALL;
+        }
         else if (z->kind != CVM_APPEND) h->ops[i] = z->kind;
         /* The plan counts identical instructions and immediate data.
          * Only use the snapshot if the whole run is free of hints.

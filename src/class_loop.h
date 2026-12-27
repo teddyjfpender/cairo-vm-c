@@ -423,7 +423,7 @@ static CvmError run_class(Cvm *v, const CvmHints *h, CvmHost *host,
              * is CVM_PLAIN. Both therefore go through the regular fetch.
              * Each successful append consumed one unit of the same budget
              * as one AP slot, so ap < limit leaves room for another row. */
-            if (op < CVM_CALL || op > CVM_EQUATION || ap >= limit || pc == halt)
+            if (op < CVM_CALL || op > OP_PROLOGUE || ap >= limit || pc == halt)
                 continue;
             ++n;
             if (rows && !marks) rows[n-omit] = v->r;
@@ -468,11 +468,39 @@ static CvmError run_class(Cvm *v, const CvmHints *h, CvmHost *host,
                 continue;
             }
             break;
+        case OP_LEAF:
+        case OP_PROLOGUE:
         case CVM_CALL:
             if (cvm_call(v,z->argument)) {
                 if (marks) {
                     marks[ap] = marks[ap+1] = 1;
                     ++omit;
+                }
+                /* A module or a hint at either end gives the ordinary
+                 * opcode. The call has committed even if the next
+                 * instruction stops here or needs general deduction. */
+                if (op != CVM_CALL && n+1 < budget && z->argument != halt) {
+                    if (rows && !marks) rows[n+1] = v->r;
+                    if (op == OP_LEAF) {
+                        /* Both RET operands are the pair just written. */
+                        v->r.fp = fp;
+                        v->r.pc.off = pc+2;
+                        ++n;
+                        if (marks) ++omit;
+                    } else {
+                        /* At entry AP and FP agree. The branch's dummy
+                         * operand was marked with the return address. */
+                        z = p->plan+z->argument;
+                        i = ap+2+(size_t)z->insn.dst;
+                        if (i < s->used && mem[i].kind) {
+                            cvm_branch_value(v,&z->insn,z->argument,mem+i);
+                            ++n;
+                            if (marks) {
+                                marks[i] = 1;
+                                ++omit;
+                            }
+                        }
+                    }
                 }
                 continue;
             }

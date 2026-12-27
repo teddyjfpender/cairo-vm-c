@@ -49,6 +49,7 @@ static CvmWord price_at(const CvmRules *r, size_t i)
     return *(const CvmWord *)(const void *)((const char *)&r->builtins+i*sizeof(CvmWord));
 }
 
+CVM_COLD
 const char *cvm_rules_fault(const CvmRules *r, size_t *sys)
 {
     const CvmPrice *p;

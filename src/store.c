@@ -32,7 +32,7 @@ void cvm_program_free(CvmProgram *p)
 
 /* Construct the final immutable image directly. Never read code[words].
  * Plan suffixes are computed only after the optional return is installed. */
-CVM_APART
+CVM_COLD
 static CvmProgram *program_image(const Felt *code, size_t words, int footer)
 {
     static const Felt ret = {{0x208b7fff7fff7ffeUL,0,0,0}};

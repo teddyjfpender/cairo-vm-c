@@ -333,6 +333,9 @@ FAULTS["src/copy_limit.h"] = {
     "constants that are copied together stop too late": ("        distance /= 2;", ""),
 }
 FAULTS["src/class_loop.h"] = {
+    "a short call steps past its target stop":
+        ("op != CVM_CALL && n+1 < budget && z->argument != halt",
+         "op != CVM_CALL && n+1 < budget"),
     "a paired adjustment runs over the branch stop":
         ("op == OP_TEST && ap+1 < limit && pc != halt", "op == OP_TEST && ap+1 < limit"),
     "a paired adjustment reports the previous PC for its second row":

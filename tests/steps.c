@@ -720,6 +720,63 @@ static void appended_branch(void)
     cvm_program_free(p);
 }
 
+/* A leaf, then a call whose first instruction branches on a caller
+ * argument. Keep the return frame observable on both sides of a cut. */
+static void call_targets(void)
+{
+    static const size_t caps[SEGMENTS] = {10,STACK,8,16*MOST,1,1};
+    static Side side[2];
+    static Input t;
+    Felt code[10];
+    CvmProgram *p;
+    CvmHints *h;
+    CvmHint hint;
+    unsigned i;
+    memset(code,0,sizeof code);
+    code[0].limb[0] = 0x1104800180018000UL;
+    code[1].limb[0] = 5;
+    code[2] = code[0];
+    code[3].limb[0] = 4;
+    code[4].limb[0] = 0x208b7fff7fff7ffeUL;
+    code[5] = code[8] = code[9] = code[4];
+    code[6].limb[0] = 0x20780017fff7ffdUL;
+    code[7].limb[0] = 3;
+    p = cvm_program(code,10);
+    assert(p);
+    h = cvm_hints(p,NULL,0);
+    assert(h && h->ops[0] == OP_LEAF && h->ops[2] == OP_PROLOGUE);
+    for (i = 0; i < 2; ++i) {
+        side[i].vm = cvm_new(p,caps,SEGMENTS,0);
+        assert(side[i].vm);
+    }
+    t.start.ap = t.start.fp = t.used = 2;
+    t.stack[0] = pointer(1,0);
+    t.stack[1] = pointer(0,10);
+    every_way(side,&t,h,10);
+    assert(!side->status && side->done == 6);
+    /* Enter the second call with a zero branch operand instead. */
+    t.start.pc.off = 2;
+    t.used = t.start.ap = 3;
+    t.stack[2].kind = CVM_FELT;
+    every_way(side,&t,h,10);
+    assert(!side->status && side->done == 4);
+    t.start.pc.off = 0;
+    t.used = t.start.ap = 2;
+    cvm_hints_free(h);
+    memset(&hint,0,sizeof hint);
+    hint.kind = CVM_LT;
+    hint.args[0].kind = hint.args[1].kind = CVM_IMM;
+    for (i = 5; i <= 6; ++i) {
+        hint.pc = i;
+        h = cvm_hints(p,&hint,1);
+        assert(h && h->ops[i == 5 ? 0 : 2] == CVM_CALL);
+        every_way(side,&t,h,10);
+        cvm_hints_free(h);
+    }
+    for (i = 0; i < 2; ++i) cvm_free(side[i].vm);
+    cvm_program_free(p);
+}
+
 /* An adjustment terminates a group after one preceding append.
  * Check both edges of the back jump and an intervening hint. */
 static void tested_adjustment(void)
@@ -866,6 +923,7 @@ int main(void)
     indirect_meter();
     deferred_meter();
     appended_branch();
+    call_targets();
     tested_adjustment();
     return_chain();
     mixed_meter();
