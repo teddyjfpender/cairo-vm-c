@@ -81,7 +81,7 @@ build/test-profile: oracle/profile.c oracle/work.c test_parallel.c read_class.c 
 	    $(foreach f,$(PROFILE_WRAP),-Wl,--wrap=$(f)) $(LIBS) -o $@
 profile: build/test-profile
 	@set -e; for case in independent heavy shared single; do \
-	    for width in 1 4; do ./$< $case $width; done; \
+	    for width in 1 4; do ./$< $$case $$width; done; \
 	done
 ifeq ($(shell uname -s),Linux)
 check: profile
