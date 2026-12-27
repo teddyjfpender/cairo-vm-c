@@ -55,7 +55,7 @@ static void check(Probe *p, BfTx tx, BfMode mode, BfStatus expected)
     assert(!memcmp(&r.bill.fee,&zero,sizeof zero));
     if (expected == BF_LOCAL) {
         assert(r.phase == BF_NONCE_CHECK && p->reads == 1);
-        assert(bf_tx_hash(&hash,&tx,&one,NULL));
+        assert(bf_tx_hash(&hash,&tx,&one));
         assert(!memcmp(&r.hash,&hash,sizeof hash));
     } else {
         assert(r.phase == BF_INPUT && !p->reads);
@@ -119,7 +119,7 @@ static void malformed(Probe *p, BfTx tx)
 {
     Felt hash;
     hash = one;
-    assert(!bf_tx_hash(&hash,&tx,&one,NULL));
+    assert(!bf_tx_hash(&hash,&tx,&one));
     assert(!memcmp(&hash,&one,sizeof hash));
     check(p,tx,BF_CANDIDATE,BF_REJECTED);
     check(p,tx,BF_REPLAY,BF_REJECTED);
@@ -168,7 +168,7 @@ static void boundaries(Probe *p, BfTx base)
     tx.calldata_len = 1;
     tx.kind = BF_DEPLOY_ACCOUNT;
     tx.class_hash = one;
-    assert(bf_contract_address(&tx.sender,&zero,&tx.salt,&tx.class_hash,words,1,NULL));
+    assert(bf_contract_address(&tx.sender,&zero,&tx.salt,&tx.class_hash,words,1));
     check(p,tx,BF_CANDIDATE,BF_LOCAL);
     words[0] = one;
     assert(bf_tx_valid(&tx));

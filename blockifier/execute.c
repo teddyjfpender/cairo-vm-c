@@ -3,22 +3,23 @@
 
 #define EXECUTE_GAS 1110000000UL
 #define VALIDATE_GAS 100000000UL
+#define EXECUTE_STEPS 10000000UL
+#define VALIDATE_STEPS 1000000UL
 
 void bf_limits(BfLimits *l)
 {
     if (!l) return;
     memset(l,0,sizeof *l);
+    /* A worker of cairo-vm-c takes its own default where this leaves zero. */
     l->vm.segments = 128;
     l->vm.stack = 262144;
     l->vm.cells = 8192;
-    l->vm.calldata = 8192;
-    l->vm.steps = 10000000;
     l->vm.cache_pairs = 512;
     l->vm.dict_keys = 1024;
     l->vm.dict_accesses = 8192;
     l->vm.gates = 2048;
-    l->workers = 64;
-    l->calls = 4096;
+    l->vm.calls = l->calls = 4096;
+    l->vm.accesses = 131072;
     l->depth = 50;
     l->events = 1000;
     l->messages = 1024;
@@ -30,14 +31,9 @@ void bf_limits(BfLimits *l)
 
 void bf_destroy(BfExecutor *e)
 {
-    size_t i;
     if (!e) return;
-    if (e->pool)
-        for (i = 0; i < e->limits.workers; ++i) {
-            cvm_worker_destroy(e->pool[i].worker);
-            free(e->pool[i].sizes);
-        }
-    free(e->pool);
+    cvm_worker_destroy(e->worker);
+    bf_curves_free(&e->curves);
     free(e->events);
     free(e->messages);
     free(e->calls);
@@ -55,20 +51,19 @@ BfExecutor *bf_create(unsigned long abi, const CvmEngine *engine, BfState *state
         l->messages > (size_t)-1/sizeof *e->messages ||
         l->words > (size_t)-1/sizeof *e->visited ||
         l->words > (size_t)-1/sizeof *e->arena ||
-        !l->calls || !l->workers || !l->words || !l->depth || l->depth > 50 ||
-        l->vm.steps > 10000000 || l->vm.writes || l->vm.events ||
-        l->events > 3000 || !felt_valid(&b->chain_id) || b->sequencer.limb[3] >> 59 ||
+        !l->calls || !l->words || !l->depth || l->depth > 50 ||
+        cvm_limits_fault(&l->vm) || l->events > 3000 || !felt_valid(&b->chain_id) || b->sequencer.limb[3] >> 59 ||
         b->strk.limb[3] >> 59 || b->eth.limb[3] >> 59 || (b->blob != 0 && b->blob != 1))
         return NULL;
     e = calloc(1,sizeof *e);
     if (!e) return NULL;
     e->block = *b;
     e->limits = *l;
+    if (!e->limits.vm.cells) e->limits.vm.cells = 8192;    /* the library's default */
     e->state = state;
-    e->table = cvm_engine_pedersen(engine);
     e->resolve = resolve;
     e->ctx = ctx;
-    e->pool = calloc(l->workers,sizeof *e->pool);
+    bf_rules(e);
     /* These append-only arrays are fully assigned before their counts
      * become observable. Avoid clearing the maximum block reservation on
      * each construction, especially when libc reuses a freed large arena. */
@@ -77,7 +72,7 @@ BfExecutor *bf_create(unsigned long abi, const CvmEngine *engine, BfState *state
     e->messages = malloc(l->messages*sizeof *e->messages);
     e->arena = malloc(l->words*sizeof *e->arena);
     e->visited = malloc(l->words*sizeof *e->visited);
-    if (!e->pool || !e->calls || (l->events && !e->events) || !e->arena ||
+    if (cvm_worker_create(engine,&e->limits.vm,&e->worker) || !e->calls || (l->events && !e->events) || !e->arena ||
         (l->messages && !e->messages) || !e->visited ||
         !bf_selector(&e->validate,"__validate__") ||
         !bf_selector(&e->validate_deploy,"__validate_deploy__") ||
@@ -151,50 +146,77 @@ static BfStatus precheck(BfExecutor *e, Transaction *p)
         if (!bf_state_set(e->state,BF_NONCE,&t->sender,NULL,&nonce)) return BF_LOCAL;
     }
     r->phase = BF_PRECHECK;
-    if (!bf_cached_key(&e->cache,&p->key,&t->sender,e->table) || !balance(e,p,&low,&high))
+    if (!bf_cached_key(&e->cache,&p->key,&t->sender) || !balance(e,p,&low,&high))
         return BF_LOCAL;
     r->fee_status = bf_fee_pre(&p->spec,&r->usage,&low,&high);
     return r->fee_status == BF_FEE_OK ? BF_INCLUDED : BF_REJECTED;
+}
+
+/* How many units of L1 gas a fee pays, up to most. */
+static unsigned long units(const Felt *fee, const Felt *price, unsigned long most)
+{
+    Felt n, cost;
+    unsigned long low, mid;
+    int i;
+    n = bf_zero;
+    low = 0;
+    while (low < most) {
+        n.limb[0] = mid = most-(most-low)/2;
+        felt_mul(&cost,price,&n);
+        for (i = 3; i && cost.limb[i] == fee->limb[i]; --i) {}
+        if (cost.limb[i] <= fee->limb[i]) low = mid;
+        else most = mid-1;
+    }
+    return low;
+}
+
+/* EntryPointExecutionContext::max_steps, for classes metered by steps. A step is
+ * 100 L2 gas or 1/400 L1 gas. A revertible execution leaves aside what validation
+ * took and what the OS needs for the transaction itself. */
+static size_t step_limit(const BfExecutor *e, const Transaction *p, BfPhase phase)
+{
+    const BfFeeSpec *spec;
+    BfVmUsage os;
+    size_t most, spent;
+    spec = &p->spec;
+    most = phase == BF_VALIDATE || phase == BF_CONSTRUCT ? VALIDATE_STEPS : EXECUTE_STEPS;
+    if (p->handler) return most;
+    if (spec->mode == BF_FEE_ALL) most = BF_MIN(most,spec->bounds.l2/100);
+    else if (spec->mode == BF_FEE_L1) most = 400*BF_MIN(most/400,spec->bounds.l1);
+    else most = 400*units(&spec->max_fee,&spec->prices.l1,most/400);
+    if (phase != BF_EXECUTE || !p->revertible) return most;
+    if (bf_fee_os(&e->receipt.usage,0,&os)) return 0;
+    spent = e->validation_steps+os.steps;
+    return most > spent ? most-spent : 0;
 }
 
 static BfStatus top(BfExecutor *e, Transaction *p, BfPhase phase,
                     Felt selector, const Felt *data, size_t n)
 {
     const BfTx *tx;
-    BfCall call, *result;
+    BfCall call;
     BfStatus s;
     unsigned long used;
     tx = &e->input->tx;
     memset(&call,0,sizeof call);
-    call.parent = BF_ROOT;
     call.selector = selector;
     call.contract = tx->sender;
     call.kind = p->handler ? CVM_L1_HANDLER : CVM_EXTERNAL;
     e->receipt.phase = phase;
     e->validating = phase == BF_VALIDATE || phase == BF_CONSTRUCT;
     call.gas = BF_MIN(p->remaining,e->validating ? VALIDATE_GAS : EXECUTE_GAS);
-    result = e->calls+e->receipt.ncalls;
-    e->revert_gas = call.gas;
+    call.steps = step_limit(e,p,phase);
     if (phase == BF_CONSTRUCT) {
         call.class_hash = tx->class_hash;
         s = bf_deploy(e,call,data,n);
     } else s = bf_invoke(e,call,data,n);
     e->validating = 0;
-    if (s == BF_REJECTED && phase == BF_EXECUTE && p->revertible) {
-        /* An execution error (e.g. an undeployed call target) aborts
-         * the Cairo stack before it can return a normal panic result.
-         * No validation, VM or local failure takes this branch. */
-        if (e->revert_gas > call.gas) return BF_VM_ERROR;
-        used = call.gas-e->revert_gas;
-        if (result < e->calls+e->receipt.ncalls) {
-            result->failed = 1;
-            result->gas_left = e->revert_gas;
-        }
-        s = BF_REVERTED;
-    } else {
-        if (s != BF_INCLUDED && s != BF_REVERTED) return s;
-        used = result->gas-result->gas_left;
-    }
+    /* A protocol rule (e.g. an undeployed call target) ends the transaction
+     * without a panic result. A paid revert pays for it all the same. No
+     * validation, VM or local failure takes this branch. */
+    if (s == BF_REJECTED && phase == BF_EXECUTE && p->revertible) s = BF_REVERTED;
+    if (s != BF_INCLUDED && s != BF_REVERTED) return s;
+    used = call.gas-e->gas_left;
     p->remaining -= used;
     e->receipt.usage.sierra += used;
     return s;
@@ -305,7 +327,6 @@ static BfStatus execute(BfExecutor *e, Transaction *p)
     BfStatus s, check;
     BfFeeStatus reason;
     Felt recommended, adjusted;
-    size_t i;
     int post;
     r = &e->receipt;
     t = &e->input->tx;
@@ -336,8 +357,7 @@ static BfStatus execute(BfExecutor *e, Transaction *p)
     r->nvisited = saved.nvisited;
     r->primitives = saved.primitives;
     saved.usage.reverted_sierra = r->usage.sierra-saved.usage.sierra;
-    for (i = saved.ncalls; i < r->ncalls; ++i)
-        if (!e->calls[i].sierra) saved.usage.reverted_steps += e->calls[i].steps;
+    saved.usage.reverted_steps = e->steps_taken;
     r->usage = saved.usage;
     if (p->handler) r->usage.reverted_sierra = r->usage.reverted_steps = 0;
     check = bill(e,p,&adjusted);
@@ -356,8 +376,8 @@ static BfStatus transfer(BfExecutor *e, const Transaction *p)
     e->receipt.phase = BF_TRANSFER;
     memset(&call,0,sizeof call);
     call.kind = CVM_EXTERNAL;
-    call.parent = BF_ROOT;
     call.gas = 10000000000UL;
+    call.steps = step_limit(e,p,BF_TRANSFER);
     call.selector = e->transfer;
     call.contract = p->token;
     call.caller = e->input->tx.sender;
@@ -427,10 +447,10 @@ static BfStatus attempt(BfExecutor *e, BfMode mode)
         return BF_REJECTED;
     if (t->kind == BF_DEPLOY || (t->kind == BF_DECLARE && t->version < 2) ||
         t->proof_facts_len) return BF_UNSUPPORTED;
-    if (t->calldata_len > e->limits.vm.calldata || t->signature_len > e->limits.vm.cells ||
+    if (t->calldata_len > e->limits.vm.cells || t->signature_len > e->limits.vm.cells ||
         t->paymaster_data_len > e->limits.vm.cells ||
         t->account_deployment_data_len > e->limits.vm.cells) return BF_LIMIT;
-    if (!bf_cached_hash(&e->cache,&e->receipt.hash,t,&e->block.chain_id,e->table)) return BF_REJECTED;
+    if (!bf_cached_hash(&e->cache,&e->receipt.hash,t,&e->block.chain_id)) return BF_REJECTED;
     status = precheck(e,&p);
     if (status != BF_INCLUDED) return status;
     if (mode == BF_PREFLIGHT && t->kind == BF_INVOKE) {
@@ -442,6 +462,10 @@ static BfStatus attempt(BfExecutor *e, BfMode mode)
     }
     status = execute(e,&p);
     if (status != BF_INCLUDED && status != BF_REVERTED) return status;
+    /* The library gives no log of accesses for a call that a rule ended. If it
+     * wrote storage, bf_state_os_reads would lack the old value of a slot, and
+     * nobody may commit that. A simulation has no use for it. */
+    if (e->unseen_writes && (mode == BF_REPLAY || mode == BF_CANDIDATE)) return BF_UNSUPPORTED;
     s = transfer(e,&p);
     if (s != BF_INCLUDED) return s;
     e->receipt.status = status;
@@ -459,6 +483,7 @@ static BfReceipt *start_attempt(BfExecutor *e, const BfInput *input)
     e->active = 1;
     e->input = input;
     e->used = e->validation_steps = 0;
+    e->unseen_writes = 0;
     e->tx_depth = bf_state_depth(e->state);
     e->fault = BF_INCLUDED;
     r = &e->receipt;
@@ -483,22 +508,20 @@ BfStatus bf_view(BfExecutor *e, const Felt *address, const Felt *selector,
     out->status = BF_INVALID;
     if (!e || e->active || !address || address->limb[3] >> 59 ||
         !selector || !felt_valid(selector) || (count && !calldata)) return BF_INVALID;
-    if (count > e->limits.vm.calldata || count > (size_t)-1/sizeof *calldata)
+    if (count > e->limits.vm.cells || count > (size_t)-1/sizeof *calldata)
         return out->status = BF_LIMIT;
     for (i = 0; i < count; ++i)
         if (!felt_valid(calldata+i)) return BF_INVALID;
     if (!bf_state_begin(e->state)) return out->status = BF_LOCAL;
-    /* CurrentTransactionInfo::create_default_unlimited. */
+    /* The default transaction of Blockifier has version 0 and resource bounds. The
+     * library knows no such form, so a view that asks for it is BF_UNSUPPORTED. */
     memset(&input,0,sizeof input);
-    input.tx.bounds.l2 = 10000000000UL;
-    input.tx.max_prices.l1 = input.tx.max_prices.data = bf_one;
-    input.tx.nonce_da_mode = input.tx.fee_da_mode = 1;
     memset(&call,0,sizeof call);
-    call.parent = BF_ROOT;
     call.contract = *address;
     call.selector = *selector;
     call.kind = CVM_EXTERNAL;
-    call.gas = 100000000UL;
+    call.gas = VALIDATE_GAS;
+    call.steps = VALIDATE_STEPS;
     r = start_attempt(e,&input);
     r->phase = BF_EXECUTE;
     e->view = 1;

@@ -29,7 +29,7 @@ static void expect(Felt actual, const char *expected)
     }
 }
 
-static void vector(BfTx t, const CvmPedersenTable *table, unsigned long block,
+static void vector(BfTx t, unsigned long block,
                    const char *expected, const char *query)
 {
     static BfHashCache cache;
@@ -38,36 +38,36 @@ static void vector(BfTx t, const CvmPedersenTable *table, unsigned long block,
     deployer = f("0");
     if (t.kind == BF_DEPLOY || t.kind == BF_DEPLOY_ACCOUNT) {
         CHECK(bf_contract_address(&t.sender, &deployer, &t.salt, &t.class_hash,
-                                  t.calldata, t.calldata_len, table));
+                                  t.calldata, t.calldata_len));
         t.sender.limb[0] ^= 1;
         hash = f("17");
-        CHECK(!bf_tx_hash(&hash, &t, &id, table));
+        CHECK(!bf_tx_hash(&hash, &t, &id));
         expect(hash, "17");
         t.sender.limb[0] ^= 1;
     }
-    CHECK(bf_tx_hash(&hash, &t, &id, table));
+    CHECK(bf_tx_hash(&hash, &t, &id));
     if (block == 1367) {
         Felt old;
         old = f(expected);
-        CHECK(bf_tx_matches_archive(&old, &t, &id, block, table));
-        CHECK(!bf_tx_matches_archive(&old, &t, &id, 1471, table));
+        CHECK(bf_tx_matches_archive(&old, &t, &id, block));
+        CHECK(!bf_tx_matches_archive(&old, &t, &id, 1471));
         return;
     }
     expect(hash, expected);
-    CHECK(bf_cached_hash(&cache,&warm,&t,&id,table));
+    CHECK(bf_cached_hash(&cache,&warm,&t,&id));
     expect(warm, expected);
-    CHECK(bf_cached_hash(&cache,&warm,&t,&id,table));
+    CHECK(bf_cached_hash(&cache,&warm,&t,&id));
     expect(warm, expected);
     if (query) {
         t.query = 1;
-        CHECK(bf_tx_hash(&hash, &t, &id, table));
+        CHECK(bf_tx_hash(&hash, &t, &id));
         expect(hash, query);
-        CHECK(bf_cached_hash(&cache,&warm,&t,&id,table));
+        CHECK(bf_cached_hash(&cache,&warm,&t,&id));
         expect(warm, query);
     }
 }
 
-static void vectors(const CvmPedersenTable *table)
+static void vectors(void)
 {
     Felt args[21], proof[9];
     BfTx t;
@@ -87,7 +87,7 @@ static void vectors(const CvmPedersenTable *table)
     args[7] = f("0x0");
     t.calldata = args;
     t.calldata_len = 8;
-    vector(t, table, 206864,
+    vector(t, 206864,
            "0x7b199bef92f4d2dc7713c53927060b3388ccd6873dc084ee7c12cdac4209d3b",
            "0x3ac7f2ee20a3b32988b812dcfba3ace9d4f87702d2dc09ecdf3dabb15bf5b6e");
 
@@ -116,7 +116,7 @@ static void vectors(const CvmPedersenTable *table)
     args[16] = f("0x0");
     t.calldata = args;
     t.calldata_len = 17;
-    vector(t, table, 636864,
+    vector(t, 636864,
            "0x215b2e7efdedc5d9c056dd6a691b8117f292997d2cc8c15a9cebfa90620e35",
            "0x34cc38c334e26a3761851fdf631e3bcbc1ff6e8c5af1bcc21642f0023ce07aa");
 
@@ -136,7 +136,7 @@ static void vectors(const CvmPedersenTable *table)
     args[5] = f("0x16345785d8a0000");
     t.calldata = args;
     t.calldata_len = 6;
-    vector(t, table, 636864,
+    vector(t, 636864,
            "0x1d4735f4ba73a67be2f648d9b21cab3783383b8c229566b46b027c46012219",
            "0x63548034064bb4bc4aff845f0350e286e695225480627c1048d3216735bc9af");
     proof[0] = f("0x1");
@@ -144,7 +144,7 @@ static void vectors(const CvmPedersenTable *table)
     proof[2] = f("0x3");
     t.proof_facts = proof;
     t.proof_facts_len = 3;
-    vector(t, table, 636864,
+    vector(t, 636864,
            "0x6d885b1a2b7cb7946480c63aa1697888a33e9ccd0b1516f41c41731a1628726",
            "0x4f6d9d6a88c714904736ad22f9ebda8fa93958c6a3be3bd23a5a0d7b6e67668");
 
@@ -152,7 +152,7 @@ static void vectors(const CvmPedersenTable *table)
     t.kind = BF_DECLARE;
     t.sender = f("0x1");
     t.class_hash = f("0x7319e2f01b0947afd86c0bb0e95029551b32f6dc192c47b2e8b08415eebbc25");
-    vector(t, table, 2700,
+    vector(t, 2700,
            "0x2f2ef64daffdc72bf33b34ad024891691b8eb1d0ab70cc7f8fb71f6fd5e1f22",
            "0x29486d2b24527399b8e6d00d36554c9b5af4262da1ef79a5550a9ee8702ff7");
 
@@ -163,7 +163,7 @@ static void vectors(const CvmPedersenTable *table)
     t.class_hash = f("0x4dae654c7b6707667a178729b512d61494fe590ab4accc46923d6409b97e617");
     t.nonce = f("0x15");
     t.max_fee = f("0x1f04d0693837");
-    vector(t, table, 346864,
+    vector(t, 346864,
            "0x70fb3ea4b786b752817a32d4835eaba19da495392df90f7f827cd9b60b2c925",
            "0x67ca9b823b4da32b06ec58ee1b2e87684d64f083b97b6bc14f64b5ef76533c2");
 
@@ -175,7 +175,7 @@ static void vectors(const CvmPedersenTable *table)
     t.compiled_class_hash = f("0x3c1296b5f7e6a30bc0167bf30e0700eebb2e9a06228e24cc3ad386502125bcf");
     t.nonce = f("0x1f9");
     t.max_fee = f("0xb48df232e93750");
-    vector(t, table, 446864,
+    vector(t, 446864,
            "0x7debe525c66a929048236c8f6da5903e4f141e5cb5e6cb23e9af33ecaabe062",
            "0x147b15cef8590ac21e43629bc7c99a8570b08a2b5675c4ee7cc2931e834b032");
 
@@ -189,7 +189,7 @@ static void vectors(const CvmPedersenTable *table)
     t.l1_only = 1;
     t.bounds.l1 = 0xe38c2;
     t.max_prices.l1 = f("0x24e2649cc098");
-    vector(t, table, 630721,
+    vector(t, 630721,
            "0x50ca961fd1b5f7f1ea1e8620ac980cc3c3fb4e434f0661c3a2d50893082b9fb",
            "0x71aa91a887080fa2fb1e473713123dca182eae42433c5422bbada8125819dc9");
 
@@ -202,7 +202,7 @@ static void vectors(const CvmPedersenTable *table)
     args[0] = f("0x54c617a2e91df5344958e0eb2c30c58a1134b3f8e59e88deba60a24f95c0a2c");
     t.calldata = args;
     t.calldata_len = 1;
-    vector(t, table, 636864,
+    vector(t, 636864,
            "0x40e7ac7efc374f3d1241c6f991de2ea534d84e8be307420658353527226c5e4",
            "0xbdaff4caa84e6d32cfd7ff9b51c04d398df9bfeaa5ba3d4fafd327e4e8840e");
 
@@ -217,7 +217,7 @@ static void vectors(const CvmPedersenTable *table)
     args[0] = f("0x1f218cfa725d1679ff028c53d094a765dfd1de632787cab37ffe10f3915dcc7");
     t.calldata = args;
     t.calldata_len = 1;
-    vector(t, table, 636864,
+    vector(t, 636864,
            "0x25cbbc1e197e1e6dd8886b4b359c2dbe26245a282547624d7e54e7c3e2cf15",
            "0xe035fefb0a5f799d4c4b651f86937a848e1394fb161c80148024e143f6839c");
 
@@ -232,7 +232,7 @@ static void vectors(const CvmPedersenTable *table)
     args[4] = f("0x0");
     t.calldata = args;
     t.calldata_len = 5;
-    vector(t, table, 6864,
+    vector(t, 6864,
            "0x44ce170a27953fec1809b3d2a03a44ad6b475355748a5f1c01db972f20b295e",
            "0x457120e60bc4a88d54bbc96046b71366c9fc35c7834d0b52d6cc314c4e075e0");
 
@@ -249,7 +249,7 @@ static void vectors(const CvmPedersenTable *table)
     args[5] = f("0x0");
     t.calldata = args;
     t.calldata_len = 6;
-    vector(t, table, 546864,
+    vector(t, 546864,
            "0x439e12f67962c353182d72b4af12c3f11eaba4b36e552aebcdcd6db66971bdb",
            NULL);
 
@@ -297,7 +297,7 @@ static void vectors(const CvmPedersenTable *table)
     proof[8] = f("0xbc200cc5fc8d6d0b0d7331c76d3416a75f4a527b24dae1a80c60329a54e347");
     t.proof_facts = proof;
     t.proof_facts_len = 9;
-    vector(t, table, 9023035,
+    vector(t, 9023035,
            "0x3f600e8af3f94178298d7f56a396b81a8083db1b2cc0f16eaa09f5d79221730",
            NULL);
 
@@ -308,7 +308,7 @@ static void vectors(const CvmPedersenTable *table)
     args[0] = f("0x5f28c66afd8a6799ddbe1933bce2c144625031aafa881fa38fa830790eff204");
     t.calldata = args;
     t.calldata_len = 1;
-    vector(t, table, 1470,
+    vector(t, 1470,
            "0x2b30ab254aaac75326e5d6a1ed6f040ddd61902155381a754a849e9aa616153",
            NULL);
 
@@ -320,7 +320,7 @@ static void vectors(const CvmPedersenTable *table)
     args[1] = f("0x0");
     t.calldata = args;
     t.calldata_len = 2;
-    vector(t, table, 1470,
+    vector(t, 1470,
            "0x1d7b514ed5f8d37c36bbb70db9df33994e0e77bb8d6f62790894f0b56462e62",
            NULL);
 
@@ -335,7 +335,7 @@ static void vectors(const CvmPedersenTable *table)
     args[3] = f("0x453b0310bcdfa50d3c2e7f757e284ac6cd4171933a4e67d1bdcfdbc7f3cbc93");
     t.calldata = args;
     t.calldata_len = 4;
-    vector(t, table, 1367,
+    vector(t, 1367,
            "0x76e77f01890b45e0b0e90e50e5e30cf6e401e7110ffb67ca9a55716d9bc1c0e",
            NULL);
 }
@@ -390,7 +390,7 @@ static void invalid(void)
     t.signature_len = 1;
     CHECK(!bf_tx_valid(&t));
     t.signature = &bad;
-    CHECK(!bf_tx_hash(&hash, &t, &id, NULL));
+    CHECK(!bf_tx_hash(&hash, &t, &id));
     expect(hash, "41");
     t.signature = &id;
     t.signature_len = (size_t)-1;
@@ -408,12 +408,12 @@ static void invalid(void)
     t.l1_only = 0;
     t.bounds.l2 = ULONG_MAX;
     t.tip = ULONG_MAX;
-    CHECK(bf_tx_hash(&hash, &t, &id, NULL));
+    CHECK(bf_tx_hash(&hash, &t, &id));
     t.signature_len = 0;
-    CHECK(bf_tx_matches_archive(&hash, &t, &id, 2000, NULL));
+    CHECK(bf_tx_matches_archive(&hash, &t, &id, 2000));
     t.max_prices.l2.limb[1] ^= 1;
     old = hash;
-    CHECK(bf_tx_hash(&hash, &t, &id, NULL));
+    CHECK(bf_tx_hash(&hash, &t, &id));
     CHECK(memcmp(&old, &hash, sizeof hash) != 0);
     t.selector = id;
     CHECK(!bf_tx_valid(&t));
@@ -425,27 +425,22 @@ static void invalid(void)
     CHECK(bf_tx_valid(&t));
     id.limb[2] = 1UL << 32;
     CHECK(!bf_tx_valid(&t));
-    CHECK(!bf_balance_key(&hash, &bad, NULL));
-    CHECK(!bf_contract_address(&hash, &bad, &id, &id, NULL, 0, NULL));
+    CHECK(!bf_balance_key(&hash, &bad));
+    CHECK(!bf_contract_address(&hash, &bad, &id, &id, NULL, 0));
 }
 
 int main(void)
 {
     Felt key, direct, account, pair[2];
-    CvmPedersenTable *table;
     selectors();
     invalid();
     CHECK(bf_selector(pair, "ERC20_balances"));
     expect(pair[0], "0x3a4e8ec16e258a799fe707996fd5d21d42b29adc1499a370edf7f809d8c458a");
-    table = cvm_pedersen_table_for_prefix(pair);
-    CHECK(table);
     pair[1] = account = f("31337");
     CHECK(cvm_pedersen(&direct, pair));
-    CHECK(bf_balance_key(&key, &account, table));
+    CHECK(bf_balance_key(&key, &account));
     CHECK(!memcmp(&key, &direct, sizeof key));
-    vectors(NULL);
-    vectors(table);
-    cvm_pedersen_table_free(table);
+    vectors();
     puts("Blockifier transaction hashes, selectors and addresses passed");
     return 0;
 }

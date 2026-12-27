@@ -75,13 +75,13 @@ static void init(Ledger *l, const CvmEngine *engine)
     l->token_hash = hex(TOKEN_HASH);
     l->owner = hex(PUBLIC_KEY);
     salt = num(42);
-    REQUIRE(bf_contract_address(&derived,&zero,&salt,&l->account_hash,&l->owner,1,NULL));
+    REQUIRE(bf_contract_address(&derived,&zero,&salt,&l->account_hash,&l->owner,1));
     REQUIRE(same(derived,l->sender));
     REQUIRE(bf_selector(&l->owner_key,"public_key"));
     REQUIRE(bf_selector(&l->event,"Transfer"));
-    REQUIRE(bf_balance_key(l->keys,&l->sender,NULL));
-    REQUIRE(bf_balance_key(l->keys+1,&l->recipient,NULL));
-    REQUIRE(bf_balance_key(l->keys+2,&l->b.sequencer,NULL));
+    REQUIRE(bf_balance_key(l->keys,&l->sender));
+    REQUIRE(bf_balance_key(l->keys+1,&l->recipient));
+    REQUIRE(bf_balance_key(l->keys+2,&l->b.sequencer));
     funding = num(INITIAL);
     l->state = bf_state_create(NULL,NULL);
     REQUIRE(l->state);
@@ -90,7 +90,6 @@ static void init(Ledger *l, const CvmEngine *engine)
     REQUIRE(bf_state_seed(l->state,BF_CLASS_HASH,&l->b.strk,NULL,&l->token_hash));
     REQUIRE(bf_state_seed(l->state,BF_STORAGE,&l->b.strk,l->keys,&funding));
     bf_limits(&limits);
-    limits.workers = 5;
     l->e = bf_create(BF_ABI_VERSION,engine,l->state,resolve,l,&l->b,&limits);
     REQUIRE(l->e);
 }
@@ -222,13 +221,11 @@ static void run(Ledger *l, BfInput *in, BfStatus expected, BfPhase phase, const 
     if (l->json) dump(index,&r);
 }
 
-static void prepare(Ledger *l, BfInput *in, const Felt *points, Felt *signature,
+static void prepare(Ledger *l, BfInput *in, Felt *signature,
                     unsigned long nonce, const Felt *args, size_t count)
 {
     BfTx *t;
     memset(in,0,sizeof *in);
-    in->points = points;
-    in->pairs = 8;
     t = &in->tx;
     t->kind = nonce ? BF_INVOKE : BF_DEPLOY_ACCOUNT;
     t->version = 3;
@@ -289,19 +286,14 @@ int bf_signed_test(const CvmEngine *engine, const CvmClass *account, const CvmCl
     BfReceipt r;
     Felt selector;
     BfInput inputs[3];
-    Felt signatures[6], points[16], payment[7], multi[13], one;
-    size_t i, failed;
+    Felt signatures[6], payment[7], multi[13], one;
+    size_t failed;
     memset(&ledger,0,sizeof ledger);
     ledger.account = account;
     ledger.token = token;
     ledger.json = json;
     init(&ledger,engine);
     one = num(1);
-    /* Public RandomEcPoint inputs from bench/contracts/captured.py. */
-    for (i = 0; i < 8; ++i) {
-        points[2*i] = hex("0x68caa9509b7c2e90b4d92661cbf7c465471c1e8598c5f989691eef6653e0f38");
-        points[2*i+1] = hex("0x79a8673f498531002fc549e06ff2010ffc0c191cceb7da5532acb95cdcb591");
-    }
     signatures[0] = hex(DEPLOY_R);
     signatures[1] = hex(DEPLOY_S);
     signatures[2] = hex(PAY_R);
@@ -320,21 +312,15 @@ int bf_signed_test(const CvmEngine *engine, const CvmClass *account, const CvmCl
     memcpy(multi+7,payment+1,6*sizeof(Felt));
     multi[5] = num(13);
     multi[11] = num(INITIAL+1);
-    prepare(&ledger,inputs,points,signatures,0,&ledger.owner,1);
-    prepare(&ledger,inputs+1,points,signatures+2,1,payment,7);
-    prepare(&ledger,inputs+2,points,signatures+4,2,multi,13);
+    prepare(&ledger,inputs,signatures,0,&ledger.owner,1);
+    prepare(&ledger,inputs+1,signatures+2,1,payment,7);
+    prepare(&ledger,inputs+2,signatures+4,2,multi,13);
 
     /* A rejected deploy must also undo the successful constructor. */
     felt_add(signatures+1,signatures+1,&one);
     run(&ledger,inputs,BF_REJECTED,BF_VALIDATE,DEPLOY_HASH);
     snapshot(&ledger,0,0);
     signatures[1] = hex(DEPLOY_S);
-    /* From here onward exercise the host sampler, including timed
-     * signature verification. The explicit witness test remains above. */
-    for (i = 0; i < 3; ++i) {
-        inputs[i].points = NULL;
-        inputs[i].pairs = 0;
-    }
     /* Roll back an entire candidate after its second envelope fails. */
     felt_add(signatures+3,signatures+3,&one);
     REQUIRE(bf_candidate(ledger.e,inputs,2,NULL,NULL,&failed) == BF_REJECTED);

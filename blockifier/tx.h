@@ -2,7 +2,7 @@
 #define BLOCKIFIER_TX_H
 
 #include <stddef.h>
-#include "curve.h"
+#include "felt.h"
 #include "fee.h"
 
 #define BF_INVOKE 1UL
@@ -33,19 +33,17 @@ typedef struct {
 /* Structural validation. bf_tx_hash additionally verifies the deployment
  * address. Neither operation executes the account or validates signatures.
  * All functions except bf_tx_fee_mode return 1 on success, 0 on invalid
- * input. Output is unchanged on failure. A NULL table is supported. */
+ * input. Output is unchanged on failure. */
 int bf_tx_valid(const BfTx *tx);
 int bf_tx_fee_mode(const BfTx *tx);
-int bf_tx_hash(Felt *out, const BfTx *tx, const Felt *chain_id,
-               const CvmPedersenTable *table);
+int bf_tx_hash(Felt *out, const BfTx *tx, const Felt *chain_id);
 int bf_contract_address(Felt *out, const Felt *deployer, const Felt *salt,
-                        const Felt *class_hash, const Felt *args, size_t count,
-                        const CvmPedersenTable *table);
+                        const Felt *class_hash, const Felt *args, size_t count);
 int bf_selector(Felt *out, const char *name);
-int bf_balance_key(Felt *out, const Felt *account, const CvmPedersenTable *table);
+int bf_balance_key(Felt *out, const Felt *account);
 
 /* Archive comparison only. Live admission uses bf_tx_hash. */
 int bf_tx_matches_archive(const Felt *expected, const BfTx *tx, const Felt *chain_id,
-                          unsigned long block, const CvmPedersenTable *table);
+                          unsigned long block);
 
 #endif

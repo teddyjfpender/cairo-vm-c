@@ -10,7 +10,6 @@ typedef struct {
     BfPermutation permutations[256];
     BfBalanceKey balances[128];
 } BfHashCache;
-int bf_cached_hash(BfHashCache *, Felt *, const BfTx *, const Felt *,
-                   const CvmPedersenTable *);
-int bf_cached_key(BfHashCache *, Felt *, const Felt *, const CvmPedersenTable *);
+int bf_cached_hash(BfHashCache *, Felt *, const BfTx *, const Felt *);
+int bf_cached_key(BfHashCache *, Felt *, const Felt *);
 #endif

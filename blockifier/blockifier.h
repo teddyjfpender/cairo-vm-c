@@ -5,7 +5,7 @@
 #include "tx.h"
 #include "bouncer.h"
 
-#define BF_ABI_VERSION 1UL
+#define BF_ABI_VERSION 2UL
 /* Status and diagnostics are separate. Only INCLUDED and REVERTED commit.
  * A caller must abort a candidate on LOCAL, LIMIT, VM_ERROR or UNSUPPORTED. */
 typedef enum {
@@ -90,9 +90,13 @@ typedef struct {
  * complete receipt. Return BF_INCLUDED, BF_FULL, BF_REJECTED or BF_LOCAL.
  * No mutations, reentry or publication from callbacks. */
 typedef BfStatus (*BfAdmit)(void *, BfState *, size_t, const BfReceipt *);
+/* vm is what one worker of cairo-vm-c may use. bf_limits serves calls of usual
+ * size. A second executor on the same state with vm = cvm_large_limits runs the
+ * largest ones after BF_LIMIT, for about 5 GB of address space per depth. The
+ * other sizes are of the receipts of one transaction. */
 typedef struct {
     CvmLimits vm;
-    size_t workers, calls, events, messages, words, depth;
+    size_t calls, events, messages, words, depth;
     BfWeight capacity;
     BfBouncer *bouncer; /* Optional. Borrowed for this block. */
     BfAdmit admit;
@@ -115,12 +119,11 @@ BfWeight bf_weight(const BfExecutor *e);
 typedef enum { BF_CANDIDATE, BF_REPLAY, BF_QUERY, BF_PREFLIGHT } BfMode;
 typedef struct {
     BfTx tx;
-    const Felt *points; /* Per-frame RandomEcPoint pairs. Zero pairs samples on demand. */
-    size_t pairs;
 } BfInput;
 BfStatus bf_execute(BfExecutor *e, const BfInput *input, BfMode mode, BfReceipt *out);
-/* Bounded external view with default transaction context and zero caller.
- * All writes are discarded. Read result words from calls[0] on success. */
+/* Bounded external view with zero caller. All writes are discarded. Read result
+ * words from calls[0] on success. A view that asks for its transaction with
+ * GetExecutionInfo is BF_UNSUPPORTED. */
 BfStatus bf_view(BfExecutor *e, const Felt *address, const Felt *selector,
                  const Felt *calldata, size_t count, BfReceipt *out);
 typedef void (*BfSink)(void *, size_t, const BfReceipt *);

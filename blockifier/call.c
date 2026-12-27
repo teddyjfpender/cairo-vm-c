@@ -1,12 +1,24 @@
-/* Resolve against current state. Workers cache immutable class/entry
- * identities, never results, nonces or state reads. */
+/* One contract call on cairo-vm-c. The library decodes syscalls, charges them,
+ * keeps the call stack and undoes failed calls. This file answers its questions
+ * from the block state, says what its statuses mean for a transaction, and
+ * copies its receipt. The mapping of statuses is in README.md. */
 #include "execute_internal.h"
-#include "crypto.h"
-#include "internal.h"
-#include <stdlib.h>
+#include "constants.h"
 #include <openssl/rand.h>
 
+#define LEN(a) (sizeof(a)/sizeof *(a))
+
 const Felt bf_zero = {{0,0,0,0}}, bf_one = {{1,0,0,0}};
+/* Blockifier entry_point.rs FAULTY_CLASS_HASH, refused under version zero. */
+static const Felt blocked = {{0x88092cd306f3993fUL,0xd717e7bb9a92bb24UL,0xd53f53f214b81292UL,0x1a7820094feaf82UL}};
+
+static Felt number(unsigned long n)
+{
+    Felt x;
+    x = bf_zero;
+    x.limb[0] = n;
+    return x;
+}
 
 Felt *bf_words(BfExecutor *e, size_t count)
 {
@@ -15,223 +27,488 @@ Felt *bf_words(BfExecutor *e, size_t count)
     return e->arena+e->used-count;
 }
 
-static BfWorker *acquire(BfExecutor *e, const CvmClass *image, const CvmEntry *entry)
+static const Felt *keep(BfExecutor *e, const Felt *from, size_t count)
 {
-    BfWorker *slot, *p;
-    size_t i, n;
-    n = e->limits.workers;
-    slot = NULL;
-    for (i = 0; i < n; ++i) {
-        p = e->pool+i;
-        if (p->busy) continue;
-        if (p->image == image && p->entry == entry) return p;
-        if (!p->worker) { slot = p; break; }
-    }
-    if (!slot) {
-        for (i = 0; i < n; ++i) {
-            p = e->pool + e->evict++ % n;
-            if (!p->busy) { slot = p; break; }
-        }
-    }
-    if (!slot) return NULL;
-    cvm_worker_destroy(slot->worker);
-    slot->worker = NULL;
-    slot->image = NULL;
-    slot->entry = NULL;
-    if (!slot->sizes) {
-        slot->sizes = calloc(e->limits.vm.segments,sizeof *slot->sizes);
-        if (!slot->sizes) return NULL;
-    }
-    if (cvm_worker_create(image,entry->kind,&entry->selector,CVM_PROFILE_LEAF,
-                          &e->limits.vm,&slot->worker)) return NULL;
-    slot->image = image;
-    slot->entry = entry;
-    return slot;
+    Felt *to;
+    to = bf_words(e,count);
+    if (to && count) memcpy(to,from,count*sizeof *to);
+    return to;
 }
 
-static CvmError check_segments(void *ctx, const CvmWitness *w)
+void bf_rules(BfExecutor *e)
 {
-    static const size_t width[] = {1,1,1,1,5,3,6,7,16,3,2,7,7};
-    BfFrame *f;
+    CvmRules *r;
+    CvmPrice *p;
+    unsigned long base, item;
     size_t i;
-    CvmBuiltin b;
-    f = ctx;
-    if (f->e->receipt.phase != BF_TRANSFER)
-        f->e->receipt.primitives.blake += w->memory->blake_instances;
-    for (i = 0; i < w->segments; ++i) {
-        b = w->memory->segments[i].builtin;
-        if (f->sizes[i] && cvm_size(w->memory,(long)i) != f->sizes[i]-1)
-            return CVM_HINT;
-        if (b && f->e->receipt.phase != BF_TRANSFER)
-            f->e->receipt.primitives.builtins[b] += cvm_size(w->memory,(long)i)/width[b]
-                                                  - (b == CVM_ARENA);
+    r = &e->rules;
+    memset(r,0,sizeof *r);
+    r->syscall_prepaid = r->entry = 10000;
+    r->steps_call_gas = 10000000000UL;
+    r->builtins = builtin_prices;
+    for (i = 0; i < LEN(priced); ++i) {
+        p = e->prices+i;
+        bf_fee_syscall(NULL,priced[i],0,&base);
+        bf_fee_syscall(NULL,priced[i],1,&item);
+        p->base = base+r->syscall_prepaid;
+        p->item = item-base;
+        if (priced[i] == BF_SYS_KECCAK) bf_fee_syscall(NULL,BF_SYS_KECCAK_ROUND,0,&p->item);
     }
-    if (f->e->calls[f->call].sierra || f->e->receipt.phase == BF_TRANSFER) return CVM_OK;
-    return bf_measure(w->memory,f->initial,w->steps,f->sizes,&f->e->receipt.usage.vm);
+    r->syscalls = e->prices;
+    r->syscall_count = LEN(priced);
+    r->max_depth = e->limits.depth;
+    r->max_event_keys = 50;
+    r->max_event_data = 300;
+    r->max_events = 3000;
+    r->block_hash_lag = 10;
+    r->validate_block_unit = 100;
+    r->validate_time_unit = 3600;
+    r->call_execute = r->validate_deploy = r->any_l1_address = CVM_FORBIDDEN;
 }
 
-/* Generate public RandomEcPoint hints only when requested by the
- * program. Match the Cairo runner's 31-byte sampler. Entropy failures
- * are local faults. Explicit witness tapes stay strict and never refill. */
-static int sample_point(void *ctx, Felt *xy)
+/* ---- Questions of the library ------------------------------------------- */
+
+static int stop(BfExecutor *e, BfStatus fault)
 {
-    BfFrame *f;
-    unsigned char bytes[31];
-    size_t i, tries;
-    f = ctx;
-    for (tries = 0; tries < 128; ++tries) {
-        if (RAND_bytes(bytes,sizeof bytes) != 1) break;
-        xy[0] = bf_zero;
-        for (i = 0; i < sizeof bytes; ++i)
-            xy[0].limb[i/8] |= (unsigned long)bytes[i] << (8*(i%8));
-        if (cvm_curve_y(xy+1,xy)) return 1;
+    e->fault = fault;
+    return fault == BF_LOCAL ? CVM_HOST_FAIL : CVM_HOST_CANNOT;
+}
+
+static int storage(void *ctx, const Felt *contract, const Felt *key, Felt *value)
+{
+    BfExecutor *e = ctx;
+    return bf_state_get(e->state,BF_STORAGE,contract,key,value) ? CVM_HOST_OK : stop(e,BF_LOCAL);
+}
+
+static int class_hash(void *ctx, const Felt *contract, Felt *hash)
+{
+    BfExecutor *e = ctx;
+    if (!bf_state_get(e->state,BF_CLASS_HASH,contract,NULL,hash)) return stop(e,BF_LOCAL);
+    if (!BF_ZERO(hash)) {
+        if (!keep(e,hash,1)) return stop(e,BF_LIMIT);
+        ++e->nknown;
     }
-    f->e->fault = BF_LOCAL;
+    return CVM_HOST_OK;
+}
+
+static int contains(const Felt *set, size_t n, const Felt *x)
+{
+    size_t i;
+    for (i = 0; i < n; ++i) if (BF_EQ(set+i,x)) return 1;
     return 0;
 }
 
-static BfStatus run(BfExecutor *e, size_t at, const CvmClass *image,
-                    const CvmEntry *entry, const Felt *args, size_t count)
+static BfStatus load(BfExecutor *e, const Felt *hash, CvmCode *code)
 {
-    CvmRequest request;
-    CvmReceipt output;
-    CvmError err;
-    BfFrame f;
-    BfWorker *w;
-    BfCall *call;
-    Felt *data;
-    size_t i, remaining, limit;
-    call = e->calls+at;
-    w = acquire(e,image,entry);
-    if (!w) return BF_LIMIT;
-    memset(&f,0,sizeof f);
-    f.e = e;
-    f.call = at;
-    f.dispatch.host.syscall = bf_syscall;
-    f.dispatch.sample_point = sample_point;
-    f.dispatch.host.context = &f;
-    f.initial.pc.off = entry->pc;
-    f.initial.ap = f.initial.fp = entry->count+6;
-    f.sizes = w->sizes;
-    memset(f.sizes,0,e->limits.vm.segments*sizeof *f.sizes);
-    f.sizes[entry->count+2] = 8;
-    f.sizes[entry->count+4] = count+1;
-    memset(&request,0,sizeof request);
-    request.caller = call->caller;
-    request.contract = call->contract;
-    request.gas = call->sierra ? call->gas : 10000000000UL;
-    request.points = e->input->points;
-    request.pairs = e->input->pairs;
-    limit = e->limits.vm.steps;
-    if (e->view) limit = BF_MIN(limit,1000000UL);
-    remaining = limit-e->receipt.steps;
-    if (e->validating) remaining = BF_MIN(remaining,1000000UL-e->validation_steps);
-    request.steps = remaining;
-    request.args = args;
-    request.count = count;
-    w->busy = 1;
-    ++e->depth;
-    err = cvm_worker_dispatch(w->worker,&request,&output,&f.dispatch);
-    --e->depth;
-    w->busy = 0;
-    if (!err) err = cvm_witness_export(w->worker,check_segments,&f);
-    bf_crypto_free(&f);
-    call->steps = output.steps;
-    if (output.steps > limit-e->receipt.steps ||
-        (e->validating && output.steps > 1000000UL-e->validation_steps)) return BF_LIMIT;
-    e->receipt.steps += output.steps;
-    if (e->validating) e->validation_steps += output.steps;
-    if (err) {
-        if (e->fault != BF_INCLUDED) return e->fault;
-        e->receipt.vm_error = err;
-        return err == CVM_LIMIT ? BF_LIMIT : BF_VM_ERROR;
+    BfClass cl;
+    memset(&cl,0,sizeof cl);
+    if (!e->resolve(e->ctx,hash,&cl)) return BF_LOCAL;
+    if (!cl.image) return BF_UNSUPPORTED;
+    memset(code,0,sizeof *code);
+    code->image = cl.image;
+    code->metering = cl.sierra ? CVM_BY_GAS : CVM_BY_STEPS;
+    if (e->input->tx.tip <= V1_BOUND_MAX_TIP &&
+        contains(v1_bound_accounts_cairo1,LEN(v1_bound_accounts_cairo1),hash))
+        code->shown |= CVM_SHOW_VERSION_1;
+    if (contains(data_gas_accounts,LEN(data_gas_accounts),hash))
+        code->shown |= CVM_SHOW_TWO_BOUNDS;
+    return BF_INCLUDED;
+}
+
+/* The library asks this for calls, deployments and replacements alike. The class
+ * of a contract in the state counts as declared. Every other one needs its flag. */
+static int class_code(void *ctx, const Felt *hash, CvmCode *code)
+{
+    BfExecutor *e = ctx;
+    BfStatus s;
+    Felt declared;
+    if (!e->input->tx.version && BF_EQ(hash,&blocked)) return stop(e,BF_UNSUPPORTED);
+    if (!contains(e->known,e->nknown,hash)) {
+        if (!bf_state_get(e->state,BF_DECLARED,hash,NULL,&declared)) return stop(e,BF_LOCAL);
+        if (BF_ZERO(&declared)) return CVM_HOST_NONE;
     }
-    call->count = output.result.end.off-output.result.begin.off;
-    data = bf_words(e,call->count);
-    if (!data) return BF_LIMIT;
-    call->result = data;
-    for (i = 0; i < call->count; ++i)
-        if (cvm_result_word(w->worker,i,data+i)) return BF_VM_ERROR;
-    call->gas_left = call->sierra ? output.gas_left : call->gas;
-    call->failed = output.panicked;
-    return output.panicked ? BF_REVERTED : BF_INCLUDED;
+    s = load(e,hash,code);
+    return s == BF_INCLUDED ? CVM_HOST_OK : stop(e,s);
+}
+
+static int block_hash(void *ctx, CvmWord height, Felt *hash)
+{
+    Felt key;
+    key = number(height);
+    return storage(ctx,&bf_one,&key,hash);
+}
+
+static int meta_tx(void *ctx, const CvmMetaTx *meta, CvmTxInfo *info)
+{
+    BfExecutor *e = ctx;
+    BfTx t;
+    memset(&t,0,sizeof t);
+    t.kind = BF_INVOKE;
+    t.query = info->version.limb[2];
+    t.sender = meta->contract;
+    t.selector = meta->selector;
+    t.calldata = meta->args;
+    t.calldata_len = meta->count;
+    t.signature = meta->signature;
+    t.signature_len = meta->signature_count;
+    return bf_tx_hash(&info->hash,&t,&e->block.chain_id) ? CVM_HOST_OK : stop(e,BF_LOCAL);
+}
+
+static int secp(void *ctx, const CvmSecp *question, CvmSecpPoint *out)
+{
+    BfExecutor *e = ctx;
+    int answer;
+    answer = bf_secp(&e->curves,question,out);
+    return answer == CVM_HOST_FAIL ? stop(e,BF_LOCAL) : answer;
+}
+
+/* ---- The request --------------------------------------------------------- */
+
+static CvmBound bound(unsigned long name, unsigned long amount, Felt price)
+{
+    CvmBound b;
+    b.resource = number(name);
+    b.max_amount = number(amount);
+    b.max_price = price;
+    return b;
+}
+
+static void show(const BfExecutor *e, CvmTxInfo *info, CvmBound bounds[3])
+{
+    const BfTx *t;
+    t = &e->input->tx;
+    memset(info,0,sizeof *info);
+    info->version = number(t->version);
+    info->version.limb[2] = t->query;
+    info->account = t->sender;
+    info->max_fee = t->max_fee;
+    info->signature = t->signature;
+    info->signature_count = t->signature_len;
+    info->hash = e->receipt.hash;
+    info->chain_id = e->block.chain_id;
+    info->nonce = t->nonce;
+    if (t->version != 3) return;
+    bounds[0] = bound(0x4c315f474153UL,t->bounds.l1,t->max_prices.l1);          /* L1_GAS */
+    bounds[1] = bound(0x4c325f474153UL,t->bounds.l2,t->max_prices.l2);          /* L2_GAS */
+    bounds[2] = bound(0x4c315f44415441UL,t->bounds.data,t->max_prices.data);    /* L1_DATA */
+    info->bounds = bounds;
+    info->bound_count = t->l1_only ? 2 : 3;
+    info->tip = number(t->tip);
+    info->paymaster = t->paymaster_data;
+    info->paymaster_count = t->paymaster_data_len;
+    info->nonce_da_mode = number(t->nonce_da_mode);
+    info->fee_da_mode = number(t->fee_da_mode);
+    info->deployment = t->account_deployment_data;
+    info->deployment_count = t->account_deployment_data_len;
+    info->proof_facts = t->proof_facts;
+    info->proof_fact_count = t->proof_facts_len;
+}
+
+/* ---- The receipt ---------------------------------------------------------- */
+
+/* What the status of a call means here. Only the first three are verdicts. */
+static BfStatus judge(BfExecutor *e, const CvmReceipt *out)
+{
+    const CvmFailure *f;
+    f = &out->failure;
+    switch (out->status) {
+    case CVM_RETURNED: return BF_INCLUDED;
+    case CVM_PANICKED: return BF_REVERTED;
+    case CVM_ENDED:
+        /* Fifty is the depth of the protocol. A lower one is the caller's bound. */
+        return f->reason == CVM_WHY_DEPTH && e->limits.depth < 50 ? BF_LIMIT : BF_REJECTED;
+    case CVM_UNSUPPORTED:
+        if (e->fault != BF_INCLUDED) return e->fault;
+        if (f->reason == CVM_WHY_LIMIT) {
+            e->receipt.vm_error = f->error;
+            return f->field ? BF_LIMIT : BF_LOCAL;      /* no field: out of memory */
+        }
+        if (f->reason == CVM_WHY_HINT || f->reason == CVM_WHY_RETURN) {
+            e->receipt.vm_error = f->error;
+            return BF_VM_ERROR;
+        }
+        return BF_UNSUPPORTED;
+    case CVM_HOST_FAILED: return BF_LOCAL;
+    default: return BF_INVALID;
+    }
+}
+
+static int copy_calls(BfExecutor *e, const CvmReceipt *out)
+{
+    BfReceipt *r;
+    const CvmCall *from;
+    BfCall *to;
+    size_t i, k, base;
+    r = &e->receipt;
+    base = r->ncalls;
+    if (out->calls > e->limits.calls-base) return 0;
+    for (i = 0; i < out->calls; ++i) {
+        from = cvm_call_at(e->worker,i);
+        to = e->calls+r->ncalls++;
+        memset(to,0,sizeof *to);
+        to->caller = from->caller;
+        to->contract = from->contract;
+        to->selector = from->kind == CVM_CONSTRUCTOR ? e->constructor : from->selector;
+        to->class_hash = from->class_hash;
+        to->kind = from->kind;
+        to->gas = from->gas_given;
+        to->gas_left = from->gas_given-from->gas_used;
+        to->parent = from->parent == CVM_NO_CALL ? BF_ROOT : base+from->parent;
+        to->steps = from->own.steps;
+        to->count = from->result_count;
+        to->result = keep(e,from->result,from->result_count);
+        if (!to->result) return 0;
+        to->phase = r->phase;
+        to->failed = from->status != CVM_RETURNED;
+        to->delegate = from->parent != CVM_NO_CALL && from->via == CVM_SYS_LIBRARY_CALL;
+        to->sierra = from->metering == CVM_BY_GAS;
+        r->steps += to->steps;
+        for (k = 0; k < from->own.syscall_count; ++k) r->syscalls += from->own.syscalls[k].count;
+        if (out->status == CVM_ENDED && from->own.syscalls[CVM_SYS_STORAGE_WRITE].count)
+            e->unseen_writes = 1;
+    }
+    return 1;
+}
+
+/* A failed call has changed nothing, but its first write to a slot has read it.
+ * The Starknet OS needs that value, so ask for it too. */
+static BfStatus copy_accesses(BfExecutor *e, const CvmReceipt *out)
+{
+    BfReceipt *r;
+    BfVisited *visit;
+    const CvmAccess *a;
+    BfSpace space;
+    const Felt *key;
+    Felt old;
+    size_t i;
+    r = &e->receipt;
+    for (i = 0; i < out->access_count; ++i) {
+        a = out->accesses+i;
+        if (a->kind == CVM_ACCESS_READ || a->kind == CVM_ACCESS_WRITE) {
+            if (r->nvisited == e->limits.words) return BF_LIMIT;
+            visit = e->visited+r->nvisited++;
+            visit->address = a->contract;
+            visit->key = a->key;
+        }
+        if (a->kind != CVM_ACCESS_WRITE && a->kind != CVM_ACCESS_DEPLOY &&
+            a->kind != CVM_ACCESS_REPLACE) {
+            if (a->apply) return BF_UNSUPPORTED;
+            continue;
+        }
+        space = a->kind == CVM_ACCESS_WRITE ? BF_STORAGE : BF_CLASS_HASH;
+        key = a->kind == CVM_ACCESS_WRITE ? &a->key : NULL;
+        if (a->apply ? !bf_state_set(e->state,space,&a->contract,key,&a->value) :
+                       !bf_state_get(e->state,space,&a->contract,key,&old)) return BF_LOCAL;
+    }
+    return BF_INCLUDED;
+}
+
+static int copy_logs(BfExecutor *e, const CvmReceipt *out, size_t base)
+{
+    BfReceipt *r;
+    BfEvent *event;
+    BfMessage *message;
+    size_t i;
+    r = &e->receipt;
+    if (out->event_count > e->limits.events-r->nevents ||
+        out->message_count > e->limits.messages-r->nmessages) return 0;
+    for (i = 0; i < out->event_count; ++i) {
+        event = e->events+r->nevents++;
+        event->contract = out->events[i].contract;
+        event->call = base+out->events[i].call;
+        event->nkeys = out->events[i].key_count;
+        event->ndata = out->events[i].data_count;
+        event->keys = keep(e,out->events[i].keys,event->nkeys);
+        event->data = keep(e,out->events[i].data,event->ndata);
+        if (!event->keys || !event->data) return 0;
+    }
+    for (i = 0; i < out->message_count; ++i) {
+        message = e->messages+r->nmessages++;
+        message->from = out->messages[i].contract;
+        message->to = out->messages[i].to;
+        message->call = base+out->messages[i].call;
+        message->count = out->messages[i].count;
+        message->payload = keep(e,out->messages[i].payload,message->count);
+        if (!message->payload) return 0;
+    }
+    return 1;
+}
+
+/* What the Starknet OS adds for the syscalls of a run. The library counts the
+ * rounds of Keccak as items. Blockifier charges a round and not the request. */
+static void add_syscalls(BfVmUsage *total, const CvmResources *run)
+{
+    BfVmUsage base, item;
+    BfSyscall op;
+    unsigned long count, items;
+    size_t i, k;
+    for (i = 0; i < LEN(priced) && i < run->syscall_count; ++i) {
+        op = priced[i];
+        count = run->syscalls[i].count;
+        items = run->syscalls[i].items;
+        if (op == BF_SYS_KECCAK) {
+            op = BF_SYS_KECCAK_ROUND;
+            count = items;
+            items = 0;
+        }
+        if (!count) continue;
+        memset(&base,0,sizeof base);
+        memset(&item,0,sizeof item);
+        bf_fee_syscall(&base,op,0,NULL);
+        bf_fee_syscall(&item,op,1,NULL);
+        total->steps += count*base.steps+items*(item.steps-base.steps);
+        for (k = 0; k < LEN(base.builtins); ++k)
+            total->builtins[k] += count*base.builtins[k]+
+                                  items*(item.builtins[k]-base.builtins[k]);
+    }
+}
+
+/* Counts stay far below 2^64: the worker bounds the steps of a call. */
+static BfStatus add_resources(BfExecutor *e, const CvmReceipt *out)
+{
+    BfVmUsage *vm, *all;
+    size_t i, before;
+    all = &e->receipt.primitives;
+    vm = &e->receipt.usage.vm;
+    if (out->total.builtin_count > LEN(vm->builtins)) return BF_UNSUPPORTED;
+    before = vm->steps;
+    vm->steps += out->by_steps.steps;
+    vm->holes += out->by_steps.holes;
+    vm->blake += out->by_steps.blakes;
+    add_syscalls(vm,&out->by_steps);
+    if (e->validating) e->validation_steps += vm->steps-before;
+    all->blake += out->total.blakes;
+    add_syscalls(all,&out->total);
+    for (i = 0; i < out->total.builtin_count; ++i) {
+        all->builtins[i] += out->total.builtins[i];
+        /* The segment arena has no price of its own but ten steps each. */
+        if (i == CVM_ARENA) vm->steps += 10*out->by_steps.builtins[i];
+        else vm->builtins[i] += out->by_steps.builtins[i];
+    }
+    return BF_INCLUDED;
+}
+
+/* A faulty class below MetaTxV0 is refused there, although it may run in the
+ * version 3 transaction around it. The library asks for a class only once. */
+static int blocked_below_meta(const BfExecutor *e)
+{
+    const CvmCall *c, *up;
+    size_t i;
+    for (i = 0; (c = cvm_call_at(e->worker,i)) != NULL; ++i) {
+        if (!BF_EQ(&c->class_hash,&blocked)) continue;
+        for (up = c; up->parent != CVM_NO_CALL; up = cvm_call_at(e->worker,up->parent))
+            if (up->via == CVM_SYS_META_TX_V0) return 1;
+    }
+    return 0;
+}
+
+static BfStatus collect(BfExecutor *e, const CvmReceipt *out)
+{
+    BfStatus status, s;
+    size_t base;
+    status = judge(e,out);
+    if (status != BF_INCLUDED && status != BF_REVERTED && status != BF_REJECTED) return status;
+    if (blocked_below_meta(e)) return BF_UNSUPPORTED;
+    base = e->receipt.ncalls;
+    if (!copy_calls(e,out)) return BF_LIMIT;
+    if (status == BF_REJECTED) {
+        e->gas_left = out->failure.gas_left;
+        e->steps_taken = out->failure.steps;
+        return status;
+    }
+    e->gas_left = out->gas_left;
+    e->steps_taken = out->by_steps.steps;
+    s = copy_accesses(e,out);
+    if (s == BF_INCLUDED && !copy_logs(e,out,base)) s = BF_LIMIT;
+    /* Blockifier leaves the fee transfer out of all resources. */
+    if (s == BF_INCLUDED && e->receipt.phase != BF_TRANSFER) s = add_resources(e,out);
+    return s == BF_INCLUDED ? status : s;
 }
 
 BfStatus bf_invoke(BfExecutor *e, BfCall call, const Felt *args, size_t count)
 {
-    /* Blockifier entry_point.rs FAULTY_CLASS_HASH. Check the resolved
-     * class for every frame of a version zero transaction. */
-    static const Felt blocked = {{0x88092cd306f3993fUL,0xd717e7bb9a92bb24UL,0xd53f53f214b81292UL,0x1a7820094feaf82UL}};
-    static const Felt missing = {{0x4f545f464f554e44UL,0x59504f494e545f4eUL,0x454e5452UL,0}};
-    static const Felt exhausted = {{0x74206f6620676173UL,0x4f75UL,0,0}};
-    BfClass cl;
+    CvmCallbacks host;
+    CvmRequest q;
+    CvmReceipt out;
+    CvmBlockInfo block;
+    CvmTxInfo tx;
+    CvmBound bounds[3];
     BfReceipt *r;
     BfStatus status;
-    const CvmEntry *entries, *entry;
-    Felt hash, declared;
-    size_t i, total, at, ev, msg;
+    Felt compiled;
+    size_t i, base;
     r = &e->receipt;
-    if (e->depth >= e->limits.depth || r->ncalls == e->limits.calls) return BF_LIMIT;
-    if (!bf_state_get(e->state,BF_CLASS_HASH,&call.contract,NULL,&hash)) return BF_LOCAL;
-    if (BF_ZERO(&hash)) return BF_REJECTED;
-    if (!call.delegate) call.class_hash = hash;
-    else {
-        if (!bf_state_get(e->state,BF_DECLARED,&call.class_hash,NULL,&declared)) return BF_LOCAL;
-        if (BF_ZERO(&declared)) return BF_REJECTED;
-    }
+    e->gas_left = call.gas;
+    e->steps_taken = 0;
+    if (!bf_state_get(e->state,BF_CLASS_HASH,&call.contract,NULL,&call.class_hash)) return BF_LOCAL;
+    if (BF_ZERO(&call.class_hash)) return BF_REJECTED;
     if (!e->input->tx.version && BF_EQ(&call.class_hash,&blocked)) return BF_REJECTED;
-    if (!e->resolve(e->ctx,&call.class_hash,&cl)) return BF_LOCAL;
-    if (!cl.image) return BF_UNSUPPORTED;
-    /* A resolved class causes an OS initial read even when the payload
-     * never calls GetClassHashAt or writes a declaration. */
-    if (!bf_state_get(e->state,BF_COMPILED_HASH,&call.class_hash,NULL,&declared))
-        return BF_LOCAL;
-    call.sierra = cl.sierra && (call.parent == BF_ROOT || e->calls[call.parent].sierra);
-    call.phase = r->phase;
-    call.gas_left = call.gas;
-    entries = cvm_class_entries(cl.image,&total);
-    entry = NULL;
-    for (i = 0; i < total; ++i)
-        if (call.kind == entries[i].kind && BF_EQ(&call.selector,&entries[i].selector)) {
-            entry = entries+i;
-            break;
-        }
-    at = r->ncalls++;
-    e->calls[at] = call;
-    if (!entry && call.kind == CVM_CONSTRUCTOR)
-        return count ? BF_REJECTED : BF_INCLUDED;
-    if (!entry || (call.sierra && call.gas < CVM_PRECHARGE)) {
-        e->calls[at].result = entry ? &exhausted : &missing;
-        e->calls[at].count = e->calls[at].failed = 1;
-        return BF_REVERTED;
+    memset(&q,0,sizeof q);
+    status = load(e,&call.class_hash,&q.code);
+    if (status != BF_INCLUDED) return status;
+    /* Random points of a contract and the order of its dictionaries come from
+     * this seed, so nobody may predict it. Neither shows in a receipt. */
+    if (RAND_bytes(q.seed,sizeof q.seed) != 1) return BF_LOCAL;
+    memset(&host,0,sizeof host);
+    host.context = e;
+    host.storage = storage;
+    host.class_hash = class_hash;
+    host.class_code = class_code;
+    host.block_hash = block_hash;
+    host.deploy_address = cvm_deploy_address;
+    host.meta_tx = meta_tx;
+    host.secp = secp;
+    block.number = e->block.number;
+    block.timestamp = e->block.timestamp;
+    block.sequencer = e->block.sequencer;
+    q.rules = &e->rules;
+    q.host = &host;
+    q.class_hash = call.class_hash;
+    q.mode = e->validating ? CVM_VALIDATE : CVM_EXECUTE;
+    q.kind = call.kind;
+    q.selector = call.selector;
+    q.caller = call.caller;
+    q.contract = call.contract;
+    q.args = args;
+    q.count = count;
+    /* An allowance that is used up is a verdict, but a zero in the request is
+     * none. One is too little for an entry point and for a second step. */
+    q.gas = call.gas ? call.gas : 1;
+    q.steps = call.steps ? call.steps : 1;
+    q.block = &block;
+    if (!e->view && !BF_ZERO(&e->block.chain_id)) {
+        show(e,&tx,bounds);
+        q.tx = &tx;
     }
-    ev = r->nevents;
-    msg = r->nmessages;
-    if (!bf_state_begin(e->state)) return BF_LOCAL;
-    status = run(e,at,cl.image,entry,args,count);
-    if (status == BF_INCLUDED) bf_state_commit(e->state);
-    else {
-        bf_state_rollback(e->state);
-        r->nevents = ev;
-        r->nmessages = msg;
+    e->known = e->arena+e->used;
+    e->nknown = 0;
+    base = r->ncalls;
+    cvm_worker_call(e->worker,&q,&out);
+    e->used = (size_t)(e->known-e->arena);
+    status = collect(e,&out);
+    if (status != BF_INCLUDED && status != BF_REVERTED && status != BF_REJECTED) return status;
+    e->gas_left = BF_MIN(e->gas_left,call.gas);
+    e->steps_taken = BF_MIN(e->steps_taken,call.steps);
+    if (r->ncalls != base) {
+        e->calls[base].gas = call.gas;
+        e->calls[base].gas_left = e->gas_left;
     }
+    /* Each class that ran is an initial read of the OS, even when the payload
+     * never asks for it. */
+    for (i = base; i < r->ncalls; ++i)
+        if (!bf_state_get(e->state,BF_COMPILED_HASH,&e->calls[i].class_hash,NULL,&compiled))
+            return BF_LOCAL;
     return status;
 }
 
 BfStatus bf_deploy(BfExecutor *e, BfCall call, const Felt *args, size_t count)
 {
     Felt old, declared;
-    BfStatus s;
     if (!bf_state_get(e->state,BF_CLASS_HASH,&call.contract,NULL,&old) ||
         !bf_state_get(e->state,BF_DECLARED,&call.class_hash,NULL,&declared)) return BF_LOCAL;
     if (!BF_ZERO(&old) || BF_ZERO(&declared) || BF_ZERO(&call.contract)) return BF_REJECTED;
-    if (!bf_state_begin(e->state)) return BF_LOCAL;
+    if (!bf_state_set(e->state,BF_CLASS_HASH,&call.contract,NULL,&call.class_hash)) return BF_LOCAL;
     call.kind = CVM_CONSTRUCTOR;
     call.selector = e->constructor;
-    s = BF_LOCAL;
-    if (bf_state_set(e->state,BF_CLASS_HASH,&call.contract,NULL,&call.class_hash))
-        s = bf_invoke(e,call,args,count);
-    if (s == BF_INCLUDED) bf_state_commit(e->state);
-    else bf_state_rollback(e->state);
-    return s;
+    return bf_invoke(e,call,args,count);
 }

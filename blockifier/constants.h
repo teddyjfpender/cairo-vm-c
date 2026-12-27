@@ -1,4 +1,5 @@
-/* Starknet 0.14.4 os_constants, blockifier-v0.21.0-rc.1. */
+/* Starknet 0.14.4 os_constants, blockifier-v0.21.0-rc.1. The two lists are the
+ * account classes that see another transaction than the rest: CvmCode.shown. */
 static const Felt v1_bound_accounts_cairo1[] = {
     {{0xd48e6b6a9d1f2003UL,0x1089f80811cd6acaUL,0x257f02b1ccdf4d9dUL,0x1a736d6ed154502UL}},
     {{0x46171fbc80077a48UL,0x7ceb64a6172d5ecUL,0x58c6c8da558ec18aUL,0x737ee2f87ce571aUL}},
@@ -14,18 +15,20 @@ static const Felt data_gas_accounts[] = {
     {{0xbec588f71dc1a5c3UL,0x1c5e13122a731e02UL,0x9df3e9d04e154009UL,0x41bf1e71792aecbUL}},
     {{0x1ddbc77be1651a70UL,0xb43b9758d9d30f28UL,0x20055c617a83a5a0UL,0x6d612cac7690e66UL}},
 };
-typedef struct { Felt tag; BfSyscall op; size_t width; } Packet;
-static const Packet packets[] = {
-    {{{0x7261676552656164UL,0x53746fUL,0x0UL,0x0UL}}, BF_SYS_STORAGE_READ, 4},
-    {{{0x6167655772697465UL,0x53746f72UL,0x0UL,0x0UL}}, BF_SYS_STORAGE_WRITE, 5},
-    {{{0x74696f6e496e666fUL,0x4765744578656375UL,0x0UL,0x0UL}}, BF_SYS_GET_EXECUTION_INFO, 2},
-    {{{0x436f6e7472616374UL,0x43616c6cUL,0x0UL,0x0UL}}, BF_SYS_CALL_CONTRACT, 6},
-    {{{0x6d69744576656e74UL,0x45UL,0x0UL,0x0UL}}, BF_SYS_EMIT_EVENT, 6},
-    {{{0x73616765546f4c31UL,0x53656e644d6573UL,0x0UL,0x0UL}}, BF_SYS_SEND_MESSAGE_TO_L1, 5},
-    {{{0x4465706c6f79UL,0x0UL,0x0UL,0x0UL}}, BF_SYS_DEPLOY, 7},
-    {{{0x7373486173684174UL,0x476574436c61UL,0x0UL,0x0UL}}, BF_SYS_GET_CLASS_HASH_AT, 3},
-    {{{0x616365436c617373UL,0x5265706cUL,0x0UL,0x0UL}}, BF_SYS_REPLACE_CLASS, 3},
-    {{{0x6c6f636b48617368UL,0x47657442UL,0x0UL,0x0UL}}, BF_SYS_GET_BLOCK_HASH, 3},
-    {{{0x7261727943616c6cUL,0x4c6962UL,0x0UL,0x0UL}}, BF_SYS_LIBRARY_CALL, 6},
-    {{{0x4d65746154785630UL,0x0UL,0x0UL,0x0UL}}, BF_SYS_META_TX_V0, 8},
+#define V1_BOUND_MAX_TIP 0x746a5288000UL
+/* os_constants.builtin_gas_costs and the Blake opcode, as compiled code reads them. */
+static const CvmBuiltinPrices builtin_prices = {4050, 583, 4085, 491, 230, 604, 3334};
+/* Prices of the syscalls come from the OS resources in fee.c. In the order of CvmSys. */
+static const BfSyscall priced[] = {
+    BF_SYS_CALL_CONTRACT, BF_SYS_DEPLOY, BF_SYS_EMIT_EVENT, BF_SYS_GET_BLOCK_HASH,
+    BF_SYS_GET_CLASS_HASH_AT, BF_SYS_GET_EXECUTION_INFO, BF_SYS_KECCAK, BF_SYS_LIBRARY_CALL,
+    BF_SYS_META_TX_V0, BF_SYS_REPLACE_CLASS,
+    BF_SYS_SECP256K1_ADD, BF_SYS_SECP256K1_GET_POINT_FROM_X, BF_SYS_SECP256K1_GET_XY,
+    BF_SYS_SECP256K1_MUL, BF_SYS_SECP256K1_NEW,
+    BF_SYS_SECP256R1_ADD, BF_SYS_SECP256R1_GET_POINT_FROM_X, BF_SYS_SECP256R1_GET_XY,
+    BF_SYS_SECP256R1_MUL, BF_SYS_SECP256R1_NEW,
+    BF_SYS_SEND_MESSAGE_TO_L1, BF_SYS_SHA256_PROCESS_BLOCK, BF_SYS_SHA512_PROCESS_BLOCK,
+    BF_SYS_STORAGE_READ, BF_SYS_STORAGE_WRITE
 };
+/* A library with a new syscall does not compile here until it has a price. */
+typedef char every_syscall_has_a_price[sizeof priced/sizeof *priced == CVM_SYS_COUNT ? 1 : -1];

@@ -101,7 +101,7 @@ static void install(CvmEngine *engine, Registry *reg, int panic, int transfer_fa
         entries[i].kind = i == 5 ? CVM_L1_HANDLER : CVM_EXTERNAL;
         entries[i].pc = i == 0 || i == 5 ? 0 : i == 4 ? LENGTH+8 : LENGTH;
     }
-    assert(!cvm_class_compile(engine,words,LENGTH+16,h,3,entries,6,&reg->owned));
+    assert(!cvm_class_compile(engine,words,LENGTH+16,h,3,entries,6,&reg->owned,NULL));
     reg->image.image = reg->owned;
     reg->image.sierra = 1;
     reg->image.compiled_hash = one;
@@ -129,7 +129,7 @@ static void expect(BfState *state, BfSpace space, const Felt *a, const Felt *k,
 static void fund(BfState *s, const Felt *account)
 {
     Felt key, funds = {{2000000000,0,0,0}};
-    assert(bf_balance_key(&key,account,NULL));
+    assert(bf_balance_key(&key,account));
     assert(bf_state_seed(s,BF_STORAGE,&token,&key,&funds));
 }
 
@@ -236,7 +236,7 @@ static void variants(CvmEngine *engine, BfBlock *b, BfInput *in)
     assert(s && bf_state_seed(s,BF_CLASS_HASH,&sender,NULL,&hash));
     assert(bf_state_seed(s,BF_CLASS_HASH,&token,NULL,&hash));
     fund(s,&sender);
-    assert(bf_contract_address(&address,&zero,&one,&valid,NULL,0,NULL));
+    assert(bf_contract_address(&address,&zero,&one,&valid,NULL,0));
     fund(s,&address);
     e = bf_create(BF_ABI_VERSION,engine,s,resolve,&reg,b,&l);
     assert(e);
