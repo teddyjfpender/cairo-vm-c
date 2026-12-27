@@ -182,20 +182,24 @@ static void columns(Vector *x)
 
 /* Independent complete chunks, one per lane. Do not narrow the chunk
  * counter before adding the lane, even when it crosses a 32-bit boundary. */
-static void parallel(U out[LANES][8], const Byte *in, size_t index)
+static void parallel(U out[LANES][8], const Byte *in, size_t index, int active)
 {
     const Vector zero = {0};
     Vector cv[8], M[16], low, high;
     U block[16], flags;
     int i, j, offset;
+    const Byte *source[LANES];
     for (i = 0; i < 8; ++i) cv[i] = zero + iv[i];
     for (i = 0; i < LANES; ++i) {
+        /* Unused lanes read the first complete chunk. Their outputs
+         * are ignored, including when the input ends on a page edge. */
+        source[i] = i < active ? in+CHUNK*i : in;
         low[i] = (U)(index+i);
         high[i] = (U)((index+i) >> 32);
     }
     for (offset = 0; offset < CHUNK; offset += 64) {
         for (i = 0; i < LANES; ++i) {
-            load(block,in+CHUNK*i+offset,64);
+            load(block,source[i]+offset,64);
             for (j = 0; j < 16; j += LANES)
                 memcpy(M+j+i,block+j,sizeof(Vector));
         }
@@ -237,21 +241,24 @@ void cvm_blake3(Byte out[32], const Byte *in, size_t len)
 #endif
 #ifdef LANES
     U group[LANES][8];
+    size_t active;
 #endif
     depth = index = 0;
 #ifdef LANES
-    while (len >= CHUNK*LANES) {
-        parallel(group,in,index);
-        for (i = 0; i < LANES-1; ++i) push(stack,&depth,group[i],++index);
-        /* A full final group contains at least two chunks. Its ROOT
+    while (len >= CHUNK*4) {
+        active = len / CHUNK;
+        if (active > LANES) active = LANES;
+        parallel(group,in,index,(int)active);
+        for (i = 0; i < active-1; ++i) push(stack,&depth,group[i],++index);
+        /* A vectorized group contains at least two chunks. Its ROOT
          * belongs to a parent, so keep just the last CV for the fold. */
-        if (len == CHUNK*LANES) {
-            memcpy(cv,group[LANES-1],sizeof cv);
+        if (len == CHUNK*active) {
+            memcpy(cv,group[active-1],sizeof cv);
             goto finish;
         }
-        push(stack,&depth,group[LANES-1],++index);
-        in += CHUNK*LANES;
-        len -= CHUNK*LANES;
+        push(stack,&depth,group[active-1],++index);
+        in += CHUNK*active;
+        len -= CHUNK*active;
     }
 #endif
     while (len > CHUNK) {
