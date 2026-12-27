@@ -26,7 +26,8 @@ The nightly job `compilers` turns red when a new Cairo release has a hint withou
 
 1. **One row** in [include/hint.def](../include/hint.def): the next number, a kind, the name in Cairo, and the inputs and outputs in the order in
    which the handler wants them. Choose FELT, CELL or POINTER for each input. The library then checks that type for you, before the
-   handler runs. If contracts cannot have the hint, use `CVM_REFUSE` with the reason and stop here.
+   handler runs. If no contract can have the hint, use `CVM_REFUSE` with the reason instead, add the name to `REFUSED` in
+   [tests/kinds.py](../tests/kinds.py), and you are done.
 2. **One handler**: a `case` in `cvm_hint_run` in [src/hints.c](../src/hints.c). Without it the file does not compile, because the `switch` has
    no `default`. The inputs are in `x` (any value) and `in` (felts). Put the results in `out`: the end of the function writes all or none.
 3. **One test** in [tests/kinds.py](../tests/kinds.py): a line in `HINTS`, written from the definition in Cairo, and a `check` with the results
@@ -38,5 +39,9 @@ Then run `make check`. Two comparisons with the Rust VM remind you of the rest:
   `fuzz/peer/src/lib.rs` to pass it on.
 - `python3 tests/compilers.py hints` compares names and arguments with the source of 19 compiler versions. Add the version that brought
   the hint, with its SHA-256.
+
+A new *form of an operand*, beside `Deref`, `BinOp` and the others, is not a row. `tests/compilers.py` names it, too. Teach it to `CvmExpr`,
+to both loaders and to `fuzz/peer/src/lib.rs`, and add an example to [tests/casm.json](../tests/casm.json). Both loaders, all loops and the Rust
+VM are compared with that file.
 
 Numbers are compiled into callers. Never change or reuse one.

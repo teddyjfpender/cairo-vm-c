@@ -36,7 +36,7 @@ def main():
     args = p.parse_args()
     slower = []
     print(f"{'program':11} {'steps':>7} {'before':>9} {'now':>9}  instructions per step")
-    for name in ("recurrence", "arithmetic", "hinted"):
+    for name in ("recurrence", "arithmetic", "hinted", "syscall", "dictionary"):
         old, steps = count([args.before, name])
         new, same = count([args.now, name])
         if steps != same:

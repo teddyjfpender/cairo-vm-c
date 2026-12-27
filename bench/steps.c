@@ -2,9 +2,10 @@
  * functions that older versions of the library have too, so that this file
  * links to them. bench/steps.py runs it.
  *
- *     steps recurrence|arithmetic|hinted RUNS
+ *     steps recurrence|arithmetic|hinted|syscall|dictionary RUNS
  *
  * Prints the number of steps of one run. */
+#include "dict.h"
 #include "hints.h"
 #include <stdio.h>
 #include <stdlib.h>
@@ -27,11 +28,42 @@ static const char *const arithmetic[] = {
     "0x48507fff7fff8000", "0x48127fff7fff8000", "0x482480017ffd8000", MINUS_ONE,
     "0x20680017fff7fff", MINUS_FOUR, NULL};
 
-/* Compare with a hint, count down, jump back. */
+/* A hint, count down, jump back. The loop runs the hint of `hinted` itself, a
+ * comparison. Those of `syscall` and `dictionary` go through cvm_hint_run. */
 static const char *const hinted[] = {
     "0x480680017fff8000", "0x1388",
     "0x40780017fff7fff", "0x1", "0x482480017ffe8000", MINUS_ONE,
     "0x20680017fff7fff", MINUS_FOUR, NULL};
+
+static CvmError answer(void *context, Cvm *v, CvmAddr system)
+{
+    (void)context;
+    (void)v;
+    (void)system;
+    return CVM_OK;
+}
+
+/* An arena at 2 with its infos at 3, and the hint that makes a dictionary at 4. */
+static CvmError new_dictionary(Cvm *v, CvmHost *host)
+{
+    CvmHint alloc;
+    CvmAddr a;
+    CvmValue x;
+    memset(&alloc,0,sizeof alloc);
+    alloc.kind = CVM_DICT_ALLOC;
+    alloc.args[0].kind = CVM_DEREF;
+    alloc.args[0].a.fp = 1;
+    alloc.args[0].a.offset = -2;
+    host->next_segment = 4;
+    a.seg = 2;
+    for (a.off = 0; a.off < 3; ++a.off) {
+        memset(&x,0,sizeof x);
+        x.kind = a.off ? CVM_FELT : CVM_PTR;
+        if (!a.off) x.as.p.seg = 3;
+        if (cvm_write(v,a,x)) return CVM_LIMIT;
+    }
+    return cvm_hint(v,&alloc,host);
+}
 
 int main(int argc, char **argv)
 {
@@ -39,34 +71,40 @@ int main(int argc, char **argv)
     Felt code[16];
     CvmProgram *program;
     CvmHints *hints;
-    CvmHint less;
+    CvmHint hint;
     CvmHost host;
     CvmRegs start;
     CvmAddr a, stop;
     CvmValue x;
     Cvm *v;
-    size_t caps[2], n, runs, done, begin;
+    size_t caps[5], n, runs, done, begin;
     CvmError rc;
+    int syscall, dictionary;
     if (argc != 3) return 2;
+    syscall = !strcmp(argv[1],"syscall");
+    dictionary = !strcmp(argv[1],"dictionary");
     text = !strcmp(argv[1],"recurrence") ? recurrence :
         !strcmp(argv[1],"arithmetic") ? arithmetic : hinted;
     runs = strtoul(argv[2],NULL,10);
     for (n = 0; text[n]; ++n) if (!felt_parse(code+n,text[n])) return 2;
     program = cvm_program(code,n);
     if (!program) return 2;
-    memset(&less,0,sizeof less);
-    less.pc = 2;
-    less.kind = CVM_LT;
-    less.args[0].kind = CVM_DEREF;
-    less.args[0].a.offset = -1;
-    less.args[1].kind = CVM_IMM;
-    less.args[1].imm.limb[0] = 100;
-    hints = cvm_hints(program,&less,text == hinted);
+    memset(&hint,0,sizeof hint);
+    hint.pc = 2;
+    hint.kind = syscall ? CVM_SYSCALL : dictionary ? CVM_DICT_INIT : CVM_LT;
+    hint.args[0].kind = CVM_DEREF;
+    hint.args[0].a.fp = syscall || dictionary;
+    hint.args[0].a.offset = -1;
+    hint.args[1].kind = CVM_IMM;
+    hint.args[1].imm.limb[0] = 100;
+    hints = cvm_hints(program,&hint,text == hinted);
     caps[0] = n+1;
     caps[1] = 65536;
-    v = cvm_new(program,caps,2,0);
-    if (!hints || !v) return 2;
+    caps[2] = caps[3] = caps[4] = 8;
+    v = cvm_new(program,caps,5,0);
+    if (!hints || !v || cvm_dict_reserve(v,2,2)) return 2;
     memset(&host,0,sizeof host);
+    host.syscall = answer;
     done = 0;
     begin = text == recurrence ? 5 : 2;
     stop.seg = 0;
@@ -75,7 +113,8 @@ int main(int argc, char **argv)
         cvm_reset(v);
         a.seg = 1;
         for (a.off = 0; a.off < begin; ++a.off) {
-            /* The caller's frame: 5,000 rounds from 2 and 3, fp and return pc. */
+            /* The caller's frame: 5,000 rounds from 2 and 3, fp and return pc.
+             * Or the arena or the answers, and the dictionary. */
             memset(&x,0,sizeof x);
             x.kind = CVM_FELT;
             x.as.f.limb[0] = a.off ? a.off+1 : 5000;
@@ -84,12 +123,18 @@ int main(int argc, char **argv)
                 x.as.p.seg = a.off == 3;
                 x.as.p.off = a.off == 3 ? 0 : n;
             }
+            if (dictionary || (syscall && a.off)) {
+                x.kind = CVM_PTR;
+                x.as.p.seg = a.off ? 4 : 2;
+                x.as.p.off = a.off ? 0 : 3;
+            }
             if (cvm_write(v,a,x)) return 1;
         }
         start.pc.seg = 0;
         start.pc.off = 0;
         start.ap = start.fp = begin;
         cvm_start(v,start);
+        if (dictionary && new_dictionary(v,&host)) return 1;
         rc = cvm_run_hinted(v,hints,&host,1000000,&stop,NULL,&done,1);
         if (rc || cvm_regs(v).pc.off != stop.off) {
             fprintf(stderr,"step %lu: %s\n",(CvmWord)done,cvm_error(rc));
