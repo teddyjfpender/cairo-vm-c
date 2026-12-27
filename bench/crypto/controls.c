@@ -56,7 +56,7 @@ static unsigned long generate(void)
 
 int main(int argc, char **argv)
 {
-    static const size_t lengths[] = {32, 4096, 16384, 1048576};
+    static const size_t lengths[] = {32, 1024, 2048, 3072, 4096, 16384, 1048576};
     static Byte data[1048576], out[2][32];
     static Felt in[1024][2], pairs[2][1024];
     unsigned block[16], state[2][8];
