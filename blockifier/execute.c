@@ -70,7 +70,8 @@ BfExecutor *bf_create_cached(unsigned long abi, const CvmEngine *engine, BfState
         e = scratch->idle;
         if (e->cache.engine != engine || e->reserved_calls != l->calls ||
             e->reserved_events != l->events || e->reserved_messages != l->messages ||
-            e->reserved_words != l->words) return NULL;
+            e->reserved_words != l->words ||
+            memcmp(&e->reserved_vm,&l->vm,sizeof l->vm)) return NULL;
         scratch->idle = NULL;
         goto attach;
     }
@@ -80,6 +81,9 @@ BfExecutor *bf_create_cached(unsigned long abi, const CvmEngine *engine, BfState
     e->reserved_messages = l->messages;
     e->reserved_events = l->events;
     e->reserved_words = l->words;
+    /* Record the requested profile before applying default cell counts
+     * or growing an individual worker on its single permitted retry. */
+    e->reserved_vm = l->vm;
     if (scratch) e->grow = engine;
     e->limits = *l;
     if (!e->limits.vm.cells) e->limits.vm.cells = 8192;

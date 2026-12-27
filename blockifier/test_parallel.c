@@ -591,6 +591,9 @@ static void reuse(World *w)
     ++l.words;
     CHECK(!bf_create_cached(BF_ABI_VERSION,w->engine,state,resolve,w,&w->block,&l,&slot));
     --l.words;
+    l.vm.flags ^= CVM_WORKER_CHECKED;
+    CHECK(!bf_create_cached(BF_ABI_VERSION,w->engine,state,resolve,w,&w->block,&l,&slot));
+    l.vm.flags ^= CVM_WORKER_CHECKED;
     CHECK(slot.idle == e);
     CHECK(e == bf_create_cached(BF_ABI_VERSION,w->engine,state,resolve,w,&w->block,&l,&slot));
     CHECK(!slot.idle && e->arena == arena && e->calls == calls);

@@ -48,6 +48,7 @@ struct BfExecutor {
     /* Only the suffix below is retained across blocks. No callbacks,
      * state pointers, lengths, diagnostics or scheduler links survive. */
     size_t reserved_calls, reserved_events, reserved_messages, reserved_words;
+    CvmLimits reserved_vm;
     Felt validate, validate_deploy, validate_declare, execute, transfer, constructor;
     CvmWorker *worker;
     const CvmEngine *grow; /* Only the candidate wrappers own their worker limits. */
