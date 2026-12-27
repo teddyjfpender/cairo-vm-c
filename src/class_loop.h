@@ -356,13 +356,34 @@ static CvmError run_class(Cvm *v, const CvmHints *h, CvmHost *host,
                     /* Ordinary append plans write [ap]. OP_SOLVE
                      * instead solves for its fresh op0 at [ap], with
                      * the original dst as the minuend. */
-                    i = op == OP_BUMP ? (d->op0_fp ? fp : ap) + (size_t)d->op0 :
+                    i = op != OP_SOLVE ? (d->op0_fp ? fp : ap) + (size_t)d->op0 :
                                         (d->dst_fp ? fp : ap) + (size_t)d->dst;
                     if (i >= ap || !mem[i].kind) break;
                     x = mem+i;
-                    if (op == OP_BUMP) {
+                    if (op != OP_SOLVE) {
                         if (!append_adjustment(dst,x,&p->image[pc+1].as.f)) break;
                         pc += 2;
+                        /* A plain adjust followed by a branch on its
+                         * result. The frame was checked on group entry.
+                         * Both steps are in budget and the branch has
+                         * no hint, AP update or separate stack source. */
+                        if (op == OP_TEST && ap+1 < limit && pc != halt) {
+                            n += ap+1-v->r.ap;
+                            if (marks) {
+                                marks[ap] = 1;
+                                marks[i] = 1;
+                                marks[fp-1] = 1;
+                                omit += ap+2-v->r.ap;
+                            }
+                            s->used = v->r.ap = ap+1;
+                            if (rows && !marks) {
+                                rows[n] = v->r;
+                                rows[n].pc.off = pc;
+                            }
+                            v->r.pc.off = dst->kind == CVM_FELT && cvm_felt_zero(&dst->as.f) ?
+                                pc+2 : p->plan[pc].argument;
+                            goto committed;
+                        }
                     } else {
                         src = append_input(p,d,mem,pc,ap,fp);
                         if (!src || !cvm_inverse(dst,x,src,1,NULL)) break;
@@ -591,6 +612,8 @@ equation:
 #endif
         err = cvm_execute(v,d);
         if (err) break;
+committed:
+        continue;
     }
     if (skipped) *skipped = omit;
     *done = n;

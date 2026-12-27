@@ -720,6 +720,50 @@ static void appended_branch(void)
     cvm_program_free(p);
 }
 
+/* An adjustment terminates a group after one preceding append.
+ * Check both edges of the back jump and an intervening hint. */
+static void tested_adjustment(void)
+{
+    static const size_t caps[SEGMENTS] = {6,STACK,8,16*MOST,1,1};
+    static Side side[2];
+    static Input t;
+    CvmProgram *p;
+    CvmHints *h;
+    CvmHint hint;
+    Felt code[6], one = {{1,0,0,0}}, two = {{2,0,0,0}};
+    unsigned i;
+    memset(code,0,sizeof code);
+    code[0].limb[0] = 0x480680017fff8000UL;
+    code[1] = two;
+    code[2].limb[0] = 0x482480017fff8000UL;
+    felt_neg(&code[3],&one);
+    code[4].limb[0] = 0x20680017fff7fffUL;
+    felt_neg(&code[5],&two);
+    p = cvm_program(code,6);
+    assert(p);
+    for (i = 0; i < 2; ++i) {
+        side[i].vm = cvm_new(p,caps,SEGMENTS,0);
+        assert(side[i].vm);
+    }
+    t.start.ap = t.start.fp = t.used = 2;
+    t.stack[0].kind = t.stack[1].kind = CVM_FELT;
+    h = cvm_hints(p,NULL,0);
+    assert(h && h->ops[2] == OP_TEST && h->ops[4] == CVM_BRANCH);
+    every_way(side,&t,h,6);
+    assert(!side->status && side->done == 5 && side->vm->r.ap == 5);
+    cvm_hints_free(h);
+    memset(&hint,0,sizeof hint);
+    hint.kind = CVM_LT;
+    hint.args[0].kind = hint.args[1].kind = CVM_IMM;
+    hint.pc = 4;
+    h = cvm_hints(p,&hint,1);
+    assert(h && h->ops[2] == OP_BUMP && h->ops[4] >= OP_HINT);
+    every_way(side,&t,h,6);
+    cvm_hints_free(h);
+    for (i = 0; i < 2; ++i) cvm_free(side[i].vm);
+    cvm_program_free(p);
+}
+
 /* A guarded append followed by an ordinary relative jump through
  * [ap-3]. Only the jump reads stack cell zero. Its deferred row
  * needs the AP after the append, even at the first compacted slot. */
@@ -822,6 +866,7 @@ int main(void)
     indirect_meter();
     deferred_meter();
     appended_branch();
+    tested_adjustment();
     return_chain();
     mixed_meter();
     stack_holes();

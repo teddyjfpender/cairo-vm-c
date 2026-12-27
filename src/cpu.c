@@ -322,11 +322,9 @@ CvmError cvm_run(Cvm *v, size_t budget, const CvmAddr *stop,
     return drive(v,budget,stop,trace,done,fast,NULL,NULL);
 }
 
-/* The loop of a class without rows, in a function of its own. Together with the
- * other loop Clang keeps fewer of its values in registers. GCC decides itself. */
-#ifdef __clang__
-__attribute__((noinline))
-#endif
+/* Keep the untraced loop separate from the general driver and its
+ * format checks so register allocation is local to this dispatch. */
+CVM_APART
 static CvmError class_run(Cvm *v, const CvmHints *h, CvmHost *host, size_t budget,
                           const CvmAddr *stop, size_t *done)
 {

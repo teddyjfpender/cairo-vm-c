@@ -333,6 +333,10 @@ FAULTS["src/copy_limit.h"] = {
     "constants that are copied together stop too late": ("        distance /= 2;", ""),
 }
 FAULTS["src/class_loop.h"] = {
+    "a paired adjustment runs over the branch stop":
+        ("op == OP_TEST && ap+1 < limit && pc != halt", "op == OP_TEST && ap+1 < limit"),
+    "a paired adjustment reports the previous PC for its second row":
+        ("rows[n].pc.off = pc;", "rows[n].pc.off = pc-2;"),
     "a comparison branch forgets its predicate":
         ("marks[r->fp-1] = 1;\n                    marks[(d->dst_fp ? r->fp : r->ap)+(size_t)d->dst] = 1;",
          "marks[r->fp-1] = 1;"),

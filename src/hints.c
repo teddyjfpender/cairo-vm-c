@@ -284,6 +284,11 @@ static void plan_ops(CvmHints *h, const CvmProgram *p, int has_hints)
         else if (z->insn.res == 1 && z->insn.source == 1 &&
                  word_adjustment(&p->image[i+1].as.f)) h->ops[i] = OP_BUMP;
         else h->ops[i] = OP_ARITH;
+        /* The immediate occupies i-1. Keep the branch's own tag for
+         * entry at i, for a stop, and for a one-step budget. */
+        if (h->ops[i] == CVM_BRANCH && i >= 2 && h->ops[i-2] == OP_BUMP &&
+            !z->insn.dst_fp && z->insn.dst == -1 && !z->insn.ap)
+            h->ops[i-2] = OP_TEST;
     }
     h->ops[i] = CVM_PLAIN;
 }
