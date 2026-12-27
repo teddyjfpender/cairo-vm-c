@@ -122,7 +122,7 @@ BfExecutor *bf_create_replay(unsigned long abi, const CvmEngine *engine, BfState
                              const BfLimits *limits, const BfSchedule *schedule)
 {
     BfExecutor *e;
-    if (!schedule || !limits || limits->bouncer) return NULL;
+    if (!bf_schedule_known(schedule) || !limits || limits->bouncer) return NULL;
     e = bf_create(abi,engine,state,resolve,ctx,block,limits);
     if (e) {
         e->schedule = schedule;
@@ -363,13 +363,21 @@ static BfStatus declare_class(BfExecutor *e)
     if (!bf_state_get(e->state,BF_DECLARED,&t->class_hash,NULL,&declared)) return BF_LOCAL;
     if (BF_ZERO(&t->class_hash) || (!BF_ZERO(&declared) &&
         (t->version >= 2 || e->schedule->forbid_redeclaration))) return BF_REJECTED;
-    if (!e->resolve(e->ctx,&t->class_hash,&cl)) return BF_LOCAL;
+    memset(&cl,0,sizeof cl);
+    if (e->resolve(e->ctx,&t->class_hash,&cl) != 1) return BF_LOCAL;
     if (!cl.image) return BF_UNSUPPORTED;
     if (t->version < 2) {
         /* Cairo 0 declarations never write a compiled class hash. */
         if (!cvm_class_legacy(cl.image)) return BF_REJECTED;
     } else {
         if (!cl.code_bytes) return BF_UNSUPPORTED;
+        if (e->replay_only && e->schedule->migrate_hashes && cl.migrate)
+            return BF_UNSUPPORTED;
+        if (e->replay_only && t->version == 3 && e->schedule->require_v2) {
+            if (BF_ZERO(&cl.compiled_hash_v2) || !felt_valid(&cl.compiled_hash_v2))
+                return BF_UNSUPPORTED;
+            if (!BF_EQ(&cl.compiled_hash_v2,&t->compiled_class_hash)) return BF_REJECTED;
+        }
         if (cvm_class_legacy(cl.image) || BF_ZERO(&cl.compiled_hash) ||
             !BF_EQ(&cl.compiled_hash,&t->compiled_class_hash)) return BF_REJECTED;
         if (!bf_state_set(e->state,BF_COMPILED_HASH,&t->class_hash,NULL,&cl.compiled_hash))
@@ -393,8 +401,12 @@ static BfStatus bill(BfExecutor *e, Transaction *p, Felt *recommended)
                   (r->phase == BF_VALIDATE && e->input->tx.kind == BF_INVOKE);
     r->phase = BF_POSTCHECK;
     u = &r->usage;
-    if (!bf_state_fee_counts(e->state,e->tx_depth,&p->token,
-                             p->handler ? NULL : &p->key,&counts)) return BF_LOCAL;
+    if (!e->schedule->comprehensive_diff && !p->handler &&
+        bf_state_depth(e->state) > e->tx_depth) {
+        if (!bf_split_fee_counts(e->state,e->tx_depth,&p->token,&p->key,&counts))
+            return BF_LOCAL;
+    } else if (!bf_state_fee_counts(e->state,e->tx_depth,&p->token,
+                                    p->handler ? NULL : &p->key,&counts)) return BF_LOCAL;
     u->storage_updates = counts.storage_updates;
     u->class_updates = counts.class_updates;
     u->compiled_updates = counts.compiled_updates;

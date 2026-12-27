@@ -281,9 +281,13 @@ static void versions(void)
     Felt fee;
     Word i, debit;
     const BfSchedule *v;
+    BfSchedule copy;
     for (i = 0; i < sizeof versions / sizeof *versions; ++i) {
         v = bf_schedule(versions[i]);
         CHECK(v && !strcmp(v->version,versions[i]));
+        CHECK(bf_schedule_known(v));
+        copy = *v;
+        CHECK(!bf_schedule_known(&copy));
     }
     CHECK(!bf_schedule(NULL) && !bf_schedule("") && !bf_schedule("0.13.2.0"));
     CHECK(bf_current_schedule() == bf_schedule("0.14.4"));

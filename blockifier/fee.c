@@ -14,6 +14,14 @@ const BfSchedule *bf_current_schedule(void)
     return CURRENT;
 }
 
+int bf_schedule_known(const BfSchedule *v)
+{
+    size_t i;
+    for (i = 0; i < sizeof schedules / sizeof *schedules; ++i)
+        if (v == schedules+i) return 1;
+    return 0;
+}
+
 const BfSchedule *bf_schedule(const char *version)
 {
     size_t i;

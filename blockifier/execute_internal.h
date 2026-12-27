@@ -65,6 +65,9 @@ extern const Felt bf_zero, bf_one;
 #define BF_EQ(x,y) (memcmp((x),(y),sizeof(Felt)) == 0)
 #define BF_ZERO(x) BF_EQ((x),&bf_zero)
 #define BF_MIN(x,y) ((x)<(y) ? (x) : (y))
+/* Pre-0.13.4 fees merge validation and execution diffs independently. */
+int bf_split_fee_counts(BfState *s, size_t depth, const Felt *token,
+                        const Felt *balance, BfCounts *out);
 /* Prices and protocol limits for cairo-vm-c. */
 void bf_rules(BfExecutor *e);
 /* The formatter from examples/revert_text.c, built under our namespace. */

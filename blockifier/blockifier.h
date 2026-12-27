@@ -24,7 +24,9 @@ typedef struct {
     /* Set for Sierra >= 1.7.0. Older Cairo 1 contracts use CairoSteps. */
     int sierra;
     /* Required for bouncer admission. Set migrate for a pending V1 to V2
-     * conversion and include both hash algorithms in migration_resources. */
+     * conversion and include both hash algorithms in migration_resources.
+     * Replay of V3 declares on 0.14.1+ also requires the authenticated
+     * compiled_hash_v2 even when no migration is pending. */
     BfVmUsage hash_resources, migration_resources;
     int migrate;
     Felt compiled_hash_v2;

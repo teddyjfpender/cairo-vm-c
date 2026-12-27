@@ -367,7 +367,7 @@ static int first_contract(BfState *s, size_t cell, size_t mask)
 }
 
 static int counts(BfState *s, size_t depth, const Felt *token,
-                  const Felt *balance, BfCounts *out)
+                  const Felt *balance, int split, BfCounts *out)
 {
     BfCounts d;
     size_t i, begin, mask;
@@ -378,8 +378,14 @@ static int counts(BfState *s, size_t depth, const Felt *token,
     for (i = begin; i < s->length; i++) {
         const Undo *u = &s->undo[i];
         const Cell *c = &s->cells[u->cell];
+        const Felt *middle = NULL;
         int fee;
-        if (u->prev > begin || equal(&u->old, &c->value)) continue;
+        if (u->prev > begin) continue;
+        /* StateCache::squash_state_diff before 0.13.4 combines two
+         * per-phase diffs. For a key written in both open frames the
+         * second undo is exactly the value after validation. */
+        if (split && c->last != i+1) middle = &s->undo[c->last-1].old;
+        if (equal(&u->old, &c->value) && (!middle || equal(middle, &c->value))) continue;
         fee = token && equal(token, &c->address);
         switch (c->space) {
         case BF_COMPILED_HASH: d.compiled_updates++; continue;
@@ -388,7 +394,8 @@ static int counts(BfState *s, size_t depth, const Felt *token,
         case BF_NONCE: d.nonce_updates++; break;
         case BF_STORAGE:
             d.storage_updates++;
-            if (equal(&u->old, &zero)) d.allocated++;
+            if (equal(&u->old, &zero) ||
+                (middle && equal(middle, &zero) && !equal(&c->value, &zero))) d.allocated++;
             if (fee && balance && equal(balance, &c->key)) balance = NULL;
             break;
         }
@@ -401,14 +408,21 @@ static int counts(BfState *s, size_t depth, const Felt *token,
 
 int bf_state_counts(BfState *s, size_t depth, BfCounts *out)
 {
-    return counts(s, depth, NULL, NULL, out);
+    return counts(s, depth, NULL, NULL, 0, out);
 }
 
 int bf_state_fee_counts(BfState *s, size_t depth, const Felt *token,
                         const Felt *balance, BfCounts *out)
 {
     return patricia(token) && (!balance || patricia(balance)) &&
-           counts(s, depth, token, balance, out);
+           counts(s, depth, token, balance, 0, out);
+}
+
+int bf_split_fee_counts(BfState *s, size_t depth, const Felt *token,
+                        const Felt *balance, BfCounts *out)
+{
+    return s && depth < s->depth && depth == s->depth-1 &&
+           patricia(token) && patricia(balance) && counts(s, depth, token, balance, 1, out);
 }
 
 static int reads(BfState *s, int os, BfVisit visit, void *ctx)

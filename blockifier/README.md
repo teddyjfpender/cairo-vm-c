@@ -141,6 +141,17 @@ failure behaviour. For 0.13.1 only, inner events remain in receipts but
 do not contribute to the archival data charge. Before 0.13.4, inner
 panics stop the parent even when it would have caught them.
 
+Before 0.13.4, validation and execution contribute separate state diffs
+to the fee. A validation write undone in execution still counts once.
+The final state always reflects the net change.
+
+For 0.14.1 and later, supply an authenticated `compiled_hash_v2` on
+Declare V3. Replay checks it against the envelope and the class record.
+Flag classes requiring migration with `migrate`. Replay stops with
+`BF_UNSUPPORTED` on such a class when migration is active. This API
+executes transactions only. The host must handle block preprocessing,
+aliases, class migrations, block limits and state commitments separately.
+
 For all-resource Invoke V3 on the replay-only handle, use proof facts only
 from a block the host has already authenticated, including its proofs.
 Replay checks the complete transaction hash, the virtual OS markers and

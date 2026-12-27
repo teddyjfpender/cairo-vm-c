@@ -590,6 +590,54 @@ static void proof_replay(CvmEngine *engine, const BfBlock *block, const BfInput 
     cvm_class_destroy(reg.owned);
 }
 
+static void class_replay(CvmEngine *engine, const BfBlock *block, const BfInput *base)
+{
+    Registry reg;
+    BfInput tx = *base;
+    BfLimits l;
+    BfReceipt r;
+    BfState *s;
+    BfExecutor *e;
+    Felt h;
+    size_t i;
+    install(engine,&reg,0,0);
+    bf_limits(&l);
+    tx.tx.kind = BF_DECLARE;
+    tx.tx.class_hash = valid;
+    tx.tx.compiled_class_hash = one;
+    tx.tx.calldata = NULL;
+    tx.tx.calldata_len = 0;
+    assert(bf_tx_hash(&h,&tx.tx,&block->chain_id));
+    for (i = 0; i < 2; ++i) {
+        s = bf_state_create(NULL,NULL);
+        assert(s && bf_state_seed(s,BF_CLASS_HASH,&sender,NULL,&hash));
+        assert(bf_state_seed(s,BF_CLASS_HASH,&token,NULL,&hash));
+        fund(s,&sender);
+        assert(!bf_create_replay(BF_ABI_VERSION,engine,s,resolve,&reg,block,&l,NULL));
+        e = bf_create_replay(BF_ABI_VERSION,engine,s,resolve,&reg,block,&l,
+                             bf_schedule(i ? "0.14.1" : "0.14.0"));
+        assert(e && bf_execute(e,&tx,BF_REPLAY,&r) == BF_UNSUPPORTED);
+        assert(bf_execute(e,&tx,BF_CANDIDATE,&r) == BF_UNSUPPORTED);
+        if (i) {
+            reg.image.migrate = 1;
+            assert(bf_replay(e,&tx,&h,&r) == BF_UNSUPPORTED && r.phase == BF_VALIDATE);
+            reg.image.migrate = 0;
+            assert(bf_replay(e,&tx,&h,&r) == BF_UNSUPPORTED && r.phase == BF_EXECUTE);
+            reg.image.compiled_hash_v2 = hash;
+            assert(bf_replay(e,&tx,&h,&r) == BF_REJECTED && r.phase == BF_EXECUTE);
+            reg.image.compiled_hash_v2 = one;
+        }
+        expect(s,BF_NONCE,&sender,NULL,&zero);
+        expect(s,BF_DECLARED,&valid,NULL,&zero);
+        assert(bf_replay(e,&tx,&h,&r) == BF_INCLUDED);
+        expect(s,BF_NONCE,&sender,NULL,&one);
+        expect(s,BF_COMPILED_HASH,&valid,NULL,&one);
+        bf_destroy(e);
+        bf_state_destroy(s);
+    }
+    cvm_class_destroy(reg.owned);
+}
+
 int main(void)
 {
     CvmEngine *engine;
@@ -624,6 +672,7 @@ int main(void)
     mixed_handlers(engine,&b,&in,1);
     historical(engine,&b);
     proof_replay(engine,&b,&in);
+    class_replay(engine,&b,&in);
     cvm_engine_destroy(engine);
     puts("Blockifier admission, execution, paid revert, capacity, rollback and transaction types passed");
     return 0;

@@ -167,6 +167,8 @@ def render(folder):
             raise ValueError("Expected block-hash storage at address one")
         # Starknet API OsConfigHashVersion::from switches V3 to V4 at 0.14.3.
         flags.append(int(tuple(map(int, version.split("."))) >= (0, 14, 3)))
+        flags.extend(int(cfg[k]) for k in ("comprehensive_state_diff",
+                     "enable_casm_hash_migration", "block_casm_hash_v1_declares"))
         mask = 0
         for marker in os["allowed_proof_versions"]:
             index = int(marker, 16) - int.from_bytes(b"PROOF0", "big")
