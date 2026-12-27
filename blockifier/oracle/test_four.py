@@ -1,0 +1,127 @@
+"""Offline controls for the four Perseverance windows. No executor required."""
+import json
+from pathlib import Path
+import subprocess
+import sys
+from tempfile import TemporaryDirectory
+import unittest
+
+import four
+
+
+def timing(c, rust):
+    return dict(candidate_ns=[c], rust_ns=[rust], median_ms=c / 1e6,
+                rust_ms=rust / 1e6, speedup=rust / c)
+
+
+def fixtures(trials=3, ratio=11):
+    data = {}
+    for blocks, expected in four.WINDOWS.items():
+        for width in (1, 4):
+            for n in range(1, trials + 1):
+                t = blocks * 10000 + width * 100 + n
+                for stage, c in (("before", 2*t), ("after", t)):
+                    row = dict(expected, first=20061000, last=20061000 + blocks - 1,
+                               workers=width, rust_workers=width, chained_os=True,
+                               migration_checked=width == 1, last_round_retries=0,
+                               **timing(c, ratio*t))
+                    if width == 4:
+                        row.update(last_round_retries=n, additional_rust_reads={"20061009": [[2, 0, 0, 0]]})
+                    data[f"{stage}-{blocks}-{width}-{n}.json"] = row
+    return data
+
+
+class Four(unittest.TestCase):
+    def test_two_different_medians(self):
+        raw = fixtures()
+        for n, (old, new) in enumerate(zip([(10, 200), (40, 100), (100, 600)],
+                                           [(30, 150), (20, 500), (70, 300)]), 1):
+            raw[f"before-100-1-{n}.json"].update(timing(*old))
+            raw[f"after-100-1-{n}.json"].update(timing(*new))
+        result = four.score(raw, 3)
+        rows = result["rows"]
+        self.assertEqual(rows["100-1"]["before"]["speedup"], 200/40)
+        self.assertEqual(rows["100-1"]["after"]["speedup"], 300/30)
+        self.assertEqual(rows["100-1"]["paired_c_speedup"], 100/70)
+        self.assertEqual(rows["200-4"]["after"]["median_retries"], 2)
+        self.assertEqual(result["mean_speedup"]["after"], 10.75)
+        self.assertTrue(result["passed"])
+        for key, ratio in (("100-1", 1922340293/407044293), ("100-4", 1744518763/346006363),
+                           ("200-1", 2815718240/612676907), ("200-4", 2904596051/571936749)):
+            self.assertEqual(rows[key]["published"]["speedup"], ratio)
+
+    def test_targets(self):
+        self.assertFalse(four.score(fixtures(ratio=8), 3)["above_8x"])
+        result = four.score(fixtures(ratio=10), 3)
+        self.assertTrue(result["above_8x"])
+        self.assertFalse(result["rows"]["200-4"]["doubled"])
+        self.assertFalse(result["passed"])
+        raw = fixtures()
+        for n in range(1, 4):
+            raw[f"after-100-1-{n}.json"].update(timing(n*407044293, 2*n*1922340293))
+        self.assertTrue(four.score(raw, 3)["passed"])
+
+    def test_profiles_and_clocks(self):
+        row = fixtures()["before-200-1-1.json"]
+        for name, bad in (("first", 20061001), ("last", 20061099), ("classes", 81), ("root", "0x0"),
+                          ("SUCCEEDED", 504), ("REVERTED", 118), ("events", 2561),
+                          ("workers", True), ("rust_workers", 4), ("chained_os", False),
+                          ("migration_checked", False), ("additional_rust_reads", {}),
+                          ("captures", 200), ("capture_verification_only", True),
+                          ("last_round_retries", True), ("last_round_retries", 1),
+                          ("candidate_ns", []), ("candidate_ns", [True]), ("rust_ns", [1, 2]),
+                          ("rust_ns", [0]), ("median_ms", 0), ("rust_ms", 1), ("speedup", 42)):
+            with self.subTest(name=name, value=bad), self.assertRaises(ValueError):
+                four.sample({**row, name: bad}, 200, 1)
+
+    def test_parallel_audit(self):
+        row = fixtures()["after-100-4-1.json"]
+        vector, = row.pop("additional_rust_reads").values()
+        with self.assertRaises(ValueError):
+            four.sample(row, 100, 4)
+        for invalid in (None, [], {"20060999": vector}, {"20061100": vector}, {"020061009": vector},
+                        {"20061009": []}, {"20061009": vector * 2}, {"20061009": [[1, 2]]},
+                        {"20061009": [[0, 0, 0, 0]]}, {"20061009": [[-1, 0, 0, 0]]},
+                        {"20061009": [[True, 0, 0, 0]]}):
+            with self.subTest(invalid=invalid), self.assertRaises(ValueError):
+                four.sample(dict(row, additional_rust_reads=invalid), 100, 4)
+
+    def test_missing_extra_or_repeated(self):
+        with self.assertRaises(ValueError):
+            four.score({}, 0)
+        raw = fixtures()
+        row = raw.pop("after-100-1-3.json")
+        with self.assertRaises(ValueError):
+            four.score(raw, 3)
+        raw["after-100-1-4.json"] = row
+        with self.assertRaises(ValueError):
+            four.score(raw, 3)
+        raw["after-100-1-3.json"] = row
+        with self.assertRaises(ValueError):
+            four.score(raw, 3)
+        del raw["after-100-1-4.json"]
+        raw["after-100-1-2.json"] = dict(row)
+        with self.assertRaisesRegex(ValueError, "repeated"):
+            four.score(raw, 3)
+
+    def test_pack_and_rescore(self):
+        with TemporaryDirectory() as tmp:
+            directory = Path(tmp)
+            raw = fixtures(5, ratio=8)
+            for name, row in raw.items():
+                (directory / name).write_text(json.dumps(row))
+            packed = directory / "runs.json"
+            cmd = [sys.executable, "-B", four.__file__, "--trials", "5"]
+            first = subprocess.run([*cmd, directory, "--pack", packed], capture_output=True)
+            self.assertEqual(first.returncode, 1)
+            self.assertEqual(four.reports(packed), raw)
+            replay = subprocess.run([*cmd, packed], capture_output=True)
+            self.assertEqual((replay.returncode, replay.stdout), (1, first.stdout))
+            packed.write_text('{"trial":{}, "trial":{}}')
+            invalid = subprocess.run([*cmd, packed], capture_output=True)
+            self.assertEqual(invalid.returncode, 2)
+            self.assertIn(b"duplicate JSON key", invalid.stderr)
+
+
+if __name__ == "__main__":
+    unittest.main()
