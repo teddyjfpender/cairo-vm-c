@@ -106,7 +106,7 @@ static CvmClass *load_class(const CvmEngine *engine, const char *path)
     CvmHint *hints;
     CvmEntry *entries;
     CvmClass *image;
-    CvmError rc;
+    CvmClassError wrong;
     size_t words, nh, ne, i, j;
     f = fopen(path,"r");
     if (!f) die("cannot open",path);
@@ -137,8 +137,8 @@ static CvmClass *load_class(const CvmEngine *engine, const char *path)
             entries[i].builtins[j] = (CvmBuiltin)integer(f);
     }
     fclose(f);
-    rc = cvm_class_compile(engine,code,words,hints,nh,entries,ne,&image);
-    if (rc) die("cannot load the class:",cvm_error(rc));
+    if (cvm_class_compile(engine,code,words,hints,nh,entries,ne,&image,&wrong))
+        die("cannot load the class:",wrong.reason);
     free(code);
     free(hints);
     free(entries);
@@ -158,6 +158,28 @@ static int storage(void *context, const Felt *contract, const Felt *key, Felt *v
             return CVM_HOST_OK;
         }
     return CVM_HOST_FAIL;
+}
+
+/* Any block and transaction will do: the contract looks only at its caller.
+ * The other program leaves them out, so this is work that only C does. */
+static void set_info(CvmRequest *r)
+{
+    static CvmBlockInfo block;
+    static CvmTxInfo tx;
+    static CvmBound bounds[3];
+    static Felt signature[2];
+    size_t i;
+    block.number = 1000000;
+    block.timestamp = 1700000000;
+    for (i = 0; i < 3; ++i) bounds[i].resource.limb[0] = i+1;
+    tx.version.limb[0] = 3;
+    tx.chain_id.limb[0] = 1;
+    tx.signature = signature;
+    tx.signature_count = 2;
+    tx.bounds = bounds;
+    tx.bound_count = 3;
+    r->block = &block;
+    r->tx = &tx;
 }
 
 static size_t load_cases(const CvmClass *image, const char *path, Case *cases)
@@ -180,6 +202,8 @@ static size_t load_cases(const CvmClass *image, const char *path, Case *cases)
         r->host = &c->host;
         r->code.image = image;
         r->code.metering = CVM_BY_GAS;
+        r->mode = CVM_EXECUTE;
+        set_info(r);
         r->kind = CVM_EXTERNAL;
         r->selector = felt(f);
         r->gas = (CvmWord)integer(f);

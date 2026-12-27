@@ -79,7 +79,8 @@ static void write_script(void)
 
 static int zero_storage(void *context, const Felt *contract, const Felt *key, Felt *value)
 {
-    (void)context; (void)contract; (void)key; (void)value;
+    (void)context; (void)contract; (void)key;
+    *value = num(0);
     return CVM_HOST_OK;
 }
 
@@ -101,7 +102,7 @@ static CvmError lifecycle(void)
     write_script();
     rc = cvm_engine_create(CVM_ABI_VERSION,0,&e);
     if (!rc) rc = cvm_class_compile(e,script.code,script.n,script.hints,script.hint_count,
-                                    script.entries,script.entry_count,&c);
+                                    script.entries,script.entry_count,&c,NULL);
     if (!rc) rc = cvm_worker_create(e,&limits,&w);
     if (!rc) {
         /* The class has its own copy of everything. */
@@ -112,6 +113,8 @@ static CvmError lifecycle(void)
         r.rules = &starknet_0_14_4;
         r.host = &host;
         r.code.image = c;
+        r.code.metering = CVM_BY_GAS;
+        r.mode = CVM_EXECUTE;
         r.class_hash = num(100);
         r.contract = num(1);
         r.kind = CVM_EXTERNAL;
@@ -196,10 +199,80 @@ static CvmError compile(const CvmEngine *e, const CvmHint *h, size_t hints,
 {
     CvmClass *c;
     CvmError rc;
-    rc = cvm_class_compile(e,script.code,script.n,h,hints,entries,n,&c);
+    rc = cvm_class_compile(e,script.code,script.n,h,hints,entries,n,&c,NULL);
     assert(!rc == (c != NULL));
     cvm_class_destroy(c);
     return rc;
+}
+
+/* Hint number i of three is wrong. The other two are fine. */
+static void refused_hint(const CvmEngine *e, const CvmEntry *entry, size_t i,
+                         const CvmHint *bad, const char *name, const char *reason)
+{
+    CvmHint h[3];
+    CvmClassError wrong;
+    CvmClass *c;
+    size_t j;
+    memset(h,0,sizeof h);
+    for (j = 0; j < 3; ++j) h[j].pc = j+1;
+    h[i] = *bad;
+    assert(cvm_class_compile(e,script.code,script.n,h,3,entry,1,&c,&wrong) == CVM_HINT);
+    assert(!c && !strcmp(wrong.what,"hint") && wrong.index == i && wrong.pc == bad->pc);
+    assert(name ? wrong.name && !strcmp(wrong.name,name) : !wrong.name);
+    assert(!strcmp(wrong.reason,reason));
+}
+
+/* Every refused hint of the table is refused by its name, at its place. So are
+ * numbers without a row and operands that no compiler writes. */
+static void refusals(const CvmEngine *e, const CvmEntry *entry)
+{
+    const CvmHintInfo *row;
+    CvmHint h;
+    CvmEntry other[2];
+    CvmClassError wrong;
+    CvmClass *c;
+    Felt code;
+    size_t i, served, refused;
+    memset(&h,0,sizeof h);
+    h.pc = 2;
+    served = refused = 0;
+    for (i = 0; (row = cvm_hint_info(i)) != NULL; ++i) {
+        h.kind = row->kind;
+        if (row->refused) refused_hint(e,entry,refused%3,&h,row->name,row->refused);
+        if (row->refused) ++refused;
+        else ++served;
+        /* refused_hint expects index and pc to agree with the order. */
+        h.pc = refused%3+1;
+    }
+    assert(served == CVM_HINT_COUNT-1 && refused >= 30);
+    assert(!cvm_hint_info((size_t)-1));
+    h.kind = CVM_NO_HINT;
+    h.pc = 2;
+    refused_hint(e,entry,1,&h,NULL,cvm_hint_refused(&h));
+    h.kind = CVM_LT;
+    h.args[1].kind = CVM_DEREF;
+    h.args[1].a.offset = 32768;
+    refused_hint(e,entry,1,&h,"TestLessThan","an input is not one that a compiler writes");
+    h.kind = CVM_ALLOC;
+    h.pc = 0;
+    refused_hint(e,entry,1,&h,"AllocSegment","the hints are not in order of pc");
+    h.pc = script.n;
+    refused_hint(e,entry,2,&h,"AllocSegment","it lies outside the code");
+
+    other[0] = other[1] = *entry;
+    assert(cvm_class_compile(e,script.code,script.n,NULL,0,other,2,&c,&wrong) == CVM_IDENTITY);
+    assert(!strcmp(wrong.what,"entry") && wrong.index == 1 && !wrong.name && wrong.reason);
+    other[0].pc = script.n;
+    assert(cvm_class_compile(e,script.code,script.n,NULL,0,other,1,&c,&wrong) == CVM_OPERAND);
+    assert(!strcmp(wrong.what,"entry") && !wrong.index && wrong.pc == script.n);
+    memset(&code,255,sizeof code);
+    assert(cvm_class_compile(e,&code,1,NULL,0,entry,1,&c,&wrong) == CVM_OPERAND);
+    assert(!strcmp(wrong.what,"code") && !wrong.index && wrong.reason);
+    assert(cvm_class_compile(e,NULL,1,NULL,0,entry,1,&c,&wrong) == CVM_OPERAND);
+    assert(!wrong.what && wrong.reason);
+    assert(!cvm_class_compile(e,script.code,script.n,NULL,0,entry,1,&c,&wrong));
+    assert(c && !wrong.what && !wrong.reason);
+    cvm_class_destroy(c);
 }
 
 static void bad_inputs(void)
@@ -222,8 +295,7 @@ static void bad_inputs(void)
     entries[0].kind = entries[1].kind = CVM_EXTERNAL;
     assert(!compile(e,NULL,0,entries,1));
     assert(compile(e,NULL,0,entries,2) == CVM_IDENTITY);
-    h.kind = CVM_UNKNOWN;
-    assert(compile(e,&h,1,entries,1) == CVM_HINT);
+    refusals(e,entries);
     entries[0].count = 13;
     assert(compile(e,NULL,0,entries,1) == CVM_LIMIT);
     /* Builtins must come in Starknet's order, once, and be ones it has. */
@@ -302,17 +374,17 @@ static void bad_requests(void)
         switch (i) {
         case 0: w.call.kind = 0; break;
         case 1: w.call.kind = 4; break;
-        case 2: w.call.flags = 4; break;
+        case 2: w.call.flags = 2; break;
         case 3: w.call.caller = huge; break;
         case 4: w.pool[15] = huge; break;
         case 5: w.call.args = NULL; break;
-        case 6: w.metering[0] = 2; break;
+        case 6: w.metering[0] = 3; break;
         case 7: block.sequencer = huge; w.call.block = &block; break;
-        case 8: tx.nonce = huge; w.call.tx = &tx; break;
-        case 9: tx.nonce = num(0); tx.signature_count = 1; w.call.tx = &tx; break;
+        case 8: tx = w.info; tx.nonce = huge; w.call.tx = &tx; break;
+        case 9: tx = w.info; tx.signature_count = 1; w.call.tx = &tx; break;
         }
         assert(refused(&w,CVM_WHY_REQUEST));
-        w.metering[0] = 0;
+        w.metering[0] = CVM_BY_GAS;
         w.pool[15] = num(15);
     }
     w.call = good;
@@ -332,10 +404,10 @@ static void bad_requests(void)
         switch (i) {
         case 0: mine.max_depth = 0; break;
         case 1: mine.max_depth = 257; break;
-        case 2: mine.flags = 8; break;
+        case 2: mine.validate_deploy = 3; break;
         case 3: mine.syscalls = NULL; break;
         case 4: mine.syscall_count = CVM_SYS_COUNT+1; break;
-        case 5: mine.builtins = NULL; break;
+        case 5: mine.builtins.blake = 0; break;
         case 6: prices[CVM_SYS_STORAGE_READ].base = 9999; break;
         case 7: prices[CVM_SYS_STORAGE_READ].item = 1; break;
         case 8: mine.entry = 1UL << 32; break;
@@ -347,6 +419,9 @@ static void bad_requests(void)
     assert(!cvm_call_at(NULL,0) && !cvm_call_at(w.worker,1));
     for (i = 0; i < 6; ++i) assert(strlen(cvm_status_text((CvmStatus)i)) > 20);
     for (i = 0; i <= CVM_WHY_BUSY; ++i) assert(strlen(cvm_reason_text((CvmReason)i)) > 20);
+    assert(!strcmp(cvm_reason_text(CVM_WHY_PRICE),"The class needs a builtin price that "
+                   "rules.builtins does not have. Take the rules of a newer protocol version, "
+                   "or use your other VM."));
     assert(cvm_status_text((CvmStatus)6) && cvm_reason_text((CvmReason)99));
     assert(!strcmp(cvm_reason_text(CVM_WHY_BUSY),"The worker is already running a call. "
                    "Use another worker inside a callback."));

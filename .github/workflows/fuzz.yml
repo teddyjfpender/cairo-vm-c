@@ -26,11 +26,11 @@ jobs:
       matrix:
         # night is the number of seconds for each target in the long run.
         include:
-          - {name: safety, targets: load class field dict relocate, night: 1500}
-          - {name: safety-wide, flags: --wide, targets: load class field dict relocate, night: 1500}
+          - {name: safety, targets: load class host field dict relocate, night: 1500}
+          - {name: safety-wide, flags: --wide, targets: load class host field dict relocate, night: 1500}
           - {name: diff, targets: diff, workers: 4, night: 1700}
           - {name: diff-wide, flags: --wide, targets: diff, workers: 4, night: 1700}
-          - {name: memory, flags: --memory, targets: load class field dict relocate, night: 700}
+          - {name: memory, flags: --memory, targets: load class host field dict relocate, night: 700}
     steps:
       - uses: actions/checkout@v4
       - if: startsWith(matrix.name, 'diff')
@@ -59,6 +59,14 @@ jobs:
           python3 fuzz/run.py ${{ matrix.flags }} --jobs 4 --workers ${{ matrix.workers || 1 }}
           --seconds ${{ github.event_name == 'pull_request' && 200 || matrix.night }}
           ${{ github.event_name != 'pull_request' && '--share' || '' }} ${{ matrix.targets }}
+      - name: Hints that ran on both VMs
+        if: matrix.name == 'diff'
+        run: |
+          python3 fuzz/run.py --jobs 4 --kinds | tee -a "$GITHUB_STEP_SUMMARY"
+          exit ${PIPESTATUS[0]}
+      - name: The classes of eight compilers on the Rust VM
+        if: matrix.name == 'diff'
+        run: cargo test --locked --manifest-path fuzz/peer/Cargo.toml --target-dir build/fuzz/peer
       - if: always() && github.event_name != 'pull_request'
         uses: actions/cache/save@v4
         with:

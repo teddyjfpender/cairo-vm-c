@@ -3,11 +3,11 @@ AR ?= ar
 CFLAGS ?= -O3
 WARN = -std=c89 -pedantic-errors -Wall -Wextra -Werror
 CPPFLAGS += -Iinclude
-SRC = src/decode.c src/felt.c src/store.c src/repeat.c src/cpu.c src/blake.c src/opcode.c src/qm31.c src/poseidon.c src/plan.c src/curve.c src/keccak.c src/builtin.c src/natural.c src/hints.c src/frame.c src/modulo.c src/cache.c src/runner.c src/relocate.c src/temporary.c src/extra.c src/encode.c src/dict.c src/circuit.c
-SRC += src/proof.c src/ec.c src/touch.c src/sha2.c src/sha3.c src/blake3.c src/engine.c src/state.c src/call.c src/syscall.c
-HDR = $(wildcard include/*.h src/*.h)
+SRC = src/decode.c src/felt.c src/store.c src/repeat.c src/cpu.c src/blake.c src/opcode.c src/qm31.c src/poseidon.c src/plan.c src/curve.c src/keccak.c src/builtin.c src/natural.c src/hints.c src/modulo.c src/cache.c src/runner.c src/relocate.c src/temporary.c src/extra.c src/encode.c src/dict.c src/circuit.c
+SRC += src/proof.c src/ec.c src/touch.c src/sha2.c src/sha3.c src/blake3.c src/engine.c src/rules.c src/info.c src/state.c src/call.c src/syscall.c
+HDR = $(wildcard include/* src/*.h)
 OBJ = $(SRC:src/%.c=build/%.o)
-TESTS = build/test-decode build/test-store build/test-builtin build/test-cache build/test-paths build/test-span build/test-fixed build/test-aot build/test-runner build/test-pie build/test-routes build/test-frame build/test-proof build/test-block build/test-ec build/test-engine build/test-calls build/test-syscalls build/test-clock
+TESTS = build/test-decode build/test-store build/test-builtin build/test-cache build/test-paths build/test-span build/test-fixed build/test-aot build/test-runner build/test-pie build/test-routes build/test-frame build/test-proof build/test-block build/test-ec build/test-engine build/test-calls build/test-syscalls build/test-given build/test-clock
 TESTS += build/formal-memory build/formal-dict
 
 .PHONY: all clean check FORCE example check-lean check-rust check-c sanitize
@@ -32,18 +32,26 @@ build/test-clock: tests/clock.c build/libcvm.a bench/contracts/window_clock.c
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARN) $< build/libcvm.a -o $@
 build/test-%: tests/%.c build/libcvm.a
 	$(CC) $(CPPFLAGS) -Isrc $(CFLAGS) $(WARN) $^ -o $@
-ENGINE_TEST = tests/contract.c build/libcvm.a
-build/test-engine build/test-calls: build/test-%: tests/%.c tests/contract.h examples/starknet_0_14_4.h $(ENGINE_TEST)
+FRAME = bench/contracts/frame.c
+build/test-frame: tests/frame.c $(FRAME) bench/contracts/frame.h build/libcvm.a
+	$(CC) $(CPPFLAGS) -Isrc -Ibench/contracts $(CFLAGS) $(WARN) $< $(FRAME) build/libcvm.a -o $@
+ENGINE_TEST = tests/contract.c tests/shown.c build/libcvm.a
+build/test-engine build/test-calls build/test-given: build/test-%: tests/%.c tests/contract.h tests/shown.h examples/starknet_0_14_4.h $(ENGINE_TEST)
 	$(CC) $(CPPFLAGS) -Iexamples $(CFLAGS) $(WARN) $< $(ENGINE_TEST) -o $@
-build/test-syscalls: tests/syscalls.c bench/contracts/window_meter.c tests/contract.h examples/starknet_0_14_4.h $(ENGINE_TEST)
+build/test-syscalls: tests/syscalls.c bench/contracts/window_meter.c tests/contract.h tests/shown.h examples/starknet_0_14_4.h $(ENGINE_TEST)
 	$(CC) $(CPPFLAGS) -Iexamples -Isrc $(CFLAGS) $(WARN) $< bench/contracts/window_meter.c $(ENGINE_TEST) -o $@
+# What a program copies from examples/ to load classes and to write error texts.
+COPIED = examples/read_class.c examples/revert_text.c
+build/starknet: tests/starknet.c $(COPIED) $(COPIED:.c=.h) examples/starknet_0_14_4.h build/libcvm.a
+	$(CC) $(CPPFLAGS) -Iexamples $(CFLAGS) $(WARN) $< $(COPIED) build/libcvm.a -o $@
 check-c: $(TESTS)
 	@set -e; for t in $(TESTS); do echo "$$t"; ./$$t; done
 check: export FIELD_FLAGS = $(CFLAGS)
-check: all check-c cli
+check: all check-c cli build/starknet
 	python3 -B tests/report.py
 	CC="$(CC)" python3 -B tests/host_doc.py
 	python3 -B tests/bench.py
+	python3 -B tests/starknet.py
 	python3 -B tests/field.py
 	python3 -B tests/montgomery.py
 	python3 -B tests/natural.py
@@ -58,6 +66,9 @@ check: all check-c cli
 	python3 -B tests/cli.py
 	python3 -B tests/proof.py
 	python3 -B tests/hints.py
+	python3 -B tests/kinds.py
+	python3 -B tests/classes.py
+	python3 -B tests/compilers.py reader
 	python3 -B tests/quick.py
 	python3 -B tests/branches.py
 	python3 -B tests/extra.py
@@ -102,9 +113,17 @@ build/example: examples/basic.c build/libcvm.a
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARN) $^ -o $@
 build/echo: examples/echo.c examples/starknet_0_14_4.h build/libcvm.a
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARN) $< build/libcvm.a -o $@
-example: build/example build/echo
+# The same files as C and as C++: a host can be written in either.
+TRANSACTION = examples/transaction.c $(COPIED)
+build/transaction: $(TRANSACTION) $(COPIED:.c=.h) examples/starknet_0_14_4.h build/libcvm.a
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARN) $(TRANSACTION) build/libcvm.a -o $@
+build/transaction-cpp: $(TRANSACTION) $(COPIED:.c=.h) examples/starknet_0_14_4.h build/libcvm.a
+	$(CXX) $(CPPFLAGS) $(CFLAGS) $(patsubst -std=c89,-std=c++98,$(WARN)) -x c++ $(TRANSACTION) -x none build/libcvm.a -o $@
+example: build/example build/echo build/transaction build/transaction-cpp
 	./build/echo
 	./build/example
+	./build/transaction examples/account.class
+	./build/transaction-cpp examples/account.class > /dev/null
 
 # Run separately from other targets as this changes the build flags.
 # Clang rejects the linker flag -no-pie under -Werror when it only compiles.
@@ -139,12 +158,16 @@ build/test-heap: tests/heap.c bench/heap.c build/libcvm.a
 build/heap-routes.so: bench/contracts/routes.c $(ROUTE_HEADERS) bench/heap.c build/libcvm.a
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARN) -fPIC -shared bench/contracts/routes.c bench/heap.c build/libcvm.a $(WRAP) -o $@
 .PHONY: check-heap
-build/test-engine-heap: tests/engine.c tests/contract.h examples/starknet_0_14_4.h $(ENGINE_TEST)
+build/test-engine-heap: tests/engine.c tests/contract.h tests/shown.h examples/starknet_0_14_4.h $(ENGINE_TEST)
 	$(CC) $(CPPFLAGS) -Iexamples $(CFLAGS) $(WARN) -DFAIL_HEAP $< $(ENGINE_TEST) $(WRAP) -o $@
 # Fifty nested calls, among much else, on a stack of 512 KiB.
 .PHONY: check-stack
 check-stack: build/test-calls
 	ulimit -s 512 && ./build/test-calls
+# Plant faults in what the caller gives: some test must notice each.
+.PHONY: check-faults
+check-faults:
+	CC="$(CC)" python3 -B tests/faults.py
 check-heap: build/test-heap build/test-engine-heap
 	./build/test-engine-heap
 	./build/test-heap
@@ -171,8 +194,12 @@ profile-routes: all
 	cp build/.flags build/profile.flags
 
 # Only the optional instruction-counting probe uses Valgrind headers.
-build/count.so: bench/contracts/count.c build/libcvm.so
-	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARN) -fPIC -shared $< -Lbuild -lcvm -Wl,-rpath,'$$ORIGIN' -o $@
+build/count.so: bench/contracts/count.c $(FRAME) bench/contracts/frame.h build/libcvm.so
+	$(CC) $(CPPFLAGS) -Isrc $(CFLAGS) $(WARN) -fPIC -shared $< $(FRAME) -Lbuild -lcvm -Wl,-rpath,'$$ORIGIN' -o $@
+
+# The driver that bench/contracts/native.py loads.
+build/frame.so: $(FRAME) bench/contracts/frame.h build/libcvm.so
+	$(CC) $(CPPFLAGS) -Isrc $(CFLAGS) $(WARN) -fPIC -shared $< -Lbuild -lcvm -Wl,-rpath,'$$ORIGIN' -o $@
 
 # No observer field or callback in the timed host.
 build/capture-routes.so: bench/contracts/routes.c $(ROUTE_HEADERS) build/libcvm.a
@@ -227,8 +254,26 @@ build/window-clock.so: bench/contracts/window_clock.c build/libcvm.so $(HDR)
 
 .PHONY: check-bindings
 check-bindings: build/libcvm.a
-	cargo test --offline --manifest-path bindings/rust/Cargo.toml
-	cargo run --offline --manifest-path bindings/rust/Cargo.toml --example echo
+	cargo test --locked $(CARGOFLAGS) --all-features --manifest-path bindings/rust/Cargo.toml
+	cargo run --locked $(CARGOFLAGS) --manifest-path bindings/rust/Cargo.toml --example echo
+
+# Compile the contracts of tests/starknet and ask Starknet's implementation again.
+SCARB ?= scarb
+STARKNET = tests/starknet
+.PHONY: starknet-reference check-starknet update-starknet
+starknet-reference: build/libcvm.so
+	cd $(STARKNET) && SCARB_TARGET_DIR="$(CURDIR)/build/scarb" "$(SCARB)" build
+	cp build/scarb/dev/given_Given.compiled_contract_class.json build/given.casm.json
+	python3 -B tools/casm_text.py build/scarb/dev/given_Account.compiled_contract_class.json > build/account.class
+	CARGO_TARGET_DIR=build/reference cargo run --locked \
+		--manifest-path $(STARKNET)/reference/Cargo.toml -- build/given.casm.json > build/expected.txt
+check-starknet: starknet-reference
+	cmp build/given.casm.json $(STARKNET)/given.casm.json
+	diff build/expected.txt $(STARKNET)/expected.txt
+	cmp build/account.class examples/account.class
+update-starknet: starknet-reference
+	cp build/given.casm.json build/expected.txt $(STARKNET)
+	cp build/account.class examples
 
 # Optional standalone sampling process on Linux x86-64 with GCC or Clang.
 build/sample.so: bench/contracts/sample.c | build
@@ -295,7 +340,8 @@ build/formal-%: formal/%.c build/libcvm.a
 VERIFY_C = python3 -B formal/source/verify_c.py
 VERIFY_HEAP = python3 -B formal/source/verify_heap.py
 .PHONY: check-assurance check-source check-source-copy check-source-calls \
-        check-source-memory check-source-dict check-source-hints check-source-product
+        check-source-memory check-source-dict check-source-hints check-source-product \
+        check-source-given
 # Everything that a public checkout can check.
 check-assurance: check check-heap check-bindings check-formal
 	$(MAKE) verify-quint
@@ -303,7 +349,7 @@ check-assurance: check check-heap check-bindings check-formal
 # Run serially to keep the symbolic engines within the available RAM.
 check-source:
 	$(MAKE) -j1 check-source-copy check-source-calls check-source-dict check-source-hints \
-		check-source-product check-source-memory
+		check-source-product check-source-given check-source-memory
 check-source-copy:
 	$(NEED) lean verifast cbmc
 	CC="$(CC)" CPPFLAGS="$(CPPFLAGS)" CFLAGS="$(CFLAGS)" WARN="$(WARN)" \
@@ -328,6 +374,8 @@ check-source-memory:
 	$(VERIFY_C) observe=6,addresses=5,main=5 --64 -Iinclude -Isrc formal/source/export.c src/relocate.c \
 		--unwind 7 --unwinding-assertions --slice-formula --drop-unused-functions --unsigned-overflow-check
 	python3 -B formal/source/memory.py
+check-source-given:
+	python3 -B formal/source/given.py
 check-source-dict:
 	$(NEED) verifast cbmc
 	$(VERIFY_HEAP) dict
@@ -362,6 +410,9 @@ endif
 build/bench/%/c: bench/public/drive.c examples/starknet_0_14_4.h $(SRC) $(HDR) Makefile
 	@mkdir -p $(@D)
 	$(CC) $(CPPFLAGS) -Iexamples $(BENCH_C_$*) $(WARN) bench/public/drive.c $(SRC) -o $@
+build/bench/%/loops: bench/public/loops.c $(SRC) $(HDR) Makefile
+	@mkdir -p $(@D)
+	$(CC) $(CPPFLAGS) $(BENCH_C_$*) $(WARN) $< $(SRC) -o $@
 build/bench/%/rust: FORCE
 	@mkdir -p $(@D)
 	cd bench/public/rust && RUSTFLAGS="$(BENCH_RUST_$*)" CARGO_TARGET_DIR="$(BENCH_CARGO)-$*" \
@@ -374,5 +425,5 @@ bench-programs: all build/bench/portable/c build/bench/tuned/c build/bench/porta
 # For example BENCH="--build portable --pairs 6" for a quick look.
 bench: bench-programs
 	python3 -B bench/public/measure.py $(BENCH)
-check-speed: all build/bench/portable/c build/bench/tuned/c
+check-speed: all $(foreach build,portable tuned,build/bench/$(build)/c build/bench/$(build)/loops)
 	python3 -B bench/public/count.py --compiler "$$($(CC) --version | head -n 1)" $(if $(UPDATE),--update)

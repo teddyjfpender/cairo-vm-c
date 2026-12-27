@@ -111,7 +111,7 @@ static CvmError run_class(Cvm *v, const CvmHints *h, CvmHost *host,
                 if (simple_hint(v,h->hints+i,h->direct[i])) continue;
                 /* A syscall can observe the completed prefix. */
                 if (h->hints[i].kind == CVM_SYSCALL) *done = n;
-                err = cvm_hint(v,h->hints+i,host);
+                err = cvm_hint_run(v,h->hints+i,host);
                 if (err) break;
                 /* A syscall may update the host-owned stop through
                  * its context. Apply it from the next fetch, as in drive. */

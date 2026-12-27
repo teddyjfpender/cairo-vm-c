@@ -2,8 +2,9 @@
  *
  * make build/libcvm.a
  * cc -std=c89 -O3 -Iinclude -Iexamples -Itests bench/crypto/sha_calls.c \
- *    tests/contract.c build/libcvm.a -o build/sha_calls
+ *    tests/contract.c tests/shown.c build/libcvm.a -o build/sha_calls
  * build/sha_calls [target_blocks_per_case]
+ * Omit tests/shown.c on older revisions where that file is absent.
  *
  * Each JSON line measures repeated calls of a compiled contract. Time
  * includes argument transfer, execution, receipt production and checking.

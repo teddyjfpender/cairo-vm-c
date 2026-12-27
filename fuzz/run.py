@@ -14,7 +14,7 @@ import time
 
 HERE = Path(__file__).resolve().parent
 BUILD = HERE.parent/'build'/'fuzz'
-TARGETS = ['load', 'class', 'field', 'dict', 'relocate', 'diff']
+TARGETS = ['load', 'class', 'host', 'field', 'dict', 'relocate', 'diff']
 CLANG = os.environ.get('CLANG', 'clang')
 LLVM = os.environ.get('LLVM', 'xcrun ' if sys.platform == 'darwin' else '')
 LIMITS = ['-max_len=1200', '-timeout=20', '-rss_limit_mb=3000', '-malloc_limit_mb=2000000000']
@@ -184,6 +184,27 @@ def coverage(args):
     return 0
 
 
+def kinds(args):
+    """Which hints ran alike on both VMs, in the corpus and in random programs."""
+    folder = build('replay', args)
+    count = {}
+    for inputs in (sorted(corpus('diff').iterdir()), ['-r', '3000']):
+        done = subprocess.run([folder/'diff', *inputs], env={**ENV, 'FUZZ_STATS': '1'}, text=True,
+                              capture_output=True)
+        if done.returncode:
+            # Say no more here: the fault may be in the other VM.
+            sys.exit('diff: failed on a stored or random program. Run: python3 fuzz/run.py diff')
+        for name, n in re.findall(r'^hint (\w+): (\d+)$', done.stdout, re.M):
+            count[name] = count.get(name, 0) + int(n)
+    print('| Hint | Times run on both VMs |\n|---|--:|')
+    for name, n in count.items():
+        print(f'| {name} | {n} |')
+    never = [name for name, n in count.items() if not n]
+    if never or not count:
+        print(f'never compared: {", ".join(never) or "every hint"}. Teach fuzz/program.c to use it.')
+    return bool(never or not count)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('targets', nargs='*', metavar='TARGET', help=', '.join(TARGETS))
@@ -196,6 +217,7 @@ def main():
     parser.add_argument('--memory', action='store_true', help='look for uninitialised reads instead')
     parser.add_argument('--input', metavar='FILE|HEX', help='run one input')
     parser.add_argument('--minimise', action='store_true', help='drop inputs that reach nothing new')
+    parser.add_argument('--kinds', action='store_true', help='print how often diff compares each hint')
     parser.add_argument('--coverage', action='store_true', help='print what the corpus reaches')
     args = parser.parse_args()
     unknown = set(args.targets) - set(TARGETS)
@@ -207,6 +229,9 @@ def main():
         args.targets = TARGETS[:-1] if args.memory else TARGETS
     if args.input:
         return one_input(args)
+    if args.kinds:
+        args.targets = ['diff']
+        return kinds(args)
     if args.minimise:
         return minimise(args)
     if args.coverage:

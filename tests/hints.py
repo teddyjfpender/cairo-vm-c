@@ -23,10 +23,10 @@ def limbs(n, k):
 
 def check(kind, inputs, expected, ok=True):
     global ap
-    tag, args, out = casm.KINDS[kind]
-    assert len(args.split()) == len(inputs)
-    fields = {k: {'Immediate': hex(x)} for k, x in zip(args.split(), inputs)}
-    fields.update({k: {'register': 'AP', 'offset': i} for i, k in enumerate(out.split())})
+    _, args, out, _ = casm.HINTS[kind][0]
+    assert len(args) == len(inputs)
+    fields = {k: {'Immediate': hex(x)} for k, x in zip(args, inputs)}
+    fields.update({k: {'register': 'AP', 'offset': i} for i, k in enumerate(out)})
     h = casm.translate(0, {kind: fields})
     vm.start(v, vm.Regs(vm.Addr(), ap, 0))
     rc = casm.hint(v, h, host)
@@ -69,9 +69,10 @@ h = casm.translate(0, {'AllocSegment': {'dst': {'register': 'AP', 'offset': 0}}}
 assert not casm.hint(v, h, host) and host.next_segment == 3
 assert vm.read(v, vm.Addr(1, ap)).export() == {'ptr': [2, 0]}
 assert casm.hint(v, h, host) and host.next_segment == 3
-h = casm.translate(0, {'Unrecognized': {}}, True)
-assert vm.error(casm.hint(v, h, host)) == b'invalid_hint'
-table = casm.compile_hints(p, [[0, [{'Unrecognized': {}}]]], True)
+# A hint that fails, as the VM has no dictionary. It does not run at a stop.
+item = {'GetNextDictKey': {'next_key': {'register': 'AP', 'offset': 1}}}
+assert vm.error(casm.hint(v, casm.translate(0, item), host)) == b'invalid_hint'
+table = casm.compile_hints(p, [[0, [item]]])
 done = vm.Word()
 assert not casm.run(v, table, host, 1, vm.Addr(), None, done, 0) and not done.value
 assert casm.run(v, table, host, 1, None, None, done, 0) and not done.value

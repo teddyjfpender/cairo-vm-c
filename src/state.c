@@ -21,11 +21,32 @@ CvmError cvm_stop(CvmWorker *w, CvmReason why, CvmError error)
     return error;
 }
 
-CvmError cvm_answer(CvmWorker *w, int code, int none)
+CvmError cvm_blame(CvmWorker *w, const char *name, CvmReason why)
+{
+    if (w->status == CVM_RETURNED) w->failure.field = name;
+    return cvm_stop(w,why,CVM_HINT);
+}
+
+CvmError cvm_refuse(CvmWorker *w, const Target *t, CvmReason why)
+{
+    CvmRefused *r;
+    if (w->status == CVM_RETURNED) {
+        r = &w->failure.refused;
+        r->kind = t->kind;
+        r->via = t->via;
+        r->contract = t->contract;
+        r->class_hash = t->class_hash;
+        r->selector = t->selector;
+    }
+    return cvm_stop(w,why,CVM_HINT);
+}
+
+void cvm_unanswered(Felt *x) { memset(x,0xff,sizeof *x); }
+
+CvmError cvm_answer(CvmWorker *w, const char *name, int code, int none)
 {
     if (code == CVM_HOST_OK || (none && code == CVM_HOST_NONE)) return CVM_OK;
-    return cvm_stop(w,code == CVM_HOST_CANNOT ? CVM_WHY_HOST_CANNOT :
-                    CVM_WHY_HOST_FAIL,CVM_HINT);
+    return cvm_blame(w,name,code == CVM_HOST_CANNOT ? CVM_WHY_HOST_CANNOT : CVM_WHY_HOST_FAIL);
 }
 
 /* Contracts choose their keys. Mix in the seed so that nobody can prepare
@@ -115,10 +136,10 @@ static CvmError change(CvmWorker *w, const Felt *address, const Felt *key, const
 }
 
 /* Remember an answer of the host. No undo removes it. */
-static CvmError learn(CvmWorker *w, int code, Bucket *b, const Felt *value)
+static CvmError learn(CvmWorker *w, const char *name, int code, Bucket *b, const Felt *value)
 {
-    TRY(cvm_answer(w,code,0));
-    if (!felt_valid(value)) return cvm_stop(w,CVM_WHY_HOST_FAIL,CVM_HINT);
+    TRY(cvm_answer(w,name,code,0));
+    if (!felt_valid(value)) return cvm_blame(w,name,CVM_WHY_HOST_FAIL);
     copy_value(&b->slot.value,value);
     b->used = 1;
     return CVM_OK;
@@ -133,9 +154,10 @@ CvmError cvm_storage_read(CvmWorker *w, size_t call, const Felt *key, Felt *valu
     TRY(locate(w,contract,key,&i));
     b = w->table+i;
     if (!b->used) {
-        if (!w->host || !w->host->storage) return cvm_stop(w,CVM_WHY_NO_CALLBACK,CVM_HINT);
-        memset(value,0,sizeof *value);
-        TRY(learn(w,w->host->storage(w->host->context,contract,key,value),b,value));
+        if (!w->host || !w->host->storage)
+            return cvm_blame(w,"host.storage",CVM_WHY_NO_CALLBACK);
+        cvm_unanswered(value);
+        TRY(learn(w,"host.storage",w->host->storage(w->host->context,contract,key,value),b,value));
     }
     *value = b->slot.value;
     return cvm_log_access(w,call,CVM_ACCESS_READ,contract,key,value);
@@ -154,9 +176,11 @@ CvmError cvm_class_at(CvmWorker *w, const Felt *contract, Felt *hash)
     TRY(locate(w,contract,&class_key,&i));
     b = w->table+i;
     if (!b->used) {
-        if (!w->host || !w->host->class_hash) return cvm_stop(w,CVM_WHY_NO_CALLBACK,CVM_HINT);
-        memset(hash,0,sizeof *hash);
-        TRY(learn(w,w->host->class_hash(w->host->context,contract,hash),b,hash));
+        if (!w->host || !w->host->class_hash)
+            return cvm_blame(w,"host.class_hash",CVM_WHY_NO_CALLBACK);
+        cvm_unanswered(hash);
+        TRY(learn(w,"host.class_hash",
+                  w->host->class_hash(w->host->context,contract,hash),b,hash));
     }
     *hash = b->slot.value;
     return CVM_OK;
@@ -178,39 +202,18 @@ CvmError cvm_block_hash(CvmWorker *w, size_t call, CvmWord number, Felt *hash)
     TRY(locate(w,&block_address,&key,&i));
     b = w->table+i;
     if (!b->used) {
-        if (!w->host || !w->host->block_hash) return cvm_stop(w,CVM_WHY_NO_CALLBACK,CVM_HINT);
-        memset(hash,0,sizeof *hash);
-        TRY(learn(w,w->host->block_hash(w->host->context,number,hash),b,hash));
+        if (!w->host || !w->host->block_hash)
+            return cvm_blame(w,"host.block_hash",CVM_WHY_NO_CALLBACK);
+        cvm_unanswered(hash);
+        TRY(learn(w,"host.block_hash",
+                  w->host->block_hash(w->host->context,number,hash),b,hash));
     }
     *hash = b->slot.value;
     return cvm_log_access(w,call,CVM_ACCESS_BLOCK_HASH,NULL,&key,hash);
 }
 
-static int span_valid(const Felt *data, size_t n)
-{
-    if (n && !data) return 0;
-    while (n--) if (!felt_valid(data+n)) return 0;
-    return 1;
-}
-
-int cvm_tx_valid(const CvmTxInfo *tx)
-{
-    size_t i;
-    if (tx->bound_count && !tx->bounds) return 0;
-    for (i = 0; i < tx->bound_count; ++i)
-        if (!felt_valid(&tx->bounds[i].resource) || !felt_valid(&tx->bounds[i].max_amount) ||
-            !felt_valid(&tx->bounds[i].max_price)) return 0;
-    return felt_valid(&tx->version) && felt_valid(&tx->account) &&
-        felt_valid(&tx->max_fee) && felt_valid(&tx->hash) && felt_valid(&tx->chain_id) &&
-        felt_valid(&tx->nonce) && felt_valid(&tx->tip) &&
-        felt_valid(&tx->nonce_da_mode) && felt_valid(&tx->fee_da_mode) &&
-        span_valid(tx->signature,tx->signature_count) &&
-        span_valid(tx->paymaster,tx->paymaster_count) &&
-        span_valid(tx->deployment,tx->deployment_count) &&
-        span_valid(tx->proof_facts,tx->proof_fact_count);
-}
-
-CvmError cvm_code_of(CvmWorker *w, const Felt *hash, const CvmCode **code)
+CvmError cvm_code_of(CvmWorker *w, const Felt *hash, const Target *call,
+                     const CvmCode **code)
 {
     KnownClass *k;
     size_t i;
@@ -220,19 +223,22 @@ CvmError cvm_code_of(CvmWorker *w, const Felt *hash, const CvmCode **code)
     k = w->classes+i;
     if (i == w->class_count) {
         if (i > w->limits.calls) return cvm_stop(w,CVM_WHY_LIMIT,CVM_LIMIT);
-        if (!w->host || !w->host->class_code) return cvm_stop(w,CVM_WHY_NO_CALLBACK,CVM_HINT);
+        if (!w->host || !w->host->class_code)
+            return cvm_blame(w,"host.class_code",CVM_WHY_NO_CALLBACK);
         memset(k,0,sizeof *k);
         k->hash = *hash;
         answer = w->host->class_code(w->host->context,hash,&k->code);
-        TRY(cvm_answer(w,answer,1));
+        TRY(cvm_answer(w,"host.class_code",answer,1));
         k->found = answer == CVM_HOST_OK;
-        if (k->found && (!k->code.image || k->code.image->engine != w->engine ||
-                         k->code.metering > CVM_BY_STEPS ||
-                         (k->code.tx && !cvm_tx_valid(k->code.tx))))
-            return cvm_stop(w,CVM_WHY_HOST_FAIL,CVM_HINT);
+        if (k->found && cvm_code_fault(&k->code,w->engine))
+            return cvm_blame(w,"host.class_code",CVM_WHY_HOST_FAIL);
         ++w->class_count;
     }
-    if (!k->found) return cvm_stop(w,CVM_WHY_NO_CLASS,CVM_HINT);
+    if (!k->found) {
+        if (w->status == CVM_RETURNED) w->failure.value = *hash;
+        return call ? cvm_refuse(w,call,CVM_WHY_NO_CLASS) :
+            cvm_stop(w,CVM_WHY_NO_CLASS,CVM_HINT);
+    }
     *code = &k->code;
     return CVM_OK;
 }

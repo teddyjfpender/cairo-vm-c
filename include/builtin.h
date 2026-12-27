@@ -3,6 +3,10 @@
 #include "cvm.h"
 #include "curve.h"
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 typedef enum {
     CVM_NONE, CVM_OUTPUT, CVM_RANGE128, CVM_RANGE96, CVM_BITWISE,
     CVM_PEDERSEN, CVM_POSEIDON, CVM_EC_OP, CVM_KECCAK, CVM_ARENA, CVM_ECDSA,
@@ -40,4 +44,7 @@ CvmError cvm_validate(const Cvm *v, long seg, CvmAddr *stop);
 /* Check a supplied finalized capacity, distinct from reserved storage.
  * Output has no padding. Other builtins may use a rounded capacity. */
 CvmError cvm_validate_final(const Cvm *v, long seg, size_t capacity, CvmAddr *stop);
+#ifdef __cplusplus
+}
+#endif
 #endif

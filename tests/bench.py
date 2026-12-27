@@ -94,9 +94,10 @@ def main():
     refuses("unexpected result", measure.agree, case, {"C": wrong, "Rust": wrong})
     refuses("lines", measure.agree, case, {"C": lines, "Rust": lines + ["end"]})
 
-    old = {"portable": {"a": 1000, "b": 1000}}
-    assert not count.compare(old, {"portable": {"a": 1020, "b": 500}})
-    assert count.compare(old, {"portable": {"a": 1021, "b": 1000}}) == [("portable", "a")]
+    old = {"portable": {"a": 100000, "b": 100000}}
+    assert not count.compare(old, {"portable": {"a": 100099, "b": 50000}})
+    assert count.compare(old, {"portable": {"a": 100101, "b": 100000}}) == [("portable", "a")]
+    assert not count.compare(old, {"portable": {"a": 101999, "b": 100000}}, count.OTHER_COMPILER)
     refuses("workloads changed", count.compare, old, {"portable": {"a": 1}})
 
     # The same two points that tests/syscalls.c sees a contract get.

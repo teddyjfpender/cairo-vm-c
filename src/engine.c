@@ -19,8 +19,7 @@ CvmError cvm_engine_create(CvmWord version, CvmWord flags, CvmEngine **out)
     CvmEngine *e;
     if (!out) return CVM_OPERAND;
     *out = NULL;
-    if (version >> 16 != CVM_ABI_VERSION >> 16 || version > CVM_ABI_VERSION ||
-        (flags & ~CVM_ENGINE_TABLES) ||
+    if (version != CVM_ABI_VERSION || (flags & ~CVM_ENGINE_TABLES) ||
         sizeof(size_t) != 8 || sizeof(int) != 4 || sizeof(CvmError) != 4 ||
         sizeof(CvmBuiltin) != 4 || sizeof(CvmHintKind) != 4 ||
         sizeof(CvmExprKind) != 4) return CVM_EXTENSION;
@@ -51,6 +50,11 @@ int cvm_same(const Felt *a, const Felt *b)
              (a->limb[2] ^ b->limb[2]) | (a->limb[3] ^ b->limb[3]));
 }
 
+int cvm_zero(const Felt *x)
+{
+    return !(x->limb[0] | x->limb[1] | x->limb[2] | x->limb[3]);
+}
+
 void cvm_text(Felt *out, const char *s)
 {
     int i;
@@ -69,41 +73,76 @@ static int rank(CvmBuiltin b)
     return (unsigned)b < sizeof ranks ? ranks[b] : 0;
 }
 
-static CvmError check_entry(const CvmEntry *entries, size_t i, size_t words)
+static CvmError refuse(CvmClassError *wrong, const char *what, size_t index,
+                       CvmWord pc, const char *reason, CvmError error)
+{
+    wrong->what = what;
+    wrong->index = index;
+    wrong->pc = pc;
+    wrong->reason = reason;
+    return error;
+}
+
+static CvmError check_entry(const CvmEntry *entries, size_t i, size_t words,
+                            CvmClassError *wrong)
 {
     const CvmEntry *e;
+    const char *reason;
+    CvmError error;
     size_t j;
     e = entries+i;
-    if (!felt_valid(&e->selector) || e->pc >= words || e->kind < CVM_EXTERNAL ||
-        e->kind > CVM_L1_HANDLER) return CVM_OPERAND;
-    if (e->count > CVM_ENTRY_BUILTINS) return CVM_LIMIT;
-    for (j = 0; j < i; ++j)
-        if (entries[j].kind == e->kind && cvm_same(&entries[j].selector,&e->selector))
-            return CVM_IDENTITY;
-    for (j = 0; j < e->count; ++j)
-        if (!rank(e->builtins[j]) || (j && rank(e->builtins[j]) <= rank(e->builtins[j-1])))
-            return CVM_BUILTIN;
-    return CVM_OK;
+    error = CVM_OPERAND;
+    if (e->pc >= words) reason = "it lies outside the code";
+    else if (!felt_valid(&e->selector)) reason = "its selector is not a felt";
+    else if (e->kind < CVM_EXTERNAL || e->kind > CVM_L1_HANDLER)
+        reason = "it is not external, constructor or l1_handler";
+    else if (e->count > CVM_ENTRY_BUILTINS) {
+        reason = "it has too many builtins";
+        error = CVM_LIMIT;
+    } else {
+        for (j = 0; j < i; ++j)
+            if (entries[j].kind == e->kind && cvm_same(&entries[j].selector,&e->selector))
+                return refuse(wrong,"entry",i,e->pc,
+                              "an earlier entry has its kind and selector",CVM_IDENTITY);
+        for (j = 0; j < e->count; ++j)
+            if (!rank(e->builtins[j]) ||
+                (j && rank(e->builtins[j]) <= rank(e->builtins[j-1])))
+                return refuse(wrong,"entry",i,e->pc,"its builtins are unknown to "
+                              "contracts or not in Starknet's order",CVM_BUILTIN);
+        return CVM_OK;
+    }
+    return refuse(wrong,"entry",i,e->pc,reason,error);
 }
 
 CvmError cvm_class_compile(const CvmEngine *e, const Felt *code, size_t words,
                            const CvmHint *hints, size_t hint_count,
-                           const CvmEntry *entries, size_t count, CvmClass **out)
+                           const CvmEntry *entries, size_t count,
+                           CvmClass **out, CvmClassError *wrong)
 {
+    CvmClassError unused;
     CvmClass *c;
     Felt *image;
+    const char *reason;
     size_t i;
+    if (!wrong) wrong = &unused;
+    memset(wrong,0,sizeof *wrong);
+    wrong->reason = "a required argument is missing";
     if (!out) return CVM_OPERAND;
     *out = NULL;
     if (!e || !words || !code || !entries || !count || (hint_count && !hints))
         return CVM_OPERAND;
+    wrong->reason = "the class is too large, or there is no memory for it";
     if (words > 0x7ffffffeUL || count > (size_t)-1/sizeof *entries ||
         hint_count > (size_t)-1/sizeof *hints) return CVM_LIMIT;
-    for (i = 0; i < count; ++i) TRY(check_entry(entries,i,words));
-    for (i = 0; i < words; ++i) if (!felt_valid(code+i)) return CVM_OPERAND;
-    for (i = 0; i < hint_count; ++i)
-        if (hints[i].kind == CVM_UNKNOWN || (unsigned)hints[i].kind >= CVM_HINT_COUNT ||
-            hints[i].pc >= words || (i && hints[i].pc < hints[i-1].pc)) return CVM_HINT;
+    for (i = 0; i < count; ++i) TRY(check_entry(entries,i,words,wrong));
+    for (i = 0; i < words; ++i)
+        if (!felt_valid(code+i))
+            return refuse(wrong,"code",i,i,"the word is not a felt",CVM_OPERAND);
+    reason = cvm_hints_refused(hints,hint_count,words,&i);
+    if (reason) {
+        wrong->name = cvm_hint_name(hints[i].kind);
+        return refuse(wrong,"hint",i,hints[i].pc,reason,CVM_HINT);
+    }
     c = calloc(1,sizeof *c);
     if (!c) return CVM_LIMIT;
     c->engine = e;
@@ -121,6 +160,7 @@ CvmError cvm_class_compile(const CvmEngine *e, const Felt *code, size_t words,
         return CVM_LIMIT;
     }
     memcpy(c->entries,entries,count*sizeof *entries);
+    wrong->reason = NULL;
     *out = c;
     return CVM_OK;
 }
@@ -231,7 +271,7 @@ CvmError cvm_worker_create(const CvmEngine *e, const CvmLimits *limits, CvmWorke
         !choose(&l->bytes,(size_t)1 << 32,1,(size_t)-1) ||
         !choose(&l->steps,(size_t)1 << 24,1,many) || !choose(&l->calls,1024,1,many) ||
         !choose(&l->words,(size_t)1 << 20,1,many) || !choose(&l->accesses,16384,1,many) ||
-        !choose(&l->events,1024,1,many) || !choose(&l->messages,1024,1,many) ||
+        !choose(&l->events,4096,1,many) || !choose(&l->messages,1024,1,many) ||
         !choose(&l->points,4096,1,many) ||
         !choose(&l->segments,128,CVM_CONTRACT_BUILTINS+8,1UL << 20) ||
         !choose(&l->stack,65536,64,many) || !choose(&l->cells,8192,64,many) ||
@@ -323,34 +363,48 @@ const char *cvm_status_text(CvmStatus status)
     return (unsigned)status < sizeof text/sizeof *text ? text[status] : "Unknown status.";
 }
 
+static const char *const reasons[] = {
+    "Nothing stopped the call.",
+    "A Cairo instruction failed. failure.error says how and failure.pc where.",
+    "The steps-metered calls used up request.steps.",
+    "The calls are nested deeper than rules.max_depth.",
+    "A contract made a syscall with malformed arguments.",
+    "An event is too large, or there are too many events.",
+    "A contract called an address where nothing is deployed.",
+    "The class is not declared.",
+    "Deploy would use an address that already has a contract.",
+    "The constructor failed, or there is none to take the arguments.",
+    "A contract made a syscall that is forbidden during validation.",
+    "The call needs more than the CvmLimits of this worker, or memory ran out. Raise "
+        "the limits or use your other VM.",
+    "The contract needs a callback that you left NULL. Provide it or use your other VM.",
+    "Your callback answered CVM_HOST_CANNOT. Use your other VM.",
+    "The rules have no price for this syscall, or it is unknown. Update the rules or the "
+        "library, or use your other VM.",
+    "The library cannot serve a hint or builtin of this class. Use your other VM.",
+    "The contract needs a random point. Fill request.seed with fresh random bytes.",
+    "The program did not return the way compiled contracts do. Use your other VM.",
+    "The class needs a builtin price that rules.builtins does not have. Take the rules of "
+        "a newer protocol version, or use your other VM.",
+    "The contract asks about its block. Fill request.block and its number, or use your "
+        "other VM.",
+    "The contract asks about its transaction. Fill request.tx or use your other VM.",
+    "request.gas is zero. If you forgot it, fill it in. If the transaction really has no "
+        "gas left, use your other VM.",
+    "request.steps is zero, but a class that is metered by steps was called. Fill it in, "
+        "or use your other VM.",
+    "request.selector is zero. If you forgot it, fill it in. If the transaction really "
+        "names this entry point, use your other VM.",
+    "A callback returned CVM_HOST_FAIL or an unknown code, or it wrote no answer or one "
+        "out of range. failure.field has its name.",
+    "A field of the request is missing or wrong. failure.field has its name.",
+    "A field of the rules is missing or out of range. failure.field has its name and "
+        "failure.syscall whose price it is. Start from examples/starknet_0_14_4.h.",
+    "The worker is already running a call. Use another worker inside a callback."
+};
+ENSURE(every_reason_has_a_text,sizeof reasons/sizeof *reasons == CVM_WHY_BUSY+1);
+
 const char *cvm_reason_text(CvmReason reason)
 {
-    static const char *const text[] = {
-        "Nothing stopped the call.",
-        "A Cairo instruction failed. failure.error says how and failure.pc where.",
-        "The steps-metered calls used up request.steps.",
-        "The calls are nested deeper than rules.max_depth.",
-        "A contract made a syscall with malformed arguments.",
-        "An event is too large, or there are too many events.",
-        "A contract called an address where nothing is deployed.",
-        "The class is not declared.",
-        "Deploy would use an address that already has a contract.",
-        "The constructor failed, or there is none to take the arguments.",
-        "A contract made a syscall that is forbidden during validation.",
-        "The call needs more than the CvmLimits of this worker, or memory ran out. Raise "
-            "the limits or use your other VM.",
-        "The contract needs a callback that you left NULL. Provide it or use your other VM.",
-        "Your callback answered CVM_HOST_CANNOT. Use your other VM.",
-        "The rules have no price for this syscall, or it is unknown. Update the rules or the "
-            "library, or use your other VM.",
-        "The library cannot serve a hint or builtin of this class. Use your other VM.",
-        "The contract needs a random point. Fill request.seed with fresh random bytes.",
-        "The program did not return the way compiled contracts do. Use your other VM.",
-        "A callback returned CVM_HOST_FAIL, an unknown code, or an answer out of range.",
-        "A field of the request is missing, malformed or unknown to this version.",
-        "The rules are missing or have a value out of range. Start from "
-            "examples/starknet_0_14_4.h.",
-        "The worker is already running a call. Use another worker inside a callback."
-    };
-    return (unsigned)reason < sizeof text/sizeof *text ? text[reason] : "Unknown reason.";
+    return (unsigned)reason < sizeof reasons/sizeof *reasons ? reasons[reason] : "Unknown reason.";
 }

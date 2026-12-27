@@ -23,6 +23,8 @@ def build(root, cc, host, drivers):
             args.append("-DHOST_DIGESTS")
         if driver == "sha_calls":
             args.append("tests/contract.c")
+            if (root / "tests/shown.c").is_file():
+                args.append("tests/shown.c")
         subprocess.run([*args, "build/libcvm.a", "-o", "build/" + driver], cwd=root, check=True)
 
 

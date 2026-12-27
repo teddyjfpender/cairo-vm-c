@@ -43,6 +43,7 @@ jobs:
           - { target: check-source-copy, tools: lean verifast cbmc }
           - { target: check-source-calls, tools: verifast cbmc }
           - { target: check-source-dict, tools: verifast cbmc }
+          - { target: check-source-given, tools: cbmc }
           - { target: check-source-hints, tools: lean cbmc }
           - { target: check-source-memory, tools: cbmc }
           - { target: check-source-product, tools: cbmc z3 }
@@ -53,6 +54,8 @@ jobs:
       # The SHA-256 of every archive is in formal/toolchain.py.
       - run: make proof-tools TOOLS="${{ matrix.tools }}"
       - name: make ${{ matrix.target }}
+        env:
+          SOURCE_JOBS: 3
         run: |
           export PATH="$JAVA_HOME_21_X64/bin:$PATH"
           /usr/bin/time -o used.txt -f '%E, largest process %M KB' make ${{ matrix.target }}

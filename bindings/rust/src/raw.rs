@@ -1,7 +1,9 @@
 //! include/engine.h, name for name. That header explains every item.
 //!
 //! Enums are plain integers here, so that an unexpected value from C is never
-//! an invalid Rust value. Start every struct from `Default`, which is all zero.
+//! an invalid Rust value. Only structs that may be all zero have a `Default`.
+//! The others are what you have to say about a call: write every field, and the
+//! compiler finds the one that you forgot.
 #![allow(non_camel_case_types)]
 use std::ffi::{c_char, c_int, c_long, c_void};
 
@@ -25,19 +27,41 @@ macro_rules! structs {
             #[repr(C)]
             #[derive(Clone, Copy)]
             pub struct $name { $(pub $field: $ty,)* }
-            impl Default for $name {
-                fn default() -> Self {
-                    // SAFETY: integers, raw pointers, optional functions and
-                    // arrays of them. All zero is a valid value of each.
-                    unsafe { std::mem::zeroed() }
-                }
-            }
         )*
         pub const LAYOUTS: &[Layout] = &[$((
             stringify!($name),
             size_of::<$name>(),
             &[$((stringify!($field), std::mem::offset_of!($name, $field)),)*],
         ),)*];
+    };
+}
+
+macro_rules! may_be_zero {
+    ($($name:ident,)*) => {
+        $(impl Default for $name {
+            fn default() -> Self {
+                // SAFETY: integers, raw pointers, optional functions and
+                // arrays of them. All zero is a valid value of each.
+                unsafe { std::mem::zeroed() }
+            }
+        })*
+    };
+}
+
+/// Does not compile if one of these structs has a `Default`: two impls would fit
+/// the last line then. With one, `..Default::default()` could hide a field that
+/// the caller forgot.
+macro_rules! must_be_filled {
+    ($($name:ident,)*) => {
+        $(const _: fn() = || {
+            struct HasDefault;
+            trait Fits<T> {
+                fn check() {}
+            }
+            impl<T> Fits<()> for T {}
+            impl<T: Default> Fits<HasDefault> for T {}
+            <$name as Fits<_>>::check()
+        };)*
     };
 }
 
@@ -48,6 +72,10 @@ macro_rules! constants {
         pub const CONSTANTS: &[(&str, u64)] = &[$((stringify!($name), $name as u64),)*];
     };
 }
+
+// One constant for each kind of hint and `HINT_KINDS`, all of them with their
+// names. build.rs reads them from include/hint.def.
+include!(concat!(env!("OUT_DIR"), "/hint_kinds.rs"));
 
 pub type CvmError = c_int;
 pub type CvmBuiltin = c_int;
@@ -86,6 +114,20 @@ structs! {
         args: [CvmExpr; 6],
         out: [CvmRef; 6],
     }
+    pub struct CvmHintInfo {
+        name: *const c_char,
+        inputs: *const c_char,
+        outputs: *const c_char,
+        kind: CvmHintKind,
+        refused: *const c_char,
+    }
+    pub struct CvmClassError {
+        what: *const c_char,
+        index: usize,
+        pc: u64,
+        name: *const c_char,
+        reason: *const c_char,
+    }
     pub struct CvmEntry {
         selector: Felt,
         kind: u64,
@@ -97,14 +139,36 @@ structs! {
         base: u64,
         item: u64,
     }
+    /// The prices that compiled code reads itself. Each has a field, so
+    /// ```
+    /// # use cairo_vm_c::raw::CvmBuiltinPrices;
+    /// let (pedersen, bitwise, ec_op, poseidon) = (4050, 583, 4085, 491);
+    /// let (add_mod, mul_mod, blake) = (230, 604, 3334);
+    /// CvmBuiltinPrices { pedersen, bitwise, ec_op, poseidon, add_mod, mul_mod, blake };
+    /// ```
+    /// compiles, and the same without the price of Blake does not:
+    /// ```compile_fail,E0063
+    /// # use cairo_vm_c::raw::CvmBuiltinPrices;
+    /// let (pedersen, bitwise, ec_op, poseidon) = (4050, 583, 4085, 491);
+    /// let (add_mod, mul_mod, blake) = (230, 604, 3334);
+    /// CvmBuiltinPrices { pedersen, bitwise, ec_op, poseidon, add_mod, mul_mod };
+    /// ```
+    pub struct CvmBuiltinPrices {
+        pedersen: u64,
+        bitwise: u64,
+        ec_op: u64,
+        poseidon: u64,
+        add_mod: u64,
+        mul_mod: u64,
+        blake: u64,
+    }
     pub struct CvmRules {
         syscalls: *const CvmPrice,
         syscall_count: usize,
         syscall_prepaid: u64,
         entry: u64,
         steps_call_gas: u64,
-        builtins: *const u64,
-        builtin_count: usize,
+        builtins: CvmBuiltinPrices,
         max_depth: u64,
         max_event_keys: u64,
         max_event_data: u64,
@@ -112,7 +176,9 @@ structs! {
         block_hash_lag: u64,
         validate_block_unit: u64,
         validate_time_unit: u64,
-        flags: u64,
+        call_execute: u64,
+        validate_deploy: u64,
+        any_l1_address: u64,
     }
     pub struct CvmBlockInfo {
         number: u64,
@@ -148,7 +214,7 @@ structs! {
     pub struct CvmCode {
         image: *const CvmClass,
         metering: u64,
-        tx: *const CvmTxInfo,
+        shown: u64,
     }
     pub struct CvmDeploy {
         deployer: Felt,
@@ -255,6 +321,7 @@ structs! {
         host: *const CvmCallbacks,
         code: CvmCode,
         class_hash: Felt,
+        mode: u64,
         kind: u64,
         selector: Felt,
         caller: Felt,
@@ -322,13 +389,23 @@ structs! {
         status: CvmStatus,
         undone: c_int,
         pc: u64,
+        frames: *const u64,
+        frame_count: usize,
         result: *const Felt,
         result_count: usize,
         own: CvmResources,
     }
+    pub struct CvmRefused {
+        kind: u64,
+        via: u64,
+        contract: Felt,
+        class_hash: Felt,
+        selector: Felt,
+    }
     pub struct CvmFailure {
         reason: CvmReason,
         error: CvmError,
+        field: *const c_char,
         call: usize,
         depth: u64,
         pc: u64,
@@ -337,6 +414,9 @@ structs! {
         syscall: Felt,
         gas_left: u64,
         steps: u64,
+        refused: CvmRefused,
+        cell: u64,
+        value: Felt,
     }
     pub struct CvmReceipt {
         status: CvmStatus,
@@ -376,18 +456,37 @@ structs! {
     }
 }
 
+may_be_zero! {
+    // Plain values, and hints.
+    Felt, CvmAddr, CvmRegs, CvmU256, CvmSecpPoint, CvmRef, CvmExpr, CvmHint,
+    // Zero is the default or "none" for every field.
+    CvmLimits, CvmCallbacks,
+    // Filled by the library.
+    CvmClassError, CvmUsage, CvmResources, CvmRefused, CvmFailure, CvmReceipt,
+}
+
+must_be_filled! {
+    CvmEntry, CvmPrice, CvmBuiltinPrices, CvmRules, CvmBlockInfo, CvmBound, CvmTxInfo, CvmCode,
+    CvmRequest,
+}
+
 constants! {
     CVM_ABI_VERSION: u64 = 0x20000,
     CVM_ENTRY_BUILTINS: usize = 12,
     CVM_ENGINE_TABLES: u64 = 1,
-    CVM_NO_DIRECT_EXECUTE: u64 = 1,
-    CVM_NO_VALIDATE_DEPLOY: u64 = 2,
-    CVM_L1_ADDRESS_ANY_FELT: u64 = 4,
-    CVM_VALIDATE: u64 = 1,
-    CVM_COUNT_HOLES: u64 = 2,
+    CVM_NO_PRICE: u64 = u64::MAX,
+    CVM_FREE: u64 = u64::MAX - 1,
+    CVM_ALLOWED: u64 = 1,
+    CVM_FORBIDDEN: u64 = 2,
+    CVM_EXECUTE: u64 = 1,
+    CVM_VALIDATE: u64 = 2,
+    CVM_COUNT_HOLES: u64 = 1,
+    CVM_NOT_COUNTED: u64 = u64::MAX,
     CVM_WORKER_TRACE: u64 = 1,
     CVM_WORKER_CHECKED: u64 = 2,
     CVM_NO_CALL: usize = usize::MAX,
+    CVM_FRAMES: usize = 20,
+    CVM_NO_HINT: CvmHintKind = 9,
     CVM_EMPTY: c_int = 0,
     CVM_FELT: c_int = 1,
     CVM_PTR: c_int = 2,
@@ -424,37 +523,6 @@ constants! {
     CVM_MUL_IMM: CvmExprKind = 4,
     CVM_ADD_REF: CvmExprKind = 5,
     CVM_MUL_REF: CvmExprKind = 6,
-    CVM_ALLOC: CvmHintKind = 0,
-    CVM_LT: CvmHintKind = 1,
-    CVM_LE: CvmHintKind = 2,
-    CVM_SPLIT: CvmHintKind = 3,
-    CVM_DIVMOD: CvmHintKind = 4,
-    CVM_WIDE: CvmHintKind = 5,
-    CVM_DIV256: CvmHintKind = 6,
-    CVM_DIV512: CvmHintKind = 7,
-    CVM_SYSCALL: CvmHintKind = 8,
-    CVM_UNKNOWN: CvmHintKind = 9,
-    CVM_SQRT: CvmHintKind = 10,
-    CVM_SQRT256: CvmHintKind = 11,
-    CVM_LE_ADDR: CvmHintKind = 12,
-    CVM_FIELD_SQRT: CvmHintKind = 13,
-    CVM_ARCS: CvmHintKind = 14,
-    CVM_ARC_FIRST: CvmHintKind = 15,
-    CVM_ARC_SECOND: CvmHintKind = 16,
-    CVM_ALLOC_CONST: CvmHintKind = 17,
-    CVM_DICT_ALLOC: CvmHintKind = 18,
-    CVM_DICT_INIT: CvmHintKind = 19,
-    CVM_DICT_UPDATE: CvmHintKind = 20,
-    CVM_DICT_INDEX: CvmHintKind = 21,
-    CVM_DICT_SQUASH: CvmHintKind = 22,
-    CVM_DICT_ACCESS: CvmHintKind = 23,
-    CVM_DICT_SKIP: CvmHintKind = 24,
-    CVM_DICT_DELTA: CvmHintKind = 25,
-    CVM_DICT_CONTINUE: CvmHintKind = 26,
-    CVM_DICT_NEXT: CvmHintKind = 27,
-    CVM_U256_INV: CvmHintKind = 28,
-    CVM_CIRCUIT: CvmHintKind = 29,
-    CVM_POINT: CvmHintKind = 30,
     CVM_EXTERNAL: u64 = 1,
     CVM_CONSTRUCTOR: u64 = 2,
     CVM_L1_HANDLER: u64 = 3,
@@ -488,8 +556,10 @@ constants! {
     CVM_HOST_NONE: c_int = 1,
     CVM_HOST_CANNOT: c_int = 2,
     CVM_HOST_FAIL: c_int = 3,
-    CVM_BY_GAS: u64 = 0,
-    CVM_BY_STEPS: u64 = 1,
+    CVM_BY_GAS: u64 = 1,
+    CVM_BY_STEPS: u64 = 2,
+    CVM_SHOW_VERSION_1: u64 = 1,
+    CVM_SHOW_TWO_BOUNDS: u64 = 2,
     CVM_SECP256K1: c_int = 0,
     CVM_SECP256R1: c_int = 1,
     CVM_SECP_NEW: c_int = 0,
@@ -520,10 +590,16 @@ constants! {
     CVM_WHY_HINT: CvmReason = 15,
     CVM_WHY_SEED: CvmReason = 16,
     CVM_WHY_RETURN: CvmReason = 17,
-    CVM_WHY_HOST_FAIL: CvmReason = 18,
-    CVM_WHY_REQUEST: CvmReason = 19,
-    CVM_WHY_RULES: CvmReason = 20,
-    CVM_WHY_BUSY: CvmReason = 21,
+    CVM_WHY_PRICE: CvmReason = 18,
+    CVM_WHY_NO_BLOCK: CvmReason = 19,
+    CVM_WHY_NO_TX: CvmReason = 20,
+    CVM_WHY_NO_GAS: CvmReason = 21,
+    CVM_WHY_NO_STEPS: CvmReason = 22,
+    CVM_WHY_NO_SELECTOR: CvmReason = 23,
+    CVM_WHY_HOST_FAIL: CvmReason = 24,
+    CVM_WHY_REQUEST: CvmReason = 25,
+    CVM_WHY_RULES: CvmReason = 26,
+    CVM_WHY_BUSY: CvmReason = 27,
     CVM_ACCESS_READ: u64 = 0,
     CVM_ACCESS_WRITE: u64 = 1,
     CVM_ACCESS_CLASS_HASH: u64 = 2,
@@ -559,7 +635,10 @@ unsafe extern "C" {
         entries: *const CvmEntry,
         count: usize,
         out: *mut *mut CvmClass,
+        wrong: *mut CvmClassError,
     ) -> CvmError;
+    pub fn cvm_hint_info(i: usize) -> *const CvmHintInfo;
+    pub fn cvm_hint_refused(hint: *const CvmHint) -> *const c_char;
     pub fn cvm_class_destroy(image: *mut CvmClass);
     pub fn cvm_deploy_address(
         context: *mut c_void,

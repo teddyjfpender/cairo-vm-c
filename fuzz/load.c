@@ -54,6 +54,8 @@ static CvmRef reference(Input *in)
     return r;
 }
 
+/* Any kind with any operands. Most hints then get the plainest operands, as
+ * otherwise nearly every class would be refused. */
 static CvmHint any_hint(Input *in, size_t words)
 {
     CvmHint h;
@@ -61,14 +63,40 @@ static CvmHint any_hint(Input *in, size_t words)
     memset(&h,0,sizeof h);
     h.pc = byte(in) & 15 ? byte(in)%words : extent(in);
     h.kind = (CvmHintKind)choice(in,CVM_HINT_COUNT);
-    for (i = 0; i < 6; ++i) {
+    if (byte(in) > 250) h.kind = (CvmHintKind)(CVM_NO_CHEATCODE+below(in,40));
+    for (i = 0; i < CVM_HINT_OPERANDS; ++i) {
         h.args[i].kind = (CvmExprKind)choice(in,CVM_MUL_REF+1);
         h.args[i].a = reference(in);
         h.args[i].b = reference(in);
         if (byte(in) & 1) h.args[i].imm = raw(in);
         h.out[i] = reference(in);
     }
+    if (!cvm_hint_refused(&h) || !(byte(in) & 15)) return h;
+    for (i = 0; i < CVM_HINT_OPERANDS; ++i) {
+        h.args[i].kind = CVM_DEREF;
+        h.args[i].a.fp = h.args[i].a.fp & 1;
+        h.args[i].a.offset = (int)below(in,48)-24;
+        h.out[i].fp = h.out[i].fp & 1;
+        h.out[i].offset = (int)below(in,48)-24;
+    }
     return h;
+}
+
+/* A refusal names the thing that is wrong, and it is wrong. */
+static void refusal(const CvmClassError *wrong, size_t words, const CvmHint *hints,
+                    size_t count, size_t entries)
+{
+    const char *why;
+    PROMISE(wrong->reason && *wrong->reason,"a refused class has a reason");
+    if (!wrong->what) return;
+    if (!strcmp(wrong->what,"code")) PROMISE(wrong->index < words,"a word of the code");
+    else if (!strcmp(wrong->what,"entry")) PROMISE(wrong->index < entries,"an entry");
+    else {
+        PROMISE(!strcmp(wrong->what,"hint") && wrong->index < count &&
+                wrong->pc == hints[wrong->index].pc,"a hint and its place");
+        why = cvm_hint_refused(hints+wrong->index);
+        PROMISE(!why || !strcmp(why,wrong->reason),"one reason for a hint");
+    }
 }
 
 /* Whatever the input says, often nothing that a host may answer. */
@@ -95,7 +123,7 @@ static CvmRules any_rules(Input *in, CvmPrice *prices)
     if (byte(in) & 7) return r;
     x = byte(in) & 1 ? below(in,64) : bytes(in,8);
     i = below(in,CVM_SYS_COUNT);
-    switch (below(in,12)) {
+    switch (below(in,14)) {
     case 0: prices[i].base = x; break;
     case 1: prices[i].item = x; break;
     case 2: r.syscalls = NULL; break;
@@ -103,11 +131,13 @@ static CvmRules any_rules(Input *in, CvmPrice *prices)
     case 4: r.syscall_prepaid = x; break;
     case 5: r.entry = x; break;
     case 6: r.steps_call_gas = x; break;
-    case 7: r.builtins = NULL; break;
-    case 8: r.builtin_count = x < 8 ? x : (size_t)-1; break; /* 8 to 16 would need more prices */
+    case 7: r.builtins.pedersen = x; break;
+    case 8: r.builtins.blake = x; break;
     case 9: r.max_depth = x; break;
     case 10: r.max_events = r.max_event_keys = x; break;
-    default: r.flags = x;
+    case 11: r.call_execute = x; break;
+    case 12: r.validate_deploy = x; break;
+    default: r.any_l1_address = x;
     }
     return r;
 }
@@ -129,17 +159,18 @@ static void class_from_bytes(Input *in)
     CvmLimits l;
     CvmRequest q;
     CvmReceipt first, next;
+    CvmClassError wrong;
     CvmClass *image;
     CvmWorker *w;
     CvmError e[2];
     CvmStatus status[2];
-    size_t i, j, words, count;
+    size_t i, j, words, count, entries;
     if (!engine) PROMISE(!cvm_engine_create(CVM_ABI_VERSION,0,&engine),"an engine is created");
     words = 1+below(in,WORDS);
     count = below(in,9);
     memset(entry,0,sizeof entry);
     for (i = 0; i < 2; ++i) {
-        entry[i].selector = byte(in) & 7 ? small(i) : raw(in);
+        entry[i].selector = byte(in) & 7 ? small(1+i) : raw(in);
         entry[i].kind = byte(in) & 7 ? 1 : (CvmWord)choice(in,5);
         entry[i].pc = byte(in) & 7 ? byte(in)%words : extent(in);
         entry[i].count = byte(in) & 7 ? below(in,4) : extent(in);
@@ -151,11 +182,16 @@ static void class_from_bytes(Input *in)
         hints[i] = any_hint(in,words);
         if (i && hints[i].pc < hints[i-1].pc && byte(in) & 15) hints[i].pc = hints[i-1].pc;
     }
-    if (cvm_class_compile(engine,code,words,hints,count,entry,1+below(in,2),&image)) {
+    entries = 1+below(in,2);
+    if (cvm_class_compile(engine,code,words,hints,count,entry,entries,&image,&wrong)) {
         PROMISE(!image,"a refused class leaves no handle");
+        refusal(&wrong,words,hints,count,entries);
         return;
     }
+    for (i = 0; i < count; ++i)
+        PROMISE(!cvm_hint_refused(hints+i),"an accepted class has only hints that run");
     memset(&l,0,sizeof l);
+    l.bytes = limit(in,1UL << 26);
     l.segments = limit(in,24);
     l.stack = limit(in,512);
     l.cells = limit(in,64);
@@ -182,7 +218,8 @@ static void class_from_bytes(Input *in)
     q.rules = byte(in) & 31 ? &rules : NULL;
     q.host = byte(in) & 7 ? &host : NULL;
     q.code.image = image;
-    q.code.metering = byte(in) & 7 ? below(in,2) : bytes(in,1);
+    q.code.metering = byte(in) & 7 ? 1+below(in,2) : bytes(in,1);
+    q.mode = byte(in) & 7 ? 1+below(in,2) : bytes(in,8);
     q.kind = entry[0].kind;
     q.selector = entry[0].selector;
     q.contract = byte(in) & 7 ? small(5) : raw(in);
@@ -205,6 +242,9 @@ static void class_from_bytes(Input *in)
                 program_count(next.total.steps,next.failure.error);
             } else PROMISE(first.total.steps == next.total.steps && first.gas_left == next.gas_left &&
                          first.failure.reason == next.failure.reason &&
+                         first.failure.error == next.failure.error &&
+                         first.failure.pc == next.failure.pc &&
+                         first.result_count == next.result_count &&
                          first.access_count == next.access_count,
                          "checked and fast worker give one receipt");
         } else PROMISE(!w,"a refused worker leaves no handle");

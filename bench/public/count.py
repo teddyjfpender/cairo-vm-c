@@ -1,12 +1,15 @@
 #!/usr/bin/env python3
 """Count the instructions of the C VM and compare them with baseline.json.
 
-    make check-speed            fail when a call needs over 2% more
+    make check-speed            fail when a row needs over 0.1% more
     make check-speed UPDATE=1   store today's counts
 
-Cachegrind counts every instruction of the process. Two runs that differ only
-in their number of calls give the cost of one call, without start-up. The
-count depends on the compiler, so baseline.json names the one it was made with.
+The rows are the calls of the public benchmark and the small programs of
+loops.c, which show a change in the main loop or in the hint handlers that a
+whole call would hide. Cachegrind counts every instruction of the process. Two
+runs that differ only in their number of repetitions give the cost of one,
+without start-up. The counts repeat to a few instructions, on any machine, but
+depend on the compiler: baseline.json names the one it was made with.
 """
 import argparse
 import json
@@ -18,27 +21,32 @@ import sys
 
 import cases
 
-MARGIN = 0.02
+MARGIN = 0.001
+OTHER_COMPILER = 0.02
+LOOPS = ("recurrence", "arithmetic", "hinted", "syscall", "dictionary")
 HERE = Path(__file__).resolve().parent
 OUT = cases.ROOT / "build/bench"
 
 
-def count(command, name, calls=2, how="time"):
-    """Instructions in one call of the named case."""
+def count(command, commands=None, repeats=2):
+    """Instructions of one repetition. The number of them ends the command line,
+    or the one line of input in `commands`."""
     totals = []
-    for n in (calls, 2*calls):
+    for n in (repeats, 2*repeats):
+        line = f"{commands} {n}\n" if commands else None
         run = subprocess.run(
             ["valgrind", "--tool=cachegrind", "--cache-sim=no", "--cachegrind-out-file=/dev/null",
-             *map(str, command)], input=f"{how} {name} {n}\n", text=True, capture_output=True)
+             *map(str, command), *([] if commands else [str(n)])],
+            input=line, text=True, capture_output=True)
         found = re.search(r"I\s+refs:\s+([\d,]+)", run.stderr)
         if run.returncode or not found:
             raise SystemExit(f"valgrind could not run {command[0]}:\n{run.stderr[-2000:]}")
         totals.append(int(found[1].replace(",", "")))
-    return round((totals[1] - totals[0]) / calls)
+    return round((totals[1] - totals[0]) / repeats)
 
 
 def compare(old, new, margin=MARGIN):
-    """The calls that need more instructions than the baseline allows."""
+    """The rows that need more instructions than the baseline allows."""
     if {k: set(v) for k, v in old.items()} != {k: set(v) for k, v in new.items()}:
         raise SystemExit("the workloads changed: run make check-speed UPDATE=1")
     return [(build, name) for build in new for name in new[build]
@@ -56,9 +64,11 @@ def main():
     new = {}
     for build in ("portable", "tuned"):
         program = [OUT / build / "c", OUT / "class.txt", OUT / "cases.txt"]
-        new[build] = {x.name: count(program, x.name) for x in rows}
+        new[build] = {x.name: count(program, f"time {x.name}") for x in rows}
         # Classes that Starknet meters in steps always pay for this.
-        new[build]["arithmetic, counting holes"] = count(program, "arithmetic", how="holes")
+        new[build]["arithmetic, counting holes"] = count(program, "holes arithmetic")
+        for name in LOOPS:
+            new[build][f"loop: {name}"] = count([OUT / build / "loops", name])
     path = HERE / "baseline.json"
     if args.update:
         path.write_text(json.dumps(dict(compiler=args.compiler, instructions=new), indent=2) + "\n")
@@ -66,16 +76,18 @@ def main():
         return
     stored = json.loads(path.read_text())
     old = stored["instructions"]
-    slower = compare(old, new)
+    margin = MARGIN if stored["compiler"] == args.compiler else OTHER_COMPILER
+    slower = compare(old, new, margin)
     print(f"{'build':9} {'call':26} {'baseline':>12} {'now':>12} {'change':>8}")
     for build in new:
         for name, n in new[build].items():
             mark = "  SLOWER" if (build, name) in slower else ""
             print(f"{build:9} {name:26} {old[build][name]:12,} {n:12,} {n/old[build][name]-1:+8.2%}{mark}")
-    if stored["compiler"] != args.compiler:
-        print(f"The baseline was made with {stored['compiler']}, this run with {args.compiler}.")
+    if margin != MARGIN:
+        print(f"The baseline was made with {stored['compiler']}, this run with {args.compiler}.\n"
+              f"So {margin:.0%} more is let pass. Store the new counts soon.")
     if slower:
-        sys.exit(f"{len(slower)} calls need over {MARGIN:.0%} more instructions. Repair that, or say in the\n"
+        sys.exit(f"{len(slower)} rows need over {margin:.1%} more instructions. Repair that, or say in the\n"
                  "commit why it is worth it and store the new counts: make check-speed UPDATE=1")
 
 

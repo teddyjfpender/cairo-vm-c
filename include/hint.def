@@ -1,0 +1,108 @@
+/* Every hint of every published Cairo 1 compiler, one row each. Everything
+ * else that lists hints comes from here: the enum and the argument names in
+ * hints.h, the dispatch in src/hints.c, tools/casm.py and the Rust crate.
+ * docs/hints.md says how to add a row.
+ *
+ *   CVM_ROW(number, kind, name in Cairo, inputs, outputs)    the library runs it
+ *   CVM_REFUSE(number, kind, name in Cairo, reason)           no contract has it
+ *
+ * Callers have compiled the numbers in. Never change or reuse one. A new row
+ * takes the next number and stands behind the last CVM_ROW.
+ *
+ * Inputs are the ResOperand fields of the compiler's enum and outputs its
+ * CellRef fields, in the order of CvmHint.args and CvmHint.out:
+ *
+ *   FELT     a felt
+ *   CELL     a felt or a pointer
+ *   POINTER  a pointer in a cell, or that plus a constant
+ *   IGNORED  never read
+ *
+ * Integer limbs are least significant first and base 2^128, except sqrt0 and
+ * sqrt1 of Uint256SquareRoot, which are base 2^64. */
+CVM_ROW(0, CVM_ALLOC, AllocSegment, IN0, OUT1(dst))
+CVM_ROW(1, CVM_LT, TestLessThan, IN2(FELT(lhs), FELT(rhs)), OUT1(dst))
+CVM_ROW(2, CVM_LE, TestLessThanOrEqual, IN2(CELL(lhs), CELL(rhs)), OUT1(dst))
+CVM_ROW(3, CVM_SPLIT, LinearSplit, IN3(FELT(value), FELT(scalar), FELT(max_x)), OUT2(x, y))
+CVM_ROW(4, CVM_DIVMOD, DivMod, IN2(FELT(lhs), FELT(rhs)), OUT2(quotient, remainder))
+CVM_ROW(5, CVM_WIDE, WideMul128, IN2(FELT(lhs), FELT(rhs)), OUT2(low, high))
+CVM_ROW(6, CVM_DIV256, Uint256DivMod,
+     IN4(FELT(dividend0), FELT(dividend1), FELT(divisor0), FELT(divisor1)),
+     OUT4(quotient0, quotient1, remainder0, remainder1))
+CVM_ROW(7, CVM_DIV512, Uint512DivModByUint256,
+     IN6(FELT(dividend0), FELT(dividend1), FELT(dividend2), FELT(dividend3),
+         FELT(divisor0), FELT(divisor1)),
+     OUT6(quotient0, quotient1, quotient2, quotient3, remainder0, remainder1))
+CVM_ROW(8, CVM_SYSCALL, SystemCall, IN1(POINTER(system)), OUT0)
+CVM_RESERVE(9)
+CVM_ROW(10, CVM_SQRT, SquareRoot, IN1(FELT(value)), OUT1(dst))
+CVM_ROW(11, CVM_SQRT256, Uint256SquareRoot, IN2(FELT(value_low), FELT(value_high)),
+     OUT5(sqrt0, sqrt1, remainder_low, remainder_high, sqrt_mul_2_minus_remainder_ge_u128))
+CVM_ROW(12, CVM_LE_ADDR, TestLessThanOrEqualAddress, IN2(CELL(lhs), CELL(rhs)), OUT1(dst))
+CVM_ROW(13, CVM_FIELD_SQRT, FieldSqrt, IN1(FELT(val)), OUT1(sqrt))
+CVM_ROW(14, CVM_ARCS, AssertLeFindSmallArcs, IN3(POINTER(range_check_ptr), FELT(a), FELT(b)), OUT0)
+CVM_ROW(15, CVM_ARC_FIRST, AssertLeIsFirstArcExcluded, IN0, OUT1(skip_exclude_a_flag))
+CVM_ROW(16, CVM_ARC_SECOND, AssertLeIsSecondArcExcluded, IN0, OUT1(skip_exclude_b_minus_a))
+CVM_ROW(17, CVM_ALLOC_CONST, AllocConstantSize, IN1(FELT(size)), OUT1(dst))
+CVM_ROW(18, CVM_DICT_ALLOC, AllocFelt252Dict, IN1(POINTER(segment_arena_ptr)), OUT0)
+CVM_ROW(19, CVM_DICT_INIT, Felt252DictEntryInit, IN2(POINTER(dict_ptr), FELT(key)), OUT0)
+CVM_ROW(20, CVM_DICT_UPDATE, Felt252DictEntryUpdate, IN2(POINTER(dict_ptr), CELL(value)), OUT0)
+CVM_ROW(21, CVM_DICT_INDEX, GetSegmentArenaIndex, IN1(POINTER(dict_end_ptr)), OUT1(dict_index))
+CVM_ROW(22, CVM_DICT_SQUASH, InitSquashData,
+     IN3(POINTER(dict_accesses), IGNORED(ptr_diff), FELT(n_accesses)), OUT2(big_keys, first_key))
+CVM_ROW(23, CVM_DICT_ACCESS, GetCurrentAccessIndex, IN1(POINTER(range_check_ptr)), OUT0)
+CVM_ROW(24, CVM_DICT_SKIP, ShouldSkipSquashLoop, IN0, OUT1(should_skip_loop))
+CVM_ROW(25, CVM_DICT_DELTA, GetCurrentAccessDelta, IN0, OUT1(index_delta_minus1))
+CVM_ROW(26, CVM_DICT_CONTINUE, ShouldContinueSquashLoop, IN0, OUT1(should_continue))
+CVM_ROW(27, CVM_DICT_NEXT, GetNextDictKey, IN0, OUT1(next_key))
+CVM_ROW(28, CVM_U256_INV, U256InvModN, IN4(FELT(b0), FELT(b1), FELT(n0), FELT(n1)),
+     OUT6(g0_or_no_inv, g1_option, s_or_r0, s_or_r1, t_or_k0, t_or_k1))
+CVM_ROW(29, CVM_CIRCUIT, EvalCircuit,
+     IN4(FELT(n_add_mods), POINTER(add_mod_builtin), FELT(n_mul_mods), POINTER(mul_mod_builtin)),
+     OUT0)
+CVM_ROW(30, CVM_POINT, RandomEcPoint, IN0, OUT2(x, y))
+/* The compilers before Cairo 1.0.0-rc0. The assertions check what the
+ * instructions check again, and the Rust VM does nothing for them either. */
+CVM_ROW(31, CVM_DICT_READ, Felt252DictRead, IN2(POINTER(dict_ptr), FELT(key)), OUT1(value_dst))
+CVM_ROW(32, CVM_DICT_WRITE, Felt252DictWrite, IN3(POINTER(dict_ptr), FELT(key), CELL(value)), OUT0)
+CVM_ROW(33, CVM_OLD_NO_INDICES, AssertCurrentAccessIndicesIsEmpty, IN0, OUT0)
+CVM_ROW(34, CVM_OLD_ALL_ACCESSES, AssertAllAccessesUsed, IN0, OUT1(n_used_accesses))
+CVM_ROW(35, CVM_OLD_ALL_KEYS, AssertAllKeysUsed, IN0, OUT0)
+CVM_ROW(36, CVM_OLD_THIRD_ARC, AssertLeAssertThirdArcExcluded, IN0, OUT0)
+CVM_ROW(37, CVM_OLD_LT_INPUT, AssertLtAssertValidInput, IN2(IGNORED(a), IGNORED(b)), OUT0)
+/* A debug build of a contract prints. The library checks the span only. */
+CVM_ROW(38, CVM_PRINT, DebugPrint, IN2(POINTER(start), POINTER(end)), OUT0)
+
+CVM_REFUSE(1000, CVM_NO_CHEATCODE, Cheatcode, ONLY_TESTS)
+CVM_REFUSE(1001, CVM_NO_RELOCATION, AddRelocationRule, ONLY_PROGRAMS)
+CVM_REFUSE(1002, CVM_NO_RUN_PARAM, WriteRunParam, ONLY_PROGRAMS)
+CVM_REFUSE(1003, CVM_NO_ADD_MARKER, AddMarker, ONLY_PROGRAMS)
+CVM_REFUSE(1004, CVM_NO_TRACE, AddTrace, ONLY_PROGRAMS)
+CVM_REFUSE(1005, CVM_NO_SET_MARKER, SetMarker, ONLY_PROGRAMS)
+CVM_REFUSE(1006, CVM_NO_BLAKE, Blake2sCompress, ONLY_PROGRAMS)
+CVM_REFUSE(1007, CVM_NO_BLOCK_NUMBER, SetBlockNumber, ONLY_TESTS)
+CVM_REFUSE(1008, CVM_NO_BLOCK_TIMESTAMP, SetBlockTimestamp, ONLY_TESTS)
+CVM_REFUSE(1009, CVM_NO_CALLER, SetCallerAddress, ONLY_TESTS)
+CVM_REFUSE(1010, CVM_NO_CONTRACT, SetContractAddress, ONLY_TESTS)
+CVM_REFUSE(1011, CVM_NO_SEQUENCER, SetSequencerAddress, ONLY_TESTS)
+CVM_REFUSE(1012, CVM_NO_SIGNATURE, SetSignature, ONLY_TESTS)
+CVM_REFUSE(1013, CVM_NO_VERSION, SetVersion, ONLY_TESTS)
+CVM_REFUSE(1014, CVM_NO_ACCOUNT, SetAccountContractAddress, ONLY_TESTS)
+CVM_REFUSE(1015, CVM_NO_MAX_FEE, SetMaxFee, ONLY_TESTS)
+CVM_REFUSE(1016, CVM_NO_TX_HASH, SetTransactionHash, ONLY_TESTS)
+CVM_REFUSE(1017, CVM_NO_CHAIN_ID, SetChainId, ONLY_TESTS)
+CVM_REFUSE(1018, CVM_NO_NONCE, SetNonce, ONLY_TESTS)
+CVM_REFUSE(1019, CVM_NO_POP_LOG, PopLog, ONLY_TESTS)
+/* Forms that the Rust VM cannot load either. */
+CVM_REFUSE(1020, CVM_NO_DIV256_WORDS, Uint256DivMod, OLD_DIVISION)
+CVM_REFUSE(1021, CVM_NO_DICT_ALLOC, AllocDictFeltTo, OLD_DICTIONARY)
+CVM_REFUSE(1022, CVM_NO_DICT_READ, DictFeltToRead, OLD_DICTIONARY)
+CVM_REFUSE(1023, CVM_NO_DICT_WRITE, DictFeltToWrite, OLD_DICTIONARY)
+CVM_REFUSE(1024, CVM_NO_DICT_INDEX, GetDictIndex, OLD_DICTIONARY)
+CVM_REFUSE(1025, CVM_NO_DICT_END, SetDictTrackerEnd, OLD_DICTIONARY)
+CVM_REFUSE(1026, CVM_NO_DICT_SCOPE, EnterDictSquashScope, OLD_DICTIONARY)
+CVM_REFUSE(1027, CVM_NO_DICT_HINTS, DictSquashHints, OLD_DICTIONARY)
+CVM_REFUSE(1028, CVM_NO_ENTER, EnterScope, OLD_DICTIONARY)
+CVM_REFUSE(1029, CVM_NO_EXIT, ExitScope, OLD_DICTIONARY)
+#undef CVM_ROW
+#undef CVM_RESERVE
+#undef CVM_REFUSE

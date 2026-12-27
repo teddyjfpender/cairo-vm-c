@@ -82,6 +82,13 @@ def direct_case(item, data, expected, mutate=None):
         casm.release(table)
 
 
+def no_table(item, mutate):
+    """An operand that no compiler writes never reaches a loop."""
+    hint = casm.translate(0, item)
+    mutate(hint)
+    assert not casm.hints(p, hint, 1)
+
+
 def felt(n):
     return {'felt': str(n)}
 
@@ -171,20 +178,20 @@ finally:
 slots = [felt(1), felt(2), felt(1)]
 item = {'TestLessThanOrEqual': dict(lhs=lhs, rhs=immediate(1), dst=ref(1))}
 for delta in (-2**31, -32769, 32768, 2**31-1):
-    direct_case(item, slots, None, lambda h: setattr(h.out[0], 'offset', delta))
-direct_case(item, slots, None, lambda h: setattr(h.args[0].a, 'fp', 2))
-direct_case(item, slots, None, lambda h: setattr(h.out[0], 'fp', 2))
+    no_table(item, lambda h: setattr(h.out[0], 'offset', delta))
+no_table(item, lambda h: setattr(h.args[0].a, 'fp', 2))
+no_table(item, lambda h: setattr(h.out[0], 'fp', 2))
 invalid = vm.Felt((vm.Word*4)(1, 0, 0, (1 << 59)+17))
-direct_case(item, slots, None, lambda h: setattr(h.args[1], 'imm', invalid))
+no_table(item, lambda h: setattr(h.args[1], 'imm', invalid))
 item = {'DivMod': dict(lhs=lhs, rhs=immediate(1 << 128), quotient=ref(1), remainder=ref(2))}
-direct_case(item, slots, None, lambda h: setattr(h.args[0].a, 'offset', -32769))
-direct_case(item, slots, None, lambda h: setattr(h.out[1], 'fp', -1))
-direct_case(item, slots, None, lambda h: setattr(h.out[1], 'offset', 32768))
+no_table(item, lambda h: setattr(h.args[0].a, 'offset', -32769))
+no_table(item, lambda h: setattr(h.out[1], 'fp', -1))
+no_table(item, lambda h: setattr(h.out[1], 'offset', 32768))
 spoof = vm.Felt((vm.Word*4)(0, 0, 1, (1 << 59)+17))
-direct_case(item, slots, None, lambda h: setattr(h.args[1], 'imm', spoof))
+no_table(item, lambda h: setattr(h.args[1], 'imm', spoof))
 item = {'LinearSplit': dict(value=lhs, scalar=immediate(1), max_x=immediate(2),
                             x=ref(1), y=ref(2))}
-direct_case(item, slots, None, lambda h: setattr(h.args[2], 'imm', invalid))
+no_table(item, lambda h: setattr(h.args[2], 'imm', invalid))
 direct_case(item, slots, None, lambda h: setattr(h.args[1], 'imm', vm.Felt()))
 print('direct hints match integer arithmetic, aliases, caps and invalid operands')
 

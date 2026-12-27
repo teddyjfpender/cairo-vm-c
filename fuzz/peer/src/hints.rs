@@ -5,7 +5,7 @@
 //! not repair them here.
 use std::ops::{Shl, Sub};
 
-use cairo_lang_casm::hints::CoreHint;
+use cairo_lang_casm::hints::{CoreHint, DeprecatedHint};
 use cairo_lang_casm::operand::{
     BinOpOperand, CellRef, DerefOrImmediate, Operation, Register, ResOperand,
 };
@@ -154,6 +154,61 @@ fn get_maybe(
             })
         }
     }
+}
+
+pub fn execute_core_hint_base(
+    vm: &mut VirtualMachine,
+    exec_scopes: &mut ExecutionScopes,
+    core_hint_base: &cairo_lang_casm::hints::CoreHintBase,
+    no_temporary_segments: bool,
+) -> Result<(), HintError> {
+    match core_hint_base {
+        cairo_lang_casm::hints::CoreHintBase::Core(core_hint) => {
+            execute_core_hint(vm, exec_scopes, core_hint, no_temporary_segments)
+        }
+        cairo_lang_casm::hints::CoreHintBase::Deprecated(deprecated_hint) => {
+            execute_deprecated_hint(vm, exec_scopes, deprecated_hint)
+        }
+    }
+}
+
+pub fn execute_deprecated_hint(
+    vm: &mut VirtualMachine,
+    exec_scopes: &mut ExecutionScopes,
+    deprecated_hint: &cairo_lang_casm::hints::DeprecatedHint,
+) -> Result<(), HintError> {
+    match deprecated_hint {
+        DeprecatedHint::Felt252DictRead { dict_ptr, key, value_dst } => {
+            let dict_address = extract_relocatable(vm, dict_ptr)?;
+            let key = get_val(vm, key)?;
+            let dict_manager_exec_scope = exec_scopes
+                .get_mut_ref::<DictManagerExecScope>("dict_manager_exec_scope")
+                .expect("Trying to read from a dict while dict manager was not initialized.");
+            let value = dict_manager_exec_scope
+                .get_from_tracker(dict_address, &key)
+                .unwrap_or_else(|| DictManagerExecScope::DICT_DEFAULT_VALUE.into());
+            insert_value_to_cellref!(vm, value_dst, value)?;
+        }
+        DeprecatedHint::Felt252DictWrite { dict_ptr, key, value } => {
+            let dict_address = extract_relocatable(vm, dict_ptr)?;
+            let key = get_val(vm, key)?;
+            let value = get_maybe(vm, value)?;
+            let dict_manager_exec_scope = exec_scopes
+                .get_mut_ref::<DictManagerExecScope>("dict_manager_exec_scope")
+                .expect("Trying to write to a dict while dict manager was not initialized.");
+            let prev_value = dict_manager_exec_scope
+                .get_from_tracker(dict_address, &key)
+                .unwrap_or_else(|| DictManagerExecScope::DICT_DEFAULT_VALUE.into());
+            vm.insert_value((dict_address + 1)?, prev_value)?;
+            dict_manager_exec_scope.insert_to_tracker(dict_address, key, value);
+        }
+        DeprecatedHint::AssertCurrentAccessIndicesIsEmpty
+        | DeprecatedHint::AssertAllAccessesUsed { .. }
+        | DeprecatedHint::AssertAllKeysUsed
+        | DeprecatedHint::AssertLeAssertThirdArcExcluded
+        | DeprecatedHint::AssertLtAssertValidInput { .. } => {}
+    }
+    Ok(())
 }
 
 /// Allocates a memory buffer of size `size` on a VM segment.
@@ -535,8 +590,10 @@ pub fn execute_core_hint(
                 if excluded_arc != 1 { Felt252::from(1) } else { Felt252::from(0) }
             )?;
         }
-        // Changed: the C VM has no such hint.
-        CoreHint::DebugPrint { .. } => unreachable!(),
+        // Changed: reads as much, but prints nothing.
+        CoreHint::DebugPrint { start, end } => {
+            read_felts(vm, start, end)?;
+        }
         CoreHint::AllocConstantSize { size, dst } => {
             let object_size = get_val(vm, size)?.to_usize().expect("Object size too large.");
             let ptr = alloc_memory(exec_scopes, vm, object_size)?;
@@ -610,6 +667,25 @@ pub fn execute_core_hint(
         }
     };
     Ok(())
+}
+
+/// Reads a range of `Felt252`s from the VM.
+pub fn read_felts(
+    vm: &mut VirtualMachine,
+    start: &ResOperand,
+    end: &ResOperand,
+) -> Result<Vec<Felt252>, HintError> {
+    let mut curr = extract_relocatable(vm, start)?;
+    let end = extract_relocatable(vm, end)?;
+
+    let mut felts = Vec::new();
+    while curr != end {
+        let value = *vm.get_integer(curr)?;
+        felts.push(value);
+        curr = (curr + 1)?;
+    }
+
+    Ok(felts)
 }
 
 /// Extracts a parameter assumed to be a buffer.

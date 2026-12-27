@@ -256,7 +256,7 @@ static CvmError drive(Cvm *v, size_t budget, const CvmAddr *stop,
                 /* Expose the prefix to callbacks. Keep the budget and
                  * trace index independent of caller-owned storage. */
                 if (h->hints[i].kind == CVM_SYSCALL) *done = completed;
-                e = cvm_hint(v,h->hints+i,host);
+                e = cvm_hint_run(v,h->hints+i,host);
                 if (e) break;
             }
             if (e) break;
