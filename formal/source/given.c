@@ -118,6 +118,7 @@ void verdict(void)
     static CvmRules r;
     static CvmCall call;
     static Machine m;
+    static CvmClass image;             /* CASM, so the prices apply */
     static Cvm v;
     static CvmProgram p;
     static CvmHints h;
@@ -175,6 +176,7 @@ void verdict(void)
     f.w = &w;
     f.vm = &v;
     f.machine = &m;
+    f.image = &image;
     f.system.seg = 3;
     f.sys = -1;
     missing = v.r.pc.seg == 2 && (v.r.pc.off >= 7 || cells[v.r.pc.off].kind == CVM_EMPTY);
@@ -195,17 +197,18 @@ void verdict(void)
 #endif
 }
 
-/* A transaction that is accepted has one of the two forms, and none of what it
- * says stays hidden from the contract. The flags of a class change no old one.
- * In a new one they change the version and the number of bounds, nothing else. */
+/* The bounded layout is for version 3 and Blockifier's default view. Check
+ * the latter independently of info.c. Only version 3 can change under a
+ * class's visibility flags, and only its version and number of bounds. */
 void forms(void)
 {
+    static const Felt l2 = {{1,0,0,0}};
     static Felt lists[4][2];
     static CvmBound bounds[3];
     CvmTxInfo t, seen;
     CvmWord flags;
     size_t i, j;
-    int three;
+    int three, bounded;
     for (i = 0; i < 4; ++i) for (j = 0; j < 2; ++j) lists[i][j] = nondet_felt();
     for (i = 0; i < 3; ++i) bounds[i] = nondet_bound();
     t = nondet_tx();
@@ -218,15 +221,27 @@ void forms(void)
     t.bounds = nondet_bool() ? bounds : NULL;
     if (cvm_tx_fault(&t)) return;
     three = t.version.limb[0] == 3;
+    bounded = t.bounds != NULL;
     assert(t.version.limb[0] <= 3 && !t.version.limb[1] && t.version.limb[2] <= 1 &&
            !t.version.limb[3]);
-    assert(three == (t.bounds != NULL) && (!three || t.bound_count >= 2));
+    assert(!three || bounded);
+    assert(!bounded || t.bound_count >= 2);
+    assert(!bounded || three ||
+           (is_zero(&t.version) && is_zero(&t.account) && is_zero(&t.hash) &&
+            is_zero(&t.nonce) && is_zero(&t.tip) && t.bound_count == 3 &&
+            !t.signature_count && !t.paymaster_count && !t.deployment_count &&
+            !t.proof_fact_count && same(&t.nonce_da_mode,&l2) && same(&t.fee_da_mode,&l2)));
     assert(!is_zero(&t.chain_id));
-    assert(!three || is_zero(&t.max_fee));
-    assert(three || (!t.bound_count && !t.paymaster_count && !t.deployment_count &&
-                     !t.proof_fact_count && is_zero(&t.tip) && is_zero(&t.nonce_da_mode) &&
-                     is_zero(&t.fee_da_mode)));
+    assert(!bounded || is_zero(&t.max_fee));
+    assert(bounded || (!t.bound_count && !t.paymaster_count && !t.deployment_count &&
+                       !t.proof_fact_count && is_zero(&t.tip) && is_zero(&t.nonce_da_mode) &&
+                       is_zero(&t.fee_da_mode)));
     assert(t.signature || !t.signature_count);
+#ifdef HINT_COVER
+    __CPROVER_cover(!bounded);
+    __CPROVER_cover(bounded && !three);
+    __CPROVER_cover(three);
+#endif
     flags = nondet_word();
     seen = cvm_tx_shown(&t,flags);
     assert(seen.version.limb[0] == (three && flags & CVM_SHOW_VERSION_1 ? 1 : t.version.limb[0]));
@@ -255,7 +270,8 @@ static int is_span(const CvmValue *cells, size_t size, const CvmValue *x, const 
 
 /* The writer fills exactly the cells that were planned. CBMC checks that it
  * writes nowhere else. given.py asks for each form with each combination of
- * lengths from 0 to 2: signature, bounds, paymaster, deployment, proof facts. */
+ * lengths from 0 to 2: signature, bounds, paymaster, deployment, proof facts.
+ * Also check the three bounds and empty lists of the default view. */
 #ifndef LENGTHS
 #define LENGTHS {0,0,0,0,0}
 #define FRESH 0
@@ -263,7 +279,7 @@ static int is_span(const CvmValue *cells, size_t size, const CvmValue *x, const 
 void shown(void)
 {
     static Felt lists[4][2];
-    static CvmBound bounds[2];
+    static CvmBound bounds[3];
     static const size_t lengths[5] = LENGTHS;
     static const int fresh = FRESH;
     CvmTxInfo t;
@@ -272,7 +288,7 @@ void shown(void)
     CvmValue *x;
     size_t i, j, n, a;
     for (i = 0; i < 4; ++i) for (j = 0; j < 2; ++j) lists[i][j] = nondet_felt();
-    for (i = 0; i < 2; ++i) bounds[i] = nondet_bound();
+    for (i = 0; i < 3; ++i) bounds[i] = nondet_bound();
     t = nondet_tx();
     b = nondet_block();
     c = nondet_call();
@@ -307,7 +323,7 @@ void shown(void)
                x[12].as.p.seg == 7 && x[11].as.p.off >= 27 &&
                x[12].as.p.off == x[11].as.p.off+3*t.bound_count && x[12].as.p.off <= n);
         a = x[11].as.p.off;
-        for (i = 0; i < 2; ++i) if (i < t.bound_count)
+        for (i = 0; i < 3; ++i) if (i < t.bound_count)
             assert(is_felt(x+a+3*i,&bounds[i].resource) &&
                    is_felt(x+a+3*i+1,&bounds[i].max_amount) &&
                    is_felt(x+a+3*i+2,&bounds[i].max_price));

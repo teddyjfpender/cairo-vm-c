@@ -29,11 +29,14 @@ PROOFS = {
     "verdict": (2, ["--unwind", "9", "--unwindset", "execute.0:2"], {
         "a failed read of a price ends the call":
             ("src/rules.c", "for (i = 0; i < 3; ++i) if (cvm_price_lacks(f,at[i])) return 1;", ""),
-        "nobody asks about prices": ("src/call.c", "if (cvm_price_missed(f,h))", "if (0)"),
+        "nobody asks about prices":
+            ("src/call.c", "if (!f->image->legacy && cvm_price_missed(f,h))", "if (0)"),
     }),
-    "forms": (9, ["--unwind", "5", WRAP], {
+    "forms": (11, ["--unwind", "5", WRAP], {
         "any version is accepted": ("src/info.c", "return v->limb[0] <= 3 && ", "return "),
-        "version 3 without bounds is accepted": ("src/info.c", "if ((tx->version.limb[0] == 3) != (tx->bounds != NULL))", "if (0)"),
+        "version 3 without bounds is accepted": ("src/info.c", "if (!tx->bounds)", "if (0)"),
+        "a signed transaction is accepted as the default view":
+            ("src/info.c", "&& !t->signature_count", ""),
         "a flag changes an old transaction":
             ("src/info.c", "if (t.version.limb[0] != 3) return t;", ""),
     }),
@@ -54,6 +57,7 @@ PROOFS = {
 # Every form of a transaction with every combination of list lengths.
 SHOWN = [["-DFRESH=0", f"-DLENGTHS={{{n},0,0,0,0}}"] for n in range(3)]
 SHOWN += [["-DFRESH=1", f"-DLENGTHS={{{','.join(map(str, n))}}}"] for n in product(range(3), repeat=5)]
+SHOWN.append(["-DFRESH=1", "-DLENGTHS={0,3,0,0,0}"])  # Blockifier default
 PLANTED = ["-DFRESH=1", "-DLENGTHS={1,2,1,2,1}"]        # the shape for the faults
 MALLOC = 2                              # assertions in CBMC's own malloc
 
@@ -77,6 +81,7 @@ def prove_shape(shape):
 
 def cover():
     reach("given verdict", 2, [a for a in command("verdict", ROOT) if a not in CHECKS])
+    reach("given forms", 3, [a for a in command("forms", ROOT) if a not in CHECKS and a != WRAP])
 
 
 def plant(name, fault):
