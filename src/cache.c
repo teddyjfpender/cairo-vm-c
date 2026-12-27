@@ -4,6 +4,12 @@
 #include "pedersen.h"
 #include "poseidon.h"
 
+/* Spreads the bits of a number that selects a slot. Any function would do, since
+ * the whole input is compared: formal/source/cache.c puts an unknown one here. */
+#ifndef CVM_SPREAD
+#define CVM_SPREAD(k) ((k) * 0x9e3779b97f4a7c15UL)
+#endif
+
 /* Small result cache with eight adjacent probes. The index is only a prediction.
  * On a hit compare *both full canonical inputs* before returning. */
 typedef struct {
@@ -155,7 +161,7 @@ static const CvmPoint *lookup_part(CvmCache *cache, const Felt *x, int side,
     entries = cache->parts + side*(mask+1);
     tags = cache->part_tags + side*(mask+1);
     k = x->limb[0] ^ x->limb[1] ^ x->limb[2] ^ x->limb[3];
-    k *= 0x9e3779b97f4a7c15UL;
+    k = CVM_SPREAD(k);
     slot = (k ^ (k >> 32)) & mask;
     for (j = 0; j < 4 && j <= mask; ++j) {
         p = entries + ((slot+j) & mask);
@@ -198,7 +204,7 @@ int cvm_hash_pair(const Cvm *v, Felt *out, const Felt in[2])
         k ^= in[0].limb[i];
         k = (k << 19) | (k >> 45);
         k += in[1].limb[i];
-        k *= 0x9e3779b97f4a7c15UL;
+        k = CVM_SPREAD(k);
     }
     slot = (k ^ (k >> 32)) & cache->mask;
     for (j = 0; j < 8 && j <= cache->mask; ++j) {
@@ -244,7 +250,7 @@ int cvm_cached_poseidon(CvmCache *cache, Felt out[3], const Felt in[3])
     size_t base, mask, i;
     k = in[0].limb[0] ^ in[1].limb[0]*257UL ^ in[2].limb[0];
     k ^= in[0].limb[3] ^ in[1].limb[3] ^ in[2].limb[3];
-    k *= 0x9e3779b97f4a7c15UL;
+    k = CVM_SPREAD(k);
     /* Both sizes are powers of two. A smaller cache uses one set.
      * After a clear the cursor may start anywhere, so probe every
      * slot in the set even if an earlier tag is stale. */

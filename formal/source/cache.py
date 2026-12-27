@@ -10,21 +10,20 @@ from verify_c import reach, run, verify
 ROOT = Path(__file__).resolve().parents[2]
 CHECKS = ["--bounds-check", "--pointer-check", "--signed-overflow-check", "--pointer-overflow-check",
           "--unwinding-assertions"]
-# Three calls with two places and no halves take the solver over ten minutes, two take seconds.
-PAIRS = {f"{places} places, {calls} calls{', with halves' * halves}": [
-             f"-DPLACES={places}", f"-DHALVES={halves}", f"-DCALLS={calls}", "-DFIRST=CVM_PEDERSEN", "-DSECOND=CVM_PEDERSEN",
+PAIRS = {f"{places} places, 3 calls{', with halves' * halves}": [
+             f"-DPLACES={places}", f"-DHALVES={halves}", "-DCALLS=3", "-DFIRST=CVM_PEDERSEN", "-DSECOND=CVM_PEDERSEN",
              "--sat-solver", "cadical"]
-         for places, halves, calls in ((1, 0, 3), (1, 1, 3), (2, 0, 2), (2, 1, 3))}
+         for places in (1, 2) for halves in (0, 1)}
 ROWS = {f"{a} and {b}": [f"-DFIRST=CVM_{a}", f"-DSECOND=CVM_{b}", "-DPLACES=1", "-DHALVES=0", "-DCALLS=2"]
         for a, b in (("PEDERSEN", "PEDERSEN"), ("EC_OP", "EC_OP"), ("POSEIDON", "POSEIDON"), ("EC_OP", "POSEIDON"),
                      ("POSEIDON", "EC_OP"))}
-STATES = {f"{places} places, {calls} calls": [f"-DPLACES={places}", "-DHALVES=0", f"-DCALLS={calls}", "-DREFUSE",
-                                              "-DFIRST=CVM_POSEIDON", "-DSECOND=CVM_POSEIDON", "--sat-solver", "cadical"]
-          for places, calls in ((1, 3), (2, 2))}
+STATES = {f"{places} places, 3 calls": [f"-DPLACES={places}", "-DHALVES=0", "-DCALLS=3", "-DREFUSE",
+                                          "-DFIRST=CVM_POSEIDON", "-DSECOND=CVM_POSEIDON", "--sat-solver", "cadical"]
+          for places in (1, 2)}
 CASES = {"pairs": PAIRS, "rows": ROWS, "states": STATES}
 COUNTS = {"pairs": {"pairs": 3}, "rows": {"rows": 2, "differ": 1, "copied": 1}, "states": {"states": 3}}
 FAULTS = {
-    "a hit by the slot's number alone": ("pairs", "2 places, 2 calls", [
+    "a hit by the slot's number alone": ("pairs", "2 places, 3 calls", [
         ("src/cache.c", "!memcmp(e->pair,in,sizeof e->pair)", "e->pair[0].limb[0] == k"),
         ("src/cache.c", "    memcpy(e->pair,in,sizeof e->pair);\n", "    e->pair[0].limb[0] = k;\n")]),
     "a hit by the left half": ("pairs", "1 places, 3 calls", [("src/cache.c", "sizeof e->pair)) {", "sizeof *e->pair)) {")]),
@@ -56,7 +55,7 @@ def prove(name, case):
 
 def cover():
     reach("cache pairs", 2, [x for x in command("pairs", PAIRS["2 places, 3 calls, with halves"]) if x not in CHECKS])
-    reach("cache states", 2, [x for x in command("states", STATES["2 places, 2 calls"]) if x not in CHECKS])
+    reach("cache states", 2, [x for x in command("states", STATES["2 places, 3 calls"]) if x not in CHECKS])
 
 
 def plant(what):

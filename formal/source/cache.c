@@ -56,6 +56,10 @@ static int other(Felt x, Felt y)
                        ((n) == 3*sizeof(Felt) && other((a)[2],(b)[2])))
 #define memcpy(to,from,n) ((void)NUMBERS(n,2), (to)[0] = (from)[0], (to)[1] = (from)[1], \
                            (n) == 3*sizeof(Felt) ? (void)((to)[2] = (from)[2]) : (void)0)
+/* Any number, and another one each time: the slot decides nothing. It also spares the solver
+ * a dozen products of 64 bits, with which the largest proof took up to half an hour. */
+extern CvmWord nondet_word(void);
+#define CVM_SPREAD(k) ((void)(k), nondet_word())
 #include "../../src/cache.c"
 #undef memcmp
 #undef memcpy
