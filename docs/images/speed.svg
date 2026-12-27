@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 430" role="img" aria-labelledby="title desc">
 <title id="title">Speed of cairo-vm-c against cairo-vm 4.0.0</title>
-<desc id="desc">Integer arithmetic: portable 11.04, tuned 11.43. Dictionary: portable 7.30, tuned 6.61. Token transfer: portable 6.07, tuned 10.50. Signature check: portable 1.72, tuned 4.63. Pedersen and Poseidon: portable 0.81, tuned 2.07.</desc>
+<desc id="desc">Integer arithmetic: portable 11.17, tuned 11.00. Dictionary: portable 6.77, tuned 6.42. Token transfer: portable 4.41, tuned 7.56. Signature check: portable 1.42, tuned 4.29. Pedersen and Poseidon: portable 0.59, tuned 1.73.</desc>
 <style>
   .card { fill: #ffffff; stroke: #d9d9d9 }
   text { fill: #191919; font: 14px -apple-system, "Segoe UI", Helvetica, Arial, sans-serif }
@@ -41,32 +41,32 @@
 <line class="grid" x1="690.0" y1="84" x2="690.0" y2="342"/>
 <text class="soft" x="690.0" y="359" text-anchor="middle">12×</text>
 <text x="213" y="114" text-anchor="end">Integer arithmetic</text>
-<path class="portable" d="M225 92H648.8a4 4 0 0 1 4 4v9a4 4 0 0 1 -4 4H225z"/>
-<text x="659.8" y="105">11.04×</text>
-<path class="tuned" d="M225 111H663.9a4 4 0 0 1 4 4v9a4 4 0 0 1 -4 4H225z"/>
-<text x="674.9" y="124">11.43×</text>
+<path class="portable" d="M225 92H653.8a4 4 0 0 1 4 4v9a4 4 0 0 1 -4 4H225z"/>
+<text x="664.8" y="105">11.17×</text>
+<path class="tuned" d="M225 111H647.2a4 4 0 0 1 4 4v9a4 4 0 0 1 -4 4H225z"/>
+<text x="658.2" y="124">11.00×</text>
 <text x="213" y="164" text-anchor="end">Dictionary</text>
-<path class="portable" d="M225 142H503.8a4 4 0 0 1 4 4v9a4 4 0 0 1 -4 4H225z"/>
-<text x="514.8" y="155">7.30×</text>
-<path class="tuned" d="M225 161H477.1a4 4 0 0 1 4 4v9a4 4 0 0 1 -4 4H225z"/>
-<text x="488.1" y="174">6.61×</text>
+<path class="portable" d="M225 142H483.3a4 4 0 0 1 4 4v9a4 4 0 0 1 -4 4H225z"/>
+<text x="494.3" y="155">6.77×</text>
+<path class="tuned" d="M225 161H469.8a4 4 0 0 1 4 4v9a4 4 0 0 1 -4 4H225z"/>
+<text x="480.8" y="174">6.42×</text>
 <text x="213" y="214" text-anchor="end">Token transfer</text>
-<path class="portable" d="M225 192H456.1a4 4 0 0 1 4 4v9a4 4 0 0 1 -4 4H225z"/>
-<text x="467.1" y="205">6.07×</text>
-<path class="tuned" d="M225 211H627.9a4 4 0 0 1 4 4v9a4 4 0 0 1 -4 4H225z"/>
-<text x="638.9" y="224">10.50×</text>
+<path class="portable" d="M225 192H391.7a4 4 0 0 1 4 4v9a4 4 0 0 1 -4 4H225z"/>
+<text x="402.7" y="205">4.41×</text>
+<path class="tuned" d="M225 211H513.8a4 4 0 0 1 4 4v9a4 4 0 0 1 -4 4H225z"/>
+<text x="524.8" y="224">7.56×</text>
 <text x="213" y="264" text-anchor="end">Signature check</text>
-<path class="portable" d="M225 242H287.5a4 4 0 0 1 4 4v9a4 4 0 0 1 -4 4H225z"/>
-<text x="298.5" y="255">1.72×</text>
-<path class="tuned" d="M225 261H400.6a4 4 0 0 1 4 4v9a4 4 0 0 1 -4 4H225z"/>
-<text x="411.6" y="274">4.63×</text>
+<path class="portable" d="M225 242H275.9a4 4 0 0 1 4 4v9a4 4 0 0 1 -4 4H225z"/>
+<text x="286.9" y="255">1.42×</text>
+<path class="tuned" d="M225 261H387.1a4 4 0 0 1 4 4v9a4 4 0 0 1 -4 4H225z"/>
+<text x="398.1" y="274">4.29×</text>
 <text x="213" y="314" text-anchor="end">Pedersen and Poseidon</text>
-<path class="portable" d="M225 292H252.3a4 4 0 0 1 4 4v9a4 4 0 0 1 -4 4H225z"/>
-<text x="270.8" y="305">0.81×</text>
-<path class="tuned" d="M225 311H301.0a4 4 0 0 1 4 4v9a4 4 0 0 1 -4 4H225z"/>
-<text x="312.0" y="324">2.07×</text>
+<path class="portable" d="M225 292H243.9a4 4 0 0 1 4 4v9a4 4 0 0 1 -4 4H225z"/>
+<text x="270.8" y="305">0.59×</text>
+<path class="tuned" d="M225 311H288.1a4 4 0 0 1 4 4v9a4 4 0 0 1 -4 4H225z"/>
+<text x="299.1" y="324">1.73×</text>
 <line class="one" x1="263.8" y1="84" x2="263.8" y2="342"/>
 <text class="soft" x="457" y="377" text-anchor="middle">Rust time divided by C time, without Rust's set-up of a call. Dashed: the same speed.</text>
-<text class="soft" x="24" y="400">Shared GitHub runner, AMD EPYC 9V45 96-Core Processor, 2026-12-26. Median of 24 pairs, noise up to 0.6%.</text>
+<text class="soft" x="24" y="400">Shared GitHub runner, AMD EPYC 7763 64-Core Processor, 2026-12-27. Median of 24 pairs, noise up to 0.6%.</text>
 <text class="soft" x="24" y="416">Source: make bench, raw times in bench/public/results.</text>
 </svg>

@@ -14,8 +14,9 @@ get instruction counts.
 [The stored result](public/results/github-runner.md) has every number and
 [the raw times](public/results/github-runner.json) are beside it. **It comes
 from a shared GitHub machine.** Read it to see where C is far ahead and where
-it is not. On another CPU the ratios move: the same programs on an earlier
-machine gave 0.62 instead of 0.81 for the hashes of the portable build.
+it is not. On another CPU the ratios move: one earlier version of the programs
+gave 0.62 on one machine and 0.81 on another for the hashes of the portable
+build.
 
 ## What runs
 
