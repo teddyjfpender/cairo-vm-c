@@ -490,8 +490,8 @@ fn add(worker: &mut Worker, class: Class) {
     assert_eq!(receipt.returned().unwrap().result, [felt(42)]);
 }
 
-/// CI runs this with C code that ThreadSanitizer watches. The threads wait for
-/// nobody, so a write to the shared class or engine shows.
+/// CI runs this under ThreadSanitizer. The threads wait for nobody, so a write to
+/// the shared class or engine shows.
 #[test]
 fn threads_run_one_class_at_once() {
     let engine = Engine::new().unwrap();
