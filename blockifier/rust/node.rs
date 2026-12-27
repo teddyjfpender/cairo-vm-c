@@ -38,6 +38,8 @@ struct Image<'a> {
     class: bf::Class<'a>,
     hash: bf::Resources,
     compiled: Word,
+    v1: Option<Word>,
+    migration: bf::Resources,
     sierra: bool,
 }
 
@@ -56,8 +58,8 @@ impl<'a> Registry<'a> {
         }
     }
 
-    /// A cache belongs to a single engine and OS cost model. V1 migrations
-    /// and unverified or missing classes must use the node's other backend.
+    /// A cache belongs to a single engine and OS cost model. Supply V2
+    /// here even for an image that still has its V1 hash in storage.
     pub fn insert_verified(
         &mut self,
         hash: ClassHash,
@@ -69,17 +71,45 @@ impl<'a> Registry<'a> {
         if hash.0 == Felt::ZERO || compiled.0 == Felt::ZERO || self.entries.contains_key(&key) {
             return Err("invalid or duplicate class identity".into());
         }
-        let (class, cost, _) = bf::casm::compile_for(self.engine, raw, self.pricing)?;
+        let (class, cost, migration) = bf::casm::compile_for(self.engine, raw, self.pricing)?;
         self.entries.insert(
             key,
             Image {
                 class,
                 hash: cost,
                 compiled: felt(compiled.0),
+                v1: None,
+                migration,
                 sierra: version >= [1, 7, 0],
             },
         );
         Ok(())
+    }
+
+    /// Permit migration only for this exact CASM and its two digests.
+    /// Do this once at installation. A later parent may already contain V2.
+    pub fn bind_v1(
+        &mut self,
+        hash: ClassHash,
+        class: &blockifier::execution::contract_class::CompiledClassV1,
+    ) -> Result<CompiledClassHash, String> {
+        use starknet_api::contract_class::compiled_class_hash::{
+            HashVersion, HashableCompiledClass,
+        };
+        let image = self
+            .entries
+            .get_mut(&felt(hash.0))
+            .ok_or("class not installed")?;
+        let previous = class.hash(&HashVersion::V1);
+        if image.class.is_legacy()
+            || previous.0 == Felt::ZERO
+            || felt(previous.0) == image.compiled
+            || felt(class.hash(&HashVersion::V2).0) != image.compiled
+        {
+            return Err("migration identity mismatch".into());
+        }
+        image.v1 = Some(felt(previous.0));
+        Ok(previous)
     }
 
     /// Load an authenticated, decompressed Cairo 0 program. A zero compiled
@@ -100,6 +130,8 @@ impl<'a> Registry<'a> {
                 class,
                 hash: cost,
                 compiled: Word::default(),
+                v1: None,
+                migration: bf::Resources::default(),
                 sierra: false,
             },
         );
@@ -190,6 +222,7 @@ impl<'a> Registry<'a> {
             reader,
             registry: self,
             pending,
+            migrate: rules.enable_casm_hash_migration,
         };
         let cfg = config(&ctx.bouncer_config);
         let report = starknet::execute_verified_report(
@@ -257,7 +290,17 @@ impl<'a> Registry<'a> {
             bouncer_weights: weights(c.weights),
             casm_hash_computation_data_sierra_gas: sierra,
             casm_hash_computation_data_proving_gas: proving,
-            compiled_class_hashes_for_migration: Vec::new(),
+            compiled_class_hashes_for_migration: c
+                .diff
+                .iter()
+                .filter_map(|d| match d.key {
+                    bf::Key::CompiledHash(_) if d.before != Word::ZERO => Some((
+                        CompiledClassHash(field(d.after)),
+                        CompiledClassHash(field(d.before)),
+                    )),
+                    _ => None,
+                })
+                .collect(),
             block_info: ctx.block_info().clone(),
         })
     }
@@ -267,6 +310,7 @@ struct Snapshot<'a, R> {
     reader: R,
     registry: &'a Registry<'a>,
     pending: HashMap<Word, usize>,
+    migrate: bool,
 }
 
 impl<'a, R: StateReader> bf::Parent<'a> for Snapshot<'a, R> {
@@ -302,6 +346,8 @@ impl<'a, R: StateReader> bf::Parent<'a> for Snapshot<'a, R> {
         let key = ClassHash(field(hash));
         let expected = self.reader.get_compiled_class_hash(key).ok()?;
         let code_bytes = self.pending.get(&hash).copied().unwrap_or(0);
+        let mut migration = None;
+        let mut compiled_hash = image.compiled;
         if code_bytes != 0 {
             if expected.0 != Felt::ZERO
                 || !matches!(self.reader.get_compiled_class(key),
@@ -309,22 +355,29 @@ impl<'a, R: StateReader> bf::Parent<'a> for Snapshot<'a, R> {
             {
                 return None;
             }
-        } else if felt(expected.0) != image.compiled
-            || (image.class.is_legacy()
-                && !matches!(
+        } else if image.class.is_legacy() {
+            if expected.0 != Felt::ZERO
+                || !matches!(
                     self.reader.get_compiled_class(key).ok()?,
                     blockifier::execution::contract_class::RunnableCompiledClass::V0(_)
-                ))
-        {
-            return None;
+                )
+            {
+                return None;
+            }
+        } else if felt(expected.0) != image.compiled {
+            if !self.migrate || image.v1 != Some(felt(expected.0)) {
+                return None;
+            }
+            compiled_hash = felt(expected.0);
+            migration = Some((image.compiled, image.migration));
         }
         Some(bf::Resolved {
             class: &image.class,
-            compiled_hash: image.compiled,
+            compiled_hash,
             hash: image.hash,
             sierra: image.sierra,
             code_bytes,
-            migration: None,
+            migration,
         })
     }
 }

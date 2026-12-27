@@ -114,6 +114,8 @@ def replay(args, table):
                            "block_number", "timestamp", "l1_gas_price", "l2_gas_price", "l1_data_gas_price")}
                 payload.update(delayed=history[str(n-10)], transactions=[t["transaction"]
                                for t in block["transactions"]])
+                if args.check_migration and n == FIRST:
+                    payload["check_migration"] = True
                 proc.stdin.write(json.dumps(payload) + "\n")
                 proc.stdin.flush()
                 line = proc.stdout.readline()
@@ -125,6 +127,8 @@ def replay(args, table):
                 check(len(output["ns"]) == args.rounds and min(output["ns"]) > 0, "bad timing")
                 times.append(output["ns"])
                 if args.pair:
+                    check(output["migration_checked"] == (args.check_migration and n == FIRST),
+                          "missing or unexpected migration check")
                     check(output["c_workers"] == args.workers and output["chained_os"] == args.chained_os,
                           "wrong comparison profile")
                     check(len(output["c_ns"]) == args.rounds and min(output["c_ns"]) > 0, "bad C timing")
@@ -140,7 +144,7 @@ def replay(args, table):
     report = dict(first=FIRST, last=LAST, classes=len(classes), **total, root=hex(tree.root()),
                   workers=args.workers, chained_os=args.chained_os)
     if args.pair:
-        report.update(rust_ns=samples, rust_ms=median(samples) / 1e6)
+        report.update(migration_checked=args.check_migration, rust_ns=samples, rust_ms=median(samples) / 1e6)
         samples = [sum(run) for run in zip(*native_times, strict=True)]
         report["speedup"] = median(report["rust_ns"]) / median(samples)
     report["last_round_retries"] = retries
@@ -156,7 +160,11 @@ def main():
     p.add_argument("--rounds", type=int, default=1)
     p.add_argument("--chained-os", action="store_true")
     p.add_argument("--pair", action="store_true", help="use window_rust and check both engines each round")
+    p.add_argument("--check-migration", action="store_true",
+                   help="also compare a separate V1 fee-token parent on the first block")
     args = p.parse_args()
+    if args.check_migration and not args.pair:
+        p.error("--check-migration requires --pair")
     check(1 <= args.rounds <= 1000, "rounds")
     table = native.new_table()
     check(table, "Pedersen table")

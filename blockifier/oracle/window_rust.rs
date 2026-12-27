@@ -74,10 +74,11 @@ fn hex(v: &Value) -> u128 {
 // DictStateReader normally treats missing leaves as zero and computes V2
 // during execution. Require explicit openings and use the preverified V2
 // hashes supplied by the same parent witness as the C runner.
-#[derive(Default)]
+#[derive(Clone, Default)]
 struct Parent {
     state: DictStateReader,
     hashes: HashMap<ClassHash, CompiledClassHash>,
+    previous: HashMap<ClassHash, CompiledClassHash>,
 }
 
 impl StateReader for &Parent {
@@ -106,8 +107,9 @@ impl StateReader for &Parent {
         self.state.get_compiled_class(h)
     }
     fn get_compiled_class_hash(&self, h: ClassHash) -> StateResult<CompiledClassHash> {
-        self.hashes
+        self.previous
             .get(&h)
+            .or_else(|| self.hashes.get(&h))
             .copied()
             .ok_or(StateError::UndeclaredClassHash(h))
     }
@@ -116,7 +118,10 @@ impl StateReader for &Parent {
         h: ClassHash,
         _: &RunnableCompiledClass,
     ) -> StateResult<CompiledClassHash> {
-        self.get_compiled_class_hash(h)
+        self.hashes
+            .get(&h)
+            .copied()
+            .ok_or(StateError::UndeclaredClassHash(h))
     }
 }
 
@@ -370,6 +375,43 @@ mod paired {
     use super::*;
     use blockifier_c as bf;
 
+    pub fn compare(
+        report: bf::CandidateReport,
+        mut summary: BlockExecutionSummary,
+        mut result: RustOutput,
+    ) {
+        for (c, tx) in report.candidate.receipts.iter().zip(&result.hashes) {
+            assert_eq!(c.hash, starknet::felt(tx.0));
+        }
+        assert_eq!(summary.block_info, result.summary.block_info);
+        assert_eq!(summary.state_diff, result.summary.state_diff);
+        assert_eq!(
+            summary.compressed_state_diff,
+            result.summary.compressed_state_diff
+        );
+        assert_eq!(summary.initial_reads, result.summary.initial_reads);
+        assert_eq!(summary.bouncer_weights, result.summary.bouncer_weights);
+        assert_eq!(
+            summary.casm_hash_computation_data_sierra_gas,
+            result.summary.casm_hash_computation_data_sierra_gas
+        );
+        assert_eq!(
+            summary.casm_hash_computation_data_proving_gas,
+            result.summary.casm_hash_computation_data_proving_gas
+        );
+        // Rust materializes this vector from a HashMap.
+        summary.compiled_class_hashes_for_migration.sort_unstable();
+        result
+            .summary
+            .compiled_class_hashes_for_migration
+            .sort_unstable();
+        assert_eq!(
+            summary.compiled_class_hashes_for_migration,
+            result.summary.compiled_class_hashes_for_migration
+        );
+        check::report(&report, &result.infos, result.summary);
+    }
+
     pub struct Runner<'a> {
         classes: node::Registry<'a>,
         session: bf::Session<'a>,
@@ -400,6 +442,48 @@ mod paired {
                 workers,
                 session: bf::Session::new(engine).unwrap(),
             }
+        }
+
+        // Counterfactual, never used to advance the archive parent. Exercise
+        // both V1 rejection before registration and exact V2 migration.
+        pub fn migration(
+            &mut self,
+            parent: &Parent,
+            ctx: &BlockContext,
+            old: &BlockHashAndNumber,
+            payload: &[Account],
+            txs: &[InvokeTransaction],
+        ) {
+            use starknet_api::contract_class::compiled_class_hash::{
+                HashVersion, HashableCompiledClass,
+            };
+            let mut changed = parent.clone();
+            let token = ctx.chain_info().fee_token_addresses.strk_fee_token_address;
+            let hash = parent.get_class_hash_at(token).unwrap();
+            let RunnableCompiledClass::V1(class) = parent.get_compiled_class(hash).unwrap() else {
+                panic!()
+            };
+            let previous = class.hash(&HashVersion::V1);
+            changed.previous.insert(hash, previous);
+            assert!(self
+                .classes
+                .execute(
+                    &mut self.session,
+                    &changed,
+                    ctx,
+                    Some(old),
+                    payload,
+                    self.workers
+                )
+                .is_err());
+            assert_eq!(self.classes.bind_v1(hash, &class).unwrap(), previous);
+            let r = super::execute(&changed, ctx, old, txs);
+            assert_eq!(
+                r.summary.compiled_class_hashes_for_migration,
+                vec![(parent.hashes[&hash], previous)]
+            );
+            let (_, c) = self.execute(&changed, ctx, old, payload);
+            compare(c.report, c.summary, r);
         }
 
         pub fn execute(
@@ -519,31 +603,15 @@ fn run() {
             #[cfg(feature = "window-c")]
             if let Some(node::Output { report, summary }) = other {
                 retries = report.stats.retries;
-                for (c, tx) in report.candidate.receipts.iter().zip(&result.hashes) {
-                    assert_eq!(c.hash, starknet::felt(tx.0));
-                }
-                assert_eq!(summary.block_info, result.summary.block_info);
-                assert_eq!(summary.state_diff, result.summary.state_diff);
-                assert_eq!(
-                    summary.compressed_state_diff,
-                    result.summary.compressed_state_diff
-                );
-                assert_eq!(summary.initial_reads, result.summary.initial_reads);
-                assert_eq!(summary.bouncer_weights, result.summary.bouncer_weights);
-                assert_eq!(
-                    summary.casm_hash_computation_data_sierra_gas,
-                    result.summary.casm_hash_computation_data_sierra_gas
-                );
-                assert_eq!(
-                    summary.casm_hash_computation_data_proving_gas,
-                    result.summary.casm_hash_computation_data_proving_gas
-                );
-                assert_eq!(
-                    summary.compiled_class_hashes_for_migration,
-                    result.summary.compiled_class_hashes_for_migration
-                );
-                check::report(&report, &result.infos, result.summary);
+                paired::compare(report, summary, result);
             }
+        }
+        #[cfg(feature = "window-c")]
+        if row["check_migration"] == true {
+            runner
+                .as_mut()
+                .unwrap()
+                .migration(&parent, &ctx, &old, &payload, &txs);
         }
         let (receipts, changes) = last.unwrap();
         let diff = parent.apply(changes);
@@ -552,7 +620,7 @@ fn run() {
         println!(
             "{}",
             json!({"number":number,"receipts":receipts,"diff":diff,"ns":times,
-                            "workers":1,"retries":retries,"c_ns":c_times,"c_workers":workers,"chained_os":chained})
+                            "workers":1,"migration_checked":row["check_migration"] == true,"retries":retries,"c_ns":c_times,"c_workers":workers,"chained_os":chained})
         );
     }
 }
