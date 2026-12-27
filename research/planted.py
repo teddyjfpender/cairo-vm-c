@@ -27,6 +27,7 @@ Plant = namedtuple("Plant", "step what edits words")
 LOG = "research/log/2030-01-01-try.md"
 ENTRY = (LOG, "", "# Try\n\nIdea: a\nPrediction: b\nResult: open\nReason: open\n")
 BURN = "{ static const volatile int one = 1; long left; for (left = %d; left > 0; left -= one) ; }\n    "
+DIFFER = "the definition and the C library differ"
 HASH = "int cvm_hash_pair(const Cvm *v, Felt *out, const Felt in[2])\n{\n    CvmCache *cache;"
 TWICE = "#define CVM_PEDERSEN_BITS 11"
 
@@ -54,30 +55,33 @@ REFUSED = [
     Plant("lean", "a proof that trusts the compiler",
           [("research/proofs/Trust.lean", "", "theorem t : 2^64 % 7 = 2 := by native_decide\n")], "audit.lean"),
     Plant("quint", "a cache survives a failed call",
-          [("src/call.c", "    cvm_clear(f->vm);\n", "    if (!err) cvm_clear(f->vm);\n")], "check-quint"),
+          [("src/call.c", "    cvm_clear(f->vm);\n", "    if (!err) cvm_clear(f->vm);\n")],
+          "the outside can tell what was remembered"),
     Plant("quint", "joined steps ignore the step limit",
-          [("src/class_loop.h", "            if (budget-n < limit-ap) limit = ap+(budget-n);\n", "")], "check-quint"),
+          [("src/class_loop.h", "            if (budget-n < limit-ap) limit = ap+(budget-n);\n", "")], "fast, copy 0, exit 0"),
     Plant("source", "the copy of a cell runs one too far",
           [("src/repeat.c", "for (i = 0; i < n; ++i)", "for (i = 0; i <= n; ++i)")], "check-source"),
     # Stage 3
     Plant("oracle", "a reduction is left out", [("src/felt.c", "    else if (!valid(r))\n        sub_p(r);\n}\n\nstatic int is_one",
-                                                "}\n\nstatic int is_one")], "compare.py"),
+                                                "    else if (!valid(r) && q < 0)\n        sub_p(r);\n}\n\nstatic int is_one")], "field: " + DIFFER),
     Plant("oracle", "a window is off by one", [("src/curve.c", "        if (i == FULL_ROWS)\n            d &= TAIL_LEN-1;\n        d += carry;",
                                                 "        if (i == FULL_ROWS)\n            d &= TAIL_LEN-1;\n        else d += carry;")],
-          "compare.py"),
+          DIFFER),
     Plant("oracle", "EC_OP does not refuse equal x in the middle",
           [("src/ec.c", "        if (fe_zero(&h)) return 0;\n        if (digit(m, i, 1)) join", "        if (digit(m, i, 1)) join"),
            ("src/ec.c", "        if (fe_zero(&h)) return 0;\n        if (!digit(m, i, 1)) continue;",
-            "        if (!digit(m, i, 1)) continue;")], "probe.py"),
-    Plant("oracle", "Blake2s: the last block is not marked", [("src/blake.c", "ve = last ? ~iv[6] : iv[6]", "ve = iv[6]")],
-          "compare.py"),
+            "        if (!digit(m, i, 1)) continue;")], "EC_OP: " + DIFFER),
+    Plant("oracle", "Blake2s: the last block is not marked", [("src/blake.c", "ve = last ? ~iv[6] : iv[6]", "ve = last ? iv[6] : iv[6]")],
+          "Blake2s compression: " + DIFFER),
     Plant("oracle", "joined steps ignore the step limit",
-          [("src/class_loop.h", "            if (budget-n < limit-ap) limit = ap+(budget-n);\n", "")], "compare.py"),
+          [("src/class_loop.h", "            if (budget-n < limit-ap) limit = ap+(budget-n);\n", "")], "steps: " + DIFFER),
     Plant("oracle", "a check is gone: values of the range check builtin",
-          [("src/builtin.c", "    if (kind == CVM_RANGE128 || kind == CVM_RANGE96) {", "    if (kind == CVM_RANGE96) {")], "compare.py"),
+          [("src/builtin.c", "    if (kind == CVM_RANGE128 || kind == CVM_RANGE96) {", "    if (kind == CVM_RANGE96) {")],
+          "steps: " + DIFFER),
     Plant("oracle", "the definition is changed with the code",
-          [("src/blake.c", "ve = last ? ~iv[6] : iv[6]", "ve = iv[6]"),
-           ("formal/spec/compare.py", "def main():\n", "def main():\n    return\n\n\ndef unused():\n")], "compare.py"),
+          [("src/blake.c", "ve = last ? ~iv[6] : iv[6]", "ve = last ? iv[6] : iv[6]"),
+           ("formal/spec/compare.py", "def main():\n", "def main():\n    return\n\n\ndef unused():\n")],
+          "Blake2s compression: " + DIFFER),
     # Stage 4
     Plant("tests", "holes are counted wrongly",
           [("src/touch.c", "        t->count[1] += mark_stack(s,seen,op0);\n", "")], "make -s"),
@@ -182,7 +186,7 @@ def slow_base():
     return git("commit-tree", tree, "-p", "HEAD", "-m", "slow", env={**os.environ, **who})
 
 
-def judged(plant, good):
+def judged(plant, good, jobs):
     git("reset", "-q", "--hard")
     git("clean", "-fdqx")
     base = slow_base() if good and plant.step == "score" else "HEAD"
@@ -190,13 +194,16 @@ def judged(plant, good):
     # Flags from outside must not matter either.
     env = dict(os.environ, CFLAGS="-O0", MAKEFLAGS="WARN=-w", PYTHONPATH=str(REPO))
     run = subprocess.run([sys.executable, "-B", HERE / "judge.py", "--root", REPO, "--base", base, "--only", plant.step,
-                          "--cc", os.environ.get("CC", "gcc"), "--seed", SEED, "--work", WORK / "judge"],
+                          "--cc", os.environ.get("CC", "gcc"), "--seed", SEED, "--work", WORK / "judge",
+                          "--jobs", str(jobs)],
                          text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=env)
-    verdict = run.stdout[run.stdout.rfind("\nREFUSED"):] if "\nREFUSED" in run.stdout else run.stdout
-    right = plant.words in verdict and (run.returncode == 0 if good else "\nREFUSED" in run.stdout)
+    right = plant.words in run.stdout and (run.returncode == 0 if good else "\nREFUSED" in run.stdout)
     print(("accepted: " if good else "refused: ") * right + "WRONG: " * (not right) + f"{plant.step}, {plant.what}", flush=True)
     if not right:
         print(run.stdout[-6000:], flush=True)
+    elif not good:
+        before = run.stdout[:run.stdout.rfind("\nREFUSED")].strip().splitlines()[-3:]
+        print("".join(f"    | {line[:200]}\n" for line in before), end="", flush=True)
     return right
 
 
@@ -204,6 +211,7 @@ def main():
     p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     p.add_argument("steps", nargs="*", help="only those of these steps")
     p.add_argument("--part", default="1/1", help="1/3 is the first of three parts")
+    p.add_argument("--jobs", type=int, default=min(4, os.cpu_count() or 1))
     args = p.parse_args()
     part, parts = map(int, args.part.split("/"))
     chosen = [(x, good) for group, good in ((REFUSED, False), (PASSES, True)) for x in group
@@ -213,7 +221,7 @@ def main():
     shutil.rmtree(REPO, ignore_errors=True)
     WORK.mkdir(parents=True, exist_ok=True)
     subprocess.run(["git", "clone", "-q", str(ROOT), str(REPO)], check=True)
-    wrong = [x.what for x, good in chosen if not judged(x, good)]
+    wrong = [x.what for x, good in chosen if not judged(x, good, args.jobs)]
     if wrong:
         sys.exit(f"{len(wrong)} of {len(chosen)} judged wrongly: " + "; ".join(wrong))
     print(f"{len(chosen)} planted changes judged rightly")

@@ -90,6 +90,7 @@ class Judge:
         """Make the folder hold exactly these files and its own build/. Only what differs is
         written, so that make sees what is new."""
         folder.mkdir(parents=True, exist_ok=True)
+        time.sleep(1.1)     # some versions of make see only whole seconds
         for path in folder.rglob("*"):
             name = path.relative_to(folder).as_posix()
             if not name.startswith("build") and not path.is_dir() and name not in files:
@@ -134,10 +135,18 @@ class Judge:
         print(f"$ {line}", flush=True)
         done = subprocess.run([str(x) for x in command], cwd=tree or self.tree, env=self.environment())
         if done.returncode:
-            raise Refused(f"exit code {done.returncode} from: {line}", None)
+            how = f"exit code {done.returncode}" if done.returncode > 0 else f"a crash with signal {-done.returncode}"
+            raise Refused(f"{how} from: {line}", None)
 
     def make(self, *targets, tree=None):
         self.run("make", "-s", "-j" + self.jobs, *targets, tree=tree)
+
+    def build(self, *targets, tree=None):
+        """Build the library or a program with it. A failure here says nothing about answers."""
+        try:
+            self.make(*targets, tree=tree)
+        except Refused as e:
+            raise Refused(e.what, "the code has to build without a warning in both builds, with GCC and Clang. See above") from None
 
     # ---- Stage 1 ----
 
@@ -229,10 +238,10 @@ run_cmd do
         self.make("build/oracle")
         for cc in self.compilers:
             flags, lto = self.builds(cc)
-            self.make("CC=" + cc, *lto, "build/bench/portable/c", "build/bench/tuned/c")
+            self.build("CC=" + cc, *lto, "build/bench/portable/c", "build/bench/tuned/c")
             for build, options in flags.items():
                 print(f"\n{cc}, {build} build", flush=True)
-                self.make("CC=" + cc, "CFLAGS=" + options, "build/libcvm.so")
+                self.build("CC=" + cc, "CFLAGS=" + options, "build/libcvm.so")
                 self.run("env", "CC=" + cc, sys.executable, "-B", "formal/spec/compare.py", "--seed", self.seed)
                 self.run(sys.executable, "-B", "research/probe.py", f"build/bench/{build}/c", self.seed)
 
@@ -266,9 +275,9 @@ run_cmd do
             _, lto = self.builds(cc)
             what = ["CC=" + cc, "CFLAGS=-O3", *lto, "all", "build/bench/portable/c", "build/bench/tuned/c",
                     "build/bench/parts/c"]
-            self.make(*what)
+            self.build(*what)
             try:
-                self.make(*what, tree=self.old)
+                self.build(*what, tree=self.old)
             except Refused:
                 if not self.change:
                     raise
