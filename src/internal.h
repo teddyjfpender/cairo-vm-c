@@ -157,6 +157,9 @@ CvmError cvm_squash_next(Cvm *v, CvmAddr dst);
 /* cvm_hint for a row that cvm_hints has checked. */
 CvmError cvm_hint_run(Cvm *v, const CvmHint *h, CvmHost *host);
 const char *cvm_hint_name(CvmHintKind kind);
+/* NULL if code of this many words can have the hints, else what is wrong with
+ * the first bad one. */
+const char *cvm_hints_refused(const CvmHint *hints, size_t n, size_t words, size_t *index);
 CvmError cvm_hint_commit(Cvm *v, const CvmAddr *at, const CvmValue *out, int n);
 int cvm_hash_pair(const Cvm *v, Felt *out, const Felt in[2]);
 CvmError cvm_validate_value(CvmBuiltin kind, const CvmValue *x);

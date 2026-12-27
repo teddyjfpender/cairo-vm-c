@@ -162,6 +162,21 @@ const char *cvm_hint_refused(const CvmHint *h)
     return NULL;
 }
 
+/* The one place that says what a table of hints must be. */
+const char *cvm_hints_refused(const CvmHint *hints, size_t n, size_t words, size_t *index)
+{
+    const char *reason;
+    size_t i;
+    for (i = 0; i < n; ++i) {
+        *index = i;
+        reason = cvm_hint_refused(hints+i);
+        if (reason) return reason;
+        if (hints[i].pc >= words) return "it lies outside the code";
+        if (i && hints[i].pc < hints[i-1].pc) return "the hints are not in order of pc";
+    }
+    return NULL;
+}
+
 /* ---- One hint table per program ----------------------------------------- */
 
 void cvm_hints_free(CvmHints *h)
@@ -217,10 +232,8 @@ CvmHints *cvm_hints(const CvmProgram *p, const CvmHint *rows, size_t n)
 {
     CvmHints *h;
     size_t i, j, bytes;
-    if (!p || (n && !rows) || n > (size_t)-1/sizeof *rows) return NULL;
-    for (i = 0; i < n; ++i)
-        if (rows[i].pc >= p->count || (i && rows[i].pc < rows[i-1].pc) ||
-            cvm_hint_refused(rows+i)) return NULL;
+    if (!p || (n && !rows) || n > (size_t)-1/sizeof *rows ||
+        cvm_hints_refused(rows,n,p->count,&i)) return NULL;
     /* cvm_program bounds the product by limiting the number of words
      * to SIZE_MAX / sizeof(CvmValue). Add one tag per hint after the
      * bounds and opcode tables, which each include an end sentinel. */

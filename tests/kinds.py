@@ -5,8 +5,13 @@ HINTS is written from the definition of each hint in Cairo, not from
 include/hint.def: the number that callers have compiled in, and what each
 argument may hold. Each kind has runs with results computed here, and wrong
 arguments of each type are derived from HINTS. All loops must give the same
-answer and leave the same memory. A kind without a run is an error."""
+answer and leave the same memory. A kind without a run is an error.
+
+casm.json has each form of an operand, and files that no compiler writes. The
+Rust reader (bindings/rust/tests/casm.rs) must give the same answers, and the
+Rust VM (fuzz/peer/src/classes.rs) the same values."""
 import ctypes as c
+import json
 from math import gcd, isqrt
 from pathlib import Path
 import sys
@@ -518,38 +523,62 @@ def circuits():
           {**cells, at(1): (2, 0), at(3): (3, 0)}, None)
 
 
-def loading():
+def operands(file):
+    """Each form of an operand: what the loader reads and what the VM finds."""
+    number = lambda x: tuple(x) if isinstance(x, list) else int(x, 16)
+    assert (file['ap'], file['fp']) == (AP, FP)
+    cells = {(seg, off): number(x) for seg, off, x in file['cells']}
+    for row in file['operands']:
+        operand, value = row['operand'], row['value']
+        x = casm.expression(operand)
+        assert [x.kind, x.a.fp, x.a.offset, x.b.fp, x.b.offset, hex(int(x.imm))] == row['read'], operand
+        name = 'TestLessThanOrEqualAddress'
+        if value is None:
+            fails(operand, [([{name: {'lhs': operand, 'rhs': imm(0), 'dst': ref(10)}}], NOP)], cells,
+                  ({at(-1): 5, **cells}, FRESH))
+            continue
+        # Neither above nor below what it should be.
+        there = {**cells, at(20): number(value)}
+        for pair in ((operand, deref(20)), (deref(20), operand)):
+            args = {'lhs': pair[0], 'rhs': pair[1], 'dst': ref(10)}
+            status, _, after, _ = everywhere([([{name: args}], NOP)], there)
+            assert not status and after == {at(-1): 5, **there, at(10): 1}, (operand, value)
+
+
+def refuses(call, *args, text):
+    try:
+        call(*args)
+    except casm.HintError as error:
+        assert str(error).startswith(text), (args, text, str(error))
+    else:
+        raise AssertionError(f'{args} loads')
+
+
+def loading(file):
     """What the table says, and how a CASM file that cannot run is refused."""
-    served = {name: rows[0].kind for name, rows in casm.HINTS.items() if not rows[0].refused}
-    assert served == {name: number for name, (number, _) in HINTS.items()}
-    refused = [name for name, rows in casm.HINTS.items() if rows[-1].refused]
-    assert sorted(refused) == sorted(REFUSED)
+    served = {(name, row.kind) for name, rows in casm.HINTS.items() for row in rows if not row.refused}
+    refused = {name for name, rows in casm.HINTS.items() for row in rows if row.refused}
+    differ = served ^ {(name, number) for name, (number, _) in HINTS.items()} or refused ^ set(REFUSED)
+    assert not differ, (f'{sorted(differ)}: include/hint.def and the lists HINTS and REFUSED of '
+                        'tests/kinds.py differ. docs/hints.md says what a new hint needs')
     for name in REFUSED:
-        try:
-            casm.translate(7, {name: {'any': 'thing'}})
-        except casm.HintError as error:
-            assert str(error).startswith(f'hint {name} at 7: ') and len(str(error)) > 60
-        else:
-            raise AssertionError(name)
+        assert len(casm.HINTS[name][-1].refused) > 40
+        refuses(casm.translate, 7, {name: {'any': 'thing'}},
+                text=f'hint {name} at 7: {casm.HINTS[name][-1].refused}')
         assert casm.refused(casm.Hint(7, casm.HINTS[name][-1].kind))
     good = {'TestLessThan': {'lhs': imm(1), 'rhs': imm(2), 'dst': ref(1)}}
     less = good['TestLessThan']
-    for item_, text in (
-            ('Unheard', 'hint Unheard at 7: this library does not know'),
-            ('TestLessThan', 'its arguments are not lhs rhs dst'),
-            ({'AssertAllKeysUsed': {'a': imm(1)}}, 'its arguments are not empty'),
-            ({'TestLessThan': {**less, 'more': imm(1)}}, 'its arguments are not lhs rhs dst'),
-            ({'TestLessThan': {**less, 'dst': {'register': 'PC', 'offset': 0}}}, 'dst is malformed'),
-            ({'TestLessThan': {**less, 'dst': {'register': 'AP', 'offset': 32768}}}, 'dst is malformed'),
-            ({'TestLessThan': {**less, 'lhs': {'Immediate': 5}}}, 'lhs is malformed'),
-            ({'TestLessThan': {**less, 'rhs': {'Cell': 1}}}, 'rhs is malformed'),
-            ({**good, 'AssertAllKeysUsed': {}}, 'hint at 7'), (5, 'hint at 7')):
-        try:
-            casm.translate(7, item_)
-        except ValueError as error:
-            assert text in str(error), error
-        else:
-            raise AssertionError(item_)
+    for operand in file['malformed']:
+        refuses(casm.translate, 3, {'TestLessThan': {**less, 'lhs': operand}},
+                text='hint TestLessThan at 3: argument lhs is malformed')
+    for hint, text in file['hints']:
+        refuses(casm.read_hints, [[3, [hint]]], text=text)
+    for table, text in file['tables']:
+        refuses(casm.read_hints, table, text=text)
+    program = vm.program((vm.Felt * 2)(felt(NOP), felt(NOP)), 2)
+    for table, text in file['two_words']:
+        refuses(casm.compile_hints, program, table, text=text)
+    vm.release(program)
     for x, n in (('-0x1', P-1), (hex(2*P + 3), 3), (hex(-P), 0), (hex(P-1), P-1)):
         hint = casm.translate(0, {'TestLessThan': {**less, 'lhs': {'Immediate': x}}})
         assert int(hint.args[0].imm) == n
@@ -574,8 +603,10 @@ comparisons()
 memory()
 dictionaries()
 circuits()
-loading()
+CASM = json.loads(Path(__file__).with_name('casm.json').read_text())
+operands(CASM)
+loading(CASM)
 missing = [name for name, count in ran.items() if not count]
-assert not missing, f'no run for {missing}'
+assert not missing, f'no run for {missing}: add a check. docs/hints.md says how'
 print(f'{len(ran)} kinds of hints: {sum(ran.values())} runs with known results and {wrong} failures,'
       f' equal on five loops. {len(REFUSED)} hints refused by name')

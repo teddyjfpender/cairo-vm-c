@@ -1,8 +1,9 @@
 """Decode CASM JSON into typed C operands once. No execution of source text."""
 import ctypes as c
+import re
 from typing import NamedTuple
 
-from vm import Addr, Felt, P, Ptr, Regs, Word, bind, natural
+from vm import MAX_WORD, Addr, Felt, P, Ptr, Regs, Word, bind
 
 
 class Ref(c.Structure):
@@ -37,6 +38,8 @@ run = bind('run_hinted', c.c_int, Ptr, Ptr, c.POINTER(Host), Word, c.POINTER(Add
 
 info = bind('hint_info', c.POINTER(Info), Word)
 refused = bind('hint_refused', c.c_char_p, c.POINTER(Hint))
+hint_name = bind('hint_name', c.c_char_p, c.c_int)
+rows_refused = bind('hints_refused', c.c_char_p, c.POINTER(Hint), Word, Word, c.POINTER(Word))
 
 
 class Row(NamedTuple):
@@ -76,6 +79,9 @@ def ref(r):
 
 
 def imm(x):
+    # int() alone would take more than a compiler writes, such as '+0x_1'.
+    if not re.fullmatch('-?0x[0-9a-fA-F]+', x):
+        raise ValueError('invalid immediate')
     return Felt.parse(str(int(x, 16) % P))      # of any size and sign
 
 
@@ -107,22 +113,25 @@ class HintError(ValueError):
 
 def translate(pc, item):
     """One hint of a CASM file. One without arguments is a plain string."""
+    name, args = '(none)', None
     if isinstance(item, str):
-        item = {item: {}}
-    if not isinstance(item, dict) or len(item) != 1:
-        raise ValueError(f'hint at {pc}: neither a name nor a name with arguments')
-    (name, args), = item.items()
+        name, args = item, {}
+    elif isinstance(item, dict) and len(item) == 1:
+        (name, args), = item.items()
+    if not isinstance(args, dict):
+        raise HintError(name, pc, 'neither a name nor a name with arguments')
     if name not in HINTS:
         raise HintError(name, pc, UNKNOWN)
     for row in HINTS[name]:
         if row.refused:
             raise HintError(name, pc, row.refused)
-        if isinstance(args, dict) and set(args) == set(row.inputs + row.outputs):
+        names = row.inputs + row.outputs
+        if set(args) == set(names):
             break
     else:
-        raise HintError(name, pc, 'its arguments are not ' +
-                        (' '.join(row.inputs + row.outputs) or 'empty'))
-    out = Hint(natural(pc), row.kind)
+        raise HintError(name, pc, f'its arguments must be {", ".join(names)}' if names
+                        else 'it has no arguments')
+    out = Hint(pc, row.kind)
     try:
         for i, key in enumerate(row.inputs):
             out.args[i] = expression(args[key])
@@ -135,9 +144,28 @@ def translate(pc, item):
     return out
 
 
+def read_hints(table):
+    """The field `hints` of a CASM file: a list of [pc, [hint, ...]]."""
+    rows, several = [], (list, tuple)
+    for row in table if isinstance(table, several) else [None]:
+        pc = row[0] if isinstance(row, several) and row else None
+        known = type(pc) is int and 0 <= pc <= MAX_WORD
+        if not known or len(row) != 2 or not isinstance(row[1], several):
+            raise HintError('(none)', pc if known else 0,
+                            'the table of hints is no list of [pc, [hint, ...]]')
+        rows += [translate(pc, item) for item in row[1]]
+    return rows
+
+
 def compile_hints(program, table):
-    rows = [translate(pc, item) for pc, items in table for item in items]
-    result = hints(program, (Hint * len(rows))(*rows), len(rows))
+    rows = read_hints(table)
+    rows = (Hint * len(rows))(*rows)
+    result = hints(program, rows, len(rows))
     if not result:
-        raise ValueError('a hint lies outside the program, or they are not in order of pc')
+        if not rows:
+            raise MemoryError('there is no memory for the hints')
+        # If they are in order, the last one is what lies outside the program.
+        i = Word()
+        why = rows_refused(rows, len(rows), MAX_WORD, i) or b'it lies outside the code'
+        raise HintError(hint_name(rows[i.value].kind).decode(), rows[i.value].pc, why.decode())
     return result

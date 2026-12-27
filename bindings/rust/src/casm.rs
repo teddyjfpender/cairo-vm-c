@@ -26,7 +26,8 @@ impl fmt::Display for HintError {
 
 impl error::Error for HintError {}
 
-/// The field `hints` of a CASM file, for [`cvm_class_compile`].
+/// The field `hints` of a CASM file, for [`cvm_class_compile`], which also
+/// checks that they are in order and inside the code.
 pub fn hints(table: &Value) -> Result<Vec<CvmHint>, HintError> {
     let malformed = |pc| HintError {
         name: "(none)".into(),
@@ -36,13 +37,13 @@ pub fn hints(table: &Value) -> Result<Vec<CvmHint>, HintError> {
     let known: Vec<Row> = rows().collect();
     let mut out = Vec::new();
     for row in table.as_array().ok_or_else(|| malformed(0))? {
-        let pc = row.get(0).and_then(Value::as_u64).unwrap_or(0) as usize;
-        let group = row
-            .get(1)
-            .and_then(Value::as_array)
-            .filter(|_| row[0].is_u64());
-        for item in group.ok_or_else(|| malformed(pc))? {
-            out.push(hint(&known, pc, item)?);
+        let row = row.as_array().map_or(&[][..], Vec::as_slice);
+        let pc = row.first().and_then(Value::as_u64);
+        let ([_, Value::Array(group)], Some(pc)) = (row, pc) else {
+            return Err(malformed(pc.unwrap_or(0) as usize));
+        };
+        for item in group {
+            out.push(hint(&known, pc as usize, item)?);
         }
     }
     Ok(out)
@@ -74,7 +75,7 @@ fn hint(known: &[Row], pc: usize, item: &Value) -> Result<CvmHint, HintError> {
         }
         let mut names = row.inputs.iter().chain(&row.outputs);
         if args.len() != names.clone().count() || !names.all(|key| args.contains_key(*key)) {
-            expected = Some([&row.inputs[..], &row.outputs].concat().join(" "));
+            expected = Some([&row.inputs[..], &row.outputs].concat().join(", "));
             continue;
         }
         let mut hint = CvmHint {
@@ -96,7 +97,8 @@ fn hint(known: &[Row], pc: usize, item: &Value) -> Result<CvmHint, HintError> {
         };
     }
     Err(fail(match expected {
-        Some(names) => format!("its arguments are not \"{names}\""),
+        Some(names) if names.is_empty() => "it has no arguments".into(),
+        Some(names) => format!("its arguments must be {names}"),
         None => {
             let unknown = CvmHint {
                 kind: CVM_NO_HINT,

@@ -1,10 +1,12 @@
 //! The files of tests/classes, as the compilers wrote them, load and run.
+//! tests/casm.json has each form of an operand, and files that no compiler
+//! writes. The Python loader has to read them in the same way.
 use cairo_vm_c::{casm, raw::*};
 use serde_json::{json, Value};
 use std::{ffi::CStr, fs, path::Path, ptr};
 
 fn read(name: &str) -> Value {
-    let path = Path::new("../../tests/classes").join(name);
+    let path = Path::new("../../tests").join(name);
     serde_json::from_str(&fs::read_to_string(path).unwrap()).unwrap()
 }
 
@@ -36,6 +38,30 @@ fn entries(contract: &Value) -> Vec<CvmEntry> {
     external.iter().map(entry).collect()
 }
 
+fn compile(
+    engine: *const CvmEngine,
+    code: &[Felt],
+    hints: &[CvmHint],
+    entries: &[CvmEntry],
+) -> (CvmError, *mut CvmClass, CvmClassError) {
+    let (mut class, mut wrong) = (ptr::null_mut(), CvmClassError::default());
+    // SAFETY: vectors with their lengths, and room for both answers.
+    let made = unsafe {
+        cvm_class_compile(
+            engine,
+            code.as_ptr(),
+            code.len(),
+            hints.as_ptr(),
+            hints.len(),
+            entries.as_ptr(),
+            entries.len(),
+            &mut class,
+            &mut wrong,
+        )
+    };
+    (made, class, wrong)
+}
+
 #[test]
 fn classes_of_every_compiler_run() {
     // The compilers count on an entry charge of 10,000 gas before the first step.
@@ -54,10 +80,10 @@ fn classes_of_every_compiler_run() {
         assert_eq!(cvm_engine_create(CVM_ABI_VERSION, 0, &mut engine), CVM_OK);
         assert_eq!(cvm_worker_create(engine, ptr::null(), &mut worker), CVM_OK);
     }
-    let expected = read("expected.json");
+    let expected = read("classes/expected.json");
     let mut strings = 0;
     for (name, rows) in expected.as_object().unwrap() {
-        let contract = read(name);
+        let contract = read(&format!("classes/{name}"));
         let code: Vec<Felt> = contract["bytecode"]
             .as_array()
             .unwrap()
@@ -67,21 +93,7 @@ fn classes_of_every_compiler_run() {
         let hints = casm::hints(&contract["hints"]).unwrap();
         strings += contract["hints"].to_string().matches("[\"").count();
         let entries = entries(&contract);
-        let (mut class, mut wrong) = (ptr::null_mut(), CvmClassError::default());
-        // SAFETY: vectors with their lengths, and room for both answers.
-        let made = unsafe {
-            cvm_class_compile(
-                engine,
-                code.as_ptr(),
-                code.len(),
-                hints.as_ptr(),
-                hints.len(),
-                entries.as_ptr(),
-                entries.len(),
-                &mut class,
-                &mut wrong,
-            )
-        };
+        let (made, class, _) = compile(engine, &code, &hints, &entries);
         assert_eq!(made, CVM_OK, "{name}");
         for row in rows.as_array().unwrap() {
             let args: Vec<Felt> = row["args"].as_array().unwrap().iter().map(felt).collect();
@@ -146,7 +158,7 @@ fn classes_of_every_compiler_run() {
 
 #[test]
 fn a_refused_hint_has_its_name_place_and_reason() {
-    // Every refused line of the table.
+    // Every refused line of the table, however many there are.
     let mut refused = 0;
     // SAFETY: constant rows and texts of the library, and NULL behind the last.
     for row in (0..).map_while(|i| unsafe { cvm_hint_info(i).as_ref() }) {
@@ -164,65 +176,77 @@ fn a_refused_hint_has_its_name_place_and_reason() {
         }
         refused += 1;
     }
-    assert_eq!(refused, 30);
-    let ap = json!({ "register": "AP", "offset": 0 });
-    let less = |lhs: Value, dst: Value| {
-        json!({ "TestLessThan":
-        { "lhs": lhs, "rhs": { "Immediate": "0x5" }, "dst": dst } })
-    };
-    let good = less(json!({ "Deref": ap }), ap.clone());
-    assert_eq!(casm::hints(&json!([[3, [good]]])).unwrap()[0].pc, 3);
-    for (hint, text) in [
-        (
-            json!("Unheard"),
-            "hint Unheard at 3: this library does not know the hint",
-        ),
-        (
-            json!("AllocSegment"),
-            "hint AllocSegment at 3: its arguments are not \"dst\"",
-        ),
-        (json!(5), "hint (none) at 3: neither a name"),
-        (
-            json!({ "TestLessThan": 5 }),
-            "hint TestLessThan at 3: neither a name",
-        ),
-        (
-            less(json!({ "Immediate": "5" }), ap.clone()),
-            "argument lhs is malformed",
-        ),
-        (
-            less(json!({ "Deref": 1 }), ap.clone()),
-            "argument lhs is malformed",
-        ),
-        (
-            less(
-                json!({ "Deref": ap }),
-                json!({ "register": "AP", "offset": 32768 }),
-            ),
-            "argument dst is malformed",
-        ),
-        (
-            json!({ "SystemCall": { "system": { "Immediate": "0x1" } } }),
-            "hint SystemCall at 3: a pointer input is neither",
-        ),
-    ] {
-        let error = casm::hints(&json!([[3, [hint]]]))
-            .err()
-            .unwrap()
-            .to_string();
-        assert!(error.contains(text), "{error}");
+    assert_ne!(refused, 0);
+}
+
+/// Rows of tests/casm.json that pair a value with the start of an error.
+fn refused<'a>(file: &'a Value, key: &str) -> impl Iterator<Item = (&'a Value, &'a str)> {
+    let rows = file[key].as_array().unwrap();
+    assert!(!rows.is_empty());
+    rows.iter().map(|row| (&row[0], row[1].as_str().unwrap()))
+}
+
+fn refuses(table: &Value, text: &str) {
+    match casm::hints(table) {
+        Ok(_) => panic!("{table} loads"),
+        Err(error) => assert!(error.to_string().starts_with(text), "{table}: {error}"),
     }
-    for table in [
-        json!({}),
-        json!([5]),
-        json!([["3", []]]),
-        json!([[3, "SystemCall"]]),
-    ] {
-        assert!(casm::hints(&table)
-            .err()
-            .unwrap()
-            .reason
-            .contains("no list"));
+}
+
+#[test]
+fn a_file_that_no_compiler_writes_is_refused() {
+    let file = read("casm.json");
+    for operand in file["malformed"].as_array().unwrap() {
+        let hint = json!({ "TestLessThan": { "lhs": operand, "rhs": { "Immediate": "0x1" },
+            "dst": { "register": "AP", "offset": 0 } } });
+        refuses(
+            &json!([[3, [hint]]]),
+            "hint TestLessThan at 3: argument lhs is malformed",
+        );
+    }
+    for (hint, text) in refused(&file, "hints") {
+        refuses(&json!([[3, [hint]]]), text);
+    }
+    for (table, text) in refused(&file, "tables") {
+        refuses(table, text);
+    }
+    // These need the code, so the library finds them.
+    let mut engine = ptr::null_mut();
+    // SAFETY: room for the result, and the version of this header.
+    unsafe {
+        assert_eq!(cvm_engine_create(CVM_ABI_VERSION, 0, &mut engine), CVM_OK);
+    }
+    let entry = CvmEntry {
+        kind: CVM_EXTERNAL,
+        ..Default::default()
+    };
+    for (table, text) in refused(&file, "two_words") {
+        let hints = casm::hints(table).unwrap();
+        let (made, class, wrong) = compile(engine, &[Felt::default(); 2], &hints, &[entry]);
+        assert_eq!((made, class), (CVM_HINT, ptr::null_mut()), "{table}");
+        // SAFETY: constant texts of the library.
+        let [name, reason] =
+            [wrong.name, wrong.reason].map(|s| unsafe { CStr::from_ptr(s) }.to_str().unwrap());
+        assert_eq!(format!("hint {name} at {}: {reason}", wrong.pc), text);
+    }
+    // SAFETY: made above, and used no more.
+    unsafe { cvm_engine_destroy(engine) };
+}
+
+#[test]
+fn every_form_of_an_operand_is_read() {
+    for row in read("casm.json")["operands"].as_array().unwrap() {
+        let hint = json!({ "AssertLtAssertValidInput":
+            { "a": { "Immediate": "0x0" }, "b": row["operand"] } });
+        let x = casm::hints(&json!([[0, [hint]]])).unwrap()[0].args[1];
+        let read = &row["read"];
+        for (i, n) in [x.kind, x.a.fp, x.a.offset, x.b.fp, x.b.offset]
+            .into_iter()
+            .enumerate()
+        {
+            assert_eq!(read[i], n, "{row}");
+        }
+        assert_eq!(x.imm.limb, felt(&read[5]).limb, "{row}");
     }
 }
 

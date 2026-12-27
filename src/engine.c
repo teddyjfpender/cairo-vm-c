@@ -110,19 +110,6 @@ static CvmError check_entry(const CvmEntry *entries, size_t i, size_t words,
     return refuse(wrong,"entry",i,e->pc,reason,error);
 }
 
-static CvmError check_hint(const CvmHint *hints, size_t i, size_t words,
-                           CvmClassError *wrong)
-{
-    const char *reason;
-    reason = cvm_hint_refused(hints+i);
-    if (!reason && hints[i].pc >= words) reason = "it lies outside the code";
-    if (!reason && i && hints[i].pc < hints[i-1].pc)
-        reason = "the hints are not in order of pc";
-    if (!reason) return CVM_OK;
-    wrong->name = cvm_hint_name(hints[i].kind);
-    return refuse(wrong,"hint",i,hints[i].pc,reason,CVM_HINT);
-}
-
 CvmError cvm_class_compile(const CvmEngine *e, const Felt *code, size_t words,
                            const CvmHint *hints, size_t hint_count,
                            const CvmEntry *entries, size_t count,
@@ -131,6 +118,7 @@ CvmError cvm_class_compile(const CvmEngine *e, const Felt *code, size_t words,
     CvmClassError unused;
     CvmClass *c;
     Felt *image;
+    const char *reason;
     size_t i;
     if (!wrong) wrong = &unused;
     memset(wrong,0,sizeof *wrong);
@@ -146,7 +134,11 @@ CvmError cvm_class_compile(const CvmEngine *e, const Felt *code, size_t words,
     for (i = 0; i < words; ++i)
         if (!felt_valid(code+i))
             return refuse(wrong,"code",i,i,"the word is not a felt",CVM_OPERAND);
-    for (i = 0; i < hint_count; ++i) TRY(check_hint(hints,i,words,wrong));
+    reason = cvm_hints_refused(hints,hint_count,words,&i);
+    if (reason) {
+        wrong->name = cvm_hint_name(hints[i].kind);
+        return refuse(wrong,"hint",i,hints[i].pc,reason,CVM_HINT);
+    }
     c = calloc(1,sizeof *c);
     if (!c) return CVM_LIMIT;
     c->engine = e;
