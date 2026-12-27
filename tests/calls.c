@@ -1,5 +1,8 @@
 /* Calls inside calls: results, gas, undo, limits and records. */
 #include "contract.h"
+#include "revert_text.h"
+
+static char diagnostic[16384];
 
 enum { WRITE_PANIC = 1, CATCH, CHAIN, LIBRARY, PEEK, RETURN, FOREVER };
 
@@ -95,6 +98,15 @@ static void caught(void)
            !b->own.syscalls[CVM_SYS_CALL_CONTRACT].count);
     assert(r->total.steps == a->own.steps+b->own.steps && !r->by_steps.steps);
     assert(w.asked[0] == 0 && w.asked[1] == 1 && w.asked[2] == 1 && w.witnesses == 2);
+    /* At pre-0.13.4 replay, even an explicit catch cannot retain the
+     * outer writes. Initial reads are still needed for proof execution. */
+    w.call.flags = CVM_ABORT_INNER_FAILURE | CVM_COUNT_HOLES;
+    assert(run(&w,0,num(CATCH)) == CVM_ENDED);
+    assert(is(&w,CVM_ENDED,CVM_WHY_VM) && r->calls == 2);
+    assert(!r->event_count && !r->message_count && r->access_count == 2);
+    assert(!r->accesses[0].apply && r->accesses[0].undone);
+    assert(!r->accesses[1].apply && r->accesses[1].undone);
+    w.call.flags = 0;
     /* The outermost call panics: nothing survives. */
     assert(run(&w,1,num(WRITE_PANIC)) == CVM_PANICKED);
     assert(is(&w,CVM_PANICKED,CVM_WHY_NOTHING));
@@ -475,6 +487,9 @@ static void deploys(void)
     run(&w,0,num(9));
     assert(is(&w,CVM_ENDED,CVM_WHY_ARGUMENT));
     assert(w.r.failure.cell == 6 && same(&w.r.failure.value,num(2)) && nothing_wanted(&w));
+    assert(revert_text(diagnostic,sizeof diagnostic,w.worker,&w.call,&w.r,1));
+    assert(strstr(diagnostic,"Invalid syscall input: 0x2; The deploy_from_zero field in "
+                  "the deploy system call must be 0 or 1."));
     w.call.mode = CVM_VALIDATE;
     run(&w,0,num(3));
     assert(is(&w,CVM_ENDED,CVM_WHY_VALIDATE));
@@ -581,6 +596,10 @@ static void frames(void)
             run(&w,0,num(200+n));
             assert(is(&w,CVM_ENDED,CVM_WHY_VM) && w.r.failure.error == CVM_ASSERT);
             assert(w.r.calls == 2 && w.r.failure.call == 1 && nothing_wanted(&w));
+            assert(revert_text(diagnostic,sizeof diagnostic,w.worker,&w.call,&w.r,1));
+            assert(strstr(diagnostic,"An ASSERT_EQ instruction failed: 3 != 4.\n"));
+            assert(!!strstr(diagnostic,"Error at pc=") == !!(way & 2));
+            assert(!revert_text(diagnostic,8,w.worker,&w.call,&w.r,1));
             c = cvm_call_at(w.worker,1);
             assert(c->pc == fails[n] && w.r.failure.pc == fails[n]);
             assert(c->frame_count == (n < CVM_FRAMES ? n : CVM_FRAMES));
@@ -589,6 +608,7 @@ static void frames(void)
             assert(c->pc && !c->frame_count);
         }
         assert(run(&w,0,num(1)) == CVM_PANICKED);
+        assert(!cvm_worker_fault(w.worker));
         c = cvm_call_at(w.worker,0);
         assert(!c->pc && !c->frames && !c->frame_count);
         close_world(&w);
@@ -1156,6 +1176,52 @@ static void table_reuse(void)
     close_world(&w);
 }
 
+static void operand_errors(void)
+{
+    static const struct {
+        CvmWord instruction;
+        const char *reason;
+    } cases[] = {
+        {0x480080007fff8000UL, "Memory addresses must be relocatable\n"},
+        {0x4800800080008000UL, "op0 must be known in double dereference\n"},
+        {0x481280017fff8000UL,
+         "Couldn't compute operand op1. Unknown value for memory cell 1:8\n"},
+        {0x4024800180018000UL,
+         "Couldn't compute operand op0. Unknown value for memory cell 1:8\n"},
+        {0x402480017fff7fffUL, "An ASSERT_EQ instruction failed: 3 != 7.\n"},
+        {0x404480017fff7fffUL, "An ASSERT_EQ instruction failed: 3 != 12.\n"}
+    };
+    static Script s;
+    World w;
+    CvmLimits limits;
+    size_t i, n, length;
+    int way;
+    memset(&limits,0,sizeof limits);
+    for (way = 0; way < 2; ++way) {
+        limits.flags = way ? CVM_WORKER_CHECKED : 0;
+        open_world(&w,&limits);
+        memset(&s,0,sizeof s);
+        for (i = 0; i < sizeof cases/sizeof *cases; ++i) {
+            entry(&s,CVM_EXTERNAL,num(i+1));
+            push(&s,num(3));
+            op(&s,cases[i].instruction);
+            op(&s,4);
+            leave(&s,0,ARGS,0,0);
+        }
+        place(&w,0,&s);
+        for (i = 0; i < sizeof cases/sizeof *cases; ++i) {
+            run(&w,0,num(i+1));
+            assert(is(&w,CVM_ENDED,CVM_WHY_VM));
+            length = revert_text(diagnostic,sizeof diagnostic,w.worker,&w.call,&w.r,1);
+            n = strlen(cases[i].reason);
+            if (length < n || strcmp(diagnostic+length-n,cases[i].reason))
+                fprintf(stderr,"case %lu: %s\n",i,diagnostic);
+            assert(length >= n && !strcmp(diagnostic+length-n,cases[i].reason));
+        }
+        close_world(&w);
+    }
+}
+
 int main(void)
 {
     table_reuse();
@@ -1168,6 +1234,7 @@ int main(void)
     deploys();
     class_changes();
     frames();
+    operand_errors();
     steps_metered();
     hosts();
     limits();

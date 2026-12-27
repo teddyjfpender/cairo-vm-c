@@ -32,6 +32,11 @@ struct CvmClass {
     size_t count;
 };
 
+typedef struct {
+    Felt n;
+    int has_n, outer_arc;
+} LegacyScope;
+
 /* The VM of one depth. It serves one call after another. */
 typedef struct {
     Cvm *vm;
@@ -39,7 +44,7 @@ typedef struct {
     CvmTouch touch;
     CvmSignature *signatures;   /* grow on Cairo 0 ECDSA, reusable */
     size_t signature_cap;
-    CvmWord *scopes;            /* Cairo 0 memcpy counters */
+    LegacyScope *scopes;        /* Cairo 0 memcpy/memset, excluded arc */
     size_t scope_cap;
     CvmWord frames[CVM_FRAMES]; /* of the call that was open here at a stop */
 } Machine;
@@ -52,6 +57,7 @@ struct CvmWorker {
     const CvmEngine *engine;
     CvmLimits limits;
     CvmCache *cache;
+    CvmBases *bases;            /* recurring public EC_OP bases, private to this worker */
     int busy;
     size_t bytes, machine_bytes, row_count, *caps;
     Machine *machines[CVM_DEPTHS];
@@ -61,6 +67,7 @@ struct CvmWorker {
     const CvmCallbacks *host;
     CvmStatus status;           /* CVM_RETURNED until something stops it */
     CvmFailure failure;
+    CvmFault fault;
     CvmWord gas_left;           /* basis for the revert fee */
     CvmWord spent, spent_by_steps;
     CvmWord drawn;              /* random points handed out */

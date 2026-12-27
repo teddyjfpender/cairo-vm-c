@@ -37,7 +37,10 @@ const STRK: u64 = 0x400;
 const INITIAL: u64 = 1_000_000_000_000_000;
 
 fn context(chain_id: ChainId) -> BlockContext {
-    let version = StarknetVersion::V0_14_4;
+    versioned_context(chain_id, StarknetVersion::V0_14_4)
+}
+
+fn versioned_context(chain_id: ChainId, version: StarknetVersion) -> BlockContext {
     let block = BlockInfo {
         block_number: BlockNumber(10000),
         block_timestamp: BlockTimestamp(1700000000),
@@ -200,7 +203,7 @@ fn balances(state: &CachedState<DictStateReader>, sender: ContractAddress) -> [u
 
 // The separate signed fixture exercises constructor validation, a
 // successful transfer, and rollback of the first call in a failed multicall.
-fn signed(account: &str, token: &str, vectors: &str, rounds: usize) {
+fn signed(account: &str, token: &str, vectors: &str, rounds: usize, version: StarknetVersion) {
     use starknet_api::{
         executable_transaction::DeployAccountTransaction as Deploy,
         transaction::{
@@ -221,7 +224,7 @@ fn signed(account: &str, token: &str, vectors: &str, rounds: usize) {
         TransactionSignature(vec![read(&format!("{name}_R")), read(&format!("{name}_S"))].into())
     };
 
-    let ctx = context(ChainId::Other("BF_SIGNED_TEST".into()));
+    let ctx = versioned_context(ChainId::Other("BF_SIGNED_TEST".into()), version);
     let chain = &ctx.chain_info().chain_id;
     let class_hash = ClassHash(read("ACCOUNT_HASH"));
     let token_hash = ClassHash(read("TOKEN_HASH"));
@@ -301,11 +304,14 @@ fn main() {
     let args: Vec<_> = env::args().collect();
     if args.get(1).map(String::as_str) == Some("--signed") {
         assert!(
-            (5..=6).contains(&args.len()),
-            "usage: compare --signed account.casm.json erc20.casm.json vectors.h [rounds]"
+            (5..=7).contains(&args.len()),
+            "usage: compare --signed account.casm.json erc20.casm.json vectors.h [rounds [version]]"
         );
         let rounds = args.get(5).map_or(0, |v| v.parse().unwrap());
-        return signed(&args[2], &args[3], &args[4], rounds);
+        let version = args.get(6).map_or(StarknetVersion::V0_14_4, |v| {
+            StarknetVersion::try_from(v.as_str()).unwrap()
+        });
+        return signed(&args[2], &args[3], &args[4], rounds, version);
     }
     assert_eq!(
         args.len(),

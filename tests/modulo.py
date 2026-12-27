@@ -64,6 +64,17 @@ def division():
                 run(rng.getrandbits(64*n), rng.randrange(1, 1 << (64*m)), n, m)
 
 
+    # A separate helper handles the extra limbs of legacy hints. Keep
+    # the narrower interface's out-of-range rejection checks above.
+    divide = vm.bind("divrem_legacy", c.c_int, ptr, ptr, ptr, c.c_int, ptr, c.c_int)
+    for n, m in ((15, 1), (1, 9), (0, 1), (1, 0)):
+        assert not divide(None, dummy, dummy, n, dummy, m)
+    for n in range(1, 15):
+        for m in range(1, 9):
+            for _ in range(32):
+                run(rng.getrandbits(64*n), rng.randrange(1, 1 << (64*m)), n, m)
+
+
 def words(n):
     return [(n >> (96*i)) % RADIX for i in range(4)]
 

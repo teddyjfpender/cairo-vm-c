@@ -262,6 +262,90 @@ static const char *full_limit(const Frame *f)
     return seg > 1 && f->vm->segments[seg].cap == f->w->limits.cells ? "limits.cells" : NULL;
 }
 
+/* Inspect only the instruction that actually stopped the innermost
+ * frame. Never invoke a hint, deduce a builtin, or modify memory here.
+ * For other segments Rust allocates in a different order. Decline to
+ * name those pointers rather than put local offsets into a receipt. */
+static int diagnostic_value(CvmFault *fault, int i, CvmValue x)
+{
+    if (x.kind == CVM_FELT) {
+        fault->segment[i] = -1;
+        fault->value[i] = x.as.f;
+    } else if (x.kind == CVM_PTR && (x.as.p.seg == 0 || x.as.p.seg == 1)) {
+        fault->segment[i] = (int)x.as.p.seg;
+        fault->value[i].limb[0] = x.as.p.off;
+    } else return 0;
+    return 1;
+}
+
+static void diagnostic_pair(CvmFault *fault, CvmFaultKind kind, CvmValue a, CvmValue b)
+{
+    if (diagnostic_value(fault,0,a) && diagnostic_value(fault,1,b)) fault->kind = kind;
+}
+
+static void instruction_fault(CvmFault *fault, const Cvm *v, CvmError err)
+{
+    CvmAddr a[3];
+    CvmValue x, y, dst, result;
+    CvmInsn d;
+    CvmError e;
+    if (v->r.pc.seg || (err != CVM_ASSERT && err != CVM_MISSING && err != CVM_OPERAND))
+        return;
+    x = cvm_read(v,v->r.pc);
+    if (x.kind != CVM_FELT || (x.as.f.limb[1] | x.as.f.limb[2] | x.as.f.limb[3]) ||
+        !cvm_decode(&d,x.as.f.limb[0],0) || d.ext) return;
+    e = cvm_operands_at(v,&v->r,&d,a);
+    if (e) {
+        if (e != err) return;
+        if (!d.source && e == CVM_MISSING) fault->kind = CVM_FAULT_DEREF;
+        if (!d.source && e == CVM_OPERAND) fault->kind = CVM_FAULT_NOT_PTR;
+        if (d.source == 1 && e == CVM_OPERAND) fault->kind = CVM_FAULT_IMMEDIATE;
+        return;
+    }
+    x = cvm_read(v,a[0]);
+    y = cvm_read(v,a[1]);
+    dst = cvm_read(v,a[2]);
+    if (err == CVM_MISSING) {
+        if (!x.kind && d.opcode != 1) {
+            if (d.opcode == 4 && d.res && dst.kind && y.kind) return;
+            fault->kind = CVM_FAULT_OP0;
+            fault->segment[0] = 1;
+            fault->value[0].limb[0] = a[0].off;
+        } else if (!y.kind && (unsigned long)a[1].seg <= 1) {
+            if (d.opcode == 4 && dst.kind) return;
+            fault->kind = CVM_FAULT_OP1;
+            fault->segment[0] = (int)a[1].seg;
+            fault->value[0].limb[0] = a[1].off;
+        } else if (!dst.kind && x.kind && y.kind && d.opcode != 4 && d.opcode != 1)
+            fault->kind = CVM_FAULT_DST;
+        return;
+    }
+    if (!x.kind || !y.kind) return;
+    if (err == CVM_OPERAND) {
+        if (d.res == 2 && (x.kind == CVM_PTR || y.kind == CVM_PTR))
+            diagnostic_pair(fault,CVM_FAULT_MUL,x,y);
+        else if (d.pc == 2 && !d.res && y.kind == CVM_PTR && !d.ap && !d.opcode)
+            fault->kind = CVM_FAULT_JUMP;
+        return;
+    }
+    if (d.opcode == 1) {
+        result = pointer(0,v->r.pc.off+1+(d.source == 1));
+        if (!cvm_equal(&x,&result)) diagnostic_pair(fault,CVM_FAULT_RETURN_PC,x,result);
+        else diagnostic_pair(fault,CVM_FAULT_RETURN_FP,dst,pointer(1,v->r.fp));
+    } else if (d.opcode == 4 && d.pc != 4) {
+        if (!d.res) result = y;
+        else {
+            if (x.kind != CVM_FELT || y.kind != CVM_FELT) return;
+            result.kind = CVM_FELT;
+            if (d.res == 1) felt_add(&result.as.f,&x.as.f,&y.as.f);
+            else if (d.res == 2) felt_mul(&result.as.f,&x.as.f,&y.as.f);
+            else return;
+        }
+        if (dst.kind && !cvm_equal(&dst,&result))
+            diagnostic_pair(fault,CVM_FAULT_ASSERT,dst,result);
+    }
+}
+
 /* Execute up to the return address, an error or the end of the steps. */
 static CvmError execute(Frame *f, const CvmHints *h, CvmAddr stop, int count_holes)
 {
@@ -303,6 +387,8 @@ static CvmError execute(Frame *f, const CvmHints *h, CvmAddr stop, int count_hol
                 return cvm_stop(w,CVM_WHY_VM,CVM_ADDRESS);
             return cvm_over(w,full_limit(f));
         }
+        if (w->status == CVM_RETURNED && f->sys < 0)
+            instruction_fault(&w->fault,f->vm,err);
         if (f->image->legacy && (err == CVM_HINT || err == CVM_BUILTIN))
             return cvm_stop(w,CVM_WHY_VM,err);
         return cvm_stop(w,err <= CVM_MATH ? CVM_WHY_VM : CVM_WHY_HINT,err);
@@ -715,6 +801,7 @@ CvmStatus cvm_worker_call(CvmWorker *w, const CvmRequest *r, CvmReceipt *out)
     if (!w || !r) return refused(out,CVM_WHY_REQUEST,w ? "request" : "worker");
     if (w->busy) return refused(out,CVM_WHY_BUSY,NULL);
     w->call_count = 0;
+    w->fault.kind = CVM_FAULT_NONE;
     field = cvm_rules_fault(r->rules,&i);
     if (field) {
         if (i < CVM_SYS_COUNT) out->failure.syscall = w->engine->names[i];
@@ -728,6 +815,7 @@ CvmStatus cvm_worker_call(CvmWorker *w, const CvmRequest *r, CvmReceipt *out)
     w->status = CVM_RETURNED;
     memset(&w->failure,0,sizeof w->failure);
     w->failure.call = CVM_NO_CALL;
+    memset(&w->fault,0,sizeof w->fault);
     w->gas_left = r->gas;
     w->spent = w->spent_by_steps = w->drawn = 0;
     w->point_count = 0;
@@ -776,4 +864,9 @@ CvmStatus cvm_worker_call(CvmWorker *w, const CvmRequest *r, CvmReceipt *out)
 const CvmCall *cvm_call_at(const CvmWorker *w, size_t i)
 {
     return w && i < w->call_count ? w->calls+i : NULL;
+}
+
+const CvmFault *cvm_worker_fault(const CvmWorker *w)
+{
+    return w && !w->busy && w->status == CVM_ENDED && w->fault.kind ? &w->fault : NULL;
 }

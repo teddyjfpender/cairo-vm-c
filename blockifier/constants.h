@@ -24,8 +24,6 @@ static const Felt data_gas_accounts[] = {
     {{0x1ddbc77be1651a70UL,0xb43b9758d9d30f28UL,0x20055c617a83a5a0UL,0x6d612cac7690e66UL}},
 };
 #define V1_BOUND_MAX_TIP 0x746a5288000UL
-/* os_constants.builtin_gas_costs and the Blake opcode, as compiled code reads them. */
-static const CvmBuiltinPrices builtin_prices = {4050, 583, 4085, 491, 230, 604, 3334};
 /* Prices of the syscalls come from the OS resources in fee.c. In the order of CvmSys. */
 static const BfSyscall priced[] = {
     BF_SYS_CALL_CONTRACT, BF_SYS_DEPLOY, BF_SYS_EMIT_EVENT, BF_SYS_GET_BLOCK_HASH,

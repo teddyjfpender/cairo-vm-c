@@ -219,3 +219,59 @@ The adapter exposes the block summary and C receipt model. It does not
 replace every TransactionExecutionInfo consumer or install a node-side
 backend selector. This comparison does not exercise persistent writes,
 the OS proving handoff, live L1 ingestion or every class and protocol upgrade.
+
+## Durable producer captures
+
+The optional capture run exercises the handoff separately from performance.
+Use a **new private directory**. On the pinned fork, after building as above:
+
+```sh
+python3 -B blockifier/oracle/window.py "$ORACLE" "$bin/fees" "$bin/window_rust" \
+  --pair --chained-os --workers 4 --rust-workers 4 --audit-reads \
+  --capture-dir "$PWD/blockifier/build/capture-check"
+cargo test --release --locked --manifest-path blockifier/build/oracle-perseverance/Cargo.toml \
+  --bin window_rust
+```
+
+Run Cargo from the fork's config directory with an absolute manifest path
+when the VM patch is defined there. For the public oracle omit
+`--chained-os` and use `oracle-public`. With serial Rust omit
+`--rust-workers 4 --audit-reads`. Require one round. No speedup is scored:
+the execution clocks do not cover all capture work.
+
+* The optional [session visitor](../parallel.h) records the ordered
+  pre-block values just before finalization. It excludes stale worker
+  attempts. It preserves read-only accesses, accesses from paid reverts,
+  and actual execution reads of the alias contract. The normal
+  BlockExecutionSummary still includes post-finalization alias reads.
+* [The typed adapter](../rust/node.rs) hydrates the class hashes and
+  nonces of touched and reserved contracts and compiled hashes of accessed
+  classes. It omits declaration markers and the delayed system write made
+  before execution. The latter's old value enters Blockifier's cache only
+  during finalization. The complete map must equal the two-snapshot
+  hydration of the live serial Rust cache. Parallel Rust's extra speculative
+  reads never enter a capture. The comparison still audits each one.
+* [Retention](../rust/capture.rs) uses the C witness and the **native**
+  TransactionExecutionInfo of every transaction in order, including
+  syscall state that C receipts cannot yet reconstruct. It refuses excluded
+  attempts, partial results and a mismatched witness. The independent
+  Python verifier advances the trie from the C diff and sends the archive
+  anchor and ordered transaction hashes back only after all commitment,
+  header and root checks pass. This acknowledgement is for the offline
+  harness only. In a node the full application identity and durable
+  receipt belong to the existing canonical application owner.
+* The detached writer stages and syncs each PVEXCAP1 manifest, links it
+  without overwriting a conflicting capture, syncs the directory, then
+  opens it again and compares the decoded native types. The verifier also
+  checks framing, SHA-256, schema, both headers and transaction order.
+  A post-link error may leave a complete file. An interrupted staging file
+  is never a final name. The digest guards against accidental damage.
+  Only use a trusted directory on a filesystem supporting hard links and
+  directory sync. A missing or rejected capture requires SNOS replay.
+
+A public 0.21.0-rc.1 run with four C workers wrote and re-read 100 manifests
+(7,847,678 bytes) for the 374 transactions and reproduced all 100 roots.
+The four-worker Rust audit run had 64 extra speculative entries on 14
+blocks. All 100 capture read maps agreed with the serial run. The manifest
+format is the one consumed by Perseverance's generate-pie service. This
+check does not launch that service, produce a PIE, or change node storage.

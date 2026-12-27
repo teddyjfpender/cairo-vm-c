@@ -24,20 +24,23 @@ once per candidate. Destroy it before its engine. The Rust equivalent is
 and cannot execute concurrent candidates. It retains one VM workspace per
 worker index reached, including the largest call depths, scratch buffers
 and fixed pure hash caches. Budget memory using the peak worker count.
-The caller runs slot zero. A session starts the other threads on demand
-and joins them at destruction. Each helper accepts exactly one borrowed
-block job at a time. It clears that job under its own mutex after the
-last read, execution and callback. The caller waits for every active
-slot to clear before committing or rolling back the block and returning.
-A smaller block leaves surplus threads sleeping. The one-shot API still
-joins all its threads on return.
-
-Each slot reuses its receipt arenas, selectors and fixed-size hash tables.
-An idle slot holds no active receipt, callback, admission or transaction
-counters. The overlay and bouncer are fresh for every block, including the
-block following a rejected candidate. No parent or
+The session retains each worker's transaction arrays, selector constants,
+curve workspace and bounded caches for full-input hash evaluations. It clears
+the executor's borrowed pointers, logical lengths, diagnostics and counters
+on release, including after a rejected candidate. A new block always starts
+with a fresh state and bouncer. No parent or
 class lookup is answered from a prior block's state. The VM handles
 each new request with the same reset as within a block.
+
+Thread zero runs on the caller. A session starts up to peak width minus
+one persistent pthreads. Each sleeps on its own condition variable until
+the dispatcher lends it a job. Completion clears the job under the same
+mutex before the dispatcher releases the block's storage. No worker has
+the lane mutex while executing a callback. Changing widths, early stops
+and serial fallback all wait for the dispatched jobs before returning.
+Destroy an idle session to join those threads. The one-shot API continues
+to create and join threads within each call. Use width one if the host or
+thread-local context requires it.
 
 Candidate wrappers begin at 128 segments. A segment limit before receipt
 collection permits one retry at 512, provided the host has not failed.

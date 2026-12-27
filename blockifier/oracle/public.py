@@ -44,8 +44,10 @@ def main():
     crate, = (p["manifest_path"] for p in metadata["packages"] if p["name"] == "blockifier")
     constants = Path(crate).parent / "resources/blockifier_versioned_constants_0_14_4.json"
     run(*python, "check_fees.py", constants, "--rust", programs["fees"])
+    run(*python, "schedules.py", constants.parent, "--check")
+    run(*python, "check_fees.py", constants.parent, "--rust", programs["fees"])
     run(*python, HERE / "class_cost.py", programs["fees"])
-    run(*python, HERE / "check_signed.py", programs["compare"])
+    run(*python, HERE / "check_signed.py", programs["compare"], "--history")
     classes = [folders["signed"] / f"{name}.casm.json" for name in ("account", "token")]
     run(programs["bridge"], *classes, "--signed", 32, 1, stdout=subprocess.DEVNULL)
     print("Signed payloads through the Rust adapter matched Blockifier")

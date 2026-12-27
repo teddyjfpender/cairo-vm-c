@@ -16,7 +16,11 @@ HINTS = json.loads((HERE / "hints.json").read_text())
 CONSTANTS = json.loads((HERE / "constants.json").read_text())
 KINDS = """ALLOC SYSCALL NOT_ZERO NOT_EQUAL NN IS_NN IS_NN_OUT IS_250 IS_SMALL
 SPLIT DIVREM SQRT ARCS ARC_FIRST ARC_SECOND ARC_LAST CARRY ECDSA ENTER EXIT
-MEMCPY CONTINUE POINT""".split()
+MEMCPY CONTINUE POINT
+ASSERT_LE ASSERT_LE_08 ASSERT_LT IS_LE POSITIVE IS_ZERO SPLIT_INT SPLIT_64
+SPLIT_128 SPLIT_FELT BITS GE_10 GE_2 PARITY POW_BIT
+CARRY_LOW CARRY_128 SUB_256 SQRT_256 SQRT_256_FELT NN_256 NN_384
+DIV_256 DIV_256_EXPANDED DIV_384 DIV_768""".split()
 BUILTINS = dict(pedersen=5, range_check=2, ecdsa=10, bitwise=4, ec_op=7, poseidon=6)
 ENTRIES = dict(EXTERNAL=1, CONSTRUCTOR=2, L1_HANDLER=3)
 OFFSET = r"(?: \+ (\(-?\d+\)|-?\d+))?"
@@ -173,6 +177,48 @@ def emit_fixture(path):
     print("};")
 
 
+def emit_divisions():
+    """Check the native handlers against Python integer arithmetic."""
+    from random import Random
+
+    rng = Random(0x0130)
+    base = 1 << 128
+
+    def digits(x, count):
+        # Uint256's high output is a felt. The wider types mask every limb.
+        if count == 2:
+            return [x % base, (x // base) % PRIME]
+        return [x >> (128*i) & (base-1) for i in range(count)]
+
+    def pack(xs):
+        return sum(x << (128*i) for i, x in enumerate(xs))
+
+    def row(xs):
+        return "{" + ",".join(map(emit_felt, xs)) + "}"
+
+    print("static const struct { CvmLegacyKind kind; int n; Felt in[9], out[9]; } divisions[] = {")
+    for kind, n, m in [("DIV_256", 2, 2), ("DIV_256_EXPANDED", 2, 2),
+                       ("DIV_384", 3, 3), ("DIV_768", 6, 3)]:
+        pairs = [
+            ([0]*n, [1]*m),
+            ([base-1]*n, [0]*(m-1)+[1]),
+            ([PRIME-1]*n, [1]+[0]*(m-1)),
+            ([PRIME-1]*n, [PRIME-1]*m),
+        ]
+        for limit in [base, PRIME]:
+            for _ in range(8):
+                pairs.append(([rng.randrange(limit) for _ in range(n)],
+                              [rng.randrange(limit) for _ in range(m)]))
+        for a, b in pairs:
+            q, r = divmod(pack(a), pack(b))
+            want = digits(q, n) + digits(r, m)
+            if kind == "DIV_256_EXPANDED":
+                b = [13, b[0], 29, b[1]]
+            print(f"    {{CVM_LEGACY_{kind}, {n}, {row(a+b)}, {row(want)}}},")
+    print("};")
+
+
 if __name__ == "__main__":
+    emit_divisions()
     for fixture in sorted((HERE / "fixtures").glob("*.json")):
         emit_fixture(fixture)

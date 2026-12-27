@@ -18,6 +18,12 @@ const CvmCall *cvm_call_at(const CvmWorker *w, size_t i)
     return i < w->n ? w->frames+i : NULL;
 }
 
+const CvmFault *cvm_worker_fault(const CvmWorker *w)
+{
+    (void)w;
+    return NULL;
+}
+
 /* Each parent appends ENTRYPOINT_FAILED to its child's panic. */
 static void chain(size_t depth, size_t count)
 {

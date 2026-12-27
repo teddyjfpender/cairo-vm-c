@@ -35,8 +35,17 @@ Rejected receipts deliberately omit the call list. `detail` still records
 the location, reason, refused target and syscall supplied by the engine.
 A panic has its own failure words and a zeroed `detail`. The formatter in
 [revert_text.c](../examples/revert_text.c) handles supported panic and
-protocol-stop traces. Text may be absent on VM instruction failures,
-and malformed request frames. Long panic data takes precedence over
+protocol-stop traces. For instruction failures, the worker inspects the innermost
+machine before clearing it. It can name integer assertion operands, code
+and stack pointers, missing operands, failed return register writes and
+several invalid operations. This cold path never invokes a hint or performs
+a builtin deduction. The parser also distinguishes an invalid address
+domain, Patricia key, block number, gas, deployment flag and parity bit
+from a pointer or a missing word in the same cell. These cases use the
+VM error and syscall error formats of the pinned Rust implementation.
+Operand evidence is borrowed until the next request. Segment numbers
+outside code and stack can differ from Rust. A missing builtin deduction,
+a pointer with unstable numbering, or a malformed span may lack text. Long panic data takes precedence over
 frames when applying Starknet's 15,000-character limit. See
 [the formatter contract](../examples/revert_text.h). A consumer building
 receipt commitments must recover missing text from an authoritative

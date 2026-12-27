@@ -193,6 +193,7 @@ void cvm_worker_destroy(CvmWorker *w)
     if (!w) return;
     for (i = 0; i < CVM_DEPTHS; ++i) free_machine(w->machines[i]);
     cvm_cache_free(w->cache);
+    cvm_bases_free(w->bases);
     free(w->caps);
     free(w->table);
     free(w->slots);
@@ -256,7 +257,7 @@ Machine *cvm_machine(CvmWorker *w, const CvmProgram *p, size_t depth)
     }
     cvm_require_v4(m->vm,1);
     cvm_use_table(m->vm,w->engine->pedersen);
-    cvm_use_curve(m->vm,w->engine->curve,NULL);
+    cvm_use_curve(m->vm,w->engine->curve,w->bases);
     cvm_use_cache(m->vm,w->cache);
     w->bytes += w->machine_bytes;
     return w->machines[depth] = m;
@@ -348,10 +349,13 @@ CvmError cvm_worker_create(const CvmEngine *e, const CvmLimits *limits, CvmWorke
     w->calls = malloc(l->calls*sizeof *w->calls);
     w->counts = malloc((l->calls+2)*sizeof *w->counts);
     w->cache = cvm_cache_new(l->cache_pairs);
+    /* One bounded second-chance table for all call depths. The immutable
+     * engine stays shareable, and a direct engine still uses no tables. */
+    if (e->curve) w->bases = cvm_bases_new(32);
     if (!w->caps || !w->table || !w->slots || !w->undo ||
         !w->accesses || !w->events ||
         !w->messages || !w->words || !w->classes || !w->points || !w->calls ||
-        !w->counts || !w->cache) {
+        !w->counts || !w->cache || (e->curve && !w->bases)) {
         cvm_worker_destroy(w);
         return CVM_LIMIT;
     }

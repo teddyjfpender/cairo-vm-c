@@ -36,7 +36,7 @@ build/test-%: tests/%.c build/libcvm.a
 FRAME = bench/contracts/frame.c
 build/test-frame: tests/frame.c $(FRAME) bench/contracts/frame.h build/libcvm.a
 	$(CC) $(CPPFLAGS) -Isrc -Ibench/contracts $(CFLAGS) $(WARN) $< $(FRAME) build/libcvm.a -o $@
-ENGINE_TEST = tests/contract.c tests/shown.c build/libcvm.a
+ENGINE_TEST = tests/contract.c tests/shown.c examples/revert_text.c build/libcvm.a
 build/test-engine build/test-calls build/test-given: build/test-%: tests/%.c tests/contract.h tests/shown.h examples/starknet_0_14_4.h $(ENGINE_TEST)
 	$(CC) $(CPPFLAGS) -Iexamples $(CFLAGS) $(WARN) $< $(ENGINE_TEST) -o $@
 build/test-syscalls: tests/syscalls.c bench/contracts/window_meter.c tests/contract.h tests/shown.h examples/starknet_0_14_4.h $(ENGINE_TEST)

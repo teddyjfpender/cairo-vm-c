@@ -49,6 +49,31 @@ The token.json fixture comes from
 The JSON files keep the original bytecode, entries, builtins and hints. They
 omit the ABI, debug information, attributes and unused identifiers. Only
 referenced records and their value and AP tracking fields remain in the
-reference manager, with indices remapped. The hint catalogue and constants
-were extracted from these public compiled classes. The two small CASM entry
-points in the C test are hand-written.
+reference manager, with indices remapped. The initial hint catalogue and constants
+were extracted from these public compiled classes. The two small CASM entries
+and the hint test wrapper are hand-written.
+
+## Additional dialects
+
+Additional exact hint strings come from the Apache-2.0 licensed
+[cairo-vm 4.0.0 hint catalogue](https://docs.rs/crate/cairo-vm/4.0.0/source/src/hint_processor/builtin_hint_processor/hint_code.rs).
+The comparison handlers distinguish the Cairo 0.6 assertion, the Cairo 0.8
+assertion that also writes `small_inputs`, and the newer arc decomposition.
+`split_int` uses Cairo VM 4.0.0's strict remainder bound. `memset` and `memcpy`
+share a field-valued counter, with separate counters and excluded arcs for
+nested scopes. The loader also recognizes split-at-64 and split-at-128 forms,
+sign tests, exponent and scalar bits, bit length, and Poseidon length tests.
+
+The dialect tests check the worker's actual memory through the witness
+callback on both the checked and fast paths. They cover boundary failures
+and successful computations. The genesis window provides a regression test
+for older classes. It does not exercise every new dialect.
+
+Wide arithmetic includes add-low and Uint128 carry, Uint256 subtraction
+and both square-root return layouts, Uint256 and Uint384 sign tests, and
+division with the ordinary Uint256, expanded Uint256, Uint384, and
+Uint768-by-Uint384 layouts. The latter accepts both upstream whitespace
+variants. Full felt limbs can overlap before the guest performs its range
+checks. The packer retains that carry, and the divider reserves two extra
+64-bit words per operand. The test generator checks these four division
+layouts against 80 Python integer vectors, including oversized limbs.

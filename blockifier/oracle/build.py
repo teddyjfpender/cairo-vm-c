@@ -60,10 +60,11 @@ def main():
     if args.bridge:
         bridge.mkdir(exist_ok=True, parents=True)
         for module in (HERE / "check.rs", HERE / "trees.rs", HERE.parent / "rust/node.rs",
-                       HERE.parent / "rust/starknet.rs"):
+                       HERE.parent / "rust/capture.rs", HERE.parent / "rust/starknet.rs"):
             shutil.copyfile(module, bridge / module.name)
         binding = HERE.parent / "rust"
-        dependencies.extend(['serde_json = "1"', 'starknet-crypto = "0.8.1"', 'blockifier-c = { path = ' +
+        dependencies.extend(['serde = { version = "1", features = ["derive"] }', 'sha2 = "0.10"',
+                             'serde_json = "1"', 'starknet-crypto = "0.8.1"', 'blockifier-c = { path = ' +
                               json.dumps(str(binding)) + ' }'])
     extra = {"bridge": (args.bridge, "bridge.rs"), "window_rust": (args.bridge, "window_rust.rs"),
               "fees": (args.fees, "fees.rs"), "full": (args.full, "full/main.rs")}

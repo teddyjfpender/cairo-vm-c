@@ -391,7 +391,7 @@ static void bad_requests(void)
         switch (i) {
         case 0: w.call.kind = 0; break;
         case 1: w.call.kind = 4; break;
-        case 2: w.call.flags = 2; break;
+        case 2: w.call.flags = 4; break;
         case 3: w.call.caller = huge; break;
         case 4: w.pool[15] = huge; break;
         case 5: w.call.args = NULL; break;
@@ -476,13 +476,40 @@ static void addresses(void)
 }
 #endif
 
+#ifdef FAIL_HEAP
+/* Keep the shared engine alive while failing each worker allocation,
+ * including the private permutation cache and EC_OP base tables. */
+static size_t table_worker_failures(void)
+{
+    CvmEngine *e;
+    CvmWorker *w;
+    CvmError rc;
+    size_t baseline;
+    fault = 0;
+    assert(!cvm_engine_create(CVM_ABI_VERSION,CVM_ENGINE_TABLES,&e));
+    baseline = live;
+    for (fault = 1; fault <= 200; ++fault) {
+        allocations = 0;
+        rc = cvm_worker_create(e,NULL,&w);
+        if (rc) assert(rc == CVM_LIMIT && !w);
+        cvm_worker_destroy(w);
+        assert(live == baseline);
+        if (!rc) break;
+    }
+    assert(fault > 1 && fault <= 200);
+    cvm_engine_destroy(e);
+    assert(!live);
+    return fault-1;
+}
+#endif
+
 int main(void)
 {
 #ifdef FAIL_HEAP
     CvmError (*const stories[2])(void) = {lifecycle, family};
     CvmError rc;
     size_t failures, i;
-    failures = 0;
+    failures = table_worker_failures();
     for (i = 0; i < 2; ++i) {
         for (fault = 1; fault <= 200; ++fault) {
             calls = allocations = 0;

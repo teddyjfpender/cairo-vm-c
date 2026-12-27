@@ -22,6 +22,7 @@ typedef struct {
     Felt owner, owner_key, keys[3], event;
     unsigned long fees;
     int json;
+    const char *version;
 } Ledger;
 
 static Felt num(unsigned long n)
@@ -90,7 +91,10 @@ static void init(Ledger *l, const CvmEngine *engine)
     REQUIRE(bf_state_seed(l->state,BF_CLASS_HASH,&l->b.strk,NULL,&l->token_hash));
     REQUIRE(bf_state_seed(l->state,BF_STORAGE,&l->b.strk,l->keys,&funding));
     bf_limits(&limits);
-    l->e = bf_create(BF_ABI_VERSION,engine,l->state,resolve,l,&l->b,&limits);
+    if (l->version)
+        l->e = bf_create_replay(BF_ABI_VERSION,engine,l->state,resolve,l,&l->b,&limits,
+                                bf_schedule(l->version));
+    else l->e = bf_create(BF_ABI_VERSION,engine,l->state,resolve,l,&l->b,&limits);
     REQUIRE(l->e);
 }
 
@@ -185,7 +189,9 @@ static void run(Ledger *l, BfInput *in, BfStatus expected, BfPhase phase, const 
     BfStatus s;
     unsigned long fee, index;
     const BfCall *validation;
-    s = bf_execute(l->e,in,BF_CANDIDATE,&r);
+    Felt h;
+    h = hex(hash);
+    s = l->version ? bf_replay(l->e,in,&h,&r) : bf_execute(l->e,in,BF_CANDIDATE,&r);
     if (s != expected || r.phase != phase)
         fprintf(stderr,"signed status=%d phase=%d fee=%d VM=%d steps=%lu syscalls=%lu\n",
                 s,r.phase,r.fee_status,r.vm_error,(unsigned long)r.steps,(unsigned long)r.syscalls);
@@ -213,7 +219,8 @@ static void run(Ledger *l, BfInput *in, BfStatus expected, BfPhase phase, const 
         /* First child executed successfully, second child failed. Both
          * execute-phase effects must disappear before charging the fee. */
         REQUIRE(r.calls[1].failed && !r.calls[2].failed && r.calls[3].failed);
-        REQUIRE(r.usage.reverted_sierra);
+        if (r.calls[1].sierra) REQUIRE(r.usage.reverted_sierra);
+        else REQUIRE(r.usage.reverted_steps);
     }
     REQUIRE(r.calls[r.ncalls-1].phase == BF_TRANSFER && !r.calls[r.ncalls-1].failed);
     event(l,r.events+r.nevents-1,l->b.sequencer,r.bill.fee);
@@ -280,7 +287,7 @@ static void measure(Ledger *l, const CvmEngine *engine, BfInput *inputs, unsigne
 }
 
 int bf_signed_test(const CvmEngine *engine, const CvmClass *account, const CvmClass *token,
-                   int json, unsigned long rounds)
+                   int json, unsigned long rounds, const char *version)
 {
     Ledger ledger;
     BfReceipt r;
@@ -292,6 +299,7 @@ int bf_signed_test(const CvmEngine *engine, const CvmClass *account, const CvmCl
     ledger.account = account;
     ledger.token = token;
     ledger.json = json;
+    ledger.version = version;
     init(&ledger,engine);
     one = num(1);
     signatures[0] = hex(DEPLOY_R);
@@ -315,6 +323,24 @@ int bf_signed_test(const CvmEngine *engine, const CvmClass *account, const CvmCl
     prepare(&ledger,inputs,signatures,0,&ledger.owner,1);
     prepare(&ledger,inputs+1,signatures+2,1,payment,7);
     prepare(&ledger,inputs+2,signatures+4,2,multi,13);
+
+    if (version) {
+        /* No path from a replay-only schedule to unauthenticated execution. */
+        REQUIRE(!rounds);
+        REQUIRE(bf_execute(ledger.e,inputs,BF_CANDIDATE,&r) == BF_UNSUPPORTED);
+        REQUIRE(bf_execute(ledger.e,inputs,BF_REPLAY,&r) == BF_UNSUPPORTED);
+        REQUIRE(bf_replay(ledger.e,inputs,&one,&r) == BF_REJECTED);
+        snapshot(&ledger,0,0);
+        run(&ledger,inputs,BF_INCLUDED,BF_CAPACITY,DEPLOY_HASH);
+        snapshot(&ledger,1,0);
+        run(&ledger,inputs+1,BF_INCLUDED,BF_CAPACITY,PAY_HASH);
+        snapshot(&ledger,2,7);
+        run(&ledger,inputs+2,BF_REVERTED,BF_CAPACITY,REVERT_HASH);
+        snapshot(&ledger,3,7);
+        bf_destroy(ledger.e);
+        bf_state_destroy(ledger.state);
+        return 0;
+    }
 
     /* A rejected deploy must also undo the successful constructor. */
     felt_add(signatures+1,signatures+1,&one);

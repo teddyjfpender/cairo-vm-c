@@ -94,6 +94,7 @@ pub type CvmHintKind = c_int;
 pub type CvmLegacyKind = c_int;
 pub type CvmStatus = c_int;
 pub type CvmReason = c_int;
+pub type CvmFaultKind = c_int;
 
 structs! {
     /// A felt below the field prime, least significant limb first.
@@ -418,6 +419,11 @@ structs! {
         class_hash: Felt,
         selector: Felt,
     }
+    pub struct CvmFault {
+        kind: CvmFaultKind,
+        value: [Felt; 2],
+        segment: [c_int; 2],
+    }
     pub struct CvmFailure {
         reason: CvmReason,
         error: CvmError,
@@ -499,7 +505,7 @@ may_be_zero! {
     // Zero is the default or "none" for every field.
     CvmLimits, CvmCallbacks,
     // Filled by the library.
-    CvmClassError, CvmUsage, CvmResources, CvmRefused, CvmFailure, CvmReceipt,
+    CvmClassError, CvmUsage, CvmResources, CvmRefused, CvmFailure, CvmFault, CvmReceipt,
 }
 
 must_be_filled! {
@@ -518,6 +524,25 @@ constants! {
     CVM_EXECUTE: u64 = 1,
     CVM_VALIDATE: u64 = 2,
     CVM_COUNT_HOLES: u64 = 1,
+    CVM_ABORT_INNER_FAILURE: u64 = 2,
+    CVM_FAULT_NONE: CvmFaultKind = 0,
+    CVM_FAULT_ASSERT: CvmFaultKind = 1,
+    CVM_FAULT_RETURN_PC: CvmFaultKind = 2,
+    CVM_FAULT_RETURN_FP: CvmFaultKind = 3,
+    CVM_FAULT_OP0: CvmFaultKind = 4,
+    CVM_FAULT_OP1: CvmFaultKind = 5,
+    CVM_FAULT_DST: CvmFaultKind = 6,
+    CVM_FAULT_DEREF: CvmFaultKind = 7,
+    CVM_FAULT_NOT_PTR: CvmFaultKind = 8,
+    CVM_FAULT_IMMEDIATE: CvmFaultKind = 9,
+    CVM_FAULT_MUL: CvmFaultKind = 10,
+    CVM_FAULT_JUMP: CvmFaultKind = 11,
+    CVM_FAULT_DOMAIN: CvmFaultKind = 12,
+    CVM_FAULT_KEY: CvmFaultKind = 13,
+    CVM_FAULT_DEPLOY: CvmFaultKind = 14,
+    CVM_FAULT_PARITY: CvmFaultKind = 15,
+    CVM_FAULT_GAS: CvmFaultKind = 16,
+    CVM_FAULT_BLOCK: CvmFaultKind = 17,
     CVM_NOT_COUNTED: u64 = u64::MAX,
     CVM_WORKER_TRACE: u64 = 1,
     CVM_WORKER_CHECKED: u64 = 2,
@@ -546,6 +571,32 @@ constants! {
     CVM_LEGACY_MEMCPY: CvmLegacyKind = 20,
     CVM_LEGACY_CONTINUE: CvmLegacyKind = 21,
     CVM_LEGACY_POINT: CvmLegacyKind = 22,
+    CVM_LEGACY_ASSERT_LE: CvmLegacyKind = 23,
+    CVM_LEGACY_ASSERT_LE_08: CvmLegacyKind = 24,
+    CVM_LEGACY_ASSERT_LT: CvmLegacyKind = 25,
+    CVM_LEGACY_IS_LE: CvmLegacyKind = 26,
+    CVM_LEGACY_POSITIVE: CvmLegacyKind = 27,
+    CVM_LEGACY_IS_ZERO: CvmLegacyKind = 28,
+    CVM_LEGACY_SPLIT_INT: CvmLegacyKind = 29,
+    CVM_LEGACY_SPLIT_64: CvmLegacyKind = 30,
+    CVM_LEGACY_SPLIT_128: CvmLegacyKind = 31,
+    CVM_LEGACY_SPLIT_FELT: CvmLegacyKind = 32,
+    CVM_LEGACY_BITS: CvmLegacyKind = 33,
+    CVM_LEGACY_GE_10: CvmLegacyKind = 34,
+    CVM_LEGACY_GE_2: CvmLegacyKind = 35,
+    CVM_LEGACY_PARITY: CvmLegacyKind = 36,
+    CVM_LEGACY_POW_BIT: CvmLegacyKind = 37,
+    CVM_LEGACY_CARRY_LOW: CvmLegacyKind = 38,
+    CVM_LEGACY_CARRY_128: CvmLegacyKind = 39,
+    CVM_LEGACY_SUB_256: CvmLegacyKind = 40,
+    CVM_LEGACY_SQRT_256: CvmLegacyKind = 41,
+    CVM_LEGACY_SQRT_256_FELT: CvmLegacyKind = 42,
+    CVM_LEGACY_NN_256: CvmLegacyKind = 43,
+    CVM_LEGACY_NN_384: CvmLegacyKind = 44,
+    CVM_LEGACY_DIV_256: CvmLegacyKind = 45,
+    CVM_LEGACY_DIV_256_EXPANDED: CvmLegacyKind = 46,
+    CVM_LEGACY_DIV_384: CvmLegacyKind = 47,
+    CVM_LEGACY_DIV_768: CvmLegacyKind = 48,
     CVM_NO_HINT: CvmHintKind = 9,
     CVM_EMPTY: c_int = 0,
     CVM_FELT: c_int = 1,
@@ -747,6 +798,7 @@ unsafe extern "C" {
         request: *const CvmRequest,
         receipt: *mut CvmReceipt,
     ) -> CvmStatus;
+    pub fn cvm_worker_fault(worker: *const CvmWorker) -> *const CvmFault;
     pub fn cvm_call_at(worker: *const CvmWorker, i: usize) -> *const CvmCall;
     /// For witnesses: a cell of a segment, and the number of its cells.
     pub fn cvm_read(vm: *const Cvm, a: CvmAddr) -> CvmValue;

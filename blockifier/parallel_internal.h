@@ -7,7 +7,6 @@ typedef struct {
     BfParallelStats *stats;
     BfRevertSink revert;
     BfScratch *scratch;
-    BfSession *session;
 } BfRunOptions;
 
 BfStatus bf_serial(void *ctx, const CvmEngine *engine, const BfHost *host,
@@ -31,5 +30,5 @@ BfStatus bf_run_block(const CvmEngine *engine, const BfHost *host,
                       const BfBlock *block, const Felt *old_hash,
                       const BfBouncerConfig *config,
                       const BfInput *inputs, size_t count, BfSummary *out,
-                      BfRun run, void *ctx);
+                      BfRun run, void *ctx, BfVisit capture);
 #endif

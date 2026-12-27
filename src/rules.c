@@ -102,7 +102,7 @@ const char *cvm_request_fault(const CvmRequest *r, const CvmEngine *e)
     for (i = 0; i < r->count; ++i)
         if ((r->args[i].limb[3] >> 59) && !felt_valid(r->args+i)) return "args";
     if (r->block && !felt_valid(&r->block->sequencer)) return "block.sequencer";
-    if (r->flags & ~CVM_COUNT_HOLES) return "flags";
+    if (r->flags & ~(CVM_COUNT_HOLES | CVM_ABORT_INNER_FAILURE)) return "flags";
     return r->tx ? cvm_tx_fault(r->tx) : NULL;
 }
 

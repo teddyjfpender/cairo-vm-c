@@ -130,7 +130,7 @@ static void bounds(void)
     CHECK(bf_fee_compute(&s, &u, &b) == BF_FEE_OK);
     CHECK(bf_fee_post(&s, &b, NULL, NULL, &fee) == BF_FEE_OK);
     CHECK(bf_fee_post(&s, &b, &balance, &zero, &fee) == BF_FEE_BALANCE);
-    CHECK(bf_fee_post_text(text,BF_FEE_BALANCE,&s,&b,&balance,&zero));
+    CHECK(bf_fee_post_text(bf_current_schedule(),text,BF_FEE_BALANCE,&s,&b,&balance,&zero));
     CHECK(!strcmp(text,"Insufficient fee token balance. Fee: 8960640, balance: low/high 8960639/0."));
     expect(&fee, 8960640);
     /* Cap each resource independently before pricing. */
@@ -139,7 +139,7 @@ static void bounds(void)
     u.sierra = 1;
     CHECK(bf_fee_compute(&s, &u, &b) == BF_FEE_OK);
     CHECK(bf_fee_post(&s, &b, &zero, &zero, &fee) == BF_FEE_BOUNDS);
-    CHECK(bf_fee_post_text(text,BF_FEE_BOUNDS,&s,&b,NULL,NULL));
+    CHECK(bf_fee_post_text(bf_current_schedule(),text,BF_FEE_BOUNDS,&s,&b,NULL,NULL));
     CHECK(!strcmp(text,"Insufficient max L2Gas: max amount: 560000, actual used: 560001."));
     expect(&fee, 8960640);
     /* L1-only v3 discounts round up. Test a divisor above 2^64. */
@@ -156,7 +156,7 @@ static void bounds(void)
     CHECK(b.fee.limb[0] == 271 && b.fee.limb[1] == 143);
     CHECK(bf_fee_post(&s, &b, NULL, NULL, &fee) == BF_FEE_BOUNDS);
     CHECK(fee.limb[0] == 143 && fee.limb[1] == 143);
-    CHECK(bf_fee_post_text(text,BF_FEE_BOUNDS,&s,&b,NULL,NULL));
+    CHECK(bf_fee_post_text(bf_current_schedule(),text,BF_FEE_BOUNDS,&s,&b,NULL,NULL));
     CHECK(!strcmp(text,"Insufficient max L1Gas: max amount: 143, actual used: 144."));
     s.bounds.l1++;
     CHECK(bf_fee_post(&s, &b, NULL, NULL, &fee) == BF_FEE_OK);
@@ -169,7 +169,7 @@ static void bounds(void)
     CHECK(bf_fee_post(&s, &b, &zero, &balance, &fee) == BF_FEE_BOUNDS);
     expect(&fee, 2040);
     b.fee.limb[0] = b.fee.limb[1] = ULONG_MAX;
-    CHECK(bf_fee_post_text(text,BF_FEE_BOUNDS,&s,&b,NULL,NULL));
+    CHECK(bf_fee_post_text(bf_current_schedule(),text,BF_FEE_BOUNDS,&s,&b,NULL,NULL));
     CHECK(!strcmp(text,"Insufficient max fee: max fee: 2040, actual fee: "
                        "340282366920938463463374607431768211455."));
     s.mode = BF_FEE_HANDLER;
@@ -179,11 +179,11 @@ static void bounds(void)
     CHECK(bf_fee_post(&s, &b, NULL, NULL, &fee) == BF_FEE_OK);
     b.gas.data++;
     CHECK(bf_fee_post(&s, &b, NULL, NULL, &fee) == BF_FEE_BOUNDS);
-    CHECK(bf_fee_post_text(text,BF_FEE_BOUNDS,&s,&b,NULL,NULL));
+    CHECK(bf_fee_post_text(bf_current_schedule(),text,BF_FEE_BOUNDS,&s,&b,NULL,NULL));
     CHECK(!strcmp(text,"Insufficient max L1DataGas: max amount: 20000, actual used: 20001."));
     b.gas.l1++;
     b.gas.l2++;
-    CHECK(bf_fee_post_text(text,BF_FEE_BOUNDS,&s,&b,NULL,NULL));
+    CHECK(bf_fee_post_text(bf_current_schedule(),text,BF_FEE_BOUNDS,&s,&b,NULL,NULL));
     CHECK(!strcmp(text,"Insufficient max L1Gas: max amount: 40000, actual used: 40001."));
     expect(&fee, 0);
 }
@@ -266,12 +266,61 @@ static void errors(void)
     CHECK(vm.steps == ULONG_MAX && !vm.builtins[CVM_RANGE128] && value == 1234);
 }
 
+/* Exercise both sides of historical forks, including fourth components. */
+static void versions(void)
+{
+    static const char *const versions[] = {
+        "0.13.0", "0.13.1", "0.13.1.1", "0.13.2", "0.13.2.1",
+        "0.13.3", "0.13.4", "0.13.5", "0.13.6",
+        "0.14.0", "0.14.1", "0.14.2", "0.14.3", "0.14.4"
+    };
+    BfFeeSpec s;
+    BfUsage u;
+    BfVmUsage vm;
+    BfBill before, after;
+    Felt fee;
+    Word i, debit;
+    const BfSchedule *v;
+    for (i = 0; i < sizeof versions / sizeof *versions; ++i) {
+        v = bf_schedule(versions[i]);
+        CHECK(v && !strcmp(v->version,versions[i]));
+    }
+    CHECK(!bf_schedule(NULL) && !bf_schedule("") && !bf_schedule("0.13.2.0"));
+    CHECK(!bf_schedule("0.14.5") && !bf_schedule("0.14.4 ") && !bf_schedule("0.12.0"));
+    memset(&u,0,sizeof u);
+    s = prices();
+    CHECK(bf_fee_compute_at(NULL,&s,&u,&before) == BF_FEE_INVALID);
+    CHECK(!bf_fee_os_at(bf_schedule("0.13.0"),&u,1,&vm));
+    CHECK(vm.steps == 3382 && vm.builtins[CVM_PEDERSEN] == 16);
+    CHECK(!bf_fee_syscall_at(bf_schedule("0.13.0"),&vm,BF_SYS_SECP256K1_NEW,0,&debit));
+    CHECK(vm.holes == 40 && debit == 40350);
+    CHECK(!bf_fee_syscall_at(bf_schedule("0.13.3"),NULL,BF_SYS_STORAGE_WRITE,0,&debit));
+    CHECK(debit == 5000);
+    u.kind = BF_FEE_DECLARE;
+    u.code_bytes = 1;
+    CHECK(!bf_fee_compute_at(bf_schedule("0.13.1"),&s,&u,&before));
+    CHECK(!bf_fee_compute_at(bf_schedule("0.13.1.1"),&s,&u,&after));
+    CHECK(before.gas.l2 == after.gas.l2 + 35000 - 1280);
+    expect(&before.fee,before.gas.l2 * 13);
+    u.allocated = u.storage_updates = 1;
+    CHECK(!bf_fee_compute_at(bf_schedule("0.14.1"),&s,&u,&before));
+    CHECK(!bf_fee_compute_at(bf_schedule("0.14.2"),&s,&u,&after));
+    CHECK(before.gas.l2 + 402000 == after.gas.l2);
+    expect(&after.fee,after.gas.l2 * 16 + after.gas.data * 5);
+    s.mode = BF_FEE_HANDLER;
+    s.tip = 0;
+    after.gas.l1 = 40001;
+    CHECK(!bf_fee_post_at(bf_schedule("0.13.6"),&s,&after,NULL,NULL,&fee));
+    CHECK(bf_fee_post_at(bf_schedule("0.14.0"),&s,&after,NULL,NULL,&fee) == BF_FEE_BOUNDS);
+}
+
 int main(void)
 {
     receipts();
     bounds();
     primitives();
     errors();
+    versions();
     puts("Blockifier fees: gas vectors, DA, pre/post bounds and overflow passed");
     return 0;
 }

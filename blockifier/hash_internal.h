@@ -18,4 +18,6 @@ int bf_cached_address(BfHashCache *, Felt *, const Felt *, const Felt *, const F
                       const Felt *, size_t);
 int bf_cached_matches_archive(BfHashCache *, const Felt *, const BfTx *, const Felt *,
                               unsigned long);
+int bf_virtual_config(const BfHashCache *, Felt *, const Felt *chain_id,
+                      const Felt *strk, int version4);
 #endif

@@ -39,7 +39,7 @@ static CvmWord div_word(CvmWord high, CvmWord low, CvmWord divisor, CvmWord *rem
 static void divide(CvmWord *q, CvmWord *r, const CvmWord *a, int words,
                    const CvmWord *b, int n, int width)
 {
-    CvmWord u[13], v[6] = {0}, top, d, carry, low;
+    CvmWord u[15], v[8] = {0}, top, d, carry, low;
     __uint128_t t;
     int shift, i, j;
 
@@ -121,7 +121,7 @@ static void unpack(CvmWord *dst, const CvmWord *a, int n, int shift)
 static void divide(CvmWord *q, CvmWord *r, const CvmWord *a, int words,
                    const CvmWord *b, int count, int width)
 {
-    CvmWord u[25], v[13], top, d, t, carry;
+    CvmWord u[29], v[17], top, d, t, carry;
     int i, j, m, n, shift;
 
     m = 2*words - (a[words-1] <= LOW32);
@@ -162,16 +162,17 @@ static void divide(CvmWord *q, CvmWord *r, const CvmWord *a, int words,
 
 #endif
 
-/* Euclidean division on little-endian integers. Hints have at most
- * 512/256 bits and modulo gates at most 768/384. Callers provide
- * separate storage for q (if requested), r and the input words. */
-int cvm_divrem_n(CvmWord *q, CvmWord *r, const CvmWord *a, int words,
+/* Cairo 0 helpers combine unreduced felt limbs at 128-bit offsets. Two
+ * extra words on each side suffice even before the guest range checks.
+ * Keep the stricter CASM and modulo API limits on the wrapper below.
+ * All buffers are separate. The quotient may be omitted. */
+int cvm_divrem_legacy(CvmWord *q, CvmWord *r, const CvmWord *a, int words,
                  const CvmWord *b, int width)
 {
     CvmWord u;
     int i, j, n, shift;
 
-    if (words < 1 || words > 12 || width < 1 || width > 6) return 0;
+    if (words < 1 || words > 14 || width < 1 || width > 8) return 0;
     n = width;
     while (n && !b[n-1]) --n;
     if (!n) return 0;
@@ -233,6 +234,13 @@ int cvm_divrem_n(CvmWord *q, CvmWord *r, const CvmWord *a, int words,
     } else
         divide(q,r,a,words,b,n,width);
     return 1;
+}
+
+int cvm_divrem_n(CvmWord *q, CvmWord *r, const CvmWord *a, int words,
+                 const CvmWord *b, int width)
+{
+    if (words > 12 || width > 6) return 0;
+    return cvm_divrem_legacy(q,r,a,words,b,width);
 }
 
 int cvm_divrem(CvmWord *q, CvmWord *r, const CvmWord *a, int words,

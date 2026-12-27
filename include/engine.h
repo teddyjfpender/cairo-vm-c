@@ -111,9 +111,35 @@ typedef enum {
     CVM_LEGACY_CARRY,            /* a, b, carry_low, carry_high (Uint256) */
     CVM_LEGACY_ECDSA,            /* ecdsa_ptr, signature_r, signature_s */
     CVM_LEGACY_ENTER, CVM_LEGACY_EXIT,
-    CVM_LEGACY_MEMCPY,           /* len, enter scope */
-    CVM_LEGACY_CONTINUE,         /* continue_copying */
-    CVM_LEGACY_POINT             /* p, m, q, s (input points, scalar, output) */
+    CVM_LEGACY_MEMCPY,           /* len or n, enter scope */
+    CVM_LEGACY_CONTINUE,         /* continue_copying or continue_loop */
+    CVM_LEGACY_POINT,            /* p, m, q, s (input points, scalar, output) */
+    CVM_LEGACY_ASSERT_LE,        /* a, b */
+    CVM_LEGACY_ASSERT_LE_08,     /* a, b, small_inputs */
+    CVM_LEGACY_ASSERT_LT,        /* a, b */
+    CVM_LEGACY_IS_LE,            /* a, b, write a > b at ap */
+    CVM_LEGACY_POSITIVE,         /* value, is_positive */
+    CVM_LEGACY_IS_ZERO,          /* value, assert zero */
+    CVM_LEGACY_SPLIT_INT,        /* value, base, bound, output */
+    CVM_LEGACY_SPLIT_64,         /* a, high, low */
+    CVM_LEGACY_SPLIT_128,        /* a, high, low */
+    CVM_LEGACY_SPLIT_FELT,       /* value, high, low */
+    CVM_LEGACY_BITS,             /* x, bit_length */
+    CVM_LEGACY_GE_10,            /* n, write n >= 10 at ap */
+    CVM_LEGACY_GE_2,             /* n, write n >= 2 at ap */
+    CVM_LEGACY_PARITY,           /* scalar, write low bit at ap */
+    CVM_LEGACY_POW_BIT,          /* prev_locs, locs */
+    CVM_LEGACY_CARRY_LOW,        /* a, b, carry_low */
+    CVM_LEGACY_CARRY_128,        /* a, b, carry */
+    CVM_LEGACY_SUB_256,          /* a, b, res */
+    CVM_LEGACY_SQRT_256,         /* n, root */
+    CVM_LEGACY_SQRT_256_FELT,    /* n, root */
+    CVM_LEGACY_NN_256,           /* a, write a.high < 2^127 at ap */
+    CVM_LEGACY_NN_384,           /* a, write a.d2 < 2^127 at ap */
+    CVM_LEGACY_DIV_256,          /* a, div, quotient, remainder */
+    CVM_LEGACY_DIV_256_EXPANDED, /* a, div, quotient, remainder */
+    CVM_LEGACY_DIV_384,          /* a, div, quotient, remainder */
+    CVM_LEGACY_DIV_768           /* a, div, quotient, remainder */
 } CvmLegacyKind;
 
 typedef struct {
@@ -337,6 +363,9 @@ int cvm_deploy_address(void *context, const CvmDeploy *deploy, Felt *contract);
 
 enum { CVM_EXECUTE = 1, CVM_VALIDATE = 2 };
 
+/* Before Starknet 0.13.4 a nested Cairo panic terminates the outer
+ * execution. The calling contract cannot catch the failure. */
+#define CVM_ABORT_INNER_FAILURE 2UL
 #define CVM_COUNT_HOLES 1UL     /* memory holes of gas-metered calls too */
 
 /* Borrowed until cvm_worker_call returns. A leaf call needs rules, code.image,
@@ -531,6 +560,24 @@ typedef struct {
     CvmWord cell;
     Felt value;
 } CvmFailure;
+
+/* Extra detail for selected instruction and syscall failures. Borrowed
+ * until the next request. A NULL result means no additional evidence.
+ * Only program and execution pointers use stable reference coordinates.
+ * A pointer uses offset in limb 0 and zeroes in the remaining limbs. */
+typedef enum {
+    CVM_FAULT_NONE, CVM_FAULT_ASSERT, CVM_FAULT_RETURN_PC, CVM_FAULT_RETURN_FP,
+    CVM_FAULT_OP0, CVM_FAULT_OP1, CVM_FAULT_DST, CVM_FAULT_DEREF,
+    CVM_FAULT_NOT_PTR, CVM_FAULT_IMMEDIATE, CVM_FAULT_MUL, CVM_FAULT_JUMP,
+    CVM_FAULT_DOMAIN, CVM_FAULT_KEY, CVM_FAULT_DEPLOY, CVM_FAULT_PARITY,
+    CVM_FAULT_GAS, CVM_FAULT_BLOCK
+} CvmFaultKind;
+typedef struct {
+    CvmFaultKind kind;
+    Felt value[2];
+    int segment[2];             /* -1 for a felt, 0 or 1 for a pointer */
+} CvmFault;
+const CvmFault *cvm_worker_fault(const CvmWorker *worker);
 
 /* Lent by the worker until its next call or its destruction. After
  * CVM_RETURNED and CVM_PANICKED everything but failure is set. CVM_ENDED

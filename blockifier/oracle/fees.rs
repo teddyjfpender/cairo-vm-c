@@ -69,7 +69,11 @@ fn main() {
     if std::env::args().nth(1).as_deref() == Some("--class-cost") {
         return class_costs();
     }
-    let constants = VersionedConstants::get(&StarknetVersion::V0_14_4).unwrap();
+    let version = match std::env::args().nth(1) {
+        Some(s) => StarknetVersion::try_from(s).unwrap(),
+        None => StarknetVersion::V0_14_4,
+    };
+    let constants = VersionedConstants::get(&version).unwrap();
     for line in io::stdin().lock().lines() {
         let line = line.unwrap();
         let mut fields = line.split_ascii_whitespace();
@@ -82,6 +86,7 @@ fn main() {
         };
         let mut read = || fields.next().unwrap().parse::<usize>().unwrap();
         let tip = Tip(read() as u64);
+        let tip = if constants.enable_tip { tip } else { Tip::ZERO };
         let mode = match read() {
             0 | 3 => GasVectorComputationMode::All,
             1 | 2 => GasVectorComputationMode::NoL2Gas,

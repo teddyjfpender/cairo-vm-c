@@ -177,9 +177,12 @@ const char *cvm_hint_name(CvmHintKind kind);
  * the first bad one. */
 const char *cvm_hints_refused(const CvmHint *hints, size_t n, size_t words, size_t *index);
 CvmError cvm_hint_commit(Cvm *v, const CvmAddr *at, const CvmValue *out, int n);
+int cvm_cached_poseidon(CvmCache *cache, Felt out[3], const Felt in[3]);
 int cvm_hash_pair(const Cvm *v, Felt *out, const Felt in[2]);
 CvmError cvm_validate_value(CvmBuiltin kind, const CvmValue *x);
 void cvm_prepare(CvmProgram *p);
+int cvm_divrem_legacy(CvmWord *q, CvmWord *r, const CvmWord *a, int words,
+                      const CvmWord *b, int width);
 int cvm_divrem_n(CvmWord *q, CvmWord *r, const CvmWord *a, int words,
                  const CvmWord *b, int width);
 void cvm_nat_mul(CvmWord *product, const CvmWord *a, const CvmWord *b, int words);

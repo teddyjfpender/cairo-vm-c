@@ -10,7 +10,8 @@ Run the commands below in the folder `blockifier/`.
 `make compare` builds [the oracle](public.py) on `blockifier` 0.21.0-rc.1 from
 crates.io, with [Cargo.lock](Cargo.lock) pinning every package. It takes no timings. It compares:
 
-* 10,000 gas and fee vectors and the prices of all syscalls (`../check_fees.py`),
+* 10,000 gas and fee vectors per schedule, plus the default API and the
+  prices of all syscalls (`../check_fees.py`),
 * the costs of class hashes and migrations (`class_cost.py`),
 * the signed deployment, payment and paid revert (`check_signed.py`),
 * 32 signed payments through the Rust binding, a separate signed
@@ -100,8 +101,18 @@ and emits the same round timing format as the unsigned driver. Signature
 generation, parsing and state inspection stay outside the timed loop.
 
 ```sh
-python3 -B oracle/check_signed.py build/oracle-sequencer/target/release/compare
+python3 -B oracle/check_signed.py build/oracle-sequencer/target/release/compare --history
 ```
+
+With `--history`, the C side constructs a separate replay executor per
+version. The signed archive hashes are fixed. Rust builds the matching
+`BlockContext` with its own versioned constants. The check compares hashes,
+outcomes, fees, gas and DA vectors, event contents and order, nonce and final
+balances for three transactions on each of 14 schedules from 0.13.0 through
+0.14.4. These 42 executions exercise rate, event, KZG, allocation and panic
+rule changes with synthetic transactions. The cross-version test does not
+compare historical revert text, node admission or trie roots. The normal
+candidate trace and tampering controls still run separately.
 
 ## Class hash resources
 

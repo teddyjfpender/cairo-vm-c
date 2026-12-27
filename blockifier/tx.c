@@ -2,6 +2,7 @@
 #include "hash_internal.h"
 #include "curve.h"
 #include "permute.h"
+#include <openssl/evp.h>
 #include <string.h>
 
 static const Felt zero = {{0, 0, 0, 0}};
@@ -172,6 +173,49 @@ static void permute(BfHashCache *cache, Felt s[3])
     bf_poseidon(s);
     memcpy(entry->out,s,sizeof entry->out);
     entry->used = 1;
+}
+
+/* OsChainInfo::compute_virtual_os_config_hash. The V4 encoding uses
+ * most-significant word first, little-endian bytes within each word.
+ * A felt below 2^63 takes two words. Others use eight with a marker. */
+int bf_virtual_config(const BfHashCache *cache, Felt *out, const Felt *id,
+                      const Felt *strk, int version4)
+{
+    static const Felt radix = {{0,1,0,0}};
+    unsigned char data[96], digest[32];
+    unsigned int size;
+    unsigned long word;
+    size_t n, i, j, words;
+    Felt input[3], x, limb;
+    input[0] = short_string(version4 ? "StarknetOsConfig4" : "StarknetOsConfig3");
+    input[1] = *id;
+    input[2] = *strk;
+    if (!version4) return pedersen(cache,out,NULL,0,input,3);
+    n = 0;
+    for (i = 0; i < 3; ++i) {
+        x = input[i];
+        words = (x.limb[3] | x.limb[2] | x.limb[1] | (x.limb[0] >> 63)) ? 8 : 2;
+        for (j = words; j > 0; --j) {
+            word = x.limb[(j-1)/2] >> (32*((j-1)%2));
+            if (j == 8) word |= 0x80000000UL;
+            data[n++] = (unsigned char)word;
+            data[n++] = (unsigned char)(word >> 8);
+            data[n++] = (unsigned char)(word >> 16);
+            data[n++] = (unsigned char)(word >> 24);
+        }
+    }
+    if (!EVP_Digest(data,n,digest,&size,EVP_blake2s256(),NULL) || size != 32) return 0;
+    /* Reduce the full little-endian digest. Each limb fits in a felt. */
+    x = limb = zero;
+    for (i = sizeof digest; i; i -= 8) {
+        limb.limb[0] = 0;
+        for (j = 0; j < 8; ++j)
+            limb.limb[0] = (limb.limb[0] << 8) | digest[i-j-1];
+        felt_mul(&x,&x,&radix);
+        felt_add(&x,&x,&limb);
+    }
+    *out = x;
+    return 1;
 }
 
 static Felt poseidon(BfHashCache *cache, const Felt *data, size_t len)

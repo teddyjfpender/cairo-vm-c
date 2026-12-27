@@ -289,6 +289,48 @@ static BfParallelStats compare(World *w, BfInput *inputs, size_t n, size_t worke
     return stats;
 }
 
+/* Four workers may issue stale reads. A successful capture must be the
+ * serial stream and must precede alias allocation and final callbacks. */
+static int capture(void *ctx, BfSpace space, const Felt *a, const Felt *k,
+                   const Felt *before, const Felt *after)
+{
+    World *w = ctx;
+    CHECK(w->trace->receipts == 12);
+    CHECK(same(before,after));
+    CHECK(space != BF_STORAGE || a->limb[0] != 2);
+    return leaf(w,4,space,a,k,before,after);
+}
+
+static void captures(World *w)
+{
+    BfInput inputs[12];
+    Args args[12];
+    Trace a, b, fail;
+    BfSummary summary;
+    size_t width;
+    memset(&a,0,sizeof a);
+    memset(&b,0,sizeof b);
+    prepare(w,inputs,args,12,SHARED);
+    for (width = 1; width <= 4; width *= 4) {
+        w->trace = width == 1 ? &a : &b;
+        CHECK(bf_session_run_capture(w->session,&w->host,&w->block,&w->old_hash,
+                                     &w->config,inputs,12,width,NULL,revert,capture,
+                                     &summary) == BF_INCLUDED);
+    }
+    CHECK(a.len && a.len == b.len && !memcmp(a.bytes,b.bytes,a.len));
+    free(a.bytes);
+    free(b.bytes);
+    memset(&fail,0,sizeof fail);
+    w->trace = &fail;
+    w->bad_export = 1;
+    CHECK(bf_session_run_capture(w->session,&w->host,&w->block,&w->old_hash,
+                                 &w->config,inputs,12,4,NULL,revert,capture,
+                                 &summary) == BF_LOCAL);
+    CHECK(summary.index == 12 && !fail.exports);
+    w->bad_export = 0;
+    free(fail.bytes);
+}
+
 static void candidates(World *w)
 {
     BfInput inputs[24];
@@ -526,6 +568,37 @@ static void partial_start(World *w)
     puts("Session helpers survived every partial start and joined exactly once");
 }
 #endif
+/* Warm storage must survive teardown, but the next owner must not see
+ * the preceding request's receipt, pointers or accounting. */
+static void reuse(World *w)
+{
+    BfLimits l;
+    BfScratch slot = {0};
+    BfState *state = bf_state_create(empty,NULL);
+    BfExecutor *e;
+    Felt *arena;
+    BfCall *calls;
+    bf_limits(&l);
+    e = bf_create_cached(BF_ABI_VERSION,w->engine,state,resolve,w,&w->block,&l,&slot);
+    CHECK(e && !slot.idle);
+    arena = e->arena;
+    calls = e->calls;
+    e->used = e->weight.transactions = 77;
+    e->failure.text = e->failure_text;
+    e->turn = e;
+    bf_destroy(e);
+    CHECK(slot.idle == e && !e->turn && !e->ctx && !e->state && !e->scratch);
+    ++l.words;
+    CHECK(!bf_create_cached(BF_ABI_VERSION,w->engine,state,resolve,w,&w->block,&l,&slot));
+    --l.words;
+    CHECK(slot.idle == e);
+    CHECK(e == bf_create_cached(BF_ABI_VERSION,w->engine,state,resolve,w,&w->block,&l,&slot));
+    CHECK(!slot.idle && e->arena == arena && e->calls == calls);
+    CHECK(!e->failure.text && !e->used && !e->weight.transactions && !e->turn);
+    bf_destroy(e);
+    bf_destroy(slot.idle);
+    bf_state_destroy(state);
+}
 
 int main(int argc, char **argv)
 {
@@ -536,13 +609,27 @@ int main(int argc, char **argv)
 #ifdef BF_TEST_THREADS
     partial_start(&w);
 #endif
+    reuse(&w);
     candidates(&w);
     CHECK(!bf_session_create(NULL));
     w.session = bf_session_create(w.engine);
     CHECK(w.session);
+    captures(&w);
     /* Replay with VM scratch retained across successes, faults, capacity
      * stops, changed inputs, a one-sender fallback and worker count changes. */
     candidates(&w);
+    {
+        BfInput inputs[8];
+        Args args[8];
+        size_t i;
+        /* No idle or active slot may retain the previous job on a
+         * width change, failure, or transition through an empty block. */
+        for (i = 0; i < 32; ++i) {
+            size_t n = i%9;
+            prepare(&w,inputs,args,n,i%2 ? SHARED : INDEPENDENT);
+            compare(&w,inputs,n,1+(i*3)%5,BF_INCLUDED,n);
+        }
+    }
     bf_session_destroy(w.session);
     w.session = NULL;
     puts("Parallel candidates matched serial outputs and 2400 overlay schedules passed");

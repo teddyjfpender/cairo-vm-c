@@ -51,7 +51,7 @@ def measure(args):
     capture = []
     config = SimpleNamespace(oracle=args.oracle, fees=args.fees, exe=args.baseline,
                              workers=args.workers, rounds=1, pair=False,
-                             check_migration=False, chained_os=args.chained_os)
+                             check_migration=False, chained_os=args.chained_os, capture_dir=None)
     table = window.native.new_table()
     window.check(table, "Pedersen table")
     try:

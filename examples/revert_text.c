@@ -373,11 +373,88 @@ static void put_forbidden(Text *t, const Felt *syscall)
     t->bad = 1;
 }
 
+static void put_operand(Text *t, const CvmFault *d, size_t i)
+{
+    if (d->segment[i] >= 0) {
+        put_word(t,(CvmWord)d->segment[i]);
+        put(t,":");
+    }
+    put_decimal(t,d->value[i]);
+}
+
+static void put_instruction(Text *t, const CvmFault *d)
+{
+    switch (d->kind) {
+    case CVM_FAULT_ASSERT: put(t,"An ASSERT_EQ instruction failed: "); break;
+    case CVM_FAULT_RETURN_PC: put(t,"Call failed to write return-pc (inconsistent op0): "); break;
+    case CVM_FAULT_RETURN_FP: put(t,"Call failed to write return-fp (inconsistent dst): "); break;
+    case CVM_FAULT_MUL:
+        put(t,"Failed to compute Res.MUL: Could not complete computation of non pure values ");
+        put_operand(t,d,0);
+        put(t," * ");
+        put_operand(t,d,1);
+        put(t,"\n");
+        return;
+    case CVM_FAULT_OP0: case CVM_FAULT_OP1:
+        put(t,"Couldn't compute operand ");
+        put(t,d->kind == CVM_FAULT_OP0 ? "op0" : "op1");
+        put(t,". Unknown value for memory cell ");
+        put_operand(t,d,0);
+        put(t,"\n");
+        return;
+    case CVM_FAULT_DST: put(t,"Couldn't get or load dst\n"); return;
+    case CVM_FAULT_DEREF: put(t,"op0 must be known in double dereference\n"); return;
+    case CVM_FAULT_NOT_PTR: put(t,"Memory addresses must be relocatable\n"); return;
+    case CVM_FAULT_IMMEDIATE: put(t,"In immediate mode, off2 should be 1\n"); return;
+    case CVM_FAULT_JUMP:
+        put(t,"A relocatable value as Res cannot be used with PcUpdate.JUMP_REL\n");
+        return;
+    default: t->bad = 1; return;
+    }
+    put_operand(t,d,0);
+    put(t," != ");
+    put_operand(t,d,1);
+    put(t,d->kind == CVM_FAULT_ASSERT ? ".\n" : ". Did you forget to increment ap?\n");
+}
+
+static void put_argument(Text *t, const CvmFault *d, const Felt *x)
+{
+    const char *info;
+    char hex[FELT_HEX_SIZE];
+    switch (d->kind) {
+    case CVM_FAULT_DOMAIN:
+        put(t,"Invalid address domain: ");
+        put_decimal(t,*x);
+        put(t,".");
+        return;
+    case CVM_FAULT_KEY:
+        put(t,"Out of range [0x0, 0x800000000000000000000000000000000000000000000000000000000000000).");
+        return;
+    case CVM_FAULT_DEPLOY:
+        info = "The deploy_from_zero field in the deploy system call must be 0 or 1.";
+        break;
+    case CVM_FAULT_PARITY: info = "Invalid y parity"; break;
+    case CVM_FAULT_GAS: info = "Unexpected gas."; break;
+    case CVM_FAULT_BLOCK: info = "Block number must fit within 64 bits."; break;
+    default: t->bad = 1; return;
+    }
+    felt_hex(hex,x);
+    put(t,"Invalid syscall input: ");
+    put(t,hex);
+    put(t,"; ");
+    put(t,info);
+}
+
 /* What a protocol rule has to say. */
-static void put_reason(Text *t, const CvmFailure *f, const CvmRules *rules)
+static void put_reason(Text *t, const CvmFailure *f, const CvmRules *rules,
+                       const CvmFault *fault)
 {
     static const Felt send_message = {{0x73616765546f4c31UL, 0x53656e644d6573UL, 0, 0}};
     switch (f->reason) {
+    case CVM_WHY_VM:
+        if (!fault) break;
+        put_instruction(t,fault);
+        return;
     case CVM_WHY_STEPS:
         put(t,"Could not reach the end of the program. RunResources has no remaining steps.\n");
         return;
@@ -410,7 +487,12 @@ static void put_reason(Text *t, const CvmFailure *f, const CvmRules *rules)
         put_event(t,f,rules);
         return;
     case CVM_WHY_ARGUMENT:
-        if (!same(&f->syscall,&send_message) || f->cell != 2) break;
+        if (fault) {
+            put_argument(t,fault,&f->value);
+            return;
+        }
+        if (!same(&f->syscall,&send_message) || f->cell != 2 ||
+            !(f->value.limb[3] || (f->value.limb[2] >> 32))) break;
         put(t,"Out of range ");
         put_decimal(t,f->value);
         put(t,".");
@@ -479,7 +561,7 @@ size_t revert_text(char *out, size_t size, const CvmWorker *w,
             put_call(&t,number,&r->failure.refused);
             put(&t,"\n");
         }
-        put_reason(&t,&r->failure,q->rules);
+        put_reason(&t,&r->failure,q->rules,cvm_worker_fault(w));
     }
     if (!t.bad && t.n-body > MOST+100) {
         static const char gap[] = "\n\n...\n\n";

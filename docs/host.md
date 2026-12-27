@@ -342,6 +342,10 @@ version until someone has decided what a caller that does not know its new field
 
 - A worker makes one machine per depth when that depth is first reached and binds it to each class in turn. After that no call allocates anything,
   unless a deeper one comes.
+- Workers retain public builtin inputs across calls. Each keeps up to 256 Poseidon permutations
+  (fewer if `cache_pairs` is smaller). With `CVM_ENGINE_TABLES` a worker also reserves 32 EC_OP base
+  tables, populated only for recurring points. Workers never share these mutable caches. A lookup
+  compares the complete input and stop validation still checks every supplied result.
 - Each machine reserves address space for its limits, about 57 MB with the defaults, but only the cells that calls touch become real memory.
   `CvmLimits.bytes` bounds the sum ([more](#how-far-the-limits-reach)): fifty depths fit in the default of 2^32. `CVM_WORKER_TRACE` reserves a register row for each of `steps`, so
   lower `steps` with it.

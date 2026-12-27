@@ -282,7 +282,22 @@ static CvmError parse(Frame *f, const char *layout, Request *r)
         case 'h': good = !(v->limb[3] | v->limb[2]); break;
         default: good = 1;
         }
-        if (!good) return malformed(f,at,x);
+        if (!good) {
+            /* Classify only after checking the tag and exact layout.
+             * A hole or a pointer must not masquerade as a zero felt. */
+            if (f->w->status == CVM_RETURNED) {
+                CvmFault *fault = &f->w->fault;
+                switch (*layout) {
+                case 'z': fault->kind = CVM_FAULT_DOMAIN; break;
+                case 'a': fault->kind = CVM_FAULT_KEY; break;
+                case 'b': fault->kind = f->sys == CVM_SYS_DEPLOY ?
+                              CVM_FAULT_DEPLOY : CVM_FAULT_PARITY; break;
+                case 'n': fault->kind = CVM_FAULT_BLOCK; break;
+                default: break;
+                }
+            }
+            return malformed(f,at,x);
+        }
     }
     return CVM_OK;
 }
@@ -321,6 +336,8 @@ static CvmError nested(Frame *f, Target *t, Answer *a)
     a->failed = c->status != CVM_RETURNED;
     if (a->failed && t->kind == CVM_CONSTRUCTOR)
         return cvm_stop(f->w,CVM_WHY_CONSTRUCTOR,CVM_HINT);
+    if (a->failed && (f->w->request->flags & CVM_ABORT_INNER_FAILURE))
+        return cvm_stop(f->w,CVM_WHY_VM,CVM_ASSERT);
     if (f->image->legacy) {
         /* A deprecated call cannot catch failure. Deploy has two literal
          * zero cells, even when the constructor returned data. */
@@ -848,7 +865,11 @@ CvmError cvm_answer_syscall(void *frame, Cvm *v, CvmAddr at)
     }
     items = s->used-at.off;
     if (items < 2) return malformed(f,1,NULL);
-    if (x[1].kind != CVM_FELT || !FITS_WORD(x[1].as.f)) return malformed(f,1,x+1);
+    if (x[1].kind != CVM_FELT) return malformed(f,1,x+1);
+    if (!FITS_WORD(x[1].as.f)) {
+        if (w->status == CVM_RETURNED) w->fault.kind = CVM_FAULT_GAS;
+        return malformed(f,1,x+1);
+    }
     if (items < width) return malformed(f,items,NULL);
     /* Compiled code never has more gas than it got. */
     if (x[1].as.f.limb[0] > w->calls[f->call].gas_given)
