@@ -201,6 +201,20 @@ static void exercise(CvmEngine *engine, BfBlock *b, BfInput *in, int panic, int 
         assert(bf_execute(e,&tx,BF_CANDIDATE,&r) == BF_REJECTED);
         assert(bf_execute(e,&tx,BF_QUERY,&r) == (panic ? BF_REVERTED : BF_INCLUDED));
         assert(!bf_weight(e).transactions && !bf_bouncer_weights(l.bouncer).n_txs);
+        if (!panic) {
+            char expected[128];
+            const BfFailure *failure;
+            tx.tx.bounds.data = r.bill.gas.data-1;
+            sprintf(expected,"Insufficient max L1DataGas: max amount: %lu, actual used: %lu.",
+                    tx.tx.bounds.data,r.bill.gas.data);
+            assert(bf_execute(e,&tx,BF_QUERY,&r) == BF_REVERTED);
+            failure = bf_failure(e);
+            assert(failure && failure->phase == BF_POSTCHECK && failure->status == CVM_RETURNED);
+            assert(failure->text && !strcmp(failure->text,expected));
+            assert(failure->length == strlen(expected) && r.fee_status == BF_FEE_BOUNDS);
+            assert(!r.nevents && r.calls[2].phase == BF_TRANSFER);
+            assert(bf_execute(e,in,BF_QUERY,&r) == BF_INCLUDED && !bf_failure(e));
+        }
         batch[0] = batch[1] = *in;
         assert(bf_candidate(e,batch,2,NULL,NULL,&i) == BF_REJECTED && i == 1);
         assert(!bf_weight(e).transactions && !bf_bouncer_weights(l.bouncer).n_txs);

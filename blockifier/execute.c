@@ -1,4 +1,5 @@
 #include "execute_internal.h"
+#include "fee_internal.h"
 #include <stdlib.h>
 
 #define EXECUTE_GAS 1110000000UL
@@ -326,8 +327,21 @@ static BfStatus bill(BfExecutor *e, Transaction *p, Felt *recommended)
     r->fee_status = bf_fee_post(&p->spec,&r->bill,bounds_only ? NULL : &low,
                                bounds_only ? NULL : &high,recommended);
     if (r->fee_status == BF_FEE_OK) return BF_INCLUDED;
-    if (r->fee_status == BF_FEE_BOUNDS || r->fee_status == BF_FEE_BALANCE)
+    if (r->fee_status == BF_FEE_BOUNDS || r->fee_status == BF_FEE_BALANCE) {
+        /* The second bill prices the reverted transaction. Preserve the
+         * original VM or fee error and the amounts before rollback. */
+        if (!bf_failure(e)) {
+            BfFailure *f = &e->failure;
+            memset(f,0,sizeof *f);
+            f->phase = BF_POSTCHECK;
+            f->first_call = BF_ROOT;
+            f->detail.call = CVM_NO_CALL;
+            f->length = bf_fee_post_text(e->failure_text,r->fee_status,&p->spec,&r->bill,
+                                         bounds_only ? NULL : &low,bounds_only ? NULL : &high);
+            f->text = f->length ? e->failure_text : NULL;
+        }
         return p->revertible ? BF_REVERTED : BF_REJECTED;
+    }
     return BF_INVALID;
 }
 
@@ -546,6 +560,14 @@ static BfReceipt *start_attempt(BfExecutor *e, const BfInput *input)
     return r;
 }
 
+static void clear_failure(BfExecutor *e)
+{
+    if (e && !e->active) {
+        e->failure.status = CVM_RETURNED;
+        e->failure.phase = BF_INPUT;
+    }
+}
+
 BfStatus bf_view(BfExecutor *e, const Felt *address, const Felt *selector,
                  const Felt *calldata, size_t count, BfReceipt *out)
 {
@@ -554,7 +576,7 @@ BfStatus bf_view(BfExecutor *e, const Felt *address, const Felt *selector,
     BfReceipt *r;
     BfStatus status;
     size_t i;
-    if (e && !e->active) e->failure.status = CVM_RETURNED;
+    clear_failure(e);
     if (!out) return BF_INVALID;
     memset(out,0,sizeof *out);
     out->status = BF_INVALID;
@@ -599,7 +621,7 @@ static BfStatus execute_one(BfExecutor *e, const BfInput *input, BfMode mode,
 {
     BfStatus s;
     BfReceipt *r;
-    if (e && !e->active) e->failure.status = CVM_RETURNED;
+    clear_failure(e);
     if (!out) return BF_INVALID;
     memset(out,0,sizeof *out);
     out->status = BF_INVALID;

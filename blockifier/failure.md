@@ -4,7 +4,7 @@
 
 Decide whether to publish state from the `BfStatus` returned by
 `bf_execute`. Read `bf_failure(executor)` before the next attempt for the
-last failed VM request. A successful fee transfer leaves the original
+last failed VM request or fee postcheck. A successful fee transfer leaves the original
 execution failure intact. The view, the transaction and their diagnostic
 all borrow the executor's storage. Copy the text before reusing the executor.
 
@@ -16,9 +16,10 @@ all borrow the executor's storage. Copy the text before reusing the executor.
 | `BF_FULL` | Roll back all writes for the attempt. | Capacity phase. |
 | `BF_LOCAL`, `BF_LIMIT`, `BF_UNSUPPORTED`, `BF_VM_ERROR`, `BF_INVALID` | Roll back the attempt. Abort the candidate. | Phase, any VM diagnostic and the host error. |
 
-A missing diagnostic means that no VM request failed. Nonce rejection,
-fee postchecks and failure to resolve a top-level class can all happen
-outside the VM. The final status takes precedence over the diagnostic. For
+A fee postcheck that reverts a successful execution has phase
+`BF_POSTCHECK` and status `CVM_RETURNED`. Its text uses the original fee,
+resource amounts and balances before rollback. A missing diagnostic is
+possible on nonce rejection or failure to resolve a top-level class. The final status takes precedence over the diagnostic. For
 example, the VM can stop on a protocol rule and the state reader can then
 fail while fetching a value for the OS. This gives `BF_LOCAL`.
 

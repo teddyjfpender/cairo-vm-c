@@ -109,8 +109,9 @@ BfExecutor *bf_create(unsigned long abi, const CvmEngine *engine, BfState *state
                       const BfLimits *limits);
 void bf_destroy(BfExecutor *e);
 BfWeight bf_weight(const BfExecutor *e);
-/* Last failed VM request in this attempt, or NULL if there was none. A
- * successful fee transfer does not overwrite an execute failure. first_call
+/* Last failed VM request or fee postcheck, or NULL if there was none.
+ * BF_POSTCHECK has status CVM_RETURNED, first_call BF_ROOT and no VM
+ * detail. A successful fee transfer preserves the original failure. first_call
  * is the base of VM call indices within the transaction (detail.call is
  * relative to it). detail applies to CVM_ENDED and infrastructure errors.
  * text is NULL if no Starknet spelling is available. See failure.md.

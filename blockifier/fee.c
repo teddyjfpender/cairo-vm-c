@@ -2,7 +2,8 @@
  * Source map, version pin and input conventions: fee.md. */
 #include <limits.h>
 #include <string.h>
-#include "fee.h"
+#include <stdio.h>
+#include "fee_internal.h"
 
 typedef unsigned long Word;
 static const Felt zero = {{0, 0, 0, 0}};
@@ -491,10 +492,11 @@ BfFeeStatus bf_fee_pre(const BfFeeSpec *s, const BfUsage *u,
     return covers(low, high, &limit) ? BF_FEE_OK : BF_FEE_BALANCE;
 }
 
+static const BfGas handler_bounds = {40000, 100000000, 20000};
+
 BfFeeStatus bf_fee_post(const BfFeeSpec *s, const BfBill *bill,
                         const Felt *low, const Felt *high, Felt *recommended)
 {
-    static const BfGas handler_bounds = {40000, 100000000, 20000};
     BfGas clipped;
     BfFeeStatus status;
     Felt fee;
@@ -539,4 +541,63 @@ BfFeeStatus bf_fee_post(const BfFeeSpec *s, const BfBill *bill,
         status = BF_FEE_BALANCE;
     *recommended = fee;
     return status;
+}
+
+/* The largest fee or half of a balance is 2^128-1 (39 digits). Divide
+ * four base-2^32 digits by ten without wider-than-word operations. */
+static const char *decimal(char buf[40], Felt x)
+{
+    Word carry, part, shift;
+    int i, pos = 39;
+    buf[pos] = 0;
+    do {
+        carry = 0;
+        for (i = 3; i >= 0; --i) {
+            shift = i%2*32;
+            part = (carry << 32) | ((x.limb[i/2] >> shift) & 0xffffffffUL);
+            x.limb[i/2] &= ~(0xffffffffUL << shift);
+            x.limb[i/2] |= (part/10) << shift;
+            carry = part%10;
+        }
+        buf[--pos] = (char)('0'+carry);
+    } while (nonzero(&x));
+    return buf+pos;
+}
+
+/* FeeCheckError in Blockifier's fee/fee_checks.rs. Each fixed template
+ * fits 256 bytes with at most three 39-digit amounts. The first excess
+ * wins, in resource order. Discounts use exactly the same rounding as
+ * the bound check. */
+size_t bf_fee_post_text(char out[256], BfFeeStatus status, const BfFeeSpec *s,
+                        const BfBill *bill, const Felt *low, const Felt *high)
+{
+    char a[40], b[40], c[40];
+    BfGas gas, cap;
+    const char *name;
+    Word maximum, actual;
+    if (status == BF_FEE_BALANCE && low && high)
+        return (size_t)sprintf(out,"Insufficient fee token balance. Fee: %s, balance: low/high %s/%s.",
+                               decimal(a,bill->fee),decimal(b,*low),decimal(c,*high));
+    if (status != BF_FEE_BOUNDS) return 0;
+    if (s->mode == BF_FEE_LEGACY)
+        return (size_t)sprintf(out,"Insufficient max fee: max fee: %s, actual fee: %s.",
+                               decimal(a,s->max_fee),decimal(b,bill->fee));
+    gas = bill->gas;
+    cap = s->mode == BF_FEE_HANDLER ? handler_bounds : s->bounds;
+    if (s->mode == BF_FEE_L1 && !discounted(&s->prices,&bill->gas,&gas.l1)) return 0;
+    if (gas.l1 > cap.l1) {
+        name = "L1Gas";
+        maximum = cap.l1;
+        actual = gas.l1;
+    } else if (gas.l2 > cap.l2) {
+        name = "L2Gas";
+        maximum = cap.l2;
+        actual = gas.l2;
+    } else if (gas.data > cap.data) {
+        name = "L1DataGas";
+        maximum = cap.data;
+        actual = gas.data;
+    } else return 0;
+    return (size_t)sprintf(out,"Insufficient max %s: max amount: %lu, actual used: %lu.",
+                           name,maximum,actual);
 }

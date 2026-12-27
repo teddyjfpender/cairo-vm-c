@@ -1,7 +1,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include "fee.h"
+#include "fee_internal.h"
 
 #define CHECK(expr) do { if (!(expr)) { \
     fprintf(stderr, "test_fee.c:%d: %s\n", __LINE__, #expr); \
@@ -109,6 +109,7 @@ static void bounds(void)
     BfUsage u;
     BfBill b;
     Felt zero, balance, fee;
+    char text[256];
     memset(&u, 0, sizeof u);
     u.modified_contracts = u.storage_updates = 1;
     s = prices();
@@ -129,6 +130,8 @@ static void bounds(void)
     CHECK(bf_fee_compute(&s, &u, &b) == BF_FEE_OK);
     CHECK(bf_fee_post(&s, &b, NULL, NULL, &fee) == BF_FEE_OK);
     CHECK(bf_fee_post(&s, &b, &balance, &zero, &fee) == BF_FEE_BALANCE);
+    CHECK(bf_fee_post_text(text,BF_FEE_BALANCE,&s,&b,&balance,&zero));
+    CHECK(!strcmp(text,"Insufficient fee token balance. Fee: 8960640, balance: low/high 8960639/0."));
     expect(&fee, 8960640);
     /* Cap each resource independently before pricing. */
     s.bounds.l1 = 500;
@@ -136,6 +139,8 @@ static void bounds(void)
     u.sierra = 1;
     CHECK(bf_fee_compute(&s, &u, &b) == BF_FEE_OK);
     CHECK(bf_fee_post(&s, &b, &zero, &zero, &fee) == BF_FEE_BOUNDS);
+    CHECK(bf_fee_post_text(text,BF_FEE_BOUNDS,&s,&b,NULL,NULL));
+    CHECK(!strcmp(text,"Insufficient max L2Gas: max amount: 560000, actual used: 560001."));
     expect(&fee, 8960640);
     /* L1-only v3 discounts round up. Test a divisor above 2^64. */
     s.mode = BF_FEE_L1;
@@ -151,6 +156,8 @@ static void bounds(void)
     CHECK(b.fee.limb[0] == 271 && b.fee.limb[1] == 143);
     CHECK(bf_fee_post(&s, &b, NULL, NULL, &fee) == BF_FEE_BOUNDS);
     CHECK(fee.limb[0] == 143 && fee.limb[1] == 143);
+    CHECK(bf_fee_post_text(text,BF_FEE_BOUNDS,&s,&b,NULL,NULL));
+    CHECK(!strcmp(text,"Insufficient max L1Gas: max amount: 143, actual used: 144."));
     s.bounds.l1++;
     CHECK(bf_fee_post(&s, &b, NULL, NULL, &fee) == BF_FEE_OK);
     s = prices();
@@ -161,6 +168,10 @@ static void bounds(void)
     CHECK(bf_fee_compute(&s, &u, &b) == BF_FEE_OK);
     CHECK(bf_fee_post(&s, &b, &zero, &balance, &fee) == BF_FEE_BOUNDS);
     expect(&fee, 2040);
+    b.fee.limb[0] = b.fee.limb[1] = ULONG_MAX;
+    CHECK(bf_fee_post_text(text,BF_FEE_BOUNDS,&s,&b,NULL,NULL));
+    CHECK(!strcmp(text,"Insufficient max fee: max fee: 2040, actual fee: "
+                       "340282366920938463463374607431768211455."));
     s.mode = BF_FEE_HANDLER;
     b.gas.l1 = 40000;
     b.gas.l2 = 100000000;
@@ -168,6 +179,12 @@ static void bounds(void)
     CHECK(bf_fee_post(&s, &b, NULL, NULL, &fee) == BF_FEE_OK);
     b.gas.data++;
     CHECK(bf_fee_post(&s, &b, NULL, NULL, &fee) == BF_FEE_BOUNDS);
+    CHECK(bf_fee_post_text(text,BF_FEE_BOUNDS,&s,&b,NULL,NULL));
+    CHECK(!strcmp(text,"Insufficient max L1DataGas: max amount: 20000, actual used: 20001."));
+    b.gas.l1++;
+    b.gas.l2++;
+    CHECK(bf_fee_post_text(text,BF_FEE_BOUNDS,&s,&b,NULL,NULL));
+    CHECK(!strcmp(text,"Insufficient max L1Gas: max amount: 40000, actual used: 40001."));
     expect(&fee, 0);
 }
 

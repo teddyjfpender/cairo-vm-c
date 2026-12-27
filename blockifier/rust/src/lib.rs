@@ -3,9 +3,9 @@
 //! exhausted block drops every staged receipt and write.
 #[cfg(feature = "casm")]
 pub mod casm;
+mod class;
 #[cfg(feature = "casm")]
 pub mod legacy;
-mod class;
 
 pub use cairo_vm_c::{Builtin, ClassError, Entry, Felt, Kind as EntryKind};
 pub use class::{Class, Engine};
