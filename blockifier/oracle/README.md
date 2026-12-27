@@ -1,27 +1,30 @@
 # Paired Rust executor
 
-Run all commands in the folder `blockifier/`.
+See [mainnet verification](window.md) for the historical and modern
+windows, execution profiles and the integration benchmark.
+
+Run the commands below in the folder `blockifier/`.
 
 ## The published crates
 
 `make compare` builds [the oracle](public.py) on `blockifier` 0.21.0-rc.1 from
-crates.io, with [Cargo.lock](Cargo.lock) pinning every package, and CI does so on each
-push. It takes no timings. It compares:
+crates.io, with [Cargo.lock](Cargo.lock) pinning every package. It takes no timings. It compares:
 
 * 10,000 gas and fee vectors and the prices of all syscalls (`../check_fees.py`),
 * the costs of class hashes and migrations (`class_cost.py`),
 * the signed deployment, payment and paid revert (`check_signed.py`),
-* 32 signed payments as one block through the Rust binding (`bridge.rs`),
+* 32 signed payments through the Rust binding, a separate signed
+  DeployAccount and Declare in one block through the typed adapter and
+  rejection of a tampered compiled hash (`bridge.rs`),
 * chosen and 2,000 random trees of calls (`trees.rs`), each as a transaction alone in a
   block and then up to forty together. They fail at any depth, run out of gas or steps,
   mix both kinds of metering, deploy, replace classes and use all syscalls.
 
 For blocks [check.rs](check.rs) wants the same status, gas, DA gas, fee, ordered events
 and messages, usage (steps, holes, builtins, reverted gas and steps), every call with its
-result and gas, all block weights, both state diffs and the reads for the OS. A tree that C
-refuses must be one that Blockifier reverts: see [what is
-missing](../README.md#what-interface-2-of-cairo-vm-c-lacks). The text of a revert is not
-compared, because `BfReceipt` has none.
+result and gas, all block weights, both state diffs, exact revert diagnostics and the reads for the OS. A refused tree fails the
+comparison unless both executors reject it. On a full block both must
+agree on the split index, execute the prefix and continue with the rest.
 
 ## Per-transaction driver
 

@@ -1,12 +1,18 @@
 # Blockifier in C
 
-This is a sequential Starknet 0.14.4 execution engine built on
+This is a Starknet 0.14.4 execution engine built on
 [cairo-vm-c](../README.md). Its reference is
 [Blockifier 0.21.0-rc.1](https://github.com/starkware-libs/sequencer/tree/38ff83bf3baa20e5e9a3e4060efd0015d11c91c4/crates/blockifier).
 The C library performs transaction execution, including Cairo account
 validation and the token call that pays the sequencer. Rust is an optional
 consumer and an independent comparison target. Keep the existing node
 executor authoritative while checking candidate equivalence.
+
+[Mainnet replay and timings](oracle/window.md) cover blocks 0–99 and
+20,061,000–20,061,099. [Failure handling](failure.md) defines how to
+distinguish a paid revert from a rejected transaction or an unavailable
+answer. [Parallel execution](parallel.md) describes ordering, conflict
+recovery and the scope of the verification.
 
 ## Build and check
 
@@ -18,16 +24,18 @@ make -j4 all            # build/libblockifier.a and build/libblockifier.so
 make check              # all tests, the signed run and the check below
 make mutations          # plant mistakes and see that the tests find them
 make sanitize           # with GCC on Linux
+make proofs             # with the pinned Lean and CBMC tools
 make compare            # against the published Rust Blockifier, needs cargo
 cargo test --manifest-path rust/Cargo.toml
 ```
 
-The folder depends on cairo-vm-c only as any other program does. `make`
+The formatter is built from the VM checkout's examples/revert_text.c.
+The rest of the executor uses the installed VM API. `make`
 installs it from `CVM` (by default the folder above) into `build/cvm` and
 compiles against those headers. `check_public.py` refuses everything that
 [engine.h](../include/engine.h) does not list as stable: other headers,
 other names, and other symbols in the objects. Link C consumers against
-`build/libblockifier.a build/cvm/lib/libcvm.a -lcrypto` in that order and
+`build/libblockifier.a build/cvm/lib/libcvm.a -pthread -lcrypto` in that order and
 use `-Ibuild/cvm/include/cairo-vm-c -I.`. Rebuild both libraries with
 matching flags before embedding.
 
@@ -79,8 +87,9 @@ overlay, worker and bouncer for the duration of one synchronous call.
 2. Load authenticated class images with the same engine. The resolver
    supplies Sierra metering mode, class sizes and hash resource estimates.
    Bind a declaration to verified Sierra and CASM before execution.
-   Use the active node's class costs. The built-in estimator implements
-   the public release. The tuned fork uses different class hash step costs.
+   Select the active node's [class pricing](bouncer.md) when loading
+   each image. Use `BF_PUBLIC_OS` for the public release and
+   `BF_CHAINED_OS` for the tested tuned fork.
 3. Supply the N−10 block hash at heights 10 and above. The candidate
    writes the history contract, runs V3 accounts in order, charges fees,
    checks each transaction against block capacity and closes the block.
@@ -103,7 +112,7 @@ callbacks live. Avoid reentry and mutation in callbacks.
 | `BF_PREFLIGHT` | Validates an Invoke without running its payload. Simulates Declare and DeployAccount through fee transfer. Rolls back all writes and reserves no capacity. |
 | `BF_QUERY` | Runs a noncommitting transaction, including query-bit inputs. Balance, fee and nonce checks still apply. |
 | `BF_REPLAY` | Also permits supported older envelopes and L1 handlers under the selected 0.14.4 rules. |
-| `bf_view` | External call with zero caller, at most 100M Sierra gas and 1M Cairo steps, discarding all changes. A view that reads its transaction info is `BF_UNSUPPORTED`. |
+| `bf_view` | External call with zero caller, at most 100M Sierra gas and 1M Cairo steps, discarding all changes. GetExecutionInfo uses the default view transaction. |
 
 A successful paid revert commits the nonce and fees while rolling back
 the execution subtree. A failed validation commits nothing. A local read
@@ -127,8 +136,11 @@ the computed one before handing results to the caller. The
 costs of the class hash. The adapter is a module to include in a consumer
 with its own pinned `starknet_api` and `starknet-types-core`.
 
-Use [the typed integration test](oracle/bridge.rs) as the consumer
-example. Connect the reader to the same pinned parent used by the node,
+[node.rs](rust/node.rs) takes a pinned Blockifier StateReader, BlockContext,
+history and authenticated classes. It returns the candidate and a typed
+BlockExecutionSummary including both class gas breakdowns. The caller
+supplies a mutable Session bound to the same engine. The [paired replay
+driver](oracle/window_rust.rs) shows how to wire these together. Connect the reader to the same pinned parent used by the node,
 preserve its verified declaration checks and pass the deployment's
 capacity and class metadata. Compare results before applying any effects.
 The candidate adapter takes already admitted account envelopes. It
@@ -146,42 +158,26 @@ cannot replace the node's stateless gateway or authenticated class store.
 | Real contracts | [Offline signed deployment and payments](signed/README.md), signature and nonce rejection, failed multicall rollback and an ERC20 view |
 | Comparisons | [Published Blockifier, in CI](oracle/README.md#the-published-crates), [Rust oracle](oracle/README.md), [full candidate comparison](oracle/full/README.md) and [measurements](oracle/results.md) |
 
-## What interface 2 of cairo-vm-c lacks
+## Scope of replacement
 
-The executor says `BF_UNSUPPORTED` in these cases, where Blockifier has an
-answer:
-
-* **A rule ends an execution after a contract wrote storage**, for example
-  a multicall whose first transfer succeeds and whose second call goes to
-  an address without a class. The receipt has no accesses after
-  `CVM_ENDED`. The status, gas and fee are known, but the first write to a
-  slot also reads it, and the Starknet OS needs that old value. So
-  `BF_CANDIDATE` and `BF_REPLAY` refuse, while `BF_QUERY` answers. The
-  smallest addition is `accesses` after `CVM_ENDED`, none of them to apply.
-* **A view that calls GetExecutionInfo.** Blockifier's default transaction
-  has version 0 and resource bounds, and the library refuses bounds below
-  version 3. The smallest addition is to allow them.
-
-Also, the hash permutations of the library are no promise, so
-[permute.c](permute.c) has small ones for transaction hashes. The safe
-Rust types do not give out their pointers, so [class.rs](rust/src/class.rs)
-owns raw ones. The library has text for a failure, but `BfReceipt` has no
-room for the revert text of Blockifier.
-
-## Remaining replacement criteria
-
-* cairo-vm-c executes Cairo 1 typed hints. Deprecated Cairo 0
-  contract execution, unrestricted legacy hints, old protocol schedules,
-  Deploy and Declare v0/v1 execution and proof-fact transactions are
-  outside the current implementation. Nested CASM segment trees and
-  unrecognized hints fail loading. The VM and receipt arenas have finite
-  configured limits. A local limit can stop an otherwise valid candidate.
-* Blockifier's concurrency scheduler, complete error and revert traces,
-  every failure and resource boundary, and all call-tree equivalences are
-  outstanding. The tests cover a finite set of programs and inputs.
-* A production switch requires a node-side backend selection path,
-  verified parent and class adapters, comparison on representative
-  mainnet and contract workloads including failures, and checks of the
-  resulting commitments and OS handoff. This repository does not change
-  Perseverance's active executor. No proof establishes universal
-  equivalence between this implementation and Rust.
+* [The Cairo 0 loaders](legacy/README.md) recognize a finite set of exact
+  hint bodies and typed references. The historical driver covers specific
+  envelopes and the genesis profile. Additional protocol schedules,
+  proof-fact transactions, nested CASM segmentation and unsupported hint
+  dialects require other paths. Local arena limits can stop a valid block.
+* The [failure API](failure.md) returns ordered diagnostics separately from
+  the original receipt ABI. Some instruction and malformed-frame errors
+  lack canonical text. Missing diagnostics invalidate the node candidate.
+* The typed adapter is for standard 0.14.4 account candidates. Its
+  mainnet comparison covers V3 Invokes with V2 compiled classes.
+  The lower-level C executor also accepts replay inputs and migration
+  metadata. The typed adapter checks V1 migrations on a separate modified parent.
+  Mixed L1 handler batches and arbitrary protocol overrides remain outside
+  the typed path. Its receipt model does not construct
+  the node's full TransactionExecutionInfo for every consumer.
+* The [Lean result](Serial.lean) concerns ordered scheduling under explicit
+  assumptions. [CBMC](formal/README.md) checks selected C table layouts.
+  Neither establishes universal equivalence of the two executors.
+  Production acceptance requires node backend selection, guarded fallback,
+  OS and persistence tests and a benchmark with the deployed node settings.
+  This repository makes no change to a running node.

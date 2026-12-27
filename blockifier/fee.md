@@ -34,7 +34,7 @@ authenticate proofs, derive the state diff or call a token contract.
 | --- | --- |
 | `bf_fee_minimum` | `gas_usage::estimate_minimal_gas_vector` charges minimum DA and OS steps, including the historical KZG step estimate for both DA modes. |
 | `bf_fee_pre` | `AccountTransaction::check_fee_bounds` and `verify_can_pay_committed_bounds` check amount, price and committed balance. Maximum commitments saturate at 128 bits. |
-| `bf_fee_syscall` | `VersionedConstants` supplies the 36 OS rows, including per-word factors. The compiler prepays 10,000 gas. Keccak rounds pay the whole additional rate. |
+| `bf_fee_syscall` | `VersionedConstants` supplies the 36 OS rows, including per-word factors. The compiler prepays 10,000 gas. Keccak rounds pay the whole additional rate. OS accounting includes one base per frame that used Keccak. |
 | `bf_fee_os` | `get_additional_os_tx_resources` computes transaction and optional KZG overhead. Each scaled primitive rounds up independently. |
 | `bf_fee_gas` | `TransactionResources::to_gas_vector` combines archival, allocated state, messages, DA and computation. The most expensive aggregated Cairo primitive sets VM gas. |
 | `bf_fee_compute` | `GasVector::cost` prices L1, L1 data and tipped L2 units. The returned fee is zero for Declare v0 and final L1-handler receipts. |

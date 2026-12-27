@@ -7,8 +7,9 @@ result is less consistent. This exercise compares two single-threaded
 executors on an in-memory parent. A node replacement decision also needs
 real block replay and the downstream commitment and OS checks.
 
-These numbers are of the executor before it moved to interface 2 of cairo-vm-c. They
-have not been taken again since.
+These are historical results from before the move to interface 2. See
+[the current paired benchmark](window.md#timings) for the signed rerun,
+mainnet windows, node integration and remaining limits.
 
 ## What was measured
 

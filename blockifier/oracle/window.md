@@ -1,0 +1,155 @@
+# From a pinned parent to a mainnet header
+
+[window.py](window.py) drives 100 consecutive Starknet 0.14.4 blocks
+(20,061,000–20,061,099). It requires a trusted CVM-216 oracle checkout
+with the original Python state verifier and the execution, modern and
+openings archives. Use [the genesis driver](../failure.md#genesis-replay)
+for Cairo 0 blocks 0–99. Neither window samples the intervening upgrades.
+
+## Reproducing the modern comparison
+
+From the cairo-vm-c root, set `ORACLE` to the directory containing
+`state.py` and `fixtures/`. Set `PERSEVERANCE` to a checkout of the node.
+Use the toolchain for that checkout. The build script uses its execution
+crates and checks that the local Cairo VM 4.0.0 is selected. It generates
+an isolated Cargo manifest in the C tree.
+
+```sh
+make -j4 all build/meter.so
+make -C blockifier -j4 all build/genesis.so
+export CARGO_TARGET_DIR="$PWD/blockifier/build/fork-target"
+export RUSTFLAGS="-Ctarget-cpu=native"
+export CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16
+python3 -B blockifier/oracle/build.py "$PERSEVERANCE" --perseverance --bridge --fees --full
+bin="$CARGO_TARGET_DIR/release"
+python3 -B blockifier/oracle/class_cost.py "$bin/fees" --chained-os
+python3 -B blockifier/oracle/window.py "$ORACLE" "$bin/fees" "$bin/window_rust" \
+    --pair --chained-os --workers 1
+python3 -B blockifier/oracle/window.py "$ORACLE" "$bin/fees" "$bin/window_rust" \
+    --pair --chained-os --workers 4 --check-migration
+python3 -B blockifier/oracle/signed_candidate.py "$bin/bridge" \
+    --chained-os --counts 128 --rounds 7
+```
+
+Use a separate target directory and `build.py --public` for the published
+0.21.0-rc.1 release. Omit `--chained-os` throughout for that profile.
+To verify C outputs directly without invoking Rust Blockifier during
+execution, build the example below. The fees executable still independently
+hashes class bytes before replay.
+
+```sh
+cargo build --release --locked --manifest-path blockifier/rust/Cargo.toml --example window
+python3 -B blockifier/oracle/window.py "$ORACLE" "$bin/fees" "$bin/examples/window" \
+    --workers 4 --chained-os
+python3 -B blockifier/legacy/replay.py "$ORACLE/fixtures/genesis.json.gz"
+```
+
+## What crosses the boundary
+
+1. The verifier checks pinned archive digests, parent Patricia openings,
+   aliases, and the V2 compiled hashes for 75 classes. The executor gets
+   the parent, class metadata, history hashes, header inputs and signed
+   envelopes. It receives no expected writes, receipts or post-state roots.
+2. [window_rust.rs](window_rust.rs) builds one BlockContext and a typed
+   snapshot per block. The node [registry](../rust/node.rs) translates
+   StateReader lookups and bouncer limits, checks the delayed block height
+   and verifies compiled identities and transaction hashes. Each attempt
+   runs in a private overlay. Ordered execution must resolve every read.
+3. Every timed pair must agree on status, fees, gas, resource usage,
+   surviving calls, return data, events, messages and exact revert text.
+   Both block summaries must agree on normal and compressed changes,
+   initial OS reads, weights, both per-class gas maps, migrations and
+   block info. Only then does the harness advance the shared parent once.
+4. The verifier compares the exported receipts and changes with the
+   archive and advances the Patricia trees using the computed diff.
+   [commitments.py](commitments.py) rebuilds transaction, event, receipt
+   and state-diff commitments and the block hash. A mismatch aborts replay.
+   It implements the profile of these blocks, which contain no outbound
+   messages, class declarations, replacements or migrations. It checks
+   these restrictions before using the simplified encodings.
+
+The 374 signed V3 Invokes yielded 279 successes, 95 paid reverts and
+1,525 events. Each revert reason matched byte for byte. All 100 parent
+links, state roots, four commitments and block hashes matched. The final
+root was `0x79aa40da8f9137d1225175322016328723d5b3dae2b584b9c107c491f45777c`.
+
+## Separate account tests
+
+[bridge.rs](bridge.rs) also builds a two-transaction candidate on an
+in-memory test chain. A signed DeployAccount initializes a new sender.
+That sender signs a Declare with nonce one. The test supplies synthetic
+class identifiers, Sierra lengths and ABI lengths, computes the actual
+CASM V2 hashes, checks every receipt and both state diffs, and requires
+rejection when the second compiled hash is changed. This covers account
+execution, without testing the Sierra compiler or gateway admission.
+
+## Separate migration test
+
+`--check-migration` copies the first block's snapshot after the real timed
+runs. It substitutes the old Poseidon digest of the fee-token class in
+that copy. C must refuse this parent until `Registry::bind_v1` verifies
+the exact V1 and V2 digests against the installed class. Both engines
+then execute the same payload. The comparison requires a single V2-to-V1
+migration and equality of the full block summaries, including resource
+costs and both diffs. The synthetic output never advances the real parent
+and is excluded from the reported times.
+
+## Timings
+
+Five fresh paired processes per worker count, each traversing the whole
+window once. Alternate worker counts between trials. The numbers are
+milliseconds of execution summed over the 100 blocks. The speedup divides
+the median Rust total by the median C total within the same experiment.
+
+| Trial | Rust, 1 CPU | C, 1 worker | Rust, 4 CPUs available | C, 4 workers |
+| --- | ---: | ---: | ---: | ---: |
+| 1 | 3007.18 | 1103.96 | 2078.52 | 804.83 |
+| 2 | 2841.51 | 1163.12 | 2573.38 | 1027.01 |
+| 3 | 3453.43 | 1204.91 | 3125.26 | 1120.68 |
+| 4 | 4096.12 | 1256.64 | 4671.62 | 1672.30 |
+| 5 | 3441.16 | 1338.55 | 3699.23 | 1393.92 |
+| Median | 3441.16 | **1204.91** | 3125.26 | **1120.68** |
+| Paired speedup | | **2.86×** | | **2.79×** |
+
+Both executors run in one process. The harness alternates which runs
+first, beginning with Rust at even heights. Both compute transaction
+hashes, preprocess history, execute, account for resources, admit
+transactions and finalize. The C timer includes typed envelope conversion,
+callbacks, copying results and construction of BlockExecutionSummary.
+It reuses a VM session, with workers allocated lazily inside the timer.
+The Rust arm uses the fork's serial TransactionExecutor. The four-worker
+column does not compare against a parallel Rust scheduler. The shared
+Xeon Platinum 8573C host had variable load. CPU affinity was 3 for the
+single-worker pair and 3–6 for the four-worker pair. Avoid interpreting
+the difference between columns as parallel scaling.
+
+For repeated inputs, `--rounds 5` runs each block five times against its
+unchanged parent. Median totals were 732.22 vs 2245.69 ms (3.07×) with
+one worker and 571.44 vs 1796.78 ms (3.14×) with four. Repetition can
+benefit caches. The separate 128-payment typed benchmark with one sender
+and 32 paid reverts measured 66.46 vs 116.83 ms (1.76×) over seven rounds.
+
+The fork comparison used its execution crate sources, Starknet API,
+vendored Cairo VM 4.0.0 and Cairo 2.22 dependencies in an isolated build
+with matching released Apollo support crates. Rust release builds used
+native CPU targeting, C used -O3. The timed regions exclude class
+installation, parsing, independent comparison, trie work, OS execution,
+persistent I/O, networking and consensus. Re-run with the deployed node
+workspace and settings before using these numbers for capacity planning.
+
+## Integration limits
+
+Use a pinned reader that distinguishes missing data from a genuine zero
+and a registry of authenticated class bytes, hashes and Sierra versions.
+The gateway is responsible for verifying declarations before installation.
+Use a new registry for changes of OS profile or engine. Keep classes alive
+until all workers join. Pass the same history and limits to both backends.
+Discard a failed attempt in full and execute from the original parent on
+the node's authoritative path. Never splice two candidate prefixes.
+
+The typed adapter targets standard 0.14.4 settings. It checks several
+common overrides and requires the host to select the standard profile.
+The adapter exposes the block summary and C receipt model. It does not
+replace every TransactionExecutionInfo consumer or install a node-side
+backend selector. This comparison does not exercise persistent writes,
+the OS proving handoff, mixed L1 blocks or every class and protocol upgrade.

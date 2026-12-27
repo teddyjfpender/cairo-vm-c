@@ -50,6 +50,18 @@ CASM bytecode segmentation. A segmented node containing one leaf differs
 from an unsegmented leaf. The Cairo 0 estimate is available separately.
 These estimates cover hashing overhead only.
 
+`bf_casm_resources` uses public pricing. For the fork that chains Blake
+operations, pass `BF_CHAINED_OS` to `bf_casm_resources_for`. Rust callers
+use `casm::compile_for` with `Pricing::Chained`. Include the profile in
+the cache key. Both estimates are computed in C. The Rust oracle can
+check them with `class_cost.py` and the matching executable. Supplying the
+wrong profile can change admission even if fees and state agree.
+
+`bf_class_gas` applies the admission prices to one class. The typed
+adapter uses it to reconstruct each per-class map and subtract its sum
+from the corresponding block total. It excludes reverted execute phases
+while retaining validation and fee calls.
+
 The authenticated resolver supplies the actual compiled hash. For a class
 whose nonzero stored V1 hash differs from its V2 hash, set `migrate`,
 `compiled_hash` to V1 and `compiled_hash_v2` to V2. The resolver is trusted

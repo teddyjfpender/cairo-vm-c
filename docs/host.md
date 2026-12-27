@@ -13,6 +13,10 @@ and undoes failed calls. Your program, the *host*, answers typed questions about
 - **Callbacks**: the questions the library cannot answer itself. All but the ones you need may be NULL.
 - **Request** and **receipt**: one call in, one result out. Nothing is ever written to your state.
 
+The [Cairo 0 loader](../blockifier/legacy/README.md) uses typed hints and
+legacy syscall packets. Use `cvm_legacy_compile` and `CVM_BY_STEPS` for
+these images. Unknown hint dialects fail loading.
+
 ## Life of a call
 
 1. `cvm_worker_call` checks the request and rules. A mistake gives `CVM_BAD_REQUEST` and nothing runs; `failure.field` names the field.
@@ -101,10 +105,15 @@ found by their kind, whatever their selector. A class without one deploys only w
 at any depth (failed assertion, bad address, wrong builtin) also ends the transaction.
 
 A gas-metered class pays with the Sierra gas counter. A steps-metered one (Starknet: Sierra older than 1.7.0) starts with `rules.steps_call_gas`,
-costs its caller no gas and takes its steps from `request.steps`; every call below it is steps-metered too. Gas-metered calls take nothing from
-`request.steps`. Entry charge and syscall prices apply to the gas counter in both cases.
+costs its caller no gas and takes its steps from `request.steps`; every call below it is steps-metered too. Gas-metered calls do not debit
+`request.steps`. If a child exhausts a supplied step budget, the gas-metered caller must stop before its next instruction. Entry charge and syscall prices apply to the gas counter in both cases.
 
 ## How far the limits reach
+
+On Linux, cell reservations of 8 MiB or more use private anonymous
+mappings. Fresh pages read as zero. The allocator falls back to calloc
+if a mapping fails. Define `CVM_NO_MMAP` to force the heap path. Release
+the worker to free the retained pages after a warm session.
 
 A worker reserves its memory before the call, so that nothing is allocated while a contract runs. The defaults fit calls of usual size, not the largest
 that Starknet allows: 1,110,000,000 gas, or 10,000,000 steps for old classes. A call that needs more gets `CVM_WHY_LIMIT`, and `failure.field` has the
@@ -145,7 +154,7 @@ if (status == CVM_UNSUPPORTED && receipt.failure.reason == CVM_WHY_LIMIT) → a 
 
 - Every callback gets `context` first and returns `CVM_HOST_OK`, `NONE`, `CANNOT` or `FAIL`. `CANNOT` gives `CVM_UNSUPPORTED`; `FAIL`, any other
   number, a forbidden `NONE`, an answer out of range or none at all gives `CVM_HOST_FAILED`. `failure.field` names the callback, as in `host.storage`.
-- Answer `CANNOT` for a Cairo 0 class, a class that `cvm_class_compile` refused, and any class or address with a rule of your own.
+- Answer `CANNOT` for a class that the relevant compiler refused or one requiring rules the host cannot supply.
 - Arguments are lent until the callback returns. Images must stay valid until `cvm_worker_call` returns, not longer.
 - No `longjmp`, C++ exception or Rust panic may leave a callback: catch it, return `CVM_HOST_FAIL`, raise it again after `cvm_worker_call`. Using the
   same worker inside a callback gives that inner call `CVM_BAD_REQUEST` and changes nothing. Another worker is fine.
@@ -281,7 +290,7 @@ CvmStatus execute(CvmWorker *w, CvmRequest *call, CvmCallbacks *host, void *db, 
     host->context = db;
     host->storage = storage;
     host->class_hash = my_class_hash;               /* 0: nothing deployed */
-    host->class_code = my_class_code;               /* NONE: undeclared, CANNOT: Cairo 0 */
+    host->class_code = my_class_code;               /* NONE: undeclared, CANNOT: unsupported class */
     host->deploy_address = cvm_deploy_address;      /* also block_hash, meta_tx, secp */
     call->host = host;
     call->steps = 10000000;                         /* less what validation took */
@@ -294,7 +303,7 @@ CvmStatus execute(CvmWorker *w, CvmRequest *call, CvmCallbacks *host, void *db, 
 
 ## What stays with the node
 
-Admission, nonces, the phases of a transaction and its fee transfer; the choice of metering per class; Cairo 0 and refused classes on the other VM;
+Admission, nonces, the phases of a transaction and its fee transfer; the choice of metering per class; fallback for refused classes;
 authentic classes and a cache of compiled ones; transaction hashes; curve arithmetic; the resources of the Starknet OS per syscall, fees, gas vectors
 and block limits, all from the receipt; its state, state diff and proofs; a fresh `seed`. The text of error traces is not in the library, but
 [examples/revert_text.c](../examples/revert_text.c) writes it. [executor.md](executor.md) has the order of all this.

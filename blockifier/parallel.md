@@ -16,6 +16,24 @@ A speculative failure must not invalidate the host for other requests.
 Stage receipts, ordinary and compressed diffs and OS reads until the
 whole call succeeds. A failure at block close still invalidates the block.
 
+## Warm workers
+
+Create a `BfSession` with `bf_session_create` and call `bf_session_run`
+once per candidate. Destroy it before its engine. The Rust equivalent is
+`Session::new(&engine)` and `session.run(...)`. A session has one owner
+and cannot execute concurrent candidates. It retains one VM workspace per
+worker index reached, including the largest call depths, scratch buffers
+and fixed pure hash caches. Budget memory using the peak worker count.
+A fresh overlay, bouncer and transaction executor are built for every
+block, including the block following a rejected candidate. No parent or
+class lookup is answered from a prior block's state. The VM handles
+each new request with the same reset as within a block.
+
+Candidate wrappers begin at 128 segments. A segment limit before receipt
+collection permits one retry at 512, provided the host has not failed.
+The expanded worker can serve subsequent calls in the same session.
+The incremental `bf_create` API always honors the caller's explicit limits.
+
 ## Execution and invariants
 
 Each worker handles indices congruent to its slot modulo the width. Only
