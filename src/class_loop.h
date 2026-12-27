@@ -199,7 +199,16 @@ static CvmError run_class(Cvm *v, const CvmHints *h, CvmHost *host,
             n += ap-v->r.ap-1;
             s->used = v->r.ap = ap;
             v->r.pc.off = pc;
-            continue;
+            /* The prefix already fetched its successor's hint-aware
+             * tag. Enter the same control switch directly for a plain
+             * branch or call. A hint has OP_HINT instead, and tracing
+             * and module dispatch always take the outer fetch. Publish
+             * the prefix above before even attempting the next step. */
+            if ((op != CVM_BRANCH && op != CVM_CALL) || rows || v->module ||
+                pc == halt || pc >= p->count || n+1 >= budget) continue;
+            ++n;
+            z = p->plan+pc;
+            d = &z->insn;
         }
         switch (op) {
         case OP_REPEAT:
