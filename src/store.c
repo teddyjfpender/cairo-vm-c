@@ -261,6 +261,7 @@ void cvm_reset(Cvm *v)
     cvm_dict_clear(v);
     v->point_index = 0;
     v->blakes = 0;
+    v->taken = 0;
     v->pairs->valid = 0;
     v->pairs->prefix.valid = 0;
     for (i = 0; i < CVM_RESULTS; ++i) v->results[i].kind = CVM_NONE;

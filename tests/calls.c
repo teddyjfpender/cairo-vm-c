@@ -781,6 +781,89 @@ static void limits(void)
     }
 }
 
+/* What Starknet does around a nested call that ends the transaction. */
+static void around_a_nested_call(void)
+{
+    static Script s, bad;
+    static Felt many[300];
+    CvmRules shallow;
+    CvmLimits l;
+    CvmWord all, k;
+    World w;
+    open_world(&w,NULL);
+    memset(&s,0,sizeof s);
+    memset(&bad,0,sizeof bad);
+    entry(&s,CVM_EXTERNAL,num(1));
+    deploy(&s,101,201,0,0);
+    leave(&s,0,ARGS,0,0);
+    entry(&s,CVM_EXTERNAL,num(2));              /* nothing is there */
+    call(&s,"CallContract",7,RETURN);
+    leave(&s,0,ARGS,0,0);
+    entry(&s,CVM_EXTERNAL,num(3));              /* a call, then a wrong domain */
+    call(&s,"CallContract",1,RETURN);
+    ask(&s,"StorageRead");
+    word(&s,1); word(&s,1);
+    answer(&s,4,1);
+    leave(&s,0,ARGS,0,0);
+    entry(&s,CVM_EXTERNAL,num(4));              /* more gas than there is */
+    put(&s,text("StorageWrite"));
+    word(&s,w.call.gas+1); word(&s,0); word(&s,1); word(&s,1);
+    answer(&s,5,0);
+    leave(&s,0,ARGS,0,0);
+    entry(&s,CVM_EXTERNAL,num(RETURN));
+    leave(&s,0,ARGS,0,0);
+    entry(&bad,CVM_CONSTRUCTOR,num(9));
+    spend(&bad,12345);
+    leave(&bad,1,ARGS,0,0);
+    place(&w,0,&s);
+    place(&w,1,&bad);
+    /* The fee of the ended transaction includes what the constructor used. */
+    run(&w,0,num(1));
+    assert(is(&w,CVM_ENDED,CVM_WHY_CONSTRUCTOR));
+    assert(cvm_call_at(w.worker,1)->gas_used == ENTRY+12345);
+    assert(w.r.failure.gas_left == w.call.gas-ENTRY-137120-ENTRY-12345);
+    run(&w,0,num(2));
+    assert(is(&w,CVM_ENDED,CVM_WHY_NO_CONTRACT));
+    shallow = *w.call.rules;
+    shallow.max_depth = 1;
+    w.call.rules = &shallow;
+    run(&w,0,num(2));
+    assert(is(&w,CVM_ENDED,CVM_WHY_DEPTH) && wanted(&w,CVM_EXTERNAL,0,7,0,num(RETURN)));
+    shallow.max_depth = 2;
+    run(&w,0,num(4));
+    assert(is(&w,CVM_UNSUPPORTED,CVM_WHY_RETURN) && w.r.failure.gas_left == w.call.gas);
+    /* The steps of a nested call are gone for its caller, at once. */
+    w.metering[0] = CVM_BY_STEPS;
+    run(&w,0,num(3));
+    assert(is(&w,CVM_ENDED,CVM_WHY_ARGUMENT));
+    all = w.r.failure.steps;
+    for (k = 0; k < 2; ++k) {
+        w.call.flags = k ? CVM_COUNT_HOLES : 0;
+        for (w.call.steps = 1; w.call.steps <= all; ++w.call.steps) {
+            run(&w,0,num(3));
+            assert(is(&w,CVM_ENDED,CVM_WHY_STEPS));
+            assert(w.r.failure.steps == w.call.steps);
+        }
+    }
+    close_world(&w);
+    /* A class may go as soon as its call is over, whatever comes next. */
+    memset(&l,0,sizeof l);
+    l.cells = 256;
+    open_world(&w,&l);
+    place(&w,0,&s);
+    assert(run(&w,0,num(RETURN)) == CVM_RETURNED);
+    cvm_class_destroy(w.classes[0]);
+    place(&w,0,&bad);
+    w.call.kind = CVM_CONSTRUCTOR;
+    w.call.args = many;
+    w.call.count = sizeof many/sizeof *many;
+    run(&w,0,num(0));
+    assert(is(&w,CVM_UNSUPPORTED,CVM_WHY_LIMIT) && !w.witnesses);
+    w.call.count = 0;
+    assert(run(&w,0,num(0)) == CVM_PANICKED);
+    close_world(&w);
+}
+
 int main(void)
 {
     caught();
@@ -794,6 +877,7 @@ int main(void)
     steps_metered();
     hosts();
     limits();
+    around_a_nested_call();
     puts("nested calls, undo, deployment, open functions, metering, host answers and limits");
     return 0;
 }

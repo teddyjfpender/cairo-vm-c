@@ -7,6 +7,16 @@
 #include "internal.h"
 #include "quick.h"
 
+/* What is left of the budget after a syscall before step n. The instruction at
+ * hand still runs, as it does in the Rust VM: only then come the steps looked at. */
+static size_t cvm_budget_left(Cvm *v, size_t budget, size_t n)
+{
+    size_t taken;
+    taken = v->taken;
+    v->taken = 0;
+    return budget-n > taken ? budget-taken : n+1;
+}
+
 /* The plan proves that every step reads the same op0 slot and targets
  * the next offset. A fresh non-stack destination cannot overwrite that
  * pointer or any stack input. The hint at entry has already run. */
@@ -117,6 +127,7 @@ static CvmError run_class(Cvm *v, const CvmHints *h, CvmHost *host,
                  * its context. Apply it from the next fetch, as in drive. */
                 if (stop && h->hints[i].kind == CVM_SYSCALL)
                     halt = stop->seg ? (size_t)-1 : stop->off;
+                if (v->taken) budget = cvm_budget_left(v,budget,n);
                 if (v->r.pc.seg || v->r.pc.off != pc || v->assigned_only) {
                     err = CVM_HINT;
                     break;

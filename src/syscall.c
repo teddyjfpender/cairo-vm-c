@@ -265,18 +265,27 @@ static Target target(const Frame *f, CvmWord kind)
 static CvmError nested(Frame *f, Target *t, Answer *a)
 {
     const CvmCall *c;
-    CvmError err;
+    CvmWord spent;
     size_t i = 0;
     TRY(cvm_count_steps(f));
+    spent = f->w->spent;
     t->gas = a->gas;
-    err = cvm_invoke(f->w,f,t,&i);
-    if (err) return err;
+    TRY(cvm_invoke(f->w,f,t,&i));
+    f->vm->taken = f->w->spent-spent;
     c = f->w->calls+i;
     a->gas -= c->gas_used;
+    /* Starknet notes the counter again after a constructor that has code. */
+    if (t->kind == CVM_CONSTRUCTOR && c->metering == CVM_BY_GAS) f->w->gas_left = a->gas;
     if (c->status == CVM_RETURNED) return add_span(f,a,c->result,c->result_count,NULL,1);
     if (t->kind == CVM_CONSTRUCTOR) return cvm_stop(f->w,CVM_WHY_CONSTRUCTOR,CVM_HINT);
     a->failed = 1;
     return add_span(f,a,c->result,c->result_count,"ENTRYPOINT_FAILED",0);
+}
+
+/* No call can start below f. Starknet says so before it misses a contract. */
+static int deepest(const Frame *f)
+{
+    return f->w->calls[f->call].depth == f->w->request->rules->max_depth;
 }
 
 static CvmError call_contract(Frame *f, const Request *r, Answer *a)
@@ -295,7 +304,7 @@ static CvmError call_contract(Frame *f, const Request *r, Answer *a)
         return cvm_stop(f->w,CVM_WHY_VALIDATE,CVM_HINT);
     if (f->w->request->rules->call_execute == CVM_FORBIDDEN &&
         cvm_same(&t.selector,&execute)) return fail(f,a,"Invalid argument");
-    if (cvm_zero(&t.class_hash)) return cvm_refuse(f->w,&t,CVM_WHY_NO_CONTRACT);
+    if (cvm_zero(&t.class_hash) && !deepest(f)) return cvm_refuse(f->w,&t,CVM_WHY_NO_CONTRACT);
     return nested(f,&t,a);
 }
 
@@ -386,7 +395,7 @@ static CvmError meta_tx(Frame *f, const Request *r, Answer *a)
     t.count = m.count;
     t.tx = &info;
     TRY(cvm_class_at(w,&t.contract,&t.class_hash));
-    if (cvm_zero(&t.class_hash)) return cvm_refuse(w,&t,CVM_WHY_NO_CONTRACT);
+    if (cvm_zero(&t.class_hash) && !deepest(f)) return cvm_refuse(w,&t,CVM_WHY_NO_CONTRACT);
     return nested(f,&t,a);
 }
 
@@ -757,6 +766,9 @@ CvmError cvm_answer_syscall(void *frame, Cvm *v, CvmAddr at)
     if (items < 2) return malformed(f,1,NULL);
     if (x[1].kind != CVM_FELT || !FITS_WORD(x[1].as.f)) return malformed(f,1,x+1);
     if (items < width) return malformed(f,items,NULL);
+    /* Compiled code never has more gas than it got. */
+    if (x[1].as.f.limb[0] > w->calls[f->call].gas_given)
+        return cvm_stop(w,CVM_WHY_RETURN,CVM_HINT);
     r.x = x+2;
     words = w->word_count;
     TRY(parse(f,table[f->sys].layout,&r));
