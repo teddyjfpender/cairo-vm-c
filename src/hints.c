@@ -302,7 +302,7 @@ static CvmError operand(const Cvm *v, const CvmExpr *e, CvmValue *out)
 {
     CvmAddr a;
     CvmValue x, y;
-    Felt offset = {{0,0,0,0}};
+    Felt offset;
     if (e->kind == CVM_IMM) {
         out->kind = CVM_FELT;
         out->as.f = e->imm;
@@ -311,16 +311,16 @@ static CvmError operand(const Cvm *v, const CvmExpr *e, CvmValue *out)
     TRY(address(v,e->a,&a));
     x = cvm_read(v,a);
     if (!x.kind) return CVM_MISSING;
+    if (e->kind == CVM_DEREF) {
+        *out = x;
+        return CVM_OK;
+    }
     if (e->kind == CVM_DOUBLE) {
         if (x.kind != CVM_PTR) return CVM_HINT;
         a = x.as.p;
         TRY(location(&a,e->b.offset));
-        x = cvm_read(v,a);
-        if (!x.kind) return CVM_MISSING;
-    }
-    if (e->kind == CVM_DOUBLE || e->kind == CVM_DEREF) {
-        *out = x;
-        return CVM_OK;
+        *out = cvm_read(v,a);
+        return out->kind ? CVM_OK : CVM_MISSING;
     }
     if (e->kind == CVM_ADD_REF || e->kind == CVM_MUL_REF) {
         TRY(address(v,e->b,&a));
@@ -335,6 +335,7 @@ static CvmError operand(const Cvm *v, const CvmExpr *e, CvmValue *out)
         if (x.kind != CVM_FELT) return CVM_HINT;
         felt_mul(&out->as.f,&x.as.f,&y.as.f);
     } else if (x.kind == CVM_PTR) {
+        memset(&offset,0,sizeof offset);
         offset.limb[0] = x.as.p.off;
         felt_add(&offset,&offset,&y.as.f);
         if (!FITS_WORD(offset)) return CVM_ADDRESS;
