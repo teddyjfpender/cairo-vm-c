@@ -8,6 +8,8 @@
     exit(1); \
 } } while (0)
 
+/* The version of the vectors below. main fills it in by name. */
+static const BfSchedule *now;
 typedef unsigned long Word;
 static Felt word(Word x)
 {
@@ -92,9 +94,9 @@ static void receipts(void)
         u.kind = vectors[i].kind;
         u.signature = u.kind == BF_FEE_L1_HANDLER ? 0 : 2;
         u.code_bytes = u.kind == BF_FEE_DECLARE || u.kind == BF_FEE_DECLARE_V0 ? 145 : 0;
-        CHECK(bf_fee_os(&u, s.blob, &os) == BF_FEE_OK);
+        CHECK(bf_fee_os_at(now, &u, s.blob, &os) == BF_FEE_OK);
         CHECK(os.steps == vectors[i].steps);
-        CHECK(bf_fee_compute(&s, &u, &b) == BF_FEE_OK);
+        CHECK(bf_fee_compute_at(now, &s, &u, &b) == BF_FEE_OK);
         CHECK(b.da.l2 == 0 && b.da.l1 == (s.blob ? 0 : vectors[i].da));
         CHECK(b.da.data == (s.blob ? vectors[i].da : 0));
         CHECK(b.gas.l1 == vectors[i].l1 && b.gas.l2 == vectors[i].l2);
@@ -114,32 +116,32 @@ static void bounds(void)
     u.modified_contracts = u.storage_updates = 1;
     s = prices();
     zero = word(0);
-    CHECK(bf_fee_minimum(&s, &u, &s.bounds) == BF_FEE_OK);
+    CHECK(bf_fee_minimum_at(now, &s, &u, &s.bounds) == BF_FEE_OK);
     CHECK(s.bounds.l1 == 0 && s.bounds.l2 == 560000 && s.bounds.data == 128);
     balance = word(560000 * 16 + 128 * 5);
-    CHECK(bf_fee_pre(&s, &u, &balance, &zero) == BF_FEE_OK);
+    CHECK(bf_fee_pre_at(now, &s, &u, &balance, &zero) == BF_FEE_OK);
     balance.limb[0]--;
-    CHECK(bf_fee_pre(&s, &u, &balance, &zero) == BF_FEE_BALANCE);
-    CHECK(bf_fee_pre(&s, &u, &zero, &balance) == BF_FEE_OK);
+    CHECK(bf_fee_pre_at(now, &s, &u, &balance, &zero) == BF_FEE_BALANCE);
+    CHECK(bf_fee_pre_at(now, &s, &u, &zero, &balance) == BF_FEE_OK);
     s.bounds.l2--;
-    CHECK(bf_fee_pre(&s, &u, &zero, &balance) == BF_FEE_BOUNDS);
+    CHECK(bf_fee_pre_at(now, &s, &u, &zero, &balance) == BF_FEE_BOUNDS);
     s.bounds.l2++;
     s.max_prices.l1 = word(99);
-    CHECK(bf_fee_pre(&s, &u, &zero, &balance) == BF_FEE_PRICE);
+    CHECK(bf_fee_pre_at(now, &s, &u, &zero, &balance) == BF_FEE_PRICE);
     s.max_prices = s.prices;
-    CHECK(bf_fee_compute(&s, &u, &b) == BF_FEE_OK);
-    CHECK(bf_fee_post(&s, &b, NULL, NULL, &fee) == BF_FEE_OK);
-    CHECK(bf_fee_post(&s, &b, &balance, &zero, &fee) == BF_FEE_BALANCE);
-    CHECK(bf_fee_post_text(bf_current_schedule(),text,BF_FEE_BALANCE,&s,&b,&balance,&zero));
+    CHECK(bf_fee_compute_at(now, &s, &u, &b) == BF_FEE_OK);
+    CHECK(bf_fee_post_at(now, &s, &b, NULL, NULL, &fee) == BF_FEE_OK);
+    CHECK(bf_fee_post_at(now, &s, &b, &balance, &zero, &fee) == BF_FEE_BALANCE);
+    CHECK(bf_fee_post_text(now,text,BF_FEE_BALANCE,&s,&b,&balance,&zero));
     CHECK(!strcmp(text,"Insufficient fee token balance. Fee: 8960640, balance: low/high 8960639/0."));
     expect(&fee, 8960640);
     /* Cap each resource independently before pricing. */
     s.bounds.l1 = 500;
     s.bounds.data = 10000;
     u.sierra = 1;
-    CHECK(bf_fee_compute(&s, &u, &b) == BF_FEE_OK);
-    CHECK(bf_fee_post(&s, &b, &zero, &zero, &fee) == BF_FEE_BOUNDS);
-    CHECK(bf_fee_post_text(bf_current_schedule(),text,BF_FEE_BOUNDS,&s,&b,NULL,NULL));
+    CHECK(bf_fee_compute_at(now, &s, &u, &b) == BF_FEE_OK);
+    CHECK(bf_fee_post_at(now, &s, &b, &zero, &zero, &fee) == BF_FEE_BOUNDS);
+    CHECK(bf_fee_post_text(now,text,BF_FEE_BOUNDS,&s,&b,NULL,NULL));
     CHECK(!strcmp(text,"Insufficient max L2Gas: max amount: 560000, actual used: 560001."));
     expect(&fee, 8960640);
     /* L1-only v3 discounts round up. Test a divisor above 2^64. */
@@ -150,40 +152,40 @@ static void bounds(void)
     s.prices.data.limb[0]++;
     s.max_prices = s.prices;
     s.bounds.l1 = 143;
-    CHECK(bf_fee_pre(&s, &u, &zero, &balance) == BF_FEE_OK);
-    CHECK(bf_fee_compute(&s, &u, &b) == BF_FEE_OK);
+    CHECK(bf_fee_pre_at(now, &s, &u, &zero, &balance) == BF_FEE_OK);
+    CHECK(bf_fee_compute_at(now, &s, &u, &b) == BF_FEE_OK);
     CHECK(b.gas.l1 == 15 && b.gas.data == 128);
     CHECK(b.fee.limb[0] == 271 && b.fee.limb[1] == 143);
-    CHECK(bf_fee_post(&s, &b, NULL, NULL, &fee) == BF_FEE_BOUNDS);
+    CHECK(bf_fee_post_at(now, &s, &b, NULL, NULL, &fee) == BF_FEE_BOUNDS);
     CHECK(fee.limb[0] == 143 && fee.limb[1] == 143);
-    CHECK(bf_fee_post_text(bf_current_schedule(),text,BF_FEE_BOUNDS,&s,&b,NULL,NULL));
+    CHECK(bf_fee_post_text(now,text,BF_FEE_BOUNDS,&s,&b,NULL,NULL));
     CHECK(!strcmp(text,"Insufficient max L1Gas: max amount: 143, actual used: 144."));
     s.bounds.l1++;
-    CHECK(bf_fee_post(&s, &b, NULL, NULL, &fee) == BF_FEE_OK);
+    CHECK(bf_fee_post_at(now, &s, &b, NULL, NULL, &fee) == BF_FEE_OK);
     s = prices();
     s.mode = BF_FEE_LEGACY;
     s.tip = 0;
     s.max_fee = word(2040);
-    CHECK(bf_fee_pre(&s, &u, &zero, &balance) == BF_FEE_OK);
-    CHECK(bf_fee_compute(&s, &u, &b) == BF_FEE_OK);
-    CHECK(bf_fee_post(&s, &b, &zero, &balance, &fee) == BF_FEE_BOUNDS);
+    CHECK(bf_fee_pre_at(now, &s, &u, &zero, &balance) == BF_FEE_OK);
+    CHECK(bf_fee_compute_at(now, &s, &u, &b) == BF_FEE_OK);
+    CHECK(bf_fee_post_at(now, &s, &b, &zero, &balance, &fee) == BF_FEE_BOUNDS);
     expect(&fee, 2040);
     b.fee.limb[0] = b.fee.limb[1] = ULONG_MAX;
-    CHECK(bf_fee_post_text(bf_current_schedule(),text,BF_FEE_BOUNDS,&s,&b,NULL,NULL));
+    CHECK(bf_fee_post_text(now,text,BF_FEE_BOUNDS,&s,&b,NULL,NULL));
     CHECK(!strcmp(text,"Insufficient max fee: max fee: 2040, actual fee: "
                        "340282366920938463463374607431768211455."));
     s.mode = BF_FEE_HANDLER;
     b.gas.l1 = 40000;
     b.gas.l2 = 100000000;
     b.gas.data = 20000;
-    CHECK(bf_fee_post(&s, &b, NULL, NULL, &fee) == BF_FEE_OK);
+    CHECK(bf_fee_post_at(now, &s, &b, NULL, NULL, &fee) == BF_FEE_OK);
     b.gas.data++;
-    CHECK(bf_fee_post(&s, &b, NULL, NULL, &fee) == BF_FEE_BOUNDS);
-    CHECK(bf_fee_post_text(bf_current_schedule(),text,BF_FEE_BOUNDS,&s,&b,NULL,NULL));
+    CHECK(bf_fee_post_at(now, &s, &b, NULL, NULL, &fee) == BF_FEE_BOUNDS);
+    CHECK(bf_fee_post_text(now,text,BF_FEE_BOUNDS,&s,&b,NULL,NULL));
     CHECK(!strcmp(text,"Insufficient max L1DataGas: max amount: 20000, actual used: 20001."));
     b.gas.l1++;
     b.gas.l2++;
-    CHECK(bf_fee_post_text(bf_current_schedule(),text,BF_FEE_BOUNDS,&s,&b,NULL,NULL));
+    CHECK(bf_fee_post_text(now,text,BF_FEE_BOUNDS,&s,&b,NULL,NULL));
     CHECK(!strcmp(text,"Insufficient max L1Gas: max amount: 40000, actual used: 40001."));
     expect(&fee, 0);
 }
@@ -200,24 +202,24 @@ static void primitives(void)
     memset(&u, 0, sizeof u);
     u.vm.builtins[CVM_ECDSA] = 10;
     u.vm.builtins[CVM_EC_OP] = 20;
-    CHECK(bf_fee_compute(&s, &u, &b) == BF_FEE_OK);
+    CHECK(bf_fee_compute_at(now, &s, &u, &b) == BF_FEE_OK);
     CHECK(b.gas.l1 == 0 && b.gas.l2 == 52 * 40000);
     u.vm.blake = 53;
     u.proof = 1;
-    CHECK(bf_fee_compute(&s, &u, &b) == BF_FEE_OK);
+    CHECK(bf_fee_compute_at(now, &s, &u, &b) == BF_FEE_OK);
     CHECK(b.gas.l2 == 53 * 40000 + 75000000);
     memset(&vm, 0, sizeof vm);
-    CHECK(!bf_fee_syscall(&vm, BF_SYS_STORAGE_READ, 0, &debit) && debit == 14070);
-    CHECK(!bf_fee_syscall(&vm, BF_SYS_STORAGE_WRITE, 0, &debit) && debit == 49970);
-    CHECK(!bf_fee_syscall(&vm, BF_SYS_GET_EXECUTION_INFO, 0, &debit) && debit == 1240);
-    CHECK(!bf_fee_syscall(&vm, BF_SYS_EMIT_EVENT, 0, &debit) && debit == 0);
-    CHECK(!bf_fee_syscall(&vm, BF_SYS_DEPLOY, 3, &debit) && debit == 151670);
+    CHECK(!bf_fee_syscall_at(now, &vm, BF_SYS_STORAGE_READ, 0, &debit) && debit == 14070);
+    CHECK(!bf_fee_syscall_at(now, &vm, BF_SYS_STORAGE_WRITE, 0, &debit) && debit == 49970);
+    CHECK(!bf_fee_syscall_at(now, &vm, BF_SYS_GET_EXECUTION_INFO, 0, &debit) && debit == 1240);
+    CHECK(!bf_fee_syscall_at(now, &vm, BF_SYS_EMIT_EVENT, 0, &debit) && debit == 0);
+    CHECK(!bf_fee_syscall_at(now, &vm, BF_SYS_DEPLOY, 3, &debit) && debit == 151670);
     CHECK(vm.steps == 2194 && vm.builtins[CVM_PEDERSEN] == 10);
     CHECK(vm.builtins[CVM_RANGE128] == 26);
-    CHECK(!bf_fee_syscall(&vm, BF_SYS_KECCAK_ROUND, 0, &debit) && debit == 165137);
+    CHECK(!bf_fee_syscall_at(now, &vm, BF_SYS_KECCAK_ROUND, 0, &debit) && debit == 165137);
     CHECK(vm.builtins[CVM_KECCAK] == 1 && vm.builtins[CVM_BITWISE] == 6);
-    CHECK(!bf_fee_syscall(NULL, BF_SYS_SEND_MESSAGE_TO_L1, 5, &debit) && debit == 5770);
-    CHECK(bf_fee_syscall(&vm, BF_SYS_COUNT, 0, &debit) == BF_FEE_INVALID);
+    CHECK(!bf_fee_syscall_at(now, NULL, BF_SYS_SEND_MESSAGE_TO_L1, 5, &debit) && debit == 5770);
+    CHECK(bf_fee_syscall_at(now, &vm, BF_SYS_COUNT, 0, &debit) == BF_FEE_INVALID);
 }
 
 static void errors(void)
@@ -233,36 +235,36 @@ static void errors(void)
     memset(&bill, 0x12, sizeof bill);
     saved = bill;
     s.prices.l2.limb[2] = 1;
-    CHECK(bf_fee_compute(&s, &u, &bill) == BF_FEE_INVALID);
+    CHECK(bf_fee_compute_at(now, &s, &u, &bill) == BF_FEE_INVALID);
     s.prices.l2.limb[2] = 0;
     s.prices.l2.limb[1] = ULONG_MAX;
-    CHECK(bf_fee_compute(&s, &u, &bill) == BF_FEE_OVERFLOW);
+    CHECK(bf_fee_compute_at(now, &s, &u, &bill) == BF_FEE_OVERFLOW);
     s.prices.l2.limb[0] = ULONG_MAX;
-    CHECK(bf_fee_compute(&s, &u, &bill) == BF_FEE_OVERFLOW);
+    CHECK(bf_fee_compute_at(now, &s, &u, &bill) == BF_FEE_OVERFLOW);
     full = s.prices.l2;
     zero = word(0);
     s = prices();
     s.max_prices.l2 = full;
     s.bounds.l2 = ULONG_MAX;
     s.bounds.data = 128;
-    CHECK(bf_fee_pre(&s, &u, &full, &zero) == BF_FEE_OK);
+    CHECK(bf_fee_pre_at(now, &s, &u, &full, &zero) == BF_FEE_OK);
     full.limb[0]--;
-    CHECK(bf_fee_pre(&s, &u, &full, &zero) == BF_FEE_BALANCE);
+    CHECK(bf_fee_pre_at(now, &s, &u, &full, &zero) == BF_FEE_BALANCE);
     u.compiled_updates = ULONG_MAX;
-    CHECK(bf_fee_compute(&s, &u, &bill) == BF_FEE_OVERFLOW);
+    CHECK(bf_fee_compute_at(now, &s, &u, &bill) == BF_FEE_OVERFLOW);
     u.compiled_updates = 0;
     u.vm.builtins[CVM_ARENA] = ULONG_MAX;
-    CHECK(bf_fee_compute(&s, &u, &bill) == BF_FEE_OVERFLOW);
+    CHECK(bf_fee_compute_at(now, &s, &u, &bill) == BF_FEE_OVERFLOW);
     u.vm.builtins[CVM_ARENA] = 0;
     u.reverted_sierra = ULONG_MAX;
     u.sierra = 1;
-    CHECK(bf_fee_compute(&s, &u, &bill) == BF_FEE_OVERFLOW);
+    CHECK(bf_fee_compute_at(now, &s, &u, &bill) == BF_FEE_OVERFLOW);
     CHECK(!memcmp(&bill, &saved, sizeof bill));
     vm = u.vm;
     vm.steps = ULONG_MAX;
     value = 1234;
-    CHECK(bf_fee_syscall(&vm, BF_SYS_STORAGE_WRITE, 0, &value) == BF_FEE_OVERFLOW);
-    CHECK(bf_fee_syscall(&vm, BF_SYS_DEPLOY, ULONG_MAX, &value) == BF_FEE_OVERFLOW);
+    CHECK(bf_fee_syscall_at(now, &vm, BF_SYS_STORAGE_WRITE, 0, &value) == BF_FEE_OVERFLOW);
+    CHECK(bf_fee_syscall_at(now, &vm, BF_SYS_DEPLOY, ULONG_MAX, &value) == BF_FEE_OVERFLOW);
     CHECK(vm.steps == ULONG_MAX && !vm.builtins[CVM_RANGE128] && value == 1234);
 }
 
@@ -290,14 +292,13 @@ static void versions(void)
         CHECK(!bf_schedule_known(&copy));
     }
     CHECK(!bf_schedule(NULL) && !bf_schedule("") && !bf_schedule("0.13.2.0"));
-    CHECK(bf_current_schedule() == bf_schedule("0.14.4"));
     CHECK(!bf_schedule("0.14.6") && !bf_schedule("0.14.4 ") && !bf_schedule("0.12.0"));
     memset(&u,0,sizeof u);
     s = prices();
     CHECK(bf_fee_compute_at(NULL,&s,&u,&before) == BF_FEE_INVALID);
     CHECK(!bf_fee_os_at(bf_schedule("0.13.0"),&u,1,&vm));
     CHECK(vm.steps == 3382 && vm.builtins[CVM_PEDERSEN] == 16);
-    CHECK(!bf_fee_os(&u,0,&vm) && vm.steps == 4779);
+    CHECK(!bf_fee_os_at(now, &u,0,&vm) && vm.steps == 4779);
     CHECK(!bf_fee_os_at(bf_schedule("0.14.5"),&u,0,&vm) && vm.steps == 4788);
     CHECK(!bf_fee_syscall_at(bf_schedule("0.13.0"),&vm,BF_SYS_SECP256K1_NEW,0,&debit));
     CHECK(vm.holes == 40 && debit == 40350);
@@ -321,13 +322,61 @@ static void versions(void)
     CHECK(bf_fee_post_at(bf_schedule("0.14.0"),&s,&after,NULL,NULL,&fee) == BF_FEE_BOUNDS);
 }
 
+/* Starknet 0.14.5 is not released. These are the numbers of the public tag
+ * APOLLO-0.14.5-RC.1, commit 6c62a282, and nothing else in its file differs from 0.14.4
+ * but the list of virtual OS programs. fee.md has those that changed after it. */
+static void next_version(void)
+{
+    static const struct { BfSyscall id; Word before, after; } calls[] = {
+        {BF_SYS_CALL_CONTRACT,901,904}, {BF_SYS_DEPLOY,1173,1176},
+        {BF_SYS_LIBRARY_CALL,874,877}, {BF_SYS_META_TX_V0,1307,1310}
+    };
+    static const struct { int kind; Word before, after; } txs[] = {
+        {BF_FEE_INVOKE,4779,4788}, {BF_FEE_DECLARE,3938,3944},
+        {BF_FEE_DEPLOY_ACCOUNT,4989,4998}, {BF_FEE_L1_HANDLER,1329,1332}
+    };
+    const BfSchedule *next = bf_schedule("0.14.5");
+    BfUsage u;
+    BfVmUsage a, b;
+    Word i, k, debit, later;
+    CHECK(next && next != now);
+    memset(&u,0,sizeof u);
+    for (i = 0; i < sizeof txs/sizeof *txs; ++i) {
+        u.kind = txs[i].kind;
+        CHECK(!bf_fee_os_at(now,&u,0,&a) && !bf_fee_os_at(next,&u,0,&b));
+        CHECK(a.steps == txs[i].before && b.steps == txs[i].after);
+        a.steps = b.steps;
+        CHECK(!memcmp(&a,&b,sizeof a));
+    }
+    for (i = 0; i <= BF_SYS_STORAGE_WRITE; ++i) {
+        memset(&a,0,sizeof a);
+        memset(&b,0,sizeof b);
+        CHECK(!bf_fee_syscall_at(now,&a,(BfSyscall)i,3,&debit));
+        CHECK(!bf_fee_syscall_at(next,&b,(BfSyscall)i,3,&later));
+        for (k = 0; k < sizeof calls/sizeof *calls && calls[k].id != (BfSyscall)i; ++k) {}
+        if (k < sizeof calls/sizeof *calls) {
+            CHECK(now->sys[i].steps == calls[k].before && next->sys[i].steps == calls[k].after);
+            CHECK(later == debit+100*(calls[k].after-calls[k].before));
+            CHECK(b.steps == a.steps+calls[k].after-calls[k].before);
+            b.steps = a.steps;
+        } else CHECK(later == debit);
+        CHECK(!memcmp(&a,&b,sizeof a));
+    }
+    CHECK(now->nprograms == 2 && next->nprograms == 1);
+    CHECK(now->proof_versions == next->proof_versions && now->max_events == next->max_events);
+    CHECK(now->candidate && next->candidate && !bf_schedule("0.14.3")->candidate);
+}
+
 int main(void)
 {
+    now = bf_schedule("0.14.4");
+    CHECK(now);
     receipts();
     bounds();
     primitives();
     errors();
     versions();
+    next_version();
     puts("Blockifier fees: gas vectors, DA, pre/post bounds and overflow passed");
     return 0;
 }

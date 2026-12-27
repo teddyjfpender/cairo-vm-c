@@ -2,7 +2,9 @@
 
 The admission rules follow
 [Blockifier 0.21.0-rc.1](https://github.com/starkware-libs/sequencer/tree/38ff83bf3baa20e5e9a3e4060efd0015d11c91c4/crates/blockifier/src/bouncer.rs)
-and its Starknet 0.14.4 constants. Use a fresh bouncer per block.
+and its constants, whose prices of builtins are the same in Starknet 0.14.4 and
+0.14.5. The OS steps of a transaction differ, so `bf_bouncer_try` takes the rules of the
+block and refuses all versions but these two. Use a fresh bouncer per block.
 `bf_bouncer_defaults` supplies the reference defaults. The node must supply
 any network-specific overrides before creation. Zero builtin instance limits
 are invalid. The cost of a proving primitive is the proving budget divided
@@ -74,6 +76,12 @@ aliases and migrations under one savepoint. It seals the bouncer on success.
 The bouncer consumes the executor's visit, event and primitive records.
 Equivalent block admission depends on those records being complete and on
 the exact chain configuration. It does not execute contracts itself.
+[test_admission.c](test_admission.c) runs 3,000 random blocks against a reference
+that stores no marks. It keeps the sets of each admitted transaction and counts both
+sets of weights again from them. One capacity is tight in each block. Statuses, all
+eight totals and the migrations at the end must agree, also after a receipt or a class
+with a fault, a repeated refusal and a rollback of the outer boundary.
+
 `test_bouncer.c` checks the resource arithmetic, standalone and marginal
 limits, failed admission retries, candidate rollback, migration atomicity
 and saturation of a negative inferred step contribution.

@@ -1,6 +1,7 @@
 #include <string.h>
 #include "parallel_internal.h"
 #include "execute_internal.h"
+#include "fee_internal.h"
 
 /* The immutable class description is shared by validation, execution,
  * transfer and admission. Declaration and class-hash state reads still
@@ -37,6 +38,7 @@ BfStatus bf_run_block(const CvmEngine *engine, const BfHost *h,
     if (!engine || !h || !h->read || !h->resolve || !block || (count && !inputs) ||
         count > (size_t)-1/sizeof *inputs || (block->number >= 10) != (old_hash != NULL) ||
         (old_hash && !felt_valid(old_hash))) return BF_INVALID;
+    if (!bf_block_schedule(block,0)) return BF_UNSUPPORTED;
     if (!config) {
         bf_bouncer_defaults(&defaults);
         config = &defaults;

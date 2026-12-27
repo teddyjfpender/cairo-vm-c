@@ -1,5 +1,6 @@
-/* Block-level admission and class hash estimates for Starknet 0.14.4. */
+/* Block-level admission and class hash estimates for Starknet 0.14.4 and 0.14.5. */
 #include "parallel_internal.h"
+#include "fee_internal.h"
 #include <stdlib.h>
 #include <string.h>
 
@@ -474,7 +475,7 @@ static int fits(BfBouncerWeights *a, const BfBouncerWeights *x,
 #undef FIT
 }
 
-static BfStatus check(Trial *t, BfState *s, size_t depth, const BfReceipt *r,
+static BfStatus check(Trial *t, BfState *s, size_t depth, const BfSchedule *rules, const BfReceipt *r,
                       int blob, BfResolve resolve, void *ctx)
 {
     size_t i;
@@ -482,7 +483,7 @@ static BfStatus check(Trial *t, BfState *s, size_t depth, const BfReceipt *r,
     BfVmUsage os;
     BfBouncer *b = t->b;
     if (!bf_state_diff(s, depth, change, t) ||
-        bf_fee_os(&r->usage, blob, &os) != BF_FEE_OK) return BF_LOCAL;
+        bf_fee_os_at(rules, &r->usage, blob, &os) != BF_FEE_OK) return BF_LOCAL;
     for (i = 0; i < r->nvisited; i++) {
         const BfVisited *v = &r->visited[i];
         if (!note(t, mark(t, BF_STORAGE, &v->address, &v->key, 1), 0, 1))
@@ -508,7 +509,7 @@ static BfStatus check(Trial *t, BfState *s, size_t depth, const BfReceipt *r,
 }
 
 BfStatus bf_bouncer_try(BfBouncer *b, BfState *state, size_t depth,
-                        const BfReceipt *r, int blob, BfResolve resolve, void *ctx)
+                        const BfSchedule *rules, const BfReceipt *r, int blob, BfResolve resolve, void *ctx)
 {
     Trial t;
     size_t previous;
@@ -517,6 +518,7 @@ BfStatus bf_bouncer_try(BfBouncer *b, BfState *state, size_t depth,
         (r->ncalls && !r->calls) || (r->nevents && !r->events) ||
         (r->nvisited && !r->visited) || !depth ||
         depth != bf_state_depth(state)) return BF_INVALID;
+    if (!bf_schedule_known(rules) || !rules->candidate) return BF_UNSUPPORTED;
     if (b->used.n_txs == ULONG_MAX) return BF_FULL;
     if (!bf_state_begin(b->marks)) return BF_LOCAL;
     memset(&t, 0, sizeof(t));
@@ -524,7 +526,7 @@ BfStatus bf_bouncer_try(BfBouncer *b, BfState *state, size_t depth,
     t.tx = b->used.n_txs + 1;
     b->busy = 1;
     previous = b->length;
-    status = check(&t, state, depth, r, blob, resolve, ctx);
+    status = check(&t, state, depth, rules, r, blob, resolve, ctx);
     if (status == BF_INCLUDED) bf_state_commit(b->marks);
     else {
         bf_state_rollback(b->marks);

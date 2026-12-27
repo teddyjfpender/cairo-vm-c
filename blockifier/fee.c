@@ -6,13 +6,7 @@
 #include "fee_internal.h"
 #include "schedules.h"
 
-#define CURRENT (&schedules[BF_DEFAULT_INDEX])
 typedef char CheckSysRows[sizeof sys_0_14_4 / sizeof *sys_0_14_4 == BF_SYS_COUNT ? 1 : -1];
-
-const BfSchedule *bf_current_schedule(void)
-{
-    return CURRENT;
-}
 
 int bf_schedule_known(const BfSchedule *v)
 {
@@ -29,6 +23,30 @@ const BfSchedule *bf_schedule(const char *version)
         for (i = 0; i < sizeof schedules / sizeof *schedules; ++i)
             if (!strcmp(version,schedules[i].version)) return schedules+i;
     return NULL;
+}
+
+const BfSchedule *bf_block_schedule(const BfBlock *block, int replay)
+{
+    const BfSchedule *v;
+    if (!memchr(block->version,0,sizeof block->version)) return NULL;
+    v = bf_schedule(block->version);
+    return v && (replay || v->candidate) ? v : NULL;
+}
+
+const char *bf_version_fault(const BfBlock *block, int replay, char out[160])
+{
+    char name[BF_VERSION_SIZE+1];
+    size_t i;
+    if (!block || !out) return "blockifier-c needs a block and a buffer for the answer";
+    if (bf_block_schedule(block,replay)) return NULL;
+    /* The text goes to logs, so it holds nothing but printable ASCII. */
+    for (i = 0; i < BF_VERSION_SIZE && block->version[i]; ++i)
+        name[i] = block->version[i] > 32 && block->version[i] < 127 ? block->version[i] : '?';
+    name[i] = 0;
+    if (!i) return strcpy(out,"blockifier-c needs the Starknet version of the block, and it is empty");
+    sprintf(out,"blockifier-c has no rules %s blocks of Starknet %s%s",
+            replay ? "to replay" : "for new",name,i == BF_VERSION_SIZE ? "..." : "");
+    return out;
 }
 
 typedef unsigned long Word;
@@ -559,42 +577,4 @@ size_t bf_fee_post_text(const BfSchedule *v, char out[256], BfFeeStatus status, 
     } else return 0;
     return (size_t)sprintf(out,"Insufficient max %s: max amount: %lu, actual used: %lu.",
                            name,maximum,actual);
-}
-
-BfFeeStatus bf_fee_syscall(BfVmUsage *vm, BfSyscall syscall,
-                           Word calldata, Word *debit)
-{
-    return bf_fee_syscall_at(CURRENT, vm, syscall, calldata, debit);
-}
-
-BfFeeStatus bf_fee_os(const BfUsage *u, int blob, BfVmUsage *out)
-{
-    return bf_fee_os_at(CURRENT, u, blob, out);
-}
-
-BfFeeStatus bf_fee_minimum(const BfFeeSpec *s, const BfUsage *u, BfGas *out)
-{
-    return bf_fee_minimum_at(CURRENT, s, u, out);
-}
-
-BfFeeStatus bf_fee_pre(const BfFeeSpec *s, const BfUsage *u,
-                       const Felt *low, const Felt *high)
-{
-    return bf_fee_pre_at(CURRENT, s, u, low, high);
-}
-
-BfFeeStatus bf_fee_gas(const BfFeeSpec *s, const BfUsage *u, BfBill *out)
-{
-    return bf_fee_gas_at(CURRENT, s, u, out);
-}
-
-BfFeeStatus bf_fee_compute(const BfFeeSpec *s, const BfUsage *u, BfBill *out)
-{
-    return bf_fee_compute_at(CURRENT, s, u, out);
-}
-
-BfFeeStatus bf_fee_post(const BfFeeSpec *s, const BfBill *bill,
-                        const Felt *low, const Felt *high, Felt *recommended)
-{
-    return bf_fee_post_at(CURRENT, s, bill, low, high, recommended);
 }

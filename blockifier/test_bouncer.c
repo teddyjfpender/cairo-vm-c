@@ -5,6 +5,8 @@
 #include <assert.h>
 #include <string.h>
 
+/* Both versions that the bouncer knows. */
+#define V "0.14.4"
 static const Felt zero = {{0, 0, 0, 0}}, one = {{1, 0, 0, 0}};
 static const Felt two = {{2, 0, 0, 0}}, three = {{3, 0, 0, 0}};
 
@@ -97,7 +99,7 @@ static void marginal(void)
     assert(bf_state_set(s, BF_STORAGE, &three, &one, &one));
     assert(bf_state_set(s, BF_CLASS_HASH, &three, NULL, &one));
     assert(bf_state_set(s, BF_NONCE, &three, NULL, &one));
-    assert(bf_bouncer_try(b, s, 1, &r, 0, resolve, &n) == BF_INCLUDED);
+    assert(bf_bouncer_try(b, s, 1, bf_schedule(V), &r, 0, resolve, &n) == BF_INCLUDED);
     assert(n == 1);
     w = bf_bouncer_weights(b);
     /* Per tx OS and class hash plus two visits and one modified key. */
@@ -108,7 +110,7 @@ static void marginal(void)
     assert(w.state_diff_size == 5 && w.n_txs == 1 && w.receipt_l2_gas == 50);
     assert(bf_bouncer_rollback(b));
     assert(!bf_bouncer_weights(b).sierra_gas);
-    assert(bf_bouncer_try(b, s, 1, &r, 0, resolve, &n) == BF_INCLUDED);
+    assert(bf_bouncer_try(b, s, 1, bf_schedule(V), &r, 0, resolve, &n) == BF_INCLUDED);
     assert(bf_bouncer_weights(b).sierra_gas == w.sierra_gas);
     assert(bf_state_commit(s) && bf_state_begin(s));
     /* Cancellation across transactions remains charged to the block.
@@ -116,15 +118,15 @@ static void marginal(void)
     assert(bf_state_set(s, BF_STORAGE, &three, &one, &zero));
     assert(bf_state_set(s, BF_STORAGE, &three, &two, &two));
     r.bill.gas.l2 = 51;
-    assert(bf_bouncer_try(b, s, 1, &r, 0, resolve, &n) == BF_FULL);
+    assert(bf_bouncer_try(b, s, 1, bf_schedule(V), &r, 0, resolve, &n) == BF_FULL);
     assert(bf_bouncer_weights(b).state_diff_size == 5);
     r.bill.gas.l2 = 50;
-    assert(bf_bouncer_try(b, s, 1, &r, 0, resolve, &n) == BF_INCLUDED);
+    assert(bf_bouncer_try(b, s, 1, bf_schedule(V), &r, 0, resolve, &n) == BF_INCLUDED);
     assert(bf_bouncer_weights(b).sierra_gas == w.sierra_gas + 507201 + 135600);
     assert(bf_bouncer_weights(b).state_diff_size == 7);
     assert(bf_state_set(s, BF_STORAGE, &one, &one, &one));
     /* Eight words would never fit, even in an otherwise empty block. */
-    assert(bf_bouncer_try(b, s, 1, &r, 0, resolve, &n) == BF_REJECTED);
+    assert(bf_bouncer_try(b, s, 1, bf_schedule(V), &r, 0, resolve, &n) == BF_REJECTED);
     assert(bf_bouncer_weights(b).n_txs == 2);
     bf_state_destroy(s);
     bf_bouncer_destroy(b);
@@ -146,10 +148,10 @@ static void migration(void)
     memset(&call, 0, sizeof(call));
     r.calls = &call;
     r.ncalls = 1;
-    assert(bf_bouncer_try(b, s, 1, &r, 0, resolve, &n) == BF_LOCAL);
+    assert(bf_bouncer_try(b, s, 1, bf_schedule(V), &r, 0, resolve, &n) == BF_LOCAL);
     call.class_hash = three;
     assert(bf_bouncer_begin(b));
-    assert(bf_bouncer_try(b, s, 1, &r, 0, resolve, &n) == BF_INCLUDED);
+    assert(bf_bouncer_try(b, s, 1, bf_schedule(V), &r, 0, resolve, &n) == BF_INCLUDED);
     assert(bf_bouncer_weights(b).state_diff_size == 2);
     assert(bf_bouncer_weights(b).sierra_gas == 507201 + 1800);
     assert(bf_bouncer_commit(b) && bf_state_commit(s));
@@ -182,20 +184,20 @@ static void marginal_visits(void)
     r.nvisited = 2;
     keys[0].address = keys[1].address = three;
     keys[0].key = keys[1].key = one;
-    assert(bf_bouncer_try(b, s, 1, &r, 0, NULL, NULL) == BF_INCLUDED);
+    assert(bf_bouncer_try(b, s, 1, bf_schedule(V), &r, 0, NULL, NULL) == BF_INCLUDED);
     first = bf_bouncer_weights(b);
     keys[0].key = keys[1].key = two;
-    assert(bf_bouncer_try(b, s, 1, &r, 0, NULL, NULL) == BF_INCLUDED);
+    assert(bf_bouncer_try(b, s, 1, bf_schedule(V), &r, 0, NULL, NULL) == BF_INCLUDED);
     second = bf_bouncer_weights(b);
     assert(second.sierra_gas == 2 * first.sierra_gas);
     assert(second.proving_gas == 2 * first.proving_gas);
     /* One old key and one new key cost exactly one traversal. */
     keys[1].key = three;
-    assert(bf_bouncer_try(b, s, 1, &r, 0, NULL, NULL) == BF_INCLUDED);
+    assert(bf_bouncer_try(b, s, 1, bf_schedule(V), &r, 0, NULL, NULL) == BF_INCLUDED);
     third = bf_bouncer_weights(b);
     assert(third.sierra_gas == 3 * first.sierra_gas);
     assert(third.proving_gas == 3 * first.proving_gas);
-    assert(bf_bouncer_try(b, s, 1, &r, 0, NULL, NULL) == BF_INCLUDED);
+    assert(bf_bouncer_try(b, s, 1, bf_schedule(V), &r, 0, NULL, NULL) == BF_INCLUDED);
     assert(bf_bouncer_weights(b).sierra_gas < 4 * first.sierra_gas);
     assert(bf_bouncer_weights(b).proving_gas < 4 * first.proving_gas);
     bf_state_destroy(s);
@@ -220,18 +222,18 @@ static void boundaries(void)
     assert(b && s && bf_state_begin(s));
     r.usage.kind = BF_FEE_L1_HANDLER;
     r.usage.calldata = 3;
-    assert(bf_bouncer_try(b, s, 1, &r, 0, NULL, NULL) == BF_REJECTED);
+    assert(bf_bouncer_try(b, s, 1, bf_schedule(V), &r, 0, NULL, NULL) == BF_REJECTED);
     r.usage.calldata = 2;
     r.usage.sierra = ULONG_MAX;
-    assert(bf_bouncer_try(b, s, 1, &r, 0, NULL, NULL) == BF_LOCAL);
+    assert(bf_bouncer_try(b, s, 1, bf_schedule(V), &r, 0, NULL, NULL) == BF_LOCAL);
     r.usage.sierra = 0;
     r.primitives.blake = 1000;
     /* Negative step contribution saturates at zero. */
-    assert(bf_bouncer_try(b, s, 1, &r, 0, NULL, NULL) == BF_INCLUDED);
+    assert(bf_bouncer_try(b, s, 1, bf_schedule(V), &r, 0, NULL, NULL) == BF_INCLUDED);
     w = bf_bouncer_weights(b);
     assert(w.proving_gas == 1000 * 2777 + 19 * 75 + 13 * 2500);
     assert(w.l1_gas == c.capacity.l1_gas && w.message_segment_length == 7);
-    assert(bf_bouncer_try(b, s, 1, &r, 0, NULL, NULL) == BF_FULL);
+    assert(bf_bouncer_try(b, s, 1, bf_schedule(V), &r, 0, NULL, NULL) == BF_FULL);
     bf_state_destroy(s);
     bf_bouncer_destroy(b);
 }
@@ -285,7 +287,7 @@ static void bench(void)
         b = bf_bouncer_create(&c);
         assert(b && bf_bouncer_begin(b));
         for (j = 0; j < LENGTH; ++j) {
-            assert(bf_bouncer_try(b, s, 1, &r, 0, NULL, NULL) == BF_INCLUDED);
+            assert(bf_bouncer_try(b, s, 1, bf_schedule(V), &r, 0, NULL, NULL) == BF_INCLUDED);
             digest += bf_bouncer_weights(b).sierra_gas;
         }
         assert(bf_bouncer_commit(b));

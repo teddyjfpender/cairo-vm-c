@@ -246,6 +246,7 @@ int main(void)
     b.chain_id = one;
     b.strk_prices.l1 = b.strk_prices.l2 = b.strk_prices.data = one;
     b.eth_prices = b.strk_prices;
+    strcpy(b.version,"0.14.4");
     bf_limits(&limits);
     assert(!cvm_engine_create(CVM_ABI_VERSION,0,&engine));
     p.state = bf_state_create(read_fault,&p);

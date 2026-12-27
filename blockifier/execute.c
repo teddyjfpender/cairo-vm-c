@@ -45,17 +45,36 @@ void bf_destroy(BfExecutor *e)
     free(e);
 }
 
+static BfExecutor *create(unsigned long abi, const CvmEngine *engine, BfState *state,
+                          BfResolve resolve, void *ctx, const BfBlock *b,
+                          const BfLimits *l, BfScratch *scratch, int replay);
+
 BfExecutor *bf_create(unsigned long abi, const CvmEngine *engine, BfState *state,
                       BfResolve resolve, void *ctx, const BfBlock *b, const BfLimits *l)
 {
-    return bf_create_cached(abi,engine,state,resolve,ctx,b,l,NULL);
+    return create(abi,engine,state,resolve,ctx,b,l,NULL,0);
+}
+
+/* The bouncer has the rules of new blocks only. */
+BfExecutor *bf_create_replay(unsigned long abi, const CvmEngine *engine, BfState *state,
+                             BfResolve resolve, void *ctx, const BfBlock *b, const BfLimits *l)
+{
+    return l && l->bouncer ? NULL : create(abi,engine,state,resolve,ctx,b,l,NULL,1);
 }
 
 BfExecutor *bf_create_cached(unsigned long abi, const CvmEngine *engine, BfState *state,
                              BfResolve resolve, void *ctx, const BfBlock *b,
                              const BfLimits *l, BfScratch *scratch)
 {
+    return create(abi,engine,state,resolve,ctx,b,l,scratch,0);
+}
+
+static BfExecutor *create(unsigned long abi, const CvmEngine *engine, BfState *state,
+                          BfResolve resolve, void *ctx, const BfBlock *b,
+                          const BfLimits *l, BfScratch *scratch, int replay)
+{
     BfExecutor *e;
+    const BfSchedule *v;
     if (!engine || !state || !resolve || !b || !l || abi != BF_ABI_VERSION ||
         l->calls > (size_t)-1/sizeof *e->calls ||
         l->messages > (size_t)-1/sizeof *e->messages ||
@@ -65,6 +84,8 @@ BfExecutor *bf_create_cached(unsigned long abi, const CvmEngine *engine, BfState
         cvm_limits_fault(&l->vm) || l->events > 3000 || !felt_valid(&b->chain_id) || b->sequencer.limb[3] >> 59 ||
         b->strk.limb[3] >> 59 || b->eth.limb[3] >> 59 || (b->blob != 0 && b->blob != 1))
         return NULL;
+    v = bf_block_schedule(b,replay);
+    if (!v) return NULL;
     /* A session always starts from bf_limits. Reject an incompatible
      * arena instead of using the caller's bounds on smaller allocations. */
     if (scratch && scratch->idle) {
@@ -116,24 +137,9 @@ attach:
     e->state = state;
     e->resolve = resolve;
     e->ctx = ctx;
-    e->schedule = bf_current_schedule();
-    e->replay_only = 0;
+    e->schedule = v;
+    e->replay_only = replay;
     bf_rules(e);
-    return e;
-}
-
-BfExecutor *bf_create_replay(unsigned long abi, const CvmEngine *engine, BfState *state,
-                             BfResolve resolve, void *ctx, const BfBlock *block,
-                             const BfLimits *limits, const BfSchedule *schedule)
-{
-    BfExecutor *e;
-    if (!bf_schedule_known(schedule) || !limits || limits->bouncer) return NULL;
-    e = bf_create(abi,engine,state,resolve,ctx,block,limits);
-    if (e) {
-        e->schedule = schedule;
-        e->replay_only = 1;
-        bf_rules(e);
-    }
     return e;
 }
 
@@ -708,7 +714,7 @@ static BfStatus admit(BfExecutor *e)
             return status == BF_FULL || status == BF_REJECTED ? status : BF_LOCAL;
     }
     if (e->limits.bouncer) {
-        status = bf_bouncer_try(e->limits.bouncer,e->state,e->tx_depth,r,
+        status = bf_bouncer_try(e->limits.bouncer,e->state,e->tx_depth,e->schedule,r,
                                 e->block.blob,e->resolve,e->ctx);
         if (status != BF_INCLUDED) return status == BF_REVERTED ? BF_LOCAL : status;
     }

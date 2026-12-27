@@ -2,7 +2,7 @@
 //! transaction inputs cross stdin. Expected results stay in the verifier.
 use blockifier_c::{
     casm, legacy, Block, Class, Config, Engine, Felt, Gas, Key, Parent, Prices, Pricing, Resolved,
-    Resources, Session, Transaction,
+    Resources, Session, Transaction, Version,
 };
 use serde_json::{json, Value};
 use std::{
@@ -64,7 +64,6 @@ fn block(v: &Value) -> Block {
         l2: felt(&v["l2_gas_price"][unit]),
         data: felt(&v["l1_data_gas_price"][unit]),
     };
-    assert_eq!(v["starknet_version"], "0.14.4");
     assert_eq!(v["l1_da_mode"], "BLOB");
     Block {
         chain_id: "0x534e5f4d41494e".parse().unwrap(),
@@ -80,6 +79,7 @@ fn block(v: &Value) -> Block {
         number: v["block_number"].as_u64().unwrap(),
         timestamp: v["timestamp"].as_u64().unwrap(),
         blob: 1,
+        version: Version::new(v["starknet_version"].as_str().unwrap()).unwrap(),
     }
 }
 

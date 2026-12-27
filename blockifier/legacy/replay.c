@@ -34,6 +34,9 @@ BfExecutor *genesis_block(CvmEngine *engine, BfState *state, GenesisClasses *cla
     block.chain_id.limb[0] = 0x534e5f4d41494eUL;
     block.number = height;
     block.timestamp = timestamp;
+    /* Genesis has no version in its header. The rules of 0.14.4 stand in for its
+     * own, which no table has, and the harness compares nothing that they decide. */
+    strcpy(block.version,"0.14.4");
     bf_limits(&limits);
     e = bf_create(BF_ABI_VERSION,engine,state,resolve,classes,&block,&limits);
     /* The control keeps VM tables enabled but bypasses them for transaction

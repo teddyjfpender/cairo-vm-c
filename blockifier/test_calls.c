@@ -602,7 +602,7 @@ static void step_limits(World *w)
     t.in.tx.bounds.l2 = 4000000;
     CHECK(bf_execute(e,&t.in,BF_CANDIDATE,&r) == BF_REVERTED);
     paid(w,&t,&r,FUNDS);
-    CHECK(!bf_fee_os(&r.usage,0,&os) && r.calls[0].phase == BF_VALIDATE && r.calls[0].steps);
+    CHECK(!bf_fee_os_at(bf_schedule(w->block.version),&r.usage,0,&os) && r.calls[0].phase == BF_VALIDATE && r.calls[0].steps);
     /* The usage of validation is what counts: with the OS steps of its syscall. */
     spent = r.usage.vm.steps+os.steps;
     left = 40000-spent;
@@ -633,7 +633,7 @@ static void step_limits(World *w)
             t.in.tx.max_prices.l1 = num(0);
         }
         CHECK(bf_execute(e,&t.in,BF_REPLAY,&r) == BF_REVERTED);
-        CHECK(!bf_fee_os(&r.usage,0,&os));
+        CHECK(!bf_fee_os_at(bf_schedule(w->block.version),&r.usage,0,&os));
         CHECK(r.usage.reverted_steps == 200*400-r.usage.vm.steps-os.steps);
         bf_destroy(e);
     }
@@ -787,6 +787,7 @@ int main(void)
     w.block.strk_prices.l1 = w.block.strk_prices.l2 = w.block.strk_prices.data = num(1);
     w.block.eth_prices = w.block.strk_prices;
     w.block.number = 10000;
+    strcpy(w.block.version,"0.14.4");
     w.block.timestamp = 1700000000;
     w.block.blob = 1;
     prices(&w);

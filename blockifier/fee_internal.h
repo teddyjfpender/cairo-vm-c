@@ -1,7 +1,6 @@
 #ifndef BF_FEE_INTERNAL_H
 #define BF_FEE_INTERNAL_H
-#include "fee.h"
-#include "engine.h"
+#include "blockifier.h"
 
 typedef struct {
     unsigned long steps, range, pedersen, bitwise, keccak, holes, steps_arg, pedersen_arg;
@@ -30,10 +29,12 @@ struct BfSchedule {
     unsigned long proof_versions;
     size_t nprograms;
     const Felt *programs;
+    int candidate; /* Also for new blocks, not only to replay old ones. */
 };
 
-const BfSchedule *bf_current_schedule(void);
 int bf_schedule_known(const BfSchedule *);
+/* The rules for the version in the block, or NULL. */
+const BfSchedule *bf_block_schedule(const BfBlock *, int replay);
 
 /* Format one failed postcheck using the original bill and balances. */
 size_t bf_fee_post_text(const BfSchedule *, char out[256], BfFeeStatus status, const BfFeeSpec *spec,

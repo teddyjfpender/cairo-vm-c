@@ -49,7 +49,7 @@ mod fixture {
     // An independent account is deployed and signs a V3 declaration
     // in the same candidate. These are synthetic Sierra identities and
     // billable lengths. Use the actual V2 hashes of the fixture CASMs.
-    fn accounts(paths: &[String], key: Felt, pricing: bf::Pricing) {
+    fn accounts(paths: &[String], key: Felt, pricing: bf::Pricing, version: StarknetVersion) {
         use starknet_api::{
             contract_class::{
                 compiled_class_hash::{HashVersion, HashableCompiledClass},
@@ -67,7 +67,7 @@ mod fixture {
         let mut registry = super::node::Registry::new(&engine, pricing);
         let mut session = bf::Session::new(&engine).unwrap();
         let hash = |h: u64| ClassHash(Felt::from(h));
-        let mut ctx = context(ChainId::Mainnet);
+        let mut ctx = versioned_context(ChainId::Mainnet, version);
         ctx.bouncer_config = BouncerConfig::default();
         let chain = &ctx.chain_info().chain_id;
         let signature = |h: TransactionHash| {
@@ -244,6 +244,14 @@ mod fixture {
                 2,
             )
             .unwrap();
+        // The same payload in a block whose version has no candidate rules here.
+        let old = versioned_context(ChainId::Mainnet, StarknetVersion::V0_14_3);
+        let Err(starknet::Error::UnsupportedVersion(name)) =
+            registry.execute(&mut session, state.clone(), &old, Some(&history), &payload, 2)
+        else {
+            panic!("a block of 0.14.3 was not refused by its version")
+        };
+        assert!(name.to_string().ends_with(" 0.14.3"));
         assert_eq!(output.summary.state_diff, expected.state_diff);
         assert_eq!(
             output.summary.compressed_state_diff,
@@ -474,7 +482,8 @@ mod fixture {
         let args: Vec<_> = env::args().collect();
         if args[1] == "--trees" {
             let [count, seed] = [3, 4].map(|i| args[i].parse().unwrap());
-            return trees::run(&args[2], count, seed, context(ChainId::Mainnet));
+            let version = StarknetVersion::try_from(args[5].clone()).unwrap();
+            return trees::run(&args[2], count, seed, versioned_context(ChainId::Mainnet, version));
         }
         let use_host = args.last().unwrap() == "--use-rust-costs";
         let chained = args.last().unwrap() == "--chained-os";
@@ -625,15 +634,14 @@ mod fixture {
             }))
         ));
         if let Some(key) = key {
-            accounts(
-                &args,
-                key,
-                if chained {
-                    bf::Pricing::Chained
-                } else {
-                    bf::Pricing::Public
-                },
-            );
+            let pricing = if chained {
+                bf::Pricing::Chained
+            } else {
+                bf::Pricing::Public
+            };
+            for version in [StarknetVersion::V0_14_4, StarknetVersion::V0_14_5] {
+                accounts(&args, key, pricing, version);
+            }
         }
         println!("Typed V3 candidate matched Rust. Tampered hash and nonce replay rejected.");
     }

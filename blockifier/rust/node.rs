@@ -1,7 +1,7 @@
 //! In-process backend for a node with a pinned Blockifier StateReader.
 //! Include alongside starknet.rs. The caller authenticates the class bytes,
 //! compiled V2 hash and Sierra version before populating the registry.
-//! Use only with standard 0.14.4 constants and authenticated V2 classes.
+//! Use only with standard constants of the pinned files and authenticated V2 classes.
 //! Construct a clean BlockContext without application-specific overrides.
 //! What an application changed in Blockifier itself cannot be seen from here.
 use super::starknet::{self, felt, Error};
@@ -13,8 +13,9 @@ use blockifier::{
     state::{cached_state::StateMaps, errors::StateError, state_api::StateReader},
 };
 use blockifier_c::{self as bf, Felt as Word};
+use sha2::{Digest, Sha256};
 use starknet_api::{
-    block::BlockHashAndNumber,
+    block::{BlockHashAndNumber, StarknetVersion},
     contract_class::{ContractClass, SierraVersion},
     core::{ClassHash, CompiledClassHash, Nonce},
     executable_transaction::AccountTransaction,
@@ -23,10 +24,45 @@ use starknet_api::{
     versioned_constants_logic::VersionedConstantsTrait,
 };
 use starknet_types_core::felt::Felt;
-use std::collections::HashMap;
+use std::{collections::HashMap, sync::OnceLock};
 
 fn field(v: Word) -> Felt {
     Felt::from_bytes_be(&v.to_bytes_be())
+}
+
+/// Whether the node's Blockifier has the constants from which the C tables were made.
+/// A version that is not released has other numbers from one commit to the next under
+/// the same name. The second file of 0.14.4 differs only in the limit of 1,000 events,
+/// and the C executor stops at the same number.
+fn pinned(version: &StarknetVersion) -> bool {
+    static KNOWN: OnceLock<[bool; 2]> = OnceLock::new();
+    let known = KNOWN.get_or_init(|| {
+        let has = |version, pins: &[&str]| {
+            VersionedConstants::json_str(&version).is_ok_and(|text| {
+                let digest = Sha256::digest(text.as_bytes());
+                let hex: String = digest.iter().map(|b| format!("{b:02x}")).collect();
+                pins.contains(&hex.as_str())
+            })
+        };
+        [
+            has(
+                StarknetVersion::V0_14_4,
+                &[
+                    "667326aa18078a851ba874e8316c9375a23efab5c0a8f7eceb530617ca046038",
+                    "10b3e75f1413fb232525a7ee58375bc0e7b867a12828d9574ec84b05d7e3c6d3",
+                ],
+            ),
+            has(
+                StarknetVersion::V0_14_5,
+                &["fdec494fd9f2e35d426e251171350411a2bbcf419fb713caf6dab96df581d333"],
+            ),
+        ]
+    });
+    match version {
+        StarknetVersion::V0_14_4 => known[0],
+        StarknetVersion::V0_14_5 => known[1],
+        _ => false,
+    }
 }
 
 /// Effects and the native finalization object are returned together. The
@@ -206,6 +242,10 @@ impl<'a> Registry<'a> {
             || chain.is_l3
             || info.block_number.0.checked_sub(10) != old.map(|o| o.number.0)
         {
+            return Err(Error::UnsupportedBlock);
+        }
+        starknet::version(info)?;
+        if !pinned(&info.starknet_version) {
             return Err(Error::UnsupportedBlock);
         }
         let standard =

@@ -5,7 +5,7 @@
 #include "tx.h"
 #include "bouncer.h"
 
-#define BF_ABI_VERSION 2UL
+#define BF_ABI_VERSION 3UL
 /* Status and diagnostics are separate. Only INCLUDED and REVERTED commit.
  * A caller must abort a candidate on LOCAL, LIMIT, VM_ERROR or UNSUPPORTED. */
 typedef enum {
@@ -35,12 +35,20 @@ typedef struct {
  * fault, 1 on success. Classes stay alive until bf_destroy. Supplying a
  * class for DECLARE does not make it executable until declared in state. */
 typedef int (*BfResolve)(void *ctx, const Felt *hash, BfClass *out);
+/* version is the exact starknet_version of the block's header, ended by a zero.
+ * It chooses all prices, limits and rules, so there is none for an empty one. */
+#define BF_VERSION_SIZE 16
 typedef struct {
     Felt chain_id, sequencer, strk, eth;
     BfPrices strk_prices, eth_prices;
     unsigned long number, timestamp;
     int blob;
+    char version[BF_VERSION_SIZE];
 } BfBlock;
+/* NULL if this folder has the rules for the version of the block: for candidates,
+ * or with replay set for bf_create_replay. Otherwise a line that names the version,
+ * written into out. The calls below refuse such a block without any default. */
+const char *bf_version_fault(const BfBlock *block, int replay, char out[160]);
 
 typedef struct {
     Felt contract;
@@ -82,7 +90,7 @@ typedef struct {
 /* Check a transaction in isolation, then its marginal contribution to the
  * block. BF_INCLUDED advances the bouncer, all other outcomes leave it intact. */
 BfStatus bf_bouncer_try(BfBouncer *b, BfState *state, size_t depth,
-                        const BfReceipt *receipt, int blob,
+                        const BfSchedule *rules, const BfReceipt *receipt, int blob,
                         BfResolve resolve, void *ctx);
 typedef struct {
     size_t transactions, events, message_words, steps;
@@ -106,17 +114,18 @@ typedef struct {
 } BfLimits;
 typedef struct BfExecutor BfExecutor;
 void bf_limits(BfLimits *limits);
+/* NULL for a version without candidate rules, see bf_version_fault. */
 BfExecutor *bf_create(unsigned long abi, const CvmEngine *engine, BfState *state,
                       BfResolve resolve, void *ctx, const BfBlock *block,
                       const BfLimits *limits);
-/* Bind a replay-only executor to an authenticated header's exact schedule.
+/* Bind a replay-only executor to the rules of an authenticated header's version.
  * Use bf_replay with a transaction hash. No candidate, unverified replay,
  * query, preflight, view or modern bouncer may use this executor.
  * The host authenticates the block and verifies any proofs before replay.
  * Replay checks SNOS proof facts. It does not verify proofs. */
 BfExecutor *bf_create_replay(unsigned long abi, const CvmEngine *engine, BfState *state,
                              BfResolve resolve, void *ctx, const BfBlock *block,
-                             const BfLimits *limits, const BfSchedule *schedule);
+                             const BfLimits *limits);
 void bf_destroy(BfExecutor *e);
 BfWeight bf_weight(const BfExecutor *e);
 /* Last available rejection, failed VM request, validation result or

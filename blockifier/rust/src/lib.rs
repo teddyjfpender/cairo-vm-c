@@ -12,7 +12,8 @@ pub use class::{Class, Engine};
 
 use cairo_vm_c::raw;
 use std::{
-    ffi::c_void,
+    ffi::{c_char, c_void},
+    fmt,
     mem::size_of,
     panic::{catch_unwind, AssertUnwindSafe},
     ptr,
@@ -33,6 +34,58 @@ pub struct Prices {
     pub data: Felt,
 }
 
+/// The exact `starknet_version` of a block's header. It chooses all rules, limits and
+/// prices. [`Version::new`] gives only versions whose candidates can be executed here.
+/// The default is empty: every call refuses it.
+#[repr(transparent)]
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+pub struct Version([u8; 16]);
+
+/// A version without rules in this crate. Its text names the version.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct UnknownVersion(Version);
+
+impl Version {
+    pub fn new(name: &str) -> Result<Self, UnknownVersion> {
+        let mut raw = [0; 16];
+        // A name that is too long loses the zero at its end, and C refuses it.
+        for (to, from) in raw.iter_mut().zip(name.bytes()) {
+            *to = if from == 0 { b'?' } else { from };
+        }
+        let version = Self(raw);
+        match version.fault() {
+            None => Ok(version),
+            Some(_) => Err(UnknownVersion(version)),
+        }
+    }
+
+    fn fault(self) -> Option<String> {
+        let block = Block {
+            version: self,
+            ..Default::default()
+        };
+        let mut text = [0_u8; 160];
+        // SAFETY: C reads the block, and writes a line with a zero at its end into text.
+        unsafe { bf_version_fault(&block, 0, text.as_mut_ptr().cast()).as_ref() }?;
+        let n = text.iter().position(|&b| b == 0)?;
+        Some(String::from_utf8_lossy(&text[..n]).into_owned())
+    }
+}
+
+impl fmt::Display for UnknownVersion {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.0.fault().unwrap_or_default())
+    }
+}
+
+impl fmt::Debug for UnknownVersion {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        fmt::Display::fmt(self, f)
+    }
+}
+
+impl std::error::Error for UnknownVersion {}
+
 #[repr(C)]
 #[derive(Clone, Copy, Default)]
 pub struct Block {
@@ -45,6 +98,7 @@ pub struct Block {
     pub number: u64,
     pub timestamp: u64,
     pub blob: i32,
+    pub version: Version,
 }
 
 #[derive(Clone, Copy, Default)]
@@ -487,7 +541,7 @@ struct Host {
     context: Context,
 }
 const _: () = {
-    assert!(size_of::<Input>() == 512 && size_of::<Block>() == 344 && size_of::<Config>() == 176);
+    assert!(size_of::<Input>() == 512 && size_of::<Block>() == 360 && size_of::<Config>() == 176);
     assert!(size_of::<RawClass>() == 352 && size_of::<RawReceipt>() == 600);
     assert!(
         size_of::<RawEvent>() == 72 && size_of::<RawMessage>() == 88 && size_of::<RawCall>() == 200
@@ -505,6 +559,7 @@ struct RawFailure {
 }
 
 extern "C" {
+    fn bf_version_fault(block: *const Block, replay: i32, out: *mut c_char) -> *const c_char;
     fn bf_casm_resources_for(
         pricing: Pricing,
         words: *const Felt,
@@ -990,6 +1045,37 @@ fn execute<'a, const CAPTURE: bool>(
 mod tests {
     use super::*;
 
+    #[test]
+    fn versions_by_name() {
+        for name in ["0.14.4", "0.14.5"] {
+            assert!(Version::new(name).is_ok());
+        }
+        for (name, wanted) in [
+            (
+                "0.14.6",
+                "blockifier-c has no rules for new blocks of Starknet 0.14.6",
+            ),
+            (
+                "0.14.3",
+                "blockifier-c has no rules for new blocks of Starknet 0.14.3",
+            ),
+            (
+                "0.14.4\0",
+                "blockifier-c has no rules for new blocks of Starknet 0.14.4?",
+            ),
+            (
+                "0.14.4.0000000000000",
+                "blockifier-c has no rules for new blocks of Starknet 0.14.4.000000000...",
+            ),
+            (
+                "",
+                "blockifier-c needs the Starknet version of the block, and it is empty",
+            ),
+        ] {
+            assert_eq!(Version::new(name).err().unwrap().to_string(), wanted);
+        }
+    }
+
     struct Snapshot<'a> {
         class: &'a Class<'a>,
         fail: bool,
@@ -1060,6 +1146,7 @@ mod tests {
             strk: 43.into(),
             strk_prices: prices,
             blob: 1,
+            version: Version::new("0.14.4").unwrap(),
             ..Default::default()
         };
         let tx = Transaction {
@@ -1138,6 +1225,7 @@ mod tests {
             strk: 43.into(),
             strk_prices: prices,
             blob: 1,
+            version: Version::new("0.14.4").unwrap(),
             ..Default::default()
         };
         let calldata = [0x56414c4944u64.into()];

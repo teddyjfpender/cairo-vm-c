@@ -87,6 +87,7 @@ static BfInput *prepare(BfBlock *block, Felt args[2][6], Felt keys[3], size_t co
     b.number = 10000;
     b.timestamp = 1700000000;
     b.blob = 1;
+    strcpy(b.version,"0.14.4");
     one = num(1);
     b.strk_prices.l1 = b.strk_prices.l2 = b.strk_prices.data = one;
     b.eth_prices = b.strk_prices;

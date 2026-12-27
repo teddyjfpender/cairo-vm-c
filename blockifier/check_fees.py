@@ -290,6 +290,27 @@ def cases(lib, cfg, count, rust, version=None):
         print(f"{count} fee vectors also matched the Rust Blockifier oracle")
 
 
+def rules(lib, version):
+    """The functions of fee.c for one version, without the argument that names it."""
+    arguments = {
+        "syscall": [c.POINTER(Vm), c.c_int, Word, c.POINTER(Word)],
+        "os": [c.POINTER(Usage), c.c_int, c.POINTER(Vm)],
+        "minimum": [c.POINTER(Spec), c.POINTER(Usage), c.POINTER(Gas)],
+        "pre": [c.POINTER(Spec), c.POINTER(Usage), Felt, Felt],
+        "post": [c.POINTER(Spec), c.POINTER(Bill), Felt, Felt, Felt],
+        "compute": [c.POINTER(Spec), c.POINTER(Usage), c.POINTER(Bill)],
+    }
+    schedule = lib.bf_schedule(version.encode())
+    if not schedule:
+        raise ValueError(version)
+    bound = SimpleNamespace()
+    for name, types in arguments.items():
+        func = getattr(lib, f"bf_fee_{name}_at")
+        func.argtypes = [c.c_void_p, *types]
+        setattr(bound, "bf_fee_" + name, partial(func, schedule))
+    return bound
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("constants", type=Path, help="0.14.4 JSON or pinned resources directory")
@@ -300,26 +321,12 @@ def main():
     if args.count <= 0 or args.count % 5:
         parser.error("count must be positive and divisible by 5")
     lib = c.CDLL(str(args.lib.resolve()))
-    lib.bf_fee_syscall.argtypes = [c.POINTER(Vm), c.c_int, Word, c.POINTER(Word)]
-    lib.bf_fee_os.argtypes = [c.POINTER(Usage), c.c_int, c.POINTER(Vm)]
-    lib.bf_fee_minimum.argtypes = [c.POINTER(Spec), c.POINTER(Usage), c.POINTER(Gas)]
-    lib.bf_fee_pre.argtypes = [c.POINTER(Spec), c.POINTER(Usage), Felt, Felt]
-    lib.bf_fee_post.argtypes = [c.POINTER(Spec), c.POINTER(Bill), Felt, Felt, Felt]
-    lib.bf_fee_compute.argtypes = [c.POINTER(Spec), c.POINTER(Usage), c.POINTER(Bill)]
+    lib.bf_schedule.argtypes = [c.c_char_p]
+    lib.bf_schedule.restype = c.c_void_p
     if args.constants.is_dir():
-        lib.bf_schedule.argtypes = [c.c_char_p]
-        lib.bf_schedule.restype = c.c_void_p
         for version in schedules.PINS:
             cfg = schedules.load(args.constants, version)
-            schedule = lib.bf_schedule(version.encode())
-            if not schedule:
-                raise ValueError(version)
-            bound = SimpleNamespace()
-            for name in ("syscall", "os", "minimum", "pre", "post", "compute"):
-                method = "bf_fee_" + name
-                func = getattr(lib, method + "_at")
-                func.argtypes = [c.c_void_p, *getattr(lib, method).argtypes]
-                setattr(bound, method, partial(func, schedule))
+            bound = rules(lib, version)
             syscalls(bound, cfg)
             cases(bound, cfg, args.count, args.rust, version)
             print(version, "passed")
@@ -328,8 +335,9 @@ def main():
         if sha256(raw).hexdigest() not in PINS:
             raise ValueError("Expected pinned 0.14.4 constants")
         cfg = json.loads(raw)
-        syscalls(lib, cfg)
-        cases(lib, cfg, args.count, args.rust)
+        bound = rules(lib, "0.14.4")
+        syscalls(bound, cfg)
+        cases(bound, cfg, args.count, args.rust, "0.14.4")
     print(f"Per version: 36 syscall rows x 4 lengths, {args.count} fee vectors and "
           f"{3*args.count//5} bounds cases matched")
 

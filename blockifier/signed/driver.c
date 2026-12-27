@@ -70,6 +70,8 @@ static void init(Ledger *l, const CvmEngine *engine)
     l->b.chain_id = hex(CHAIN);
     l->b.strk_prices.l1 = l->b.strk_prices.l2 = l->b.strk_prices.data = one;
     l->b.eth_prices = l->b.strk_prices;
+    REQUIRE(!l->version || strlen(l->version) < sizeof l->b.version);
+    strcpy(l->b.version,l->version ? l->version : "0.14.4");
     l->sender = hex(SENDER);
     l->recipient = num(0x200);
     l->account_hash = hex(ACCOUNT_HASH);
@@ -92,8 +94,7 @@ static void init(Ledger *l, const CvmEngine *engine)
     REQUIRE(bf_state_seed(l->state,BF_STORAGE,&l->b.strk,l->keys,&funding));
     bf_limits(&limits);
     if (l->version)
-        l->e = bf_create_replay(BF_ABI_VERSION,engine,l->state,resolve,l,&l->b,&limits,
-                                bf_schedule(l->version));
+        l->e = bf_create_replay(BF_ABI_VERSION,engine,l->state,resolve,l,&l->b,&limits);
     else l->e = bf_create(BF_ABI_VERSION,engine,l->state,resolve,l,&l->b,&limits);
     REQUIRE(l->e);
 }

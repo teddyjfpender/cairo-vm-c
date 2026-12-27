@@ -10,6 +10,9 @@ from pathlib import Path
 import subprocess
 import sys
 
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+from schedules import CANDIDATES
+
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
 
@@ -38,25 +41,25 @@ def main():
             text = gzip.decompress((ROOT / f"{source}.casm.json.gz").read_bytes())
             (folders[folder] / name).write_bytes(text)
 
-    # The prices of 0.14.4, as the crate has them. check_fees.py knows their hash.
+    # The prices of all versions, as the crate has them. schedules.py knows their hashes.
     metadata = json.loads(run("cargo", "metadata", "--locked", "--format-version", "1", "--manifest-path",
                               ROOT / "build/oracle-public/Cargo.toml", stdout=subprocess.PIPE).stdout)
     crate, = (p["manifest_path"] for p in metadata["packages"] if p["name"] == "blockifier")
-    constants = Path(crate).parent / "resources/blockifier_versioned_constants_0_14_4.json"
+    constants = Path(crate).parent / "resources"
+    run(*python, "schedules.py", constants, "--check")
     run(*python, "check_fees.py", constants, "--rust", programs["fees"])
-    run(*python, "schedules.py", constants.parent, "--check")
-    run(*python, "check_fees.py", constants.parent, "--rust", programs["fees"])
     run(*python, HERE / "class_cost.py", programs["fees"])
     run(*python, HERE / "check_signed.py", programs["compare"], "--history")
     classes = [folders["signed"] / f"{name}.casm.json" for name in ("account", "token")]
     run(programs["bridge"], *classes, "--signed", 32, 1, stdout=subprocess.DEVNULL)
     print("Signed payloads through the Rust adapter matched Blockifier")
-    result = subprocess.run([programs["bridge"], "--trees", folders["trees"], str(args.trees), str(args.seed)],
-                            text=True, stdout=subprocess.PIPE)
-    lines = result.stdout.splitlines()
-    print("\n".join(lines[-2:]))
-    if result.returncode:
-        sys.exit("the last name above is of the tree that differs")
+    # The two versions whose new blocks the executor takes. Different trees for each.
+    for i, version in enumerate(CANDIDATES):
+        result = subprocess.run([programs["bridge"], "--trees", folders["trees"], str(args.trees),
+                                 str(args.seed + i), version], text=True, stdout=subprocess.PIPE)
+        print(version, *result.stdout.splitlines()[-2:], sep="\n")
+        if result.returncode:
+            sys.exit("the last name above is of the tree that differs")
 
 
 if __name__ == "__main__":

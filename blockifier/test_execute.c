@@ -527,7 +527,7 @@ static void proof_replay(CvmEngine *engine, const BfBlock *block, const BfInput 
         "0x14eb28992167e2fd6f955b37ac5a611e3378237d9fb14d9579ddbcf67034aff"
     };
     Registry reg;
-    BfBlock b = *block;
+    BfBlock b = *block, old;
     BfInput tx = *base;
     BfLimits l;
     BfReceipt r;
@@ -567,10 +567,13 @@ static void proof_replay(CvmEngine *engine, const BfBlock *block, const BfInput 
         assert(bf_execute(e,&tx,BF_REPLAY,&r) == BF_UNSUPPORTED);
         assert(bf_replay(e,&tx,&h,&r) == BF_UNSUPPORTED);
         bf_destroy(e);
-        e = bf_create_replay(BF_ABI_VERSION,engine,s,resolve,&reg,&b,&l,bf_schedule("0.14.1"));
+        old = b;
+        strcpy(old.version,"0.14.1");
+        e = bf_create_replay(BF_ABI_VERSION,engine,s,resolve,&reg,&old,&l);
         assert(e && bf_replay(e,&tx,&h,&r) == BF_REJECTED);
         bf_destroy(e);
-        e = bf_create_replay(BF_ABI_VERSION,engine,s,resolve,&reg,&b,&l,bf_schedule(versions[i]));
+        strcpy(old.version,versions[i]);
+        e = bf_create_replay(BF_ABI_VERSION,engine,s,resolve,&reg,&old,&l);
         assert(e);
         tx.tx.proof_facts_len = 6;
         assert(bf_tx_hash(&h,&tx.tx,&b.chain_id));
@@ -626,9 +629,64 @@ static void proof_replay(CvmEngine *engine, const BfBlock *block, const BfInput 
     cvm_class_destroy(reg.owned);
 }
 
+/* A block chooses its rules by the exact name in its header. A version without
+ * rules is refused by both ways in, and the refusal names it. */
+static void versions(CvmEngine *engine, const BfBlock *block)
+{
+    static const char *const refused[] = {
+        "", "0.14.6", "0.15.0", "0.14", "0.14.4 ", "0.14.4.0", "0.12.3", "v0.14.4"
+    };
+    static const char *const old[] = {"0.13.0","0.13.6","0.14.2","0.14.3"};
+    static const char *const live[] = {"0.14.4","0.14.5"};
+    BfBlock b = *block;
+    BfLimits l;
+    BfState *s;
+    BfExecutor *e;
+    char text[160];
+    size_t i;
+    s = bf_state_create(NULL,NULL);
+    assert(s);
+    bf_limits(&l);
+    for (i = 0; i < sizeof refused / sizeof *refused; ++i) {
+        memset(b.version,0,sizeof b.version);
+        strcpy(b.version,refused[i]);
+        assert(!bf_create(BF_ABI_VERSION,engine,s,resolve,NULL,&b,&l));
+        assert(!bf_create_replay(BF_ABI_VERSION,engine,s,resolve,NULL,&b,&l));
+        assert(bf_version_fault(&b,0,text) == text && bf_version_fault(&b,1,text) == text);
+        if (*refused[i]) assert(!strncmp(text,"blockifier-c has no rules to replay blocks of Starknet ",55));
+        else assert(strstr(text,"and it is empty"));
+        if (i == 1) assert(!strcmp(text+55,"0.14.6"));
+    }
+    for (i = 0; i < sizeof old / sizeof *old; ++i) {
+        strcpy(b.version,old[i]);
+        assert(!bf_create(BF_ABI_VERSION,engine,s,resolve,NULL,&b,&l));
+        assert(bf_version_fault(&b,0,text) == text && strstr(text,old[i]));
+        assert(!strncmp(text,"blockifier-c has no rules for new blocks of Starknet ",53));
+        assert(!bf_version_fault(&b,1,text));
+        e = bf_create_replay(BF_ABI_VERSION,engine,s,resolve,NULL,&b,&l);
+        assert(e);
+        bf_destroy(e);
+    }
+    for (i = 0; i < sizeof live / sizeof *live; ++i) {
+        strcpy(b.version,live[i]);
+        assert(!bf_version_fault(&b,0,text) && !bf_version_fault(&b,1,text));
+        e = bf_create(BF_ABI_VERSION,engine,s,resolve,NULL,&b,&l);
+        assert(e);
+        bf_destroy(e);
+    }
+    /* No zero at the end, and bytes that no log should show. */
+    memset(b.version,'9',sizeof b.version);
+    b.version[2] = '\n';
+    assert(!bf_create(BF_ABI_VERSION,engine,s,resolve,NULL,&b,&l));
+    assert(bf_version_fault(&b,0,text) == text && !strcmp(text+53,"99?9999999999999..."));
+    assert(bf_version_fault(NULL,0,text) && bf_version_fault(&b,0,NULL));
+    bf_state_destroy(s);
+}
+
 static void class_replay(CvmEngine *engine, const BfBlock *block, const BfInput *base)
 {
     Registry reg;
+    BfBlock b = *block;
     BfInput tx = *base;
     BfLimits l;
     BfReceipt r;
@@ -649,9 +707,9 @@ static void class_replay(CvmEngine *engine, const BfBlock *block, const BfInput 
         assert(s && bf_state_seed(s,BF_CLASS_HASH,&sender,NULL,&hash));
         assert(bf_state_seed(s,BF_CLASS_HASH,&token,NULL,&hash));
         fund(s,&sender);
-        assert(!bf_create_replay(BF_ABI_VERSION,engine,s,resolve,&reg,block,&l,NULL));
-        e = bf_create_replay(BF_ABI_VERSION,engine,s,resolve,&reg,block,&l,
-                             bf_schedule(i ? "0.14.1" : "0.14.0"));
+        strcpy(b.version,i ? "0.14.1" : "0.14.0");
+        assert(!bf_create(BF_ABI_VERSION,engine,s,resolve,&reg,&b,&l));
+        e = bf_create_replay(BF_ABI_VERSION,engine,s,resolve,&reg,&b,&l);
         assert(e && bf_execute(e,&tx,BF_REPLAY,&r) == BF_UNSUPPORTED);
         assert(bf_execute(e,&tx,BF_CANDIDATE,&r) == BF_UNSUPPORTED);
         if (i) {
@@ -692,6 +750,7 @@ int main(void)
     b.eth_prices = b.strk_prices;
     b.chain_id = one;
     b.blob = 1;
+    strcpy(b.version,"0.14.4");
     in.tx.kind = BF_INVOKE;
     in.tx.version = 3;
     in.tx.sender = sender;
@@ -700,6 +759,7 @@ int main(void)
     in.tx.max_prices = b.strk_prices;
     in.tx.calldata = data;
     in.tx.calldata_len = 2;
+    versions(engine,&b);
     exercise(engine,&b,&in,0,0);
     exercise(engine,&b,&in,1,0);
     exercise(engine,&b,&in,0,1);

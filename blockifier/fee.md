@@ -1,15 +1,14 @@
 # Resource accounting and fee checks
 
-[fee.c](fee.c) defaults to Starknet 0.14.4. The reference is
+[fee.c](fee.c) has the rules of 15 Starknet versions. The reference is
 [Blockifier v0.21.0-rc.1](https://github.com/starkware-libs/sequencer/tree/38ff83bf3baa20e5e9a3e4060efd0015d11c91c4/crates/blockifier/src/fee).
-The public [constants](https://github.com/starkware-libs/sequencer/blob/38ff83bf3baa20e5e9a3e4060efd0015d11c91c4/crates/blockifier/resources/blockifier_versioned_constants_0_14_4.json)
+The public [constants of 0.14.4](https://github.com/starkware-libs/sequencer/blob/38ff83bf3baa20e5e9a3e4060efd0015d11c91c4/crates/blockifier/resources/blockifier_versioned_constants_0_14_4.json)
 have SHA-256 `667326aa18078a851ba874e8316c9375a23efab5c0a8f7eceb530617ca046038`.
 The fee-relevant fields also match the constants pinned by
-[the mainnet harness](../tools/lean_archive.py). For historical pricing,
-call `bf_schedule` with the exact version string from the authenticated
-header, then pass that immutable handle to the `bf_fee_*_at` functions.
-A missing or unknown version returns NULL, which these functions reject.
-The original APIs always use 0.14.4.
+[the mainnet harness](../tools/lean_archive.py). Each function takes
+the rules as its first argument. `bf_schedule` finds them by the exact version string
+of an authenticated header. A missing or unknown version returns NULL, which every
+function rejects. No function has a version of its own.
 
 The 15 supported versions span 0.13.0 through 0.14.5, including 0.13.1.1
 and 0.13.2.1. [schedules.py](schedules.py) pins every input digest and
@@ -20,6 +19,42 @@ preserves the old 200-step L1 rate, the two short-lived code price changes,
 zero KZG overhead before 0.13.2 and the allocation and tip transitions.
 The gas APIs price supplied counters, including any available proof cost.
 They make no statement about envelope validity for historical blocks.
+
+## Starknet 0.14.5
+
+This version is not released, and its numbers are not final. The row here has those of
+[sequencer 38ff83bf](https://github.com/starkware-libs/sequencer/blob/38ff83bf3baa20e5e9a3e4060efd0015d11c91c4/crates/blockifier/resources/blockifier_versioned_constants_0_14_5.json),
+the tag of the published crate `blockifier-v0.21.0-rc.1`. The file is the same at
+[6c62a282](https://github.com/starkware-libs/sequencer/blob/6c62a282c0087bb098d8ab93b36f4fb54da1dfb5/crates/blockifier/resources/blockifier_versioned_constants_0_14_5.json),
+the tag `APOLLO-0.14.5-RC.1`. The main branch has
+[other numbers](https://github.com/starkware-libs/sequencer/blob/8834bbc5cd1e1c2c9fcd7df52fe9a15727094da6/crates/blockifier/resources/blockifier_versioned_constants_0_14_5.json)
+under the same name (commit `8834bbc5`, 27 December 2026):
+
+| OS steps | 0.14.4 | 0.14.5 at RC.1, used here | 0.14.5 on main |
+| --- | ---: | ---: | ---: |
+| Invoke | 4779 | 4788 | 4781 |
+| Declare | 3938 | 3944 | 3941 |
+| Deploy account | 4989 | 4998 | 4995 |
+| L1 handler | 1329 | 1332 | 1320 |
+| CallContract | 901 | 904 | 901 |
+| Deploy | 1173 | 1176 | 1173 |
+| LibraryCall | 874 | 877 | 874 |
+| MetaTxV0 | 1307 | 1310 | 1310 |
+| SendMessageToL1 | 127 | 127 | 128 |
+| Proof versions | PROOF1, PROOF2 | PROOF1, PROOF2 | PROOF2 |
+| SHA-256 of the file | `667326aa…` | `fdec494f…` | `d0058fb5…` |
+
+Between the first two columns nothing else differs but the list of virtual OS programs,
+and `test_fee.c` holds each of these numbers. When 0.14.5 is released, take its file,
+put its SHA-256 into [schedules.py](schedules.py) and generate the table again. Until
+then a block of 0.14.5 can only be compared with a Blockifier of the same commit, and
+[node.rs](rust/node.rs) refuses any other.
+
+**The limit of events.** Since [a7a0a47f](https://github.com/starkware-libs/sequencer/commit/a7a0a47fd53f)
+0.14.4 allows 3,000 events, before that 1,000. The schedules have 3,000, but the arrays
+of `bf_limits` hold 1,000 per transaction. One with more ends with `BF_LIMIT`, which is
+no verdict. `bf_create` takes up to 3,000 in `BfLimits.events`. The candidate calls use
+`bf_limits` as it is, so such a block needs another executor.
 
 ## What the caller provides
 
@@ -45,13 +80,13 @@ authenticate proofs, derive the state diff or call a token contract.
 
 | API | Reference operation |
 | --- | --- |
-| `bf_fee_minimum` | `gas_usage::estimate_minimal_gas_vector` charges minimum DA and OS steps, including the historical KZG step estimate for both DA modes. |
-| `bf_fee_pre` | `AccountTransaction::check_fee_bounds` and `verify_can_pay_committed_bounds` check amount, price and committed balance. Maximum commitments saturate at 128 bits. |
-| `bf_fee_syscall` | `VersionedConstants` supplies the 36 OS rows, including per-word factors. The compiler prepays 10,000 gas. Keccak rounds pay the whole additional rate. OS accounting includes one base per frame that used Keccak. |
-| `bf_fee_os` | `get_additional_os_tx_resources` computes transaction and optional KZG overhead. Each scaled primitive rounds up independently. |
-| `bf_fee_gas` | `TransactionResources::to_gas_vector` combines archival, allocated state, messages, DA and computation. The most expensive aggregated Cairo primitive sets VM gas. |
-| `bf_fee_compute` | `GasVector::cost` prices L1, L1 data and tipped L2 units. The returned fee is zero for Declare v0 and final L1-handler receipts. |
-| `bf_fee_post` | `FeeCheckReport` compares quantities before balance. A resource overdraft returns a fee clipped per resource. A post-execution balance failure recommends the actual fee after rollback. |
+| `bf_fee_minimum_at` | `gas_usage::estimate_minimal_gas_vector` charges minimum DA and OS steps, including the historical KZG step estimate for both DA modes. |
+| `bf_fee_pre_at` | `AccountTransaction::check_fee_bounds` and `verify_can_pay_committed_bounds` check amount, price and committed balance. Maximum commitments saturate at 128 bits. |
+| `bf_fee_syscall_at` | `VersionedConstants` supplies the 36 OS rows, including per-word factors. The compiler prepays 10,000 gas. Keccak rounds pay the whole additional rate. OS accounting includes one base per frame that used Keccak. |
+| `bf_fee_os_at` | `get_additional_os_tx_resources` computes transaction and optional KZG overhead. Each scaled primitive rounds up independently. |
+| `bf_fee_gas_at` | `TransactionResources::to_gas_vector` combines archival, allocated state, messages, DA and computation. The most expensive aggregated Cairo primitive sets VM gas. |
+| `bf_fee_compute_at` | `GasVector::cost` prices L1, L1 data and tipped L2 units. The returned fee is zero for Declare v0 and final L1-handler receipts. |
+| `bf_fee_post_at` | `FeeCheckReport` compares quantities before balance. A resource overdraft returns a fee clipped per resource. A post-execution balance failure recommends the actual fee after rollback. |
 
 All three block prices must be nonzero for monetary checks. Amounts and
 counters are unsigned 64-bit. Prices, fee caps and both token balance
@@ -99,8 +134,7 @@ python3 -B blockifier/check_fees.py \
 
 From the repository root, use the same pinned public checkout and fees
 binary built above. The directory argument checks every version, including
-the four-component versions. The single JSON argument still checks the
-default API. The Rust oracle takes the selected version from the runner,
+the four-component versions. A single JSON file is one of 0.14.4. The Rust oracle takes the selected version from the runner,
 looks it up in its own `VersionedConstants` and applies its effective tip.
 Only the fee vector, DA vector and monetary result are compared to Rust.
 Python independently checks syscall rows, OS resources and bound cases.

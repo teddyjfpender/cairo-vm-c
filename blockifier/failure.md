@@ -97,7 +97,7 @@ charges and storage writes are discarded. No L2 fee transfer is made.
 * Cairo 0 Declare v0 skips account validation and nonce increment and
   charges no fee. Declare v1 uses account validation and fee transfer.
   Both write a declaration flag without a compiled class hash. The
-  selected 0.14.4 policy rejects redeclarations.
+  policy of 0.14.4 and 0.14.5 rejects redeclarations.
 * Pre-account Deploy checks the derived address, accepts the authenticated
   Cairo 0 class carried by the transaction and executes its constructor.
   The old zero-fee Invoke v0 runs its explicit selector. These forms have

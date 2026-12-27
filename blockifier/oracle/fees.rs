@@ -69,10 +69,8 @@ fn main() {
     if std::env::args().nth(1).as_deref() == Some("--class-cost") {
         return class_costs();
     }
-    let version = match std::env::args().nth(1) {
-        Some(s) => StarknetVersion::try_from(s).unwrap(),
-        None => StarknetVersion::V0_14_4,
-    };
+    let version = std::env::args().nth(1).expect("the version of the rules");
+    let version = StarknetVersion::try_from(version).unwrap();
     let constants = VersionedConstants::get(&version).unwrap();
     for line in io::stdin().lock().lines() {
         let line = line.unwrap();

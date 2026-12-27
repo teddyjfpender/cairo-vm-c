@@ -1,6 +1,7 @@
 # Blockifier in C
 
-This is a Starknet 0.14.4 execution engine built on
+This is an execution engine for Starknet 0.14.4, and for [0.14.5 as it was at a
+release candidate](fee.md#starknet-0145), built on
 [cairo-vm-c](../README.md). Its reference is
 [Blockifier 0.21.0-rc.1](https://github.com/starkware-libs/sequencer/tree/38ff83bf3baa20e5e9a3e4060efd0015d11c91c4/crates/blockifier).
 The C library performs transaction execution, including Cairo account
@@ -89,6 +90,18 @@ transaction again and destroy it after. It reserves about 5 GB of address
 space per depth and can keep some gigabytes. The executor does not do this
 by itself, because only the caller knows how much memory a block may take.
 
+## The version of a block
+
+`BfBlock.version` is the exact `starknet_version` of the header, and all prices,
+limits and rules follow from it. There is no default and no nearest version.
+`bf_create` and the candidate calls take 0.14.4 and 0.14.5. `bf_create_replay` takes
+the 15 versions of [fee.md](fee.md). An empty, unknown or malformed name, or one with
+an ending more, gets no executor, and a candidate returns `BF_UNSUPPORTED` before it
+asks the host for anything. `bf_version_fault` says why in a line that names the
+version, for example `blockifier-c has no rules for new blocks of Starknet 0.14.6`.
+In Rust `Version::new` gives the same line. One session can run blocks of both
+versions in any order.
+
 ## Executing a fixed candidate
 
 The entry point is [bf_run_candidate](candidate.h). It owns a fresh
@@ -126,8 +139,8 @@ callbacks live. Avoid reentry and mutation in callbacks.
 | `bf_execute` with `BF_CANDIDATE` | Fee-paying V3 Invoke, Declare and DeployAccount, strict nonce, validation and fee checks. Paid v0 L1 messages must be authenticated and ordered by the host. The lower level API needs a bouncer in `BfLimits` for block admission. |
 | `BF_PREFLIGHT` | Validates an Invoke without running its payload. Simulates Declare and DeployAccount through fee transfer. Rolls back all writes and reserves no capacity. |
 | `BF_QUERY` | Runs a noncommitting transaction, including query-bit inputs. Balance, fee and nonce checks still apply. |
-| `BF_REPLAY` | Permits supported older envelopes under the default 0.14.4 rules. |
-| `bf_create_replay` and `bf_replay` | Bind one historical schedule and require a matching archive hash before transaction execution. |
+| `BF_REPLAY` | Permits supported older envelopes under the rules of the block's version. |
+| `bf_create_replay` and `bf_replay` | Take also the older versions, and require a matching archive hash before transaction execution. |
 | `bf_view` | External call with zero caller, at most 100M Sierra gas and 1M Cairo steps, discarding all changes. GetExecutionInfo uses the default view transaction. |
 
 A successful paid revert commits the nonce and fees while rolling back
@@ -139,8 +152,8 @@ a separate overlay when collecting a block's exact initial read set.
 
 ## Historical replay
 
-For an authenticated block, pass the exact header version string to
-`bf_schedule` and supply its result to `bf_create_replay`. This constructor
+For an authenticated block, put the exact version string of its header into
+`BfBlock.version` and use `bf_create_replay`. This constructor
 rejects unknown versions and a modern bouncer. Only `bf_replay` executes on
 that handle. Supply each archive hash in block order and validate the output
 against the block commitments before publishing state. There is no global
@@ -182,7 +195,7 @@ synthetic sequence with each set of rules. It checks the transitions between
 schedules, without claiming that modern test classes or all-resource V3
 envelopes were deployed or accepted on the earlier networks. It does not
 measure mainnet coverage. The modern candidate, block admission, migration
-and node interfaces still require their documented 0.14.4 configuration.
+and node interfaces take only 0.14.4 and 0.14.5.
 
 ## Embedding in a Rust node
 
@@ -192,8 +205,8 @@ and state changes. It is [a crate of its own](rust/Cargo.toml) on top of
 the Rust binding of cairo-vm-c. The optional
 [Starknet adapter](rust/starknet.rs) consumes typed `BlockInfo` and
 either a slice of `executable_transaction::AccountTransaction` or a mixed
-slice of `executable_transaction::Transaction`. It rejects unknown
-versions, checks the chain encoding, converts field elements without
+slice of `executable_transaction::Transaction`. It refuses other
+versions by name, checks the chain encoding, converts field elements without
 assuming an upstream memory layout, and checks every supplied hash against
 the computed one before handing results to the caller. The
 [CASM loader](rust/src/casm.rs) takes the hints from cairo-vm-c and adds the
@@ -203,7 +216,9 @@ with its own pinned `starknet_api` and `starknet-types-core`.
 [node.rs](rust/node.rs) takes a pinned Blockifier StateReader, BlockContext,
 history and authenticated classes. It returns the candidate and a typed
 BlockExecutionSummary including both class gas breakdowns. The caller
-supplies a mutable Session bound to the same engine. The [paired replay
+supplies a mutable Session bound to the same engine. The adapter also refuses a linked
+Blockifier whose constants are not those of the pinned files, because 0.14.5 has other
+numbers from one commit to the next. The [paired replay
 driver](oracle/window_rust.rs) shows how to wire these together. Connect the reader to the same pinned parent used by the node,
 preserve its verified declaration checks and pass the deployment's
 capacity and class metadata. Compare results before applying any effects.
@@ -220,10 +235,10 @@ The standalone binding and C executor have no such Rust dependency.
 | Component | Implementation and evidence |
 | --- | --- |
 | Transaction identities | [Hash inputs and archive rules](tx.md), including deployment address derivation and fixed mainnet examples |
-| State | [Nested journals, storage, class declarations, aliases and OS reads](state.md) with a randomized model and rollback tests |
+| State | [Nested journals, storage, class declarations, aliases and OS reads](state.md) with a randomized model and rollback tests. [Publication](test_publish.c) of overlays against plain arrays and against a serial run |
 | Execution | [Transaction phases](execute.c), [calls through cairo-vm-c](call.c), [curve arithmetic](crypto.md), [trees of calls](test_calls.c) and [planted mistakes](mutations.py) |
 | Charging | [Fee checks and gas estimates](fee.md), Sierra gas and CairoSteps counters, DA, reverted work and a Cairo fee transfer |
-| Capacity | [Eight admission dimensions, class hashing and migrations](bouncer.md) with standalone and marginal checks |
+| Capacity | [Eight admission dimensions, class hashing and migrations](bouncer.md) with standalone and marginal checks, and [a reference that counts every set again](test_admission.c) |
 | Real contracts | [Offline signed deployment and payments](signed/README.md), signature and nonce rejection, failed multicall rollback and an ERC20 view |
 | Comparisons | [Published Blockifier, in CI](oracle/README.md#the-published-crates), [Rust oracle](oracle/README.md), [full candidate comparison](oracle/full/README.md) and [measurements](oracle/speed.md) |
 
@@ -248,7 +263,8 @@ Nothing between these two ranges was replayed, so no real block of the many prot
 * The [failure API](failure.md) returns ordered diagnostics separately from
   the original receipt ABI. Some instruction and malformed-frame errors
   lack canonical text. Missing diagnostics invalidate the node candidate.
-* The typed adapter is for standard 0.14.4 candidates. Its
+* The typed adapter is for standard candidates of 0.14.4 and 0.14.5. No block of
+  0.14.5 exists yet, and its numbers can still change. Its
   mainnet comparison covers V3 Invokes with V2 compiled classes.
   The lower-level C executor also accepts replay inputs and migration
   metadata. The typed adapter checks V1 migrations on a separate modified parent.

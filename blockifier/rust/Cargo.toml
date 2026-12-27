@@ -3,7 +3,7 @@ name = "blockifier-c"
 version = "0.1.0"
 edition = "2021"
 rust-version = "1.82"
-description = "The Starknet 0.14.4 transaction executor in C on cairo-vm-c"
+description = "The transaction executor for Starknet 0.14.4 and 0.14.5 in C on cairo-vm-c"
 license = "Apache-2.0"
 # It compiles the C files of the folder above, and cairo-vm-c is a path.
 publish = false

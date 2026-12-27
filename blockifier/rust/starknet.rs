@@ -5,7 +5,7 @@ use blockifier_c::{
     self as bf, Block, Candidate, Config, Engine, Felt, Gas, Kind, Parent, Prices, Transaction,
 };
 use starknet_api::{
-    block::{BlockInfo, GasPriceVector, StarknetVersion},
+    block::{BlockInfo, GasPriceVector},
     core::{ChainId, ContractAddress},
     executable_transaction::{AccountTransaction, L1HandlerTransaction, Transaction as Executable},
     transaction::{
@@ -17,6 +17,8 @@ use starknet_types_core::felt::Felt as Field;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Error {
+    /// The text of the inner value names the version.
+    UnsupportedVersion(bf::UnknownVersion),
     UnsupportedBlock,
     UnsupportedTransaction(usize),
     HashMismatch(usize),
@@ -43,16 +45,18 @@ fn prices(p: &GasPriceVector) -> Prices {
     }
 }
 
+pub fn version(info: &BlockInfo) -> Result<bf::Version, Error> {
+    bf::Version::new(&info.starknet_version.to_string()).map_err(Error::UnsupportedVersion)
+}
+
 pub fn block(
     info: &BlockInfo,
     chain: &ChainId,
     strk: ContractAddress,
     eth: ContractAddress,
 ) -> Result<Block, Error> {
-    if info.starknet_version != StarknetVersion::V0_14_4 {
-        return Err(Error::UnsupportedBlock);
-    }
     Ok(Block {
+        version: version(info)?,
         chain_id: felt(Field::try_from(chain).map_err(|_| Error::UnsupportedBlock)?),
         sequencer: felt(info.sequencer_address.into()),
         strk: felt(strk.into()),

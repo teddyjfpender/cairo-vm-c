@@ -32,8 +32,8 @@ SPAN(int,bf_state_preprocess,history,
 SPAN(BfFeeStatus,bf_fee_compute_at,fee,
      (const BfSchedule *v, const BfFeeSpec *f, const BfUsage *u, BfBill *bill),(v,f,u,bill))
 SPAN(BfStatus,bf_bouncer_try,admission,
-     (BfBouncer *b, BfState *s, size_t d, const BfReceipt *r, int blob, BfResolve fn, void *ctx),
-     (b,s,d,r,blob,fn,ctx))
+     (BfBouncer *b, BfState *s, size_t d, const BfSchedule *v, const BfReceipt *r,
+      int blob, BfResolve fn, void *ctx),(b,s,d,v,r,blob,fn,ctx))
 SPAN(BfTurn,bf_overlay_conflict,conflict,
      (const BfState *s, const BfState *local, size_t n, unsigned long *tag),(s,local,n,tag))
 SPAN(int,bf_overlay_publish,publication,(BfState *s, const BfState *local),(s,local))

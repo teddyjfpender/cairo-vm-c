@@ -21,7 +21,9 @@ typedef struct {
 
 /* Always enable the bouncer. NULL config uses the upstream defaults.
  * The optional hash is required precisely for block numbers >= 10.
- * index identifies the first failed transaction or count at block close. */
+ * index identifies the first failed transaction or count at block close.
+ * BF_UNSUPPORTED at index 0 before any callback is a version of the block
+ * without candidate rules, which bf_version_fault names. */
 BfStatus bf_run_candidate(const CvmEngine *engine, const BfHost *host,
                           const BfBlock *block, const Felt *old_hash,
                           const BfBouncerConfig *config,
