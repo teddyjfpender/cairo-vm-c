@@ -6,7 +6,7 @@ CLANG ?= clang
 CARGO ?= cargo
 ROOT := $(abspath ..)
 OUT := $(ROOT)/build/fuzz/$(MODE)$(if $(WIDE),-wide)$(if $(findstring memory,$(SAN)),-memory)
-TARGETS = load class host field dict relocate diff
+TARGETS = load class host tree field dict relocate diff
 
 # The carry loops have a portable form, as compiled by GCC, and a wide one.
 VARIANT = $(if $(WIDE),-DCVM_USE_INT128,-DCVM_PORTABLE_CARRY)
@@ -45,7 +45,7 @@ $(OUT)/%: $(OUT)/%.o $(LIB) $(MAIN)
 # The small contracts and the checks of make check.
 $(OUT)/%.o: $(ROOT)/tests/%.c $(HEADERS) | $(OUT)
 	$(CLANG) $(FLAGS) -c $< -o $@
-$(OUT)/host: $(OUT)/contract.o $(OUT)/shown.o
+$(OUT)/host $(OUT)/tree: $(OUT)/contract.o $(OUT)/shown.o
 
 # Only the comparison links Rust: the stock cairo-vm behind a small C API.
 $(OUT)/diff: $(PEER)

@@ -11,7 +11,9 @@ serde_json = { version = "1", features = ["arbitrary_precision"] }
 starknet_api = "=0.21.0-rc.1"
 starknet-types-core = "0.2.4"
 
+# Fast enough for thousands of trees, and still quicker to compile than a release.
 [profile.dev]
 debug = false
+opt-level = 1
 
 [workspace]

@@ -27,6 +27,12 @@ CvmError cvm_blame(CvmWorker *w, const char *name, CvmReason why)
     return cvm_stop(w,why,CVM_HINT);
 }
 
+CvmError cvm_over(CvmWorker *w, const char *name)
+{
+    if (w->status == CVM_RETURNED) w->failure.field = name;
+    return cvm_stop(w,CVM_WHY_LIMIT,CVM_LIMIT);
+}
+
 CvmError cvm_refuse(CvmWorker *w, const Target *t, CvmReason why)
 {
     CvmRefused *r;
@@ -66,8 +72,9 @@ static size_t home(const CvmWorker *w, const Felt *a, const Felt *k)
     return h & (w->table_size-1);
 }
 
-/* The row of a key, made if new. Every new row comes with a log entry or a
- * call, and the table has twice that many places. */
+/* The row of a key, made if new. The table has two places for each log entry and
+ * each call that the limits allow, and at most half of them are ever taken. So a
+ * search ends at a free one, also for keys that somebody chose: home() is seeded. */
 static CvmError locate(CvmWorker *w, const Felt *a, const Felt *k, size_t *index)
 {
     Bucket *b;
@@ -80,7 +87,7 @@ static CvmError locate(CvmWorker *w, const Felt *a, const Felt *k, size_t *index
             return CVM_OK;
         }
     }
-    if (w->taken_count == w->table_size/2) return cvm_stop(w,CVM_WHY_LIMIT,CVM_LIMIT);
+    if (w->taken_count == w->table_size/2) return cvm_over(w,"limits.accesses");
     w->taken[w->taken_count++] = i;
     b->mark = 1;
     b->used = 0;
@@ -115,7 +122,7 @@ CvmError cvm_log_access(CvmWorker *w, size_t call, CvmWord kind, const Felt *con
     CvmAccess *a;
     size_t i = 0;
     if (!reserve_item(&w->access_count,w->limits.accesses,&i))
-        return cvm_stop(w,CVM_WHY_LIMIT,CVM_LIMIT);
+        return cvm_over(w,"limits.accesses");
     a = w->accesses+i;
     memset(a,0,sizeof *a);
     a->kind = kind;
@@ -222,7 +229,7 @@ CvmError cvm_code_of(CvmWorker *w, const Felt *hash, const Target *call,
         if (cvm_same(&w->classes[i].hash,hash)) break;
     k = w->classes+i;
     if (i == w->class_count) {
-        if (i > w->limits.calls) return cvm_stop(w,CVM_WHY_LIMIT,CVM_LIMIT);
+        if (i > w->limits.calls) return cvm_over(w,"limits.calls");
         if (!w->host || !w->host->class_code)
             return cvm_blame(w,"host.class_code",CVM_WHY_NO_CALLBACK);
         memset(k,0,sizeof *k);
@@ -247,7 +254,7 @@ Felt *cvm_words(CvmWorker *w, size_t n)
 {
     Felt *at;
     if (n > w->limits.words-w->word_count) {
-        (void)cvm_stop(w,CVM_WHY_LIMIT,CVM_LIMIT);
+        (void)cvm_over(w,"limits.words");
         return NULL;
     }
     at = w->words+w->word_count;
@@ -260,8 +267,7 @@ CvmError cvm_add_event(CvmWorker *w, size_t call, const Felt *keys, size_t key_c
 {
     CvmEmitted *e;
     size_t i = 0;
-    if (!reserve_item(&w->emitted,w->limits.events,&i))
-        return cvm_stop(w,CVM_WHY_LIMIT,CVM_LIMIT);
+    if (!reserve_item(&w->emitted,w->limits.events,&i)) return cvm_over(w,"limits.events");
     e = w->events+i;
     e->call = call;
     e->contract = w->calls[call].contract;
@@ -277,8 +283,7 @@ CvmError cvm_add_message(CvmWorker *w, size_t call, const Felt *to,
 {
     CvmSent *m;
     size_t i = 0;
-    if (!reserve_item(&w->sent,w->limits.messages,&i))
-        return cvm_stop(w,CVM_WHY_LIMIT,CVM_LIMIT);
+    if (!reserve_item(&w->sent,w->limits.messages,&i)) return cvm_over(w,"limits.messages");
     m = w->messages+i;
     m->call = call;
     m->contract = w->calls[call].contract;

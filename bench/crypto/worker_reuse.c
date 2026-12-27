@@ -18,14 +18,9 @@ static int observe(void *context, const CvmWitness *seen)
     w = context;
     x = cvm_read(seen->memory,start);
     assert(x.kind == CVM_FELT && same(&x.as.f,script.code[0]));
-    assert(cvm_size(seen->memory,0) == code_words + (seen->error == CVM_OK));
-    if (seen->error) {
-        assert(seen->error == CVM_LIMIT && !seen->steps);
-        assert(!cvm_size(seen->memory,1));
-    } else {
-        assert(seen->steps);
-        assert(cvm_size(seen->memory,4+(long)script.entries[0].count) == w->call.count);
-    }
+    assert(cvm_size(seen->memory,0) == code_words + 1);
+    assert(seen->error == CVM_OK && seen->steps);
+    assert(cvm_size(seen->memory,4+(long)script.entries[0].count) == w->call.count);
     return CVM_HOST_OK;
 }
 
@@ -65,11 +60,15 @@ static void loop(size_t plain, size_t builtin, CvmWord flags)
             if (!(j%2)) {
                 assert(run(&w,0,num(1)) == CVM_UNSUPPORTED);
                 assert(is(&w,CVM_UNSUPPORTED,CVM_WHY_LIMIT));
+                /* Oversized calldata fails before binding a class. No
+                 * witness may inspect an earlier, destroyed program. */
+                assert(!w.witnesses);
+                assert(w.r.failure.field && !strcmp(w.r.failure.field,"limits.cells"));
             } else {
                 assert(run(&w,0,num(1)) == CVM_RETURNED);
                 assert(w.r.result_count == 1 && same(w.r.result,num(i)));
+                assert(w.witnesses == 1);
             }
-            assert(w.witnesses == 1);
         }
         cvm_class_destroy(w.classes[0]);
         w.classes[0] = NULL;

@@ -2,8 +2,9 @@
 
 [src/lib.cairo](src/lib.cairo) returns everything that GetExecutionInfo shows: 3 cells about the block, 19 about the transaction, 5 about the call. It
 also has one entry point for each of the seven builtins whose price compiled code looks up, and some that fail. `given.casm.json` is that contract, compiled
-by Scarb 2.19.0. [src/account.cairo](src/account.cairo) is the contract of [examples/transaction.c](../../examples/transaction.c), which has it as
-`examples/account.class`.
+by Scarb 2.19.0. [src/account.cairo](src/account.cairo) is the contract of [examples/transaction.c](../../examples/transaction.c) and
+[token.rs](../../bindings/rust/examples/token.rs), and [src/hello.cairo](src/hello.cairo) that of the quick start. They are stored in
+[examples](../../examples), as `.casm.json` and, for C, which has no JSON reader here, as `.class`.
 
 [reference](reference/src/main.rs) runs it on `blockifier` 0.21.0-rc.1 from crates.io, which is Starknet's own implementation on the Rust VM, and
 writes `expected.txt`:
@@ -22,5 +23,22 @@ writes `expected.txt`:
 [examples/starknet_0_14_4.h](../../examples/starknet_0_14_4.h), and leaves out the block, the transaction and each price. Under the rules of
 every version it reads each builtin price once. The texts have to come out of [examples/revert_text.c](../../examples/revert_text.c), letter by letter.
 
-`make check-starknet` compiles the contracts and runs the reference again, and fails if a byte of the three files changes. CI does so. After a change of
-the contract, `make update-starknet` writes them. Both need Scarb 2.19.0 (`SCARB=` its path), Cargo and the network.
+## Trees of calls
+
+[src/play.cairo](src/play.cairo) does what its arguments say: read, write, emit, call another contract with a list of its own, deploy, replace its
+class, hash, multiply curve points, fail. So one contract makes any tree of calls with all 25 syscalls. [play.rs](reference/src/play.rs) runs such lists
+on `blockifier` and writes **all that it knows about each call** into `play.txt`: result, gas, steps, holes, builtins, syscall counts, events, messages,
+storage values and keys, classes and block hashes that it read; then the state diff, the gas and steps that a failed transaction pays for, and its text.
+58 lists are chosen, for each syscall and each way to fail, by gas and by steps. 60 are random.
+
+`python3 -B tests/play.py`, also a part of `make check`, wants the same from [play.c](../play.c) on every loop. play.c fills in the fields of `CallInfo` and
+`StateMaps` from the receipt as [docs/node.md](../../docs/node.md) says, so it tests that page too. The host answers curve questions with the points that
+`blockifier` found, and compares the questions.
+
+`make check-starknet` also runs 2,000 other random trees, or `TREES=` with `SEED=` of your own, and ten calls that use up all the gas or steps that
+Starknet gives to a transaction. The latter need `cvm_large_limits` and 4 GB of memory.
+
+## Making the files again
+
+`make check-starknet` compiles the contracts and runs the reference again, and fails if a byte of the stored files changes. CI does so. After a change of
+a contract, `make update-starknet` writes them. Both need Scarb 2.19.0 (`SCARB=` its path), Cargo and the network.

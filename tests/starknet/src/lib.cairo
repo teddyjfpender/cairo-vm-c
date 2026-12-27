@@ -1,6 +1,8 @@
 //! A contract that tells what it is shown, and one entry point for each builtin
 //! whose price compiled code looks up.
 mod account;
+mod hello;
+mod play;
 
 #[starknet::contract(account)]
 mod Given {

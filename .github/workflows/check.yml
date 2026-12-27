@@ -17,7 +17,7 @@ jobs:
       matrix:
         cc: [gcc, clang]
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - run: make -j4 CC=${{ matrix.cc }} all cli example
       - run: make CC=${{ matrix.cc }} check
       - run: make CC=${{ matrix.cc }} check-heap
@@ -26,12 +26,81 @@ jobs:
       - run: make check-results
       - run: make CC=${{ matrix.cc }} check-bindings
       - run: make CC=${{ matrix.cc }} sanitize
+  macos:
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 0    # check-readme clones it, and Cargo wants all of it
+      - run: make -j3 all cli example
+      - run: make check
+      - run: make check-stack
+      - run: make check-bindings
+      - run: make check-readme
+  readme:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 0
+      - run: make check-readme
+  # What the crate promises about threads and memory, and on which compiler.
+  rust:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: bindings/rust
+    env:
+      CC: clang
+      RUSTFLAGS: -D warnings
+      RUSTDOCFLAGS: -D warnings
+      TARGET: x86_64-unknown-linux-gnu
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - run: rustup toolchain install 1.97.1 --profile minimal -c rustfmt -c clippy && rustup default 1.97.1
+      - run: cargo fmt --check
+      - run: cargo clippy --locked --all-targets -- -D warnings
+      - run: cargo doc --locked --no-deps
+      - run: cargo test --locked --no-default-features --tests
+      - name: The way to all of a CPU that the README names reaches the C compiler
+        run: CFLAGS=-march=native cargo build --locked -vv --target-dir ../../build/native 2>&1 | grep -m1 -e '-march=native'
+      - name: The oldest compiler that Cargo.toml names
+        run: |
+          oldest=$(sed -n 's/^rust-version = "\(.*\)"/\1/p' Cargo.toml)
+          rustup toolchain install "$oldest" --profile minimal
+          cargo "+$oldest" test --locked --tests --examples
+      # Naming the target keeps these flags away from build.rs.
+      - name: Memory errors and leaks, in the C code and what Rust gives it
+        env:
+          CFLAGS: -g -fno-omit-frame-pointer -fsanitize=address,undefined -fno-sanitize-recover=all
+          RUSTFLAGS: -C linker=clang -C link-arg=-fsanitize=address,undefined
+        run: cargo test --locked --tests --target "$TARGET"
+      # Rust's own library is compiled again, or its locks would be invisible.
+      - name: Data races in shared classes, and that one would be noticed
+        env:
+          CFLAGS: -g -fsanitize=thread
+          RUSTFLAGS: -Zsanitizer=thread
+          NIGHTLY: nightly-2026-11-19
+        run: |
+          rustup toolchain install "$NIGHTLY" --profile minimal -c rust-src
+          race() {
+            cargo "+$NIGHTLY" test --locked -Zbuild-std --target "$TARGET" --test safe -- threads any_order
+          }
+          race
+          sed -i 's/^    w->busy = 1;$/&\n    *(volatile size_t *)\&r->code.image->count = r->code.image->count;/' \
+            ../../src/call.c
+          git diff --exit-code ../../src && exit 1
+          if race > race.log 2>&1; then cat race.log; exit 1; fi
+          grep -m1 'data race' race.log
   # The other build, with a compiler's 128-bit integers.
   wide:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - run: make -j4 all check-c CFLAGS="-O3 -DCVM_USE_INT128"
       - run: python3 -B tests/kinds.py
       - run: python3 -B tests/classes.py
@@ -42,9 +111,9 @@ jobs:
     env:
       SCARB_SHA256: 02673e255c621aaf32cdaf21ebb65c44ce9dc9fa8ef11cf69c8f27d8e06d7fff
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - run: rustup toolchain install 1.97.1 --profile minimal && rustup default 1.97.1
-      - uses: actions/cache@v4
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: build/reference
           key: starknet-1.97.1-${{ hashFiles('tests/starknet/reference/**') }}

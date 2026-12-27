@@ -294,7 +294,8 @@ typedef struct {
     const CvmTxInfo *tx;        /* NULL in both: a contract that asks for it
                                  *   ends with CVM_UNSUPPORTED */
     CvmWord flags;
-    unsigned char seed[32];     /* random points: nobody may predict it */
+    unsigned char seed[32];     /* for random points, and it keeps contracts from
+                                 *   choosing slow keys: nobody may predict it */
 } CvmRequest;
 
 /* ---- Receipt ----------------------------------------------------------- */
@@ -322,13 +323,15 @@ typedef enum {
     CVM_WHY_CONSTRUCTOR,        /* a constructor failed, or is missing */
     CVM_WHY_VALIDATE,           /* syscall forbidden while validating */
     /* CVM_UNSUPPORTED */
-    CVM_WHY_LIMIT,              /* a limit in CvmLimits, or out of memory */
+    CVM_WHY_LIMIT,              /* a limit in CvmLimits: failure.field names it,
+                                 *   or is NULL if memory ran out */
     CVM_WHY_NO_CALLBACK,        /* the callback is NULL */
     CVM_WHY_HOST_CANNOT,        /* a callback said CVM_HOST_CANNOT */
     CVM_WHY_SYSCALL,            /* unknown selector, or CVM_NO_PRICE for it */
     CVM_WHY_HINT,               /* a hint the library cannot serve */
     CVM_WHY_SEED,               /* random point needed, but seed is zero */
-    CVM_WHY_RETURN,             /* the program ended in an unknown shape */
+    CVM_WHY_RETURN,             /* the program ended in an unknown shape, or
+                                 *   asked with more gas than it got */
     CVM_WHY_PRICE,              /* the program read a price that is not there */
     CVM_WHY_NO_BLOCK,           /* a contract asked and request.block is NULL, or
                                  *   its number is zero and it asked for a hash */
@@ -439,7 +442,8 @@ typedef struct {
     CvmReason reason;
     CvmError error;             /* for CVM_WHY_VM, WHY_HINT and WHY_LIMIT */
     const char *field;          /* the field or callback that the reason is
-                                 *   about: "rules.max_events", or NULL */
+                                 *   about: "rules.max_events", "limits.stack",
+                                 *   or NULL */
     size_t call;                /* the innermost open call, or CVM_NO_CALL */
     CvmWord depth, pc;          /* the same as in its record, */
     Felt class_hash, contract;  /*   and zero without one */
@@ -509,6 +513,13 @@ typedef struct {
     CvmWord flags;
 } CvmLimits;
 
+/* The defaults fit calls of usual size. These are for calls that use all the gas or
+ * steps of a transaction. A worker with them reserves about 5 GB of address space
+ * per depth and keeps what its calls touched, so make one when a call needs it and
+ * destroy it after. docs/host.md says how far both reach, and where they end. */
+extern const CvmLimits cvm_large_limits;
+/* The first limit that is out of range, or NULL if all are good. */
+const char *cvm_limits_fault(const CvmLimits *limits);
 /* A worker runs one call at a time. Give each thread its own. limits may be
  * NULL. CVM_OPERAND is a bad limit, CVM_LIMIT is out of memory. */
 CvmError cvm_worker_create(const CvmEngine *engine, const CvmLimits *limits,

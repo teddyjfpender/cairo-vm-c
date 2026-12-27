@@ -45,7 +45,7 @@ void entry(Script *s, CvmWord kind, Felt selector)
     e->kind = kind;
     e->selector = selector;
     e->pc = s->n;
-    s->cursor = s->gas = 0;
+    s->cursor = s->gas = s->spent = 0;
     s->ports = 0;
 }
 
@@ -76,9 +76,17 @@ void copy(Script *s, size_t i) { load_from(s,i); store_at(s,s->cursor++); }
 
 void counter(Script *s)
 {
+    Felt x;
     if (s->gas) load_from(s,s->gas);
     else op(s,0x480a7ffa7fff8000UL);
+    if (!s->spent) return;
+    op(s,0x482480017fff8000UL);                 /* [ap] = [ap-1]-spent */
+    x = num(s->spent);
+    assert(s->n < sizeof s->code/sizeof *s->code);
+    felt_neg(s->code+s->n++,&x);
 }
+
+void spend(Script *s, CvmWord n) { s->spent += n; }
 
 void price_pointer(Script *s)
 {
@@ -115,6 +123,7 @@ size_t answer(Script *s, size_t size, size_t n)
     h->args[0].a.offset = -5;
     h->args[0].imm = num(s->cursor-size);
     s->gas = s->cursor;
+    s->spent = 0;
     s->cursor += n+2;
     return s->gas;
 }

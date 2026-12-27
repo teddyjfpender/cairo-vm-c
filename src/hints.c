@@ -414,7 +414,7 @@ static CvmError allocate(Cvm *v, const CvmHint *h, CvmHost *host, const Felt *si
     x.kind = CVM_PTR;
     if (fresh) {
         if (host->next_segment < 2 || host->next_segment >= v->count)
-            return CVM_LIMIT;
+            return FULL(v,CVM_FULL_SEGMENTS);
         if (v->segments[host->next_segment].used ||
             v->segments[host->next_segment].builtin ||
             v->segments[host->next_segment].arena_info) return CVM_HINT;

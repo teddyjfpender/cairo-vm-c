@@ -211,7 +211,7 @@ CvmError cvm_dict_new(Cvm *v, CvmHost *host, CvmAddr arena)
     if (count.as.f.limb[0] > (ULONG_MAX - dst.off)/3) return CVM_ADDRESS;
     dst.off += 3 * count.as.f.limb[0];
     seg = host->next_segment;
-    if (seg < 2 || seg >= v->count) return CVM_LIMIT;
+    if (seg < 2 || seg >= v->count) return FULL(v,CVM_FULL_SEGMENTS);
     s = v->segments + seg;
     if (s->used || s->builtin || s->arena_info || d->trackers[seg].ordinal ||
         v->constant_next.seg == (long)seg || dst.seg == (long)seg)
@@ -258,7 +258,7 @@ static CvmError set(Cvm *v, Tracker *t, const Felt *key, const CvmValue *value,
 
     d = v->dict;
     n = lookup(t->root, key);
-    if (!n && d->used == d->key_cap) return CVM_LIMIT;
+    if (!n && d->used == d->key_cap) return FULL(v,CVM_FULL_KEYS);
     if (old) TRY(cvm_write_ref(v, *old, n ? &n->value : &missing));
     if (!n) {
         n = d->nodes + d->used++;
@@ -370,7 +370,7 @@ CvmError cvm_dict_squash(Cvm *v, CvmAddr base, const Felt *count, const CvmAddr 
     if (!d || !FITS_WORD(*count)) return CVM_HINT;
     n = count->limb[0];
     if (!n) return CVM_HINT;
-    if (n > d->access_cap) return CVM_LIMIT;
+    if (n > d->access_cap) return FULL(v,CVM_FULL_ACCESSES);
     if (n-1 > (ULONG_MAX - base.off)/3) return CVM_ADDRESS;
     /* Ordinary segments are contiguous. Program and temporary segments
      * keep the generic reader for their distinct addressing. A short span

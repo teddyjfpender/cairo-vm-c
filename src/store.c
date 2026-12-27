@@ -60,6 +60,7 @@ typedef struct {
     PairMemo pairs;
     CvmValue *cells;
     size_t total;
+    long full;
 } Storage;
 
 void cvm_free(Cvm *v)
@@ -121,6 +122,7 @@ Cvm *cvm_new(const CvmProgram *p, const size_t *caps, size_t n, unsigned ext)
     v = &space->vm;
     v->results = space->slots;
     v->pairs = &space->pairs;
+    v->full = &space->full;
     v->segments = calloc(n, sizeof *v->segments);
     if (total) space->cells = calloc(total,sizeof *space->cells);
     if (!v->segments || (total && !space->cells)) { cvm_free(v); return NULL; }
@@ -206,7 +208,7 @@ static CvmError check(const Cvm *v, CvmAddr a, const CvmValue *x, Segment **fres
     if (!s) return CVM_ADDRESS;
     prev = existing(v,s,a);
     if (v->assigned_only && !prev->kind) return CVM_MISSING;
-    if (a.off >= s->cap) return CVM_LIMIT;
+    if (a.off >= s->cap) return FULL(v,a.seg);
     /* A nonnegative integer below 2^251 is already canonical. */
     if (x->kind != CVM_PTR && (x->kind != CVM_FELT ||
         ((x->as.f.limb[3] >> 59) && !felt_valid(&x->as.f))))

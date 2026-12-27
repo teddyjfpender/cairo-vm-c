@@ -1,3 +1,4 @@
+#include <stddef.h>
 #include <stdlib.h>
 #include <string.h>
 #include "worker.h"
@@ -223,9 +224,15 @@ Machine *cvm_machine(CvmWorker *w, const CvmProgram *p, size_t depth)
     size_t cells;
     if (w->machines[depth]) return w->machines[depth];
     l = &w->limits;
-    if (w->machine_bytes > l->bytes-w->bytes) return NULL;
+    if (w->machine_bytes > l->bytes-w->bytes) {
+        (void)cvm_over(w,"limits.bytes");
+        return NULL;
+    }
     m = calloc(1,sizeof *m);
-    if (!m) return NULL;
+    if (!m) {
+        (void)cvm_over(w,NULL);
+        return NULL;
+    }
     cells = reserve_caps(w,p->count);
     m->vm = cvm_new(p,w->caps,l->segments,7);
     m->rows = malloc(w->row_count*sizeof *m->rows);
@@ -236,6 +243,7 @@ Machine *cvm_machine(CvmWorker *w, const CvmProgram *p, size_t depth)
         cvm_dict_reserve(m->vm,l->dict_keys,l->dict_accesses) ||
         cvm_circuit_reserve(m->vm,l->gates)) {
         free_machine(m);
+        (void)cvm_over(w,NULL);
         return NULL;
     }
     cvm_require_v4(m->vm,1);
@@ -246,17 +254,60 @@ Machine *cvm_machine(CvmWorker *w, const CvmProgram *p, size_t depth)
     return w->machines[depth] = m;
 }
 
-/* Zero selects the default. Bounds keep every sum and product in range. */
-static int choose(size_t *limit, size_t standard, size_t least, size_t most)
+#define MANY 0x7fffffffUL
+#define LIMIT(x,standard,least,most) {"limits." #x, offsetof(CvmLimits,x), standard, least, most}
+/* The bounds keep every sum and product in range. */
+static const struct { const char *name; size_t at, standard, least, most; } ranges[] = {
+    LIMIT(bytes,1UL << 32,1,~0UL),
+    LIMIT(steps,1UL << 24,1,MANY),
+    LIMIT(calls,1024,1,MANY),
+    LIMIT(words,1UL << 20,1,MANY),
+    LIMIT(accesses,16384,1,MANY),
+    LIMIT(events,4096,1,MANY),
+    LIMIT(messages,1024,1,MANY),
+    LIMIT(points,4096,1,MANY),
+    LIMIT(segments,128,CVM_CONTRACT_BUILTINS+8,1UL << 20),
+    LIMIT(stack,65536,64,MANY),
+    LIMIT(cells,8192,64,MANY),
+    LIMIT(builtin_cells,32768,64,MANY),
+    LIMIT(dict_keys,4096,1,MANY),
+    LIMIT(dict_accesses,16384,1,MANY),
+    LIMIT(gates,4096,1,MANY),
+    LIMIT(cache_pairs,4096,1,MANY)
+};
+ENSURE(every_limit_has_a_range,
+       sizeof(CvmLimits) == (sizeof ranges/sizeof *ranges)*sizeof(size_t)+sizeof(CvmWord));
+
+const CvmLimits cvm_large_limits = {
+    1UL << 38, 1UL << 24, 1UL << 14, 1UL << 22, 1UL << 17, 1UL << 13, 1UL << 17, 1UL << 13,
+    1UL << 10, 1UL << 24, 1UL << 16, 1UL << 22, 1UL << 18, 1UL << 19, 1UL << 14, 4096, 0
+};
+
+/* Fill in the defaults. The name of a limit that is out of range, or NULL. */
+static const char *choose(CvmLimits *l)
 {
-    if (!*limit) *limit = standard;
-    return *limit >= least && *limit <= most;
+    size_t i, x;
+    for (i = 0; i < sizeof ranges/sizeof *ranges; ++i) {
+        memcpy(&x,(char *)l+ranges[i].at,sizeof x);
+        if (!x) x = ranges[i].standard;
+        if (x < ranges[i].least || x > ranges[i].most) return ranges[i].name;
+        memcpy((char *)l+ranges[i].at,&x,sizeof x);
+    }
+    if (l->cache_pairs & (l->cache_pairs-1)) return "limits.cache_pairs";
+    return l->flags & ~(CVM_WORKER_TRACE | CVM_WORKER_CHECKED) ? "limits.flags" : NULL;
+}
+
+const char *cvm_limits_fault(const CvmLimits *limits)
+{
+    CvmLimits mine;
+    if (!limits) return NULL;
+    mine = *limits;
+    return choose(&mine);
 }
 
 CvmError cvm_worker_create(const CvmEngine *e, const CvmLimits *limits, CvmWorker **out)
 {
     static const CvmLimits zeros;
-    const size_t many = 0x7fffffff;
     CvmLimits *l;
     CvmWorker *w;
     if (!out) return CVM_OPERAND;
@@ -267,18 +318,7 @@ CvmError cvm_worker_create(const CvmEngine *e, const CvmLimits *limits, CvmWorke
     l = &w->limits;
     *l = limits ? *limits : zeros;
     w->engine = e;
-    if ((l->flags & ~(CVM_WORKER_TRACE | CVM_WORKER_CHECKED)) ||
-        !choose(&l->bytes,(size_t)1 << 32,1,(size_t)-1) ||
-        !choose(&l->steps,(size_t)1 << 24,1,many) || !choose(&l->calls,1024,1,many) ||
-        !choose(&l->words,(size_t)1 << 20,1,many) || !choose(&l->accesses,16384,1,many) ||
-        !choose(&l->events,4096,1,many) || !choose(&l->messages,1024,1,many) ||
-        !choose(&l->points,4096,1,many) ||
-        !choose(&l->segments,128,CVM_CONTRACT_BUILTINS+8,1UL << 20) ||
-        !choose(&l->stack,65536,64,many) || !choose(&l->cells,8192,64,many) ||
-        !choose(&l->builtin_cells,32768,64,many) ||
-        !choose(&l->dict_keys,4096,1,many) || !choose(&l->dict_accesses,16384,1,many) ||
-        !choose(&l->gates,4096,1,many) || !choose(&l->cache_pairs,4096,1,many) ||
-        (l->cache_pairs & (l->cache_pairs-1))) {
+    if (choose(l)) {
         free(w);
         return CVM_OPERAND;
     }
@@ -375,15 +415,15 @@ static const char *const reasons[] = {
     "Deploy would use an address that already has a contract.",
     "The constructor failed, or there is none to take the arguments.",
     "A contract made a syscall that is forbidden during validation.",
-    "The call needs more than the CvmLimits of this worker, or memory ran out. Raise "
-        "the limits or use your other VM.",
+    "The call needs more than this worker's CvmLimits allow. failure.field has the name of "
+        "the limit, or is NULL if memory ran out. Raise it or use your other VM.",
     "The contract needs a callback that you left NULL. Provide it or use your other VM.",
     "Your callback answered CVM_HOST_CANNOT. Use your other VM.",
     "The rules have no price for this syscall, or it is unknown. Update the rules or the "
         "library, or use your other VM.",
     "The library cannot serve a hint or builtin of this class. Use your other VM.",
     "The contract needs a random point. Fill request.seed with fresh random bytes.",
-    "The program did not return the way compiled contracts do. Use your other VM.",
+    "The program did not return or count gas the way compiled contracts do. Use your other VM.",
     "The class needs a builtin price that rules.builtins does not have. Take the rules of "
         "a newer protocol version, or use your other VM.",
     "The contract asks about its block. Fill request.block and its number, or use your "

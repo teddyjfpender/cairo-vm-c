@@ -180,7 +180,7 @@ CvmError cvm_deduce(const Cvm *v, CvmAddr a, CvmValue *r)
     if (l.width == l.inputs) return CVM_MISSING;
     pos = a.off % l.width;
     if (pos < l.inputs) return CVM_MISSING;
-    if (a.off >= s->cap) return CVM_LIMIT;
+    if (a.off >= s->cap) return FULL(v,a.seg);
     TRY(instance(v,s,a.off-pos,out,0));
     r->kind = CVM_FELT;
     r->as.f = out[pos-l.inputs];
@@ -222,7 +222,7 @@ CvmError cvm_validate(const Cvm *v, long seg, CvmAddr *stop)
             if (!cvm_equal(s->data+base+i, &x)) return CVM_BUILTIN;
         }
     }
-    if (base > s->cap) return CVM_LIMIT;
+    if (base > s->cap) return FULL(v,seg);
     stop->seg = seg;
     stop->off = base;
     return CVM_OK;

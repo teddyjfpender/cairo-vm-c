@@ -84,6 +84,8 @@ def main():
             mark = "  SLOWER" if (build, name) in slower else ""
             print(f"{build:9} {name:26} {old[build][name]:12,} {n:12,} {n/old[build][name]-1:+8.2%}{mark}")
     if margin != MARGIN:
+        # GitHub shows such a line at the top of the run.
+        print("::warning::The speed check lets 2% pass, because the compiler changed. Store new counts.")
         print(f"The baseline was made with {stored['compiler']}, this run with {args.compiler}.\n"
               f"So {margin:.0%} more is let pass. Store the new counts soon.")
     if slower:

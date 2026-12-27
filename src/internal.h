@@ -120,8 +120,14 @@ struct Cvm {
     int (*draw)(void *context, Felt xy[2]);
     void *draw_context;
     size_t blakes;              /* Blake2s instructions since the last reset */
+    /* What was full at the last CVM_LIMIT: the segment, or one of the names
+     * below. A pointer, because checks see a const machine. */
+    long *full;
 };
 
+enum { CVM_FULL_SEGMENTS = -1, CVM_FULL_KEYS = -2, CVM_FULL_ACCESSES = -3, CVM_FULL_GATES = -4 };
+/* cvm_new sets the pointer. The proofs in formal/ have machines without it. */
+#define FULL(v,what) ((v)->full ? (void)(*(v)->full = (long)(what)) : (void)0, CVM_LIMIT)
 #define FITS_WORD(f) (!((f).limb[1] | (f).limb[2] | (f).limb[3]))
 #define SAME(a,b) ((a).seg == (b).seg && (a).off == (b).off)
 #define TRY(action) do { CvmError err_ = (action); if (err_ != CVM_OK) return err_; } while (0)
