@@ -99,8 +99,9 @@ jobs:
         run: |
           [ -z "$JAVA_HOME_21_X64" ] || export PATH="$JAVA_HOME_21_X64/bin:$PATH"
           python3 -B "$RUNNER_TEMP/judge/research/judge.py" --root . --base "$BASE" --head HEAD --seed "$SEED" \
-            $how --only ${{ matrix.step }} ${{ matrix.cc && format('--cc {0}', matrix.cc) }} | tee "$RUNNER_TEMP/judge.txt"
-          sed -n '/^### /,$p' "$RUNNER_TEMP/judge.txt" | grep -v '^measured: ' >> "$GITHUB_STEP_SUMMARY"
+            $how --only ${{ matrix.step }} ${{ matrix.cc && format('--cc {0}', matrix.cc) }} | tee "$RUNNER_TEMP/judge.txt" || failed=$?
+          sed -n '/^measured: /d; /^### /,$p' "$RUNNER_TEMP/judge.txt" >> "$GITHUB_STEP_SUMMARY"
+          exit ${failed:-0}
   # Stage 6 is only reached when everything else holds.
   score:
     needs: [plan, step]
