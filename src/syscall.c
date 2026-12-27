@@ -106,9 +106,9 @@ static CvmError segment(Frame *f, size_t n, size_t *index)
     const Segment *s;
     size_t next;
     next = f->host.next_segment;
-    if (next >= f->vm->count) return cvm_stop(f->w,CVM_WHY_LIMIT,CVM_LIMIT);
+    if (next >= f->vm->count) return cvm_over(f->w,"limits.segments");
     s = f->vm->segments+next;
-    if (n > s->cap) return cvm_stop(f->w,CVM_WHY_LIMIT,CVM_LIMIT);
+    if (n > s->cap) return cvm_over(f->w,"limits.cells");
     if (s->used || s->builtin || s->arena_info) return cvm_stop(f->w,CVM_WHY_HINT,CVM_HINT);
     ++f->host.next_segment;
     *index = next;
@@ -428,7 +428,7 @@ static CvmError execution_info(Frame *f, Answer *a)
     if (!f->info) {
         tx = cvm_tx_shown(f->tx,f->shown);
         n = cvm_info_size(&tx,f->w->limits.cells);
-        if (!n) return cvm_stop(f->w,CVM_WHY_LIMIT,CVM_LIMIT);
+        if (!n) return cvm_over(f->w,"limits.cells");
         TRY(segment(f,n,&f->info));
         s = f->vm->segments+f->info;
         block = shown_block(f);
@@ -512,7 +512,7 @@ static CvmError sha(Frame *f, const Request *r, int wide, Answer *a)
     else cvm_sha256_block(state,block);
     if (!f->sha[wide]) TRY(segment(f,8,f->sha+wide));
     s = f->vm->segments+f->sha[wide];
-    if (s->cap-s->used < 8) return cvm_stop(f->w,CVM_WHY_LIMIT,CVM_LIMIT);
+    if (s->cap-s->used < 8) return cvm_over(f->w,"limits.cells");
     add_pointer(a,f->sha[wide],s->used);
     memset(&x,0,sizeof x);
     x.kind = CVM_FELT;
@@ -555,8 +555,7 @@ static const CvmSecpPoint *find_point(const Frame *f, const CvmValue *x, int cur
 static CvmError add_point(Frame *f, int curve, const CvmSecpPoint *at, Answer *a)
 {
     KnownPoint *p;
-    if (f->w->point_count == f->w->limits.points)
-        return cvm_stop(f->w,CVM_WHY_LIMIT,CVM_LIMIT);
+    if (f->w->point_count == f->w->limits.points) return cvm_over(f->w,"limits.points");
     if (!f->secp) TRY(segment(f,0,&f->secp));
     p = f->w->points+f->w->point_count++;
     p->at = *at;

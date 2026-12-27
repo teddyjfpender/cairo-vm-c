@@ -316,7 +316,11 @@ static void bad_inputs(void)
     assert(compile(e,NULL,0,entries,1) == CVM_BUILTIN);
 
     assert(cvm_worker_create(NULL,NULL,&w) == CVM_OPERAND && !w);
+    memset(&l,0,sizeof l);
+    assert(!cvm_limits_fault(NULL) && !cvm_limits_fault(&l) && !l.stack);
     for (i = 0; i < 8; ++i) {
+        static const char *const names[] = {"flags", "cache_pairs", "segments", "stack",
+            "cells", "calls", "accesses", "steps"};
         memset(&l,0,sizeof l);
         switch (i) {
         case 0: l.flags = 4; break;
@@ -329,6 +333,7 @@ static void bad_inputs(void)
         case 7: l.steps = (size_t)-1; break;
         }
         assert(cvm_worker_create(e,&l,&w) == CVM_OPERAND && !w);
+        assert(!strcmp(cvm_limits_fault(&l)+strlen("limits."),names[i]));
     }
     cvm_engine_destroy(other);
     cvm_engine_destroy(e);

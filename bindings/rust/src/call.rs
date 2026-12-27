@@ -197,6 +197,17 @@ pub struct Call<'a> {
 
 pub use crate::raw::CvmLimits as Limits;
 
+impl Limits {
+    /// For a call that uses all the gas or steps of a transaction. A worker with
+    /// them reserves about 5 GB of address space per depth and keeps what its calls
+    /// touched, so make one when a call ends with
+    /// [`Reason::Limit`](crate::Reason::Limit), and drop it after.
+    pub fn large() -> Limits {
+        // SAFETY: a constant of the C code.
+        unsafe { raw::cvm_large_limits }
+    }
+}
+
 /// The memory that runs calls, one after another. Give each thread its own.
 ///
 /// It can move to another thread, but two threads cannot share it:
@@ -253,7 +264,10 @@ impl Worker {
                 engine: engine.clone(),
                 last: None,
             }),
-            raw::CVM_OPERAND => Err(Error::BadLimits),
+            // SAFETY: the same limits. The name is a constant of the C code.
+            raw::CVM_OPERAND => Err(Error::BadLimits {
+                field: unsafe { text(raw::cvm_limits_fault(limits)) }.unwrap_or("limits"),
+            }),
             _ => Err(Error::OutOfMemory),
         }
     }

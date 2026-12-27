@@ -678,6 +678,8 @@ unsafe extern "C" {
     ) -> c_int;
     pub fn cvm_status_text(status: CvmStatus) -> *const c_char;
     pub fn cvm_reason_text(reason: CvmReason) -> *const c_char;
+    pub static cvm_large_limits: CvmLimits;
+    pub fn cvm_limits_fault(limits: *const CvmLimits) -> *const c_char;
     pub fn cvm_worker_create(
         engine: *const CvmEngine,
         limits: *const CvmLimits,

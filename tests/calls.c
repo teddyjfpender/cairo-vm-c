@@ -735,8 +735,16 @@ static void meta_tree(void)
     }
 }
 
+static int full(const World *w, const char *name)
+{
+    return is(w,CVM_UNSUPPORTED,CVM_WHY_LIMIT) && w->r.failure.field &&
+        !strcmp(w->r.failure.field,name);
+}
+
 static void limits(void)
 {
+    static const char *const names[] = {"limits.steps", "limits.calls", "limits.words",
+        "limits.accesses", "limits.events", "limits.messages", "limits.bytes"};
     static Script s;
     size_t at[7];
     CvmLimits l;
@@ -774,7 +782,7 @@ static void limits(void)
         open_world(&w,&l);
         place(&w,0,&s);
         run(&w,0,num(CATCH));
-        assert(is(&w,CVM_UNSUPPORTED,CVM_WHY_LIMIT));
+        assert(full(&w,names[i]));
         w.call.count = 0;
         if (i < 6) assert(run(&w,0,num(RETURN)) == CVM_RETURNED);
         close_world(&w);
@@ -876,7 +884,7 @@ static void around_a_nested_call(void)
     w.call.args = many;
     w.call.count = sizeof many/sizeof *many;
     run(&w,0,num(0));
-    assert(is(&w,CVM_UNSUPPORTED,CVM_WHY_LIMIT) && !w.witnesses);
+    assert(full(&w,"limits.cells") && !w.witnesses);
     w.call.count = 0;
     assert(run(&w,0,num(0)) == CVM_PANICKED);
     close_world(&w);

@@ -75,7 +75,7 @@ CvmError cvm_count_steps(Frame *f)
         if (w->spent_by_steps > w->request->steps)
             return cvm_stop(w,CVM_WHY_STEPS,CVM_LIMIT);
     }
-    return w->spent > w->limits.steps ? cvm_stop(w,CVM_WHY_LIMIT,CVM_LIMIT) : CVM_OK;
+    return w->spent > w->limits.steps ? cvm_over(w,"limits.steps") : CVM_OK;
 }
 
 /* Bind the machine to the class. If that fails, the machine is still empty and
@@ -86,12 +86,12 @@ static CvmError bind(Frame *f, const CvmClass *image, const CvmEntry *e)
     size_t i, plain;
     w = f->w;
     plain = e->count+2;
-    if (w->calls[f->call].count > w->limits.cells) return cvm_stop(w,CVM_WHY_LIMIT,CVM_LIMIT);
+    if (w->calls[f->call].count > w->limits.cells) return cvm_over(w,"limits.cells");
     w->caps[0] = image->program->count+1;
     w->caps[1] = w->limits.stack;
     for (i = 2; i < w->limits.segments; ++i)
         w->caps[i] = i < plain ? w->limits.builtin_cells : w->limits.cells;
-    if (cvm_shape(f->vm,image->program,w->caps)) return cvm_stop(w,CVM_WHY_LIMIT,CVM_LIMIT);
+    if (cvm_shape(f->vm,image->program,w->caps)) return cvm_over(w,NULL);
     return CVM_OK;
 }
 
@@ -180,6 +180,23 @@ static CvmError finish_step(Frame *f, const CvmHints *h, CvmRegs *rows)
     return CVM_OK;
 }
 
+/* The limit that the machine ran into. NULL if the program wrote behind the end
+ * of something that the library made, which no limit helps. */
+static const char *full_limit(const Frame *f)
+{
+    long seg;
+    seg = *f->vm->full;
+    switch (seg) {
+    case CVM_FULL_SEGMENTS: return "limits.segments";
+    case CVM_FULL_KEYS: return "limits.dict_keys";
+    case CVM_FULL_ACCESSES: return "limits.dict_accesses";
+    case CVM_FULL_GATES: return "limits.gates";
+    }
+    if (seg == 1) return "limits.stack";
+    if (seg > 1 && seg < PRICES(f)) return "limits.builtin_cells";
+    return seg > 1 && f->vm->segments[seg].cap == f->w->limits.cells ? "limits.cells" : NULL;
+}
+
 /* Execute up to the return address, an error or the end of the steps. */
 static CvmError execute(Frame *f, const CvmHints *h, CvmAddr stop, int count_holes)
 {
@@ -212,11 +229,12 @@ static CvmError execute(Frame *f, const CvmHints *h, CvmAddr stop, int count_hol
     }
     if (err) {
         if (cvm_price_missed(f,h)) return cvm_stop(w,CVM_WHY_PRICE,err);
-        if (err == CVM_LIMIT) return cvm_stop(w,CVM_WHY_LIMIT,err);
+        if (err == CVM_LIMIT) return cvm_over(w,full_limit(f));
         return cvm_stop(w,err <= CVM_MATH ? CVM_WHY_VM : CVM_WHY_HINT,err);
     }
     if (SAME(f->vm->r.pc,stop)) return CVM_OK;
-    return cvm_stop(w,w->spent == w->limits.steps ? CVM_WHY_LIMIT : CVM_WHY_STEPS,CVM_LIMIT);
+    if (w->spent == w->limits.steps) return cvm_over(w,"limits.steps");
+    return cvm_stop(w,CVM_WHY_STEPS,CVM_LIMIT);
 }
 
 /* Cells that a circuit left empty after its first failed gate count as zero,
@@ -255,7 +273,8 @@ static CvmError finish(Frame *f, const CvmEntry *e, CvmWord gas)
         if (x->kind != CVM_PTR || (size_t)x->as.p.seg != i+2 ||
             (e->builtins[i] == CVM_RANGE96 && !fill96(s+i+2,x->as.p.off))) goto unknown;
         err = cvm_validate(f->vm,(long)i+2,&end);
-        if (err) return cvm_stop(w,err == CVM_LIMIT ? CVM_WHY_LIMIT : CVM_WHY_RETURN,err);
+        if (err == CVM_LIMIT) return cvm_over(w,full_limit(f));
+        if (err) return cvm_stop(w,CVM_WHY_RETURN,err);
         if (!SAME(x->as.p,end)) goto unknown;
         w->counts[f->call].builtins[e->builtins[i]] =
             (end.off-(e->builtins[i] == CVM_ARENA ? 3 : 0))/widths[e->builtins[i]];
@@ -373,7 +392,7 @@ static CvmError run(Frame *f, const CvmClass *image, const CvmEntry *e, CvmWord 
     c = w->calls+f->call;
     c->status = CVM_BAD_REQUEST;        /* open, until finish says otherwise */
     f->machine = cvm_machine(w,image->program,c->depth-1);
-    if (!f->machine) return cvm_stop(w,CVM_WHY_LIMIT,CVM_LIMIT);
+    if (!f->machine) return CVM_LIMIT;
     f->vm = f->machine->vm;
     TRY(bind(f,image,e));
     f->vm->draw = draw;
@@ -447,7 +466,7 @@ CvmError cvm_invoke(CvmWorker *w, const Frame *parent, const Target *t, size_t *
             return cvm_refuse(w,&found,CVM_WHY_DEPTH);
         }
     }
-    if (w->call_count == w->limits.calls) return cvm_stop(w,CVM_WHY_LIMIT,CVM_LIMIT);
+    if (w->call_count == w->limits.calls) return cvm_over(w,"limits.calls");
     m = cvm_state_mark(w);
     first = w->access_count;
     *index = w->call_count++;

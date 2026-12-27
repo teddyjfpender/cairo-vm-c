@@ -440,6 +440,13 @@ static int stop(CvmReason why)
     return 0;
 }
 
+/* What the worker may use is full. */
+static int over(const char *name)
+{
+    if (m.status == CVM_RETURNED) m.f.field = name;
+    return stop(CVM_WHY_LIMIT);
+}
+
 static int malformed(CvmWord cell, Felt x)
 {
     m.f.cell = cell;
@@ -472,7 +479,7 @@ static int question(int kind, Felt a, Felt b)
 static int record(size_t call, CvmWord kind, Felt contract, Felt key, Felt value)
 {
     Access *a;
-    if (m.log_count == limits.accesses) return stop(CVM_WHY_LIMIT);
+    if (m.log_count == limits.accesses) return over("limits.accesses");
     a = m.log+m.log_count++;
     a->kind = kind;
     a->call = call;
@@ -503,7 +510,7 @@ static int code_of(Felt hash, const Wanted *t)
     i = hash.limb[0]-100;
     if (i > 7 || !hash.limb[0]) i = 7;          /* only zero is no hash of ours */
     if (!m.codes[i]) {
-        if (m.code_count > limits.calls) return stop(CVM_WHY_LIMIT);
+        if (m.code_count > limits.calls) return over("limits.calls");
         got = question(CODE,hash,small(0));
         if (!got) return 0;
         m.codes[i] = got == 1 && i < CLASSES ? 1 : 2;
@@ -529,8 +536,8 @@ static CvmWord room(const Run *r)
 static int may(Run *r)
 {
     if (room(r) || r->grace) return 1;
-    return stop(r->c->metering == CVM_BY_STEPS && (m.by_steps > request.steps ||
-                m.spent < limits.steps) ? CVM_WHY_STEPS : CVM_WHY_LIMIT);
+    return r->c->metering == CVM_BY_STEPS && (m.by_steps > request.steps ||
+        m.spent < limits.steps) ? stop(CVM_WHY_STEPS) : over("limits.steps");
 }
 
 static int step(Run *r)
@@ -700,7 +707,7 @@ static int act(Run *r, const Op *o)
                 "rules.max_event_data";
             return stop(CVM_WHY_EVENT);
         }
-        if (m.event_count == limits.events) return stop(CVM_WHY_LIMIT);
+        if (m.event_count == limits.events) return over("limits.events");
         s = m.events+m.event_count++;
         s->call = self;
         s->contract = c->contract;
@@ -709,7 +716,7 @@ static int act(Run *r, const Op *o)
         return 1;
     case MESSAGE:
         if (same(&o->x,no_l1) && rules.any_l1_address == CVM_FORBIDDEN) return malformed(2,o->x);
-        if (m.message_count == limits.messages) return stop(CVM_WHY_LIMIT);
+        if (m.message_count == limits.messages) return over("limits.messages");
         s = m.messages+m.message_count++;
         s->call = self;
         s->contract = c->contract;
@@ -793,7 +800,7 @@ static int act(Run *r, const Op *o)
         if (!got) return 0;
         r->point = 0;
         if (got == 2) return 1;
-        if (m.points == limits.points) return stop(CVM_WHY_LIMIT);
+        if (m.points == limits.points) return over("limits.points");
         ++m.points;
         r->point = 1+o->a;
         return 1;
@@ -863,7 +870,7 @@ static int invoke(Run *from, const Wanted *t, Call **out)
         named.selector = made_by;
         if (b && depth > rules.max_depth) return refuse(&named,CVM_WHY_DEPTH);
     }
-    if (m.call_count == limits.calls) return stop(CVM_WHY_LIMIT);
+    if (m.call_count == limits.calls) return over("limits.calls");
     self = m.call_count++;
     first = m.log_count;
     events = m.event_count;
@@ -897,7 +904,7 @@ static int invoke(Run *from, const Wanted *t, Call **out)
         c->open = 0;
     } else {
         /* More arguments than a segment has cells: only the request can. */
-        if (!from && request.count > CELLS) return stop(CVM_WHY_LIMIT);
+        if (!from && request.count > CELLS) return over("limits.cells");
         memset(&r,0,sizeof r);
         r.c = c;
         r.class = k;

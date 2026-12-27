@@ -338,7 +338,9 @@ fn limits_are_no_verdict() {
     };
     assert!(matches!(
         Worker::with_limits(&engine, &limits),
-        Err(Error::BadLimits)
+        Err(Error::BadLimits {
+            field: "limits.cache_pairs"
+        })
     ));
     let limits = Limits {
         steps: 1000,
@@ -346,9 +348,18 @@ fn limits_are_no_verdict() {
     };
     world.worker = Worker::with_limits(&engine, &limits).unwrap();
     match world.run(&mut (), "pedersen", &[felt(1000)], |_| {}) {
-        Err(Error::Unsupported(x)) => assert_eq!(x.failure.reason, Reason::Limit),
+        Err(Error::Unsupported(x)) => {
+            assert_eq!(x.failure.reason, Reason::Limit);
+            assert_eq!(x.failure.field, Some("limits.steps"));
+            let text = x.failure.to_string();
+            assert!(text.contains("more than the `limits.steps`"), "{text}");
+        }
         other => panic!("{other:?}"),
     }
+    // The way on: the same call on a large worker.
+    world.worker = Worker::with_limits(&engine, &Limits::large()).unwrap();
+    let receipt = world.run(&mut (), "pedersen", &[felt(1000)], |_| {});
+    receipt.unwrap().returned().unwrap();
 }
 
 #[test]
