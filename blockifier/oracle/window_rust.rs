@@ -522,21 +522,6 @@ fn run() {
                 for (c, tx) in report.candidate.receipts.iter().zip(&result.hashes) {
                     assert_eq!(c.hash, starknet::felt(tx.0));
                 }
-                let expected: Vec<_> = result
-                    .infos
-                    .iter()
-                    .enumerate()
-                    .filter_map(|(index, info)| {
-                        info.revert_error
-                            .as_ref()
-                            .map(|error| blockifier_c::Revert {
-                                index,
-                                text: Some(error.to_string()),
-                            })
-                    })
-                    .collect();
-                assert_eq!(report.reverts, expected, "revert diagnostics at {number}");
-                let c = report.candidate;
                 assert_eq!(summary.block_info, result.summary.block_info);
                 assert_eq!(summary.state_diff, result.summary.state_diff);
                 assert_eq!(
@@ -557,7 +542,7 @@ fn run() {
                     summary.compiled_class_hashes_for_migration,
                     result.summary.compiled_class_hashes_for_migration
                 );
-                check::candidate(&c, &result.infos, result.summary);
+                check::report(&report, &result.infos, result.summary);
             }
         }
         let (receipts, changes) = last.unwrap();

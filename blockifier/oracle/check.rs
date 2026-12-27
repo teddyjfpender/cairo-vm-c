@@ -154,6 +154,25 @@ fn resources(info: &TransactionExecutionInfo, usage: &bf::Usage) {
     assert_eq!(usage.vm.blake, blake as u64, "blake");
 }
 
+pub fn report(
+    valid: &bf::CandidateReport,
+    receipts: &[TransactionExecutionInfo],
+    result: BlockExecutionSummary,
+) {
+    let expected: Vec<_> = receipts
+        .iter()
+        .enumerate()
+        .filter_map(|(index, info)| {
+            info.revert_error.as_ref().map(|error| bf::Revert {
+                index,
+                text: Some(error.to_string()),
+            })
+        })
+        .collect();
+    assert_eq!(valid.reverts, expected, "revert diagnostics");
+    candidate(&valid.candidate, receipts, result);
+}
+
 pub fn candidate(
     valid: &bf::Candidate,
     receipts: &[TransactionExecutionInfo],

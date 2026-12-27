@@ -586,14 +586,16 @@ pub fn run(folder: &str, count: u64, seed: u64, mut context: BlockContext) {
     let block =
         starknet::block(context.block_info(), chain, STRK.into(), 0x500_u64.into()).unwrap();
     let config = bf::Config::default();
-    let ours = |payload: &[Account]| {
-        starknet::execute_verified(
-            &engine,
+    let mut session = bf::Session::new(&engine).unwrap();
+    let mut ours = |payload: &[Account]| {
+        starknet::execute_verified_report(
+            &mut session,
             &snapshot,
             &block,
             Some(Felt::ONE),
             &config,
             payload,
+            1,
         )
     };
     let mut tally = BTreeMap::new();
@@ -603,8 +605,8 @@ pub fn run(folder: &str, count: u64, seed: u64, mut context: BlockContext) {
         let theirs = rust(state.clone(), context.clone(), &payload);
         let end = match (ours(&payload), theirs) {
             (Ok(valid), Ok((receipts, summary))) => {
-                let reverted = valid.receipts[0].reverted;
-                check::candidate(&valid, &receipts, summary);
+                let reverted = valid.candidate.receipts[0].reverted;
+                check::report(&valid, &receipts, summary);
                 if reverted {
                     "reverted"
                 } else {
@@ -666,7 +668,7 @@ pub fn run(folder: &str, count: u64, seed: u64, mut context: BlockContext) {
                 }
                 (a, b) => panic!("batch disagreed: C {:?}, Rust {:?}", a.err(), b.err()),
             };
-            check::candidate(&valid, &receipts, summary);
+            check::report(&valid, &receipts, summary);
             blocks += 1;
             together += receipts.len();
             remaining = &remaining[receipts.len()..];
