@@ -44,11 +44,14 @@ struct CvmProgram {
 };
 
 /* For the few small functions that the loop for classes runs in every step. A
- * compiler that finds two callers makes calls of them. */
+ * compiler that finds two callers makes calls of them. The large ones stay APART:
+ * inside the loop they would take the registers of the steps that need none of them. */
 #ifdef __GNUC__
 #define CVM_HOT __attribute__((always_inline)) __inline__
+#define CVM_APART __attribute__((noinline))
 #else
 #define CVM_HOT
+#define CVM_APART
 #endif
 
 /* Refinements of Plan.kind used only with this exact hint table. */

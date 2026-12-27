@@ -44,15 +44,12 @@ typedef struct {
 
 /* Fingerprints count the uses of bases without a table. A collision can
  * only build a table early. Four ways per set bound the work of any
- * sequence of inputs. */
-#define SETS 1024
+ * sequence of inputs. Each signature brings new points, so a worker can
+ * come to write to every set: 16 KiB. */
+#define SETS 256
 #define WAYS 4
 #define USES 3
 typedef struct { Word tag; unsigned uses; } Seen;
-
-/* Steps of a table that share an inversion. All 252 at once would save two
- * inversions and make every worker with a table write to 21 KiB more. */
-#define PORTION 84
 
 struct CvmBases {
     Word form;
@@ -61,8 +58,8 @@ struct CvmBases {
     size_t count, hand, hits, built;
     unsigned char next[SETS];           /* 0: seen[n] is not yet written */
     Seen seen[SETS][WAYS];
-    Jacobian walk[PORTION];
-    Fe prefix[PORTION];
+    Jacobian walk[STEPS];
+    Fe prefix[STEPS];
 };
 
 static const Felt gx = {{
@@ -114,21 +111,16 @@ static int normalize(Affine *out, const Jacobian *p, Fe *prefix, int n)
     return 1;
 }
 
-/* The first STEPS doubles of q. Both work arrays hold a PORTION. */
 static int powers(Affine out[STEPS], const Affine *q, Jacobian *walk, Fe *prefix)
 {
-    Jacobian p;
-    int i, n;
+    int i;
 
-    jacobian(&p, q);
-    for (i = n = 0; i < STEPS; ++i) {
-        walk[n++] = p;
-        jacobian_twice(&p, NULL);
-        if (n < PORTION && i+1 < STEPS) continue;
-        if (!normalize(out+i+1-n, walk, prefix, n)) return 0;
-        n = 0;
+    jacobian(walk, q);
+    for (i = 1; i < STEPS; ++i) {
+        walk[i] = walk[i-1];
+        jacobian_twice(walk+i, NULL);
     }
-    return 1;
+    return normalize(out, walk, prefix, STEPS);
 }
 
 static int log2_slot(const Fe *a)
@@ -304,7 +296,7 @@ static int earned(CvmBases *b, const Felt q[2])
 
     tag = q[0].limb[0] ^ (q[0].limb[1] << 1) ^ (q[1].limb[0] * 0x9e3779b97f4a7c15UL);
     tag *= 0x9e3779b97f4a7c15UL;
-    n = (int)(tag >> 54);
+    n = (int)(tag >> 56);
     set = b->seen[n];
     if (!b->next[n]) {
         memset(set, 0, sizeof b->seen[n]);
