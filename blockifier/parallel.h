@@ -27,6 +27,8 @@ BfStatus bf_run_parallel_with_reverts(const CvmEngine *engine, const BfHost *hos
 /* Optional warm execution. One session belongs to one engine and one
  * caller at a time. Reuse VM scratch across candidates, never state or
  * admission results. Keep the engine alive until the session is destroyed.
+ * Background threads start on demand and join at session destruction.
+ * Every call waits for its last callback and all speculative work.
  * Use the same callback and discard rules as bf_run_parallel_with_reverts. */
 typedef struct BfSession BfSession;
 BfSession *bf_session_create(const CvmEngine *engine);

@@ -14,7 +14,7 @@ CPPFLAGS += -pthread -I$(PUBLIC) -I. $(CRYPTO_CFLAGS)
 SRC = candidate call execute fee state tx permute crypto bouncer revert_text parallel
 OBJ = $(SRC:%=build/%.o)
 HDR = $(wildcard *.h)
-TESTS = $(addprefix build/test-,state tx fee crypto bouncer execute invalid calls parallel legacy)
+TESTS = $(addprefix build/test-,state tx fee crypto bouncer execute invalid calls parallel threads legacy)
 LIBS = build/libblockifier.a build/cvm/lib/libcvm.a $(CRYPTO_LIBS)
 # For the scripts that compile a driver.
 TOOLS = CC="$(CC)" CFLAGS="$(CFLAGS)" CRYPTO_CFLAGS="$(CRYPTO_CFLAGS)" CRYPTO_LIBS="$(CRYPTO_LIBS)"
@@ -45,6 +45,8 @@ build/%.class: fixtures/%.casm.json.gz casm.py build/libblockifier.so
 	$(PYTHON) casm.py $< > $@.tmp && mv $@.tmp $@
 build/test-calls build/test-parallel: build/test-%: test_%.c read_class.c read_class.h build/play.class build/account.class build/libblockifier.a
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARN) $< read_class.c $(LIBS) -o $@
+build/test-threads: test_threads.c parallel.c test_parallel.c read_class.c read_class.h build/play.class build/account.class build/libblockifier.a
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARN) -DBF_TEST_THREADS test_threads.c test_parallel.c read_class.c $(LIBS) -o $@
 build/legacy_cases.h: legacy/compile.py legacy/hints.json legacy/constants.json $(wildcard legacy/fixtures/*.json) | build/cvm/.installed
 	$(PYTHON) legacy/compile.py > $@.tmp && mv $@.tmp $@
 build/test-legacy: legacy/test_legacy.c build/legacy_cases.h build/libblockifier.a

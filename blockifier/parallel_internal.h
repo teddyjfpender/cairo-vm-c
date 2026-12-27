@@ -7,6 +7,7 @@ typedef struct {
     BfParallelStats *stats;
     BfRevertSink revert;
     BfScratch *scratch;
+    BfSession *session;
 } BfRunOptions;
 
 BfStatus bf_serial(void *ctx, const CvmEngine *engine, const BfHost *host,

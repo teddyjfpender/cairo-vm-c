@@ -8,13 +8,28 @@
 
 #include <stdlib.h>
 
+typedef struct Worker Worker;
+
+/* A background thread belongs to a session, never to its current block.
+ * A non-NULL job borrows the stack-allocated Worker through completion.
+ * The owner is the only producer. Both parties use lock to hand off
+ * the job and to signal that all access to a block has ended. */
+typedef struct {
+    pthread_mutex_t lock;
+    pthread_cond_t changed;
+    pthread_t thread;
+    Worker *job;
+    int closing;
+} Helper;
+
 struct BfSession {
     const CvmEngine *engine;
     BfScratch scratch[BF_MAX_WORKERS];
+    Helper helpers[BF_MAX_WORKERS-1];
+    size_t started;
     int busy;
 };
 
-typedef struct Worker Worker;
 typedef struct {
     const BfHost *host;
     BfRevertSink revert;
@@ -145,6 +160,73 @@ static void *run(void *ctx)
     return NULL;
 }
 
+static void *serve(void *ctx)
+{
+    Helper *h = ctx;
+    Worker *job;
+    pthread_mutex_lock(&h->lock);
+    for (;;) {
+        while (!h->job && !h->closing) pthread_cond_wait(&h->changed,&h->lock);
+        if (h->closing) break;
+        job = h->job;
+        pthread_mutex_unlock(&h->lock);
+        run(job);
+        pthread_mutex_lock(&h->lock);
+        h->job = NULL;
+        pthread_cond_signal(&h->changed);
+    }
+    pthread_mutex_unlock(&h->lock);
+    return NULL;
+}
+
+/* Grow before starting transactions or publishing any receipt. On failure
+ * the successfully started prefix is idle and remains reusable. */
+static int reserve_helpers(BfSession *s, size_t count)
+{
+    Helper *h;
+    while (s->started < count) {
+        h = s->helpers+s->started;
+        if (pthread_mutex_init(&h->lock,NULL)) return 0;
+        if (pthread_cond_init(&h->changed,NULL)) {
+            pthread_mutex_destroy(&h->lock);
+            return 0;
+        }
+        if (pthread_create(&h->thread,NULL,serve,h)) {
+            pthread_cond_destroy(&h->changed);
+            pthread_mutex_destroy(&h->lock);
+            return 0;
+        }
+        ++s->started;
+    }
+    return 1;
+}
+
+static void assign(Helper *h, Worker *w)
+{
+    pthread_mutex_lock(&h->lock);
+    h->job = w;
+    pthread_cond_signal(&h->changed);
+    pthread_mutex_unlock(&h->lock);
+}
+
+static void wait_idle(Helper *h)
+{
+    pthread_mutex_lock(&h->lock);
+    while (h->job) pthread_cond_wait(&h->changed,&h->lock);
+    pthread_mutex_unlock(&h->lock);
+}
+
+static void retire(Helper *h)
+{
+    pthread_mutex_lock(&h->lock);
+    h->closing = 1;
+    pthread_cond_signal(&h->changed);
+    pthread_mutex_unlock(&h->lock);
+    pthread_join(h->thread,NULL);
+    pthread_cond_destroy(&h->changed);
+    pthread_mutex_destroy(&h->lock);
+}
+
 /* The retry threshold was crossed. All other workers have joined. Reuse
  * the caller's warmed executor on the ordinary serial state, keeping the
  * same bouncer, outer savepoints and absolute receipt indices. */
@@ -175,6 +257,7 @@ static BfStatus parallel(void *ctx, const CvmEngine *engine, const BfHost *host,
 {
     BfRunOptions *options = ctx;
     BfParallelStats *stats = options->stats;
+    BfSession *s = options->session;
     Pool pool;
     Worker slots[BF_MAX_WORKERS];
     size_t i, initialized = 0, started = 1;
@@ -202,12 +285,14 @@ static BfStatus parallel(void *ctx, const CvmEngine *engine, const BfHost *host,
         if (!options->scratch) w->exec->grow = engine;
         w->exec->turn = w;
     }
+    if (s && !reserve_helpers(s,pool.width-1)) goto done;
     if (!bf_state_begin(state) || !bf_bouncer_begin(limits->bouncer)) goto done;
     /* The caller owns index zero. No receipt can escape a partial startup. */
     pool.status = BF_INCLUDED;
     for (; started < pool.width; ++started) {
         Worker *w = slots+started;
-        if (pthread_create(&w->thread,NULL,run,w)) {
+        if (s) assign(s->helpers+started-1,w);
+        else if (pthread_create(&w->thread,NULL,run,w)) {
             pthread_mutex_lock(&pool.lock);
             stop(&pool,BF_LOCAL);
             pthread_mutex_unlock(&pool.lock);
@@ -216,7 +301,10 @@ static BfStatus parallel(void *ctx, const CvmEngine *engine, const BfHost *host,
     }
     run(slots);
 join:
-    for (i = 1; i < started; ++i) pthread_join(slots[i].thread,NULL);
+    for (i = 1; i < started; ++i) {
+        if (s) wait_idle(s->helpers+i-1);
+        else pthread_join(slots[i].thread,NULL);
+    }
     if (pool.status == BF_INCLUDED && pool.next < count) finish_serial(&pool);
     if (pool.status == BF_INCLUDED) {
         bf_state_commit(state);
@@ -253,7 +341,7 @@ static BfStatus dispatch(const CvmEngine *engine, const BfHost *host,
                          const BfBouncerConfig *config,
                          const BfInput *inputs, size_t count, size_t workers,
                          BfParallelStats *stats, BfRevertSink revert, BfSummary *out,
-                         BfScratch *scratch)
+                         BfSession *session)
 {
     BfRunOptions options;
     BfParallelStats local;
@@ -274,7 +362,8 @@ static BfStatus dispatch(const CvmEngine *engine, const BfHost *host,
     stats->workers = workers ? workers : 1;
     options.stats = stats;
     options.revert = revert;
-    options.scratch = scratch;
+    options.scratch = session ? session->scratch : NULL;
+    options.session = session;
     return bf_run_block(engine,host,block,old_hash,config,inputs,count,out,
                         workers <= 1 ? bf_serial : parallel,&options);
 }
@@ -301,6 +390,7 @@ void bf_session_destroy(BfSession *s)
 {
     size_t i;
     if (!s) return;
+    for (i = 0; i < s->started; ++i) retire(s->helpers+i);
     for (i = 0; i < BF_MAX_WORKERS; ++i) bf_destroy(s->scratch[i].idle);
     free(s);
 }
@@ -315,7 +405,7 @@ BfStatus bf_session_run(BfSession *s, const BfHost *host,
     if (!s || s->busy) return BF_INVALID;
     s->busy = 1;
     status = dispatch(s->engine,host,block,old_hash,config,inputs,count,workers,
-                      stats,revert,out,s->scratch);
+                      stats,revert,out,s);
     s->busy = 0;
     return status;
 }

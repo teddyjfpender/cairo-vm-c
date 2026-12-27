@@ -492,12 +492,50 @@ static void bench(World *w, int mode, const char *name)
            elapsed[1][ROUNDS/2]/1e6,(double)elapsed[0][ROUNDS/2]/elapsed[1][ROUNDS/2]);
 }
 
+#ifdef BF_TEST_THREADS
+void fail_start(int n);
+int thread_starts(void);
+int thread_joins(void);
+
+static void partial_start(World *w)
+{
+    BfInput inputs[8];
+    Args args[8];
+    Trace t;
+    BfSummary out;
+    int n;
+    prepare(w,inputs,args,8,INDEPENDENT);
+    for (n = 1; n <= 3; ++n) {
+        memset(&t,0,sizeof t);
+        w->session = bf_session_create(w->engine);
+        CHECK(w->session);
+        fail_start(n);
+        CHECK(run(w,inputs,8,4,&t,NULL,&out) == BF_LOCAL);
+        CHECK(!out.index && !t.receipts && !t.exports && !t.len);
+        CHECK(thread_starts() == n && !thread_joins());
+        compare(w,inputs,8,4,BF_INCLUDED,8);
+        compare(w,inputs,8,1,BF_INCLUDED,8);
+        compare(w,inputs,8,2,BF_INCLUDED,8);
+        compare(w,inputs,8,4,BF_INCLUDED,8);
+        CHECK(thread_starts() == 4 && !thread_joins());
+        bf_session_destroy(w->session);
+        CHECK(thread_joins() == 3);
+        w->session = NULL;
+    }
+    fail_start(0);
+    puts("Session helpers survived every partial start and joined exactly once");
+}
+#endif
+
 int main(int argc, char **argv)
 {
     World w;
     isolated();
     schedules();
     setup(&w);
+#ifdef BF_TEST_THREADS
+    partial_start(&w);
+#endif
     candidates(&w);
     CHECK(!bf_session_create(NULL));
     w.session = bf_session_create(w.engine);

@@ -80,5 +80,6 @@ BfStatus bf_run_candidate_with_reverts(const CvmEngine *engine, const BfHost *ho
     options.stats = NULL;
     options.revert = revert;
     options.scratch = NULL;
+    options.session = NULL;
     return bf_run_block(engine,host,block,old_hash,config,inputs,count,out,bf_serial,&options);
 }

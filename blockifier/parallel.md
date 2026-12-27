@@ -24,6 +24,14 @@ once per candidate. Destroy it before its engine. The Rust equivalent is
 and cannot execute concurrent candidates. It retains one VM workspace per
 worker index reached, including the largest call depths, scratch buffers
 and fixed pure hash caches. Budget memory using the peak worker count.
+The caller runs slot zero. A session starts the other threads on demand
+and joins them at destruction. Each helper accepts exactly one borrowed
+block job at a time. It clears that job under its own mutex after the
+last read, execution and callback. The caller waits for every active
+slot to clear before committing or rolling back the block and returning.
+A smaller block leaves surplus threads sleeping. The one-shot API still
+joins all its threads on return.
+
 Each slot reuses its receipt arenas, selectors and fixed-size hash tables.
 An idle slot holds no active receipt, callback, admission or transaction
 counters. The overlay and bouncer are fresh for every block, including the
