@@ -46,6 +46,7 @@ There are two builds, and the Rust side gets the matching flags:
 
 1. **The same result first.** Both VMs must report the same steps, syscalls,
    gas, return value, storage writes and events. Otherwise nothing is timed.
+   One call of each kind of the mix below is compared as well, without timing.
 2. **The same core, taking turns.** The report gives the median of 24 pairs and
    its 95% bootstrap interval. The side that goes first changes every time.
    Every sample is a new process, because the place of a process in memory
@@ -85,6 +86,18 @@ call to call. That is hard on C: it computes the 100 Pedersen hashes twice, in
 the run and in the check at its end, where a normal worker finds them the
 second time.
 
+## Where the time goes in real blocks
+
+```sh
+make mix            # needs Valgrind
+```
+
+The five calls above are extremes. `make mix` runs calls of the same contract whose
+instructions are spread over the parts of the VM as in 100 mainnet blocks, and prints how
+far each part is from [the profile of those blocks](crypto/round3/data/ic-release.json).
+Nothing of the blocks themselves is in it. [bench/public/mix.py](public/mix.py) says which calls
+and how many. The mix is the score for [speed research](../research/README.md).
+
 ## The speed check on pull requests
 
 `make check-speed` counts the instructions of the five calls with Valgrind and
@@ -93,6 +106,9 @@ sixth row is the first call with `CVM_COUNT_HOLES`, which steps-metered classes
 always pay for. Five more rows are the small programs of
 [loops.c](public/loops.c): the main loop, one hint that the loop runs itself,
 and the general handler of all others with a system call and with a dictionary.
+[rows.c](public/rows.c) adds two kinds of instructions that a loop can run in groups.
+Its rows with `traced` and `proof` are the same work while the VM records the
+registers before each step. `proof` has no table of hints, as in `cvm_proof_run`.
 Counts stay the same on a busy machine, times do not. When a change is worth
 the cost, say why in the commit and store the new counts with
 `make check-speed UPDATE=1`. They depend on the compiler: with another one the check lets 2%

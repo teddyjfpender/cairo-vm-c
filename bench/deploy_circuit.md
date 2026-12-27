@@ -45,6 +45,12 @@ Use Linux with x86-64-v3 and ADX, GCC, Python 3, Make, Git and tar.
 Choose an allowed logical CPU. The default pair counts reproduce the
 sampling plan. For a short check add `--pairs 1`.
 
+The commits are on the branch of pull request 20 and not on `main`. Get them first:
+
+```sh
+git fetch https://github.com/teddyjfpender/cairo-vm-c refs/pull/20/head
+```
+
 ```sh
 mkdir -p build
 python3 -IB bench/deploy_circuit_pairs.py --cpu 6 > build/deploy_circuit.json
@@ -53,9 +59,7 @@ python3 -IB bench/deploy_circuit_pairs.py --cpu 6 > build/deploy_circuit.json
 The [script](deploy_circuit_pairs.py) extracts the sources of `8ba38cf`
 into a temporary directory and builds both base drivers. It applies just
 the library diff of `4e0b935` for Deploy, then adds `d544c05`, `36cb70f`
-and `bb6bab2` for EvalCircuit. These commits must be available locally.
-This reconstructs the measured sources independently of unrelated
-changes on the PR. The circuit measurements predate the subsequent
+and `bb6bab2` for EvalCircuit. This reconstructs the measured sources without any other change. The circuit measurements predate the subsequent
 single-subtraction optimization for canonical sums. All builds use
 `-O3 -DCVM_USE_INT128 -march=x86-64-v3 -madx` and the baseline Makefile's
 C89 warnings. The script reports medians in nanoseconds on standard

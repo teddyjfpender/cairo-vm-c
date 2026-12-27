@@ -48,6 +48,7 @@ void cvm_class_destroy(CvmClass *c)
     cvm_program_free(c->program);
     free(c->legacy);
     free(c->entries);
+    free(c->messages);
     free(c);
 }
 
@@ -444,7 +445,8 @@ static const char *const reasons[] = {
         "library, or use your other VM.",
     "The library cannot serve a hint or builtin of this class. Use your other VM.",
     "The contract needs a random point. Fill request.seed with fresh random bytes.",
-    "The program did not return or count gas the way compiled contracts do. Use your other VM.",
+    "The program did not return, count gas or keep to its own memory the way compiled "
+        "contracts do. Use your other VM.",
     "The class needs a builtin price that rules.builtins does not have. Take the rules of "
         "a newer protocol version, or use your other VM.",
     "The contract asks about its block. Fill request.block and its number, or use your "

@@ -1,0 +1,25 @@
+# The first stage of the judge for a pull request with the label autoresearch, run by
+# the workflow of the target branch. A pull request can change judge.yml, but not this.
+# Nothing from the pull request is run here, its files are only read as data.
+name: judge files
+on:
+  pull_request_target:
+    types: [opened, synchronize, reopened, labeled]
+permissions:
+  contents: read
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+jobs:
+  files:
+    if: contains(github.event.pull_request.labels.*.name, 'autoresearch')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 1, persist-credentials: false }
+      - env:
+          NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          git fetch --depth=2 origin "refs/pull/$NUMBER/merge"
+          python3 -B research/judge.py --base FETCH_HEAD^1 --head FETCH_HEAD --only files

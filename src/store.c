@@ -1,4 +1,4 @@
-#if defined(__linux__) && !defined(CVM_NO_MMAP)
+#if defined(__linux__) && defined(CVM_USE_MMAP)
 #ifndef _DEFAULT_SOURCE
 #define _DEFAULT_SOURCE 1
 #endif
@@ -248,7 +248,10 @@ static CvmError check(const Cvm *v, CvmAddr a, const CvmValue *x, Segment **fres
     if (x->kind != CVM_PTR && (x->kind != CVM_FELT ||
         ((x->as.f.limb[3] >> 59) && !felt_valid(&x->as.f))))
         return CVM_OPERAND;
-    if (s->builtin) TRY(cvm_validate_value(s->builtin,x));
+    if (s->builtin) {
+        TRY(cvm_validate_value(s->builtin,x));
+        if (v->sign_at_write && !prev->kind) TRY(cvm_signed(v,a,x));
+    }
     /* Check a repeated felt directly, avoiding an out-of-line equality
      * call on the public write path. Keep pointer handling separate. */
     if (prev->kind == CVM_FELT)
@@ -345,6 +348,9 @@ static void reset(Cvm *v, size_t first_plain, size_t plain_cells)
     cvm_dict_clear(v);
     v->point_index = 0;
     v->blakes = 0;
+    v->sign_at_write = v->hint_failed = 0;
+    v->pairs_signed = NULL;
+    v->signed_count = 0;
     v->pairs->valid = 0;
     v->pairs->prefix.valid = 0;
     for (i = 0; i < CVM_RESULTS; ++i) v->results[i].kind = CVM_NONE;

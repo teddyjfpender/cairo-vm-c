@@ -18,13 +18,11 @@ typedef struct {
     CvmWord generation;
 } Part;
 
-typedef struct {
-    CvmWord generation;
-    Felt input[3], output[3];
-} Permutation;
+typedef struct { Felt input[3], output[3]; } Permutation;
 
 struct CvmCache {
-    Permutation *permutations;
+    Permutation *permutations;  /* unwritten where no tag is current */
+    CvmWord *perm_tags;         /* generation of each */
     size_t perm_mask;
     Part *parts;
     CvmWord generation;
@@ -43,9 +41,10 @@ CvmCache *cvm_cache_new(size_t n)
     cache->generation = 1;
     cache->mask = n-1;
     cache->entries = calloc(n,sizeof(Entry));
-    cache->perm_mask = n < 256 ? n-1 : 255;
-    cache->permutations = calloc(cache->perm_mask+1,sizeof(Permutation));
-    if (!cache->entries || !cache->permutations) {
+    cache->perm_mask = n < 128 ? n-1 : 127;
+    cache->perm_tags = calloc(cache->perm_mask+1,sizeof(CvmWord));
+    cache->permutations = malloc((cache->perm_mask+1)*sizeof(Permutation));
+    if (!cache->entries || !cache->perm_tags || !cache->permutations) {
         cvm_cache_free(cache);
         return NULL;
     }
@@ -57,6 +56,7 @@ void cvm_cache_free(CvmCache *cache)
     if (cache) {
         free(cache->entries);
         free(cache->permutations);
+        free(cache->perm_tags);
         free(cache->parts);
     }
     free(cache);
@@ -68,7 +68,7 @@ void cvm_cache_clear(CvmCache *cache)
      * an empty slot. A wraparound clears any old generation tags. */
     if (!++cache->generation) {
         memset(cache->entries,0,(cache->mask+1)*sizeof(Entry));
-        memset(cache->permutations,0,(cache->perm_mask+1)*sizeof(Permutation));
+        memset(cache->perm_tags,0,(cache->perm_mask+1)*sizeof(CvmWord));
         if (cache->parts)
             memset(cache->parts,0,2*(cache->part_mask+1)*sizeof(Part));
         cache->generation = 1;
@@ -194,18 +194,23 @@ int cvm_hash_pair(const Cvm *v, Felt *out, const Felt in[2])
 int cvm_cached_poseidon(CvmCache *cache, Felt out[3], const Felt in[3])
 {
     Permutation *p;
+    Felt fresh[3];
     CvmWord k;
+    size_t i;
     k = in[0].limb[0] ^ in[1].limb[0]*257UL ^ in[2].limb[0];
     k ^= in[0].limb[3] ^ in[1].limb[3] ^ in[2].limb[3];
     k *= 0x9e3779b97f4a7c15UL;
-    p = cache->permutations+((k ^ (k >> 32)) & cache->perm_mask);
-    if (p->generation == cache->generation && !memcmp(in,p->input,sizeof p->input)) {
+    i = (k ^ (k >> 32)) & cache->perm_mask;
+    p = cache->permutations+i;
+    if (cache->perm_tags[i] == cache->generation && !memcmp(in,p->input,sizeof p->input)) {
         memcpy(out,p->output,sizeof p->output);
         return 1;
     }
-    if (!cvm_poseidon(p->output,in)) return 0;
+    /* A refused input leaves the place as it was. */
+    if (!cvm_poseidon(fresh,in)) return 0;
     memcpy(p->input,in,sizeof p->input);
-    memcpy(out,p->output,sizeof p->output);
-    p->generation = cache->generation;
+    memcpy(p->output,fresh,sizeof p->output);
+    memcpy(out,fresh,sizeof fresh);
+    cache->perm_tags[i] = cache->generation;
     return 1;
 }

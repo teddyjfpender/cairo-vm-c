@@ -207,6 +207,7 @@ static void prepare_legacy(Frame *f, const CvmEntry *e)
     f->host.syscall = cvm_legacy_syscall;
     f->host.context = f;
     f->system.seg = (long)n+2;
+    f->vm->sign_at_write = 1;
     start.pc.seg = 0;
     start.pc.off = e->pc;
     start.ap = start.fp = 6;
@@ -239,27 +240,40 @@ static CvmError finish_step(Frame *f, const CvmHints *h, CvmRegs *rows)
     for (k = i+1; k < end; ++k)
         if (h->hints[k].kind == CVM_SYSCALL) return cvm_stop(f->w,CVM_WHY_HINT,CVM_HINT);
     while (++i < end) TRY(cvm_hint_run(f->vm,h->hints+i,&f->host));
+    f->vm->hint_failed = 0;             /* the syscall that ended the loop */
     if (rows) *rows = f->vm->r;
     TRY(cvm_step(f->vm));
     ++f->done;
     return CVM_OK;
 }
 
-/* The limit that the machine ran into. NULL if the program wrote behind the end
- * of something that the library made, which no limit helps. */
-static const char *full_limit(const Frame *f)
+/* Something is full. Name the limit, so that the host can raise it. The rest was
+ * never the program's to extend: its own code, calldata, prices, the return
+ * address, or an answer that Starknet locks. No limit helps there. Starknet
+ * refuses such a write only when the program is done. So what else the class
+ * would have done until then is unknown. That ends a Cairo 0 call,
+ * and gives no verdict on a Cairo 1 class, which compilers never make so. */
+static CvmError too_full(Frame *f)
 {
+    const char *name;
     long seg;
     seg = *f->vm->full;
     switch (seg) {
-    case CVM_FULL_SEGMENTS: return "limits.segments";
-    case CVM_FULL_KEYS: return "limits.dict_keys";
-    case CVM_FULL_ACCESSES: return "limits.dict_accesses";
-    case CVM_FULL_GATES: return "limits.gates";
+    case CVM_FULL_NOTHING: name = NULL; break;          /* memory ran out */
+    case CVM_FULL_SEGMENTS: name = "limits.segments"; break;
+    case CVM_FULL_KEYS: name = "limits.dict_keys"; break;
+    case CVM_FULL_ACCESSES: name = "limits.dict_accesses"; break;
+    case CVM_FULL_GATES: name = "limits.gates"; break;
+    case 1: name = "limits.stack"; break;
+    default:
+        if (seg > 1 && seg < (f->image->legacy ? f->system.seg : PRICES(f)))
+            name = "limits.builtin_cells";
+        else if (seg > 1 && f->vm->segments[seg].cap == f->w->limits.cells &&
+                 !f->machine->touch.whole[seg]) name = "limits.cells";
+        else if (f->image->legacy) return cvm_stop(f->w,CVM_WHY_VM,CVM_ADDRESS);
+        else return cvm_stop(f->w,CVM_WHY_RETURN,CVM_LIMIT);
     }
-    if (seg == 1) return "limits.stack";
-    if (seg > 1 && seg < (f->image->legacy ? f->system.seg : PRICES(f))) return "limits.builtin_cells";
-    return seg > 1 && f->vm->segments[seg].cap == f->w->limits.cells ? "limits.cells" : NULL;
+    return cvm_over(f->w,name);
 }
 
 /* Inspect only the instruction that actually stopped the innermost
@@ -283,25 +297,28 @@ static void diagnostic_pair(CvmFault *fault, CvmFaultKind kind, CvmValue a, CvmV
     if (diagnostic_value(fault,0,a) && diagnostic_value(fault,1,b)) fault->kind = kind;
 }
 
+CVM_COLD
 static void instruction_fault(CvmFault *fault, const Cvm *v, CvmError err)
 {
     CvmAddr a[3];
     CvmValue x, y, dst, result;
     CvmInsn d;
     CvmError e;
-    if (v->r.pc.seg || (err != CVM_ASSERT && err != CVM_MISSING && err != CVM_OPERAND))
+    if (v->r.pc.seg || (err != CVM_ASSERT && err != CVM_MISSING && err != CVM_OPERAND &&
+                          err != CVM_INSTRUCTION))
         return;
     x = cvm_read(v,v->r.pc);
     if (x.kind != CVM_FELT || (x.as.f.limb[1] | x.as.f.limb[2] | x.as.f.limb[3]) ||
         !cvm_decode(&d,x.as.f.limb[0],0) || d.ext) return;
     e = cvm_operands_at(v,&v->r,&d,a);
     if (e) {
+        if (d.source == 1 && e == CVM_OPERAND) fault->kind = CVM_FAULT_IMMEDIATE;
         if (e != err) return;
         if (!d.source && e == CVM_MISSING) fault->kind = CVM_FAULT_DEREF;
         if (!d.source && e == CVM_OPERAND) fault->kind = CVM_FAULT_NOT_PTR;
-        if (d.source == 1 && e == CVM_OPERAND) fault->kind = CVM_FAULT_IMMEDIATE;
         return;
     }
+    if (err == CVM_INSTRUCTION) return;
     x = cvm_read(v,a[0]);
     y = cvm_read(v,a[1]);
     dst = cvm_read(v,a[2]);
@@ -384,20 +401,11 @@ static CvmError execute(Frame *f, const CvmHints *h, CvmAddr stop, int count_hol
     }
     if (err) {
         if (!f->image->legacy && cvm_price_missed(f,h)) return cvm_stop(w,CVM_WHY_PRICE,err);
-        if (err == CVM_LIMIT) {
-            /* A locked program, return or read-only OS segment cannot be
-             * enlarged by the host. Such a write is a Cairo 0 fault. */
-            if (f->image->legacy && (size_t)*f->vm->full < f->vm->count &&
-                (!*f->vm->full || f->machine->touch.whole[*f->vm->full] ||
-                 !f->vm->segments[*f->vm->full].cap))
-                return cvm_stop(w,CVM_WHY_VM,CVM_ADDRESS);
-            return cvm_over(w,full_limit(f));
-        }
-        if (w->status == CVM_RETURNED && f->sys < 0)
+        if (err == CVM_LIMIT) return too_full(f);
+        if (w->status == CVM_RETURNED && f->sys < 0 && !f->vm->hint_failed)
             *diagnose = err;
-        if (f->image->legacy && (err == CVM_HINT || err == CVM_BUILTIN))
-            return cvm_stop(w,CVM_WHY_VM,err);
-        return cvm_stop(w,err <= CVM_MATH ? CVM_WHY_VM : CVM_WHY_HINT,err);
+        /* A value that a builtin refuses is a fault of the contract. */
+        return cvm_stop(w,err <= CVM_MATH || err == CVM_BUILTIN ? CVM_WHY_VM : CVM_WHY_HINT,err);
     }
     if (SAME(f->vm->r.pc,stop)) return CVM_OK;
     if (w->spent == w->limits.steps) return cvm_over(w,"limits.steps");
@@ -435,6 +443,10 @@ static CvmError finish(Frame *f, const CvmEntry *e, CvmWord gas)
     cells = n+(legacy ? 3 : 5);
     s = f->vm->segments;
     if (!legacy && cvm_price_invented(f)) return cvm_stop(w,CVM_WHY_PRICE,CVM_HINT);
+    /* Compiled Cairo 0 code leaves its registers so. No rule says what becomes of
+     * code that does not, so there is no verdict on it. */
+    if (legacy && (!f->base || f->vm->r.fp || f->vm->r.ap != s[1].used || f->vm->r.ap < cells))
+        return cvm_stop(w,CVM_WHY_RETURN,CVM_HINT);
     if (!f->base || f->scope_count || f->vm->r.fp || f->vm->r.ap != s[1].used || f->vm->r.ap < cells ||
         s[0].used != s[0].cap || s[f->system.seg].used != f->system.off) goto unknown;
     x = s[1].data+f->vm->r.ap-cells;
@@ -447,7 +459,7 @@ static CvmError finish(Frame *f, const CvmEntry *e, CvmWord gas)
         if (x->kind != CVM_PTR || (size_t)x->as.p.seg != i+2 ||
             (e->builtins[i] == CVM_RANGE96 && !fill96(s+i+2,x->as.p.off))) goto unknown;
         err = cvm_validate(f->vm,(long)i+2,&end);
-        if (err == CVM_LIMIT) return cvm_over(w,full_limit(f));
+        if (err == CVM_LIMIT) return too_full(f);
         if (err) return cvm_stop(w,legacy ? CVM_WHY_VM : CVM_WHY_RETURN,err);
         if (!SAME(x->as.p,end)) goto unknown;
         w->counts[f->call].builtins[e->builtins[i]] =
@@ -467,12 +479,14 @@ static CvmError finish(Frame *f, const CvmEntry *e, CvmWord gas)
         a = x[3].as.p;
         b = x[4].as.p;
     }
-    if ((size_t)a.seg >= f->vm->count || a.seg != b.seg || a.off > b.off ||
-        b.off > s[a.seg].used) goto unknown;
+    /* Starknet does not look where the pointer of an empty Cairo 0 result leads. */
+    if (!(legacy && SAME(a,b)) &&
+        ((size_t)a.seg >= f->vm->count || a.seg != b.seg || a.off > b.off ||
+         b.off > s[a.seg].used)) goto unknown;
     n = b.off-a.off;
     result = cvm_words(w,n);
     if (!result) return CVM_LIMIT;
-    out = s+a.seg;
+    out = n ? s+a.seg : s;
     for (i = 0; i < n; ++i, ++a.off) {
         CvmValue v;
         v = a.seg ? out->data[a.off] : cvm_read(f->vm,a);
@@ -535,6 +549,7 @@ static int is_call(CvmValue x)
  * point. Below each frame lie the frame of its caller and the address after the
  * call instruction, which has one word or two. What compiled code does not do,
  * such as a call from outside the code, ends the list. */
+CVM_COLD
 static size_t open_functions(const Frame *f, CvmWord *out)
 {
     const Cvm *vm;
@@ -562,6 +577,21 @@ static size_t open_functions(const Frame *f, CvmWord *out)
     return n;
 }
 
+/* Does a Cairo 0 class have an error message for one of the places where c stands? */
+CVM_COLD
+static int has_message(const CvmClass *image, const CvmCall *c)
+{
+    const CvmLegacyMessage *m;
+    CvmWord pc;
+    size_t i, k;
+    for (i = 0; i < image->message_count; ++i)
+        for (m = image->messages+i, k = 0; k <= c->frame_count; ++k) {
+            pc = k ? c->frames[k-1] : c->pc;
+            if (pc >= m->start && pc < m->end) return 1;
+        }
+    return 0;
+}
+
 static CvmError run(Frame *f, const CvmClass *image, const CvmEntry *e, CvmWord gas)
 {
     CvmWorker *w;
@@ -578,6 +608,7 @@ static CvmError run(Frame *f, const CvmClass *image, const CvmEntry *e, CvmWord 
     f->vm = f->machine->vm;
     f->image = image;
     TRY(bind(f,image,e));
+    *f->vm->full = CVM_FULL_NOTHING;
     f->vm->draw = draw;
     f->vm->draw_context = w;
     f->first_point = w->point_count;
@@ -618,7 +649,10 @@ static CvmError run(Frame *f, const CvmClass *image, const CvmEntry *e, CvmWord 
         c->pc = f->vm->r.pc.off;
         c->frames = f->machine->frames;
         c->frame_count = open_functions(f,f->machine->frames);
+        c->message = has_message(image,c);
     }
+    /* cvm_clear leaves segment zero as it is, so make it wide again here. */
+    f->vm->segments[0].cap = image->program->count+1;
     cvm_clear(f->vm,e->count+2,w->limits.cells);
     w->point_count = f->first_point;
     return err ? err : late;
@@ -660,6 +694,12 @@ CvmError cvm_invoke(CvmWorker *w, const Frame *parent, const Target *t, size_t *
             found = *t;
             found.selector = constructor;
             return cvm_refuse(w,&found,CVM_WHY_DEPTH);
+        }
+        /* Compilers give it this name. Starknet runs no other. */
+        if (e && code->image->legacy && !cvm_same(&e->selector,&constructor)) {
+            found = *t;
+            found.selector = e->selector;
+            return cvm_refuse(w,&found,CVM_WHY_VM);
         }
     }
     if (w->call_count == w->limits.calls) return cvm_over(w,"limits.calls");
@@ -827,6 +867,7 @@ CvmStatus cvm_worker_call(CvmWorker *w, const CvmRequest *r, CvmReceipt *out)
     memset(&w->failure,0,sizeof w->failure);
     w->failure.call = CVM_NO_CALL;
     memset(&w->fault,0,sizeof w->fault);
+    w->fault.segment[0] = w->fault.segment[1] = -1;
     w->gas_left = r->gas;
     w->spent = w->spent_by_steps = w->drawn = 0;
     w->point_count = 0;

@@ -57,6 +57,7 @@ static const char *lower(const CvmLegacyHint *h, CvmHint *row)
     return cvm_hint_refused(row);
 }
 
+CVM_COLD
 static CvmError check(const Felt *code, size_t words, const CvmLegacyHint *hints,
                       size_t n, const CvmEntry *entries, size_t count,
                       CvmHint *rows, CvmClassError *wrong)
@@ -99,9 +100,11 @@ static CvmError check(const Felt *code, size_t words, const CvmLegacyHint *hints
     return CVM_OK;
 }
 
+CVM_COLD
 CvmError cvm_legacy_compile(const CvmEngine *engine, const Felt *code, size_t words,
                             const CvmLegacyHint *hints, size_t n,
                             const CvmEntry *entries, size_t count,
+                            const CvmLegacyMessage *messages, size_t message_count,
                             CvmClass **out, CvmClassError *wrong)
 {
     CvmClassError unused;
@@ -114,11 +117,13 @@ CvmError cvm_legacy_compile(const CvmEngine *engine, const Felt *code, size_t wo
     wrong->reason = "missing required argument";
     if (!out) return CVM_OPERAND;
     *out = NULL;
-    if (!engine || (words && !code) || (n && !hints) || (count && !entries))
+    if (!engine || (words && !code) || (n && !hints) || (count && !entries) ||
+        (message_count && !messages))
         return CVM_OPERAND;
     wrong->reason = "class too large or out of memory";
     if (words > 0x7ffffffeUL || count > (size_t)-1/sizeof *entries ||
-        n > (size_t)-1/sizeof *rows) return CVM_LIMIT;
+        n > (size_t)-1/sizeof *rows || message_count > (size_t)-1/sizeof *messages)
+        return CVM_LIMIT;
     rows = n ? calloc(n,sizeof *rows) : NULL;
     if (n && !rows) return CVM_LIMIT;
     err = check(code,words,hints,n,entries,count,rows,wrong);
@@ -130,17 +135,20 @@ CvmError cvm_legacy_compile(const CvmEngine *engine, const Felt *code, size_t wo
     c->engine = engine;
     c->count = count;
     c->entries = count ? malloc(count*sizeof *entries) : NULL;
+    c->message_count = message_count;
+    c->messages = message_count ? malloc(message_count*sizeof *messages) : NULL;
     c->legacy = malloc((n ? n : 1)*sizeof *c->legacy);
     /* The empty class can be deployed but has no executable entry. */
     c->program = words ? cvm_program(code,words) : NULL;
     if (c->program) c->hints = cvm_plan_hints(c->program,rows,n);
     free(rows);
-    if ((count && !c->entries) || !c->legacy || (words && !c->hints)) {
+    if ((count && !c->entries) || (message_count && !c->messages) || !c->legacy || (words && !c->hints)) {
         cvm_class_destroy(c);
         return CVM_LIMIT;
     }
     for (i = 0; i < n; ++i) c->legacy[i] = hints[i].kind;
     if (count) memcpy(c->entries,entries,count*sizeof *entries);
+    if (message_count) memcpy(c->messages,messages,message_count*sizeof *messages);
     wrong->reason = NULL;
     *out = c;
     return CVM_OK;
@@ -205,8 +213,10 @@ static void *grow(Frame *f, void *data, size_t *cap, size_t width, size_t need)
         (void)cvm_over(w,"limits.bytes");
         return NULL;
     }
-    p = realloc(data,n*width);
+    p = malloc(n*width);
     if (!p) { (void)cvm_over(w,NULL); return NULL; }
+    if (*cap) memcpy(p,data,*cap*width);
+    free(data);
     w->bytes += extra;
     *cap = n;
     return p;
@@ -236,7 +246,8 @@ static CvmError signature(Frame *f, CvmAddr at, CvmAddr r, CvmAddr s)
     CvmValue x;
     Machine *m;
     Segment *seg;
-    CvmSignature *p;
+    SignedPair *p;
+    Felt sr, ss;
     size_t n;
     x = cvm_read(f->vm,at);
     if (x.kind != CVM_PTR || (size_t)x.as.p.seg >= f->vm->count ||
@@ -251,14 +262,21 @@ static CvmError signature(Frame *f, CvmAddr at, CvmAddr r, CvmAddr s)
         if (!p) return CVM_LIMIT;
         m->signatures = p;
     }
-    seg->signatures = m->signatures;
-    if (n >= seg->signature_count) {
-        memset(m->signatures+seg->signature_count,0,(n+1-seg->signature_count)*sizeof *m->signatures);
-        seg->signature_count = n+1;
+    f->vm->pairs_signed = m->signatures;
+    if (n >= f->vm->signed_count) {
+        memset(m->signatures+f->vm->signed_count,0,
+               (n+1-f->vm->signed_count)*sizeof *m->signatures);
+        f->vm->signed_count = n+1;
     }
     p = m->signatures+n;
-    TRY(integer(f->vm,r,&p->r));
-    return integer(f->vm,s,&p->s);
+    TRY(integer(f->vm,r,&sr));
+    TRY(integer(f->vm,s,&ss));
+    /* The first signature for a pair stays, whatever later hints say. */
+    if (p->given) return CVM_OK;
+    p->signature.r = sr;
+    p->signature.s = ss;
+    p->given = 1;
+    return CVM_OK;
 }
 
 static int u128(const Felt *a) { return !(a->limb[2] | a->limb[3]); }
@@ -639,6 +657,10 @@ CvmError cvm_legacy_hint(Cvm *v, const CvmHint *h, CvmHost *host)
     default: break;
     }
     TRY(integer(v,a,&x));
+    /* These know the bound of a range check from the builtin. */
+    if ((kind == CVM_LEGACY_NN || kind == CVM_LEGACY_IS_NN || kind == CVM_LEGACY_IS_NN_OUT ||
+         kind == CVM_LEGACY_DIVREM || kind == CVM_LEGACY_POSITIVE) && !has_range_check(f))
+        return CVM_BUILTIN;
     switch (kind) {
     case CVM_LEGACY_MEMCPY: return enter(f,&x);
     case CVM_LEGACY_IS_ZERO: return cvm_zero(&x) ? CVM_OK : CVM_ASSERT;
@@ -684,7 +706,6 @@ CvmError cvm_legacy_hint(Cvm *v, const CvmHint *h, CvmHost *host)
         return put(v,b,&y);
     case CVM_LEGACY_POW_BIT: return bit(v,b,(int)(x.limb[0]&1));
     case CVM_LEGACY_POSITIVE:
-        if (!has_range_check(f)) return CVM_BUILTIN;
         if (u128(&x)) return bit(v,b,!cvm_zero(&x));
         felt_neg(&y,&x);
         return u128(&y) ? bit(v,b,0) : CVM_ASSERT;

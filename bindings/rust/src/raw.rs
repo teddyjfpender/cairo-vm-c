@@ -125,6 +125,10 @@ structs! {
         kind: CvmLegacyKind,
         refs: [CvmExpr; 4],
     }
+    pub struct CvmLegacyMessage {
+        start: usize,
+        end: usize,
+    }
     pub struct CvmHint {
         pc: usize,
         kind: CvmHintKind,
@@ -408,6 +412,7 @@ structs! {
         pc: u64,
         frames: *const u64,
         frame_count: usize,
+        message: c_int,
         result: *const Felt,
         result_count: usize,
         own: CvmResources,
@@ -502,6 +507,7 @@ structs! {
 may_be_zero! {
     // Plain values, and hints.
     Felt, CvmAddr, CvmRegs, CvmU256, CvmSecpPoint, CvmRef, CvmExpr, CvmHint, CvmLegacyHint,
+    CvmLegacyMessage,
     // Zero is the default or "none" for every field.
     CvmLimits, CvmCallbacks,
     // Filled by the library.
@@ -514,7 +520,7 @@ must_be_filled! {
 }
 
 constants! {
-    CVM_ABI_VERSION: u64 = 0x20000,
+    CVM_ABI_VERSION: u64 = 0x30000,
     CVM_ENTRY_BUILTINS: usize = 12,
     CVM_ENGINE_TABLES: u64 = 1,
     CVM_NO_PRICE: u64 = u64::MAX,
@@ -785,6 +791,8 @@ unsafe extern "C" {
         hint_count: usize,
         entries: *const CvmEntry,
         count: usize,
+        messages: *const CvmLegacyMessage,
+        message_count: usize,
         out: *mut *mut CvmClass,
         wrong: *mut CvmClassError,
     ) -> CvmError;

@@ -46,6 +46,15 @@ jobs:
         with:
           fetch-depth: 0
       - run: make check-readme
+  # Every row, cell, segment size and public cell of whole runs, against cairo-vm.
+  proof-rust:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - run: rustup toolchain install 1.97.1 --profile minimal && rustup default 1.97.1
+      - run: make -j4 all
+      - run: make check-proof-rust
   # What the crate promises about threads and memory, and on which compiler.
   rust:
     runs-on: ubuntu-24.04
@@ -127,7 +136,7 @@ jobs:
       - name: The code for AVX-512, if this runner has it
         run: |
           if grep -q avx512vl /proc/cpuinfo; then
-            make -j4 CC=${{ matrix.cc }} check CFLAGS="-O3 -march=native -DCVM_USE_INT128 -DCVM_USE_SIMD"
+            make -j4 CC=${{ matrix.cc }} check CFLAGS="-O3 -march=x86-64-v4 -madx -DCVM_USE_INT128 -DCVM_USE_SIMD"
           else
             echo "::notice::No AVX-512 on this runner, so its code for Keccak, SHA-3, BLAKE3 and BLAKE2s did not run"
           fi

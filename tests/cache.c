@@ -1,6 +1,8 @@
 #include <assert.h>
+#include <stdlib.h>
 #include <string.h>
 #include "ec.h"
+#include "internal.h"
 #include "poseidon.h"
 #include "curve_constants.h"
 
@@ -87,6 +89,60 @@ static void permutations(CvmProgram *program)
     cvm_cache_stats(cache,&hits,&misses);
     assert(!hits && !misses);
     cvm_free(v);
+    cvm_cache_free(cache);
+}
+
+/* Two calls with every pair of 64 inputs, with two places, and perhaps cleared in between.
+ * The numbers differ in one word, or are outside the field, where the hash refuses. */
+static void remembered(void)
+{
+    static Felt in[64][3], want[64][3];
+    Felt number[4], out[3];
+    CvmCache *cache;
+    int valid[64], pair, k, i, j;
+    memset(number,0,sizeof number);
+    number[1].limb[0] = 1;
+    number[2].limb[1] = 1;
+    number[3].limb[3] = 1UL << 60;
+    for (i = 0; i < 64; ++i) {
+        for (j = 0; j < 3; ++j) in[i][j] = number[(i >> 2*j)%4];
+        valid[i] = cvm_poseidon(want[i],in[i]);
+        assert(valid[i] == (i%4 != 3 && i/4%4 != 3 && i/16 != 3));
+    }
+    cache = cvm_cache_new(2);
+    assert(cache);
+    for (pair = 0; pair < 2*64*64; ++pair) {
+        for (k = 0; k < 2; ++k) {
+            i = k ? pair/64%64 : pair%64;
+            assert(cvm_cached_poseidon(cache,out,in[i]) == valid[i]);
+            assert(!valid[i] || !memcmp(out,want[i],sizeof out));
+            if (k || pair/4096) cvm_cache_clear(cache);
+        }
+    }
+    cvm_cache_free(cache);
+}
+
+/* A place that nobody wrote has whatever the heap held before. Make that an
+ * input with a wrong hash: many heaps hand a block out again to the next that
+ * asks for the same size. The input belongs into the second of two places, as
+ * the heap itself may write to the start of a free block. */
+static void unwritten(void)
+{
+    static const Felt in[3] = {{{3,0,0,0}}, {{0,0,0,0}}, {{0,0,0,0}}};
+    void *(*volatile fill)(void *, const void *, size_t) = memcpy; /* or the compiler drops it */
+    Felt places[2][6], want[3], out[3];
+    CvmCache *cache;
+    void *block;
+    memset(places,0,sizeof places);
+    memcpy(places[0],in,sizeof in);
+    memcpy(places[1],in,sizeof in);
+    assert(cvm_poseidon(want,in));
+    block = malloc(sizeof places);
+    assert(block);
+    fill(block,places,sizeof places);
+    free(block);
+    cache = cvm_cache_new(2);
+    assert(cache && cvm_cached_poseidon(cache,out,in) && !memcmp(out,want,sizeof out));
     cvm_cache_free(cache);
 }
 
@@ -244,6 +300,8 @@ int main(void)
     assert(p);
     local_results(p);
     permutations(p);
+    unwritten();
+    remembered();
     rejected_probe(CVM_PEDERSEN);
     rejected_probe(CVM_EC_OP);
     v = cvm_new(p,caps,3,0);

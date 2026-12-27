@@ -229,7 +229,7 @@ static void chain_step(CvmBlakeBlocks *blocks, int n)
  * the preceding digest, which the sequential path forwards directly.
  * A hole, an invalid lane or any other dependency ends the prefix.
  * The caller retries that next step with exactly the committed state.
- * Only used inside the immutable image and without tracing. */
+ * Only used inside the immutable image. */
 size_t cvm_blake_run(Cvm *v, size_t budget, const CvmAddr *stop,
                      const CvmHints *hints)
 {
@@ -258,7 +258,7 @@ size_t cvm_blake_run(Cvm *v, size_t budget, const CvmAddr *stop,
     off = 0;
     for (n = 0; (size_t)n < budget; ++n) {
         /* Entry hints have already run. Stop before every later hint. */
-        if (hints && n && hints->ops[pc+n] == OP_HINT) break;
+        if (hints && n && hints->ops[pc+n] >= OP_HINT) break;
         d = &plan[n].insn;
         if (!plan[n].valid || (d->ext != 1 && d->ext != 2) ||
             !(v->extensions & d->ext) || r.ap >= stack->used ||

@@ -2,6 +2,7 @@
  * memory holes that follow from it. Memory is written once, so the addresses
  * of a step can be worked out later from its registers. */
 #include <string.h>
+#define CVM_KEEP_ROWS
 #include "class_loop.h"
 #include "touch.h"
 
@@ -19,28 +20,32 @@ static size_t cvm_cells_before(const Cvm *v, const Segment *s)
 }
 #endif
 
+/* Both ways to keep rows share one copy of the loop: it is large. */
+static CvmError kept_rows(Cvm *v, const CvmHints *h, CvmHost *host, size_t budget,
+                          const CvmAddr *stop, CvmRegs *rows, size_t *done,
+                          CvmTouch *touch, size_t *skipped)
+{
+    *done = 0;
+    if (!h || h->program != v->program) return CVM_IDENTITY;
+    if (!rows || !host || v->assigned_only) return CVM_HINT;
+    return run_class(v,h,host,budget,stop,done,rows,
+                     touch ? touch->seen+cvm_cells_before(v,v->segments+1) : NULL,skipped,touch);
+}
+
 CvmError cvm_observe_hinted(Cvm *v, const CvmHints *h, CvmHost *host,
                             size_t budget, const CvmAddr *stop, CvmRegs *rows,
                             size_t *done)
 {
     (void)cvm_control;          /* only the traced loop of cpu.c needs it */
-    *done = 0;
-    if (!h || h->program != v->program) return CVM_IDENTITY;
-    if (!rows || !host || v->module || v->assigned_only) return CVM_HINT;
-    return run_class(v,h,host,budget,stop,done,rows,NULL,NULL,NULL);
+    return kept_rows(v,h,host,budget,stop,rows,done,NULL,NULL);
 }
 
 CvmError cvm_meter_hinted(Cvm *v, const CvmHints *h, CvmHost *host,
                           size_t budget, const CvmAddr *stop, CvmRegs *rows,
                           size_t *done, CvmTouch *touch, size_t *skipped)
 {
-    unsigned char *marks;
     *skipped = 0;
-    *done = 0;
-    if (!h || h->program != v->program) return CVM_IDENTITY;
-    if (!rows || !host || v->module || v->assigned_only) return CVM_HINT;
-    marks = touch->seen + cvm_cells_before(v,v->segments+1);
-    return run_class(v,h,host,budget,stop,done,rows,marks,skipped,touch);
+    return kept_rows(v,h,host,budget,stop,rows,done,touch,skipped);
 }
 
 /* Segment zero is touched as a whole and builtin segments do not count. */

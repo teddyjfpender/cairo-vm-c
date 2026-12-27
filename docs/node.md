@@ -5,12 +5,10 @@ on the Rust VM. This page is for replacing only that last step: Blockifier keeps
 state and the fee, and a contract call runs here. The names on the left are those of the public crate
 [`blockifier`](https://crates.io/crates/blockifier) 0.21.0-rc.1.
 
-For whole-block execution, see [Blockifier in C](../blockifier/README.md),
-the [typed node adapter](../blockifier/rust/node.rs) and
-[mainnet replay](../blockifier/oracle/window.md).
+If you have no Blockifier, or want to replace more of it, read [executor.md](executor.md) instead.
 
-The call-only integration below requires independent comparison with the Rust VM.
-[see below](#before-you-trust-it).
+**No node does this in production.** Every result on this page has to be compared with the Rust VM
+before anybody relies on it: [see below](#before-you-trust-it).
 
 ## Where it fits
 
@@ -45,7 +43,7 @@ The questions of a running contract go to your `Host`:
 | --- | --- |
 | `get_storage_at` | `storage` |
 | `get_class_hash_at` | `class_hash` |
-| `get_compiled_class` | `class_code`. `UndeclaredClassHash` is `None`. Use the [legacy loader](../blockifier/legacy/README.md) for supported Cairo 0 classes |
+| `get_compiled_class` | `class_code`. `UndeclaredClassHash` is `None`. For a Cairo 0 class answer `Stop::Cannot`, see below |
 | `get_storage_at` of the block hash contract | `block_hash` |
 | `calculate_contract_address` | `deploy_address`, or `Deploy::address()` |
 | The hash of the version 0 invoke inside MetaTxV0 | `meta_tx` |
@@ -90,6 +88,7 @@ Ask before the next call of the same worker.
 
 | When | How you notice |
 | --- | --- |
+| A Cairo 0 class, with the safe interface. `Class` cannot hold one, and `Call` has no `CVM_ABORT_INNER_FAILURE`. To run them here, use `raw` for all of it: `cvm_legacy_compile` with a [loader](../tests/legacy/README.md), the worker, the request, the callbacks and `cvm_worker_fault` | Answer `Stop::Cannot` |
 | A class whose hints the host cannot translate | Refuse the call or answer `Stop::Cannot` |
 | A class that did not load: a hint that no contract should have, more builtins than there are | `ClassError` when you compile it. Keep that result, so that you do not try again |
 | `Error::Unsupported`: a [limit](host.md#how-far-the-limits-reach) of this library, a price that the rules lack, a program that does not return like compiled code | The error. `failure.reason` says why |

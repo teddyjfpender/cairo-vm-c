@@ -30,19 +30,22 @@ the check says nothing.
 
 | Claim | Tool | Bounds | Public | Run, time in CI | Not proven |
 | --- | --- | --- | --- | --- | --- |
-| The rules behind the shortcuts hold: undoing nested calls, dictionary order, the division hint, the product columns, the bounds guards of the main loop. [50 named theorems](audit.py) | Lean | Any size | Yes | `make check-formal-lean`, 20 s | That the C code follows these rules. The match is made by reading |
-| Five [models](Models.md) keep their rules, and the C code gives the same result on recorded paths | Quint | Tests, 1,000 random paths of 24 steps each | Yes | `make check-quint`, 45 s | Samples are not proof |
-| No path in the models breaks the rules | Apalache | 3 to 8 steps in small worlds | Yes | `make verify-quint`, 2 min | Longer paths, the C code |
+| The rules behind the shortcuts hold: undoing nested calls, dictionary order, the division hint, the product columns, the bounds guards of the main loop. [50 named theorems](audit.py) | Lean | Any size | Yes | `make check-formal-lean`, 40 s with the next row | That the C code follows these rules. The match is made by reading |
+| [Definitions](spec/README.md) of a Cairo step, the field, Pedersen, EC_OP and Blake2s, written from public documents. A block of steps, delayed reduction, windows, another EC_OP walk and shared inversion give the same results under stated conditions. So do the shortcuts of the class loop, [trace rows and the end of a proof run](spec/README.md#traces) included. [115 named theorems](audit.py) | Lean | Any size. The curve's addition is assumed to be associative | Yes | `make check-formal-lean` | That the C code follows them |
+| The C library gives the results of these definitions, errors included, through all of its loops, with and without rows | Lean, compiled | Samples: 5,000 random programs, 2,500 made of groups of steps, 250 proof runs, about 830 EC_OP calls, most of them at or next to a refusal | Yes | `make check-spec`, 1 min | Samples are not proof. QM31, hints, builtins that fill cells |
+| Seven [models](Models.md) keep their rules, and the C code gives the same result on recorded paths. Two of them are guardrails for speed-ups: joined steps, and remembered or postponed work | Quint | Tests, 1,000 random paths of 24 steps each | Yes | `make check-quint`, 80 s | Samples are not proof |
+| No path in the models breaks the rules | Apalache | 3 to 8 steps in small worlds | Yes | `make verify-quint`, 4 min | Longer paths, the C code |
 | [`cvm_repeat`](../src/repeat.c) copies exactly the right cells and stops | VeriFast, Lean | Any length | Yes | `make check-source-copy`, 14 s | The guards before it have bounds: 6 steps, 6 free cells, checked with CBMC |
 | A failed call [restores storage and outputs](Calls.md), and entry and syscall gas is charged to the unit | VeriFast, CBMC | Any number of writes. With CBMC, 3 writes to 2 slots | Yes | `make check-source-calls`, 3 s | Storage lookup, parsing of syscalls, recursion, the gas used inside the child |
 | What the caller [gives](source/given.c) reaches the contract unchanged: every price at its place, every cell of block, transaction and call. A missing price never ends in a verdict | CBMC | Any prices and fields. Lists of 0 to 2 entries. A failed read: any one instruction, 2 stack cells | Yes | `SOURCE_JOBS=3 make check-source-given`, 14 min | Longer lists, a hint that reads a missing price (tested) |
+| A [remembered](source/cache.c) Pedersen, Poseidon or EC_OP result is that of the whole input, for any formula that finds its place | CBMC | 3 calls, a cache of 1 or 2 places, and 2 calls for 2 places without the store of halves or of permutations. 2 segments with 2 rows | Yes | `make check-source-cache`, `SOURCE_JOBS=3`, 80 s | Larger caches, Keccak, the tables for recurring bases (compared on samples) |
 | Dictionary [witnesses](Dict.md): the fast sort of small keys, and the bookkeeping of one entry and of the reads and writes of the first compilers | VeriFast, CBMC | Sort of byte keys: any length. The rest: 2 to 4 rows, 1 key in the tree | Yes | `make check-source-dict`, 11 s | The general sort and the tree beyond that size, allocation |
 | The division [hint](Hints.md) proposes the right numbers, and only an operand that was checked in advance takes the fast path | CBMC, Lean | Any one-word division, any number divided by 2^64, 2^123 or 2^128. One 13-word program | Yes | `make check-source-hints`, 40 s | Other divisors, other hints, the main loop around the hint |
 | Reads, writes, moves of temporary memory and export do what the memory rules say, errors included | CBMC | Reads and writes: 1 cell per segment, any address and value. Moves: 4 + 4 cells with 11 choices each | Yes | `make check-source-memory`, 5 min | Larger memories, allocation |
 | Multiplying one word by two words is exact, in both builds | CBMC, Z3, Lean | Any value | Yes | `make check-source-product`, 1 min | The full 4 by 4 limb product, the compiler's carry instructions |
 | Moving temporary memory equals writing it in Lean's memory model, and a failed move changes nothing. 17 named theorems, and 12,288 cases compared with C | Lean | Any size for the theorems | **No** | `make check-formal-store`, 5 s | That the C loops follow the theorem at any size |
 
-`make check-formal` runs the first two rows, `make check-source` the C source
+`make check-formal` runs the first row, the second and the models, `make check-source` the C source
 checks one after another, `make check-assurance` all public rows and the ordinary
 tests. One solver process of `check-source-given` used 4 GB in CI, no other more than
 1.1 GB. Apalache runs beside it with a heap of 1.5 GB.
@@ -83,7 +86,12 @@ failed for the intended reason.
 | A dropped carry in the portable multiplication | Z3 |
 | An archive with another checksum | `make proof-tools` |
 
-Two controls run every time: the CBMC hint checks must reach 51 marked
+`make check-spec-planted` plants 44 more, such as a block that runs over an exit, a
+wrong row inside a group, wrong padding, a skipped reduction and an EC_OP walk with too few comparisons. It fails if one is
+not refused by the theorem or the comparison that is meant for it.
+
+Three controls run every time: the two newest Quint models must reject
+[25 weakened engines](Models.md#before-you-make-it-faster), the CBMC hint checks must reach 51 marked
 situations, so they cannot pass on an empty case, and VeriFast must reject
 [nine broken versions](source/calls_mutants.py) of the call code.
 
@@ -91,6 +99,7 @@ situations, so they cannot pass on an empty case, and VeriFast must reject
 
 | Page | For |
 | --- | --- |
+| [spec/README.md](spec/README.md) | You want to make something faster, or to ask the definitions |
 | [Models.md](Models.md) | What each Quint model asks, and its limits |
 | [Memory.md](Memory.md) | Temporary memory, fast copies and export |
 | [Dict.md](Dict.md), [Calls.md](Calls.md), [Hints.md](Hints.md) | Dictionaries, nested calls, the division hint. [docs/hints.md](../docs/hints.md) has all hints |

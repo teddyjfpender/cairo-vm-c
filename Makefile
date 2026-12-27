@@ -3,12 +3,11 @@ AR ?= ar
 CFLAGS ?= -O3
 WARN = -std=c89 -pedantic-errors -Wall -Wextra -Werror
 CPPFLAGS += -Iinclude
-SRC = src/decode.c src/felt.c src/store.c src/repeat.c src/cpu.c src/blake.c src/opcode.c src/qm31.c src/poseidon.c src/plan.c src/curve.c src/keccak.c src/builtin.c src/natural.c src/hints.c src/modulo.c src/cache.c src/runner.c src/relocate.c src/temporary.c src/extra.c src/encode.c src/dict.c src/circuit.c
-SRC += src/proof.c src/ec.c src/touch.c src/sha2.c src/sha3.c src/blake3.c src/engine.c src/rules.c src/info.c src/state.c src/call.c src/syscall.c src/legacy.c
+SRC = $(sort $(wildcard src/*.c))
 HDR = $(wildcard include/* src/*.h)
 OBJ = $(SRC:src/%.c=build/%.o)
 TESTS = build/test-decode build/test-store build/test-builtin build/test-cache build/test-paths build/test-span build/test-fixed build/test-aot build/test-runner build/test-pie build/test-routes build/test-frame build/test-proof build/test-block build/test-ec build/test-engine build/test-calls build/test-syscalls build/test-given build/test-clock build/test-full build/test-steps build/test-reuse build/test-sha
-TESTS += build/test-reverts build/formal-memory build/formal-dict
+TESTS += build/test-reverts build/test-legacy build/formal-memory build/formal-dict
 
 .PHONY: all clean check FORCE example check-lean check-rust check-c sanitize
 all: build/libcvm.a build/libcvm.so
@@ -50,6 +49,11 @@ build/test-sha: bench/crypto/sha_calls.c tests/contract.h examples/starknet_0_14
 COPIED = examples/read_class.c examples/revert_text.c
 build/test-reverts: tests/reverts.c examples/revert_text.c examples/revert_text.h build/libcvm.a
 	$(CC) $(CPPFLAGS) -Iexamples $(CFLAGS) $(WARN) $< examples/revert_text.c build/libcvm.a -o $@
+# Public Cairo 0 classes, made into C tables, and divisions that Python worked out.
+build/legacy_cases.h: tests/legacy/compile.py $(wildcard tests/legacy/*.json tests/legacy/fixtures/*.json) | build
+	python3 -B $< > $@.tmp && mv $@.tmp $@
+build/test-legacy: tests/legacy.c build/legacy_cases.h examples/starknet_0_14_4.h examples/revert_text.c examples/revert_text.h build/libcvm.a
+	$(CC) $(CPPFLAGS) -Ibuild -Iexamples $(CFLAGS) $(WARN) $< examples/revert_text.c build/libcvm.a -o $@
 build/starknet: tests/starknet.c $(COPIED) $(COPIED:.c=.h) examples/starknet_0_14_4.h build/libcvm.a
 	$(CC) $(CPPFLAGS) -Iexamples $(CFLAGS) $(WARN) $< $(COPIED) build/libcvm.a -o $@
 build/play: tests/play.c $(COPIED) $(COPIED:.c=.h) examples/starknet_0_14_4.h build/libcvm.a
@@ -62,6 +66,7 @@ check: all check-c cli build/starknet build/play
 	python3 -B tests/links.py
 	CC="$(CC)" python3 -B tests/host_doc.py
 	python3 -B tests/bench.py
+	CC="$(CC)" python3 -B tests/groups.py
 	python3 -B tests/starknet.py
 	python3 -B tests/play.py
 	python3 -B tests/field.py
@@ -85,6 +90,7 @@ check: all check-c cli build/starknet build/play
 	python3 -B tests/hints.py
 	python3 -B tests/kinds.py
 	python3 -B tests/classes.py
+	python3 -B tests/legacy.py
 	python3 -B tests/compilers.py reader
 	python3 -B tests/quick.py
 	python3 -B tests/branches.py
@@ -100,7 +106,7 @@ clean:
 # its version. bindings/rust/Cargo.toml has that version.
 PREFIX ?= /usr/local
 VERSION = $(shell sed -n 's/^version = "\(.*\)"/\1/p' bindings/rust/Cargo.toml)
-INSTALLED = $(addprefix include/,engine.h builtin.h curve.h cvm.h decode.h felt.h hints.h hint.def) examples/starknet_0_14_4.h
+INSTALLED = $(addprefix include/,engine.h builtin.h curve.h cvm.h decode.h encode.h felt.h hints.h hint.def proof.h runner.h) examples/starknet_0_14_4.h
 .PHONY: install
 install: build/libcvm.a
 	mkdir -p "$(DESTDIR)$(PREFIX)/include/cairo-vm-c" "$(DESTDIR)$(PREFIX)/lib/pkgconfig"
@@ -131,7 +137,7 @@ build/meter.so: bench/contracts/meter.c build/libcvm.a
 
 build/cvm_pair.c: build/emit
 	printf '%s\n' 0x480680017fff8000 3 0x480680017fff8000 3 | build/emit cvm_pair > $@.tmp && mv $@.tmp $@
-build/test-aot: tests/aot.c build/cvm_pair.c build/cvm_block.c build/libcvm.a
+build/test-aot: tests/aot.c build/cvm_pair.c build/cvm_block.c build/cvm_mixed.c build/libcvm.a
 	$(CC) $(CPPFLAGS) -Isrc $(CFLAGS) $(WARN) $^ -o $@
 
 ROUTE_HEADERS = bench/contracts/routes.h src/journal.h src/slot.h src/gas.h
@@ -143,6 +149,8 @@ build/test-routes: bench/contracts/test_routes.c bench/contracts/routes.c $(ROUT
 
 build/example: examples/basic.c build/libcvm.a
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARN) $^ -o $@
+build/unpadded: examples/unpadded.c build/libcvm.a
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARN) $^ -o $@
 build/echo: examples/echo.c examples/starknet_0_14_4.h build/libcvm.a
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARN) $< build/libcvm.a -o $@
 # The same files as C and as C++: a host can be written in either.
@@ -151,17 +159,19 @@ build/transaction: $(TRANSACTION) $(COPIED:.c=.h) examples/starknet_0_14_4.h bui
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARN) $(TRANSACTION) build/libcvm.a -o $@
 build/transaction-cpp: $(TRANSACTION) $(COPIED:.c=.h) examples/starknet_0_14_4.h build/libcvm.a
 	$(CXX) $(CPPFLAGS) $(CFLAGS) $(patsubst -std=c89,-std=c++98,$(WARN)) -x c++ $(TRANSACTION) -x none build/libcvm.a -o $@
-example: build/example build/echo build/transaction build/transaction-cpp
+example: build/example build/unpadded build/echo build/transaction build/transaction-cpp
 	./build/echo
 	./build/example
+	./build/unpadded
 	./build/transaction examples/account.class
 	./build/transaction-cpp examples/account.class > /dev/null
 
 # Run separately from other targets as this changes the build flags.
 # Clang rejects the linker flag -no-pie under -Werror when it only compiles.
 SANFLAGS ?= -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer -no-pie -Wno-unused-command-line-argument
+# SANBUILD chooses another build, for example "-DCVM_USE_INT128".
 sanitize:
-	UBSAN_OPTIONS=halt_on_error=1 $(MAKE) check-c example CFLAGS="$(SANFLAGS)"
+	UBSAN_OPTIONS=halt_on_error=1 $(MAKE) check-c example CFLAGS="$(SANFLAGS) $(SANBUILD)"
 
 # Optional independent oracles. CAIRO_VM_LEAN is a checkout of cairo-vm-lean
 # with its dependencies. Set CONTRACTS for the external fixtures.
@@ -176,6 +186,13 @@ check-lean: all
 	python3 -B tests/lean_runner.py
 	python3 -B tests/lean_history.py
 	python3 -B tests/lean_assigned_errors.py
+# The part of check-rust that needs nothing outside of this repository: whole runs,
+# with and without a proof.
+.PHONY: check-proof-rust
+check-proof-rust: all
+	cargo build --release --locked --manifest-path bench/rust/Cargo.toml --bin export
+	python3 -B tests/exports.py --live
+	python3 -B tests/proof.py --live
 check-rust: all drivers
 	cargo build --release --locked --manifest-path bench/rust/Cargo.toml
 	python3 -B tests/rust.py --count 2048
@@ -191,14 +208,14 @@ build/heap-routes.so: bench/contracts/routes.c $(ROUTE_HEADERS) bench/heap.c bui
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARN) -fPIC -shared bench/contracts/routes.c bench/heap.c build/libcvm.a $(WRAP) -o $@
 .PHONY: check-heap
 build/test-engine-heap: tests/engine.c tests/contract.h tests/shown.h examples/starknet_0_14_4.h $(ENGINE_TEST)
-	$(CC) $(CPPFLAGS) -Iexamples $(CFLAGS) $(WARN) -DFAIL_HEAP $< $(ENGINE_TEST) $(WRAP) -Wl,--wrap=mmap -o $@
+	$(CC) $(CPPFLAGS) -Iexamples $(CFLAGS) $(WARN) -DFAIL_HEAP -DCVM_USE_MMAP $< src/store.c $(ENGINE_TEST) $(WRAP) -Wl,--wrap=mmap -o $@
 # Fifty nested calls, among much else, on a stack of 512 KiB.
 .PHONY: check-stack
 check-stack: build/test-calls
 	ulimit -s 512 && ./build/test-calls
 # Plant faults in what the caller gives: some test must notice each.
 .PHONY: check-faults
-check-faults:
+check-faults: build/cvm_pair.c build/cvm_block.c build/cvm_mixed.c
 	CC="$(CC)" python3 -B tests/faults.py
 check-heap: build/test-heap build/test-engine-heap
 	./build/test-engine-heap
@@ -206,6 +223,11 @@ check-heap: build/test-heap build/test-engine-heap
 
 build/cvm_block.c: build/emit
 	printf '%s\n' 0x480680017fff8000 7 0x482480017fff8000 5 0x48127fff7fff8000 0x48307ffe7fff8000 | build/emit cvm_block > $@.tmp && mv $@.tmp $@
+build/cvm_mixed.c: build/emit
+	printf '%s\n' 0x480680017fff8000 7 0x480680017fff8000 7 0x480680017fff8000 7 0x40780017fff7fff 2 \
+		0x48127ffb7fff8000 0x402b800080008001 0x480280007ffe8000 0x480280017ffe8000 0x480280027ffe8000 \
+		0x1104800180018000 4 0x10780017fff7fff 0 0x480680017fff8000 5 0x208b7fff7fff7ffe \
+		| build/emit cvm_mixed > $@.tmp && mv $@.tmp $@
 
 # Optional GCC training for the route host. Keep both training and trained
 # binaries separate from the non-profiled default. Use exactly the same
@@ -242,7 +264,6 @@ build/capture-routes.so: bench/contracts/routes.c $(ROUTE_HEADERS) build/libcvm.
 IC_RESULTS = bench/perseverance/results/ic
 BENCH_RESULT = bench/public/results/github-runner.json
 check-results:
-	python3 -IB bench/results/combined/check.py
 	python3 -B bench/public/report.py $(BENCH_RESULT) --check
 	python3 -IB tests/live_instructions.py
 	python3 -IB tests/loop_report.py
@@ -356,14 +377,26 @@ check-formal-lean: build/libcvm.a
 	python3 -B formal/audit.py
 	$(CC) $(CPPFLAGS) -Ibuild $(CFLAGS) $(WARN) formal/hints.c build/libcvm.a -o build/formal-hints
 	./build/formal-hints
+# The definitions of formal/spec as a program, and the library compared with it.
+# SEED=0x1f draws other inputs.
+SPEC = Field Group Curve Reduce Blake Block Trace Step Shortcuts Groups Class Finish Oracle
+build/oracle: $(wildcard formal/spec/*.lean) formal/audit.py lean-toolchain | build
+	$(NEED) lean
+	python3 -B formal/audit.py --spec
+	"$$($(LEAN) --print-prefix)/bin/leanc" -O2 -o $@ $(SPEC:%=build/formal-lean/formal/spec/%.c)
+.PHONY: check-spec check-spec-planted
+check-spec: build/oracle build/libcvm.so
+	python3 -B formal/spec/compare.py $(if $(SEED),--seed $(SEED))
+check-spec-planted: build/oracle
+	python3 -B formal/spec/planted.py
 # The theorems about the memory model of cairo-vm-lean, which is not public.
 check-formal-store: all build/formal-memory
 	$(NEED) lean
 	python3 -B formal/audit.py --store
 	python3 -B formal/memory.py --store
-check-quint: all build/formal-memory build/formal-dict build/formal-calls
+check-quint: all build/formal-memory build/formal-dict build/formal-calls build/formal-reuse
 	$(NEED) quint
-	@set -e; for name in Memory Rules Dict Calls Hints; do \
+	@set -e; for name in Memory Rules Dict Calls Hints Loop Reuse; do \
 		file=formal/$$name.qnt; \
 		"$(QUINT)" typecheck $$file; \
 		"$(QUINT)" test $$file --backend=typescript; \
@@ -375,6 +408,8 @@ check-quint: all build/formal-memory build/formal-dict build/formal-calls
 	python3 -B formal/memory.py
 	python3 -B formal/chains.py
 	python3 -B formal/calls.py build/formal-calls
+	python3 -B formal/loop.py
+	python3 -B formal/reuse.py build/formal-reuse
 # Bounded checks with Apalache on the JVM. Quint looks for it below HOME.
 APALACHE_RUN = cd build && HOME="$(CURDIR)/build/tools/home" "$(QUINT)" verify --invariant=inv
 verify-quint: export JAVA_TOOL_OPTIONS ?= -Xmx1500m -XX:ActiveProcessorCount=2
@@ -385,7 +420,9 @@ verify-quint: | build
 	$(APALACHE_RUN) --max-steps=8 ../formal/Dict.qnt
 	$(APALACHE_RUN) --max-steps=4 ../formal/Calls.qnt
 	$(APALACHE_RUN) --max-steps=5 ../formal/Hints.qnt
-build/formal-calls: formal/calls.c examples/starknet_0_14_4.h build/libcvm.a
+	$(APALACHE_RUN) --max-steps=4 ../formal/Loop.qnt
+	$(APALACHE_RUN) --max-steps=4 ../formal/Reuse.qnt
+build/formal-calls build/formal-reuse: build/formal-%: formal/%.c examples/starknet_0_14_4.h build/libcvm.a
 	$(CC) $(CPPFLAGS) -Iexamples $(CFLAGS) $(WARN) $< build/libcvm.a -o $@
 build/formal-%: formal/%.c build/libcvm.a
 	$(CC) $(CPPFLAGS) -Isrc $(CFLAGS) $(WARN) $^ -o $@
@@ -395,7 +432,7 @@ VERIFY_C = python3 -B formal/source/verify_c.py
 VERIFY_HEAP = python3 -B formal/source/verify_heap.py
 .PHONY: check-assurance check-source check-source-copy check-source-calls \
         check-source-memory check-source-dict check-source-hints check-source-product \
-        check-source-given
+        check-source-given check-source-cache
 # Everything that a public checkout can check.
 check-assurance: check check-heap check-bindings check-formal
 	$(MAKE) verify-quint
@@ -403,7 +440,7 @@ check-assurance: check check-heap check-bindings check-formal
 # Run serially to keep the symbolic engines within the available RAM.
 check-source:
 	$(MAKE) -j1 check-source-copy check-source-calls check-source-dict check-source-hints \
-		check-source-product check-source-given check-source-memory
+		check-source-product check-source-cache check-source-given check-source-memory
 check-source-copy:
 	$(NEED) lean verifast cbmc
 	CC="$(CC)" CPPFLAGS="$(CPPFLAGS)" CFLAGS="$(CFLAGS)" WARN="$(WARN)" \
@@ -432,6 +469,9 @@ check-source-memory:
 	python3 -B formal/source/memory.py
 check-source-given:
 	python3 -B formal/source/given.py
+check-source-cache:
+	$(NEED) cbmc
+	python3 -B formal/source/cache.py
 check-source-dict:
 	$(NEED) verifast cbmc
 	$(VERIFY_HEAP) dict
@@ -463,12 +503,37 @@ BENCH_C_tuned = -O3 -flto=auto -mcpu=native -DCVM_USE_INT128
 BENCH_RUST_tuned = -C target-cpu=native
 endif
 .PHONY: bench bench-programs check-speed
-build/bench/%/c: bench/public/drive.c examples/starknet_0_14_4.h $(SRC) $(HDR) Makefile
+# These programs too are built again for another compiler or other flags.
+build/bench/.flags: FORCE
+	@mkdir -p $(@D)
+	@printf '%s\n' '$(CC)' '$(CPPFLAGS)' '$(BENCH_C_portable)' '$(BENCH_C_tuned)' '$(WARN)' > $@.tmp
+	@cmp -s $@.tmp $@ || mv $@.tmp $@
+	@rm -f $@.tmp
+build/bench/%/c: bench/public/drive.c examples/starknet_0_14_4.h $(SRC) $(HDR) Makefile build/bench/.flags
 	@mkdir -p $(@D)
 	$(CC) $(CPPFLAGS) -Iexamples $(BENCH_C_$*) $(WARN) bench/public/drive.c $(SRC) -o $@
-build/bench/%/loops: bench/public/loops.c $(SRC) $(HDR) Makefile
+# The tuned build with one object for each C file, to count by file. A function that
+# only its file knows is renamed after it, for example ec.twice.
+PARTS_C = $(filter-out -flto%,$(BENCH_C_tuned))
+build/bench/parts/%.o: src/%.c $(HDR) Makefile build/bench/.flags
+	@mkdir -p $(@D)
+	$(CC) $(CPPFLAGS) $(PARTS_C) $(WARN) -c $< -o $@
+	nm $@ > build/bench/parts/$*.names
+	awk '$$2 == "t" { print $$3, "$*." $$3 }' build/bench/parts/$*.names > build/bench/parts/$*.local
+	objcopy --redefine-syms=build/bench/parts/$*.local $@
+build/bench/parts/c: bench/public/drive.c examples/starknet_0_14_4.h $(SRC:src/%.c=build/bench/parts/%.o)
+	$(CC) $(CPPFLAGS) -Iexamples $(PARTS_C) $(WARN) bench/public/drive.c $(filter %.o,$^) -o $@
+build/bench/%/loops: bench/public/loops.c $(SRC) $(HDR) Makefile build/bench/.flags
 	@mkdir -p $(@D)
 	$(CC) $(CPPFLAGS) $(BENCH_C_$*) $(WARN) $< $(SRC) -o $@
+build/bench/%/rows: bench/public/rows.c $(SRC) $(HDR) Makefile build/bench/.flags
+	@mkdir -p $(@D)
+	$(CC) $(CPPFLAGS) $(BENCH_C_$*) $(WARN) $< $(SRC) -o $@
+# Trees of calls with every syscall, with the flags of the benchmark. research/costs.py
+# counts them.
+build/bench/%/play: tests/play.c $(COPIED) $(COPIED:.c=.h) examples/starknet_0_14_4.h $(SRC) $(HDR) Makefile build/bench/.flags
+	@mkdir -p $(@D)
+	$(CC) $(CPPFLAGS) -Iexamples $(BENCH_C_$*) $(WARN) $< $(COPIED) $(SRC) -o $@
 build/bench/%/rust: FORCE
 	@mkdir -p $(@D)
 	cd bench/public/rust && RUSTFLAGS="$(BENCH_RUST_$*)" CARGO_TARGET_DIR="$(BENCH_CARGO)-$*" \
@@ -481,5 +546,18 @@ bench-programs: all build/bench/portable/c build/bench/tuned/c build/bench/porta
 # For example BENCH="--build portable --pairs 6" for a quick look.
 bench: bench-programs
 	python3 -B bench/public/measure.py $(BENCH)
-check-speed: all $(foreach build,portable tuned,build/bench/$(build)/c build/bench/$(build)/loops)
+# Where the time goes in calls that are mixed like real blocks. Needs Valgrind.
+.PHONY: mix
+mix: all build/bench/parts/c
+	python3 -B bench/public/mix.py $(if $(SEED),--seed $(SEED))
+check-speed: all $(foreach build,portable tuned,build/bench/$(build)/c build/bench/$(build)/loops build/bench/$(build)/rows)
 	python3 -B bench/public/count.py --compiler "$$($(CC) --version | head -n 1)" $(if $(UPDATE),--update)
+
+# Judge a speed-up, or another change with JUDGE=--change. research/README.md is the guide.
+# Its own test plants mistakes, and each must be refused by the stage that is meant for it.
+.PHONY: judge check-judge
+judge:
+	python3 -B research/judge.py $(if $(BASE),--base $(BASE)) $(if $(SEED),--seed $(SEED)) \
+		$(if $(ONLY),--only $(ONLY)) $(JUDGE)
+check-judge:
+	python3 -B research/planted.py $(PLANTED)

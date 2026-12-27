@@ -1,6 +1,7 @@
 /* Precomputed EC_OP and square roots. The computations and their limits
  * follow Perseverance's STARK_CURVE_CONTRACT.md. The bounds in comments
  * are those of residue.h, where <k means below k*p. */
+#include <stddef.h>
 #include <stdlib.h>
 #include <string.h>
 #include "internal.h"
@@ -43,8 +44,9 @@ typedef struct {
 
 /* Fingerprints count the uses of bases without a table. A collision can
  * only build a table early. Four ways per set bound the work of any
- * sequence of inputs. */
-#define SETS 1024
+ * sequence of inputs. Each signature brings new points, so a worker can
+ * come to write to every set: 16 KiB. */
+#define SETS 256
 #define WAYS 4
 #define USES 3
 typedef struct { Word tag; unsigned uses; } Seen;
@@ -54,8 +56,8 @@ struct CvmBases {
     Owner *owner;
     Affine *power;                      /* count rows of STEPS */
     size_t count, hand, hits, built;
+    unsigned char next[SETS];           /* 0: seen[n] is not yet written */
     Seen seen[SETS][WAYS];
-    unsigned char next[SETS];
     Jacobian walk[STEPS];
     Fe prefix[STEPS];
 };
@@ -255,8 +257,11 @@ CvmBases *cvm_bases_new(size_t count)
     CvmBases *b;
 
     if (!count || count > (size_t)-1/(STEPS*sizeof(Affine))) return NULL;
-    b = calloc(1, sizeof *b);
+    /* Most workers meet few bases. Leave the large arrays unwritten, so that
+     * their pages cost nothing before they are used. */
+    b = malloc(sizeof *b);
     if (!b) return NULL;
+    memset(b, 0, offsetof(struct CvmBases, seen));
     b->form = FORM;
     b->count = count;
     b->owner = calloc(count, sizeof *b->owner);
@@ -291,8 +296,12 @@ static int earned(CvmBases *b, const Felt q[2])
 
     tag = q[0].limb[0] ^ (q[0].limb[1] << 1) ^ (q[1].limb[0] * 0x9e3779b97f4a7c15UL);
     tag *= 0x9e3779b97f4a7c15UL;
-    n = (int)(tag >> 54);
+    n = (int)(tag >> 56);
     set = b->seen[n];
+    if (!b->next[n]) {
+        memset(set, 0, sizeof b->seen[n]);
+        b->next[n] = 1;
+    }
     for (i = 0; i < WAYS; ++i) {
         s = set+i;
         if (!s->uses || s->tag != tag) continue;
@@ -300,8 +309,8 @@ static int earned(CvmBases *b, const Felt q[2])
         s->uses = 0;
         return 1;
     }
-    s = set + b->next[n];
-    b->next[n] = (unsigned char)((b->next[n]+1) % WAYS);
+    s = set + (b->next[n]-1);
+    b->next[n] = (unsigned char)(b->next[n]%WAYS + 1);
     s->tag = tag;
     s->uses = 1;
     return 0;

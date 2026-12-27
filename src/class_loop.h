@@ -6,17 +6,54 @@
  * In metering mode marks points at the first stack byte. At the start
  * of each iteration n steps have committed, omit of them have already
  * been marked, and rows[0..n-omit) remains for cvm_touch_rows. The next
- * slot may be overwritten until a deferred step commits. */
+ * slot may be overwritten until a deferred step commits.
+ * touch.c defines CVM_KEEP_ROWS for what a group of steps needs beside that. The
+ * other loop is compiled without those lines. None would ever run there, but the
+ * code that GCC made with them needed up to 7% more for calls and jumps. */
 #include <string.h>
 #include "copy_limit.h"
 #include "internal.h"
 #include "quick.h"
 #include "touch.h"
 
+/* The registers before each of n > 0 steps that ran together from r. In such a
+ * group only the last instruction may do more than go to the next one, with AP
+ * the same, one higher, or higher by its own constant. So the plan alone gives
+ * every row, and the run itself has no work for them. */
+static void group_rows(const CvmProgram *p, CvmRegs *rows, CvmRegs r, size_t n)
+{
+    const Plan *z;
+    for (;;) {
+        *rows++ = r;
+        if (!--n) return;
+        z = p->plan+r.pc.off;
+        r.pc.off += 1+(z->insn.source == 1);
+        if (z->insn.ap == 2) ++r.ap;
+        else if (z->kind == CVM_ADVANCE) r.ap += z->argument;
+    }
+}
+
+/* Can the steps from this one on run together? Most builtins need a step for each
+ * cell. That is known before the call of indirect_run, which checks all of it again. */
+CVM_HOT
+static int joins(const Cvm *v, const CvmInsn *d, size_t ap, size_t fp)
+{
+    const Segment *s;
+    CvmBuiltin kind;
+    size_t i;
+    s = v->segments+1;
+    i = (d->op0_fp ? fp : ap) + (size_t)d->op0;
+    if (i >= s->used || s->data[i].kind != CVM_PTR ||
+        (size_t)s->data[i].as.p.seg >= v->count) return 0;
+    kind = v->segments[s->data[i].as.p.seg].builtin;
+    return kind == CVM_NONE || kind == CVM_RANGE128 || kind == CVM_PEDERSEN;
+}
+
 /* The plan proves that every step reads the same op0 slot and targets
  * the next offset. The non-stack segment is disjoint from every
  * stack cell. A load cannot replace an assigned stack pointer.
  * The hint at entry has already run. */
+CVM_APART
 static size_t indirect_run(Cvm *v, const Plan *plan, size_t budget,
                            const CvmAddr *stop, const CvmHints *h,
                            CvmRegs *rows, unsigned char *marks, CvmTouch *touch)
@@ -40,6 +77,7 @@ static size_t indirect_run(Cvm *v, const Plan *plan, size_t budget,
     if (a.seg < 2 || (size_t)a.seg >= v->count || a.off > ULONG_MAX/2) return 0;
     t = v->segments+a.seg;
     range = t->builtin == CVM_RANGE128;
+    if (!range && t->builtin != CVM_NONE && t->builtin != CVM_PEDERSEN) return 0;
     a.off += (size_t)d->op1;
     pc = v->r.pc.off;
     n = plan->argument;
@@ -50,11 +88,12 @@ static size_t indirect_run(Cvm *v, const Plan *plan, size_t budget,
         if (n > t->used-a.off) n = t->used-a.off;
     } else {
         if (a.off != t->used) return 0;
-        if (t->builtin == CVM_PEDERSEN && !(a.off % 3)) {
+        if (t->builtin == CVM_PEDERSEN) {
             /* The two inputs have no deduction. Leave the output
              * and all cache effects to the ordinary indirect step. */
+            if (a.off % 3) return 0;
             if (n > 2) n = 2;
-        } else if (!range && t->builtin != CVM_NONE) return 0;
+        }
         if (n > t->cap-t->used) n = t->cap-t->used;
     }
     /* The span is inside the immutable image. A stop behind PC
@@ -67,7 +106,7 @@ static size_t indirect_run(Cvm *v, const Plan *plan, size_t budget,
      * 65536 steps, so AP and positive dst offsets cannot wrap here. */
     for (i = 0; i < n; ++i) {
         /* CGuards.barriers. The hint at i == 0 has already run. */
-        if (h && i && h->ops[pc+i] == OP_HINT) break;
+        if (h && i && h->ops[pc+i] >= OP_HINT) break;
         d = &plan[i].insn;
         j = (d->dst_fp ? fp : ap) + (size_t)d->dst;
         if (load) {
@@ -138,6 +177,7 @@ wide:
 /* A single comparison hint often supplies the predicate for a
  * relative jump. Resolve both from the same bit. Its value is still
  * published for future reads. No write or PC change on a guard miss. */
+CVM_APART
 static int compare_branch(Cvm *v, const Plan *z, const CvmHint *h, unsigned tag)
 {
     const Felt *a, *b;
@@ -168,6 +208,18 @@ static int compare_branch(Cvm *v, const Plan *z, const CvmHint *h, unsigned tag)
     if (i >= s->used) s->used = i+1;
     v->r.ap += z->insn.ap == 2;
     return 1;
+}
+
+/* The second operand of an append: an immediate or an assigned stack cell
+ * below ap. NULL if it is missing. */
+CVM_HOT
+static const CvmValue *append_input(const CvmProgram *p, const CvmInsn *d, const CvmValue *mem,
+                                    size_t pc, size_t ap, size_t fp)
+{
+    size_t j;
+    if (d->source == 1) return p->image+pc+1;
+    j = (d->source == 2 ? fp : ap) + (size_t)d->op1;
+    return j < ap && mem[j].kind ? mem+j : NULL;
 }
 
 /* Only this mutable class runner uses the hint-specific plan.
@@ -211,12 +263,12 @@ static CvmError run_class(Cvm *v, const CvmHints *h, CvmHost *host,
         z = p->plan+pc;
         d = &z->insn;
         op = h->ops[pc];
-        if (op == OP_HINT) {
+        if (op >= OP_HINT) {
             /* cvm_hints tags a PC only for a nonempty hint interval.
              * Keep the last successful hint separate from fallback. */
             i = h->bounds[pc];
             end = h->bounds[pc+1];
-            if (z->kind == CVM_BRANCH && end == i+1 && !v->module &&
+            if (op == OP_FUSED && !v->module &&
                 compare_branch(v,z,h->hints+i,h->direct[i])) {
                 if (marks) {
                     const CvmRegs *r = rows+(n-omit);
@@ -236,6 +288,11 @@ static CvmError run_class(Cvm *v, const CvmHints *h, CvmHost *host,
                  * its context. Apply it from the next fetch, as in drive. */
                 if (stop && h->hints[i].kind == CVM_SYSCALL)
                     halt = stop->seg ? (size_t)-1 : stop->off;
+#ifdef CVM_KEEP_ROWS
+                /* It may also set AP and FP, before the instruction runs. */
+                if (rows && h->hints[i].kind == CVM_SYSCALL)
+                    rows[n-omit] = v->r;
+#endif
                 if (v->r.pc.seg || v->r.pc.off != pc || v->assigned_only) {
                     err = CVM_HINT;
                     break;
@@ -251,6 +308,9 @@ static CvmError run_class(Cvm *v, const CvmHints *h, CvmHost *host,
             if (!z->valid) { err = CVM_INSTRUCTION; break; }
             i = v->module->dispatch(v,budget-n,stop,h);
             if (i) {
+#ifdef CVM_KEEP_ROWS
+                if (rows) group_rows(p,rows+(n-omit),rows[n-omit],i);
+#endif
                 n += i-1;
                 continue;
             }
@@ -290,28 +350,26 @@ static CvmError run_class(Cvm *v, const CvmHints *h, CvmHost *host,
                         ++pc;
                     }
                     *dst = *src;
+                } else if (op == OP_ARITH) {
+                    i = (d->op0_fp ? fp : ap) + (size_t)d->op0;
+                    if (i >= ap || !mem[i].kind) break;
+                    src = append_input(p,d,mem,pc,ap,fp);
+                    if (!src || !cvm_result(dst,mem+i,src,d->res)) break;
+                    pc += 1+(d->source == 1);
                 } else {
-                    /* Ordinary append plans write [ap]. The remaining
-                     * arithmetic tag instead solves for its fresh op0
-                     * at [ap], with the original dst as the minuend. */
-                    if (p->plan[pc].kind == CVM_EQUATION)
-                        i = (d->dst_fp ? fp : ap) + (size_t)d->dst;
-                    else i = (d->op0_fp ? fp : ap) + (size_t)d->op0;
+                    /* Ordinary append plans write [ap]. OP_SOLVE
+                     * instead solves for its fresh op0 at [ap], with
+                     * the original dst as the minuend. */
+                    i = op == OP_BUMP ? (d->op0_fp ? fp : ap) + (size_t)d->op0 :
+                                        (d->dst_fp ? fp : ap) + (size_t)d->dst;
                     if (i >= ap || !mem[i].kind) break;
                     x = mem+i;
                     if (op == OP_BUMP) {
                         if (!append_adjustment(dst,x,&p->image[pc+1].as.f)) break;
                         pc += 2;
                     } else {
-                        if (d->source == 1) src = p->image+pc+1;
-                        else {
-                            j = (d->source == 2 ? fp : ap) + (size_t)d->op1;
-                            if (j >= ap || !mem[j].kind) break;
-                            src = mem+j;
-                        }
-                        if (p->plan[pc].kind == CVM_EQUATION) {
-                            if (!cvm_inverse(dst,x,src,1,NULL)) break;
-                        } else if (!cvm_result(dst,x,src,d->res)) break;
+                        src = append_input(p,d,mem,pc,ap,fp);
+                        if (!src || !cvm_inverse(dst,x,src,1,NULL)) break;
                         pc += 1+(d->source == 1);
                     }
                 }
@@ -429,7 +487,7 @@ static CvmError run_class(Cvm *v, const CvmHints *h, CvmHost *host,
             }
             break;
         case CVM_INDIRECT:
-            if (z->argument) {
+            if (z->argument && joins(v,d,ap,fp)) {
                 i = indirect_run(v,z,budget-n,stop,h,rows ? rows+(n-omit) : NULL,marks,touch);
                 if (i) {
                     if (marks) omit += i;
@@ -473,9 +531,17 @@ equation:
         default:
             if (!z->valid) err = CVM_INSTRUCTION;
 #if defined(CVM_BLAKE_WIDTH) && CVM_BLAKE_WIDTH >= 8
+#ifdef CVM_KEEP_ROWS
+            else if (d->ext == 1 || d->ext == 2) {
+#else
             else if (!rows && (d->ext == 1 || d->ext == 2)) {
+#endif
                 i = cvm_blake_run(v,budget-n,stop,h);
                 if (i) {
+#ifdef CVM_KEEP_ROWS
+                    /* A meter needs all of them too: it finds the digests by AP. */
+                    if (rows) group_rows(p,rows+(n-omit),rows[n-omit],i);
+#endif
                     n += i-1;
                     continue;
                 }

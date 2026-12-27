@@ -295,7 +295,7 @@ static void bad_inputs(void)
     CvmHint h;
     CvmLimits l;
     size_t i;
-    assert(cvm_abi_version() == CVM_ABI_VERSION && CVM_ABI_VERSION == 0x20000UL);
+    assert(cvm_abi_version() == CVM_ABI_VERSION && CVM_ABI_VERSION == 0x30000UL);
     assert(cvm_engine_create(1,0,&e) == CVM_EXTENSION && !e);
     assert(cvm_engine_create(CVM_ABI_VERSION+1,0,&e) == CVM_EXTENSION && !e);
     assert(cvm_engine_create(CVM_ABI_VERSION,2,&e) == CVM_EXTENSION && !e);
@@ -503,6 +503,48 @@ static size_t table_worker_failures(void)
 }
 #endif
 
+#ifndef FAIL_HEAP
+/* The hashes for callers. The values come from outside: hash(0,0) of Starknet,
+ * the permutation of (0,0,0) of Hades and the one of zeros of Keccak. */
+static void hashes(void)
+{
+    static const char *const hades[3] = {
+        "0x79e8d1e78258000a28fc9d49e233bc6852357968577b1e386550ed6a9086133",
+        "0x3840d003d0f3f96dbb796ff6aa6a63be5b5404b91ccaabca256154cbb6fb984",
+        "0x1eb39da3f7d3b04142d0ac83d9da00c9325a61fb2ef326e50b70eaa8a3c7cc7"
+    };
+    Felt two[2], three[3], out, bad = {{0,0,0,~0UL}};
+    CvmWord lanes[25];
+    CvmEngine *e;
+    int i, tables;
+    for (tables = 0; tables < 2; ++tables) {
+        assert(!cvm_engine_create(CVM_ABI_VERSION,tables ? CVM_ENGINE_TABLES : 0,&e));
+        two[0] = two[1] = num(0);
+        assert(cvm_engine_pedersen(e,&out,two));
+        assert(same(&out,hex("0x49ee3eba8c1600700ee1b87eb599f16716b0b1022947733551fde4050ca6804")));
+        two[0] = hex("0x3d937c035c878245caf64531a5756109c53068da139362728feb561405371cb");
+        two[1] = hex("0x208a0a10250e382e1e4bbe2880906c2791bf6275695e02fbbc6aeff9cd8b31a");
+        assert(cvm_engine_pedersen(e,two,two));             /* in place */
+        assert(same(two,hex("0x30e480bed5fe53fa909cc0f8c4d99b8f9f2c016be4c41e13a4848797979c662")));
+        out = num(5);
+        two[1] = bad;
+        assert(!cvm_engine_pedersen(e,&out,two) && !cvm_engine_pedersen(NULL,&out,three));
+        assert(!cvm_engine_pedersen(e,NULL,two) && !cvm_engine_pedersen(e,&out,NULL));
+        assert(same(&out,num(5)));
+        cvm_engine_destroy(e);
+    }
+    three[0] = three[1] = three[2] = num(0);
+    assert(cvm_poseidon(three,three));
+    for (i = 0; i < 3; ++i) assert(same(three+i,hex(hades[i])));
+    three[2] = bad;
+    assert(!cvm_poseidon(three,three) && same(three,hex(hades[0])));
+    memset(lanes,0,sizeof lanes);
+    cvm_keccak_f(lanes);
+    assert(lanes[0] == 0xf1258f7940e1dde7UL && lanes[1] == 0x84d5ccf933c0478aUL &&
+           lanes[24] == 0xeaf1ff7b5ceca249UL);
+}
+#endif
+
 int main(void)
 {
 #ifdef FAIL_HEAP
@@ -528,6 +570,7 @@ int main(void)
     bad_inputs();
     bad_requests();
     addresses();
+    hashes();
     puts("engine: life cycle, bad classes, limits, rules and requests, addresses");
 #endif
     return 0;

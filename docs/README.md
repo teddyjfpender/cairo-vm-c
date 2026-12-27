@@ -9,6 +9,7 @@
 | [executor.md](executor.md) | From one call to a whole transaction with a fee, and the text of a revert |
 | [node.md](node.md) | A node that has Blockifier: what goes where, and what must run on the Rust VM |
 | [programs.md](programs.md) | CairoZero programs, traces, Cairo PIEs, proof mode, and the parts of the VM |
+| [proof-mode.md](proof-mode.md) | What a prover needs from a run, what this library has of it, and what comes next |
 
 **Trust it**
 
@@ -26,6 +27,7 @@
 | --- | --- |
 | [CONTRIBUTING.md](../CONTRIBUTING.md) | How to report a fault or send a change |
 | [maintaining.md](maintaining.md) | Where things are, how to add a syscall, a hint, a price or a proof, how to release |
+| [research](../research/README.md) | How to make the VM faster, and the judge that decides |
 | [hints.md](hints.md) | All about hints |
 | [loop.md](loop.md) | The main loop, and what Lean says about it |
 | [CHANGELOG.md](../CHANGELOG.md) | What a caller has to change |

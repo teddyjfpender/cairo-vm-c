@@ -322,6 +322,97 @@ static void refused(void)
     close_world(&w);
 }
 
+/* A builtin that refuses its input is an error of the contract and ends the
+ * transaction. The host must not be sent to another VM for it. */
+static void builtin_refuses(void)
+{
+    static Script s;
+    World w;
+    Felt big = {{0,0,1,0}}, point[5];
+    int i;
+    open_world(&w,NULL);
+    memset(&s,0,sizeof s);
+    entry(&s,CVM_EXTERNAL,num(1));      /* 2^128 is out of range */
+    s.entries[0].count = 1;
+    s.entries[0].builtins[0] = CVM_RANGE128;
+    push(&s,big);
+    op(&s,0x400280007ff97fffUL);
+    entry(&s,CVM_EXTERNAL,num(2));      /* P+1*P meets equal points */
+    s.entries[1].count = 1;
+    s.entries[1].builtins[0] = CVM_EC_OP;
+    point[0] = point[2] = hex("0x1ef15c18599971b7beced415a40f0c7deacfd9b0d1819e03d723d8bc943cfca");
+    point[1] = point[3] = hex("0x5668060aa49730b7be4801df46ec62de53ecd11abe43a32873000c36e8dc1f");
+    point[4] = num(1);
+    for (i = 0; i < 5; ++i) {
+        push(&s,point[i]);
+        op(&s,0x400280007ff97fffUL+((CvmWord)i << 32));
+    }
+    op(&s,0x480280057ff98000UL);
+    leave(&s,0,ARGS,0,0);
+    place(&w,0,&s);
+    for (i = 1; i <= 2; ++i) {
+        run(&w,0,num((CvmWord)i));
+        assert(is(&w,CVM_ENDED,CVM_WHY_VM));
+        assert(w.r.failure.error == CVM_BUILTIN && !w.r.failure.call);
+    }
+    assert(w.r.failure.pc == s.entries[1].pc+15);
+    close_world(&w);
+}
+
+/* A class writes behind an array that it was given. No limit helps, so none is
+ * named. A cell that lies there already, or an array of its own, is no such thing. */
+static void sealed(void)
+{
+    static Script s;
+    static Felt many[64];
+    static const CvmWord writes[] = {
+        0x400380007ffd7ffcUL,           /* [[fp-3]] = [fp-4]: behind the calldata */
+        0x400380037ffd7ffcUL            /* and further on */
+    };
+    World w;
+    CvmLimits l;
+    CvmWord i, last;
+    int way;
+    size_t r;
+    last = sizeof writes/sizeof *writes;
+    memset(&l,0,sizeof l);
+    for (way = 0; way < 3; ++way) {
+        l.flags = way == 1 ? CVM_WORKER_CHECKED : 0;
+        l.cells = way == 2 ? 64 : 0;
+        open_world(&w,&l);
+        memset(&s,0,sizeof s);
+        for (i = 0; i < last; ++i) {
+            entry(&s,CVM_EXTERNAL,num(i+1));
+            op(&s,writes[i]);
+            leave(&s,0,ARGS,0,0);
+        }
+        entry(&s,CVM_EXTERNAL,num(++i));        /* behind the program */
+        op(&s,0x1104800180018000UL); op(&s,2);  /* call rel 2 */
+        op(&s,0x4001f5307fff7ffcUL);            /* [[ap-1]+30000] = [fp-4] */
+        leave(&s,0,ARGS,0,0);
+        entry(&s,CVM_EXTERNAL,num(++i));        /* behind the answer of a call */
+        r = call(&s,"CallContract",1,RETURN);
+        load_from(&s,r+3);
+        op(&s,0x400180007fff7ffcUL);            /* [[ap-1]] = [fp-4] */
+        leave(&s,0,ARGS,0,0);
+        entry(&s,CVM_EXTERNAL,num(RETURN));
+        leave(&s,0,ARGS,0,0);
+        place(&w,0,&s);
+        if (way == 2) {                 /* the calldata fills all cells of its segment */
+            w.call.args = many;
+            w.call.count = 64;
+        }
+        for (i = 1; i <= last+2; ++i) {
+            run(&w,0,num(i));
+            assert(is(&w,CVM_UNSUPPORTED,CVM_WHY_RETURN));
+            assert(!w.r.failure.field && w.r.failure.error == CVM_OK);
+            assert(w.r.failure.pc >= s.entries[i-1].pc && !w.r.failure.call);
+        }
+        assert(run(&w,0,num(RETURN)) == CVM_RETURNED);
+        close_world(&w);
+    }
+}
+
 static size_t deploy(Script *s, CvmWord class_hash, CvmWord salt, CvmWord n, CvmWord zero)
 {
     ask(s,"Deploy");
@@ -985,6 +1076,92 @@ static void around_a_nested_call(void)
     close_world(&w);
 }
 
+/* The hint of an instruction that adds one to ap. Its answer is [ap]. */
+static CvmHint *witness(Script *s, CvmHintKind kind)
+{
+    CvmHint *h = s->hints+s->hint_count++;
+    memset(h,0,sizeof *h);
+    h->pc = s->n;
+    h->kind = kind;
+    op(s,0x040780017fff7fffUL); op(s,1);
+    return h;
+}
+
+/* [[ap]] = 7 in new room, of a constant size if size is not zero. */
+static void room(Script *s, CvmWord size)
+{
+    CvmHint *h;
+    h = witness(s,size ? CVM_ALLOC_CONST : CVM_ALLOC);
+    if (size) h->args[0].kind = CVM_IMM;
+    h->args[0].imm = num(size);
+    push(s,num(7));
+    op(s,0x400080007ffe7fffUL);                 /* [[ap-2]] = [ap-1] */
+}
+
+/* A contract is called, panics and is caught. The next call at the same depth takes the
+ * same machine, and must find nothing of the first: it ends as after a call that did
+ * nothing. Each use alone would notice something else that was left behind. */
+static void after_a_caught_panic(void)
+{
+    enum { NOTHING = 1, ROOM, ARCS, POINT, WAYS };
+    static Script a, b;
+    CvmLimits l;
+    CvmReceipt first;
+    CvmHint *h;
+    Felt wrote[2];
+    CvmWord left, use, panics;
+    size_t r;
+    World w;
+    memset(&l,0,sizeof l);
+    l.points = 1;
+    open_world(&w,&l);
+    memset(&b,0,sizeof b);
+    for (panics = 0; panics < 2; ++panics) for (use = NOTHING; use < WAYS; ++use) {
+        entry(&b,CVM_EXTERNAL,num(10*panics+use));
+        if (use == ROOM) { room(&b,5); room(&b,0); }
+        if (use == ARCS) {
+            if (panics) {                       /* 3 <= 9: which arc is left out? */
+                witness(&b,CVM_ALLOC);
+                h = witness(&b,CVM_ARCS);
+                h->args[0].kind = CVM_DEREF;
+                h->args[0].a.offset = -1;
+                h->args[1].kind = h->args[2].kind = CVM_IMM;
+                h->args[1].imm = num(3);
+                h->args[2].imm = num(9);
+            } else witness(&b,CVM_ARC_FIRST);   /* refused, for want of a question */
+        }
+        if (use == POINT) {
+            ask(&b,"Secp256k1New");
+            word(&b,7); word(&b,0); word(&b,8); word(&b,0);
+            answer(&b,6,2);
+        }
+        leave(&b,(int)panics,ARGS,0,1);
+    }
+    place(&w,1,&b);
+    for (use = NOTHING; use < WAYS; ++use) for (left = NOTHING; left < WAYS; ++left) {
+        memset(&a,0,sizeof a);
+        entry(&a,CVM_EXTERNAL,num(1));
+        call(&a,"CallContract",2,10+left);
+        r = call(&a,"CallContract",2,use);
+        leave(&a,0,SPAN,r+2,0);
+        place(&w,0,&a);
+        run(&w,0,num(1));
+        assert(w.r.calls == 3 && cvm_call_at(w.worker,1)->status == CVM_PANICKED);
+        if (left == NOTHING) {
+            first = w.r;
+            memset(wrote,0,sizeof wrote);
+            if (first.result_count) wrote[0] = first.result[0];
+            assert(use == ARCS ? is(&w,CVM_UNSUPPORTED,CVM_WHY_HINT) : is(&w,CVM_RETURNED,CVM_WHY_NOTHING));
+        }
+        assert(w.r.status == first.status && w.r.result_count == first.result_count);
+        assert(w.r.failure.reason == first.failure.reason && w.r.failure.pc == first.failure.pc);
+        if (first.result_count) assert(same(w.r.result,wrote[0]));
+        cvm_class_destroy(w.classes[0]);
+        w.classes[0] = NULL;
+    }
+    close_world(&w);
+}
+
 /* A call that makes MADE segments and writes one cell of each, at off. Then it
  * returns, or reads the cell in front, which nobody has written. Or off is for
  * its last builtin, and the first cell of each segment gets written. */
@@ -1222,6 +1399,96 @@ static void operand_errors(void)
     }
 }
 
+/* The caller reads the detail of a failure itself, without revert_text. */
+static void fault_details(void)
+{
+    static const struct { CvmFaultKind kind; int before; CvmWord word, immediate; } cases[] = {
+        {CVM_FAULT_ASSERT, 0, 0x402480017fff7fffUL, 4},     /* [ap-1] = [ap-1]+4 */
+        {CVM_FAULT_NOT_PTR, 0, 0x480080007fff8000UL, 0},    /* [[ap-1]], a felt */
+        {CVM_FAULT_DEREF, 0, 0x4800800080008000UL, 0},      /* [[ap]], empty */
+        {CVM_FAULT_IMMEDIATE, 0, 0x480680007fff8000UL, 0},  /* not the next word */
+        {CVM_FAULT_MUL, 0, 0x48527fff7ffe8000UL, 0},        /* a pointer times 3 */
+        {CVM_FAULT_JUMP, 0, 0x010b7ffe7fff7fffUL, 0},       /* jmp rel, a pointer */
+        {CVM_FAULT_DST, 0, 0x020680017fff8005UL, 2},        /* jump if [ap+5], empty */
+        {CVM_FAULT_OP0, 0, 0x4024800180018000UL, 4},
+        {CVM_FAULT_OP1, 0, 0x481280017fff8000UL, 0},
+        {CVM_FAULT_RETURN_PC, 1, 0x1104800180018000UL, 2}   /* [ap+1] has a value */
+    };
+    static Script s;
+    const CvmFault *fault;
+    Felt wide = {{0,1,0,0}};
+    CvmLimits limits;
+    World w;
+    size_t i, n;
+    int way;
+    n = sizeof cases/sizeof *cases;
+    memset(&limits,0,sizeof limits);
+    assert(!cvm_worker_fault(NULL));
+    for (way = 0; way < 2; ++way) {
+        limits.flags = way ? CVM_WORKER_CHECKED : 0;
+        open_world(&w,&limits);
+        assert(!cvm_worker_fault(w.worker));
+        memset(&s,0,sizeof s);
+        for (i = 0; i < n; ++i) {
+            entry(&s,CVM_EXTERNAL,num(i+1));
+            op(&s,0x1104800180018000UL); op(&s,2);          /* a frame of its own */
+            push(&s,num(3));
+            if (cases[i].before) {
+                op(&s,0x400680017fff8001UL); op(&s,7);
+            }
+            op(&s,cases[i].word);
+            op(&s,cases[i].immediate);
+            leave(&s,0,ARGS,0,0);
+        }
+        entry(&s,CVM_EXTERNAL,num(n+1));
+        put(&s,text("StorageRead"));
+        put(&s,wide); word(&s,0); word(&s,1);
+        answer(&s,4,1);
+        leave(&s,0,ARGS,0,0);
+        entry(&s,CVM_EXTERNAL,num(n+2));
+        deploy(&s,101,201,0,2);
+        leave(&s,0,ARGS,0,0);
+        entry(&s,CVM_EXTERNAL,num(n+3));
+        leave(&s,0,ARGS,0,0);
+        entry(&s,CVM_EXTERNAL,num(n+4));        /* a call, then again: its pc fits, fp does not */
+        op(&s,0x1104800180018000UL); op(&s,7);
+        op(&s,0x40127fff7fff8001UL);            /* [ap+1] = [ap-1] */
+        op(&s,0x400680017fff8000UL); op(&s,7);
+        op(&s,0x010780017fff7fffUL);            /* jmp rel -5 */
+        s.code[s.n++] = hex("0x800000000000010fffffffffffffffffffffffffffffffffffffffffffffffc");
+        leave(&s,0,ARGS,0,0);
+        s.code[s.entries[n+3].pc+7] = num(0x208b7fff7fff7ffeUL);
+        place(&w,0,&s);
+        run(&w,0,num(n+4));
+        assert(is(&w,CVM_ENDED,CVM_WHY_VM));
+        fault = cvm_worker_fault(w.worker);
+        assert(fault && fault->kind == CVM_FAULT_RETURN_FP && fault->segment[0] == -1 &&
+               same(fault->value,num(7)) && fault->segment[1] == 1);
+        for (i = 0; i < n; ++i) {
+            run(&w,0,num(i+1));
+            assert(is(&w,CVM_ENDED,CVM_WHY_VM));
+            fault = cvm_worker_fault(w.worker);
+            assert(fault && fault->kind == cases[i].kind);
+            if (fault->kind == CVM_FAULT_ASSERT)
+                assert(fault->segment[0] == -1 && fault->segment[1] == -1 &&
+                       same(fault->value,num(3)) && same(fault->value+1,num(7)));
+            if (fault->kind == CVM_FAULT_MUL)
+                assert(fault->segment[0] == 1 && fault->segment[1] == -1);
+            if (fault->kind == CVM_FAULT_RETURN_PC)
+                assert(fault->segment[0] == -1 && same(fault->value,num(7)) && !fault->segment[1] &&
+                       same(fault->value+1,num(w.r.failure.pc+2)));
+        }
+        for (i = 0; i < 2; ++i) {
+            run(&w,0,num(n+1+i));
+            assert(is(&w,CVM_ENDED,CVM_WHY_ARGUMENT));
+            fault = cvm_worker_fault(w.worker);
+            assert(fault && fault->kind == (i ? CVM_FAULT_DEPLOY : CVM_FAULT_GAS));
+        }
+        assert(run(&w,0,num(n+3)) == CVM_RETURNED && !cvm_worker_fault(w.worker));
+        close_world(&w);
+    }
+}
+
 int main(void)
 {
     table_reuse();
@@ -1230,15 +1497,19 @@ int main(void)
     library();
     meta_tree();
     refused();
+    builtin_refuses();
     deploy_address();
     deploys();
     class_changes();
     frames();
     operand_errors();
+    fault_details();
     steps_metered();
     hosts();
+    sealed();
     limits();
     around_a_nested_call();
+    after_a_caught_panic();
     reuse();
     sums();
     puts("nested calls, undo, deployment, open functions, metering, host answers, limits and reuse");

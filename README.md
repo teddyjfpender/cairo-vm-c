@@ -113,20 +113,14 @@ python3 cairo-vm-c/tools/casm_text.py cairo-vm-c/examples/account.casm.json > ac
 
 ## What works
 
-[Blockifier in C](blockifier/README.md) runs account transactions, charges
-fees, enforces block capacity and returns the OS reads and state changes.
-It supports [ordered parallel execution](blockifier/parallel.md) and
-[checks two mainnet windows](blockifier/oracle/window.md). It remains an
-experimental backend. The table below describes the underlying call API.
-
 | Yes | Not yet |
 | --- | --- |
-| Cairo 1 and [typed Cairo 0 classes](blockifier/legacy/README.md) | Unrecognized hints and expressions |
+| Contracts of every Cairo 1 compiler, with all their hints, and [Cairo 0 contracts](tests/legacy/README.md) with known hints | Cairo 0 contracts with other hints: they do not load |
 | All 25 syscalls, nested calls, undo of failed calls | secp256k1 and secp256r1: your host does the arithmetic |
 | Gas, steps, builtins, events, messages, accesses | Fees, state and signatures of blocks: [your part](docs/executor.md) |
 | Protocol prices and limits including 0.14.4 | Automatic selection of historical schedules |
 | Calls of up to 80,000 steps, and with [larger limits](docs/host.md#how-far-the-limits-reach) all gas | Arrays of more than 65,536 felts |
-| Starknet's text of a revert | The text of a failed Cairo instruction |
+| Starknet's text of a revert | The text of some failed Cairo instructions |
 | Linux and macOS, GCC and Clang, C++ hosts | Windows, 32 bits, a package on crates.io |
 
 When the library cannot be sure what Starknet does, it says so and gives no verdict. Run that call on
@@ -151,4 +145,5 @@ These byte APIs add no Cairo instructions or syscalls.
 ## More
 
 [Documentation](docs/README.md) · [Changes](CHANGELOG.md) · [Contributing](CONTRIBUTING.md) ·
+[Make it faster](research/README.md) ·
 [Report a security problem](SECURITY.md) · [Apache License 2.0](LICENSE)

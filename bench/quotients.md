@@ -33,7 +33,7 @@ quotients with modular arithmetic and compare cuts at every step and stop.
 
 The script builds both programs from `8ba38cf` and replaces only the five
 files listed in the JSON under `overlay` with their versions at `8eee4fa`. This
-isolates CPU execution from other library and Blockifier changes. The
+isolates CPU execution from all other changes. The
 driver uses the class loop without collecting a trace or counting holes.
 
 The loop retains at most two pairs of field values in local storage.
@@ -48,8 +48,14 @@ No remembered data survives a return from the loop.
 
 ## Repeat on Linux
 
-Run from the repository root with the baseline commit available. The
-native build uses x86-specific tuning flags. Choose an available CPU.
+The commits are on the branch of pull request 20 and not on `main`. Get them first:
+
+```sh
+git fetch https://github.com/teddyjfpender/cairo-vm-c refs/pull/20/head
+```
+
+Run from the repository root. The native build uses x86-specific tuning
+flags. Choose an available CPU.
 
 ```sh
 mkdir -p build

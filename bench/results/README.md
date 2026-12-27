@@ -1,10 +1,6 @@
 # Cairo VM performance and correctness
 
-The [combined executor report](combined/README.md) compares 100 mainnet
-blocks against two C revisions and public Rust Blockifier. It includes
-raw timings, authenticated replay checks and signed transfer batches.
-
-See the **[block execution report](blocks/README.md)** for the standalone C
+See the **[block execution report](blocks/README.md)** for the latest C
 engine, 18 workload shapes, two timing orders and the 100-block replay.
 The [tables](blocks/tables.md) separate previous-C and Rust comparisons.
 
