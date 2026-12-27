@@ -376,8 +376,8 @@ static CvmError run(Frame *f, const CvmClass *image, const CvmEntry *e, CvmWord 
     }
     if (err) {
         c->pc = f->vm->r.pc.off;
-        c->frames = w->frames[c->depth-1];
-        c->frame_count = open_functions(f,w->frames[c->depth-1]);
+        c->frames = f->machine->frames;
+        c->frame_count = open_functions(f,f->machine->frames);
     }
     cvm_clear(f->vm);
     w->point_count = f->first_point;
