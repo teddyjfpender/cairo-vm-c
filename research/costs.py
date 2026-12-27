@@ -31,6 +31,10 @@ BUILDS = ("portable", "tuned")
 RARE = ("tree ", "all trees")                       # how the names of rare work begin
 # Four calls with 3,000 hashes each fill a cache of 4,096 results.
 FULL = {"pedersen": (4, 3000)}
+# Calls that are also counted while the worker records the registers before each step. The
+# step loop is a large part of them. The rest of the VM does not know about the record.
+TRACED = {"everyday": "mix.txt", "transfer": "mix.txt", "nested": "others.txt", "blake": "others.txt",
+          "arithmetic": "others.txt", "dictionary": "others.txt"}
 FILES = ((mix.CALLS, "mix.txt"), (mix.OTHERS, "others.txt"), (FULL, "full.txt"))
 # A result may not depend on the CPU, the clock or another thread, and nothing may reach
 # around the C library. The x87 instructions, which all begin with f, have no use here
@@ -137,6 +141,14 @@ def calls(tree, build, folder, dear):
     for kinds, file in FILES[:2]:
         for name in kinds:
             jobs["call " + name] = plain + [folder / file], f"each {name} 1\n"
+    # Two numbers of rounds, because the first round also makes a digest of the rows.
+    for name, file in TRACED.items():
+        for rounds in (1, 2):
+            jobs[f"traced {name} {rounds}"] = plain + [folder / file], f"traced {name} {rounds}\n"
+    small = [f"{how} loop {name}" for how, name in count.TRACED]
+    for what, (how, name) in zip(small, count.TRACED):
+        for rounds in (1, 2):
+            jobs[f"{what} {rounds}"] = [tool.with_name("rows"), how, name, rounds], ""
     for i in range(len(dear)):
         for rounds in (1, 0):
             jobs[f"dear {i} {rounds}"] = [tool, folder / "probe-class.txt", folder / f"dear-{i}.txt"], \
@@ -145,9 +157,17 @@ def calls(tree, build, folder, dear):
     # The counted run and one without Valgrind, of all cases.
     answers = {name: receipts(x) for name, x in said.items() if name.startswith(("mix", "call", "dear"))}
     answers["worker"] = said["worker"].strip()
+    for name in TRACED:
+        with_rows, plain_run = (said[x].split()[:3] for x in (f"traced {name} 1", "call " + name))
+        if with_rows != plain_run:
+            raise SystemExit(f"'{name}' does other work while its registers are recorded: calls, steps and gas are "
+                             f"{with_rows}, not {plain_run}")
+    traced = [f"traced {name}" for name in TRACED] + small
+    answers.update({name: receipts(said[name + " 2"]) for name in traced})
     for _, file in FILES:
         answers[f"{file} without Valgrind"] = " ".join(map(str, driver(tree, build, folder, file, "each * 1")[0][:4]))
     found = {name[5:]: n[name] - n["none"] for name in jobs if name.startswith("call ")}
+    found.update({name: n[name + " 2"] - n[name + " 1"] for name in traced})
     found["load the class"] = (n["load"] - n["none"]) // 8
     found["first call of a worker"] = (n["worker"] - n["none"]) // 8
     # The first engine of a process, and the yardstick.
