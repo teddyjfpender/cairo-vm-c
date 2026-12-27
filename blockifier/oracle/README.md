@@ -130,3 +130,47 @@ are tested separately outside the timed region.
 For block preprocessing, admission, finalization and the OS read set,
 build the Rust binary with `--full` and use the [candidate harness](full/).
 See [fee checks](../fee.md) for the independent resource tests.
+
+## End-to-end signed candidates through the Rust adapter
+
+Build the two C libraries first. Compile the optional bridge against
+the **same** Starknet API and Cairo VM dependencies as the selected Rust
+executor. The integration binary links the two engines for comparison.
+The items in `starknet.rs` and `casm.rs` need no Rust Blockifier crate.
+
+```sh
+export CFLAGS="-O3 -march=native -DCVM_USE_INT128"
+export RUSTFLAGS="-Ctarget-cpu=native" CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16
+make -j4 all blockifier
+python3 -B blockifier/oracle/build.py --bridge --full --fees "$SEQUENCER"
+bin=build/oracle-sequencer/target/release
+"$bin/bridge" "$ACCOUNT" "$TOKEN"
+python3 -B blockifier/oracle/signed_candidate.py "$bin/bridge" --counts 4 32 128 --rounds 10
+```
+
+For a local fork with its own class pricing, build with
+`--bridge --full --fees --perseverance "$PERSEVERANCE"`, select the
+printed bridge binary, and add `--use-rust-costs`. That option replaces
+the static class hash step estimate at class installation. The driver
+still checks the C range-check and Blake estimates. Rust source, binary
+and class metadata from the private fork are not bundled.
+
+The signed workload uses the bundled real account and token CASM. The
+parent funds one deployed account and stores the public key corresponding
+to the published test key. Every Invoke has its own nonce and signature.
+Every fourth transaction reverts for insufficient funds. The two executors
+receive the same prehashed, signed account transactions. C also converts
+the field encodings, checks the hash again, and copies the results into
+owned Rust structures inside its clock. The Rust baseline retains its
+native execution records. Both paths include full preprocessing, account
+validation, token and fee calls, admission, finalization and executor
+teardown. Setup, key signing, payload creation, class loading, inspection
+and destruction of returned results are outside both clocks.
+
+Every measured pair checks all hashes, fee amounts, six gas components,
+execution status, ordered events, empty message lists, all eight block
+weights, both state diffs and OS reads before accepting a timing. The
+first pair is untimed. Subsequent pairs alternate engine order. The test
+also rejects a tampered hash and a replayed nonce and confirms the old
+result survives those failures. See [results](results.md) for the measured
+scope and limits.

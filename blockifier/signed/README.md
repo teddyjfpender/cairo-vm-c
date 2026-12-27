@@ -35,10 +35,13 @@ initial balance of 10^15. Only the constructor can set the account owner.
 The checks cover balances, the public key slot, class mapping, nonce, changed
 leaf counts, capacity counters, ordered events and validation results. The
 three transactions that enter the ledger use the independent identifiers
-and signatures in `vectors.h`. Fixed public RandomEcPoint inputs come from
-the VM's existing captured workload. The test checks transaction behavior,
-not consensus, block roots, network throughput or signature generation for
-production use.
+and signatures in `vectors.h`. The first negative test uses the VM's
+captured RandomEcPoint inputs. The host samples and verifies the points
+on demand for subsequent attempts. The test also exercises preflight and
+reads the resulting recipient balance through the ERC20 `balance_of`
+entry point. Use `--json --rounds 9` to time additional fresh batches
+of the three admitted transactions. Negative controls and the final
+balance view run outside the timed loop.
 
 ## Rebuilding the inputs
 

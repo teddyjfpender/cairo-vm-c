@@ -1,7 +1,7 @@
 //! Sequential V3 candidate execution against a borrowed parent snapshot.
 //! The candidate owns all outputs. A reader fault, rejected payload or
 //! exhausted block drops every staged receipt and write.
-use crate::{Class, Engine, Felt};
+use crate::{Class, Engine, Entry, Felt};
 use std::{
     ffi::c_void,
     mem::size_of,
@@ -147,6 +147,32 @@ pub struct Resources {
     pub blake: u64,
     pub builtins: [u64; 13],
 }
+/// Return the costs of a V2 class hash and a combined V1/V2 migration.
+/// Pass an empty segment slice for a single unsegmented bytecode leaf.
+pub fn casm_resources(
+    words: &[Felt],
+    entries: &[Entry],
+    segments: &[usize],
+) -> Option<(Resources, Resources)> {
+    let mut hash = Resources::default();
+    let mut migration = Resources::default();
+    // SAFETY: The immutable input slices have their C layouts. Both outputs
+    // are distinct writable Resources, and the estimator retains no pointers.
+    let ok = unsafe {
+        bf_casm_resources(
+            words.as_ptr(),
+            words.len(),
+            entries.as_ptr(),
+            entries.len(),
+            segments.as_ptr(),
+            segments.len(),
+            &mut hash,
+            &mut migration,
+        )
+    };
+    (ok == 1).then_some((hash, migration))
+}
+
 #[derive(Clone, Copy)]
 pub struct Resolved<'a> {
     pub class: &'a Class<'a>,
@@ -405,6 +431,16 @@ const _: () = {
     assert!(size_of::<Summary>() == 128 && size_of::<Host>() == 56);
 };
 extern "C" {
+    fn bf_casm_resources(
+        words: *const Felt,
+        count: usize,
+        entries: *const Entry,
+        nentries: usize,
+        segments: *const usize,
+        nsegments: usize,
+        hash: *mut Resources,
+        migration: *mut Resources,
+    ) -> i32;
     fn bf_bouncer_defaults(config: *mut Config);
     fn bf_run_candidate(
         engine: *const c_void,

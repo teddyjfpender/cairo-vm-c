@@ -19,6 +19,8 @@ def main():
                         help="resolve protocol/execution and require the vendored VM")
     parser.add_argument("--fees", action="store_true", help="also build the gas vector oracle")
     parser.add_argument("--full", action="store_true", help="also build the candidate oracle")
+    parser.add_argument("--bridge", action="store_true",
+                        help="check the typed Rust to C candidate adapter")
     args = parser.parse_args()
     root = args.checkout.resolve(strict=True)
     if args.perseverance:
@@ -41,7 +43,15 @@ def main():
         path = (crates / name).resolve(strict=True)
         dependencies.append(f'{name} = {{ path = {json.dumps(str(path))}, '
                             f'features = {json.dumps(features)} }}')
-    extra = {"fees": (args.fees, "fees.rs"), "full": (args.full, "full/main.rs")}
+    bridge = build / "src/bin/bridge"
+    if args.bridge:
+        bridge.mkdir(exist_ok=True, parents=True)
+        for module in ("casm.rs", "starknet.rs"):
+            shutil.copyfile(HERE.parent / module, bridge / module)
+        binding = HERE.parents[1] / "bindings/rust"
+        dependencies.extend(['serde_json = "1"', 'starknet-crypto = "0.8.1"', 'cairo-vm-c = { path = ' +
+                              json.dumps(str(binding)) + ', features = ["blockifier"] }'])
+    extra = {"bridge": (args.bridge, "bridge.rs"), "fees": (args.fees, "fees.rs"), "full": (args.full, "full/main.rs")}
     for binary, (enabled, source) in extra.items():
         dest = build / "src/bin" / (binary + ".rs")
         if enabled:
@@ -49,7 +59,7 @@ def main():
             shutil.copyfile(HERE / source, dest)
         else:
             dest.unlink(missing_ok=True)
-    if args.fees or args.full:
+    if args.fees or args.full or args.bridge:
         version = "4.0.0" if args.perseverance else "3.2.0"
         dependencies.append('cairo-vm = { version = "' + version + '", default-features = false }')
     manifest.write_text('[package]\nname="compare"\nversion="0.1.0"\nedition="2021"\n'
