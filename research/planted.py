@@ -97,8 +97,10 @@ REFUSED = [
     Plant("fuzz", "a read past the end of a segment",
           [("src/store.c", "    if (a.off >= s->used) return &empty;", "    if (a.off >= s->used && a.off < s->cap) return &empty;")],
           "the C VM failed"),
-    Plant("fuzz", "a hint proposes other values than cairo-vm",
-          [("src/hints.c", "h->kind == CVM_SPLIT && cmp(&out[0].as.f,in+2) > 0", "h->kind == CVM_SPLIT && cmp(&out[0].as.f,in+2) < 0")],
+    Plant("fuzz", "a hint proposes the other square root",
+          [("src/hints.c", "        if (!cvm_field_sqrt_fast(&out[0].as.f,in,v->curve)) return CVM_MATH;\n",
+            "        if (!cvm_field_sqrt_fast(&out[0].as.f,in,v->curve)) return CVM_MATH;\n        memset(&t,0,sizeof t);\n"
+            "        felt_sub(&out[1].as.f,&t,&out[0].as.f);\n        out[0].as.f = out[1].as.f;\n")],
           "the two VMs differ"),
     # Stage 5
     Plant("budgets", "a table that doubles", [("src/curve.c", TWICE, TWICE[:-1] + "2")], "the read-only tables take"),
