@@ -22,7 +22,7 @@ the first target and up to 4 GB for the second.
 files, a nonempty proof and successful linking. [The CBMC driver](verify_c.py)
 requires successful safety and unwinding checks and the expected assertion
 IDs. The [hint driver](hint.py) additionally asks for witness traces reaching
-35 cover points. [Fast dispatch helpers](fast_hint.py) add 16 reachable
+50 cover points. [Fast dispatch helpers](fast_hint.py) add 16 reachable
 cover points, including both PC 6 backends and partial range prefixes. The [portable driver](portable.py) requires all four named
 result assertions and checks the whole SMT violation formula for each of
 nine partitions. A failed tool invocation is a failure of the gate.
@@ -48,6 +48,7 @@ the others to `make check-source-memory`. The Lean theorems are checked by
 | [Permanent pointer pass](interval.c) | One slot in each of four segments including the program suffix. Check preflight errors, exact interval, absence of early mutations and post-commit pointers including arbitrary new installations into holes. |
 | [cvm_temp_finish](transfer.c) | Four permanent and four temporary cells in the [Quint domain](../Memory.qnt). All eleven choices per slot, all nine base pairs, direct paths and both chain directions where offsets permit. Check exact result, post-transfer reads, used lengths and restoration after conflicts. |
 | [cvm_copy_limit](copy.c) | Every LP64 PC, halt, span and budget for width one or two with a nonoverflowing validated span and PC different from halt. The result is safe, maximal and nonempty when work is possible. |
+| [Signed immediate addition](adjustment.c) | Check the plan tag and fresh destination assignment for every canonical immediate, canonical felt input and LP64 pointer offset. Compare the result to independent 257-bit modular addition. Pointer misses must leave the cell empty. Includes the portable full-field fallback. |
 | [cvm_append](append.c) | Enter through the real append guard for a supported copy with two old stack slots, arbitrary FP and signed FP displacement, an immediate or AP[-1] feedback. Check zero through six free slots, budgets of one through six after clipping, the assigned-only and missing-source exits, every destination and exact register publication. |
 | [cvm_repeat](../../src/repeat.c) | Arbitrary length with writable, disjoint, fresh space and a readable source. The [opaque cell](opaque/cvm.h) permits whole-cell assignment only. The proof establishes termination, exact output and preservation of the source. Entry guards and concrete union layout require separate justification. |
 | [cvm_ranges, cvm_relocate_cell, cvm_relocate_regs and cvm_relocate_memory](export.c) | Three segments, two image words, two suffix slots, two stack slots, holes, arbitrary LP64 widths and pointers, all four felt limbs. Check key bounds separately from pointer bounds, every output rank, callback count and first error including a failing sink. |
@@ -123,9 +124,16 @@ files, and each proof must reject its own.
 | --- | --- |
 | `prices` | Any rules and any syscall table. If `cvm_rules_fault` accepts them, nothing in them is zero, and each of the seven cells that `cvm_prices_write` leaves holds the price of that name, zero for `CVM_FREE` or nothing for `CVM_NO_PRICE`. |
 | `verdict` | Any one instruction, any registers, two stack cells of any content, any prices, and any error of the CPU loop. If an operand, the program counter or a Blake pointer is at a price that is not there, `execute` stops with `CVM_UNSUPPORTED` and `CVM_WHY_PRICE`, never with `CVM_ENDED`. Both outcomes are reached. |
-| `forms` | Any transaction with lists of up to 2 entries, bounds up to 3, and any `CvmCode.shown`. If `cvm_tx_fault` accepts it, it has the old or the new form, and nothing in it stays hidden from the contract. The flags change no old transaction, and in a new one only the version and the number of bounds. |
-| `shown` | Any block, call and transaction with lists of up to 2 entries, in both forms. `cvm_info_write` fills exactly the cells that `cvm_info_size` planned, in memory of exactly that size, and each pointer pair leads to its own list. |
+| `forms` | Any transaction with lists of up to 2 entries, bounds up to 3, and any `CvmCode.shown`. Accepted transactions with bounds have version 3 or the version 0 default view. The flags can change only the version and number of bounds of a version 3 transaction. The checks reach both cases and transactions without bounds. |
+| `shown` | Any block, call and transaction with lists of up to 2 entries, plus the default view with three bounds and otherwise empty lists. `cvm_info_write` fills exactly the cells that `cvm_info_size` planned, in memory of exactly that size, and each pointer pair leads to its own list. |
 | `sizes` | Lists of any length. The planned size is right or refused, never wrapped. |
+
+The verdict harness supplies one arbitrary CASM instruction with an empty
+hint interval. Its loop bounds are checked by unwinding assertions.
+The worker decides the status and missing-price reason before formatting
+the innermost instruction diagnostic. The proof covers that decision.
+Native receipt tests cover the diagnostic contents. The two verdict
+mutations must still fail, including the one that drops operand checks.
 
 ## What is remembered
 
@@ -157,7 +165,10 @@ caches, Keccak, the left half that `src/curve.c` keeps, and the tables of recurr
   the constrained witness, the optimized proposal, PC 6 multiplication
   and the [specialized guards](fast_hint.c) at PCs 0 through 7. Entry to
   those helpers is by a harness. [admit.c](admit.c) proves what these
-  checks assume about an operand of the fast path. The outer dispatch is native-tested.
+  checks assume about an operand of the fast path. The [comparison
+  harness](compare_branch.c) compares a fused predicate and jump against
+  running the two helpers in sequence on a symbolic four-cell stack.
+  The outer dispatch is native-tested.
   Generic fallback and arbitrary Cairo hints are outside the theorem.
 
 For mutation testing the gate automatically rejects nine broken versions

@@ -59,7 +59,7 @@ carry and borrow code. CBMC does not implement the compiler-specific
 all assertions, including safety and unwinding assertions, to succeed.
 The second run requires every explicit cover point to be reachable,
 including successful proposals, overflow guards and hostile inputs.
-The loop limits 14 and 34 cover fixed-size arrays and limb loops.
+The loop limits 6, 14 and 34 cover fixed-size arrays and limb loops.
 
 Three assumptions limit the inputs:
 
@@ -80,6 +80,7 @@ to the production implementation. The checks compose at these interfaces.
 |---|---|
 | `decode_image` | For the exact image, `cvm_decode` and `cvm_supported` accept all 11 instructions, consume all 13 words and match every signed offset, flag and immediate against a separate projection of the typed program. |
 | `admission` | [prepare_direct](source/admit.c) grants the fast path only to a dereference with a register selector of 0 or 1 and a 16-bit offset, or to a canonical immediate. The tag names the hint's own operation. |
+| [`fused_jump`](source/compare_branch.c) | On a four-cell stack, a successful comparison and branch have the same registers, extent and cells as `simple_hint` followed by `cvm_branch`. Refusing the fused path changes none of these. Each of the three admitted comparison tags is checked separately with symbolic stack contents, register values and offsets. |
 | `tagged` | An immediate divisor 2^64 or 2^128 skips the numeric kernel. For every dividend it gets the same quotient and remainder. |
 | `slot_guard` | For all capacities allowed by `cvm_new`, arbitrary register values, selectors and offsets, the combined guard requires AP and FP below 2^63 and matches a signed 128-bit address calculation. |
 | `input_guard`, `alias_guard` | A symbolic expression on a one-cell stack selects exactly a canonical immediate or an available direct felt. Coincident destinations in a valid 5 / 3 call force an atomic fallback. |

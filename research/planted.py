@@ -128,7 +128,7 @@ REFUSED = [
           [("src/ec.c", "if (same(o->base, q) && same(o->base+1, q+1)) {", "if (same(o->base+1, q+1)) {")], "EC_OP: " + DIFFER),
     # Stage 4
     Plant("tests", "holes are counted wrongly",
-          [("src/touch.c", "        t->count[1] += mark_stack(s,seen,op0);\n", "")], "r.total.holes == a->holes"),
+          [("src/touch.c", "        mark_stack(s,seen,op0);\n", "")], "r.total.holes == a->holes"),
     Plant("tests", "a call allocates",
           [("src/call.c", "    w->busy = 1;\n    w->request = r;", "    { char *more = malloc(1+r->count); if (more) *(volatile char *)more = 1; free(more); }\n"
             "    w->busy = 1;\n    w->request = r;"),
