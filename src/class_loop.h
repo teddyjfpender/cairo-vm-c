@@ -86,7 +86,7 @@ static size_t indirect_run(Cvm *v, const Plan *plan, size_t budget,
      * 65536 steps, so AP and positive dst offsets cannot wrap here. */
     for (i = 0; i < n; ++i) {
         /* CGuards.barriers. The hint at i == 0 has already run. */
-        if (h && i && h->ops[pc+i] == OP_HINT) break;
+        if (h && i && h->ops[pc+i] >= OP_HINT) break;
         d = &plan[i].insn;
         j = (d->dst_fp ? fp : ap) + (size_t)d->dst;
         if (load) {
@@ -242,12 +242,12 @@ static CvmError run_class(Cvm *v, const CvmHints *h, CvmHost *host,
         z = p->plan+pc;
         d = &z->insn;
         op = h->ops[pc];
-        if (op == OP_HINT) {
+        if (op >= OP_HINT) {
             /* cvm_hints tags a PC only for a nonempty hint interval.
              * Keep the last successful hint separate from fallback. */
             i = h->bounds[pc];
             end = h->bounds[pc+1];
-            if (z->kind == CVM_BRANCH && end == i+1 && !v->module &&
+            if (op == OP_FUSED && !v->module &&
                 compare_branch(v,z,h->hints+i,h->direct[i])) {
                 if (marks) {
                     const CvmRegs *r = rows+(n-omit);

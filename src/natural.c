@@ -166,8 +166,8 @@ static void divide(CvmWord *q, CvmWord *r, const CvmWord *a, int words,
  * extra words on each side suffice even before the guest range checks.
  * Keep the stricter CASM and modulo API limits on the wrapper below.
  * All buffers are separate. The quotient may be omitted. */
-int cvm_divrem_legacy(CvmWord *q, CvmWord *r, const CvmWord *a, int words,
-                 const CvmWord *b, int width)
+static int divrem(CvmWord *q, CvmWord *r, const CvmWord *a, int words,
+                  const CvmWord *b, int width)
 {
     CvmWord u;
     int i, j, n, shift;
@@ -240,13 +240,20 @@ int cvm_divrem_n(CvmWord *q, CvmWord *r, const CvmWord *a, int words,
                  const CvmWord *b, int width)
 {
     if (words > 12 || width > 6) return 0;
-    return cvm_divrem_legacy(q,r,a,words,b,width);
+    return divrem(q,r,a,words,b,width);
+}
+
+int cvm_divrem_legacy(CvmWord *q, CvmWord *r, const CvmWord *a, int words,
+                      const CvmWord *b, int width)
+{
+    return divrem(q,r,a,words,b,width);
 }
 
 int cvm_divrem(CvmWord *q, CvmWord *r, const CvmWord *a, int words,
                const CvmWord *b)
 {
-    return cvm_divrem_n(q, r, a, words, b, 4);
+    if (words > 12) return 0;
+    return divrem(q,r,a,words,b,4);
 }
 
 /* Schoolbook product, 1..6 input words. Skip high zero digits, common
