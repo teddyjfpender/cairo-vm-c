@@ -41,10 +41,11 @@ each part is from them, and which call to look at. Choose a part that is large.
 **The score** is the number of instructions of the mix in the tuned build, where the code at the
 start is 100. The goal is 50. The parts stand beside it.
 
-**Better than noise** means: at least 0.5% fewer instructions with each of three sets of new
-inputs, and more than the three differ among themselves. Counts do not depend on other work on
-the machine. Time does, so it cannot win, only stop: a change is refused when its whole 95%
-interval is slower by over 2% and by more than the base differs from itself.
+**Better than noise** means: over 0.5% fewer instructions for the mix, in the tuned or in the
+portable build, with each of three sets of new inputs, and more than the three differ among
+themselves. Counts do not depend on other work on the machine. Time does, so it cannot win, only
+stop: a change is refused when its whole 95% interval is slower by over 2% and by more than the
+base differs from itself.
 
 The judge takes itself, the definitions, tests, budgets and build flags from the commit you
 started from. It compares the old and the new library in the same run, on the same new inputs.

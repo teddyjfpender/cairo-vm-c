@@ -1,0 +1,108 @@
+# The judge of speed research, research/README.md. A pull request with the label
+# autoresearch is judged as a speed-up, by the judge of the commit it starts from.
+# Any other one that touches src/ goes through the same checks with its own tests, and
+# only learns what it costs.
+name: judge
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, labeled, unlabeled]
+permissions:
+  contents: read
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+defaults:
+  run:
+    shell: bash
+jobs:
+  plan:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      kind: ${{ steps.plan.outputs.kind }}
+      base: ${{ steps.plan.outputs.base }}
+      seed: ${{ steps.plan.outputs.seed }}
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 2, persist-credentials: false }
+      - id: plan
+        env:
+          LABELLED: ${{ contains(github.event.pull_request.labels.*.name, 'autoresearch') }}
+        run: |
+          base=$(git rev-parse HEAD^1)
+          kind=none
+          git diff --quiet "$base" HEAD -- src research bench/public formal/spec Makefile || kind=change
+          [ "$LABELLED" = false ] || kind=speed-up
+          # Drawn here, so that nobody can prepare for it. It repeats the run at home.
+          { echo "kind=$kind"; echo "base=$base"; echo "seed=0x$(openssl rand -hex 8)"; } | tee -a "$GITHUB_OUTPUT"
+      - if: steps.plan.outputs.kind == 'speed-up'
+        run: |
+          git archive -o judge.tar "$BASE" && mkdir ../judge && tar -xf judge.tar -C ../judge && rm judge.tar
+          python3 -B ../judge/research/judge.py --root . --base "$BASE" --head HEAD --only files
+        env:
+          BASE: ${{ steps.plan.outputs.base }}
+  step:
+    needs: plan
+    if: needs.plan.outputs.kind != 'none'
+    name: ${{ matrix.stage }} ${{ matrix.step }}${{ matrix.cc && format(' ({0}{1})', matrix.cc, matrix.arm) }}
+    runs-on: ${{ matrix.arm && 'ubuntu-24.04-arm' || 'ubuntu-24.04' }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { stage: 2, step: lean, tools: lean }
+          - { stage: 2, step: quint, tools: quint }
+          - { stage: 2, step: apalache, tools: quint apalache evaluator }
+          - { stage: 2, step: source, tools: lean verifast cbmc z3 }
+          - { stage: 3, step: oracle, tools: lean }
+          - { stage: 4, step: tests, cc: gcc }
+          - { stage: 4, step: tests, cc: clang }
+          - { stage: 4, step: sanitize }
+          - { stage: 4, step: fuzz }
+          - { stage: 5, step: budgets, cc: gcc }
+          - { stage: 5, step: budgets, cc: clang }
+          - { stage: 5, step: budgets, cc: gcc, arm: ' on arm64' }
+    steps: &judge
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 2, persist-credentials: false }
+      - name: Take the judge
+        env:
+          KIND: ${{ needs.plan.outputs.kind }}
+          BASE: ${{ needs.plan.outputs.base }}
+        run: |
+          # The judge of the base decides about a speed-up. The one in the pull request may be changed.
+          from=HEAD how=--change
+          [ "$KIND" = change ] || from=$BASE how=
+          mkdir "$RUNNER_TEMP/judge"
+          git archive "$from" | tar -x -C "$RUNNER_TEMP/judge"
+          echo "how=$how" >> "$GITHUB_ENV"
+      - if: matrix.tools
+        run: make -C "$RUNNER_TEMP/judge" proof-tools TOOLS="${{ matrix.tools }}"
+      - if: matrix.step == 'budgets' || matrix.step == 'score'
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends valgrind
+      - if: matrix.step == 'fuzz'
+        run: rustup toolchain install 1.97.1 --profile minimal && rustup default 1.97.1
+      - name: Judge
+        env:
+          BASE: ${{ needs.plan.outputs.base }}
+          SEED: ${{ needs.plan.outputs.seed }}
+        run: |
+          [ -z "$JAVA_HOME_21_X64" ] || export PATH="$JAVA_HOME_21_X64/bin:$PATH"
+          python3 -B "$RUNNER_TEMP/judge/research/judge.py" --root . --base "$BASE" --head HEAD --seed "$SEED" \
+            $how --only ${{ matrix.step }} ${{ matrix.cc && format('--cc {0}', matrix.cc) }} | tee "$RUNNER_TEMP/judge.txt"
+          sed -n '/^### /,$p' "$RUNNER_TEMP/judge.txt" | grep -v '^measured: ' >> "$GITHUB_STEP_SUMMARY"
+  # Stage 6 is only reached when everything else holds.
+  score:
+    needs: [plan, step]
+    name: 6 score (${{ matrix.cc }}${{ matrix.arm }})
+    runs-on: ${{ matrix.arm && 'ubuntu-24.04-arm' || 'ubuntu-24.04' }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { step: score, cc: gcc }
+          - { step: score, cc: clang }
+          - { step: score, cc: gcc, arm: ' on arm64' }
+    steps: *judge

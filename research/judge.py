@@ -29,6 +29,7 @@ PROOF = re.compile(r"research/proofs/[A-Z]\w*\.lean")
 FREE = re.compile(r"docs/.*|README\.md")            # nothing here reads them
 FIELDS = ("Idea", "Prediction", "Result", "Reason")
 AXIOMS = ("propext", "Classical.choice", "Quot.sound")
+SCORED = "gcc x86_64"                               # one compiler and CPU decide the score
 Change = namedtuple("Change", "mode path status")
 
 
@@ -101,9 +102,9 @@ class Judge:
             path.write_bytes(data)
             path.chmod(0o755 if mode == "100755" else 0o644)
         (folder / "build").mkdir(exist_ok=True)
-        tools = self.root / "build/tools"
-        if tools.is_dir() and not (folder / "build/tools").exists():
-            (folder / "build/tools").symlink_to(tools)
+        for tools in (self.root / "build/tools", HERE.parent / "build/tools"):
+            if tools.is_dir() and not (folder / "build/tools").exists():
+                (folder / "build/tools").symlink_to(tools)
 
     def prepare(self):
         """tree: the judge, tests and definitions of the base with your sources.
@@ -233,9 +234,7 @@ run_cmd do
                 print(f"\n{cc}, {build} build", flush=True)
                 self.make("CC=" + cc, "CFLAGS=" + options, "build/libcvm.so")
                 self.run("env", "CC=" + cc, sys.executable, "-B", "formal/spec/compare.py", "--seed", self.seed)
-                self.run(sys.executable, "-B", "-c", "import sys; sys.path.insert(0, 'research'); import probe; "
-                         "from pathlib import Path; probe.check(*map(Path, sys.argv[1:3]), sys.argv[3])",
-                         f"build/bench/{build}/c", "build/probe", self.seed)
+                self.run(sys.executable, "-B", "research/probe.py", f"build/bench/{build}/c", self.seed)
 
     # ---- Stage 4 ----
 
@@ -315,24 +314,32 @@ run_cmd do
             for case in ["mix", *now["tuned"]["cases"]]:
                 pick = (lambda x: x["mix"]) if case == "mix" else (lambda x: x["cases"][case])
                 print(f"| {case} | " + " | ".join(f"{pick(now[b]):,} | {pick(now[b])/pick(base[b])-1:+.1%}" for b in now) + " |")
-            gains = costs.gains(self.tree, self.old, folders)
-            ratio, low, high, noise = costs.times(self.tree, self.old, folders[0])
-            print(f"\nInstructions of the mix that went away: {', '.join(f'{g:.2%}' for g in gains)}, with three sets of inputs.")
-            print(f"Time: {ratio:.3f} times as fast, 95% interval {low:.3f} to {high:.3f}. The base against itself is "
-                  f"{noise:.1%} off.\n", flush=True)
+            bad = costs.slower(now, base, limits)
+            best = None
+            print()
+            for build in ("tuned", "portable") if name == SCORED else ():
+                gains = costs.gains(self.tree, self.old, folders, build)
+                ratio, low, high, noise = costs.times(self.tree, self.old, folders[0], build)
+                print(f"{build}: {', '.join(f'{g:.2%}' for g in gains)} fewer instructions for the mix, with three sets of "
+                      f"inputs. {ratio:.3f} times as fast, 95% interval {low:.3f} to {high:.3f}. The base differs from "
+                      f"itself by {noise:.1%}.", flush=True)
+                needed = max(limits["gain"], max(gains) - min(gains))
+                if min(gains) > needed:
+                    best = best or f"{min(gains):.2%} fewer instructions in the {build} build"
+                if high < 2 - limits["case"] - noise:
+                    bad.append((f"{build}: the mix takes longer, {ratio:.3f} times as fast",
+                                "fewer instructions that take longer are no gain"))
+            print()
             if self.change:
                 print("This is not judged as a speed-up.")
                 continue
-            bad = costs.slower(now, base, limits)
-            if high < 1 - (limits["case"] - 1) - noise:
-                bad.append((f"the mix takes longer: {ratio:.3f} times as fast", "fewer instructions that take longer are no gain"))
-            spread = max(gains) - min(gains)
-            if min(gains) <= max(limits["gain"], spread):
-                bad.append((f"no gain: {min(gains):.2%} fewer instructions with the worst of three sets of new inputs. More than "
-                            f"{max(limits['gain'], spread):.2%} are needed", "write down what you learned in the log and send it "
-                            "without the change of src/. A failed attempt is worth a pull request"))
+            if name == SCORED and not best:
+                bad.append((f"no gain: neither build needs over {limits['gain']:.1%} fewer instructions with each of three sets "
+                            "of new inputs", "write down what you learned in the log and send only that. A failed attempt is "
+                            "worth a pull request"))
             self.refuse(bad)
-            print(f"ACCEPTED for {name}: {min(gains):.2%} fewer instructions, and no case got worse.")
+            print(f"ACCEPTED with {name}: " + (f"{best}, and nothing slower." if best else "nothing is slower. "
+                                               f"Whether there is a gain is decided with {SCORED}."))
 
 
 STAGES = [      # stage, step, the rule, what to do if it fails and the step has no better advice

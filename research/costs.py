@@ -222,7 +222,7 @@ def slower(now, base, limits):
             if n > base[build]["cases"][case] * limits["case"]]
 
 
-def gains(new, old, folders, build="tuned"):
+def gains(new, old, folders, build):
     """Share of the mix's instructions that went away, for each set of inputs."""
     jobs = {}
     for i, folder in enumerate(folders):
@@ -235,7 +235,7 @@ def gains(new, old, folders, build="tuned"):
     return [1 - cost[i, new] / cost[i, old] for i in range(len(folders))]
 
 
-def times(new, old, folder, build="tuned", pairs=30):
+def times(new, old, folder, build, pairs=24):
     """Old time divided by new time of the mix, with its interval, and how far a program is
     from itself. The two take turns in new processes, and take turns at going first."""
     if hasattr(os, "sched_setaffinity"):

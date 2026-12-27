@@ -495,3 +495,7 @@ def dear_calls(seed):
     entry, uses = DEAR["EC_OP"]
     yield "EC_OP beside a refusal", case(entry.name, near, rng), \
         STEP * entry.steps + price["ec_op"] * uses["ec_op"]
+
+
+if __name__ == "__main__":
+    check(Path(sys.argv[1]), ROOT / "build/probe", sys.argv[2])
