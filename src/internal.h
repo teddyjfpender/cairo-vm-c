@@ -114,8 +114,8 @@ struct Cvm {
     int (*draw)(void *context, Felt xy[2]);
     void *draw_context;
     size_t blakes;              /* Blake2s instructions since the last reset */
-    int cut;                    /* a syscall ran calls: end the loop after the
-                                 *   instruction at hand */
+    int cut;                    /* a syscall ran calls: see cvm_hint_run */
+    const CvmHint *cut_at;      /* the hint of that syscall */
 };
 
 #define FITS_WORD(f) (!((f).limb[1] | (f).limb[2] | (f).limb[3]))

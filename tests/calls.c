@@ -788,6 +788,7 @@ static void around_a_nested_call(void)
     static Felt many[300];
     CvmRules shallow;
     CvmLimits l;
+    CvmHint *hint;
     CvmWord all, k;
     World w;
     open_world(&w,NULL);
@@ -810,6 +811,15 @@ static void around_a_nested_call(void)
     word(&s,w.call.gas+1); word(&s,0); word(&s,1); word(&s,1);
     answer(&s,5,0);
     leave(&s,0,ARGS,0,0);
+    entry(&s,CVM_EXTERNAL,num(5));              /* a second hint behind the call */
+    call(&s,"CallContract",1,RETURN);
+    hint = s.hints+s.hint_count++;
+    hint->pc = s.n;
+    hint->kind = CVM_ALLOC;                     /* [ap] = a new segment */
+    op(&s,0x040780017fff7fffUL); op(&s,1);      /* ap += 1 */
+    push(&s,num(7));
+    op(&s,0x400080007ffe7fffUL);                /* [[ap-2]] = [ap-1] */
+    leave(&s,0,ARGS,0,0);
     entry(&s,CVM_EXTERNAL,num(RETURN));
     leave(&s,0,ARGS,0,0);
     entry(&bad,CVM_CONSTRUCTOR,num(9));
@@ -830,6 +840,7 @@ static void around_a_nested_call(void)
     run(&w,0,num(2));
     assert(is(&w,CVM_ENDED,CVM_WHY_DEPTH) && wanted(&w,CVM_EXTERNAL,0,7,0,num(RETURN)));
     shallow.max_depth = 2;
+    assert(run(&w,0,num(5)) == CVM_RETURNED);
     run(&w,0,num(4));
     assert(is(&w,CVM_UNSUPPORTED,CVM_WHY_RETURN) && w.r.failure.gas_left == w.call.gas);
     /* The steps of a nested call are gone for its caller, at once. */

@@ -161,6 +161,28 @@ static CvmWord steps_left(const CvmWorker *w, CvmWord metering)
     return metering == CVM_BY_STEPS && own < all ? own : all;
 }
 
+/* A syscall that ran calls has ended the loop. Do the rest of its instruction, as
+ * the Rust VM does before it looks at the steps again. */
+static CvmError finish_step(Frame *f, const CvmHints *h, CvmRegs *rows)
+{
+    const CvmHint *hint, *end;
+    CvmError err;
+    Cvm *v;
+    v = f->vm;
+    hint = v->cut_at;
+    end = h->hints+h->bounds[v->r.pc.off+1];
+    v->cut = 0;
+    while (++hint < end) {
+        err = cvm_hint_run(v,hint,&f->host);
+        if (err && !v->cut) return err;
+        v->cut = 0;                             /* one more syscall like that */
+    }
+    if (rows) rows[f->done] = v->r;
+    TRY(cvm_step(v));
+    ++f->done;
+    return CVM_OK;
+}
+
 /* Execute up to the return address, an error or the end of the steps. */
 static CvmError execute(Frame *f, const CvmHints *h, CvmAddr stop, int count_holes)
 {
@@ -184,6 +206,7 @@ static CvmError execute(Frame *f, const CvmHints *h, CvmAddr stop, int count_hol
         else if (rows)
             err = cvm_observe_hinted(f->vm,h,&f->host,n,&stop,rows,&f->done);
         else err = cvm_run_hinted(f->vm,h,&f->host,n,&stop,NULL,&f->done,1);
+        if (f->vm->cut) err = finish_step(f,h,rows);
         if (count_holes && cvm_touch_rows(f->vm,&f->machine->touch,rows,f->done) && !err)
             err = CVM_HINT;
         f->base += f->done;

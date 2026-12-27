@@ -274,10 +274,6 @@ static CvmError drive(Cvm *v, size_t budget, const CvmAddr *stop,
                 if (h->hints[i].kind == CVM_SYSCALL) *done = completed;
                 e = cvm_hint_run(v,h->hints+i,host);
                 if (e) break;
-                if (v->cut) {
-                    if (trace) trace[completed] = v->r;
-                    return cut_short(v,h,host,i,completed,done);
-                }
             }
             if (e) break;
         }
