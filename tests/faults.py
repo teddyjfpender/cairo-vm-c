@@ -226,6 +226,12 @@ FAULTS["src/legacy.c"] = {
     "a hint without its range check builtin runs":
         ("kind == CVM_LEGACY_DIVREM || kind == CVM_LEGACY_POSITIVE) && !has_range_check(f))",
          "0) && !has_range_check(f))"),
+    "signed division truncates toward zero":
+        ("if (negative && !cvm_zero(&r))", "if (0 && negative && !cvm_zero(&r))"),
+    "signed division rejects minus bound":
+        ("if (less(&bound,&q)) return CVM_ASSERT;", "if (!less(&q,&bound)) return CVM_ASSERT;"),
+    "signed division accepts plus bound":
+        ("if (!less(&q,&bound)) return CVM_ASSERT;", "if (less(&bound,&q)) return CVM_ASSERT;"),
     "a quotient of any size is accepted":
         ("if (y.limb[3] || y.limb[2] || y.limb[1] > (1UL<<59)+17 ||\n            (y.limb[1] == (1UL<<59)+17 && y.limb[0]) ||",
          "if ("),

@@ -617,6 +617,7 @@ constants! {
     CVM_LEGACY_KECCAK_INPUT_9: CvmLegacyKind = 60,
     CVM_LEGACY_KECCAK_INPUT_12: CvmLegacyKind = 61,
     CVM_LEGACY_KECCAK_INPUT_15: CvmLegacyKind = 62,
+    CVM_LEGACY_SIGNED_DIVREM: CvmLegacyKind = 63,
     CVM_NO_HINT: CvmHintKind = 9,
     CVM_EMPTY: c_int = 0,
     CVM_FELT: c_int = 1,

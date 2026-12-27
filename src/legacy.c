@@ -31,7 +31,7 @@ static const char *lower(const CvmLegacyHint *h, CvmHint *row)
         0,1,1,2,1,1,1,2,2,3,4,2,3,0,0,0,4,3,0,0,1,1,4,
         2,3,2,2,2,1,4,3,3,3,2,1,1,1,2,
         3,3,3,2,2,1,1,4,4,4,4,
-        3,3,2,3,2,2,1,3,4,3,3,3,3,3
+        3,3,2,3,2,2,1,3,4,3,3,3,3,3,4
     };
     size_t i;
     const CvmExpr *r;
@@ -317,6 +317,46 @@ static CvmError advance(CvmAddr *at, CvmWord count)
     if (at->off > ULONG_MAX-count) return CVM_ADDRESS;
     at->off += count;
     return CVM_OK;
+}
+
+/* signed_div_rem uses the centered field representative and Python
+ * floor division. The two adjacent outputs are ordered: divmod writes
+ * the remainder before the quotient assertion can fail. */
+static CvmError signed_divrem(Cvm *v, const CvmExpr *refs, const Felt *x, CvmAddr b)
+{
+    static const Felt one = {{1,0,0,0}};
+    static const Felt max_div = {{0,(1UL<<59)+17,0,0}};
+    static const Felt max_bound = {{0,1UL<<63,0,0}};
+    CvmAddr at;
+    Felt div, bound, magnitude, q, r;
+    int negative;
+
+    TRY(integer(v,b,&div));
+    if (cvm_zero(&div) || less(&max_div,&div)) return CVM_ASSERT;
+    TRY(resolve(v,refs+2,&at));
+    TRY(integer(v,at,&bound));
+    if (less(&max_bound,&bound)) return CVM_ASSERT;
+    felt_neg(&magnitude,x);
+    negative = less(&magnitude,x);
+    if (!negative) magnitude = *x;
+    if (!cvm_divrem(q.limb,r.limb,magnitude.limb,4,div.limb)) return CVM_ASSERT;
+    if (negative && !cvm_zero(&r)) {
+        felt_add(&q,&q,&one);
+        felt_sub(&r,&div,&r);
+    }
+    TRY(resolve(v,refs+3,&at));
+    TRY(put(v,at,&r));
+    /* q is the magnitude of the floor quotient. -bound is admissible,
+     * +bound is not. Bias only after checking the half-open interval. */
+    if (negative) {
+        if (less(&bound,&q)) return CVM_ASSERT;
+        felt_sub(&q,&bound,&q);
+    } else {
+        if (!less(&q,&bound)) return CVM_ASSERT;
+        felt_add(&q,&q,&bound);
+    }
+    TRY(advance(&at,1));
+    return put(v,at,&q);
 }
 
 /* The two Blake2s layouts mask out four 32-bit words per felt. Keccak
@@ -659,6 +699,7 @@ CvmError cvm_legacy_hint(Cvm *v, const CvmHint *h, CvmHost *host)
     TRY(integer(v,a,&x));
     /* These know the bound of a range check from the builtin. */
     if ((kind == CVM_LEGACY_NN || kind == CVM_LEGACY_IS_NN || kind == CVM_LEGACY_IS_NN_OUT ||
+         kind == CVM_LEGACY_SIGNED_DIVREM ||
          kind == CVM_LEGACY_DIVREM || kind == CVM_LEGACY_POSITIVE) && !has_range_check(f))
         return CVM_BUILTIN;
     switch (kind) {
@@ -757,6 +798,7 @@ CvmError cvm_legacy_hint(Cvm *v, const CvmHint *h, CvmHost *host)
         x.limb[2] = x.limb[3] = 0;
         TRY(put(v,b,&y));
         return put(v,c,&x);
+    case CVM_LEGACY_SIGNED_DIVREM: return signed_divrem(v,h->args,&x,b);
     case CVM_LEGACY_DIVREM:
         TRY(integer(v,b,&y));
         if (y.limb[3] || y.limb[2] || y.limb[1] > (1UL<<59)+17 ||

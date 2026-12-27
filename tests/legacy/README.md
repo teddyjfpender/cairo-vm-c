@@ -28,6 +28,26 @@ exhaustion and malformed programs on the fast and checked VMs. The additional
 usage counters after `CVM_SYS_COUNT` are for OS resource accounting. Cairo 0
 does not consult the CASM gas price table for a syscall.
 
+## Signed floor division
+
+The typed operation `CVM_LEGACY_SIGNED_DIVREM` takes four references.
+The first three read the value, divisor and quotient bound. The fourth
+resolves the remainder cell. Use this operation only when the loader
+has checked that the biased quotient goes in the immediately following
+cell of that same segment. For example, the class at mainnet block 146
+uses `[fp-5]`, `[fp-4]`, `[fp-3]` and `[[fp-6]]`. Its second output is
+`[[fp-6]+1]`. The public structure still has four references.
+
+The hint needs the range-check builtin. The divisor is positive and at
+most floor(p / 2^128), and the bound is at most 2^127. Interpret the
+input in the centered interval of the field. Division rounds toward
+negative infinity. For example, -7 divided by 3 yields quotient -3 and
+remainder 2. At bound 3 the two cells contain 2 and 0. The remainder
+is written before the quotient check. When the quotient is outside
+`[-bound, bound)`, the hint fails without writing the biased quotient.
+The typed tests cover both ends of this interval in checked and fast
+execution. The Blockifier loader handles this historical source text.
+
 ## Fixture provenance
 
 Copyright 2023 StarkWare Industries Ltd. Distributed under the Apache License

@@ -153,7 +153,8 @@ typedef enum {
     CVM_LEGACY_KECCAK_INPUT_6,   /* inputs, high6, low6 */
     CVM_LEGACY_KECCAK_INPUT_9,   /* inputs, high9, low9 */
     CVM_LEGACY_KECCAK_INPUT_12,  /* inputs, high12, low12 */
-    CVM_LEGACY_KECCAK_INPUT_15   /* inputs, high15, low15 */
+    CVM_LEGACY_KECCAK_INPUT_15,  /* inputs, high15, low15 */
+    CVM_LEGACY_SIGNED_DIVREM     /* value, div, bound, first of r and biased_q */
 } CvmLegacyKind;
 
 typedef struct {
