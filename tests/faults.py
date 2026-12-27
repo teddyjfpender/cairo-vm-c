@@ -59,7 +59,7 @@ FAULTS = {
         "an old transaction gets pointers":
             ("x = tx->f ? put_bounds(x,&s,tx->f,tx->n) : put_nothing(x);", "x = put_bounds(x,&s,tx->f,tx->n);"),
         "any version is accepted": ("return v->limb[0] <= 3 && ", "return "),
-        "version 3 without bounds is accepted": ("if ((tx->version.limb[0] == 3) != (tx->bounds != NULL))", "if (0)"),
+        "version 3 without bounds is accepted": ("if (!tx->bounds)", "if (0)"),
         "a chain id of zero is accepted": ("if (cvm_zero(&tx->chain_id))", "if (0)"),
         "an element of a list that is no felt is accepted":
             ("for (; n; --n) if (!felt_valid(data+n-1)) return 0;", ""),
@@ -76,7 +76,7 @@ FAULTS = {
             ("return cvm_blame(f->w,\"block\",CVM_WHY_NO_BLOCK);",
              "{ static CvmBlockInfo none; ((CvmRequest *)f->w->request)->block = &none; }"),
         "a missing transaction is shown as zeros":
-            ("return cvm_blame(f->w,\"tx\",CVM_WHY_NO_TX);", "{ static CvmTxInfo none; f->tx = &none; }"),
+            ("        return cvm_blame(f->w,\"tx\",CVM_WHY_NO_TX);", "{ static CvmTxInfo none; f->tx = &none; }"),
         "validation shows the exact time": ("b.timestamp -= b.timestamp%rules->validate_time_unit;", ""),
         "validation shows the sequencer": ("memset(&b.sequencer,0,sizeof b.sequencer);", ""),
         "a syscall that reads a missing price fails the contract":
@@ -106,7 +106,7 @@ FAULTS = {
         "a silent deploy_address is believed":
             ("cvm_unanswered(&t.contract);", "memset(&t.contract,0,32); t.contract.limb[0] = 9;"),
         "a silent secp is believed": ("memset(&out,0xff,sizeof out);", "memset(&out,0,sizeof out);"),
-        "a wrong cell is counted from the first argument": ("at = (size_t)(x-r->x)+2;", "at = (size_t)(x-r->x);"),
+        "a wrong cell is counted from the first argument": ("at = (size_t)(x-r->x)+(f->image->legacy ? 1 : 2);", "at = (size_t)(x-r->x);"),
         "a wrong cell does not tell its value": ("failure->value = x->as.f;", ";"),
         "an event over a limit does not tell its size": ("w->failure.value.limb[0] = n;", ";"),
         "the refused call does not tell what wanted it": ("t.via = (CvmWord)f->sys;", ""),
@@ -138,7 +138,7 @@ FAULTS = {
         "a call below MetaTxV0 sees the transaction around it":
             ("parent ? parent->tx : w->request->tx", "w->request->tx"),
         "a program that made up a price is judged by how it stops":
-            ("if (err && w->status == CVM_ENDED && cvm_price_invented(f))", "if (0)"),
+            ("if (err && !image->legacy && w->status == CVM_ENDED && cvm_price_invented(f))", "if (0)"),
         "a constructor that is too deep has no selector": ("found.selector = constructor;", ""),
         "the list of open functions is one too short": ("n < CVM_FRAMES", "n+1 < CVM_FRAMES"),
         "a call of one word is not found":

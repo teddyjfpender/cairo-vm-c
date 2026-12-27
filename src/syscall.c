@@ -59,10 +59,19 @@ typedef struct {
     CvmValue cells[4];
 } Answer;
 
-void cvm_syscall_names(Felt names[CVM_SYS_COUNT])
+static const char *const legacy_names[] = {
+    "DelegateCall", "DelegateL1Handler", "GetBlockNumber", "GetBlockTimestamp",
+    "GetCallerAddress", "GetContractAddress", "GetSequencerAddress",
+    "GetTxInfo", "GetTxSignature", "LibraryCallL1Handler"
+};
+ENSURE(all_legacy_names,sizeof legacy_names/sizeof *legacy_names+CVM_SYS_COUNT ==
+       CVM_SYS_WITH_LEGACY);
+
+void cvm_syscall_names(Felt names[CVM_SYS_WITH_LEGACY])
 {
     int i;
     for (i = 0; i < CVM_SYS_COUNT; ++i) cvm_text(names+i,table[i].name);
+    for (; i < CVM_SYS_WITH_LEGACY; ++i) cvm_text(names+i,legacy_names[i-CVM_SYS_COUNT]);
 }
 
 int cvm_syscall_items(size_t sys) { return strpbrk(table[sys].layout,"Sk") != NULL; }
@@ -160,7 +169,7 @@ static int cells(Frame *f, const CvmValue *x, const CvmValue **data, size_t *n)
     b = x[1].as.p;
     if ((size_t)a.seg >= f->vm->count || a.seg != b.seg || a.off > b.off) return 0;
     *n = b.off-a.off;
-    if (a.seg == PRICES(f))
+    if (!f->image->legacy && a.seg == PRICES(f))
         for (i = a; i.off < b.off; ++i.off) if (cvm_price_lacks(f,i)) {
             (void)cvm_stop(f->w,CVM_WHY_PRICE,CVM_MISSING);
             return 0;
@@ -171,6 +180,19 @@ static int cells(Frame *f, const CvmValue *x, const CvmValue **data, size_t *n)
     else if (b.off <= f->vm->program->count) *data = f->vm->program->image+a.off;
     else return 0;
     return 1;
+}
+
+/* Deprecated arrays are (length, pointer). An empty one may use a null
+ * felt instead of a pointer. Reuse the bounded span reader for the rest. */
+static int legacy_array(Frame *f, const CvmValue *x, const CvmValue **data, size_t *n)
+{
+    CvmValue ends[2];
+    if (x->kind != CVM_FELT || !FITS_WORD(x->as.f)) return 0;
+    if (!x->as.f.limb[0]) { *n = 0; return 1; }
+    if (x[1].kind != CVM_PTR) return 0;
+    ends[0] = ends[1] = x[1];
+    ends[1].as.p.off += x->as.f.limb[0];
+    return cells(f,ends,data,n);
 }
 
 /* Exactly n numbers below 2^bits from the pointer in argument i on. */
@@ -203,7 +225,7 @@ static CvmError parse(Frame *f, const char *layout, Request *r)
     data = NULL;
     spans = 0;
     for (x = r->x; *layout; ++layout, ++x) {
-        at = (size_t)(x-r->x)+2;
+        at = (size_t)(x-r->x)+(f->image->legacy ? 1 : 2);
         if (*layout == 'p') {
             if (x->kind != CVM_PTR) return malformed(f,at,x);
             continue;
@@ -216,7 +238,9 @@ static CvmError parse(Frame *f, const char *layout, Request *r)
         }
         if (*layout == 's' || *layout == 'S') {
             /* Two equal felts are how Starknet writes an empty span. */
-            if (x[0].kind == CVM_FELT && cvm_equal(x,x+1)) n = 0;
+            if (f->image->legacy) {
+                if (!legacy_array(f,x,&data,&n)) return malformed(f,at,x);
+            } else if (x[0].kind == CVM_FELT && cvm_equal(x,x+1)) n = 0;
             else if (!cells(f,x,&data,&n)) return malformed(f,at,x);
             copy = cvm_words(f->w,n);
             if (!copy) return CVM_LIMIT;
@@ -278,8 +302,23 @@ static CvmError nested(Frame *f, Target *t, Answer *a)
     a->failed = c->status != CVM_RETURNED;
     if (a->failed && t->kind == CVM_CONSTRUCTOR)
         return cvm_stop(f->w,CVM_WHY_CONSTRUCTOR,CVM_HINT);
-    TRY(add_span(f,a,c->result,c->result_count,a->failed ? "ENTRYPOINT_FAILED" : NULL,
-                 !a->failed));
+    if (f->image->legacy) {
+        /* A deprecated call cannot catch failure. Deploy has two literal
+         * zero cells, even when the constructor returned data. */
+        if (a->failed) return cvm_stop(f->w,CVM_WHY_VM,CVM_ASSERT);
+        if (t->kind == CVM_CONSTRUCTOR) {
+            add_half(a,0,0);
+            add_half(a,0,0);
+        } else {
+            TRY(add_span(f,a,c->result,c->result_count,NULL,1));
+            a->count -= 2;
+            add_half(a,c->result_count,0);
+            add_pointer(a,f->host.next_segment-1,0);
+        }
+    } else {
+        TRY(add_span(f,a,c->result,c->result_count,a->failed ? "ENTRYPOINT_FAILED" : NULL,
+                     !a->failed));
+    }
     f->cut = f->w->spent != spent;
     return CVM_OK;
 }
@@ -315,10 +354,13 @@ static CvmError library_call(Frame *f, const Request *r, Answer *a)
     const CvmCall *c;
     Target t;
     c = f->w->calls+f->call;
-    t = target(f,CVM_EXTERNAL);
+    t = target(f,f->sys == CVM_SYS_LIBRARY_CALL_L1_HANDLER ||
+               f->sys == CVM_SYS_DELEGATE_L1_HANDLER ? CVM_L1_HANDLER : CVM_EXTERNAL);
     t.caller = c->caller;
     t.contract = c->contract;
-    t.class_hash = r->x[0].as.f;
+    if (f->sys == CVM_SYS_DELEGATE_CALL || f->sys == CVM_SYS_DELEGATE_L1_HANDLER)
+        TRY(cvm_class_at(f->w,&r->x[0].as.f,&t.class_hash));
+    else t.class_hash = r->x[0].as.f;
     t.selector = r->x[1].as.f;
     t.args = r->data[0];
     t.count = r->count[0];
@@ -674,6 +716,8 @@ static CvmError act(Frame *f, const Request *r, CvmWord item, CvmUsage *usage, A
     case CVM_SYS_META_TX_V0: return meta_tx(f,r,a);
     case CVM_SYS_REPLACE_CLASS:
         TRY(cvm_code_of(w,x,NULL,&code));
+        if (!f->image->legacy && code->image->legacy)
+            return cvm_stop(w,CVM_WHY_ARGUMENT,CVM_OPERAND);
         return cvm_set_class(w,f->call,CVM_ACCESS_REPLACE,&w->calls[f->call].contract,x);
     case CVM_SYS_GET_CLASS_HASH_AT:
         if (validating(f)) return cvm_stop(w,CVM_WHY_VALIDATE,CVM_HINT);
@@ -722,10 +766,10 @@ static CvmError respond(Frame *f, const Answer *a)
     return CVM_OK;
 }
 
-static int select_syscall(const CvmEngine *e, const Felt *x)
+static int select_syscall(const CvmEngine *e, const Felt *x, int count)
 {
     int i;
-    for (i = 0; i < CVM_SYS_COUNT; ++i)
+    for (i = 0; i < count; ++i)
         if (e->names[i].limb[0] == x->limb[0] && cvm_same(e->names+i,x)) return i;
     return -1;
 }
@@ -752,7 +796,7 @@ CvmError cvm_answer_syscall(void *frame, Cvm *v, CvmAddr at)
     if (at.off >= s->used) return malformed(f,0,NULL);
     x = s->data+at.off;
     if (x->kind != CVM_FELT) return malformed(f,0,NULL);
-    f->sys = select_syscall(w->engine,&x->as.f);
+    f->sys = select_syscall(w->engine,&x->as.f,CVM_SYS_COUNT);
     if (f->sys < 0 || rules->syscalls[f->sys].base == CVM_NO_PRICE) {
         if (w->status == CVM_RETURNED) w->failure.syscall = x->as.f;
         return cvm_stop(w,CVM_WHY_SYSCALL,CVM_HINT);
@@ -795,4 +839,160 @@ CvmError cvm_answer_syscall(void *frame, Cvm *v, CvmAddr at)
      * the limit for a failure, but call.c sees f->cut and goes on. */
     if (err) f->cut = 0;
     return err ? err : CVM_LIMIT;
+}
+
+/* ---- Cairo 0 packets --------------------------------------------------- */
+
+static const char *legacy_layout(int sys)
+{
+    switch (sys) {
+    case CVM_SYS_STORAGE_READ: return "a";
+    case CVM_SYS_STORAGE_WRITE: return "af";
+    case CVM_SYS_DELEGATE_CALL: case CVM_SYS_DELEGATE_L1_HANDLER: return "afs";
+    case CVM_SYS_LIBRARY_CALL_L1_HANDLER: return "ffs";
+    case CVM_SYS_EMIT_EVENT: case CVM_SYS_CALL_CONTRACT: case CVM_SYS_LIBRARY_CALL:
+    case CVM_SYS_DEPLOY: case CVM_SYS_REPLACE_CLASS: case CVM_SYS_SEND_MESSAGE_TO_L1:
+        return table[sys].layout;
+    case CVM_SYS_GET_BLOCK_NUMBER: case CVM_SYS_GET_BLOCK_TIMESTAMP:
+    case CVM_SYS_GET_CALLER_ADDRESS: case CVM_SYS_GET_CONTRACT_ADDRESS:
+    case CVM_SYS_GET_SEQUENCER_ADDRESS: case CVM_SYS_GET_TX_INFO:
+    case CVM_SYS_GET_TX_SIGNATURE: return "";
+    default: return NULL;
+    }
+}
+
+static void legacy_felt(CvmValue *x, const Felt *y)
+{
+    x->kind = CVM_FELT;
+    x->as.f = *y;
+}
+
+/* The signature segment is shared between GetTxInfo and GetTxSignature.
+ * Version overrides intentionally allocate a fresh info on every request. */
+static CvmError legacy_tx(Frame *f, Answer *a)
+{
+    CvmTxInfo t;
+    CvmValue *x;
+    Segment *s;
+    Felt n = {{0,0,0,0}};
+    size_t i, info;
+    int override;
+    if (!f->tx) return cvm_blame(f->w,"tx",CVM_WHY_NO_TX);
+    t = cvm_tx_shown(f->tx,f->shown);
+    if (!f->signature_segment) {
+        TRY(segment(f,t.signature_count,&f->signature_segment));
+        s = f->vm->segments+f->signature_segment;
+        for (i = 0; i < t.signature_count; ++i) legacy_felt(s->data+i,t.signature+i);
+        s->used = s->cap = t.signature_count;
+        f->machine->touch.whole[f->signature_segment] = 1;
+    }
+    if (f->sys == CVM_SYS_GET_TX_SIGNATURE) {
+        add_half(a,t.signature_count,0);
+        add_pointer(a,f->signature_segment,0);
+        return CVM_OK;
+    }
+    override = t.version.limb[0] != f->tx->version.limb[0];
+    info = f->info;
+    if (!info || override) {
+        TRY(segment(f,8,&info));
+        s = f->vm->segments+info;
+        s->used = s->cap = 8;
+        f->machine->touch.whole[info] = 1;
+        x = s->data;
+        legacy_felt(x,&t.version);
+        legacy_felt(x+1,&t.account);
+        legacy_felt(x+2,&t.max_fee);
+        n.limb[0] = t.signature_count;
+        legacy_felt(x+3,&n);
+        x[4].kind = CVM_PTR;
+        x[4].as.p.seg = (long)f->signature_segment;
+        x[4].as.p.off = 0;
+        legacy_felt(x+5,&t.hash);
+        legacy_felt(x+6,&t.chain_id);
+        legacy_felt(x+7,&t.nonce);
+        if (!override) f->info = info;
+    }
+    add_pointer(a,info,0);
+    return CVM_OK;
+}
+
+static CvmError legacy_act(Frame *f, const Request *r, CvmUsage *usage, Answer *a)
+{
+    CvmBlockInfo b;
+    const CvmCall *c;
+    CvmWorker *w;
+    Felt value;
+    w = f->w;
+    c = w->calls+f->call;
+    switch (f->sys) {
+    case CVM_SYS_STORAGE_READ:
+        TRY(cvm_storage_read(w,f->call,&r->x[0].as.f,&value));
+        add_felt(a,&value);
+        break;
+    case CVM_SYS_STORAGE_WRITE:
+        return cvm_storage_write(w,f->call,&r->x[0].as.f,&r->x[1].as.f);
+    case CVM_SYS_GET_CALLER_ADDRESS: add_felt(a,&c->caller); break;
+    case CVM_SYS_GET_CONTRACT_ADDRESS: add_felt(a,&c->contract); break;
+    case CVM_SYS_GET_BLOCK_NUMBER: case CVM_SYS_GET_BLOCK_TIMESTAMP:
+    case CVM_SYS_GET_SEQUENCER_ADDRESS:
+        if (validating(f) && f->sys == CVM_SYS_GET_SEQUENCER_ADDRESS)
+            return cvm_stop(w,CVM_WHY_VALIDATE,CVM_HINT);
+        if (!w->request->block) return cvm_blame(w,"block",CVM_WHY_NO_BLOCK);
+        b = shown_block(f);
+        if (f->sys == CVM_SYS_GET_SEQUENCER_ADDRESS) add_felt(a,&b.sequencer);
+        else add_half(a,f->sys == CVM_SYS_GET_BLOCK_NUMBER ? b.number : b.timestamp,0);
+        break;
+    case CVM_SYS_GET_TX_INFO: case CVM_SYS_GET_TX_SIGNATURE: return legacy_tx(f,a);
+    case CVM_SYS_DELEGATE_CALL: case CVM_SYS_DELEGATE_L1_HANDLER:
+    case CVM_SYS_LIBRARY_CALL_L1_HANDLER: return library_call(f,r,a);
+    default: return act(f,r,0,usage,a);
+    }
+    return CVM_OK;
+}
+
+CvmError cvm_legacy_syscall(void *frame, Cvm *v, CvmAddr at)
+{
+    Frame *f;
+    CvmWorker *w;
+    const Segment *s;
+    const CvmValue *x;
+    CvmUsage *usage;
+    const char *layout, *p;
+    Request r;
+    Answer a;
+    size_t width;
+    CvmError err;
+    int i;
+    f = frame;
+    w = f->w;
+    if (!SAME(at,f->system)) return malformed(f,0,NULL);
+    s = v->segments+at.seg;
+    if (at.off >= s->used) return malformed(f,0,NULL);
+    x = s->data+at.off;
+    if (x->kind != CVM_FELT) return malformed(f,0,NULL);
+    f->sys = select_syscall(w->engine,&x->as.f,CVM_SYS_WITH_LEGACY);
+    layout = legacy_layout(f->sys);
+    if (!layout) {
+        w->failure.syscall = x->as.f;
+        return cvm_stop(w,CVM_WHY_ARGUMENT,CVM_OPERAND);
+    }
+    usage = &w->counts[f->call].syscalls[f->sys];
+    ++usage->count;
+    width = 1;
+    for (p = layout; *p; ++p) width += *p == 's' || *p == 'S' ? 2 : 1;
+    if (s->used-at.off < width) return malformed(f,s->used-at.off,NULL);
+    r.x = x+1;
+    TRY(parse(f,layout,&r));
+    f->system.off += width;
+    if (strchr(layout,'S')) usage->items += r.count[0];
+    memset(&a,0,sizeof a);
+    TRY(legacy_act(f,&r,usage,&a));
+    if (a.failed) return cvm_stop(w,CVM_WHY_VM,CVM_ASSERT);
+    f->sys = -1;
+    for (i = 0; i < a.count; ++i, ++f->system.off) {
+        err = cvm_write(v,f->system,a.cells[i]);
+        if (err) { f->cut = 0; return err; }
+    }
+    /* Just as for CASM, stop the loop to recompute a shared step budget. */
+    return f->cut ? CVM_LIMIT : CVM_OK;
 }

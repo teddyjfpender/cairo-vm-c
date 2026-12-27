@@ -36,11 +36,17 @@ CvmError cvm_engine_create(CvmWord version, CvmWord flags, CvmEngine **out)
     return CVM_OK;
 }
 
+int cvm_engine_pedersen(const CvmEngine *engine, Felt *out, const Felt in[2])
+{
+    return engine && out && in && cvm_pedersen_fast(out,in,engine->pedersen);
+}
+
 void cvm_class_destroy(CvmClass *c)
 {
     if (!c) return;
     cvm_hints_free(c->hints);
     cvm_program_free(c->program);
+    free(c->legacy);
     free(c->entries);
     free(c);
 }
@@ -173,6 +179,8 @@ static void free_machine(Machine *m)
     if (!m) return;
     cvm_free(m->vm);
     free(m->rows);
+    free(m->scopes);
+    free(m->signatures);
     free(m->touch.seen);
     free(m->touch.count);
     free(m->touch.whole);

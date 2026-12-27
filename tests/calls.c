@@ -113,14 +113,15 @@ static void chains(void)
     World w;
     CvmLimits limits;
     CvmWord gas;
-    unsigned fails, d, live[4], kept;
+    unsigned fails, d, live[4], kept, stop;
     size_t cell[4];
     const CvmCall *c;
     size_t i;
     memset(&limits,0,sizeof limits);
     limits.flags = CVM_WORKER_CHECKED;
-    for (fails = 0; fails < 32; ++fails) {
+    for (stop = 0; stop <= 4; ++stop) for (fails = 0; fails < 32; ++fails) {
         /* Bit 4 repeats everything on the plain reference loop. */
+
         open_world(&w,fails & 16 ? &limits : NULL);
         for (d = 0; d < 4; ++d) {
             memset(&s,0,sizeof s);
@@ -135,10 +136,29 @@ static void chains(void)
             ask(&s,"EmitEvent");
             args(&s,d,d+1); args(&s,0,0);
             answer(&s,6,0);
+            if (stop == d) call(&s,"CallContract",9,CHAIN);
             leave(&s,(int)(fails >> d & 1),SYSTEM,cell[d]+2,cell[d]+3);
             place(&w,(int)d,&s);
         }
         run(&w,0,num(CHAIN));
+        /* Stop after a child returned or panicked, at each possible depth.
+         * The four writes and reads up through the stopping call survive
+         * in the log, all undone. No event survives, even from a sibling. */
+        if (stop < 4) {
+            assert(is(&w,CVM_ENDED,CVM_WHY_NO_CONTRACT));
+            assert(w.r.failure.call == stop && w.r.calls == 4);
+            assert(w.r.access_count == 8-stop && !w.r.event_count && !w.r.message_count);
+            for (i = 0; i < w.r.access_count; ++i) {
+                const CvmAccess *a = w.r.accesses+i;
+                d = (unsigned)(i < 4 ? i : 7-i);
+                assert(a->call == d && same(&a->contract,num(d+1)));
+                assert(a->kind == (i < 4 ? CVM_ACCESS_WRITE : CVM_ACCESS_READ));
+                assert(a->undone && !a->apply && same(&a->value,num(10+d)));
+                assert(cvm_call_at(w.worker,d)->undone);
+            }
+            close_world(&w);
+            continue;
+        }
         assert(is(&w,fails & 1 ? CVM_PANICKED : CVM_RETURNED,CVM_WHY_NOTHING));
         /* Its own write is there after the child, failed or not. */
         assert(w.r.result_count == 1 && same(w.r.result,num(10)));
@@ -382,7 +402,9 @@ static void deploys(void)
     assert(is(&w,CVM_ENDED,CVM_WHY_CONSTRUCTOR));
     assert(nothing_wanted(&w) && w.r.calls == 2);
     assert(cvm_call_at(w.worker,1)->status == CVM_PANICKED &&
-           cvm_call_at(w.worker,0)->status == CVM_ENDED && !w.r.accesses);
+           cvm_call_at(w.worker,0)->status == CVM_ENDED);
+    assert(w.r.access_count && w.r.accesses[0].kind == CVM_ACCESS_DEPLOY &&
+           w.r.accesses[0].undone && !w.r.accesses[0].apply);
     run(&w,0,num(6));
     assert(is(&w,CVM_ENDED,CVM_WHY_ADDRESS_TAKEN));
     assert(wanted(&w,CVM_CONSTRUCTOR,CVM_SYS_DEPLOY,201,102,num(0)));

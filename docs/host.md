@@ -41,7 +41,7 @@ are the last row: check those yourself, or a contract may be judged by a zero th
 | `rules.syscalls[].item` | Refused for Deploy, MetaTxV0, SendMessageToL1 and Keccak, which have items. Must be zero for all others |
 | `code.image`, `code.metering`, `mode`, `kind`, `contract` | Refused. Nothing can be deployed at address zero |
 | `args`, `tx.signature`, `tx.paymaster`, `tx.deployment`, `tx.proof_facts` | Refused, unless the count is 0 too: the empty list |
-| `tx.version`, `tx.bounds`, `tx.bound_count` | Refused in a transaction that has the other two. All three zero is a transaction of version 0 |
+| `tx.version`, `tx.bounds`, `tx.bound_count` | Version 3 and the default view require bounds. An ordinary version 0 has all three zero |
 | `tx.chain_id`, `tx.bounds[].resource` | Refused |
 | `host` | `CVM_UNSUPPORTED` when a contract needs one of the callbacks. The same for each callback that is NULL, but `witness` is optional |
 | `selector` | `CVM_UNSUPPORTED`. The hash of a name is not zero. A constructor needs none |
@@ -59,7 +59,7 @@ did, and `CVM_HOST_FAILED` says which callback did not. In Rust the structs abov
 `tests/given.c` sets every field to zero, one at a time, and `make check` compares its answers with this table.
 
 **Transactions.** A contract sees one of two forms. With `bounds` it is the form of version 3: `max_fee` is 0 and every list is a pair of pointers, also an
-empty one. Without `bounds` it is the form of versions 0, 1 and 2: the signature is a pair of pointers and everything after `nonce` is zero. The
+empty one. The default view uses this layout with version 0. Without `bounds` it is the form of versions 0, 1 and 2: the signature is a pair of pointers and everything after `nonce` is zero. The
 library refuses a transaction that has something of both, an unknown version, and fewer than two bounds. What to fill in:
 
 | Running | `version` | `account`, `signature`, `nonce` | `bounds` and what follows |
@@ -67,6 +67,7 @@ library refuses a transaction that has something of both, an unknown version, an
 | Invoke or declare, or deploy account, version 3 | 3 | its own | its own |
 | The same, version 0, 1 or 2 | its own | its own | none, but `max_fee` |
 | L1 handler | 0 | the called contract, none, its own | none, `max_fee` 0 |
+| Blockifier default view | 0 | zero, empty, zero | three bounds (L1 gas, L2 gas, L1 data) with amount and price pairs (0, 1), (10000000000, 0), (0, 1). Both DA modes are 1. Other fields except the chain ID are empty or zero |
 | A simulation of any of these | plus 2^128 | the same | the same |
 | MetaTxV0 inside any of these | the library fills in all but the hash | | |
 
@@ -87,8 +88,9 @@ the flag. An older transaction, and everything inside MetaTxV0, is shown as it i
 | `CVM_BAD_REQUEST` | Wrong use | Fix the calling code. `failure.field` says where |
 
 Whenever the library is not certain what Starknet would do, it answers `CVM_UNSUPPORTED`, never a contract failure. `failure.reason` is precise;
-`cvm_status_text` and `cvm_reason_text` say what to do. After the last four the receipt has only `status`, `failure` and the call records, for an
-error trace. In those records the counts of calls that were still open are not complete.
+`cvm_status_text` and `cvm_reason_text` say what to do. After the last four the receipt has `status`, `failure` and the call records for an
+error trace. Counts of calls still open at the stop are incomplete. Only `CVM_ENDED` also preserves the ordered access log.
+Every entry in that log has `undone` set and `apply` clear. The OS needs the old value of a slot even when a write to it was undone.
 
 Limits come in two kinds. Protocol limits give `CVM_ENDED`: depth and events (`CvmRules`), steps of all steps-metered calls together
 (`request.steps`). Limits of this library give `CVM_UNSUPPORTED`: steps of all calls, memory, records and segment sizes (`CvmLimits`). Gas is neither:

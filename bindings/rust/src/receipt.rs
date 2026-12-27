@@ -375,7 +375,9 @@ fn access(a: &raw::CvmAccess) -> Access {
 pub(crate) unsafe fn read(worker: *const raw::CvmWorker, r: &raw::CvmReceipt, gas: u64) -> Receipt {
     let calls = unsafe { calls(worker, r.calls) };
     if r.status == raw::CVM_ENDED {
-        let failure = Failure::read(&r.failure);
+        let mut failure = Failure::read(&r.failure);
+        // SAFETY: a protocol stop keeps its complete, read-only access log.
+        failure.accesses = unsafe { copy(r.accesses, r.access_count, access) };
         return Receipt {
             gas_used: gas - failure.gas_left,
             gas_left: failure.gas_left,

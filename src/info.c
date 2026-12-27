@@ -27,6 +27,17 @@ static int version_valid(const Felt *v)
     return v->limb[0] <= 3 && !v->limb[1] && v->limb[2] <= 1 && !v->limb[3];
 }
 
+/* Blockifier's CurrentTransactionInfo::create_default_unlimited has
+ * version zero. Keep rejecting old signed transactions with stray bounds. */
+static int default_view(const CvmTxInfo *t)
+{
+    static const Felt l2 = {{1,0,0,0}};
+    return cvm_zero(&t->version) && cvm_zero(&t->account) && cvm_zero(&t->nonce) &&
+        cvm_zero(&t->hash) && cvm_zero(&t->tip) && !t->signature_count &&
+        !t->paymaster_count && !t->deployment_count && !t->proof_fact_count &&
+        t->bound_count == 3 && cvm_same(&t->nonce_da_mode,&l2) && cvm_same(&t->fee_da_mode,&l2);
+}
+
 const char *cvm_tx_fault(const CvmTxInfo *tx)
 {
 #define FELT(x) if (!felt_valid(&tx->x)) return "tx." #x;
@@ -38,8 +49,9 @@ const char *cvm_tx_fault(const CvmTxInfo *tx)
 #undef BOUNDS
     if (!version_valid(&tx->version)) return "tx.version";
     if (cvm_zero(&tx->chain_id)) return "tx.chain_id";
-    if ((tx->version.limb[0] == 3) != (tx->bounds != NULL))
-        return tx->bounds ? "tx.version" : "tx.bounds";
+    if (tx->version.limb[0] == 3) {
+        if (!tx->bounds) return "tx.bounds";
+    } else if (tx->bounds && !default_view(tx)) return "tx.version";
     if (tx->bounds) return cvm_zero(&tx->max_fee) ? NULL : "tx.max_fee";
 #define SKIP(x)
 #define SKIP_LIST(x,n)

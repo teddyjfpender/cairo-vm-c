@@ -29,8 +29,8 @@ An invoke of version 3. Before the first: one `CvmEngine` for the program, one `
    - `CVM_RETURNED`: make its changes.
    - `CVM_PANICKED`: the execution is reverted. It has no change marked `apply`, so there is nothing to undo. It pays for
      `gas_used`, and for `by_steps` if classes metered by steps ran.
-   - `CVM_ENDED`: the same, but there is no result. It pays for `request.gas - failure.gas_left`, and for `failure.steps` if classes metered by steps
-     ran.
+   - `CVM_ENDED` gives no result. Retain the initial values of all slots in the access log for the OS. All changes are undone.
+     Charge `request.gas - failure.gas_left` and `failure.steps` if classes metered by steps ran.
 5. **Compute the fee**, and compare it with the bounds and with the balance *as it is now*. If the money is gone, go back to the note of step 3. The
    transaction is reverted and still pays.
 6. **Pay.** Call `transfer` of the fee token: `contract` the token, `caller` the account, `mode` `CVM_EXECUTE`, gas of your own. Make its changes.

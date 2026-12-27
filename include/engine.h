@@ -59,6 +59,10 @@ CvmWord cvm_abi_version(void);
  * Any other version than its own gives CVM_EXTENSION: compile again. */
 CvmError cvm_engine_create(CvmWord version, CvmWord flags, CvmEngine **out);
 void cvm_engine_destroy(CvmEngine *engine);
+/* Hash two public inputs, using the engine's shared CVM_ENGINE_TABLES
+ * when present. The output may alias either input. Null pointers or
+ * noncanonical inputs return 0 without writing. Variable time. */
+int cvm_engine_pedersen(const CvmEngine *engine, Felt *out, const Felt in[2]);
 /* What cvm_class_compile did not accept. The texts are constants. */
 typedef struct {
     const char *what;           /* "code", "entry" or "hint", else NULL */
@@ -77,6 +81,49 @@ CvmError cvm_class_compile(const CvmEngine *engine, const Felt *code, size_t wor
                            const CvmHint *hints, size_t hint_count,
                            const CvmEntry *entries, size_t count,
                            CvmClass **out, CvmClassError *wrong);
+/* Cairo 0 hints are resolved at load time. refs are DEREF or DOUBLE
+ * expressions, including destinations. Supply them in the order below,
+ * with AP tracking already applied. The loader must recognize the exact
+ * hint and any constants it depends on. Never execute hint source.
+ * An unrecognized operation rejects the entire class. */
+typedef enum {
+    CVM_LEGACY_ALLOC,            /* memory[ap] = segments.add() */
+    CVM_LEGACY_SYSCALL,          /* syscall_ptr */
+    CVM_LEGACY_NOT_ZERO,         /* value */
+    CVM_LEGACY_NOT_EQUAL,        /* a, b */
+    CVM_LEGACY_NN,               /* a, require u128 */
+    CVM_LEGACY_IS_NN,            /* a, write !u128(a) at ap */
+    CVM_LEGACY_IS_NN_OUT,        /* a, write !u128(-a-1) at ap */
+    CVM_LEGACY_IS_250,           /* addr, is_250 */
+    CVM_LEGACY_IS_SMALL,         /* addr, is_small (< 2^251-256) */
+    CVM_LEGACY_SPLIT,            /* value (< 2^250), high, low */
+    CVM_LEGACY_DIVREM,           /* value, div, q, r */
+    CVM_LEGACY_SQRT,             /* value (< 2^250), root */
+    CVM_LEGACY_ARCS,             /* range_check_ptr, a, b */
+    CVM_LEGACY_ARC_FIRST, CVM_LEGACY_ARC_SECOND, CVM_LEGACY_ARC_LAST,
+    CVM_LEGACY_CARRY,            /* a, b, carry_low, carry_high (Uint256) */
+    CVM_LEGACY_ECDSA,            /* ecdsa_ptr, signature_r, signature_s */
+    CVM_LEGACY_ENTER, CVM_LEGACY_EXIT,
+    CVM_LEGACY_MEMCPY,           /* len, enter scope */
+    CVM_LEGACY_CONTINUE,         /* continue_copying */
+    CVM_LEGACY_POINT             /* p, m, q, s (input points, scalar, output) */
+} CvmLegacyKind;
+
+typedef struct {
+    size_t pc;
+    CvmLegacyKind kind;
+    CvmExpr refs[4];
+} CvmLegacyHint;
+
+/* Unmodified program words. Each entry must carry the same ordered list
+ * of Cairo 0 builtins. Only CVM_BY_STEPS is valid for a legacy image.
+ * A zero-selector first entry of a kind is its fallback. */
+CvmError cvm_legacy_compile(const CvmEngine *engine, const Felt *code, size_t words,
+                            const CvmLegacyHint *hints, size_t hint_count,
+                            const CvmEntry *entries, size_t count,
+                            CvmClass **out, CvmClassError *wrong);
+int cvm_class_legacy(const CvmClass *image);
+
 void cvm_class_destroy(CvmClass *image);
 /* An engine and its classes never change, so threads may share them. Destroy
  * workers and classes before their engine. Every destroy accepts NULL. Every
@@ -97,6 +144,16 @@ typedef enum {
     CVM_SYS_SHA512_PROCESS_BLOCK, CVM_SYS_STORAGE_READ, CVM_SYS_STORAGE_WRITE,
     CVM_SYS_COUNT               /* grows with minor versions: for loops only */
 } CvmSys;
+
+/* Additional usage counters only in CvmResources for Cairo 0. Shared
+ * selectors keep their CvmSys index. Never index CvmRules with these. */
+enum {
+    CVM_SYS_DELEGATE_CALL = CVM_SYS_COUNT, CVM_SYS_DELEGATE_L1_HANDLER,
+    CVM_SYS_GET_BLOCK_NUMBER, CVM_SYS_GET_BLOCK_TIMESTAMP, CVM_SYS_GET_CALLER_ADDRESS,
+    CVM_SYS_GET_CONTRACT_ADDRESS, CVM_SYS_GET_SEQUENCER_ADDRESS,
+    CVM_SYS_GET_TX_INFO, CVM_SYS_GET_TX_SIGNATURE, CVM_SYS_LIBRARY_CALL_L1_HANDLER,
+    CVM_SYS_WITH_LEGACY
+};
 
 /* Two prices that are no number. A plain zero is refused, because it looks like
  * a price that was forgotten. */
@@ -146,8 +203,10 @@ typedef struct { Felt resource, max_amount, max_price; } CvmBound;
 
 /* bounds divides old from new. A version 3 transaction has them, and max_fee
  * is zero. An older one has bounds NULL and nothing after nonce: a contract
- * sees zeros there. Anything else is refused, as are an unknown version and a
- * chain_id of zero. Zero is a possible value of account, hash, nonce, max_fee,
+ * sees zeros there. The exception is the default Starknet view, version 0
+ * with zero account, hash, nonce, max_fee and tip, no lists except three
+ * resource bounds, and both availability modes L2. Unknown versions and a
+ * chain_id of zero are refused. Zero is a possible value of account, hash, nonce, max_fee,
  * tip and the modes, so nobody can tell that you forgot one of those. */
 typedef struct {
     Felt version;               /* 0 to 3, plus 2^128 for a simulation */
@@ -467,8 +526,9 @@ typedef struct {
 } CvmFailure;
 
 /* Lent by the worker until its next call or its destruction. After
- * CVM_RETURNED and CVM_PANICKED everything but failure is set, after the other
- * statuses only status, failure and calls. */
+ * CVM_RETURNED and CVM_PANICKED everything but failure is set. CVM_ENDED
+ * gives status, failure, calls and the access log (all undone, apply = 0).
+ * The other statuses give only status, failure and calls. */
 typedef struct {
     CvmStatus status;
     CvmFailure failure;
