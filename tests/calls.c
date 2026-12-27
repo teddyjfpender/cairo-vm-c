@@ -368,7 +368,7 @@ static void deploys(void)
     assert(is(&w,CVM_ENDED,CVM_WHY_NO_CLASS));
     run(&w,0,num(9));
     assert(is(&w,CVM_ENDED,CVM_WHY_ARGUMENT));
-    w.call.flags = CVM_VALIDATE;
+    w.call.mode = CVM_VALIDATE;
     run(&w,0,num(3));
     assert(is(&w,CVM_ENDED,CVM_WHY_VALIDATE));
     w.call.flags = 0;
@@ -575,6 +575,67 @@ static void hosts(void)
 
 /* Every limit of the library stops the call without a verdict, and the worker
  * goes on. Each needs one more than it is given. */
+/* Below MetaTxV0 everybody sees its transaction, whatever their class is
+ * otherwise shown. After it the caller sees its own again. */
+static void meta_tree(void)
+{
+    static const char execute[] =
+        "0x15d40a3d6ca2ac30f4031e42be28da9b056fef9bb7357ac5e85627ee876e5ad";
+    static const struct { const char *how; CvmWord target; } below[] = {
+        {"CallContract",3}, {"CallContract",4}, {"LibraryCall",102}, {"LibraryCall",103}};
+    static Script top, middle, leaf;
+    static const CvmWord flags[] = {0, CVM_WORKER_CHECKED, CVM_WORKER_TRACE};
+    CvmLimits l;
+    CvmBound bounds[3];
+    World w;
+    size_t i;
+    memset(&top,0,sizeof top);
+    memset(&middle,0,sizeof middle);
+    memset(&leaf,0,sizeof leaf);
+    entry(&leaf,CVM_EXTERNAL,num(1));
+    ask(&leaf,"GetExecutionInfo"); answer(&leaf,2,1);
+    leave(&leaf,0,ARGS,0,0);
+    entry(&middle,CVM_EXTERNAL,hex(execute));
+    for (i = 0; i < 4; ++i) call(&middle,below[i].how,below[i].target,1);
+    ask(&middle,"GetExecutionInfo"); answer(&middle,2,1);
+    leave(&middle,0,ARGS,0,0);
+    entry(&top,CVM_EXTERNAL,num(1));
+    ask(&top,"MetaTxV0");
+    word(&top,2); put(&top,hex(execute)); args(&top,0,16); args(&top,3,5);
+    answer(&top,8,2);
+    ask(&top,"GetExecutionInfo"); answer(&top,2,1);
+    call(&top,"CallContract",4,1);
+    leave(&top,0,ARGS,0,0);
+    for (i = 0; i < 3; ++i) {
+        bounds[i].resource = num(41+i);
+        bounds[i].max_amount = num(51+i);
+        bounds[i].max_price = num(61+i);
+    }
+    for (i = 0; i < 6; ++i) {
+        memset(&l,0,sizeof l);
+        l.steps = 4096;
+        l.flags = flags[i%3];
+        open_world(&w,&l);
+        w.info.version = num(3);
+        w.info.version.limb[2] = i/3;           /* also as a simulation */
+        w.info.account = num(1);
+        w.info.nonce = num(34);
+        w.info.tip = num(35);
+        w.info.bounds = bounds;
+        w.info.bound_count = 3;
+        w.shown[3] = CVM_SHOW_VERSION_1 | CVM_SHOW_TWO_BOUNDS;
+        place(&w,0,&top);
+        place(&w,1,&middle);
+        place(&w,2,&leaf);
+        place(&w,3,&leaf);
+        run(&w,0,num(1));
+        assert(is(&w,CVM_RETURNED,CVM_WHY_NOTHING));
+        /* contract.c compares every cell with the right transaction. */
+        assert(w.r.calls == 7 && w.infos == 7 && w.metas == 1);
+        close_world(&w);
+    }
+}
+
 static void limits(void)
 {
     static Script s;
@@ -626,6 +687,7 @@ int main(void)
     caught();
     chains();
     library();
+    meta_tree();
     refused();
     deploys();
     class_changes();

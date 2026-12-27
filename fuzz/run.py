@@ -14,7 +14,7 @@ import time
 
 HERE = Path(__file__).resolve().parent
 BUILD = HERE.parent/'build'/'fuzz'
-TARGETS = ['load', 'class', 'field', 'dict', 'relocate', 'diff']
+TARGETS = ['load', 'class', 'host', 'field', 'dict', 'relocate', 'diff']
 CLANG = os.environ.get('CLANG', 'clang')
 LLVM = os.environ.get('LLVM', 'xcrun ' if sys.platform == 'darwin' else '')
 LIMITS = ['-max_len=1200', '-timeout=20', '-rss_limit_mb=3000', '-malloc_limit_mb=2000000000']

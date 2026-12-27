@@ -1,7 +1,7 @@
 //! The Rust side of the interface is the C side, and a callback crosses it.
 use cairo_vm_c::raw::*;
 use std::{
-    ffi::{c_int, c_void},
+    ffi::{c_int, c_void, CStr},
     io::Write,
     process::{Command, Stdio},
     ptr,
@@ -59,7 +59,9 @@ unsafe extern "C" fn storage(
     // SAFETY: the test passes a counter, the library valid felts.
     unsafe {
         *context.cast::<u32>() += 1;
-        (*value).limb[0] = (*contract).limb[0] + (*key).limb[0];
+        (*value) = Felt {
+            limb: [(*contract).limb[0] + (*key).limb[0], 0, 0, 0],
+        };
     }
     CVM_HOST_OK
 }
@@ -98,18 +100,49 @@ fn a_contract_reads_a_slot() {
     hint.args[0].kind = CVM_ADD_IMM;
     hint.args[0].a = CvmRef { fp: 1, offset: -5 };
     let entry = CvmEntry {
+        selector: word(1),
         kind: CVM_EXTERNAL,
-        ..Default::default()
+        pc: 0,
+        count: 0,
+        builtins: [CVM_NONE; CVM_ENTRY_BUILTINS],
     };
-    let mut prices = [CvmPrice::default(); CVM_SYS_COUNT];
-    prices[CVM_SYS_STORAGE_READ].base = 24_070;
+    let mut prices = [CvmPrice {
+        base: 24_070,
+        item: 0,
+    }; CVM_SYS_COUNT];
+    for sys in [
+        CVM_SYS_DEPLOY,
+        CVM_SYS_KECCAK,
+        CVM_SYS_META_TX_V0,
+        CVM_SYS_SEND_MESSAGE_TO_L1,
+    ] {
+        prices[sys].item = 600;
+    }
     let rules = CvmRules {
         syscalls: prices.as_ptr(),
         syscall_count: prices.len(),
         syscall_prepaid: 10_000,
         entry: 10_000,
+        steps_call_gas: 10_000_000_000,
+        builtins: CvmBuiltinPrices {
+            pedersen: 4050,
+            bitwise: 583,
+            ec_op: 4085,
+            poseidon: 491,
+            add_mod: 230,
+            mul_mod: 604,
+            blake: 3334,
+        },
         max_depth: 50,
-        ..Default::default()
+        max_event_keys: 50,
+        max_event_data: 300,
+        max_events: 3000,
+        block_hash_lag: 10,
+        validate_block_unit: 100,
+        validate_time_unit: 3600,
+        call_execute: CVM_FORBIDDEN,
+        validate_deploy: CVM_FORBIDDEN,
+        any_l1_address: CVM_FORBIDDEN,
     };
     let mut asked = 0_u32;
     let host = CvmCallbacks {
@@ -139,14 +172,26 @@ fn a_contract_reads_a_slot() {
         let mut request = CvmRequest {
             rules: &rules,
             host: &host,
+            code: CvmCode {
+                image: class,
+                metering: CVM_BY_GAS,
+                shown: 0,
+            },
+            class_hash: word(0),
+            mode: CVM_EXECUTE,
             kind: CVM_EXTERNAL,
+            selector: word(1),
+            caller: word(0),
             contract: word(100),
             args: args.as_ptr(),
             count: 1,
             gas: 30_000,
-            ..Default::default()
+            steps: 0,
+            block: ptr::null(),
+            tx: ptr::null(),
+            flags: 0,
+            seed: [0; 32],
         };
-        request.code.image = class;
         let status = cvm_worker_call(worker, &request, &mut receipt);
         assert_eq!(
             (status, receipt.failure.reason),
@@ -163,6 +208,13 @@ fn a_contract_reads_a_slot() {
         );
         let reads = *receipt.total.syscalls.add(CVM_SYS_STORAGE_READ);
         assert_eq!((reads.count, (*cvm_call_at(worker, 0)).own.steps), (1, 13));
+        // A mistake has a name.
+        request.mode = 0;
+        assert_eq!(
+            cvm_worker_call(worker, &request, &mut receipt),
+            CVM_BAD_REQUEST
+        );
+        assert_eq!(CStr::from_ptr(receipt.failure.field), c"mode");
         cvm_worker_destroy(worker);
         cvm_class_destroy(class);
         cvm_engine_destroy(engine);

@@ -2,16 +2,52 @@
 use cairo_vm_c::raw::*;
 use std::{ffi::CStr, ptr, slice};
 
-/// Prices of a made-up protocol version: an entry costs 10,000 and there are
-/// no syscalls. See examples/starknet_0_14_4.h for the real tables.
-fn rules() -> CvmRules {
-    const NONE: [CvmPrice; 1] = [CvmPrice { base: 0, item: 0 }];
+/// The rules of Starknet 0.14.4, but without its syscalls: a contract that makes
+/// one ends with `CVM_UNSUPPORTED`. examples/starknet_0_14_4.h has their prices.
+fn rules(syscalls: &[CvmPrice]) -> CvmRules {
     CvmRules {
-        syscalls: NONE.as_ptr(),
+        syscalls: syscalls.as_ptr(),
+        syscall_count: syscalls.len(),
+        syscall_prepaid: 10_000,
         entry: 10_000,
+        steps_call_gas: 10_000_000_000,
+        builtins: CvmBuiltinPrices {
+            pedersen: 4050,
+            bitwise: 583,
+            ec_op: 4085,
+            poseidon: 491,
+            add_mod: 230,
+            mul_mod: 604,
+            blake: 3334,
+        },
         max_depth: 50,
-        ..Default::default()
+        max_event_keys: 50,
+        max_event_data: 300,
+        max_events: 3000,
+        block_hash_lag: 10,
+        validate_block_unit: 100,
+        validate_time_unit: 3600,
+        call_execute: CVM_FORBIDDEN,
+        validate_deploy: CVM_FORBIDDEN,
+        any_l1_address: CVM_FORBIDDEN,
     }
+}
+
+/// The four syscalls with a price per item need one here too.
+fn no_syscalls() -> [CvmPrice; CVM_SYS_COUNT] {
+    let mut prices = [CvmPrice {
+        base: CVM_NO_PRICE,
+        item: 0,
+    }; CVM_SYS_COUNT];
+    for sys in [
+        CVM_SYS_DEPLOY,
+        CVM_SYS_KECCAK,
+        CVM_SYS_META_TX_V0,
+        CVM_SYS_SEND_MESSAGE_TO_L1,
+    ] {
+        prices[sys].item = CVM_FREE;
+    }
+    prices
 }
 
 fn main() {
@@ -29,10 +65,13 @@ fn main() {
     let entry = CvmEntry {
         selector: word(1),
         kind: CVM_EXTERNAL,
-        ..Default::default()
+        pc: 0,
+        count: 0,
+        builtins: [CVM_NONE; CVM_ENTRY_BUILTINS],
     };
     let args = [word(42)];
-    let rules = rules();
+    let prices = no_syscalls();
+    let rules = rules(&prices);
     let mut engine = ptr::null_mut();
     let mut class = ptr::null_mut();
     let mut worker = ptr::null_mut();
@@ -55,16 +94,26 @@ fn main() {
         assert_eq!(cvm_worker_create(engine, ptr::null(), &mut worker), CVM_OK);
         let request = CvmRequest {
             rules: &rules,
+            host: ptr::null(), // this contract asks nothing
             code: CvmCode {
                 image: class,
-                ..Default::default()
+                metering: CVM_BY_GAS,
+                shown: 0, // like most classes
             },
+            class_hash: word(100),
+            mode: CVM_EXECUTE,
             kind: CVM_EXTERNAL,
             selector: entry.selector,
+            caller: word(0),
+            contract: word(1),
             args: args.as_ptr(),
             count: args.len(),
             gas: 11_000,
-            ..Default::default()
+            steps: 0,           // only for classes metered by steps
+            block: ptr::null(), // and nothing about block
+            tx: ptr::null(),    // or transaction
+            flags: 0,
+            seed: [0; 32],
         };
         let status = cvm_worker_call(worker, &request, &mut receipt);
         println!(

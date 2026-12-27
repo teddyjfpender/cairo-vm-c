@@ -39,8 +39,19 @@ class Spec(c.Structure):
                 ('gas_left', Word), ('result', Span), ('calls', Word)]
 
 
-run_frame = vm.bind('frame', c.c_int, Ptr, c.POINTER(Spec), Ptr, Word, c.POINTER(vm.Regs),
-                    c.POINTER(Word), c.c_int)
+def frame_types(f):
+    f.argtypes = [Ptr, c.POINTER(Spec), Ptr, Word, c.POINTER(vm.Regs), c.POINTER(Word), c.c_int]
+    f.restype = c.c_int
+    return f
+
+
+def run_frame(*args):
+    """cvm_frame of frame.c, which is not in the library: make build/frame.so."""
+    global run_frame
+    run_frame = frame_types(c.CDLL(str(vm.ROOT/'build/frame.so')).cvm_frame)
+    return run_frame(*args)
+
+
 new_table = vm.bind('pedersen_table_new', Ptr)
 free_table = vm.bind('pedersen_table_free', None, Ptr)
 cache_new = vm.bind('cache_new', Ptr, Word)

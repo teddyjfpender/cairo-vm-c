@@ -1,7 +1,6 @@
 #ifndef FUZZ_PROGRAM_H
 #define FUZZ_PROGRAM_H
 #include "engine.h"
-#include "frame.h"
 #include "input.h"
 
 /* A generated contract call. Any bytes give one. The builder runs each
@@ -22,12 +21,14 @@ typedef struct {
     Felt calldata[CALLDATA];
     size_t cells;
     Felt points[4]; /* the answers to CVM_POINT */
-    CvmSlot state[3];
+    struct { Felt key, value; } state[3]; /* storage before the call */
     CvmLimits limits;
     CvmWord gas;
     size_t steps; /* completed while building */
     CvmError end; /* what stopped the builder, or CVM_OK */
 } Program;
+
+typedef struct { CvmAddr at; CvmValue value; } Seed;
 
 extern const Felt program_points[4]; /* two points on the curve */
 
@@ -38,7 +39,7 @@ void program_build(Program *p, Input *in, int syscalls);
 Cvm *program_vm(const Program *p, const CvmProgram *image);
 /* The cells that are set before the first step. Returns their number. */
 #define SEEDS (CALLDATA+32)
-size_t program_seeds(const Program *p, CvmSeed *out, CvmRegs *start, CvmAddr *stop);
+size_t program_seeds(const Program *p, Seed *out, CvmRegs *start, CvmAddr *stop);
 void program_start(const Program *p, Cvm *v);
 /* For the statistics: one program ran this far and ended so. */
 void program_count(size_t steps, CvmError end);

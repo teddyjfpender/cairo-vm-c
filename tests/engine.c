@@ -79,7 +79,8 @@ static void write_script(void)
 
 static int zero_storage(void *context, const Felt *contract, const Felt *key, Felt *value)
 {
-    (void)context; (void)contract; (void)key; (void)value;
+    (void)context; (void)contract; (void)key;
+    *value = num(0);
     return CVM_HOST_OK;
 }
 
@@ -112,6 +113,8 @@ static CvmError lifecycle(void)
         r.rules = &starknet_0_14_4;
         r.host = &host;
         r.code.image = c;
+        r.code.metering = CVM_BY_GAS;
+        r.mode = CVM_EXECUTE;
         r.class_hash = num(100);
         r.contract = num(1);
         r.kind = CVM_EXTERNAL;
@@ -302,17 +305,17 @@ static void bad_requests(void)
         switch (i) {
         case 0: w.call.kind = 0; break;
         case 1: w.call.kind = 4; break;
-        case 2: w.call.flags = 4; break;
+        case 2: w.call.flags = 2; break;
         case 3: w.call.caller = huge; break;
         case 4: w.pool[15] = huge; break;
         case 5: w.call.args = NULL; break;
-        case 6: w.metering[0] = 2; break;
+        case 6: w.metering[0] = 3; break;
         case 7: block.sequencer = huge; w.call.block = &block; break;
-        case 8: tx.nonce = huge; w.call.tx = &tx; break;
-        case 9: tx.nonce = num(0); tx.signature_count = 1; w.call.tx = &tx; break;
+        case 8: tx = w.info; tx.nonce = huge; w.call.tx = &tx; break;
+        case 9: tx = w.info; tx.signature_count = 1; w.call.tx = &tx; break;
         }
         assert(refused(&w,CVM_WHY_REQUEST));
-        w.metering[0] = 0;
+        w.metering[0] = CVM_BY_GAS;
         w.pool[15] = num(15);
     }
     w.call = good;
@@ -332,10 +335,10 @@ static void bad_requests(void)
         switch (i) {
         case 0: mine.max_depth = 0; break;
         case 1: mine.max_depth = 257; break;
-        case 2: mine.flags = 8; break;
+        case 2: mine.validate_deploy = 3; break;
         case 3: mine.syscalls = NULL; break;
         case 4: mine.syscall_count = CVM_SYS_COUNT+1; break;
-        case 5: mine.builtins = NULL; break;
+        case 5: mine.builtins.blake = 0; break;
         case 6: prices[CVM_SYS_STORAGE_READ].base = 9999; break;
         case 7: prices[CVM_SYS_STORAGE_READ].item = 1; break;
         case 8: mine.entry = 1UL << 32; break;
@@ -347,6 +350,9 @@ static void bad_requests(void)
     assert(!cvm_call_at(NULL,0) && !cvm_call_at(w.worker,1));
     for (i = 0; i < 6; ++i) assert(strlen(cvm_status_text((CvmStatus)i)) > 20);
     for (i = 0; i <= CVM_WHY_BUSY; ++i) assert(strlen(cvm_reason_text((CvmReason)i)) > 20);
+    assert(!strcmp(cvm_reason_text(CVM_WHY_PRICE),"The class needs a builtin price that "
+                   "rules.builtins does not have. Take the rules of a newer protocol version, "
+                   "or use your other VM."));
     assert(cvm_status_text((CvmStatus)6) && cvm_reason_text((CvmReason)99));
     assert(!strcmp(cvm_reason_text(CVM_WHY_BUSY),"The worker is already running a call. "
                    "Use another worker inside a callback."));

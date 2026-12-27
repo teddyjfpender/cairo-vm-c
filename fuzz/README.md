@@ -18,6 +18,7 @@ inputs without coverage or AddressSanitizer.
 |------------|-------------------------------------------------|--------------------------------|
 | `load`     | any words, hints, entries, limits, saved memory | It is refused with an error or it runs, alike in the checked and the fast loop. |
 | `class`    | a generated class with hints, builtins, syscalls | The checked and the fast worker give one receipt, and a used worker equals a new one. |
+| `host`     | rules, block, transaction and a small contract, with values missing, zero or extreme | A forgotten value is refused or named, never a verdict about the contract. The contract is shown what was given and pays the given prices. A short model says how each call ends. |
 | `field`    | numbers near every limit                        | Field, 256-bit, curve, hash and circuit arithmetic equals a slow calculation or the reference function. |
 | `dict`     | dictionary accesses                             | A read gives the last value, and a squash visits every access once, in order. |
 | `relocate` | temporary segments and rules                    | Memory moves as the rules say or not at all. Saved memory loads unchanged. |

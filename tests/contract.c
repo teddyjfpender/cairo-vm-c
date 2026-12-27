@@ -1,5 +1,6 @@
 /* The contracts, host and world of contract.h. */
 #include "contract.h"
+#include "shown.h"
 #include "starknet_0_14_4.h"
 
 Felt num(CvmWord n)
@@ -79,6 +80,22 @@ void counter(Script *s)
     else op(s,0x480a7ffa7fff8000UL);
 }
 
+void price_pointer(Script *s)
+{
+    op(s,0x1104800180018000UL); op(s,4);        /* call the load */
+    op(s,0x010780017fff7fffUL); op(s,4);        /* jump over it */
+    assert(s->trailer_count < sizeof s->trailers/sizeof *s->trailers);
+    s->trailers[s->trailer_count++] = s->n;
+    op(s,0);
+    op(s,0x208b7fff7fff7ffeUL);
+}
+
+void load_price(Script *s, CvmWord off)
+{
+    price_pointer(s);
+    op(s,0x480080007fff8000UL+(off << 32));     /* [ap] = [[ap-1]+off] */
+}
+
 void ask(Script *s, const char *name)
 {
     put(s,text(name));
@@ -138,7 +155,7 @@ static int ask_storage(void *data, const Felt *contract, const Felt *key, Felt *
 {
     World *w = data;
     ++w->asked[0];
-    if (in(key,0,10) >= 0) *value = num(1000*contract->limb[0]+key->limb[0]);
+    *value = num(in(key,0,10) >= 0 ? 1000*contract->limb[0]+key->limb[0] : 0);
     return w->code;
 }
 
@@ -147,7 +164,7 @@ static int ask_class_hash(void *data, const Felt *contract, Felt *hash)
     World *w = data;
     int i = in(contract,1,PLACES);
     ++w->asked[1];
-    if (i >= 0 && w->placed[i] >= 0) *hash = num(100+(CvmWord)w->placed[i]);
+    *hash = num(i >= 0 && w->placed[i] >= 0 ? 100+(CvmWord)w->placed[i] : 0);
     return w->code;
 }
 
@@ -160,7 +177,7 @@ static int ask_class_code(void *data, const Felt *hash, CvmCode *code)
     if (i < 0 || !w->classes[i]) return CVM_HOST_NONE;
     code->image = w->classes[i];
     code->metering = w->metering[i];
-    code->tx = w->tx[i];
+    code->shown = w->shown[i];
     return CVM_HOST_OK;
 }
 
@@ -181,11 +198,25 @@ static int ask_deploy_address(void *data, const CvmDeploy *d, Felt *contract)
     return w->code;
 }
 
+/* The transaction is written down from Starknet's rule: version 0 of the same
+ * chain, sent by the called account, with its own signature and no fee. */
 static int ask_meta_tx(void *data, const CvmMetaTx *m, CvmTxInfo *info)
 {
     World *w = data;
+    CvmTxInfo *t;
     ++w->asked[5];
     info->hash = num(7000+m->count);
+    if (w->metas == 8 || m->signature_count > 16) return CVM_HOST_CANNOT;
+    if (m->signature_count)
+        memcpy(w->signatures[w->metas],m->signature,m->signature_count*sizeof(Felt));
+    t = w->meta+w->metas;
+    memset(t,0,sizeof *t);
+    t->version.limb[2] = w->call.tx->version.limb[2];
+    t->account = m->contract;
+    t->signature = w->signatures[w->metas++];
+    t->signature_count = m->signature_count;
+    t->hash = num(7000+m->count);
+    t->chain_id = w->call.tx->chain_id;
     return w->code;
 }
 
@@ -201,10 +232,48 @@ static int ask_secp(void *data, const CvmSecp *q, CvmSecpPoint *out)
     return q->a.x.limb[0] == 404 ? CVM_HOST_NONE : CVM_HOST_OK;
 }
 
+/* What a call should be shown as its transaction: that of the MetaTxV0 around
+ * it, else that of the request. A few old account classes see version 3 as
+ * version 1, or without the third bound. NULL if there is none. */
+static const CvmTxInfo *tx_of(const World *w, size_t call)
+{
+    static CvmTxInfo tx;
+    const CvmCall *c;
+    size_t i, k, at;
+    for (at = call; at != CVM_NO_CALL; at = c->parent) {
+        c = cvm_call_at(w->worker,at);
+        if (c->via != CVM_SYS_META_TX_V0 || c->parent == CVM_NO_CALL) continue;
+        for (i = k = 0; i < at; ++i)
+            k += cvm_call_at(w->worker,i)->via == CVM_SYS_META_TX_V0;
+        return w->meta+k;
+    }
+    if (!w->call.tx) return NULL;
+    tx = *w->call.tx;
+    k = cvm_call_at(w->worker,call)->class_hash.limb[0]-100;
+    if (k >= PLACES || tx.version.limb[0] != 3) return w->call.tx;
+    if (w->shown[k] & CVM_SHOW_VERSION_1) tx.version.limb[0] = 1;
+    if (w->shown[k] & CVM_SHOW_TWO_BOUNDS) tx.bound_count = 2;
+    return &tx;
+}
+
 static int see_witness(void *data, const CvmWitness *seen)
 {
     World *w = data;
+    CvmBlockInfo block;
+    const char *wrong;
     ++w->witnesses;
+    if (w->call.block) block = *w->call.block;
+    if (w->call.block && w->call.mode == CVM_VALIDATE) {
+        block.number -= block.number%w->call.rules->validate_block_unit;
+        block.timestamp -= block.timestamp%w->call.rules->validate_time_unit;
+        block.sequencer = num(0);
+    }
+    wrong = shown(seen,w->call.block ? &block : NULL,tx_of(w,seen->call),
+                  cvm_call_at(w->worker,seen->call),&w->infos);
+    if (wrong) {
+        fprintf(stderr,"GetExecutionInfo shows a wrong value: %s\n",wrong);
+        assert(0);
+    }
     return w->look ? w->look(w,seen) : CVM_HOST_OK;
 }
 
@@ -214,7 +283,10 @@ void open_world(World *w, const CvmLimits *limits)
     memset(w,0,sizeof *w);
     assert(!cvm_engine_create(CVM_ABI_VERSION,0,&w->engine));
     assert(!cvm_worker_create(w->engine,limits,&w->worker));
-    for (i = 0; i < PLACES; ++i) w->placed[i] = -1;
+    for (i = 0; i < PLACES; ++i) {
+        w->placed[i] = -1;
+        w->metering[i] = CVM_BY_GAS;
+    }
     for (i = 0; i < 16; ++i) w->pool[i] = num(i);
     w->host.context = w;
     w->host.storage = ask_storage;
@@ -227,6 +299,7 @@ void open_world(World *w, const CvmLimits *limits)
     w->host.witness = see_witness;
     w->call.rules = &starknet_0_14_4;
     w->call.host = &w->host;
+    w->call.mode = CVM_EXECUTE;
     w->call.kind = CVM_EXTERNAL;
     w->call.contract = num(1);
     w->call.caller = num(77);
@@ -234,6 +307,11 @@ void open_world(World *w, const CvmLimits *limits)
     w->call.count = 16;
     w->call.gas = 100000000;
     w->call.steps = 1000000;
+    w->block.number = 1000;
+    w->info.version = num(1);
+    w->info.chain_id = text("SN_TEST");
+    w->call.block = &w->block;
+    w->call.tx = &w->info;
 }
 
 void close_world(World *w)
@@ -244,8 +322,12 @@ void close_world(World *w)
     cvm_engine_destroy(w->engine);
 }
 
-void place(World *w, int i, const Script *s)
+void place(World *w, int i, Script *s)
 {
+    size_t k;
+    for (k = 0; k < s->trailer_count; ++k)
+        s->code[s->trailers[k]] = num(0x480080007fff8000UL+
+            ((CvmWord)(s->n+1-(s->trailers[k]-2)) << 32));
     assert(!cvm_class_compile(w->engine,s->code,s->n,s->hints,s->hint_count,
                               s->entries,s->entry_count,w->classes+i));
     w->placed[i] = i;
@@ -254,10 +336,10 @@ void place(World *w, int i, const Script *s)
 CvmStatus run(World *w, int i, Felt selector)
 {
     memset(w->asked,0,sizeof w->asked);
-    w->witnesses = 0;
+    w->witnesses = w->infos = w->metas = 0;
     w->call.code.image = w->classes[w->placed[i]];
     w->call.code.metering = w->metering[w->placed[i]];
-    w->call.code.tx = w->tx[w->placed[i]];
+    w->call.code.shown = w->shown[w->placed[i]];
     w->call.class_hash = num(100+(CvmWord)w->placed[i]);
     w->call.contract = num(1+(CvmWord)i);
     w->call.selector = selector;

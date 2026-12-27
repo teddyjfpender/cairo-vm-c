@@ -14,7 +14,7 @@ and undoes failed calls. Your program, the *host*, answers typed questions about
 
 ## Life of a call
 
-1. `cvm_worker_call` checks the request and rules. A mistake gives `CVM_BAD_REQUEST` and nothing runs.
+1. `cvm_worker_call` checks the request and rules. A mistake gives `CVM_BAD_REQUEST` and nothing runs; `failure.field` names the field.
 2. A call starts in this order: class of the address (not asked for the outermost call), depth, class code, entry point, entry charge. An unknown
    entry point panics with `ENTRYPOINT_NOT_FOUND`; less gas than the entry charge panics with `Out of gas`. Both use 0 gas.
 3. The machine for this depth is cleared, bound to the class and run. It gets its gas minus the entry charge.
@@ -28,6 +28,52 @@ and undoes failed calls. Your program, the *host*, answers typed questions about
 8. After the outermost call the receipt is complete, and on `CVM_RETURNED` the host makes the changes. A host with its own journal (Blockifier's
    cached state, for example) keeps it: it is only read during the call and gets the surviving changes once, here.
 
+## What zero means
+
+Set each struct to zero, then fill it. What you forget is then refused before the first step (`CVM_BAD_REQUEST`), or it stops the contract that
+asks for it without a verdict (`CVM_UNSUPPORTED`), and `failure.field` has its name. Some fields can truly be zero, and the library cannot tell. They
+are the last row: check those yourself, or a contract may be judged by a zero that you did not mean.
+
+| Field | Zero or NULL |
+| --- | --- |
+| `rules`, `rules.*`, `rules.syscalls[].base` | Refused. No price or limit is a plain zero: "no such syscall or builtin" is `CVM_NO_PRICE`, "costs nothing" is `CVM_FREE`, "no limit" is a large number, "not rounded" is 1 |
+| `rules.syscalls[].item` | Refused for Deploy, MetaTxV0, SendMessageToL1 and Keccak, which have items. Must be zero for all others |
+| `code.image`, `code.metering`, `mode`, `kind`, `contract` | Refused. Nothing can be deployed at address zero |
+| `args`, `tx.signature`, `tx.paymaster`, `tx.deployment`, `tx.proof_facts` | Refused, unless the count is 0 too: the empty list |
+| `tx.version`, `tx.bounds`, `tx.bound_count` | Refused in a transaction that has the other two. All three zero is a transaction of version 0 |
+| `tx.chain_id`, `tx.bounds[].resource` | Refused |
+| `host` | `CVM_UNSUPPORTED` when a contract needs one of the callbacks. The same for each callback that is NULL, but `witness` is optional |
+| `selector` | `CVM_UNSUPPORTED`. The hash of a name is not zero. A constructor needs none |
+| `gas` | `CVM_UNSUPPORTED`, unless the class is metered by steps |
+| `steps` | `CVM_UNSUPPORTED` when a class metered by steps is called |
+| `block` | `CVM_UNSUPPORTED` when a contract calls GetExecutionInfo or GetBlockHash |
+| `block.number` | `CVM_UNSUPPORTED` when a contract calls GetBlockHash. **GetExecutionInfo shows the zero**, which is true for the first block |
+| `tx` | `CVM_UNSUPPORTED` when a contract calls GetExecutionInfo or MetaTxV0 |
+| `seed` | `CVM_UNSUPPORTED` when a contract needs a random point |
+| `class_hash`, `flags`, `code.shown` | No hash in the receipt, no option, a class that is shown what most are shown |
+| `count`, `caller`, `block.timestamp`, `block.sequencer`, `tx.account`, `tx.max_fee`, `tx.signature_count`, `tx.hash`, `tx.nonce`, `tx.tip`, `tx.paymaster_count`, `tx.nonce_da_mode`, `tx.fee_da_mode`, `tx.deployment_count`, `tx.proof_fact_count`, `tx.bounds[].max_amount`, `tx.bounds[].max_price` | **Can be the truth.** The contract sees the zero or the empty list |
+
+In `CvmLimits` zero is the default. A callback that says `CVM_HOST_OK` must have written its answer, also if that is zero: the library looks whether it
+did, and `CVM_HOST_FAILED` says which callback did not. In Rust the structs above have no `Default`, so a forgotten field does not compile.
+`tests/given.c` sets every field to zero, one at a time, and `make check` compares its answers with this table.
+
+**Transactions.** A contract sees one of two forms. With `bounds` it is the form of version 3: `max_fee` is 0 and every list is a pair of pointers, also an
+empty one. Without `bounds` it is the form of versions 0, 1 and 2: the signature is a pair of pointers and everything after `nonce` is zero. The
+library refuses a transaction that has something of both, an unknown version, and fewer than two bounds. What to fill in:
+
+| Running | `version` | `account`, `signature`, `nonce` | `bounds` and what follows |
+| --- | --- | --- | --- |
+| Invoke or declare, or deploy account, version 3 | 3 | its own | its own |
+| The same, version 0, 1 or 2 | its own | its own | none, but `max_fee` |
+| L1 handler | 0 | the called contract, none, its own | none, `max_fee` 0 |
+| A simulation of any of these | plus 2^128 | the same | the same |
+| MetaTxV0 inside any of these | the library fills in all but the hash | | |
+
+`code.shown` is for the few old account classes that Starknet shows something else than the rest when the transaction has version 3:
+`CVM_SHOW_VERSION_1`, version 1 with the bounds of version 3, or `CVM_SHOW_TWO_BOUNDS`, only the first two bounds. The constants of a protocol version list
+these classes (`v1_bound_accounts_cairo1`, `data_gas_accounts`). Version 1 is shown only up to `v1_bound_accounts_max_tip`: compare the tip before you set
+the flag. An older transaction, and everything inside MetaTxV0, is shown as it is whatever the flags say.
+
 ## Statuses, limits and metering
 
 | Status | Meaning | What the host does |
@@ -37,7 +83,7 @@ and undoes failed calls. Your program, the *host*, answers typed questions about
 | `CVM_ENDED` | A protocol rule stopped the whole transaction; no contract can catch this | Revert, charge from `failure` |
 | `CVM_UNSUPPORTED` | This library gives no verdict | Run the same call on your other VM |
 | `CVM_HOST_FAILED` | A callback failed or gave a value out of range | Handle your own error; try again or stop |
-| `CVM_BAD_REQUEST` | Wrong use | Fix the calling code |
+| `CVM_BAD_REQUEST` | Wrong use | Fix the calling code. `failure.field` says where |
 
 Whenever the library is not certain what Starknet would do, it answers `CVM_UNSUPPORTED`, never a contract failure. `failure.reason` is precise;
 `cvm_status_text` and `cvm_reason_text` say what to do. After the last four the receipt has only `status`, `failure` and the call records, for an
@@ -59,20 +105,19 @@ costs its caller no gas and takes its steps from `request.steps`; every call bel
 
 | Callback | Asked when | Answer | `NONE` means |
 | --- | --- | --- | --- |
-| `storage` | First read of a slot that was not written in this call | Value, 0 if never written | not allowed |
-| `class_hash` | First use of an address, except the outermost | Class hash, 0 if no contract | not allowed |
-| `class_code` | First use of a class hash, also by Deploy and ReplaceClass | Image, metering, `tx` or NULL | Undeclared: ends |
+| `storage` | First read of a slot that was not written in this call | Value; write 0 if there is none | not allowed |
+| `class_hash` | First use of an address, except the outermost | Class hash; write 0 if there is no contract | not allowed |
+| `class_code` | First use of a class hash, also by Deploy and ReplaceClass | Image, metering, `shown` | Undeclared: ends |
 | `block_hash` | GetBlockHash after the lag check | Hash | not allowed |
-| `deploy_address` | Deploy | Address; `cvm_deploy_address` has Starknet's formula | not allowed |
+| `deploy_address` | Deploy | Address, never 0; `cvm_deploy_address` has Starknet's formula | not allowed |
 | `meta_tx` | MetaTxV0 | The hash of the version 0 invoke. `info` already has the version (0, or 2^128 if `tx` has that simulation bit), account, signature and chain id; nonce and fee are 0 | not allowed |
 | `secp` | A curve syscall except GetXy, and except New at infinity. Coordinates were checked to be below the prime | Point | Not on the curve, or no such x |
 | `witness` | A call that ran has ended, successfully or not | Nothing. For tests and debuggers | not allowed |
 
 - Every callback gets `context` first and returns `CVM_HOST_OK`, `NONE`, `CANNOT` or `FAIL`. `CANNOT` gives `CVM_UNSUPPORTED`; `FAIL`, any other
-  number, a forbidden `NONE` or a non-canonical answer gives `CVM_HOST_FAILED`.
+  number, a forbidden `NONE`, an answer out of range or none at all gives `CVM_HOST_FAILED`. `failure.field` names the callback, as in `host.storage`.
 - Answer `CANNOT` for a Cairo 0 class, a class that `cvm_class_compile` refused, and any class or address with a rule of your own.
-- `CvmCode.tx` replaces `request.tx` for that class (Starknet hides a field from a few old accounts). Inside MetaTxV0 the version 0 info wins.
-- Arguments are lent until the callback returns. Images and transaction infos must stay valid until `cvm_worker_call` returns, not longer.
+- Arguments are lent until the callback returns. Images must stay valid until `cvm_worker_call` returns, not longer.
 - No `longjmp`, C++ exception or Rust panic may leave a callback: catch it, return `CVM_HOST_FAIL`, raise it again after `cvm_worker_call`. Using the
   same worker inside a callback gives that inner call `CVM_BAD_REQUEST` and changes nothing. Another worker is fine.
 
@@ -88,14 +133,14 @@ columns list what else can go wrong. Only the four syscalls with a second price 
 | StorageRead | domain, key → value | 24,070 | | domain ≠ 0, key ≥ 2^251 |
 | StorageWrite | domain, key, value → | 59,970 | | same |
 | EmitEvent | keys span, data span → | 10,000 | | event limits |
-| CallContract | address, selector, args span → result span | 91,360 | child's words; `Invalid argument` for `__execute__` under `CVM_NO_DIRECT_EXECUTE` | no contract, no class, depth; another address while validating |
+| CallContract | address, selector, args span → result span | 91,360 | child's words; `Invalid argument` for `__execute__` if `rules.call_execute` is `CVM_FORBIDDEN` | no contract, no class, depth; another address while validating |
 | LibraryCall | class hash, selector, args span → result span | 88,660 | child's words | no class, depth |
 | Deploy | class hash, salt, args span, from zero (0/1) → address, result span | 147,120 + 4,850 per argument | | constructor failed, arguments without constructor, address in use, no class, depth; validating |
 | ReplaceClass | class hash → | 10,000 | | no class |
 | GetClassHashAt | address → class hash or 0 | 10,000 | | validating |
 | GetBlockHash | number → hash | 10,810 | `Block number out of range` if number > current − lag | number ≥ 2^64; too recent while validating |
 | GetExecutionInfo | → pointer | 11,240 | | |
-| SendMessageToL1 | to, payload span → | 12,770 + 600 per felt | | to ≥ 2^160, unless `CVM_L1_ADDRESS_ANY_FELT` |
+| SendMessageToL1 | to, payload span → | 12,770 + 600 per felt | | to ≥ 2^160, unless `rules.any_l1_address` is `CVM_ALLOWED` |
 | MetaTxV0 | address, selector, args span, signature span → result span | 168,550 + 4,850 per argument | child's words; `Invalid argument` if not `__execute__` | as CallContract; validating |
 | Keccak | span of 64-bit words → low, high | 10,000 + 165,137 per round | `Invalid input length` unless a multiple of 17; `Out of gas` for the rounds after the base was charged | word ≥ 2^64, checked before the length |
 | Sha256ProcessBlock | state pointer, block pointer (16) → state pointer (8) | 839,995 | | word ≥ 2^32 |
@@ -114,8 +159,10 @@ columns list what else can go wrong. Only the four syscalls with a second price 
 - Bad pointers and spans end the transaction; two equal felts are an empty span. LibraryCall keeps caller and contract and changes only the class. A
   constructor's caller is the deployer. MetaTxV0's caller is 0. Deploy without a constructor makes a call record with 0 steps and no entry charge.
 - Curve points are pointers without memory behind them. A contract can pass on only those that it got in the same call and for the same curve.
-- An unknown selector, or one whose base price is 0, gives `CVM_UNSUPPORTED`. `CVM_VALIDATE` turns on the rules marked validating; Deploy also needs
-  `CVM_NO_VALIDATE_DEPLOY`.
+- An unknown selector, or one whose base price is `CVM_NO_PRICE`, gives `CVM_UNSUPPORTED`. So does a program that reads a builtin price that is
+  `CVM_NO_PRICE` or lies behind the seven known ones, with `CVM_WHY_PRICE`: it was compiled for a newer protocol version. One that writes a number there
+  itself gets the same answer, however it ends.
+- `mode` `CVM_VALIDATE` turns on the rules marked validating; for Deploy only if `rules.validate_deploy` is `CVM_FORBIDDEN`.
 
 ## Receipt
 
@@ -141,7 +188,7 @@ its trailer; the entry arguments, but not the saved frame pointer and stop addre
 nested calls. A segment arena is a builtin, its info segment is not. Failure words and SHA states are touched only if the program reads them.
 
 Marking costs about 80 instructions per step, 55% more in a loop of plain arithmetic, so gas-metered calls count holes only with
-`CVM_COUNT_HOLES`; without it `holes` is 0. Steps-metered calls always count, since their fee needs it. Marking lives in a second copy of the loop,
+`CVM_COUNT_HOLES`; without it `holes` is `CVM_NOT_COUNTED`, also in a sum that has such a call. Steps-metered calls always count, since their fee needs it. Marking lives in a second copy of the loop,
 compiled from the same source, so the normal loop has no test for it.
 
 ## Three stories
@@ -156,7 +203,7 @@ static int storage(void *db, const Felt *contract, const Felt *key, Felt *value)
 {
     return my_slot(db,contract,key,value) ? CVM_HOST_OK : CVM_HOST_FAIL;
 }
-CvmStatus transfer(CvmWorker *w, const CvmClass *token, const Felt *name, const Felt args[3], void *db)
+CvmStatus transfer(CvmWorker *w, const CvmClass *token, const Felt *address, const Felt args[3], void *db)
 {
     CvmCallbacks host = {0};
     CvmRequest call = {0};
@@ -166,8 +213,11 @@ CvmStatus transfer(CvmWorker *w, const CvmClass *token, const Felt *name, const 
     call.rules = &starknet_0_14_4;
     call.host = &host;
     call.code.image = token;
+    call.code.metering = CVM_BY_GAS;                /* Sierra 1.7 or later */
+    call.mode = CVM_EXECUTE;
     call.kind = CVM_EXTERNAL;
-    call.selector = *name;
+    call.contract = *address;
+    felt_parse(&call.selector,"0x83afd3f4caedc6eebf44246fe54e38c95e3179a5ec9ea81740eca5b482d12e");
     call.args = args;                               /* to, amount low, amount high */
     call.count = 3;
     call.gas = 10000000;
@@ -224,6 +274,12 @@ and block limits, all from the receipt; its state, state diff and proofs; the te
 | A worker has no class | Nested calls choose their classes while running |
 | The journal is the library's, the host only reads | One owner of the undo; no callback can see or keep half-done state |
 | Storage only through a callback | A sorted snapshot works only when all keys are known in advance |
+| Zero is refused, not a default, where it could change a verdict | A forgotten price must not look like a failed contract |
+| A name for each builtin price, no array | A table cannot be too short or in the wrong order, and in Rust a missing price does not compile |
+| `CVM_NO_PRICE` stands for "not in this version" | A program that needs it is one for the other VM, not a wrong one |
+| `CVM_FREE` instead of zero | Before 0.13.4 most builtins cost nothing, and Blake until 0.14.1. A zero could also be forgotten |
+| Flags for what a class is shown, no second transaction | It cannot differ from the real one in anything else, so nothing in it can be forgotten |
+| Two fields of the same truth are compared | `version` and `bounds` say the same thing twice, so one of them cannot be forgotten |
 | Typed questions, no raw syscall hook | Packet parsing, order of checks and charging are where hosts would drift from Starknet |
 | Prices and limits in one table | A protocol upgrade is new data, not new code |
 | SHA and Keccak inside, curves outside | The hashes are small; a node already links an audited curve library |
@@ -234,8 +290,9 @@ and block limits, all from the receipt; its state, state diff and proofs; the te
 | The version is passed once, at creation | The library then knows every struct size without a size field in each |
 
 **Growth.** `CVM_ABI_VERSION` is major × 65,536 + minor. The library refuses another major version and a newer minor one. For an older minor version
-it uses only the bytes that header had and takes missing fields as zero. Fields are added only at the end of structs passed by pointer; a struct in an
-array or inside another struct never changes within a major version.
+it uses only the bytes that header had. A field that this header lacks was not given: it is refused, or answered with `CVM_UNSUPPORTED`, or has a
+meaning in the table above, and `src/rules.c` does not compile for a new minor version until someone has decided which. Fields are added only at the
+end of structs passed by pointer; a struct in an array or inside another struct never changes within a major version.
 
 ## Memory and speed
 

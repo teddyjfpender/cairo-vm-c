@@ -35,6 +35,7 @@ the check says nothing.
 | No path in the models breaks the rules | Apalache | 3 to 8 steps in small worlds | Yes | `make verify-quint`, 2 min | Longer paths, the C code |
 | [`cvm_repeat`](../src/repeat.c) copies exactly the right cells and stops | VeriFast, Lean | Any length | Yes | `make check-source-copy`, 14 s | The guards before it have bounds: 6 steps, 6 free cells, checked with CBMC |
 | A failed call [restores storage and outputs](Calls.md), and entry and syscall gas is charged to the unit | VeriFast, CBMC | Any number of writes. With CBMC, 3 writes to 2 slots | Yes | `make check-source-calls`, 3 s | Storage lookup, parsing of syscalls, recursion, the gas used inside the child |
+| What the caller [gives](source/given.c) reaches the contract unchanged: every price at its place, every cell of block, transaction and call. A missing price never ends in a verdict | CBMC | Any prices and fields. Lists of 0 to 2 entries. A failed read: any one instruction, 2 stack cells | Yes | `SOURCE_JOBS=3 make check-source-given`, 14 min | Longer lists, a hint that reads a missing price (tested) |
 | Dictionary [witnesses](Dict.md): the fast sort of small keys, and the bookkeeping of one entry | VeriFast, CBMC | Sort of byte keys: any length. The rest: 2 to 4 rows, 1 key in the tree | Yes | `make check-source-dict`, 11 s | The general sort and the tree beyond that size, allocation |
 | The division [hint](Hints.md) proposes the right numbers, and only an operand that was checked in advance takes the fast path | CBMC, Lean | Any one-word division, any number divided by 2^64, 2^123 or 2^128. One 13-word program | Yes | `make check-source-hints`, 40 s | Other divisors, other hints, the main loop around the hint |
 | Reads, writes, moves of temporary memory and export do what the memory rules say, errors included | CBMC | Reads and writes: 1 cell per segment, any address and value. Moves: 4 + 4 cells with 11 choices each | Yes | `make check-source-memory`, 5 min | Larger memories, allocation |
@@ -43,8 +44,8 @@ the check says nothing.
 
 `make check-formal` runs the first two rows, `make check-source` the C source
 checks one after another, `make check-assurance` all public rows and the ordinary
-tests. The most memory any solver process used in CI is 1.1 GB. Apalache runs
-beside it with a heap of 1.5 GB.
+tests. One solver process of `check-source-given` used 4 GB in CI, no other more than
+1.1 GB. Apalache runs beside it with a heap of 1.5 GB.
 
 The last row needs `cairo-vm-lean`, a Lean model of the Cairo VM that is not public.
 Set `CAIRO_VM_LEAN` to its checkout. The same goes for `make check-lean`, which

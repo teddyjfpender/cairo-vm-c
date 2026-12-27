@@ -135,7 +135,7 @@ def assemble(entries, fault):
                 if kind == "call":
                     failed = entries[sel][-1]["kind"] == "fail"
                 expect(system+2, value)
-                expect(system+3, sel)
+                expect(system+3, sel+1)
                 cursor[0] += 2
                 span(0, 16)
             hints.append((len(image), system))

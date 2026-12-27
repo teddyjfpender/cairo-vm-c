@@ -183,6 +183,7 @@ int LLVMFuzzerTestOneInput(const unsigned char *data, size_t size)
     q.code.image = image;
     q.code.metering = size & 2 ? CVM_BY_STEPS : CVM_BY_GAS;
     q.steps = MAX_STEPS/2;
+    q.mode = CVM_EXECUTE;
     q.kind = CVM_EXTERNAL;
     q.selector = p.entry.selector;
     q.caller = small(3);

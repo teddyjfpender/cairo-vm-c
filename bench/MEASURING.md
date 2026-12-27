@@ -163,5 +163,5 @@ python3 -B bench/instructions.py --json build/ir.json
 python3 -B bench/contracts/count.py "$FIXTURES" --json build/archived-ir.json
 ```
 
-Valgrind counts the instructions inside `cvm_run`, or inside `cvm_frame` for
-the contract entries. The script divides them by the Cairo steps.
+Valgrind counts the instructions inside `cvm_run`, or inside `cvm_frame` of
+`bench/contracts/frame.c` for the contract entries. The script divides them by the Cairo steps.

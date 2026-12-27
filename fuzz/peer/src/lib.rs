@@ -64,7 +64,7 @@ unsafe impl GlobalAlloc for Bounded {
     }
 }
 
-// The types of cvm.h, hints.h and frame.h.
+// The types of cvm.h and hints.h.
 type Felt = [u64; 4];
 #[repr(C)]
 #[derive(Clone, Copy)]

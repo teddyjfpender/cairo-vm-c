@@ -11,7 +11,7 @@
 typedef struct {
     const Felt *code; size_t words;
     const CvmHint *hints; size_t hint_count;
-    const CvmSeed *seeds; size_t seed_count;
+    const Seed *seeds; size_t seed_count;
     const CvmBuiltin *builtins; size_t builtin_count;
     const Felt *points; size_t pairs;
     size_t segments;
@@ -45,7 +45,7 @@ typedef struct {
 } Run;
 
 static Program p;
-static CvmSeed seeds[SEEDS+1];
+static Seed seeds[SEEDS+1];
 static Case program;
 static CvmHints *hints;
 

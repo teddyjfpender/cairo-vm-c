@@ -79,9 +79,9 @@ static int has_arena(const Program *p)
 
 size_t program_next_segment(const Program *p) { return p->entry.count+7+has_arena(p); }
 
-size_t program_seeds(const Program *p, CvmSeed *out, CvmRegs *start, CvmAddr *end)
+size_t program_seeds(const Program *p, Seed *out, CvmRegs *start, CvmAddr *end)
 {
-    CvmSeed *s;
+    Seed *s;
     size_t i, n, arena;
     s = out;
     n = p->entry.count;
@@ -110,7 +110,7 @@ size_t program_seeds(const Program *p, CvmSeed *out, CvmRegs *start, CvmAddr *en
 
 void program_start(const Program *p, Cvm *v)
 {
-    static CvmSeed seeds[SEEDS];
+    static Seed seeds[SEEDS];
     CvmRegs start;
     CvmAddr end;
     size_t i, n;

@@ -38,7 +38,7 @@ static int storage(void *context, const Felt *contract, const Felt *key, Felt *v
 static int class_hash(void *context, const Felt *contract, Felt *hash)
 {
     (void)context;
-    if (contract->limb[0] == 1 || contract->limb[0] == 2) *hash = num(100);
+    *hash = num(contract->limb[0] == 1 || contract->limb[0] == 2 ? 100 : 0);
     return CVM_HOST_OK;
 }
 
@@ -78,7 +78,7 @@ int main(void)
     for (i = 0; i < k; ++i) {
         CHECK(scanf("%lu",&entries[i].pc) == 1 && entries[i].pc < n);
         entries[i].kind = CVM_EXTERNAL;
-        entries[i].selector = num(i);
+        entries[i].selector = num(i+1);
     }
     CHECK(!cvm_engine_create(CVM_ABI_VERSION,0,&engine));
     CHECK(!cvm_class_compile(engine,words,n,ops,h,entries,k,&image));
@@ -88,8 +88,11 @@ int main(void)
     call.rules = &starknet_0_14_4;
     call.host = &host;
     call.code.image = image;
+    call.code.metering = CVM_BY_GAS;
     call.class_hash = num(100);
+    call.mode = CVM_EXECUTE;
     call.kind = CVM_EXTERNAL;
+    call.selector = num(1);
     call.contract = num(1);
     for (i = 0; i < 16; ++i) args[i] = num(i);
     call.args = args;

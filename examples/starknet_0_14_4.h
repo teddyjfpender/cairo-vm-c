@@ -6,7 +6,7 @@
 
 /* Full price of each syscall, and of each item for the four that have items.
  * In the order of CvmSys. */
-static const CvmPrice starknet_syscalls[CVM_SYS_COUNT] = {
+static const CvmPrice starknet_syscalls[] = {
     {91360, 0}, /* CallContract */
     {147120, 4850}, /* Deploy */
     {10000, 0}, /* EmitEvent */
@@ -34,19 +34,27 @@ static const CvmPrice starknet_syscalls[CVM_SYS_COUNT] = {
     {59970, 0}  /* StorageWrite */
 };
 
-/* pedersen, bitwise, ec_op, poseidon, add_mod, mul_mod, blake */
-static const CvmWord starknet_builtins[7] = {4050, 583, 4085, 491, 230, 604, 3334};
+typedef char starknet_syscalls_are_complete[
+    sizeof starknet_syscalls/sizeof *starknet_syscalls == CVM_SYS_COUNT ? 1 : -1];
 
 static const CvmRules starknet_0_14_4 = {
     starknet_syscalls, CVM_SYS_COUNT,
     10000,                      /* paid by compiled code before a syscall */
     10000,                      /* entry of a call */
     10000000000UL,              /* gas counter of a steps-metered call */
-    starknet_builtins, 7,
+    {4050,                      /* pedersen */
+     583,                       /* bitwise */
+     4085,                      /* ec_op */
+     491,                       /* poseidon */
+     230,                       /* add_mod */
+     604,                       /* mul_mod */
+     3334},                     /* blake, CVM_FREE before 0.14.2 */
     50,                         /* call depth */
-    50, 300, 1000,              /* event keys, event data, events */
+    50, 300, 3000,              /* event keys, event data, events */
     10,                         /* newest readable block hash */
     100, 3600,                  /* block number and time while validating */
-    CVM_NO_DIRECT_EXECUTE | CVM_NO_VALIDATE_DEPLOY
+    CVM_FORBIDDEN,              /* CallContract of __execute__ */
+    CVM_FORBIDDEN,              /* Deploy while validating */
+    CVM_FORBIDDEN               /* message to a felt that is no L1 address */
 };
 #endif

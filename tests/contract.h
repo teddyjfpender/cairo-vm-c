@@ -13,11 +13,13 @@ typedef struct {
     size_t n;
     CvmHint hints[256];
     size_t hint_count;
-    CvmEntry entries[64];
+    CvmEntry entries[96];
     size_t entry_count;
     size_t cursor;              /* next free cell of the syscall segment */
     size_t gas;                 /* cell with the counter, 0 before a syscall */
     int ports;                  /* builtins of the entry point */
+    size_t trailers[96];        /* words that place() fills in */
+    size_t trailer_count;
 } Script;
 
 Felt num(CvmWord n);
@@ -35,6 +37,11 @@ void store_at(Script *s, size_t i);
 void load_from(Script *s, size_t i);
 void push(Script *s, Felt x);
 void counter(Script *s);
+/* [ap-1] = pointer to the builtin prices, found as compiled code finds it: a
+ * call gives the pc, and the pointer lies behind the return that Starknet adds
+ * after the last instruction. Then load the price at off through it. */
+void price_pointer(Script *s);
+void load_price(Script *s, CvmWord off);
 
 /* Begin the packet of a syscall. */
 void ask(Script *s, const char *name);
@@ -66,22 +73,28 @@ typedef struct {
     CvmWorker *worker;
     CvmClass *classes[PLACES];  /* class i has hash 100+i */
     CvmWord metering[PLACES];
-    const CvmTxInfo *tx[PLACES];
+    CvmWord shown[PLACES];      /* CVM_SHOW_ flags of the class */
     int placed[PLACES];         /* class of the contract at address 1+i, or -1 */
     CvmCallbacks host;
+    CvmBlockInfo block;         /* the call has these two, tests change them */
+    CvmTxInfo info;
     CvmRequest call;
     CvmReceipt r;
     int code;                   /* what every callback answers */
     size_t asked[8];            /* questions, in the order of CvmCallbacks */
     Felt pool[16];              /* arguments 0 to 15 */
     size_t witnesses;
+    size_t infos;               /* answers to GetExecutionInfo, all checked */
+    CvmTxInfo meta[8];          /* what each MetaTxV0 should show, in order */
+    Felt signatures[8][16];
+    size_t metas;
     int (*look)(void *world, const CvmWitness *seen);
 } World;
 
 void open_world(World *w, const CvmLimits *limits);
 void close_world(World *w);
 /* Compile s as class 100+i and put contract 1+i there. */
-void place(World *w, int i, const Script *s);
+void place(World *w, int i, Script *s);
 /* Call contract 1+i. */
 CvmStatus run(World *w, int i, Felt selector);
 /* Print what is needed to understand a failed expectation. */

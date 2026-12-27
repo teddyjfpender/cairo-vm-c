@@ -17,8 +17,9 @@ def run(label, args):
                          f"{' '.join(command)}\n{done.stdout[-1200:]}")
 
 
-def verify(label, counts, args):
-    """Check every property and the exact assertion IDs in the harness functions."""
+def check(label, counts, args):
+    """Check every property and the exact assertion IDs in the harness functions.
+    Says how many there were."""
     if not counts or any(n <= 0 for n in counts.values()):
         raise ValueError("Specify positive assertion counts")
     expected = {f"{fn}.assertion.{i}" for fn, n in counts.items() for i in range(1, n + 1)}
@@ -38,7 +39,11 @@ def verify(label, counts, args):
     if code or statuses != ["success"] or lines:
         raise SystemExit("\n".join([f"{label}: not proven, CBMC exit {code}, {len(lines)} problems",
                                     *lines[:20], " ".join(["cbmc", *args])]))
-    print(f"{label}: {len(checks)} properties passed, including {len(assertions)} assertions",
+    return len(checks), len(assertions)
+
+
+def verify(label, counts, args):
+    print("%s: %d properties passed, including %d assertions" % (label, *check(label, counts, args)),
           flush=True)
 
 

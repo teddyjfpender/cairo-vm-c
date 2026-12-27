@@ -28,7 +28,10 @@ int main(void)
     entry.selector.limb[0] = 1;
     memset(&call,0,sizeof call);
     call.rules = &starknet_0_14_4;
+    call.code.metering = CVM_BY_GAS;    /* Sierra 1.7 or later */
+    call.mode = CVM_EXECUTE;
     call.kind = CVM_EXTERNAL;
+    call.contract.limb[0] = 1;
     call.selector = entry.selector;
     call.args = &arg;
     call.count = 1;

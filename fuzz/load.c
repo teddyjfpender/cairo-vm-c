@@ -95,7 +95,7 @@ static CvmRules any_rules(Input *in, CvmPrice *prices)
     if (byte(in) & 7) return r;
     x = byte(in) & 1 ? below(in,64) : bytes(in,8);
     i = below(in,CVM_SYS_COUNT);
-    switch (below(in,12)) {
+    switch (below(in,14)) {
     case 0: prices[i].base = x; break;
     case 1: prices[i].item = x; break;
     case 2: r.syscalls = NULL; break;
@@ -103,11 +103,13 @@ static CvmRules any_rules(Input *in, CvmPrice *prices)
     case 4: r.syscall_prepaid = x; break;
     case 5: r.entry = x; break;
     case 6: r.steps_call_gas = x; break;
-    case 7: r.builtins = NULL; break;
-    case 8: r.builtin_count = x < 8 ? x : (size_t)-1; break; /* 8 to 16 would need more prices */
+    case 7: r.builtins.pedersen = x; break;
+    case 8: r.builtins.blake = x; break;
     case 9: r.max_depth = x; break;
     case 10: r.max_events = r.max_event_keys = x; break;
-    default: r.flags = x;
+    case 11: r.call_execute = x; break;
+    case 12: r.validate_deploy = x; break;
+    default: r.any_l1_address = x;
     }
     return r;
 }
@@ -139,7 +141,7 @@ static void class_from_bytes(Input *in)
     count = below(in,9);
     memset(entry,0,sizeof entry);
     for (i = 0; i < 2; ++i) {
-        entry[i].selector = byte(in) & 7 ? small(i) : raw(in);
+        entry[i].selector = byte(in) & 7 ? small(1+i) : raw(in);
         entry[i].kind = byte(in) & 7 ? 1 : (CvmWord)choice(in,5);
         entry[i].pc = byte(in) & 7 ? byte(in)%words : extent(in);
         entry[i].count = byte(in) & 7 ? below(in,4) : extent(in);
@@ -182,7 +184,8 @@ static void class_from_bytes(Input *in)
     q.rules = byte(in) & 31 ? &rules : NULL;
     q.host = byte(in) & 7 ? &host : NULL;
     q.code.image = image;
-    q.code.metering = byte(in) & 7 ? below(in,2) : bytes(in,1);
+    q.code.metering = byte(in) & 7 ? 1+below(in,2) : bytes(in,1);
+    q.mode = byte(in) & 7 ? 1+below(in,2) : bytes(in,8);
     q.kind = entry[0].kind;
     q.selector = entry[0].selector;
     q.contract = byte(in) & 7 ? small(5) : raw(in);
