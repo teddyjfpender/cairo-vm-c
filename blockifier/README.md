@@ -12,7 +12,8 @@ executor authoritative while checking candidate equivalence.
 20,061,000–20,061,099. [Failure handling](failure.md) defines how to
 distinguish a paid revert from a rejected transaction or an unavailable
 answer. [Parallel execution](parallel.md) describes ordering, conflict
-recovery and the scope of the verification.
+recovery and the scope of the verification. The [Perseverance adapter](rust/perseverance.md)
+documents shadow execution, canonical application and SNOS capture publication.
 
 ## Build and check
 
@@ -229,8 +230,9 @@ The standalone binding and C executor have no such Rust dependency.
   Mixed L1 handler batches are tested with synthetic messages. Arbitrary
   protocol overrides remain outside the typed path. Its receipts do not construct
   the node's full TransactionExecutionInfo for every consumer.
-* The [Lean result](Serial.lean) concerns ordered scheduling under explicit
-  assumptions. [CBMC](formal/README.md) checks selected C table layouts.
+* The [Lean result](Serial.lean) covers ordered scheduling, read witnesses and
+  per-cell undo under explicit assumptions. [CBMC](formal/README.md) checks
+  selected C table layouts and savepoint operations.
   Neither establishes universal equivalence of the two executors.
   Production acceptance requires node backend selection, guarded fallback,
   OS and persistence tests and a benchmark with the deployed node settings.
