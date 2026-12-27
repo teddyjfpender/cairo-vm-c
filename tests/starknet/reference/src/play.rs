@@ -377,7 +377,8 @@ fn print_run(run: &Run, world: &World, rules: &VersionedConstants, block: &Block
     }
 }
 
-/// Calls that use all the gas, or all the steps, that Starknet gives to a transaction.
+/// Calls that use all the gas, or all the steps, that Starknet gives to a transaction,
+/// and one with long arrays and dictionaries.
 fn large(rules: &VersionedConstants) -> Vec<Run> {
     const ON: u64 = 100_000_000; // until nothing is left
     let scripts = [

@@ -66,7 +66,7 @@ def main():
             if len(said) != 1 or not re.fullmatch(r"needs more than limits\.\w+", said[0]):
                 sys.exit(f"{name}, default limits: {said[0]}")
             print(f"{name}: by default {said[0]}")
-        print(f"play: {len(runs)} calls with all the gas or steps of a transaction, as on Starknet")
+        print(f"play: {len(runs)} large calls, the whole receipt as on Starknet")
         return
     for way in WAYS[:4]:
         compare(way, runs, expected)
