@@ -154,8 +154,12 @@ CvmError cvm_legacy_compile(const CvmEngine *engine, const Felt *code, size_t wo
     return CVM_OK;
 }
 
+/* Keep one copy of the address, integer and comparison helpers shared
+ * by dozens of cases in the Cairo 0 hint dispatcher. */
+
 /* Dereference the pointer, if any, only after checking its cell. Negative
  * offsets wrap to an out-of-range stack index, rejected by the memory API. */
+CVM_APART
 static CvmError resolve(const Cvm *v, const CvmExpr *r, CvmAddr *at)
 {
     CvmValue p;
@@ -174,6 +178,7 @@ static CvmError resolve(const Cvm *v, const CvmExpr *r, CvmAddr *at)
     return CVM_OK;
 }
 
+CVM_APART
 static CvmError integer(const Cvm *v, CvmAddr at, Felt *x)
 {
     CvmValue a;
@@ -183,6 +188,7 @@ static CvmError integer(const Cvm *v, CvmAddr at, Felt *x)
     return CVM_OK;
 }
 
+CVM_APART
 static CvmError put(Cvm *v, CvmAddr at, const Felt *x)
 {
     CvmValue a;
@@ -281,6 +287,7 @@ static CvmError signature(Frame *f, CvmAddr at, CvmAddr r, CvmAddr s)
 
 static int u128(const Felt *a) { return !(a->limb[2] | a->limb[3]); }
 
+CVM_APART
 static int less(const Felt *a, const Felt *b)
 {
     int i;
