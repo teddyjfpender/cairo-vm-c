@@ -207,7 +207,7 @@ REFUSED = [
     Plant("score", "calls that count steps pay",
           [("src/touch.c", "    s = v->segments+1;\n    seen = t->seen + cvm_cells_before(v,s);\n",
             "    " + BURN % 20000 + "s = v->segments+1;\n    seen = t->seen + cvm_cells_before(v,s);\n")],
-          "'all trees, counting holes' needs"),
+          "'tree meta 0x400' needs"),
     Plant("score", "small losses of many changes add up", SLOW, "since the start", SLOW),
     Plant("score", "more than one idea can explain", [], "needs only", VERY_SLOW),
     Plant("score", "a nested call pays for the others",

@@ -3,74 +3,74 @@
   "today": {
     "gcc aarch64": {
       "portable": {
-        "code": 164396,
-        "tables": 3156,
-        "constants": 39977,
-        "ratio": 3.571,
-        "create": 134535004,
-        "mix": 186484201,
-        "memory": { "signature": 640, "everyday": 948, "pedersen": 1012, "quotients": 652, "circuit": 692, "poseidon": 644, "transfer": 1036, "nothing": 632, "fail": 1296, "nested": 1464, "blake": 760, "arithmetic": 1456, "dictionary": 908, "a full cache": 3628 },
-        "dear": { "sum": 1.463, "product": 4.391, "deduced quotient": 114.51, "read through a pointer": 2.013, "call and return": 0.76, "conditional jump": 0.89, "Pedersen": 43.55, "Poseidon": 147.799, "bitwise": 1.905, "range check": 0.506, "EC_OP": 545.254, "Blake2s": 0.838, "gates of a circuit": 11.076, "EC_OP beside a refusal": 585.912 },
-        "cases": { "signature": 98936296, "everyday": 28928922, "pedersen": 35409455, "quotients": 1281012, "circuit": 11454709, "poseidon": 4635571, "transfer": 5900889, "nothing": 4171458, "fail": 24131297, "nested": 11625420, "blake": 4930352, "arithmetic": 8971479, "dictionary": 5141189, "load the class": 1587147, "first call of a worker": 756541 }
+        "code": 180760,
+        "tables": 3604,
+        "constants": 41396,
+        "ratio": 3.653,
+        "create": 177289249,
+        "mix": 174999422,
+        "memory": { "signature": 628, "everyday": 936, "pedersen": 996, "quotients": 640, "circuit": 680, "poseidon": 632, "transfer": 996, "nothing": 616, "fail": 1280, "nested": 1476, "blake": 744, "arithmetic": 1424, "dictionary": 892, "a full cache": 3608 },
+        "dear": { "sum": 1.27, "product": 4.308, "deduced quotient": 114.324, "read through a pointer": 2.04, "call and return": 0.786, "conditional jump": 0.917, "Pedersen": 43.522, "Poseidon": 139.766, "bitwise": 1.918, "range check": 0.503, "EC_OP": 452.077, "Blake2s": 0.74, "gates of a circuit": 11.259, "hint TestLessThan": 3.931, "hint LinearSplit": 12.108, "hint DivMod": 12.592, "hint WideMul128": 6.068, "hint Uint256DivMod": 18.638, "hint Uint512DivModByUint256": 32.234, "hint SquareRoot": 72.431, "hint Uint256SquareRoot": 102.02, "hint FieldSqrt": 1695.73, "hint U256InvModN": 978.219, "EC_OP beside a refusal": 558.825 },
+        "cases": { "signature": 88798344, "everyday": 28045998, "pedersen": 35309161, "quotients": 1258030, "circuit": 11330744, "poseidon": 4384309, "transfer": 5792093, "nothing": 3712412, "fail": 23592358, "nested": 10912512, "blake": 4753506, "arithmetic": 8705899, "dictionary": 5067318, "load the class": 1596477, "first call of a worker": 756104 }
       },
       "tuned": {
-        "code": 192456,
-        "tables": 3156,
-        "constants": 40617,
-        "ratio": 2.354,
-        "create": 102289661,
-        "mix": 101345889,
-        "memory": { "signature": 640, "everyday": 948, "pedersen": 1008, "quotients": 652, "circuit": 696, "poseidon": 644, "transfer": 1032, "nothing": 632, "fail": 1296, "nested": 1468, "blake": 760, "arithmetic": 1456, "dictionary": 908, "a full cache": 3628 },
-        "dear": { "sum": 1.463, "product": 2.816, "deduced quotient": 89.883, "read through a pointer": 2.013, "call and return": 0.76, "conditional jump": 0.89, "Pedersen": 19.929, "Poseidon": 70.464, "bitwise": 1.905, "range check": 0.506, "EC_OP": 229.673, "Blake2s": 0.838, "gates of a circuit": 9.332, "EC_OP beside a refusal": 360.0 },
-        "cases": { "signature": 43357173, "everyday": 28666924, "pedersen": 16411817, "quotients": 1050771, "circuit": 6366195, "poseidon": 2257887, "transfer": 3297775, "nothing": 4171072, "fail": 13565859, "nested": 9461623, "blake": 4928742, "arithmetic": 8755949, "dictionary": 5139945, "load the class": 1587147, "first call of a worker": 756493 }
+        "code": 215108,
+        "tables": 3604,
+        "constants": 42100,
+        "ratio": 1.448,
+        "create": 91587605,
+        "mix": 95949477,
+        "memory": { "signature": 628, "everyday": 936, "pedersen": 996, "quotients": 640, "circuit": 680, "poseidon": 632, "transfer": 1000, "nothing": 616, "fail": 1280, "nested": 1476, "blake": 744, "arithmetic": 1424, "dictionary": 896, "a full cache": 3608 },
+        "dear": { "sum": 1.29, "product": 2.723, "deduced quotient": 89.674, "read through a pointer": 2.04, "call and return": 0.786, "conditional jump": 0.917, "Pedersen": 20.436, "Poseidon": 66.845, "bitwise": 1.918, "range check": 0.502, "EC_OP": 194.239, "Blake2s": 0.74, "gates of a circuit": 9.516, "hint TestLessThan": 3.929, "hint LinearSplit": 12.106, "hint DivMod": 12.59, "hint WideMul128": 4.868, "hint Uint256DivMod": 18.635, "hint Uint512DivModByUint256": 32.232, "hint SquareRoot": 72.429, "hint Uint256SquareRoot": 102.018, "hint FieldSqrt": 733.2, "hint U256InvModN": 226.387, "EC_OP beside a refusal": 343.437 },
+        "cases": { "signature": 39166837, "everyday": 27209103, "pedersen": 16763447, "quotients": 1025967, "circuit": 6300318, "poseidon": 2140834, "transfer": 3262228, "nothing": 3709687, "fail": 13260574, "nested": 8789660, "blake": 4723061, "arithmetic": 8428048, "dictionary": 5034333, "load the class": 1596477, "first call of a worker": 756028 }
       }
     },
     "clang x86_64": {
       "portable": {
-        "code": 169954,
-        "tables": 3156,
-        "constants": 36692,
-        "ratio": 2.715,
-        "create": 200321559,
-        "mix": 263153254,
-        "memory": { "signature": 640, "everyday": 948, "pedersen": 1008, "quotients": 652, "circuit": 692, "poseidon": 644, "transfer": 1032, "nothing": 632, "fail": 1296, "nested": 1452, "blake": 760, "arithmetic": 1456, "dictionary": 908, "a full cache": 3628 },
-        "dear": { "sum": 1.817, "product": 7.296, "deduced quotient": 168.794, "read through a pointer": 2.51, "call and return": 1.259, "conditional jump": 1.018, "Pedersen": 66.647, "Poseidon": 182.649, "bitwise": 2.349, "range check": 0.754, "EC_OP": 796.739, "Blake2s": 1.009, "gates of a circuit": 13.0, "EC_OP beside a refusal": 862.461 },
-        "cases": { "signature": 142485491, "everyday": 36989894, "pedersen": 54061672, "quotients": 1844531, "circuit": 13525371, "poseidon": 5737145, "transfer": 8672837, "nothing": 4265373, "fail": 34511262, "nested": 14568001, "blake": 5558907, "arithmetic": 10850186, "dictionary": 5799811, "load the class": 2385449, "first call of a worker": 7031484 }
+        "code": 190262,
+        "tables": 3604,
+        "constants": 38473,
+        "ratio": 3.626,
+        "create": 267486841,
+        "mix": 249152374,
+        "memory": { "signature": 628, "everyday": 936, "pedersen": 996, "quotients": 640, "circuit": 680, "poseidon": 632, "transfer": 1000, "nothing": 616, "fail": 1284, "nested": 1464, "blake": 744, "arithmetic": 1424, "dictionary": 896, "a full cache": 3608 },
+        "dear": { "sum": 1.723, "product": 7.231, "deduced quotient": 169.047, "read through a pointer": 2.579, "call and return": 1.354, "conditional jump": 1.114, "Pedersen": 66.718, "Poseidon": 179.469, "bitwise": 2.384, "range check": 0.749, "EC_OP": 659.99, "Blake2s": 0.979, "gates of a circuit": 13.061, "hint TestLessThan": 5.895, "hint LinearSplit": 15.548, "hint DivMod": 15.683, "hint WideMul128": 10.924, "hint Uint256DivMod": 24.833, "hint Uint512DivModByUint256": 41.514, "hint SquareRoot": 77.574, "hint Uint256SquareRoot": 104.588, "hint FieldSqrt": 2535.043, "hint U256InvModN": 1186.528, "EC_OP beside a refusal": 829.049 },
+        "cases": { "signature": 128875892, "everyday": 36856164, "pedersen": 54035411, "quotients": 1829676, "circuit": 13347742, "poseidon": 5638256, "transfer": 8572059, "nothing": 3739287, "fail": 33957810, "nested": 13840475, "blake": 5537912, "arithmetic": 10664131, "dictionary": 5756597, "load the class": 2402134, "first call of a worker": 7030672 }
       },
       "tuned": {
-        "code": 179243,
-        "tables": 3156,
-        "constants": 37730,
-        "ratio": 1.762,
-        "create": 109067724,
-        "mix": 95829699,
-        "memory": { "signature": 640, "everyday": 948, "pedersen": 1008, "quotients": 652, "circuit": 692, "poseidon": 644, "transfer": 1032, "nothing": 632, "fail": 1296, "nested": 1452, "blake": 760, "arithmetic": 1456, "dictionary": 908, "a full cache": 3628 },
-        "dear": { "sum": 1.774, "product": 3.673, "deduced quotient": 116.664, "read through a pointer": 2.522, "call and return": 1.255, "conditional jump": 0.975, "Pedersen": 16.086, "Poseidon": 52.864, "bitwise": 2.282, "range check": 0.737, "EC_OP": 170.426, "Blake2s": 1.007, "gates of a circuit": 10.43, "EC_OP beside a refusal": 400.876 },
-        "cases": { "signature": 33275396, "everyday": 35838213, "pedersen": 13388898, "quotients": 1352420, "circuit": 7311212, "poseidon": 1745517, "transfer": 3079371, "nothing": 4196296, "fail": 11822897, "nested": 9773712, "blake": 5537569, "arithmetic": 10410285, "dictionary": 5765817, "load the class": 2258529, "first call of a worker": 7030572 }
+        "code": 203294,
+        "tables": 3604,
+        "constants": 39481,
+        "ratio": 1.244,
+        "create": 74699611,
+        "mix": 90562218,
+        "memory": { "signature": 628, "everyday": 936, "pedersen": 996, "quotients": 640, "circuit": 680, "poseidon": 636, "transfer": 996, "nothing": 616, "fail": 1284, "nested": 1464, "blake": 744, "arithmetic": 1424, "dictionary": 892, "a full cache": 3608 },
+        "dear": { "sum": 1.75, "product": 3.649, "deduced quotient": 116.817, "read through a pointer": 2.551, "call and return": 1.331, "conditional jump": 1.04, "Pedersen": 15.764, "Poseidon": 52.647, "bitwise": 2.298, "range check": 0.732, "EC_OP": 139.751, "Blake2s": 0.974, "gates of a circuit": 10.463, "hint TestLessThan": 5.836, "hint LinearSplit": 15.262, "hint DivMod": 15.605, "hint WideMul128": 7.156, "hint Uint256DivMod": 24.168, "hint Uint512DivModByUint256": 40.056, "hint SquareRoot": 76.267, "hint Uint256SquareRoot": 104.195, "hint FieldSqrt": 516.819, "hint U256InvModN": 286.435, "EC_OP beside a refusal": 390.983 },
+        "cases": { "signature": 29590432, "everyday": 34686188, "pedersen": 13086436, "quotients": 1333460, "circuit": 7180227, "poseidon": 1734363, "transfer": 2958222, "nothing": 3683935, "fail": 11112533, "nested": 9019238, "blake": 5465058, "arithmetic": 10077327, "dictionary": 5659674, "load the class": 2274143, "first call of a worker": 7029717 }
       }
     },
     "gcc x86_64": {
       "portable": {
-        "code": 191267,
-        "tables": 3156,
-        "constants": 37502,
-        "ratio": 2.785,
-        "create": 207841497,
-        "mix": 268008407,
-        "memory": { "signature": 644, "everyday": 948, "pedersen": 1008, "quotients": 652, "circuit": 696, "poseidon": 648, "transfer": 1036, "nothing": 636, "fail": 1300, "nested": 1484, "blake": 764, "arithmetic": 1460, "dictionary": 908, "a full cache": 3628 },
-        "dear": { "sum": 2.029, "product": 6.879, "deduced quotient": 170.151, "read through a pointer": 2.679, "call and return": 1.246, "conditional jump": 1.15, "Pedersen": 66.855, "Poseidon": 206.275, "bitwise": 2.317, "range check": 0.808, "EC_OP": 819.136, "Blake2s": 1.06, "gates of a circuit": 11.14, "EC_OP beside a refusal": 883.426 },
-        "cases": { "signature": 147393495, "everyday": 38508689, "pedersen": 54269126, "quotients": 1875120, "circuit": 10915526, "poseidon": 6471300, "transfer": 8728448, "nothing": 4152977, "fail": 34517004, "nested": 14644324, "blake": 5614710, "arithmetic": 11232732, "dictionary": 5728849, "load the class": 2471916, "first call of a worker": 7018870 }
+        "code": 208444,
+        "tables": 3604,
+        "constants": 38950,
+        "ratio": 3.777,
+        "create": 274108758,
+        "mix": 252642685,
+        "memory": { "signature": 632, "everyday": 940, "pedersen": 1000, "quotients": 644, "circuit": 684, "poseidon": 632, "transfer": 1000, "nothing": 620, "fail": 1284, "nested": 1492, "blake": 744, "arithmetic": 1428, "dictionary": 892, "a full cache": 3608 },
+        "dear": { "sum": 1.867, "product": 6.868, "deduced quotient": 170.029, "read through a pointer": 2.745, "call and return": 1.304, "conditional jump": 1.208, "Pedersen": 66.841, "Poseidon": 197.284, "bitwise": 2.35, "range check": 0.806, "EC_OP": 683.109, "Blake2s": 0.982, "gates of a circuit": 11.305, "hint TestLessThan": 5.884, "hint LinearSplit": 14.63, "hint DivMod": 14.897, "hint WideMul128": 9.099, "hint Uint256DivMod": 23.111, "hint Uint512DivModByUint256": 39.772, "hint SquareRoot": 96.303, "hint Uint256SquareRoot": 131.797, "hint FieldSqrt": 2565.732, "hint U256InvModN": 923.904, "EC_OP beside a refusal": 842.147 },
+        "cases": { "signature": 133289494, "everyday": 37730068, "pedersen": 54156837, "quotients": 1850561, "circuit": 10801683, "poseidon": 6191108, "transfer": 8609349, "nothing": 3657973, "fail": 33957467, "nested": 13929607, "blake": 5477078, "arithmetic": 10937351, "dictionary": 5674717, "load the class": 2483788, "first call of a worker": 7018375 }
       },
       "tuned": {
-        "code": 209757,
-        "tables": 3160,
-        "constants": 35806,
-        "ratio": 2.047,
-        "create": 151786247,
-        "mix": 109360246,
-        "memory": { "signature": 644, "everyday": 948, "pedersen": 1012, "quotients": 656, "circuit": 696, "poseidon": 644, "transfer": 1036, "nothing": 632, "fail": 1300, "nested": 1484, "blake": 760, "arithmetic": 1456, "dictionary": 912, "a full cache": 3628 },
-        "dear": { "sum": 2.068, "product": 4.696, "deduced quotient": 126.404, "read through a pointer": 2.715, "call and return": 1.246, "conditional jump": 1.159, "Pedersen": 19.5, "Poseidon": 82.138, "bitwise": 2.284, "range check": 0.796, "EC_OP": 211.373, "Blake2s": 1.034, "gates of a circuit": 9.85, "EC_OP beside a refusal": 582.823 },
-        "cases": { "signature": 40677601, "everyday": 38350177, "pedersen": 16180553, "quotients": 1467163, "circuit": 6636670, "poseidon": 2655448, "transfer": 3545936, "nothing": 4107780, "fail": 13305267, "nested": 10273281, "blake": 5550795, "arithmetic": 10866909, "dictionary": 5722014, "load the class": 2459434, "first call of a worker": 7013530 }
+        "code": 241351,
+        "tables": 3604,
+        "constants": 37062,
+        "ratio": 1.363,
+        "create": 95073031,
+        "mix": 101449160,
+        "memory": { "signature": 636, "everyday": 940, "pedersen": 1000, "quotients": 640, "circuit": 684, "poseidon": 636, "transfer": 1000, "nothing": 620, "fail": 1284, "nested": 1492, "blake": 748, "arithmetic": 1428, "dictionary": 896, "a full cache": 3612 },
+        "dear": { "sum": 1.948, "product": 4.706, "deduced quotient": 126.269, "read through a pointer": 2.781, "call and return": 1.305, "conditional jump": 1.219, "Pedersen": 18.552, "Poseidon": 76.301, "bitwise": 2.313, "range check": 0.795, "EC_OP": 170.722, "Blake2s": 0.976, "gates of a circuit": 10.03, "hint TestLessThan": 5.878, "hint LinearSplit": 14.238, "hint DivMod": 14.514, "hint WideMul128": 7.395, "hint Uint256DivMod": 22.482, "hint Uint512DivModByUint256": 38.757, "hint SquareRoot": 92.08, "hint Uint256SquareRoot": 127.772, "hint FieldSqrt": 556.575, "hint U256InvModN": 297.738, "EC_OP beside a refusal": 562.384 },
+        "cases": { "signature": 34920263, "everyday": 37322167, "pedersen": 15367056, "quotients": 1443850, "circuit": 6561403, "poseidon": 2470905, "transfer": 3349949, "nothing": 3633173, "fail": 12349532, "nested": 9480216, "blake": 5415392, "arithmetic": 10610041, "dictionary": 5652927, "load the class": 2446519, "first call of a worker": 7013247 }
       }
     }
   }
