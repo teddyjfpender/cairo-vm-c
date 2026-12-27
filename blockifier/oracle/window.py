@@ -143,7 +143,7 @@ def replay(args, table, capture=None):
             command, text=True, stdin=subprocess.PIPE, stdout=subprocess.PIPE) as proc:
         try:
             if getattr(args, "stream_classes", False):
-                check(args.pair and not replay_input and capture is None, "streaming paired replay only")
+                check(not replay_input and capture is None, "cannot record a streamed input")
                 init.update(classes=[], streamed_classes=class_count)
                 proc.stdin.write(json.dumps(init) + "\n")
                 for i, row in enumerate(classes):
@@ -263,13 +263,13 @@ def main():
     p.add_argument("--rounds", type=int, default=1)
     p.add_argument("--chained-os", action="store_true")
     p.add_argument("--stream-classes", action="store_true",
-                   help="load one class at a time with a matching window_rust and --pair")
+                   help="load one class at a time with a matching window or window_rust")
     p.add_argument("--pair", action="store_true", help="use window_rust and check both engines each round")
     p.add_argument("--check-migration", action="store_true",
                    help="also compare a separate V1 fee-token parent on the first block")
     args = p.parse_args()
-    if args.stream_classes and (not args.pair or args.record_input):
-        p.error("--stream-classes requires --pair and cannot record input")
+    if args.stream_classes and args.record_input:
+        p.error("--stream-classes cannot record input")
     if args.record_input and not args.capture_dir:
         p.error("--record-input requires --capture-dir")
     if args.capture_dir and (not args.pair or args.rounds != 1 or

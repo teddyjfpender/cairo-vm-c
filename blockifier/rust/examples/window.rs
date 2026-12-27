@@ -105,7 +105,7 @@ fn main() {
             assert_eq!(old, felt(&row[3]));
         }
     }
-    for row in init["classes"].as_array().unwrap() {
+    let mut add_class = |row: &Value| {
         let hash = felt(&row[0]);
         let compiled = felt(&row[1]);
         let (class, cost, _) = casm::compile_for(&engine, &row[3], pricing)
@@ -115,7 +115,17 @@ fn main() {
             .is_none());
         state.insert(Key::CompiledHash(hash), compiled);
         state.insert(Key::Declared(hash), 1.into());
+    };
+    for row in init["classes"].as_array().unwrap() {
+        add_class(row);
     }
+    if let Some(count) = init.get("streamed_classes") {
+        assert!(init["classes"].as_array().unwrap().is_empty());
+        for _ in 0..count.as_u64().unwrap() {
+            add_class(&lines.next().expect("missing class"));
+        }
+    }
+    drop(init);
     let mut snapshot = Snapshot {
         state,
         classes: &classes,
