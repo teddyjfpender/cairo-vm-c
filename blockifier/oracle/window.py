@@ -150,21 +150,26 @@ def replay(args, table, capture=None):
     with record as replay_input, subprocess.Popen(
             command, text=True, stdin=subprocess.PIPE, stdout=subprocess.PIPE) as proc:
         try:
-            if getattr(args, "stream_classes", False):
-                check(not replay_input and capture is None, "cannot record a streamed input")
+            streaming = getattr(args, "stream_classes", False)
+            if streaming:
+                check(not replay_input, "cannot record a streamed input")
                 init.update(classes=[], streamed_classes=class_count)
-                proc.stdin.write(json.dumps(init) + "\n")
+            start = json.dumps(init) + "\n"
+            if capture is not None:
+                # Keep the original wire records for both timed processes.
+                # Classes still arrive one by one in the streamed format.
+                capture.append([start])
+            proc.stdin.write(start)
+            if replay_input:
+                replay_input.write(start)
+            del start
+            if streaming:
                 for i, row in enumerate(classes):
-                    proc.stdin.write(json.dumps(row) + "\n")
+                    line = json.dumps(row) + "\n"
+                    if capture is not None:
+                        capture[0].append(line)
+                    proc.stdin.write(line)
                     classes[i] = None
-            else:
-                start = json.dumps(init) + "\n"
-                if capture is not None:
-                    capture.append(start)
-                proc.stdin.write(start)
-                if replay_input:
-                    replay_input.write(start)
-                del start
             del init, classes, reads
             for n in range(FIRST, last + 1):
                 data = modern[f"{n}.json"]

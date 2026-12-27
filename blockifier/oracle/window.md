@@ -9,12 +9,13 @@ Neither window samples the intervening upgrades.
 
 ## Reducing peak memory during class loading
 
-Add `--stream-classes` to a `window.py` run or to `acceptance.py`
+Add `--stream-classes` to a `window.py`, `paired.py` or `acceptance.py` run
 when using binaries built with this version of `window_rust.rs` or `rust/examples/window.rs`. Both
 engines install and verify each class before the next one arrives. A
 class is still authenticated against the parent, and installation stays
 outside both clocks. The ordinary input format remains the default for
-old binaries, `paired.py` and `--record-input`.
+old binaries and `--record-input`. With `paired.py`, both binaries must
+support the selected format. Both receive identical class records.
 
 ## Reproducing the modern comparison
 

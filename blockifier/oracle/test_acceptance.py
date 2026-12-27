@@ -1,5 +1,5 @@
 """Negative controls for scoring authenticated executor trials."""
-from io import BytesIO
+from io import BytesIO, StringIO
 import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -10,7 +10,7 @@ import continuation
 import rpc
 
 import acceptance
-from paired import observable
+from paired import observable, send
 
 
 class Evidence(unittest.TestCase):
@@ -25,6 +25,17 @@ class Evidence(unittest.TestCase):
         serial = dict(self.row, workers=1, rust_workers=1, chained_os=False, migration_checked=True)
         del serial["additional_rust_reads"]
         self.assertEqual(acceptance.check_window(serial, False, 1), (100, 1100))
+
+    def test_send(self):
+        rows = ['{"streamed_classes":2}\n', '["a"]\n', '["b"]\n']
+        child = Mock(stdin=StringIO())
+        send(child, "candidate", "classes", rows)
+        self.assertEqual(child.stdin.getvalue(), "".join(rows))
+        child = Mock()
+        child.stdin.writelines.side_effect = BrokenPipeError
+        child.wait.return_value = -9
+        with self.assertRaisesRegex(RuntimeError, "baseline.*100.*signal 9"):
+            send(child, "baseline", 100, rows)
 
     def test_map_order_only(self):
         first = dict(number=12, receipts=[{"events": [1, 2]}, {"events": []}],

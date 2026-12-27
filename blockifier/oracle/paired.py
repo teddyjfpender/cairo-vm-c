@@ -24,6 +24,16 @@ def observable(row, unordered=False):
     return row["number"], row["receipts"], sorted(changes) if unordered else changes
 
 
+def send(proc, path, height, lines):
+    try:
+        proc.stdin.writelines(lines)
+        proc.stdin.flush()
+    except BrokenPipeError as error:
+        code = proc.wait(timeout=5)
+        reason = f"signal {-code}" if code < 0 else f"exit {code}"
+        raise RuntimeError((path, height, "executor closed input", reason)) from error
+
+
 def run(paths, capture, rust_baseline=False):
     import window
 
@@ -37,14 +47,12 @@ def run(paths, capture, rust_baseline=False):
                 [exe], text=True, stdin=subprocess.PIPE, stdout=subprocess.PIPE))
             stack.callback(proc.kill)
             children[label] = proc
-            proc.stdin.write(capture[0])
-            proc.stdin.flush()
+            send(proc, exe, "classes", capture[0])
         for index, (request, reference) in enumerate(capture[1:]):
             height = reference["number"]
             for label in (reversed(paths) if index % 2 else paths):
                 proc = children[label]
-                proc.stdin.write(request)
-                proc.stdin.flush()
+                send(proc, paths[label], height, [request])
                 line = proc.stdout.readline()
                 if not line:
                     raise RuntimeError((paths[label], height, "missing block", proc.poll()))
@@ -79,7 +87,7 @@ def measure(args):
                              exe=args.candidate if args.rust_baseline else args.baseline,
                              workers=args.workers, rounds=1, pair=False,
                              check_migration=False, chained_os=args.chained_os,
-                             capture_dir=None, record_input=None)
+                             capture_dir=None, record_input=None, stream_classes=args.stream_classes)
     table = window.native.new_table()
     window.check(table, "Pedersen table")
     try:
@@ -108,7 +116,8 @@ def measure(args):
                             candidate=median(row["candidate"][key] for row in pairs),
                             median_ratio=median(ratios))
     return dict(reference=evidence, sha256=binaries, summary=summary, pairs=pairs,
-                interleave=args.interleave, rust_baseline=args.rust_baseline)
+                interleave=args.interleave, rust_baseline=args.rust_baseline,
+                stream_classes=args.stream_classes)
 
 
 def main():
@@ -117,6 +126,8 @@ def main():
         parser.add_argument(name, type=lambda s: Path(s).resolve(strict=True))
     parser.add_argument("--workers", type=int, default=1, choices=range(1, 65))
     parser.add_argument("--pairs", type=int, default=7)
+    parser.add_argument("--stream-classes", action="store_true",
+                        help="install classes one at a time in both executors")
     parser.add_argument("--interleave", action="store_true",
                         help="alternate by block within each pair, keeping both engines resident")
     parser.add_argument("--rust-baseline", action="store_true",
