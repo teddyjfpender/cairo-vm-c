@@ -148,7 +148,7 @@ def calls(tree, build, folder, dear):
     small = [f"{how} loop {name}" for how, name in count.TRACED]
     for what, (how, name) in zip(small, count.TRACED):
         for rounds in (1, 2):
-            jobs[f"{what} {rounds}"] = [tool.with_name("loops"), how, name, rounds], ""
+            jobs[f"{what} {rounds}"] = [tool.with_name("rows"), how, name, rounds], ""
     for i in range(len(dear)):
         for rounds in (1, 0):
             jobs[f"dear {i} {rounds}"] = [tool, folder / "probe-class.txt", folder / f"dear-{i}.txt"], \

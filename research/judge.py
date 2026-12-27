@@ -293,7 +293,7 @@ class Judge:
             _, other = self.builds(cc)
             what = ["CC=" + cc, "CFLAGS=-O3", *other, "all", "build/bench/portable/c", "build/bench/tuned/c",
                     "build/bench/parts/c", "build/bench/portable/play", "build/bench/tuned/play",
-                    "build/bench/portable/loops", "build/bench/tuned/loops"]
+                    "build/bench/portable/rows", "build/bench/tuned/rows"]
             self.build(*what)
             try:
                 self.build(*what, tree=self.old)
