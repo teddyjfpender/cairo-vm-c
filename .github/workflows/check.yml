@@ -120,8 +120,16 @@ jobs:
       - run: make -j4 CC=${{ matrix.cc }} all cli example CFLAGS="-O3 $VECTOR"
       - run: make CC=${{ matrix.cc }} check CFLAGS="-O3 $VECTOR"
       # Most runners have no AVX-512. The compiler makes 16 lanes out of 8.
-      - run: make -j4 CC=${{ matrix.cc }} build/test-steps CFLAGS="-O3 $VECTOR -DCVM_BLAKE_WIDTH=16"
+      - run: make -j4 CC=${{ matrix.cc }} all build/test-steps CFLAGS="-O3 $VECTOR -DCVM_BLAKE_WIDTH=16"
       - run: ./build/test-steps
+      - run: python3 -B tests/blake.py
+      - name: The code for AVX-512, if this runner has it
+        run: |
+          if grep -q avx512vl /proc/cpuinfo; then
+            make -j4 CC=${{ matrix.cc }} check CFLAGS="-O3 -march=native -DCVM_USE_INT128 -DCVM_USE_SIMD"
+          else
+            echo "::notice::No AVX-512 on this runner, so its code for Keccak, SHA syscalls and BLAKE3 did not run"
+          fi
       - run: make CC=${{ matrix.cc }} sanitize SANFLAGS="-O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer -no-pie -Wno-unused-command-line-argument $VECTOR"
   # The compiled contract and the answers in tests/starknet come from there.
   starknet:

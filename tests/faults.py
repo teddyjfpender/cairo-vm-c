@@ -3,7 +3,7 @@
 A test that cannot fail proves nothing. Each fault below is a mistake that
 somebody could make in what the caller gives to the library: prices, rules,
 block, transaction and the answers of callbacks, or in what the receipt says. Or
-in what one call leaves to the next, and in BLAKE2s steps that run together."""
+in what one call leaves to the next, and in steps that run together."""
 import os
 from pathlib import Path
 import shlex
@@ -159,8 +159,8 @@ FAULTS = {
             ("return metering == CVM_BY_STEPS && own < all ? own : all;", "(void)own; (void)metering; return all;"),
         "the step around a nested call is not counted":
             ("    TRY(cvm_step(f->vm));\n    ++f->done;", "    TRY(cvm_step(f->vm));"),
-        "a machine keeps the class of the last call": ("    f->vm->program = p;", ""),
-        "a machine keeps the length of the last class": ("    s[0].cap = w->caps[0];", ""),
+        "a machine keeps the class of the last call": ("        f->vm->program = image->program;", ""),
+        "a machine keeps the length of the last class": ("        s[0].cap = w->caps[0];", ""),
         "a machine keeps the sizes of the last call": ("        changed |= s[i].cap != w->caps[i];", ""),
         "the size of the last builtin is not compared":
             ("        changed |= s[i].cap != w->caps[i];",
@@ -220,7 +220,16 @@ FAULTS["src/opcode.c"] = {
         ("                   x->as.f.limb[0] != h[i]) return CVM_CONFLICT;",
          "                   (x->as.f.limb[0] != h[i] && 0)) return CVM_CONFLICT;"),
 }
+FAULTS["src/copy_limit.h"] = {
+    "copies that run together run over the stop address": ("    if (halt <= pc) return count;", "    return count;"),
+    "constants that are copied together stop too late": ("        distance /= 2;", ""),
+}
 FAULTS["src/class_loop.h"] = {
+    "copies that run together leave no registers behind":
+        ("                    rows[n+j].ap += j;", "                    ;"),
+    "copies that run together count as one":
+        ("                    rows[n+j].ap += j;\n                }\n                n += i-1;",
+         "                    rows[n+j].ap += j;\n                }"),
     "joined steps leave no registers behind": ("else if (!rows && (d->ext == 1", "else if ((d->ext == 1"),
 }
 TESTS = {name: [f"tests/{name}.c", "tests/contract.c", "tests/shown.c"] for name in ("given", "calls")}
@@ -235,13 +244,24 @@ def compile_c(out, args, root):
     subprocess.run([*CC, *FLAGS, *args, "-o", str(out)], cwd=root, check=True)
 
 
+def users(root, header):
+    """The C files that include a header, also through another one."""
+    found = {header}
+    while True:
+        more = {f.name for f in (root/"src").iterdir()
+                if any(f'"{name}"' in f.read_text() for name in found if name.endswith(".h"))}
+        if more <= found:
+            return found
+        found |= more
+
+
 def fails(root, changed):
     """The first test that notices what is now in root, or None."""
     objects = []
+    changed = users(root, Path(changed).name) if changed.endswith(".h") else {Path(changed).name}
     for source in sorted((root/"src").glob("*.c")):
         out = root/"o"/f"{source.stem}.o"
-        text = changed.endswith(".h") and f'"{Path(changed).name}"' in source.read_text()
-        if not out.exists() or text or str(source.relative_to(root)) == changed:
+        if not out.exists() or source.name in changed:
             compile_c(out, ["-c", str(source)], root)
         objects.append(str(out))
     for name, sources in TESTS.items():

@@ -1,5 +1,5 @@
-/* BLAKE2s instructions that follow each other, run at once and one at a time.
- * Vector builds run several together. Whatever they read, wherever the caller
+/* Instructions that follow each other, run at once and one at a time: BLAKE2s
+ * steps, which vector builds run together, and equal copies. Whatever they read, wherever the caller
  * stops them, and whichever of them fails, the result is that of single steps:
  * registers, memory, count, error, the limit that was full, and what a syscall
  * in between can see. */
@@ -20,7 +20,7 @@ typedef struct {
     size_t base, done, calls;
     Seen seen[MOST];
     CvmError status;
-    CvmRegs rows[MOST+2];
+    CvmRegs rows[2*MOST+2];
 } Side;
 
 typedef struct {
@@ -237,6 +237,19 @@ static void both(Side side[2], const Input *t, const CvmHints *h, int way, size_
     compare(side,side+1,way == OBSERVED || way == TRACED);
 }
 
+/* All ways, each for all numbers of steps and all places to stop. */
+static void every_way(Side side[2], const Input *t, const CvmHints *h, size_t n)
+{
+    CvmAddr stop;
+    size_t i;
+    int way;
+    stop.seg = 0;
+    for (way = 0; way < WAYS; ++way) {
+        for (i = 0; i <= n+1; ++i) both(side,t,h,way,i,NULL);
+        for (stop.off = 0; stop.off <= n; ++stop.off) both(side,t,h,way,n+1,&stop);
+    }
+}
+
 static void trial(unsigned k)
 {
     static Side side[2];
@@ -245,10 +258,8 @@ static void trial(unsigned k)
     CvmHint hints[2];
     CvmProgram *p;
     CvmHints *h;
-    CvmAddr stop;
     size_t caps[SEGMENTS], hint_count, i;
     unsigned n, extensions;
-    int way;
     n = 1+pick(MOST);
     program(code,n);
     p = cvm_program(code,n);
@@ -277,11 +288,64 @@ static void trial(unsigned k)
         if (k%8 == 7) assert(!cvm_bind(side[i].vm,DIGEST,CVM_RANGE128));
     }
     input(&t,n,k & 1,!pick(8));
-    stop.seg = 0;
-    for (way = 0; way < WAYS; ++way) {
-        for (i = 0; i <= n+1; ++i) both(side,&t,h,way,i,NULL);
-        for (stop.off = 0; stop.off <= n; ++stop.off) both(side,&t,h,way,n+1,&stop);
+    every_way(side,&t,h,n);
+    for (i = 0; i < 2; ++i) cvm_free(side[i].vm);
+    cvm_hints_free(h);
+    cvm_program_free(p);
+}
+
+/* Runs of equal copies: of a constant, of a cell of the frame, or of the cell
+ * before. The stack may have gaps, be written ahead of ap, or fill up. */
+static void copies(void)
+{
+    static Side side[2];
+    static Input t;
+    Felt code[2*MOST];
+    CvmHint hints[2];
+    CvmProgram *p;
+    CvmHints *h;
+    size_t caps[SEGMENTS] = {0,0,8,16*MOST,1,1};
+    size_t n, i, hint_count;
+    CvmWord word;
+    unsigned kind, cell, length;
+    memset(code,0,sizeof code);
+    memset(&t,0,sizeof t);
+    for (n = 0; n < MOST;) {
+        kind = pick(8);
+        cell = pick(6);
+        word = kind < 3 ? 0x480680017fff8000UL : kind < 5 ? 0x48127fff7fff8000UL :
+            0x480a80007fff8000UL+((CvmWord)cell << 32);
+        if (kind == 7) word = 0x48307fff7fff8000UL;             /* a sum in between */
+        for (length = kind == 7 ? 1 : 1+pick(12); length && n < MOST; --length) {
+            code[n++].limb[0] = word;
+            if (kind < 3) code[n++].limb[0] = pick(9) ? 5 : 6;
+        }
     }
+    t.used = 1+pick(8);
+    for (i = 0; i < t.used; ++i) {
+        t.stack[i] = pick(3) ? number() : pointer(STATE,i);
+        if (!pick(9)) t.stack[i].kind = CVM_EMPTY;
+    }
+    t.start.ap = pick(5) ? t.used : pick((unsigned)t.used+3);
+    t.start.fp = pick(9) ? pick(3) : t.start.ap;
+    memset(hints,0,sizeof hints);
+    hint_count = pick(3);
+    for (i = 0; i < hint_count; ++i) {
+        hints[i].pc = i ? hints[0].pc+pick((unsigned)(n-hints[0].pc)) : pick((unsigned)n);
+        hints[i].kind = CVM_SYSCALL;
+        hints[i].args[0].kind = CVM_ADD_IMM;
+    }
+    p = cvm_program(code,n);
+    assert(p);
+    h = cvm_hints(p,hints,hint_count);
+    assert(h);
+    caps[0] = n+1;
+    caps[1] = pick(2) ? STACK : t.used+pick(MOST);
+    for (i = 0; i < 2; ++i) {
+        side[i].vm = cvm_new(p,caps,SEGMENTS,0);
+        assert(side[i].vm);
+    }
+    every_way(side,&t,h,n);
     for (i = 0; i < 2; ++i) cvm_free(side[i].vm);
     cvm_hints_free(h);
     cvm_program_free(p);
@@ -379,7 +443,8 @@ int main(void)
     again();
     together();
     for (k = 0; k < 1500; ++k) trial(k);
-    printf("%lu runs and %lu BLAKE2s steps, %s, end like single steps:",runs,steps,
+    for (k = 0; k < 1000; ++k) copies();
+    printf("%lu runs and %lu steps, BLAKE2s %s, end like single steps:",runs,steps,
            joined ? "several at once" : "each alone in this build");
     for (k = 0; k <= CVM_IDENTITY; ++k)
         if (ends[k]) printf(" %lu %s",ends[k],cvm_error((CvmError)k));
