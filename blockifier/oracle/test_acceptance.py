@@ -1,6 +1,8 @@
 """Negative controls for scoring authenticated executor trials."""
 from io import BytesIO
 import json
+from pathlib import Path
+from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import Mock, patch
 
@@ -62,10 +64,42 @@ class Continuation(unittest.TestCase):
                 return rpc.read(requests)
 
         self.assertEqual(simulate(rows[::-1]), [10, 20])
-        for bad in (rows[:1], rows[:1]*2, [rows[0], dict(rows[1], error={})],
+        for bad in (rows[:1], rows[:1]*2, [dict(rows[0], id=True), rows[1]],
+                    [rows[0], dict(rows[1], error={})],
                     [rows[0], dict(rows[1], id=3)]):
             with self.assertRaises(ValueError):
                 simulate(bad)
+
+    def test_duplicate_rpc_key(self):
+        bad = b'[{"id":1, "jsonrpc":"2.0", "result":{}, "result":{}}]'
+        with patch.object(rpc, "urlopen", return_value=BytesIO(bad)):
+            with self.assertRaisesRegex(ValueError, "duplicate JSON key"):
+                rpc.read([("chainId",)])
+
+    def test_trace_capture(self):
+        timeout = [dict(id=1, jsonrpc="2.0", error=dict(
+            code=-32603, data={"error": "Timed out fetching block traces from the feeder gateway"}))]
+        with patch.object(rpc, "urlopen", return_value=BytesIO(json.dumps(timeout).encode())):
+            with self.assertRaises(rpc.TraceTimeout):
+                rpc.read([("traceBlockTransactions", {"block_number": 100})])
+        with TemporaryDirectory() as tmp:
+            directory = Path(tmp)
+            rows = [dict(transaction_hash=h) for h in ("0xa", "0xb")]
+            block = dict(transactions=[dict(receipt=row) for row in rows])
+            (directory / "100.json").write_text(json.dumps(dict(block=block)))
+            path = directory / "traces-100.json"
+            for bad in ([], rows[::-1], rows + rows):
+                with patch.object(rpc, "read", return_value=[bad]), self.assertRaises(ValueError):
+                    rpc.capture_traces(directory, 100, 100)
+                self.assertFalse(path.exists())
+            with patch.object(rpc, "read", side_effect=TimeoutError), self.assertRaises(TimeoutError):
+                rpc.capture_traces(directory, 100, 100)
+            self.assertFalse(path.exists())
+            with patch.object(rpc, "read", side_effect=[TimeoutError, [rows]]) as read:
+                rpc.capture_traces(directory, 100, 100)
+                rpc.capture_traces(directory, 100, 100)
+                self.assertEqual(read.call_count, 2)
+            self.assertEqual(continuation.load(path), rows)
 
     def test_missing_legacy_commitment(self):
         block = dict(block_hash="0xa", transaction_commitment="0x0",
@@ -98,6 +132,35 @@ class Continuation(unittest.TestCase):
         node = dict(node_hash="0x4", node=dict(left="0x1", right="0x2"))
         with self.assertRaisesRegex(ValueError, "node hash"):
             continuation.add_nodes(tree.nodes, [node])
+
+    def test_deletion_siblings_are_verifier_only(self):
+        tree = Mock(contracts=1, classes=2, accounts={"0x3": (4, 5, 6)})
+        tree.nodes.read.return_value = 7
+        proof = dict(global_roots=dict(contracts_tree_root="0x1", classes_tree_root="0x2",
+                                        block_hash="0xff"),
+                     contracts_proof=dict(nodes=[], contract_leaves_data=[]),
+                     classes_proof=[], contracts_storage_proofs=[[]])
+        keys = [dict(contract_address="0x3", storage_keys=["0x4"])]
+        query = ("getStorageProof", {}, [], [], keys)
+        self.assertEqual(list(continuation.include(tree, "0xff", query, proof)), [])
+        tree.nodes.read.assert_called_once_with(5, "0x3", 4)
+        tree.nodes.read.side_effect = ValueError("missing path")
+        with self.assertRaisesRegex(ValueError, "missing path"):
+            list(continuation.include(tree, "0xff", query, proof))
+
+    def test_unrecognized_casm(self):
+        fake = dict(bytecode=["0x0"], hints=[])
+        altered = dict(fake, hints=[[0, ["altered"]]])
+        self.assertNotEqual(continuation.digest(fake), continuation.digest(altered))
+        with TemporaryDirectory() as tmp, patch.object(continuation, "FIRST", 1), \
+                patch.object(continuation, "LAST", 1), patch.object(continuation, "FINAL", "0xf"), \
+                patch.object(continuation, "CLASSES", {"0x1": ([1, 7, 0], continuation.digest(fake))}):
+            directory = Path(tmp)
+            row = dict(block=dict(block_number=1, starknet_version="0.14.4", block_hash="0xf"))
+            (directory / "1.json").write_text(json.dumps(row))
+            (directory / "0x1.casm.json").write_text(json.dumps(altered))
+            with self.assertRaisesRegex(ValueError, "unrecognized class"):
+                continuation.extend(directory, Mock(), {"classes": {}}, {})
 
     def test_no_mixed_score(self):
         row = dict(first=20061000, last=continuation.LAST, classes=81, root=acceptance.ROOT)

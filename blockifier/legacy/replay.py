@@ -57,12 +57,17 @@ def same(actual, expected, label):
         raise ValueError(f"{label}: {actual!r} != {expected!r}")
 
 
-def flatten(out, call, parent=-1):
+def flatten(out, messages, call, parent=-1):
     index = len(out)
     out.append((parent, call["contract_address"], call["caller_address"],
                 call["calldata"], call["result"]))
+    same(call["is_reverted"], False, "reverted trace call")
+    same(call["events"], [], "unexpected trace events")
+    for message in call["messages"]:
+        same(message["from_address"], call["contract_address"], "trace message sender")
+        messages.append(message)
     for child in call["calls"]:
-        flatten(out, child, index)
+        flatten(out, messages, child, index)
 
 
 def replay_transaction(lib, executor, item, tx_hash, trace, label):
@@ -102,10 +107,14 @@ def replay_transaction(lib, executor, item, tx_hash, trace, label):
     same(expected, item["receipt"], label + " receipt")
     if trace is not None:
         same(tx_hash, trace["transaction_hash"], label + " trace hash")
-        expected_calls = []
+        same(tx["type"], trace["trace_root"]["type"], label + " trace type")
+        expected_calls, expected_messages = [], []
         key = "constructor_invocation" if deploy else "execute_invocation"
-        flatten(expected_calls, trace["trace_root"][key])
+        flatten(expected_calls, expected_messages, trace["trace_root"][key])
         same(calls, expected_calls, label + " calls")
+        ordered = sorted(expected_messages, key=lambda row: row["order"])
+        same([dict(order=i, **row) for i, row in enumerate(messages)], ordered,
+             label + " trace messages")
     return steps.value, len(calls), len(messages)
 
 
@@ -198,7 +207,7 @@ def commitments(lib, engine):
     return check
 
 
-def continuation(directory, height):
+def continuation(directory, height, traces):
     # Block 146 adds two other classes. Stop at the last block of this profile.
     record = json.loads((directory / f"{height}.json").read_bytes())
     block = record["block"]
@@ -212,12 +221,16 @@ def continuation(directory, height):
     hashes = [item["receipt"]["transaction_hash"] for item in block["transactions"]]
     same(block["transaction_count"], len(hashes), "count")
     # bf_replay recomputes each hash from the transaction and checks it before
-    # inclusion. We have receipts and state updates for the suffix, no traces.
+    # inclusion. Optional traces are only for comparison after the call.
+    expected = [None] * len(hashes)
+    if traces:
+        expected = json.loads((directory / f"traces-{height}.json").read_bytes())
+        same([t["transaction_hash"] for t in expected], hashes, "trace transaction hashes")
     return dict(block=block, update=record["update"], hashes={"transactions": hashes},
-                traces=[None] * len(hashes))
+                traces=expected)
 
 
-def run(path, count, direct, extra=None):
+def run(path, count, direct, extra=None, traces=False):
     raw = path.read_bytes()
     same(hashlib.sha256(raw).hexdigest(), SHA256, "archive sha256")
     archive = json.loads(gzip.decompress(raw))
@@ -236,7 +249,8 @@ def run(path, count, direct, extra=None):
         commitment_time = 0
         start = time.perf_counter()
         for height in range(count):
-            record = archive[f"{height:04}.json"] if height < 100 else continuation(extra, height)
+            record = (archive[f"{height:04}.json"] if height < 100
+                      else continuation(extra, height, traces))
             block = record["block"]
             same(block["block_number"], height, "height")
             executor = lib.genesis_block(engine, state, image, height, block["timestamp"], direct)
@@ -277,9 +291,13 @@ if __name__ == "__main__":
     parser.add_argument("archive", type=Path)
     parser.add_argument("--blocks", type=int, default=100)
     parser.add_argument("--continuation", type=Path, help="also execute captured blocks 100–145")
+    parser.add_argument("--traces", action="store_true",
+                        help="require a matching RPC call tree for every added transaction")
     parser.add_argument("--direct", action="store_true",
                         help="disable table reuse for transaction hashes and address derivation")
     options = parser.parse_args()
     if not 1 <= options.blocks <= 100:
         parser.error("expected --blocks between 1 and 100")
-    run(options.archive, options.blocks, options.direct, options.continuation)
+    if options.traces and not options.continuation:
+        parser.error("--traces needs --continuation")
+    run(options.archive, options.blocks, options.direct, options.continuation, options.traces)

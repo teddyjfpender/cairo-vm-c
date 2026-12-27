@@ -91,8 +91,8 @@ of the complete CASM, including hints. It also recomputes and checks each
 V2 compiled hash against the parent class trie. A missing pinned version
 fails capture. No code is fetched while replay runs.
 
-On 27 December 2026, the one-worker comparison against Perseverance with
-VM `5b2aa72` verified 151 consecutive state roots, commitments and block
+On 27 December 2026, the one- and four-worker comparisons against Perseverance
+with VM `5b2aa72` verified 151 consecutive state roots, commitments and block
 hashes. The extra window added 112 successes, 9 paid reverts and 411 events.
 The combined window had 495 transactions, 1,936 events and 81 classes.
 Its final root was

@@ -14,6 +14,10 @@ def unique(pairs):
     return obj
 
 
+class TraceTimeout(TimeoutError):
+    """The RPC backend timed out fetching a historical feeder-gateway trace."""
+
+
 def read(batch):
     requests = [dict(jsonrpc="2.0", id=i, method="starknet_" + method, params=args)
                 for i, (method, *args) in enumerate(batch, 1)]
@@ -26,6 +30,11 @@ def read(batch):
     rows = {}
     for row in replies:
         key = row["id"]
+        error = row.get("error", {})
+        if (len(batch) == 1 and batch[0][0] == "traceBlockTransactions" and
+                isinstance(error, dict) and error.get("code") == -32603 and
+                "Timed out fetching block traces" in str(error.get("data"))):
+            raise TraceTimeout(error)
         if (type(key) is not int or not 1 <= key <= len(batch) or key in rows or
                 row["jsonrpc"] != "2.0" or "error" in row or "result" not in row):
             raise ValueError(f"invalid RPC reply {key}: {row.get('error')}")
@@ -68,10 +77,34 @@ def capture(directory, first, last):
             output.write(data)
 
 
+def capture_traces(directory, first, last):
+    for height in range(first, last + 1):
+        path = directory / f"traces-{height}.json"
+        if path.exists():
+            continue
+        for attempt in range(6):
+            try:
+                traces, = read([("traceBlockTransactions", {"block_number": height})])
+                break
+            except TimeoutError:
+                if attempt == 5:
+                    raise
+        record = json.loads((directory / f"{height}.json").read_bytes(), object_pairs_hook=unique)
+        hashes = [row["receipt"]["transaction_hash"] for row in record["block"]["transactions"]]
+        if [row["transaction_hash"] for row in traces] != hashes:
+            raise ValueError(f"mismatched traces at {height}")
+        with path.open("x") as output:
+            json.dump(traces, output, separators=(",", ":"))
+
+
 if __name__ == "__main__":
     import argparse
 
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("directory", type=Path)
+    parser.add_argument("--traces", action="store_true",
+                        help="also fetch historical transaction traces for call-tree checks")
     args = parser.parse_args()
     capture(args.directory, 100, 145)
+    if args.traces:
+        capture_traces(args.directory, 100, 145)

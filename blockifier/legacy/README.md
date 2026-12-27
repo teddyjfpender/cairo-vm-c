@@ -97,9 +97,9 @@ Re-running it resumes an interrupted download.
 
 ```sh
 make -C blockifier CVM="$CVM" build/genesis.so
-python3 -B blockifier/oracle/rpc.py blockifier/build/continuation
+python3 -B blockifier/oracle/rpc.py blockifier/build/continuation --traces
 python3 -B blockifier/legacy/replay.py "$ORACLE/fixtures/genesis.json.gz" \
-    --continuation blockifier/build/continuation
+    --continuation blockifier/build/continuation --traces
 ```
 
 The replay starts at empty state, runs the original 100 blocks and then
@@ -112,11 +112,18 @@ a zero transaction commitment on nonempty legacy blocks. Capture then
 requires a nonzero one from `getBlockWithTxHashes` with the same block
 hash and the same ordered transaction hashes. Missing data fails replay.
 
+The trace check also requires the same transaction order, call tree,
+callers, targets, arguments, return data and ordered messages. Historical
+trace requests sometimes time out at the feeder gateway. Capture retries
+each timeout up to five times. To check the extension without its call
+traces, omit `--traces` from both commands. The result reports exactly
+how many transaction traces were checked.
+
 On 27 December 2026 with VM `5b2aa72`, all 146 roots and block hashes
-matched. The added blocks had 2,849 invokes, 294 deployments, 6,427 calls
-and 979 outbound messages. This brings the total to 4,731 transactions,
-9,682 calls, 1,446 messages and 604,237 steps. The original 1,588
-transactions also have independent call traces. The additional call count
-comes from the VM only, since historical RPC tracing timed out. The
-continuation stops before block 146 introduces two additional classes.
+matched with both the default hashing mode and `--direct`. The added
+blocks had 2,849 invokes, 294 deployments, 6,427 calls and 979 outbound
+messages. This brings the total to 4,731 transactions,
+9,682 calls, 1,446 messages and 604,237 steps. All 4,731 transaction
+traces matched. The continuation stops before block 146 introduces two
+additional classes.
 These Cairo 0 runs do not contribute to the modern performance benchmark.
