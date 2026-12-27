@@ -182,7 +182,8 @@ static void columns(Vector *x)
 
 /* Independent complete chunks, one per lane. Do not narrow the chunk
  * counter before adding the lane, even when it crosses a 32-bit boundary. */
-static void parallel(U out[LANES][8], const Byte *in, size_t index, int active)
+static void parallel(U out[LANES][8], const Byte *in, size_t index,
+                     int active, int levels)
 {
     const Vector zero = {0};
     Vector cv[8], M[16], low, high;
@@ -197,14 +198,36 @@ static void parallel(U out[LANES][8], const Byte *in, size_t index, int active)
         low[i] = (U)(index+i);
         high[i] = (U)((index+i) >> 32);
     }
-    for (offset = 0; offset < CHUNK; offset += 64) {
-        for (i = 0; i < LANES; ++i) {
-            load(block,source[i]+offset,64);
-            for (j = 0; j < 16; j += LANES)
-                memcpy(M+j+i,block+j,sizeof(Vector));
+    for (offset = 0; offset < CHUNK + 64*levels; offset += 64) {
+        if (offset < CHUNK) {
+            for (i = 0; i < LANES; ++i) {
+                load(block,source[i]+offset,64);
+                for (j = 0; j < 16; j += LANES)
+                    memcpy(M+j+i,block+j,sizeof(Vector));
+            }
+            for (j = 0; j < 16; j += LANES) columns(M+j);
+            flags = offset == 0 ? START : offset == CHUNK-64 ? END : 0;
+        } else {
+            /* Pair adjacent CVs without moving them back to memory.
+             * Even and odd lanes provide the left and right halves of
+             * the parent block. Only the low half of the resulting CVs
+             * is live, halving again after a second parent level. */
+            for (i = 0; i < 8; ++i) {
+#if LANES == 16
+                M[i]   = JOIN(cv[i],cv[i],0,2,4,6,8,10,12,14,0,2,4,6,8,10,12,14);
+                M[i+8] = JOIN(cv[i],cv[i],1,3,5,7,9,11,13,15,1,3,5,7,9,11,13,15);
+#elif LANES == 8
+                M[i]   = JOIN(cv[i],cv[i],0,2,4,6,0,2,4,6);
+                M[i+8] = JOIN(cv[i],cv[i],1,3,5,7,1,3,5,7);
+#else
+                M[i]   = JOIN(cv[i],cv[i],0,2,0,2);
+                M[i+8] = JOIN(cv[i],cv[i],1,3,1,3);
+#endif
+                cv[i] = zero + iv[i];
+            }
+            low = high = zero;
+            flags = PARENT;
         }
-        for (j = 0; j < 16; j += LANES) columns(M+j);
-        flags = offset == 0 ? START : offset == CHUNK-64 ? END : 0;
         COMPRESS(Vector,low,high,64,flags);
     }
     for (i = 0; i < LANES; ++i)
@@ -221,8 +244,8 @@ static void parent(U right[8], const U left[8], U root)
     compress(right,block,0,64,PARENT|root);
 }
 
-/* Binary carry: a trailing zero in the new chunk count joins two
- * subtrees of the same size. The stack depth is popcount(count). */
+/* Binary carry: a trailing zero in the number of completed subtrees
+ * at this height joins two subtrees of the same size. */
 static void push(U stack[][8], size_t *depth, U cv[8], size_t count)
 {
     while (!(count & 1)) {
@@ -241,22 +264,29 @@ void cvm_blake3(Byte out[32], const Byte *in, size_t len)
 #endif
 #ifdef LANES
     U group[LANES][8];
-    size_t active;
+    size_t active, groups;
+    int levels;
 #endif
     depth = index = 0;
 #ifdef LANES
     while (len >= CHUNK*4) {
         active = len / CHUNK;
         if (active > LANES) active = LANES;
-        parallel(group,in,index,(int)active);
-        for (i = 0; i < active-1; ++i) push(stack,&depth,group[i],++index);
-        /* A vectorized group contains at least two chunks. Its ROOT
-         * belongs to a parent, so keep just the last CV for the fold. */
-        if (len == CHUNK*active) {
-            memcpy(cv,group[active-1],sizeof cv);
-            goto finish;
+        /* Full groups begin at a LANES-aligned chunk index. Reduce
+         * only those groups, and leave at least two CVs so ROOT is
+         * applied in the final fold. A partial group is always last. */
+        levels = active == LANES && LANES >= 8 ? 2 : 0;
+        parallel(group,in,index,(int)active,levels);
+        groups = active >> levels;
+        for (i = 0; i < groups; ++i) {
+            index += 1U << levels;
+            if (i+1 == groups && len == CHUNK*active) {
+                memcpy(cv,group[i],sizeof cv);
+                goto finish;
+            }
+            /* Count subtrees at this height, not individual chunks. */
+            push(stack,&depth,group[i],index >> levels);
         }
-        push(stack,&depth,group[active-1],++index);
         in += CHUNK*active;
         len -= CHUNK*active;
     }
