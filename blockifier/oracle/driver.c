@@ -72,26 +72,14 @@ static unsigned long now(void)
     return (unsigned long)t.tv_sec*1000000000UL+(unsigned long)t.tv_nsec;
 }
 
-int bf_compare(const CvmEngine *engine, const CvmClass *account, const CvmClass *token,
-               size_t count, size_t rounds)
+static BfInput *prepare(BfBlock *block, Felt args[2][6], Felt keys[3], size_t count)
 {
-    BfLimits limits;
     BfBlock b;
-    Classes classes;
-    BfReceipt r;
-    BfState *state;
-    BfExecutor *e;
     BfInput *inputs;
     BfTx *t;
-    BfCounts diff;
-    BfStatus s;
-    Felt args[2][6], keys[3], a, value, nonce, high, one, balances[3];
-    size_t i, j;
-    unsigned long start, ns, fees;
-    classes.account = account;
-    classes.token = token;
+    Felt one, a;
+    size_t i;
     memset(&b,0,sizeof b);
-    bf_limits(&limits);
     b.strk = num(0x400);
     b.eth = num(0x500);
     b.sequencer = num(0x300);
@@ -117,6 +105,7 @@ int bf_compare(const CvmEngine *engine, const CvmClass *account, const CvmClass 
     args[0][5] = num(0);
     memcpy(args[1],args[0],sizeof args[0]);
     args[1][4] = num(INITIAL+1);
+    if (getenv("BF_TEST_UNDEPLOYED")) args[1][0] = num(0x777);
     for (i = 0; i < count; ++i) {
         t = &inputs[i].tx;
         t->kind = BF_INVOKE;
@@ -129,6 +118,30 @@ int bf_compare(const CvmEngine *engine, const CvmClass *account, const CvmClass 
         t->bounds.l2 = 100000000;
         t->max_prices = b.strk_prices;
     }
+    *block = b;
+    return inputs;
+}
+
+int bf_compare(const CvmEngine *engine, const CvmClass *account, const CvmClass *token,
+               size_t count, size_t rounds)
+{
+    BfLimits limits;
+    BfBlock b;
+    Classes classes;
+    BfReceipt r;
+    BfState *state;
+    BfExecutor *e;
+    BfInput *inputs;
+    BfCounts diff;
+    BfStatus s;
+    Felt args[2][6], keys[3], a, value, nonce, high, one, balances[3];
+    size_t i, j;
+    unsigned long start, ns, fees;
+    classes.account = account;
+    classes.token = token;
+    bf_limits(&limits);
+    one = num(1);
+    inputs = prepare(&b,args,keys,count);
     a = inputs[0].tx.sender;
     for (j = 0; j <= rounds; ++j) {
         state = bf_state_create(NULL,NULL);

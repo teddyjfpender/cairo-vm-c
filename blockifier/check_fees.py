@@ -7,6 +7,7 @@ from hashlib import sha256
 import json
 from pathlib import Path
 import random
+import subprocess
 
 ROOT = Path(__file__).resolve().parents[1]
 PINS = {
@@ -18,6 +19,7 @@ Felt = Word * 4
 BUILTINS = ("none", "output", "range_check", "range_check96", "bitwise", "pedersen",
             "poseidon", "ec_op", "keccak", "segment_arena", "ecdsa", "add_mod", "mul_mod")
 KINDS = ("InvokeFunction", "Declare", "DeployAccount", "L1Handler", "Declare")
+BF_FEE_BOUNDS, BF_FEE_BALANCE = 4, 5
 
 
 class Gas(c.Structure):
@@ -70,6 +72,16 @@ def ceil(x, y):
     return -(-x // y)
 
 
+def felt(amount):
+    if not 0 <= amount < 1 << 128:
+        raise ValueError(amount)
+    return Felt(amount % (1 << 64), amount >> 64)
+
+
+def integer(value):
+    return sum(v << (64*j) for j, v in enumerate(value))
+
+
 def counters(row, n=1):
     factor = row.get("scaling_factor", 1)
     row = row.get("resources", row)
@@ -104,15 +116,23 @@ def syscalls(lib, cfg):
             check(debit.value, charge, name)
 
 
-def vector(cfg, u, s):
+def overhead(cfg, u, words, blob):
     os = cfg["os_resources"]
-    words = (2 * (u.modified_contracts + u.storage_updates + u.compiled_updates)
-             + u.class_updates)
     counts = os_cost(os["execute_txs_inner"][KINDS[u.kind]], u.calldata)
-    if s.blob:
+    if blob:
         counts.update(counters(os["compute_os_kzg_commitment_info"], words))
         counts.update(n_steps=55*(words//10) + 18*((words % 10)//2) + 3*(words % 2) + 21,
                       poseidon_builtin=words//2 + 1)
+    return counts
+
+
+def vector(lib, cfg, u, s):
+    words = (2 * (u.modified_contracts + u.storage_updates + u.compiled_updates)
+             + u.class_updates)
+    counts = overhead(cfg, u, words, s.blob)
+    os = Vm()
+    check(lib.bf_fee_os(u, s.blob, os), 0, "OS resources")
+    check(os.counters(), counts, "OS resources")
     counts.update(u.vm.counters())
     counts["n_steps"] += u.reverted_steps
     rates = cfg["vm_resource_fee_cost"]
@@ -149,7 +169,57 @@ def vector(cfg, u, s):
     return (l1, l2, data), da
 
 
-def cases(lib, cfg, count):
+def bounds(lib, cfg, u, s, bill, prices, i):
+    # Prices include the L2 tip. L1-only limits round up each lane.
+    def cost(gas):
+        return sum(x*y for x, y in zip(gas, prices, strict=True))
+
+    def l1(gas):
+        a, b, d = gas
+        return a + ceil(b, 40000) + ceil(d * prices[2], prices[0])
+
+    words = 5 if u.kind == 2 else 4
+    steps = overhead(cfg, u, words, True)["n_steps"]
+    rate, divisor = cfg["vm_resource_fee_cost"]["n_steps"]
+    vm = ceil(steps * rate, divisor)
+    minimum = (0 if s.blob else 551*words - 552, 0, 32*words if s.blob else 0)
+    minimum = ((minimum[0], vm*40000, minimum[2]) if s.mode == 0 else
+               (minimum[0] + vm, 0, minimum[2]))
+    result = Gas()
+    check(lib.bf_fee_minimum(s, u, result), 0, i)
+    check(result.amounts(), minimum, ("minimum", i))
+    s.max_prices = s.prices
+    s.max_fee = felt(cost(minimum))
+    s.bounds = Gas(l1(minimum)) if s.mode == 1 else Gas(*minimum)
+    commitment = s.bounds.l1 * prices[0] if s.mode == 1 else cost(minimum)
+    check(lib.bf_fee_pre(s, u, felt(commitment), Felt()), 0, ("committed", i))
+    check(lib.bf_fee_pre(s, u, felt(commitment - 1), Felt()), BF_FEE_BALANCE,
+          ("underfunded", i))
+
+    actual = bill.gas.amounts()
+    s.bounds = Gas(l1(actual)) if s.mode == 1 else Gas(*actual)
+    s.max_fee = bill.fee
+    fee = Felt()
+    check(lib.bf_fee_post(s, bill, bill.fee, Felt(), fee), 0, ("exact", i))
+    check(integer(fee), cost(actual), i)
+    if s.mode == 0:
+        caps = list(actual)
+        lane = next(j % 3 for j in range(i, i+3) if caps[j % 3])
+        caps[lane] -= 1
+        s.bounds = Gas(*caps)
+        clipped = cost(caps)
+    elif s.mode == 1:
+        s.bounds.l1 -= 1
+        clipped = s.bounds.l1 * prices[0]
+    else:
+        clipped = cost(actual) - 1
+        s.max_fee = felt(clipped)
+    check(lib.bf_fee_post(s, bill, Felt(), Felt(), fee), BF_FEE_BOUNDS, ("overdraft", i))
+    check(integer(fee), clipped, ("clipped", i))
+
+
+def cases(lib, cfg, count, rust):
+    inputs, expected = [], []
     rng = random.Random(144)
     for i in range(count):
         rand = rng.randrange
@@ -177,20 +247,37 @@ def cases(lib, cfg, count):
         elif i % 14:
             u.vm.builtins[i % 14] = rand(100000)
         prices = [rand(1, 1 << 80) for _ in range(3)]
-        s.prices = Prices(*(Felt(p % (1 << 64), p >> 64) for p in prices))
-        gas, da = vector(cfg, u, s)
+        s.prices = Prices(*map(felt, prices))
+        gas, da = vector(lib, cfg, u, s)
+        if rust:
+            fields = [*prices, s.tip, s.mode, s.blob, u.kind,
+                      *(getattr(u, name) for name in Usage._names),
+                      u.vm.steps, u.vm.holes, u.vm.blake, *u.vm.builtins[1:]]
+            inputs.append(" ".join(map(str, fields)))
         prices[1] += s.tip
         charge = 0 if u.kind in (3, 4) else sum(x*y for x, y in zip(gas, prices, strict=True))
         check(lib.bf_fee_compute(c.byref(s), c.byref(u), c.byref(bill)), 0, i)
         check(bill.gas.amounts(), gas, i)
         check(bill.da.amounts(), da, i)
-        check(sum(v << (64*j) for j, v in enumerate(bill.fee)), charge, i)
+        actual_fee = integer(bill.fee)
+        check(actual_fee, charge, i)
+        if u.kind < 3:
+            bounds(lib, cfg, u, s, bill, prices, i)
+        if rust:
+            expected.append((*bill.gas.amounts(), *bill.da.amounts(), actual_fee))
+    if rust:
+        result = subprocess.run([rust.resolve()], input="\n".join(inputs) + "\n",
+                                text=True, stdout=subprocess.PIPE, check=True)
+        for i, (line, values) in enumerate(zip(result.stdout.splitlines(), expected, strict=True)):
+            check(tuple(map(int, line.split())), values, ("Blockifier", i, inputs[i]))
+        print(f"{count} fee vectors also matched the Rust Blockifier oracle")
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("constants", type=Path)
     parser.add_argument("--lib", type=Path, default=ROOT / "build/libblockifier.so")
+    parser.add_argument("--rust", type=Path, help="path to the compiled fees.rs oracle")
     args = parser.parse_args()
     raw = args.constants.read_bytes()
     if sha256(raw).hexdigest() not in PINS:
@@ -198,10 +285,14 @@ def main():
     cfg = json.loads(raw)
     lib = c.CDLL(str(args.lib.resolve()))
     lib.bf_fee_syscall.argtypes = [c.POINTER(Vm), c.c_int, Word, c.POINTER(Word)]
+    lib.bf_fee_os.argtypes = [c.POINTER(Usage), c.c_int, c.POINTER(Vm)]
+    lib.bf_fee_minimum.argtypes = [c.POINTER(Spec), c.POINTER(Usage), c.POINTER(Gas)]
+    lib.bf_fee_pre.argtypes = [c.POINTER(Spec), c.POINTER(Usage), Felt, Felt]
+    lib.bf_fee_post.argtypes = [c.POINTER(Spec), c.POINTER(Bill), Felt, Felt, Felt]
     lib.bf_fee_compute.argtypes = [c.POINTER(Spec), c.POINTER(Usage), c.POINTER(Bill)]
     syscalls(lib, cfg)
-    cases(lib, cfg, 10000)
-    print("36 syscall rows x 4 lengths and 10000 fee vectors matched")
+    cases(lib, cfg, 10000, args.rust)
+    print("36 syscall rows x 4 lengths, 10000 fee vectors and 6000 bounds cases matched")
 
 
 if __name__ == "__main__":

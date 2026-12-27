@@ -64,5 +64,20 @@ rounding, a dominant builtin, a dominant opcode, minimum commitments,
 clipped fees and arithmetic limits. The optional Python cross-check reads
 the pinned JSON, tests every syscall at four lengths and compares 10,000
 deterministic synthetic summaries with independent integer calculations.
+For 6,000 of these inputs it checks the minimum gas vector, exact and
+underfunded commitments, and recommended fees at the cap and one unit over.
 These tests check the arithmetic given resource counters. The [paired
 Rust driver](oracle/README.md) exercises the execution path separately.
+
+For a direct differential run, build the optional [Rust fee
+oracle](oracle/fees.rs). It receives the same raw counters and prices,
+constructs upstream transaction resources, then calls
+`TransactionResources::to_gas_vector` and `GasVector::cost`. The Python
+checker compares every Rust result with the C gas, DA and charge.
+
+```sh
+python3 -B blockifier/oracle/build.py --fees "$SEQUENCER"
+python3 -B blockifier/check_fees.py \
+  "$SEQUENCER/crates/blockifier/resources/blockifier_versioned_constants_0_14_4.json" \
+  --rust build/oracle-sequencer/target/release/fees
+```
