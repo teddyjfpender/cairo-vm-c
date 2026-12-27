@@ -2,15 +2,19 @@
  * said about it. starknet.py feeds this program the class and then
  * starknet/expected.txt: tables of rules with the calls under each. The same
  * words, gas, steps, holes and builtins have to come out, on every loop. Then
- * parts of the call are left out. Last come the rules of every version. */
+ * parts of the call are left out. After them come the texts of failed
+ * transactions, and last the rules of every version. */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include "engine.h"
+#include "read_class.h"
+#include "revert_text.h"
 #include "starknet_0_14_4.h"
 
-#define WORDS 65536
 #define ITEMS 16
+#define ARGUMENTS 512
+#define LETTERS 20000
 #define WAYS 4                  /* fast, checked, traced, counting holes */
 #define COUNT(x) (sizeof (x)/sizeof *(x))
 
@@ -38,13 +42,6 @@ static CvmWord number(const char *label)
     CvmWord n;
     if (label) expect(label);
     CHECK(scanf("%lu",&n) == 1);
-    return n;
-}
-
-static int integer(void)
-{
-    int n;
-    CHECK(scanf("%d",&n) == 1);
     return n;
 }
 
@@ -205,6 +202,7 @@ static int class_hash(void *context, const Felt *contract, Felt *hash)
 static int class_code(void *context, const Felt *hash, CvmCode *code)
 {
     Host *h = context;
+    if (hash->limb[0] == 0xdead) return CVM_HOST_NONE;
     code->image = h->image;
     code->metering = h->metering;
     code->shown = shown(hash->limb[0]);
@@ -383,6 +381,74 @@ static void one_case(CvmWorker *const workers[3], const CvmClass *image, const C
     }
 }
 
+static CvmWord texts;                   /* compared, on all ways */
+
+/* What Starknet writes about a failed transaction, letter by letter. */
+static void one_text(CvmWorker *const workers[3], const CvmClass *image, const CvmRules *rules,
+                     const CvmBlockInfo *block, int strip)
+{
+    static Tx tx;
+    static Felt data[ARGUMENTS];
+    static char expected[2][LETTERS], got[LETTERS];
+    static const char *const metered[] = {"by_steps", "by_gas"};
+    CvmCallbacks callbacks;
+    CvmRequest q;
+    CvmReceipt r;
+    Host host;
+    size_t i, n[2], length;
+    int way, by_gas;
+    memset(&q,0,sizeof q);
+    memset(&tx,0,sizeof tx);
+    memset(&host,0,sizeof host);
+    memset(&callbacks,0,sizeof callbacks);
+    expect("text");
+    CHECK(scanf("%63s",name) == 1);
+    ++line;
+    q.mode = number("mode");
+    q.kind = number("kind");
+    q.contract = felt("contract");
+    q.caller = felt("caller");
+    q.selector = felt("selector");
+    q.count = felts("data",data,ARGUMENTS);
+    q.args = data;
+    q.steps = number("steps");
+    for (by_gas = 0; by_gas < 2; ++by_gas) {
+        n[by_gas] = number(metered[by_gas]);
+        CHECK(n[by_gas] < LETTERS && getchar() == '\n');
+        for (i = 0; i < n[by_gas]; ++i) expected[by_gas][i] = (char)getchar();
+        expected[by_gas][i] = 0;
+    }
+    tx.info.version.limb[0] = 1;
+    tx.info.chain_id.limb[0] = 1;
+    host.image = (CvmClass *)image;
+    callbacks.context = &host;
+    callbacks.class_hash = class_hash;
+    callbacks.class_code = class_code;
+    callbacks.block_hash = block_hash;
+    callbacks.deploy_address = cvm_deploy_address;
+    callbacks.meta_tx = meta_tx;
+    q.host = &callbacks;
+    q.rules = rules;
+    q.block = block;
+    q.tx = &tx.info;
+    q.gas = 1000000000;
+    q.class_hash.limb[0] = class_at(&q.contract);
+    q.code.image = image;
+    for (way = 0; way < 3; ++way) for (by_gas = 0; by_gas < 2; ++by_gas) {
+        host.metering = q.code.metering = by_gas ? CVM_BY_GAS : CVM_BY_STEPS;
+        cvm_worker_call(workers[way],&q,&r);
+        CHECK((r.status == CVM_RETURNED) == !n[by_gas]);    /* steps are no limit by gas */
+        texts += n[by_gas] > 0;
+        length = revert_text(got,sizeof got,workers[way],&q,&r,strip);
+        if (length != n[by_gas] || memcmp(got,expected[by_gas],length)) {
+            fprintf(stderr,"%s: status %d, %s\n--- expected\n%s\n--- got\n%.*s\n",
+                    metered[by_gas],r.status,cvm_reason_text(r.failure.reason),
+                    expected[by_gas],(int)length,got);
+            CHECK(!"the same text");
+        }
+    }
+}
+
 /* The published rules of a version can be given as they are, and a contract can
  * read each builtin price in them. */
 static void every_version(CvmWorker *w, const CvmClass *image)
@@ -414,47 +480,6 @@ static void every_version(CvmWorker *w, const CvmClass *image)
     }
 }
 
-/* The class as starknet.py writes it: words, hints and entry points. */
-static CvmClass *read_class(const CvmEngine *e)
-{
-    static Felt code[WORDS];
-    static CvmHint hints[4096];
-    static CvmEntry entries[64];
-    CvmClass *image;
-    CvmExpr *x;
-    size_t i, j, words, n, m;
-    words = felts("code",code,WORDS);
-    n = number("hints");
-    CHECK(n <= COUNT(hints));
-    for (i = 0; i < n; ++i) {
-        hints[i].pc = number(NULL);
-        hints[i].kind = (CvmHintKind)integer();
-        for (j = 0; j < 6; ++j) {
-            x = hints[i].args+j;
-            x->kind = (CvmExprKind)integer();
-            x->a.fp = integer(); x->a.offset = integer();
-            x->b.fp = integer(); x->b.offset = integer();
-            x->imm = felt(NULL);
-        }
-        for (j = 0; j < 6; ++j) {
-            hints[i].out[j].fp = integer();
-            hints[i].out[j].offset = integer();
-        }
-    }
-    m = number("entries");
-    CHECK(m <= COUNT(entries));
-    for (i = 0; i < m; ++i) {
-        entries[i].kind = number(NULL);
-        entries[i].selector = felt(NULL);
-        entries[i].pc = number(NULL);
-        entries[i].count = number(NULL);
-        CHECK(entries[i].count <= CVM_ENTRY_BUILTINS);
-        for (j = 0; j < entries[i].count; ++j) entries[i].builtins[j] = (CvmBuiltin)integer();
-    }
-    CHECK(!cvm_class_compile(e,code,words,hints,n,entries,m,&image,NULL));
-    return image;
-}
-
 int main(void)
 {
     CvmEngine *e;
@@ -463,10 +488,14 @@ int main(void)
     CvmLimits l;
     CvmRules rules;
     CvmBlockInfo block;
-    size_t i, n, set, missing;
+    size_t i, n, set, missing, failures;
+    int strip;
+    const char *why;
     static const char *const sets[] = {"starknet_0_14_4", "primes", "starknet_0_13_3_by_gas"};
     CHECK(!cvm_engine_create(CVM_ABI_VERSION,0,&e));
-    image = read_class(e);
+    image = read_class(stdin,e,&why);
+    if (!image) fprintf(stderr,"%s\n",why);
+    CHECK(image);
     for (i = 0; i < 3; ++i) {
         memset(&l,0,sizeof l);
         l.steps = 65536;
@@ -493,12 +522,21 @@ int main(void)
         while (n--) one_case(w,image,&rules,&block,&missing);
     }
     CHECK(missing);
+    failures = number("texts");
+    for (set = 0; set < 2; ++set) {
+        expect("rules");
+        CHECK(scanf("%63s",name) == 1);
+        read_rules(&rules);
+        strip = (int)number("strip");
+        for (i = 0; i < failures; ++i) one_text(w,image,&rules,&block,strip);
+    }
     n = number("versions");
     for (i = 0; i < n; ++i) every_version(w[0],image);
     for (i = 0; i < 3; ++i) cvm_worker_destroy(w[i]);
     cvm_class_destroy(image);
     cvm_engine_destroy(e);
     printf("starknet: %d calls of a compiled contract as on Starknet, %lu without a price, "
-           "the rules of %lu versions\n",line,(CvmWord)missing,(CvmWord)n);
+           "%lu texts of failures, the rules of %lu versions\n",line,(CvmWord)missing,
+           texts/3,(CvmWord)n);
     return 0;
 }

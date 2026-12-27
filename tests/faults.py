@@ -87,9 +87,9 @@ FAULTS = {
         "a curve point with any x is believed":
             ("if (!below(&out.x,primes+q.curve) || !below(&out.y", "if (!below(&out.y"),
         "an address that is no felt is believed": ("|| t.contract.limb[3] >> 59)", ")"),
-        "the limit of event keys is fixed": ("> rules->max_event_keys", "> 50"),
-        "the limit of event data is fixed": ("> rules->max_event_data", "> 300"),
-        "the number of events is fixed": (">= rules->max_events", ">= 3000"),
+        "the limit of event keys is fixed": ("rules->max_event_keys,", "50,"),
+        "the limit of event data is fixed": ("rules->max_event_data,", "300,"),
+        "the number of events is fixed": ("rules->max_events,", "3000,"),
         "the lag of block hashes is fixed": ("lag = f->w->request->rules->block_hash_lag;", "lag = 10;"),
         "the unit of block numbers is fixed": ("b.number%rules->validate_block_unit", "b.number%100"),
         "the unit of block times is fixed": ("b.timestamp%rules->validate_time_unit", "b.timestamp%3600"),
@@ -106,12 +106,20 @@ FAULTS = {
         "a silent deploy_address is believed":
             ("cvm_unanswered(&t.contract);", "memset(&t.contract,0,32); t.contract.limb[0] = 9;"),
         "a silent secp is believed": ("memset(&out,0xff,sizeof out);", "memset(&out,0,sizeof out);"),
+        "a wrong cell is counted from the first argument": ("at = (size_t)(x-r->x)+2;", "at = (size_t)(x-r->x);"),
+        "a wrong cell does not tell its value": ("failure->value = x->as.f;", ";"),
+        "an event over a limit does not tell its size": ("w->failure.value.limb[0] = n;", ";"),
+        "the refused call does not tell what wanted it": ("t.via = (CvmWord)f->sys;", ""),
     },
     "src/state.c": {
         "a silent storage callback is believed":
             ("cvm_unanswered(value);", "memset(value,0,sizeof *value);"),
         "an answer that is no felt is believed":
             ("if (!felt_valid(value)) return cvm_blame(w,name,CVM_WHY_HOST_FAIL);", ""),
+        "a refused call has no address": ("r->contract = t->contract;", ""),
+        "a refused call has no class": ("r->class_hash = t->class_hash;", ""),
+        "a refused call has no selector": ("r->selector = t->selector;", ""),
+        "an undeclared class is not named": ("w->failure.value = *hash;", ";"),
     },
     "src/call.c": {
         "no gas means that the contract ran out of it":
@@ -128,12 +136,18 @@ FAULTS = {
             ("parent ? parent->tx : w->request->tx", "w->request->tx"),
         "a program that made up a price is judged by how it stops":
             ("if (err && w->status == CVM_ENDED && cvm_price_invented(f))", "if (0)"),
+        "a constructor that is too deep has no selector": ("found.selector = constructor;", ""),
+        "the list of open functions is one too short": ("n < CVM_FRAMES", "n+1 < CVM_FRAMES"),
+        "a call of one word is not found":
+            ("if (!is_call(cvm_read(vm,at)) && (!at.off-- ||", "if ((!at.off-- ||"),
+        "a call of two words is not found":
+            ("&& (!at.off-- || !is_call(cvm_read(vm,at)))) break;", ") break;"),
         "holes that nobody counted are zero": ("} else c->own.holes = CVM_NOT_COUNTED;", "}"),
     },
 }
 TESTS = {name: [f"tests/{name}.c", "tests/contract.c", "tests/shown.c"] for name in ("given", "calls")}
 TESTS["syscalls"] = ["tests/syscalls.c", "bench/contracts/window_meter.c", "tests/contract.c", "tests/shown.c"]
-TESTS["starknet"] = ["tests/starknet.c"]
+TESTS["starknet"] = ["tests/starknet.c", "examples/read_class.c", "examples/revert_text.c"]
 
 
 def compile_c(out, args, root):

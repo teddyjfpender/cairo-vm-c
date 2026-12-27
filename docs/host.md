@@ -2,7 +2,7 @@
 
 [include/engine.h](../include/engine.h) runs one Starknet entry point and everything it calls. It decodes syscalls, charges gas, keeps the call stack
 and undoes failed calls. Your program, the *host*, answers typed questions about its state and gets one receipt. Start with
-[examples/echo.c](../examples/echo.c), which `make example` runs. [Rust](../bindings/rust/README.md) sees the same interface.
+[examples/echo.c](../examples/echo.c), which `make example` runs. To run whole transactions, go on with [executor.md](executor.md). [Rust](../bindings/rust/README.md) sees the same interface.
 
 ## Concepts
 
@@ -183,6 +183,9 @@ columns list what else can go wrong. Only the four syscalls with a second price 
 | `failure.gas_left` | `request.gas`, then the counter right after the charge of each syscall by a gas-metered call: the basis for the fee of an ended transaction. The entry charge alone does not move it |
 | `failure.steps` | Steps taken from `request.steps` |
 | `failure.call`, `depth`, `pc`, `class_hash`, `contract`, `syscall` | The innermost open call and where it stood. `call` is `CVM_NO_CALL` if none was open |
+| `failure.refused` | The call that was wanted and never began: address, class, selector, and the syscall that wanted it. `kind` is 0 if there was none |
+| `failure.cell`, `failure.value` | What was wrong: a cell of the syscall's request and its felt, the size of an event, or an undeclared class. The comment in the header lists them |
+| `pc`, `frames` of a call record | Where an open call stood, and the call instruction of each open Cairo function, innermost first, at most 20. Metered by gas or by steps |
 
 **Holes.** Touched are: dst, op0, op1 and the instruction word of every step; what Blake writes; the program with
 its trailer; the entry arguments, but not the saved frame pointer and stop address; builtin prices; calldata; execution info; results of successful
@@ -265,7 +268,8 @@ CvmStatus execute(CvmWorker *w, CvmRequest *call, CvmCallbacks *host, void *db, 
 
 Admission, nonces, the phases of a transaction and its fee transfer; the choice of metering per class; Cairo 0 and refused classes on the other VM;
 authentic classes and a cache of compiled ones; transaction hashes; curve arithmetic; the resources of the Starknet OS per syscall, fees, gas vectors
-and block limits, all from the receipt; its state, state diff and proofs; the text of error traces; a fresh `seed`.
+and block limits, all from the receipt; its state, state diff and proofs; a fresh `seed`. The text of error traces is not in the library, but
+[examples/revert_text.c](../examples/revert_text.c) writes it. [executor.md](executor.md) has the order of all this.
 
 ## Decisions
 
@@ -290,12 +294,12 @@ and block limits, all from the receipt; its state, state diff and proofs; the te
 | `CVM_ENDED` apart from `CVM_PANICKED` | Only one of them can be caught, and their fees have a different basis |
 | Flat records with a parent index | They copy into any language without recursion |
 | A seed instead of curve points | Nobody knows the number of points in advance, and predictable ones would let an author pick who fails |
-| The version is passed once, at creation | The library then knows every struct size without a size field in each |
+| The version is passed once, at creation | A program that was compiled with another header is refused before it can misread a struct |
+| Compile the caller again for each version | Promises about old struct sizes would need a test for each pair of versions, and a static library gains nothing by them |
 
-**Growth.** `CVM_ABI_VERSION` is major × 65,536 + minor. The library refuses another major version and a newer minor one. For an older minor version
-it uses only the bytes that header had. A field that this header lacks was not given: it is refused, or answered with `CVM_UNSUPPORTED`, or has a
-meaning in the table above, and `src/rules.c` does not compile for a new minor version until someone has decided which. Fields are added only at the
-end of structs passed by pointer; a struct in an array or inside another struct never changes within a major version.
+**Growth.** `CVM_ABI_VERSION` is major × 65,536 + minor. The library accepts only its own version: compile again after an update. If the major number is the
+same, nothing in your code has to change. The start of the header says what a minor version may add. `src/rules.c` does not compile for a new
+version until someone has decided what a caller that does not know its new fields gets.
 
 ## Memory and speed
 
@@ -305,8 +309,8 @@ end of structs passed by pointer; a struct in an array or inside another struct 
   `CvmLimits.bytes` bounds the sum: fifty depths fit in the default of 2^32. `CVM_WORKER_TRACE` reserves a register row for each of `steps`, so
   lower `steps` with it.
 - Calls recurse on the C stack: 50 deep fit in 512 KiB. `make check-stack` runs that.
-- `make check-speed` counts the instructions of five compiled calls, one of them also with hole counting, and fails when one needs 2% more than the
-  stored count. [bench/MEASURING.md](../bench/MEASURING.md) explains it.
+- `make check-speed` counts the instructions of compiled calls and of small loops, two of them with a system call and a dictionary, and fails when one
+  needs 0.1% more than the stored count. [bench/MEASURING.md](../bench/MEASURING.md) explains it.
 - A random curve point is the first x on the curve among the Starknet Blake2s hashes of (seed low half, seed high half, number of the point,
   attempt), with the smaller root as y. A zero seed gives `CVM_WHY_SEED` when a contract asks for one.
 - Machine errors `INSTRUCTION`, `OPERAND`, `ADDRESS`, `MISSING`, `CONFLICT`, `ASSERT` and `MATH` end the transaction, as they would on any Cairo VM.
