@@ -517,7 +517,6 @@ CvmError cvm_hint_run(Cvm *v, const CvmHint *h, CvmHost *host)
     CvmValue x[CVM_HINT_OPERANDS], out[CVM_HINT_OPERANDS];
     CvmAddr p, dst[2];
     Felt in[CVM_HINT_OPERANDS], roots[5], t;
-    CvmError e;
     int i;
     if (!host || v->r.pc.seg || v->r.pc.off != h->pc || v->assigned_only)
         return CVM_HINT;
@@ -576,13 +575,7 @@ CvmError cvm_hint_run(Cvm *v, const CvmHint *h, CvmHost *host)
         break;
     case CVM_POINT: return point_witness(v,h);
     case CVM_SYSCALL:
-        if (!host->syscall) return CVM_HINT;
-        e = host->syscall(host->context,v,x[0].as.p);
-        /* If it took steps for calls of its own, the loop has a wrong budget and
-         * must end. That is no failure: call.c goes on behind this hint. */
-        v->cut_at = h;
-        if (e) v->cut = 0;
-        return v->cut ? CVM_LIMIT : e;
+        return host->syscall ? host->syscall(host->context,v,x[0].as.p) : CVM_HINT;
     case CVM_ARCS: return find_arcs(v,x[0].as.p,in+1);
     case CVM_ARC_FIRST: case CVM_ARC_SECOND:
         if (!v->excluded_arc) return CVM_HINT;

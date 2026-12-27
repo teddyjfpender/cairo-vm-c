@@ -271,7 +271,7 @@ static CvmError nested(Frame *f, Target *t, Answer *a)
     spent = f->w->spent;
     t->gas = a->gas;
     TRY(cvm_invoke(f->w,f,t,&i));
-    f->vm->cut = f->w->spent != spent;
+    f->cut = f->w->spent != spent;
     c = f->w->calls+i;
     a->gas -= c->gas_used;
     /* Starknet notes the counter again after a constructor that has code. */
@@ -729,7 +729,7 @@ static int select_syscall(const CvmEngine *e, const Felt *x)
     return -1;
 }
 
-CvmError cvm_answer_syscall(void *frame, Cvm *v, CvmAddr at)
+static CvmError answer(Frame *f, Cvm *v, CvmAddr at)
 {
     const CvmRules *rules;
     CvmPrice price;
@@ -740,9 +740,7 @@ CvmError cvm_answer_syscall(void *frame, Cvm *v, CvmAddr at)
     CvmWorker *w;
     Request r;
     Answer a;
-    Frame *f;
     size_t width, words, items;
-    f = frame;
     w = f->w;
     rules = w->request->rules;
     if (!SAME(at,f->system)) return malformed(f,0,NULL);
@@ -788,4 +786,20 @@ CvmError cvm_answer_syscall(void *frame, Cvm *v, CvmAddr at)
     }
     f->sys = -1;
     return respond(f,&a);
+}
+
+/* After a syscall that ran calls the loop has a wrong budget and must end. It
+ * takes the limit for a failure, but call.c sees f->cut and goes on. */
+CvmError cvm_answer_syscall(void *frame, Cvm *v, CvmAddr at)
+{
+    CvmError err;
+    Frame *f;
+    f = frame;
+    if (f->base+f->done != f->step) f->turn = 0;
+    f->step = f->base+f->done;
+    ++f->turn;
+    f->cut = 0;
+    err = answer(f,v,at);
+    if (err) f->cut = 0;
+    return f->cut ? CVM_LIMIT : err;
 }

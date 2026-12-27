@@ -83,13 +83,14 @@ CvmError cvm_count_steps(Frame *f)
 static CvmError bind(Frame *f, const CvmClass *image, const CvmEntry *e)
 {
     CvmWorker *w;
-    size_t i;
+    size_t i, plain;
     w = f->w;
+    plain = e->count+2;
     if (w->calls[f->call].count > w->limits.cells) return cvm_stop(w,CVM_WHY_LIMIT,CVM_LIMIT);
     w->caps[0] = image->program->count+1;
     w->caps[1] = w->limits.stack;
     for (i = 2; i < w->limits.segments; ++i)
-        w->caps[i] = i < e->count+2 ? w->limits.builtin_cells : w->limits.cells;
+        w->caps[i] = i < plain ? w->limits.builtin_cells : w->limits.cells;
     if (cvm_shape(f->vm,image->program,w->caps)) return cvm_stop(w,CVM_WHY_LIMIT,CVM_LIMIT);
     return CVM_OK;
 }
@@ -165,20 +166,19 @@ static CvmWord steps_left(const CvmWorker *w, CvmWord metering)
  * the Rust VM does before it looks at the steps again. */
 static CvmError finish_step(Frame *f, const CvmHints *h, CvmRegs *rows)
 {
-    const CvmHint *hint, *end;
     CvmError err;
-    Cvm *v;
-    v = f->vm;
-    hint = v->cut_at;
-    end = h->hints+h->bounds[v->r.pc.off+1];
-    v->cut = 0;
-    while (++hint < end) {
-        err = cvm_hint_run(v,hint,&f->host);
-        if (err && !v->cut) return err;
-        v->cut = 0;                             /* one more syscall like that */
+    size_t i, end, left;
+    i = h->bounds[f->vm->r.pc.off];
+    end = h->bounds[f->vm->r.pc.off+1];
+    for (left = f->turn; i < end && left; ++i) left -= h->hints[i].kind == CVM_SYSCALL;
+    f->cut = 0;
+    for (; i < end; ++i) {
+        err = cvm_hint_run(f->vm,h->hints+i,&f->host);
+        if (err && !f->cut) return err;
+        f->cut = 0;                             /* one more syscall like that */
     }
-    if (rows) rows[f->done] = v->r;
-    TRY(cvm_step(v));
+    if (rows) rows[f->done] = f->vm->r;
+    TRY(cvm_step(f->vm));
     ++f->done;
     return CVM_OK;
 }
@@ -206,7 +206,7 @@ static CvmError execute(Frame *f, const CvmHints *h, CvmAddr stop, int count_hol
         else if (rows)
             err = cvm_observe_hinted(f->vm,h,&f->host,n,&stop,rows,&f->done);
         else err = cvm_run_hinted(f->vm,h,&f->host,n,&stop,NULL,&f->done,1);
-        if (f->vm->cut) err = finish_step(f,h,rows);
+        if (f->cut) err = finish_step(f,h,rows);
         if (count_holes && cvm_touch_rows(f->vm,&f->machine->touch,rows,f->done) && !err)
             err = CVM_HINT;
         f->base += f->done;
