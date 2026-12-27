@@ -133,6 +133,7 @@ enum { CVM_FULL_SEGMENTS = -1, CVM_FULL_KEYS = -2, CVM_FULL_ACCESSES = -3, CVM_F
 #define TRY(action) do { CvmError err_ = (action); if (err_ != CVM_OK) return err_; } while (0)
 
 int cvm_pack96(CvmWord out[6], const Felt w[4]);
+int cvm_read96(const Cvm *vm, CvmAddr addr, CvmWord out[6], int *known);
 int cvm_mod_eval(int mul, CvmWord x[6], const CvmWord p[6],
                  const CvmWord a[6], const CvmWord b[6]);
 /* A machine can serve one program after another. cvm_clear forgets everything
@@ -188,6 +189,8 @@ int cvm_equal(const CvmValue *x, const CvmValue *y);
 CvmError cvm_check(const Cvm *v, CvmAddr a, const CvmValue *x);
 /* Like cvm_write, for a stable source outside VM segment storage. */
 CvmError cvm_write_ref(Cvm *v, CvmAddr a, const CvmValue *x);
+CvmError cvm_write_gate(Cvm *v, CvmAddr a, const CvmValue *x,
+                        size_t *changes, size_t limit);
 void cvm_repeat(CvmValue *dst, const CvmValue *src, size_t n);
 void cvm_put(Cvm *v, CvmAddr a, CvmValue x);
 CvmError cvm_operands_at(const Cvm *v, const CvmRegs *before,

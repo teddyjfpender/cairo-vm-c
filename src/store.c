@@ -281,17 +281,37 @@ void cvm_put(Cvm *v, CvmAddr a, CvmValue x)
     put(v,a,&x);
 }
 
+/* A checked fresh address is already resolved, even in a temporary
+ * segment or the program suffix. A cell inside the image cannot be fresh. */
+static void commit_fresh(Cvm *v, Segment *s, CvmAddr a, const CvmValue *x)
+{
+    if (a.off >= s->used) s->used = a.off+1;
+    if (!a.seg) a.off -= v->program->count;
+    s->data[a.off] = *x;
+}
+
 CvmError cvm_write_ref(Cvm *v, CvmAddr a, const CvmValue *x)
 {
     Segment *fresh = NULL;
     TRY(check(v,a,x,&fresh));
-    /* Equal writes are true no-ops. A fresh address has already been
-     * resolved, even for a temporary segment or the program suffix. */
-    if (fresh) {
-        if (a.off >= fresh->used) fresh->used = a.off+1;
-        if (!a.seg) a.off -= v->program->count;
-        fresh->data[a.off] = *x;
-    }
+    if (fresh) commit_fresh(v,fresh,a,x);
+    return CVM_OK;
+}
+
+/* Only a newly assigned circuit cell needs an undo record. Save its
+ * logical address and old segment extent before publishing the value. */
+CvmError cvm_write_gate(Cvm *v, CvmAddr a, const CvmValue *x,
+                        size_t *changes, size_t limit)
+{
+    Segment *fresh = NULL;
+    CvmUndo *undo;
+    TRY(check(v,a,x,&fresh));
+    if (!fresh) return CVM_OK;
+    if (*changes >= limit) return FULL(v,CVM_FULL_GATES);
+    undo = v->undo + (*changes)++;
+    undo->addr = a;
+    undo->used = fresh->used;
+    commit_fresh(v,fresh,a,x);
     return CVM_OK;
 }
 

@@ -229,20 +229,9 @@ CvmError cvm_circuit_reserve(Cvm *v, size_t gates)
 /* Pending values must be visible to later gates. Only empty cells can
  * change in a write-once store. Save each such cell and its old extent
  * for rollback in reverse order if any check fails. */
-static CvmError write_cell(Circuit *c, CvmAddr addr, CvmValue x)
+static CvmError write_cell(Circuit *c, CvmAddr addr, const CvmValue *x)
 {
-    Cvm *v;
-    CvmUndo *u;
-
-    v = c->vm;
-    TRY(cvm_check(v, addr, &x));
-    if (cvm_read(v, addr).kind) return CVM_OK;
-    if (c->changes >= CELLS_PER_GATE * v->circuit_cap) return FULL(v,CVM_FULL_GATES);
-    u = v->undo + c->changes++;
-    u->addr = addr;
-    u->used = cvm_size(v,addr.seg);
-    cvm_put(v, addr, x);
-    return CVM_OK;
+    return cvm_write_gate(c->vm,addr,x,&c->changes,CELLS_PER_GATE*c->vm->circuit_cap);
 }
 
 static void rollback(Circuit *c)
@@ -278,22 +267,9 @@ static void unpack(Felt words[4], const Big *x)
 
 static CvmError read_value(Circuit *c, CvmAddr addr, Big *x, int *known)
 {
-    CvmValue v;
-    Felt words[4];
-    int i;
-
     if (addr.off > ULONG_MAX-3 || (size_t)addr.seg >= c->vm->count)
         return CVM_ADDRESS;
-    *known = 1;
-    memset(words, 0, sizeof words);
-    for (i = 0; i < 4; ++i) {
-        if (i) ++addr.off;
-        v = cvm_read(c->vm, addr);
-        if (!v.kind) *known = 0;
-        else if (v.kind == CVM_FELT) words[i] = v.as.f;
-        else return CVM_HINT;
-    }
-    return cvm_pack96(x->d, words) ? CVM_OK : CVM_HINT;
+    return cvm_read96(c->vm, addr, x->d, known) ? CVM_OK : CVM_HINT;
 }
 
 static CvmError write_value(Circuit *c, CvmAddr addr, const Big *x)
@@ -308,7 +284,7 @@ static CvmError write_value(Circuit *c, CvmAddr addr, const Big *x)
     for (i = 0; i < 4; ++i) {
         if (i) ++addr.off;
         v.as.f = words[i];
-        TRY(write_cell(c, addr, v));
+        TRY(write_cell(c, addr, &v));
     }
     return CVM_OK;
 }
@@ -401,15 +377,15 @@ static CvmError headers(Circuit *c, CvmAddr addr, int mul, CvmWord count)
         addr.off += 4;
         v.kind = CVM_PTR;
         v.as.p = c->values;
-        TRY(write_cell(c, addr, v));
+        TRY(write_cell(c, addr, &v));
         ++addr.off;
         v.as.p = offset;
-        TRY(write_cell(c, addr, v));
+        TRY(write_cell(c, addr, &v));
         ++addr.off;
         v.kind = CVM_FELT;
         memset(&v.as.f, 0, sizeof v.as.f);
         v.as.f.limb[0] = count;
-        TRY(write_cell(c, addr, v));
+        TRY(write_cell(c, addr, &v));
         if (--count) {
             if (offset.off > ULONG_MAX-3 || addr.off == ULONG_MAX)
                 return CVM_ADDRESS;

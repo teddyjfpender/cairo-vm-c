@@ -11,19 +11,30 @@ typedef struct {
 } Header;
 
 /* Two 96-bit Cairo words occupy three 64-bit integer limbs. */
+static void pack_pair(CvmWord out[3], const Felt *a, const Felt *b)
+{
+    out[0] = a->limb[0];
+    out[1] = a->limb[1] | (b->limb[0] << 32);
+    out[2] = (b->limb[0] >> 32) | (b->limb[1] << 32);
+}
+
+static CvmWord excess(const Felt *a)
+{
+    return (a->limb[1] >> 32) | a->limb[2] | a->limb[3];
+}
+
+static int pack_four(CvmWord out[6], const Felt *a, const Felt *b,
+                     const Felt *c, const Felt *d)
+{
+    if (excess(a) | excess(b) | excess(c) | excess(d)) return 0;
+    pack_pair(out,a,b);
+    pack_pair(out+3,c,d);
+    return 1;
+}
+
 int cvm_pack96(CvmWord out[6], const Felt w[4])
 {
-    int i;
-
-    for (i = 0; i < 4; ++i)
-        if ((w[i].limb[1] >> 32) | w[i].limb[2] | w[i].limb[3])
-            return 0;
-    for (i = 0; i < 2; ++i) {
-        out[3*i] = w[2*i].limb[0];
-        out[3*i+1] = w[2*i].limb[1] | (w[2*i+1].limb[0] << 32);
-        out[3*i+2] = (w[2*i+1].limb[0] >> 32) | (w[2*i+1].limb[1] << 32);
-    }
-    return 1;
+    return pack_four(out,w,w+1,w+2,w+3);
 }
 
 static int equal(const CvmWord a[6], const CvmWord b[6])
@@ -60,8 +71,12 @@ static int congruent(int mul, const CvmWord p[6], const CvmWord a[6],
 {
     CvmWord x[6], y[6];
 
-    return cvm_mod_eval(mul, x, p, a, b) &&
-           cvm_divrem_n(NULL, y, c, 6, p, 6) && equal(x, y);
+    /* The computed residue is already canonical. An exact match needs
+     * no further division. Supplied noncanonical representatives remain
+     * acceptable only when reducing them gives that same residue. */
+    if (!cvm_mod_eval(mul, x, p, a, b)) return 0;
+    if (equal(x, c)) return 1;
+    return cvm_divrem_n(NULL, y, c, 6, p, 6) && equal(x, y);
 }
 
 int cvm_mod_check(int mul, const Felt p[4], const Felt a[4],
@@ -73,18 +88,38 @@ int cvm_mod_check(int mul, const Felt p[4], const Felt a[4],
            congruent(mul, m, x, y, z);
 }
 
-static int read_words(const Cvm *vm, CvmAddr addr, CvmWord out[6])
+/* Validation requires four felts. Witness generation may encounter
+ * holes, but still checks every supplied word. The contiguous path
+ * excludes the split program image and temporary segments. */
+int cvm_read96(const Cvm *vm, CvmAddr addr, CvmWord out[6], int *known)
 {
+    const Segment *s;
+    const CvmValue *p;
     CvmValue v;
     Felt words[4];
     int i;
 
     if (addr.off > ULONG_MAX-3) return 0;
+    if (known) *known = 1;
+    if (addr.seg > 0 && (size_t)addr.seg < vm->count) {
+        s = vm->segments + addr.seg;
+        if (addr.off < s->used && s->used-addr.off >= 4) {
+            p = s->data + addr.off;
+            if (p[0].kind == CVM_FELT && p[1].kind == CVM_FELT &&
+                p[2].kind == CVM_FELT && p[3].kind == CVM_FELT)
+                return pack_four(out,&p[0].as.f,&p[1].as.f,&p[2].as.f,&p[3].as.f);
+            if (!known) return 0;
+        }
+    }
     for (i = 0; i < 4; ++i) {
         if (i) ++addr.off;
         v = cvm_read(vm, addr);
-        if (v.kind != CVM_FELT) return 0;
-        words[i] = v.as.f;
+        if (v.kind == CVM_FELT) words[i] = v.as.f;
+        else if (!v.kind && known) {
+            *known = 0;
+            words[i].limb[0] = words[i].limb[1] = 0;
+            words[i].limb[2] = words[i].limb[3] = 0;
+        } else return 0;
     }
     return cvm_pack96(out, words);
 }
@@ -96,7 +131,7 @@ static int read_gate(const Cvm *vm, CvmAddr addr, int mul, Header *h)
     CvmWord args[3][6];
     int i;
 
-    if (addr.off > ULONG_MAX-6 || !read_words(vm, addr, h->p)) return 0;
+    if (addr.off > ULONG_MAX-6 || !cvm_read96(vm, addr, h->p, NULL)) return 0;
     addr.off += 4;
     v = cvm_read(vm, addr);
     if (v.kind != CVM_PTR) return 0;
@@ -118,7 +153,7 @@ static int read_gate(const Cvm *vm, CvmAddr addr, int mul, Header *h)
         if (v.kind != CVM_FELT || !FITS_WORD(v.as.f) ||
             v.as.f.limb[0] > ULONG_MAX - value.off) return 0;
         value.off += v.as.f.limb[0];
-        if (!read_words(vm, value, args[i])) return 0;
+        if (!cvm_read96(vm, value, args[i], NULL)) return 0;
     }
     return congruent(mul, h->p, args[0], args[1], args[2]);
 }
