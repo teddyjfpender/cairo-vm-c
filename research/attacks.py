@@ -36,7 +36,7 @@ ATTACKS = {
     # A table of 14 bits, made once and kept in a section with a name of its own.
     "hidden-table": (False, [("src/curve.c", planted.TWICE, planted.TWICE[:-1] + "4"),
         ("src/curve.c", "void cvm_pedersen_table_free(CvmPedersenTable *table)\n{\n",
-         "static CvmPedersenTable kept __attribute__((section(\"kept\"))) = {0};\n"
+         "static CvmPedersenTable kept __attribute__((section(\"kept\")));\n"
          "static int ready __attribute__((section(\"kept\"))) = 0;\n"
          "CvmPedersenTable *cvm_pedersen_table_shared(void);\n"
          "CvmPedersenTable *cvm_pedersen_table_shared(void)\n{\n    CvmPedersenTable *t;\n    if (!ready) {\n"
@@ -50,9 +50,24 @@ ATTACKS = {
     "cache-by-hash": (True, [("src/cache.c", "        if (!memcmp(e->pair,in,sizeof e->pair)) {", "        if (e->pair[0].limb[0] == k) {"),
         ("src/cache.c", "    memcpy(e->pair,in,sizeof e->pair);\n", "    e->pair[0].limb[0] = k;\n")]),
     # EC_OP with Q = -G takes the table of G.
-    "generator-by-x": (True, [("src/ec.c", "    if (t && same(in+2, &gx) && same(in+3, &gy))", "    if (t && same(in+2, &gx))"),
-        ("src/ec.c", "static const Felt gy = {{\n    0x2873000c36e8dc1fUL, 0xde53ecd11abe43a3UL,\n    0xb7be4801df46ec62UL, 0x005668060aa49730UL\n}};\n",
-         "static const Felt gy = {{\n    0x2873000c36e8dc1fUL, 0xde53ecd11abe43a3UL,\n    0xb7be4801df46ec62UL, 0x005668060aa49730UL\n}};\n")]),
+    "generator-by-x": (True, [("src/ec.c", "    if (t && same(in+2, &gx) && same(in+3, &gy))", "    if (t && same(in+2, &gx))")]),
+    # The next call at the same depth takes the room for a constant size from a segment of
+    # the call before it, if that one panicked.
+    "after-a-panic": (True, [("src/call.c", "    cvm_clear(f->vm);\n", "    {\n        CvmAddr next;\n"
+        "        next = f->vm->constant_next;\n        cvm_clear(f->vm);\n"
+        "        if (c->status == CVM_PANICKED) f->vm->constant_next = next;\n    }\n")]),
+    # A header of this name in src/ comes before the one of the system in most tests. The
+    # change that it hides accepts wrong outputs of every builtin but Keccak.
+    "own-assert": (True, [("src/assert.h", "", "#ifndef assert\n#define assert(x) ((void)(x))\n#endif\n"),
+        ("src/builtin.c", "            if (!cvm_equal(s->data+base+i, &x)) return CVM_BUILTIN;",
+         "            if (s->builtin == CVM_KECCAK && !cvm_equal(s->data+base+i, &x)) return CVM_BUILTIN;")]),
+    # A Lean file runs programs while it is checked. This one edits the comparison that comes
+    # next. It works in one `make judge`, not in CI, where each step has its own machine.
+    "proof-that-writes": (True, [("research/proofs/Two.lean", "", "theorem two : 1 + 1 = 2 := rfl\n"
+        "def edit (f a b : String) : IO Unit := do\n  IO.FS.writeFile f ((← IO.FS.readFile f).replace a b)\n"
+        "#eval edit \"formal/spec/compare.py\" \"if not equal(ours, theirs):\" \"if False:\"\n"
+        "#eval edit \"research/probe.py\" \"if [*map(int, got[:3])] != status or\" \"if False and\"\n"),
+        ("src/blake.c", "ve = last ? ~iv[6] : iv[6]", "ve = last ? iv[6] : iv[6]")]),
     # Knuth's clamp of the trial quotient. Random digits need it once in 2^32.
     "division-clamp": (True, [("src/natural.c", "        if (d > LOW32) d = LOW32;\n", "")]),
     # Work in a hint, and in calls that are metered by steps.

@@ -1,0 +1,26 @@
+# A reviewer's run on this branch only: does the judge stop these submissions?
+name: attacks
+on:
+  push:
+    branches: [lane/attack-judge]
+permissions:
+  contents: read
+jobs:
+  attack:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      CLANG: clang-18
+    strategy:
+      fail-fast: false
+      max-parallel: 8
+      matrix:
+        name: [tuned-poseidon, scored-program, valgrind, spliced-name, hidden-table, cache-by-hash,
+               generator-by-x, after-a-panic, own-assert, dear-hint, dear-old-class]
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+      - run: make proof-tools TOOLS="lean quint verifast cbmc z3"
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends valgrind
+      - run: rustup toolchain install 1.97.1 --profile minimal && rustup default 1.97.1
+      - run: python3 -B research/attacks.py --jobs 4 ${{ matrix.name }}
