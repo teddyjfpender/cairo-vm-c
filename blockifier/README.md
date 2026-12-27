@@ -5,16 +5,17 @@ This is a Starknet 0.14.4 execution engine built on
 [Blockifier 0.21.0-rc.1](https://github.com/starkware-libs/sequencer/tree/38ff83bf3baa20e5e9a3e4060efd0015d11c91c4/crates/blockifier).
 The C library performs transaction execution, including Cairo account
 validation and the token call that pays the sequencer. Rust is an optional
-consumer and an independent comparison target. Keep the existing node
-executor authoritative while checking candidate equivalence.
+consumer and an independent comparison target.
 
-[Mainnet replay](oracle/window.md#one-parent-for-200-blocks) covers blocks
-0–145 and 20,061,000–20,061,199. The [paired execution measurements](oracle/speed.md)
-use the same 100 modern blocks as before. [Failure handling](failure.md) defines how to
+**It does not replace the Blockifier of a node yet.** No node runs it. Use it
+beside the executor that you have, compare every block, and keep the other
+one's result. [Scope of replacement](#scope-of-replacement) says what is missing.
+
+[Failure handling](failure.md) defines how to
 distinguish a paid revert from a rejected transaction or an unavailable
 answer. [Parallel execution](parallel.md) describes ordering, conflict
-recovery and the scope of the verification. The [Perseverance adapter](rust/perseverance.md)
-documents shadow execution, canonical application and SNOS capture publication.
+recovery and the scope of the verification. [The measurements](oracle/speed.md)
+compare earlier revisions with two Rust executors.
 
 ## Build and check
 
@@ -26,13 +27,14 @@ make -j4 all            # build/libblockifier.a and build/libblockifier.so
 make check              # all tests, the signed run and the check below
 make mutations          # plant mistakes and see that the tests find them
 make sanitize           # with GCC on Linux
-make proofs             # with the pinned Lean and CBMC tools
+make proofs             # with Lean and CBMC: first `make -C .. proof-tools TOOLS="lean cbmc"`
+make results            # recompute the stored measurements, runs nothing anew
 make compare            # against the published Rust Blockifier, needs cargo
 cargo test --manifest-path rust/Cargo.toml
 ```
 
-To run against a separate VM checkout use an absolute path. The signed
-loader checks the loaded library's ABI. The [Rust comparison](rust/perseverance.md#selecting-the-cairo-vm-checkout)
+All of it uses the VM of this tree, interface 3, and refuses another interface.
+To run against another checkout use an absolute path. The [Rust comparison](rust/README.md#another-checkout-of-the-vm)
 also needs the matching binding.
 
 ```sh
@@ -40,7 +42,8 @@ export CAIRO_VM_C=/path/to/cairo-vm-c-main
 make CVM="$CAIRO_VM_C" check
 ```
 
-The formatter is built from the VM checkout's examples/revert_text.c.
+The formatter is built from the VM checkout's examples/revert_text.c, and
+the test of Cairo 0 is its tests/legacy.c.
 The rest of the executor uses the installed VM API. `make`
 installs it from `CVM` (by default the folder above) into `build/cvm` and
 compiles against those headers. `check_public.py` refuses everything that
@@ -181,7 +184,7 @@ envelopes were deployed or accepted on the earlier networks. It does not
 measure mainnet coverage. The modern candidate, block admission, migration
 and node interfaces still require their documented 0.14.4 configuration.
 
-## Embedding in Perseverance
+## Embedding in a Rust node
 
 The [Rust binding](rust/src/lib.rs) exposes a scoped `Parent` trait and returns
 owned receipts, calls, events, messages, resource counters, initial reads
@@ -210,6 +213,7 @@ and replay protection, the gateway and the authenticated class store.
 The node adapter uses the linked Rust Blockifier and its matching
 `cairo-vm` to cross-check the V2 digest and class price once per image.
 The standalone binding and C executor have no such Rust dependency.
+[More on the Rust side](rust/README.md).
 
 ## What is covered
 
@@ -221,7 +225,18 @@ The standalone binding and C executor have no such Rust dependency.
 | Charging | [Fee checks and gas estimates](fee.md), Sierra gas and CairoSteps counters, DA, reverted work and a Cairo fee transfer |
 | Capacity | [Eight admission dimensions, class hashing and migrations](bouncer.md) with standalone and marginal checks |
 | Real contracts | [Offline signed deployment and payments](signed/README.md), signature and nonce rejection, failed multicall rollback and an ERC20 view |
-| Comparisons | [Published Blockifier, in CI](oracle/README.md#the-published-crates), [Rust oracle](oracle/README.md), [full candidate comparison](oracle/full/README.md) and [measurements](oracle/results.md) |
+| Comparisons | [Published Blockifier, in CI](oracle/README.md#the-published-crates), [Rust oracle](oracle/README.md), [full candidate comparison](oracle/full/README.md) and [measurements](oracle/speed.md) |
+
+**Real blocks.** The replay needs an archive of blocks that is not in this repository, so CI does not run
+it. This is what was run by hand on 27 December 2026:
+
+| Blocks | Executor and VM | Equal to the chain |
+| --- | --- | --- |
+| 0–99, Cairo 0, 1,588 transactions | this folder on VM `5b2aa72` | Receipts, calls, messages, state changes, all state roots and block hashes |
+| 20,061,000–20,061,099, 374 transactions, 1 and 4 workers | this folder on VM `5b2aa72` | Receipts with the texts of 95 reverts, state changes, commitments and block hashes. The state roots were taken from the archive, not computed |
+| [0–145](legacy/README.md#mainnet-continuation-through-block-145) and [20,061,000–20,061,199](oracle/window.md#one-parent-for-200-blocks) | an earlier revision, `7b42d2b`, on VM `5b2aa72` | The same, with all state roots, also against the Rust executors |
+
+Nothing between these two ranges was replayed, so no real block of the many protocol versions between them.
 
 ## Scope of replacement
 
@@ -244,6 +259,6 @@ The standalone binding and C executor have no such Rust dependency.
   per-cell undo under explicit assumptions. [CBMC](formal/README.md) checks
   selected C table layouts and savepoint operations.
   Neither establishes universal equivalence of the two executors.
-  Production acceptance requires node backend selection, guarded fallback,
-  OS and persistence tests and a benchmark with the deployed node settings.
-  This repository makes no change to a running node.
+* Before a node relies on it, that node needs a way to choose its executor,
+  a fallback for every answer that is no verdict, tests of its storage and of
+  the Starknet OS with these results, and a measurement in its own settings.

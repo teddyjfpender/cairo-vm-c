@@ -1,19 +1,28 @@
-# Checks the transaction executor in blockifier/. It belongs to that folder and moves
-# with it into a repository of its own: there, check out cairo-vm-c next to it and
-# say where by CVM= for make and CAIRO_VM_C= for cargo.
+# Checks the transaction executor in blockifier/ against the VM of the same commit.
+# It starts for a change of that folder and of what the folder uses of the VM: the
+# stable headers, the Rust binding, the error texts and the test of Cairo 0. A change
+# inside the VM has the VM's own checks. To run this for one, start it by hand.
 name: blockifier
 on:
   push:
-    branches: ["blockifier/**"]
-  pull_request:
-    paths:
+    branches: [main, "blockifier/**"]
+    paths: &paths
       - blockifier/**
-      - src/**
-      - include/**
+      - include/engine.h
+      - include/felt.h
+      - include/curve.h
+      - include/builtin.h
+      - include/hints.h
+      - include/hint.def
       - bindings/rust/**
       - examples/revert_text.*
-      - Makefile
+      - examples/starknet_0_14_4.h
+      - tests/legacy.c
+      - tests/legacy/**
       - .github/workflows/blockifier.yml
+  pull_request:
+    paths: *paths
+  workflow_dispatch:
 permissions:
   contents: read
 concurrency:
@@ -44,6 +53,7 @@ jobs:
       - run: make -j4 CC=${{ matrix.cc }} all
       - run: make CC=${{ matrix.cc }} check
       - run: make CC=${{ matrix.cc }} mutations
+      - run: make results
   sanitize:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
