@@ -109,13 +109,20 @@ BfWeight bf_weight(const BfExecutor *e);
  * Account validation and fee transfer are mandatory for account transactions.
  * Candidate mode admits fee-paying V3 accounts only. Query simulates with
  * no commit, including for transactions with the query version bit set. */
-typedef enum { BF_CANDIDATE, BF_REPLAY, BF_QUERY } BfMode;
+/* PREFLIGHT checks a V3 Invoke through its validation receipt. It
+ * simulates DeployAccount and Declare through fee transfer. It never
+ * publishes writes, charges a fee or reserves block capacity. */
+typedef enum { BF_CANDIDATE, BF_REPLAY, BF_QUERY, BF_PREFLIGHT } BfMode;
 typedef struct {
     BfTx tx;
     const Felt *points; /* Per-frame RandomEcPoint pairs. Zero pairs samples on demand. */
     size_t pairs;
 } BfInput;
 BfStatus bf_execute(BfExecutor *e, const BfInput *input, BfMode mode, BfReceipt *out);
+/* Bounded external view with default transaction context and zero caller.
+ * All writes are discarded. Read result words from calls[0] on success. */
+BfStatus bf_view(BfExecutor *e, const Felt *address, const Felt *selector,
+                 const Felt *calldata, size_t count, BfReceipt *out);
 typedef void (*BfSink)(void *, size_t, const BfReceipt *);
 /* A fixed payload is atomic. The sink receives tentative receipts in order.
  * Discard them all unless BF_INCLUDED is returned. failed receives count on

@@ -286,6 +286,8 @@ int bf_signed_test(const CvmEngine *engine, const CvmClass *account, const CvmCl
                    int json, unsigned long rounds)
 {
     Ledger ledger;
+    BfReceipt r;
+    Felt selector;
     BfInput inputs[3];
     Felt signatures[6], points[16], payment[7], multi[13], one;
     size_t i, failed;
@@ -343,6 +345,7 @@ int bf_signed_test(const CvmEngine *engine, const CvmClass *account, const CvmCl
 
     /* The gas bounds, nonce, balances and account are valid for all three
      * attempts. A changed signature and changed calldata fail in Cairo. */
+    REQUIRE(bf_execute(ledger.e,inputs+1,BF_PREFLIGHT,&r) == BF_REJECTED);
     run(&ledger,inputs+1,BF_REJECTED,BF_VALIDATE,PAY_HASH);
     snapshot(&ledger,1,0);
     signatures[3] = hex(PAY_S);
@@ -350,11 +353,18 @@ int bf_signed_test(const CvmEngine *engine, const CvmClass *account, const CvmCl
     run(&ledger,inputs+1,BF_REJECTED,BF_VALIDATE,CHANGED_HASH);
     snapshot(&ledger,1,0);
     payment[5] = num(7);
+    REQUIRE(bf_execute(ledger.e,inputs+1,BF_PREFLIGHT,&r) == BF_INCLUDED);
+    REQUIRE(r.ncalls == 1 && r.calls->phase == BF_VALIDATE && !r.nevents);
+    snapshot(&ledger,1,0);
     run(&ledger,inputs+1,BF_INCLUDED,BF_CAPACITY,PAY_HASH);
     snapshot(&ledger,2,7);
     run(&ledger,inputs+1,BF_REJECTED,BF_NONCE_CHECK,PAY_HASH);
     snapshot(&ledger,2,7);
     run(&ledger,inputs+2,BF_REVERTED,BF_CAPACITY,REVERT_HASH);
+    REQUIRE(bf_selector(&selector,"balance_of"));
+    REQUIRE(bf_view(ledger.e,&ledger.b.strk,&selector,&ledger.recipient,1,&r) == BF_INCLUDED);
+    REQUIRE(r.ncalls && r.calls->count == 2 && same(r.calls->result[0],num(7)));
+    REQUIRE(same(r.calls->result[1],num(0)));
     snapshot(&ledger,3,7);
     bf_destroy(ledger.e);
     bf_state_destroy(ledger.state);

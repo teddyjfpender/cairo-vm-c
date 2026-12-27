@@ -142,7 +142,7 @@ static void exercise(CvmEngine *engine, BfBlock *b, BfInput *in, int panic, int 
     BfState *s;
     BfExecutor *e;
     BfInput batch[2], tx;
-    Felt data[2];
+    Felt data[2], selector;
     size_t i;
     int fault = 0;
     install(engine,&reg,panic,fee_fail);
@@ -175,6 +175,17 @@ static void exercise(CvmEngine *engine, BfBlock *b, BfInput *in, int panic, int 
     assert(bf_execute(e,in,BF_CANDIDATE,&r) == BF_LOCAL && r.phase == BF_EXECUTE);
     fault = 0;
     assert(!bf_state_depth(s) && !bf_weight(e).transactions);
+    assert(bf_selector(&selector,"__execute__"));
+    assert(bf_view(e,&sender,&selector,NULL,1,&r) == BF_INVALID);
+    assert(bf_view(e,&sender,&selector,in->tx.calldata,2,&r) ==
+           (panic ? BF_REVERTED : BF_INCLUDED));
+    assert(r.ncalls == 1 && r.calls[0].gas == 100000000UL);
+    assert(r.calls[0].count == 1 && r.calls[0].result[0].limb[0] == 77);
+    assert(!bf_state_depth(s) && !bf_weight(e).transactions);
+    expect(s,BF_STORAGE,&sender,&valid,&zero);
+    assert(bf_execute(e,in,BF_PREFLIGHT,&r) == BF_INCLUDED);
+    assert(r.ncalls == 1 && r.calls[0].phase == BF_VALIDATE && !r.nevents);
+    expect(s,BF_NONCE,&sender,NULL,&zero);
     if (fee_fail) {
         assert(bf_execute(e,in,BF_CANDIDATE,&r) == BF_REJECTED && r.phase == BF_TRANSFER);
         assert(!r.ncalls && !r.nevents && !r.bill.fee.limb[0]);
@@ -236,6 +247,8 @@ static void variants(CvmEngine *engine, BfBlock *b, BfInput *in)
     tx.tx.calldata_len = 0;
     assert(bf_execute(e,&tx,BF_CANDIDATE,&r) == BF_REJECTED);
     tx.tx.compiled_class_hash = one;
+    assert(bf_execute(e,&tx,BF_PREFLIGHT,&r) == BF_INCLUDED);
+    expect(s,BF_DECLARED,&valid,NULL,&zero);
     assert(bf_execute(e,&tx,BF_CANDIDATE,&r) == BF_INCLUDED);
     expect(s,BF_DECLARED,&valid,NULL,&one);
     expect(s,BF_COMPILED_HASH,&valid,NULL,&one);

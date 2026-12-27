@@ -100,7 +100,7 @@ static BfStatus run(BfExecutor *e, size_t at, const CvmClass *image,
     BfWorker *w;
     BfCall *call;
     Felt *data;
-    size_t i, remaining;
+    size_t i, remaining, limit;
     call = e->calls+at;
     w = acquire(e,image,entry);
     if (!w) return BF_LIMIT;
@@ -122,7 +122,9 @@ static BfStatus run(BfExecutor *e, size_t at, const CvmClass *image,
     request.gas = call->sierra ? call->gas : 10000000000UL;
     request.points = e->input->points;
     request.pairs = e->input->pairs;
-    remaining = e->limits.vm.steps-e->receipt.steps;
+    limit = e->limits.vm.steps;
+    if (e->view) limit = BF_MIN(limit,1000000UL);
+    remaining = limit-e->receipt.steps;
     if (e->validating) remaining = BF_MIN(remaining,1000000UL-e->validation_steps);
     request.steps = remaining;
     request.args = args;
@@ -135,7 +137,7 @@ static BfStatus run(BfExecutor *e, size_t at, const CvmClass *image,
     if (!err) err = cvm_witness_export(w->worker,check_segments,&f);
     bf_crypto_free(&f);
     call->steps = output.steps;
-    if (output.steps > e->limits.vm.steps-e->receipt.steps ||
+    if (output.steps > limit-e->receipt.steps ||
         (e->validating && output.steps > 1000000UL-e->validation_steps)) return BF_LIMIT;
     e->receipt.steps += output.steps;
     if (e->validating) e->validation_steps += output.steps;

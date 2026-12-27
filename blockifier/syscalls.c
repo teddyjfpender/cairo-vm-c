@@ -132,7 +132,7 @@ static CvmError info(BfFrame *f, Cvm *v, CvmValue *out)
     tx[5] = field(e->receipt.hash);
     tx[6] = field(b->chain_id);
     tx[7] = field(t->nonce);
-    if (t->version == 3) {
+    if (t->version == 3 || (e->view && t->kind == 0)) {
         bounds[0] = number(0x4c315f474153UL);
         bounds[1] = number(t->bounds.l1);
         bounds[2] = field(t->max_prices.l1);
