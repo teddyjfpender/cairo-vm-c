@@ -70,7 +70,7 @@ def compare(height, data, output, tree):
     return counts
 
 
-def replay(args, table):
+def replay(args, table, capture=None):
     path = args.oracle / "fixtures"
     seed = read_archive(path, "execution")
     modern = read_archive(path, "modern")
@@ -107,7 +107,10 @@ def replay(args, table):
             command.append("--chained-os")
     with subprocess.Popen(command, text=True, stdin=subprocess.PIPE, stdout=subprocess.PIPE) as proc:
         try:
-            proc.stdin.write(json.dumps(init) + "\n")
+            first = json.dumps(init) + "\n"
+            if capture is not None:
+                capture.append(first)
+            proc.stdin.write(first)
             for n in range(FIRST, LAST + 1):
                 data = modern[f"{n}.json"]
                 block = data["block"]
@@ -120,12 +123,15 @@ def replay(args, table):
                                for t in block["transactions"]])
                 if args.check_migration and n == FIRST:
                     payload["check_migration"] = True
-                proc.stdin.write(json.dumps(payload) + "\n")
+                request = json.dumps(payload) + "\n"
+                proc.stdin.write(request)
                 proc.stdin.flush()
                 line = proc.stdout.readline()
                 check(line, (n, "candidate failed"))
                 output = json.loads(line)
                 total.update(compare(n, data, output, tree))
+                if capture is not None:
+                    capture.append((request, output))
                 if not args.pair:
                     check("c_ns" not in output, "pass --pair for window_rust")
                 check(len(output["ns"]) == args.rounds and min(output["ns"]) > 0, "bad timing")

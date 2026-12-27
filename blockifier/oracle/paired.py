@@ -1,0 +1,93 @@
+"""Compare two C executor builds on the same authenticated 100-block window.
+
+Use the Rust binding's window example for both executables. The reference
+is checked against the archive and Patricia openings before scoring. On
+every timed pass require exactly the same receipts and changes per height.
+Start a new process, session and parent for each traversal.
+"""
+import argparse
+from hashlib import sha256
+import json
+from pathlib import Path
+from statistics import median
+import subprocess
+from types import SimpleNamespace
+
+import window
+
+
+def observable(row):
+    # Scheduling diagnostics can vary independently of the state transition.
+    return {k: row[k] for k in ("number", "receipts", "diff")}
+
+
+def run(exe, capture):
+    samples = []
+    retries = 0
+    with subprocess.Popen([exe], text=True, stdin=subprocess.PIPE, stdout=subprocess.PIPE) as proc:
+        try:
+            proc.stdin.write(capture[0])
+            for request, reference in capture[1:]:
+                proc.stdin.write(request)
+                proc.stdin.flush()
+                actual = json.loads(proc.stdout.readline())
+                height = reference["number"]
+                window.check(observable(actual) == observable(reference), (exe, height, "mismatch"))
+                window.check(actual["workers"] == reference["workers"], (height, "worker count"))
+                ns, = actual["ns"]
+                window.check(type(ns) is int and ns > 0, (height, "invalid time"))
+                samples.append(ns)
+                retries += actual["retries"]
+            proc.stdin.close()
+            window.check(not proc.stdout.read() and proc.wait() == 0, (exe, "extra output or error"))
+        finally:
+            if proc.poll() is None:
+                proc.kill()
+    return dict(block_ns=samples, retries=retries, total_ns=sum(samples),
+                p95_ns=sorted(samples)[94])
+
+
+def measure(args):
+    capture = []
+    config = SimpleNamespace(oracle=args.oracle, fees=args.fees, exe=args.baseline,
+                             workers=args.workers, rounds=1, pair=False,
+                             check_migration=False, chained_os=args.chained_os)
+    table = window.native.new_table()
+    window.check(table, "Pedersen table")
+    try:
+        evidence = window.replay(config, table, capture)
+    finally:
+        window.native.free_table(table)
+    window.check(len(capture) == 101, "incomplete window")
+    paths = dict(baseline=args.baseline, candidate=args.candidate)
+    binaries = {k: sha256(p.read_bytes()).hexdigest() for k, p in paths.items()}
+    pairs = []
+    for i in range(args.pairs):
+        order = list(paths)[::(-1 if i % 2 else 1)]
+        pairs.append({label: run(paths[label], capture) for label in order})
+    window.check(binaries == {k: sha256(p.read_bytes()).hexdigest() for k, p in paths.items()},
+                 "executable changed during measurement")
+    summary = {}
+    for key in ("total_ns", "p95_ns"):
+        ratios = [row["baseline"][key] / row["candidate"][key] for row in pairs]
+        summary[key] = dict(baseline=median(row["baseline"][key] for row in pairs),
+                            candidate=median(row["candidate"][key] for row in pairs),
+                            median_ratio=median(ratios))
+    return dict(reference=evidence, sha256=binaries, summary=summary, pairs=pairs)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    for name in ("oracle", "fees", "baseline", "candidate"):
+        parser.add_argument(name, type=lambda s: Path(s).resolve(strict=True))
+    parser.add_argument("--workers", type=int, default=1, choices=range(1, 65))
+    parser.add_argument("--pairs", type=int, default=7)
+    parser.add_argument("--chained-os", action="store_true")
+    args = parser.parse_args()
+    if args.pairs < 1 or args.candidate.samefile(args.baseline):
+        parser.error("use two different executables and at least one pair")
+    print(json.dumps(measure(args), separators=(",", ":")))
+
+
+if __name__ == "__main__":
+    main()
