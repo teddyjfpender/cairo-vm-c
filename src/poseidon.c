@@ -50,6 +50,59 @@ static void mix(Fe s[3])
     /* s[2] is ready for another cube or the final fe_out. */
 }
 
+/* The middle 83 rounds key and cube only z. Carry u=x+y and v=x-y
+ * instead of materializing both x and y at each boundary. With w the
+ * keyed cube, the same matrix gives
+ *
+ *      u' = 2*(u+v+w),  v' = 2*u,  z' = u-2*w.
+ *
+ * Thus only u' needs a tidy. The last round emits x'=2*u+v+w and
+ * y'=v+w directly, so the change of coordinates needs no division.
+ * See partial_mix and partial_bound in tools/lean_residue.lean. */
+static void partial(Fe s[3], const Fe *k)
+{
+    Fe u, v, t, twice, z, x, y;
+    int i;
+
+    fe_add(&u, &s[0], &s[1]);          /* <4 */
+    fe_sub(&v, &s[0], &s[1], 2);       /* <4 */
+    for (i = 0; i < 82; ++i) {
+        /* u < 4p, v < 8p, s[2] < 8p. */
+        fe_add(&t, &u, &v);
+        fe_add(&v, &u, &u);            /* <8 */
+        cube_keyed(&s[2], k++);         /* <2 */
+        fe_add(&t, &t, &s[2]);         /* <14 */
+        fe_add(&twice, &s[2], &s[2]);
+        fe_sub(&z, &u, &twice, 4);     /* <8 */
+        fe_add(&u, &t, &t);            /* <28 */
+        fe_tidy(&u);
+        store(&s[2], &z);
+    }
+    cube_keyed(&s[2], k);
+    fe_add(&y, &v, &s[2]);
+    fe_add(&x, &u, &u);
+    fe_add(&x, &x, &y);
+    fe_add(&twice, &s[2], &s[2]);
+    fe_sub(&z, &u, &twice, 4);
+    fe_tidy(&x);
+    fe_tidy(&y);
+    store(&s[0], &x);
+    store(&s[1], &y);
+    store(&s[2], &z);
+}
+
+static void full(Fe s[3], const Fe *k)
+{
+    int i;
+
+    for (i = 0; i < 4; ++i) {
+        cube_keyed(&s[0], k++);
+        cube_keyed(&s[1], k++);
+        cube_keyed(&s[2], k++);
+        mix(s);
+    }
+}
+
 int cvm_poseidon(Felt out[3], const Felt in[3])
 {
     Fe s[3];
@@ -66,14 +119,9 @@ int cvm_poseidon(Felt out[3], const Felt in[3])
 #else
     k = round_keys;
 #endif
-    for (i = 0; i < 91; ++i) {
-        if (i < 4 || i >= 87) {
-            cube_keyed(&s[0], k++);
-            cube_keyed(&s[1], k++);
-        }
-        cube_keyed(&s[2], k++);
-        mix(s);
-    }
+    full(s, k);
+    partial(s, k + 12);
+    full(s, k + 12 + 83);
     for (i = 0; i < 3; ++i)
         fe_out(&out[i], &s[i]);
     return 1;

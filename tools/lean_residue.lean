@@ -138,6 +138,38 @@ theorem mix_bound {x y z k : Nat}
   unfold W feltModulus at *
   omega
 
+/-- In a partial round w is the keyed cube. With u=x+y and v=x-y
+    the first two new coordinates need only one scaled sum and a copy
+    of 2*u. The final two identities recover the ordinary coordinates
+    directly on the last round. These integer identities also hold
+    after reducing modulo the field characteristic. -/
+theorem partial_mix (x y w : Int) :
+    let u := x+y
+    let v := x-y
+    let a := 3*x+y+w
+    let b := x-y+w
+    2*(u+v+w) = a+b ∧ 2*u = a-b ∧ u-2*w = x+y-2*w ∧
+    2*u+(v+w) = a ∧ v+w = b := by
+  dsimp only
+  omega
+
+/-- Entry into partial rounds and bounds preserved by the loose
+    Montgomery representatives. Apply tidy to the scaled sum to
+    recover u < 2p. The other two lanes go straight to the next
+    iteration. The exit sums also fit before their final tidy. -/
+theorem partial_bound {x y u v w k : Nat}
+    (hx : x < 2*feltModulus) (hy : y < 2*feltModulus)
+    (hu : u < 4*feltModulus) (hv : v < 8*feltModulus)
+    (hw : w < 2*feltModulus) (hk : k < feltModulus) :
+    x+y < 4*feltModulus ∧ y ≤ x + 2*feltModulus ∧
+    x + 2*feltModulus - y < 8*feltModulus ∧
+    2*(u+v+w) < W ∧ 2*u < 8*feltModulus ∧
+    2*w ≤ u + 4*feltModulus ∧ u + 4*feltModulus - 2*w < 8*feltModulus ∧
+    u + 4*feltModulus - 2*w + k < 9*feltModulus ∧
+    2*u+(v+w) < W ∧ v+w < W := by
+  unfold W feltModulus at *
+  omega
+
 /-- The portable addition computes the same bit as the native carry. -/
 theorem add_word {a b c : Nat} (ha : a < R) (hb : b < R) (hc : c ≤ 1) :
     let x := (a+b)%R

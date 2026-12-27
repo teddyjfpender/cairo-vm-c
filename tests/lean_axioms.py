@@ -15,6 +15,7 @@ ALLOWED = {"propext", "Classical.choice", "Quot.sound"}
 # Explicit list so removing a theorem cannot silently reduce coverage.
 CHECKS = {
     "residue": ("CResidue", "row_bound dual_carry cancel_eq reduce sub_word subtract tidy cube product mix_bound "
+                            "partial_mix partial_bound "
                             "add_word add_felt sub_felt divide_pow2 join_x square_terms"),
     "montgomery": ("CMontgomery", "adc_eq negB_eq mac_eq mulx_eq adc_idle borrow_bit terminal "
                    "adx_eq val_lt row_length row_value complete_value rows_spec c_product adx_product "

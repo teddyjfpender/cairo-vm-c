@@ -3,6 +3,7 @@
 import argparse
 import ctypes as c
 import hashlib
+from itertools import product
 from pathlib import Path
 from random import Random
 import re
@@ -72,6 +73,34 @@ def lean_vectors(path):
         yield inp
 
 
+def check_partial(lib):
+    """Start just before partial round zero and check all three exit lanes."""
+    fn = lib.check_partial
+    fn.argtypes = [c.POINTER(Felt)]
+    fn.restype = None
+    wide = lib.check_partial_wide()
+    inverse = pow(2**256, -1, P) if wide else 1
+    limit = (2*P, 2*P, 8*P) if wide else (P, P, P)
+    keys = compressed()[12:95]
+    triple = Felt * 3
+    count = 0
+
+    def edges(bound):
+        return [0, 1, 2**192-1, P-1, bound-1, bound-2] if wide else [
+            0, 1, 2**192-1, P-1, P-2]
+
+    for raw in product(*map(edges, limit)):
+        s = triple(*map(Felt, raw))
+        x, y, z = (v*inverse % P for v in raw)
+        for key in keys:
+            x, y, z = mix(x, y, (z+key)**3)
+        fn(s)
+        assert all(int(a) < b for a, b in zip(s, limit)), raw
+        assert tuple(int(a)*inverse % P for a in s) == (x, y, z), raw
+        count += 1
+    print(f"poseidon: {count} partial-round boundary states passed")
+
+
 def check(lib, vectors):
     fn = lib.cvm_poseidon
     fn.argtypes = [c.POINTER(Felt)] * 2
@@ -104,3 +133,5 @@ if __name__ == "__main__":
     assert generated.read_text() == header(), "regenerate src/poseidon_keys.h"
     with tempfile.TemporaryDirectory() as scratch:
         check(library(scratch, "felt", "poseidon"), list(lean_vectors(args.lean)))
+    with tempfile.TemporaryDirectory() as scratch:
+        check_partial(library(scratch, "felt", "../tests/poseidon_partial"))

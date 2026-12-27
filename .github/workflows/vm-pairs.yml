@@ -49,7 +49,11 @@ jobs:
             --drivers primitives ecdsa_calls public > build/pairs.json
           cat build/pairs.json
       - name: Validate VM code in the benchmark build
-        run: make -j4 check-c
+        run: |
+          make -j4 check-c
+          FIELD_FLAGS="$CFLAGS" python3 -B tests/poseidon.py
+          FIELD_FLAGS="$CFLAGS" python3 -B tests/field.py
+          python3 -B bench/crypto/ec_oracle.py --seed 1 build/libcvm.so
   signed:
     if: github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[signed]')
     runs-on: ubuntu-24.04
