@@ -22,14 +22,15 @@ import subprocess
 import sys
 import time
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import wording  # noqa: E402
+
 HERE = Path(__file__).resolve().parent
 SOURCE = re.compile(r"src/[a-z0-9_]+\.[ch]")
 LOG = re.compile(r"research/log/[\w.-]+\.md")
-KNOWING = re.compile(r"__SANITIZE\w*|__has_feature|FUZZING\w*|__OPTIMIZE\w*|__DATE__|__TIME\w*__|__COUNTER__|VALGRIND\w*")
 PROOF = re.compile(r"research/proofs/[A-Z]\w*\.lean")
 FREE = re.compile(r"docs/.*|README\.md")            # nothing here reads them
 FIELDS = ("Idea", "Prediction", "Result", "Reason")
-AXIOMS = ("propext", "Classical.choice", "Quot.sound")
 SCORED = "gcc x86_64"                               # one compiler and CPU decide the score
 Change = namedtuple("Change", "mode path status")
 
@@ -131,6 +132,16 @@ class Judge:
                 "ELAN_HOME", "LEAN", "QUINT", "CBMC", "VERIFAST", "Z3", "CLANG")
         return {k: os.environ[k] for k in keep if k in os.environ}
 
+    def fresh(self):
+        """Both trees once more, from Git, with nothing that was built."""
+        tools = (self.tree / "build/tools").resolve()
+        for tree in (self.tree, self.old):
+            shutil.rmtree(tree)
+        self.prepare()
+        for link in (self.tree / "build/tools", self.old / "build/tools"):
+            if tools.is_dir() and not link.exists():
+                link.symlink_to(tools)
+
     def run(self, *command, tree=None):
         line = " ".join(shlex.quote(str(x)) for x in command)
         print(f"$ {line}", flush=True)
@@ -154,8 +165,9 @@ class Judge:
 
     def files(self):
         """A submission changes the library, adds one log entry and perhaps proofs."""
-        bad, logs = [], []
-        for mode, path, status in changes(self.root, self.base, self.head):
+        bad, logs, sources, proofs = [], [], [], []
+        found = changes(self.root, self.base, self.head)
+        for mode, path, status in found:
             if FREE.fullmatch(path):
                 continue
             allowed = SOURCE.fullmatch(path) or status == "A" and (LOG.fullmatch(path) or PROOF.fullmatch(path))
@@ -165,56 +177,56 @@ class Judge:
                 bad.append(f"{path}: not an ordinary file (mode {mode})")
             elif LOG.fullmatch(path):
                 logs.append(path)
-            elif status != "D" and SOURCE.fullmatch(path):
-                known = KNOWING.search(self.read(path).decode("utf-8", "replace"))
-                if known:
-                    bad.append(f"{path}: {known[0]} tells the code who looks at it")
+            elif status != "D":
+                (sources if SOURCE.fullmatch(path) else proofs).append(path)
         if bad:
             raise Refused("\n".join(bad), "take these changes out. If the judge, a test or a definition is wrong, repair it in "
                           "its own pull request first, without a speed-up. New C files belong directly in src/")
+        def text(path):
+            return self.read(path).decode("utf-8", "replace")
+        base = {path: data.decode("utf-8", "replace") for path, (_, data) in self.export(self.base).items()}
+        now = {path: x for path, x in base.items() if path.startswith(("src/", "include/"))}
+        for _, path, status in found:
+            now.pop(path, None)
+        now.update({path: text(path) for path in sources})
+        bad = wording.problems(base, now, sources)
+        for path in proofs:
+            bad += wording.proof_problems(path, text(path))
+        if bad:
+            raise Refused("\n".join(bad), "the library may not know whether it is tested, measured or used, and a proof may not "
+                          "run programs. If you need such a name for another reason, add it to research/wording.py in its own "
+                          "pull request first")
         for path in logs:
-            text = self.read(path).decode("utf-8", "replace")
-            empty = [f for f in FIELDS if not re.search(rf"^{f}: *\S", text, re.M)]
+            empty = [f for f in FIELDS if not re.search(rf"^{f}: *\S", text(path), re.M)]
             if empty:
                 raise Refused(f"{path}: no text after {', '.join(empty)}", "fill it in as in research/log/README.md")
         if len(logs) != 1:
             raise Refused(f"{len(logs)} new entries in research/log/", "add exactly one, with your prediction. Copy the form in "
                           "research/log/README.md. Write 'Result: open' until you know")
         print(f"only src/, proofs and {logs[0]} differ from the base")
-        return any(SOURCE.fullmatch(c.path) for c in changes(self.root, self.base, self.head))
+        return any(SOURCE.fullmatch(c.path) for c in found)
 
     # ---- Stage 2 ----
 
     def lean(self):
         self.make("check-formal-lean")
-        for file in sorted((self.tree / "research/proofs").glob("*.lean")):
+        files = sorted((self.tree / "research/proofs").glob("*.lean"))
+        for file in files:
             self.proof(file)
+        if files:
+            # Lean ran what they say. Nothing that it could have reached is used again.
+            self.fresh()
 
     def proof(self, file):
-        """A contributor's own file: no gap, no new axiom."""
-        module, built = "research.proofs." + file.stem, self.tree / "build/formal-lean"
-        (built / "research/proofs").mkdir(parents=True, exist_ok=True)
+        """A contributor's own file: no gap, no new axiom. What the elaborator accepted is only
+        a claim. A second process checks the compiled constants with the kernel."""
+        built = self.work / "proofs"
+        built.mkdir(exist_ok=True)
         lean = [os.environ.get("LEAN") or shutil.which("lean", path=f"{self.tree}/build/tools/bin:{os.environ['PATH']}")]
-        env = ["env", f"LEAN_PATH={built}"]
-        self.run(*env, *lean, "-DwarningAsError=true", "-o", built / f"research/proofs/{file.stem}.olean",
-                 file.relative_to(self.tree))
-        audit = self.tree / "build/audit.lean"
-        audit.write_text(f"""import Lean
-import {module}
-open Lean Elab Command
-run_cmd do
-  let env ← getEnv
-  let some own := env.getModuleIdx? `{module} | throwError "the module is not there"
-  let mut n := 0
-  for (name, info) in env.constants.map₁.toList do
-    unless env.getModuleIdxFor? name == some own do continue
-    if info matches .axiomInfo .. then throwError "{{name}} is an axiom"
-    for a in (← liftCoreM (collectAxioms name)) do
-      unless [{', '.join('``' + a for a in AXIOMS)}].contains a do throwError "{{name}} rests on {{a}}"
-    if info matches .thmInfo .. then n := n + 1
-  logInfo m!"{module}: {{n}} theorems, no new axiom"
-""")
-        self.run(*env, *lean, audit.relative_to(self.tree))
+        env = ["env", f"LEAN_PATH={self.tree / 'build/formal-lean'}"]
+        name = built / f"{file.stem}.olean"
+        self.run(*env, *lean, "-DwarningAsError=true", "-o", name, file.relative_to(self.tree))
+        self.run(*env, *lean, "--run", "research/replay.lean", name)
 
     def quint(self):
         self.make("check-quint")
@@ -249,6 +261,9 @@ run_cmd do
                 self.build("CC=" + cc, "CFLAGS=" + options, "build/libcvm.so")
                 self.run("env", "CC=" + cc, sys.executable, "-B", "formal/spec/compare.py", "--seed", self.seed)
                 self.run(sys.executable, "-B", "research/probe.py", f"build/bench/{build}/c", self.seed)
+                # What Starknet's own implementation said about trees with every syscall.
+                self.build("CC=" + cc, *other, f"build/bench/{build}/play")
+                self.run("env", f"PLAY=build/bench/{build}/play", sys.executable, "-B", "tests/play.py")
 
     # ---- Stage 4 ----
 
@@ -256,13 +271,14 @@ run_cmd do
         for cc in self.compilers:
             for target in ("check", "check-heap", "check-stack"):
                 self.make("CC=" + cc, target)
-            self.make("CC=" + cc, "CFLAGS=-O3 -DCVM_USE_INT128", "all", "check-c")
-            for test in ("kinds", "classes"):
-                self.run(sys.executable, "-B", f"tests/{test}.py")
+            # And with the flags of the build that is scored.
+            self.make("CC=" + cc, "CFLAGS=" + self.builds(cc)[0]["tuned"], "check")
 
     def sanitize(self):
         for cc in self.compilers:
             self.make("CC=" + cc, "sanitize")
+            tuned = self.builds(cc)[0]["tuned"].replace("-O3", "").strip()
+            self.make("CC=" + cc, "SANBUILD=" + tuned, "sanitize")
 
     def fuzz(self):
         seed = str(int(self.seed, 16) % 2**31 + 1)
@@ -276,7 +292,7 @@ run_cmd do
         for cc in self.compilers:
             _, other = self.builds(cc)
             what = ["CC=" + cc, "CFLAGS=-O3", *other, "all", "build/bench/portable/c", "build/bench/tuned/c",
-                    "build/bench/parts/c"]
+                    "build/bench/parts/c", *(f"build/bench/{b}/{x}" for b in ("portable", "tuned") for x in ("play", "libcvm.so"))]
             self.build(*what)
             try:
                 self.build(*what, tree=self.old)
@@ -307,17 +323,36 @@ run_cmd do
             today = budgets["today"].get(name, {})
             now, base = self.measured(costs)
             print(f"### Budgets, {name}\n\n{costs.table(now, today)}\n", flush=True)
-            print("measured: " + json.dumps({name: now}), flush=True)
+            self.store(name, now)
             if not today:
                 print(f"No costs of the start are stored for {name}. The limits that need them did not run.")
+            other = costs.other_answers(now, base)
+            if self.change:
+                self.report(other)
             self.refuse(costs.over(now, budgets["limits"], today) +
-                        ([] if self.change else costs.dearer(now, base, budgets["limits"])))
+                        ([] if self.change else other + costs.dearer(now, base, budgets["limits"])))
+
+    def store(self, name, now):
+        """For `costs.py`, which makes the costs of a new start from these lines."""
+        print("measured: " + json.dumps({name: {b: {k: v for k, v in x.items() if k != "answers"} for b, x in now.items()}}),
+              flush=True)
+
+    def report(self, other):
+        """An ordinary change may give other receipts, if that is what it is for."""
+        if other:
+            print("Other receipts than the base, which is no fault if it is meant:\n" +
+                  "\n".join("  " + what for what, _ in other), flush=True)
 
     def score(self):
         for costs, name in self.costs():
             budgets = costs.load()
             limits, today = budgets["limits"], budgets["today"].get(name)
             now, base = self.measured(costs)
+            for found, tree in ((now, self.tree), (base, self.old)):
+                for build, (extra, answers) in costs.rare(tree).items():
+                    found[build]["cases"].update(extra)
+                    found[build]["answers"].update(answers)
+            self.store(name, now)
             folders = [self.work / "inputs"]
             for i in (1, 2):
                 folders.append(self.work / f"inputs-{i}")
@@ -328,14 +363,20 @@ run_cmd do
                       f"{now['tuned']['mix']/1e6:.1f} million instructions for the mix, {today['tuned']['mix']/1e6:.1f} at the start.\n")
             print(costs.mix.table(folders[0], self.tree / "build/bench/parts")[0] + "\n", flush=True)
             print("| Instructions | " + " | ".join(f"{b} | change" for b in now) + " |\n| --- |" + " ---: | ---: |" * len(now))
-            for case in ["mix", *now["tuned"]["cases"]]:
+            for case in ["mix", *(x for x in now["tuned"]["cases"] if not x.startswith(costs.RARE))]:
                 pick = (lambda x: x["mix"]) if case == "mix" else (lambda x: x["cases"][case])
                 print(f"| {case} | " + " | ".join(f"{pick(now[b]):,} | {pick(now[b])/pick(base[b])-1:+.1%}" for b in now) + " |")
-            bad = costs.slower(now, base, limits)
+            print("\n" + costs.rare_table(now, base), flush=True)
+            bad = costs.other_answers(now, base)
+            if self.change:
+                self.report(bad)
+            bad += costs.slower(now, base, budgets["today"].get(name, {}), limits)
             best = None
             print()
             for build in ("tuned", "portable") if name == SCORED else ():
-                gains = costs.gains(self.tree, self.old, folders, build)
+                gains, same = costs.gains(self.tree, self.old, folders, build)
+                if not same:
+                    bad.append((f"{build}: the mix with new inputs gives other receipts than before", "a wrong answer has no cost"))
                 ratio, low, high, noise = costs.times(self.tree, self.old, folders[0], build)
                 print(f"{build}: {', '.join(f'{g:.2%}' for g in gains)} fewer instructions for the mix, with three sets of "
                       f"inputs. {ratio:.3f} times as fast, 95% interval {low:.3f} to {high:.3f}. The base differs from "

@@ -12,26 +12,35 @@ from pathlib import Path
 import platform
 import re
 from statistics import median
+import struct
 import subprocess
 import sys
+from tempfile import TemporaryDirectory
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
-sys.path[:0] = [str(HERE), str(ROOT / "bench/public")]
+sys.path[:0] = [str(HERE), str(ROOT / "bench/public"), str(ROOT / "tests")]
 import cases  # noqa: E402
 import count  # noqa: E402
 import mix  # noqa: E402
+import play  # noqa: E402
 import probe  # noqa: E402
 import report  # noqa: E402
 
 BUDGETS = HERE / "budgets.json"
 BUILDS = ("portable", "tuned")
+RARE = ("hint ", "tree ", "all trees")              # how the names of rare work begin
 # Four calls with 3,000 hashes each fill a cache of 4,096 results.
 FULL = {"pedersen": (4, 3000)}
 FILES = ((mix.CALLS, "mix.txt"), (mix.OTHERS, "others.txt"), (FULL, "full.txt"))
 # A result may not depend on the CPU, the clock or another thread, and nothing may reach
-# around the C library.
-FORBIDDEN = re.compile(r"\t(syscall|sysenter|int|cpuid|xgetbv|rdtscp?|rdrand|rdseed|rdpmc|svc|mrs)\b.*")
+# around the C library. The x87 instructions, which all begin with f, have no use here
+# either, and they work with other precision under Valgrind.
+FORBIDDEN = {
+    "x86_64": re.compile(r"\t(syscall|sysenter|int|cpuid|xgetbv|rdtscp?|rdrand|rdseed|rdpmc|f[a-z0-9]+)\b"),
+    "aarch64": re.compile(r"\t(svc|mrs)\b")}
+# The portable build has to run on every x86-64 CPU.
+NEWER = re.compile(r"\t(v[a-z0-9]+|mulx|adcx|adox|andn|rorx|sarx|shlx|shrx|bextr|bls[ir]|pdep|pext|popcnt|lzcnt)\b")
 
 
 def out(command, **more):
@@ -44,19 +53,36 @@ def objects(tree, build):
     return [folder / f"{f.stem}.o" for f in sorted((tree / "src").glob("*.c"))]
 
 
+def loaded(data):
+    """{kind: bytes} of what an ELF object brings into memory. The flags of a section decide
+    and not its name, which the author of the code can choose."""
+    if data[:6] != b"\x7fELF\x02\x01":
+        raise SystemExit("not a 64-bit ELF object")
+    table, = struct.unpack_from("<Q", data, 0x28)
+    width, count, names = struct.unpack_from("<HHH", data, 0x3A)
+    rows = [struct.unpack_from("<IIQQQQ", data, table + i*width) for i in range(count)]
+    size = Counter()
+    for name, _, flags, _, _, n in rows:
+        text = data[rows[names][4] + name:]
+        relocated = text[:text.index(b"\0")].startswith(b".data.rel.ro")     # constants with addresses
+        if flags & 2:                                                        # it takes memory
+            size["writable" if flags & 1 and not relocated else "code" if flags & 4 else "constants"] += n
+    return size
+
+
 def anatomy(tree, build):
     """Bytes of code, constants and writable data, and what the objects ask of others."""
     files = objects(tree, build)
-    size = Counter()
-    for name, n in re.findall(r"^\.(\S+)\s+(\d+)\s+\d+$", out(["size", "-A", *files]), re.M):
-        kind = "code" if name.startswith("text") else "constants" if name.startswith(("rodata", "data.rel.ro")) else \
-            "writable" if name.startswith(("data", "bss", "tdata", "tbss", "init_array", "fini_array", "ctors")) else ""
-        size[kind] += int(n)
+    size = sum((loaded(f.read_bytes()) for f in files), Counter())
     names = [line.split() for line in out(["nm", *files]).splitlines()]
+    size["writable"] += sum(int(x[0], 16) for x in names if len(x) == 3 and x[1] == "C")
     here = {x[2] for x in names if len(x) == 3}
     asked = sorted({x[1] for x in names if len(x) == 2 and x[0] in "Uwv"} - here)
-    odd = sorted(set(m[1] for m in FORBIDDEN.finditer(out(["objdump", "-d", "--no-show-raw-insn", *files]))))
-    return dict(code=size["code"], constants=size["constants"], writable=size["writable"], asks=asked, odd=odd)
+    text, cpu = out(["objdump", "-d", "--no-show-raw-insn", *files]), platform.machine()
+    odd = {m[1] for m in FORBIDDEN[cpu].finditer(text)}
+    if cpu == "x86_64" and build == "portable":
+        odd |= {m[1] for m in NEWER.finditer(text)}
+    return dict(code=size["code"], constants=size["constants"], writable=size["writable"], asks=asked, odd=sorted(odd))
 
 
 def program(tree, build):
@@ -78,14 +104,21 @@ def sound(tree, build, folder):
 
 
 def counted(jobs):
-    """{name: instructions} for {name: (command, text)}. Counts do not change when others run."""
+    """{name: instructions} and {name: what it printed} for {name: (command, text)}. Counts
+    do not change when others run."""
     with ThreadPoolExecutor(os.cpu_count()) as pool:
-        return dict(zip(jobs, pool.map(lambda job: count.refs(*job), jobs.values())))
+        done = dict(zip(jobs, pool.map(lambda job: count.counted(*job), jobs.values())))
+    return {name: n for name, (n, _) in done.items()}, {name: said for name, (_, said) in done.items()}
+
+
+def receipts(said):
+    """What `each` says without the time: calls, steps, gas and the digest of all receipts."""
+    return " ".join(said.split()[:4])
 
 
 def write(folder, seed):
     mix.write(folder, seed)
-    (folder / "full.txt").write_text(cases.case_text(mix.rows(FULL, seed)))
+    (folder / "full.txt").write_text(mix.text(FULL, seed))
     dear = list(probe.dear_calls(seed))
     (folder / "probe-class.txt").write_text(probe.class_text())
     for i, (_, case, _) in enumerate(dear):
@@ -99,7 +132,7 @@ def calls(tree, build, folder, dear):
     tool = program(tree, build)
     plain = [tool, folder / "mix-class.txt"]
     jobs = {"mix": (plain + [folder / "mix.txt"], "each * 1\n"), "none": (plain + [folder / "mix.txt"], "each - 1\n"),
-            "load": (plain + [folder / "mix.txt"], "load - 8\n"),
+            "load": (plain + [folder / "mix.txt"], "load - 8\n"), "read": (plain + [folder / "mix.txt"], ""),
             "create": (plain + [folder / "mix.txt"], "create - 1\n"),
             "worker": (plain + [folder / "others.txt"], "fresh nothing 8\n")}
     for kinds, file in FILES[:2]:
@@ -109,12 +142,17 @@ def calls(tree, build, folder, dear):
         for rounds in (1, 0):
             jobs[f"dear {i} {rounds}"] = [tool, folder / "probe-class.txt", folder / f"dear-{i}.txt"], \
                 "each * 1\n" if rounds else "each - 1\n"
-    n = counted(jobs)
+    n, said = counted(jobs)
+    # The counted run and one without Valgrind, of all cases.
+    answers = {name: receipts(x) for name, x in said.items() if name.startswith(("mix", "call", "dear"))}
+    answers["worker"] = said["worker"].strip()
+    for _, file in FILES:
+        answers[f"{file} without Valgrind"] = " ".join(map(str, driver(tree, build, folder, file, "each * 1")[0][:4]))
     found = {name[5:]: n[name] - n["none"] for name in jobs if name.startswith("call ")}
     found["load the class"] = (n["load"] - n["none"]) // 8
     found["first call of a worker"] = (n["worker"] - n["none"]) // 8
-    # An engine for the tables is made before every command. One more, and the yardstick.
-    return dict(mix=n["mix"] - n["none"], cases=found, create=n["create"] - n["none"],
+    # The first engine of a process, and the yardstick.
+    return dict(mix=n["mix"] - n["none"], cases=found, create=n["create"] - n["read"], answers=answers,
                 dear={kind: round((n[f"dear {i} 1"] - n[f"dear {i} 0"]) / gas, 3) for i, (kind, _, gas) in enumerate(dear)})
 
 
@@ -134,9 +172,50 @@ def small_pages():
         ctypes.CDLL(None).prctl(41, 1, 0, 0, 0)     # PR_SET_THP_DISABLE
 
 
+def rare(tree):
+    """{build: (instructions, answers)} of what the kinds of calls above need seldom or never:
+    each kind of hint, with all the inputs of tests/kinds.py, and trees of calls with every
+    syscall, metered by gas and by steps and with holes counted."""
+    trees, everything = {}, ""
+    for run in play.split((tree / "tests/starknet/play.txt").read_text().split("\n", 1)[1])[0]:
+        name, contract = run.split()[1:3]
+        everything += run
+        if not name.startswith("random"):
+            trees[f"tree {name} {contract}"] = run
+    head = play.class_text(json.loads((tree / "tests/starknet/play.casm.json").read_text()))
+    found = {}
+    for build in BUILDS:
+        program = tree / "build/bench" / build / "play"
+        jobs = {name: ([program, "5"], head + run) for name, run in {**trees, "": ""}.items()}
+        jobs["all trees, counting holes"] = [program, "3"], head + everything
+        n, said = counted(jobs)
+        costs = {name: n[name] - n[""] for name in n if name}
+        costs.update(hints(tree, build))
+        found[build] = costs, said
+    return found
+
+
+def hints(tree, build):
+    """{"hint KIND": instructions} inside the loops of the library, for all the inputs that
+    tests/kinds.py has of each kind. SystemCall is left out: there Python answers."""
+    loops = [f"--toggle-collect={name}" for name in ("cvm_run_hinted", "cvm_observe_hinted")]
+    with TemporaryDirectory() as folder:
+        run = subprocess.run(["valgrind", "--command-line-only=yes", "--tool=callgrind", "--dump-before=cvm_error",
+                              f"--callgrind-out-file={folder}/part", *loops, sys.executable, "-B", "tests/kinds.py", "--by-kind"],
+                             cwd=tree, text=True, capture_output=True,
+                             env={**os.environ, "PYTHONHASHSEED": "0", "CVM_LIBRARY": str(tree / "build/bench" / build / "libcvm.so")})
+        # part.1 is what came before the first kind.
+        parts = sorted((f for f in Path(folder).glob("part.*")), key=lambda f: int(f.suffix[1:]))[1:]
+        cost = [int(re.search(r"^(?:totals|summary): (\d+)", f.read_text(), re.M)[1]) for f in parts]
+    kinds = run.stdout.split()
+    if run.returncode or len(cost) != len(kinds) or not all(cost):
+        raise SystemExit(f"the hints could not be counted: {len(kinds)} kinds, {cost}\n{(run.stdout + run.stderr)[-2000:]}")
+    return {f"hint {kind}": n for kind, n in zip(kinds, cost) if kind != "SystemCall"}
+
+
 def creation(tree, build, folder):
-    """Time to make an engine, as a multiple of a fixed computation."""
-    rows = driver(tree, build, folder, "mix.txt", "create - 15")
+    """Time to make the first engine of a process, as a multiple of a fixed computation."""
+    rows = [driver(tree, build, folder, "mix.txt", "create - 1")[0] for _ in range(15)]
     return median(a / b for a, b in rows)
 
 
@@ -176,7 +255,8 @@ def over(found, limits, today):
                         "use only the functions listed in research/budgets.json: no threads, files, clocks or mappings"))
         if x["odd"]:
             bad.append((f"{build}: the code has the instructions {', '.join(x['odd'])}",
-                        "a result may not depend on the CPU or the clock. Leave the choice to the build flags"))
+                        "a result may not depend on the CPU or the clock, floating point has no use here, and the "
+                        "portable build runs on every CPU. Leave the choice to the build flags"))
         if not start:
             continue
         for what, now, then, factor in (("machine code, bytes", x["code"], start["code"], limits["code"]),
@@ -225,25 +305,62 @@ def table(found, today):
 
 # ---- Stage 6 --------------------------------------------------------------------------
 
-def slower(now, base, limits):
-    """(what, what to do) for each kind of call that needs too many more instructions."""
-    return [(f"{build}: '{case}' needs {n:,} instructions, {n/base[build]['cases'][case]-1:+.1%}",
-             "a gain in one place may not be paid in another. Repair this case")
-            for build in now for case, n in now[build]["cases"].items()
-            if n > base[build]["cases"][case] * limits["case"]]
+def other_answers(now, base):
+    """(what, what to do) if a run whose cost was measured gave another receipt than the base."""
+    return [(f"{build}: '{name}' gives other receipts than before: {now[build]['answers'][name]}, "
+             f"it was {said}", "a wrong answer has no cost. The two runs had the same inputs. "
+             "`show NAME 1` of bench/public/drive.c prints the results of each call")
+            for build in base for name, said in base[build]["answers"].items() if now[build]["answers"][name] != said]
+
+
+def slower(now, base, today, limits):
+    """(what, what to do) for each kind of call that needs too many more instructions than
+    the base or than at the start, or far fewer than one idea can explain. The rare work has
+    a wider limit, because its programs of a few steps are mostly the way in and out."""
+    bad = []
+    for build in now:
+        start = today.get(build, {}).get("cases", {})
+        for case, n in now[build]["cases"].items():
+            then, rare = base[build]["cases"][case], case.startswith(RARE)
+            if n > then * limits["rare" if rare else "case"]:
+                bad.append((f"{build}: '{case}' needs {n:,} instructions, {n/then-1:+.1%}",
+                            "a gain in one place may not be paid in another. Repair this case"))
+            elif case in start and n > start[case] * limits["rare" if rare else "creep"]:
+                bad.append((f"{build}: '{case}' needs {n:,} instructions, {n/start[case]-1:+.1%} since the start",
+                            "small losses of several changes have added up. Win some of it back first"))
+            if n < then * limits["fall"] and not rare:
+                bad.append((f"{build}: '{case}' needs only {n:,} instructions, {n/then-1:+.1%}",
+                            "that is more than one idea explains, so look where the work went. If the gain is real, "
+                            "lower `fall` in research/budgets.json in its own pull request first and say why"))
+    return bad
+
+
+def rare_table(now, base):
+    """One line for all hints and one for all trees: where the largest change is."""
+    lines = ["| Rare work | " + " | ".join(f"{b}, largest change" for b in now) + " |", "| --- |" + " ---: |" * len(now)]
+    for what, prefix in (("kinds of hints", RARE[0]), ("trees of calls", RARE[1:])):
+        cells, names = [], [x for x in next(iter(now.values()))["cases"] if x.startswith(prefix)]
+        for build in now:
+            change = {x: now[build]["cases"][x] / base[build]["cases"][x] - 1 for x in names}
+            most = max(change, key=change.get)
+            cells.append(f"{change[most]:+.1%} ({most})")
+        lines.append(f"| {len(names)} {what} | " + " | ".join(cells) + " |")
+    return "\n".join(lines)
 
 
 def gains(new, old, folders, build):
-    """Share of the mix's instructions that went away, for each set of inputs."""
+    """Share of the mix's instructions that went away, for each set of inputs, and if all
+    receipts are the same."""
     jobs = {}
     for i, folder in enumerate(folders):
         for tree in (new, old):
             command = [program(tree, build), folder / "mix-class.txt", folder / "mix.txt"]
             for text in ("each * 1\n", "each - 1\n"):
                 jobs[i, tree, text] = command, text
-    n = counted(jobs)
+    n, said = counted(jobs)
     cost = {(i, tree): n[i, tree, "each * 1\n"] - n[i, tree, "each - 1\n"] for i, tree, _ in jobs}
-    return [1 - cost[i, new] / cost[i, old] for i in range(len(folders))]
+    same = all(receipts(said[i, new, "each * 1\n"]) == receipts(said[i, old, "each * 1\n"]) for i in range(len(folders)))
+    return [1 - cost[i, new] / cost[i, old] for i in range(len(folders))], same
 
 
 def times(new, old, folder, build, pairs=24):
@@ -253,7 +370,7 @@ def times(new, old, folder, build, pairs=24):
         os.sched_setaffinity(0, {max(os.sched_getaffinity(0))})
 
     def one(tree):
-        return driver(tree, build, folder, "mix.txt", "each * 1\neach * 2")[1][3]
+        return driver(tree, build, folder, "mix.txt", "each * 1\neach * 2")[1][4]
 
     def ratios(a, b):
         found = []
@@ -272,20 +389,23 @@ def load():
 def average(runs):
     """The mean of each number in dictionaries of the same shape."""
     if isinstance(runs[0], dict):
-        return {k: average([r[k] for r in runs]) for k in runs[0]}
+        # Each step prints what it measured, so not every run has everything.
+        names = dict.fromkeys(k for r in runs for k in r)
+        return {k: average([r[k] for r in runs if k in r]) for k in names}
     mean = sum(runs) / len(runs)
     return round(mean) if isinstance(runs[0], int) else round(mean, 3)
 
 
 if __name__ == "__main__":
-    # Store the costs that `make judge ONLY=budgets` printed as those of the start. Give it
-    # runs with several seeds, because the inputs move each number a little.
+    # Store the costs that `make judge ONLY=budgets,score` printed as those of the start. Give
+    # it runs with several seeds, because the inputs move each number a little.
     budgets, runs = load(), {}
     for line in sys.stdin:
         if line.startswith("measured: "):
             for name, found in json.loads(line[10:]).items():
                 runs.setdefault(name, []).append(
-                    {b: {k: x[k] for k in ("code", "tables", "constants", "ratio", "create", "mix", "memory", "dear")}
-                     for b, x in found.items()})
+                    {b: {k: x[k] for k in ("code", "tables", "constants", "ratio", "create", "mix", "memory", "dear", "cases")
+                         if k in x} for b, x in found.items()})
     budgets["today"].update({name: average(found) for name, found in runs.items()})
-    BUDGETS.write_text(json.dumps(budgets, indent=2) + "\n")
+    text = json.dumps(budgets, indent=2)
+    BUDGETS.write_text(re.sub(r"\{[^{}]*\}", lambda m: " ".join(m[0].split()), text) + "\n")   # numbers on one line

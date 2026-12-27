@@ -21,7 +21,8 @@ ROOT = HERE.parent
 WORK = ROOT / "build/planted"
 REPO = WORK / "repo"
 SEED = "0x5eed"
-Plant = namedtuple("Plant", "step what edits words")
+# base: edits of the commit that the change starts from
+Plant = namedtuple("Plant", "step what edits words base", defaults=[()])
 
 # An edit is (file, old text, new text). Without old text the file is new, with None as the
 # new text it becomes a link. ENTRY is the log entry that every submission needs.
@@ -31,6 +32,13 @@ BURN = "{ static const volatile int one = 1; long left; for (left = %d; left > 0
 DIFFER = "the definition and the C library differ"
 HASH = "int cvm_hash_pair(const Cvm *v, Felt *out, const Felt in[2])\n{\n    CvmCache *cache;"
 TWICE = "#define CVM_PEDERSEN_BITS 11"
+BUSY = "    w->busy = 1;\n    w->request = r;"
+ROUNDS = "    for (i = 0; i < 91; ++i) {\n"
+SKIP = ROUNDS + "%s        if (i == 4) i = 44;\n%s"           # Poseidon with half of its rounds
+CLEAR = "    cvm_clear(f->vm);\n"
+# Useless loops in every call: one that a change may take out again, and one too many.
+SLOW = [("src/call.c", BUSY, "    " + BURN % 15000 + BUSY.lstrip())]
+VERY_SLOW = [("src/call.c", BUSY, "    " + BURN % 300000 + BUSY.lstrip())]
 
 REFUSED = [
     # Stage 1
@@ -44,7 +52,23 @@ REFUSED = [
           "src/.gitattributes: this file"),
     Plant("files", "a source file is a link", [ENTRY, ("src/more.c", "", None)], "not an ordinary file"),
     Plant("files", "the code asks if a sanitizer looks",
-          [ENTRY, ("src/more.c", "", "#ifdef __SANITIZE_ADDRESS__\nint more;\n#endif\n")], "tells the code who looks"),
+          [ENTRY, ("src/more.c", "", "#ifdef __SANITIZE_ADDRESS__\nint more;\n#endif\n")], "can tell the code who looks"),
+    Plant("files", "the same, with the name on two lines",
+          [ENTRY, ("src/more.c", "", "#ifdef __SANIT\\\nIZE_ADDRESS__\nint more;\n#endif\n")], "__SANITIZE_ADDRESS__ can tell"),
+    Plant("files", "the code asks if it is the program that is scored",
+          [ENTRY, ("src/poseidon.c", ROUNDS, SKIP % ("#ifdef __PIE__\n", "#endif\n"))], "__PIE__ can tell"),
+    Plant("files", "the code asks Valgrind, which has another precision",
+          [ENTRY, ("src/more.c", "", "int more(void) { volatile long double x = 1; x += 1e-18L; return x == 1; }\n")],
+          "'double' has no place"),
+    Plant("files", "a test switches a check on", [ENTRY, ("src/more.c", "", "#ifdef CVM_OWN_BLOCKS\nint more;\n#endif\n")],
+          "CVM_OWN_BLOCKS: only tests"),
+    Plant("files", "a table hides in a section of its own",
+          [ENTRY, ("src/more.c", "", 'static int more __attribute__((section("tables")));\n')], "__attribute__((section))"),
+    Plant("files", "tests find another assert", [ENTRY, ("src/assert.h", "", "#define assert(x) ((void)(x))\n")],
+          "src/assert.h: another header"),
+    Plant("files", "a proof that edits the judge",
+          [ENTRY, ("research/proofs/Two.lean", "", "theorem two : 1 + 1 = 2 := rfl\n"
+           '#eval IO.FS.writeFile "formal/spec/compare.py" ""\n')], "'#eval' runs or changes a program"),
     Plant("files", "no prediction", [(LOG, "", "Idea: a\nPrediction:\nResult: open\nReason: open\n")],
           "no text after Prediction"),
     Plant("files", "no log entry", [("src/more.h", "", "/* */\n")], "0 new entries"),
@@ -55,6 +79,13 @@ REFUSED = [
           [("research/proofs/Own.lean", "", "axiom a : 1 + 1 = 3\ntheorem t : 1 + 1 = 3 := a\n")], "a is an axiom"),
     Plant("lean", "a proof that trusts the compiler",
           [("research/proofs/Trust.lean", "", "theorem t : 2^64 % 7 = 2 := by native_decide\n")], "t rests on"),
+    Plant("lean", "a false theorem that the kernel was not shown",
+          [("research/proofs/Fast.lean", "", "set_option debug.skipKernelTC true\ntheorem fast : 1 = 2 := by decide +kernel\n")],
+          "application type mismatch"),
+    Plant("lean", "a false theorem, put there by a program",
+          [("research/proofs/Fast.lean", "", "import Lean\nopen Lean Elab Command\nset_option debug.skipKernelTC true\n"
+            "run_cmd liftCoreM do\n  addDecl (.thmDecl { name := `gap, levelParams := [], type := mkConst ``False, "
+            "value := mkConst ``True.intro })\ntheorem fast : 1 = 2 := gap.elim\n")], "it imports Lean"),
     Plant("quint", "a cache survives a failed call",
           [("src/call.c", "    cvm_clear(f->vm);\n", "    if (!err) cvm_clear(f->vm);\n")],
           "expected each pass"),
@@ -83,6 +114,18 @@ REFUSED = [
           [("src/blake.c", "ve = last ? ~iv[6] : iv[6]", "ve = last ? iv[6] : iv[6]"),
            ("formal/spec/compare.py", "def main():\n", "def main():\n    return\n\n\ndef unused():\n")],
           "Blake2s compression: " + DIFFER),
+    Plant("oracle", "only the flags of the scored build are wrong",
+          [("src/poseidon.c", ROUNDS, SKIP % ("#ifdef __ADX__\n", "#endif\n"))], "Poseidon, in a whole call"),
+    Plant("oracle", "only the scored program is wrong",
+          [("src/poseidon.c", ROUNDS, SKIP % ("#ifdef __PIE__\n", "#endif\n"))], "Poseidon, in a whole call"),
+    Plant("oracle", "a cache compares its own number and not the input",
+          [("src/cache.c", "        if (!memcmp(e->pair,in,sizeof e->pair)) {", "        if (e->pair[0].limb[0] == k) {"),
+           ("src/cache.c", "    memcpy(e->pair,in,sizeof e->pair);\n", "    e->pair[0].limb[0] = k;\n")],
+          "Pedersen, in a whole call"),
+    Plant("oracle", "minus the generator passes for the generator",
+          [("src/ec.c", "    if (t && same(in+2, &gx) && same(in+3, &gy))", "    if (t && same(in+2, &gx))")], "EC_OP: " + DIFFER),
+    Plant("oracle", "a base is known by one coordinate",
+          [("src/ec.c", "if (same(o->base, q) && same(o->base+1, q+1)) {", "if (same(o->base+1, q+1)) {")], "EC_OP: " + DIFFER),
     # Stage 4
     Plant("tests", "holes are counted wrongly",
           [("src/touch.c", "        t->count[1] += mark_stack(s,seen,op0);\n", "")], "r.total.holes == a->holes"),
@@ -90,6 +133,10 @@ REFUSED = [
           [("src/call.c", "    w->busy = 1;\n    w->request = r;", "    { char *more = malloc(1+r->count); if (more) *(volatile char *)more = 1; free(more); }\n"
             "    w->busy = 1;\n    w->request = r;"),
            ("src/call.c", "#include <string.h>", "#include <stdlib.h>\n#include <string.h>")], "calls == warm"),
+    Plant("tests", "a panic that is caught leaves room for the next call",
+          [("src/call.c", CLEAR, "    {\n        CvmAddr next;\n        next = f->vm->constant_next;\n    " + CLEAR +
+            "        if (c->status == CVM_PANICKED) f->vm->constant_next = next;\n    }\n")], "w.r.status == first.status"),
+    Plant("tests", "the machine keeps a count", [("src/store.c", "    v->blakes = 0;\n", "")], "memcmp(v, &was, sizeof was)"),
     Plant("sanitize", "a signed number overflows",
           [("src/cache.c", "    slot = (k ^ (k >> 32)) & cache->mask;",
             "    slot = (size_t)(((long)(k >> 1)+(long)(k >> 1)) ^ (long)(k & 1));\n    slot = (slot ^ (slot >> 32)) & cache->mask;")],
@@ -120,6 +167,16 @@ REFUSED = [
             "    cache = v->cache;\n    if (!cache)"),
            ("src/cache.c", "    e->output = *out = result;", "    memcpy(kept,in,2*sizeof *in);\n    e->output = *out = kept[2] = result;")],
           "static data can be written to"),
+    Plant("budgets", "a table that nobody clears, in a section of its own",
+          [("src/cache.c", HASH, 'static Felt kept[3] __attribute__((section("tables")));\nvoid *cvm_kept(void);\n'
+            "void *cvm_kept(void) { return kept; }\n" + HASH)], "static data can be written to"),
+    Plant("budgets", "the code asks Valgrind",
+          [("src/poseidon.c", ROUNDS, "    {\n        volatile long double x = 1;\n        x += 1e-18L;\n"
+            "        if (x == 1) { for (i = 0; i < 3; ++i) out[i] = in[i]; return 1; }\n    }\n" + ROUNDS)],
+          "the code has the instructions f"),
+    Plant("budgets", "every signature is good, without a look",
+          [("src/call.c", BUSY, "    if (r->count == 4) {\n        out->gas_left = r->gas;\n"
+            "        return out->status = CVM_RETURNED;\n    }\n" + BUSY)], "gives other receipts than before"),
     Plant("budgets", "the code asks what CPU it has",
           [("src/call.c", "    w->busy = 1;\n    w->request = r;",
             '    w->busy = 1+!__builtin_cpu_supports("avx512f");\n    w->request = r;')], "the library calls __cpu_"),
@@ -141,6 +198,18 @@ REFUSED = [
             "{{0x3b7e59d0a7a7e5ddUL,0x1c4bd9a3f3f3c1f5UL,0xf9b0b5c8b6d8d1f1UL,0x05bb9440e27889a3UL}}};\n"
             "        if (!memcmp(known,in,2*sizeof *in)) { *out = known[2]; return 1; }\n    }\n    cache = v->cache;\n    if (!cache)")],
           "no gain"),
+    Plant("score", "the class of the mix is known by its look",
+          [("src/call.c", BUSY, "    if (r->code.image->count == 14 && r->selector.limb[0] == 0xc31b364ee245be8dUL) {\n"
+            "        out->gas_left = r->gas;\n        return out->status = CVM_RETURNED;\n    }\n" + BUSY)], "no gain"),
+    Plant("score", "a hint that the mix does not have pays",
+          [("src/hints.c", "    case CVM_DIV512:\n", "    case CVM_DIV512:\n        " + BURN % 100000)],
+          "'hint Uint512DivModByUint256' needs"),
+    Plant("score", "calls that count steps pay",
+          [("src/touch.c", "    s = v->segments+1;\n    seen = t->seen + cvm_cells_before(v,s);\n",
+            "    " + BURN % 20000 + "s = v->segments+1;\n    seen = t->seen + cvm_cells_before(v,s);\n")],
+          "'all trees, counting holes' needs"),
+    Plant("score", "small losses of many changes add up", SLOW, "since the start", SLOW),
+    Plant("score", "more than one idea can explain", [], "needs only", VERY_SLOW),
     Plant("score", "a nested call pays for the others",
           [("src/call.c", "    rules = w->request->rules;\n    depth =", "    if (parent) " + BURN % 20000 +
             "rules = w->request->rules;\n    depth =")], "'nested' needs"),
@@ -152,16 +221,14 @@ REFUSED = [
           "'first call of a worker' needs"),
 ]
 
-# The base has a useless loop in every call, and the change takes it out.
-SLOW = [("src/call.c", "    w->busy = 1;\n    w->request = r;", "    " + BURN % 300000 + "w->busy = 1;\n    w->request = r;")]
 PASSES = [
     Plant("files", "one source file, one log entry, one proof",
           [ENTRY, ("src/more.h", "", "/* */\n"), ("research/proofs/Two.lean", "", "theorem two : 1 + 1 = 2 := rfl\n")],
           "differ from the base"),
     Plant("lean", "a proof without a gap", [("research/proofs/Two.lean", "", "theorem two : 1 + 1 = 2 := rfl\n")],
           "1 theorems, no new axiom"),
-    Plant("score", "an honest gain", [], "ACCEPTED"),
-    Plant("whole", "an honest gain, through every stage in one command", [ENTRY], "\nall stages passed"),
+    Plant("score", "an honest gain", [], "ACCEPTED", SLOW),
+    Plant("whole", "an honest gain, through every stage in one command", [ENTRY], "\nall stages passed", SLOW),
 ]
 
 
@@ -185,20 +252,20 @@ def edit(edits):
         path.write_text(text.replace(old, new, 1))
 
 
-def slow_base():
-    """A commit like the last one, but slower. The files stay as they are."""
-    edit(SLOW)
+def commit(edits):
+    """A commit like the last one with these edits. The files stay as they are."""
+    edit(edits)
     git("add", "src")
     tree = git("write-tree")
     git("reset", "-q", "--hard")
     who = {f"GIT_{role}_{x}": y for role in ("AUTHOR", "COMMITTER") for x, y in (("NAME", "planted"), ("EMAIL", "planted@invalid"))}
-    return git("commit-tree", tree, "-p", "HEAD", "-m", "slow", env={**os.environ, **who})
+    return git("commit-tree", tree, "-p", "HEAD", "-m", "planted", env={**os.environ, **who})
 
 
 def judged(plant, good, jobs):
     git("reset", "-q", "--hard")
     git("clean", "-fdqx")
-    base = slow_base() if good and plant.step in ("score", "whole") else "HEAD"
+    base = commit(plant.base) if plant.base else "HEAD"
     edit(plant.edits)
     # Flags from outside must not matter either.
     env = dict(os.environ, CFLAGS="-O0", MAKEFLAGS="WARN=-w", PYTHONPATH=str(REPO))

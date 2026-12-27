@@ -6,6 +6,9 @@
     "memory": 1.02,
     "memory_slack_kib": 32,
     "case": 1.02,
+    "rare": 1.1,
+    "creep": 1.05,
+    "fall": 0.3,
     "gain": 0.005,
     "library_calls": [
       "_GLOBAL_OFFSET_TABLE_",
