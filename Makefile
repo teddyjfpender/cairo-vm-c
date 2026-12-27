@@ -450,13 +450,19 @@ BENCH_C_tuned = -O3 -flto=auto -mcpu=native -DCVM_USE_INT128
 BENCH_RUST_tuned = -C target-cpu=native
 endif
 .PHONY: bench bench-programs check-speed
-build/bench/%/c: bench/public/drive.c examples/starknet_0_14_4.h $(SRC) $(HDR) Makefile
+# These programs too are built again for another compiler or other flags.
+build/bench/.flags: FORCE
+	@mkdir -p $(@D)
+	@printf '%s\n' '$(CC)' '$(CPPFLAGS)' '$(BENCH_C_portable)' '$(BENCH_C_tuned)' '$(WARN)' > $@.tmp
+	@cmp -s $@.tmp $@ || mv $@.tmp $@
+	@rm -f $@.tmp
+build/bench/%/c: bench/public/drive.c examples/starknet_0_14_4.h $(SRC) $(HDR) Makefile build/bench/.flags
 	@mkdir -p $(@D)
 	$(CC) $(CPPFLAGS) -Iexamples $(BENCH_C_$*) $(WARN) bench/public/drive.c $(SRC) -o $@
 # The tuned build with one object for each C file, to count by file. A function that
 # only its file knows is renamed after it, for example ec.twice.
 PARTS_C = $(filter-out -flto%,$(BENCH_C_tuned))
-build/bench/parts/%.o: src/%.c $(HDR) Makefile
+build/bench/parts/%.o: src/%.c $(HDR) Makefile build/bench/.flags
 	@mkdir -p $(@D)
 	$(CC) $(CPPFLAGS) $(PARTS_C) $(WARN) -c $< -o $@
 	nm $@ > build/bench/parts/$*.names
@@ -464,7 +470,7 @@ build/bench/parts/%.o: src/%.c $(HDR) Makefile
 	objcopy --redefine-syms=build/bench/parts/$*.local $@
 build/bench/parts/c: bench/public/drive.c examples/starknet_0_14_4.h $(SRC:src/%.c=build/bench/parts/%.o)
 	$(CC) $(CPPFLAGS) -Iexamples $(PARTS_C) $(WARN) bench/public/drive.c $(filter %.o,$^) -o $@
-build/bench/%/loops: bench/public/loops.c $(SRC) $(HDR) Makefile
+build/bench/%/loops: bench/public/loops.c $(SRC) $(HDR) Makefile build/bench/.flags
 	@mkdir -p $(@D)
 	$(CC) $(CPPFLAGS) $(BENCH_C_$*) $(WARN) $< $(SRC) -o $@
 build/bench/%/rust: FORCE
