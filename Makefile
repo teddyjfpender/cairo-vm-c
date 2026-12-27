@@ -257,6 +257,17 @@ check-formal-lean: build/libcvm.a
 	python3 -B formal/audit.py
 	$(CC) $(CPPFLAGS) -Ibuild $(CFLAGS) $(WARN) formal/hints.c build/libcvm.a -o build/formal-hints
 	./build/formal-hints
+# The definitions of formal/spec as a program, and the library compared with it.
+SPEC = Field Group Curve Reduce Blake Block Step Oracle
+build/oracle: $(wildcard formal/spec/*.lean) formal/audit.py lean-toolchain | build
+	$(NEED) lean
+	python3 -B formal/audit.py --spec
+	"$$($(LEAN) --print-prefix)/bin/leanc" -O2 -o $@ $(SPEC:%=build/formal-lean/formal/spec/%.c)
+.PHONY: check-spec check-spec-planted
+check-spec: build/oracle build/libcvm.so
+	python3 -B formal/spec/compare.py
+check-spec-planted: build/oracle
+	python3 -B formal/spec/planted.py
 # The theorems about the memory model of cairo-vm-lean, which is not public.
 check-formal-store: all build/formal-memory
 	$(NEED) lean

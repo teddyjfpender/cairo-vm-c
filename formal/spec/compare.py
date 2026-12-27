@@ -1,0 +1,406 @@
+"""Compare the C library with the definitions, on published edge cases and random input.
+
+  make check-spec
+
+The definitions answer through build/oracle, which is compiled from the Lean
+files. Every answer has to agree: results, refusals, the number of completed
+steps, registers, memory. An exit code of 1 comes with the request that
+differs, which can be given to build/oracle again.
+"""
+import argparse
+import ctypes as c
+import hashlib
+import os
+from pathlib import Path
+from random import Random
+import shlex
+import subprocess
+import sys
+import tempfile
+import time
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / 'tools'))
+import casm
+import vm
+from vm import Addr, Felt, P, Payload, Regs, Value, Word, lib
+
+R = 1 << 256
+ORDER = 0x800000000000010ffffffffffffffffb781126dcae7b2321e66a241adc64d2f
+G = (0x1ef15c18599971b7beced415a40f0c7deacfd9b0d1819e03d723d8bc943cfca,
+     0x5668060aa49730b7be4801df46ec62de53ecd11abe43a32873000c36e8dc1f)
+# The names of the refusals, in the order of CvmError in include/cvm.h.
+ERRORS = ['none', 'instruction', 'operand', 'address', 'missing', 'conflict', 'assertion',
+          'math', 'extension', 'limit', 'builtin', 'hint', 'identity']
+bind = vm.bind('bind', c.c_int, vm.Ptr, c.c_long, c.c_int)
+observe = vm.bind('observe_hinted', c.c_int, *casm.run.argtypes[:-1])
+RANGE128 = 2
+# The loops of the library: one instruction at a time, the fast loop, and the loop
+# that runs contract classes, without and with rows for the trace.
+LOOPS = ['single', 'fast', 'class', 'class with rows']
+
+
+def felt(n):
+    return Felt((Word * 4)(*(n >> 64*i & (1 << 64)-1 for i in range(4))))
+
+
+def felts(*numbers):
+    return (Felt * len(numbers))(*map(felt, numbers))
+
+
+def ask(requests):
+    program = Path(os.environ.get('ORACLE', ROOT / 'build/oracle'))
+    if not program.is_file():
+        raise SystemExit(f'{program} not found. `make build/oracle` compiles it.')
+    run = subprocess.run([program], input='\n'.join(requests) + '\n', capture_output=True, text=True, check=True)
+    answers = run.stdout.splitlines()
+    if len(answers) != len(requests):
+        raise SystemExit(f'the oracle gave {len(answers)} answers to {len(requests)} requests')
+    return answers
+
+
+def compare(name, cases):
+    """cases: (request, the answer of C in the form of the oracle)"""
+    began = time.monotonic()
+    answers = ask([request for request, _ in cases])
+    taken = time.monotonic() - began
+    for (request, ours), theirs in zip(cases, answers):
+        if ours != theirs:
+            raise SystemExit(f'{name}: the definition and the C library differ\n  request     {request}\n'
+                             f'  definition  {theirs}\n  C           {ours}')
+    refused = sum(not a.startswith('ok') or 'error=' in a and 'error=none' not in a for a in answers)
+    print(f'{name}: {len(cases)} cases equal, {refused} of them refused. The oracle took {taken:.2f} s', flush=True)
+    return answers
+
+
+def numbers(rng):
+    """Numbers near the edges of words and of the prime, and random ones."""
+    edge = rng.choice([0, 1, 2, P-1, P-2, (P-1)//2, 1 << 251, 1 << 192, 1 << 128, 1 << 64, 1 << 63, 1 << 32, P >> 1])
+    return rng.choice([edge, (edge + rng.randrange(-3, 4)) % P, rng.randrange(P), rng.getrandbits(64)])
+
+
+def field(rng, count):
+    cases = []
+    ops = {n: getattr(lib, 'felt_' + n) for n in ['add', 'sub', 'mul', 'div']}
+    for _ in range(count):
+        a, b = numbers(rng), numbers(rng)
+        for name, f in ops.items():
+            r = Felt()
+            fine = f(c.byref(r), c.byref(felt(a)), c.byref(felt(b)))
+            cases.append((f'{name} {a} {b}', 'refused zero' if name == 'div' and not fine else f'ok {int(r):#x}'))
+    compare('field', cases)
+
+
+def words(rng, count):
+    """The unreduced product of src/residue.h, word for word."""
+    source = '#include "residue.h"\nvoid product(Felt *r, const Felt *a, const Felt *b);\n' \
+             'void product(Felt *r, const Felt *a, const Felt *b) { fe_mul(r,a,b); }\n'
+    with tempfile.TemporaryDirectory() as tmp:
+        out = Path(tmp) / 'words.so'
+        subprocess.run([*shlex.split(os.environ.get('CC', 'cc')), '-O2', '-DCVM_USE_INT128', '-Iinclude', '-Isrc',
+                        '-shared', '-fPIC', '-x', 'c', '-', '-o', out], input=source, text=True, cwd=ROOT, check=True)
+        product = c.CDLL(str(out)).product
+        cases = []
+        while len(cases) < count:
+            a, b = (rng.choice([numbers(rng), rng.randrange(32) * P + rng.randrange(3), rng.getrandbits(256)])
+                    for _ in range(2))
+            # The bounds of the formulas: a product below 31 P * 31.9 P fits in one word.
+            if a >= R or b >= R or a * b > (R - P) * R:
+                continue
+            r = Felt()
+            product(c.byref(r), c.byref(felt(a)), c.byref(felt(b)))
+            cases.append((f'reduce {a} {b}', f'ok {int(r):#x}'))
+        compare('unreduced product', cases)
+
+
+def add(p, q):
+    """Affine addition in Python, to make inputs. None is the point at infinity."""
+    if p is None or q is None:
+        return p or q
+    if p[0] == q[0]:
+        if (p[1] + q[1]) % P == 0:
+            return None
+        slope = (3*p[0]*p[0] + 1) * pow(2*p[1], -1, P)
+    else:
+        slope = (q[1] - p[1]) * pow(q[0] - p[0], -1, P)
+    x = (slope*slope - p[0] - q[0]) % P
+    return x, (slope*(p[0] - x) - p[1]) % P
+
+
+def times(n, p):
+    n, r = n % ORDER, None
+    while n:
+        if n & 1:
+            r = add(r, p)
+        p, n = add(p, p), n >> 1
+    return r
+
+
+def curve(rng, count):
+    cases = []
+    for _ in range(count):
+        a, b = numbers(rng), numbers(rng)
+        r = Felt()
+        lib.cvm_pedersen(c.byref(r), felts(a, b))
+        cases.append((f'pedersen {a} {b}', f'ok {int(r):#x}'))
+    compare('Pedersen', cases)
+
+    # The library walks in windows for G, and keeps tables for a base that comes back.
+    known = [times(rng.randrange(1, ORDER), G) for _ in range(3)]
+    inputs = []
+    for _ in range(count):
+        q, m = rng.choice([G, G, *known, times(rng.randrange(1, ORDER), G)]), rng.choice([numbers(rng), rng.getrandbits(rng.randrange(1, 60))])
+        inputs.append((times(rng.randrange(1, ORDER), G), q, m))
+        # The theorem Spec.Curve.ecOp_iff names every P that is refused. Hit it, and miss it by one.
+        i = rng.randrange(max(m.bit_length(), 1))
+        low = m % (1 << i)
+        for k in ((1 << i) - low, -(1 << i) - low, (1 << i) - low + 1, 1 << m.bit_length()):
+            if k % ORDER:
+                inputs.append((times(k, q), q, m))
+    x, y = G
+    inputs += [((x, (y+1) % P), G, 1), (G, ((x+1) % P, y), 1), (G, (x, y+1), 0), (G, G, 0), ((0, 0), G, 5)]
+    table = vm.bind('curve_table_new', c.c_void_p)()
+    bases = vm.bind('bases_new', c.c_void_p, Word)(4)
+    fast = vm.bind('ec_op_fast', c.c_int, c.c_void_p, c.c_void_p, c.c_void_p, c.c_void_p)
+    cases = []
+    for p, q, m in inputs:
+        for f in (lambda r, i: lib.cvm_ec_op(r, i), lambda r, i: fast(r, i, table, bases)):
+            r = (Felt * 2)()
+            fine = f(r, felts(*p, *q, m))
+            # C does not say which refusal it is. Ask for the curve equation.
+            on = all((v*v - u*u*u - u - 3141592653589793238462643383279502884197169399375105820974944592307816406665) % P == 0
+                     for u, v in (p, q))
+            cases.append((f'ec_op {p[0]} {p[1]} {q[0]} {q[1]} {m}',
+                          f'ok {int(r[0]):#x} {int(r[1]):#x}' if fine else f'refused {"sameX" if on else "curve"}'))
+    vm.bind('curve_table_free', None, c.c_void_p)(table)
+    vm.bind('bases_free', None, c.c_void_p)(bases)
+    compare('EC_OP', cases)
+
+
+def blake(rng, count):
+    cases = []
+    word = c.c_uint
+    for _ in range(count):
+        h = [rng.getrandbits(32) for _ in range(8)]
+        m = [rng.choice([0, 0xffffffff, rng.getrandbits(32)]) for _ in range(16)]
+        t, last = rng.choice([0, 64, 0xffffffff, rng.getrandbits(32)]), rng.randrange(2)
+        out = (word * 8)()
+        lib.cvm_blake_compress(out, (word * 8)(*h), (word * 16)(*m), word(t), last)
+        cases.append((f'compress {" ".join(map(str, h + m))} {t} {last}', 'ok ' + ' '.join(map(hex, out))))
+    compare('Blake2s compression', cases)
+    cases = []
+    for n in range(count):
+        data = [numbers(rng) for _ in range(n % 40)]
+        r = Felt()
+        lib.cvm_blake_felts(c.byref(r), felts(*data) if data else None, c.c_size_t(len(data)))
+        cases.append((f'blake_felts {" ".join(map(str, data))}'.rstrip(), f'ok {int(r):#x}'))
+    compare('Blake2s of field elements', cases)
+    # Not the C library but a third implementation, for the lengths that Cairo does not use.
+    data = [rng.randbytes(n) for n in range(200)]
+    compare('Blake2s of bytes, with hashlib', [(f'blake2s {d.hex() or "-"}', f'ok {hashlib.blake2s(d).hexdigest()}')
+                                               for d in data])
+
+
+AP, FP = 0, 1
+OP0, IMM, FROM_FP, FROM_AP = 0, 1, 2, 4
+
+
+def encode(dst, op0, op1, dst_reg, op0_reg, source, res=0, jump=0, bump=0, opcode=0, extension=0):
+    flags = dst_reg | op0_reg << 1 | source << 2 | res << 5 | jump << 7 | bump << 10 | opcode << 12 | extension << 15
+    return (dst + 0x8000) | (op0 + 0x8000) << 16 | (op1 + 0x8000) << 32 | flags << 48
+
+
+def instruction(rng):
+    """One of the forms of version 4, with offsets near the registers. Sometimes with a wrong bit."""
+    off = lambda: rng.randrange(-6, 4)
+    reg = lambda: rng.randrange(2)
+    bump = rng.choice([0, 2])
+    source = rng.choice([IMM, FROM_FP, FROM_AP])
+    op1 = 1 if source == IMM else off()
+    dst = (0, AP) if rng.random() < .6 else (off(), reg())
+    form = rng.randrange(13)
+    if form < 3:
+        word = encode(dst[0], -1, op1, dst[1], FP, source, 0, 0, bump, 4)
+    elif form < 6:
+        word = encode(dst[0], off(), op1, dst[1], reg(), source, rng.choice([1, 2]), 0, bump, 4)
+    elif form == 6:
+        word, source = encode(dst[0], off(), off(), dst[1], reg(), OP0, 0, 0, bump, 4), OP0
+    elif form == 7:
+        word = encode(-1, -1, op1, FP, FP, source, 0, *rng.choice([(0, 1), (2, bump), (1, bump)]))
+    elif form == 8:
+        word, source = encode(off(), -1, 1, reg(), FP, IMM, 0, 4, bump), IMM
+    elif form == 9:
+        word = encode(0, 1, op1, AP, AP, source, 0, 2 if source == IMM else 1, 0, 1)
+    elif form == 10:
+        word, source = encode(-2, -1, -1, FP, FP, FROM_FP, 0, 1, 0, 2), FROM_FP
+    elif form == 11:
+        word, source = encode(-1, off(), off(), FP, reg(), OP0, 0, 1, bump), OP0
+    else:
+        source = rng.choice([FROM_FP, FROM_AP])
+        word = encode(-3, -5, -4 if source == FROM_FP else off(), FP, FP, source, 0, 0, bump, 0, rng.choice([1, 2]))
+    if rng.random() < .04:
+        word ^= 1 << rng.randrange(66)
+    imm = [rng.choice([0, 1, 2, 3, 4, P-1, P-2, P-3, numbers(rng)])] if source == IMM else []
+    return [word] + imm
+
+
+def scenario(rng):
+    code = []
+    for _ in range(rng.randrange(1, 10)):
+        code += instruction(rng)
+    small = lambda: rng.randrange(8)
+    def value():
+        kind = rng.randrange(12)
+        if kind < 5:
+            return small()
+        if kind < 6:
+            return numbers(rng)
+        if kind < 7:
+            return 0, rng.randrange(len(code) + 1)
+        if kind < 8:
+            return 1, rng.choice([small(), small(), 2**64 - 1 - small()])
+        return rng.choice([2, 2, 3, 4]), rng.choice([small(), 0, 1])
+    fp = rng.randrange(5, 9)
+    ap = fp + rng.randrange(3)
+    # [fp-5], [fp-4], [fp-3] and [ap] serve the Blake2s instruction half of the time.
+    stack = [None if rng.random() < .08 else value() for _ in range(ap)]
+    if rng.random() < .5:
+        stack[fp-5], stack[fp-4], stack[fp-3] = (2, 0), (3, 0), rng.choice([64, small(), 1 << 32])
+        stack.append((4, small()))
+    word = lambda: rng.choice([rng.getrandbits(32), rng.getrandbits(32), 0, 0xffffffff])
+    few = lambda n: [None if rng.random() < .01 else word() for _ in range(n)]
+    data = [few(8), few(16), few(rng.randrange(6))]
+    while stack and stack[-1] is None:
+        stack.pop()
+    for d in data:
+        while d and d[-1] is None:
+            d.pop()
+    if rng.random() < .25:
+        # Arguments of a syscall: stack cells in a row to the end of a segment, through one pointer.
+        stack[0] = (4, 0)
+        row = []
+        for i in range(rng.randrange(2, 8)):
+            if rng.random() < .9:
+                row.append(encode(rng.randrange(1, fp) - fp, -fp, len(data[2]) + i, FP, FP, OP0, 0, 0, rng.choice([0, 2]), 4))
+            else:
+                row += instruction(rng)
+        code = row + code
+    caps = [len(code), len(stack) + rng.choice([2, 40]), 20, 30, 24]
+    ranged = rng.random() < .3
+    stop = (0, rng.randrange(len(code) + 2)) if rng.random() < .4 else None
+    return dict(code=code, segments=[stack, *data], caps=caps, ranged=ranged, stop=stop, ap=ap, fp=fp,
+                strict=rng.random() < .8, blake=rng.random() < .9, steps=rng.choice([1, 5, 30, 30]))
+
+
+def grow(rng, s, tries):
+    """Random programs stop early. Replace the instruction that stopped this one, some times over.
+    C only steers what is asked here. What is right is decided afterwards, by the definition."""
+    chunks = []
+    k = 0
+    while k < len(s['code']):
+        n = min(2 if s['code'][k] >> 50 & 7 == IMM else 1, len(s['code']) - k)
+        chunks.append(s['code'][k:k+n])
+        k += n
+    for _ in range(tries):
+        s['code'] = [w for chunk in chunks for w in chunk]
+        s['caps'][0] = len(s['code'])
+        ours = run_c(s, 'single')
+        if 'error=none' in ours:
+            break
+        seg, off = map(int, ours.split('pc=')[1].split()[0].split(':'))
+        starts = [sum(map(len, chunks[:i])) for i in range(len(chunks))]
+        if seg == 0 and off == len(s['code']) and len(chunks) < 60:
+            chunks.append(instruction(rng))
+        elif seg == 0 and off in starts:
+            chunks[starts.index(off)] = instruction(rng)
+        else:
+            break
+    s['code'] = [w for chunk in chunks for w in chunk]
+    s['caps'][0] = len(s['code'])
+
+
+def cell(v):
+    return '_' if v is None else f'{v[0]}:{v[1]}' if isinstance(v, tuple) else hex(v)
+
+
+def request(s, trace):
+    parts = [f'run steps={s["steps"]} pc=0:0 ap={s["ap"]} fp={s["fp"]} trace={int(trace)} strict={int(s["strict"])} blake={int(s["blake"])}']
+    if s['stop']:
+        parts.append(f'stop={cell(s["stop"])}')
+    for i, cells in enumerate([s['code'], *s['segments']]):
+        parts.append(('range=' if i == 4 and s['ranged'] else 'seg=') + f'{s["caps"][i]}/' + ','.join(map(cell, cells)))
+    return ' '.join(parts)
+
+
+def run_c(s, loop):
+    program = vm.program(felts(*s['code']), len(s['code']))
+    machine = vm.new(program, (Word * 5)(*s['caps']), 5, 3 if s['blake'] else 0)
+    try:
+        if s['ranged']:
+            assert not bind(machine, 4, RANGE128)
+        for i, cells in enumerate(s['segments'], 1):
+            for k, v in enumerate(cells):
+                if v is not None:
+                    x = Value(2, Payload(p=Addr(*v))) if isinstance(v, tuple) else Value(1, Payload(f=felt(v)))
+                    assert not vm.write(machine, Addr(i, k), x)
+        vm.require_v4(machine, s['strict'])
+        vm.start(machine, Regs(Addr(0, 0), s['ap'], s['fp']))
+        rows, done = (Regs * s['steps'])(), Word()
+        stop = c.byref(Addr(*s['stop'])) if s['stop'] else None
+        if loop.startswith('class'):
+            table = casm.hints(program, None, 0)
+            host = c.byref(casm.Host(5, None, None))
+            rc = (casm.run(machine, table, host, s['steps'], stop, None, c.byref(done), 1) if loop == 'class'
+                  else observe(machine, table, host, s['steps'], stop, rows, c.byref(done)))
+            casm.release(table)
+        else:
+            rc = vm.execute(machine, s['steps'], stop, rows, c.byref(done), loop == 'fast')
+        r = vm.regs(machine)
+        def show(i, k):
+            v = vm.read(machine, Addr(i, k))
+            return cell(None if not v.kind else int(v.v.f) if v.kind == 1 else (v.v.p.seg, v.v.p.off))
+        memory = [','.join(show(i, k) for k in range(vm.size(machine, i))) for i in range(5)]
+        trace = '' if loop == 'class' else ' trace=' + ';'.join(f'{x.pc.off},{x.ap},{x.fp}' for x in rows[:done.value])
+        return (f'ok done={done.value} error={ERRORS[rc]} pc={r.pc.seg}:{r.pc.off} ap={r.ap} fp={r.fp}{trace}'
+                + ''.join(' seg=' + m for m in memory))
+    finally:
+        vm.free(machine)
+        vm.release(program)
+
+
+def steps(rng, count):
+    cases = []
+    for _ in range(count):
+        s = scenario(rng)
+        grow(rng, s, rng.choice([0, 0, 10, 60]))
+        for loop in LOOPS:
+            cases.append((request(s, loop != 'class'), run_c(s, loop)))
+    answers = compare('steps', cases)
+    seen = {}
+    for a in answers:
+        e = a.split('error=')[1].split()[0]
+        seen[e] = seen.get(e, 0) + 1
+    total = sum(int(a.split('done=')[1].split()[0]) for a in answers)
+    print(f'  {total} completed steps. Ends: ' + ', '.join(f'{k} {v}' for k, v in sorted(seen.items())), flush=True)
+    # A generator that never reaches a refusal would say nothing about it.
+    want = {'none', 'instruction', 'operand', 'address', 'missing', 'conflict', 'assertion', 'extension', 'limit'}
+    if count >= 5000 and not want <= set(seen):
+        raise SystemExit(f'no run ended with {sorted(want - set(seen))}')
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument('parts', nargs='*', help='field, words, curve, blake or steps. All if left out')
+    parser.add_argument('--seed', type=int, default=7693)
+    parser.add_argument('--runs', type=int, default=5000, help='random programs, each run by the four loops of the library')
+    args = parser.parse_args()
+    counts = {field: 500, words: 2000, curve: 60, blake: 300, steps: args.runs}
+    names = {f.__name__: f for f in counts}
+    for name in args.parts or names:
+        if name not in names:
+            parser.error(f'{name} is not a part. The parts are {", ".join(names)}')
+        names[name](Random(args.seed), counts[names[name]])
+
+
+if __name__ == '__main__':
+    main()

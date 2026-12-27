@@ -1,7 +1,8 @@
 """Audit the named theorems and their axioms, and export the inputs of the C tests.
 
-Without an argument: the files that need nothing but Lean. With --store: the two
-files about the memory model of cairo-vm-lean, which CAIRO_VM_LEAN has to name.
+Without an argument: the files that need nothing but Lean. With --spec: only those
+of formal/spec. With --store: the two files about the memory model of cairo-vm-lean,
+which CAIRO_VM_LEAN has to name.
 """
 import argparse
 import os
@@ -30,19 +31,39 @@ STORE = {
     'Memory': ('CMemory', 'chain walk_exact walk_row span_covers skip_rescan graph conflicting_alias compatible_iff repeat_guard reorder snapshot suffix'),
     'Move': ('CMove', 'undo_install all_resolved simulate atomic_failure relocate_all'),
 }
+# The definitions of formal/spec and what is proven about them, in the order in which
+# they import each other. Known holds published answers, Oracle is the program.
+SPEC = {
+    'spec/Field': ('Spec.Field', 'powMod_eq prime mul_inverse product_zero divide_iff share_eq share_zero '
+                                 'divideAll_eq'),
+    'spec/Group': ('Spec.Group', 'windows digits_exact digits_small digits_sum hit_shift walk_some other_walk '
+                                 'window_check'),
+    'spec/Curve': ('Spec.Curve', 'constants add_on add_comm neg_add sign times_eq pedersen_windows ecOp_iff'),
+    'spec/Reduce': ('Spec.Reduce', 'lower_exact reduce_exact reduce_unique formula unique_eq out_eq zero_iff'),
+    'spec/Formulas': ('Spec.Formulas', 'join_bounds twice_bounds join_point twice_point join_words twice_words'),
+    'spec/Blake': ('Spec.Blake', 'mix_comm half_any_order rows_rounds lanes_rounds iv_exact sigma_permutes'),
+    'spec/Block': ('Spec.Block', 'run_split mixed_eq Sound.either Sound.only loop_sound traced_run loop_eq'),
+    'spec/Step': ('Spec.Step', 'refused'),
+    'spec/Shortcuts': ('Spec.Shortcuts', 'assert_step append_exact indirect_exact append_sound indirect_sound engine_eq'),
+    'spec/Known': ('Spec.Known', ''),
+    'spec/Oracle': ('Spec.Oracle', ''),
+}
 TARGETS = {'Memory': 'memory.tsv', 'Hints': 'hint_image.h'}
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__,
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument('--store', action='store_true')
-    exports = STORE if parser.parse_args().store else PUBLIC
+    group = parser.add_mutually_exclusive_group()
+    group.add_argument('--spec', action='store_true')
+    group.add_argument('--store', action='store_true')
+    args = parser.parse_args()
+    exports = STORE if args.store else SPEC if args.spec else {**PUBLIC, **SPEC}
     need('lean')
     compiler = os.environ.get('LEAN', 'lean')
     output = ROOT / 'build' / 'formal-lean'
     (output / 'CairoVM/Memory').mkdir(parents=True, exist_ok=True)
-    (output / 'formal').mkdir(exist_ok=True)
+    (output / 'formal/spec').mkdir(parents=True, exist_ok=True)
     env = dict(os.environ, LEAN_PATH=str(output))
     if exports is STORE:
         for module in ['Contracts', 'Memory/Types', 'Memory/Store']:
@@ -52,6 +73,9 @@ def main():
     for module, (prefix, names) in exports.items():
         cmd = [compiler, '-DwarningAsError=true', '-o', output / 'formal' / (module + '.olean')]
         source = 'formal/' + module + '.lean'
+        if module in SPEC:
+            # The oracle is compiled from these.
+            cmd += ['-c', output / 'formal' / (module + '.c')]
         if module in TARGETS:
             cmd.extend(['--run', source, 'build/' + TARGETS[module]])
         else:
