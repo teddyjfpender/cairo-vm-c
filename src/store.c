@@ -134,21 +134,28 @@ Cvm *cvm_new(const CvmProgram *p, const size_t *caps, size_t n, unsigned ext)
 
 CvmError cvm_shape(Cvm *v, const CvmProgram *p, const size_t *caps)
 {
-    size_t total;
-    if (caps[0] < p->count || !reservation(p,caps,v->count,&total) ||
+    Segment *code;
+    size_t total, i;
+    if (caps[0] < p->count) return CVM_LIMIT;
+    /* A cleared machine owns only the suffix of segment zero. If that
+     * suffix and all mutable slice sizes agree, every start address and
+     * every padding gap is identical. The old program may be gone. */
+    code = v->segments;
+    if (code->cap-code->used == caps[0]-p->count) {
+        for (i = 1; i < v->count; ++i)
+            if (v->segments[i].cap != caps[i]) break;
+        if (i == v->count) {
+            code->cap = caps[0];
+            code->used = p->count;
+            v->program = p;
+            return CVM_OK;
+        }
+    }
+    if (!reservation(p,caps,v->count,&total) ||
         total > ((Storage *)v)->total) return CVM_LIMIT;
     v->program = p;
     slice(v,caps);
     return CVM_OK;
-}
-
-void cvm_clear(Cvm *v)
-{
-    size_t i;
-    /* An arena keeps three words over a reset. Clear them as well. */
-    for (i = 2; i < v->count; ++i) v->segments[i].builtin = CVM_NONE;
-    cvm_reset(v);
-    for (i = 2; i < v->count; ++i) v->segments[i].arena_info = 0;
 }
 
 CvmRegs cvm_regs(const Cvm *v) { return v->r; }
@@ -249,7 +256,7 @@ CvmError cvm_write(Cvm *v, CvmAddr a, CvmValue x)
     return CVM_OK;
 }
 
-void cvm_reset(Cvm *v)
+static void reset(Cvm *v, size_t first_plain, size_t plain_cells)
 {
     size_t i, initial;
     Segment *s;
@@ -266,6 +273,14 @@ void cvm_reset(Cvm *v)
     for (i = 0; i < CVM_RESULTS; ++i) v->results[i].kind = CVM_NONE;
     for (i = 0; i < v->count; ++i) {
         s = v->segments+i;
+        /* Only an embedding machine changes its layout between calls.
+         * Plain segments may have been narrowed, even to zero. Builtin
+         * capacities never change mid-call. Clear arena headers too. */
+        if (plain_cells && i >= 2) {
+            if (i >= first_plain && s->cap != plain_cells) s->cap = plain_cells;
+            s->builtin = CVM_NONE;
+            s->arena_info = 0;
+        }
         /* Keep untouched reservations read-only. Unused ECDSA segments
          * may still have registered signatures that must be dropped. */
         if (!s->used && !s->signatures && !s->signature_count) continue;
@@ -276,6 +291,16 @@ void cvm_reset(Cvm *v)
         s->signatures = NULL;
         s->signature_count = 0;
     }
+}
+
+void cvm_reset(Cvm *v)
+{
+    reset(v,0,0);
+}
+
+void cvm_clear(Cvm *v, size_t first_plain, size_t plain_cells)
+{
+    reset(v,first_plain,plain_cells);
 }
 
 CvmError cvm_attach(Cvm *v, const CvmModule *m)

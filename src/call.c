@@ -95,12 +95,15 @@ static CvmError prepare(Frame *f, const CvmClass *image, const CvmEntry *e, CvmW
     rules = w->request->rules;
     n = e->count;
     info = 0;
-    if (c->count > w->limits.cells) return cvm_stop(w,CVM_WHY_LIMIT,CVM_LIMIT);
+    /* reserve_caps sets the shared capacity vector once per new machine.
+     * Beyond the nine possible builtin slots the tail is always plain. */
     w->caps[0] = image->program->count+1;
-    w->caps[1] = w->limits.stack;
-    for (i = 2; i < w->limits.segments; ++i)
+    for (i = 2; i < CVM_CONTRACT_BUILTINS+2; ++i)
         w->caps[i] = i < n+2 ? w->limits.builtin_cells : w->limits.cells;
     if (cvm_shape(f->vm,image->program,w->caps)) return cvm_stop(w,CVM_WHY_LIMIT,CVM_LIMIT);
+    /* Bind the current program even on a pre-execution refusal. Neither
+     * the witness nor reset may refer to a previously destroyed class. */
+    if (c->count > w->limits.cells) return cvm_stop(w,CVM_WHY_LIMIT,CVM_LIMIT);
     s = f->vm->segments;
     s[0].data[0] = pointer(n+2,0);
     s[0].used = s[0].cap;
@@ -329,7 +332,7 @@ static CvmError run(Frame *f, const CvmClass *image, const CvmEntry *e, CvmWord 
         if (f->sys >= 0) w->failure.syscall = w->engine->names[f->sys];
     }
     if (err) c->pc = f->vm->r.pc.off;
-    cvm_clear(f->vm);
+    cvm_clear(f->vm,e->count+2,w->limits.cells);
     w->point_count = f->first_point;
     return err ? err : late;
 }
