@@ -462,6 +462,22 @@ static CvmError run_class(Cvm *v, const CvmHints *h, CvmHost *host,
                     marks[fp-2] = marks[fp-1] = 1;
                     ++omit;
                 }
+                /* Unwind adjacent returns without full dispatch. The
+                 * target is dynamic, so check the image, hint tag, stop
+                 * and remaining budget again after each committed RET.
+                 * A malformed frame goes back to ordinary deduction. */
+                while (!v->module && n+1 < budget && !v->r.pc.seg &&
+                       v->r.pc.off < p->count && v->r.pc.off != halt &&
+                       h->ops[v->r.pc.off] == CVM_RET) {
+                    fp = v->r.fp;
+                    if (rows && !marks) rows[n+1] = v->r;
+                    if (!cvm_ret(v)) break;
+                    if (marks) {
+                        marks[fp-2] = marks[fp-1] = 1;
+                        ++omit;
+                    }
+                    ++n;
+                }
                 continue;
             }
             break;

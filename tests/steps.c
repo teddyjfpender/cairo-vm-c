@@ -625,6 +625,46 @@ static void mixed_meter(void)
     cvm_program_free(p);
 }
 
+/* Three nested calls tail-return through distinct PCs. Stop at every
+ * boundary and check a truncated outer frame as well as a valid exit. */
+static void return_chain(void)
+{
+    static const size_t caps[SEGMENTS] = {10,STACK,8,16*MOST,1,1};
+    static Side side[2];
+    static Input t;
+    Felt code[10];
+    CvmProgram *p;
+    CvmHints *h;
+    unsigned i;
+    memset(code,0,sizeof code);
+    for (i = 0; i < 9; i += 3) {
+        code[i].limb[0] = 0x1104800180018000UL;
+        code[i+1].limb[0] = 3;
+        code[i+2].limb[0] = 0x208b7fff7fff7ffeUL;
+    }
+    code[9] = code[2];
+    p = cvm_program(code,10);
+    assert(p);
+    h = cvm_hints(p,NULL,0);
+    assert(h && h->ops[0] == CVM_CALL && h->ops[9] == CVM_RET);
+    for (i = 0; i < 2; ++i) {
+        side[i].vm = cvm_new(p,caps,SEGMENTS,0);
+        assert(side[i].vm);
+    }
+    t.start.ap = t.start.fp = t.used = 2;
+    t.stack[0].kind = t.stack[1].kind = CVM_PTR;
+    t.stack[0].as.p.seg = 1;
+    t.stack[1].as.p.off = 10;
+    every_way(side,&t,h,10);
+    assert(!side->status && side->done == 7);
+    t.stack[1].kind = CVM_FELT;
+    every_way(side,&t,h,10);
+    assert(side->status && side->done == 6);
+    for (i = 0; i < 2; ++i) cvm_free(side[i].vm);
+    cvm_hints_free(h);
+    cvm_program_free(p);
+}
+
 /* [ap] = [ap-2] + 0, ap++ then jnz through [ap-1], ap++.
  * The jump alone reads the dummy [fp-1]. The zero case falls through
  * to an AP advance. A pointer to offset zero still takes the jump. */
@@ -768,6 +808,7 @@ int main(void)
     indirect_meter();
     deferred_meter();
     appended_branch();
+    return_chain();
     mixed_meter();
     stack_holes();
     again();
