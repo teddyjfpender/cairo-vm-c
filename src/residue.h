@@ -63,6 +63,21 @@ RESIDUE void fe_mul_c(Fe *r, const Fe *a, const Fe *b)
     REDUCE(r);
 }
 
+/* Keep the four mulx/adc results in integer registers through the
+ * stores. Packing to one vector here can serialize the next multiply,
+ * which reads the same limbs individually. All inputs are consumed
+ * before the first store, including when r aliases an input. */
+RESIDUE void fe_store(Fe *r, Word x0, Word x1, Word x2, Word x3)
+{
+    volatile Word *d;
+
+    d = r->limb;
+    d[0] = x0;
+    d[1] = x1;
+    d[2] = x2;
+    d[3] = x3;
+}
+
 #if defined(__x86_64__) && defined(__ADX__) && defined(__BMI2__) && \
     defined(__GNUC__) && defined(__OPTIMIZE__) && !defined(CVM_NO_ASM)
 /* After the first row, add a word times b to four words at offset i.
@@ -124,21 +139,6 @@ RESIDUE void fe_mul_c(Fe *r, const Fe *a, const Fe *b)
         : "+&r"(t0), "+&r"(t1), "+&r"(t2), "+&r"(t3), \
           "+&r"(t4), "+&r"(t5), "+&r"(t6), "+&r"(t7), \
           "=&r"(l), "=&r"(h) : "d"(HIGH) : "cc")
-
-/* Keep the four mulx/adc results in integer registers through the
- * stores. Packing to one vector here can serialize the next multiply,
- * which reads the same limbs individually. All inputs are consumed
- * before the first store, including when r aliases an input. */
-RESIDUE void fe_store(Fe *r, Word x0, Word x1, Word x2, Word x3)
-{
-    volatile Word *d;
-
-    d = r->limb;
-    d[0] = x0;
-    d[1] = x1;
-    d[2] = x2;
-    d[3] = x3;
-}
 
 RESIDUE __attribute__((noinline)) void fe_mul(Fe *r, const Fe *a, const Fe *b)
 {

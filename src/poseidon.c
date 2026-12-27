@@ -3,6 +3,18 @@
 #include "poseidon_keys.h"
 #include "residue.h"
 
+/* fe_sqr and fe_mul read individual limbs. Store the mixed state and
+ * keyed input one limb at a time to avoid packing them into vectors
+ * immediately before those scalar loads. */
+static void store(Fe *r, const Fe *a)
+{
+#ifdef CVM_USE_INT128
+    fe_store(r, a->limb[0], a->limb[1], a->limb[2], a->limb[3]);
+#else
+    *r = *a;
+#endif
+}
+
 /* s[0],s[1] enter below 2p. s[2] enters below 8p and always gets
  * cubed. For M = 2^256 > 31.9p, its keyed input x is below 9p, so
  * the square is below (1 + 81/31.9)p < 3.54p and the cube below
@@ -11,7 +23,8 @@ static void cube_keyed(Fe *x, const Fe *k)
 {
     Fe t;
 
-    fe_add(x, x, k);                    /* <9 */
+    fe_add(&t, x, k);                   /* <9 */
+    store(x, &t);
     fe_sqr(&t, x);                      /* <3.54 */
     fe_mul(x, &t, x);                   /* <2 */
 }
@@ -19,18 +32,21 @@ static void cube_keyed(Fe *x, const Fe *k)
 /* Matrix rows (3,1,1), (1,-1,1), (1,1,-2). */
 static void mix(Fe s[3])
 {
-    Fe xy, xz, z2;
+    Fe xy, xz, z2, x, y, z;
 
     /* Reuse x+y and x+z across all three rows. */
     fe_add(&xy, &s[0], &s[1]);          /* <4 */
     fe_add(&xz, &s[0], &s[2]);
     fe_add(&z2, &s[2], &s[2]);
-    fe_sub(&s[2], &xy, &z2, 4);         /* <8 */
-    fe_sub(&s[1], &xz, &s[1], 2);       /* <6 */
-    fe_add(&s[0], &s[0], &xz);
-    fe_add(&s[0], &s[0], &xy);          /* <10 */
-    fe_tidy(&s[0]);
-    fe_tidy(&s[1]);
+    fe_sub(&z, &xy, &z2, 4);            /* <8 */
+    fe_sub(&y, &xz, &s[1], 2);          /* <6 */
+    fe_add(&x, &s[0], &xz);
+    fe_add(&x, &x, &xy);                /* <10 */
+    fe_tidy(&x);
+    fe_tidy(&y);
+    store(&s[0], &x);
+    store(&s[1], &y);
+    store(&s[2], &z);
     /* s[2] is ready for another cube or the final fe_out. */
 }
 
