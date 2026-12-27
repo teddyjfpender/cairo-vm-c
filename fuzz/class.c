@@ -99,7 +99,7 @@ static Outcome execute(CvmWorker *worker, const CvmRequest *request, Host *host)
     Outcome o;
     const CvmReceipt *r;
     const CvmCall *c;
-    size_t i;
+    size_t i, j;
     host->digest = 0;
     cvm_worker_call(worker,request,&o.receipt);
     r = &o.receipt;
@@ -112,6 +112,8 @@ static Outcome execute(CvmWorker *worker, const CvmRequest *request, Host *host)
         add(&host->digest,c->own.steps);
         add(&host->digest,c->own.holes);
         add_felts(&host->digest,c->result,c->result_count);
+        for (j = 0; j < c->own.builtin_count; ++j) add(&host->digest,c->own.builtins[j]);
+        for (j = 0; j < c->own.syscall_count; ++j) add(&host->digest,c->own.syscalls[j].count);
     }
     add_felts(&host->digest,r->result,r->result_count);
     for (i = 0; i < r->access_count; ++i) {
@@ -153,6 +155,7 @@ int LLVMFuzzerTestOneInput(const unsigned char *data, size_t size)
     CvmTxInfo tx;
     CvmCallbacks callbacks;
     CvmClass *image;
+    CvmClassError wrong;
     CvmWorker *worker;
     CvmRequest q;
     Outcome first, next;
@@ -163,8 +166,10 @@ int LLVMFuzzerTestOneInput(const unsigned char *data, size_t size)
     if (!engine) PROMISE(!cvm_engine_create(CVM_ABI_VERSION,CVM_ENGINE_TABLES,&engine),
                          "an engine is created");
     program_build(&p,&in,1);
-    PROMISE(!cvm_class_compile(engine,p.code,p.words,p.hints,p.hint_count,&p.entry,1,&image),
-            "a generated class compiles");
+    if (cvm_class_compile(engine,p.code,p.words,p.hints,p.hint_count,&p.entry,1,&image,&wrong)) {
+        fprintf(stderr,"%s %lu: %s\n",wrong.what ? wrong.what : "",(CvmWord)wrong.index,wrong.reason);
+        PROMISE(0,"a generated class compiles");
+    }
     host.p = &p;
     host.image = image;
     memset(&callbacks,0,sizeof callbacks);
@@ -183,6 +188,7 @@ int LLVMFuzzerTestOneInput(const unsigned char *data, size_t size)
     q.code.image = image;
     q.code.metering = size & 2 ? CVM_BY_STEPS : CVM_BY_GAS;
     q.steps = MAX_STEPS/2;
+    q.mode = CVM_EXECUTE;
     q.kind = CVM_EXTERNAL;
     q.selector = p.entry.selector;
     q.caller = small(3);

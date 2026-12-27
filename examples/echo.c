@@ -28,13 +28,16 @@ int main(void)
     entry.selector.limb[0] = 1;
     memset(&call,0,sizeof call);
     call.rules = &starknet_0_14_4;
+    call.code.metering = CVM_BY_GAS;    /* Sierra 1.7 or later */
+    call.mode = CVM_EXECUTE;
     call.kind = CVM_EXTERNAL;
+    call.contract.limb[0] = 1;
     call.selector = entry.selector;
     call.args = &arg;
     call.count = 1;
     call.gas = 11000;
     failed = cvm_engine_create(CVM_ABI_VERSION,0,&engine) ||
-        cvm_class_compile(engine,code,7,NULL,0,&entry,1,&image) ||
+        cvm_class_compile(engine,code,7,NULL,0,&entry,1,&image,NULL) ||
         cvm_worker_create(engine,NULL,&worker);
     if (failed) puts("setup failed");
     else {

@@ -17,6 +17,12 @@ num-integer = "0.1.46"
 num-traits = "0.2.19"
 starknet-types-core = "=0.2.4"
 
+# Only for `cargo test`, which runs the classes of ../../tests/classes.
+[dev-dependencies]
+cairo-lang-casm = { version = "=2.19.6", default-features = false, features = ["std", "serde"] }
+serde_json = "1.0.140"
+serde = { version = "1.0.219", features = ["derive"] }
+
 # Both profiles give the same answers.
 [profile.dev]
 debug-assertions = false

@@ -8,6 +8,7 @@ hang, or give another answer than the stock Rust VM.
 python3 fuzz/run.py                      # all targets, one minute each
 python3 fuzz/run.py --seconds 600 diff   # one target for longer
 python3 fuzz/run.py --input HEX diff     # one input again
+python3 fuzz/run.py --kinds              # how often diff ran each kind of hint
 ```
 
 You need Clang with libFuzzer (`apt install clang` on Ubuntu) and Rust for
@@ -18,6 +19,7 @@ inputs without coverage or AddressSanitizer.
 |------------|-------------------------------------------------|--------------------------------|
 | `load`     | any words, hints, entries, limits, saved memory | It is refused with an error or it runs, alike in the checked and the fast loop. |
 | `class`    | a generated class with hints, builtins, syscalls | The checked and the fast worker give one receipt, and a used worker equals a new one. |
+| `host`     | rules, block, transaction and a small contract, with values missing, zero or extreme | A forgotten value is refused or named, never a verdict about the contract. The contract is shown what was given and pays the given prices. A short model says how each call ends. |
 | `field`    | numbers near every limit                        | Field, 256-bit, curve, hash and circuit arithmetic equals a slow calculation or the reference function. |
 | `dict`     | dictionary accesses                             | A read gives the last value, and a squash visits every access once, in order. |
 | `relocate` | temporary segments and rules                    | Memory moves as the rules say or not at all. Saved memory loads unchanged. |
@@ -27,6 +29,12 @@ All targets run with AddressSanitizer and UndefinedBehaviorSanitizer, in the
 portable build and with `--wide` in the `CVM_USE_INT128` build. `--memory`
 looks for uninitialised reads instead. Programs stop after 400 steps, not
 after some time, so a run is repeatable.
+
+`--kinds` fails if the Rust VM and this one never ran some hint alike. The
+answers of system calls and the points of RandomEcPoint come from the test on
+both sides, so for these two only the arguments and the writes are compared.
+`cargo test` in `peer` runs the classes of `tests/classes` on the Rust VM, also
+with wrong hints, and evaluates the operands of `tests/casm.json` there.
 
 ## Why the programs are generated
 

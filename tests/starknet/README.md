@@ -1,0 +1,22 @@
+# A contract as Starknet runs it
+
+[src/lib.cairo](src/lib.cairo) returns everything that GetExecutionInfo shows: 3 cells about the block, 19 about the transaction, 5 about the call. It
+also has one entry point for each of the seven builtins whose price compiled code looks up. `given.casm.json` is that contract, compiled by Scarb 2.19.0.
+
+[reference](reference/src/main.rs) runs it on `blockifier` 0.21.0-rc.1 from crates.io, which is Starknet's own implementation on the Rust VM, and
+writes `expected.txt`:
+
+- three tables of rules: those of Starknet 0.14.4, one with another prime for every price, and those of 0.13.3, where most builtins cost nothing. That
+  version metered nothing by gas and had no result for a failed call. The reference changes these two settings so that prices and failures show;
+- 88 calls under the first two and 48 under the third: transactions of version 0 to 3, real and simulated, with filled and with empty lists;
+  `__validate__` and `__execute__`; the account classes that Starknet shows something else; an L1 handler; a nested call and a library call; MetaTxV0, also
+  with calls of its own to such classes; each builtin;
+- for each call the result, the gas, and for a class that is metered by steps the steps, memory holes and builtins;
+- the rules of all 15 versions that `blockifier` has, from 0.13.0 to 0.14.5.
+
+`python3 -B tests/starknet.py`, a part of `make check`, repeats all of them on every loop of the C VM. It also compares the first table with
+[examples/starknet_0_14_4.h](../../examples/starknet_0_14_4.h), and leaves out the block, the transaction and each price. Under the rules of
+every version it reads each builtin price once.
+
+`make check-starknet` compiles the contract and runs the reference again, and fails if a byte of the two files changes. CI does so. After a change of
+the contract, `make update-starknet` writes them. Both need Scarb 2.19.0 (`SCARB=` its path), Cargo and the network.

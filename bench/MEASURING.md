@@ -87,12 +87,15 @@ second time.
 ## The speed check on pull requests
 
 `make check-speed` counts the instructions of the five calls with Valgrind and
-fails when one needs over 2% more than [the baseline](public/baseline.json). A
+fails when one needs over 0.1% more than [the baseline](public/baseline.json). A
 sixth row is the first call with `CVM_COUNT_HOLES`, which steps-metered classes
-always pay for. Counts stay the same on a busy machine, times do not. When a change is worth
+always pay for. Five more rows are the small programs of
+[loops.c](public/loops.c): the main loop, one hint that the loop runs itself,
+and the general handler of all others with a system call and with a dictionary.
+Counts stay the same on a busy machine, times do not. When a change is worth
 the cost, say why in the commit and store the new counts with
-`make check-speed UPDATE=1`. They depend on the compiler, so on another system
-take the file `new-baseline` from the failed run on GitHub.
+`make check-speed UPDATE=1`. They depend on the compiler: with another one the check lets 2%
+pass and says so. To store new counts from another system, take the file `new-baseline` from the failed run on GitHub.
 
 ## On a quiet machine
 
@@ -163,5 +166,5 @@ python3 -B bench/instructions.py --json build/ir.json
 python3 -B bench/contracts/count.py "$FIXTURES" --json build/archived-ir.json
 ```
 
-Valgrind counts the instructions inside `cvm_run`, or inside `cvm_frame` for
-the contract entries. The script divides them by the Cairo steps.
+Valgrind counts the instructions inside `cvm_run`, or inside `cvm_frame` of
+`bench/contracts/frame.c` for the contract entries. The script divides them by the Cairo steps.

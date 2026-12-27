@@ -7,7 +7,8 @@
  *
  * LP64, 32-bit int and enums, native byte order. Felt limbs run least to most
  * significant and every felt is canonical. Counts are elements, never bytes.
- * Set every struct to zero before filling it: zero is the default or "none". */
+ * Set every struct to zero before filling it. What you then forget is refused
+ * or named, or its comment says what zero means: docs/host.md has the table. */
 #include "builtin.h"
 #include "hints.h"
 
@@ -39,12 +40,24 @@ CvmWord cvm_abi_version(void);
  * Another major version, or a newer minor one, gives CVM_EXTENSION. */
 CvmError cvm_engine_create(CvmWord version, CvmWord flags, CvmEngine **out);
 void cvm_engine_destroy(CvmEngine *engine);
+/* What cvm_class_compile did not accept. The texts are constants. */
+typedef struct {
+    const char *what;           /* "code", "entry" or "hint", else NULL */
+    size_t index;               /* of the word, entry or hint */
+    CvmWord pc;                 /* its place in the code */
+    const char *name;           /* of a hint as in the CASM file, or NULL */
+    const char *reason;
+} CvmClassError;
+
 /* Copy and compile unmodified CASM words, hints in order of pc and distinct
  * (kind, selector) entries. An error means that this library cannot run the
- * class. It does not check the class hash. */
+ * class, and wrong says why. wrong may be NULL. A class with a hint that the
+ * library does not run fails here and never in a transaction. This does not
+ * check the class hash. hints.h has the table to translate hints with. */
 CvmError cvm_class_compile(const CvmEngine *engine, const Felt *code, size_t words,
                            const CvmHint *hints, size_t hint_count,
-                           const CvmEntry *entries, size_t count, CvmClass **out);
+                           const CvmEntry *entries, size_t count,
+                           CvmClass **out, CvmClassError *wrong);
 void cvm_class_destroy(CvmClass *image);
 /* An engine and its classes never change, so threads may share them. Destroy
  * workers and classes before their engine. Every destroy accepts NULL. Every
@@ -66,46 +79,64 @@ typedef enum {
     CVM_SYS_COUNT               /* grows with minor versions: for loops only */
 } CvmSys;
 
+/* Two prices that are no number. A plain zero is refused, because it looks like
+ * a price that was forgotten. */
+#define CVM_NO_PRICE (~0UL)     /* this protocol version has no such syscall or
+                                 *   builtin: CVM_UNSUPPORTED if one is wanted */
+#define CVM_FREE (~0UL-1)       /* a builtin or an item that costs nothing */
+
 /* Full gas price of a syscall: base + item * items. Four syscalls have items:
  * the arguments of Deploy and MetaTxV0, the payload of SendMessageToL1 and the
- * rounds of Keccak. A base of zero means that the protocol version does not
- * have the syscall. */
+ * rounds of Keccak. item is zero for all others, and only for them. */
 typedef struct { CvmWord base, item; } CvmPrice;
 
-#define CVM_NO_DIRECT_EXECUTE 1UL     /* CallContract may not call __execute__ */
-#define CVM_NO_VALIDATE_DEPLOY 2UL    /* no Deploy while validating */
-#define CVM_L1_ADDRESS_ANY_FELT 4UL   /* message target is not an L1 address */
+/* The prices that compiled code reads itself, in the order that it expects. */
+typedef struct {
+    CvmWord pedersen, bitwise, ec_op, poseidon, add_mod, mul_mod, blake;
+} CvmBuiltinPrices;
 
-/* One constant table per protocol version. examples/starknet_0_14_4.h is one. */
+enum { CVM_ALLOWED = 1, CVM_FORBIDDEN = 2 };
+
+/* One constant table per protocol version. examples/starknet_0_14_4.h is one.
+ * No field may be zero, so a forgotten one is always refused. A price is at most
+ * 2^32-1. */
 typedef struct {
     const CvmPrice *syscalls;   /* indexed by CvmSys */
-    size_t syscall_count;
+    size_t syscall_count;       /* CVM_SYS_COUNT */
     CvmWord syscall_prepaid;    /* part of base already paid by compiled code */
     CvmWord entry;              /* charged when an entry point starts */
     CvmWord steps_call_gas;     /* gas counter a steps-metered call starts with */
-    const CvmWord *builtins;    /* pedersen, bitwise, ec_op, poseidon, add_mod, */
-    size_t builtin_count;       /*   mul_mod, blake: prices that programs read */
+    CvmBuiltinPrices builtins;
     CvmWord max_depth;          /* the outermost call has depth 1, up to 256 */
     CvmWord max_event_keys, max_event_data, max_events;
     CvmWord block_hash_lag;     /* newest readable block is current - lag */
     CvmWord validate_block_unit;    /* while validating, contracts see the */
-    CvmWord validate_time_unit;     /*   block rounded down to these */
-    CvmWord flags;
+    CvmWord validate_time_unit;     /*   block rounded down to these, 1: as is */
+    /* CVM_ALLOWED or CVM_FORBIDDEN: */
+    CvmWord call_execute;       /* CallContract of __execute__ */
+    CvmWord validate_deploy;    /* Deploy while validating */
+    CvmWord any_l1_address;     /* a message to a felt that is no L1 address */
 } CvmRules;
 
 /* ---- Block and transaction, as contracts see them ---------------------- */
 
+/* Zero is a possible value of each field: check that you have set them all.
+ * Only a contract that asks for a block hash cannot be run with number zero. */
 typedef struct { CvmWord number, timestamp; Felt sequencer; } CvmBlockInfo;
 typedef struct { Felt resource, max_amount, max_price; } CvmBound;
 
-/* A NULL array is shown to the contract as two zeros, as for a transaction
- * version without that field. A non-NULL one with count 0 is an empty span. */
+/* bounds divides old from new. A version 3 transaction has them, and max_fee
+ * is zero. An older one has bounds NULL and nothing after nonce: a contract
+ * sees zeros there. Anything else is refused, as are an unknown version and a
+ * chain_id of zero. Zero is a possible value of account, hash, nonce, max_fee,
+ * tip and the modes, so nobody can tell that you forgot one of those. */
 typedef struct {
-    Felt version, account, max_fee;
+    Felt version;               /* 0 to 3, plus 2^128 for a simulation */
+    Felt account, max_fee;
     const Felt *signature;
     size_t signature_count;
     Felt hash, chain_id, nonce;
-    const CvmBound *bounds;
+    const CvmBound *bounds;     /* at least L1 and L2 gas, in Starknet's order */
     size_t bound_count;
     Felt tip;
     const Felt *paymaster;
@@ -121,19 +152,25 @@ typedef struct {
 
 /* What a callback returns. Any other value counts as CVM_HOST_FAIL. */
 enum {
-    CVM_HOST_OK,                /* *out is the answer */
+    CVM_HOST_OK,                /* the answer is written. If not: HOST_FAIL */
     CVM_HOST_NONE,              /* no such class, or no such curve point */
     CVM_HOST_CANNOT,            /* stop: run this call on your other VM */
     CVM_HOST_FAIL               /* stop: I could not read my own state */
 };
 
-enum { CVM_BY_GAS, CVM_BY_STEPS };
+enum { CVM_BY_GAS = 1, CVM_BY_STEPS = 2 };
+
+/* What Starknet shows a few old account classes instead, if the transaction
+ * has version 3. Every other class sees it as it is. The constants of a protocol
+ * version list the classes, and the highest tip with which version 1 is shown. */
+#define CVM_SHOW_VERSION_1 1UL  /* version 1. The rest stays, also the bounds */
+#define CVM_SHOW_TWO_BOUNDS 2UL /* the first two bounds, without L1 data gas */
 
 /* How to run a class. */
 typedef struct {
     const CvmClass *image;      /* of the same engine */
     CvmWord metering;           /* CVM_BY_GAS or CVM_BY_STEPS */
-    const CvmTxInfo *tx;        /* NULL, or what only this class is shown */
+    CvmWord shown;              /* CVM_SHOW_ flags. 0: like most classes */
 } CvmCode;
 
 typedef struct {
@@ -187,20 +224,20 @@ typedef struct {
  * with CVM_UNSUPPORTED (witness may always be NULL). */
 typedef struct {
     void *context;              /* passed to every callback, never read */
-    /* Value of a storage slot, zero if it was never written. */
+    /* Value of a storage slot. Write zero if it was never written. */
     int (*storage)(void *context, const Felt *contract, const Felt *key,
                    Felt *value);
-    /* Class of a contract, zero if nothing is deployed there. */
+    /* Class of a contract. Write zero if nothing is deployed there. */
     int (*class_hash)(void *context, const Felt *contract, Felt *class_hash);
-    /* Compiled class, or NONE if it was never declared. The image and tx
-     * must stay valid until cvm_worker_call returns. */
+    /* Compiled class, or NONE if it was never declared. The image must stay
+     * valid until cvm_worker_call returns. */
     int (*class_code)(void *context, const Felt *class_hash, CvmCode *code);
     /* Hash of an old block. The lag was checked. */
     int (*block_hash)(void *context, CvmWord number, Felt *hash);
     /* Address of a new contract: cvm_deploy_address, or your own rule. */
     int (*deploy_address)(void *context, const CvmDeploy *deploy, Felt *contract);
-    /* The version 0 transaction that MetaTxV0 pretends to be: at least its
-     * hash. The rest of *info is already filled in. */
+    /* The version 0 transaction that MetaTxV0 pretends to be. Write its hash.
+     * The rest of *info is already filled in. */
     int (*meta_tx)(void *context, const CvmMetaTx *meta, CvmTxInfo *info);
     /* Curve arithmetic. NONE if NEW or FROM_X names no point. */
     int (*secp)(void *context, const CvmSecp *secp, CvmSecpPoint *out);
@@ -213,24 +250,30 @@ int cvm_deploy_address(void *context, const CvmDeploy *deploy, Felt *contract);
 
 /* ---- Request ----------------------------------------------------------- */
 
-#define CVM_VALIDATE 1UL        /* apply the rules for account validation */
-#define CVM_COUNT_HOLES 2UL     /* memory holes of gas-metered calls too */
+enum { CVM_EXECUTE = 1, CVM_VALIDATE = 2 };
 
-/* Borrowed until cvm_worker_call returns. A leaf call needs rules,
- * code.image, kind, selector, args, count and gas. */
+#define CVM_COUNT_HOLES 1UL     /* memory holes of gas-metered calls too */
+
+/* Borrowed until cvm_worker_call returns. A leaf call needs rules, code.image,
+ * code.metering, mode, kind, selector, contract, args, count and gas. */
 typedef struct {
     const CvmRules *rules;
     const CvmCallbacks *host;   /* NULL if no question will come up */
     CvmCode code;               /* class to run */
-    Felt class_hash;            /* its hash, for the receipt */
+    Felt class_hash;            /* its hash, for the receipt only */
+    CvmWord mode;               /* CVM_EXECUTE, or CVM_VALIDATE for an account */
     CvmWord kind;               /* CVM_EXTERNAL and so on */
-    Felt selector, caller, contract;
+    Felt selector;              /* zero: no verdict. A constructor needs none */
+    Felt caller;                /* zero is a caller like others */
+    Felt contract;              /* its address, never zero */
     const Felt *args;
     size_t count;
-    CvmWord gas;                /* before the entry charge */
-    CvmWord steps;              /* for all steps-metered calls together */
-    const CvmBlockInfo *block;  /* the real one, also to validate. NULL: zeros */
-    const CvmTxInfo *tx;        /* NULL: zeros */
+    CvmWord gas;                /* before the entry charge. Zero: no verdict */
+    CvmWord steps;              /* for all steps-metered calls together. Zero:
+                                 *   no verdict if one of them runs */
+    const CvmBlockInfo *block;  /* the real one, also to validate */
+    const CvmTxInfo *tx;        /* NULL in both: a contract that asks for it
+                                 *   ends with CVM_UNSUPPORTED */
     CvmWord flags;
     unsigned char seed[32];     /* random points: nobody may predict it */
 } CvmRequest;
@@ -263,12 +306,19 @@ typedef enum {
     CVM_WHY_LIMIT,              /* a limit in CvmLimits, or out of memory */
     CVM_WHY_NO_CALLBACK,        /* the callback is NULL */
     CVM_WHY_HOST_CANNOT,        /* a callback said CVM_HOST_CANNOT */
-    CVM_WHY_SYSCALL,            /* unknown selector, or no price for it */
+    CVM_WHY_SYSCALL,            /* unknown selector, or CVM_NO_PRICE for it */
     CVM_WHY_HINT,               /* a hint the library cannot serve */
     CVM_WHY_SEED,               /* random point needed, but seed is zero */
     CVM_WHY_RETURN,             /* the program ended in an unknown shape */
+    CVM_WHY_PRICE,              /* the program read a price that is not there */
+    CVM_WHY_NO_BLOCK,           /* a contract asked and request.block is NULL, or
+                                 *   its number is zero and it asked for a hash */
+    CVM_WHY_NO_TX,              /* the same for request.tx */
+    CVM_WHY_NO_GAS,             /* request.gas is zero */
+    CVM_WHY_NO_STEPS,           /* request.steps is zero, but it was needed */
+    CVM_WHY_NO_SELECTOR,        /* request.selector is zero */
     /* CVM_HOST_FAILED */
-    CVM_WHY_HOST_FAIL,          /* a callback failed or gave a bad answer */
+    CVM_WHY_HOST_FAIL,          /* a callback failed, gave a bad answer or none */
     /* CVM_BAD_REQUEST */
     CVM_WHY_REQUEST,            /* missing, malformed or unknown field */
     CVM_WHY_RULES,              /* rules missing or out of range */
@@ -281,9 +331,13 @@ const char *cvm_reason_text(CvmReason reason);
 
 typedef struct { CvmWord count, items; } CvmUsage;
 
+#define CVM_NOT_COUNTED (~0UL)
+
 /* Exact counts. docs/host.md defines each one. */
 typedef struct {
-    CvmWord steps, holes, blakes;
+    CvmWord steps;
+    CvmWord holes;              /* or CVM_NOT_COUNTED, without CVM_COUNT_HOLES */
+    CvmWord blakes;
     const CvmWord *builtins;    /* instances, indexed by CvmBuiltin */
     size_t builtin_count;
     const CvmUsage *syscalls;   /* indexed by CvmSys */
@@ -348,6 +402,8 @@ typedef struct {
 typedef struct {
     CvmReason reason;
     CvmError error;             /* for CVM_WHY_VM, WHY_HINT and WHY_LIMIT */
+    const char *field;          /* what to correct, if one field or callback is
+                                 *   at fault: "rules.max_events", or NULL */
     size_t call;                /* the innermost open call, or CVM_NO_CALL */
     CvmWord depth, pc;
     Felt class_hash, contract;
@@ -388,7 +444,7 @@ typedef struct {
     size_t calls;               /* call records [1024] */
     size_t words;               /* felts kept for the receipt [2^20] */
     size_t accesses;            /* log entries [16384] */
-    size_t events, messages;    /* [1024], [1024] */
+    size_t events, messages;    /* [4096], [1024] */
     size_t points;              /* secp points of the open calls [4096] */
     /* Per call: */
     size_t segments;            /* [128] */

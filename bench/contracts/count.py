@@ -38,11 +38,9 @@ def worker(mode):
     # The probe links to the same loaded library as vm. Do not instrument
     # any of the setup, including building the public Pedersen table.
     probe = ctypes.CDLL(str(ROOT/'build/count.so'))
-    for module, name, wrapper in ((vm, 'execute', probe.measure_run),
-                                  (host, 'run_frame', probe.measure_frame)):
-        f = getattr(module, name)
-        wrapper.argtypes, wrapper.restype = f.argtypes, f.restype
-        setattr(module, name, wrapper)
+    probe.measure_run.argtypes, probe.measure_run.restype = vm.execute.argtypes, vm.execute.restype
+    vm.execute = probe.measure_run
+    host.run_frame = host.frame_types(probe.measure_frame)
     table = new_table() if mode == 'entry' else None
     if mode == 'entry':
         check(table, 'table')

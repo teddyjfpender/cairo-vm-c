@@ -1,0 +1,12 @@
+# The contract of tests/starknet.py. README.md says how its class is made.
+[package]
+name = "given"
+version = "0.1.0"
+edition = "2024_07"
+
+[dependencies]
+starknet = "2.19.0"
+
+[[target.starknet-contract]]
+sierra = true
+casm = true

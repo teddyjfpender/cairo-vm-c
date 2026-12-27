@@ -142,8 +142,24 @@ void cvm_dict_clear(Cvm *v);
 /* What the reservations of dict.h and circuit.h take. */
 size_t cvm_dict_bytes(size_t keys, size_t accesses);
 size_t cvm_circuit_bytes(size_t gates);
-CvmError cvm_dict_execute(Cvm *v, CvmHintKind kind, CvmHost *host,
-                          const CvmValue *args, const CvmAddr *dst);
+/* The dictionary hints. The squash ones share a cursor over the sorted accesses,
+ * which cvm_dict_squash puts on the first. */
+CvmError cvm_dict_new(Cvm *v, CvmHost *host, CvmAddr arena);
+CvmError cvm_dict_index(Cvm *v, CvmAddr end, CvmAddr dst);
+CvmError cvm_dict_read(Cvm *v, CvmAddr dict, const Felt *key, CvmAddr dst);
+CvmError cvm_dict_write(Cvm *v, CvmAddr entry, const Felt *key, const CvmValue *value);
+CvmError cvm_dict_update(Cvm *v, CvmAddr end, const CvmValue *value);
+CvmError cvm_dict_squash(Cvm *v, CvmAddr base, const Felt *count, const CvmAddr dst[2]);
+CvmError cvm_squash_access(Cvm *v, CvmAddr dst);
+CvmError cvm_squash_more(Cvm *v, CvmAddr dst, int more);
+CvmError cvm_squash_delta(Cvm *v, CvmAddr dst);
+CvmError cvm_squash_next(Cvm *v, CvmAddr dst);
+/* cvm_hint for a row that cvm_hints has checked. */
+CvmError cvm_hint_run(Cvm *v, const CvmHint *h, CvmHost *host);
+const char *cvm_hint_name(CvmHintKind kind);
+/* NULL if code of this many words can have the hints, else what is wrong with
+ * the first bad one. */
+const char *cvm_hints_refused(const CvmHint *hints, size_t n, size_t words, size_t *index);
 CvmError cvm_hint_commit(Cvm *v, const CvmAddr *at, const CvmValue *out, int n);
 int cvm_hash_pair(const Cvm *v, Felt *out, const Felt in[2]);
 CvmError cvm_validate_value(CvmBuiltin kind, const CvmValue *x);

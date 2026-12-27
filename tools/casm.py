@@ -1,7 +1,9 @@
 """Decode CASM JSON into typed C operands once. No execution of source text."""
 import ctypes as c
+import re
+from typing import NamedTuple
 
-from vm import Addr, Felt, P, Ptr, Regs, Word, bind, natural
+from vm import MAX_WORD, Addr, Felt, P, Ptr, Regs, Word, bind
 
 
 class Ref(c.Structure):
@@ -14,6 +16,11 @@ class Expr(c.Structure):
 
 class Hint(c.Structure):
     _fields_ = [('pc', Word), ('kind', c.c_int), ('args', Expr * 6), ('out', Ref * 6)]
+
+
+class Info(c.Structure):
+    _fields_ = [('name', c.c_char_p), ('inputs', c.c_char_p), ('outputs', c.c_char_p),
+                ('kind', c.c_int), ('refused', c.c_char_p)]
 
 
 class Host(c.Structure):
@@ -29,42 +36,34 @@ points = bind('hint_points', c.c_int, Ptr, c.POINTER(Felt), Word)
 run = bind('run_hinted', c.c_int, Ptr, Ptr, c.POINTER(Host), Word, c.POINTER(Addr),
            c.POINTER(Regs), c.POINTER(Word), c.c_int)
 
-KINDS = {
-    'AllocSegment': (0, '', 'dst'),
-    'TestLessThan': (1, 'lhs rhs', 'dst'),
-    'TestLessThanOrEqual': (2, 'lhs rhs', 'dst'),
-    'LinearSplit': (3, 'value scalar max_x', 'x y'),
-    'DivMod': (4, 'lhs rhs', 'quotient remainder'),
-    'WideMul128': (5, 'lhs rhs', 'low high'),
-    'Uint256DivMod': (6, 'dividend0 dividend1 divisor0 divisor1',
-                      'quotient0 quotient1 remainder0 remainder1'),
-    'Uint512DivModByUint256': (7, 'dividend0 dividend1 dividend2 dividend3 divisor0 divisor1',
-                              'quotient0 quotient1 quotient2 quotient3 remainder0 remainder1'),
-    'SystemCall': (8, 'system', ''),
-    # Tag 9 marks a deferred unknown hint.
-    'SquareRoot': (10, 'value', 'dst'),
-    'Uint256SquareRoot': (11, 'value_low value_high',
-                          'sqrt0 sqrt1 remainder_low remainder_high sqrt_mul_2_minus_remainder_ge_u128'),
-    'TestLessThanOrEqualAddress': (12, 'lhs rhs', 'dst'),
-    'FieldSqrt': (13, 'val', 'sqrt'),
-    'AssertLeFindSmallArcs': (14, 'range_check_ptr a b', ''),
-    'AssertLeIsFirstArcExcluded': (15, '', 'skip_exclude_a_flag'),
-    'AssertLeIsSecondArcExcluded': (16, '', 'skip_exclude_b_minus_a'),
-    'AllocConstantSize': (17, 'size', 'dst'),
-    'AllocFelt252Dict': (18, 'segment_arena_ptr', ''),
-    'Felt252DictEntryInit': (19, 'dict_ptr key', ''),
-    'Felt252DictEntryUpdate': (20, 'dict_ptr value', ''),
-    'GetSegmentArenaIndex': (21, 'dict_end_ptr', 'dict_index'),
-    'InitSquashData': (22, 'dict_accesses ptr_diff n_accesses', 'big_keys first_key'),
-    'GetCurrentAccessIndex': (23, 'range_check_ptr', ''),
-    'ShouldSkipSquashLoop': (24, '', 'should_skip_loop'),
-    'GetCurrentAccessDelta': (25, '', 'index_delta_minus1'),
-    'ShouldContinueSquashLoop': (26, '', 'should_continue'),
-    'GetNextDictKey': (27, '', 'next_key'),
-    'U256InvModN': (28, 'b0 b1 n0 n1', 'g0_or_no_inv g1_option s_or_r0 s_or_r1 t_or_k0 t_or_k1'),
-    'EvalCircuit': (29, 'n_add_mods add_mod_builtin n_mul_mods mul_mod_builtin', ''),
-    'RandomEcPoint': (30, '', 'x y'),
-}
+info = bind('hint_info', c.POINTER(Info), Word)
+refused = bind('hint_refused', c.c_char_p, c.POINTER(Hint))
+hint_name = bind('hint_name', c.c_char_p, c.c_int)
+rows_refused = bind('hints_refused', c.c_char_p, c.POINTER(Hint), Word, Word, c.POINTER(Word))
+
+
+class Row(NamedTuple):
+    """One row of include/hint.def, as the library has it."""
+    kind: int
+    inputs: list
+    outputs: list
+    refused: str
+
+
+def read_table():
+    table = {}
+    i = 0
+    while row := info(i):
+        row = row.contents
+        table.setdefault(row.name.decode(), []).append(Row(
+            row.kind, row.inputs.decode().split(), row.outputs.decode().split(),
+            row.refused.decode() if row.refused else ''))
+        i += 1
+    return table
+
+
+HINTS = read_table()
+UNKNOWN = refused(Hint(kind=9)).decode()        # CVM_NO_HINT
 
 
 def offset(n):
@@ -80,8 +79,10 @@ def ref(r):
 
 
 def imm(x):
-    n = int(x, 16)
-    return Felt.parse(str(n + P if n < 0 else n))
+    # int() alone would take more than a compiler writes, such as '+0x_1'.
+    if not re.fullmatch('-?0x[0-9a-fA-F]+', x):
+        raise ValueError('invalid immediate')
+    return Felt.parse(str(int(x, 16) % P))      # of any size and sign
 
 
 def expression(expr):
@@ -103,25 +104,68 @@ def expression(expr):
     raise ValueError('unknown expression')
 
 
-def translate(pc, item, defer_unknown=False):
-    (name, args), = item.items()
-    if defer_unknown and name not in KINDS:
-        # Preserve the PC. Reaching this hint will reject execution in C.
-        return Hint(natural(pc), 9)
-    tag, inputs, outputs = KINDS[name]
-    if set(args) != set(inputs.split() + outputs.split()):
-        raise ValueError('bad arguments for ' + name)
-    row = Hint(natural(pc), tag)
-    for i, key in enumerate(inputs.split()):
-        row.args[i] = expression(args[key])
-    for i, key in enumerate(outputs.split()):
-        row.out[i] = ref(args[key])
-    return row
+class HintError(ValueError):
+    """A hint that no class can have. The text names it, its place and why."""
+
+    def __init__(self, name, pc, why):
+        super().__init__(f'hint {name} at {pc}: {why}')
 
 
-def compile_hints(program, table, defer_unknown=False):
-    rows = [translate(pc, item, defer_unknown) for pc, items in table for item in items]
-    result = hints(program, (Hint * len(rows))(*rows), len(rows))
+def translate(pc, item):
+    """One hint of a CASM file. One without arguments is a plain string."""
+    name, args = '(none)', None
+    if isinstance(item, str):
+        name, args = item, {}
+    elif isinstance(item, dict) and len(item) == 1:
+        (name, args), = item.items()
+    if not isinstance(args, dict):
+        raise HintError(name, pc, 'neither a name nor a name with arguments')
+    if name not in HINTS:
+        raise HintError(name, pc, UNKNOWN)
+    for row in HINTS[name]:
+        if row.refused:
+            raise HintError(name, pc, row.refused)
+        names = row.inputs + row.outputs
+        if set(args) == set(names):
+            break
+    else:
+        raise HintError(name, pc, f'its arguments must be {", ".join(names)}' if names
+                        else 'it has no arguments')
+    out = Hint(pc, row.kind)
+    try:
+        for i, key in enumerate(row.inputs):
+            out.args[i] = expression(args[key])
+        for i, key in enumerate(row.outputs):
+            out.out[i] = ref(args[key])
+    except (AttributeError, KeyError, TypeError, ValueError) as error:
+        raise HintError(name, pc, f'argument {key} is malformed') from error
+    if why := refused(out):
+        raise HintError(name, pc, why.decode())
+    return out
+
+
+def read_hints(table):
+    """The field `hints` of a CASM file: a list of [pc, [hint, ...]]."""
+    rows, several = [], (list, tuple)
+    for row in table if isinstance(table, several) else [None]:
+        pc = row[0] if isinstance(row, several) and row else None
+        known = type(pc) is int and 0 <= pc <= MAX_WORD
+        if not known or len(row) != 2 or not isinstance(row[1], several):
+            raise HintError('(none)', pc if known else 0,
+                            'the table of hints is no list of [pc, [hint, ...]]')
+        rows += [translate(pc, item) for item in row[1]]
+    return rows
+
+
+def compile_hints(program, table):
+    rows = read_hints(table)
+    rows = (Hint * len(rows))(*rows)
+    result = hints(program, rows, len(rows))
     if not result:
-        raise ValueError('invalid hint index')
+        if not rows:
+            raise MemoryError('there is no memory for the hints')
+        # If they are in order, the last one is what lies outside the program.
+        i = Word()
+        why = rows_refused(rows, len(rows), MAX_WORD, i) or b'it lies outside the code'
+        raise HintError(hint_name(rows[i.value].kind).decode(), rows[i.value].pc, why.decode())
     return result

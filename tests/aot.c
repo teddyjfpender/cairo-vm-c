@@ -39,7 +39,7 @@ static void straight_line(void)
         assert(cvm_regs(v).pc.off == stop.off);
         if (i == 4) continue;
         row.pc = stop.off;
-        row.kind = CVM_UNKNOWN;
+        row.kind = CVM_DICT_NEXT;  /* fails: there is no dictionary */
         h = cvm_hints(p,&row,1);
         cvm_reset(v);
         cvm_start(v,r);
@@ -101,7 +101,7 @@ int main(void)
     assert(!cvm_write(v,a,x) && !cvm_attach(v,&cvm_pair_module));
     cvm_start(v,regs);
     row.pc = 2;
-    row.kind = CVM_UNKNOWN;
+    row.kind = CVM_DICT_NEXT;  /* fails: there is no dictionary */
     h = cvm_hints(p,&row,1);
     assert(h);
     assert(cvm_run_hinted(v,h,&host,2,NULL,NULL,&n,1) == CVM_HINT);

@@ -79,9 +79,9 @@ static int has_arena(const Program *p)
 
 size_t program_next_segment(const Program *p) { return p->entry.count+7+has_arena(p); }
 
-size_t program_seeds(const Program *p, CvmSeed *out, CvmRegs *start, CvmAddr *end)
+size_t program_seeds(const Program *p, Seed *out, CvmRegs *start, CvmAddr *end)
 {
-    CvmSeed *s;
+    Seed *s;
     size_t i, n, arena;
     s = out;
     n = p->entry.count;
@@ -110,7 +110,7 @@ size_t program_seeds(const Program *p, CvmSeed *out, CvmRegs *start, CvmAddr *en
 
 void program_start(const Program *p, Cvm *v)
 {
-    static CvmSeed seeds[SEEDS];
+    static Seed seeds[SEEDS];
     CvmRegs start;
     CvmAddr end;
     size_t i, n;
@@ -481,7 +481,8 @@ static void plain_hint(Build *b)
     for (j = 0; j < row[k].in; ++j) h.args[j] = operand(b,row[k].bits ? row[k].bits : 256);
     if (row[k].divisor && byte(b->in) < 250) {
         h.args[row[k].divisor].kind = CVM_IMM;
-        h.args[row[k].divisor].imm = narrow(value(b->in),row[k].bits ? row[k].bits : 256);
+        /* 251 bits, because P-1 made odd is P, which is no felt. */
+        h.args[row[k].divisor].imm = narrow(value(b->in),row[k].bits ? row[k].bits : 251);
         h.args[row[k].divisor].imm.limb[0] |= 1;
     }
     if ((h.kind == CVM_LE || h.kind == CVM_LE_ADDR) && byte(b->in) & 1) {
@@ -572,6 +573,15 @@ static void squash(Build *b, size_t ptr, size_t off, size_t n)
     }
 }
 
+/* A cell with the start of dictionary i. Its next access is at *next. */
+static size_t dictionary_at(Build *b, size_t arena, size_t i, size_t *next)
+{
+    through(b,NONE,arena,-3);
+    through(b,NONE,ap(b)-1,(long)(3*i));
+    *next = (cvm_size(b->v,(long)b->dict[i])+2)/3*3;
+    return ap(b)-1;
+}
+
 static void dictionary(Build *b)
 {
     CvmHint h;
@@ -598,13 +608,8 @@ static void dictionary(Build *b)
         through(b,push(b,small(0)),arena,(long)used-1);
         return;
     }
-    i = choice % b->dicts;
-    through(b,NONE,arena,-3);
-    through(b,NONE,ap(b)-1,(long)(3*i));
-    dict = ap(b)-1;
+    dict = dictionary_at(b,arena,choice % b->dicts,&k);
     if (b->over) return;
-    used = cvm_size(b->v,(long)b->dict[i]);
-    k = (used+2)/3*3;
     if (choice > 224) {
         h.kind = CVM_DICT_INDEX;
         h.args[0] = buffer(b,dict,k);
@@ -630,6 +635,69 @@ static void dictionary(Build *b)
     x = cell(b,i);
     if (x.kind == CVM_FELT) h.args[1].a = ref(i);
     hint(b,&h);
+}
+
+/* The hints of the compilers before Cairo 1.0.0-rc0, and DebugPrint. The
+ * accesses may mix with those of dictionary(). */
+static void old(Build *b)
+{
+    static const CvmHintKind checks[] = {
+        CVM_OLD_NO_INDICES, CVM_OLD_ALL_ACCESSES, CVM_OLD_ALL_KEYS, CVM_OLD_THIRD_ARC,
+        CVM_OLD_LT_INPUT
+    };
+    CvmHint h;
+    CvmExpr swap;
+    size_t arena, dict, key, x, k;
+    unsigned n;
+    memset(&h,0,sizeof h);
+    n = byte(b->in);
+    if (n < 48) {
+        /* The end first, or one cell too many, is an error. */
+        k = below(b->in,(unsigned)b->p->cells+1);
+        h.kind = CVM_PRINT;
+        h.args[0] = buffer(b,b->n+2,k);
+        h.args[1] = buffer(b,b->n+3,n == 47);
+        if (n == 46) {
+            swap = h.args[0];
+            h.args[0] = h.args[1];
+            h.args[1] = swap;
+        }
+        hint(b,&h);
+        return;
+    }
+    arena = builtin(b,CVM_ARENA);
+    if (n < 96 || arena == NONE) {
+        h.kind = checks[n%5];
+        h.args[0] = operand(b,256);
+        h.args[1] = operand(b,256);
+        hint(b,&h);
+        return;
+    }
+    if (!b->dicts) { dictionary(b); return; }
+    dict = dictionary_at(b,arena,n%b->dicts,&k);
+    if (b->over) return;
+    if (n & 16 && k) {
+        through(b,NONE,dict,(long)(3*(n%(k/3))));
+        key = ap(b)-1;
+    } else key = want(b,n & 8 ? 8 : 256);
+    h.args[0] = buffer(b,dict,k);
+    h.args[1].kind = CVM_DEREF;
+    h.args[1].a = ref(key);
+    if (n & 32) {
+        h.kind = CVM_DICT_READ;
+        results(b,&h,1);
+        x = ap(b)-1;
+        through(b,x,dict,(long)k+1);
+    } else {
+        x = n & 4 ? pick(b,0) : NONE;
+        if (x == NONE) x = want(b,256);
+        h.kind = CVM_DICT_WRITE;
+        h.args[2].kind = CVM_DEREF;
+        h.args[2].a = ref(x);
+        hint(b,&h);
+    }
+    through(b,key,dict,(long)k);
+    through(b,x,dict,(long)k+2);
 }
 
 /* Values, one modulus and a table of gates for the modulo builtins. */
@@ -748,12 +816,33 @@ static CvmError answer(void *context, Cvm *v, CvmAddr a)
     return e;
 }
 
+/* Without a host each system call gives its number back. */
+CvmError program_echo(void *context, Cvm *v, CvmAddr a)
+{
+    CvmValue x;
+    (void)context;
+    x = cvm_read(v,a);
+    if (x.kind != CVM_FELT) return CVM_HINT;
+    ++a.off;
+    return cvm_write(v,a,x);
+}
+
 static void syscall(Build *b)
 {
     CvmHint h;
     size_t cells[6], k;
     unsigned op, i, n;
-    if (!b->syscalls) return;
+    if (!b->syscalls) {
+        k = cvm_size(b->v,(long)b->n+3);
+        n = byte(b->in);
+        if (n < 250) through(b,want(b,256),b->n+1,(long)k); /* else no number */
+        memset(&h,0,sizeof h);
+        h.kind = CVM_SYSCALL;
+        h.args[0] = buffer(b,b->n+1,k);
+        hint(b,&h);
+        if (n & 1) through(b,NONE,b->n+1,(long)k+1);
+        return;
+    }
     op = below(b->in,8);
     if (op > 4) op = op == 7 ? 3 : op-4;
     n = op == 0 ? 2 : op == 1 ? 4 : op == 2 ? 5 : 6;
@@ -988,7 +1077,8 @@ static void choose(Build *b)
     case 19: call(b); break;
     case 20: if (cvm_regs(b->v).fp != b->n+6) emit(b,RET|OP0_FP|DST_FP|FP|JUMP,-2,-1,-1,NULL,0); break;
     case 21: case 22: loop(b); break;
-    case 23: case 24: plain_hint(b); break;
+    case 23: plain_hint(b); break;
+    case 24: old(b); break;
     case 25: instance(b); break;
     case 26:
         n = byte(b->in);
@@ -1095,15 +1185,23 @@ static unsigned long built, steps, ten, ended[CVM_IDENTITY+1], hinted[CVM_HINT_C
 
 static void report(void)
 {
+    const CvmHintInfo *row;
+    size_t n = 0;
     int i;
     printf("programs %lu, steps %lu, %.1f each, ten or more %.1f%%\n",built,steps,
            (double)steps/(double)built,100.0*(double)ten/(double)built);
     for (i = 0; i <= CVM_IDENTITY; ++i)
         if (ended[i]) printf("  ended by %s: %.1f%%\n",i ? cvm_error((CvmError)i) : "nothing",
                              100.0*(double)ended[i]/(double)built);
-    printf("  hints by kind:");
-    for (i = 0; i < CVM_HINT_COUNT; ++i) printf(" %lu",hinted[i]);
-    printf("\n");
+    for (i = 0; i < CVM_HINT_COUNT && !hinted[i]; ++i) {}
+    if (i == CVM_HINT_COUNT) return;
+    for (row = cvm_hint_info(0); row && !row->refused; row = cvm_hint_info(++n))
+        printf("hint %s: %lu\n",row->name,hinted[row->kind]);
+}
+
+void program_hints(const CvmHint *hints, size_t n)
+{
+    while (n-- > 0) ++hinted[hints[n].kind];
 }
 
 void program_count(size_t done, CvmError end)
@@ -1164,7 +1262,7 @@ void program_build(Program *p, Input *in, int syscalls)
     b.region = 512;
     b.syscalls = syscalls;
     b.host.next_segment = program_next_segment(p);
-    b.host.syscall = answer;
+    b.host.syscall = syscalls ? answer : program_echo;
     b.host.context = &b;
     p->words = 2;
     image = cvm_program(p->code,1);
@@ -1185,6 +1283,5 @@ void program_build(Program *p, Input *in, int syscalls)
         for (j = i; j && p->hints[j-1].pc > h.pc; --j) p->hints[j] = p->hints[j-1];
         p->hints[j] = h;
     }
-    for (i = 0; i < p->hint_count; ++i) ++hinted[p->hints[i].kind];
     program_count(p->steps,p->end);
 }
