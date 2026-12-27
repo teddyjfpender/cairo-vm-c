@@ -51,6 +51,10 @@ BfExecutor *bf_create(unsigned long abi, const CvmEngine *engine, BfState *state
 {
     BfExecutor *e;
     if (!engine || !state || !resolve || !b || !l || abi != BF_ABI_VERSION ||
+        l->calls > (size_t)-1/sizeof *e->calls ||
+        l->messages > (size_t)-1/sizeof *e->messages ||
+        l->words > (size_t)-1/sizeof *e->visited ||
+        l->words > (size_t)-1/sizeof *e->arena ||
         !l->calls || !l->workers || !l->words || !l->depth || l->depth > 50 ||
         l->vm.steps > 10000000 || l->vm.writes || l->vm.events ||
         l->events > 3000 || !felt_valid(&b->chain_id) || b->sequencer.limb[3] >> 59 ||
@@ -65,11 +69,14 @@ BfExecutor *bf_create(unsigned long abi, const CvmEngine *engine, BfState *state
     e->resolve = resolve;
     e->ctx = ctx;
     e->pool = calloc(l->workers,sizeof *e->pool);
-    e->calls = calloc(l->calls,sizeof *e->calls);
-    e->events = calloc(l->events,sizeof *e->events);
-    e->messages = calloc(l->messages,sizeof *e->messages);
-    e->arena = calloc(l->words,sizeof *e->arena);
-    e->visited = calloc(l->words,sizeof *e->visited);
+    /* These append-only arrays are fully assigned before their counts
+     * become observable. Avoid clearing the maximum block reservation on
+     * each construction, especially when libc reuses a freed large arena. */
+    e->calls = malloc(l->calls*sizeof *e->calls);
+    e->events = malloc(l->events*sizeof *e->events);
+    e->messages = malloc(l->messages*sizeof *e->messages);
+    e->arena = malloc(l->words*sizeof *e->arena);
+    e->visited = malloc(l->words*sizeof *e->visited);
     if (!e->pool || !e->calls || (l->events && !e->events) || !e->arena ||
         (l->messages && !e->messages) || !e->visited ||
         !bf_selector(&e->validate,"__validate__") ||

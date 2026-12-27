@@ -205,7 +205,7 @@ static CvmError reserve(CvmWorker *w)
     if (l->dict_keys || l->dict_accesses)
         TRY(cvm_dict_reserve(w->vm,l->dict_keys,l->dict_accesses));
     if (l->gates) TRY(cvm_circuit_reserve(w->vm,l->gates));
-    w->seeds = calloc(l->calldata+n+14,sizeof *w->seeds);
+    w->seeds = malloc((l->calldata+n+14)*sizeof *w->seeds);
     if (!w->seeds) return CVM_LIMIT;
     if (l->writes && !(w->writes = calloc(l->writes,sizeof *w->writes))) return CVM_LIMIT;
     if (l->events && !(w->events = calloc(l->events,sizeof *w->events))) return CVM_LIMIT;
@@ -256,6 +256,7 @@ static void seed(CvmSeed *s, size_t seg, size_t off, long target, CvmWord value)
     if (target < 0) {
         s->value.kind = CVM_FELT;
         s->value.as.f.limb[0] = value;
+        s->value.as.f.limb[1] = s->value.as.f.limb[2] = s->value.as.f.limb[3] = 0;
     } else {
         s->value.kind = CVM_PTR;
         s->value.as.p.seg = target;
