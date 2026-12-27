@@ -1,6 +1,7 @@
 """Offline controls for the independent Cairo 0 proxy replay."""
 from copy import deepcopy
 from pathlib import Path
+import sys
 import unittest
 from unittest.mock import Mock, patch
 
@@ -76,5 +77,52 @@ class Mixed(unittest.TestCase):
         self.assertIn(mixed.SLOT, [key for keys in spec["reads"].values() for key in keys])
 
 
+def check_images(directory):
+    """Exercise the real class hash independently of the whole-file digest."""
+    from types import SimpleNamespace
+    import window
+
+    table = window.native.new_table()
+    window.check(table, "Pedersen table")
+    context = SimpleNamespace(table=table)
+
+    def compute(*args):
+        return window.window_roots.Roots.compute(context, *args)
+
+    try:
+        for h in mixed.LEGACY:
+            image = mixed.continuation.load(directory / f"{h}.decoded.json")
+            window.check(mixed.legacy_hash.class_hash(image, compute) == h, "original class")
+            for field in ("hint", "abi", "word", "builtins", "selector", "offset", "version"):
+                changed = deepcopy(image)
+                program = changed["program"]
+                if field == "hint":
+                    program["hints"]["0"][0]["code"] += " "
+                elif field == "abi":
+                    changed["abi"][0]["name"] += "0"
+                elif field == "word":
+                    program["data"][1] = hex(int(program["data"][1], 16) ^ 1)
+                elif field == "builtins":
+                    program["builtins"].reverse()
+                elif field == "version":
+                    program["compiler_version"] = "0.10.2"
+                else:
+                    entry = changed["entry_points_by_type"]["EXTERNAL"][0]
+                    entry[field] = hex(int(entry[field], 16) ^ 1)
+                try:
+                    actual = mixed.legacy_hash.class_hash(changed, compute)
+                except ValueError:
+                    if field != "version":
+                        raise
+                else:
+                    window.check(field != "version" and actual != h, ("missed change", field))
+            print(f"{h} passed seven class identity controls")
+    finally:
+        window.native.free_table(table)
+
+
 if __name__ == "__main__":
-    unittest.main()
+    if len(sys.argv) == 3 and sys.argv[1] == "--images":
+        check_images(Path(sys.argv[2]))
+    else:
+        unittest.main()

@@ -19,6 +19,7 @@ python3 -B blockifier/oracle/mixed.py replay "$mixed" "$ORACLE" "$bin/fees" "$bi
 python3 -B blockifier/oracle/mixed.py replay "$mixed" "$ORACLE" "$bin/fees" "$bin/window_rust" \
     --workers 4
 python3 -B blockifier/oracle/test_mixed.py
+python3 -B blockifier/oracle/test_mixed.py --images "$mixed"
 ```
 
 The second Invoke V3 sender is a Cairo 0.10.1 proxy. Its account leaf
@@ -40,3 +41,8 @@ On 27 December 2026, both the serial and four-worker comparisons with VM
 `5b2aa72` matched both successful transactions, 14 events, the state
 changes, all four commitments and the block hash. The state root was
 `0x75a8c7b37e30e1b307e5e978ea833ad2cc07a9da39569ca556f8822ce49b6c1`.
+
+The optional image test recomputes each original class hash and changes a
+hint, ABI name, program word, builtin order, entry selector and entry offset
+independently. Each change must alter the hash even without the file digest.
+A changed compiler version must fail before hashing.

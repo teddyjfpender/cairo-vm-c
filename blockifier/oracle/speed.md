@@ -104,6 +104,15 @@ the worker calls would yield about 1.15× at fixed worker cost. The next
 profile should split execution and validation inside the VM and its
 callbacks. Further scheduler changes alone cannot close the serial gap.
 
+A separate Linux sampling experiment used twelve fresh serial processes
+on CPU 0 with the same verified inputs. A 1 ms process profiling timer
+recorded instruction pointers only during the C session. Of 896 samples,
+205 fell in the VM row loop (`kept_rows`), 155 in field multiplication
+(`fe_mul`) and 104 in squaring (`fe_sqr`), counting all linked copies
+by their symbol address ranges. Inlining, timer granularity and host
+load make these approximate leads. None of the scored binaries included
+the sampler.
+
 ## Reproduction
 
 The host was a shared Linux x86-64 Xeon Platinum 8573C. Both profiles used
