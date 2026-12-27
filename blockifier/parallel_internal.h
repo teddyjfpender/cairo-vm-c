@@ -21,6 +21,14 @@ int bf_overlay_read(BfState *parent, BfSpace space, const Felt *a,
 int bf_overlay_current(const BfState *parent, const BfState *local);
 int bf_overlay_publish(BfState *parent, const BfState *local);
 
+/* Session slots own only idle, detached storage. Taking transfers it to
+ * the dispatcher until all ordered work, callbacks and joins have ended.
+ * A NULL slot keeps the one-shot create/destroy lifetime. */
+BfState *bf_state_take(BfState **slot, BfRead read, void *ctx);
+void bf_state_release(BfState **slot, BfState *s);
+BfBouncer *bf_bouncer_take(BfBouncer **slot, const BfBouncerConfig *config);
+void bf_bouncer_release(BfBouncer **slot, BfBouncer *b);
+
 /* Shared candidate boundaries. A runner owns the ordered transaction
  * loop. The caller owns the disposable state and bouncer. */
 typedef BfStatus (*BfRun)(void *, const CvmEngine *, const BfHost *,
@@ -30,5 +38,5 @@ BfStatus bf_run_block(const CvmEngine *engine, const BfHost *host,
                       const BfBlock *block, const Felt *old_hash,
                       const BfBouncerConfig *config,
                       const BfInput *inputs, size_t count, BfSummary *out,
-                      BfRun run, void *ctx, BfVisit capture);
+                      BfRun run, BfRunOptions *ctx, BfVisit capture);
 #endif

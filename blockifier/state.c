@@ -17,6 +17,8 @@ typedef struct {
     size_t cell, prev;
 } Undo;
 
+typedef struct { Felt address, key; } AliasItem;
+
 struct BfState {
     BfRead read;
     void *ctx;
@@ -30,6 +32,8 @@ struct BfState {
     size_t depth, mark_capacity;
     size_t *scratch;
     size_t scratch_capacity;
+    AliasItem *items;
+    size_t item_capacity;
 };
 
 static const Felt zero = {{0, 0, 0, 0}};
@@ -166,6 +170,7 @@ void bf_state_destroy(BfState *s)
     free(s->undo);
     free(s->marks);
     free(s->scratch);
+    free(s->items);
     free(s);
 }
 
@@ -478,7 +483,6 @@ int bf_state_preprocess(BfState *s, unsigned long number, const Felt *old_hash)
 /* Aliases are allocated in consensus order, independent of cache insertion
  * order. For each address, process changed slots first, then the address. */
 static const Felt aliases = {{2, 0, 0, 0}};
-typedef struct { Felt address, key; } AliasItem;
 
 static int compare(const Felt *a, const Felt *b)
 {
@@ -518,10 +522,13 @@ int bf_state_allocate_aliases(BfState *s)
     AliasItem *items = NULL;
     Felt next;
     if (!s || s->busy || s->length > (size_t)-1 / sizeof(*items)) return 0;
-    if (s->length) {
-        items = malloc(s->length * sizeof(*items));
+    if (s->length > s->item_capacity) {
+        items = realloc(s->items, s->length * sizeof(*items));
         if (!items) return 0;
+        s->items = items;
+        s->item_capacity = s->length;
     }
+    items = s->items;
     for (i = 0; i < s->length; i++) {
         const Undo *u = &s->undo[i];
         const Cell *c = &s->cells[u->cell];
@@ -531,10 +538,7 @@ int bf_state_allocate_aliases(BfState *s)
         items[n++].key = c->key;
     }
     if (n > 1) qsort(items, n, sizeof(*items), by_address_and_key);
-    if (!bf_state_begin(s)) {
-        free(items);
-        return 0;
-    }
+    if (!bf_state_begin(s)) return 0;
     if (!bf_state_get(s, BF_STORAGE, &aliases, &zero, &next)) goto fail;
     if (equal(&next, &zero)) next.limb[0] = 128;
     if (!patricia(&next) || !at_least(&next, 128)) goto fail;
@@ -544,10 +548,8 @@ int bf_state_allocate_aliases(BfState *s)
             !insert_alias(s, &items[i].address, &next)) goto fail;
     }
     if (!bf_state_set(s, BF_STORAGE, &aliases, &zero, &next)) goto fail;
-    free(items);
     return bf_state_commit(s);
 fail:
-    free(items);
     bf_state_rollback(s);
     return 0;
 }
@@ -607,6 +609,36 @@ void bf_overlay_clear(BfState *s)
         }
     }
     s->used = s->length = s->depth = 0;
+}
+
+BfState *bf_state_take(BfState **slot, BfRead read, void *ctx)
+{
+    BfState *s;
+    if (!slot || !*slot) return bf_state_create(read, ctx);
+    s = *slot;
+    *slot = NULL;
+    s->read = read;
+    s->ctx = ctx;
+    return s;
+}
+
+/* Clearing the index and all live lengths disconnects every old value.
+ * Neither callback survives. Retain at most 8K buckets per table, and
+ * discard outsize journals and sort buffers after pathological blocks.
+ * These bounds affect retention only, never the size of a valid block. */
+void bf_state_release(BfState **slot, BfState *s)
+{
+    if (!s) return;
+    if (!slot || s->capacity > 8192 || s->undo_capacity > 8192 ||
+        s->scratch_capacity > 16384 || s->mark_capacity > 64 ||
+        s->item_capacity > 8192) {
+        bf_state_destroy(s);
+        return;
+    }
+    bf_overlay_clear(s);
+    s->read = NULL;
+    s->ctx = NULL;
+    *slot = s;
 }
 
 /* Never call lookup on a speculative read. It would retain a stale path

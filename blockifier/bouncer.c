@@ -1,5 +1,5 @@
 /* Block-level admission and class hash estimates for Starknet 0.14.4. */
-#include "blockifier.h"
+#include "parallel_internal.h"
 #include <stdlib.h>
 #include <string.h>
 
@@ -186,14 +186,24 @@ static int proving_prices(const BfBouncerConfig *config, BfVmUsage *prices)
 
 BfBouncer *bf_bouncer_create(const BfBouncerConfig *config)
 {
+    return bf_bouncer_take(NULL, config);
+}
+
+BfBouncer *bf_bouncer_take(BfBouncer **slot, const BfBouncerConfig *config)
+{
     BfBouncer *b;
     BfVmUsage prices;
     if (!proving_prices(config, &prices)) return NULL;
-    b = calloc(1, sizeof(*b));
-    if (!b) return NULL;
-    b->marks = bf_state_create(NULL, NULL);
+    if (slot && *slot) {
+        b = *slot;
+        *slot = NULL;
+    } else {
+        b = calloc(1, sizeof(*b));
+        if (!b) return NULL;
+    }
+    if (!b->marks) b->marks = bf_state_create(NULL, NULL);
     if (!b->marks) {
-        free(b);
+        bf_bouncer_destroy(b);
         return NULL;
     }
     b->limit = config->capacity;
@@ -207,6 +217,27 @@ void bf_bouncer_destroy(BfBouncer *b)
     bf_state_destroy(b->marks);
     free(b->pending);
     free(b);
+}
+
+void bf_bouncer_release(BfBouncer **slot, BfBouncer *b)
+{
+    if (!b) return;
+    if (!slot || b->capacity > 1024) {
+        bf_bouncer_destroy(b);
+        return;
+    }
+    /* Marks and migration queue belong to a single candidate even on a
+     * partial failure. Prices and limits are replaced on every checkout. */
+    {
+        BfState *marks = b->marks;
+        b->marks = NULL;
+        bf_state_release(&b->marks, marks);
+    }
+    memset(&b->used, 0, sizeof b->used);
+    memset(&b->snapshot, 0, sizeof b->snapshot);
+    b->length = b->saved = 0;
+    b->outer = b->finalized = 0;
+    *slot = b;
 }
 
 BfBouncerWeights bf_bouncer_weights(const BfBouncer *b)

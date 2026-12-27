@@ -7,6 +7,10 @@
 typedef struct {
     BfExecutor *idle;
     struct BfLane *lane;
+    BfState *overlay;
+    /* The dispatcher alone uses the block and bouncer slots on lane 0. */
+    BfState *block;
+    BfBouncer *bouncer;
 } BfScratch;
 
 BfExecutor *bf_create_cached(unsigned long abi, const CvmEngine *engine, BfState *state,

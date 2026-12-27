@@ -27,9 +27,17 @@ and fixed pure hash caches. Budget memory using the peak worker count.
 The session retains each worker's transaction arrays, selector constants,
 curve workspace and bounded caches for full-input hash evaluations. It clears
 the executor's borrowed pointers, logical lengths, diagnostics and counters
-on release, including after a rejected candidate. A new block always starts
-with a fresh state and bouncer. No parent or
-class lookup is answered from a prior block's state. The VM handles
+on release, including after a rejected candidate. The session also recycles
+the empty tables for the block state, bouncer marks and per-lane overlays.
+Release disconnects every live cell, undo record, alias, migration and
+savepoint. The next block installs its reader and recomputes prices from
+its own configuration. A cached read or class lookup never crosses blocks.
+
+Table retention ends above 8,192 buckets, 8,192 undo entries, 8,192 alias
+items, 16,384 address-set slots or 64 savepoints. The bouncer discards its
+queue above 1,024 reserved migrations. These limits apply at release.
+Larger blocks still run normally and return the excess storage afterward.
+The VM handles
 each new request with the same reset as within a block.
 
 Thread zero runs on the caller. A session starts up to peak width minus

@@ -582,6 +582,51 @@ static void partial_start(World *w)
     puts("Session helpers survived every partial start and joined exactly once");
 }
 #endif
+/* A session may change its parent, resource policy and width after a
+ * failed attempt. Retaining storage must leave all logical state empty. */
+static void warm_tables(void)
+{
+    BfState *idle = NULL, *s, *parent = bf_state_create(NULL,NULL);
+    BfBouncer *saved = NULL, *b;
+    BfBouncerConfig config;
+    Felt a = number(33), key = number(128), v = number(24), out;
+    size_t i, visits = 0;
+    CHECK(parent && bf_state_set(parent,BF_STORAGE,&a,&key,&v));
+    s = bf_state_take(&idle,sample,parent);
+    CHECK(s && !idle && bf_state_begin(s));
+    CHECK(bf_state_get(s,BF_STORAGE,&a,&key,&out) && same(&out,&v));
+    CHECK(bf_state_set(s,BF_STORAGE,&a,&key,&a));
+    CHECK(bf_state_allocate_aliases(s));
+    /* Leave an open savepoint, simulating failure during block setup. */
+    bf_state_release(&idle,s);
+    CHECK(idle == s && !bf_state_depth(idle));
+    CHECK(bf_state_take(&idle,empty,NULL) == s && !idle);
+    CHECK(bf_state_reads(s,tally,&visits) && !visits);
+    CHECK(bf_state_diff(s,0,tally,&visits) && !visits);
+    CHECK(bf_state_get(s,BF_STORAGE,&a,&key,&out) && same(&out,&bf_zero));
+
+    bf_bouncer_defaults(&config);
+    b = bf_bouncer_take(&saved,&config);
+    CHECK(b && !saved && bf_bouncer_finalize(b,s));
+    bf_bouncer_release(&saved,b);
+    CHECK(saved == b);
+    config.blake_instances = 0;
+    CHECK(!bf_bouncer_take(&saved,&config) && saved == b);
+    bf_bouncer_defaults(&config);
+    CHECK(bf_bouncer_take(&saved,&config) == b && !saved);
+    CHECK(bf_bouncer_begin(b) && bf_bouncer_rollback(b));
+    bf_bouncer_destroy(b);
+
+    /* Oversize states are accepted but must not pin memory in the slot. */
+    for (i = 0; i < 8193; ++i) {
+        key = number(i);
+        CHECK(bf_state_set(s,BF_STORAGE,&a,&key,&v));
+    }
+    bf_state_release(&idle,s);
+    CHECK(!idle);
+    bf_state_destroy(parent);
+}
+
 /* Warm storage must survive teardown, but the next owner must not see
  * the preceding request's receipt, pointers or accounting. */
 static void reuse(World *w)
@@ -626,6 +671,7 @@ int main(int argc, char **argv)
 #ifdef BF_TEST_THREADS
     partial_start(&w);
 #endif
+    warm_tables();
     reuse(&w);
     candidates(&w);
     CHECK(!bf_session_create(NULL));

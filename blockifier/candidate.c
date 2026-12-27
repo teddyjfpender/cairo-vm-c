@@ -6,9 +6,10 @@ BfStatus bf_run_block(const CvmEngine *engine, const BfHost *h,
                       const BfBlock *block, const Felt *old_hash,
                       const BfBouncerConfig *config,
                       const BfInput *inputs, size_t count, BfSummary *out,
-                      BfRun run, void *ctx, BfVisit capture)
+                      BfRun run, BfRunOptions *ctx, BfVisit capture)
 {
     BfState *state;
+    BfScratch *scratch = ctx->scratch;
     BfBouncerConfig defaults;
     BfLimits limits;
     BfWeight totals;
@@ -23,9 +24,9 @@ BfStatus bf_run_block(const CvmEngine *engine, const BfHost *h,
         config = &defaults;
     }
     bf_limits(&limits);
-    limits.bouncer = bf_bouncer_create(config);
+    limits.bouncer = bf_bouncer_take(scratch ? &scratch->bouncer : NULL,config);
     if (!limits.bouncer) return BF_LOCAL;
-    state = bf_state_create(h->read,h->context);
+    state = bf_state_take(scratch ? &scratch->block : NULL,h->read,h->context);
     status = BF_LOCAL;
     if (!state || !bf_state_preprocess(state,block->number,old_hash)) goto done;
     status = run(ctx,engine,h,block,&limits,state,inputs,count,&out->index,&totals);
@@ -42,8 +43,8 @@ BfStatus bf_run_block(const CvmEngine *engine, const BfHost *h,
     out->totals = totals;
     status = BF_INCLUDED;
 done:
-    bf_state_destroy(state);
-    bf_bouncer_destroy(limits.bouncer);
+    bf_state_release(scratch ? &scratch->block : NULL,state);
+    bf_bouncer_release(scratch ? &scratch->bouncer : NULL,limits.bouncer);
     return status;
 }
 

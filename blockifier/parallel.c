@@ -272,7 +272,7 @@ static BfStatus parallel(void *ctx, const CvmEngine *engine, const BfHost *host,
         ++initialized;
         w->pool = &pool;
         w->index = i;
-        w->state = bf_state_create(read_parent,&pool);
+        w->state = bf_state_take(options->scratch ? &options->scratch[i].overlay : NULL,read_parent,&pool);
         w->exec = bf_create_cached(BF_ABI_VERSION,engine,w->state,resolve,&pool,block,limits,
                                     options->scratch ? options->scratch+i : NULL);
         if (!w->exec) goto done;
@@ -318,7 +318,7 @@ join:
 done:
     for (i = 0; i < initialized; ++i) {
         bf_destroy(slots[i].exec);
-        bf_state_destroy(slots[i].state);
+        bf_state_release(options->scratch ? &options->scratch[i].overlay : NULL,slots[i].state);
         pthread_cond_destroy(&slots[i].turn);
     }
     pthread_mutex_destroy(&pool.lock);
@@ -391,7 +391,10 @@ void bf_session_destroy(BfSession *s)
     for (i = 0; i < BF_MAX_WORKERS; ++i) {
         close_lane(s->scratch[i].lane);
         bf_destroy(s->scratch[i].idle);
+        bf_state_destroy(s->scratch[i].overlay);
     }
+    bf_state_destroy(s->scratch[0].block);
+    bf_bouncer_destroy(s->scratch[0].bouncer);
     free(s);
 }
 
