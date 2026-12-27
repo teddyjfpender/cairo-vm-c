@@ -301,52 +301,68 @@ struct CvmPedersenTable {
    2*count*P = RADIX*P. The tail needs no next base. */
 static int prepare_row(Entry *row, int count, Point *base, int advance)
 {
-    const Felt *d, *a;
-    Felt *dst;
-    Felt product, inv, slope, tmp;
+    const Fe *d, *a;
+    Fe *dst;
+    Fe product, inv, slope, tmp;
     int m, i;
 
-    row[0].xy[0] = base->x;
-    row[0].xy[1] = base->y;
+    /* Build the row in the representation used by the lookup.
+       Every stored coordinate is below 2p. In portable builds all
+       the same operations use canonical field elements. */
+    fe_in(row[0].xy, &base->x);
+    fe_in(row[0].xy+1, &base->y);
     for (m = 1; m < count; m *= 2) {
         d = row[m-1].xy;
-        product = one;
+        product = fe_one;
         for (i = 0; i < m; ++i) {
             dst = row[m+i].xy;
             if (i == m-1)
-                felt_add(dst, d+1, d+1);
+                fe_add(dst, d+1, d+1);
             else
-                felt_sub(dst, d, row[i].xy);
+                fe_sub(dst, d, row[i].xy, 2);
             dst[1] = product;
-            felt_mul(&product, &product, dst);
+            /* Denominators are below 4p, so prefix products remain
+               below 1.2p by induction on i (see residue.h). */
+            fe_mul(&product, &product, dst);
         }
-        /* Fail closed on a zero denominator. */
+        /* Fail closed on a zero denominator. In Montgomery form the
+           product is R*x, so R^2 / (R*x) directly yields R / x. */
+#ifdef CVM_USE_INT128
+        fe_unique(&product);
+        if (!felt_div(&product, &fe_square_radix, &product))
+            return 0;
+#else
         if (!felt_div(&product, &one, &product))
             return 0;
+#endif
         while (i > 0) {
             --i;
             a = row[i].xy;
             dst = row[m+i].xy;
-            felt_mul(&inv, &product, dst+1);
-            felt_mul(&product, &product, dst);
+            fe_mul(&inv, &product, dst+1);       /* <1.1p */
+            fe_mul(&product, &product, dst);    /* <1.2p */
             if (i == m-1) {
-                felt_mul(&tmp, d, d);
-                felt_add(&slope, &tmp, &tmp);
-                felt_add(&slope, &slope, &tmp);
-                felt_add(&slope, &slope, &one);
+                fe_sqr(&tmp, d);
+                fe_add(&slope, &tmp, &tmp);
+                fe_add(&slope, &slope, &tmp);
+                fe_add(&slope, &slope, &fe_one);
             } else
-                felt_sub(&slope, d+1, a+1);
-            felt_mul(&slope, &slope, &inv);
-            felt_mul(dst, &slope, &slope);
-            felt_sub(dst, dst, d);
-            felt_sub(dst, dst, a);
-            felt_sub(&tmp, a, dst);
-            felt_mul(dst+1, &slope, &tmp);
-            felt_sub(dst+1, dst+1, a+1);
+                fe_sub(&slope, d+1, a+1, 2);
+            /* The numerator is below 4.4p and the inverse below
+               1.1p, so the slope is below 1.2p. */
+            fe_mul(&slope, &slope, &inv);
+            fe_sqr(dst, &slope);
+            fe_sub(dst, dst, d, 2);
+            fe_sub(dst, dst, a, 2);             /* <5.1p */
+            fe_tidy(dst);
+            fe_sub(&tmp, a, dst, 2);
+            fe_mul(dst+1, &slope, &tmp);
+            fe_sub(dst+1, dst+1, a+1, 2);       /* <3.2p */
+            fe_tidy(dst+1);
         }
     }
     if (advance) {
-        load(base, row[count-1].xy);
+        entry(base, row[count-1].xy);
         twice(base);
         if (!affine(base, &base->x, &base->y))
             return 0;
@@ -393,14 +409,6 @@ CvmPedersenTable *cvm_pedersen_table_new(void)
         }
         accumulate(&base, &q, NULL, 1);
     }
-#ifdef CVM_USE_INT128
-    /* The window entries are kept as residues for windows(). */
-    for (j = 0; j < 2; ++j)
-        for (i = 0; i < FULL_ROWS*ROW_LEN + TAIL_LEN; ++i) {
-            fe_in(table->low[j][i].xy, table->low[j][i].xy);
-            fe_in(table->low[j][i].xy+1, table->low[j][i].xy+1);
-        }
-#endif
     return table;
 failed:
     free(table);
