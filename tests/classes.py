@@ -3,7 +3,11 @@
 
 tests/classes has the source, the files as each compiler wrote them, and in
 expected.json what the stock Rust VM did with each call: the result, the gas,
-the steps and the range checks, or the instruction that it rejected."""
+the steps and the range checks, or the instruction that it rejected.
+
+The five assertion hints of the oldest compilers do nothing. In
+wrong_hints.json other hints propose what each of them (its claim) denies, and
+the program has to reject the call at the same place as on the Rust VM."""
 import ctypes as c
 import json
 from pathlib import Path
@@ -51,6 +55,8 @@ def call(loop, program, words, hints, entry, args, gas):
         regs = vm.regs(machine)
         got = {'steps': done.value}
         if status:
+            # A hint that notices something itself would be no work of the program.
+            assert vm.error(status) != b'invalid_hint'
             return {**got, 'rejected_at': regs.pc.off}
         assert (regs.pc.seg, regs.pc.off) == (7, 0)
         gas_left, _, failed, first, last = (vm.read(machine, vm.Addr(1, regs.ap-i))
@@ -65,6 +71,38 @@ def call(loop, program, words, hints, entry, args, gas):
         vm.free(machine)
 
 
+LOOPS = 'fast', 'class, traced', 'checked', 'fast, traced', 'checked, traced'
+
+
+def load(name, changed=()):
+    contract = json.loads((HERE/name).read_text())
+    code = [vm.Felt.parse(str(int(x, 16))) for x in contract['bytecode'] + [hex(RET)]]
+    program = vm.program((vm.Felt * len(code))(*code), len(code))
+    table = dict(contract['hints'])
+    assert set(dict(changed)) <= set(table)
+    hints = casm.compile_hints(program, [[pc, group] for pc, group in {**table, **dict(changed)}.items()])
+    entries = {entry['selector']: entry for entry in contract['entry_points_by_type']['EXTERNAL']}
+    return program, len(code), hints, entries
+
+
+def wrong_hints():
+    claims = set()
+    for name, rows in json.loads((HERE/'wrong_hints.json').read_text()).items():
+        for row in rows:
+            program, words, hints, entries = load(name, row['hints'])
+            args = [int(x, 16) for x in row['args']]
+            for loop in LOOPS:
+                got = call(loop, program, words, hints, entries[row['selector']], args, row['gas'])
+                assert got == {key: row[key] for key in ('steps', 'rejected_at')}, (loop, row, got)
+            claims.add(row['claim'])
+            casm.release(hints)
+            vm.release(program)
+    # All old hints but the two that read and write a dictionary.
+    old = {name for name, rows in casm.HINTS.items() if not rows[0].refused and 33 <= rows[0].kind <= 37}
+    assert len(old) == 5 and claims == old, old ^ claims
+    return len(claims)
+
+
 def main():
     expected = json.loads((HERE/'expected.json').read_text())
     files = {path.name for path in HERE.glob('*.casm.json')}
@@ -72,18 +110,14 @@ def main():
     calls = refused = 0
     strings = set()
     for name, rows in expected.items():
-        contract = json.loads((HERE/name).read_text())
-        code = [vm.Felt.parse(str(int(x, 16))) for x in contract['bytecode'] + [hex(RET)]]
-        program = vm.program((vm.Felt * len(code))(*code), len(code))
-        hints = casm.compile_hints(program, contract['hints'])
-        strings |= {hint for _, group in contract['hints'] for hint in group if isinstance(hint, str)}
-        entries = {entry['selector']: entry
-                   for entry in contract['entry_points_by_type']['EXTERNAL']}
+        program, words, hints, entries = load(name)
+        table = json.loads((HERE/name).read_text())['hints']
+        strings |= {hint for _, group in table for hint in group if isinstance(hint, str)}
         for row in rows:
             args = [int(x, 16) for x in row['args']]
             want = {key: x for key, x in row.items() if key not in ('selector', 'args', 'gas')}
-            for loop in ('fast', 'class, traced', 'checked', 'fast, traced', 'checked, traced'):
-                got = call(loop, program, len(code), hints, entries[row['selector']], args, row['gas'])
+            for loop in LOOPS:
+                got = call(loop, program, words, hints, entries[row['selector']], args, row['gas'])
                 assert got == want, (name, loop, row, got)
             calls += 1
             refused += 'rejected_at' in row
@@ -93,7 +127,8 @@ def main():
     assert strings == {'AssertCurrentAccessIndicesIsEmpty', 'AssertAllKeysUsed',
                        'AssertLeAssertThirdArcExcluded'}
     print(f'{len(files)} compilers: {calls} calls end as on the Rust VM on five loops, '
-          f'{refused} of them rejected at the same instruction')
+          f'{refused} of them rejected at the same instruction. '
+          f'{wrong_hints()} calls with wrong hints are rejected by the program')
 
 
 if __name__ == '__main__':

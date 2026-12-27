@@ -4,7 +4,12 @@
 //! the C VM. `cargo test` compares every run with tests/classes/expected.json,
 //! which the tests of the C VM must reach too. With WRITE_EXPECTED=1 it writes
 //! that file.
+//!
+//! The same for two smaller files. In wrong_hints.json the hints before each
+//! old assertion propose what it denies, and an instruction rejects the call.
+//! ../../tests/casm.json has the value of each form of an operand.
 use super::*;
+use cairo_lang_casm::hints::Hint as HintOf;
 use cairo_lang_utils::bigint::BigUintAsHex;
 use serde_json::{json, Value as Json};
 use std::{fs, path::Path};
@@ -12,7 +17,7 @@ use std::{fs, path::Path};
 #[derive(serde::Deserialize)]
 struct Class {
     bytecode: Vec<BigUintAsHex>,
-    hints: Vec<(usize, Vec<cairo_lang_casm::hints::Hint>)>,
+    hints: Vec<(usize, Vec<HintOf>)>,
     entry_points_by_type: std::collections::HashMap<String, Vec<Entry>>,
 }
 
@@ -27,9 +32,40 @@ struct Entry {
 const COUNT: &str = "0x2306b6ab1b4c67429442feb1e6d238135a6cfcaa471a01b0e336f01b048e38";
 const RET: u64 = 0x208b_7fff_7fff_7ffe;
 
+/// Run a hint, or say why it stopped.
+fn execute(peer: &mut Peer, hint: &HintOf) -> Result<(), String> {
+    let HintOf::Core(hint) = hint else { panic!("no contract here uses {hint:?}") };
+    catch_unwind(AssertUnwindSafe(|| {
+        hints::execute_core_hint_base(&mut peer.vm, &mut peer.scopes, hint, true)
+            .map_err(|error| format!("{error:?}"))
+    }))
+    .unwrap_or(Err("a panic".into()))
+}
+
+fn folder() -> std::path::PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/classes")
+}
+
+fn read<T: serde::de::DeserializeOwned>(name: &str) -> T {
+    serde_json::from_str(&fs::read_to_string(folder().join(name)).unwrap()).unwrap()
+}
+
+/// {class: [run, ...]} must be what the file has.
+fn compare(name: &str, table: serde_json::Map<String, Json>) {
+    if std::env::var_os("WRITE_EXPECTED").is_some() {
+        let rows: Vec<String> = table.iter().map(|(name, runs)| {
+            let runs: Vec<String> =
+                runs.as_array().unwrap().iter().map(|run| format!("  {run}")).collect();
+            format!("{}: [\n{}\n]", json!(name), runs.join(",\n"))
+        }).collect();
+        fs::write(folder().join(name), format!("{{\n{}\n}}\n", rows.join(",\n"))).unwrap();
+    }
+    assert_eq!(Json::Object(table), read::<Json>(name));
+}
+
 /// The frame of a Starknet call: the builtins, gas, the pointer for system
 /// calls, start and end of the arguments, and where to return to.
-fn run(class: &Class, entry: &Entry, args: &[&str], gas: u64) -> Json {
+fn run(class: &Class, entry: &Entry, args: &[&str], gas: u64) -> (Json, Result<(), String>) {
     let builtins: Vec<i32> = entry.builtins.iter().map(|name| match name.as_str() {
         "range_check" => 2,
         "segment_arena" => 9,
@@ -81,20 +117,16 @@ fn run(class: &Class, entry: &Entry, args: &[&str], gas: u64) -> Json {
     let mut row = json!({ "selector": entry.selector, "args": args, "gas": gas });
     while peer.vm.get_pc() != peer.stop {
         let pc = peer.vm.get_pc();
-        let mut good = true;
+        let mut hint_ended = Ok(());
         for (_, group) in class.hints.iter().filter(|(at, _)| pc == (0, *at).into()) {
             for hint in group {
-                let cairo_lang_casm::hints::Hint::Core(hint) = hint else {
-                    panic!("no contract here uses {hint:?}")
-                };
-                good = good && hints::execute_core_hint_base(
-                    &mut peer.vm, &mut peer.scopes, hint, true).is_ok();
+                hint_ended = hint_ended.and_then(|()| execute(&mut peer, hint));
             }
         }
-        if !good || peer.vm.step_instruction().is_err() {
+        if hint_ended.is_err() || peer.vm.step_instruction().is_err() {
             row["steps"] = steps.into();
             row["rejected_at"] = pc.offset.into();
-            return row;
+            return (row, hint_ended);
         }
         steps += 1;
     }
@@ -112,12 +144,11 @@ fn run(class: &Class, entry: &Entry, args: &[&str], gas: u64) -> Json {
     row["result"] = result.into();
     row["gas_left"] = number(5).to_u64().unwrap().into();
     row["range_checks"] = range_checks.into();
-    row
+    (row, Ok(()))
 }
 
 #[test]
 fn classes_of_every_compiler() {
-    let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/classes");
     // P-1, P-2 and P-3 with small keys take all three paths of a comparison.
     let [p1, p2, p3] = [1_u32, 2, 3].map(|n| (-Felt252::from(n)).to_hex_string());
     let half = "0x400000000000008800000000000000000000000000000000000000000000000";
@@ -139,33 +170,101 @@ fn classes_of_every_compiler() {
             .map(|x| x.to_hex_string());
     let pair: [&[&str]; 5] =
         [&[&a1, &b1], &[&a2, &b2], &[&a3, &b3], &["0x3", "0x4"], &["0x7", "0x7"]];
-    let mut files: Vec<_> = fs::read_dir(&folder).unwrap()
+    let mut files: Vec<_> = fs::read_dir(folder()).unwrap()
         .map(|file| file.unwrap().file_name().into_string().unwrap())
         .filter(|name| name.ends_with(".casm.json")).collect();
     files.sort();
     assert!(files.len() >= 8, "the classes are missing");
     let mut table = serde_json::Map::new();
     for name in files {
-        let class: Class =
-            serde_json::from_str(&fs::read_to_string(folder.join(&name)).unwrap()).unwrap();
+        let class: Class = read(&name);
         let entries = &class.entry_points_by_type["EXTERNAL"];
         let (counts, pairs) = entries.iter().partition::<Vec<_>, _>(|e| e.selector == COUNT);
         let ([one], [two]) = (&counts[..], &pairs[..]) else { panic!("{name}: two entry points") };
-        let mut runs: Vec<_> = count.iter().map(|args| run(&class, one, args, 10_000_000)).collect();
-        runs.push(run(&class, one, count[0], 100));
-        runs.extend(pair.iter().map(|args| run(&class, two, args, 10_000_000)));
+        let mut runs: Vec<_> = count.iter().map(|args| run(&class, one, args, 10_000_000).0).collect();
+        runs.push(run(&class, one, count[0], 100).0);
+        runs.extend(pair.iter().map(|args| run(&class, two, args, 10_000_000).0));
         table.insert(name, Json::Array(runs));
     }
-    let path = folder.join("expected.json");
-    let table = Json::Object(table);
-    if std::env::var_os("WRITE_EXPECTED").is_some() {
-        let rows: Vec<String> = table.as_object().unwrap().iter().map(|(name, runs)| {
-            let runs: Vec<String> =
-                runs.as_array().unwrap().iter().map(|run| format!("  {run}")).collect();
-            format!("{}: [\n{}\n]", json!(name), runs.join(",\n"))
-        }).collect();
-        fs::write(&path, format!("{{\n{}\n}}\n", rows.join(",\n"))).unwrap();
+    compare("expected.json", table);
+}
+
+#[test]
+fn the_program_catches_what_an_old_assertion_denies() {
+    let mut table: serde_json::Map<String, Json> = read("wrong_hints.json");
+    for (name, runs) in &mut table {
+        for row in runs.as_array_mut().unwrap() {
+            let mut class: Class = read(name);
+            let hints: Vec<(usize, Vec<HintOf>)> =
+                serde_json::from_value(row["hints"].clone()).unwrap();
+            for (pc, group) in hints {
+                class.hints.iter_mut().find(|(at, _)| *at == pc).unwrap().1 = group;
+            }
+            let entry = class.entry_points_by_type["EXTERNAL"].iter()
+                .find(|entry| row["selector"] == entry.selector).unwrap();
+            let args: Vec<&str> =
+                row["args"].as_array().unwrap().iter().map(|x| x.as_str().unwrap()).collect();
+            let (end, hint_ended) = run(&class, entry, &args, row["gas"].as_u64().unwrap());
+            // An instruction, or a cell that has another value already. No hint notices it.
+            assert!(hint_ended.as_ref().map_or_else(|why| why.contains("InconsistentMemory"), |()| true),
+                "{row}: {hint_ended:?}");
+            for key in ["steps", "rejected_at"] {
+                row[key] = end[key].clone();
+            }
+        }
     }
-    let expected: Json = serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
-    assert_eq!(table, expected);
+    compare("wrong_hints.json", table);
+}
+
+/// A felt as "0x..." or a pointer as [segment, offset].
+fn value(x: &Json) -> Value {
+    match x.as_str() {
+        Some(x) => {
+            Value { kind: 1, payload: Payload { felt: Felt252::from_hex(x).unwrap().to_le_digits() } }
+        }
+        None => {
+            let ptr = Addr { seg: x[0].as_i64().unwrap(), off: x[1].as_u64().unwrap() };
+            Value { kind: 2, payload: Payload { ptr } }
+        }
+    }
+}
+
+#[test]
+fn every_form_of_an_operand() {
+    let file: Json = read("../casm.json");
+    // Two free cells for the expected value and the answer, far from the others.
+    let (known, answer) = (900, 901);
+    for row in file["operands"].as_array().unwrap() {
+        let place = |seg: &Json, off: &Json| Addr { seg: seg.as_i64().unwrap(), off: off.as_u64().unwrap() };
+        let mut seeds: Vec<Seed> = file["cells"].as_array().unwrap().iter()
+            .map(|cell| Seed { at: place(&cell[0], &cell[1]), value: value(&cell[2]) }).collect();
+        let refused = row["value"].is_null();
+        let want = if refused { json!("0x0") } else { row["value"].clone() };
+        seeds.push(Seed { at: Addr { seg: 1, off: known }, value: value(&want) });
+        let nothing = std::ptr::NonNull::dangling();
+        let (ap, fp) = (file["ap"].as_u64().unwrap(), file["fp"].as_u64().unwrap());
+        let case = Case {
+            code: std::ptr::NonNull::dangling().as_ptr(), words: 0,
+            hints: std::ptr::NonNull::dangling().as_ptr(), hint_count: 0,
+            seeds: seeds.as_ptr(), seed_count: seeds.len(),
+            builtins: std::ptr::NonNull::dangling().as_ptr(), builtin_count: 0,
+            points: nothing.as_ptr(), pairs: 0,
+            segments: 7,
+            start: Regs { pc: Addr { seg: 0, off: 0 }, ap, fp },
+            stop: Addr { seg: 0, off: 0 },
+        };
+        let cell = |at: u64| json!({ "register": "FP", "offset": at - fp });
+        let other = json!({ "Deref": cell(known) });
+        // Neither above nor below what it should be.
+        for (lhs, rhs) in [(&row["operand"], &other), (&other, &row["operand"])] {
+            // SAFETY: the case points to the vectors above.
+            let mut peer = unsafe { Peer::new(&case) };
+            let hint = json!({ "TestLessThanOrEqualAddress":
+                { "lhs": lhs, "rhs": rhs, "dst": cell(answer) } });
+            let done = execute(&mut peer, &serde_json::from_value(hint).unwrap()).is_ok();
+            assert_eq!(done, !refused, "{row}");
+            let answer = peer.vm.get_maybe(&Relocatable::from((1, answer as usize)));
+            assert_eq!(answer, done.then(|| Felt252::ONE.into()), "{row}");
+        }
+    }
 }

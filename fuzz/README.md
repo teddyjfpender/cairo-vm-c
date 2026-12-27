@@ -32,7 +32,8 @@ after some time, so a run is repeatable.
 `--kinds` fails if the Rust VM and this one never ran some hint alike. The
 answers of system calls and the points of RandomEcPoint come from the test on
 both sides, so for these two only the arguments and the writes are compared.
-`cargo test` in `peer` runs the classes of `tests/classes` on the Rust VM.
+`cargo test` in `peer` runs the classes of `tests/classes` on the Rust VM, also
+with wrong hints, and evaluates the operands of `tests/casm.json` there.
 
 ## Why the programs are generated
 
