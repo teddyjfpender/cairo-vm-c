@@ -1,0 +1,735 @@
+{
+    "attributes": [],
+    "builtins": [
+        "output"
+    ],
+    "compiler_version": "0.14.0.1",
+    "data": [
+        "0x40780017fff7fff",
+        "0x1",
+        "0x1104800180018000",
+        "0x11",
+        "0x10780017fff7fff",
+        "0x0",
+        "0x208b7fff7fff7ffe",
+        "0x1104800180018000",
+        "0x800000000000011000000000000000000000000000000000000000000000000",
+        "0x482680017ffd8000",
+        "0x800000000000010fffffffffffffffffffffffffffffffffffffffffffffff8",
+        "0x48307fff7ffe8000",
+        "0x208b7fff7fff7ffe",
+        "0x400a7ffd7fff8000",
+        "0x880b7ffb7ffa7ffc",
+        "0x208b7fff7fff7ffe",
+        "0x400a7ffd7fff8000",
+        "0x1080b7ffb7ffa7ffc",
+        "0x208b7fff7fff7ffe",
+        "0x40780017fff7fff",
+        "0x8",
+        "0x1104800180018000",
+        "0x800000000000010fffffffffffffffffffffffffffffffffffffffffffffff2",
+        "0x480680017fff8000",
+        "0x37",
+        "0x1104800180018000",
+        "0x800000000000010ffffffffffffffffffffffffffffffffffffffffffffffef",
+        "0x480680017fff8000",
+        "0x3f",
+        "0x1104800180018000",
+        "0x800000000000010ffffffffffffffffffffffffffffffffffffffffffffffeb",
+        "0x48127ff87fff8000",
+        "0x48127ffe7fff8000",
+        "0x480680017fff8000",
+        "0x40",
+        "0x48127fed7fff8000",
+        "0x1104800180018000",
+        "0x800000000000010ffffffffffffffffffffffffffffffffffffffffffffffea",
+        "0x480680017fff8000",
+        "0x3f",
+        "0x1104800180018000",
+        "0x800000000000010ffffffffffffffffffffffffffffffffffffffffffffffe0",
+        "0x1104800180018000",
+        "0x800000000000010ffffffffffffffffffffffffffffffffffffffffffffffdd",
+        "0x48127ffe7fff8000",
+        "0x482480017ffc8000",
+        "0x10",
+        "0x480680017fff8000",
+        "0x80",
+        "0x480a7ffd7fff8000",
+        "0x1104800180018000",
+        "0x800000000000010ffffffffffffffffffffffffffffffffffffffffffffffdf",
+        "0x482680017ffd8000",
+        "0x8",
+        "0x208b7fff7fff7ffe",
+        "0x6b08e647",
+        "0xbb67ae85",
+        "0x3c6ef372",
+        "0xa54ff53a",
+        "0x510e527f",
+        "0x9b05688c",
+        "0x1f83d9ab",
+        "0x5be0cd19",
+        "0x0",
+        "0x1",
+        "0x2",
+        "0x3",
+        "0x4",
+        "0x5",
+        "0x6",
+        "0x7",
+        "0x8",
+        "0x9",
+        "0xa",
+        "0xb",
+        "0xc",
+        "0xd",
+        "0xe",
+        "0xf",
+        "0x10",
+        "0x11",
+        "0x12",
+        "0x13",
+        "0x14",
+        "0x15",
+        "0x16",
+        "0x17",
+        "0x18",
+        "0x19",
+        "0x1a",
+        "0x1b",
+        "0x1c",
+        "0x1d",
+        "0x1e",
+        "0x1f"
+    ],
+    "debug_info": null,
+    "hints": {},
+    "identifiers": {
+        "__main__.__end__": {
+            "pc": 4,
+            "type": "label"
+        },
+        "__main__.__start__": {
+            "pc": 0,
+            "type": "label"
+        },
+        "__main__.compress": {
+            "decorators": [],
+            "pc": 13,
+            "type": "function"
+        },
+        "__main__.compress.Args": {
+            "full_name": "__main__.compress.Args",
+            "members": {
+                "block": {
+                    "cairo_type": "felt*",
+                    "offset": 1
+                },
+                "bytes": {
+                    "cairo_type": "felt",
+                    "offset": 2
+                },
+                "result": {
+                    "cairo_type": "felt*",
+                    "offset": 3
+                },
+                "state": {
+                    "cairo_type": "felt*",
+                    "offset": 0
+                }
+            },
+            "size": 4,
+            "type": "struct"
+        },
+        "__main__.compress.ImplicitArgs": {
+            "full_name": "__main__.compress.ImplicitArgs",
+            "members": {},
+            "size": 0,
+            "type": "struct"
+        },
+        "__main__.compress.Return": {
+            "cairo_type": "()",
+            "type": "type_definition"
+        },
+        "__main__.compress.SIZEOF_LOCALS": {
+            "type": "const",
+            "value": 0
+        },
+        "__main__.compress.block": {
+            "cairo_type": "felt*",
+            "full_name": "__main__.compress.block",
+            "references": [
+                {
+                    "ap_tracking_data": {
+                        "group": 4,
+                        "offset": 0
+                    },
+                    "pc": 13,
+                    "value": "[cast(fp + (-5), felt**)]"
+                }
+            ],
+            "type": "reference"
+        },
+        "__main__.compress.bytes": {
+            "cairo_type": "felt",
+            "full_name": "__main__.compress.bytes",
+            "references": [
+                {
+                    "ap_tracking_data": {
+                        "group": 4,
+                        "offset": 0
+                    },
+                    "pc": 13,
+                    "value": "[cast(fp + (-4), felt*)]"
+                }
+            ],
+            "type": "reference"
+        },
+        "__main__.compress.result": {
+            "cairo_type": "felt*",
+            "full_name": "__main__.compress.result",
+            "references": [
+                {
+                    "ap_tracking_data": {
+                        "group": 4,
+                        "offset": 0
+                    },
+                    "pc": 13,
+                    "value": "[cast(fp + (-3), felt**)]"
+                }
+            ],
+            "type": "reference"
+        },
+        "__main__.compress.state": {
+            "cairo_type": "felt*",
+            "full_name": "__main__.compress.state",
+            "references": [
+                {
+                    "ap_tracking_data": {
+                        "group": 4,
+                        "offset": 0
+                    },
+                    "pc": 13,
+                    "value": "[cast(fp + (-6), felt**)]"
+                }
+            ],
+            "type": "reference"
+        },
+        "__main__.finish": {
+            "decorators": [],
+            "pc": 16,
+            "type": "function"
+        },
+        "__main__.finish.Args": {
+            "full_name": "__main__.finish.Args",
+            "members": {
+                "block": {
+                    "cairo_type": "felt*",
+                    "offset": 1
+                },
+                "bytes": {
+                    "cairo_type": "felt",
+                    "offset": 2
+                },
+                "result": {
+                    "cairo_type": "felt*",
+                    "offset": 3
+                },
+                "state": {
+                    "cairo_type": "felt*",
+                    "offset": 0
+                }
+            },
+            "size": 4,
+            "type": "struct"
+        },
+        "__main__.finish.ImplicitArgs": {
+            "full_name": "__main__.finish.ImplicitArgs",
+            "members": {},
+            "size": 0,
+            "type": "struct"
+        },
+        "__main__.finish.Return": {
+            "cairo_type": "()",
+            "type": "type_definition"
+        },
+        "__main__.finish.SIZEOF_LOCALS": {
+            "type": "const",
+            "value": 0
+        },
+        "__main__.finish.block": {
+            "cairo_type": "felt*",
+            "full_name": "__main__.finish.block",
+            "references": [
+                {
+                    "ap_tracking_data": {
+                        "group": 6,
+                        "offset": 0
+                    },
+                    "pc": 16,
+                    "value": "[cast(fp + (-5), felt**)]"
+                }
+            ],
+            "type": "reference"
+        },
+        "__main__.finish.bytes": {
+            "cairo_type": "felt",
+            "full_name": "__main__.finish.bytes",
+            "references": [
+                {
+                    "ap_tracking_data": {
+                        "group": 6,
+                        "offset": 0
+                    },
+                    "pc": 16,
+                    "value": "[cast(fp + (-4), felt*)]"
+                }
+            ],
+            "type": "reference"
+        },
+        "__main__.finish.result": {
+            "cairo_type": "felt*",
+            "full_name": "__main__.finish.result",
+            "references": [
+                {
+                    "ap_tracking_data": {
+                        "group": 6,
+                        "offset": 0
+                    },
+                    "pc": 16,
+                    "value": "[cast(fp + (-3), felt**)]"
+                }
+            ],
+            "type": "reference"
+        },
+        "__main__.finish.state": {
+            "cairo_type": "felt*",
+            "full_name": "__main__.finish.state",
+            "references": [
+                {
+                    "ap_tracking_data": {
+                        "group": 6,
+                        "offset": 0
+                    },
+                    "pc": 16,
+                    "value": "[cast(fp + (-6), felt**)]"
+                }
+            ],
+            "type": "reference"
+        },
+        "__main__.get_fp_and_pc": {
+            "destination": "starkware.cairo.common.registers.get_fp_and_pc",
+            "type": "alias"
+        },
+        "__main__.get_label_location": {
+            "destination": "starkware.cairo.common.registers.get_label_location",
+            "type": "alias"
+        },
+        "__main__.main": {
+            "decorators": [],
+            "pc": 19,
+            "type": "function"
+        },
+        "__main__.main.Args": {
+            "full_name": "__main__.main.Args",
+            "members": {},
+            "size": 0,
+            "type": "struct"
+        },
+        "__main__.main.ImplicitArgs": {
+            "full_name": "__main__.main.ImplicitArgs",
+            "members": {
+                "output_ptr": {
+                    "cairo_type": "felt*",
+                    "offset": 0
+                }
+            },
+            "size": 1,
+            "type": "struct"
+        },
+        "__main__.main.Return": {
+            "cairo_type": "()",
+            "type": "type_definition"
+        },
+        "__main__.main.SIZEOF_LOCALS": {
+            "type": "const",
+            "value": 8
+        },
+        "__main__.main.__fp__": {
+            "cairo_type": "felt*",
+            "full_name": "__main__.main.__fp__",
+            "references": [
+                {
+                    "ap_tracking_data": {
+                        "group": 8,
+                        "offset": 10
+                    },
+                    "pc": 23,
+                    "value": "[cast(ap + (-2), felt**)]"
+                },
+                {
+                    "ap_tracking_data": {
+                        "group": 9,
+                        "offset": 9
+                    },
+                    "pc": 44,
+                    "value": "[cast(ap + (-2), felt**)]"
+                }
+            ],
+            "type": "reference"
+        },
+        "__main__.main.block": {
+            "cairo_type": "felt*",
+            "full_name": "__main__.main.block",
+            "references": [
+                {
+                    "ap_tracking_data": {
+                        "group": 8,
+                        "offset": 24
+                    },
+                    "pc": 31,
+                    "value": "[cast(ap + (-1), felt**)]"
+                },
+                {
+                    "ap_tracking_data": {
+                        "group": 9,
+                        "offset": 7
+                    },
+                    "pc": 42,
+                    "value": "[cast(ap + (-1), felt**)]"
+                }
+            ],
+            "type": "reference"
+        },
+        "__main__.main.initial": {
+            "pc": 55,
+            "type": "label"
+        },
+        "__main__.main.message": {
+            "pc": 63,
+            "type": "label"
+        },
+        "__main__.main.middle": {
+            "cairo_type": "(felt, felt, felt, felt, felt, felt, felt, felt)",
+            "full_name": "__main__.main.middle",
+            "references": [
+                {
+                    "ap_tracking_data": {
+                        "group": 8,
+                        "offset": 8
+                    },
+                    "pc": 21,
+                    "value": "[cast(fp, (felt, felt, felt, felt, felt, felt, felt, felt)*)]"
+                }
+            ],
+            "type": "reference"
+        },
+        "__main__.main.output_ptr": {
+            "cairo_type": "felt*",
+            "full_name": "__main__.main.output_ptr",
+            "references": [
+                {
+                    "ap_tracking_data": {
+                        "group": 8,
+                        "offset": 0
+                    },
+                    "pc": 19,
+                    "value": "[cast(fp + (-3), felt**)]"
+                },
+                {
+                    "ap_tracking_data": {
+                        "group": 10,
+                        "offset": 0
+                    },
+                    "pc": 52,
+                    "value": "cast([fp + (-3)] + 8, felt*)"
+                }
+            ],
+            "type": "reference"
+        },
+        "__main__.main.state": {
+            "cairo_type": "felt*",
+            "full_name": "__main__.main.state",
+            "references": [
+                {
+                    "ap_tracking_data": {
+                        "group": 8,
+                        "offset": 17
+                    },
+                    "pc": 27,
+                    "value": "[cast(ap + (-1), felt**)]"
+                }
+            ],
+            "type": "reference"
+        },
+        "starkware.cairo.common.registers.get_ap": {
+            "destination": "starkware.cairo.lang.compiler.lib.registers.get_ap",
+            "type": "alias"
+        },
+        "starkware.cairo.common.registers.get_fp_and_pc": {
+            "destination": "starkware.cairo.lang.compiler.lib.registers.get_fp_and_pc",
+            "type": "alias"
+        },
+        "starkware.cairo.common.registers.get_label_location": {
+            "decorators": [],
+            "pc": 7,
+            "type": "function"
+        },
+        "starkware.cairo.common.registers.get_label_location.Args": {
+            "full_name": "starkware.cairo.common.registers.get_label_location.Args",
+            "members": {
+                "label_value": {
+                    "cairo_type": "codeoffset",
+                    "offset": 0
+                }
+            },
+            "size": 1,
+            "type": "struct"
+        },
+        "starkware.cairo.common.registers.get_label_location.ImplicitArgs": {
+            "full_name": "starkware.cairo.common.registers.get_label_location.ImplicitArgs",
+            "members": {},
+            "size": 0,
+            "type": "struct"
+        },
+        "starkware.cairo.common.registers.get_label_location.Return": {
+            "cairo_type": "(res: felt*)",
+            "type": "type_definition"
+        },
+        "starkware.cairo.common.registers.get_label_location.SIZEOF_LOCALS": {
+            "type": "const",
+            "value": 0
+        },
+        "starkware.cairo.common.registers.get_label_location.__temp0": {
+            "cairo_type": "felt",
+            "full_name": "starkware.cairo.common.registers.get_label_location.__temp0",
+            "references": [
+                {
+                    "ap_tracking_data": {
+                        "group": 3,
+                        "offset": 3
+                    },
+                    "pc": 11,
+                    "value": "[cast(ap + (-1), felt*)]"
+                }
+            ],
+            "type": "reference"
+        },
+        "starkware.cairo.common.registers.get_label_location.label_value": {
+            "cairo_type": "codeoffset",
+            "full_name": "starkware.cairo.common.registers.get_label_location.label_value",
+            "references": [
+                {
+                    "ap_tracking_data": {
+                        "group": 3,
+                        "offset": 0
+                    },
+                    "pc": 7,
+                    "value": "[cast(fp + (-3), codeoffset*)]"
+                }
+            ],
+            "type": "reference"
+        },
+        "starkware.cairo.common.registers.get_label_location.pc_val": {
+            "cairo_type": "felt*",
+            "full_name": "starkware.cairo.common.registers.get_label_location.pc_val",
+            "references": [
+                {
+                    "ap_tracking_data": {
+                        "group": 3,
+                        "offset": 2
+                    },
+                    "pc": 9,
+                    "value": "[cast(ap + (-1), felt**)]"
+                }
+            ],
+            "type": "reference"
+        },
+        "starkware.cairo.common.registers.get_label_location.ret_pc_label": {
+            "pc": 9,
+            "type": "label"
+        },
+        "starkware.cairo.lang.compiler.lib.registers.get_fp_and_pc": {
+            "decorators": [],
+            "pc": 6,
+            "type": "function"
+        },
+        "starkware.cairo.lang.compiler.lib.registers.get_fp_and_pc.Args": {
+            "full_name": "starkware.cairo.lang.compiler.lib.registers.get_fp_and_pc.Args",
+            "members": {},
+            "size": 0,
+            "type": "struct"
+        },
+        "starkware.cairo.lang.compiler.lib.registers.get_fp_and_pc.ImplicitArgs": {
+            "full_name": "starkware.cairo.lang.compiler.lib.registers.get_fp_and_pc.ImplicitArgs",
+            "members": {},
+            "size": 0,
+            "type": "struct"
+        },
+        "starkware.cairo.lang.compiler.lib.registers.get_fp_and_pc.Return": {
+            "cairo_type": "(fp_val: felt*, pc_val: felt*)",
+            "type": "type_definition"
+        },
+        "starkware.cairo.lang.compiler.lib.registers.get_fp_and_pc.SIZEOF_LOCALS": {
+            "type": "const",
+            "value": 0
+        }
+    },
+    "main_scope": "__main__",
+    "prime": "0x800000000000011000000000000000000000000000000000000000000000001",
+    "reference_manager": {
+        "references": [
+            {
+                "ap_tracking_data": {
+                    "group": 3,
+                    "offset": 0
+                },
+                "pc": 7,
+                "value": "[cast(fp + (-3), codeoffset*)]"
+            },
+            {
+                "ap_tracking_data": {
+                    "group": 3,
+                    "offset": 2
+                },
+                "pc": 9,
+                "value": "[cast(ap + (-1), felt**)]"
+            },
+            {
+                "ap_tracking_data": {
+                    "group": 3,
+                    "offset": 3
+                },
+                "pc": 11,
+                "value": "[cast(ap + (-1), felt*)]"
+            },
+            {
+                "ap_tracking_data": {
+                    "group": 4,
+                    "offset": 0
+                },
+                "pc": 13,
+                "value": "[cast(fp + (-6), felt**)]"
+            },
+            {
+                "ap_tracking_data": {
+                    "group": 4,
+                    "offset": 0
+                },
+                "pc": 13,
+                "value": "[cast(fp + (-5), felt**)]"
+            },
+            {
+                "ap_tracking_data": {
+                    "group": 4,
+                    "offset": 0
+                },
+                "pc": 13,
+                "value": "[cast(fp + (-4), felt*)]"
+            },
+            {
+                "ap_tracking_data": {
+                    "group": 4,
+                    "offset": 0
+                },
+                "pc": 13,
+                "value": "[cast(fp + (-3), felt**)]"
+            },
+            {
+                "ap_tracking_data": {
+                    "group": 6,
+                    "offset": 0
+                },
+                "pc": 16,
+                "value": "[cast(fp + (-6), felt**)]"
+            },
+            {
+                "ap_tracking_data": {
+                    "group": 6,
+                    "offset": 0
+                },
+                "pc": 16,
+                "value": "[cast(fp + (-5), felt**)]"
+            },
+            {
+                "ap_tracking_data": {
+                    "group": 6,
+                    "offset": 0
+                },
+                "pc": 16,
+                "value": "[cast(fp + (-4), felt*)]"
+            },
+            {
+                "ap_tracking_data": {
+                    "group": 6,
+                    "offset": 0
+                },
+                "pc": 16,
+                "value": "[cast(fp + (-3), felt**)]"
+            },
+            {
+                "ap_tracking_data": {
+                    "group": 8,
+                    "offset": 0
+                },
+                "pc": 19,
+                "value": "[cast(fp + (-3), felt**)]"
+            },
+            {
+                "ap_tracking_data": {
+                    "group": 8,
+                    "offset": 8
+                },
+                "pc": 21,
+                "value": "[cast(fp, (felt, felt, felt, felt, felt, felt, felt, felt)*)]"
+            },
+            {
+                "ap_tracking_data": {
+                    "group": 8,
+                    "offset": 10
+                },
+                "pc": 23,
+                "value": "[cast(ap + (-2), felt**)]"
+            },
+            {
+                "ap_tracking_data": {
+                    "group": 8,
+                    "offset": 17
+                },
+                "pc": 27,
+                "value": "[cast(ap + (-1), felt**)]"
+            },
+            {
+                "ap_tracking_data": {
+                    "group": 8,
+                    "offset": 24
+                },
+                "pc": 31,
+                "value": "[cast(ap + (-1), felt**)]"
+            },
+            {
+                "ap_tracking_data": {
+                    "group": 9,
+                    "offset": 7
+                },
+                "pc": 42,
+                "value": "[cast(ap + (-1), felt**)]"
+            },
+            {
+                "ap_tracking_data": {
+                    "group": 9,
+                    "offset": 9
+                },
+                "pc": 44,
+                "value": "[cast(ap + (-2), felt**)]"
+            },
+            {
+                "ap_tracking_data": {
+                    "group": 10,
+                    "offset": 0
+                },
+                "pc": 52,
+                "value": "cast([fp + (-3)] + 8, felt*)"
+            }
+        ]
+    }
+}

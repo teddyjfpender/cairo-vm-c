@@ -14,6 +14,7 @@ BUILTINS = {
     'pedersen': 5, 'poseidon': 6, 'ec_op': 7, 'keccak': 8, 'ecdsa': 10,
     'add_mod': 11, 'mul_mod': 12,
 }
+STWO = ('all_cairo_stwo', 'stwo_no_ecop')
 
 
 class Config(c.Structure):
@@ -39,6 +40,17 @@ class Proof(c.Structure):
 
 proof_run = bind('proof_run', c.c_int, Ptr, c.POINTER(Config), Word, c.POINTER(Regs),
                  Ptr, Word, c.POINTER(Proof), c.c_int)
+
+
+class Unpadded(c.Structure):
+    _fields_ = [('steps', Word), ('segments', Word), ('start', Word), ('return_base', Word),
+                ('return_end', Word), ('output', Word), ('sizes', Word * 14)]
+
+
+proof_unpadded = bind('proof_unpadded', c.c_int, Ptr, c.POINTER(Config), Word, c.POINTER(Regs),
+                      c.POINTER(Unpadded), c.c_int)
+proof_public = bind('proof_public', c.c_int, c.POINTER(Unpadded), c.POINTER(Addr), Word,
+                    c.POINTER(Word))
 Sink = c.CFUNCTYPE(c.c_int, Ptr, Ptr, Word)
 plan = bind('prepare_runner', c.c_int, c.POINTER(Runner), c.POINTER(Config))
 initialize = bind('initialize', c.c_int, Ptr, c.POINTER(Runner))
@@ -97,8 +109,35 @@ def public_input(layout, q, proof, ranges_, trace, memory):
                 public_memory=[dict(address=k, value=values.get(k), page=0) for k in public])
 
 
+def public_cells(layout, q, proof, ranges_, trace, used, memory):
+    """The public input that cairo-vm writes, without the bounds of range checks.
+
+    They count only for padding. The cells come from the library.
+    """
+    def bounds(start, end):
+        return dict(begin_addr=start, stop_ptr=end)
+
+    count = Word()
+    checked(proof_public(proof, None, 0, count))
+    cells = (Addr * count.value)()
+    checked(proof_public(proof, cells, len(cells), count))
+    first, last = trace[0], trace[proof.steps-1]
+    segments = dict(program=bounds(ranges_[0].base+first.pc.off, ranges_[0].base+last.pc.off),
+                    execution=bounds(ranges_[1].base+first.ap, ranges_[1].base+last.ap))
+    names = {v: k for k, v in BUILTINS.items()}
+    for i in range(q.active):
+        start = ranges_[2+i].base
+        segments[names[q.kinds[i]]] = bounds(start, start+used[2+i])
+    values = {addr: hex(int.from_bytes(word, 'little'))
+              for addr, word in struct.iter_unpack('<Q32s', memory)}
+    keys = [ranges_[a.seg].base+a.off for a in cells]
+    return ([[a.seg, a.off] for a in cells],
+            dict(layout=layout, n_steps=proof.steps, memory_segments=segments, dynamic_params=None,
+                 public_memory=[dict(address=k, value=values.get(k), page=0) for k in keys]))
+
+
 def run(document, budget=100000, layout='all_cairo', fast=True, export=True,
-        pie=False, assigned=None, proof=False, witness=False):
+        pie=False, assigned=None, proof=False, witness=False, padding=True):
     if int(document['prime'], 16) != P:
         raise ValueError('wrong Cairo prime')
     if document.get('hints') != {}:
@@ -107,8 +146,11 @@ def run(document, budget=100000, layout='all_cairo', fast=True, export=True,
         raise ValueError('Lean runner histories require a fresh start')
     natural(budget, 2_000_000)
     tags = [BUILTINS[x] for x in document['builtins']]
-    if proof and (pie or assigned is not None or layout not in ('plain', 'small')):
-        raise ValueError('proof mode requires a fresh plain or small run without PIE')
+    if not padding and (not proof or witness):
+        raise ValueError('only a proof run goes without padding, and Lean cannot check it yet')
+    if proof and (pie or assigned is not None or layout not in (('plain', 'small') if padding else STWO)):
+        raise ValueError('proof mode requires a fresh run without PIE, in the layout plain or small, '
+                         'or without padding in all_cairo_stwo or stwo_no_ecop')
     entry = natural(document['identifiers']['__main__.__start__' if proof else '__main__.main']['pc'])
     stop = natural(document['identifiers']['__main__.__end__']['pc']) if proof else 0
     config = Config(layout.encode('ascii'), (c.c_int * len(tags))(*tags), len(tags),
@@ -134,7 +176,11 @@ def run(document, budget=100000, layout='all_cairo', fast=True, export=True,
             raise MemoryError('VM allocation')
         trace = (Regs * budget)() if export or proof or witness else None
         steps, base = Word(), Word()
-        if proof:
+        if proof and not padding:
+            padded = Unpadded()
+            checked(proof_unpadded(v, config, budget, trace, padded, fast))
+            steps.value, base.value = padded.steps, padded.return_base
+        elif proof:
             padded = Proof()
             seen = (c.c_ubyte * sum(caps[1:3]))()
             checked(proof_run(v, config, budget, trace, seen, len(seen), padded, fast))
@@ -156,8 +202,11 @@ def run(document, budget=100000, layout='all_cairo', fast=True, export=True,
         result = dict(steps=steps.value, registers=regs(v).row(), return_base=base.value,
                       output=out)
         if proof:
-            result.update(padding=padded.padding, holes=padded.holes,
-                          sizes=list(padded.sizes[:q.segments]))
+            result.update(sizes=list(padded.sizes[:q.segments]))
+            if padding:
+                result.update(padding=padded.padding, holes=padded.holes)
+            else:
+                result.update(used=[size(v, i) for i in range(q.segments)])
         if witness:
             import history
             result['witness'] = history.encode(v, config, document, q.segments, trace,
@@ -178,7 +227,13 @@ def run(document, budget=100000, layout='all_cairo', fast=True, export=True,
                     [list(row) for row in struct.iter_unpack('<QQQ', result['trace'])],
                     [[key, str(int.from_bytes(x, 'little'))]
                      for key, x in struct.iter_unpack('<Q32s', result['memory'])]]
-            if proof:
+            if proof and not padding:
+                result['data'] = [[read(v, Addr(i, j)).export() for j in range(n)]
+                                  for i, n in enumerate(result['used'])]
+                result['rows'] = [r.row() for r in trace[:padded.steps]]
+                result['cells'], result['public'] = public_cells(
+                    layout, q, padded, r, trace, result['used'], result['memory'])
+            elif proof:
                 air = public_input(layout, q, padded, r, trace, result['memory'])
                 if witness:
                     result['witness']['air'] = air
@@ -197,8 +252,11 @@ def main():
     p.add_argument('program', type=Path)
     p.add_argument('--steps', type=int, default=100000)
     p.add_argument('--layout')
-    p.add_argument('--proof', action='store_true', help='pad a canonical plain or small proof trace')
-    p.add_argument('--air-public', type=Path, help='write proof-mode AIR public input JSON')
+    p.add_argument('--proof', action='store_true', help='a proof run, padded in the layout plain or small')
+    p.add_argument('--no-padding', action='store_true',
+                   help='with --proof: the rows as they ran, in a layout of STWO')
+    p.add_argument('--air-public', type=Path, help='write proof-mode AIR public input JSON, '
+                   'without padding only what does not depend on it')
     p.add_argument('--reference', action='store_true')
     p.add_argument('--check-lean', action='store_true', help='check the entire run before export')
     p.add_argument('--lean-bin', help='use the pinned compiler directly with LEAN_PATH set')
@@ -208,6 +266,8 @@ def main():
     args = p.parse_args()
     if args.air_public and not args.proof:
         p.error('--air-public requires --proof')
+    if args.no_padding and not args.proof:
+        p.error('--no-padding requires --proof')
     verify = args.check_lean or args.lean_witness is not None
     if args.lean_bin and not verify:
         p.error('--lean-bin requires --check-lean or --lean-witness')
@@ -216,10 +276,11 @@ def main():
     if len(paths) != len(set(paths)):
         p.error('input and output paths must be distinct')
     try:
-        layout = args.layout or ('plain' if args.proof else 'all_cairo')
+        layout = args.layout or ('all_cairo_stwo' if args.no_padding else
+                                 'plain' if args.proof else 'all_cairo')
         result = run(json.loads(args.program.read_bytes()), args.steps, layout,
                      not args.reference, bool(verify or args.memory or args.trace or args.air_public),
-                     proof=args.proof, witness=verify)
+                     proof=args.proof, witness=verify, padding=not args.no_padding)
         if verify:
             import history
             claim = result.pop('witness')
@@ -228,6 +289,8 @@ def main():
             if args.lean_witness:
                 args.lean_witness.write_text(json.dumps(claim, separators=(',', ':')) + '\n')
         public = result.pop('public', None)
+        for name in ('rows', 'cells', 'data'):
+            result.pop(name, None)
         if args.air_public:
             args.air_public.write_text(json.dumps(public, indent=2, sort_keys=True) + '\n')
         for name, dest in [('memory', args.memory), ('trace', args.trace)]:

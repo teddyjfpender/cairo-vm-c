@@ -194,6 +194,8 @@ CvmError cvm_hint_commit(Cvm *v, const CvmAddr *at, const CvmValue *out, int n);
 int cvm_cached_poseidon(CvmCache *cache, Felt out[3], const Felt in[3]);
 int cvm_hash_pair(const Cvm *v, Felt *out, const Felt in[2]);
 CvmError cvm_validate_value(CvmBuiltin kind, const CvmValue *x);
+/* Cells of one instance. */
+size_t cvm_builtin_width(CvmBuiltin kind);
 void cvm_prepare(CvmProgram *p);
 int cvm_divrem_legacy(CvmWord *q, CvmWord *r, const CvmWord *a, int words,
                       const CvmWord *b, int width);

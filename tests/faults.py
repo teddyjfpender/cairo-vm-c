@@ -3,7 +3,8 @@
 A test that cannot fail proves nothing. Each fault below is a mistake that
 somebody could make in what the caller gives to the library: prices, rules,
 block, transaction and the answers of callbacks, or in what the receipt says. Or
-in what one call leaves to the next, and in steps that run together."""
+in what one call leaves to the next, in steps that run together, and in the run
+for a prover."""
 import os
 from pathlib import Path
 import shlex
@@ -217,6 +218,49 @@ FAULTS["src/circuit.c"] = {
         ("muls > v->circuit_cap-adds)\n        return FULL(v,CVM_FULL_GATES);",
          "muls > v->circuit_cap-adds)\n        return CVM_LIMIT;"),
 }
+FAULTS["src/proof.c"] = {
+    "the end step has no row": ("    trace[*n] = last;", ""),
+    "the end step is not counted": ("q.steps = n+1;", "q.steps = n;"),
+    "a run that is one row short is accepted": ("if (*n == limit || !SAME", "if (!SAME"),
+    "a program without an end loop is accepted":
+        ("!FITS_WORD(code[1].as.f) || code[1].as.f.limb[0]) return CVM_INSTRUCTION;",
+         "0) return CVM_INSTRUCTION;"),
+    "a failed run leaves the last result": ("    memset(out,0,sizeof *out);\n", ""),
+    "a failed run has public cells": ("!count || !run->steps ||", "!count ||"),
+    "missing outputs stay missing": ("trace,fast,1,&runner", "trace,fast,0,&runner"),
+    "an instruction that Cairo lacks is accepted": ("    v->strict_v4 = 1;", ""),
+    "the caller's choice of instructions is lost": ("    v->strict_v4 = strict;", ""),
+    "a machine without modulo builtins is accepted": ("!cfg->modular || ", ""),
+    "any layout is accepted":
+        ("if (!cfg->modular || (strcmp(cfg->layout,\"all_cairo_stwo\") &&\n"
+         "                          strcmp(cfg->layout,\"stwo_no_ecop\")))", "if (!cfg->modular)"),
+    "a builtin that the layout lacks is dropped": ("cfg->allow_missing || v->assigned_only", "v->assigned_only"),
+    "a run without the entry for proofs is accepted": ("!cfg->proof || ", ""),
+    "eight instances are enough": ("for (n = 16;", "for (n = 8;"),
+    "a full power of two is doubled": ("n < used/width;", "n <= used/width;"),
+    "instances are not rounded": ("n < used/width; n *= 2)", "n < used/width; ++n)"),
+    "a builtin without use gets cells": ("if (!used || ", "if ("),
+    "the output is rounded": ("kind == CVM_NONE || kind == CVM_OUTPUT", "kind == CVM_NONE"),
+    "the builtin pointers of main are not public": ("run->return_base,run->return_end", "run->return_end,run->return_end"),
+    "the output is not public": ("    (void)cells_of(cells,2,0,run->output);", ""),
+    "the start of the stack lacks a builtin": ("q.start = 2+cfg->count;", "q.start = 1+cfg->count;"),
+    "public cells are written over the end": ("if (room < *count)", "if (room+1 < *count)"),
+}
+FAULTS["src/runner.c"] = {
+    "missing outputs are only checked": ("settle ? cvm_complete", "0 ? cvm_complete"),
+    "the stop pointer of a builtin is not compared":
+        ("got.kind != CVM_PTR || !SAME(got.as.p,stops[seg-2])", "got.kind != CVM_PTR"),
+}
+FAULTS["src/builtin.c"] = {
+    "a check of outputs writes them": ("return settle(v,seg,stop,0);", "return settle(v,seg,stop,1);"),
+    "only holes before the last cell are filled":
+        ("            if (s->used-base < l.width) s->used = base+l.width;\n", ""),
+    "outputs are written past the end": ("            if (s->cap-base < l.width) return FULL(v,seg);\n", ""),
+    "a missing output becomes the first one":
+        ("            x.as.f = out[i-l.inputs];\n            if (!s->data[base+i].kind) s->data",
+         "            x.as.f = out[s->data[base+i].kind ? i-l.inputs : 0];\n            if (!s->data[base+i].kind) s->data"),
+    "a false output is accepted": ("if (!cvm_equal(s->data+base+i, &x)) return CVM_BUILTIN;", ""),
+}
 # These need lanes, see blake_batch.h.
 FAULTS["src/opcode.c"] = {
     "joined steps ignore the end of the steps":
@@ -262,7 +306,7 @@ TESTS = {name: [f"tests/{name}.c", "tests/contract.c", "tests/shown.c"] for name
 TESTS["calls"].append("examples/revert_text.c")
 TESTS["legacy"] = ["tests/legacy.c"]
 TESTS["syscalls"] = ["tests/syscalls.c", "bench/contracts/window_meter.c", "tests/contract.c", "tests/shown.c", "examples/revert_text.c"]
-for name in ("store", "full", "steps", "cache"):
+for name in ("store", "full", "steps", "proof", "cache"):
     TESTS[name] = [f"tests/{name}.c"]
 for name in ("starknet", "play"):
     TESTS[name] = [f"tests/{name}.c", "examples/read_class.c", "examples/revert_text.c"]

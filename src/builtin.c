@@ -189,9 +189,11 @@ CvmError cvm_deduce(const Cvm *v, CvmAddr a, CvmValue *r)
     return CVM_OK;
 }
 
-CvmError cvm_validate(const Cvm *v, long seg, CvmAddr *stop)
+/* fill also writes the outputs that are missing. They are computed here anyway.
+ * Without it nothing is written, which is what cvm_validate promises. */
+static CvmError settle(const Cvm *v, long seg, CvmAddr *stop, int fill)
 {
-    const Segment *s;
+    Segment *s;
     Layout l;
     size_t base, i;
     CvmValue x;
@@ -217,10 +219,15 @@ CvmError cvm_validate(const Cvm *v, long seg, CvmAddr *stop)
     if (s->builtin == CVM_ARENA) base = 3 + (s->used-3+2)/3*3;
     for (; base < s->used; base += l.width) {
         TRY(instance(v,s,base,out,1));
+        if (fill) {
+            if (s->cap-base < l.width) return FULL(v,seg);
+            if (s->used-base < l.width) s->used = base+l.width;
+        }
         for (i = l.inputs; i < l.width && base+i < s->used; ++i) {
-            if (!s->data[base+i].kind) continue;
+            if (!s->data[base+i].kind && !fill) continue;
             x.kind = CVM_FELT;
             x.as.f = out[i-l.inputs];
+            if (!s->data[base+i].kind) s->data[base+i] = x;
             if (!cvm_equal(s->data+base+i, &x)) return CVM_BUILTIN;
         }
     }
@@ -228,6 +235,21 @@ CvmError cvm_validate(const Cvm *v, long seg, CvmAddr *stop)
     stop->seg = seg;
     stop->off = base;
     return CVM_OK;
+}
+
+CvmError cvm_validate(const Cvm *v, long seg, CvmAddr *stop)
+{
+    return settle(v,seg,stop,0);
+}
+
+CvmError cvm_complete(Cvm *v, long seg, CvmAddr *stop)
+{
+    return settle(v,seg,stop,1);
+}
+
+size_t cvm_builtin_width(CvmBuiltin kind)
+{
+    return layouts[kind].width;
 }
 
 CvmError cvm_validate_final(const Cvm *v, long seg, size_t capacity, CvmAddr *stop)
