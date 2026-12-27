@@ -14,6 +14,16 @@ import tomllib
 HERE = Path(__file__).resolve().parent
 
 
+def vm_override(env):
+    """Resolve before Cargo changes directory. The C and Rust ABIs must match."""
+    if "CAIRO_VM_C" not in env:
+        return []
+    vm_root = Path(env["CAIRO_VM_C"]).resolve(strict=True)
+    binding = (vm_root / "bindings/rust").resolve(strict=True)
+    env["CAIRO_VM_C"] = str(vm_root)
+    return ["--config", "paths=" + json.dumps([str(binding)])]
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("checkout", type=Path, nargs="?")
@@ -91,7 +101,8 @@ def main():
     target = Path(env.get("CARGO_TARGET_DIR", build / "target")).resolve()
     env["CARGO_TARGET_DIR"] = str(target)
     locked = ["--locked"] if args.public else []
-    subprocess.run(["cargo", "build", "--release", *locked, "--manifest-path", str(manifest)],
+    overrides = vm_override(env) if args.bridge else []
+    subprocess.run(["cargo", "build", "--release", *locked, *overrides, "--manifest-path", str(manifest)],
                    cwd=root if args.perseverance else build, env=env, check=True)
     packages = tomllib.loads((build / "Cargo.lock").read_text())["package"]
     vms = [p for p in packages if p["name"] == "cairo-vm"]

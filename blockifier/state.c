@@ -176,11 +176,10 @@ void bf_state_destroy(BfState *s)
 
 /* Capture before-images even on a first write. Backend failures never
  * create a zero-valued cache entry. An explicit seed is not yet an access. */
-static Cell *lookup(BfState *s, BfSpace space, const Felt *address,
-                    const Felt *key, const Felt *seed)
+static Cell *lookup_slot(BfState *s, BfSpace space, const Felt *address,
+                         const Felt *key, const Felt *seed, size_t i)
 {
     Cell *c;
-    size_t i = probe(s, space, address, key);
     Felt value;
     if (s->buckets[i]) {
         if (seed) return NULL;
@@ -211,6 +210,12 @@ static Cell *lookup(BfState *s, BfSpace space, const Felt *address,
     c->touched = !seed;
     s->buckets[i] = ++s->used;
     return c;
+}
+
+static Cell *lookup(BfState *s, BfSpace space, const Felt *address,
+                    const Felt *key, const Felt *seed)
+{
+    return lookup_slot(s, space, address, key, seed, probe(s, space, address, key));
 }
 
 int bf_state_seed(BfState *s, BfSpace space, const Felt *address,
@@ -463,6 +468,8 @@ static int reads(BfState *s, int os, BfVisit visit, void *ctx)
     if (!s || s->busy || !visit) return 0;
     limit = s->used;
     if (os) {
+        Felt ready = zero;
+        int have_ready = 0;
         for (i = 0; i < limit; i++) {
             /* lookups may relocate cells, so copy the address first. */
             Felt a = s->cells[i].address;
@@ -471,8 +478,14 @@ static int reads(BfState *s, int os, BfVisit visit, void *ctx)
             if (space == BF_DECLARED) {
                 if (!lookup(s, BF_COMPILED_HASH, &a, NULL, NULL)) return 0;
             } else if (space != BF_COMPILED_HASH) {
-                if (!lookup(s, BF_CLASS_HASH, &a, NULL, NULL) ||
-                    !lookup(s, BF_NONCE, &a, NULL, NULL)) return 0;
+                /* Touched metadata cannot disappear during this pass.
+                 * Cache the address only after both leaves are present.
+                 * No pointer into the growing table survives a lookup. */
+                if (have_ready && equal(&a, &ready)) continue;
+                if ((space != BF_CLASS_HASH && !lookup(s, BF_CLASS_HASH, &a, NULL, NULL)) ||
+                    (space != BF_NONCE && !lookup(s, BF_NONCE, &a, NULL, NULL))) return 0;
+                ready = a;
+                have_ready = 1;
             }
         }
     }
@@ -682,15 +695,57 @@ int bf_overlay_read(BfState *s, BfSpace space, const Felt *a, const Felt *key, F
     return 1;
 }
 
+/* Zero denotes no conflict. A tag may only delay speculative work. */
+unsigned long bf_read_tag(BfSpace space, const Felt *a, const Felt *key)
+{
+    return index_of(space,a,key,(size_t)-1) | (1UL<<63);
+}
+
+BfTurn bf_overlay_check(const BfState *parent, const BfState *s, size_t validated)
+{
+    return bf_overlay_conflict(parent,s,validated,NULL);
+}
+
 /* Absence in the parent implies the immutable host value is still current.
  * Compare values, including all four limbs, never bucket numbers or hashes. */
-int bf_overlay_current(const BfState *parent, const BfState *s)
+BfTurn bf_overlay_conflict(const BfState *parent, const BfState *s,
+                           size_t validated, unsigned long *tag)
 {
     size_t i;
     for (i = 0; i < s->used; ++i) {
         const Cell *c = &s->cells[i];
         size_t id = parent->buckets[probe(parent, c->space, &c->address, key_of(c))];
-        if (id && !equal(&parent->cells[id - 1].value, &c->initial)) return 0;
+        if (id && !equal(&parent->cells[id - 1].value, &c->initial)) {
+            if (tag) *tag = bf_read_tag(c->space,&c->address,key_of(c));
+            return validated && i >= validated ? BF_RETRY_EXECUTE : BF_RESTART;
+        }
+    }
+    return BF_CURRENT;
+}
+
+int bf_overlay_current(const BfState *parent, const BfState *s)
+{
+    return bf_overlay_check(parent,s,0) == BF_CURRENT;
+}
+
+size_t bf_overlay_size(const BfState *s)
+{
+    return s->used;
+}
+
+/* An overlay records first touches in insertion order. After rolling back
+ * execute, no undo record may reference a suffix cell. Removing those cells
+ * in reverse keeps the probe chain of every earlier insertion intact, even
+ * after a growth (expand rebuilds in the same insertion order). */
+int bf_overlay_discard_suffix(BfState *s, size_t keep)
+{
+    size_t i;
+    if (s->busy || keep > s->used) return 0;
+    for (i = keep; i < s->used; ++i)
+        if (s->cells[i].last) return 0;
+    while (s->used > keep) {
+        const Cell *c = &s->cells[--s->used];
+        s->buckets[probe(s, c->space, &c->address, key_of(c))] = 0;
     }
     return 1;
 }
@@ -704,11 +759,12 @@ int bf_overlay_publish(BfState *parent, const BfState *s)
     size_t i;
     for (i = 0; i < s->used; ++i) {
         const Cell *c = &s->cells[i];
-        size_t id = parent->buckets[probe(parent, c->space, &c->address, key_of(c))];
+        size_t slot = probe(parent, c->space, &c->address, key_of(c));
+        size_t id = parent->buckets[slot];
         /* An existing leaf may only be a seed. Even a read whose write
          * reverted is a dependency of this accepted transaction. */
         Cell *dst = id ? &parent->cells[id - 1] :
-            lookup(parent, c->space, &c->address, key_of(c), &c->initial);
+            lookup_slot(parent, c->space, &c->address, key_of(c), &c->initial, slot);
         if (!dst) return 0;
         dst->touched = 1;
     }

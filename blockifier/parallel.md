@@ -33,6 +33,29 @@ Release disconnects every live cell, undo record, alias, migration and
 savepoint. The next block installs its reader and recomputes prices from
 its own configuration. A cached read or class lookup never crosses blocks.
 
+Both parallel APIs check the pending transactions before reading a nonce.
+The reader waits only for the latest earlier transaction that can advance
+that account's nonce. For senders A, B, A, the second A can start validation
+as soon as the first A commits, while B is still executing. A wakeup can
+release both the next publisher and a later nonce reader.
+
+For other reads a parallel session keeps 32 scheduling hints (512 bytes
+on LP64). The first stale read of a failed attempt records a tag derived
+from the namespace, address and key. For up to 16 later speculative first
+touches of a matching tag, the reader waits for its turn before consulting
+the parent. The head transaction never waits. Each wait releases the lock,
+rechecks the committed prefix after wakeup and exits on cancellation.
+Each thread has just one outstanding transaction, so waits always point
+to an earlier index.
+
+The hint contains no value, class, pointer or validation decision. A
+collision, changed parent or rejected block can change the amount of
+speculation. All first touches still consult the current parent and every
+attempt still goes through ordered validation, including a worker that
+waited mid-execution. The bounded delay lets a key that becomes read-only
+stop inhibiting parallelism. A fresh session and the one-shot API begin
+without hints.
+
 Within a candidate, workers share 16 class slots on the dispatcher's
 stack. The host callback lock protects each slot during parallel execution.
 Every hit checks the entire class hash. A failed resolution adds no entry.
@@ -59,8 +82,13 @@ Destroy an idle session to join those threads. The one-shot API continues
 to create and join threads within each call. Use width one if the host or
 thread-local context requires it.
 
-Candidate wrappers begin at 128 segments. A segment limit before receipt
-collection permits one retry at 512, provided the host has not failed.
+A one-shot candidate begins at 128 segments. A session begins at 256,
+with an 8 GiB virtual memory ceiling per worker. This adds about 41 MiB of
+virtual space per instantiated call depth on LP64. The worker allocates
+depths on demand. The extra segments avoid discarding the worker and its
+caches on the array-heavy call in mainnet block 20,061,022.
+A segment limit before receipt collection permits one retry at 512,
+provided the host has not failed.
 The expanded worker can serve subsequent calls in the same session.
 The incremental `bf_create` API always honors the caller's explicit limits.
 
@@ -87,8 +115,14 @@ the shared state equals P(i).
    nonce, balance, declaration, class and reverted-call dependencies.
 3. If all values match, deterministic execution from P(i) produces the
    same sequence of observations by induction on the VM's accesses.
-   Private writes supply any read-after-write values. With a mismatch,
-   discard the whole attempt and retry once against the stable prefix.
+   Private writes supply any read-after-write values. For an Invoke,
+   mark the number of distinct leaves after validation. A mismatch
+   among those leaves invalidates the entire attempt. If the first
+   mismatch is later, roll back the execute savepoint and erase its new
+   first touches in reverse insertion order. Restore gas, the receipt,
+   the word arena cursor and diagnostics. Only execute runs again. All
+   other transaction types restart from the beginning on any conflict.
+   Both forms retry at most once against the now stable prefix.
    The same check applies to failures before fee transfer. A current
    host fault stays a host fault. An earlier failed index cancels later
    work without publishing its speculative status.
@@ -128,7 +162,8 @@ not exhaust arbitrary programs or thread schedules.
 Differential tests run the compiled Account and Play fixtures through
 both schedulers, comparing ordered receipt fields, nested result data,
 events, messages, visits, state streams, fees, totals, bouncer weights
-and failing indices. They also check sequencer payment conservation.
+and failing indices. They also check sequencer payment conservation and
+require zero retries on otherwise independent, interleaved nonce chains.
 
 The optional benchmark alternates serial and four-worker runs, reporting
 the median of seven per workload. Each candidate runs 96 transactions
@@ -195,3 +230,26 @@ cp blockifier/session_allocations.py "$work/new/blockifier/"
 make -C "$work/new" all build/frame.so build/block.so build/routes.so build/window-clock.so build/window-meter.so build/meter.so
 python3 -B "$work/new/blockifier/session_allocations.py" "$ORACLE" "$FEES" "$work/old"
 ```
+
+### Session Pedersen table
+
+Only the session wrappers ask for 2,048 pairs per worker. The short-lived
+executor still asks for 512 and explicit caller limits are unchanged.
+The VM compares both complete inputs before reusing a result.
+
+On VM 5b2aa72, a serial fresh-session replay of 20,061,000–20,061,099
+counted 33,572 worker-cache queries. A diagnostic link wrapped cache
+creation to set the capacity and read the VM's counters at destruction,
+including the worker replaced on growth. Receipts and diffs were identical.
+
+| Pairs per worker | Hits | Misses |
+| ---: | ---: | ---: |
+| 512 | 29,837 | 3,735 |
+| 1,024 | 30,873 | 2,699 |
+| 2,048 | 31,319 | 2,253 |
+| 4,096 | 31,329 | 2,243 |
+| 8,192 | 31,329 | 2,243 |
+
+2,048 removes 39.7% of the misses for 156 KiB extra capacity per worker
+on this VM. Doubling again saves only ten more misses. These are cache
+counts. They do not measure the speed of the whole block.

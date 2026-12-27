@@ -1,6 +1,6 @@
 //! Compiles the C files of the executor. cairo-vm-c compiles and links itself, so
-//! this needs only its headers: CAIRO_VM_C is its checkout when this folder is not
-//! inside one. OpenSSL comes from pkg-config, or from the usual places.
+//! CAIRO_VM_C must select the same checkout as Cargo's cairo-vm-c dependency.
+//! See perseverance.md for the path override. OpenSSL comes from pkg-config.
 use std::{env, path::PathBuf, process::Command};
 
 const FILES: [&str; 10] = [
@@ -35,6 +35,20 @@ fn main() {
     println!("cargo:rerun-if-env-changed=CAIRO_VM_C");
     println!("cargo:rerun-if-env-changed=PKG_CONFIG_PATH");
     let vm = env::var_os("CAIRO_VM_C").map_or(here.join("../.."), PathBuf::from);
+    // ABI 3 extends both CvmCall and the arguments of cvm_legacy_compile.
+    // Guard against a header override without the matching Rust binding.
+    let header = vm.join("include/engine.h");
+    println!("cargo:rerun-if-changed={}", vm.join("include").display());
+    println!("cargo:rustc-check-cfg=cfg(cvm_abi_3)");
+    let contents = std::fs::read_to_string(&header).expect("read Cairo VM header");
+    match contents
+        .lines()
+        .find_map(|line| line.strip_prefix("#define CVM_ABI_VERSION "))
+    {
+        Some("0x20000UL") => {}
+        Some("0x30000UL") => println!("cargo:rustc-cfg=cvm_abi_3"),
+        _ => panic!("unknown CVM_ABI_VERSION in {}", header.display()),
+    }
     let mut build = cc::Build::new();
     for name in FILES {
         build.file(own.join(name).with_extension("c"));

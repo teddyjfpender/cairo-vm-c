@@ -215,7 +215,9 @@ fn entry_offset(v: &Value) -> Result<u64, String> {
 }
 
 /// Compile a Cairo 0 class, returning its class-hash resources and zero migration
-/// resources. Use a decoded program object and set `Resolved::sierra` to false.
+/// resources. Use a decoded program object, including all class attributes,
+/// and set `Resolved::sierra` to false. ABI 2 cannot track custom error messages.
+/// ABI 3 marks affected reverts as missing text for the native host to handle.
 pub fn compile_with_costs<'a>(
     engine: &'a Engine,
     class: &Value,
@@ -230,6 +232,27 @@ pub fn compile_with_costs<'a>(
         .iter()
         .map(felt)
         .collect::<Result<Vec<_>, _>>()?;
+    // Silently dropping these ranges can change the text of a revert.
+    #[cfg(cvm_abi_3)]
+    let mut messages = Vec::new();
+    if !p["attributes"].is_null() {
+        for attr in p["attributes"].as_array().ok_or("invalid attributes")? {
+            if attr["name"].as_str().ok_or("invalid attribute name")? != "error_message" {
+                continue;
+            }
+            #[cfg(not(cvm_abi_3))]
+            return Err("Cairo 0 error messages require VM ABI 3".into());
+            #[cfg(cvm_abi_3)]
+            {
+                let start = natural(&attr["start_pc"])? as usize;
+                let end = natural(&attr["end_pc"])? as usize;
+                if start >= end || end > words.len() {
+                    return Err("invalid error message range".into());
+                }
+                messages.push(raw::CvmLegacyMessage { start, end });
+            }
+        }
+    }
     let ops = hints(p)?;
     let list = p["builtins"].as_array().ok_or("missing builtins")?;
     let mut builtins = [raw::CVM_NONE; raw::CVM_ENTRY_BUILTINS];
@@ -271,7 +294,13 @@ pub fn compile_with_costs<'a>(
         }
     }
     let image = engine
-        .compile_legacy(&words, &ops, &entries)
+        .compile_legacy(
+            &words,
+            &ops,
+            &entries,
+            #[cfg(cvm_abi_3)]
+            &messages,
+        )
         .map_err(|e| e.to_string())?;
     // CompiledClassV0::estimate_casm_hash_computation_resources.
     let hashed = (2 * entries.len() + list.len() + words.len() + 1) as u64;
@@ -328,13 +357,41 @@ mod tests {
                 ops[0].refs[desc.len() - 2] = raw::CvmExpr::default();
                 let words = [felt(&class["program"]["data"][0]).unwrap()];
                 assert!(
-                    engine.compile_legacy(&words, &ops, &[]).is_err(),
+                    engine
+                        .compile_legacy(
+                            &words,
+                            &ops,
+                            &[],
+                            #[cfg(cvm_abi_3)]
+                            &[]
+                        )
+                        .is_err(),
                     "{desc:?}"
                 );
                 class["program"]["hints"]["0"][0]["flow_tracking_data"]["reference_ids"][name] =
                     Value::Null;
                 assert!(compile_with_costs(&engine, &class).is_err());
             }
+        }
+    }
+
+    #[test]
+    fn malformed_message_ranges_are_refused() {
+        let engine = Engine::new().unwrap();
+        let mut class: Value =
+            serde_json::from_str(include_str!("../../legacy/fixtures/account.json")).unwrap();
+        for attributes in [
+            json!({}),
+            json!([{}]),
+            json!([{"name": "error_message", "start_pc": 0}]),
+            json!([{"name": "error_message", "start_pc": -1, "end_pc": 5}]),
+            json!([{"name": "error_message", "start_pc": 4, "end_pc": 4}]),
+            json!([{"name": "error_message", "start_pc": "0", "end_pc": 4}]),
+            json!([{"name": "error_message", "start_pc": 5, "end_pc": 4}]),
+            json!([{"name": "error_message", "start_pc": 0, "end_pc": 10000}]),
+        ] {
+            class["program"]["attributes"] = attributes;
+            assert!(compile_with_costs(&engine, &class).is_err());
         }
     }
 

@@ -5,6 +5,26 @@ It depends on the private execution, canonical application and proving
 crates. It leaves the C library, its Rust binding and the public oracle
 independent of those crates.
 
+## Selecting the Cairo VM checkout
+
+By default Cargo uses the VM and Rust binding in this tree. To compare another
+VM checkout from this repository root, use its headers, revert formatter and
+Rust binding together. Both the oracle builder and the node link check supply
+the Cargo path override when `CAIRO_VM_C` is set. A direct Cargo command needs both settings.
+
+```sh
+vm=$(cd ../cairo-vm-c && pwd)
+CAIRO_VM_C="$vm" cargo test --locked --manifest-path blockifier/rust/Cargo.toml \
+  --config "paths=[\"$vm/bindings/rust\"]"
+CAIRO_VM_C="$vm" python3 -B blockifier/oracle/build.py --perseverance --bridge "$PERSEVERANCE"
+```
+
+The build rejects mixed VM ABIs. Supply the complete decoded Cairo 0 program,
+including its attributes. ABI 2 refuses classes with custom error messages.
+ABI 3 records their PC ranges. If a failure or its caller falls in a range,
+the VM cannot reconstruct the class's message and the revert text is absent.
+Use the native execution result for such a receipt.
+
 ## Candidate lifecycle
 
 1. Run [Registry::execute](node.rs) with a pinned parent and

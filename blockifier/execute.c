@@ -584,6 +584,8 @@ static BfStatus execute(BfExecutor *e, Transaction *p)
     BfFeeStatus reason;
     Felt recommended, adjusted;
     int post;
+    size_t validated, kept;
+    unsigned long remaining;
     r = &e->receipt;
     t = &e->input->tx;
     s = validate(e,p);
@@ -601,8 +603,30 @@ static BfStatus execute(BfExecutor *e, Transaction *p)
     if (t->kind == BF_DECLARE || t->kind == BF_DEPLOY_ACCOUNT)
         return bill(e,p,&recommended);
     saved = *r;
+    kept = e->used;
+    remaining = p->remaining;
+    validated = e->before_transfer && t->kind == BF_INVOKE ? bf_overlay_size(e->state) : 0;
+execute_body:
     if (!bf_state_begin(e->state)) return BF_LOCAL;
     s = top(e,p,BF_EXECUTE,t->version ? e->execute : t->selector,t->calldata,t->calldata_len);
+    /* Before committing the execute frame, validate the overlay in
+     * first-touch order. If the first conflict came after validation,
+     * the prefix is still exact, including its writes and reverted reads.
+     * The ordered turn keeps the parent fixed through the one retry. */
+    if (validated && e->before_transfer) {
+        BfTurn turn = e->before_transfer(e->turn,validated);
+        e->before_transfer = NULL;
+        if (turn != BF_CURRENT) {
+            if (!bf_state_rollback(e->state) || turn != BF_RETRY_EXECUTE ||
+                !bf_overlay_discard_suffix(e->state,validated)) return BF_LOCAL;
+            *r = saved;
+            e->used = kept;
+            p->remaining = remaining;
+            e->fault = BF_INCLUDED;
+            memset(&e->failure,0,sizeof e->failure);
+            goto execute_body;
+        }
+    }
     post = s == BF_INCLUDED;
     if (post) s = bill(e,p,&recommended);
     if (s == BF_INCLUDED) {
@@ -777,7 +801,7 @@ static BfStatus attempt(BfExecutor *e, BfMode mode, const Felt *expected)
         }
         status = execute(e,&p);
         if (status != BF_INCLUDED && status != BF_REVERTED) return status;
-        if (e->before_transfer && !e->before_transfer(e->turn)) return BF_LOCAL;
+        if (e->before_transfer && e->before_transfer(e->turn,0) != BF_CURRENT) return BF_LOCAL;
         s = transfer(e,&p);
         if (s != BF_INCLUDED) return s;
     }

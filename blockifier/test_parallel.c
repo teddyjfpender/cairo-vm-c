@@ -210,10 +210,12 @@ static void setup(World *w)
     w->host.os_reads = reads;
 }
 
-enum { SINGLE, INDEPENDENT, SHARED, HEAVY };
+enum { SINGLE, INDEPENDENT, SHARED, HEAVY, PAIRS };
 typedef Felt Args[32];
 static void prepare(World *w, BfInput *inputs, Args *args, size_t count, int mode)
 {
+    /* Adjacent and interleaved nonce chains. */
+    static const unsigned pairs[] = {0,0,1,2,3,1,2,3,4,4,5,5};
     size_t i, next[ACCOUNTS];
     memset(next,0,sizeof next);
     memset(inputs,0,count*sizeof *inputs);
@@ -223,6 +225,7 @@ static void prepare(World *w, BfInput *inputs, Args *args, size_t count, int mod
         size_t key = mode == SHARED ? 155 : 155+i;
         Felt *v = args[i];
         size_t n = 5;
+        if (mode == PAIRS) owner = pairs[i % (sizeof pairs/sizeof *pairs)];
         v[0] = number(1); v[1] = number(PLAY); v[2] = w->selector;
 #define PUT(x) v[n++] = number(x)
         PUT(1); PUT(key);                         /* read */
@@ -400,6 +403,15 @@ static void candidates(World *w)
     w->bad_export = 1;
     compare(w,inputs,24,4,BF_LOCAL,24);
     w->bad_export = 0;
+    /* Only the nonce and fee balance depend on the previous transaction
+     * of a pair. Neither should cause a speculative restart. */
+    prepare(w,inputs,args,24,PAIRS);
+    for (width = 2; width <= 5; ++width) {
+        stats = compare(w,inputs,24,width,BF_INCLUDED,24);
+        CHECK(stats.workers == width && !stats.retries);
+    }
+    inputs[1].tx.nonce = number(0);
+    compare(w,inputs,24,4,BF_REJECTED,1);
     prepare(w,inputs,args,24,SHARED);
     for (width = 2; width <= 5; ++width)
         compare(w,inputs,24,width,BF_INCLUDED,24);
@@ -424,6 +436,101 @@ static int empty(void *ctx, BfSpace space, const Felt *a, const Felt *k, Felt *o
 static int sample(void *ctx, BfSpace space, const Felt *a, const Felt *k, Felt *v)
 {
     return bf_overlay_read(ctx,space,a,k,v);
+}
+
+/* Force publication at exactly the point between execute and fee transfer.
+ * Unlike a race between threads this must take the suffix path every time. */
+typedef struct {
+    BfState *parent, *local;
+    Felt key, address, updated;
+    unsigned turns;
+} Change;
+
+static BfTurn change_after_execute(void *ctx, size_t validated)
+{
+    Change *c = ctx;
+    BfTurn turn;
+    CHECK(++c->turns == 1 && validated && validated < bf_overlay_size(c->local));
+    CHECK(bf_state_set(c->parent,BF_STORAGE,&c->address,&c->key,&c->updated));
+    turn = bf_overlay_check(c->parent,c->local,validated);
+    CHECK(turn == BF_RETRY_EXECUTE);
+    return turn;
+}
+
+static void suffix_retry(World *w, size_t index)
+{
+    Trace a, b;
+    Change c;
+    BfExecutor *e;
+    BfLimits limits;
+    BfInput inputs[5];
+    Args args[5];
+    BfReceipt r;
+    BfStatus status;
+    unsigned retry;
+    memset(&a,0,sizeof a);
+    memset(&b,0,sizeof b);
+    prepare(w,inputs,args,5,INDEPENDENT);
+    bf_limits(&limits);
+    for (retry = 0; retry < 2; ++retry) {
+        c.parent = bf_state_create(parent,w);
+        c.local = bf_state_create(sample,c.parent);
+        c.key = number(155+index);
+        c.address = number(PLAY);
+        c.updated = number(702);
+        c.turns = 0;
+        w->trace = retry ? &b : &a;
+        e = bf_create(BF_ABI_VERSION,w->engine,c.local,resolve,w,&w->block,&limits);
+        CHECK(e && c.parent && c.local);
+        if (retry) {
+            e->before_transfer = change_after_execute;
+            e->turn = &c;
+        } else CHECK(bf_state_set(c.parent,BF_STORAGE,&c.address,&c.key,&c.updated));
+        status = bf_execute(e,inputs+index,BF_CANDIDATE,&r);
+        CHECK(status == (index == 4 ? BF_REVERTED : BF_INCLUDED));
+        CHECK(c.turns == retry && bf_overlay_current(c.parent,c.local));
+        receipt(w,0,&r);
+        if (status == BF_REVERTED) revert(w,0,bf_failure(e));
+        else CHECK(!bf_failure(e));
+        CHECK(bf_state_reads(c.local,reads,w) && bf_state_diff(c.local,0,diff,w));
+        bf_destroy(e);
+        bf_state_destroy(c.local);
+        bf_state_destroy(c.parent);
+    }
+    CHECK(a.len == b.len && !memcmp(a.bytes,b.bytes,a.len));
+    free(a.bytes);
+    free(b.bytes);
+}
+
+/* Exercise reverse deletion after multiple table expansions, including
+ * overwritten validation cells and reads from reverted nested calls. */
+static void discard_suffix(void)
+{
+    BfState *local = bf_state_create(empty,NULL);
+    Felt key, a = number(33), v = number(8), other = number(9), got;
+    size_t i;
+    CHECK(local && bf_state_begin(local));
+    for (i = 0; i < 47; ++i) {
+        key = number(i);
+        CHECK(bf_state_set(local,BF_STORAGE,&a,&key,&v));
+    }
+    CHECK(bf_state_begin(local));
+    for (i = 0; i < 1024; ++i) {
+        key = number(i);
+        CHECK(bf_state_set(local,BF_STORAGE,&a,&key,&other));
+    }
+    CHECK(!bf_overlay_discard_suffix(local,47));
+    CHECK(bf_state_rollback(local));
+    CHECK(bf_overlay_size(local) == 1024 && bf_overlay_discard_suffix(local,47));
+    CHECK(bf_overlay_size(local) == 47 && !bf_overlay_discard_suffix(local,48));
+    for (i = 0; i < 47; ++i) {
+        key = number(i);
+        CHECK(bf_state_get(local,BF_STORAGE,&a,&key,&got) && same(&v,&got));
+    }
+    CHECK(bf_overlay_size(local) == 47);
+    CHECK(bf_state_rollback(local));
+    CHECK(bf_overlay_discard_suffix(local,0));
+    bf_state_destroy(local);
 }
 
 static Felt bit(BfSpace space, unsigned set)
@@ -477,6 +584,9 @@ static void schedules(void)
                 }
             }
             CHECK(bf_overlay_current(p,s) == (seen == last));
+            CHECK(bf_overlay_check(p,s,1) == (seen == last ? BF_CURRENT :
+                  ((seen ^ last) & 1) ? BF_RESTART : BF_RETRY_EXECUTE));
+            CHECK(bf_overlay_check(p,s,2) == (seen == last ? BF_CURRENT : BF_RESTART));
             if (seen == last) {
                 Felt want = bit(space[0],1);
                 CHECK(bf_overlay_publish(p,s));
@@ -496,6 +606,73 @@ static int tally(void *ctx, BfSpace space, const Felt *a, const Felt *key,
     (void)space; (void)a; (void)key; (void)before; (void)after;
     ++*n;
     return 1;
+}
+
+/* Pairs differ only in a high limb. Both key and before-image must
+ * survive table relocation, including after rollback. */
+static Felt growth_key(size_t i)
+{
+    Felt k = number(i/2);
+    k.limb[2] = i%2;
+    return k;
+}
+
+static int growth_read(void *ctx, BfSpace space, const Felt *a, const Felt *key, Felt *v)
+{
+    (void)ctx;
+    (void)a;
+    CHECK(space == BF_STORAGE && key);
+    *v = *key;
+    v->limb[1] = 1;
+    return 1;
+}
+
+static int ordered_leaf(void *ctx, BfSpace space, const Felt *a, const Felt *key,
+                        const Felt *before, const Felt *after)
+{
+    size_t *n = ctx;
+    Felt initial, expected, address = number(33);
+    CHECK(space == BF_STORAGE && same(a,&address));
+    CHECK(growth_read(NULL,space,a,key,&initial) && same(before,&initial));
+    expected = growth_key(same(after,&initial) ? *n : 1023-2*(*n));
+    CHECK(same(key,&expected));
+    CHECK(same(after,&initial) || same(after,&address));
+    ++*n;
+    return 1;
+}
+
+/* Publish through repeated table growth. The witness is in read order,
+ * the journal is in write order, and only writes are rolled back. */
+static void publish_growth(void)
+{
+    BfState *p = bf_state_create(growth_read,NULL), *s = bf_state_create(sample,p);
+    Felt a = number(33), key, before, initial;
+    size_t i, n = 0;
+    CHECK(p && s && bf_state_begin(p) && bf_state_begin(s));
+    for (i = 0; i < 1024; ++i) {
+        key = growth_key(i);
+        CHECK(growth_read(NULL,BF_STORAGE,&a,&key,&initial));
+        CHECK(bf_state_get(s,BF_STORAGE,&a,&key,&before) && same(&before,&initial));
+    }
+    for (i = 1024; i; i -= 2) {
+        key = growth_key(i-1);
+        CHECK(bf_state_set(s,BF_STORAGE,&a,&key,&a));
+    }
+    CHECK(bf_state_commit(s) && bf_overlay_publish(p,s));
+    CHECK(bf_state_reads(p,ordered_leaf,&n) && n == 1024);
+    n = 0;
+    CHECK(bf_state_diff(p,1,ordered_leaf,&n) && n == 512);
+    CHECK(bf_state_rollback(p));
+    n = 0;
+    CHECK(bf_state_diff(p,0,tally,&n) && !n);
+    CHECK(bf_state_reads(p,ordered_leaf,&n) && n == 1024);
+    for (i = 0; i < 1024; ++i) {
+        key = growth_key(i);
+        CHECK(growth_read(NULL,BF_STORAGE,&a,&key,&initial));
+        CHECK(bf_state_get(p,BF_STORAGE,&a,&key,&before) && same(&before,&initial));
+    }
+    bf_state_destroy(s);
+    bf_state_destroy(p);
 }
 
 /* A rejected overlay must not contribute even a single read to the OS.
@@ -585,6 +762,7 @@ static void bench(World *w, int mode, const char *name)
 
 #ifdef BF_TEST_THREADS
 void fail_start(int n);
+int test_delays(void);
 int thread_starts(void);
 int thread_joins(void);
 
@@ -700,12 +878,17 @@ static void reuse(World *w)
 int main(int argc, char **argv)
 {
     World w;
+    publish_growth();
     isolated();
     schedules();
     setup(&w);
 #ifdef BF_TEST_THREADS
+    CHECK(test_delays());
     partial_start(&w);
 #endif
+    suffix_retry(&w,0);
+    suffix_retry(&w,4);
+    discard_suffix();
     warm_tables();
     reuse(&w);
     class_slots(&w);

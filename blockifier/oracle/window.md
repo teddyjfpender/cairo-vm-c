@@ -4,7 +4,19 @@
 (20,061,000–20,061,099). It requires a trusted CVM-216 oracle checkout
 with the original Python state verifier and the execution, modern and
 openings archives. Use [the genesis driver](../failure.md#genesis-replay)
-for Cairo 0 blocks 0–99. Neither window samples the intervening upgrades.
+for Cairo 0 blocks 0–99 and its [optional continuation through 145](../legacy/README.md#mainnet-continuation-through-block-145).
+The [expanded replay](speed.md) covers 146 early and 200 modern heights.
+The heights between those ranges remain untested.
+
+## Reducing peak memory during class loading
+
+Add `--stream-classes` to a `window.py`, `paired.py` or `acceptance.py` run
+when using binaries built with this version of `window_rust.rs` or `rust/examples/window.rs`. Both
+engines install and verify each class before the next one arrives. A
+class is still authenticated against the parent, and installation stays
+outside both clocks. The ordinary input format remains the default for
+old binaries and `--record-input`. With `paired.py`, both binaries must
+support the selected format. Both receive identical class records.
 
 ## Reproducing the modern comparison
 
@@ -16,7 +28,7 @@ an isolated Cargo manifest in the C tree.
 
 ```sh
 make -j4 all build/meter.so
-make -C blockifier -j4 all build/genesis.so
+make -C blockifier -j4 CVM="${CAIRO_VM_C:-..}" all build/genesis.so
 export CARGO_TARGET_DIR="$PWD/blockifier/build/fork-target"
 export RUSTFLAGS="-Ctarget-cpu=native"
 export CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16
@@ -45,6 +57,128 @@ python3 -B blockifier/oracle/window.py "$ORACLE" "$bin/fees" "$bin/examples/wind
     --workers 4 --chained-os
 python3 -B blockifier/legacy/replay.py "$ORACLE/fixtures/genesis.json.gz"
 ```
+
+## Optional continuation through 20,061,150
+
+Use the same release binaries and pinned archive as above. The first
+command contacts the mainnet RPC over HTTPS. It can resume a partial
+download. Verification is offline.
+
+```sh
+extra=blockifier/build/mainnet-continuation
+python3 -B blockifier/oracle/continuation.py "$extra"
+python3 -B blockifier/oracle/window.py "$ORACLE" "$bin/fees" "$bin/window_rust" \
+    --pair --stream-classes --chained-os --workers 1 --check-migration --continuation "$extra"
+python3 -B blockifier/oracle/window.py "$ORACLE" "$bin/fees" "$bin/window_rust" \
+    --pair --stream-classes --chained-os --workers 4 --rust-workers 4 --audit-reads \
+    --continuation "$extra"
+```
+
+The extension keeps the same parent at 20,060,999. The two engines apply
+every block in order, including the 100 in the original archive. A separate
+discovery pass logged the additional keys read by the serial Rust executor.
+[The key list](continuation-keys.json) contains only addresses and storage
+keys. The driver uses `starknet_getStorageProof` for 381 additional slots,
+51 delayed block-hash slots and 9 sibling paths needed to compress the
+trie after deletions. It hashes the nodes, verifies contract leaves and
+reads through the same sparse trees as the original archive. An unopened
+nonempty path fails. Only the trie updater uses the extra sibling paths.
+Expected state updates are never applied to the executor.
+
+The six additional compiled images come from `starknet_getCompiledCasm`.
+Sierra versions were taken from the first three `starknet_getClass`
+program words. The RPC sometimes serves different compiler versions and
+hint bodies for the same class. The driver pins each version and a digest
+of the complete CASM, including hints. It also recomputes and checks each
+V2 compiled hash against the parent class trie. A missing pinned version
+fails capture. No code is fetched while replay runs.
+
+On 27 December 2026, the one- and four-worker comparisons against Perseverance
+with VM `5b2aa72` verified 151 consecutive state roots, commitments and block
+hashes. The extra window added 112 successes, 9 paid reverts and 411 events.
+The combined window had 495 transactions, 1,936 events and 81 classes.
+Its final root was
+`0x27b7ec01ee1b37fb3342e05a2883d781ebf044c761a9295fbdf4cc9f74e51a9`.
+
+## Mixed block at 20,061,151
+
+The [mixed driver](mixed.md) takes the next step from the root above.
+It loads both Cairo 0 classes and seven CASM images. Both worker counts
+matched all 14 events from the two Invoke V3 transactions. Its output
+root equals the parent for the next 48 heights. Each driver starts
+independently. The performance test still scores the original 100 blocks.
+
+## Separate window from 20,061,152 through 20,061,199
+
+This run starts at the pinned parent after the mixed block. It reopens
+the parent state from proofs. Use a separate directory.
+
+```sh
+more=blockifier/build/mainnet-followup
+python3 -B blockifier/oracle/followup.py "$more"
+python3 -B blockifier/oracle/window.py "$ORACLE" "$bin/fees" "$bin/window_rust" \
+    --pair --stream-classes --chained-os --workers 1 --check-migration --followup "$more"
+python3 -B blockifier/oracle/window.py "$ORACLE" "$bin/fees" "$bin/window_rust" \
+    --pair --stream-classes --chained-os --workers 4 --rust-workers 4 --audit-reads \
+    --followup "$more"
+```
+
+[The driver](followup.py) pins the new parent root, the ten hashes needed
+for delayed system writes and the final block hash. It starts with empty
+proof maps. Every contract, nonce, storage value and alias comes from
+fresh openings at 20,061,151. It reuses only selected compiled images
+from the original archive, hashes each image again and checks its
+inclusion in the new class trie. The [read list](followup-keys.json)
+contains class hashes, contract addresses and slot keys. The paired
+run supplies transactions and header context to both engines, compares
+their results and checks each block against the captured RPC data.
+
+On 27 December 2026, the one- and four-worker runs against Perseverance
+with VM `5b2aa72` verified all 48 roots, commitments and block hashes. The
+openings covered 53 classes, 2,639 storage slots, 48 delayed block-hash
+slots and 43 additional paths for deletions. Both runs matched 112
+successes, 15 paid reverts and 612 events. The final root was
+`0x5593d5f50c505fdc1d20808a4c5184facf60ea76b7aaa52d934a098a8f7ff7c`.
+These 127 transactions are also outside the performance acceptance test.
+
+## One parent for 200 blocks
+
+Use the three capture directories above. The [connected driver](connected.py)
+needs 71 additional RPC proofs to open the later storage keys, deletion
+paths and two legacy classes at **20,060,999**. Run the first command
+online. The remaining commands work offline.
+
+```sh
+proofs=blockifier/build/mainnet-connected
+python3 -B blockifier/oracle/connected.py "$proofs"
+python3 -B blockifier/oracle/window.py "$ORACLE" "$bin/fees" "$bin/window_rust" \
+    --pair --stream-classes --chained-os --workers 1 --check-migration \
+    --connected "$extra" "$mixed" "$more" "$proofs"
+python3 -B blockifier/oracle/window.py "$ORACLE" "$bin/fees" "$bin/window_rust" \
+    --pair --stream-classes --chained-os --workers 4 --rust-workers 4 --audit-reads \
+    --connected "$extra" "$mixed" "$more" "$proofs"
+```
+
+The original parent authenticates the proxy and delegate before the first
+block. The two engines keep their sessions through the mixed block. Each
+transition uses the previous computed diff, including at 20,061,151 and
+20,061,152. The independent runs above provide checks on the same boundary
+roots. The connected driver rejects requests for SNOS capture. The
+standalone C example also accepts the authenticated mixed classes. Use
+the same arguments with the example binary, dropping `--pair`,
+`--check-migration`, `--rust-workers` and `--audit-reads`. Two standalone
+builds can be compared with `paired.py` using the same four directories.
+
+```sh
+python3 -B blockifier/oracle/paired.py "$ORACLE" "$bin/fees" "$BEFORE" "$AFTER" \
+    --workers 4 --pairs 7 --stream-classes --chained-os --interleave \
+    --connected "$extra" "$mixed" "$more" "$proofs"
+```
+
+On 27 December 2026, one and four workers against Perseverance matched
+200 state roots and block hashes, 505 successes, 119 paid reverts and 2,562
+events for 83 classes. This replay is separate from the [fixed 100-block
+performance comparison](speed.md).
 
 ## Comparing both Rust implementations
 
@@ -157,6 +291,9 @@ costs and both diffs. The synthetic output never advances the real parent
 and is excluded from the reported times.
 
 ## Measurements after worker reuse and VM changes
+
+For the later interface 3 comparison and same-VM controls, see
+[the block execution results](speed.md).
 
 [Raw observations and executable digests](results/execution-pairs.json) cover
 two independent runs of execution revision `a05b13ac` on a shared Xeon
@@ -348,3 +485,38 @@ The four-worker Rust audit run had 64 extra speculative entries on 14
 blocks. All 100 capture read maps agreed with the serial run. The manifest
 format is the one consumed by Perseverance's generate-pie service. This
 check does not launch that service, produce a PIE, or change node storage.
+
+## Counting the work inside a session
+
+The optional [Linux diagnostic](work.c) wraps calls from the standalone C
+candidate driver at link time. Run from `blockifier/` with `CAIRO_VM_C`
+set to the absolute VM checkout. Set `ORACLE` and `FORK` as above. Use a
+separate target directory so a diagnostic executable cannot be scored by
+accident.
+
+```sh
+export CARGO_TARGET_DIR="$PWD/build/diagnostic"
+export CFLAGS="-O3 -march=native -DCVM_USE_INT128 -DCVM_USE_MMAP"
+export RUSTFLAGS="-Ctarget-cpu=native"
+mkdir -p build
+cc -O3 -std=c11 -pthread -Wall -Wextra -Werror -pedantic-errors \
+  -I. -I"$CAIRO_VM_C/include" -c oracle/work.c -o build/work.o
+cargo rustc --locked --release --manifest-path rust/Cargo.toml --example window \
+  --config "paths=[\"$CAIRO_VM_C/bindings/rust\"]" -- \
+  -Clink-arg="$PWD/build/work.o" \
+  -Clink-arg=-Wl,--wrap=cvm_worker_call,--wrap=bf_invoke,--wrap=bf_cached_hash,--wrap=bf_session_run_capture
+python3 -B oracle/window.py "$ORACLE" "$FORK/fees" \
+  "$CARGO_TARGET_DIR/release/examples/window" --stream-classes \
+  --chained-os --workers 4 > replay.json 2> work.json
+```
+
+The replay still checks every receipt, change and commitment. Use the
+diagnostic only when the process succeeds. The final stderr line gives
+process CPU nanoseconds spent in the session, including callbacks and
+all active workers. The per-phase clocks sum thread CPU time inside
+`cvm_worker_call`, including callbacks, rolled-back work and all retries.
+The hash timer covers `bf_cached_hash` on candidate transactions. The
+report counts every call, but only returned and panicked calls have
+defined step totals. `without_steps` counts the others. The instrumentation
+has overhead and excludes the typed node adapter around the session.
+Use the uninstrumented paired executables for all speed ratios.

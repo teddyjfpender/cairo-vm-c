@@ -500,6 +500,44 @@ static void keccak(World *w)
     }
 }
 
+/* Zero rounds need no permutation. Two empty requests still incur one base
+ * per frame. An invalid length does not even enter the OS usage map. */
+static void keccak_empty(World *w)
+{
+    BfExecutor *e;
+    BfReceipt r;
+    Tx t;
+    size_t at, inner, i;
+    unsigned long words, steps, baseline;
+    baseline = 0;
+    for (i = 0; i < 2; ++i) {
+        e = fresh(w,NULL);
+        begin(&t,i ? "empty Keccak" : "invalid Keccak",SENDER,A);
+        words = i ? 0 : 5;
+        line(&t,KECCAK,1,words,0,0);
+        line(&t,CALL,1,OLD,0,0);
+        at = open(&t);
+        line(&t,KECCAK,1,words,0,0);
+        line(&t,KECCAK,1,words,0,0);
+        line(&t,CALL,1,B,0,0);
+        inner = open(&t);
+        line(&t,KECCAK,1,words,0,0);
+        close(&t,inner);
+        close(&t,at);
+        finish(&t);
+        CHECK(bf_execute(e,&t.in,BF_CANDIDATE,&r) == BF_INCLUDED);
+        CHECK(r.ncalls == 6 && r.calls[2].sierra && !r.calls[3].sierra && !r.calls[4].sierra);
+        CHECK(!r.usage.vm.builtins[CVM_KECCAK] && !r.primitives.builtins[CVM_KECCAK]);
+        /* OLD calls B (901 OS steps). Only OLD and B pay by steps.
+         * All three frames count towards the primitives of the block. */
+        steps = r.calls[3].steps+r.calls[4].steps;
+        CHECK(r.usage.vm.steps == steps+901+i*2*100);
+        if (!i) baseline = r.primitives.steps;
+        else CHECK(r.primitives.steps == baseline+3*100);
+        bf_destroy(e);
+    }
+}
+
 /* Below a call that is metered by steps everything is, also a class that is new. */
 static void metering(World *w)
 {
@@ -758,6 +796,7 @@ int main(void)
     ended(&w);
     no_verdict(&w);
     keccak(&w);
+    keccak_empty(&w);
     metering(&w);
     step_limits(&w);
     large(&w);

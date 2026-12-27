@@ -35,6 +35,59 @@ theorem replay (q : Queries Key Value Result) (localView current : Key → Value
 
 end Queries
 
+/-- The prefix ends at the count of distinct first touches saved after
+    validation. The first stale read may be exactly at that index. -/
+theorem prefixCurrent (stale : Key → Bool) (before after : List Key) :
+    before.length ≤ (before ++ after).findIdx stale ↔
+      ∀ k ∈ before, stale k = false := by
+  rw [← List.findIdx_eq_length, List.findIdx_append]
+  have bound : before.findIdx stale ≤ before.length := List.findIdx_le_length
+  split
+  · next h => exact iff_of_false (Nat.not_le.mpr h) (Nat.ne_of_lt h)
+  · next h => exact ⟨fun _ => Nat.le_antisymm bound (Nat.le_of_not_gt h),
+                     fun _ => Nat.le_add_left _ _⟩
+
+/-- Validation returns a continuation, which can capture writes, gas
+    and other local state. Both phases query the same immutable parent
+    on a serial run. The second argument may change on an ordered retry. -/
+def phases (q : Queries Key Value (Queries Key Value Result))
+    (validation execution : Key → Value) : Result × List Key :=
+  let body := q.run validation
+  (body.run execution, q.keys validation ++ body.keys execution)
+
+/-- The C overlay stores only first touches. Repeated keys may therefore
+    occur in both phases of the query trace but just once in the journal.
+    We assume the journal covers those reads, including reverted ones.
+    No agreement is required on reads from a discarded execution. -/
+theorem validationReuse [DecidableEq Value]
+    (q : Queries Key Value (Queries Key Value Result)) (localView current : Key → Value)
+    (before after : List Key)
+    (validationReads : ∀ k ∈ q.keys localView, k ∈ before)
+    (bodyReads : ∀ k ∈ (q.run localView).keys localView, k ∈ before ++ after) :
+    let first := (before ++ after).findIdx (fun k => decide (localView k ≠ current k))
+    (if first = (before ++ after).length then phases q localView localView
+     else if before.length ≠ 0 ∧ before.length ≤ first then phases q localView current
+     else phases q current current) = phases q current current := by
+  dsimp only
+  split
+  · next all =>
+      have agree : ∀ k ∈ before ++ after, localView k = current k := by
+        simpa using List.findIdx_eq_length.mp all
+      have start := q.replay localView current
+        (fun k hk => agree k (List.mem_append_left _ (validationReads k hk)))
+      have body := (q.run localView).replay localView current
+        (fun k hk => agree k (bodyReads k hk))
+      simp only [phases, body.1, body.2]
+      rw [start.1, start.2]
+  · split
+    · next retry =>
+        have agree : ∀ k ∈ before, localView k = current k := by
+          simpa using (prefixCurrent _ before after).mp retry.2
+        have start := q.replay localView current
+          (fun k hk => agree k (validationReads k hk))
+        simp only [phases, start.1, start.2]
+    · rfl
+
 /-- Settlement covers fee transfer, capacity check, output and next
     state. A terminal error can be represented by an absorbing state. -/
 structure Task (Key Value State : Type) where

@@ -50,7 +50,7 @@ build/test-threads: test_threads.c parallel.c test_parallel.c read_class.c read_
 build/legacy_cases.h: legacy/compile.py legacy/hints.json legacy/constants.json $(wildcard legacy/fixtures/*.json) | build/cvm/.installed
 	$(PYTHON) legacy/compile.py > $@.tmp && mv $@.tmp $@
 build/test-legacy: legacy/test_legacy.c build/legacy_cases.h build/libblockifier.a
-	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARN) -Ibuild -I$(CVM)/include $< $(LIBS) -o $@
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARN) -Ibuild -I$(CVM)/examples $< $(LIBS) -o $@
 build/test-%: test_%.c build/libblockifier.a $(HDR)
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARN) $< $(LIBS) -o $@
 # The C half of the comparison in oracle/.
@@ -62,10 +62,31 @@ build/bf-oracle.so: oracle/driver.c build/libblockifier.a $(HDR)
 check: all $(TESTS)
 	$(PYTHON) check_public.py
 	$(PYTHON) oracle/test_acceptance.py
+	$(PYTHON) oracle/test_mixed.py
+	$(PYTHON) oracle/test_four.py
+	$(PYTHON) legacy/test_messages.py
 	$(PYTHON) poseidon_keys.py --check
 	@set -e; for t in $(TESTS); do echo "$$t"; ./$$t; done
 	$(TOOLS) $(PYTHON) signed/run.py --built
 	$(TOOLS) $(PYTHON) signed/run.py --built --history
+# A separate Linux diagnostic. The ordinary binaries have no counters or
+# extra clock reads. The smoke test checks work and outputs, never time.
+PROFILE_WRAP = bf_cached_hash bf_invoke cvm_worker_call bf_session_run_capture \
+ bf_state_preprocess bf_fee_compute_at bf_bouncer_try bf_overlay_conflict \
+ bf_overlay_publish bf_bouncer_finalize bf_state_os_reads bf_state_diff bf_state_compressed_diff
+.PHONY: profile
+build/test-profile: oracle/profile.c oracle/work.c test_parallel.c read_class.c read_class.h \
+ build/play.class build/account.class build/libblockifier.a $(HDR)
+	$(CC) $(CPPFLAGS) $(CFLAGS) -std=c11 -Wall -Wextra -Werror $< read_class.c \
+	    $(foreach f,$(PROFILE_WRAP),-Wl,--wrap=$(f)) $(LIBS) -o $@
+profile: build/test-profile
+	@set -e; for case in independent heavy shared single; do \
+	    for width in 1 4; do ./$< $$case $$width; done; \
+	done
+ifeq ($(shell uname -s),Linux)
+check: profile
+endif
+
 # Do the tests notice a mistake? This plants some.
 mutations: check
 	$(TOOLS) SRC="$(SRC)" $(PYTHON) mutations.py

@@ -44,3 +44,61 @@ all-resource Invoke with proof facts is from mainnet block 9023035,
 Only hash-relevant fields are copied. The long-name selector cases use
 independent Nettle Keccak permutation results. The same transaction corpus
 runs twice, the second time from the hash cache.
+
+## Work shared within one executor
+
+Each worker retains copies of both operands and the result of recent Pedersen
+calls. For Poseidon it retains all three input and output words, including the
+capacity word. The first two absorptions of an array use separate sets so a
+long calldata suffix cannot displace shared prefixes there. Each lookup
+compares at most eight entries. The index and recency counter only decide
+where to look and which entry to replace. Even a counter wrap can at worst
+lose reuse. The cache owns no pointers into the transaction or the state.
+Its size on LP64 fell from 60,424 to 54,288 bytes per worker.
+
+For archive checks, verify the entire transaction and the derived deployment
+address before trying either encoding. For eligible v0 transactions through
+height 1,470, try the pre-version hash first. If it differs, check the
+versioned one. Above that height mainnet permits only the versioned hash.
+Other networks still permit both. The live path always uses the versioned
+hash. [Tests](test_tx.c) change operands within one set, wrap the clock,
+alter data omitted from historical preimages and check both sides of the
+mainnet height boundary.
+
+### Measurements
+
+Compared with `d1b97ad` on Linux x86-64, using VM `5b2aa72` for both builds
+and GCC with `-O3 -march=native -DCVM_USE_INT128`. A local diagnostic
+counted calls to `bf_poseidon` and `cvm_engine_pedersen` with linker wrappers
+and checked each transaction hash against the archived receipt. Counts cover
+transaction identities only.
+
+| Inputs in archive order | Calls before | Calls after | Median paired speedup |
+| --- | ---: | ---: | ---: |
+| 374 Invoke v3 transactions at 20,061,000–20,061,099, one cache, Poseidon | 5,718 | 5,423 | 1.05× |
+| 4,731 v0 transactions at 0–145, fresh cache each block, including deployment address derivation, Pedersen | 108,394 | 41,396 | 2.51× |
+
+The isolated clocks measured thread CPU time with alternating binary order
+on one logical CPU. The first row used 15 pairs of five traversals, taking
+the median within each process and resetting the cache before every
+traversal. The second used five pairs of single traversals.
+
+The [Cairo 0 replay](legacy/replay.py) also checked all 146 state roots,
+receipts and block hashes in five alternating pairs. Replay times below
+include the Python checks and callbacks and exclude the separate commitment
+timer. The host was shared and timings varied. The median of paired ratios
+was 1.46×. These runs compare two C builds and do not measure Perseverance.
+
+| Replay milliseconds | Pair 1 | Pair 2 | Pair 3 | Pair 4 | Pair 5 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Before | 1,833 | 2,058 | 1,874 | 3,394 | 2,764 |
+| After | 1,257 | 1,620 | 1,299 | 1,336 | 1,302 |
+
+To repeat that replay with a checkout of each revision, run from each
+`blockifier/` directory. Supply the pinned genesis archive and the directory
+of continuation records for blocks 100–145.
+
+```sh
+make CVM="$VM" CFLAGS="-O3 -march=native -DCVM_USE_INT128" build/genesis.so
+python3 -B legacy/replay.py "$ARCHIVE" --continuation "$CONTINUATION"
+```

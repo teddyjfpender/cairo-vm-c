@@ -11,6 +11,7 @@
 struct BfSession {
     const CvmEngine *engine;
     BfScratch scratch[BF_MAX_WORKERS];
+    BfHistory hot[BF_HOT];
     int busy;
 };
 
@@ -26,6 +27,7 @@ typedef struct {
     pthread_mutex_t lock;
     /* Protected by lock. Only the owner of next can advance the prefix. */
     size_t next, retries;
+    BfHistory *hot;
     BfWeight totals;
     BfStatus status;
     int stopped;
@@ -41,11 +43,53 @@ struct Worker {
     pthread_cond_t turn;
 };
 
+/* Sleeping releases the lock. Only the predecessor can advance next.
+ * stop() wakes the worker on an error or serial fallback. */
+static void await_turn(Worker *w)
+{
+    Pool *p = w->pool;
+    while (!p->stopped && p->next != w->index)
+        pthread_cond_wait(&w->turn,&p->lock);
+}
+
+/* Called with the lock held. At most width-1 earlier transactions are
+ * outstanding. Wait only for the last one that can advance this nonce,
+ * so intervening calls from other accounts can still run in parallel.
+ * The prefix may advance again before we reacquire the lock. */
+static void await_sender(Worker *w, const Felt *account)
+{
+    Pool *p = w->pool;
+    size_t i;
+    for (i = w->index; i > p->next; --i) {
+        const BfTx *t = &p->inputs[i-1].tx;
+        if (t->version && t->kind != BF_L1_HANDLER && BF_EQ(account,&t->sender)) {
+            while (!p->stopped && p->next < i)
+                pthread_cond_wait(&p->workers[i % p->width].turn,&p->lock);
+            break;
+        }
+    }
+}
+
 static int read_parent(void *ctx, BfSpace space, const Felt *a, const Felt *key, Felt *v)
 {
-    Pool *p = ctx;
+    Worker *w = ctx;
+    Pool *p = w->pool;
     int ok;
     pthread_mutex_lock(&p->lock);
+    /* A prediction only changes when we ask the parent. Even if we
+     * wait here, ordered() still checks every read made before the stall. */
+    if (!p->stopped && w->index != p->next) {
+        if (space == BF_NONCE) {
+            await_sender(w,a);
+        } else if (p->hot) {
+            unsigned long tag = bf_read_tag(space,a,key);
+            BfHistory *entry = p->hot + tag % BF_HOT;
+            if (entry->tag == tag && entry->left) {
+                --entry->left;
+                await_turn(w);
+            }
+        }
+    }
     ok = !p->stopped && bf_overlay_read(p->state,space,a,key,v) == 1;
     pthread_mutex_unlock(&p->lock);
     return ok;
@@ -68,26 +112,33 @@ static void stop(Pool *p, BfStatus status)
     size_t i;
     p->stopped = 1;
     p->status = status;
-    for (i = 0; i < p->width; ++i) pthread_cond_signal(&p->workers[i].turn);
+    for (i = 0; i < p->width; ++i) pthread_cond_broadcast(&p->workers[i].turn);
 }
 
 /* Also validate early returns, e.g. an apparent nonce gap or a failure
  * inside a call that the committed prefix would never have reached. */
-static int ordered(void *ctx)
+static BfTurn ordered(void *ctx, size_t validated)
 {
     Worker *w = ctx;
     Pool *p = w->pool;
+    BfTurn result = BF_RESTART;
+    unsigned long tag = 0;
     pthread_mutex_lock(&p->lock);
-    while (!p->stopped && w->index != p->next)
-        pthread_cond_wait(&w->turn,&p->lock);
+    await_turn(w);
     if (!p->stopped) {
         w->ordered = 1;
         w->exec->weight = p->totals;
-        w->stale = !bf_overlay_current(p->state,w->state);
-        if (w->stale) ++p->retries;
+        result = bf_overlay_conflict(p->state,w->state,validated,p->hot ? &tag : NULL);
+        if (tag) {
+            BfHistory *entry = p->hot + tag % BF_HOT;
+            entry->tag = tag;
+            entry->left = BF_DELAYS;
+        }
+        w->stale = result == BF_RESTART;
+        if (result != BF_CURRENT) ++p->retries;
     }
     pthread_mutex_unlock(&p->lock);
-    return w->ordered && !w->stale;
+    return result;
 }
 
 /* During the ordered turn, every new first touch (including the fee
@@ -116,7 +167,7 @@ static void *run(void *ctx)
         w->ordered = w->stale = 0;
         w->exec->before_transfer = ordered;
         s = bf_execute(w->exec,input,BF_CANDIDATE,&r);
-        if (!w->ordered) ordered(w);
+        if (!w->ordered) ordered(w,0);
         if (!w->ordered) break; /* Earlier failure. */
         if (w->stale) {
             /* No other transactions can publish until this one finishes. */
@@ -135,9 +186,13 @@ static void *run(void *ctx)
             if (++p->next < p->count) {
                 /* Once a full window of retries accounts for at least
                  * half the prefix, stop duplicating execution. */
-                if (p->retries >= p->width && 2*p->retries >= p->next)
+                if (p->retries >= p->width && 2*p->retries >= p->next) {
                     stop(p,BF_INCLUDED);
-                else pthread_cond_signal(&p->workers[p->next % p->width].turn);
+                } else {
+                    /* The next publisher and a later nonce reader can
+                     * both be waiting for this prefix. */
+                    pthread_cond_broadcast(&p->workers[p->next % p->width].turn);
+                }
             }
         }
         stopped = p->stopped;
@@ -260,6 +315,7 @@ static BfStatus parallel(void *ctx, const CvmEngine *engine, const BfHost *host,
     memset(&pool,0,sizeof pool);
     memset(slots,0,sizeof slots);
     pool.width = stats->workers;
+    pool.hot = options->hot;
     pool.count = count;
     pool.host = host;
     if (options->scratch) pool.classes = &options->classes;
@@ -275,7 +331,7 @@ static BfStatus parallel(void *ctx, const CvmEngine *engine, const BfHost *host,
         ++initialized;
         w->pool = &pool;
         w->index = i;
-        w->state = bf_state_take(options->scratch ? &options->scratch[i].overlay : NULL,read_parent,&pool);
+        w->state = bf_state_take(options->scratch ? &options->scratch[i].overlay : NULL,read_parent,w);
         w->exec = bf_create_cached(BF_ABI_VERSION,engine,w->state,resolve,&pool,block,limits,
                                     options->scratch ? options->scratch+i : NULL);
         if (!w->exec) goto done;
@@ -343,7 +399,7 @@ static BfStatus dispatch(const CvmEngine *engine, const BfHost *host,
                          const BfBouncerConfig *config,
                          const BfInput *inputs, size_t count, size_t workers,
                          BfParallelStats *stats, BfRevertSink revert, BfSummary *out,
-                         BfScratch *scratch, BfVisit capture)
+                         BfSession *session, BfVisit capture)
 {
     BfRunOptions options;
     BfParallelStats local;
@@ -364,7 +420,8 @@ static BfStatus dispatch(const CvmEngine *engine, const BfHost *host,
     stats->workers = workers ? workers : 1;
     options.stats = stats;
     options.revert = revert;
-    options.scratch = scratch;
+    options.scratch = session ? session->scratch : NULL;
+    options.hot = session ? session->hot : NULL;
     return bf_run_block(engine,host,block,old_hash,config,inputs,count,out,
                         workers <= 1 ? bf_serial : parallel,&options,capture);
 }
@@ -422,7 +479,7 @@ BfStatus bf_session_run_capture(BfSession *s, const BfHost *host,
     if (!s || s->busy) return BF_INVALID;
     s->busy = 1;
     status = dispatch(s->engine,host,block,old_hash,config,inputs,count,workers,
-                      stats,revert,out,s->scratch,capture);
+                      stats,revert,out,s,capture);
     s->busy = 0;
     return status;
 }

@@ -12,6 +12,8 @@ import shutil
 import subprocess
 import tomllib
 
+from build import vm_override
+
 HERE = Path(__file__).resolve().parent
 RUST = HERE.parent / "rust"
 BUILD = HERE.parent / "build" / "node-link"
@@ -68,7 +70,8 @@ def main():
     dirs = [str(path.resolve(strict=True)) for path in args.captures]
     env = dict(os.environ, BF_NODE_CAPTURES=json.dumps(dirs),
                BF_NODE_REPLAY=str(args.replay.resolve(strict=True)))
-    subprocess.run(["cargo", "test", "--release", "--manifest-path", str(prepare(root)), "--lib"],
+    subprocess.run(["cargo", "test", "--release", *vm_override(env),
+                    "--manifest-path", str(prepare(root)), "--lib"],
                    cwd=root, env=env, check=True)
 
 

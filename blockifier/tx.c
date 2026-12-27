@@ -93,15 +93,37 @@ int bf_selector(Felt *out, const char *name)
     return 1;
 }
 
-/* The same public operation is available with or without an engine.
- * Its table is immutable and shared by every executor on that engine. */
-static int pair_hash(const BfHashCache *cache, Felt *out, const Felt in[2])
+/* Repeated calldata chains occur in deployment addresses and in the
+ * alternative historical hash forms. Store pairs by value since out can
+ * alias in[0]. Insertion follows a successful call of the public VM API.
+ * Clock wrap can turn an entry into a miss. Hits always check both words. */
+static int pair_hash(BfHashCache *cache, Felt *out, const Felt in[2])
 {
-    return cache && cache->engine ? cvm_engine_pedersen(cache->engine,out,in) :
-                                    cvm_pedersen(out,in);
+    BfPedersen *set, *entry;
+    Felt value;
+    unsigned long key;
+    size_t i;
+    if (!cache || !cache->engine) return cvm_pedersen(out,in);
+    key = in[0].limb[0] ^ in[1].limb[0] ^ in[0].limb[3] ^ in[1].limb[3];
+    set = cache->pairs[(key ^ (key>>32) ^ (key>>16)) % BF_PAIR_SETS];
+    entry = set;
+    for (i = 0; i < BF_HASH_WAYS; ++i) {
+        if (set[i].age && !memcmp(set[i].in,in,sizeof set[i].in)) {
+            set[i].age = ++cache->clock;
+            *out = set[i].out;
+            return 1;
+        }
+        if (set[i].age < entry->age) entry = set+i;
+    }
+    if (!cvm_engine_pedersen(cache->engine,&value,in)) return 0;
+    memcpy(entry->in,in,sizeof entry->in);
+    entry->out = value;
+    entry->age = ++cache->clock;
+    *out = value;
+    return 1;
 }
 
-static int balance_key(const BfHashCache *cache, Felt *out, const Felt *account)
+static int balance_key(BfHashCache *cache, Felt *out, const Felt *account)
 {
     Felt pair[2], key;
     if (!out || !address(account) || !bf_selector(pair, "ERC20_balances"))
@@ -121,7 +143,7 @@ int bf_balance_key(Felt *out, const Felt *account)
 
 /* Hash two spans as one. DeployAccountV1 prefixes its constructor args
  * with the class hash and salt, without an intervening length. */
-static int pedersen(const BfHashCache *cache, Felt *out, const Felt *prefix, size_t n,
+static int pedersen(BfHashCache *cache, Felt *out, const Felt *prefix, size_t n,
                     const Felt *data, size_t len)
 {
     Felt pair[2];
@@ -154,31 +176,43 @@ int bf_cached_key(BfHashCache *cache, Felt *out, const Felt *account)
     return 1;
 }
 
-static void permute(BfHashCache *cache, Felt s[3])
+/* Keep the first two absorptions apart from the rest. Large calldata
+ * would otherwise evict shared prefixes of calls and fee bounds. Include
+ * the resource amount in the index. Only a full state match is a hit. */
+static void permute(BfHashCache *cache, Felt s[3], size_t offset)
 {
-    BfPermutation *entry;
+    BfPermutation *set, *entry;
     unsigned long key;
+    size_t i;
     if (!cache) {
         bf_poseidon(s);
         return;
     }
     key = s[0].limb[0] ^ s[1].limb[0]*257UL ^ s[2].limb[0];
     key ^= s[0].limb[3] ^ s[1].limb[3] ^ s[2].limb[3];
-    entry = cache->permutations + ((key ^ (key>>32) ^ (key>>16)) & 255);
-    if (entry->used && !memcmp(entry->in,s,sizeof entry->in)) {
-        memcpy(s,entry->out,sizeof entry->out);
-        return;
+    key ^= s[0].limb[2]*41UL ^ s[1].limb[2];
+    key ^= (key>>32) ^ (key>>16);
+    set = cache->permutations[offset < 4 ? key % BF_PREFIX_SETS :
+                              BF_PREFIX_SETS + key % BF_SUFFIX_SETS];
+    entry = set;
+    for (i = 0; i < BF_HASH_WAYS; ++i) {
+        if (set[i].age && !memcmp(set[i].in,s,sizeof set[i].in)) {
+            set[i].age = ++cache->clock;
+            memcpy(s,set[i].out,sizeof set[i].out);
+            return;
+        }
+        if (set[i].age < entry->age) entry = set+i;
     }
     memcpy(entry->in,s,sizeof entry->in);
     bf_poseidon(s);
     memcpy(entry->out,s,sizeof entry->out);
-    entry->used = 1;
+    entry->age = ++cache->clock;
 }
 
 /* OsChainInfo::compute_virtual_os_config_hash. The V4 encoding uses
  * most-significant word first, little-endian bytes within each word.
  * A felt below 2^63 takes two words. Others use eight with a marker. */
-int bf_virtual_config(const BfHashCache *cache, Felt *out, const Felt *id,
+int bf_virtual_config(BfHashCache *cache, Felt *out, const Felt *id,
                       const Felt *strk, int version4)
 {
     static const Felt radix = {{0,1,0,0}};
@@ -222,16 +256,31 @@ static Felt poseidon(BfHashCache *cache, const Felt *data, size_t len)
 {
     Felt s[3];
     size_t i;
+    /* Inputs have passed valid_preimage. The first absorption has a
+     * zero state, so a pair is a copy. Keep the uncached path as a
+     * straightforward reference, including odd and empty padding. */
+    if (cache && !len && cache->have_empty) return cache->empty;
     memset(s, 0, sizeof s);
-    for (i = 0; i + 1 < len; i += 2) {
+    i = 0;
+    if (cache && len >= 2) {
+        s[0] = data[0];
+        s[1] = data[1];
+        permute(cache,s,0);
+        i = 2;
+    }
+    for (; i + 1 < len; i += 2) {
         felt_add(s, s, data + i);
         felt_add(s + 1, s + 1, data + i + 1);
-        permute(cache,s);
+        permute(cache,s,i);
     }
     if (len & 1)
         felt_add(s, s, data + i);
     felt_add(s + (len & 1), s + (len & 1), &one);
-    permute(cache,s);
+    permute(cache,s,i);
+    if (cache && !len) {
+        cache->empty = s[0];
+        cache->have_empty = 1;
+    }
     return s[0];
 }
 
@@ -362,7 +411,19 @@ static Felt hash_v3(BfHashCache *cache, const BfTx *t, Felt chain[11], const Fel
     costs[1] = resource("L1_GAS", t->bounds.l1, t->max_prices.l1);
     costs[2] = resource("L2_GAS", t->bounds.l2, t->max_prices.l2);
     costs[3] = resource("L1_DATA", t->bounds.data, t->max_prices.data);
-    chain[3] = poseidon(cache, costs, t->l1_only ? 3 : 4);
+    /* Repeated fee policies otherwise probe the permutation table
+     * three times. The two encodings differ even with zero prices. */
+    n = t->l1_only ? 3 : 4;
+    if (cache && cache->cost_len == n && !memcmp(cache->costs,costs,n*sizeof *costs))
+        chain[3] = cache->cost_hash;
+    else {
+        chain[3] = poseidon(cache, costs, n);
+        if (cache) {
+            memcpy(cache->costs,costs,n*sizeof *costs);
+            cache->cost_hash = chain[3];
+            cache->cost_len = n;
+        }
+    }
     chain[4] = poseidon(cache, t->paymaster_data, t->paymaster_data_len);
     chain[5] = *id;
     chain[6] = t->nonce;
@@ -382,7 +443,7 @@ static Felt hash_v3(BfHashCache *cache, const BfTx *t, Felt chain[11], const Fel
     return poseidon(cache, chain, n);
 }
 
-static int hash_legacy(const BfHashCache *cache, Felt *out, const BfTx *t,
+static int hash_legacy(BfHashCache *cache, Felt *out, const BfTx *t,
                        Felt chain[11], const Felt *id)
 {
     Felt prefix[2];
@@ -416,20 +477,23 @@ int bf_tx_hash(Felt *out, const BfTx *t, const Felt *id)
     return bf_cached_hash(NULL,out,t,id);
 }
 
-int bf_cached_hash(BfHashCache *cache, Felt *out, const BfTx *t, const Felt *id)
+/* Both archive formats require canonical fields and the derived address,
+ * even when the historical preimage omits a field such as the maximum fee. */
+static int valid_preimage(BfHashCache *cache, const BfTx *t, const Felt *id)
+{
+    Felt derived;
+    if (!id || !felt_valid(id) || !bf_tx_valid(t)) return 0;
+    return (t->kind != BF_DEPLOY_ACCOUNT && t->kind != BF_DEPLOY) ||
+           (bf_cached_address(cache,&derived,&zero,&t->salt,&t->class_hash,
+                              t->calldata,t->calldata_len) && equal(&derived,&t->sender));
+}
+
+static int versioned(BfHashCache *cache, Felt *out, const BfTx *t, const Felt *id)
 {
     static const char *const names[] = {
         "", "invoke", "declare", "deploy_account", "l1_handler", "deploy"
     };
-    Felt chain[11], derived, result;
-    if (!out || !id || !felt_valid(id) || !bf_tx_valid(t))
-        return 0;
-    if (t->kind == BF_DEPLOY_ACCOUNT || t->kind == BF_DEPLOY) {
-        if (!bf_cached_address(cache, &derived, &zero, &t->salt, &t->class_hash,
-                                 t->calldata, t->calldata_len) ||
-            !equal(&derived, &t->sender))
-            return 0;
-    }
+    Felt chain[11], result;
     chain[0] = short_string(names[t->kind]);
     chain[1] = zero;
     chain[1].limb[0] = t->version;
@@ -443,24 +507,20 @@ int bf_cached_hash(BfHashCache *cache, Felt *out, const BfTx *t, const Felt *id)
     return 1;
 }
 
+int bf_cached_hash(BfHashCache *cache, Felt *out, const BfTx *t, const Felt *id)
+{
+    return out && valid_preimage(cache,t,id) && versioned(cache,out,t,id);
+}
+
 int bf_tx_matches_archive(const Felt *expected, const BfTx *t, const Felt *id,
                           unsigned long block)
 {
     return bf_cached_matches_archive(NULL,expected,t,id,block);
 }
 
-int bf_cached_matches_archive(BfHashCache *cache, const Felt *expected, const BfTx *t,
-                              const Felt *id, unsigned long block)
+static int deprecated(BfHashCache *cache, const Felt *expected, const BfTx *t, const Felt *id)
 {
-    Felt chain[6], hash, mainnet;
-    if (!expected || !felt_valid(expected) || !bf_cached_hash(cache,&hash,t,id))
-        return 0;
-    if (equal(expected, &hash))
-        return 1;
-    mainnet = short_string("SN_MAIN");
-    if (t->version || (equal(&mainnet, id) && block > 1470) ||
-        (t->kind != BF_DEPLOY && t->kind != BF_INVOKE && t->kind != BF_L1_HANDLER))
-        return 0;
+    Felt chain[6], hash;
     chain[0] = short_string(t->kind == BF_DEPLOY ? "deploy" : "invoke");
     chain[1] = t->sender;
     chain[2] = t->selector;
@@ -478,4 +538,22 @@ int bf_cached_matches_archive(BfHashCache *cache, const Felt *expected, const Bf
     chain[0] = short_string("l1_handler");
     chain[5] = t->nonce;
     return pedersen(cache, &hash, NULL, 0, chain, 6) && equal(&hash, expected);
+}
+
+int bf_cached_matches_archive(BfHashCache *cache, const Felt *expected, const BfTx *t,
+                              const Felt *id, unsigned long block)
+{
+    Felt hash, mainnet;
+    int old;
+    if (!expected || !felt_valid(expected) || !valid_preimage(cache,t,id)) return 0;
+    old = !t->version && (t->kind == BF_DEPLOY || t->kind == BF_INVOKE ||
+                          t->kind == BF_L1_HANDLER);
+    /* Probe the likely form first. Both are valid up to and including
+     * height 1470. Beyond it only other networks permit the old form. */
+    if (old && block <= 1470 && deprecated(cache,expected,t,id)) return 1;
+    if (!versioned(cache,&hash,t,id)) return 0;
+    if (equal(&hash,expected)) return 1;
+    if (!old || block <= 1470) return 0;
+    mainnet = short_string("SN_MAIN");
+    return !equal(&mainnet,id) && deprecated(cache,expected,t,id);
 }

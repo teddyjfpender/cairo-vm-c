@@ -62,6 +62,43 @@ def reuse():
     print("Detected stale state after parent replacement", flush=True)
 
 
+def validation_reuse():
+    for label, fn, count, goals, flags in [
+        ("first stale read, validation boundary and tag", "phase", 5, 8, []),
+        ("every suffix boundary without a live undo", "cuts", 2, 5, []),
+        ("discard two execution reads", "discard", 9, 2, []),
+        ("retain two validation reads", "discard", 9, 2, ["-DTWO"]),
+    ]:
+        verify(label, {fn: count}, arguments(fn, *flags, "--unwinding-assertions"))
+        reach(label, goals, arguments(fn, *flags))
+
+    source = (ROOT / "blockifier/state.c").read_text()
+    boundary = "validated && i >= validated"
+    for label, fn, number, old, bad in [
+        ("reuse a stale validation", "phase", 2, boundary, "validated && i+1 >= validated"),
+        ("miss a reusable validation", "phase", 2, boundary, "validated && i > validated"),
+        ("tag the first read instead of the first conflict", "phase", 5,
+         "*tag = bf_read_tag(c->space,&c->address,key_of(c));",
+         "*tag = bf_read_tag(s->cells->space,&s->cells->address,key_of(s->cells));"),
+        ("overwrite the tag on a current overlay", "phase", 5,
+         "return BF_CURRENT;", "if (tag) *tag = 0; return BF_CURRENT;"),
+        ("discard in forward order", "discard", 4,
+         "&s->cells[--s->used]", "&s->cells[keep + i - s->used--]"),
+        ("ignore a live suffix undo", "discard", 1,
+         "if (s->cells[i].last)", "if (s->cells[keep].last)"),
+    ]:
+        if source.count(old) != 1:
+            raise SystemExit(f"Refresh mutation anchor {old!r} after changing state.c")
+        with TemporaryDirectory() as temp:
+            (Path(temp) / "state.c").write_text(source.replace(old, bad))
+            code, rows = run(label, arguments(fn, "-I", temp, "--unwinding-assertions"))
+        failures = {p["property"] for r in rows for p in r.get("result", [])
+                    if p["status"] != "SUCCESS"}
+        if code != 10 or failures != {f"{fn}.assertion.{number}"}:
+            raise SystemExit(f"Expected to detect {label!r}, got {failures}, CBMC exit {code}")
+        print(f"Detected implanted fault: {label}", flush=True)
+
+
 def frames():
     def frame_args(fn, *flags):
         return ["--64", "--function", fn, "--unwind", "4", "--drop-unused-functions",
@@ -126,6 +163,7 @@ def main():
                arguments(function, *flags, "--unwinding-assertions"))
     reach("accepted write, stale reverted read and stale first read", 3, arguments("collision"))
     negative_control()
+    validation_reuse()
     reuse()
     frames()
 
