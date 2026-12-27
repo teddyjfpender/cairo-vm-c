@@ -1,6 +1,6 @@
 import formal.spec.Curve
 import formal.spec.Reduce
-import formal.spec.Step
+import formal.spec.Finish
 
 /-! The definitions as a program, for comparing with an implementation.
 
@@ -33,6 +33,9 @@ STEPS    run KEY=VALUE ..   with the keys
   strict=0    accept every instruction that decodes, not only the forms of version 4
   blake=0     switch the Blake2s extension off
   trace=1     ask for the registers before every completed step
+  groups=1    the same rows, but from the engine of Class.lean, which takes the
+              shortcuts of the class loop. The answer also has groups=N,.., the
+              number of steps in each block, 1 for a step that no shortcut took
   seg=CAP/CELLS     one per segment, the program first and the stack second. CAP,
                     below 2^24, is how many cells fit. CELLS are separated by commas: a
                     number, S:O for a pointer, or _ for an empty cell.
@@ -43,6 +46,16 @@ STEPS    run KEY=VALUE ..   with the keys
  extension, limit or builtin. After an error the state is the one before the
  refused step. Hints, and builtins that compute cells, are not part of `run`:
  put the cells that a hint would write into the segments.
+
+PROOF    proof KEY=VALUE ..   a run to the end loop, then the end step and the padding.
+  The keys are those of `run`, where steps is the limit and stop the end loop, and
+  layout=small   plain if left out
+ The answer is
+  ok used=N steps=N holes=N span=LOW:HIGH sizes=N,.. rows=AP,FP,PC;.. cells=ADDRESS,VALUE;..
+ with final addresses. `used` counts the steps before the end loop: the first
+ used + 1 rows are the unpadded trace. Refused with the name of an error above,
+ `limit` if the padded run does not fit, `instruction` if no end loop is there or a
+ step of the program was a Blake2s step.
 
 Example
   run steps=2 pc=0:0 ap=1 fp=1 seg=9/0x480680017fff8000,7,0x208b7fff7fff7ffe seg=9/3
@@ -118,6 +131,8 @@ structure Request where
   stop : Option (Nat × Nat) := none
   config : Step.Config := {}
   trace : Bool := false
+  groups : Bool := false
+  small : Bool := false
   mem : Step.Memory := #[]
 
 def flag (s : String) : Parse Bool :=
@@ -136,6 +151,11 @@ def Request.read (r : Request) (token : String) : Parse Request := do
   | ["strict", v] => return {r with config := {r.config with strict := ← flag v}}
   | ["blake", v] => return {r with config := {r.config with blake := ← flag v}}
   | ["trace", v] => return {r with trace := ← flag v}
+  | ["groups", v] => return {r with groups := ← flag v}
+  | ["layout", v] => match v with
+    | "plain" => return {r with small := false}
+    | "small" => return {r with small := true}
+    | _ => .error s!"'{v}' is not plain or small"
   | ["seg", v] => return {r with mem := r.mem.push (← segment false v)}
   | ["range", v] => return {r with mem := r.mem.push (← segment true v)}
   | _ => .error s!"run does not know '{token}'"
@@ -149,18 +169,41 @@ def report (o : Block.Outcome Step.State Step.Refusal) (trace : String) : String
   s!"done={o.done} error={showError o.error} pc={s.pcSegment}:{s.pc} ap={s.ap} fp={s.fp}{trace}" ++
     String.join (s.mem.toList.map fun g => " seg=" ++ ",".intercalate (g.cells.toList.map showValue))
 
-def run (tokens : List String) : Parse String := do
-  let r ← tokens.foldlM Request.read {}
+def Request.start (r : Request) : Parse Step.State := do
   match r.pc, r.ap, r.fp with
   | some pc, some ap, some fp =>
     if r.mem.size < 2 then .error "run needs a program and a stack segment"
-    let s : Step.State := ⟨pc.1, pc.2, ap, fp, r.mem⟩
-    let m := Step.machine r.config r.stop
-    if r.trace then
-      let o := (m.traced fun s => s!"{s.pc},{s.ap},{s.fp}").loop r.steps 0 (s, #[])
-      return report (o.view Prod.fst) (" trace=" ++ ";".intercalate o.state.2.toList)
-    else return report (m.loop r.steps 0 s) ""
+    else return ⟨pc.1, pc.2, ap, fp, r.mem⟩
   | _, _, _ => .error "run needs pc, ap and fp"
+
+def showRows (rows : Array Class.Row) : String :=
+  " trace=" ++ ";".intercalate (rows.toList.map fun r => s!"{r.2.1},{r.2.2.1},{r.2.2.2}")
+
+def run (tokens : List String) : Parse String := do
+  let r ← tokens.foldlM Request.read {}
+  let s ← r.start
+  let m := Step.machine r.config r.stop
+  if r.groups then
+    let o := Class.grouped r.config r.stop r.steps s
+    let sizes := " groups=" ++ ",".intercalate (o.state.2.toList.map toString)
+    return report (o.view (·.1.state)) (showRows (Trace.filled o.state.1.buffer o.state.1.count) ++ sizes)
+  else if r.trace then
+    let o := (m.traced Class.row).loop r.steps 0 (s, #[])
+    return report (o.view Prod.fst) (showRows o.state.2)
+  else return report (m.loop r.steps 0 s) ""
+
+def proof (tokens : List String) : Parse String := do
+  let r ← tokens.foldlM Request.read {}
+  let s ← r.start
+  let some stop := r.stop | .error "proof needs stop, the place of the end loop"
+  match Finish.proof r.config r.small stop r.steps s with
+  | .error e => return s!"refused {showError (some e)}"
+  | .ok q =>
+    let numbers (l : List Nat) := ",".intercalate (l.map toString)
+    let rows := q.rows.toList.map fun x => let (ap, fp, pc) := Finish.finalRow q.sizes x; numbers [ap, fp, pc]
+    let cells := (Finish.finalMemory q.sizes q.state.mem).map fun (a, v) => s!"{a},{hex v}"
+    return s!"ok used={q.used} steps={q.steps} holes={q.holes} span={q.span.1}:{q.span.2} sizes={numbers q.sizes}" ++
+      " rows=" ++ ";".intercalate rows ++ " cells=" ++ ";".intercalate cells
 
 def bytes (s : String) : Parse (Array UInt8) :=
   let rec go : List Char → Array UInt8 → Option (Array UInt8)
@@ -203,6 +246,7 @@ def answer (line : String) : Parse String := do
   | ["blake2s", b] => return s!"ok {digestHex (Blake.digest (← bytes b))}"
   | "blake_felts" :: rest => return s!"ok {hex (Fin.ofNat P (Blake.hashNumbers (← rest.mapM fun s => return (← felt s).val))).val}"
   | "run" :: rest => return s!"ok {← run rest}"
+  | "proof" :: rest => proof rest
   | name :: _ => .error s!"'{name}' with these arguments is not a request. Oracle.lean lists them."
   | [] => .error "empty line"
 

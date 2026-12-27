@@ -240,6 +240,55 @@ theorem Sound.only {m : Machine σ ε} {view : γ → σ} {b : Block γ ε} (h :
   · exact h n t o e
   · simp at e
 
+/-- A block may be asked for one step only. -/
+theorem Sound.one {m : Machine σ ε} {view : γ → σ} {b : Block γ ε} (h : Sound m view b) :
+    Sound m view (fun _ t => b 0 t) := by
+  intro n t o e
+  have ⟨k, le, eq⟩ := h 0 t o e
+  exact ⟨k, by omega, eq⟩
+
+/-- One block after another, without a return to the main loop. `go` says that
+there is no exit and no hint where the first one ended. -/
+def andThen (a b : Block γ ε) (go : γ → Bool) : Block γ ε := fun n t =>
+  (a n t).map fun o =>
+    if o.error.isNone && go o.state && decide (o.done ≤ n) then
+      match b (n - o.done) o.state with
+      | some r => r.add o.done
+      | none => o
+    else o
+
+theorem Sound.andThen {m : Machine σ ε} {view : γ → σ} {a b : Block γ ε} (ha : Sound m view a)
+    (hb : Sound m view b) (go : γ → Bool)
+    (clear : ∀ t, go t = true → m.exit (view t) = false ∧ m.before (view t) = .ok (view t)) :
+    Sound m view (andThen a b go) := by
+  intro n t o h
+  simp only [Block.andThen, Option.map_eq_some_iff] at h
+  obtain ⟨x, hx, h⟩ := h
+  obtain ⟨k, hk, eq⟩ := ha n t x hx
+  split at h
+  case isFalse => subst h; exact ⟨k, hk, eq⟩
+  next ok =>
+  simp only [Bool.and_eq_true, Option.isNone_iff_eq_none, decide_eq_true_eq] at ok
+  obtain ⟨⟨fine, g⟩, room⟩ := ok
+  cases hr : b (n - x.done) x.state with
+  | none => rw [hr] at h; subst h; exact ⟨k, hk, eq⟩
+  | some r =>
+    rw [hr] at h; subst h
+    obtain ⟨j, hj, eq2⟩ := hb _ _ r hr
+    have ⟨noexit, nohint⟩ := clear _ g
+    have clean : (m.ready k (view t)).error = none := by rw [← eq]; exact fine
+    have hd : (m.ready k (view t)).done = x.done := by rw [← eq]; rfl
+    have hs : (m.ready k (view t)).state = view x.state := by rw [← eq]; rfl
+    have full : x.done = k+1 := by
+      rcases ready_end m k _ clean with e | ⟨_, _, e⟩
+      · rw [← hd, e]
+      · rw [hs, noexit] at e; cases e
+    refine ⟨k+1+j, by omega, ?_⟩
+    rw [ready_split m k (k+1+j) (by omega), clean, hs, hd, show k+1+j-k = j+1 by omega]
+    have : m.run (j+1) (view x.state) = m.ready j (view x.state) := by
+      simp [Machine.run, noexit, nohint, Machine.ready]
+    rw [this, ← eq2]; rfl
+
 /-- A loop over instructions with its own locals. `one` executes an instruction
 on the locals or declines. `go` decides whether the next one may follow without
 returning to the main loop. -/
@@ -388,6 +437,8 @@ end Spec.Block
 #print axioms Spec.Block.mixed_eq
 #print axioms Spec.Block.Sound.either
 #print axioms Spec.Block.Sound.only
+#print axioms Spec.Block.Sound.one
+#print axioms Spec.Block.Sound.andThen
 #print axioms Spec.Block.loop_sound
 #print axioms Spec.Block.traced_run
 #print axioms Spec.Block.loop_eq
