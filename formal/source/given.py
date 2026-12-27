@@ -26,7 +26,12 @@ PROOFS = {
         "a free builtin has no price":
             ("src/rules.c", "if (price == CVM_NO_PRICE) continue;", "if (price >= CVM_FREE) continue;"),
     }),
-    "verdict": (2, ["--unwind", "9", "--unwindset", "execute.0:2"], {
+    # This harness has exactly one instruction and no hints. Prove the
+    # hint interval is empty with an unwinding assertion instead of
+    # expanding a symbolic hint index through eight copies of six reads.
+    # The registers, instruction, error and price cells remain arbitrary.
+    "verdict": (2, ["--unwind", "9", "--unwindset", "execute.0:2,hint_doubtful.1:1",
+                    "--symex-cache-dereferences", "--no-sat-preprocessor"], {
         "a failed read of a price ends the call":
             ("src/rules.c", "for (i = 0; i < 3; ++i) if (cvm_price_lacks(f,at[i])) return 1;", ""),
         "nobody asks about prices":

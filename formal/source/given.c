@@ -133,6 +133,7 @@ void verdict(void)
     CvmInsn d;
     size_t i;
     int missing;
+    CvmError diagnose;
     r.builtins = nondet_rules().builtins;
     for (i = 0; i < 7; ++i) __CPROVER_assume(((const CvmWord *)&r.builtins)[i]);
     q.rules = &r;
@@ -188,7 +189,7 @@ void verdict(void)
                 (i < 2 && (d.ext == 1 || d.ext == 2) && into_prices(&v,at[i]))) missing = 1;
     stop.seg = 3;
     stop.off = 0;
-    if (!execute(&f,&h,stop,0)) return;
+    if (!execute(&f,&h,stop,0,&diagnose)) return;
     assert(w.status == CVM_ENDED || w.status == CVM_UNSUPPORTED);
     assert(!missing || (w.status == CVM_UNSUPPORTED && w.failure.reason == CVM_WHY_PRICE));
 #ifdef HINT_COVER

@@ -347,13 +347,15 @@ static void instruction_fault(CvmFault *fault, const Cvm *v, CvmError err)
 }
 
 /* Execute up to the return address, an error or the end of the steps. */
-static CvmError execute(Frame *f, const CvmHints *h, CvmAddr stop, int count_holes)
+static CvmError execute(Frame *f, const CvmHints *h, CvmAddr stop, int count_holes,
+                        CvmError *diagnose)
 {
     CvmWorker *w;
     CvmRegs *rows;
     CvmError err;
     size_t n;
     int trace;
+    *diagnose = CVM_OK;
     w = f->w;
     trace = (w->limits.flags & CVM_WORKER_TRACE) != 0;
     err = CVM_OK;
@@ -388,7 +390,7 @@ static CvmError execute(Frame *f, const CvmHints *h, CvmAddr stop, int count_hol
             return cvm_over(w,full_limit(f));
         }
         if (w->status == CVM_RETURNED && f->sys < 0)
-            instruction_fault(&w->fault,f->vm,err);
+            *diagnose = err;
         if (f->image->legacy && (err == CVM_HINT || err == CVM_BUILTIN))
             return cvm_stop(w,CVM_WHY_VM,err);
         return cvm_stop(w,err <= CVM_MATH ? CVM_WHY_VM : CVM_WHY_HINT,err);
@@ -560,7 +562,7 @@ static CvmError run(Frame *f, const CvmClass *image, const CvmEntry *e, CvmWord 
 {
     CvmWorker *w;
     CvmCall *c;
-    CvmError err, late;
+    CvmError err, late, diagnose;
     CvmWord holes;
     CvmAddr stop;
     int count_holes;
@@ -580,7 +582,12 @@ static CvmError run(Frame *f, const CvmClass *image, const CvmEntry *e, CvmWord 
     count_holes = c->metering == CVM_BY_STEPS || (w->request->flags & CVM_COUNT_HOLES);
     if (image->legacy) prepare_legacy(f,e);
     else prepare(f,e,gas);
-    err = execute(f,image->hints,stop,count_holes);
+    err = execute(f,image->hints,stop,count_holes,&diagnose);
+    /* Preserve the innermost failure before formatting it. Only the
+     * diagnostic needs to reconstruct a possible failed felt product.
+     * Its inputs are still live until finish/clear, and its only output
+     * is the fault detail, independent of the price and VM verdict. */
+    if (diagnose) instruction_fault(&w->fault,f->vm,diagnose);
     if (!err) err = finish(f,e,gas);
     c->own.steps = f->base;
     c->own.blakes = f->vm->blakes;

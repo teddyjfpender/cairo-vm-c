@@ -128,6 +128,13 @@ files, and each proof must reject its own.
 | `shown` | Any block, call and transaction with lists of up to 2 entries, plus the default view with three bounds and otherwise empty lists. `cvm_info_write` fills exactly the cells that `cvm_info_size` planned, in memory of exactly that size, and each pointer pair leads to its own list. |
 | `sizes` | Lists of any length. The planned size is right or refused, never wrapped. |
 
+The verdict harness supplies one arbitrary CASM instruction with an empty
+hint interval. Its loop bounds are checked by unwinding assertions.
+The worker decides the status and missing-price reason before formatting
+the innermost instruction diagnostic. The proof covers that decision.
+Native receipt tests cover the diagnostic contents. The two verdict
+mutations must still fail, including the one that drops operand checks.
+
 ## Dictionaries, calls and hints
 
 - [Dictionary checks](../Dict.md) cover the unbounded byte histogram and
