@@ -863,14 +863,15 @@ static void seeded_rows(void)
         if (i) w.call.seed[i-1] = 1;
         assert(run(&w,0,num(1)) == CVM_RETURNED && w.r.access_count == KEYS);
         assert(w.worker->taken_count >= KEYS);
-        /* Buckets outside the occupancy bitmap are uninitialized. Record
+        /* Only nonzero probes name initialized journal rows. Record
          * each requested key's row independently of the probe order. */
         for (k = 0; k < KEYS; ++k) rows[i][k] = w.worker->table_size;
         found = 0;
         for (row = 0; row < w.worker->table_size; ++row) {
             const Felt *key;
-            if (!(w.worker->occupied[row/64] & (1UL << (row%64)))) continue;
-            key = &w.worker->table[row].slot.key;
+            if (!w.worker->slots[row]) continue;
+            assert(w.worker->slots[row] <= w.worker->taken_count);
+            key = &w.worker->table[w.worker->slots[row]-1].slot.key;
             if (key->limb[0] >= KEYS || key->limb[1] || key->limb[2] || key->limb[3]) continue;
             assert(rows[i][key->limb[0]] == w.worker->table_size);
             rows[i][key->limb[0]] = row;
@@ -878,6 +879,54 @@ static void seeded_rows(void)
         }
         assert(found == KEYS);
         for (k = 0; k < i; ++k) assert(memcmp(rows[k],rows[i],sizeof *rows));
+    }
+    close_world(&w);
+}
+
+/* Grow several times with a live parent undo log. Reuse the same
+ * worker with a new seed and a shorter request between large ones. */
+static void growing_index(void)
+{
+    World w;
+    CvmWorker *v;
+    Felt key, x, got;
+    Mark outer, child;
+    size_t pass, i, n;
+    open_world(&w,NULL);
+    v = w.worker;
+    v->request = &w.call;
+    v->host = &w.host;
+    v->calls[0].contract = num(1);
+    for (pass = 0; pass < 4; ++pass) {
+        w.call.seed[0] = (unsigned char)pass;
+        cvm_state_clear(v);
+        n = pass == 1 ? 3 : 513;
+        key = num(1);
+        assert(!cvm_storage_read(v,0,&key,&got) && same(&got,num(1001)));
+        outer = cvm_state_mark(v);
+        x = num(22);
+        assert(!cvm_storage_write(v,0,&key,&x));
+        child = cvm_state_mark(v);
+        for (i = 0; i < n; ++i) {
+            key = num(i);
+            x = num(i+123);
+            assert(!cvm_storage_write(v,0,&key,&x));
+        }
+        assert(v->taken_count == n);
+        for (i = n; i > 0; --i) {
+            key = num(i-1);
+            assert(!cvm_storage_read(v,0,&key,&got) && same(&got,num(i+122)));
+        }
+        cvm_state_close(v,1,child,2);
+        key = num(1);
+        assert(!cvm_storage_read(v,0,&key,&got) && same(&got,num(22)));
+        cvm_state_close(v,1,outer,1);
+        for (i = 0; i < n; ++i) {
+            key = num(i);
+            assert(!cvm_storage_read(v,0,&key,&got));
+            assert(same(&got,num(i < 10 ? 1000+i : 0)));
+        }
+        assert(v->taken_count == n && !v->written);
     }
     close_world(&w);
 }
@@ -893,6 +942,7 @@ int main(void)
     counts();
     random_points();
     seeded_rows();
+    growing_index();
     printf("25 syscalls, malformed packets, hashes, execution info, %lu receipts replayed\n",
            (CvmWord)replayed);
     return 0;

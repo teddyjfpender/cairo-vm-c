@@ -72,39 +72,60 @@ static size_t home(const CvmWorker *w, const Felt *a, const Felt *k)
     return h & (w->table_size-1);
 }
 
-/* The row of a key, made if new. The table has two places for each log entry and
- * each call that the limits allow, and at most half of them are ever taken. So a
- * search ends at a free one, also for keys that somebody chose: home() is seeded. */
+/* Double a half-full index in the reserved space. Only the probe slots
+ * move. Every undo record still addresses the original bucket, including
+ * unassigned rows from a rolled-back child. No host callbacks run here. */
+static void expand(CvmWorker *w)
+{
+    const Bucket *b;
+    size_t i, j;
+    w->table_size *= 2;
+    memset(w->slots,0,w->table_size*sizeof *w->slots);
+    for (j = 0; j < w->taken_count; ++j) {
+        b = w->table+j;
+        i = home(w,&b->slot.address,&b->slot.key);
+        while (w->slots[i]) i = (i+1) & (w->table_size-1);
+        w->slots[i] = j+1;
+    }
+}
+
+/* Dense rows keep a handful of writes on the same page even with a fresh
+ * seed. Search before growing so a hit is always legal at the limit. */
 static CvmError locate(CvmWorker *w, const Felt *a, const Felt *k, size_t *index)
 {
     Bucket *b;
-    size_t i;
-    CvmWord bit;
-    for (i = home(w,a,k);; i = (i+1) & (w->table_size-1)) {
-        b = w->table+i;
-        bit = 1UL << (i & 63);
-        if (!(w->occupied[i/64] & bit)) break;
+    size_t i, j;
+    for (i = home(w,a,k); w->slots[i]; i = (i+1) & (w->table_size-1)) {
+        j = w->slots[i]-1;
+        b = w->table+j;
         if (cvm_same(&b->slot.key,k) && cvm_same(&b->slot.address,a)) {
-            *index = i;
+            *index = j;
             return CVM_OK;
         }
     }
-    if (w->taken_count == w->table_size/2) return cvm_over(w,"limits.accesses");
+    if (w->taken_count == w->table_size/2) {
+        if (w->table_size == w->max_slots) return cvm_over(w,"limits.accesses");
+        expand(w);
+        i = home(w,a,k);
+        while (w->slots[i]) i = (i+1) & (w->table_size-1);
+    }
+    j = w->taken_count++;
+    b = w->table+j;
     b->used = b->mark = 0;
     b->slot.address = *a;
     b->slot.key = *k;
     /* The journal saves a before-image even for a first blind write. */
     memset(&b->slot.value,0,sizeof b->slot.value);
-    if (!w->occupied[i/64]) w->dirty[w->dirty_count++] = i/64;
-    w->occupied[i/64] |= bit;
-    ++w->taken_count;
-    *index = i;
+    w->slots[i] = j+1;
+    *index = j;
     return CVM_OK;
 }
 
 void cvm_state_clear(CvmWorker *w)
 {
-    while (w->dirty_count) w->occupied[w->dirty[--w->dirty_count]] = 0;
+    /* Expansion always clears the entire new prefix before reading it. */
+    w->table_size = 64;
+    memset(w->slots,0,w->table_size*sizeof *w->slots);
     w->taken_count = 0;
     w->written = w->emitted = w->sent = w->access_count = 0;
     w->class_count = w->word_count = 0;
