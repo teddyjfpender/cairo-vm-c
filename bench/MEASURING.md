@@ -94,7 +94,7 @@ make mix            # needs Valgrind
 
 The five calls above are extremes. `make mix` runs calls of the same contract whose
 instructions are spread over the parts of the VM as in 100 mainnet blocks, and prints how
-far each part is from [the profile of those blocks](perseverance/results/ic/after-window.json).
+far each part is from [the profile of those blocks](crypto/round3/data/ic-release.json).
 Nothing of the blocks themselves is in it. [bench/public/mix.py](public/mix.py) says which calls
 and how many. The mix is the score for [speed research](../research/README.md).
 

@@ -4,10 +4,11 @@
     make mix             count it by part, next to the real blocks
     make mix SEED=0x7    the same with other inputs
 
-The real profile is stored in bench/perseverance/results/ic/after-window.json: 100
-mainnet blocks, tuned build. Nothing of those blocks is in the mix. It calls the
-contract of the public benchmark and counts how often each call has to run for the
-shares to agree. Every call gets its own inputs from the seed.
+The real profile is stored in bench/crypto/round3/data/ic-release.json: 100 mainnet
+blocks, tuned build. It belongs to the code that it names, because a faster part has a
+smaller share. If much has changed in src/, count the blocks again. Nothing of those
+blocks is in the mix. It calls the contract of the public benchmark and counts how often
+each call has to run for the shares to agree. Every call gets its own inputs from the seed.
 """
 import argparse
 from collections import Counter
@@ -21,7 +22,7 @@ import cases
 import count
 
 OUT = cases.ROOT / "build/bench"
-REAL = cases.ROOT / "bench/perseverance/results/ic/after-window.json"
+REAL = cases.ROOT / "bench/crypto/round3/data/ic-release.json"
 # Calls of each kind and rounds in one call.
 CALLS = {"signature": (23, None), "everyday": (24, 62), "pedersen": (5, 36), "quotients": (2, 46),
          "circuit": (8, 7), "poseidon": (2, 15), "transfer": (16, None)}
