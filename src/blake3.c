@@ -1,0 +1,168 @@
+/* BLAKE3, unkeyed 256-bit digest. Keep the rightmost chunk until the
+ * end: only the final compression (leaf or parent) takes the ROOT flag.
+ * One CV per height is sufficient for all earlier, complete subtrees. */
+#include <limits.h>
+#include <string.h>
+#include "digest.h"
+
+#if UINT_MAX != 0xffffffffU || ULONG_MAX != 0xffffffffffffffffUL || CHAR_BIT != 8
+#error "BLAKE3 requires 8-bit bytes, 32-bit int and 64-bit long"
+#endif
+
+typedef unsigned U;
+typedef unsigned char Byte;
+enum { START = 1, END = 2, PARENT = 4, ROOT = 8, CHUNK = 1024 };
+
+static const U iv[8] = {
+    0x6a09e667U,0xbb67ae85U,0x3c6ef372U,0xa54ff53aU,
+    0x510e527fU,0x9b05688cU,0x1f83d9abU,0x5be0cd19U
+};
+
+#define ROT(x,n) (((x) >> (n)) | ((x) << (32-(n))))
+#define G(a,b,c,d,x,y) do { \
+    a = a + (x) + b; d = ROT(d ^ a,16); c += d; b = ROT(b ^ c,12); \
+    a = a + (y) + b; d = ROT(d ^ a, 8); c += d; b = ROT(b ^ c, 7); \
+} while (0)
+#define ROUND(i,j,k,l,m,n,o,p,q,r,s,t,u,v,w,x) \
+    G(a,e,aa,ee,M[i],M[j]); G(b,f,bb,ff,M[k],M[l]); \
+    G(c,g,cc,gg,M[m],M[n]); G(d,h,dd,hh,M[o],M[p]); \
+    G(a,f,cc,hh,M[q],M[r]); G(b,g,dd,ee,M[s],M[t]); \
+    G(c,h,aa,ff,M[u],M[v]); G(d,e,bb,gg,M[w],M[x])
+
+/* The same seven permutations apply to single blocks and vectors of
+ * blocks. Only the first eight output words are needed for a CV or hash. */
+#define COMPRESS(T,lo,hi,len,flags) do { \
+    T a = cv[0], b = cv[1], c = cv[2], d = cv[3]; \
+    T e = cv[4], f = cv[5], g = cv[6], h = cv[7]; \
+    T aa = zero+iv[0], bb = zero+iv[1], cc = zero+iv[2], dd = zero+iv[3]; \
+    T ee = lo, ff = hi, gg = zero+(len), hh = zero+(flags); \
+    ROUND(0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15); \
+    ROUND(2,6,3,10,7,0,4,13,1,11,12,5,9,14,15,8); \
+    ROUND(3,4,10,12,13,2,7,14,6,5,9,0,11,15,8,1); \
+    ROUND(10,7,12,9,14,3,13,15,4,0,11,2,5,8,1,6); \
+    ROUND(12,13,9,11,15,10,14,8,7,2,5,3,0,1,6,4); \
+    ROUND(9,14,11,5,8,12,15,1,13,3,0,10,2,6,4,7); \
+    ROUND(11,15,5,0,1,9,8,6,14,10,2,12,3,4,7,13); \
+    cv[0] = a^aa; cv[1] = b^bb; cv[2] = c^cc; cv[3] = d^dd; \
+    cv[4] = e^ee; cv[5] = f^ff; cv[6] = g^gg; cv[7] = h^hh; \
+} while (0)
+
+static void compress(U cv[8], const U M[16], size_t counter, U len, U flags)
+{
+    const U zero = 0;
+    COMPRESS(U,(U)counter,(U)(counter >> 32),len,flags);
+}
+
+static void load(U words[16], const Byte *in, size_t n)
+{
+#if defined(__BYTE_ORDER__) && __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__
+    if (n < 64) memset(words,0,64);
+    if (n) memcpy(words,in,n);
+#else
+    size_t i;
+    memset(words,0,64);
+    for (i = 0; i < n; ++i) words[i/4] |= (U)in[i] << (8*(i%4));
+#endif
+}
+
+static void chunk(U cv[8], const Byte *in, size_t len, size_t index, U root)
+{
+    U block[16], start;
+    memcpy(cv,iv,sizeof iv);
+    start = START;
+    while (len > 64) {
+        load(block,in,64);
+        compress(cv,block,index,64,start);
+        start = 0;
+        len -= 64;
+        in += 64;
+    }
+    load(block,in,len);
+    compress(cv,block,index,(U)len,start|END|root);
+}
+
+#if defined(CVM_USE_SIMD) && (defined(__AVX2__) || defined(__aarch64__))
+#if defined(__AVX512F__)
+#define LANES 16
+#elif defined(__AVX2__)
+#define LANES 8
+#else
+#define LANES 4
+#endif
+typedef U Vector __attribute__((vector_size(4*LANES)));
+
+/* Independent complete chunks, one per lane. Do not narrow the chunk
+ * counter before adding the lane, even when it crosses a 32-bit boundary. */
+static void parallel(U out[LANES][8], const Byte *in, size_t index)
+{
+    const Vector zero = {0};
+    Vector cv[8], M[16], low, high;
+    U block[16], flags;
+    int i, j, offset;
+    for (i = 0; i < 8; ++i) cv[i] = zero + iv[i];
+    for (i = 0; i < LANES; ++i) {
+        low[i] = (U)(index+i);
+        high[i] = (U)((index+i) >> 32);
+    }
+    for (offset = 0; offset < CHUNK; offset += 64) {
+        for (i = 0; i < LANES; ++i) {
+            load(block,in+CHUNK*i+offset,64);
+            for (j = 0; j < 16; ++j) M[j][i] = block[j];
+        }
+        flags = offset == 0 ? START : offset == CHUNK-64 ? END : 0;
+        COMPRESS(Vector,low,high,64,flags);
+    }
+    for (i = 0; i < LANES; ++i)
+        for (j = 0; j < 8; ++j) out[i][j] = cv[j][i];
+}
+#endif
+
+static void parent(U right[8], const U left[8], U root)
+{
+    U block[16];
+    memcpy(block,left,32);
+    memcpy(block+8,right,32);
+    memcpy(right,iv,32);
+    compress(right,block,0,64,PARENT|root);
+}
+
+/* Binary carry: a trailing zero in the new chunk count joins two
+ * subtrees of the same size. The stack depth is popcount(count). */
+static void push(U stack[][8], size_t *depth, U cv[8], size_t count)
+{
+    while (!(count & 1)) {
+        parent(cv,stack[--*depth],0);
+        count >>= 1;
+    }
+    memcpy(stack[(*depth)++],cv,32);
+}
+
+void cvm_blake3(Byte out[32], const Byte *in, size_t len)
+{
+    U stack[54][8], cv[8];
+    size_t depth, index, i;
+#ifdef LANES
+    U group[LANES][8];
+#endif
+    depth = index = 0;
+#ifdef LANES
+    while (len > CHUNK*LANES) {
+        parallel(group,in,index);
+        for (i = 0; i < LANES; ++i) push(stack,&depth,group[i],++index);
+        in += CHUNK*LANES;
+        len -= CHUNK*LANES;
+    }
+#endif
+    while (len > CHUNK) {
+        chunk(cv,in,CHUNK,index,0);
+        push(stack,&depth,cv,++index);
+        in += CHUNK;
+        len -= CHUNK;
+    }
+    chunk(cv,in,len,index,depth ? 0 : ROOT);
+    while (depth) {
+        --depth;
+        parent(cv,stack[depth],depth ? 0 : ROOT);
+    }
+    for (i = 0; i < 32; ++i) out[i] = (Byte)(cv[i/4] >> (8*(i%4)));
+}
