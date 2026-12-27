@@ -29,19 +29,29 @@ static int differ(const void *a, const void *b, size_t n)
     for (i = 0; i < n/sizeof *x; ++i) d |= x[i] ^ y[i];
     return d != 0;
 }
-#define memcmp differ
-#undef memcpy
-#define memcpy copied
 /* Memory with a type, below. One set for each run of a proof. */
 static void *room(size_t n, size_t size);
 #undef calloc
 #define calloc room
-#ifdef TYPED
+
+/* The place of an entry is unknown to CBMC. Read as plain words there, 6.11 can take the
+ * first word of a number for another one: its counterexample had two that differ and
+ * compared as equal. So numbers of an entry are read and written as such, one or two.
+ * Another size does not compile. */
+#define NUMBERS(n,least) sizeof(char[(n) == 2*sizeof(Felt) || (n) == (least)*sizeof(Felt) ? 1 : -1])
+static int other(Felt x, Felt y)
+{
+    return ((x.limb[0] ^ y.limb[0]) | (x.limb[1] ^ y.limb[1]) |
+            (x.limb[2] ^ y.limb[2]) | (x.limb[3] ^ y.limb[3])) != 0;
+}
+#undef memcmp
 #undef memcpy
-#define memcpy(to,from,n) (assert((n) == 2*sizeof(Felt)), (to)[0] = (from)[0], (to)[1] = (from)[1])
-#endif
+#define memcmp(a,b,n) ((void)NUMBERS(n,1), other(*(a),*(b)) || ((n) == 2*sizeof(Felt) && other((a)[1],(b)[1])))
+#define memcpy(to,from,n) ((void)NUMBERS(n,2), (to)[0] = (from)[0], (to)[1] = (from)[1])
 #include "../../src/cache.c"
+#undef memcmp
 #undef memcpy
+#define memcmp differ
 #define memcpy copied
 #include "../../src/builtin.c"
 

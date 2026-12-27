@@ -40,7 +40,7 @@ def command(name, flags, root=ROOT):
 
 
 def prove(name, case):
-    counts = {name: 3 if name == "pairs" else 2, "differ": 1, "copied": 1}
+    counts = {"pairs": 3} if name == "pairs" else {"rows": 2, "differ": 1, "copied": 1}
     verify(f"cache {name}, {case}", counts, command(name, (PAIRS if name == "pairs" else ROWS)[case]))
 
 
