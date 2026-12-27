@@ -769,6 +769,7 @@ CvmError cvm_answer_syscall(void *frame, Cvm *v, CvmAddr at)
     CvmError err;
     Frame *f;
     size_t width, words, items;
+    int pointers;
     f = frame;
     w = f->w;
     rules = w->request->rules;
@@ -787,8 +788,13 @@ CvmError cvm_answer_syscall(void *frame, Cvm *v, CvmAddr at)
     usage = &w->counts[f->call].syscalls[f->sys];
     if (f->sys != CVM_SYS_KECCAK) ++usage->count;
     p = table[f->sys].layout;
-    width = 2;
-    for (; *p; ++p) width += *p == 's' || *p == 'S' || *p == 'k' ? 2 : 1;
+    /* SHA and point additions have the same two-pointer packet. */
+    pointers = p[0] == 'p' && p[1] == 'p' && p[2] == 0;
+    if (pointers) width = 4;
+    else {
+        width = 2;
+        for (; *p; ++p) width += *p == 's' || *p == 'S' || *p == 'k' ? 2 : 1;
+    }
     items = s->used-at.off;
     if (items < 2) return malformed(f,1,NULL);
     if (x[1].kind != CVM_FELT || !FITS_WORD(x[1].as.f)) return malformed(f,1,x+1);
@@ -798,11 +804,14 @@ CvmError cvm_answer_syscall(void *frame, Cvm *v, CvmAddr at)
         return cvm_stop(w,CVM_WHY_RETURN,CVM_HINT);
     r.x = x+2;
     words = w->word_count;
-    TRY(parse(f,table[f->sys].layout,&r));
+    if (pointers) {
+        if (x[2].kind != CVM_PTR) return malformed(f,2,x+2);
+        if (x[3].kind != CVM_PTR) return malformed(f,3,x+3);
+    } else TRY(parse(f,table[f->sys].layout,&r));
     f->system.off += width;
     memset(&a,0,sizeof a);
     a.gas = x[1].as.f.limb[0];
-    p = strchr(table[f->sys].layout,'S');
+    p = pointers ? NULL : strchr(table[f->sys].layout,'S');
     items = p ? r.count[0] : 0;
     if (!cvm_pay(&a.gas,&price,rules->syscall_prepaid,items)) {
         w->word_count = words;
