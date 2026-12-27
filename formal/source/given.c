@@ -126,6 +126,7 @@ void verdict(void)
     static Segment s[4];
     static CvmValue word, tail, stack[2], cells[CVM_PRICES], packet;
     static size_t bounds[2];
+    static long full;
     CvmValue at_pc;
     CvmAddr at[3], stop;
     CvmInsn d;
@@ -152,6 +153,9 @@ void verdict(void)
     v.program = &p;
     v.segments = s;
     v.count = 4;
+    full = nondet_int();                /* a segment, or what else can be full */
+    __CPROVER_assume(full >= CVM_FULL_GATES && full < 4);
+    v.full = &full;
     s[0].data = &tail; s[0].cap = s[0].used = 2;
     s[1].data = stack; s[1].cap = s[1].used = 2;
     s[2].data = cells; s[2].cap = s[2].used = CVM_PRICES;
