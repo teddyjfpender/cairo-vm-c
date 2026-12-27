@@ -271,7 +271,7 @@ static CvmError nested(Frame *f, Target *t, Answer *a)
     spent = f->w->spent;
     t->gas = a->gas;
     TRY(cvm_invoke(f->w,f,t,&i));
-    f->vm->taken = f->w->spent-spent;
+    f->vm->cut = f->w->spent != spent;
     c = f->w->calls+i;
     a->gas -= c->gas_used;
     /* Starknet notes the counter again after a constructor that has code. */

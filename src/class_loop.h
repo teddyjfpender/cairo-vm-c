@@ -7,14 +7,20 @@
 #include "internal.h"
 #include "quick.h"
 
-/* What is left of the budget after a syscall before step n. The instruction at
- * hand still runs, as it does in the Rust VM: only then come the steps looked at. */
-static size_t cvm_budget_left(Cvm *v, size_t budget, size_t n)
+/* A syscall ran calls of its own, so the budget is out of date. Finish step n
+ * behind hint i, as the Rust VM does before it looks at the steps again, and
+ * hand back to whoever knows how many are left. */
+static CvmError cut_short(Cvm *v, const CvmHints *h, CvmHost *host, size_t i,
+                          size_t n, size_t *done)
 {
-    size_t taken;
-    taken = v->taken;
-    v->taken = 0;
-    return budget-n > taken ? budget-taken : n+1;
+    size_t pc;
+    pc = v->r.pc.off;
+    *done = n;
+    while (++i < h->bounds[pc+1]) TRY(cvm_hint_run(v,h->hints+i,host));
+    TRY(cvm_step(v));
+    v->cut = 0;
+    ++*done;
+    return CVM_OK;
 }
 
 /* The plan proves that every step reads the same op0 slot and targets
@@ -125,9 +131,10 @@ static CvmError run_class(Cvm *v, const CvmHints *h, CvmHost *host,
                 if (err) break;
                 /* A syscall may update the host-owned stop through
                  * its context. Apply it from the next fetch, as in drive. */
-                if (stop && h->hints[i].kind == CVM_SYSCALL)
+                if (stop && h->hints[i].kind == CVM_SYSCALL) {
+                    if (v->cut) return cut_short(v,h,host,i,n,done);
                     halt = stop->seg ? (size_t)-1 : stop->off;
-                if (v->taken) budget = cvm_budget_left(v,budget,n);
+                }
                 if (v->r.pc.seg || v->r.pc.off != pc || v->assigned_only) {
                     err = CVM_HINT;
                     break;
