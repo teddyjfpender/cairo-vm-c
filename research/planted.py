@@ -115,7 +115,7 @@ REFUSED = [
           "static data can be written to"),
     Plant("budgets", "the code asks what CPU it has",
           [("src/call.c", "    w->busy = 1;\n    w->request = r;",
-            '    if (__builtin_cpu_supports("avx2")) w->busy = 1;\n    w->busy = 1;\n    w->request = r;')], "the library calls __cpu_"),
+            '    w->busy = 1+!__builtin_cpu_supports("avx512f");\n    w->request = r;')], "the library calls __cpu_"),
     Plant("budgets", "the code looks at the clock",
           [("src/call.c", "    w->busy = 1;\n    w->request = r;", "    w->busy = clock() != 0;\n    w->busy = 1;\n    w->request = r;"),
            ("src/call.c", "#include <string.h>", "#include <string.h>\n#include <time.h>")], "the library calls clock"),

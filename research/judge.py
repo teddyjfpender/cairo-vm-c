@@ -222,7 +222,7 @@ run_cmd do
         self.make("verify-quint")
 
     def source(self):
-        self.make("check-source")
+        self.make(f"SOURCE_JOBS={min(3, int(self.jobs))}", "check-source")
 
     # ---- Stage 3 ----
 
