@@ -18,7 +18,9 @@ texts in `hints.json`, the corresponding arithmetic constants in
 `constants.json`, and the direct and indirect AP/FP references documented in
 `engine.h`. Additional hint dialects require more typed handlers or verified
 translations. Unknown source and unsupported expressions fail before execution.
-No class hash is verified by either loader. Neither executes Python from a class.
+The Python replay also accepts the exact signed division hint described below.
+The replay driver verifies class hashes before calling the loader. Neither
+loader executes Python from a class.
 
 From the blockifier directory run `make build/test-legacy && build/test-legacy`.
 The test exercises all 18 deprecated syscalls, mixed calls in both directions,
@@ -115,7 +117,7 @@ hash and the same ordered transaction hashes. Missing data fails replay.
 The trace check also requires the same transaction order, call tree,
 callers, targets, arguments, return data and ordered messages. Historical
 trace requests sometimes time out at the feeder gateway. Capture retries
-each timeout up to five times. To check the extension without its call
+each timeout up to five times, alternating the height and block hash. To check the extension without its call
 traces, omit `--traces` from both commands. The result reports exactly
 how many transaction traces were checked.
 
@@ -124,6 +126,36 @@ matched with both the default hashing mode and `--direct`. The added
 blocks had 2,849 invokes, 294 deployments, 6,427 calls and 979 outbound
 messages. This brings the total to 4,731 transactions,
 9,682 calls, 1,446 messages and 604,237 steps. All 4,731 transaction
-traces matched. The continuation stops before block 146 introduces two
-additional classes.
-These Cairo 0 runs do not contribute to the modern performance benchmark.
+traces matched. This remains the default continuation.
+
+## Optional continuation through block 182
+
+Use a VM checkout that exposes `CVM_LEGACY_SIGNED_DIVREM` in `engine.h`.
+The original checkout at `5b2aa72` still supports replay through 145.
+From the repository root, reuse the earlier capture directory.
+
+```sh
+make -C blockifier CVM="$CVM" build/genesis.so
+python3 -B blockifier/oracle/rpc.py blockifier/build/continuation --through 182
+python3 -B blockifier/legacy/replay.py "$ORACLE/fixtures/genesis.json.gz" \
+    --continuation blockifier/build/continuation --through 182
+```
+
+Add `--traces` to both Python commands to require the call-tree checks.
+The driver retains the checkpoint at 145 and pins a second block hash at
+182. It authenticates both new programs against the decoded JSON digests
+and recomputes their Cairo 0 class hashes from the program, ABI, builtins
+and entry points. At block 146 it checks the two newly deployed classes
+against the deprecated declarations in the RPC state diff. Five Invoke
+transactions supply signatures. Their words reach the VM and their hashes
+are included in the transaction commitment.
+
+The class beginning `0x74ddc960` requires a typed signed division hint at
+PC 203 to compile. Its remainder and biased quotient must reference
+adjacent output cells. The archived calls through 182 do not execute this
+particular hint, so its arithmetic is covered by the VM tests.
+
+Both hashing modes matched all 183 roots and block hashes, with 5,221
+transactions, 10,682 calls, 1,605 messages and 665,550 steps. Block 183
+introduces another class outside this capture. These Cairo 0 runs do not
+contribute to the modern performance benchmark.

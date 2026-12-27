@@ -77,19 +77,35 @@ def capture(directory, first, last):
             output.write(data)
 
 
+def capture_early_classes(directory):
+    from legacy_hash import BLOCK_146
+
+    for h in BLOCK_146:
+        path = directory / f"{h}.json"
+        if not path.exists():
+            raw, = read([("getClass", {"block_number": 146}, h)])
+            with path.open("x") as output:
+                json.dump(raw, output, separators=(",", ":"))
+
+
 def capture_traces(directory, first, last):
     for height in range(first, last + 1):
         path = directory / f"traces-{height}.json"
         if path.exists():
             continue
+        record = json.loads((directory / f"{height}.json").read_bytes(), object_pairs_hook=unique)
         for attempt in range(6):
+            # Historical trace lookups sometimes time out by height. Retry
+            # using the exact same block's hash and verify transaction order.
+            at = {"block_number": height}
+            if attempt % 2 and "block_hash" in record["block"]:
+                at = {"block_hash": record["block"]["block_hash"]}
             try:
-                traces, = read([("traceBlockTransactions", {"block_number": height})])
+                traces, = read([("traceBlockTransactions", at)])
                 break
             except TimeoutError:
                 if attempt == 5:
                     raise
-        record = json.loads((directory / f"{height}.json").read_bytes(), object_pairs_hook=unique)
         hashes = [row["receipt"]["transaction_hash"] for row in record["block"]["transactions"]]
         if [row["transaction_hash"] for row in traces] != hashes:
             raise ValueError(f"mismatched traces at {height}")
@@ -104,7 +120,11 @@ if __name__ == "__main__":
     parser.add_argument("directory", type=Path)
     parser.add_argument("--traces", action="store_true",
                         help="also fetch historical transaction traces for call-tree checks")
+    parser.add_argument("--through", type=int, choices=(145, 182), default=145,
+                        help="last block to capture (182 also downloads two Cairo 0 classes)")
     args = parser.parse_args()
-    capture(args.directory, 100, 145)
+    capture(args.directory, 100, args.through)
+    if args.through == 182:
+        capture_early_classes(args.directory)
     if args.traces:
-        capture_traces(args.directory, 100, 145)
+        capture_traces(args.directory, 100, args.through)

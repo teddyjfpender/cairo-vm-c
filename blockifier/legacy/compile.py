@@ -1,7 +1,7 @@
 """Lower a Cairo 0 JSON class to the borrowed inputs of cvm_legacy_compile.
 
-The same exact hint catalogue is used by the Rust loader. This module never
-executes hint source. A rejection here means the caller needs another engine.
+The Rust loader shares hints.json. The optional historical replay also
+recognizes one signed division hint. No hint source is executed.
 """
 import base64
 import ctypes as C
@@ -23,7 +23,27 @@ CARRY_LOW CARRY_128 SUB_256 SQRT_256 SQRT_256_FELT NN_256 NN_384
 DIV_256 DIV_256_EXPANDED DIV_384 DIV_768
 BLAKE_LE BLAKE_BE BLAKE_SMALL KECCAK_WRITE SHA_WORD KECCAK_WORD
 KECCAK_PARTIAL KECCAK_BYTES KECCAK_OUTPUT KECCAK_INPUT_3 KECCAK_INPUT_6
-KECCAK_INPUT_9 KECCAK_INPUT_12 KECCAK_INPUT_15""".split()
+KECCAK_INPUT_9 KECCAK_INPUT_12 KECCAK_INPUT_15 SIGNED_DIVREM""".split()
+
+# The extended replay uses one more typed hint than the shared Rust catalogue.
+# Match the complete program text without evaluating it.
+SIGNED_DIVREM = r"""from starkware.cairo.common.math_utils import as_int, assert_integer
+
+assert_integer(ids.div)
+assert 0 < ids.div <= PRIME // range_check_builtin.bound, \
+    f'div={hex(ids.div)} is out of the valid range.'
+
+assert_integer(ids.bound)
+assert ids.bound <= range_check_builtin.bound // 2, \
+    f'bound={hex(ids.bound)} is out of the valid range.'
+
+int_value = as_int(ids.value, PRIME)
+q, ids.r = divmod(int_value, ids.div)
+
+assert -ids.bound <= q < ids.bound, \
+    f'{int_value} / {ids.div} = {q} is out of the range [{-ids.bound}, {ids.bound}).'
+
+ids.biased_q = q + ids.bound"""
 BUILTINS = dict(pedersen=5, range_check=2, ecdsa=10, bitwise=4, ec_op=7, poseidon=6)
 ENTRIES = dict(EXTERNAL=1, CONSTRUCTOR=2, L1_HANDLER=3)
 OFFSET = r"(?: \+ (\(-?\d+\)|-?\d+))?"
@@ -66,10 +86,11 @@ def reference(program, flow, name):
     return (2 if match.re is DOUBLE else 1, int(match[1] == "fp"), base, extra)
 
 
-def program_of(contract):
+def program_of(contract, *, object_pairs_hook=None):
     program = contract["program"]
     if isinstance(program, str):
-        program = json.loads(gzip.decompress(base64.b64decode(program, validate=True)))
+        program = json.loads(gzip.decompress(base64.b64decode(program, validate=True)),
+                             object_pairs_hook=object_pairs_hook)
     return program
 
 
@@ -90,13 +111,22 @@ def lower(contract):
         if pc >= len(words):
             raise ValueError("hint outside program")
         for h in group:
-            if h["code"] not in HINTS:
+            if h["code"] == SIGNED_DIVREM:
+                kind, names = "SIGNED_DIVREM", ("value", "div", "bound", "r")
+            elif h["code"] in HINTS:
+                kind, *names = HINTS[h["code"]]
+            else:
                 raise ValueError(f"unknown Cairo 0 hint at pc {pc}")
-            kind, *names = HINTS[h["code"]]
             for ident, expected in CONSTANTS.get(kind, {}).items():
                 if str(program["identifiers"][ident]["value"]) != expected:
                     raise ValueError(f"unexpected Cairo 0 constant {ident}")
             refs = [reference(program, h["flow_tracking_data"], n) for n in names]
+            if kind == "SIGNED_DIVREM":
+                # The VM writes r and biased_q into consecutive range-check cells.
+                q = reference(program, h["flow_tracking_data"], "biased_q")
+                mode, fp, base, offset = refs[3]
+                if mode != 2 or q != (mode, fp, base, offset + 1):
+                    raise ValueError("nonadjacent signed division outputs")
             hints.append((pc, kind, refs))
     return words, builtins, entries, hints
 
