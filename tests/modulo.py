@@ -78,6 +78,13 @@ def numbers(mul):
              for p in (1, 2, RADIX, 1 << 128, LIMIT-2, LIMIT-1)
              for x in (0, 1, RADIX-1, LIMIT-1)
              for y in (0, RADIX+1, LIMIT-1)]
+    # Exercise the carry out of bit 383 and both sides of p and 2*p.
+    if not mul:
+        for p in (1, U64-1, U64, U64**5+1, LIMIT//2-1, LIMIT//2, LIMIT//2+1, LIMIT-1):
+            for total in (p-1, p, p+1, 2*p-1, 2*p, 2*p+1, LIMIT-1, LIMIT, LIMIT+1):
+                if total <= 2*(LIMIT-1):
+                    x = min(total, LIMIT-1)
+                    cases.append((p, x, total-x))
     for _ in range(800):
         p = rng.getrandbits(rng.randint(1, 384)) or 1
         cases.append((p, rng.randrange(LIMIT), rng.randrange(LIMIT)))

@@ -1,6 +1,8 @@
 /* CairoVM.Builtin.Modulo.Validation. A header describes one gate.
  * There is no deduction of missing cells during this check. */
 #include <limits.h>
+#include <string.h>
+#include "borrow.h"
 #include "internal.h"
 #include "modulo.h"
 
@@ -46,24 +48,46 @@ static int equal(const CvmWord a[6], const CvmWord b[6])
     return 1;
 }
 
+static int less(const CvmWord a[6], const CvmWord b[6])
+{
+    int i;
+    for (i = 5; i >= 0; --i)
+        if (a[i] != b[i]) return a[i] < b[i];
+    return 0;
+}
+
 int cvm_mod_eval(int mul, CvmWord x[6], const CvmWord p[6],
                  const CvmWord a[6], const CvmWord b[6])
 {
-    CvmWord f[12], carry, sum;
+    CvmWord f[12], diff[6], carry, borrow;
     int i;
 
     if (mul == 1) {
         cvm_nat_mul(f, a, b, 6);
-    } else if (mul == 0) {
-        carry = 0;
-        for (i = 0; i < 6; ++i) {
-            sum = a[i] + b[i];
-            f[i] = sum + carry;
-            carry = (sum < a[i]) | (f[i] < sum);
-        }
-        f[6] = carry;
-    } else return 0;
-    return cvm_divrem_n(NULL, x, f, mul ? 12 : 7, p, 6);
+        return cvm_divrem_n(NULL, x, f, 12, p, 6);
+    }
+    if (mul != 0) return 0;
+    carry = 0;
+    for (i = 0; i < 6; ++i)
+        f[i] = cvm_add_word(a[i], b[i], carry, &carry);
+    f[6] = carry;
+    /* Keep the 385th bit until after the trial subtraction.
+     * If f < p, f itself is canonical. If p <= f < 2p, the low
+     * six words of f-p suffice. Otherwise use full reduction,
+     * which also rejects zero moduli and accepts unreduced inputs. */
+    if ((f[5] >> 1) > p[5]) return cvm_divrem_n(NULL, x, f, 7, p, 6);
+    borrow = 0;
+    for (i = 0; i < 6; ++i)
+        diff[i] = cvm_sub_word(f[i], p[i], borrow, &borrow);
+    if (carry < borrow) {
+        memcpy(x,f,sizeof diff);
+        return 1;
+    }
+    if (carry == borrow && less(diff,p)) {
+        memcpy(x,diff,sizeof diff);
+        return 1;
+    }
+    return cvm_divrem_n(NULL, x, f, 7, p, 6);
 }
 
 static int congruent(int mul, const CvmWord p[6], const CvmWord a[6],
