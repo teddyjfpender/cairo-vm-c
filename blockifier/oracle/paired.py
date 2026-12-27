@@ -6,6 +6,7 @@ every timed pass require exactly the same receipts and changes per height.
 Start a new process, session and parent for each traversal.
 """
 import argparse
+import gc
 from hashlib import sha256
 import json
 from pathlib import Path
@@ -30,8 +31,11 @@ def run(exe, capture):
             for request, reference in capture[1:]:
                 proc.stdin.write(request)
                 proc.stdin.flush()
-                actual = json.loads(proc.stdout.readline())
                 height = reference["number"]
+                line = proc.stdout.readline()
+                if not line:
+                    raise RuntimeError((exe, height, "missing block", proc.poll()))
+                actual = json.loads(line)
                 window.check(observable(actual) == observable(reference), (exe, height, "mismatch"))
                 window.check(actual["workers"] == reference["workers"], (height, "worker count"))
                 ns, = actual["ns"]
@@ -58,6 +62,9 @@ def measure(args):
         evidence = window.replay(config, table, capture)
     finally:
         window.native.free_table(table)
+    # The archive verifier owns a cyclic cache of Patricia nodes. Drop
+    # it before building either timed executor's class set.
+    gc.collect()
     window.check(len(capture) == 101, "incomplete window")
     paths = dict(baseline=args.baseline, candidate=args.candidate)
     binaries = {k: sha256(p.read_bytes()).hexdigest() for k, p in paths.items()}
