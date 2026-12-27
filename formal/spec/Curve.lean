@@ -8,9 +8,10 @@ documentation (Cryptography) for the curve y^2 = x^3 + x + beta and for the hash
   [ shift + low(a) P1 + high(a) P2 + low(b) P3 + high(b) P4 ]_x
 with low the lowest 248 bits and high the 4 bits above. The points are entries
 0, 2, 250, 254 and 502 of pedersen_params.json in starkware-libs/cairo-lang.
-EC_OP follows the documented rule of the builtin: it adds the doublings of Q
-from the lowest bit up and fails when the two points at hand share their x, at
-every bit up to the highest one that is set.
+EC_OP: the documentation says that the builtin gives P + mQ and no more. Which inputs it
+refuses is taken from the source of cairo-vm 4.0.0, vm/src/vm/runners/builtin_runner/ec_op.rs.
+It adds the doublings of Q from the lowest bit up and fails when the two points at hand share
+their x, whether or not the bit is set, and it stops behind the highest bit that is set.
 
 ONE THING IS ASSUMED, and every theorem that needs it says so: `Associative`,
 that the addition below is associative on the curve. The rest of the group law

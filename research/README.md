@@ -31,12 +31,12 @@ each part is from them, and which call to look at. Choose a part that is large.
 
 | Stage | Steps | Refuses |
 | --- | --- | --- |
-| 1 | `files` | Any change outside `src/`, one new log entry and new proofs in `research/proofs/` |
-| 2 | `lean` `quint` `apalache` `source` | A broken theorem, model, replay or C proof |
-| 3 | `oracle` | An answer that differs from the [Lean definitions](../formal/spec/README.md), on new inputs near the borders |
-| 4 | `tests` `sanitize` `fuzz` | A failed test, undefined behaviour, a difference from cairo-vm 4.0.0 |
-| 5 | `budgets` | More memory, tables, code or outside help than [the limits](budgets.json), or a dearer worst case |
-| 6 | `score` | No gain on the mix, or any kind of call that needs over 2% more instructions |
+| 1 | `files` | Any change outside `src/`, one new log entry and new proofs in `research/proofs/`. Code with a compiler's name that is not in use yet, or a proof that runs a program ([wording.py](wording.py)) |
+| 2 | `lean` `quint` `apalache` `source` | A broken theorem, model, replay or C proof. Your own proofs are checked twice, the second time [by the kernel alone](replay.lean) |
+| 3 | `oracle` | An answer that differs from the [Lean definitions](../formal/spec/README.md), on new inputs near the borders and on inputs that look like remembered ones, or a tree of calls that ends otherwise than on Starknet. Asked are the scored programs themselves |
+| 4 | `tests` `sanitize` `fuzz` | A failed test, undefined behaviour, a difference from cairo-vm 4.0.0. All three also run with the flags of the tuned build |
+| 5 | `budgets` | More memory, tables, code or outside help than [the limits](budgets.json), a dearer worst case, or another receipt than before in a counted run |
+| 6 | `score` | No gain on the mix, any kind of call that needs over 2% more instructions than the base or 5% more than at the start, or a call that needs less than 30% of before |
 
 **The score** is the number of instructions of the mix in the tuned build, where the code at the
 start is 100. The goal is 50. The parts stand beside it.
@@ -47,6 +47,13 @@ themselves. Counts do not depend on other work on the machine. Time does, so it 
 stop: a change is refused when its whole 95% interval is slower by over 2% and by more than the
 base differs from itself.
 
+**Rare work** counts too: every kind of hint, and trees of calls with all 25 syscalls, metered by
+gas and by steps. It has no share in the score, and may not need over 10% more, neither at once
+nor since the start.
+
+**A gain that looks too good** stops at the 30%. If it is real, lower `fall` in
+[budgets.json](budgets.json) in a pull request of its own first, and say why.
+
 The judge takes itself, the definitions, tests, budgets and build flags from the commit you
 started from. It compares the old and the new library in the same run, on the same new inputs.
 
@@ -54,7 +61,7 @@ started from. It compares the old and the new library in the same run, on the sa
 
 - Joining steps: prove one lemma, `loop_sound` gives the rest. See the
   [table of ideas](../formal/spec/README.md). Put your proof in `research/proofs/Name.lean`,
-  the judge checks it for gaps.
+  the judge checks it for gaps. It may import `Init`, `Std` and `formal.spec`.
 - Remembering results or putting work off: read
   [what can go wrong](../formal/Models.md#before-you-make-it-faster).
 - Functions that tests call keep their names and arguments. Changing one, a test, a budget or
@@ -65,5 +72,12 @@ started from. It compares the old and the new library in the same run, on the sa
 One idea for each pull request, with the label `autoresearch`. CI runs the same judge in about 25
 minutes. A failed attempt is worth a pull request too: send only its log entry.
 
-What a machine cannot see, a person reads for: code that knows the benchmark, or a cost that was
-moved to a place nobody counts.
+The verdict that counts is that of CI, where each step has a machine of its own. On your computer
+your code runs beside the judge.
+
+What a machine cannot see, a person reads for:
+
+- code that knows the benchmark, or a cost that was moved to a place nobody counts,
+- what a theorem in `research/proofs/` really says. The judge only knows that it is proven,
+- a cache whose place can be guessed by a contract, so that it always misses,
+- fewer instructions that take no less time. The judge prints both.

@@ -33,7 +33,7 @@ the same is compared on samples, not proven.
 | --- | --- | --- |
 | [Field.lean](Field.lean) | The field, inverse, shared inversion | Starknet documentation |
 | [Reduce.lean](Reduce.lean) | Montgomery reduction and delayed reduction on 256-bit words | Montgomery, 1985 |
-| [Curve.lean](Curve.lean) | Point addition, Pedersen, EC_OP | SEC 1, Starknet documentation, the parameters in `starkware-libs/cairo-lang` |
+| [Curve.lean](Curve.lean) | Point addition, Pedersen, EC_OP | SEC 1, Starknet documentation, the parameters in `starkware-libs/cairo-lang`. Which inputs EC_OP refuses: `ec_op.rs` of cairo-vm 4.0.0 |
 | [Blake.lean](Blake.lean) | Blake2s, and Starknet's hash of field elements | RFC 7693, Starknet documentation |
 | [Step.lean](Step.lean) | One Cairo step, with every refusal | The Cairo paper, section 4, and cairo-vm 4.0.0 where the paper leaves a choice |
 | [Block.lean](Block.lean), [Group.lean](Group.lean) | Fast blocks, and sums of multiples, in general | |
@@ -81,8 +81,8 @@ not matter, every point has an opposite, and equal x means equal or opposite.
 - `limit` depends on the capacity that the caller chose, not on Cairo.
 - `make check-spec` compares samples, other ones with `SEED=0x1f`: 5,000 random programs through the four loops
   of the library, 2,000 field operations, 2,000 unreduced products, 60 hashes,
-  305 EC_OP inputs in two ways, most of them on or next to a refusal, 600 Blake2s
-  inputs.
+  about 415 EC_OP inputs in two ways, most of them on or next to a refusal or with a base
+  that shares one coordinate with one seen before, 800 Blake2s inputs.
 
 ## The program
 

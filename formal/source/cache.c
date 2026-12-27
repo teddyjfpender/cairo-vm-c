@@ -8,7 +8,18 @@
 #include "internal.h"
 #include "pedersen.h"
 
-/* Whole words, without CBMC's loop over bytes. */
+/* Whole words, instead of CBMC's own versions: those go byte by byte, or lose track of a
+ * destination that lies at an unknown place of an array. */
+static void *copied(void *to, const void *from, size_t n)
+{
+    CvmWord *x = to;
+    const CvmWord *y = from;
+    size_t i;
+    assert(n%sizeof *x == 0);
+    for (i = 0; i < n/sizeof *x; ++i) x[i] = y[i];
+    return to;
+}
+
 static int differ(const void *a, const void *b, size_t n)
 {
     const CvmWord *x = a, *y = b;
@@ -20,6 +31,8 @@ static int differ(const void *a, const void *b, size_t n)
     return d != 0;
 }
 #define memcmp differ
+#undef memcpy
+#define memcpy copied
 #include "../../src/cache.c"
 #include "../../src/builtin.c"
 
