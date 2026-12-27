@@ -69,6 +69,8 @@ check: all check-c cli build/starknet build/play
 	python3 -B tests/poseidon.py
 	python3 -B tests/blake.py
 	python3 -B bench/crypto/verify.py --seed 1
+	python3 -B bench/crypto/round3/blake_tails.py
+	python3 -B bench/crypto/round3/many.py build/libcvm.so
 	python3 -B tests/assigned.py
 	python3 -B tests/exports.py
 	python3 -B tests/cli.py

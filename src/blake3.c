@@ -267,7 +267,7 @@ static void small(U out[][8], const Byte *in, size_t index, int active)
     Vector a = { SPLAT(iv) };
     Vector b = { SPLAT(iv+4) };
     const Vector init = a;
-    Vector c, d, msg[4];
+    Vector c, d = init, msg[4];    /* the loop sets all of d, but GCC cannot see it */
     const Byte *source[PARTS];
     U flags;
     int i, j, off;

@@ -68,6 +68,15 @@ jobs:
           for x in "ec_oracle.py --seed 77 build/libcvm.so" "ecdsa_oracle.py --seed 77" "verify.py --seed 77"; do
             python3 -B bench/crypto/$x
           done
+      - name: Reads and writes at the end of a page, with sanitizers and all that this CPU has
+        run: |
+          python3 -m venv v && v/bin/pip -q install blake3==1.0.5
+          for flags in "-march=x86-64-v3 -madx -msha" "-march=native"; do
+            make -s -j4 build/libcvm.so CFLAGS="-O3 $flags -DCVM_USE_INT128 -DCVM_USE_SIMD"
+            v/bin/python bench/crypto/round3/digest_edges.py build/libcvm.so
+            v/bin/python bench/crypto/verify.py --seed 78 --blake3
+          done
+          make CC=clang-18 sanitize SANFLAGS="-O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer -no-pie -Wno-unused-command-line-argument -march=native -DCVM_USE_INT128 -DCVM_USE_SIMD"
       - name: Tables, start-up, memory and code size
         run: |
           cat > sizes.c <<'C'
