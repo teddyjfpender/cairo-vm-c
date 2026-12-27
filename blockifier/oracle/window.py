@@ -11,6 +11,7 @@ import json
 from pathlib import Path
 from statistics import median
 import subprocess
+from tempfile import TemporaryFile
 import sys
 from types import SimpleNamespace
 
@@ -98,9 +99,16 @@ def replay(args, table, capture=None):
     tree = verifier.tree
     raw = seed["classes"]
     # Independent V2 hash for every class, verified against the parent trie.
-    casms = "".join(json.dumps(row["class"]) + "\n" for row in raw.values())
-    hashes = subprocess.check_output([args.fees, "--class-hash"], input=casms, text=True).splitlines()
-    del casms
+    # Send one class at a time, keeping only the short hash list on disk.
+    with TemporaryFile("w+") as results:
+        with subprocess.Popen([args.fees, "--class-hash"], stdin=subprocess.PIPE,
+                              stdout=results, text=True) as child:
+            with child.stdin as stream:
+                for row in raw.values():
+                    stream.write(json.dumps(row["class"]) + "\n")
+        check(child.returncode == 0, "class hash computation")
+        results.seek(0)
+        hashes = results.read().splitlines()
     compiled = dict(zip(raw, hashes, strict=True))
     tree.check_classes(compiled)
     reads = list(seed["reads"])
@@ -134,14 +142,22 @@ def replay(args, table, capture=None):
     with record as replay_input, subprocess.Popen(
             command, text=True, stdin=subprocess.PIPE, stdout=subprocess.PIPE) as proc:
         try:
-            start = json.dumps(init) + "\n"
+            if getattr(args, "stream_classes", False):
+                check(args.pair and not replay_input and capture is None, "streaming paired replay only")
+                init.update(classes=[], streamed_classes=class_count)
+                proc.stdin.write(json.dumps(init) + "\n")
+                for i, row in enumerate(classes):
+                    proc.stdin.write(json.dumps(row) + "\n")
+                    classes[i] = None
+            else:
+                start = json.dumps(init) + "\n"
+                if capture is not None:
+                    capture.append(start)
+                proc.stdin.write(start)
+                if replay_input:
+                    replay_input.write(start)
+                del start
             del init, classes, reads
-            if capture is not None:
-                capture.append(start)
-            proc.stdin.write(start)
-            if replay_input:
-                replay_input.write(start)
-            del start
             for n in range(FIRST, LAST + 1):
                 data = modern[f"{n}.json"]
                 block = data["block"]
@@ -246,10 +262,14 @@ def main():
     p.add_argument("--workers", type=int, default=1, choices=range(1, 65))
     p.add_argument("--rounds", type=int, default=1)
     p.add_argument("--chained-os", action="store_true")
+    p.add_argument("--stream-classes", action="store_true",
+                   help="load one class at a time with a matching window_rust and --pair")
     p.add_argument("--pair", action="store_true", help="use window_rust and check both engines each round")
     p.add_argument("--check-migration", action="store_true",
                    help="also compare a separate V1 fee-token parent on the first block")
     args = p.parse_args()
+    if args.stream_classes and (not args.pair or args.record_input):
+        p.error("--stream-classes requires --pair and cannot record input")
     if args.record_input and not args.capture_dir:
         p.error("--record-input requires --capture-dir")
     if args.capture_dir and (not args.pair or args.rounds != 1 or

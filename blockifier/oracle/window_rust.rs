@@ -172,26 +172,28 @@ impl Parent {
             }
         }
         for row in init["classes"].as_array().unwrap() {
-            let h = ClassHash(felt(&row[0]));
-            let version = &row[4];
-            let [a, b, c] = [0, 1, 2].map(|i| version[i].as_u64().unwrap());
-            assert_eq!(row[2], [a, b, c] >= [1, 7, 0]);
-            let class = CompiledClassV1::try_from_json_string(
-                &row[3].to_string(),
-                SierraVersion::new(a, b, c),
-            )
-            .unwrap_or_else(|e| panic!("class {h:?}: {e}"));
-            assert!(p
-                .state
-                .class_hash_to_class
-                .insert(h, RunnableCompiledClass::V1(class))
-                .is_none());
-            assert!(p
-                .hashes
-                .insert(h, CompiledClassHash(felt(&row[1])))
-                .is_none());
+            p.insert_class(row);
         }
         p
+    }
+
+    fn insert_class(&mut self, row: &Value) {
+        let h = ClassHash(felt(&row[0]));
+        let version = &row[4];
+        let [a, b, c] = [0, 1, 2].map(|i| version[i].as_u64().unwrap());
+        assert_eq!(row[2], [a, b, c] >= [1, 7, 0]);
+        let class =
+            CompiledClassV1::try_from_json_string(&row[3].to_string(), SierraVersion::new(a, b, c))
+                .unwrap_or_else(|e| panic!("class {h:?}: {e}"));
+        assert!(self
+            .state
+            .class_hash_to_class
+            .insert(h, RunnableCompiledClass::V1(class))
+            .is_none());
+        assert!(self
+            .hashes
+            .insert(h, CompiledClassHash(felt(&row[1])))
+            .is_none());
     }
 
     fn apply(&mut self, changes: StateMaps) -> Vec<Value> {
@@ -570,19 +572,8 @@ mod paired {
             } else {
                 bf::Pricing::Public
             };
-            let mut classes = node::Registry::new(engine, pricing);
-            for row in init["classes"].as_array().unwrap() {
-                let version = [0, 1, 2].map(|i| row[4][i].as_u64().unwrap());
-                classes
-                    .insert_verified(
-                        ClassHash(felt(&row[0])),
-                        CompiledClassHash(felt(&row[1])),
-                        version,
-                        &row[3],
-                    )
-                    .unwrap();
-            }
-            Self {
+            let classes = node::Registry::new(engine, pricing);
+            let mut runner = Self {
                 classes,
                 workers,
                 session: {
@@ -590,7 +581,23 @@ mod paired {
                     session.capture_execution_reads(init["capture"] == true);
                     session
                 },
+            };
+            for row in init["classes"].as_array().unwrap() {
+                runner.insert_class(row);
             }
+            runner
+        }
+
+        pub fn insert_class(&mut self, row: &Value) {
+            let version = [0, 1, 2].map(|i| row[4][i].as_u64().unwrap());
+            self.classes
+                .insert_verified(
+                    ClassHash(felt(&row[0])),
+                    CompiledClassHash(felt(&row[1])),
+                    version,
+                    &row[3],
+                )
+                .unwrap();
         }
 
         // Counterfactual, never used to advance the archive parent. Exercise
@@ -690,7 +697,7 @@ fn run() {
         .lines()
         .map(|line| serde_json::from_str::<Value>(&line.unwrap()).unwrap());
     let mut init = lines.next().unwrap();
-    let mut parent = Reader(Arc::new(Parent::open(&init)));
+    let mut initial = Parent::open(&init);
     let rust_workers = init.get("rust_workers").map_or(1, |w| w.as_u64().unwrap());
     assert!((1..=64).contains(&rust_workers));
     let audit_reads = init["audit_reads"] == true;
@@ -713,6 +720,20 @@ fn run() {
     let mut runner = engine
         .as_ref()
         .map(|e| paired::Runner::new(e, &init, workers, chained));
+    // Build both registries before either clock starts. In streaming
+    // mode the expanded JSON for only one class needs to stay live.
+    if let Some(count) = init.get("streamed_classes") {
+        assert!(init["classes"].as_array().unwrap().is_empty());
+        for _ in 0..count.as_u64().unwrap() {
+            let row = lines.next().expect("missing class");
+            initial.insert_class(&row);
+            #[cfg(feature = "window-c")]
+            if let Some(candidate) = &mut runner {
+                candidate.insert_class(&row);
+            }
+        }
+    }
+    let mut parent = Reader(Arc::new(initial));
     drop(init);
     while let Some(row) = lines.next() {
         let ctx = context(&row);

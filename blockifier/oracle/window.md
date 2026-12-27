@@ -6,6 +6,15 @@ with the original Python state verifier and the execution, modern and
 openings archives. Use [the genesis driver](../failure.md#genesis-replay)
 for Cairo 0 blocks 0–99. Neither window samples the intervening upgrades.
 
+## Reducing peak memory during class loading
+
+Add `--stream-classes` to a paired `window.py` run or to `acceptance.py`
+when using binaries built with this version of `window_rust.rs`. Both
+engines install and verify each class before the next one arrives. A
+class is still authenticated against the parent, and installation stays
+outside both clocks. The ordinary input format remains the default for
+old binaries, standalone C comparisons and `--record-input`.
+
 ## Reproducing the modern comparison
 
 From the cairo-vm-c root, set `ORACLE` to the directory containing

@@ -58,6 +58,8 @@ def collect(args):
             fork = target == "perseverance"
             path = bins[target]
             flags = ["--chained-os"] if fork else []
+            if args.stream_classes:
+                flags.append("--stream-classes")
             for width in (1, 4):
                 os.sched_setaffinity(0, affinity[:width])
                 try:
@@ -100,6 +102,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     for name in ("oracle", "public", "perseverance"):
         parser.add_argument(name, type=lambda s: Path(s).resolve(strict=True))
+    parser.add_argument("--stream-classes", action="store_true",
+                        help="stream classes on replay (requires matching window_rust)")
     parser.add_argument("--trials", type=int, default=3)
     parser.add_argument("--target", type=float, default=10)
     args = parser.parse_args()
