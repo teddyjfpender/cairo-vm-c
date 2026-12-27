@@ -64,7 +64,7 @@ RESIDUE void fe_mul_c(Fe *r, const Fe *a, const Fe *b)
 }
 
 #if defined(__x86_64__) && defined(__ADX__) && defined(__BMI2__) && \
-    defined(__GNUC__) && !defined(CVM_NO_ASM)
+    defined(__GNUC__) && defined(__OPTIMIZE__) && !defined(CVM_NO_ASM)
 /* After the first row, add a word times b to four words at offset i.
  * CF carries the low halves, OF the high halves. Neither carry leaves
  * the five-word sum. The unshifted new row is < R^5 - R^4, and the
