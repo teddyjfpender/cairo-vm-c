@@ -310,8 +310,8 @@ CvmError cvm_run(Cvm *v, size_t budget, const CvmAddr *stop,
 }
 
 /* The loop of a class without rows, in a function of its own. Together with the
- * other loop the compiler keeps fewer of its values in registers. */
-#ifdef __GNUC__
+ * other loop Clang keeps fewer of its values in registers. GCC decides itself. */
+#ifdef __clang__
 __attribute__((noinline))
 #endif
 static CvmError class_run(Cvm *v, const CvmHints *h, CvmHost *host, size_t budget,

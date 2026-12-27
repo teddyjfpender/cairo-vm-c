@@ -265,7 +265,7 @@ FAULTS["src/class_loop.h"] = {
     "a group has a row after its last step":
         ("        if (!--n) return;", "        if (!--n) { *rows = r; return; }"),
     "a row has the registers from before a system call":
-        ("                    if (rows) rows[n-omit] = v->r;\n", ""),
+        ("                if (rows && h->hints[i].kind == CVM_SYSCALL)\n                    rows[n-omit] = v->r;\n", ""),
 }
 FAULTS["src/cpu.c"] = {
     "a group has one row": ("                    if (n > 1) group_rows(v->program,trace+completed,old,n);\n", ""),

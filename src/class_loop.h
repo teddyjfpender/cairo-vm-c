@@ -265,11 +265,11 @@ static CvmError run_class(Cvm *v, const CvmHints *h, CvmHost *host,
                 if (err) break;
                 /* A syscall may update the host-owned stop through
                  * its context. Apply it from the next fetch, as in drive. */
-                if (h->hints[i].kind == CVM_SYSCALL) {
-                    if (stop) halt = stop->seg ? (size_t)-1 : stop->off;
-                    /* It may also set AP and FP, before the instruction runs. */
-                    if (rows) rows[n-omit] = v->r;
-                }
+                if (stop && h->hints[i].kind == CVM_SYSCALL)
+                    halt = stop->seg ? (size_t)-1 : stop->off;
+                /* It may also set AP and FP, before the instruction runs. */
+                if (rows && h->hints[i].kind == CVM_SYSCALL)
+                    rows[n-omit] = v->r;
                 if (v->r.pc.seg || v->r.pc.off != pc || v->assigned_only) {
                     err = CVM_HINT;
                     break;
