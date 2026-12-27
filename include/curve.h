@@ -7,6 +7,8 @@
    and leave output untouched for invalid inputs or EC_OP failures. */
 int cvm_pedersen(Felt *out, const Felt in[2]);
 int cvm_on_curve(const Felt xy[2]);
+/* Return the smaller ordinate at x, or 0 without modifying y if absent. */
+int cvm_curve_y(Felt *y, const Felt *x);
 /* Inputs P.x, P.y, Q.x, Q.y, m. Returns coordinates of P + m Q after
    checking both input points and every visited affine x pair. */
 int cvm_ec_op(Felt out[2], const Felt in[5]);

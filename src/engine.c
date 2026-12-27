@@ -354,8 +354,12 @@ CvmError cvm_worker_dispatch(CvmWorker *w, const CvmRequest *r,
     if (!w || !r) return CVM_OPERAND;
     memset(&f,0,sizeof f);
     TRY(prepare(w,r,&f,d != NULL));
+    w->vm->sample_point = d && !r->pairs ? d->sample_point : NULL;
+    w->vm->sample_context = d ? d->host.context : NULL;
     rc = cvm_frame_dispatch(w->vm,&f,w->image->hints,r->steps,w->trace,&out->steps,
                        !(w->limits.flags & CVM_WORKER_CHECKED),w->testing,&panic,d);
+    w->vm->sample_point = NULL;
+    w->vm->sample_context = NULL;
     (void)cvm_hint_points(w->vm,NULL,0);
     if (!rc && f.gas_left > r->gas) rc = CVM_HINT;
     w->witness.memory = w->vm;

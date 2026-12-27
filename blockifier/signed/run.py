@@ -30,7 +30,11 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--built", action="store_true", help="skip rebuilding the C libraries")
     parser.add_argument("--json", action="store_true", help="emit the committed transaction trace")
+    parser.add_argument("--rounds", type=int, default=0,
+                        help="time three signed transactions on each fresh ledger")
     args = parser.parse_args()
+    if not 0 <= args.rounds <= 10000:
+        parser.error("invalid round count")
     if not args.built:
         subprocess.run(["make", "-s", "all", "blockifier"], cwd=ROOT, check=True, stdout=sys.stderr)
 
@@ -46,7 +50,7 @@ def main():
             "build/libblockifier.a", "build/libcvm.a", "-lcrypto", "-o", lib,
         ], cwd=ROOT, check=True)
         run = c.CDLL(lib).bf_signed_test
-        run.argtypes = [Ptr, Ptr, Ptr, c.c_int]
+        run.argtypes = [Ptr, Ptr, Ptr, c.c_int, c.c_ulong]
         run.restype = c.c_int
         engine = Ptr()
         if create(1, 1, c.byref(engine)):
@@ -55,7 +59,7 @@ def main():
         try:
             for name in ("account", "token"):
                 classes.append(image(engine, fixture(name)))
-            if run(engine, *classes, args.json):
+            if run(engine, *classes, args.json, args.rounds):
                 raise RuntimeError("signed transaction checks failed")
         finally:
             for cls in classes:

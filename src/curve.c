@@ -681,16 +681,22 @@ static int cmp(const Felt *a, const Felt *b)
     return 0;
 }
 
-/* The public key encodes only the x coordinate. */
-static int lift(Point *p, const Felt *x)
+int cvm_curve_y(Felt *y, const Felt *x)
 {
     Felt a;
 
+    if (!y || !x || !felt_valid(x)) return 0;
     felt_mul(&a, x, x);
     felt_add(&a, &a, &one);
     felt_mul(&a, &a, x);
     felt_add(&a, &a, &beta);
-    if (!felt_sqrt(&p->y, &a)) return 0;
+    return felt_sqrt(y, &a);
+}
+
+/* The public key encodes only the x coordinate. */
+static int lift(Point *p, const Felt *x)
+{
+    if (!cvm_curve_y(&p->y, x)) return 0;
     p->x = *x;
     p->z = one;
     return 1;

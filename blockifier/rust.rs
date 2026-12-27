@@ -62,6 +62,7 @@ pub struct Transaction<'a> {
     pub fee_da: u64,
     pub bounds: Gas,
     pub prices: Prices,
+    /// Optional strict per-frame witness tape. Empty samples on demand.
     pub points: &'a [[Felt; 2]],
 }
 

@@ -106,6 +106,8 @@ struct Cvm {
     CvmDictScope *dict;
     CvmUndo *undo;
     size_t circuit_cap;
+    int (*sample_point)(void *, Felt *);
+    void *sample_context;
     const Felt *points;
     size_t point_count, point_index;
     struct CvmTemps *temps;

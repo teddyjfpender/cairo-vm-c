@@ -112,7 +112,7 @@ BfWeight bf_weight(const BfExecutor *e);
 typedef enum { BF_CANDIDATE, BF_REPLAY, BF_QUERY } BfMode;
 typedef struct {
     BfTx tx;
-    const Felt *points; /* RandomEcPoint witness pairs, per frame. */
+    const Felt *points; /* Per-frame RandomEcPoint pairs. Zero pairs samples on demand. */
     size_t pairs;
 } BfInput;
 BfStatus bf_execute(BfExecutor *e, const BfInput *input, BfMode mode, BfReceipt *out);

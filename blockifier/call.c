@@ -4,6 +4,7 @@
 #include "crypto.h"
 #include "internal.h"
 #include <stdlib.h>
+#include <openssl/rand.h>
 
 const Felt bf_zero = {{0,0,0,0}}, bf_one = {{1,0,0,0}};
 
@@ -69,6 +70,26 @@ static CvmError check_segments(void *ctx, const CvmWitness *w)
     return bf_measure(w->memory,f->initial,w->steps,f->sizes,&f->e->receipt.usage.vm);
 }
 
+/* Generate public RandomEcPoint hints only when requested by the
+ * program. Match the Cairo runner's 31-byte sampler. Entropy failures
+ * are local faults. Explicit witness tapes stay strict and never refill. */
+static int sample_point(void *ctx, Felt *xy)
+{
+    BfFrame *f;
+    unsigned char bytes[31];
+    size_t i, tries;
+    f = ctx;
+    for (tries = 0; tries < 128; ++tries) {
+        if (RAND_bytes(bytes,sizeof bytes) != 1) break;
+        xy[0] = bf_zero;
+        for (i = 0; i < sizeof bytes; ++i)
+            xy[0].limb[i/8] |= (unsigned long)bytes[i] << (8*(i%8));
+        if (cvm_curve_y(xy+1,xy)) return 1;
+    }
+    f->e->fault = BF_LOCAL;
+    return 0;
+}
+
 static BfStatus run(BfExecutor *e, size_t at, const CvmClass *image,
                     const CvmEntry *entry, const Felt *args, size_t count)
 {
@@ -87,6 +108,7 @@ static BfStatus run(BfExecutor *e, size_t at, const CvmClass *image,
     f.e = e;
     f.call = at;
     f.dispatch.host.syscall = bf_syscall;
+    f.dispatch.sample_point = sample_point;
     f.dispatch.host.context = &f;
     f.initial.pc.off = entry->pc;
     f.initial.ap = f.initial.fp = entry->count+6;

@@ -1,4 +1,6 @@
 /* Signed V3 state transitions through the public executor API. */
+#define _POSIX_C_SOURCE 200809L
+#include <time.h>
 #include "blockifier.h"
 #include "vectors.h"
 #include <stdio.h>
@@ -245,8 +247,43 @@ static void prepare(Ledger *l, BfInput *in, const Felt *points, Felt *signature,
     t->max_prices = l->b.strk_prices;
 }
 
+static unsigned long now(void)
+{
+    struct timespec t;
+    REQUIRE(!clock_gettime(CLOCK_MONOTONIC,&t));
+    return (unsigned long)t.tv_sec*1000000000UL+(unsigned long)t.tv_nsec;
+}
+
+/* The control cases in bf_signed_test are deliberately outside this clock.
+ * Each measured ledger starts with funds and no deployed account. */
+static void measure(Ledger *l, const CvmEngine *engine, BfInput *inputs, unsigned long rounds)
+{
+    BfReceipt receipt;
+    BfStatus status;
+    unsigned long start, ns, round, expected;
+    size_t i;
+    expected = l->fees;
+    l->json = 0;
+    for (round = 1; round <= rounds; ++round) {
+        l->fees = 0;
+        init(l,engine);
+        start = now();
+        for (i = 0; i < 3; ++i) {
+            status = bf_execute(l->e,inputs+i,BF_CANDIDATE,&receipt);
+            REQUIRE(status == (i == 2 ? BF_REVERTED : BF_INCLUDED));
+            l->fees += receipt.bill.fee.limb[0];
+        }
+        ns = now()-start;
+        REQUIRE(l->fees == expected);
+        snapshot(l,3,7);
+        bf_destroy(l->e);
+        bf_state_destroy(l->state);
+        printf("{\"round\":%lu,\"ns\":%lu}\n",round,ns);
+    }
+}
+
 int bf_signed_test(const CvmEngine *engine, const CvmClass *account, const CvmClass *token,
-                   int json)
+                   int json, unsigned long rounds)
 {
     Ledger ledger;
     BfInput inputs[3];
@@ -290,6 +327,12 @@ int bf_signed_test(const CvmEngine *engine, const CvmClass *account, const CvmCl
     run(&ledger,inputs,BF_REJECTED,BF_VALIDATE,DEPLOY_HASH);
     snapshot(&ledger,0,0);
     signatures[1] = hex(DEPLOY_S);
+    /* From here onward exercise the host sampler, including timed
+     * signature verification. The explicit witness test remains above. */
+    for (i = 0; i < 3; ++i) {
+        inputs[i].points = NULL;
+        inputs[i].pairs = 0;
+    }
     /* Roll back an entire candidate after its second envelope fails. */
     felt_add(signatures+3,signatures+3,&one);
     REQUIRE(bf_candidate(ledger.e,inputs,2,NULL,NULL,&failed) == BF_REJECTED);
@@ -315,5 +358,6 @@ int bf_signed_test(const CvmEngine *engine, const CvmClass *account, const CvmCl
     snapshot(&ledger,3,7);
     bf_destroy(ledger.e);
     bf_state_destroy(ledger.state);
+    measure(&ledger,engine,inputs,rounds);
     return 0;
 }

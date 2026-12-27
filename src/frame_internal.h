@@ -12,6 +12,7 @@ CvmError cvm_frame_run(Cvm *v, CvmFrame *f, const CvmHints *h, size_t budget,
  * builtin stops, return shape and gas bound before exposing any result. */
 typedef struct {
     CvmHost host;
+    int (*sample_point)(void *, Felt *);
     CvmAddr system;
 } CvmDispatch;
 CvmError cvm_frame_dispatch(Cvm *v, CvmFrame *f, const CvmHints *h,
