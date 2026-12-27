@@ -3,6 +3,9 @@
 #[path = "bridge/check.rs"]
 mod check;
 #[allow(dead_code)]
+#[path = "bridge/node.rs"]
+mod node;
+#[allow(dead_code)]
 #[path = "bridge/starknet.rs"]
 mod starknet;
 #[path = "bridge/trees.rs"]
@@ -41,6 +44,198 @@ mod fixture {
         };
         v.signature = TransactionSignature(vec![signature.r, signature.s].into());
         Account::Invoke(tx)
+    }
+
+    // An independent account is deployed and signs a V3 declaration
+    // in the same candidate. These are synthetic Sierra identities and
+    // billable lengths. Use the actual V2 hashes of the fixture CASMs.
+    fn accounts(paths: &[String], key: Felt, pricing: bf::Pricing) {
+        use starknet_api::{
+            contract_class::{
+                compiled_class_hash::{HashVersion, HashableCompiledClass},
+                ClassInfo, ContractClass,
+            },
+            executable_transaction::{
+                DeclareTransaction as Declare, DeployAccountTransaction as Deploy,
+            },
+            transaction::{
+                fields::ContractAddressSalt, DeclareTransaction, DeclareTransactionV3,
+                DeployAccountTransaction, DeployAccountTransactionV3,
+            },
+        };
+        let engine = Engine::new().unwrap();
+        let mut registry = super::node::Registry::new(&engine, pricing);
+        let mut session = bf::Session::new(&engine).unwrap();
+        let hash = |h: u64| ClassHash(Felt::from(h));
+        let mut ctx = context(ChainId::Mainnet);
+        ctx.bouncer_config = BouncerConfig::default();
+        let chain = &ctx.chain_info().chain_id;
+        let signature = |h: TransactionHash| {
+            let k = rfc6979_generate_k(&h.0, &key, None);
+            let pair = sign(&key, &h.0, &k).unwrap();
+            TransactionSignature(vec![pair.r, pair.s].into())
+        };
+        let mut bounds = resource_bounds();
+        let ValidResourceBounds::AllResources(ref mut gas) = bounds else {
+            unreachable!()
+        };
+        gas.l2_gas.max_amount = GasAmount(500_000_000);
+        let mut deploy = Deploy::create(
+            DeployAccountTransaction::V3(DeployAccountTransactionV3 {
+                class_hash: hash(0x1111),
+                contract_address_salt: ContractAddressSalt(Felt::from(42_u64)),
+                constructor_calldata: vec![get_public_key(&key)].into(),
+                signature: Default::default(),
+                nonce: Nonce(Felt::ZERO),
+                resource_bounds: bounds,
+                nonce_data_availability_mode: DataAvailabilityMode::L1,
+                fee_data_availability_mode: DataAvailabilityMode::L1,
+                paymaster_data: Default::default(),
+                tip: Default::default(),
+            }),
+            chain,
+        )
+        .unwrap();
+        let DeployAccountTransaction::V3(raw) = &mut deploy.tx else {
+            unreachable!()
+        };
+        raw.signature = signature(deploy.tx_hash);
+        let sender = deploy.contract_address;
+        let mut state = initial_state(
+            &paths[1],
+            &paths[2],
+            Some((sender, hash(0x1111), hash(0x2222))),
+        );
+        for (h, i, minor) in [(hash(0x1111), 1, 10), (hash(0x2222), 2, 7)] {
+            let RunnableCompiledClass::V1(class) = &state.class_hash_to_class[&h] else {
+                unreachable!()
+            };
+            let digest = class.hash(&HashVersion::V2);
+            state.compiled_hashes.insert(h, digest);
+            registry
+                .insert_verified(
+                    h,
+                    digest,
+                    [1, minor, 0],
+                    &serde_json::from_slice(&fs::read(&paths[i]).unwrap()).unwrap(),
+                )
+                .unwrap();
+        }
+        let casm: serde_json::Value =
+            serde_json::from_slice(&fs::read(&paths[1]).unwrap()).unwrap();
+        let version = SierraVersion::new(1, 10, 0);
+        let class = ContractClass::V1((
+            serde_json::from_value(casm.clone()).unwrap(),
+            version.clone(),
+        ));
+        let digest = class.compiled_class_hash();
+        let info = ClassInfo::new(&class, 512, 128, version).unwrap();
+        registry
+            .insert_verified(hash(0x3333), digest, [1, 10, 0], &casm)
+            .unwrap();
+        let mut declare = Declare::create(
+            DeclareTransaction::V3(DeclareTransactionV3 {
+                class_hash: hash(0x3333),
+                compiled_class_hash: digest,
+                sender_address: sender,
+                resource_bounds: bounds,
+                tip: Default::default(),
+                signature: Default::default(),
+                nonce: Nonce(Felt::ONE),
+                nonce_data_availability_mode: DataAvailabilityMode::L1,
+                fee_data_availability_mode: DataAvailabilityMode::L1,
+                paymaster_data: Default::default(),
+                account_deployment_data: Default::default(),
+            }),
+            info,
+            chain,
+        )
+        .unwrap();
+        let DeclareTransaction::V3(raw) = &mut declare.tx else {
+            unreachable!()
+        };
+        raw.signature = signature(declare.tx_hash);
+        let history = BlockHashAndNumber {
+            number: BlockNumber(9990),
+            hash: BlockHash(Felt::ONE),
+        };
+        let mut payload = [Account::DeployAccount(deploy), Account::Declare(declare)];
+        let mut oracle = TransactionExecutor::pre_process_and_create(
+            state.clone(),
+            ctx.clone(),
+            Some(history.clone()),
+            Default::default(),
+        )
+        .unwrap();
+        let infos: Vec<_> = payload
+            .iter()
+            .cloned()
+            .map(|tx| {
+                oracle
+                    .execute(&Transaction::Account(
+                        AccountTransaction::new_with_default_flags(tx),
+                    ))
+                    .unwrap()
+                    .0
+            })
+            .collect();
+        let expected = oracle.finalize().unwrap();
+        let output = registry
+            .execute(
+                &mut session,
+                state.clone(),
+                &ctx,
+                Some(&history),
+                &payload,
+                2,
+            )
+            .unwrap();
+        assert_eq!(output.summary.state_diff, expected.state_diff);
+        assert_eq!(
+            output.summary.compressed_state_diff,
+            expected.compressed_state_diff
+        );
+        assert_eq!(output.summary.initial_reads, expected.initial_reads);
+        assert_eq!(output.summary.bouncer_weights, expected.bouncer_weights);
+        assert_eq!(
+            output.summary.casm_hash_computation_data_sierra_gas,
+            expected.casm_hash_computation_data_sierra_gas
+        );
+        assert_eq!(
+            output.summary.casm_hash_computation_data_proving_gas,
+            expected.casm_hash_computation_data_proving_gas
+        );
+        for delta in [
+            &output.report.candidate.diff,
+            &output.report.candidate.compressed,
+        ] {
+            let declarations: Vec<_> = delta
+                .iter()
+                .filter_map(|d| {
+                    if let bf::Key::Declared(h) = d.key {
+                        Some((h, d.before, d.after))
+                    } else {
+                        None
+                    }
+                })
+                .collect();
+            assert_eq!(
+                declarations,
+                vec![(starknet::felt(hash(0x3333).0), Word::ZERO, Word::ONE)]
+            );
+        }
+        check::report(&output.report, &infos, expected);
+        let Account::Declare(d) = &mut payload[1] else {
+            unreachable!()
+        };
+        let DeclareTransaction::V3(raw) = &mut d.tx else {
+            unreachable!()
+        };
+        raw.compiled_class_hash = Default::default();
+        assert!(matches!(
+            registry.execute(&mut session, state, &ctx, Some(&history), &payload, 2),
+            Err(starknet::Error::UnsupportedTransaction(1))
+        ));
     }
 
     struct Snapshot<'a> {
@@ -240,6 +435,17 @@ mod fixture {
                 reason: bf::Failure::Rejected
             }))
         ));
+        if let Some(key) = key {
+            accounts(
+                &args,
+                key,
+                if chained {
+                    bf::Pricing::Chained
+                } else {
+                    bf::Pricing::Public
+                },
+            );
+        }
         println!("Typed V3 candidate matched Rust. Tampered hash and nonce replay rejected.");
     }
 }

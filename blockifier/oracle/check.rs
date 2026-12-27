@@ -59,6 +59,7 @@ fn flat<'a>(
 }
 
 /// The phases of BfPhase that call contracts.
+const CONSTRUCT: i32 = 3;
 const VALIDATE: i32 = 4;
 const EXECUTE: i32 = 5;
 const TRANSFER: i32 = 7;
@@ -188,7 +189,20 @@ pub fn candidate(
         );
         resources(info, &receipt.usage);
         calls(&info.validate_call_info, receipt, VALIDATE);
-        calls(&info.execute_call_info, receipt, EXECUTE);
+        let phase = if info
+            .execute_call_info
+            .as_ref()
+            .is_some_and(|c| c.call.entry_point_type == EntryPointType::Constructor)
+        {
+            CONSTRUCT
+        } else {
+            EXECUTE
+        };
+        calls(&info.execute_call_info, receipt, phase);
+        assert!(!receipt
+            .calls
+            .iter()
+            .any(|c| c.phase == if phase == EXECUTE { CONSTRUCT } else { EXECUTE }));
         calls(&info.fee_transfer_call_info, receipt, TRANSFER);
         let gas = info.receipt.gas;
         let da = info.receipt.da_gas;
@@ -221,7 +235,23 @@ pub fn candidate(
     assert_eq!(valid.weights.sierra_gas, w.sierra_gas.0, "gas of the block");
     assert_eq!(valid.weights.proving_gas, w.proving_gas.0, "proving gas");
     assert_eq!(valid.weights.receipt_l2_gas, w.receipt_l2_gas.0);
-    let changes = |rows: &[bf::Change]| rows.iter().map(|x| (x.key, x.after)).collect::<Vec<_>>();
+    // CommitmentStateDiff omits the in-memory declaration flag. It must
+    // still have a corresponding new nonzero compiled hash in either diff.
+    let changes = |rows: &[bf::Change]| {
+        rows.iter()
+            .filter_map(|x| {
+                if let bf::Key::Declared(h) = x.key {
+                    assert_eq!((x.before, x.after), (Word::ZERO, Word::ONE));
+                    assert!(rows.iter().any(|r| r.key == bf::Key::CompiledHash(h)
+                        && r.before == Word::ZERO
+                        && r.after != Word::ZERO));
+                    None
+                } else {
+                    Some((x.key, x.after))
+                }
+            })
+            .collect::<Vec<_>>()
+    };
     compare_map(leaves(result.state_diff), &changes(&valid.diff));
     compare_map(
         leaves(result.compressed_state_diff.unwrap()),
