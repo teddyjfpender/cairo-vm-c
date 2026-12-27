@@ -11,10 +11,14 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
 
 
-def build(root, cc, host):
-    for driver in ["sha_calls", "ecdsa_calls", "hash_calls"]:
-        args = [cc, "-Iinclude", "-Iexamples", "-Itests", "-O3", "-std=c99", "-pedantic-errors",
-                "-Wall", "-Wextra", "-Werror", HERE / (driver + ".c")]
+DRIVERS = ["sha_calls", "ecdsa_calls", "hash_calls", "primitives", "public"]
+
+
+def build(root, cc, host, drivers):
+    for driver in drivers:
+        source = HERE.parent / "public/drive.c" if driver == "public" else HERE / (driver + ".c")
+        args = [cc, "-Iinclude", "-Iexamples", "-Itests", "-Isrc", "-O3", "-std=c99", "-pedantic-errors",
+                "-Wall", "-Wextra", "-Werror", source]
         if host:
             args.append("-DHOST_DIGESTS")
         if driver == "sha_calls":
@@ -22,8 +26,23 @@ def build(root, cc, host):
         subprocess.run([*args, "build/libcvm.a", "-o", "build/" + driver], cwd=root, check=True)
 
 
+def read_public(root, rows):
+    # Use a single class/input file for both drivers and compare the
+    # complete printed receipt. Keep the same repetition counts as #12.
+    folder = ROOT / "build/crypto"
+    checks = "".join(f"check {r.name}\n" for r in rows)
+    times = "".join(f"time {r.name} {r.calls}\n" for r in rows)
+    result = subprocess.check_output([root/"build/public", folder/"class.txt", folder/"cases.txt"],
+                                     input=checks+times, text=True).splitlines()
+    receipts = result[:-len(rows)]
+    if receipts.count("panicked 0") != len(rows):
+        raise ValueError(receipts)
+    return {"contract_" + r.name: (int(line.split()[0])/r.calls, receipts)
+            for r, line in zip(rows, result[-len(rows):], strict=True)}
+
+
 def read(root, driver, seed):
-    param = {"sha_calls": 16384, "ecdsa_calls": 64, "hash_calls": seed}[driver]
+    param = {"sha_calls": 16384, "ecdsa_calls": 64, "hash_calls": seed, "primitives": seed}[driver]
     lines = subprocess.check_output([root / "build" / driver, str(param)], text=True).splitlines()
     if driver == "sha_calls":
         return {f"{r['algorithm']}_{r['blocks']}": (r["ns_per_call"], r["digest"])
@@ -40,19 +59,25 @@ def main():
     parser.add_argument("--pairs", type=int, default=11)
     parser.add_argument("--seed", type=int, default=130001)
     parser.add_argument("--candidate", type=Path, default=ROOT)
+    parser.add_argument("--drivers", choices=DRIVERS, nargs="+", default=DRIVERS)
     args = parser.parse_args()
     roots = [args.baseline.resolve(), args.candidate.resolve()]
     flags = [(p / "build/.flags").read_text().splitlines() for p in roots]
     if args.pairs < 1 or roots[0] == roots[1] or flags[0] != flags[1]:
         parser.error("expected distinct trees, identical build flags and positive pair count")
     for j, root in enumerate(roots):
-        build(root, args.cc, j == 1)
+        build(root, args.cc, j == 1, args.drivers)
+    if "public" in args.drivers:
+        sys.path.insert(0, str(HERE.parent / "public"))
+        import cases
+        contracts = cases.write(ROOT / "build/crypto")
     rows = {}
     for i in range(args.pairs):
-        for driver in ["sha_calls", "ecdsa_calls", "hash_calls"]:
+        for driver in args.drivers:
             sample = [None, None]
             for j in (i % 2, 1 - i % 2):
-                sample[j] = read(roots[j], driver, args.seed + i)
+                sample[j] = (read_public(roots[j], contracts) if driver == "public"
+                             else read(roots[j], driver, args.seed + i))
             before, after = sample
             for key in before.keys() | after.keys():
                 if key in before and before[key][1] != after[key][1]:
