@@ -182,7 +182,8 @@ static CvmError execute(Frame *f, const CvmHints *h, CvmAddr stop, int count_hol
     TRY(cvm_count_steps(f));
     if (err) {
         if (err == CVM_LIMIT) return cvm_stop(w,CVM_WHY_LIMIT,err);
-        return cvm_stop(w,err <= CVM_MATH ? CVM_WHY_VM : CVM_WHY_HINT,err);
+        /* A value that a builtin refuses is a fault of the contract. */
+        return cvm_stop(w,err <= CVM_MATH || err == CVM_BUILTIN ? CVM_WHY_VM : CVM_WHY_HINT,err);
     }
     if (SAME(f->vm->r.pc,stop)) return CVM_OK;
     return cvm_stop(w,w->spent == w->limits.steps ? CVM_WHY_LIMIT : CVM_WHY_STEPS,CVM_LIMIT);
