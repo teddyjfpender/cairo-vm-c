@@ -236,16 +236,9 @@ static size_t start(const BfState *s, size_t depth)
     return depth ? s->marks[depth - 1] : 0;
 }
 
-int bf_state_set(BfState *s, BfSpace space, const Felt *address,
-                 const Felt *key, const Felt *value)
+/* Only undo storage can move here. The dense cell remains valid. */
+static int save_previous(BfState *s, Cell *c)
 {
-    Cell *c;
-    if (!s || s->busy || !valid_key(space, address, key) ||
-        !valid_value(space, value) ||
-        (space == BF_CLASS_HASH && equal(address, &zero))) return 0;
-    c = lookup(s, space, address, key, NULL);
-    if (!c) return 0;
-    if (equal(value, &c->value)) return 1;
     /* At most one undo record per leaf per open frame. */
     if (c->last <= start(s, s->depth)) {
         Undo *u;
@@ -260,7 +253,41 @@ int bf_state_set(BfState *s, BfSpace space, const Felt *address,
         u->prev = c->last;
         c->last = ++s->length;
     }
+    return 1;
+}
+
+int bf_state_set(BfState *s, BfSpace space, const Felt *address,
+                 const Felt *key, const Felt *value)
+{
+    Cell *c;
+    if (!s || s->busy || !valid_key(space, address, key) ||
+        !valid_value(space, value) ||
+        (space == BF_CLASS_HASH && equal(address, &zero))) return 0;
+    c = lookup(s, space, address, key, NULL);
+    if (!c) return 0;
+    if (equal(value, &c->value)) return 1;
+    if (!save_previous(s, c)) return 0;
     c->value = *value;
+    return 1;
+}
+
+/* The bouncer is the sole writer of its membership table. The two low
+ * limbs are independent transaction stamps and remain below 2^128
+ * together. A single lookup suffices for both the test and the update. */
+int bf_state_stamp(BfState *s, BfSpace space, const Felt *address,
+                   const Felt *key, unsigned limb, unsigned long tx,
+                   unsigned long *previous)
+{
+    Cell *c;
+    if (!s || s->busy || s->read || !previous || !tx || limb > 1 ||
+        space == BF_DECLARED || !valid_key(space, address, key) ||
+        (space == BF_CLASS_HASH && equal(address, &zero))) return 0;
+    c = lookup(s, space, address, key, NULL);
+    if (!c || c->value.limb[2] || c->value.limb[3]) return 0;
+    *previous = c->value.limb[limb];
+    if (*previous == tx) return 1;
+    if (!save_previous(s, c)) return 0;
+    c->value.limb[limb] = tx;
     return 1;
 }
 

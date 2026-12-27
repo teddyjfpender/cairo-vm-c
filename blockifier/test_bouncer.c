@@ -1,4 +1,7 @@
+#define _POSIX_C_SOURCE 200809L
 #include "blockifier.h"
+#include <stdio.h>
+#include <time.h>
 #include <assert.h>
 #include <string.h>
 
@@ -216,12 +219,55 @@ static void class_gas(void)
     assert(!bf_class_gas(&c, &cost, &s, &p));
 }
 
-int main(void)
+/* Revisit a wide set over several transactions while paying for each
+ * traversal once per block. Include cold bouncer setup and teardown. */
+static void bench(void)
+{
+    enum { VISITS = 1024, LENGTH = 24, RUNS = 75 };
+    static BfVisited keys[VISITS];
+    BfReceipt r;
+    BfBouncerConfig c;
+    BfBouncer *b;
+    BfState *s;
+    size_t i, j, k;
+    struct timespec before, after;
+    unsigned long digest = 0, ns;
+    memset(&r, 0, sizeof r);
+    bf_bouncer_defaults(&c);
+    r.usage.kind = BF_FEE_INVOKE;
+    r.nvisited = VISITS;
+    r.visited = keys;
+    for (i = 0; i < VISITS; ++i) {
+        keys[i].address.limb[0] = 17 + i % 8;
+        keys[i].key.limb[0] = i;
+    }
+    s = bf_state_create(NULL, NULL);
+    assert(s && bf_state_begin(s));
+    assert(clock_gettime(CLOCK_THREAD_CPUTIME_ID, &before) == 0);
+    for (k = 0; k < RUNS; ++k) {
+        b = bf_bouncer_create(&c);
+        assert(b && bf_bouncer_begin(b));
+        for (j = 0; j < LENGTH; ++j) {
+            assert(bf_bouncer_try(b, s, 1, &r, 0, NULL, NULL) == BF_INCLUDED);
+            digest += bf_bouncer_weights(b).sierra_gas;
+        }
+        assert(bf_bouncer_commit(b));
+        bf_bouncer_destroy(b);
+    }
+    assert(clock_gettime(CLOCK_THREAD_CPUTIME_ID, &after) == 0);
+    ns = (after.tv_sec - before.tv_sec) * 1000000000UL + after.tv_nsec - before.tv_nsec;
+    assert(digest == 261349942500UL);
+    printf("%lu ns for %d visits, gas checksum %lu\n", ns, RUNS * LENGTH * VISITS, digest);
+    bf_state_destroy(s);
+}
+
+int main(int argc, char **argv)
 {
     class_gas();
     resources();
     marginal();
     migration();
     boundaries();
+    if (argc == 2 && !strcmp(argv[1], "--bench")) bench();
     return 0;
 }

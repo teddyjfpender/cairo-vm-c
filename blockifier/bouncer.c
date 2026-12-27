@@ -336,14 +336,10 @@ enum { ERROR, REPEAT, NEW_TX, NEW_BLOCK };
 
 static int mark(Trial *t, BfSpace space, const Felt *a, const Felt *k, int limb)
 {
-    Felt value;
-    int kind;
-    if (!bf_state_get(t->b->marks, space, a, k, &value)) return ERROR;
-    if (value.limb[limb] == t->tx) return REPEAT;
-    kind = value.limb[limb] ? NEW_TX : NEW_BLOCK;
-    value.limb[limb] = t->tx;
-    if (!bf_state_set(t->b->marks, space, a, k, &value)) return ERROR;
-    return kind;
+    Word previous;
+    if (!bf_state_stamp(t->b->marks, space, a, k, limb, t->tx, &previous)) return ERROR;
+    if (previous == t->tx) return REPEAT;
+    return previous ? NEW_TX : NEW_BLOCK;
 }
 
 static int note(Trial *t, int kind, Word words, Word traversals)

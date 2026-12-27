@@ -77,3 +77,55 @@ the exact chain configuration. It does not execute contracts itself.
 `test_bouncer.c` checks the resource arithmetic, standalone and marginal
 limits, failed admission retries, candidate rollback, migration atomicity
 and saturation of a negative inferred step contribution.
+
+## Measuring admission
+
+The bouncer tests and updates a membership stamp in a single table probe
+sequence. Both the storage visit and state change stamps share one undo
+record per key per savepoint. The [bounded check](formal/README.md#admission-deduplication)
+covers both update orders and rollback.
+
+The optional [benchmark](test_bouncer.c) runs 75 cold bouncers, each with
+24 admissions revisiting a set of 1,024 storage keys. It checks a fixed
+gas checksum after 1,843,200 visits. This is an admission microbenchmark
+with no contract execution. On a shared Linux x86-64 host, 13 alternating
+pairs against the state reuse revision `ae3cee1` gave a median paired
+speedup of 1.52×. Absolute thread CPU times varied widely with load.
+The samples below are in nanoseconds. Each pair ran the opposite order
+from its predecessor, beginning with the baseline first.
+
+| Baseline | Single lookup |
+| ---: | ---: |
+| 128165732 | 87019139 |
+| 194470392 | 88438101 |
+| 154401853 | 83522384 |
+| 124954008 | 87336161 |
+| 138908583 | 89569419 |
+| 127144950 | 90003220 |
+| 127861609 | 68191892 |
+| 82402849 | 49992442 |
+| 76413230 | 50160171 |
+| 81288718 | 52733480 |
+| 81560134 | 61448875 |
+| 71292346 | 47761412 |
+| 69150851 | 49243343 |
+
+Use the same benchmark source for both builds. From the repository root
+on Linux with GCC and an available CPU 4, run the following.
+
+```sh
+set -eu
+work=$(mktemp -d)
+git worktree add --detach "$work/old" ae3cee1
+cp blockifier/test_bouncer.c "$work/old/blockifier/"
+export CFLAGS="-O3 -march=native -DCVM_USE_INT128 -DCVM_USE_SIMD -mprefer-vector-width=512"
+for tree in "$work/old" .; do
+    make -C "$tree/blockifier" build/test-bouncer
+done
+for i in $(seq 1 13); do
+    if [ $((i % 2)) = 1 ]; then set -- "$work/old" .; else set -- . "$work/old"; fi
+    for tree in "$@"; do
+        taskset -c 4 "$tree/blockifier/build/test-bouncer" --bench
+    done
+done
+```

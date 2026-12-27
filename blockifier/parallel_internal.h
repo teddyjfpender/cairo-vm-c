@@ -21,6 +21,11 @@ int bf_overlay_read(BfState *parent, BfSpace space, const Felt *a,
 int bf_overlay_current(const BfState *parent, const BfState *local);
 int bf_overlay_publish(BfState *parent, const BfState *local);
 
+/* Membership stamps occupy the low two words of bouncer marks. */
+int bf_state_stamp(BfState *s, BfSpace space, const Felt *address,
+                   const Felt *key, unsigned limb, unsigned long tx,
+                   unsigned long *previous);
+
 /* Session slots own only idle, detached storage. Taking transfers it to
  * the dispatcher until all ordered work, callbacks and joins have ended.
  * A NULL slot keeps the one-shot create/destroy lifetime. */

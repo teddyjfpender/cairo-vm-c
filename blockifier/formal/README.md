@@ -82,3 +82,12 @@ new parent's value. Cover goals include both equal and changed parents.
 Removing the clear must violate both the empty-table check and the read
 check. This is a bounded single-key result. The collision checks above
 exercise the shared clearing routine with two entries.
+
+## Admission deduplication
+
+The `membership` harness in [journal.c](journal.c) starts from an occupied
+storage key. A bouncer records its net-diff and read-visit charges using
+two separate transaction numbers. For arbitrary old marks and any nonzero
+transaction number, it checks both update orders, the previous values,
+the exact number of undo records and restoration after rollback. Cover
+goals exercise new, repeated and mixed marks.

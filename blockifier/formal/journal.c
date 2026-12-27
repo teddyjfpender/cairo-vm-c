@@ -162,3 +162,48 @@ void publish_seed(void)
     __CPROVER_cover(valid && seed.touched && !same_word(before,current));
 #endif
 }
+
+/* Both measurements of one storage key can advance in either order.
+ * Preserve their exact old stamps, including the repeat case. */
+void membership(void)
+{
+    BfState s = {0};
+    Cell c = {0};
+    Undo u = {0};
+    size_t buckets[32] = {0}, boundary = 0;
+    unsigned first = nondet_word() & 1;
+    unsigned long tx = nondet_word(), prev;
+    Felt before = {{0,0,0,0}};
+    int ok;
+    __CPROVER_assume(tx > 0);
+    before.limb[0] = nondet_word();
+    before.limb[1] = nondet_word();
+    c.value = before;
+    s.cells = &c;
+    s.buckets = buckets;
+    s.capacity = 32;
+    s.used = 1;
+    s.undo = &u;
+    s.undo_capacity = 1;
+    s.marks = &boundary;
+    s.depth = 1;
+    buckets[index_of(BF_STORAGE,&c.address,&c.key,31)] = 1;
+    ok = bf_state_stamp(&s,BF_STORAGE,&c.address,&c.key,first,tx,&prev);
+    __CPROVER_assert(ok && prev == before.limb[first],"first stamp read");
+    __CPROVER_assert(c.value.limb[first] == tx &&
+                     c.value.limb[1-first] == before.limb[1-first],"update only one slot");
+    ok = bf_state_stamp(&s,BF_STORAGE,&c.address,&c.key,1-first,tx,&prev);
+    __CPROVER_assert(ok && prev == before.limb[1-first],"second stamp read");
+    __CPROVER_assert(c.value.limb[0] == tx && c.value.limb[1] == tx &&
+                     !c.value.limb[2] && !c.value.limb[3],"both stamps");
+    __CPROVER_assert(s.length == (before.limb[0] != tx || before.limb[1] != tx),
+                     "only one undo per changed key");
+    ok = bf_state_rollback(&s);
+    __CPROVER_assert(ok && !s.length && !c.last && same_word(c.value,before),
+                     "admission refusal restores both stamps");
+#ifdef HINT_COVER
+    __CPROVER_cover(first && before.limb[0] == tx && before.limb[1] == tx);
+    __CPROVER_cover(!first && before.limb[0] != tx && before.limb[1] != tx);
+    __CPROVER_cover(before.limb[first] == tx && before.limb[1-first] == 0);
+#endif
+}

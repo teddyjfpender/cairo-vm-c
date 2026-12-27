@@ -75,6 +75,11 @@ def frames():
         verify(label, {fn: count}, frame_args(fn, *flags, "--unwinding-assertions"))
         reach(label, goals, frame_args(fn, *flags))
 
+    verify("two bouncer marks in one journal cell",
+           {"membership": 6, "malloc": 2, "calloc": 2},
+           frame_args("membership", "--unwinding-assertions"))
+    reach("new, repeated and mixed marks", 3, frame_args("membership"))
+
     # The failure paths of lookup include library allocation properties.
     # Keep these checked even though the occupied-key path needs no allocation.
     verify("publish a validated seed", {"publish_seed": 3, "malloc": 2, "calloc": 2},
