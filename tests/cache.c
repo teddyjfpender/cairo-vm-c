@@ -2,6 +2,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include "ec.h"
+#include "extra.h"
 #include "internal.h"
 #include "poseidon.h"
 #include "curve_constants.h"
@@ -89,6 +90,35 @@ static void permutations(CvmProgram *program)
     cvm_cache_stats(cache,&hits,&misses);
     assert(!hits && !misses);
     cvm_free(v);
+    cvm_cache_free(cache);
+}
+
+/* All inputs select the same slot. Check the direct implementation on
+ * every limb, including in-place hits, cold misses and a refused input. */
+static void hint_roots(void)
+{
+    CvmCache *cache = cvm_cache_new(1);
+    CvmCurveTable *table = cvm_curve_table_new();
+    Felt in, out, expected;
+    int i, j;
+    assert(cache && table);
+    for (i = 0; i < 18; ++i) {
+        memset(&in,0,sizeof in);
+        in.limb[i%4] = 64UL*(unsigned long)i;
+        assert(cvm_field_sqrt(&expected,&in));
+        for (j = 0; j < 3; ++j) {
+            out = in;
+            assert(cvm_cached_field_sqrt(cache,&out,&out,table));
+            assert(!memcmp(&out,&expected,sizeof out));
+            if (j == 1) cvm_cache_clear(cache);
+        }
+        out = in;
+        out.limb[3] |= 1UL << 60;
+        assert(!cvm_cached_field_sqrt(cache,&out,&out,table));
+        assert(cvm_cached_field_sqrt(cache,&out,&in,table));
+        assert(!memcmp(&out,&expected,sizeof out));
+    }
+    cvm_curve_table_free(table);
     cvm_cache_free(cache);
 }
 
@@ -302,6 +332,7 @@ int main(void)
     permutations(p);
     unwritten();
     remembered();
+    hint_roots();
     rejected_probe(CVM_PEDERSEN);
     rejected_probe(CVM_EC_OP);
     v = cvm_new(p,caps,3,0);

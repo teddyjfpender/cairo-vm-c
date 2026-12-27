@@ -20,7 +20,13 @@ typedef struct {
 
 typedef struct { Felt input[3], output[3]; } Permutation;
 
+typedef struct {
+    CvmWord generation;
+    Felt input, output;
+} HintRoot;
+
 struct CvmCache {
+    HintRoot roots[64];
     Permutation *permutations;  /* unwritten where no tag is current */
     CvmWord *perm_tags;         /* generation of each */
     size_t perm_mask;
@@ -67,6 +73,7 @@ void cvm_cache_clear(CvmCache *cache)
     /* Logically invalidate all tables in constant time. Zero marks
      * an empty slot. A wraparound clears any old generation tags. */
     if (!++cache->generation) {
+        memset(cache->roots,0,sizeof cache->roots);
         memset(cache->entries,0,(cache->mask+1)*sizeof(Entry));
         memset(cache->perm_tags,0,(cache->perm_mask+1)*sizeof(CvmWord));
         if (cache->parts)
@@ -75,6 +82,30 @@ void cvm_cache_clear(CvmCache *cache)
     }
     cache->hits = cache->misses = 0;
     cache->part_hits[0] = cache->part_hits[1] = 0;
+}
+
+/* Cache the deterministic Cairo 1 hint only. A point draw is a different
+ * operation and still uses a fresh seed. The index merely selects a slot.
+ * Validate the entire input before reuse and never insert a refused value. */
+int cvm_cached_field_sqrt(CvmCache *cache, Felt *out, const Felt *in,
+                          const CvmCurveTable *table)
+{
+    HintRoot *entry;
+    Felt y;
+    CvmWord k;
+    if (!cache || !table) return cvm_field_sqrt_fast(out,in,table);
+    k = in->limb[0] ^ in->limb[1] ^ in->limb[2] ^ in->limb[3];
+    entry = cache->roots + (k & 63);
+    if (entry->generation == cache->generation && !memcmp(&entry->input,in,sizeof *in)) {
+        *out = entry->output;
+        return 1;
+    }
+    if (!cvm_field_sqrt_fast(&y,in,table)) return 0;
+    entry->input = *in;
+    entry->output = y;
+    entry->generation = cache->generation;
+    *out = y;
+    return 1;
 }
 
 void cvm_use_cache(Cvm *v, CvmCache *cache)

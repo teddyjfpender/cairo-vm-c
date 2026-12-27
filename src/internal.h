@@ -206,6 +206,8 @@ const char *cvm_hint_name(CvmHintKind kind);
 const char *cvm_hints_refused(const CvmHint *hints, size_t n, size_t words, size_t *index);
 CvmError cvm_hint_arcs(Cvm *v, CvmAddr at0, const Felt *a, const Felt *b);
 CvmError cvm_hint_commit(Cvm *v, const CvmAddr *at, const CvmValue *out, int n);
+int cvm_cached_field_sqrt(CvmCache *cache, Felt *out, const Felt *in,
+                          const CvmCurveTable *table);
 int cvm_cached_poseidon(CvmCache *cache, Felt out[3], const Felt in[3]);
 int cvm_hash_pair(const Cvm *v, Felt *out, const Felt in[2]);
 CvmError cvm_validate_value(CvmBuiltin kind, const CvmValue *x);

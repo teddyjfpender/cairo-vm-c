@@ -600,7 +600,7 @@ static CvmError run(Cvm *v, const CvmHint *h, CvmHost *host)
         for (i = 0; i < 5; ++i) out[i].as.f = roots[i];
         break;
     case CVM_FIELD_SQRT:
-        if (!cvm_field_sqrt_fast(&out[0].as.f,in,v->curve)) return CVM_MATH;
+        if (!cvm_cached_field_sqrt(v->cache,&out[0].as.f,in,v->curve)) return CVM_MATH;
         break;
     case CVM_POINT: return point_witness(v,h);
     case CVM_SYSCALL:
