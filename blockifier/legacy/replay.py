@@ -1,4 +1,4 @@
-"""Replay the pinned first 100 mainnet blocks from a local capture.
+"""Replay the first 100 mainnet blocks and an optional pinned continuation.
 
 Build with make build/genesis.so in blockifier. No RPC access required.
 """
@@ -17,6 +17,7 @@ from compile import Felt, PRIME, Word, compile_class, limbs, number
 
 ROOT = Path(__file__).resolve().parents[1]
 SHA256 = "d38605d52b1be7c59842288038ee16d32851c8a53bbac151d21a2b10dd9508e8"
+END_HASH = "0x5396835f2725a3a8606aa47aa3d7983ea60d5d333a4538ae7a7ad264d98f771"
 PTR, WORDS, COUNT = c.c_void_p, c.POINTER(Felt), c.c_size_t
 TRACE = c.CFUNCTYPE(None, COUNT, WORDS, WORDS, WORDS, COUNT, WORDS, COUNT)
 MESSAGE = c.CFUNCTYPE(None, WORDS, WORDS, WORDS, COUNT)
@@ -73,7 +74,10 @@ def replay_transaction(lib, executor, item, tx_hash, trace, label):
     else:
         same((tx["type"], tx["max_fee"], tx["signature"]), ("INVOKE", "0x0", []), label)
         args = [tx["contract_address"], tx["entry_point_selector"], *tx["calldata"]]
-    words = (Felt * (len(args) + 1))(*(Felt(*limbs(number(x))) for x in [tx_hash, *args]))
+    inputs = [number(x) for x in [tx_hash, *args]]
+    if any(x >= PRIME for x in inputs):
+        raise ValueError(label + " noncanonical felt")
+    words = (Felt * len(inputs))(*(Felt(*limbs(x)) for x in inputs))
     calls, messages = [], []
 
     @TRACE
@@ -96,11 +100,12 @@ def replay_transaction(lib, executor, item, tx_hash, trace, label):
     if deploy:
         expected["contract_address"] = calls[0][1]
     same(expected, item["receipt"], label + " receipt")
-    same(tx_hash, trace["transaction_hash"], label + " trace hash")
-    expected_calls = []
-    key = "constructor_invocation" if deploy else "execute_invocation"
-    flatten(expected_calls, trace["trace_root"][key])
-    same(calls, expected_calls, label + " calls")
+    if trace is not None:
+        same(tx_hash, trace["transaction_hash"], label + " trace hash")
+        expected_calls = []
+        key = "constructor_invocation" if deploy else "execute_invocation"
+        flatten(expected_calls, trace["trace_root"][key])
+        same(calls, expected_calls, label + " calls")
     return steps.value, len(calls), len(messages)
 
 
@@ -193,15 +198,37 @@ def commitments(lib, engine):
     return check
 
 
-def run(path, count, direct):
+def continuation(directory, height):
+    # Block 146 adds two other classes. Stop at the last block of this profile.
+    record = json.loads((directory / f"{height}.json").read_bytes())
+    block = record["block"]
+    same(block["status"], "ACCEPTED_ON_L1", "finality")
+    same(block["starknet_version"], "", "Starknet version")
+    same(block["sequencer_address"], "0x0", "sequencer")
+    same(block["event_count"], 0, "events")
+    same(block["event_commitment"], "0x0", "event commitment")
+    if height == 145:
+        same(block["block_hash"], END_HASH, "pinned end of continuation")
+    hashes = [item["receipt"]["transaction_hash"] for item in block["transactions"]]
+    same(block["transaction_count"], len(hashes), "count")
+    # bf_replay recomputes each hash from the transaction and checks it before
+    # inclusion. We have receipts and state updates for the suffix, no traces.
+    return dict(block=block, update=record["update"], hashes={"transactions": hashes},
+                traces=[None] * len(hashes))
+
+
+def run(path, count, direct, extra=None):
     raw = path.read_bytes()
     same(hashlib.sha256(raw).hexdigest(), SHA256, "archive sha256")
     archive = json.loads(gzip.decompress(raw))
+    if extra is not None:
+        same(count, 100, "continuation requires the complete prefix")
+        count = 146
     lib = library()
     engine = PTR()
     same(lib.cvm_engine_create(lib.cvm_abi_version(), 1, c.byref(engine)), 0, "create engine")
     image = state = None
-    steps = calls = messages = txs = 0
+    steps = calls = messages = txs = traced = 0
     try:
         image = compile_class(lib, engine, archive["class.json"])
         state = lib.bf_state_create(None, None)
@@ -209,7 +236,7 @@ def run(path, count, direct):
         commitment_time = 0
         start = time.perf_counter()
         for height in range(count):
-            record = archive[f"{height:04}.json"]
+            record = archive[f"{height:04}.json"] if height < 100 else continuation(extra, height)
             block = record["block"]
             same(block["block_number"], height, "height")
             executor = lib.genesis_block(engine, state, image, height, block["timestamp"], direct)
@@ -226,6 +253,7 @@ def run(path, count, direct):
                     calls += n
                     messages += m
                     txs += 1
+                    traced += trace is not None
                 diff = compare_diff(lib, state, record["update"]["state_diff"], f"block {height}")
                 before = time.perf_counter()
                 check_roots(record, diff)
@@ -234,7 +262,8 @@ def run(path, count, direct):
             finally:
                 lib.bf_destroy(executor)
         print(json.dumps(dict(blocks=count, transactions=txs, calls=calls, messages=messages,
-                              hashing="direct" if direct else "engine table",
+                              traced_transactions=traced, final_hash=block["block_hash"],
+                              final_root=block["new_root"], hashing="direct" if direct else "engine table",
                               steps=steps, roots=count, commitment_seconds=round(commitment_time, 3),
                               replay_seconds=round(time.perf_counter()-start-commitment_time, 3))))
     finally:
@@ -247,9 +276,10 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("archive", type=Path)
     parser.add_argument("--blocks", type=int, default=100)
+    parser.add_argument("--continuation", type=Path, help="also execute captured blocks 100–145")
     parser.add_argument("--direct", action="store_true",
                         help="disable table reuse for transaction hashes and address derivation")
     options = parser.parse_args()
     if not 1 <= options.blocks <= 100:
         parser.error("expected --blocks between 1 and 100")
-    run(options.archive, options.blocks, options.direct)
+    run(options.archive, options.blocks, options.direct, options.continuation)

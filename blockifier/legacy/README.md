@@ -86,3 +86,37 @@ division requires an unsigned 64-bit length and an eight-byte word.
 The loaders check the constants for the Cairo and builtin Keccak
 modules separately. Tests reject wrong constants, missing span data,
 misplaced pointers, conflicting writes and oversized byte counts.
+
+## Mainnet continuation through block 145
+
+From the repository root, point `ORACLE` at the trusted CVM-216 checkout
+containing `fixtures/genesis.json.gz`. Use the separate Cairo VM checkout
+for `CVM`. Only the capture command contacts the network. It reads the
+Starknet mainnet RPC over HTTPS at `mainnet.nodes.starknet.org/rpc/v0_10`.
+Re-running it resumes an interrupted download.
+
+```sh
+make -C blockifier CVM="$CVM" build/genesis.so
+python3 -B blockifier/oracle/rpc.py blockifier/build/continuation
+python3 -B blockifier/legacy/replay.py "$ORACLE/fixtures/genesis.json.gz" \
+    --continuation blockifier/build/continuation
+```
+
+The replay starts at empty state, runs the original 100 blocks and then
+executes the additional 46 using the same class and accumulated state.
+The engine recomputes transaction hashes and deployment addresses. Each
+block must agree on receipts, messages and state differences. The driver
+rebuilds the state and transaction trees from execution, checks the parent
+links and block hashes and pins the last hash. Some RPC responses return
+a zero transaction commitment on nonempty legacy blocks. Capture then
+requires a nonzero one from `getBlockWithTxHashes` with the same block
+hash and the same ordered transaction hashes. Missing data fails replay.
+
+On 27 December 2026 with VM `5b2aa72`, all 146 roots and block hashes
+matched. The added blocks had 2,849 invokes, 294 deployments, 6,427 calls
+and 979 outbound messages. This brings the total to 4,731 transactions,
+9,682 calls, 1,446 messages and 604,237 steps. The original 1,588
+transactions also have independent call traces. The additional call count
+comes from the VM only, since historical RPC tracing timed out. The
+continuation stops before block 146 introduces two additional classes.
+These Cairo 0 runs do not contribute to the modern performance benchmark.
