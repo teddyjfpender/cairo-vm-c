@@ -163,20 +163,17 @@ static CvmWord steps_left(const CvmWorker *w, CvmWord metering)
 }
 
 /* A syscall that ran calls has ended the loop. Do the rest of its instruction, as
- * the Rust VM does before it looks at the steps again. */
+ * the Rust VM does before it looks at the steps again. No compiler writes a second
+ * syscall there, and nobody could tell which of them it was. */
 static CvmError finish_step(Frame *f, const CvmHints *h, CvmRegs *rows)
 {
-    CvmError err;
-    size_t i, end, left;
-    i = h->bounds[f->vm->r.pc.off];
-    end = h->bounds[f->vm->r.pc.off+1];
-    for (left = f->turn; i < end && left; ++i) left -= h->hints[i].kind == CVM_SYSCALL;
+    size_t i, k, end;
     f->cut = 0;
-    for (; i < end; ++i) {
-        err = cvm_hint_run(f->vm,h->hints+i,&f->host);
-        if (err && !f->cut) return err;
-        f->cut = 0;                             /* one more syscall like that */
-    }
+    end = h->bounds[f->vm->r.pc.off+1];
+    for (i = h->bounds[f->vm->r.pc.off]; h->hints[i].kind != CVM_SYSCALL; ++i) {}
+    for (k = i+1; k < end; ++k)
+        if (h->hints[k].kind == CVM_SYSCALL) return cvm_stop(f->w,CVM_WHY_HINT,CVM_HINT);
+    while (++i < end) TRY(cvm_hint_run(f->vm,h->hints+i,&f->host));
     if (rows) rows[f->done] = f->vm->r;
     TRY(cvm_step(f->vm));
     ++f->done;

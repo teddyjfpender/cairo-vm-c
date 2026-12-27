@@ -271,15 +271,17 @@ static CvmError nested(Frame *f, Target *t, Answer *a)
     spent = f->w->spent;
     t->gas = a->gas;
     TRY(cvm_invoke(f->w,f,t,&i));
-    f->cut = f->w->spent != spent;
     c = f->w->calls+i;
     a->gas -= c->gas_used;
     /* Starknet notes the counter again after a constructor that has code. */
     if (t->kind == CVM_CONSTRUCTOR && c->metering == CVM_BY_GAS) f->w->gas_left = a->gas;
-    if (c->status == CVM_RETURNED) return add_span(f,a,c->result,c->result_count,NULL,1);
-    if (t->kind == CVM_CONSTRUCTOR) return cvm_stop(f->w,CVM_WHY_CONSTRUCTOR,CVM_HINT);
-    a->failed = 1;
-    return add_span(f,a,c->result,c->result_count,"ENTRYPOINT_FAILED",0);
+    a->failed = c->status != CVM_RETURNED;
+    if (a->failed && t->kind == CVM_CONSTRUCTOR)
+        return cvm_stop(f->w,CVM_WHY_CONSTRUCTOR,CVM_HINT);
+    TRY(add_span(f,a,c->result,c->result_count,a->failed ? "ENTRYPOINT_FAILED" : NULL,
+                 !a->failed));
+    f->cut = f->w->spent != spent;
+    return CVM_OK;
 }
 
 /* No call can start below f. Starknet says so before it misses a contract. */
@@ -729,7 +731,7 @@ static int select_syscall(const CvmEngine *e, const Felt *x)
     return -1;
 }
 
-static CvmError answer(Frame *f, Cvm *v, CvmAddr at)
+CvmError cvm_answer_syscall(void *frame, Cvm *v, CvmAddr at)
 {
     const CvmRules *rules;
     CvmPrice price;
@@ -740,7 +742,10 @@ static CvmError answer(Frame *f, Cvm *v, CvmAddr at)
     CvmWorker *w;
     Request r;
     Answer a;
+    CvmError err;
+    Frame *f;
     size_t width, words, items;
+    f = frame;
     w = f->w;
     rules = w->request->rules;
     if (!SAME(at,f->system)) return malformed(f,0,NULL);
@@ -785,21 +790,10 @@ static CvmError answer(Frame *f, Cvm *v, CvmAddr at)
         TRY(act(f,&r,price.item,usage,&a));
     }
     f->sys = -1;
-    return respond(f,&a);
-}
-
-/* After a syscall that ran calls the loop has a wrong budget and must end. It
- * takes the limit for a failure, but call.c sees f->cut and goes on. */
-CvmError cvm_answer_syscall(void *frame, Cvm *v, CvmAddr at)
-{
-    CvmError err;
-    Frame *f;
-    f = frame;
-    if (f->base+f->done != f->step) f->turn = 0;
-    f->step = f->base+f->done;
-    ++f->turn;
-    f->cut = 0;
-    err = answer(f,v,at);
+    err = respond(f,&a);
+    if (!f->cut) return err;
+    /* It ran calls, so the loop has a wrong budget and must end. The loop takes
+     * the limit for a failure, but call.c sees f->cut and goes on. */
     if (err) f->cut = 0;
-    return f->cut ? CVM_LIMIT : err;
+    return err ? err : CVM_LIMIT;
 }

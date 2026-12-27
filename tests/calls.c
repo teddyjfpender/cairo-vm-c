@@ -822,6 +822,11 @@ static void around_a_nested_call(void)
     leave(&s,0,ARGS,0,0);
     entry(&s,CVM_EXTERNAL,num(RETURN));
     leave(&s,0,ARGS,0,0);
+    entry(&s,CVM_EXTERNAL,num(8));              /* two syscalls at one place */
+    call(&s,"CallContract",1,RETURN);
+    s.hints[s.hint_count] = s.hints[s.hint_count-1];
+    ++s.hint_count;
+    leave(&s,0,ARGS,0,0);
     entry(&bad,CVM_CONSTRUCTOR,num(9));
     spend(&bad,12345);
     leave(&bad,1,ARGS,0,0);
@@ -841,6 +846,8 @@ static void around_a_nested_call(void)
     assert(is(&w,CVM_ENDED,CVM_WHY_DEPTH) && wanted(&w,CVM_EXTERNAL,0,7,0,num(RETURN)));
     shallow.max_depth = 2;
     assert(run(&w,0,num(5)) == CVM_RETURNED);
+    run(&w,0,num(8));
+    assert(is(&w,CVM_UNSUPPORTED,CVM_WHY_HINT));
     run(&w,0,num(4));
     assert(is(&w,CVM_UNSUPPORTED,CVM_WHY_RETURN) && w.r.failure.gas_left == w.call.gas);
     /* The steps of a nested call are gone for its caller, at once. */
