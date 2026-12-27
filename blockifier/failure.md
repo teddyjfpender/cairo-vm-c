@@ -35,6 +35,18 @@ malformed request frames and oversized panics. See
 receipt commitments must recover missing text from an authoritative
 executor. Substituting an empty string changes the commitment.
 
+The optional `BfRevertSink` in `bf_candidate_with_reverts`,
+`bf_run_candidate_with_reverts` and `bf_run_parallel_with_reverts` runs
+after each ordered reverted receipt. Its index is the transaction's
+index in the block. It borrows the diagnostic just for the callback.
+Worker retries never publish speculative diagnostics. Discard every
+staged receipt and diagnostic if the block fails, even at finalization.
+
+The Rust `run_with_reverts` and `run_parallel_with_reverts` interfaces
+return a `CandidateReport` with the candidate, scheduler statistics and
+one owned `Revert` per reverted receipt. Missing text stays `None`.
+The ordinary interfaces keep their existing layouts and skip this copy.
+
 After `CVM_ENDED`, every access is marked undone. A write to a fresh slot
 still triggers a read of its initial value in the transaction state. These
 reads remain available to `bf_state_os_reads` after rollback, while the fee

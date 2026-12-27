@@ -29,7 +29,7 @@ static int same(const Felt *x, const Felt *y) { return !memcmp(x,y,sizeof *x); }
  * instead of addresses. The benchmark disables this copy on both sides. */
 typedef struct {
     unsigned char *bytes;
-    size_t len, cap, receipts, exports, reverted;
+    size_t len, cap, receipts, exports, reverted, diagnostics;
     unsigned long fees, paid;
 } Trace;
 typedef struct {
@@ -94,6 +94,17 @@ static void receipt(void *ctx, size_t index, const BfReceipt *r)
         SAVE(m->from); SAVE(m->to); SAVE(m->call); SAVE(m->count);
         WORDS(m->payload,m->count);
     }
+}
+
+static void revert(void *ctx, size_t index, const BfFailure *f)
+{
+    World *w = ctx;
+    Trace *t = w->trace;
+    CHECK(index+1 == t->receipts && ++t->diagnostics == t->reverted);
+    CHECK(f && f->status == CVM_PANICKED);
+    CHECK(f->text && f->length && strlen(f->text) == f->length);
+    SAVE(index); SAVE(f->phase); SAVE(f->status); SAVE(f->first_call); SAVE(f->length);
+    append(t,f->text,f->length);
 }
 
 static int leaf(World *w, int stream, BfSpace space, const Felt *a, const Felt *k,
@@ -238,12 +249,13 @@ static void prepare(World *w, BfInput *inputs, Args *args, size_t count, int mod
 static BfStatus run(World *w, BfInput *inputs, size_t count, size_t workers,
                     Trace *trace, BfParallelStats *stats, BfSummary *summary)
 {
+    BfRevertSink sink = w->timing ? NULL : revert;
     w->trace = trace;
     if (workers)
-        return bf_run_parallel(w->engine,&w->host,&w->block,&w->old_hash,&w->config,
-                               inputs,count,workers,stats,summary);
-    return bf_run_candidate(w->engine,&w->host,&w->block,&w->old_hash,&w->config,
-                            inputs,count,summary);
+        return bf_run_parallel_with_reverts(w->engine,&w->host,&w->block,&w->old_hash,
+                                            &w->config,inputs,count,workers,stats,sink,summary);
+    return bf_run_candidate_with_reverts(w->engine,&w->host,&w->block,&w->old_hash,
+                                         &w->config,inputs,count,sink,summary);
 }
 
 static BfParallelStats compare(World *w, BfInput *inputs, size_t n, size_t workers,
@@ -263,6 +275,7 @@ static BfParallelStats compare(World *w, BfInput *inputs, size_t n, size_t worke
     CHECK(!memcmp(&x,&y,sizeof x));
     CHECK(a.len == b.len && (!a.len || !memcmp(a.bytes,b.bytes,a.len)));
     CHECK(a.receipts == index && b.receipts == index);
+    CHECK(a.diagnostics == a.reverted && b.diagnostics == b.reverted);
     if (status == BF_INCLUDED) {
         CHECK(a.reverted == n/5 && a.paid == a.fees && (!n || a.paid));
         CHECK(a.exports && a.exports == b.exports);

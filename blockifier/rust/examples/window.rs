@@ -1,8 +1,8 @@
 //! Offline adapter for oracle/window.py. Only authenticated parent data and
 //! transaction inputs cross stdin. Expected results stay in the verifier.
 use blockifier_c::{
-    casm, run_parallel, Block, Class, Config, Engine, Felt, Gas, Key, Parent, Prices, Pricing,
-    Resolved, Resources, Transaction,
+    casm, run_parallel_with_reverts, Block, Class, Config, Engine, Felt, Gas, Key, Parent, Prices,
+    Pricing, Resolved, Resources, Transaction,
 };
 use serde_json::{json, Value};
 use std::{
@@ -167,21 +167,32 @@ fn main() {
         let mut last = None;
         for _ in 0..rounds {
             let start = Instant::now();
-            let output = run_parallel(&engine, &snapshot, &b, old, &config, &inputs, workers)
-                .unwrap_or_else(|e| panic!("block {} {e:?}", b.number));
+            let output =
+                run_parallel_with_reverts(&engine, &snapshot, &b, old, &config, &inputs, workers)
+                    .unwrap_or_else(|e| panic!("block {} {e:?}", b.number));
             times.push(start.elapsed().as_nanos() as u64);
             last = Some(output);
         }
-        let (result, stats) = last.unwrap();
-        let receipts: Vec<_> = result.receipts.iter().map(|r| {
+        let report = last.unwrap();
+        let (result, stats) = (report.candidate, report.stats);
+        let mut reverts = report.reverts.into_iter();
+        let receipts: Vec<_> = result.receipts.iter().enumerate().map(|(i,r)| {
             let events: Vec<_> = r.events.iter().map(|e|json!({"from_address": e.contract.to_string(),
                 "keys":strings(&e.keys), "data":strings(&e.data)})).collect();
             assert!(r.messages.is_empty());
-            json!({"transaction_hash": r.hash.to_string(), "events":events, "messages_sent":[],
+            let mut receipt = json!({"transaction_hash": r.hash.to_string(), "events":events, "messages_sent":[],
                 "execution_status": if r.reverted {"REVERTED"} else {"SUCCEEDED"},
                 "actual_fee":{"amount": r.fee.to_string(),"unit":"FRI"},
-                "execution_resources":{"l1_gas":r.gas.l1,"l2_gas":r.gas.l2,"l1_data_gas":r.gas.data}})
+                "execution_resources":{"l1_gas":r.gas.l1,"l2_gas":r.gas.l2,"l1_data_gas":r.gas.data}});
+            if r.reverted {
+                let revert = reverts.next().unwrap();
+                assert_eq!(revert.index, i);
+                receipt["revert_reason"] = Value::String(revert.text
+                    .unwrap_or_else(|| panic!("missing revert reason for {}", r.hash)));
+            }
+            receipt
         }).collect();
+        assert!(reverts.next().is_none());
         let mut diff = Vec::new();
         for c in result.diff {
             let (tag, a, k) = match c.key {

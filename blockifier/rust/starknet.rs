@@ -156,8 +156,9 @@ pub fn execute_verified<'a>(
     payload: &[AccountTransaction],
 ) -> Result<Candidate, Error> {
     verified(payload, |inputs| {
-        bf::run(engine, parent, block, old.map(felt), config, inputs)
+        bf::run(engine, parent, block, old.map(felt), config, inputs).map(|c| (c, ()))
     })
+    .map(|(c, ())| c)
 }
 
 /// The worker pool must observe the same parent throughout execution.
@@ -180,14 +181,43 @@ pub fn execute_verified_parallel<'a>(
             inputs,
             workers,
         )
-        .map(|(candidate, _)| candidate)
+    })
+    .map(|(c, _)| c)
+}
+
+/// As above, preserving the complete ordered revert diagnostics for receipts.
+pub fn execute_verified_report<'a>(
+    engine: &Engine,
+    parent: &(dyn Parent<'a> + Sync),
+    block: &Block,
+    old: Option<Field>,
+    config: &Config,
+    payload: &[AccountTransaction],
+    workers: usize,
+) -> Result<bf::CandidateReport, Error> {
+    let (candidate, (stats, reverts)) = verified(payload, |inputs| {
+        bf::run_parallel_with_reverts(
+            engine,
+            parent,
+            block,
+            old.map(felt),
+            config,
+            inputs,
+            workers,
+        )
+        .map(|r| (r.candidate, (r.stats, r.reverts)))
+    })?;
+    Ok(bf::CandidateReport {
+        candidate,
+        stats,
+        reverts,
     })
 }
 
-fn verified(
+fn verified<T>(
     payload: &[AccountTransaction],
-    run: impl FnOnce(&[Transaction<'_>]) -> Result<Candidate, bf::Error>,
-) -> Result<Candidate, Error> {
+    run: impl FnOnce(&[Transaction<'_>]) -> Result<(Candidate, T), bf::Error>,
+) -> Result<(Candidate, T), Error> {
     let (inputs, buffers): (Vec<_>, Vec<_>) = payload
         .iter()
         .enumerate()
@@ -204,7 +234,7 @@ fn verified(
             ..input
         })
         .collect();
-    let result = run(&inputs).map_err(Error::Execution)?;
+    let (result, extra) = run(&inputs).map_err(Error::Execution)?;
     if result.receipts.len() != payload.len() {
         return Err(Error::HashMismatch(
             result.receipts.len().min(payload.len()),
@@ -215,5 +245,5 @@ fn verified(
             return Err(Error::HashMismatch(i));
         }
     }
-    Ok(result)
+    Ok((result, extra))
 }

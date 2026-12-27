@@ -6,9 +6,15 @@
 #include "parallel_internal.h"
 #include "execute_internal.h"
 
+typedef struct {
+    BfParallelStats *stats;
+    BfRevertSink revert;
+} Options;
+
 typedef struct Worker Worker;
 typedef struct {
     const BfHost *host;
+    BfRevertSink revert;
     const BfInput *inputs;
     BfState *state;
     Worker *workers;
@@ -83,6 +89,15 @@ static int ordered(void *ctx)
  * token's sequencer balance) sees the stable prefix. The actual token
  * contract executes exactly once. The bouncer needs only this transaction's
  * diff, which the private journal supplies at the same depth as bf_execute. */
+/* Only publish the final ordered attempt. The worker arena is still
+ * live and the host sees the same context for both callbacks. */
+static void report(Pool *p, BfExecutor *e, const BfReceipt *r)
+{
+    void *ctx = p->host->context;
+    if (p->host->receipt) p->host->receipt(ctx,p->next,r);
+    if (r->status == BF_REVERTED && p->revert) p->revert(ctx,p->next,bf_failure(e));
+}
+
 static void *run(void *ctx)
 {
     Worker *w = ctx;
@@ -110,8 +125,7 @@ static void *run(void *ctx)
         } else if (!bf_overlay_publish(p->state,w->state)) {
             stop(p,BF_LOCAL);
         } else {
-            if (p->host->receipt)
-                p->host->receipt(p->host->context,p->next,&r);
+            report(p,w->exec,&r);
             p->totals = w->exec->weight;
             if (++p->next < p->count) {
                 /* Once a full window of retries accounts for at least
@@ -147,7 +161,7 @@ static void finish_serial(Pool *p)
             p->status = s;
             return;
         }
-        if (p->host->receipt) p->host->receipt(e->ctx,p->next,&r);
+        report(p,e,&r);
     }
     p->totals = e->weight;
 }
@@ -156,7 +170,8 @@ static BfStatus parallel(void *ctx, const CvmEngine *engine, const BfHost *host,
                          const BfBlock *block, const BfLimits *limits, BfState *state,
                          const BfInput *inputs, size_t count, size_t *index, BfWeight *totals)
 {
-    BfParallelStats *stats = ctx;
+    Options *options = ctx;
+    BfParallelStats *stats = options->stats;
     Pool pool;
     Worker slots[BF_MAX_WORKERS];
     size_t i, initialized = 0, started = 1;
@@ -165,6 +180,7 @@ static BfStatus parallel(void *ctx, const CvmEngine *engine, const BfHost *host,
     pool.width = stats->workers;
     pool.count = count;
     pool.host = host;
+    pool.revert = options->revert;
     pool.state = state;
     pool.workers = slots;
     pool.inputs = inputs;
@@ -224,6 +240,17 @@ BfStatus bf_run_parallel(const CvmEngine *engine, const BfHost *h,
                          const BfInput *inputs, size_t count, size_t workers,
                          BfParallelStats *stats, BfSummary *out)
 {
+    return bf_run_parallel_with_reverts(engine,h,block,old_hash,config,inputs,count,
+                                        workers,stats,NULL,out);
+}
+
+BfStatus bf_run_parallel_with_reverts(const CvmEngine *engine, const BfHost *host,
+                                      const BfBlock *block, const Felt *old_hash,
+                                      const BfBouncerConfig *config,
+                                      const BfInput *inputs, size_t count, size_t workers,
+                                      BfParallelStats *stats, BfRevertSink revert, BfSummary *out)
+{
+    Options options;
     BfParallelStats local;
     size_t i;
     if (!stats) stats = &local;
@@ -241,6 +268,9 @@ BfStatus bf_run_parallel(const CvmEngine *engine, const BfHost *h,
     }
     stats->workers = workers ? workers : 1;
     if (workers <= 1)
-        return bf_run_candidate(engine,h,block,old_hash,config,inputs,count,out);
-    return bf_run_block(engine,h,block,old_hash,config,inputs,count,out,parallel,stats);
+        return bf_run_candidate_with_reverts(engine,host,block,old_hash,config,inputs,count,
+                                             revert,out);
+    options.stats = stats;
+    options.revert = revert;
+    return bf_run_block(engine,host,block,old_hash,config,inputs,count,out,parallel,&options);
 }

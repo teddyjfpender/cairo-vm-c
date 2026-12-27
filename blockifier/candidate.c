@@ -50,11 +50,11 @@ static BfStatus serial(void *ctx, const CvmEngine *engine, const BfHost *h,
 {
     BfExecutor *exec;
     BfStatus status;
-    (void)ctx;
+    BfRevertSink revert = *(BfRevertSink *)ctx;
     exec = bf_create(BF_ABI_VERSION,engine,state,h->resolve,h->context,block,limits);
     if (!exec) return BF_LOCAL;
     exec->grow = engine;
-    status = bf_candidate(exec,inputs,count,h->receipt,h->context,index);
+    status = bf_candidate_with_reverts(exec,inputs,count,h->receipt,revert,h->context,index);
     *totals = bf_weight(exec);
     bf_destroy(exec);
     return status;
@@ -65,5 +65,14 @@ BfStatus bf_run_candidate(const CvmEngine *engine, const BfHost *h,
                           const BfBouncerConfig *config,
                           const BfInput *inputs, size_t count, BfSummary *out)
 {
-    return bf_run_block(engine,h,block,old_hash,config,inputs,count,out,serial,NULL);
+    return bf_run_candidate_with_reverts(engine,h,block,old_hash,config,inputs,count,NULL,out);
+}
+
+BfStatus bf_run_candidate_with_reverts(const CvmEngine *engine, const BfHost *host,
+                                       const BfBlock *block, const Felt *old_hash,
+                                       const BfBouncerConfig *config,
+                                       const BfInput *inputs, size_t count,
+                                       BfRevertSink revert, BfSummary *out)
+{
+    return bf_run_block(engine,host,block,old_hash,config,inputs,count,out,serial,&revert);
 }

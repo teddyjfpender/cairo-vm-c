@@ -349,6 +349,22 @@ pub struct Receipt {
     pub events: Vec<Event>,
     pub messages: Vec<Message>,
 }
+/// Diagnostic for one ordered, paid revert. A missing spelling stays
+/// absent. Never substitute an empty string in a receipt commitment.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Revert {
+    pub index: usize,
+    pub text: Option<String>,
+}
+
+#[derive(Debug)]
+pub struct CandidateReport {
+    pub candidate: Candidate,
+    /// Exactly one entry per reverted transaction, in transaction order.
+    pub reverts: Vec<Revert>,
+    pub stats: ParallelStats,
+}
+
 #[derive(Debug, Default)]
 pub struct Candidate {
     pub receipts: Vec<Receipt>,
@@ -455,6 +471,16 @@ const _: () = {
     );
     assert!(size_of::<Summary>() == 128 && size_of::<Host>() == 56);
 };
+#[repr(C)]
+struct RawFailure {
+    phase: i32,
+    status: raw::CvmStatus,
+    first_call: usize,
+    detail: raw::CvmFailure,
+    text: *const u8,
+    length: usize,
+}
+
 extern "C" {
     fn bf_casm_resources_for(
         pricing: Pricing,
@@ -468,7 +494,7 @@ extern "C" {
         migration: *mut Resources,
     ) -> i32;
     fn bf_bouncer_defaults(config: *mut Config);
-    fn bf_run_parallel(
+    fn bf_run_parallel_with_reverts(
         engine: *const raw::CvmEngine,
         host: *const Host,
         block: *const Block,
@@ -478,6 +504,7 @@ extern "C" {
         n: usize,
         workers: usize,
         stats: *mut ParallelStats,
+        revert: Option<unsafe extern "C" fn(Context, usize, *const RawFailure)>,
         out: *mut Summary,
     ) -> i32;
 }
@@ -485,6 +512,7 @@ extern "C" {
 struct Stage<'p, 'a> {
     parent: &'p dyn Parent<'a>,
     result: Candidate,
+    reverts: Vec<Revert>,
     failed: bool,
 }
 
@@ -654,6 +682,27 @@ unsafe extern "C" fn receipt(ctx: Context, index: usize, raw: *const RawReceipt)
     }
 }
 
+unsafe extern "C" fn revert(ctx: Context, index: usize, failure: *const RawFailure) {
+    // SAFETY: The ordered callback borrows this worker's diagnostic. Copy
+    // its length-delimited bytes before the executor resets its buffer.
+    unsafe {
+        with_stage(ctx, false, |s| {
+            if index + 1 != s.result.receipts.len() || !s.result.receipts[index].reverted {
+                return None;
+            }
+            let text = match failure.as_ref() {
+                Some(f) if !f.text.is_null() => {
+                    let bytes = std::slice::from_raw_parts(f.text, f.length);
+                    Some(std::str::from_utf8(bytes).ok()?.to_owned())
+                }
+                _ => None,
+            };
+            s.reverts.push(Revert { index, text });
+            Some(())
+        });
+    }
+}
+
 /// Execute one complete V3 payload. Supply the old block hash from height
 /// number minus ten. Only a complete, finalized candidate can be returned.
 pub fn run<'a>(
@@ -664,7 +713,19 @@ pub fn run<'a>(
     config: &Config,
     txs: &[Transaction<'_>],
 ) -> Result<Candidate, Error> {
-    execute(engine, parent, block, old, config, txs, 1).map(|(candidate, _)| candidate)
+    execute::<false>(engine, parent, block, old, config, txs, 1).map(|r| r.candidate)
+}
+
+/// Like [`run`], including owned diagnostic text for reverted receipts.
+pub fn run_with_reverts<'a>(
+    engine: &Engine,
+    parent: &dyn Parent<'a>,
+    block: &Block,
+    old: Option<Felt>,
+    config: &Config,
+    txs: &[Transaction<'_>],
+) -> Result<CandidateReport, Error> {
+    execute::<true>(engine, parent, block, old, config, txs, 1)
 }
 
 #[derive(Clone, Copy, Default, Debug)]
@@ -687,10 +748,24 @@ pub fn run_parallel<'a>(
     txs: &[Transaction<'_>],
     workers: usize,
 ) -> Result<(Candidate, ParallelStats), Error> {
-    execute(engine, parent, block, old, config, txs, workers)
+    execute::<false>(engine, parent, block, old, config, txs, workers)
+        .map(|r| (r.candidate, r.stats))
 }
 
-fn execute<'a>(
+/// Like [`run_parallel`], including diagnostics from ordered attempts only.
+pub fn run_parallel_with_reverts<'a>(
+    engine: &Engine,
+    parent: &(dyn Parent<'a> + Sync),
+    block: &Block,
+    old: Option<Felt>,
+    config: &Config,
+    txs: &[Transaction<'_>],
+    workers: usize,
+) -> Result<CandidateReport, Error> {
+    execute::<true>(engine, parent, block, old, config, txs, workers)
+}
+
+fn execute<'a, const CAPTURE: bool>(
     engine: &Engine,
     parent: &dyn Parent<'a>,
     block: &Block,
@@ -698,11 +773,12 @@ fn execute<'a>(
     config: &Config,
     txs: &[Transaction<'_>],
     workers: usize,
-) -> Result<(Candidate, ParallelStats), Error> {
+) -> Result<CandidateReport, Error> {
     let inputs: Vec<_> = txs.iter().map(Input::from).collect();
     let mut stage = Stage {
         parent,
         result: Candidate::default(),
+        reverts: Vec::new(),
         failed: false,
     };
     let host = Host {
@@ -721,7 +797,7 @@ fn execute<'a>(
     let rc = unsafe {
         // C serializes every callback, joins all workers before returning,
         // and invokes a non-Sync Parent only on the caller (workers == 1).
-        bf_run_parallel(
+        bf_run_parallel_with_reverts(
             engine.pointer(),
             &host,
             block,
@@ -731,6 +807,7 @@ fn execute<'a>(
             inputs.len(),
             workers,
             &mut stats,
+            if CAPTURE { Some(revert) } else { None },
             &mut summary,
         )
     };
@@ -754,7 +831,11 @@ fn execute<'a>(
     }
     stage.result.weights = summary.weights;
     stage.result.gas = summary.gas;
-    Ok((stage.result, stats))
+    Ok(CandidateReport {
+        candidate: stage.result,
+        reverts: stage.reverts,
+        stats,
+    })
 }
 
 #[cfg(test)]
@@ -872,6 +953,47 @@ mod tests {
             .iter()
             .any(|c| c.key == Key::Storage(1.into(), 0.into()) && c.after == 88.into()));
         assert!(!candidate.compressed.is_empty() && !candidate.os_reads.is_empty());
+        // Keep validation and transfer successful, but put the panic
+        // flag on the second copy used for execution. The report must
+        // survive the next transaction and destruction of the worker.
+        let mut failing = code.to_vec();
+        failing.extend_from_slice(&code);
+        failing[code.len() + 3] = 1.into();
+        let mut entries = entries;
+        entries[1].pc = code.len() as u64;
+        let class = engine.compile(&failing, &[], &entries).unwrap();
+        let panics = Snapshot {
+            class: &class,
+            fail: false,
+        };
+        let report = run_with_reverts(
+            &engine,
+            &panics,
+            &block,
+            Some(88.into()),
+            &config,
+            &[tx(0), tx(1)],
+        )
+        .unwrap();
+        assert_eq!(report.reverts.len(), 2);
+        for (i, revert) in report.reverts.iter().enumerate() {
+            assert_eq!(revert.index, i);
+            assert!(report.candidate.receipts[i].reverted);
+            assert!(revert.text.as_ref().unwrap().contains("VALID"));
+        }
+        assert_eq!(
+            run_with_reverts(
+                &engine,
+                &panics,
+                &block,
+                Some(88.into()),
+                &config,
+                &[tx(0), tx(0)]
+            )
+            .unwrap_err()
+            .index,
+            1
+        );
         parent.fail = true;
         assert_eq!(
             execute(&parent, &[tx(0)]).unwrap_err().reason,

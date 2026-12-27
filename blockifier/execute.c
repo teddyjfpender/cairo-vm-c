@@ -664,6 +664,12 @@ BfStatus bf_replay(BfExecutor *e, const BfInput *input, const Felt *hash, BfRece
 BfStatus bf_candidate(BfExecutor *e, const BfInput *inputs, size_t count,
                       BfSink sink, void *ctx, size_t *failed)
 {
+    return bf_candidate_with_reverts(e,inputs,count,sink,NULL,ctx,failed);
+}
+
+BfStatus bf_candidate_with_reverts(BfExecutor *e, const BfInput *inputs, size_t count,
+                                   BfSink sink, BfRevertSink revert, void *ctx, size_t *failed)
+{
     BfWeight prior;
     BfBouncer *b;
     BfStatus s;
@@ -688,6 +694,7 @@ BfStatus bf_candidate(BfExecutor *e, const BfInput *inputs, size_t count,
         }
         e->active = 1;
         if (sink) sink(ctx,i,&receipt);
+        if (s == BF_REVERTED && revert) revert(ctx,i,bf_failure(e));
         e->active = 0;
     }
     bf_state_commit(e->state);

@@ -27,4 +27,9 @@ BfStatus bf_run_candidate(const CvmEngine *engine, const BfHost *host,
                           const BfBouncerConfig *config,
                           const BfInput *inputs, size_t count, BfSummary *out);
 
+BfStatus bf_run_candidate_with_reverts(const CvmEngine *engine, const BfHost *host,
+                                       const BfBlock *block, const Felt *old_hash,
+                                       const BfBouncerConfig *config,
+                                       const BfInput *inputs, size_t count,
+                                       BfRevertSink revert, BfSummary *out);
 #endif

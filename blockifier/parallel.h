@@ -18,4 +18,9 @@ BfStatus bf_run_parallel(const CvmEngine *engine, const BfHost *host,
                          const BfBouncerConfig *config,
                          const BfInput *inputs, size_t count, size_t workers,
                          BfParallelStats *stats, BfSummary *out);
+BfStatus bf_run_parallel_with_reverts(const CvmEngine *engine, const BfHost *host,
+                                      const BfBlock *block, const Felt *old_hash,
+                                      const BfBouncerConfig *config,
+                                      const BfInput *inputs, size_t count, size_t workers,
+                                      BfParallelStats *stats, BfRevertSink revert, BfSummary *out);
 #endif
