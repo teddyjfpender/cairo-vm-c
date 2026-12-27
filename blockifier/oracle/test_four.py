@@ -1,4 +1,6 @@
 """Offline controls for the four Perseverance windows. No executor required."""
+from contextlib import redirect_stdout
+from io import StringIO
 import json
 from pathlib import Path
 import subprocess
@@ -6,6 +8,7 @@ import sys
 from tempfile import TemporaryDirectory
 import unittest
 
+import check_speed
 import crossed
 import four
 
@@ -140,6 +143,37 @@ class Four(unittest.TestCase):
         raw["vm-200-1-3.json"] = raw["host-200-1-3.json"]
         with self.assertRaisesRegex(ValueError, "repeated"):
             four.score(raw, 3, crossed=True)
+
+    def test_direct_controls(self):
+        # The 190th ordered time is the nearest-rank p95 at 200 blocks.
+        def sample(n):
+            times = list(range(n, 200 + n))
+            return dict(block_ns=times, total_ns=sum(times), retries=0, p95_ns=n + 189)
+
+        data = dict(reference=dict(four.WINDOWS[200], first=20061000, last=20061199,
+                                   workers=1, chained_os=True),
+                    sha256=dict(baseline="a"*64, candidate="b"*64),
+                    interleave=True, rust_baseline=False, stream_classes=True,
+                    pairs=[dict(baseline=sample(i), candidate=sample(i+7)) for i in range(1, 8)])
+        data["summary"] = {}
+        for key in ("total_ns", "p95_ns"):
+            a, b = sample(4)[key], sample(11)[key]
+            data["summary"][key] = dict(baseline=a, candidate=b, median_ratio=a/b)
+        with redirect_stdout(StringIO()):
+            check_speed.check_pairs(data, 1, 200)
+        with self.assertRaisesRegex(ValueError, "wrong paired window"):
+            check_speed.check_pairs(data, 1)
+        first = data["pairs"][0]["baseline"]
+        for k, v in (("p95_ns", 95), ("p95_ns", 191), ("total_ns", 0), ("retries", 1)):
+            data["pairs"][0]["baseline"] = {**first, k: v}
+            with self.assertRaises(ValueError):
+                check_speed.check_pairs(data, 1, 200)
+        data["pairs"][0]["baseline"] = data["pairs"][1]["baseline"]
+        with self.assertRaisesRegex(ValueError, "duplicate"):
+            check_speed.check_pairs(data, 1, 200)
+        data["sha256"]["candidate"] = data["sha256"]["baseline"]
+        with self.assertRaisesRegex(ValueError, "distinct"):
+            check_speed.check_pairs(data, 1, 200)
 
     def test_pack_and_rescore(self):
         with TemporaryDirectory() as tmp:

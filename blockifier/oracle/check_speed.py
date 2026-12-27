@@ -1,15 +1,16 @@
-"""Recompute the checked-in 100-block medians and paired ratios offline."""
+"""Recompute the checked-in execution medians and paired ratios offline."""
 from pathlib import Path
-import json
+import re
 from statistics import median
 
-from acceptance import ROOT, check_window, require
+from acceptance import check_window, require
+from four import WINDOWS, load as load_report
 
 HERE = Path(__file__).resolve().parent / "results/speed"
 
 
 def load(filename):
-    return json.loads((HERE / filename).read_bytes())
+    return load_report(HERE / filename)
 
 
 def check_score(data):
@@ -40,37 +41,56 @@ def check_score(data):
     require(data["summary"] == expected, "wrong score")
 
 
-def check_pairs(data, width):
-    require(data["interleave"] and not data["rust_baseline"] and data["stream_classes"],
-            "wrong paired execution profile")
+def check_pairs(data, width, blocks=100):
+    require(data["interleave"] is True and data["rust_baseline"] is False and
+            data["stream_classes"] is True, "wrong paired execution profile")
     ref = data["reference"]
-    require(ref["workers"] == width and ref["chained_os"] and
-            (ref["first"], ref["last"], ref["classes"], ref["root"]) ==
-            (20061000, 20061099, 75, ROOT) and
-            (ref["SUCCEEDED"], ref["REVERTED"], ref["events"]) == (279, 95, 1525),
+    expected = dict(WINDOWS[blocks], first=20061000, last=20061000 + blocks - 1,
+                    workers=width, chained_os=True)
+    require(all(type(ref[k]) is type(v) and ref[k] == v for k, v in expected.items()),
             "wrong paired window")
+    binaries = data["sha256"]
+    require(binaries.keys() == {"baseline", "candidate"} and
+            all(re.fullmatch("[0-9a-f]{64}", h) for h in binaries.values()) and
+            binaries["baseline"] != binaries["candidate"], "need distinct C executables")
+    observed = set()
+    rank = (95 * blocks - 1) // 100
     pairs = data["pairs"]
     require(len(pairs) == 7, "missing pairs")
     for pair in pairs:
         for engine in ("baseline", "candidate"):
             result = pair[engine]
             times = result["block_ns"]
-            require(len(times) == 100 and all(type(n) is int and n > 0 for n in times)
-                    and sum(times) == result["total_ns"] and sorted(times)[94] == result["p95_ns"],
+            retries = result["retries"]
+            require(type(retries) is int and 0 <= retries <= ref["SUCCEEDED"] + ref["REVERTED"]
+                    and (width == 4 or retries == 0), "invalid paired retry count")
+            require(len(times) == blocks and all(type(n) is int and n > 0 for n in times)
+                    and sum(times) == result["total_ns"] and sorted(times)[rank] == result["p95_ns"],
                     "wrong per-block observations")
+            require(tuple(times) not in observed, "duplicate per-block observations")
+            observed.add(tuple(times))
     for key in ("total_ns", "p95_ns"):
         old, new = ([p[engine][key] for p in pairs] for engine in ("baseline", "candidate"))
         ratio = median(a/b for a, b in zip(old, new, strict=True))
         require(data["summary"][key] == dict(baseline=median(old), candidate=median(new),
                                             median_ratio=ratio), "wrong paired summary")
-        print(f"C-to-C {width}   {key}   {ratio:.3f}x")
-
+        print(f"C-to-C {blocks} blocks, {width} workers   {key}   {ratio:.3f}x")
 
     old, new = ([p[engine] for p in pairs] for engine in ("baseline", "candidate"))
     wins = sum(a["total_ns"] > b["total_ns"] for a, b in zip(old, new, strict=True))
     speed = median(a["block_ns"][22] / b["block_ns"][22] for a, b in zip(old, new, strict=True))
     retries = [median(row["retries"] for row in engine) for engine in (old, new)]
     print(f"{wins}/7 total wins, retries {retries}, block 20061022 {speed:.3f}x")
+
+
+def check_direct(reports):
+    require(reports.keys() == {f"{n}-{w}" for n in WINDOWS for w in (1, 4)},
+            "expected four C comparisons")
+    for blocks in WINDOWS:
+        for width in (1, 4):
+            report = reports[f"{blocks}-{width}"]
+            require(report["sha256"] == reports["100-1"]["sha256"], "C binaries changed")
+            check_pairs(report, width, blocks)
 
 
 def check_work(data):
