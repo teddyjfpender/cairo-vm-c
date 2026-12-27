@@ -440,7 +440,10 @@ static int request_valid(const CvmWorker *w, const CvmRequest *r)
         (r->block && !felt_valid(&r->block->sequencer)) ||
         (r->tx && !cvm_tx_valid(r->tx)) || (r->flags & ~(CVM_VALIDATE | CVM_COUNT_HOLES)))
         return 0;
-    for (i = 0; i < r->count; ++i) if (!felt_valid(r->args+i)) return 0;
+    /* Anything below 2^251 is canonical. Keep the full field check at
+     * and above that boundary, including the highest legal felt. */
+    for (i = 0; i < r->count; ++i)
+        if ((r->args[i].limb[3] >> 59) && !felt_valid(r->args+i)) return 0;
     return 1;
 }
 
@@ -461,6 +464,20 @@ static void sum_up(CvmWorker *w, CvmReceipt *out)
 {
     Counts *both;
     size_t i;
+    /* With no nested calls the receipt can share the immutable counts
+     * of its only record. All three views have the same lifetime. */
+    if (w->call_count == 1) {
+        static const Counts empty = {{0},{{0,0}}};
+        out->total = w->calls[0].own;
+        if (w->calls[0].metering == CVM_BY_STEPS) out->by_steps = out->total;
+        else {
+            out->by_steps.builtins = empty.builtins;
+            out->by_steps.syscalls = empty.syscalls;
+            out->by_steps.builtin_count = CVM_MUL_MOD+1;
+            out->by_steps.syscall_count = CVM_SYS_COUNT;
+        }
+        return;
+    }
     both = w->counts+w->limits.calls;
     memset(both,0,2*sizeof *both);
     out->total.builtins = both[0].builtins;
