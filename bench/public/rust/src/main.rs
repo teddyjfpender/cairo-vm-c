@@ -31,7 +31,7 @@ static ALLOCATOR: mimalloc::MiMalloc = mimalloc::MiMalloc;
 
 /// What a call has to pay before it starts, and the prices of the builtins.
 const PRECHARGE: u64 = 10_000;
-const PRICES: [u64; 6] = [4050, 583, 4085, 491, 230, 604];
+const PRICES: [u64; 7] = [4050, 583, 4085, 491, 230, 604, 3334];
 
 type Slot = (Felt, Felt);
 

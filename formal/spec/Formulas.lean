@@ -1,0 +1,193 @@
+import formal.spec.Reduce
+import formal.spec.Curve
+
+/-! The two point formulas of the EC and Pedersen helpers, as worked examples.
+
+A point is kept as X, Y, Z and ZZ = Z^2 and stands for (X/Z^2, Y/Z^3), so that
+adding needs no inversion. Each formula gets two facts of its own:
+- `..._bounds`: from the bounds that hold between steps no step wraps, and the
+  same bounds hold again. Found by evaluation.
+- `..._point`: the field elements it computes stand for the sum of the points.
+Together with `Spec.Reduce.formula` they say that any number of steps on words
+gives the point of the definition. A new formula needs the same two facts. -/
+namespace Spec.Formulas
+open Lean.Grind Spec.Field Spec.Curve Spec.Reduce
+
+/-! ### Registers 0 to 3 hold X, Y, Z, ZZ, and 4 and 5 the affine point to add -/
+
+def gap : List Op := [.mul 6 4 3, .sub 6 6 0 2]        -- h = xq ZZ - X
+
+/-- `gap` and `join` of src/jacobian.h, line by line. -/
+def join : List Op := gap ++ [
+  .mul 7 5 2, .mul 7 7 3, .sub 7 7 1 4,                -- r = yq Z ZZ - Y
+  .mul 8 6 6, .mul 9 8 6, .mul 10 0 8, .mul 2 2 6,     -- h^2, h^3, v = X h^2, Z
+  .mul 11 7 7, .add 0 10 10, .add 0 0 9, .sub 0 11 0 5, .tidy 0 0,
+  .sub 11 10 0 2, .mul 11 11 7, .mul 9 1 9, .sub 1 11 9 2,
+  .mul 3 2 2]
+
+/-- `jacobian_twice` of src/jacobian.h for one point, line by line. -/
+def twice : List Op := [
+  .mul 4 1 1, .add 9 1 1, .add 5 4 4, .add 5 5 5, .mul 5 0 5,   -- s = X (4 Y^2)
+  .mul 7 0 0, .add 6 7 7, .add 6 6 7, .mul 7 3 3, .add 6 6 7,   -- m = 3 X^2 + ZZ^2
+  .mul 2 9 2, .mul 3 2 2,
+  .mul 7 6 6, .add 8 5 5, .sub 0 7 8 3, .tidy 0 0,
+  .sub 8 5 0 2, .mul 7 6 8,
+  .mul 8 4 4, .add 8 8 8, .add 8 8 8, .add 8 8 8, .sub 1 7 8 9, .tidy 1 1]
+
+/-- X below 2P, Y below 4P, Z below 2P, ZZ below 1.2P, the added point below 2P. -/
+def between : Registers Nat
+  | 0 => 2 * P
+  | 1 => 4 * P
+  | 2 => 2 * P
+  | 3 => 12 * P / 10
+  | 4 => 2 * P
+  | 5 => 2 * P
+  | _ => 1
+
+/-- The formula passes the check, and the bounds hold again after it. -/
+def keeps (f : List Op) : Bool := match check f between with
+  | some c => (List.range 4).all fun i => c i ≤ between i
+  | none => false
+
+theorem join_bounds : keeps join = true := by decide +kernel
+theorem twice_bounds : keeps twice = true := by decide +kernel
+
+/-! ### What they compute -/
+
+/-- The registers stand for the finite point p. -/
+def Stands (f : Registers Fp) (p : Point) : Prop :=
+  f 2 ≠ 0 ∧ f 3 = f 2 * f 2 ∧ ∃ x y, p = .affine x y ∧ f 0 = x * f 3 ∧ f 1 = y * (f 2 * f 3)
+
+private theorem cancel {a d i : Fp} (h : d * i = 1) : a = a * i * d := by
+  rw [Semiring.mul_assoc, CommSemiring.mul_comm i, h, Semiring.mul_one]
+
+private theorem joined_x {F : Type} [CommRing F] {x y z u w l : F} (h : w - y = l * (u - x)) :
+    (w * z * (z * z) - y * (z * (z * z))) * (w * z * (z * z) - y * (z * (z * z))) -
+        (x * (z * z) * ((u * (z * z) - x * (z * z)) * (u * (z * z) - x * (z * z))) +
+            x * (z * z) * ((u * (z * z) - x * (z * z)) * (u * (z * z) - x * (z * z))) +
+          (u * (z * z) - x * (z * z)) * (u * (z * z) - x * (z * z)) * (u * (z * z) - x * (z * z))) =
+      (l * l - x - u) * (z * (u * (z * z) - x * (z * z)) * (z * (u * (z * z) - x * (z * z)))) := by
+  have : w = l * (u - x) + y := by rw [← h]; grind
+  subst this; clear h; grind
+
+private theorem joined_y {F : Type} [CommRing F] {x y z u w l X : F} (h : w - y = l * (u - x))
+    (hX : X = (l * l - x - u) * (z * (u * (z * z) - x * (z * z)) * (z * (u * (z * z) - x * (z * z))))) :
+    (x * (z * z) * ((u * (z * z) - x * (z * z)) * (u * (z * z) - x * (z * z))) - X) *
+        (w * z * (z * z) - y * (z * (z * z))) -
+      y * (z * (z * z)) * ((u * (z * z) - x * (z * z)) * (u * (z * z) - x * (z * z)) * (u * (z * z) - x * (z * z))) =
+      (l * (x - (l * l - x - u)) - y) * (z * (u * (z * z) - x * (z * z)) *
+        (z * (u * (z * z) - x * (z * z)) * (z * (u * (z * z) - x * (z * z))))) := by
+  have : w = l * (u - x) + y := by rw [← h]; grind
+  subst this hX; clear h; grind
+
+private theorem doubled_x {F : Type} [CommRing F] {x y z l m : F} (h : m = l * (2 * y))
+    (hm : m = 3 * x * x + 1) (s M : F) (hs : s = x * (z * z) * (y * (z * (z * z)) * (y * (z * (z * z)))))
+    (hM : M = x * (z * z) * (x * (z * z)) + x * (z * z) * (x * (z * z)) + x * (z * z) * (x * (z * z)) + z * z * (z * z)) :
+    M * M - (s + s + (s + s) + (s + s + (s + s))) =
+      (l * l - x - x) * ((y * (z * (z * z)) * z + y * (z * (z * z)) * z) * (y * (z * (z * z)) * z + y * (z * (z * z)) * z)) := by
+  have : M = l * (2 * y) * (z * z * (z * z)) := by rw [← h, hm, hM]; clear h hm hs hM; grind
+  subst hs; rw [this]; clear h hm hM this; grind
+
+private theorem doubled_y {F : Type} [CommRing F] {x y z l m X : F} (h : m = l * (2 * y))
+    (hm : m = 3 * x * x + 1) (s M Y : F) (hs : s = x * (z * z) * (Y * Y)) (hY : Y = y * (z * (z * z)))
+    (hM : M = x * (z * z) * (x * (z * z)) + x * (z * z) * (x * (z * z)) + x * (z * z) * (x * (z * z)) + z * z * (z * z))
+    (hX : X = (l * l - x - x) * ((Y * z + Y * z) * (Y * z + Y * z))) (q : F) (hq : q = Y * Y * (Y * Y)) :
+    M * (s + s + (s + s) - X) - (q + q + (q + q) + (q + q + (q + q))) =
+      (l * (x - (l * l - x - x)) - y) * ((Y * z + Y * z) * ((Y * z + Y * z) * (Y * z + Y * z))) := by
+  have : M = l * (2 * y) * (z * z * (z * z)) := by rw [← h, hm, hM]; clear h hm hs hM hX hY hq; grind
+  subst hs hX hq hY; rw [this]; clear h hm hM this; grind
+
+theorem join_point (f : Registers Fp) (x y : Fp) (h : Stands f (.affine x y)) (ne : x ≠ f 4) :
+    Stands (join.foldl field f) (.affine x y + .affine (f 4) (f 5)) := by
+  obtain ⟨hz, hzz, x', y', e, hx, hy⟩ := h
+  obtain ⟨rfl, rfl⟩ := Point.affine.inj e
+  have d : f 4 - x ≠ 0 := fun h => ne (AddCommGroup.sub_eq_zero_iff.mp h).symm
+  have slope := mul_inverse d
+  have r0 : join.foldl field f 0 = (let h := f 4 * f 3 - f 0; let r := f 5 * f 2 * f 3 - f 1
+      r * r - (f 0 * (h * h) + f 0 * (h * h) + h * h * h)) := rfl
+  have r1 : join.foldl field f 1 = (let h := f 4 * f 3 - f 0; let r := f 5 * f 2 * f 3 - f 1
+      (f 0 * (h * h) - join.foldl field f 0) * r - f 1 * (h * h * h)) := rfl
+  have r2 : join.foldl field f 2 = f 2 * (f 4 * f 3 - f 0) := rfl
+  have r3 : join.foldl field f 3 = join.foldl field f 2 * join.foldl field f 2 := rfl
+  refine ⟨?_, r3, ?_⟩
+  · rw [r2]; intro z
+    rcases no_zero_divisors z with z | z
+    · exact hz z
+    · rw [hx, ← sub_mul, hzz] at z
+      rcases no_zero_divisors z with z | z
+      · exact d z
+      · exact (no_zero_divisors z).elim hz hz
+  · have line : f 5 - y = (f 5 - y) * inverse (f 4 - x) * (f 4 - x) := cancel slope
+    have hX := joined_x (z := f 2) line
+    refine ⟨_, _, if_neg ne, ?_, ?_⟩
+    · rw [r3, r2, r0]; simp only [hx, hy, hzz]; exact hX
+    · rw [r3, r1, r2, r0]; simp only [hx, hy, hzz]; exact joined_y line hX
+where
+  sub_mul {a b c : Fp} : (a - b) * c = a * c - b * c := by grind
+
+theorem twice_point (f : Registers Fp) (x y : Fp) (h : Stands f (.affine x y)) (ne : y ≠ 0) :
+    Stands (twice.foldl field f) (.affine x y + .affine x y) := by
+  obtain ⟨hz, hzz, x', y', e, hx, hy⟩ := h
+  obtain ⟨rfl, rfl⟩ := Point.affine.inj e
+  have two : (2 : Fp) ≠ 0 := by decide
+  have d : 2 * y ≠ 0 := fun h => (no_zero_divisors h).elim two ne
+  have slope := mul_inverse d
+  have sum : ¬ y + y = 0 := fun h => d (by rw [← h]; grind)
+  have r0 : twice.foldl field f 0 = (let s := f 0 * (f 1 * f 1); let m := f 0 * f 0 + f 0 * f 0 + f 0 * f 0 + f 3 * f 3
+      m * m - (s + s + (s + s) + (s + s + (s + s)))) := by
+    have : twice.foldl field f 0 = (let y := f 1 * f 1; let s := f 0 * (y + y + (y + y))
+        let m := f 0 * f 0 + f 0 * f 0 + f 0 * f 0 + f 3 * f 3; m * m - (s + s)) := rfl
+    rw [this]; grind
+  have r1 : twice.foldl field f 1 = (let s := f 0 * (f 1 * f 1); let m := f 0 * f 0 + f 0 * f 0 + f 0 * f 0 + f 3 * f 3
+      let q := f 1 * f 1 * (f 1 * f 1)
+      m * (s + s + (s + s) - twice.foldl field f 0) - (q + q + (q + q) + (q + q + (q + q)))) := by
+    have : twice.foldl field f 1 = (let y := f 1 * f 1; let s := f 0 * (y + y + (y + y))
+        let m := f 0 * f 0 + f 0 * f 0 + f 0 * f 0 + f 3 * f 3; let q := y * y
+        m * (s - twice.foldl field f 0) - (q + q + (q + q) + (q + q + (q + q)))) := rfl
+    rw [this]; generalize twice.foldl field f 0 = X; grind
+  have r2 : twice.foldl field f 2 = f 1 * f 2 + f 1 * f 2 := by
+    have : twice.foldl field f 2 = (f 1 + f 1) * f 2 := rfl
+    rw [this]; grind
+  have r3 : twice.foldl field f 3 = twice.foldl field f 2 * twice.foldl field f 2 := rfl
+  refine ⟨?_, r3, ?_⟩
+  · rw [r2, hy, hzz]; intro z
+    have : 2 * y * (f 2 * f 2 * (f 2 * f 2)) = 0 := by rw [← z]; grind
+    rcases no_zero_divisors this with z | z
+    · exact d z
+    · exact (no_zero_divisors z).elim (fun z => (no_zero_divisors z).elim hz hz) (fun z => (no_zero_divisors z).elim hz hz)
+  · have line : 3 * x * x + 1 = (3 * x * x + 1) * inverse (2 * y) * (2 * y) := cancel slope
+    have hX := doubled_x (z := f 2) line rfl _ _ rfl rfl
+    refine ⟨_, _, (if_pos rfl).trans (if_neg sum), ?_, ?_⟩
+    · rw [r3, r2, r0]; simp only [hx, hy, hzz]; exact hX
+    · rw [r3, r1, r2, r0]; simp only [hx, hy, hzz]; exact doubled_y line rfl _ _ _ rfl rfl rfl hX _ rfl
+
+/-- On words: from any values within the bounds, doubling gives words within
+the bounds that stand for p + p. The same argument serves for `join`. -/
+theorem twice_words (r : Registers Nat) (f : Registers Fp) (x y : Fp) (h : Holds r f between)
+    (at_ : Stands f (.affine x y)) (ne : y ≠ 0) :
+    ∃ c, Holds (twice.foldl words r) (twice.foldl field f) c ∧ (∀ i, i < 4 → c i ≤ between i) ∧
+      Stands (twice.foldl field f) (.affine x y + .affine x y) := by
+  have k := twice_bounds
+  unfold keeps at k
+  split at k
+  · next c ok => exact ⟨c, formula twice h ok, by simpa using k, twice_point f x y at_ ne⟩
+  · cases k
+
+theorem join_words (r : Registers Nat) (f : Registers Fp) (x y : Fp) (h : Holds r f between)
+    (at_ : Stands f (.affine x y)) (ne : x ≠ f 4) :
+    ∃ c, Holds (join.foldl words r) (join.foldl field f) c ∧ (∀ i, i < 4 → c i ≤ between i) ∧
+      Stands (join.foldl field f) (.affine x y + .affine (f 4) (f 5)) := by
+  have k := join_bounds
+  unfold keeps at k
+  split at k
+  · next c ok => exact ⟨c, formula join h ok, by simpa using k, join_point f x y at_ ne⟩
+  · cases k
+
+end Spec.Formulas
+
+#print axioms Spec.Formulas.join_bounds
+#print axioms Spec.Formulas.twice_bounds
+#print axioms Spec.Formulas.join_point
+#print axioms Spec.Formulas.twice_point
+#print axioms Spec.Formulas.join_words
+#print axioms Spec.Formulas.twice_words

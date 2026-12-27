@@ -11,12 +11,14 @@ CI runs all but those that need the private model.
 | Can a stranger's contract crash it? | The other fuzz targets, `make sanitize` | AddressSanitizer and UndefinedBehaviorSanitizer |
 | Do classes of every compiler load and run? | `make check`, `tests/compilers.py` | Classes of eight compilers, and the names of all hints in the source of 19 versions |
 | Is a forgotten value ever judged? | `tests/given.c`, `make check-source-given` | Each field set to zero. [Proven](../formal/README.md#the-map) for all prices |
+| Is a remembered hash that of another input? | `make check-source-cache`, `make check-spec` | [Proven](../formal/source/README.md#what-is-remembered) for small caches, compared with inputs that look alike |
 | Would a test notice a mistake? | `make check-faults` | Faults planted in the code that takes what a caller gives, that hands a machine to the next call, and that runs steps together: some test must fail for each |
 | Is the vector build the same VM? | The job `vector` in CI, `tests/steps.c` | `make check` with AVX2, ADX and SHA instructions. BLAKE2s steps and copies that run together against single ones, for every stop |
 | Do shortcuts keep the rules? | The [proofs](../formal/README.md) | Lean, Quint, VeriFast, CBMC, with their limits |
 | Does Rust see what C means? | `make check-bindings` | The C compiler compares each offset and number. The answers of Starknet have to come out of the safe interface too |
 | May threads share a class, and do handles free what they should? | The job `rust` in CI | ThreadSanitizer and AddressSanitizer in the C code, called from Rust |
 | Does the README work? | `make check-readme` | CI pastes its commands into an empty folder |
+| Is a speed-up acceptable? | `make judge` | [Lean definitions](../formal/spec/README.md), models, tests, budgets and a score, [in one command](../research/README.md) |
 | Did it get slower? | `make check-speed` | Counts instructions, and allows 0.1% more |
 
 **What nothing here shows:** that the whole VM equals the Cairo specification, and that a real block
@@ -40,7 +42,7 @@ python3 -B bench/compare.py --engine ref fast aot --steps 500004 --samples 11 --
 | Test | What it checks |
 | --- | --- |
 | `make check` | Integer and affine models, generated constants, negative inputs, prefixes, fast fallback, builtins, hints, ABI, exports and rollback |
-| [`make check-formal`](../formal/README.md) | Audit 50 theorems, check five Quint models and replay their paths on the C code |
+| [`make check-formal`](../formal/README.md) | Audit 107 theorems, check seven Quint models and replay their paths on the C code |
 | [`make verify-quint`, `make check-source`](../formal/README.md) | Search the models with Apalache, and prove properties of the C files with VeriFast, CBMC and Z3 |
 | [tools/lean_fast.lean](../tools/lean_fast.lean) | Proves the stack address guard, no-carry addition prefix, bounded short product, high-column folds and final signed reduction in their mathematical models |
 | [tests/lean_axioms.py](../tests/lean_axioms.py) | Asks Lean for the dependencies of the listed historical and strict v4 theorems in their separate environments and fails on missing results or axioms beyond `propext`, `Classical.choice` and `Quot.sound` |

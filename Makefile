@@ -3,8 +3,7 @@ AR ?= ar
 CFLAGS ?= -O3
 WARN = -std=c89 -pedantic-errors -Wall -Wextra -Werror
 CPPFLAGS += -Iinclude
-SRC = src/decode.c src/felt.c src/store.c src/repeat.c src/cpu.c src/blake.c src/opcode.c src/qm31.c src/poseidon.c src/plan.c src/curve.c src/keccak.c src/builtin.c src/natural.c src/hints.c src/modulo.c src/cache.c src/runner.c src/relocate.c src/temporary.c src/extra.c src/encode.c src/dict.c src/circuit.c
-SRC += src/proof.c src/ec.c src/touch.c src/sha2.c src/sha3.c src/blake3.c src/engine.c src/rules.c src/info.c src/state.c src/call.c src/syscall.c
+SRC = $(sort $(wildcard src/*.c))
 HDR = $(wildcard include/* src/*.h)
 OBJ = $(SRC:src/%.c=build/%.o)
 TESTS = build/test-decode build/test-store build/test-builtin build/test-cache build/test-paths build/test-span build/test-fixed build/test-aot build/test-runner build/test-pie build/test-routes build/test-frame build/test-proof build/test-block build/test-ec build/test-engine build/test-calls build/test-syscalls build/test-given build/test-clock build/test-full build/test-steps build/test-reuse build/test-sha
@@ -158,8 +157,9 @@ example: build/example build/echo build/transaction build/transaction-cpp
 # Run separately from other targets as this changes the build flags.
 # Clang rejects the linker flag -no-pie under -Werror when it only compiles.
 SANFLAGS ?= -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer -no-pie -Wno-unused-command-line-argument
+# SANBUILD chooses another build, for example "-DCVM_USE_INT128".
 sanitize:
-	UBSAN_OPTIONS=halt_on_error=1 $(MAKE) check-c example CFLAGS="$(SANFLAGS)"
+	UBSAN_OPTIONS=halt_on_error=1 $(MAKE) check-c example CFLAGS="$(SANFLAGS) $(SANBUILD)"
 
 # Optional independent oracles. CAIRO_VM_LEAN is a checkout of cairo-vm-lean
 # with its dependencies. Set CONTRACTS for the external fixtures.
@@ -353,14 +353,26 @@ check-formal-lean: build/libcvm.a
 	python3 -B formal/audit.py
 	$(CC) $(CPPFLAGS) -Ibuild $(CFLAGS) $(WARN) formal/hints.c build/libcvm.a -o build/formal-hints
 	./build/formal-hints
+# The definitions of formal/spec as a program, and the library compared with it.
+# SEED=0x1f draws other inputs.
+SPEC = Field Group Curve Reduce Blake Block Step Oracle
+build/oracle: $(wildcard formal/spec/*.lean) formal/audit.py lean-toolchain | build
+	$(NEED) lean
+	python3 -B formal/audit.py --spec
+	"$$($(LEAN) --print-prefix)/bin/leanc" -O2 -o $@ $(SPEC:%=build/formal-lean/formal/spec/%.c)
+.PHONY: check-spec check-spec-planted
+check-spec: build/oracle build/libcvm.so
+	python3 -B formal/spec/compare.py $(if $(SEED),--seed $(SEED))
+check-spec-planted: build/oracle
+	python3 -B formal/spec/planted.py
 # The theorems about the memory model of cairo-vm-lean, which is not public.
 check-formal-store: all build/formal-memory
 	$(NEED) lean
 	python3 -B formal/audit.py --store
 	python3 -B formal/memory.py --store
-check-quint: all build/formal-memory build/formal-dict build/formal-calls
+check-quint: all build/formal-memory build/formal-dict build/formal-calls build/formal-reuse
 	$(NEED) quint
-	@set -e; for name in Memory Rules Dict Calls Hints; do \
+	@set -e; for name in Memory Rules Dict Calls Hints Loop Reuse; do \
 		file=formal/$$name.qnt; \
 		"$(QUINT)" typecheck $$file; \
 		"$(QUINT)" test $$file --backend=typescript; \
@@ -372,6 +384,8 @@ check-quint: all build/formal-memory build/formal-dict build/formal-calls
 	python3 -B formal/memory.py
 	python3 -B formal/chains.py
 	python3 -B formal/calls.py build/formal-calls
+	python3 -B formal/loop.py
+	python3 -B formal/reuse.py build/formal-reuse
 # Bounded checks with Apalache on the JVM. Quint looks for it below HOME.
 APALACHE_RUN = cd build && HOME="$(CURDIR)/build/tools/home" "$(QUINT)" verify --invariant=inv
 verify-quint: export JAVA_TOOL_OPTIONS ?= -Xmx1500m -XX:ActiveProcessorCount=2
@@ -382,7 +396,9 @@ verify-quint: | build
 	$(APALACHE_RUN) --max-steps=8 ../formal/Dict.qnt
 	$(APALACHE_RUN) --max-steps=4 ../formal/Calls.qnt
 	$(APALACHE_RUN) --max-steps=5 ../formal/Hints.qnt
-build/formal-calls: formal/calls.c examples/starknet_0_14_4.h build/libcvm.a
+	$(APALACHE_RUN) --max-steps=4 ../formal/Loop.qnt
+	$(APALACHE_RUN) --max-steps=4 ../formal/Reuse.qnt
+build/formal-calls build/formal-reuse: build/formal-%: formal/%.c examples/starknet_0_14_4.h build/libcvm.a
 	$(CC) $(CPPFLAGS) -Iexamples $(CFLAGS) $(WARN) $< build/libcvm.a -o $@
 build/formal-%: formal/%.c build/libcvm.a
 	$(CC) $(CPPFLAGS) -Isrc $(CFLAGS) $(WARN) $^ -o $@
@@ -392,7 +408,7 @@ VERIFY_C = python3 -B formal/source/verify_c.py
 VERIFY_HEAP = python3 -B formal/source/verify_heap.py
 .PHONY: check-assurance check-source check-source-copy check-source-calls \
         check-source-memory check-source-dict check-source-hints check-source-product \
-        check-source-given
+        check-source-given check-source-cache
 # Everything that a public checkout can check.
 check-assurance: check check-heap check-bindings check-formal
 	$(MAKE) verify-quint
@@ -400,7 +416,7 @@ check-assurance: check check-heap check-bindings check-formal
 # Run serially to keep the symbolic engines within the available RAM.
 check-source:
 	$(MAKE) -j1 check-source-copy check-source-calls check-source-dict check-source-hints \
-		check-source-product check-source-given check-source-memory
+		check-source-product check-source-cache check-source-given check-source-memory
 check-source-copy:
 	$(NEED) lean verifast cbmc
 	CC="$(CC)" CPPFLAGS="$(CPPFLAGS)" CFLAGS="$(CFLAGS)" WARN="$(WARN)" \
@@ -427,6 +443,9 @@ check-source-memory:
 	python3 -B formal/source/memory.py
 check-source-given:
 	python3 -B formal/source/given.py
+check-source-cache:
+	$(NEED) cbmc
+	python3 -B formal/source/cache.py
 check-source-dict:
 	$(NEED) verifast cbmc
 	$(VERIFY_HEAP) dict
@@ -458,12 +477,34 @@ BENCH_C_tuned = -O3 -flto=auto -mcpu=native -DCVM_USE_INT128
 BENCH_RUST_tuned = -C target-cpu=native
 endif
 .PHONY: bench bench-programs check-speed
-build/bench/%/c: bench/public/drive.c examples/starknet_0_14_4.h $(SRC) $(HDR) Makefile
+# These programs too are built again for another compiler or other flags.
+build/bench/.flags: FORCE
+	@mkdir -p $(@D)
+	@printf '%s\n' '$(CC)' '$(CPPFLAGS)' '$(BENCH_C_portable)' '$(BENCH_C_tuned)' '$(WARN)' > $@.tmp
+	@cmp -s $@.tmp $@ || mv $@.tmp $@
+	@rm -f $@.tmp
+build/bench/%/c: bench/public/drive.c examples/starknet_0_14_4.h $(SRC) $(HDR) Makefile build/bench/.flags
 	@mkdir -p $(@D)
 	$(CC) $(CPPFLAGS) -Iexamples $(BENCH_C_$*) $(WARN) bench/public/drive.c $(SRC) -o $@
-build/bench/%/loops: bench/public/loops.c $(SRC) $(HDR) Makefile
+# The tuned build with one object for each C file, to count by file. A function that
+# only its file knows is renamed after it, for example ec.twice.
+PARTS_C = $(filter-out -flto%,$(BENCH_C_tuned))
+build/bench/parts/%.o: src/%.c $(HDR) Makefile build/bench/.flags
+	@mkdir -p $(@D)
+	$(CC) $(CPPFLAGS) $(PARTS_C) $(WARN) -c $< -o $@
+	nm $@ > build/bench/parts/$*.names
+	awk '$$2 == "t" { print $$3, "$*." $$3 }' build/bench/parts/$*.names > build/bench/parts/$*.local
+	objcopy --redefine-syms=build/bench/parts/$*.local $@
+build/bench/parts/c: bench/public/drive.c examples/starknet_0_14_4.h $(SRC:src/%.c=build/bench/parts/%.o)
+	$(CC) $(CPPFLAGS) -Iexamples $(PARTS_C) $(WARN) bench/public/drive.c $(filter %.o,$^) -o $@
+build/bench/%/loops: bench/public/loops.c $(SRC) $(HDR) Makefile build/bench/.flags
 	@mkdir -p $(@D)
 	$(CC) $(CPPFLAGS) $(BENCH_C_$*) $(WARN) $< $(SRC) -o $@
+# Trees of calls with every syscall, with the flags of the benchmark. research/costs.py
+# counts them.
+build/bench/%/play: tests/play.c $(COPIED) $(COPIED:.c=.h) examples/starknet_0_14_4.h $(SRC) $(HDR) Makefile build/bench/.flags
+	@mkdir -p $(@D)
+	$(CC) $(CPPFLAGS) -Iexamples $(BENCH_C_$*) $(WARN) $< $(COPIED) $(SRC) -o $@
 build/bench/%/rust: FORCE
 	@mkdir -p $(@D)
 	cd bench/public/rust && RUSTFLAGS="$(BENCH_RUST_$*)" CARGO_TARGET_DIR="$(BENCH_CARGO)-$*" \
@@ -476,5 +517,18 @@ bench-programs: all build/bench/portable/c build/bench/tuned/c build/bench/porta
 # For example BENCH="--build portable --pairs 6" for a quick look.
 bench: bench-programs
 	python3 -B bench/public/measure.py $(BENCH)
+# Where the time goes in calls that are mixed like real blocks. Needs Valgrind.
+.PHONY: mix
+mix: all build/bench/parts/c
+	python3 -B bench/public/mix.py $(if $(SEED),--seed $(SEED))
 check-speed: all $(foreach build,portable tuned,build/bench/$(build)/c build/bench/$(build)/loops)
 	python3 -B bench/public/count.py --compiler "$$($(CC) --version | head -n 1)" $(if $(UPDATE),--update)
+
+# Judge a speed-up, or another change with JUDGE=--change. research/README.md is the guide.
+# Its own test plants mistakes, and each must be refused by the stage that is meant for it.
+.PHONY: judge check-judge
+judge:
+	python3 -B research/judge.py $(if $(BASE),--base $(BASE)) $(if $(SEED),--seed $(SEED)) \
+		$(if $(ONLY),--only $(ONLY)) $(JUDGE)
+check-judge:
+	python3 -B research/planted.py $(PLANTED)

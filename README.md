@@ -145,4 +145,5 @@ These byte APIs add no Cairo instructions or syscalls.
 ## More
 
 [Documentation](docs/README.md) · [Changes](CHANGELOG.md) · [Contributing](CONTRIBUTING.md) ·
+[Make it faster](research/README.md) ·
 [Report a security problem](SECURITY.md) · [Apache License 2.0](LICENSE)

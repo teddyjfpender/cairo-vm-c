@@ -46,6 +46,7 @@ There are two builds, and the Rust side gets the matching flags:
 
 1. **The same result first.** Both VMs must report the same steps, syscalls,
    gas, return value, storage writes and events. Otherwise nothing is timed.
+   One call of each kind of the mix below is compared as well, without timing.
 2. **The same core, taking turns.** The report gives the median of 24 pairs and
    its 95% bootstrap interval. The side that goes first changes every time.
    Every sample is a new process, because the place of a process in memory
@@ -84,6 +85,18 @@ while Rust computes them. It therefore keeps one result, which never helps from
 call to call. That is hard on C: it computes the 100 Pedersen hashes twice, in
 the run and in the check at its end, where a normal worker finds them the
 second time.
+
+## Where the time goes in real blocks
+
+```sh
+make mix            # needs Valgrind
+```
+
+The five calls above are extremes. `make mix` runs calls of the same contract whose
+instructions are spread over the parts of the VM as in 100 mainnet blocks, and prints how
+far each part is from [the profile of those blocks](crypto/round3/data/ic-release.json).
+Nothing of the blocks themselves is in it. [bench/public/mix.py](public/mix.py) says which calls
+and how many. The mix is the score for [speed research](../research/README.md).
 
 ## The speed check on pull requests
 

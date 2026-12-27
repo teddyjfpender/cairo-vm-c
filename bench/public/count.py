@@ -18,6 +18,7 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 
 import cases
 
@@ -28,21 +29,37 @@ HERE = Path(__file__).resolve().parent
 OUT = cases.ROOT / "build/bench"
 
 
-def count(command, commands=None, repeats=2):
-    """Instructions of one repetition. The number of them ends the command line,
-    or the one line of input in `commands`."""
-    totals = []
-    for n in (repeats, 2*repeats):
-        line = f"{commands} {n}\n" if commands else None
+def counted(command, text, functions=None):
+    """All instructions of a process that reads this text, and what it printed.
+    `functions`, a dict, gets the instructions by name of the function."""
+    with tempfile.NamedTemporaryFile("r") as out:
+        # No options from the environment or from a .valgrindrc.
         run = subprocess.run(
-            ["valgrind", "--tool=cachegrind", "--cache-sim=no", "--cachegrind-out-file=/dev/null",
-             *map(str, command), *([] if commands else [str(n)])],
-            input=line, text=True, capture_output=True)
+            ["valgrind", "--command-line-only=yes", "--tool=cachegrind", "--cache-sim=no",
+             f"--cachegrind-out-file={out.name if functions is not None else '/dev/null'}",
+             *map(str, command)], input=text, text=True, capture_output=True)
         found = re.search(r"I\s+refs:\s+([\d,]+)", run.stderr)
         if run.returncode or not found:
             raise SystemExit(f"valgrind could not run {command[0]}:\n{run.stderr[-2000:]}")
-        totals.append(int(found[1].replace(",", "")))
-    return round((totals[1] - totals[0]) / repeats)
+        name = ""
+        for line in out if functions is not None else ():
+            if line.startswith("fn="):
+                name = line[3:].strip()
+            elif line[0].isdigit():
+                functions[name] = functions.get(name, 0) + int(line.split()[1])
+    return int(found[1].replace(",", "")), run.stdout
+
+
+def refs(command, text, functions=None):
+    return counted(command, text, functions)[0]
+
+
+def count(command, commands=None, repeats=2):
+    """Instructions of one repetition. The number of them ends the command line,
+    or the one line of input in `commands`."""
+    once, twice = (refs(command, f"{commands} {n}\n") if commands else refs([*command, n], "")
+                   for n in (repeats, 2*repeats))
+    return round((twice - once) / repeats)
 
 
 def compare(old, new, margin=MARGIN):

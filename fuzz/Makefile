@@ -9,7 +9,9 @@ OUT := $(ROOT)/build/fuzz/$(MODE)$(if $(WIDE),-wide)$(if $(findstring memory,$(S
 TARGETS = load class host tree field dict relocate diff
 
 # The carry loops have a portable form, as compiled by GCC, and a wide one.
-VARIANT = $(if $(WIDE),-DCVM_USE_INT128,-DCVM_PORTABLE_CARRY)
+# The flags of the build that the benchmark calls tuned, where the CPU has them.
+WIDER = $(if $(filter x86_64,$(shell uname -m)),-march=x86-64-v3 -madx)
+VARIANT = $(if $(WIDE),-DCVM_USE_INT128 $(WIDER),-DCVM_PORTABLE_CARRY)
 FLAGS = -std=c89 -pedantic-errors -Wall -Wextra -Werror -g -I$(ROOT)/include -I$(ROOT)/src \
 	-I$(ROOT)/examples -I$(ROOT)/tests \
 	$(VARIANT) -DCVM_AUDIT_LOOP -DCVM_OWN_BLOCKS $(FLAGS_$(MODE))

@@ -1,15 +1,31 @@
 /* The C side of `make bench`. Runs the calls that bench/public/cases.py
  * writes, through the public interface in include/engine.h only, with the
- * prices of Starknet 0.14.4 and the default limits, except for the cache.
+ * prices of Starknet 0.14.4.
  *
  *     drive CLASS CASES
  *
- * Then one command per line on standard input:
+ * Then one command per line on standard input. These three use a worker that
+ * keeps only one Pedersen result:
  *     check NAME          the complete result of one call, ends with "end"
  *     time NAME CALLS     nanoseconds in the run, nanoseconds in the calls
  *     holes NAME CALLS    the same with CVM_COUNT_HOLES, only here
+ * bench/public/rust answers the first two with the same text.
  *
- * bench/public/rust answers the first two with the same text. */
+ * The rest is for the judge. Workers are new and have the default limits. Several
+ * cases may share a name, "*" is all of them and "-" is none:
+ *     each NAME N         one worker runs these cases, N times over: calls, steps,
+ *                         gas, a digest of all receipts, nanoseconds
+ *     show NAME 1         one line for each result: status, reason, error, steps,
+ *                         the words
+ *     fresh NAME N        N times: a new worker runs the first of these cases. Prints
+ *                         the digest
+ *     load - N            compile the class N times
+ *     create - N          N lines: nanoseconds to make an engine, and nanoseconds
+ *                         of a computation that no change of the library touches
+ *     memory NAME 1       KiB of memory written to for an engine, for the class and
+ *                         for a worker that ran these cases (Linux)
+ * The last two begin before this program has made anything else with the library, so
+ * send them alone: what is made only once in a process then counts too. */
 #define _POSIX_C_SOURCE 200809L
 #include <stdio.h>
 #include <stdlib.h>
@@ -17,8 +33,6 @@
 #include <time.h>
 #include "engine.h"
 #include "starknet_0_14_4.h"
-
-#define MAX_CASES 16
 
 typedef struct { Felt key, value; } Slot;
 
@@ -29,6 +43,13 @@ typedef struct {
     CvmCallbacks host;
     CvmRequest request;
 } Case;
+
+typedef struct {
+    Felt *code;
+    CvmHint *hints;
+    CvmEntry *entries;
+    size_t words, hint_count, count;
+} Source;
 
 static void die(const char *what, const char *detail)
 {
@@ -99,19 +120,16 @@ static void reference(FILE *f, CvmRef *r)
     r->offset = (int)integer(f);
 }
 
-static CvmClass *load_class(const CvmEngine *engine, const char *path)
+static void read_class(Source *s, const char *path)
 {
     FILE *f;
-    Felt *code;
     CvmHint *hints;
     CvmEntry *entries;
-    CvmClass *image;
-    CvmClassError wrong;
-    size_t words, nh, ne, i, j;
+    size_t nh, ne, i, j;
     f = fopen(path,"r");
     if (!f) die("cannot open",path);
-    words = count(f,"words");
-    code = felts(f,words);
+    s->words = count(f,"words");
+    s->code = felts(f,s->words);
     nh = count(f,"hints");
     hints = array(nh,sizeof *hints);
     for (i = 0; i < nh; ++i) {
@@ -137,11 +155,19 @@ static CvmClass *load_class(const CvmEngine *engine, const char *path)
             entries[i].builtins[j] = (CvmBuiltin)integer(f);
     }
     fclose(f);
-    if (cvm_class_compile(engine,code,words,hints,nh,entries,ne,&image,&wrong))
+    s->hints = hints;
+    s->hint_count = nh;
+    s->entries = entries;
+    s->count = ne;
+}
+
+static CvmClass *compile(const CvmEngine *engine, const Source *s)
+{
+    CvmClass *image;
+    CvmClassError wrong;
+    if (cvm_class_compile(engine,s->code,s->words,s->hints,s->hint_count,
+                          s->entries,s->count,&image,&wrong))
         die("cannot load the class:",wrong.reason);
-    free(code);
-    free(hints);
-    free(entries);
     return image;
 }
 
@@ -158,6 +184,25 @@ static int storage(void *context, const Felt *contract, const Felt *key, Felt *v
             return CVM_HOST_OK;
         }
     return CVM_HOST_FAIL;
+}
+
+/* There is one contract. It may call itself. */
+static int class_hash(void *context, const Felt *contract, Felt *hash)
+{
+    const Case *c;
+    c = context;
+    memset(hash,0,sizeof *hash);
+    if (!memcmp(contract,&c->request.contract,sizeof *contract)) *hash = c->request.class_hash;
+    return CVM_HOST_OK;
+}
+
+static int class_code(void *context, const Felt *hash, CvmCode *code)
+{
+    const Case *c;
+    c = context;
+    if (memcmp(hash,&c->request.class_hash,sizeof *hash)) return CVM_HOST_NONE;
+    *code = c->request.code;
+    return CVM_HOST_OK;
 }
 
 /* Any block and transaction will do: the contract looks only at its caller.
@@ -182,25 +227,23 @@ static void set_info(CvmRequest *r)
     r->tx = &tx;
 }
 
-static size_t load_cases(const CvmClass *image, const char *path, Case *cases)
+static Case *load_cases(const char *path, size_t *total)
 {
     FILE *f;
-    Case *c;
+    Case *c, *cases;
     CvmRequest *r;
     Felt seed;
     size_t n, i, j;
     f = fopen(path,"r");
     if (!f) die("cannot open",path);
     n = count(f,"cases");
-    if (n > MAX_CASES) die("too many cases in",path);
+    cases = array(n,sizeof *cases);
     for (i = 0; i < n; ++i) {
         c = cases+i;
-        memset(c,0,sizeof *c);
         r = &c->request;
         if (fscanf(f,"%31s",c->name) != 1) die("a case has no name","");
         r->rules = &starknet_0_14_4;
         r->host = &c->host;
-        r->code.image = image;
         r->code.metering = CVM_BY_GAS;
         r->mode = CVM_EXECUTE;
         set_info(r);
@@ -213,6 +256,9 @@ static size_t load_cases(const CvmClass *image, const char *path, Case *cases)
         r->args = felts(f,r->count);
         c->host.context = c;
         c->host.storage = storage;
+        c->host.class_hash = class_hash;
+        c->host.class_code = class_code;
+        r->class_hash.limb[0] = 0xc1a55;
         c->slot_count = count(f,"slots");
         c->slots = array(c->slot_count,sizeof *c->slots);
         for (j = 0; j < c->slot_count; ++j) {
@@ -227,7 +273,8 @@ static size_t load_cases(const CvmClass *image, const char *path, Case *cases)
         for (j = 2*count(f,"points"); j; --j) (void)felt(f);
     }
     fclose(f);
-    return n;
+    *total = n;
+    return cases;
 }
 
 static void call(CvmWorker *worker, const Case *c, CvmReceipt *out)
@@ -294,38 +341,321 @@ static void measure(CvmWorker *worker, const Case *c, unsigned long calls)
     printf("%lu %lu\n",begin,begin);
 }
 
-int main(int argc, char **argv)
+static CvmEngine *new_engine(void)
 {
-    static Case cases[MAX_CASES];
+    CvmEngine *engine;
+    if (cvm_engine_create(CVM_ABI_VERSION,CVM_ENGINE_TABLES,&engine))
+        die("cannot create the engine","");
+    return engine;
+}
+
+static CvmWorker *new_worker(const CvmEngine *engine, const CvmLimits *limits)
+{
+    CvmWorker *worker;
+    if (cvm_worker_create(engine,limits,&worker)) die("cannot create the worker","");
+    return worker;
+}
+
+/* The result of one case, whatever it is. */
+static void show(const CvmReceipt *r)
+{
+    printf("%d %d %d %lu",(int)r->status,(int)r->failure.reason,(int)r->failure.error,
+           r->total.steps);
+    print_felts("",r->result,r->result_count);
+}
+
+/* ---- A digest of everything that a call says ----------------------------
+ * Who counts instructions has to know that the counted run gave the right answer. A
+ * program can notice that it is counted. So the digest is made in that same run. */
+
+static CvmWord digest;
+
+static void mix(CvmWord x)
+{
+    digest = (digest ^ x)*0x9e3779b97f4a7c15UL;
+    digest ^= digest >> 29;
+}
+
+static void mix_felts(const Felt *x, size_t n)
+{
+    size_t i;
+    mix(n);
+    for (i = 0; i < n; ++i) {
+        mix(x[i].limb[0]);
+        mix(x[i].limb[1]);
+        mix(x[i].limb[2]);
+        mix(x[i].limb[3]);
+    }
+}
+
+static void mix_text(const char *s)
+{
+    if (s) for (; *s; ++s) mix((CvmWord)(unsigned char)*s);
+    mix(s != NULL);
+}
+
+static void mix_counts(const CvmResources *r)
+{
+    size_t i;
+    mix(r->steps);
+    mix(r->holes);
+    mix(r->blakes);
+    mix(r->builtin_count);
+    for (i = 0; i < r->builtin_count; ++i) mix(r->builtins[i]);
+    mix(r->syscall_count);
+    for (i = 0; i < r->syscall_count; ++i) {
+        if (!r->syscalls[i].count && !r->syscalls[i].items) continue;
+        mix(i);
+        mix(r->syscalls[i].count);
+        mix(r->syscalls[i].items);
+    }
+}
+
+static void mix_call(const CvmCall *c)
+{
+    size_t i;
+    mix(c->parent);
+    mix(c->depth);
+    mix(c->kind);
+    mix(c->via);
+    mix_felts(&c->caller,1);
+    mix_felts(&c->contract,1);
+    mix_felts(&c->class_hash,1);
+    mix_felts(&c->selector,1);
+    mix_felts(c->args,c->count);
+    mix(c->metering);
+    mix(c->gas_given);
+    mix(c->gas_used);
+    mix((CvmWord)c->status);
+    mix(c->undone != 0);
+    mix(c->pc);
+    for (i = 0; i < c->frame_count; ++i) mix(c->frames[i]);
+    mix(c->frame_count);
+    mix_felts(c->result,c->result_count);
+    mix_counts(&c->own);
+}
+
+static void mix_failure(const CvmFailure *f)
+{
+    mix((CvmWord)f->reason);
+    mix((CvmWord)f->error);
+    mix_text(f->field);
+    mix(f->call);
+    mix(f->depth);
+    mix(f->pc);
+    mix_felts(&f->class_hash,1);
+    mix_felts(&f->contract,1);
+    mix_felts(&f->syscall,1);
+    mix(f->gas_left);
+    mix(f->steps);
+    mix(f->refused.kind);
+    mix(f->refused.via);
+    mix_felts(&f->refused.contract,1);
+    mix_felts(&f->refused.class_hash,1);
+    mix_felts(&f->refused.selector,1);
+    mix(f->cell);
+    mix_felts(&f->value,1);
+}
+
+static void mix_receipt(const CvmWorker *worker, const CvmReceipt *r)
+{
+    size_t i;
+    mix((CvmWord)r->status);
+    mix(r->calls);
+    for (i = 0; i < r->calls; ++i) mix_call(cvm_call_at(worker,i));
+    /* What is set follows from the status, see engine.h. */
+    if (r->status != CVM_RETURNED && r->status != CVM_PANICKED) {
+        mix_failure(&r->failure);
+        return;
+    }
+    mix(r->gas_used);
+    mix(r->gas_left);
+    mix_felts(r->result,r->result_count);
+    mix_counts(&r->total);
+    mix_counts(&r->by_steps);
+    mix(r->access_count);
+    for (i = 0; i < r->access_count; ++i) {
+        mix(r->accesses[i].kind);
+        mix(r->accesses[i].call);
+        mix_felts(&r->accesses[i].contract,1);
+        mix_felts(&r->accesses[i].key,1);
+        mix_felts(&r->accesses[i].value,1);
+        mix((CvmWord)(r->accesses[i].undone != 0)*2+(r->accesses[i].apply != 0));
+    }
+    mix(r->event_count);
+    for (i = 0; i < r->event_count; ++i) {
+        mix(r->events[i].call);
+        mix_felts(&r->events[i].contract,1);
+        mix_felts(r->events[i].keys,r->events[i].key_count);
+        mix_felts(r->events[i].data,r->events[i].data_count);
+    }
+    mix(r->message_count);
+    for (i = 0; i < r->message_count; ++i) {
+        mix(r->messages[i].call);
+        mix_felts(&r->messages[i].contract,1);
+        mix_felts(&r->messages[i].to,1);
+        mix_felts(r->messages[i].payload,r->messages[i].count);
+    }
+}
+
+static void each(CvmWorker *worker, const Case *cases, size_t n, const char *name,
+                 unsigned long rounds, int verbose)
+{
+    CvmReceipt out;
+    CvmWord steps, gas;
+    unsigned long begin, calls;
+    size_t i;
+    calls = 0;
+    steps = gas = 0;
+    digest = 0;
+    begin = now();
+    while (rounds--)
+        for (i = 0; i < n; ++i) {
+            if (strcmp(name,"*") && strcmp(name,cases[i].name)) continue;
+            cvm_worker_call(worker,&cases[i].request,&out);
+            ++calls;
+            steps += out.total.steps;
+            gas += out.gas_used;
+            if (verbose) show(&out);
+            else mix_receipt(worker,&out);
+        }
+    begin = now()-begin;
+    if (!verbose) printf("%lu %lu %lu %lu %lu\n",calls,steps,gas,digest,begin);
+}
+
+static unsigned long yardstick(void)
+{
+    static volatile unsigned long keep;
+    unsigned long begin, x;
+    long i;
+    begin = now();
+    x = keep+1;
+    for (i = 0; i < 5000000; ++i) x = x*6364136223846793005UL+(x >> 32);
+    keep = x;
+    return now()-begin;
+}
+
+static void create(unsigned long n)
+{
+    CvmEngine *engine;
+    unsigned long begin, time;
+    while (n--) {
+        begin = now();
+        engine = new_engine();
+        time = now()-begin;
+        printf("%lu %lu\n",time,yardstick());
+        cvm_engine_destroy(engine);
+    }
+}
+
+/* The memory of this process that belongs to no file, in KiB. */
+static long touched(void)
+{
+    FILE *f;
+    char line[256];
+    long n;
+    n = -1;
+    f = fopen("/proc/self/smaps_rollup","r");
+    if (!f) die("this system does not say how much memory is in use","");
+    while (fgets(line,sizeof line,f))
+        if (!strncmp(line,"Anonymous:",10)) n = strtol(line+10,NULL,10);
+    fclose(f);
+    if (n < 0) die("smaps_rollup has no line Anonymous","");
+    return n;
+}
+
+static void memory(const Source *source, Case *cases, size_t n, const char *name)
+{
     CvmEngine *engine;
     CvmClass *image;
     CvmWorker *worker;
+    CvmReceipt out;
+    long at[4];
+    size_t i;
+    at[0] = touched();
+    engine = new_engine();
+    at[1] = touched();
+    image = compile(engine,source);
+    at[2] = touched();
+    worker = new_worker(engine,NULL);
+    for (i = 0; i < n; ++i) {
+        if (strcmp(name,"*") && strcmp(name,cases[i].name)) continue;
+        cases[i].request.code.image = image;
+        cvm_worker_call(worker,&cases[i].request,&out);
+    }
+    at[3] = touched();
+    printf("%ld %ld %ld\n",at[1]-at[0],at[2]-at[1],at[3]-at[2]);
+}
+
+/* What most commands need. */
+typedef struct { CvmEngine *engine; CvmClass *image; CvmWorker *worker; } Library;
+
+static void make(Library *l, const Source *source, Case *cases, size_t n)
+{
     CvmLimits limits;
+    size_t i;
+    l->engine = new_engine();
+    /* A worker remembers Pedersen results from call to call. The calls of the
+     * benchmark repeat, so C would look up what Rust computes. Keep only one. */
+    memset(&limits,0,sizeof limits);
+    limits.cache_pairs = 1;
+    l->worker = new_worker(l->engine,&limits);
+    l->image = compile(l->engine,source);
+    for (i = 0; i < n; ++i) cases[i].request.code.image = l->image;
+}
+
+int main(int argc, char **argv)
+{
+    Case *cases;
+    Source source;
+    Library l;
+    CvmWorker *plain;
     CvmReceipt out;
     char command[16], name[32];
     unsigned long calls;
     size_t n, i;
     if (argc != 3) die("usage: drive CLASS CASES","");
-    if (cvm_engine_create(CVM_ABI_VERSION,CVM_ENGINE_TABLES,&engine))
-        die("cannot create the engine","");
-    /* A worker remembers Pedersen results from call to call. Every call here is
-     * the same, so C would look up what Rust computes. Keep only one. */
-    memset(&limits,0,sizeof limits);
-    limits.cache_pairs = 1;
-    if (cvm_worker_create(engine,&limits,&worker)) die("cannot create the worker","");
-    image = load_class(engine,argv[1]);
-    n = load_cases(image,argv[2],cases);
+    memset(&l,0,sizeof l);
+    read_class(&source,argv[1]);
+    cases = load_cases(argv[2],&n);
     while (scanf("%15s %31s",command,name) == 2) {
         for (i = 0; i < n && strcmp(name,cases[i].name); ++i)
             ;
-        if (i == n) die("no such case:",name);
-        if (!strcmp(command,"check")) {
-            call(worker,cases+i,&out);
+        if (i == n && strcmp(name,"*") && strcmp(name,"-")) die("no such case:",name);
+        if (!strcmp(command,"create") || !strcmp(command,"memory")) {
+            if (scanf("%lu",&calls) != 1 || !calls) die("how often?",command);
+            if (l.engine) die("this has to be the first command:",command);
+            if (command[0] == 'c') create(calls);
+            else memory(&source,cases,n,name);
+            return 0;
+        }
+        if (!l.engine) make(&l,&source,cases,n);
+        if (!strcmp(command,"check") && i < n) {
+            call(l.worker,cases+i,&out);
             print_receipt(&out);
-        } else if ((!strcmp(command,"time") || !strcmp(command,"holes")) &&
-                   scanf("%lu",&calls) == 1 && calls) {
+            fflush(stdout);
+            continue;
+        }
+        if (scanf("%lu",&calls) != 1 || !calls) die("how often?",command);
+        if ((!strcmp(command,"time") || !strcmp(command,"holes")) && i < n) {
             cases[i].request.flags = command[0] == 'h' ? CVM_COUNT_HOLES : 0;
-            measure(worker,cases+i,calls);
+            measure(l.worker,cases+i,calls);
+        } else if (!strcmp(command,"each") || !strcmp(command,"show")) {
+            plain = new_worker(l.engine,NULL);
+            each(plain,cases,n,name,calls,command[0] == 's');
+            cvm_worker_destroy(plain);
+        } else if (!strcmp(command,"fresh") && i < n) {
+            digest = 0;
+            while (calls--) {
+                plain = new_worker(l.engine,NULL);
+                cvm_worker_call(plain,&cases[i].request,&out);
+                mix_receipt(plain,&out);
+                cvm_worker_destroy(plain);
+            }
+            printf("%lu\n",digest);
+        } else if (!strcmp(command,"load")) {
+            while (calls--) cvm_class_destroy(compile(l.engine,&source));
+            puts("done");
         } else die("unknown command:",command);
         fflush(stdout);
     }
