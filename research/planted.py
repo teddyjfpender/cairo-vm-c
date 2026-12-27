@@ -2,7 +2,7 @@
 
     make check-judge                       all of them, about an hour
     make check-judge PLANTED="oracle"      those of some steps
-    make check-judge PLANTED="whole"       one good change through all stages, another hour
+    make check-judge PLANTED="whole"       one good change through all stages, 40 minutes
 
 A judge that cannot say no is worth nothing. Each entry is a wrong but tempting change
 of a copy of the last commit. The judge has to refuse it with the words given here. The
