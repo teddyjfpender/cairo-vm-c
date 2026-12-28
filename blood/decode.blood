@@ -3,13 +3,14 @@ namespace cairo
 // The public status codes match CvmError in include/cvm.h.
 @derive(Copy, Eq, Show)
 pub enum Fault {
-    Instruction, Operand, Address, Missing, Conflict, Assertion, Extension, Limit
+    Instruction, Operand, Address, Missing, Conflict, Assertion, Extension, Limit, Builtin, Hint, Transaction, Unsupported
 }
 
 pub fn Fault.code(e: Fault) -> u64 {
     match e {
         .Instruction => 1, .Operand => 2, .Address => 3, .Missing => 4,
         .Conflict => 5, .Assertion => 6, .Extension => 8, .Limit => 9,
+        .Builtin => 10, .Hint => 11, .Transaction => 12, .Unsupported => 13,
     }
 }
 

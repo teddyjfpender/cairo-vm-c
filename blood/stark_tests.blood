@@ -1,0 +1,69 @@
+namespace cairo
+
+// Published cairo-lang and cairo-vm vectors in formal/spec/Known.lean.
+test "Pedersen on the shift point, both split bases and full-width inputs" {
+    assert pedersen(felt(0), felt(0)) == PEDERSEN_SHIFT.x
+    assert pedersen(
+        Felt { a: 0x28feb561405371cb, b: 0x9c53068da1393627, c: 0x5caf64531a575610, d: 0x03d937c035c87824 },
+        Felt { a: 0xbbc6aeff9cd8b31a, b: 0x791bf6275695e02f, c: 0xe1e4bbe2880906c2, d: 0x0208a0a10250e382 },
+    ) == Felt { a: 0x3a4848797979c662, b: 0xf9f2c016be4c41e1, c: 0xa909cc0f8c4d99b8, d: 0x030e480bed5fe53f }
+    assert pedersen(
+        Felt { a: 0x5795fc645d479d45, b: 0x2e303ca384badc36, c: 0xb28927c08fe6c43e, d: 0x058f580910a6ca59 },
+        Felt { a: 0xd979ab9e7515fe0b, b: 0x79f7b6466a4b66bb, c: 0xbdb39de18434d71e, d: 0x078734f65a067be9 },
+    ) == Felt { a: 0xa87993e0d9996b87, b: 0x2b23875d5ff837b3, c: 0x4ed2301ada9b7c87, d: 0x068cc0b76cddd1dd }
+    let max = negf(felt(1))
+    assert pedersen(max, max) == Felt { a: 0x9160477b593a576e, b: 0xa1786c5694c3e609, c: 0xd51b117471d9d888, d: 0x07258fccaf3371fa }
+}
+
+test "EC_OP validates both points and checks only significant bits" {
+    let x0 = Felt { a: 0x3d723d8bc943cfca, b: 0xdeacfd9b0d1819e0, c: 0x7beced415a40f0c7, d: 0x01ef15c18599971b }
+    let y0 = Felt { a: 0x2873000c36e8dc1f, b: 0xde53ecd11abe43a3, c: 0xb7be4801df46ec62, d: 0x005668060aa49730 }
+    let x1 = Felt { a: 0x6c4cd321a8d87fd9, b: 0xa10ffab183c2d8cf, c: 0x81c8946db396f494, d: 0x06f0a1ddaf19c447 }
+    let y1 = Felt { a: 0x0f939b526d474c39, b: 0x57b0693b9b02d45d, c: 0xd3385fddb6e1d78d, d: 0x04afa52a9ef8c023 }
+    let x2 = Felt { a: 0x9691eef6653e0f38, b: 0x5471c1e8598c5f98, c: 0x0b4d92661cbf7c46, d: 0x068caa9509b7c2e9 }
+    let y2 = Felt { a: 0x5532acb95cdcb591, b: 0x0ffc0c191cceb7da, c: 0x002fc549e06ff201, d: 0x0079a8673f498531 }
+    let x3 = Felt { a: 0x6fec5ba847310b20, b: 0x899a0c4ef23dd2f9, c: 0xd8262b0da1351e17, d: 0x0411494b501a98ab }
+    let y3 = Felt { a: 0x53e22dfb802f0686, b: 0xf94f3bf6f301ed35, c: 0x2c26f409549191fc, d: 0x07e1b3ebac08924d }
+    let (ax, ay) = ec_op(x1, y1, x0, y0, felt(34))?
+    assert ax == Felt { a: 0xcbfd417c48448551, b: 0x7c484c9cb37ddbdc, c: 0x4e2fec2aa490f945, d: 0x045f6fe8e6bdb4d9 }
+    assert ay == Felt { a: 0x41a807d3bbcae5a2, b: 0x4852324abe74aa4f, c: 0x5593493f887d774f, d: 0x06909d0918c25af6 }
+    let (bx, by) = ec_op(x2, y2, x0, y0, felt(34))?
+    assert bx == Felt { a: 0x5b302cc9b70a92f5, b: 0x7771bc560fc59e91, c: 0xf3b79ea28d050d47, d: 0x06245403e2fafe5d }
+    assert by == Felt { a: 0x8c2e8fcc13c3fa6d, b: 0x5ba43e1c0173b35f, c: 0x1437406869edb180, d: 0x07f49de2c3a7d167 }
+    let (cx, cy) = ec_op(x1, y1, x0, y0, negf(felt(1)))?
+    assert cx == Felt { a: 0x0bb2d3f23ae0609e, b: 0xb60a5df7ff3bb0f2, c: 0x991d1848edcbd76e, d: 0x06b3f9bdb7600b7b }
+    assert cy == Felt { a: 0xf1a8dfbcc1c47f6b, b: 0x641490ead2743d1a, c: 0x3220f451e741109c, d: 0x05abaf147ed87dc4 }
+    let (x, y) = ec_op(x0, y0, x0, y0, felt(0))?
+    assert x == x0 && y == y0
+    assert (try ec_op(x0, y0, x0, y0, felt(1))) is .Err(.Builtin)
+    assert (try ec_op(x0, y0, x0, negf(y0), felt(2))) is .Err(.Builtin)
+    // P = 3G. Bit 0 adds G. At bit 2 both sides equal 4G even though bit 2 is zero.
+    assert (try ec_op(x3, y3, x0, y0, felt(9))) is .Err(.Builtin)
+    assert (try ec_op(addf(x1, felt(1)), y1, x0, y0, felt(34))) is .Err(.Builtin)
+    assert (try ec_op(x1, y1, x0, addf(y0, felt(1)), felt(0))) is .Err(.Builtin)
+    assert (try ec_op(x1, y1, x0, y0, Felt { a: 1, d: PRIME_HI })) is .Err(.Builtin)
+}
+
+test "FieldSqrt selects the smaller root or takes a root of 3x" {
+    assert field_sqrt(felt(0)) == felt(0)
+    assert field_sqrt(felt(1)) == felt(1)
+    assert field_sqrt(felt(3)) == felt(3)
+    let n = PEDERSEN_SHIFT.x
+    assert field_sqrt(mulf(n, n)) == negf(n)
+    assert field_sqrt(mulf(felt(3), mulf(n, n))) == negf(mulf(felt(3), n))
+}
+
+test "RandomEcPoint agrees with the seeded C worker" {
+    let seed: [u64; 4] = [1, 0, 0, 0]
+    let (ax, ay) = random_ec_point(seed, 0)?
+    assert ax == Felt { a: 0xe6d23c8025ddb20e, b: 0x7b2c32d4c4c6468c, c: 0xcfbdcc82e8656c98, d: 0x0681b8fb7af97a77 }
+    assert ay == Felt { a: 0x67384fa94ce9fd39, b: 0x64718f9c9e522b12, c: 0x90eb60d245178524, d: 0x00ce93d2e4ea9bba }
+    let (bx, by) = random_ec_point(seed, 1)?
+    assert bx == Felt { a: 0x143ca0060abe529b, b: 0xe110cad56385cde6, c: 0xc66a1138003dea8e, d: 0x0698e77742325c45 }
+    assert by == Felt { a: 0x68497316de2ac47d, b: 0x5691a659bb741550, c: 0x8731c6cd5599c308, d: 0x01262ccf4fd36b7e }
+    let (cx, cy) = random_ec_point([1, 2, 3, 4], std.u64.MAX)?
+    assert cx == Felt { a: 0xae746c3817cdb091, b: 0x1eb4e47c87f0a540, c: 0x636b53cac25827cf, d: 0x02cf29fac98cb42d }
+    assert cy == Felt { a: 0x7c8943fc09dace8c, b: 0xb74eb66c1f29bff4, c: 0x00d107ac11d78d18, d: 0x03d7e240d0dff474 }
+    assert stark_on_curve(ax, ay) && stark_on_curve(bx, by) && stark_on_curve(cx, cy)
+    assert (try random_ec_point([0, 0, 0, 0], 0)) is .Err(.Hint)
+}
