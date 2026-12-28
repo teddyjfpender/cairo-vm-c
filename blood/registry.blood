@@ -1,5 +1,5 @@
 // General CASM registry for the SN_MAIN Invoke V3 executor. Code and
-// arithmetic tables live across heights. Storage and class bindings don't.
+// arithmetic tables live across heights. The chain driver carries a single state across heights.
 namespace cairo
 
 @derive(Copy)
@@ -30,9 +30,10 @@ priv struct WindowState {
     pc: u64 = 0, image: u64 = 0, hint: u64 = 0, op: Felt = Felt { a: 0 }
 }
 
-priv fn read_registry(mut r: Reader, fast: bool) -> Registry fails { Fault } {
+priv fn read_registry(mut r: Reader, fast: bool, chain: bool) -> Registry fails { Fault } {
     let magic = take_word(mut r)?
-    let aliases = eqf(magic, felt(0x534e5636))
+    if eqf(magic, felt(0x534e5637)) != chain { fail .Operand }
+    let aliases = chain || eqf(magic, felt(0x534e5636))
     if !aliases && !eqf(magic, felt(0x534e5635)) { fail .Operand }
     let token = take_word(mut r)?
     let count = reader_size(mut r, 512)?

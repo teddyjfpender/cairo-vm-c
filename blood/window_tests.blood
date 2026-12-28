@@ -1,0 +1,40 @@
+namespace cairo
+
+priv fn open_alias(mut h: Host, key: u64, value: u64) fails { Fault } {
+    set_slot(mut h, felt(2), felt(key), felt(1))?
+    set_slot(mut h, felt(2), felt(key), felt(value))?
+}
+
+test "aliases allocate in owner order, once for shared keys and only on net changes" {
+    let h = test_host()
+    for key in [0u64, 128u64, 129u64, 130u64, 131u64] { open_alias(mut h, key, 0)? }
+    h.writes.clear()
+    set_slot(mut h, felt(131), felt(130), felt(6))?
+    set_slot(mut h, felt(129), felt(130), felt(7))?
+    set_slot(mut h, felt(129), felt(128), felt(8))?
+    set_slot(mut h, felt(129), felt(128), felt(0))?
+    let journal = h.writes.clone()
+    let keys: Vec<AliasKey> = [AliasKey { owner: felt(129), key: felt(0) }]
+    let edits = allocate_aliases(mut h, journal, mut keys)?
+    assert edits.len() == 4
+    assert edits[0].key == felt(130) && edits[0].value == felt(128)
+    assert edits[1].key == felt(129) && edits[1].value == felt(129)
+    assert edits[2].key == felt(131) && edits[2].value == felt(130)
+    assert edits[3].key == felt(0) && edits[3].value == felt(131)
+    assert iszero(lookup(h, felt(2), felt(128)))
+    let again: Vec<AliasKey> = []
+    assert allocate_aliases(mut h, journal, mut again)?.is_empty()
+}
+
+test "missing alias leaves, invalid old aliases and duplicate nonce openings fail" {
+    let h = test_host()
+    open_alias(mut h, 0, 150)?
+    let keys: Vec<AliasKey> = [AliasKey { owner: felt(199), key: felt(0) }]
+    assert (try allocate_aliases(mut h, [], mut keys)) is .Err(.Missing)
+    open_alias(mut h, 199, 150)?
+    assert (try allocate_aliases(mut h, [], mut keys)) is .Err(.Assertion)
+    set_slot(mut h, felt(2), felt(199), felt(2))?
+    assert (try allocate_aliases(mut h, [], mut keys)) is .Err(.Assertion)
+    let r = Reader { data: [felt(2), felt(3), felt(1), felt(3), felt(2)] }
+    assert (try read_nonces(mut r)) is .Err(.Conflict)
+}
