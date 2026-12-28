@@ -262,6 +262,70 @@ theorem xyzz_inverse {z K : Fp} (nz : z ≠ 0) (nk : K ≠ 0) :
   · rw [← Semiring.mul_assoc, ← Semiring.mul_assoc, CommSemiring.mul_comm (inverse z) z,
         mul_inverse nz, Semiring.one_mul]
 
+/-! ### Public EC_OP with a shared denominator
+
+The two live points on a dense walk use registers 0,1 for Q, 4,5 for
+the accumulator, and 2,3 for Z and Z⁴. The shared clear-bit update in
+`jacobian_scale` obtains Z⁴ from the fourth power already needed for Y.
+The set-bit update in `add_double` squares its new Z twice. -/
+
+def sharedLimit : Registers Nat
+  | 3 => 23 * P / 10
+  | 5 => 4 * P
+  | i => between i
+
+def clearBit : List Op := [
+  .mul 6 1 1, .mul 7 0 0, .add 8 1 1, .add 9 6 6, .add 9 9 9,
+  .mul 4 4 9, .mul 10 9 8, .mul 5 5 10, .mul 9 0 9,
+  .add 11 7 7, .add 11 11 7, .add 11 11 3, .mul 2 8 2,
+  .mul 10 11 11, .mul 7 6 6, .add 7 7 7, .add 7 7 7, .add 7 7 7,
+  .add 12 7 7, .mul 3 12 3,
+  .add 12 9 9, .sub 0 10 12 3, .tidy 0 0,
+  .sub 12 9 0 2, .mul 10 11 12, .sub 1 10 7 9, .tidy 1 1]
+
+def setBit : List Op := [
+  .sub 6 0 4 2, .sub 7 1 5 4, .add 8 1 1, .mul 9 0 0,
+  .mul 10 6 8, .mul 11 7 8, .add 12 3 9, .add 9 9 9, .add 9 9 12,
+  .mul 13 9 6, .mul 14 10 10, .mul 2 2 10, .mul 15 1 10,
+  .add 12 0 4, .mul 16 0 14, .mul 12 12 14, .mul 15 15 14,
+  .mul 8 2 2, .mul 4 11 11, .mul 0 13 13, .mul 3 8 8,
+  .sub 4 4 12 2, .add 12 16 16, .sub 0 0 12 3, .tidy 4 4, .tidy 0 0,
+  .sub 12 16 4 2, .sub 8 16 0 2, .mul 5 11 12, .mul 1 13 8,
+  .sub 5 5 15 2, .sub 1 1 15 2]
+
+def sharedKeeps (ops : List Op) : Bool := match check ops sharedLimit with
+  | some c => (List.range 6).all fun i => c i ≤ sharedLimit i
+  | none => false
+
+theorem clear_bounds : sharedKeeps clearBit = true := by decide +kernel
+theorem set_bounds : sharedKeeps setBit = true := by decide +kernel
+
+theorem shared_words (r : Registers Nat) (f : Registers Fp) (h : Holds r f sharedLimit)
+    (ops : List Op) (bit : ops = clearBit ∨ ops = setBit) :
+    ∃ c, Holds (ops.foldl words r) (ops.foldl field f) c ∧ (∀ i, i < 6 → c i ≤ sharedLimit i) := by
+  have k : sharedKeeps ops = true := by
+    rcases bit with rfl | rfl
+    · exact clear_bounds
+    · exact set_bounds
+  unfold sharedKeeps at k
+  split at k
+  · next c ok => exact ⟨c, formula ops h ok, by simpa using k⟩
+  · cases k
+
+/-- Preserve the cached fourth power on both branches, including
+    arbitrary consecutive clear bits. -/
+theorem shared_fourth (f : Registers Fp) (h : f 3 = f 2 * f 2 * (f 2 * f 2))
+    (ops : List Op) (bit : ops = clearBit ∨ ops = setBit) :
+    let g := ops.foldl field f
+    g 3 = g 2 * g 2 * (g 2 * g 2) := by
+  rcases bit with rfl | rfl
+  · change (let y := f 1 * f 1; let a := y * y; let b := a + a; let c := b + b
+            let d := c + c; let z := (f 1 + f 1) * f 2
+            (d + d) * f 3 = z * z * (z * z))
+    rw [h]
+    grind
+  · rfl
+
 end Spec.Formulas
 
 #print axioms Spec.Formulas.join_bounds
@@ -274,3 +338,7 @@ end Spec.Formulas
 #print axioms Spec.Formulas.xyzz_point
 #print axioms Spec.Formulas.xyzz_words
 #print axioms Spec.Formulas.xyzz_inverse
+#print axioms Spec.Formulas.clear_bounds
+#print axioms Spec.Formulas.set_bounds
+#print axioms Spec.Formulas.shared_words
+#print axioms Spec.Formulas.shared_fourth

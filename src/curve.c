@@ -889,7 +889,7 @@ static int window_term(Point *out, const Point *base, const Felt *k)
     for (i = 1; i < 4; ++i) {
         if (i < 3) {
             row[i] = row[i/2];
-            jacobian_twice(row+i, NULL);
+            jacobian_twice(row+i);
             if (i == 2) row[3] = row[2]; /* Share 6Q for 5Q and 7Q. */
         }
         add = odd[0];
@@ -901,7 +901,7 @@ static int window_term(Point *out, const Point *base, const Felt *k)
     if (!jacobian_normalize(odd+1, row+1, prefix, 3)) return 0;
     jacobian(&p, odd + digits[top]/2);
     while (--top >= 0) {
-        jacobian_twice(&p, NULL);
+        jacobian_twice(&p);
         d = digits[top];
         if (!d) continue;
         add = odd[abs(d)/2];
@@ -949,7 +949,7 @@ static void term(Point *out, const Point *base, const Felt *n, const Felt *w,
     fe_in(&q[1].y, &neg.y);
     jacobian(&p, q);
     while (--i > 0) {
-        jacobian_twice(&p, NULL);
+        jacobian_twice(&p);
         d = bit(&three, i) - bit(&k, i);
         if (!d) continue;
         gap(&h, &p, q);

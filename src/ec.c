@@ -7,6 +7,8 @@
 #include "internal.h"
 #include "ec.h"
 #include "extra.h"
+/* Keep consecutive ADX operations in the dense EC_OP loop local. */
+#define CVM_ADX_REG_INPUTS
 #include "residue.h"
 #include "xyzz.h"
 #include "curve_constants.h"
@@ -105,7 +107,7 @@ static int powers(Affine out[STEPS], const Affine *q, Jacobian *walk, Fe *prefix
     jacobian(walk, q);
     for (i = 1; i < STEPS; ++i) {
         walk[i] = walk[i-1];
-        jacobian_twice(walk+i, NULL);
+        jacobian_twice(walk+i);
     }
     return jacobian_normalize(out, walk, prefix, STEPS);
 }
@@ -471,9 +473,9 @@ static int window_walk(Xyzz *p, const CvmCurveTable *t, const Felt *m,
     return 1;
 }
 
-/* A clear bit takes 12 products with shared Z, 11 with distinct Z.
- * On a set bit fusion takes 16 versus 24. Keep the separate walk
- * for sparse scalars below roughly one set bit in nine. */
+/* Clear bits take 11 products in both walks. Distinct denominators
+ * still avoid rescaling P on those bits and use more squares. A set
+ * bit costs 16 products with shared Z versus 24 with distinct Z. */
 static int sparse(const Felt *m, int steps)
 {
     int i, ones;
@@ -617,7 +619,7 @@ static int sparse_walk(Jacobian *p, const Affine *base, const Felt *m, int steps
 
     jacobian(&q, base);
     for (i = 0; i < steps; ++i) {
-        if (i) jacobian_twice(&q, NULL);
+        if (i) jacobian_twice(&q);
         /* Scale p by z of q. Then q's numerators act as affine ones. */
         fe_mul(&u, &p->x, &q.zz);       /* <1.1 */
         fe_mul(&h, &q.x, &p->zz);       /* <1.1 */
@@ -649,59 +651,62 @@ static int sparse_walk(Jacobian *p, const Affine *base, const Felt *m, int steps
  *   Ysum = B (W-Xsum) - V,      Ydouble = C (W-Xdouble) - V.
  * No rescaling of Q before doubling. A is nonzero after the x check:
  * no finite point on the Stark curve has Y = 0. */
-static int add_double(Jacobian *p, Jacobian *q)
+JACOBIAN_LOCAL int add_double(Jacobian *p, Jacobian *q, Fe *fourth)
 {
     Fe h, r, u, m, a, b, c, aa, w, v, t;
 
-    fe_sub(&h, &q->x, &p->x, 2);       /* <4 */
+    fe_sub(&h, &q->x, &p->x, 2);            /* <4 */
     if (fe_zero(&h)) return 0;
-    fe_sub(&r, &q->y, &p->y, 4);       /* <8 */
-    fe_add(&u, &q->y, &q->y);          /* <8 */
-    fe_sqr(&m, &q->x);                 /* <1.13 */
-    fe_sqr(&t, &q->zz);                /* <1.05 */
-    fe_mul(&a, &h, &u);                /* <2.01 */
-    fe_mul(&b, &r, &u);                /* <3.01 */
-    fe_add(&t, &t, &m);
+    fe_sub(&r, &q->y, &p->y, 4);            /* <8 */
+    fe_add(&u, &q->y, &q->y);               /* <8 */
+    fe_sqr_local(&m, &q->x);                /* <1.13 */
+    fe_mul_local(&a, &h, &u);               /* <2.01 */
+    fe_mul_local(&b, &r, &u);               /* <3.01 */
+    fe_add(&t, fourth, &m);
     fe_add(&m, &m, &m);
-    fe_add(&m, &m, &t);                /* <4.45 */
-    fe_mul(&c, &m, &h);                /* <1.56 */
-    fe_sqr(&aa, &a);                   /* <1.13 */
-    fe_mul(&q->z, &q->z, &a);          /* <1.13 */
-    fe_mul(&v, &q->y, &a);             /* <1.26 */
+    fe_add(&m, &m, &t);                     /* <5.7 */
+    fe_mul_local(&c, &m, &h);               /* <1.72 */
+    fe_sqr_local(&aa, &a);                  /* <1.13 */
+    fe_mul_local(&q->z, &q->z, &a);         /* <1.13 */
+    fe_mul_local(&v, &q->y, &a);            /* <1.26 */
     fe_add(&t, &q->x, &p->x);
-    fe_mul(&w, &q->x, &aa);            /* W = Xq A^2 <1.08 */
-    fe_mul(&t, &t, &aa);               /* <1.15 */
-    fe_mul(&v, &v, &aa);               /* V = Yq A^3 <1.05 */
-    fe_sqr(&q->zz, &q->z);             /* <1.05 */
-    fe_sqr(&p->x, &b);
-    fe_sqr(&q->x, &c);
-    fe_sub(&p->x, &p->x, &t, 2);       /* <3.29 */
+    fe_mul_local(&w, &q->x, &aa);           /* W = Xq A^2 <1.08 */
+    fe_mul_local(&t, &t, &aa);              /* <1.15 */
+    fe_mul_local(&v, &v, &aa);              /* V = Yq A^3 <1.05 */
+    fe_sqr_local(&u, &q->z);                /* <1.05 */
+    fe_sqr_local(&p->x, &b);
+    fe_sqr_local(&q->x, &c);
+    fe_sqr_local(fourth, &u);               /* <1.04 */
+    fe_sub(&p->x, &p->x, &t, 2);            /* <3.29 */
     fe_add(&t, &w, &w);
-    fe_sub(&q->x, &q->x, &t, 3);       /* <4.08 */
+    fe_sub(&q->x, &q->x, &t, 3);            /* <4.10 */
     fe_tidy(&p->x);
     fe_tidy(&q->x);
-    fe_sub(&t, &w, &p->x, 2);          /* <3.08 */
-    fe_sub(&u, &w, &q->x, 2);          /* <3.08 */
-    fe_mul(&p->y, &b, &t);             /* <1.30 */
-    fe_mul(&q->y, &c, &u);             /* <1.16 */
-    fe_sub(&p->y, &p->y, &v, 2);       /* <3.30 */
-    fe_sub(&q->y, &q->y, &v, 2);       /* <3.16 */
+    fe_sub(&t, &w, &p->x, 2);               /* <3.08 */
+    fe_sub(&u, &w, &q->x, 2);               /* <3.08 */
+    fe_mul_local(&p->y, &b, &t);            /* <1.30 */
+    fe_mul_local(&q->y, &c, &u);            /* <1.17 */
+    fe_sub(&p->y, &p->y, &v, 2);            /* <3.30 */
+    fe_sub(&q->y, &q->y, &v, 2);            /* <3.17 */
     return 1;
 }
 
 static int fresh_walk(Jacobian *p, const Affine *base, const Felt *m, int steps)
 {
     Jacobian q;
-    Fe h, hh, hhh, r, u, v;
+    Fe h, hh, hhh, r, u, v, fourth;
     int i;
 
     jacobian(&q, base);
+    /* Only q.z and fourth are live denominators. The clear and
+     * set bit updates both preserve fourth = q.z^4 below 2.3p. */
+    fourth = fe_one;
     for (i = 0; i + 1 < steps; ++i) {
         if (digit(m, i, 1)) {
-            if (!add_double(p, &q)) return 0;
+            if (!add_double(p, &q, &fourth)) return 0;
         } else {
             if (equal_x(&q.x, &p->x)) return 0;
-            jacobian_twice(&q, p);
+            jacobian_scale(&q, p, &fourth);
         }
     }
     /* The last bit is set. Only the sum is needed, and the caller

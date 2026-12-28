@@ -123,6 +123,50 @@ static void mixed_walk(void)
     }
 }
 
+/* In a run of clear bits P does not move on the affine curve.
+ * Q doubles at every bit and both points share Q's new Z. Rebuild
+ * the fourth power from canonical Z, independently of the update.
+ * Poison the unused zz slots so neither can conceal a missed update. */
+static void shared_doubling(void)
+{
+    Jacobian q, p;
+    Fe fourth;
+    Felt expected[2], x, y, z, zz, zzz;
+    int i;
+
+    expected[0] = bases[1][0];
+    expected[1] = bases[1][1];
+    fe_in(&q.x, expected);
+    fe_in(&q.y, expected+1);
+    fe_in(&p.x, &bases[0][0]);
+    fe_in(&p.y, &bases[0][1]);
+    q.z = fourth = fe_one;
+    p.z = p.zz = q.zz = zero;
+    for (i = 0; i < 512; ++i) {
+        jacobian_scale(&q, &p, &fourth);
+        sum(expected, expected, expected);
+        fe_out(&z, &q.z);
+        CHECK(!equal(&z, &zero, 1));
+        felt_mul(&zz, &z, &z);
+        felt_mul(&zzz, &zz, &z);
+        fe_out(&x, &fourth);
+        felt_mul(&y, &zz, &zz);
+        CHECK(equal(&x, &y, 1));
+        fe_out(&x, &p.x);
+        felt_mul(&y, &bases[0][0], &zz);
+        CHECK(equal(&x, &y, 1));
+        fe_out(&x, &p.y);
+        felt_mul(&y, &bases[0][1], &zzz);
+        CHECK(equal(&x, &y, 1));
+        fe_out(&x, &q.x);
+        felt_mul(&y, expected, &zz);
+        CHECK(equal(&x, &y, 1));
+        fe_out(&x, &q.y);
+        felt_mul(&y, expected+1, &zzz);
+        CHECK(equal(&x, &y, 1));
+    }
+}
+
 static void step(Felt p[2])
 {
     Felt q[2];
@@ -742,6 +786,7 @@ int main(void)
     kernel();
     scalar_products();
     mixed_walk();
+    shared_doubling();
     t = cvm_curve_table_new();
     CHECK(t);
     separated_windows(t);

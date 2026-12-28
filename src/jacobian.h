@@ -1,7 +1,17 @@
 #ifndef CVM_JACOBIAN_H
 #define CVM_JACOBIAN_H
 /* Point additions on residues of residue.h, for ec.c and curve.c. */
+#include <stddef.h>
 #include "residue.h"
+
+/* Keep the two dense EC_OP bit updates in the same loop. For ADX,
+ * avoiding a call per product also avoids saving and restoring all
+ * the integer registers that the two carry chains use. */
+#ifdef CVM_HAVE_ADX_PRODUCT
+#define JACOBIAN_LOCAL RESIDUE __inline__ __attribute__((always_inline))
+#else
+#define JACOBIAN_LOCAL RESIDUE
+#endif
 
 typedef struct { Fe x, y; } Affine;
 /* (x/z^2, y/z^3), with zz = z^2. Always finite here.
@@ -56,41 +66,52 @@ RESIDUE int jacobian_normalize(Affine *out, const Jacobian *p, Fe *prefix, int n
 }
 
 /* No point of this prime-order curve has y = 0. A second point
- * sharing p's denominator must follow its rescaling by 2y. Here
- * both points satisfy the Jacobian bounds above on entry. On exit
- * other (if present) holds updated x,y only, with z and zz held
- * by p. The new x and y of both points are below 2. */
-RESIDUE void jacobian_twice(Jacobian *p, Jacobian *other)
+ * sharing p's denominator must follow its rescaling by 2y. With
+ * other present only x,y of other and x,y,z of p are live. The
+ * caller supplies Z^4 instead of ZZ. Reuse 8 y^4 from the y update
+ * to form (2 y Z)^4 = 16 y^4 Z^4 in one product. On entry and exit
+ * fourth <2.3 since 1 + 17.6*2.3/31.9 < 2.3. The ordinary single
+ * point path keeps ZZ. Both paths return x,y below 2. */
+JACOBIAN_LOCAL void jacobian_scale(Jacobian *p, Jacobian *other, Fe *fourth)
 {
     Fe yy, s, m, t, u, y2, xx, zz;
 
-    /* Schedule the three independent squares before their consumers. */
-    fe_sqr(&yy, &p->y);                 /* <1.51 */
-    fe_sqr(&xx, &p->x);                 /* <1.2 */
-    fe_sqr(&zz, &p->zz);                /* <1.1 */
-    fe_add(&y2, &p->y, &p->y);          /* <8 */
-    fe_scale(&s, &yy, 2);               /* 4 y^2 <6.04 */
+    fe_sqr_local(&yy, &p->y);               /* <1.51 */
+    fe_sqr_local(&xx, &p->x);               /* <1.2 */
+    if (other) zz = *fourth;                /* <2.3 */
+    else fe_sqr_local(&zz, &p->zz);         /* <1.1 */
+    fe_add(&y2, &p->y, &p->y);              /* <8 */
+    fe_scale(&s, &yy, 2);                   /* 4 y^2 <6.04 */
     if (other) {
-        fe_mul(&other->x, &other->x, &s); /* <1.4 */
-        fe_mul(&t, &s, &y2);              /* 8 y^3 <2.52 */
-        fe_mul(&other->y, &other->y, &t); /* <1.4 */
+        fe_mul_local(&other->x, &other->x, &s); /* <1.4 */
+        fe_mul_local(&t, &s, &y2);          /* 8 y^3 <2.52 */
+        fe_mul_local(&other->y, &other->y, &t); /* <1.4 */
     }
-    fe_mul(&s, &p->x, &s);              /* s = 4 x y^2 <1.4 */
+    fe_mul_local(&s, &p->x, &s);            /* s = 4 x y^2 <1.4 */
     fe_add(&m, &xx, &xx);
     fe_add(&m, &m, &xx);
-    fe_add(&m, &m, &zz);                /* m = 3 x^2 + z^4 <4.7 */
-    fe_mul(&p->z, &y2, &p->z);          /* <1.51 */
-    fe_sqr(&p->zz, &p->z);
-    fe_sqr(&t, &m);                     /* <1.7 */
-    fe_sqr(&xx, &yy);                  /* y^4 <1.1 */
+    fe_add(&m, &m, &zz);                    /* m = 3 x^2 + z^4 <5.9 */
+    fe_mul_local(&p->z, &y2, &p->z);        /* <1.51 */
+    if (!other) fe_sqr_local(&p->zz, &p->z);
+    fe_sqr_local(&t, &m);                   /* <2.1 */
+    fe_sqr_local(&xx, &yy);                 /* y^4 <1.1 */
+    fe_scale(&xx, &xx, 3);                  /* 8 y^4 <8.8 */
+    if (other) {
+        fe_add(&u, &xx, &xx);               /* 16 y^4 <17.6 */
+        fe_mul_local(fourth, &u, &zz);      /* <2.3 */
+    }
     fe_add(&u, &s, &s);
     fe_sub(&p->x, &t, &u, 3);
     fe_tidy(&p->x);
-    fe_sub(&u, &s, &p->x, 2);           /* <3.4 */
-    fe_mul(&t, &m, &u);                 /* <1.51 */
-    fe_scale(&u, &xx, 3);               /* 8 y^4 <8.8 */
-    fe_sub(&p->y, &t, &u, 9);
+    fe_sub(&u, &s, &p->x, 2);               /* <3.4 */
+    fe_mul_local(&t, &m, &u);               /* <1.63 */
+    fe_sub(&p->y, &t, &xx, 9);
     fe_tidy(&p->y);
+}
+
+JACOBIAN_LOCAL void jacobian_twice(Jacobian *p)
+{
+    jacobian_scale(p, NULL, NULL);
 }
 
 /* Update x,y,z for distinct x, with h = xq zz - xp <3.2. The caller
