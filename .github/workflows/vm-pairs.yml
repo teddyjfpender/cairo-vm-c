@@ -6,7 +6,7 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: vm-pairs-${{ github.ref }}
+  group: vm-verification-${{ github.ref }}
   cancel-in-progress: true
 env:
   CFLAGS: -O3 -march=native -DCVM_USE_INT128 -DCVM_USE_SIMD
@@ -121,7 +121,9 @@ jobs:
         with:
           persist-credentials: false
       - name: Require independent rejection of planted mistakes
-        run: make -s -j4 check-faults
+        run: |
+          make -s -j4 all
+          make -s -j4 check-faults
   experiment:
     if: contains(github.event.head_commit.message, '[experiment]')
     runs-on: ubuntu-24.04

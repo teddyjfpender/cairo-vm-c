@@ -431,7 +431,9 @@ def fails(root, changed):
         compile_c(root/name, [*sources, *objects], root)
         command = {"starknet": [sys.executable, "-B", str(ROOT/"tests/starknet.py"), str(root/name)],
                    "play": [sys.executable, "-B", str(ROOT/"tests/play.py")]}.get(name, [root/name])
-        if subprocess.run(command, env={**os.environ, "PLAY": str(root/"play")}, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode:
+        sink = subprocess.DEVNULL if changed else None
+        if subprocess.run(command, env={**os.environ, "PLAY": str(root/"play")},
+                          stdout=sink, stderr=sink).returncode:
             return name
     return None
 
@@ -446,15 +448,19 @@ def main():
             shutil.copy(ROOT/"build"/name, root/"tests")
         with (root/"tests/legacy_cases.h").open("w") as out:
             subprocess.run([sys.executable, "-B", str(ROOT/"tests/legacy/compile.py")], stdout=out, check=True)
-        if fails(root, "") is not None:
-            raise SystemExit("the tests fail without a planted fault")
+        for file, faults in FAULTS.items():
+            original = (root / file).read_text()
+            for fault, (old, _) in faults.items():
+                if original.count(old) != 1:
+                    raise SystemExit(f"{file} has changed, plant again: {fault}")
+        failed = fails(root, "")
+        if failed is not None:
+            raise SystemExit(f"{failed} failed without a planted fault")
         count = 0
         for file, faults in FAULTS.items():
             path = root/file
             original = path.read_text()
             for fault, (old, new) in faults.items():
-                if original.count(old) != 1:
-                    raise SystemExit(f"{file} has changed, plant again: {fault}")
                 path.write_text(original.replace(old, new))
                 found = fails(root, file)
                 if not found:
