@@ -167,18 +167,11 @@ wide:
     return 1;
 }
 
-#if defined(CVM_LEND) || defined(CVM_BORROW)
-/* Shared by both files, see CVM_LENT, so it needs a name that no caller has. */
-#define compare_branch cvm_compare_branch
-int compare_branch(Cvm *v, const Plan *z, const CvmHint *h, unsigned tag);
-#endif
-
-#ifndef CVM_BORROW
 /* A single comparison hint often supplies the predicate for a
  * relative jump. Resolve both from the same bit. Its value is still
  * published for future reads. No write or PC change on a guard miss. */
 CVM_APART
-CVM_LENT int compare_branch(Cvm *v, const Plan *z, const CvmHint *h, unsigned tag)
+static int compare_branch(Cvm *v, const Plan *z, const CvmHint *h, unsigned tag)
 {
     const Felt *a, *b;
     CvmValue *dst;
@@ -209,7 +202,6 @@ CVM_LENT int compare_branch(Cvm *v, const Plan *z, const CvmHint *h, unsigned ta
     v->r.ap += z->insn.ap == 2;
     return 1;
 }
-#endif
 
 /* A call whose first instruction is a return. The return runs at once if
  * `both` says that it is in budget and no stop. The result is the number of

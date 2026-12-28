@@ -42,6 +42,7 @@ int cvm_engine_pedersen(const CvmEngine *engine, Felt *out, const Felt in[2])
     return engine && out && in && cvm_pedersen_fast(out,in,engine->pedersen);
 }
 
+CVM_COLD
 void cvm_class_destroy(CvmClass *c)
 {
     if (!c) return;
@@ -375,39 +376,41 @@ CvmError cvm_worker_create(const CvmEngine *e, const CvmLimits *limits, CvmWorke
     return CVM_OK;
 }
 
+/* The hash of n felts: fold them from zero with Pedersen and then take n. */
+static int hash_list(const CvmPedersenTable *table, const Felt *x, size_t n, Felt *out)
+{
+    static const Felt zero = {{0,0,0,0}};
+    Felt pair[2];
+    size_t i;
+    pair[0] = zero;
+    for (i = 0; i <= n; ++i) {
+        pair[1] = zero;
+        if (i < n) pair[1] = x[i];
+        else pair[1].limb[0] = n;
+        if (!cvm_pedersen_fast(pair,pair,table)) return 0;
+    }
+    *out = pair[0];
+    return 1;
+}
+
 /* Pedersen hash of the prefix, deployer, salt, class and hash of the
- * arguments, modulo 2^251 - 256. A hash of n felts folds them from zero and
- * then takes n. */
+ * arguments, modulo 2^251 - 256. */
 int cvm_deploy_with_table(const CvmPedersenTable *table, const CvmDeploy *d, Felt *contract)
 {
     static const Felt bound = {{0xffffffffffffff00UL,~0UL,~0UL,0x07ffffffffffffffUL}};
-    static const Felt zero = {{0,0,0,0}};
-    Felt pair[2], parts[6];
-    size_t i, k;
+    Felt parts[5], hash;
+    size_t k;
     if (!d || !contract || (d->count && !d->args) ||
         d->count > (size_t)-1/sizeof *d->args) return CVM_HOST_FAIL;
-    pair[0] = zero;
-    for (i = 0; i <= d->count; ++i) {
-        pair[1] = zero;
-        if (i < d->count) pair[1] = d->args[i];
-        else pair[1].limb[0] = d->count;
-        if (!cvm_pedersen_fast(pair,pair,table)) return CVM_HOST_FAIL;
-    }
-    parts[4] = pair[0];
     cvm_text(parts,"STARKNET_CONTRACT_ADDRESS");
     parts[1] = d->deployer;
     parts[2] = d->salt;
     parts[3] = d->class_hash;
-    parts[5] = zero;
-    parts[5].limb[0] = 5;
-    pair[0] = zero;
-    for (i = 0; i < 6; ++i) {
-        pair[1] = parts[i];
-        if (!cvm_pedersen_fast(pair,pair,table)) return CVM_HOST_FAIL;
-    }
-    for (k = 3; k && pair[0].limb[k] == bound.limb[k]; --k) ;
-    if (pair[0].limb[k] >= bound.limb[k]) felt_sub(pair,pair,&bound);
-    *contract = pair[0];
+    if (!hash_list(table,d->args,d->count,parts+4) || !hash_list(table,parts,5,&hash))
+        return CVM_HOST_FAIL;
+    for (k = 3; k && hash.limb[k] == bound.limb[k]; --k) ;
+    if (hash.limb[k] >= bound.limb[k]) felt_sub(&hash,&hash,&bound);
+    *contract = hash;
     return CVM_HOST_OK;
 }
 

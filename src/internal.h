@@ -50,7 +50,8 @@ struct CvmProgram {
 #ifdef __GNUC__
 #define CVM_HOT __attribute__((always_inline)) __inline__
 #define CVM_APART __attribute__((noinline))
-/* Prepares or ends a whole run, or explains a failure. Small code matters there, not speed. */
+/* Prepares or ends a whole run, happens at most a few times in one, or explains a failure.
+ * Small code matters there, not speed. */
 #define CVM_COLD __attribute__((cold,noinline))
 #else
 #define CVM_HOT

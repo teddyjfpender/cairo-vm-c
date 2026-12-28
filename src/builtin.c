@@ -14,6 +14,7 @@ void cvm_use_table(Cvm *v, const CvmPedersenTable *table)
     v->table = table;
 }
 
+CVM_COLD
 CvmError cvm_bind(Cvm *v, long seg, CvmBuiltin kind)
 {
     Segment *s;
@@ -37,6 +38,7 @@ CvmError cvm_bind(Cvm *v, long seg, CvmBuiltin kind)
     return CVM_OK;
 }
 
+CVM_COLD
 CvmError cvm_signatures(Cvm *v, long seg, const CvmSignature *s, size_t n)
 {
     if (seg < 2 || (size_t)seg >= v->count) return CVM_ADDRESS;
@@ -323,6 +325,7 @@ size_t cvm_builtin_width(CvmBuiltin kind)
     return layouts[kind].width;
 }
 
+CVM_COLD
 CvmError cvm_validate_final(const Cvm *v, long seg, size_t capacity, CvmAddr *stop)
 {
     CvmAddr end;

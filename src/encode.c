@@ -114,6 +114,7 @@ static int pie_address(CvmAddr a, CvmWord *out)
     return 1;
 }
 
+CVM_COLD
 CvmError cvm_encode_pie(const Cvm *v, CvmBytes sink, void *ctx)
 {
     Buffer b;
@@ -153,6 +154,7 @@ static CvmAddr unpack(CvmWord x)
     return a;
 }
 
+CVM_COLD
 static CvmError pie_record(const unsigned char *data, CvmAddr *a, CvmValue *x)
 {
     CvmWord low, hi;
@@ -177,6 +179,7 @@ static CvmError pie_record(const unsigned char *data, CvmAddr *a, CvmValue *x)
 /* Preflight the complete sorted stream. Unique addresses mean validating
  * against the initial state suffices for every write. The caller keeps the
  * bytes immutable across both passes. */
+CVM_COLD
 CvmError cvm_load_pie(Cvm *v, const unsigned char *data, size_t n)
 {
     CvmWord prev, key;

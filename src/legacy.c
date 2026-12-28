@@ -208,6 +208,7 @@ static CvmError bit(Cvm *v, CvmAddr at, int yes)
 
 /* Extra space belongs to the depth machine, grows only on demand, and is
  * charged to limits.bytes. No heap allocation in a warmed call. */
+CVM_COLD
 static void *grow(Frame *f, void *data, size_t *cap, size_t width, size_t need)
 {
     CvmWorker *w;

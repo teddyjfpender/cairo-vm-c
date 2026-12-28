@@ -883,6 +883,7 @@ CvmError cvm_invoke(CvmWorker *w, const Frame *parent, const Target *t, size_t *
 
 /* ---- One request ------------------------------------------------------- */
 
+CVM_APART
 static void add(CvmResources *sum, Counts *into, const CvmResources *more)
 {
     size_t i;

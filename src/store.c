@@ -67,6 +67,7 @@ static CvmProgram *program_image(const Felt *code, size_t words, int footer)
     return p;
 }
 
+CVM_COLD
 CvmProgram *cvm_program(const Felt *code, size_t n)
 {
     CvmProgram *p = program_image(code,n,0);
@@ -427,6 +428,7 @@ void cvm_clear(Cvm *v, size_t first_plain, size_t plain_cells)
     reset(v,first_plain,plain_cells);
 }
 
+CVM_COLD
 CvmError cvm_attach(Cvm *v, const CvmModule *m)
 {
     size_t i;

@@ -2,6 +2,7 @@
    (X,Y,Z) represents (X/Z^2,Y/Z^3). Z=0 denotes infinity. */
 #include <stdlib.h>
 #include <string.h>
+#include "internal.h"
 #include "curve.h"
 #include "pedersen.h"
 #include "curve_constants.h"
@@ -371,28 +372,14 @@ static int prepare_row(Entry *row, int count, Point *base, int advance)
     return 1;
 }
 
-CvmPedersenTable *cvm_pedersen_table_new(void)
+/* For canonical inputs the upper four-bit scalars are in 0..8.
+   Fold both into the shift point, once. */
+CVM_COLD
+static void shift_points(CvmPedersenTable *table)
 {
-    CvmPedersenTable *table;
     Point base, p, q, r;
     int j, i;
 
-    table = malloc(sizeof *table);
-    if (!table)
-        return NULL;
-    table->prepared = 0;
-    for (j = 0; j < 2; ++j) {
-        load(&base, bases[2*j + 1]);
-        for (i = 0; i < FULL_ROWS; ++i)
-            if (!prepare_row(table->low[j] + i*ROW_LEN, ROW_LEN, &base, 1))
-                goto failed;
-        if (!prepare_row(table->low[j] + FULL_ROWS*ROW_LEN,
-                         TAIL_LEN, &base, 0))
-            goto failed;
-    }
-
-    /* For canonical inputs the upper four-bit scalars are in 0..8.
-       Fold both into the shift point, once. */
     load(&base, bases[0]);
     load(&q, bases[2]);
     load(&r, bases[4]);
@@ -409,6 +396,28 @@ CvmPedersenTable *cvm_pedersen_table_new(void)
         }
         accumulate(&base, &q, NULL, 1);
     }
+}
+
+CvmPedersenTable *cvm_pedersen_table_new(void)
+{
+    CvmPedersenTable *table;
+    Point base;
+    int j, i;
+
+    table = malloc(sizeof *table);
+    if (!table)
+        return NULL;
+    table->prepared = 0;
+    for (j = 0; j < 2; ++j) {
+        load(&base, bases[2*j + 1]);
+        for (i = 0; i < FULL_ROWS; ++i)
+            if (!prepare_row(table->low[j] + i*ROW_LEN, ROW_LEN, &base, 1))
+                goto failed;
+        if (!prepare_row(table->low[j] + FULL_ROWS*ROW_LEN,
+                         TAIL_LEN, &base, 0))
+            goto failed;
+    }
+    shift_points(table);
     return table;
 failed:
     free(table);
@@ -621,6 +630,7 @@ void cvm_pedersen_combine(Felt *out, const CvmPoint *a, const CvmPoint *b)
 /* A class may have a public, fixed storage selector. Precompute its
    contribution with each possible high digit of the right operand.
    A different selector always takes the general path. */
+CVM_COLD
 CvmPedersenTable *cvm_pedersen_table_for_prefix(const Felt *left)
 {
     CvmPedersenTable *table;

@@ -78,17 +78,26 @@ static size_t home(const CvmWorker *w, const Felt *a, const Felt *k)
 
 /* Double a half-full index in the reserved space. Only the probe slots
  * move. Every undo record still addresses the original bucket, including
- * unassigned rows from a rolled-back child. No host callbacks run here. */
-static void expand(CvmWorker *w)
+ * unassigned rows from a rolled-back child. No host callbacks run here.
+ * The answer is the free slot for one more row, a and k. */
+CVM_COLD
+static size_t expand(CvmWorker *w, const Felt *a, const Felt *k)
 {
-    const Bucket *b;
+    const Felt *address, *key;
     size_t i, j;
     w->table_size *= 2;
     memset(w->slots,0,w->table_size*sizeof *w->slots);
-    for (j = 0; j < w->taken_count; ++j) {
-        b = w->table+j;
-        i = home(w,&b->slot.address,&b->slot.key);
+    for (j = 0;; ++j) {
+        if (j < w->taken_count) {
+            address = &w->table[j].slot.address;
+            key = &w->table[j].slot.key;
+        } else {
+            address = a;
+            key = k;
+        }
+        i = home(w,address,key);
         while (w->slots[i]) i = (i+1) & (w->table_size-1);
+        if (j == w->taken_count) return i;
         w->slots[i] = j+1;
     }
 }
@@ -109,9 +118,7 @@ static CvmError locate(CvmWorker *w, const Felt *a, const Felt *k, size_t *index
     }
     if (w->taken_count == w->table_size/2) {
         if (w->table_size == w->max_slots) return cvm_over(w,"limits.accesses");
-        expand(w);
-        i = home(w,a,k);
-        while (w->slots[i]) i = (i+1) & (w->table_size-1);
+        i = expand(w,a,k);
     }
     j = w->taken_count++;
     b = w->table+j;
