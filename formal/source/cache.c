@@ -59,7 +59,10 @@ static int other(Felt x, Felt y)
 /* Any number, and another one each time: the slot decides nothing. It also spares the solver
  * a dozen products of 64 bits, with which the largest proof took up to half an hour. */
 extern CvmWord nondet_word(void);
-#define CVM_SPREAD(k) ((void)(k), nondet_word())
+#define CVM_SPREAD(k) ((void)(k), place ? place-1 : nondet_word())
+#define CVM_ROOT_SLOT(k) ((void)(k), (place-1) & 63)
+/* One more than the slot that a proof goes through, or zero for an unknown one. */
+static size_t place;
 #include "../../src/cache.c"
 #undef memcmp
 #undef memcpy
@@ -105,7 +108,48 @@ extern _Bool nondet_bool(void);
 extern _Bool __CPROVER_uninterpreted_valid(CvmWord, CvmWord, CvmWord, CvmWord);
 extern CvmWord __CPROVER_uninterpreted_part(CvmWord, CvmWord, CvmWord, CvmWord, int);
 extern CvmWord __CPROVER_uninterpreted_join(CvmWord, CvmWord);
-extern CvmWord __CPROVER_uninterpreted_mix(int, int, CvmWord, CvmWord, CvmWord, CvmWord, CvmWord);
+extern CvmWord __CPROVER_uninterpreted_mix(int, CvmWord, CvmWord, CvmWord, CvmWord, CvmWord);
+
+/* How often a result was computed. */
+static int computed;
+
+/* The proofs for any number of calls look at one input: `the`, which is any. Its result is
+ * `answer`, any too, and ok[i] says whether its number i is in the field. What the
+ * functions make of another input is unknown each time. A cache is right for all inputs
+ * if it is right for this one, whichever it is. That needs one comparison for each place,
+ * where an uninterpreted function needs one for each two places. */
+static int chosen;
+static Felt the[5];
+static _Bool ok[5];
+static CvmWord answer, half[2];
+extern _Bool nondet_yes(void);
+
+static int equal(const Felt *a, const Felt *b)
+{
+    return !((a->limb[0] ^ b->limb[0]) | (a->limb[1] ^ b->limb[1]) |
+             (a->limb[2] ^ b->limb[2]) | (a->limb[3] ^ b->limb[3]));
+}
+
+static int is_the(const Felt *in, int n)
+{
+    int i, same = 1;
+    for (i = 0; i < n; ++i) same &= equal(in+i,the+i);
+    return same;
+}
+
+static void choose(void)
+{
+    int i, j;
+    chosen = 1;
+    for (i = 0; i < 5; ++i) {
+        the[i] = nondet_felt();
+        ok[i] = nondet_yes();
+        for (j = 0; j < i; ++j) __CPROVER_assume(!equal(the+i,the+j) || ok[i] == ok[j]);
+    }
+    answer = nondet_word();
+    half[0] = nondet_word();
+    half[1] = nondet_word();
+}
 
 static Felt felt_of(CvmWord n)
 {
@@ -116,29 +160,44 @@ static Felt felt_of(CvmWord n)
 
 int felt_valid(const Felt *x)
 {
+    int i;
+    if (chosen) {
+        for (i = 0; i < 3; ++i) if (equal(x,the+i)) return ok[i];
+        return nondet_yes();
+    }
     return __CPROVER_uninterpreted_valid(x->limb[0],x->limb[1],x->limb[2],x->limb[3]);
 }
 
 static CvmWord part(const Felt *x, int side)
 {
+    if (chosen) return equal(x,the+side) ? half[side] : nondet_word();
     return __CPROVER_uninterpreted_part(x->limb[0],x->limb[1],x->limb[2],x->limb[3],side);
 }
 
 void cvm_pedersen_part(CvmPoint *p, const Felt *x, int side, const CvmPedersenTable *table)
 {
+    CvmPoint all;
     (void)table;
-    p->x = felt_of(part(x,side));
-    p->y = p->z = felt_of(0);
+    all.x = felt_of(part(x,side));
+    all.y = all.z = felt_of(0);
+    *p = all;
+}
+
+static CvmWord join(CvmWord a, CvmWord b)
+{
+    if (chosen) return a == half[0] && b == half[1] ? answer : nondet_word();
+    return __CPROVER_uninterpreted_join(a,b);
 }
 
 void cvm_pedersen_combine(Felt *out, const CvmPoint *a, const CvmPoint *b)
 {
-    *out = felt_of(__CPROVER_uninterpreted_join(a->x.limb[0],b->x.limb[0]));
+    CvmPoint left = *a, right = *b;     /* whole, see NUMBERS */
+    *out = felt_of(join(left.x.limb[0],right.x.limb[0]));
 }
 
 static Felt pair_hash(const Felt in[2])
 {
-    return felt_of(__CPROVER_uninterpreted_join(part(in,0),part(in+1,1)));
+    return felt_of(join(part(in,0),part(in+1,1)));
 }
 
 int cvm_pedersen_memo(Felt *out, const Felt in[2], const CvmPedersenTable *table,
@@ -146,26 +205,33 @@ int cvm_pedersen_memo(Felt *out, const Felt in[2], const CvmPedersenTable *table
 {
     (void)table;
     (void)prefix;
+    ++computed;
     if (!felt_valid(in) || !felt_valid(in+1)) return 0;
     *out = pair_hash(in);
     return 1;
 }
 
-/* Output i of a builtin with n inputs, a chain over all of them. */
+/* Output i of a builtin with n inputs: a chain over all of them, and the number of the
+ * output beside it. */
 static Felt output(int kind, int i, const Felt *in, int n)
 {
+    Felt x;
     CvmWord k;
     int j;
     k = 0;
-    for (j = 0; j < n; ++j)
-        k = __CPROVER_uninterpreted_mix(kind,i,k,in[j].limb[0],in[j].limb[1],in[j].limb[2],
+    if (chosen) k = is_the(in,n) ? answer : nondet_word();
+    else for (j = 0; j < n; ++j)
+        k = __CPROVER_uninterpreted_mix(kind,k,in[j].limb[0],in[j].limb[1],in[j].limb[2],
                                         in[j].limb[3]);
-    return felt_of(k);
+    x = felt_of(k);
+    x.limb[1] = (CvmWord)i;
+    return x;
 }
 
 int cvm_poseidon(Felt out[3], const Felt in[3])
 {
     int i;
+    ++computed;
 #ifdef REFUSE                   /* rows() has inputs outside the field too, but no such rule */
     if (!felt_valid(in) || !felt_valid(in+1) || !felt_valid(in+2)) return 0;
 #endif
@@ -178,14 +244,9 @@ int cvm_ec_op_fast(Felt out[2], const Felt in[5], const CvmCurveTable *table, Cv
     int i;
     (void)table;
     (void)bases;
+    ++computed;
     for (i = 0; i < 2; ++i) out[i] = output(CVM_EC_OP,i,in,5);
     return 1;
-}
-
-static int equal(const Felt *a, const Felt *b)
-{
-    return !((a->limb[0] ^ b->limb[0]) | (a->limb[1] ^ b->limb[1]) |
-             (a->limb[2] ^ b->limb[2]) | (a->limb[3] ^ b->limb[3]));
 }
 
 /* Two or three calls with any inputs, one cache with one or two places, with and without the
@@ -283,4 +344,333 @@ void rows(void)
             assert(kinds[s] == CVM_PEDERSEN && !(felt_valid(in) && felt_valid(in+1)));
         } else assert(got.kind == CVM_FELT && equal(&got.as.f,&want));
     }
+}
+
+/* ---- Any number of calls ------------------------------------------------
+ *
+ * The proofs above start from an empty cache and end after a few calls. These start
+ * from any cache that keeps the rule below, make one call, and show that the rule still
+ * holds. The rule holds in an empty cache, whose tags are zero. So it holds after any
+ * number of calls and clears, in a cache with this many places. One call is also a much
+ * smaller question for the solver than three.
+ *
+ * The rule: no tag is ahead of the generation, and what lies under a tag of this
+ * generation is the result of the whole input beside it. It is asked for one input,
+ * which may be any, see `the`. */
+#ifndef PARTS
+#define PARTS 1                 /* places for each side, a power of two */
+#endif
+#ifndef PROBES
+#define PROBES 1                /* how many places are looked at */
+#endif
+#ifndef SLOT                    /* where the search begins, and how many places are taken there */
+#define SLOT 0
+#define TAKEN 0
+#endif
+#ifndef SIDE
+#define SIDE 0
+#endif
+#ifdef HINT_COVER
+#define COVER(b) __CPROVER_cover(b)
+#else
+#define COVER(b) ((void)0)
+#endif
+extern size_t nondet_size(void);
+
+static CvmCache kept;
+static Entry kept_entries[PLACES];
+static Permutation kept_permutations[PLACES];
+static CvmWord kept_tags[PLACES], kept_part_tags[2*PARTS];
+static Part kept_parts[2*PARTS];
+
+/* The generation of these proofs. The code only asks whether a tag is equal to it. With a
+ * number the solver knows which place is free. For the arithmetic see `emptied`. */
+enum { CURRENT = 7 };
+extern CvmCache nondet_cache(void);
+extern Entry nondet_entry(void);
+
+static CvmCache *any_cache(void)
+{
+    size_t i;
+    kept = nondet_cache();
+    for (i = 0; i < PLACES; ++i) {
+        kept_entries[i] = nondet_entry();
+        kept_permutations[i] = nondet_permutation();
+        kept_tags[i] = nondet_word();
+    }
+    for (i = 0; i < 2*PARTS; ++i) {
+        kept_parts[i] = nondet_part();
+        kept_part_tags[i] = nondet_word();
+    }
+    kept.entries = kept_entries;
+    kept.permutations = kept_permutations;
+    kept.perm_tags = kept_tags;
+    kept.parts = kept_parts;
+    kept.part_tags = kept_part_tags;
+    kept.mask = kept.perm_mask = PLACES-1;
+    kept.part_mask = PARTS-1;
+    kept.generation = CURRENT;
+    choose();
+    computed = 0;
+    return &kept;
+}
+
+/* Outputs 0 to n-1 of the chosen input. */
+static int are_answers(const Felt *out, int n)
+{
+    Felt x = felt_of(answer);
+    int i, same = 1;
+    for (i = 0; i < n; ++i) {
+        x.limb[1] = (CvmWord)i;
+        same &= equal(out+i,&x);
+    }
+    return same;
+}
+
+/* Each rule reads its entry whole and from the array itself, see NUMBERS. */
+static int permutation_kept(size_t i)
+{
+    Permutation p = kept_permutations[i];
+    CvmWord tag = kept_tags[i];
+    if (tag != kept.generation) return tag < kept.generation;
+    return !is_the(p.input,3) || (ok[0] && ok[1] && ok[2] && are_answers(p.output,3));
+}
+
+/* One call, for each place that the cursor can point to on its own. Were the place unknown,
+ * the solver would divide by the size of an entry at every access, and need more than 5 GB. */
+void kept_states(void)
+{
+    CvmCache *cache = any_cache();
+    Felt in[3], out[3];
+    size_t i;
+    int j, same, valid = ok[0] && ok[1] && ok[2], found;
+    place = 1+SLOT;                     /* the first of its set */
+    cache->perm_next[SLOT/PERM_WAYS] = TAKEN;
+    for (i = 0; i < PLACES; ++i) __CPROVER_assume(permutation_kept(i));
+    for (j = 0; j < 3; ++j) in[j] = nondet_felt();
+    same = is_the(in,3);
+    found = cvm_cached_poseidon(cache,out,in);
+    assert(!same || !found == !valid);
+    assert(!same || !found || are_answers(out,3));
+    for (i = 0; i < PLACES; ++i) assert(permutation_kept(i));
+    COVER(same && valid && !computed);
+    COVER(!same && found && computed && is_the(kept_permutations[PLACES-1].input,3));
+    COVER(same && !valid);
+}
+
+static int pair_kept(size_t i)
+{
+    Entry e = kept_entries[i];
+    if (e.generation != kept.generation) return e.generation < kept.generation;
+    return !is_the(e.pair,2) || (ok[0] && ok[1] && are_answers(&e.output,1));
+}
+
+static int part_kept(size_t i)
+{
+    Part p = kept_parts[i];
+    CvmWord tag = kept_part_tags[i];
+    Felt x = felt_of(half[i >= PARTS]);
+    if (tag != kept.generation) return tag < kept.generation;
+    return !equal(&p.key,the+(i >= PARTS)) || equal(&p.point.x,&x);
+}
+
+/* A search begins at slot. The first `taken` places are current, the next one is free, and
+ * the others are unknown. With these known the solver knows where a new entry goes. */
+static void kept_pair(size_t slot, size_t taken, int halves)
+{
+    static CvmWord something;
+    static PairMemo memo;
+    static Cvm v;
+    CvmCache *cache = any_cache();
+    Felt in[2], out;
+    size_t i;
+    int same, valid = ok[0] && ok[1], found;
+    place = 1+slot;
+    for (i = 0; i <= taken && i < PROBES; ++i)
+        kept_entries[(slot+i) & (PLACES-1)].generation = CURRENT-(i == taken);
+    if (halves) kept_part_tags[0] = kept_part_tags[PARTS] = nondet_bool() ? CURRENT : CURRENT-1;
+    for (i = 0; i < PLACES; ++i) __CPROVER_assume(pair_kept(i));
+    for (i = 0; i < 2*PARTS; ++i) __CPROVER_assume(part_kept(i));
+    cache->hits = cache->part_hits[0] = cache->part_hits[1] = 0;
+    v.pairs = &memo;
+    v.table = halves ? (const CvmPedersenTable *)(const void *)&something : NULL;
+    cvm_use_cache(&v,cache);
+    in[0] = nondet_felt();
+    in[1] = nondet_felt();
+    same = is_the(in,2);
+    found = cvm_hash_pair(&v,&out,in);
+    assert(!same || !found == !valid);
+    assert(!same || !found || are_answers(&out,1));
+    for (i = 0; i < PLACES; ++i) assert(pair_kept(i));
+    for (i = 0; i < 2*PARTS; ++i) assert(part_kept(i));
+    COVER(same && valid && cache->hits);
+    COVER(same && valid && !cache->hits);
+    COVER(same && !valid);
+}
+
+/* The hash of a whole pair, and the two halves in a cache with one place for each. */
+void kept_pairs(void)
+{
+    kept_pair(SLOT,TAKEN,0);
+}
+
+void kept_joined(void)
+{
+    kept_pair(0,TAKEN,1);
+}
+
+/* One half, on either side. */
+void kept_halves(void)
+{
+    enum { side = SIDE, slot = SLOT, taken = TAKEN };
+    CvmCache *cache = any_cache();
+    const CvmPoint *p;
+    CvmPoint got;
+    Felt x, want;
+    size_t i;
+    place = 1+slot;
+    for (i = 0; i <= taken && i < PROBES; ++i)
+        kept_part_tags[(size_t)side*PARTS+((slot+i) & (PARTS-1))] = CURRENT-(i == taken);
+    for (i = 0; i < 2*PARTS; ++i) __CPROVER_assume(part_kept(i));
+    cache->part_hits[0] = cache->part_hits[1] = 0;
+    x = nondet_felt();
+    p = lookup_part(cache,&x,side,NULL);
+    got = *p;
+    want = felt_of(half[side]);
+    assert(!equal(&x,the+side) || equal(&got.x,&want));
+    for (i = 0; i < 2*PARTS; ++i) assert(part_kept(i));
+    COVER(cache->part_hits[side] && equal(&x,the+side));
+    COVER(!cache->part_hits[side] && equal(&x,the+side));
+}
+
+/* A root, or that there is none. The function may leave anything behind when it refuses. */
+int cvm_field_sqrt_fast(Felt *out, const Felt *in, const CvmCurveTable *table)
+{
+    (void)table;
+    ++computed;
+    *out = nondet_felt();
+    if (!is_the(in,1)) return nondet_yes();
+    if (ok[0]) *out = felt_of(answer);
+    return ok[0];
+}
+
+static int root_kept(size_t i)
+{
+    HintRoot e = kept.roots[i];
+    if (e.generation != kept.generation) return e.generation < kept.generation;
+    return !is_the(&e.input,1) || (ok[0] && are_answers(&e.output,1));
+}
+
+void kept_roots(void)
+{
+    enum { slot = SLOT, ROOTS = sizeof kept.roots/sizeof *kept.roots };
+    static CvmWord something;
+    CvmCache *cache = any_cache();
+    Felt in, out;
+    size_t i;
+    int found, same;
+    place = 1+slot;
+    for (i = 0; i < ROOTS; ++i) __CPROVER_assume(root_kept(i));
+    in = nondet_felt();
+    same = is_the(&in,1);
+    found = cvm_cached_field_sqrt(nondet_bool() ? cache : NULL,&out,&in,
+                                  (const CvmCurveTable *)(const void *)&something);
+    assert(!same || !found == !ok[0]);
+    assert(!same || !found || are_answers(&out,1));
+    for (i = 0; i < ROOTS; ++i) assert(root_kept(i));
+    COVER(same && found && !computed);
+    COVER(same && found && computed);
+    COVER(same && !found);
+}
+
+/* After a clear nothing is current, in no table, also when the generation wraps. */
+void emptied(void)
+{
+    CvmCache *cache = any_cache();
+    size_t r, e, p, s;
+    CvmWord before = nondet_word();
+    __CPROVER_assume(before);
+    cache->generation = before;
+    r = nondet_size();
+    e = nondet_size();
+    p = nondet_size();
+    s = nondet_size();
+    __CPROVER_assume(r < sizeof kept.roots/sizeof *kept.roots && e < PLACES && p < PLACES && s < 2*PARTS);
+    __CPROVER_assume(kept.roots[r].generation <= before && kept_entries[e].generation <= before &&
+                     kept_tags[p] <= before && kept_part_tags[s] <= before);
+    cvm_cache_clear(cache);
+    assert(cache->generation);
+    assert(kept.roots[r].generation < cache->generation);
+    assert(kept_entries[e].generation < cache->generation);
+    assert(kept_tags[p] < cache->generation);
+    assert(kept_part_tags[s] < cache->generation);
+    assert(!cache->hits && !cache->misses && !cache->part_hits[0] && !cache->part_hits[1]);
+    COVER(before == ~0UL);
+    COVER(before != ~0UL);
+}
+
+/* The small tables of one VM, which hold what was computed in this run. */
+extern ResultMemo nondet_results(void);
+extern PairMemo nondet_pairs(void);
+static ResultMemo results_kept;
+static PairMemo pairs_kept;
+
+static int result_kept(size_t i)
+{
+    InstanceResult r = results_kept.slots[i];
+    return results_kept.kind[i] != FIRST || !is_the(r.input,FIRST == CVM_POSEIDON ? 3 : 5) ||
+        are_answers(r.output,FIRST == CVM_POSEIDON ? 3 : 2);
+}
+
+static int memo_kept(size_t i)
+{
+    PairResult p = pairs_kept.slots[i];
+    return !(pairs_kept.valid >> i & 1) || !is_the(p.input,2) ||
+        (ok[0] && ok[1] && are_answers(&p.output,1));
+}
+
+/* Row 0 or 1 of one builtin, after any run of any builtins. */
+#ifndef ROW
+#define ROW 0
+#endif
+void kept_rows(void)
+{
+    static CvmValue cells[2*7];
+    static Segment segments[1];
+    static Cvm v;
+    CvmValue got;
+    CvmAddr at;
+    Felt in[5], want;
+    size_t k;
+    int same, row = ROW, i, width = (int)layouts[FIRST].width, inputs = (int)layouts[FIRST].inputs;
+    choose();
+    results_kept = nondet_results();
+    pairs_kept = nondet_pairs();
+    /* The rule for this builtin is all that the proof needs. */
+    if (FIRST == CVM_PEDERSEN) for (k = 0; k < 2; ++k) __CPROVER_assume(memo_kept(k));
+    else for (k = 0; k < CVM_RESULTS; ++k) __CPROVER_assume(result_kept(k));
+    computed = 0;
+    v.results = &results_kept;
+    v.pairs = &pairs_kept;
+    v.segments = segments;
+    v.count = 1;
+    segments[0].data = cells;
+    segments[0].cap = segments[0].used = 2*7;
+    segments[0].builtin = FIRST;
+    for (i = 0; i < 2*7; ++i) {
+        cells[i].kind = CVM_FELT;
+        cells[i].as.f = nondet_felt();
+    }
+    for (i = 0; i < inputs; ++i) in[i] = cells[row*width+i].as.f;
+    same = is_the(in,inputs);
+    want = felt_of(answer);
+    want.limb[1] = (CvmWord)(width-1-inputs);
+    at.seg = 0;
+    at.off = (CvmWord)(row*width+width-1);
+    if (cvm_deduce(&v,at,&got)) assert(FIRST == CVM_PEDERSEN && (!same || !ok[0] || !ok[1]));
+    else assert(got.kind == CVM_FELT && (!same || equal(&got.as.f,&want)));
+    for (k = 0; k < (FIRST == CVM_PEDERSEN ? 2 : CVM_RESULTS); ++k)
+        assert(FIRST == CVM_PEDERSEN ? memo_kept(k) : result_kept(k));
+    COVER(same && !computed);
+    COVER(same && computed);
 }

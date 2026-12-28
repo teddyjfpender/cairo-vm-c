@@ -235,3 +235,173 @@ void check_old_hints(void)
     /* Reading an unknown key does not make it known. */
     assert(d.used == (size_t)present + (!reject && !known));
 }
+
+/* ---- The remembered nodes ------------------------------------------------
+ *
+ * lookup keeps 32 nodes that it found, each with the dictionary it found it in. These
+ * checks start from any table that keeps one rule, whatever filled it: a remembered node
+ * is in the tree of its dictionary now. They show the answer of one operation, and that
+ * the rule holds after it. It holds in the empty table of a new scope, so it holds after
+ * any number of reads, writes and resets, of trees with this many keys. */
+#ifdef HINT_COVER
+#define COVER(b) __CPROVER_cover(b)
+#else
+#define COVER(b) ((void)0)
+#endif
+extern size_t nondet_size(void);
+enum { SLOTS = 32, NODES = 4 };
+/* Dictionary 3 has the first of these nodes, dictionary 2 the other two. The code reaches
+ * a node by its pointer only, so they need not lie in the array of the scope, which gives
+ * the new ones. Three objects are much less work for the solver than one array. */
+static Node alone, top, below;
+static Node *const held[3] = {&alone, &top, &below};
+static Node fresh[NODES];
+static Tracker trackers[4];
+static CvmDictScope scope;
+static Cvm machine;
+static size_t in_two;                   /* keys of dictionary 2, at most two */
+
+static int in_tree(const Tracker *t, const Node *x)
+{
+    const Node *r = t->root;
+    return r && (r == x || r->left == x || r->right == x);
+}
+
+static int slot_kept(size_t i)
+{
+    const Tracker *t = scope.recent[i].owner;
+    const Node *n = scope.recent[i].node;
+    if (!t) return 1;
+    return (t == trackers+2 || t == trackers+3) && n && in_tree(t,n);
+}
+
+/* What a dictionary says of a key, read off the nodes one after the other. */
+static const Node *truth(const Tracker *t, const Felt *key)
+{
+    if (t == trackers+3) return equal_key(alone.key,*key) ? &alone : NULL;
+    if (in_two > 0 && equal_key(top.key,*key)) return &top;
+    if (in_two > 1 && equal_key(below.key,*key)) return &below;
+    if (scope.used > 1+in_two && equal_key(fresh[1+in_two].key,*key)) return fresh+1+in_two;
+    return NULL;
+}
+
+static void any_scope(void)
+{
+    size_t i;
+    unsigned char which[SLOTS];
+    _Bool left = nondet_bool();
+    __CPROVER_havoc_object(which);
+    __CPROVER_havoc_object(fresh);      /* what an earlier dictionary left there */
+    in_two = nondet_size();
+    __CPROVER_assume(in_two <= 2);
+#ifdef KEYS                             /* one part of a proof: this tree */
+    in_two = KEYS;
+    left = LEFT;
+#endif
+    for (i = 0; i < 3; ++i) {
+        held[i]->key = any_key();
+        held[i]->value = number(nondet_word());
+        held[i]->left = held[i]->right = NULL;
+        held[i]->height = 1;
+    }
+    trackers[2].ordinal = 1;
+    trackers[3].ordinal = 2;
+    trackers[3].root = &alone;
+    if (in_two) trackers[2].root = &top;
+    if (in_two == 2) {
+        top.height = 2;
+        if (left) top.left = &below;
+        else top.right = &below;
+        __CPROVER_assume(compare(&below.key,&top.key) == (left ? -1 : 1));
+    }
+    scope.trackers = trackers;
+    scope.nodes = fresh;
+    scope.key_cap = NODES;
+    scope.used = 1+in_two;
+    scope.count = 2;
+    machine.dict = &scope;
+    machine.count = 4;
+    for (i = 0; i < SLOTS; ++i) {
+        if (which[i] == 1) {
+            scope.recent[i].owner = trackers+3;
+            scope.recent[i].node = &alone;
+        } else if (which[i] == 2 && in_two) {
+            scope.recent[i].owner = trackers+2;
+            scope.recent[i].node = &top;
+        } else if (which[i] == 3 && in_two == 2) {
+            scope.recent[i].owner = trackers+2;
+            scope.recent[i].node = &below;
+        }
+    }
+}
+
+void check_remembered(void)
+{
+    Felt key = any_key();
+    Tracker *t = trackers+(nondet_bool() ? 2 : 3);
+    const Node *want, *old;
+    size_t i = nondet_size(), slot = key.limb[0] & (SLOTS-1);
+    __CPROVER_assume(i < SLOTS);
+    any_scope();
+    assert(slot_kept(i));               /* the table above covers the rule */
+    want = truth(t,&key);
+    old = scope.recent[slot].owner == t ? scope.recent[slot].node : NULL;
+    assert(lookup(&scope,t,&key) == want);
+    assert(slot_kept(i));
+    COVER(want && old == want);
+    COVER(want && old && old != want);
+    COVER(want && !old && scope.recent[slot].node == want);
+    COVER(!want && old);
+    COVER(want == &alone && truth(trackers+2,&key));
+    (void)old;
+}
+
+#ifndef LOOK
+#define LOOK (nondet_bool() ? 2 : 3)
+#endif
+/* One write into dictionary 2, which may turn its tree, or find no room. */
+void check_remembered_write(void)
+{
+    Felt key = any_key(), other = any_key();
+    CvmValue value = number(nondet_word());
+    Tracker *t = trackers+LOOK;         /* the dictionary that is read afterwards */
+    const Node *was, *had;
+    CvmWord before = 0;
+    size_t i = nondet_size();
+    CvmError rc;
+    __CPROVER_assume(i < SLOTS);
+    any_scope();
+    if (nondet_bool()) scope.key_cap = scope.used;
+    was = truth(trackers+2,&key);
+    had = truth(t,&other);
+    if (had) before = had->value.as.f.limb[0];
+    rc = set(&machine,trackers+2,&key,&value,NULL);
+    assert(rc == (was || scope.key_cap == NODES || scope.used > 1+in_two ? CVM_OK : CVM_LIMIT));
+    assert(slot_kept(i));
+    had = lookup(&scope,t,&other);
+    if (!rc && t == trackers+2 && equal_key(other,key))
+        assert(had && had->value.as.f.limb[0] == value.as.f.limb[0]);
+    else assert(!had == !truth(t,&other) && (!had || had->value.as.f.limb[0] == before));
+    assert(slot_kept(i));
+    COVER(!rc && !was && in_two == 2 && trackers[2].root == &below);
+    COVER(!rc && !was && in_two == 2 && trackers[2].root == fresh+3);
+    COVER(rc);
+}
+
+/* A reset, and a new dictionary in the same segment that reuses the nodes. */
+void check_remembered_reset(void)
+{
+    Felt key = any_key(), other = any_key();
+    CvmValue value = number(nondet_word());
+    const Node *n;
+    size_t i = nondet_size();
+    __CPROVER_assume(i < SLOTS);
+    any_scope();
+    cvm_dict_clear(&machine);
+    assert(!scope.recent[i].owner && !scope.used && !scope.count && !scope.length);
+    assert(!lookup(&scope,trackers+2,&key) && !lookup(&scope,trackers+3,&key));
+    assert(!set(&machine,trackers+2,&key,&value,NULL));
+    n = lookup(&scope,trackers+2,&other);
+    assert(equal_key(other,key) ? n == fresh && n->value.as.f.limb[0] == value.as.f.limb[0] : !n);
+    assert(!lookup(&scope,trackers+3,&other));
+}

@@ -5,9 +5,11 @@
 #include "poseidon.h"
 
 /* Spreads the bits of a number that selects a slot. Any function would do, since
- * the whole input is compared: formal/source/cache.c puts an unknown one here. */
+ * the whole input is compared: formal/source/cache.c puts an unknown one here, and
+ * another one for the slot of a root. */
 #ifndef CVM_SPREAD
 #define CVM_SPREAD(k) ((k) * 0x9e3779b97f4a7c15UL)
+#define CVM_ROOT_SLOT(k) ((k) & 63)
 #endif
 
 /* Small result cache with eight adjacent probes. The index is only a prediction.
@@ -105,7 +107,7 @@ int cvm_cached_field_sqrt(CvmCache *cache, Felt *out, const Felt *in,
     CvmWord k;
     if (!cache || !table) return cvm_field_sqrt_fast(out,in,table);
     k = in->limb[0] ^ in->limb[1] ^ in->limb[2] ^ in->limb[3];
-    entry = cache->roots + (k & 63);
+    entry = cache->roots + CVM_ROOT_SLOT(k);
     if (entry->generation == cache->generation && !memcmp(&entry->input,in,sizeof *in)) {
         *out = entry->output;
         return 1;
