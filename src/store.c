@@ -241,13 +241,28 @@ static const CvmValue *existing(const Cvm *v, const Segment *s, CvmAddr a,
     return scratch;
 }
 
-CvmValue cvm_read(const Cvm *v, CvmAddr a)
+CVM_APART
+static CvmValue read_other(const Cvm *v, CvmAddr a)
 {
     const Segment *s;
     CvmValue scratch;
     if ((size_t)a.seg < v->count) return *existing(v,v->segments+a.seg,a,&scratch);
     s = cvm_temp_segment(v,a.seg);
     return s ? *existing(v,s,a,&scratch) : empty;
+}
+
+/* A committed cell in a regular mutable segment needs no decoding.
+ * Handle gaps here too. Compact, code and temporary reads share the
+ * full resolver with the checked write path. */
+CvmValue cvm_read(const Cvm *v, CvmAddr a)
+{
+    const Segment *s;
+    if (a.seg > 0 && (size_t)a.seg < v->count) {
+        s = v->segments+a.seg;
+        if (a.off >= s->used) return empty;
+        if (s->data) return s->data[a.off];
+    }
+    return read_other(v,a);
 }
 
 static int same_felt(const CvmValue *x, const CvmValue *y)
