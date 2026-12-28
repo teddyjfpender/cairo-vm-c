@@ -1,7 +1,7 @@
 # What the reference answers to tests/edges/cases.py. Made by `make record-edges`.
 # cairo-vm 4.0.0 48f446081a0d89517067597db438c04d1a97b58c77f26d665dca55f63e3635df
 # cairo-lang-casm 2.19.6 6a1076d396740683f58731fa52a6e64bf2cfaa0499bc4501928ff1ea6f9047eb
-# questions 1aabf1a161e33dedce88ac06c8838300ad5ab0ecc7ed900e55cf42b51ceb766c
+# questions b35c8141f1908139550bec8a0e017c74223546a132183ea897e29e69ab6c7abd
 [memory TEMPORARY]
 ok 1:7=0 1:8=3:0 1:9=3:2 3:0=7 3:1=8 3:2=3:1 3:4=9
 ok 1:7=0 1:8=3:5 1:9=3:7 3:5=7 3:6=8 3:7=3:6 3:9=9
@@ -9970,75 +9970,205 @@ ok 1:60=5 2:0=5 stops 1
 [builtin BITWISE]
 ok 1:60=8 1:61=6 1:62=14 2:0=12 2:1=10 2:2=8 2:3=6 2:4=14 stops 5
 ok 1:60=0 1:61=10 1:62=10 2:0=0 2:1=10 2:2=0 2:3=10 2:4=10 stops 5
+ok 2:0=0 2:1=10 stops 5
 ok 1:60=0 1:61=11 1:62=11 2:0=1 2:1=10 2:2=0 2:3=11 2:4=11 stops 5
+ok 2:0=1 2:1=10 stops 5
 ok 1:60=2 1:61=8 1:62=10 2:0=2 2:1=10 2:2=2 2:3=8 2:4=10 stops 5
+ok 2:0=2 2:1=10 stops 5
 ok 1:60=2 1:61=9 1:62=11 2:0=3 2:1=10 2:2=2 2:3=9 2:4=11 stops 5
+ok 2:0=3 2:1=10 stops 5
 ok 1:60=10 1:61=2^63-11 1:62=2^63-1 2:0=2^63-1 2:1=10 2:2=10 2:3=2^63-11 2:4=2^63-1 stops 5
+ok 2:0=2^63-1 2:1=10 stops 5
 ok 1:60=0 1:61=2^63+10 1:62=2^63+10 2:0=2^63 2:1=10 2:2=0 2:3=2^63+10 2:4=2^63+10 stops 5
+ok 2:0=2^63 2:1=10 stops 5
 ok 1:60=0 1:61=2^63+11 1:62=2^63+11 2:0=2^63+1 2:1=10 2:2=0 2:3=2^63+11 2:4=2^63+11 stops 5
+ok 2:0=2^63+1 2:1=10 stops 5
 ok 1:60=10 1:61=2^64-11 1:62=2^64-1 2:0=2^64-1 2:1=10 2:2=10 2:3=2^64-11 2:4=2^64-1 stops 5
+ok 2:0=2^64-1 2:1=10 stops 5
 ok 1:60=0 1:61=2^64+10 1:62=2^64+10 2:0=2^64 2:1=10 2:2=0 2:3=2^64+10 2:4=2^64+10 stops 5
+ok 2:0=2^64 2:1=10 stops 5
 ok 1:60=0 1:61=2^64+11 1:62=2^64+11 2:0=2^64+1 2:1=10 2:2=0 2:3=2^64+11 2:4=2^64+11 stops 5
+ok 2:0=2^64+1 2:1=10 stops 5
 ok 1:60=10 1:61=2^96-11 1:62=2^96-1 2:0=2^96-1 2:1=10 2:2=10 2:3=2^96-11 2:4=2^96-1 stops 5
+ok 2:0=2^96-1 2:1=10 stops 5
 ok 1:60=0 1:61=2^96+10 1:62=2^96+10 2:0=2^96 2:1=10 2:2=0 2:3=2^96+10 2:4=2^96+10 stops 5
+ok 2:0=2^96 2:1=10 stops 5
 ok 1:60=0 1:61=2^96+11 1:62=2^96+11 2:0=2^96+1 2:1=10 2:2=0 2:3=2^96+11 2:4=2^96+11 stops 5
+ok 2:0=2^96+1 2:1=10 stops 5
 ok 1:60=10 1:61=2^127-11 1:62=2^127-1 2:0=2^127-1 2:1=10 2:2=10 2:3=2^127-11 2:4=2^127-1 stops 5
+ok 2:0=2^127-1 2:1=10 stops 5
 ok 1:60=0 1:61=2^127+10 1:62=2^127+10 2:0=2^127 2:1=10 2:2=0 2:3=2^127+10 2:4=2^127+10 stops 5
+ok 2:0=2^127 2:1=10 stops 5
 ok 1:60=0 1:61=2^127+11 1:62=2^127+11 2:0=2^127+1 2:1=10 2:2=0 2:3=2^127+11 2:4=2^127+11 stops 5
+ok 2:0=2^127+1 2:1=10 stops 5
 ok 1:60=10 1:61=2^128-11 1:62=2^128-1 2:0=2^128-1 2:1=10 2:2=10 2:3=2^128-11 2:4=2^128-1 stops 5
+ok 2:0=2^128-1 2:1=10 stops 5
 ok 1:60=0 1:61=2^128+10 1:62=2^128+10 2:0=2^128 2:1=10 2:2=0 2:3=2^128+10 2:4=2^128+10 stops 5
+ok 2:0=2^128 2:1=10 stops 5
 ok 1:60=0 1:61=2^128+11 1:62=2^128+11 2:0=2^128+1 2:1=10 2:2=0 2:3=2^128+11 2:4=2^128+11 stops 5
+ok 2:0=2^128+1 2:1=10 stops 5
 ok 1:60=10 1:61=2^192-11 1:62=2^192-1 2:0=2^192-1 2:1=10 2:2=10 2:3=2^192-11 2:4=2^192-1 stops 5
+ok 2:0=2^192-1 2:1=10 stops 5
 ok 1:60=0 1:61=2^192+10 1:62=2^192+10 2:0=2^192 2:1=10 2:2=0 2:3=2^192+10 2:4=2^192+10 stops 5
+ok 2:0=2^192 2:1=10 stops 5
 ok 1:60=0 1:61=2^192+11 1:62=2^192+11 2:0=2^192+1 2:1=10 2:2=0 2:3=2^192+11 2:4=2^192+11 stops 5
+ok 2:0=2^192+1 2:1=10 stops 5
 ok sha256 209c3285bb2c9a59
+ok 2:0=0x2aaaaaaaaaaaab0555555555555555555555555555555555555555555555555 2:1=10 stops 5
 ok sha256 4fd09af875177e06
+ok 2:0=0x2aaaaaaaaaaaab0555555555555555555555555555555555555555555555556 2:1=10 stops 5
 ok 1:60=10 1:61=2^250-11 1:62=2^250-1 2:0=2^250-1 2:1=10 2:2=10 2:3=2^250-11 2:4=2^250-1 stops 5
+ok 2:0=2^250-1 2:1=10 stops 5
 ok 1:60=0 1:61=2^250+10 1:62=2^250+10 2:0=2^250 2:1=10 2:2=0 2:3=2^250+10 2:4=2^250+10 stops 5
+ok 2:0=2^250 2:1=10 stops 5
 ok 1:60=0 1:61=2^250+11 1:62=2^250+11 2:0=2^250+1 2:1=10 2:2=0 2:3=2^250+11 2:4=2^250+11 stops 5
+ok 2:0=2^250+1 2:1=10 stops 5
 ok 1:60=10 1:61=p/2-11 1:62=p/2-1 2:0=p/2-1 2:1=10 2:2=10 2:3=p/2-11 2:4=p/2-1 stops 5
+ok 2:0=p/2-1 2:1=10 stops 5
 ok 1:60=0 1:61=p/2+10 1:62=p/2+10 2:0=p/2 2:1=10 2:2=0 2:3=p/2+10 2:4=p/2+10 stops 5
+ok 2:0=p/2 2:1=10 stops 5
 ok 1:60=0 1:61=p/2+11 1:62=p/2+11 2:0=p/2+1 2:1=10 2:2=0 2:3=p/2+11 2:4=p/2+11 stops 5
+ok 2:0=p/2+1 2:1=10 stops 5
 ok 1:60=2 1:61=p/2+8 1:62=p/2+10 2:0=p/2+2 2:1=10 2:2=2 2:3=p/2+8 2:4=p/2+10 stops 5
+ok 2:0=p/2+2 2:1=10 stops 5
 ok sha256 c280ce87f1f6751f
+ok 2:0=0x555555555555560aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa 2:1=10 stops 5
 ok 1:60=10 1:61=2^251-11 1:62=2^251-1 2:0=2^251-1 2:1=10 2:2=10 2:3=2^251-11 2:4=2^251-1 stops 5
-step 2 fails *16
+ok 2:0=2^251-1 2:1=10 stops 5
+step 2 fails
+ok 2:0=2^251 2:1=10 check fails
+step 2 fails
+ok 2:0=2^251+1 2:1=10 check fails
+step 2 fails
+ok 2:0=p-2^128-1 2:1=10 check fails
+step 2 fails
+ok 2:0=p-2^128 2:1=10 check fails
+step 2 fails
+ok 2:0=p-2^128+1 2:1=10 check fails
+step 2 fails
+ok 2:0=p-2^127-1 2:1=10 check fails
+step 2 fails
+ok 2:0=p-2^127 2:1=10 check fails
+step 2 fails
+ok 2:0=p-2^127+1 2:1=10 check fails
+step 2 fails
+ok 2:0=p-2^64-1 2:1=10 check fails
+step 2 fails
+ok 2:0=p-2^64 2:1=10 check fails
+step 2 fails
+ok 2:0=p-2^64+1 2:1=10 check fails
+step 2 fails
+ok 2:0=p-3 2:1=10 check fails
+step 2 fails
+ok 2:0=p-2 2:1=10 check fails
+step 2 fails
+ok 2:0=p-1 2:1=10 check fails
+step 2 fails
+ok 2:0=3:5 2:1=10 stops 5
+step 2 fails
+ok 2:0=1:3 2:1=10 stops 5
 step 1 fails
+ok 2:1=10 check fails
 ok 1:60=0 1:61=12 1:62=12 2:0=12 2:1=0 2:2=0 2:3=12 2:4=12 stops 5
+ok 2:0=12 2:1=0 stops 5
 ok 1:60=0 1:61=13 1:62=13 2:0=12 2:1=1 2:2=0 2:3=13 2:4=13 stops 5
+ok 2:0=12 2:1=1 stops 5
 ok 1:60=0 1:61=14 1:62=14 2:0=12 2:1=2 2:2=0 2:3=14 2:4=14 stops 5
+ok 2:0=12 2:1=2 stops 5
 ok 1:60=0 1:61=15 1:62=15 2:0=12 2:1=3 2:2=0 2:3=15 2:4=15 stops 5
+ok 2:0=12 2:1=3 stops 5
 ok 1:60=12 1:61=2^63-13 1:62=2^63-1 2:0=12 2:1=2^63-1 2:2=12 2:3=2^63-13 2:4=2^63-1 stops 5
+ok 2:0=12 2:1=2^63-1 stops 5
 ok 1:60=0 1:61=2^63+12 1:62=2^63+12 2:0=12 2:1=2^63 2:2=0 2:3=2^63+12 2:4=2^63+12 stops 5
+ok 2:0=12 2:1=2^63 stops 5
 ok 1:60=0 1:61=2^63+13 1:62=2^63+13 2:0=12 2:1=2^63+1 2:2=0 2:3=2^63+13 2:4=2^63+13 stops 5
+ok 2:0=12 2:1=2^63+1 stops 5
 ok 1:60=12 1:61=2^64-13 1:62=2^64-1 2:0=12 2:1=2^64-1 2:2=12 2:3=2^64-13 2:4=2^64-1 stops 5
+ok 2:0=12 2:1=2^64-1 stops 5
 ok 1:60=0 1:61=2^64+12 1:62=2^64+12 2:0=12 2:1=2^64 2:2=0 2:3=2^64+12 2:4=2^64+12 stops 5
+ok 2:0=12 2:1=2^64 stops 5
 ok 1:60=0 1:61=2^64+13 1:62=2^64+13 2:0=12 2:1=2^64+1 2:2=0 2:3=2^64+13 2:4=2^64+13 stops 5
+ok 2:0=12 2:1=2^64+1 stops 5
 ok 1:60=12 1:61=2^96-13 1:62=2^96-1 2:0=12 2:1=2^96-1 2:2=12 2:3=2^96-13 2:4=2^96-1 stops 5
+ok 2:0=12 2:1=2^96-1 stops 5
 ok 1:60=0 1:61=2^96+12 1:62=2^96+12 2:0=12 2:1=2^96 2:2=0 2:3=2^96+12 2:4=2^96+12 stops 5
+ok 2:0=12 2:1=2^96 stops 5
 ok 1:60=0 1:61=2^96+13 1:62=2^96+13 2:0=12 2:1=2^96+1 2:2=0 2:3=2^96+13 2:4=2^96+13 stops 5
+ok 2:0=12 2:1=2^96+1 stops 5
 ok 1:60=12 1:61=2^127-13 1:62=2^127-1 2:0=12 2:1=2^127-1 2:2=12 2:3=2^127-13 2:4=2^127-1 stops 5
+ok 2:0=12 2:1=2^127-1 stops 5
 ok 1:60=0 1:61=2^127+12 1:62=2^127+12 2:0=12 2:1=2^127 2:2=0 2:3=2^127+12 2:4=2^127+12 stops 5
+ok 2:0=12 2:1=2^127 stops 5
 ok 1:60=0 1:61=2^127+13 1:62=2^127+13 2:0=12 2:1=2^127+1 2:2=0 2:3=2^127+13 2:4=2^127+13 stops 5
+ok 2:0=12 2:1=2^127+1 stops 5
 ok 1:60=12 1:61=2^128-13 1:62=2^128-1 2:0=12 2:1=2^128-1 2:2=12 2:3=2^128-13 2:4=2^128-1 stops 5
+ok 2:0=12 2:1=2^128-1 stops 5
 ok 1:60=0 1:61=2^128+12 1:62=2^128+12 2:0=12 2:1=2^128 2:2=0 2:3=2^128+12 2:4=2^128+12 stops 5
+ok 2:0=12 2:1=2^128 stops 5
 ok 1:60=0 1:61=2^128+13 1:62=2^128+13 2:0=12 2:1=2^128+1 2:2=0 2:3=2^128+13 2:4=2^128+13 stops 5
+ok 2:0=12 2:1=2^128+1 stops 5
 ok 1:60=12 1:61=2^192-13 1:62=2^192-1 2:0=12 2:1=2^192-1 2:2=12 2:3=2^192-13 2:4=2^192-1 stops 5
+ok 2:0=12 2:1=2^192-1 stops 5
 ok 1:60=0 1:61=2^192+12 1:62=2^192+12 2:0=12 2:1=2^192 2:2=0 2:3=2^192+12 2:4=2^192+12 stops 5
+ok 2:0=12 2:1=2^192 stops 5
 ok 1:60=0 1:61=2^192+13 1:62=2^192+13 2:0=12 2:1=2^192+1 2:2=0 2:3=2^192+13 2:4=2^192+13 stops 5
+ok 2:0=12 2:1=2^192+1 stops 5
 ok sha256 094bb7cedeb1d9d4
+ok 2:0=12 2:1=0x2aaaaaaaaaaaab0555555555555555555555555555555555555555555555555 stops 5
 ok sha256 9a4a8d40554d8456
+ok 2:0=12 2:1=0x2aaaaaaaaaaaab0555555555555555555555555555555555555555555555556 stops 5
 ok 1:60=12 1:61=2^250-13 1:62=2^250-1 2:0=12 2:1=2^250-1 2:2=12 2:3=2^250-13 2:4=2^250-1 stops 5
+ok 2:0=12 2:1=2^250-1 stops 5
 ok 1:60=0 1:61=2^250+12 1:62=2^250+12 2:0=12 2:1=2^250 2:2=0 2:3=2^250+12 2:4=2^250+12 stops 5
+ok 2:0=12 2:1=2^250 stops 5
 ok 1:60=0 1:61=2^250+13 1:62=2^250+13 2:0=12 2:1=2^250+1 2:2=0 2:3=2^250+13 2:4=2^250+13 stops 5
+ok 2:0=12 2:1=2^250+1 stops 5
 ok 1:60=12 1:61=p/2-13 1:62=p/2-1 2:0=12 2:1=p/2-1 2:2=12 2:3=p/2-13 2:4=p/2-1 stops 5
+ok 2:0=12 2:1=p/2-1 stops 5
 ok 1:60=0 1:61=p/2+12 1:62=p/2+12 2:0=12 2:1=p/2 2:2=0 2:3=p/2+12 2:4=p/2+12 stops 5
+ok 2:0=12 2:1=p/2 stops 5
 ok 1:60=0 1:61=p/2+13 1:62=p/2+13 2:0=12 2:1=p/2+1 2:2=0 2:3=p/2+13 2:4=p/2+13 stops 5
+ok 2:0=12 2:1=p/2+1 stops 5
 ok 1:60=0 1:61=p/2+14 1:62=p/2+14 2:0=12 2:1=p/2+2 2:2=0 2:3=p/2+14 2:4=p/2+14 stops 5
+ok 2:0=12 2:1=p/2+2 stops 5
 ok sha256 632c151ebeaa1e1f
+ok 2:0=12 2:1=0x555555555555560aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa stops 5
 ok 1:60=12 1:61=2^251-13 1:62=2^251-1 2:0=12 2:1=2^251-1 2:2=12 2:3=2^251-13 2:4=2^251-1 stops 5
-step 2 fails *16
+ok 2:0=12 2:1=2^251-1 stops 5
+step 2 fails
+ok 2:0=12 2:1=2^251 check fails
+step 2 fails
+ok 2:0=12 2:1=2^251+1 check fails
+step 2 fails
+ok 2:0=12 2:1=p-2^128-1 check fails
+step 2 fails
+ok 2:0=12 2:1=p-2^128 check fails
+step 2 fails
+ok 2:0=12 2:1=p-2^128+1 check fails
+step 2 fails
+ok 2:0=12 2:1=p-2^127-1 check fails
+step 2 fails
+ok 2:0=12 2:1=p-2^127 check fails
+step 2 fails
+ok 2:0=12 2:1=p-2^127+1 check fails
+step 2 fails
+ok 2:0=12 2:1=p-2^64-1 check fails
+step 2 fails
+ok 2:0=12 2:1=p-2^64 check fails
+step 2 fails
+ok 2:0=12 2:1=p-2^64+1 check fails
+step 2 fails
+ok 2:0=12 2:1=p-3 check fails
+step 2 fails
+ok 2:0=12 2:1=p-2 check fails
+step 2 fails
+ok 2:0=12 2:1=p-1 check fails
+step 2 fails
+ok 2:0=12 2:1=3:5 stops 5
+step 2 fails
+ok 2:0=12 2:1=1:3 stops 5
 step 1 fails
+ok 2:0=12 check fails
 ok 1:60=0 1:61=0 1:62=0 2:0=0 2:1=0 2:2=0 2:3=0 2:4=0 stops 5
 ok 1:60=0 1:61=1 1:62=1 2:0=0 2:1=1 2:2=0 2:3=1 2:4=1 stops 5
 ok 1:60=0 1:61=2 1:62=2 2:0=0 2:1=2 2:2=0 2:3=2 2:4=2 stops 5
@@ -10121,104 +10251,209 @@ ok 1:60=14 2:0=12 2:1=10 2:4=14 stops 5
 step 2 fails
 ok 1:60=8 2:0=12 2:1=10 2:2=8 stops 5
 step 2 fails *7
+ok 2:0=3:5 2:1=8 2:2=9 stops 5
+ok 2:0=3:5 2:2=9 check fails
+step 2 fails
+ok 2:0=7 2:2=9 check fails
 [builtin PEDERSEN]
 ok sha256 5f7da3b3131ccc95
+ok 2:0=1 2:1=2 stops 3
 ok sha256 1e7c7b359453599d
+ok 2:0=0 2:1=2 stops 3
 ok sha256 71a12d888cbb09fb
+ok 2:0=2 2:1=2 stops 3
 ok sha256 31da3d4f91a80571
+ok 2:0=3 2:1=2 stops 3
 ok sha256 8770b7cf71394ccb
+ok 2:0=2^63-1 2:1=2 stops 3
 ok sha256 0961b6aecee712ba
+ok 2:0=2^63 2:1=2 stops 3
 ok sha256 17c2235eb784fae8
+ok 2:0=2^63+1 2:1=2 stops 3
 ok sha256 8283fb1e08ead95d
+ok 2:0=2^64-1 2:1=2 stops 3
 ok sha256 57a393c7a05934b5
+ok 2:0=2^64 2:1=2 stops 3
 ok sha256 fbeee2c5551ebaf6
+ok 2:0=2^64+1 2:1=2 stops 3
 ok sha256 cdc421e2d6d0b9fe
+ok 2:0=2^96-1 2:1=2 stops 3
 ok sha256 cd5374501a160652
+ok 2:0=2^96 2:1=2 stops 3
 ok sha256 d0e9d96f37418958
+ok 2:0=2^96+1 2:1=2 stops 3
 ok sha256 0eb8e421da9cf3fd
+ok 2:0=2^127-1 2:1=2 stops 3
 ok sha256 b6ea946ec434cf4a
+ok 2:0=2^127 2:1=2 stops 3
 ok sha256 76e5454b14f02bd0
+ok 2:0=2^127+1 2:1=2 stops 3
 ok sha256 5632840808363d88
+ok 2:0=2^128-1 2:1=2 stops 3
 ok sha256 23dbe40955314b71
+ok 2:0=2^128 2:1=2 stops 3
 ok sha256 6a0938058c9447da
+ok 2:0=2^128+1 2:1=2 stops 3
 ok sha256 857a9f7cad9f123f
+ok 2:0=2^192-1 2:1=2 stops 3
 ok sha256 c59b9e1dfd152808
+ok 2:0=2^192 2:1=2 stops 3
 ok sha256 23f36744c20a958f
+ok 2:0=2^192+1 2:1=2 stops 3
 ok sha256 1be0e40f342ecde8
+ok 2:0=0x2aaaaaaaaaaaab0555555555555555555555555555555555555555555555555 2:1=2 stops 3
 ok sha256 bd91118d80e452ce
+ok 2:0=0x2aaaaaaaaaaaab0555555555555555555555555555555555555555555555556 2:1=2 stops 3
 ok sha256 d48e646f950f4705
+ok 2:0=2^250-1 2:1=2 stops 3
 ok sha256 65a9637e4a0d29dc
+ok 2:0=2^250 2:1=2 stops 3
 ok sha256 2376a71a92184def
+ok 2:0=2^250+1 2:1=2 stops 3
 ok sha256 5cb77f18020c0679
+ok 2:0=p/2-1 2:1=2 stops 3
 ok sha256 fee8661e09a1204f
+ok 2:0=p/2 2:1=2 stops 3
 ok sha256 c2b8cc1c108ddd50
+ok 2:0=p/2+1 2:1=2 stops 3
 ok sha256 a07ca8f91fce8399
+ok 2:0=p/2+2 2:1=2 stops 3
 ok sha256 f24fee6cbecce696
+ok 2:0=0x555555555555560aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa 2:1=2 stops 3
 ok sha256 5646176642ccbe60
+ok 2:0=2^251-1 2:1=2 stops 3
 ok sha256 9292db2095786ba9
+ok 2:0=2^251 2:1=2 stops 3
 ok sha256 1fc1c8fda0a30a84
+ok 2:0=2^251+1 2:1=2 stops 3
 ok sha256 937177351c1cefa1
+ok 2:0=p-2^128-1 2:1=2 stops 3
 ok sha256 5ecebd61c604e286
+ok 2:0=p-2^128 2:1=2 stops 3
 ok sha256 31920faeb1b66885
+ok 2:0=p-2^128+1 2:1=2 stops 3
 ok sha256 07845b82d9f2f6f2
+ok 2:0=p-2^127-1 2:1=2 stops 3
 ok sha256 0475edda3b23a843
+ok 2:0=p-2^127 2:1=2 stops 3
 ok sha256 ef247282145615b9
+ok 2:0=p-2^127+1 2:1=2 stops 3
 ok sha256 41462a84a310cf07
+ok 2:0=p-2^64-1 2:1=2 stops 3
 ok sha256 326e0b2ce472b6ca
+ok 2:0=p-2^64 2:1=2 stops 3
 ok sha256 fd98713e41e817a4
+ok 2:0=p-2^64+1 2:1=2 stops 3
 ok sha256 2795c13b11f662d5
+ok 2:0=p-3 2:1=2 stops 3
 ok sha256 450175605b6d86dc
+ok 2:0=p-2 2:1=2 stops 3
 ok sha256 c3bbcb65310808ab
-step 2 fails *2
+ok 2:0=p-1 2:1=2 stops 3
+step 2 fails
+ok 2:0=3:5 2:1=2 stops 3
+step 2 fails
+ok 2:0=1:3 2:1=2 stops 3
 step 1 fails
+ok 2:1=2 check fails
 ok sha256 af9b30be13e842bc
+ok 2:0=1 2:1=0 stops 3
 ok sha256 f8333641901b71eb
+ok 2:0=1 2:1=1 stops 3
 ok sha256 ffb89fcaded06b4e
+ok 2:0=1 2:1=3 stops 3
 ok sha256 5216bb5d8c80ac48
+ok 2:0=1 2:1=2^63-1 stops 3
 ok sha256 0f6a75feefd63f30
+ok 2:0=1 2:1=2^63 stops 3
 ok sha256 0ea994688f34f88d
+ok 2:0=1 2:1=2^63+1 stops 3
 ok sha256 45f25bda4bce82a1
+ok 2:0=1 2:1=2^64-1 stops 3
 ok sha256 9a075641865614f3
+ok 2:0=1 2:1=2^64 stops 3
 ok sha256 880312ce4b23465a
+ok 2:0=1 2:1=2^64+1 stops 3
 ok sha256 d7c7da9f5abf5d25
+ok 2:0=1 2:1=2^96-1 stops 3
 ok sha256 eb0ded0edd17d843
+ok 2:0=1 2:1=2^96 stops 3
 ok sha256 5c6bf30ee8fba073
+ok 2:0=1 2:1=2^96+1 stops 3
 ok sha256 346c7e6d48c151de
+ok 2:0=1 2:1=2^127-1 stops 3
 ok sha256 a953062e9bf95f92
+ok 2:0=1 2:1=2^127 stops 3
 ok sha256 0ceb06853da0c960
+ok 2:0=1 2:1=2^127+1 stops 3
 ok sha256 dbb887e63bfc6510
+ok 2:0=1 2:1=2^128-1 stops 3
 ok sha256 fc821e4fbff7c10a
+ok 2:0=1 2:1=2^128 stops 3
 ok sha256 55cfe0312f9d895f
+ok 2:0=1 2:1=2^128+1 stops 3
 ok sha256 fb09fb8ba5630bcf
+ok 2:0=1 2:1=2^192-1 stops 3
 ok sha256 1b9b8dab65ae02c4
+ok 2:0=1 2:1=2^192 stops 3
 ok sha256 469db60fe87646fb
+ok 2:0=1 2:1=2^192+1 stops 3
 ok sha256 143ff6ce21ae909c
+ok 2:0=1 2:1=0x2aaaaaaaaaaaab0555555555555555555555555555555555555555555555555 stops 3
 ok sha256 3287b0df76760c70
+ok 2:0=1 2:1=0x2aaaaaaaaaaaab0555555555555555555555555555555555555555555555556 stops 3
 ok sha256 eec0d8d5c8c98d0c
+ok 2:0=1 2:1=2^250-1 stops 3
 ok sha256 f120f7e3922d6042
+ok 2:0=1 2:1=2^250 stops 3
 ok sha256 8d352c88c1f751c3
+ok 2:0=1 2:1=2^250+1 stops 3
 ok sha256 7823ba1aad5c6b9b
+ok 2:0=1 2:1=p/2-1 stops 3
 ok sha256 a432ee1f7c72f655
+ok 2:0=1 2:1=p/2 stops 3
 ok sha256 446bd81c3d9f8488
+ok 2:0=1 2:1=p/2+1 stops 3
 ok sha256 36159f69e4f119cd
+ok 2:0=1 2:1=p/2+2 stops 3
 ok sha256 61130cf996a07dbf
+ok 2:0=1 2:1=0x555555555555560aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa stops 3
 ok sha256 4ffaae2d2b64f48e
+ok 2:0=1 2:1=2^251-1 stops 3
 ok sha256 7ea7cf3a3d7351c1
+ok 2:0=1 2:1=2^251 stops 3
 ok sha256 7088c53d195ffbb9
+ok 2:0=1 2:1=2^251+1 stops 3
 ok sha256 577b89b25db9df66
+ok 2:0=1 2:1=p-2^128-1 stops 3
 ok sha256 17ef89a17e803405
+ok 2:0=1 2:1=p-2^128 stops 3
 ok sha256 0a6350ec2bde030b
+ok 2:0=1 2:1=p-2^128+1 stops 3
 ok sha256 bb106ed4d3fa3d01
+ok 2:0=1 2:1=p-2^127-1 stops 3
 ok sha256 d209c0ba36b2ff7b
+ok 2:0=1 2:1=p-2^127 stops 3
 ok sha256 0cf50ee39cc5c20a
+ok 2:0=1 2:1=p-2^127+1 stops 3
 ok sha256 4777bf4f1247d7f7
+ok 2:0=1 2:1=p-2^64-1 stops 3
 ok sha256 b18b5945b0812e6d
+ok 2:0=1 2:1=p-2^64 stops 3
 ok sha256 288c336312bf8b76
+ok 2:0=1 2:1=p-2^64+1 stops 3
 ok sha256 0ea92ffa167f2853
+ok 2:0=1 2:1=p-3 stops 3
 ok sha256 3c54d962255cbd91
+ok 2:0=1 2:1=p-2 stops 3
 ok sha256 20e1bab0b0775050
-step 2 fails *2
+ok 2:0=1 2:1=p-1 stops 3
+step 2 fails
+ok 2:0=1 2:1=3:5 stops 3
+step 2 fails
+ok 2:0=1 2:1=1:3 stops 3
 step 1 fails
+ok 2:0=1 check fails
 ok sha256 f159229385c80437
 ok sha256 6a63fb0c90ff1aa7
 ok sha256 dee3af7fa4bb6e10
@@ -10296,56 +10531,111 @@ step 2 fails
 ok 1:60=1 2:0=1 2:1=2 stops 3
 ok 1:60=2 2:0=1 2:1=2 stops 3
 step 2 fails *3
+ok 2:0=3:5 2:1=8 2:2=9 stops 3
+ok 2:0=3:5 2:2=9 check fails
+step 2 fails
+ok 2:0=7 2:2=9 check fails
 [builtin POSEIDON]
 ok sha256 8d15401b3c169d0e
+ok 2:0=1 2:1=2 2:2=3 stops 6
 ok sha256 3ca55e80e84ca904
+ok 2:0=0 2:1=2 2:2=3 stops 6
 ok sha256 4b33245a031530d4
+ok 2:0=2 2:1=2 2:2=3 stops 6
 ok sha256 2e967494afcd7a12
+ok 2:0=3 2:1=2 2:2=3 stops 6
 ok sha256 924ab8adf82c0193
+ok 2:0=2^63-1 2:1=2 2:2=3 stops 6
 ok sha256 609bfcdb68a6447b
+ok 2:0=2^63 2:1=2 2:2=3 stops 6
 ok sha256 7347bcd0e68aff22
+ok 2:0=2^63+1 2:1=2 2:2=3 stops 6
 ok sha256 8b2fa14ea368728b
+ok 2:0=2^64-1 2:1=2 2:2=3 stops 6
 ok sha256 00a579cfba95c63a
+ok 2:0=2^64 2:1=2 2:2=3 stops 6
 ok sha256 373fd0db69a852d1
+ok 2:0=2^64+1 2:1=2 2:2=3 stops 6
 ok sha256 70d37c3103fca982
+ok 2:0=2^96-1 2:1=2 2:2=3 stops 6
 ok sha256 4116a96c82a96b3a
+ok 2:0=2^96 2:1=2 2:2=3 stops 6
 ok sha256 f15ac92f50b885dc
+ok 2:0=2^96+1 2:1=2 2:2=3 stops 6
 ok sha256 4d71f8d2fa224ed0
+ok 2:0=2^127-1 2:1=2 2:2=3 stops 6
 ok sha256 cf8eec66ff1e57a5
+ok 2:0=2^127 2:1=2 2:2=3 stops 6
 ok sha256 89eaa6e3440236b3
+ok 2:0=2^127+1 2:1=2 2:2=3 stops 6
 ok sha256 ea5d45994833f771
+ok 2:0=2^128-1 2:1=2 2:2=3 stops 6
 ok sha256 06ff920860c547d4
+ok 2:0=2^128 2:1=2 2:2=3 stops 6
 ok sha256 aba69370a31611ed
+ok 2:0=2^128+1 2:1=2 2:2=3 stops 6
 ok sha256 9ee81ca152bbeb47
+ok 2:0=2^192-1 2:1=2 2:2=3 stops 6
 ok sha256 1341ae6050561f65
+ok 2:0=2^192 2:1=2 2:2=3 stops 6
 ok sha256 866f719bbc07e040
+ok 2:0=2^192+1 2:1=2 2:2=3 stops 6
 ok sha256 f0a934c9f19cdd05
+ok 2:0=0x2aaaaaaaaaaaab0555555555555555555555555555555555555555555555555 2:1=2 2:2=3 stops 6
 ok sha256 6cc7aea1f6ed003b
+ok 2:0=0x2aaaaaaaaaaaab0555555555555555555555555555555555555555555555556 2:1=2 2:2=3 stops 6
 ok sha256 d45959b4049db28b
+ok 2:0=2^250-1 2:1=2 2:2=3 stops 6
 ok sha256 2f99847cfbbb9734
+ok 2:0=2^250 2:1=2 2:2=3 stops 6
 ok sha256 bee4cf172b69a845
+ok 2:0=2^250+1 2:1=2 2:2=3 stops 6
 ok sha256 6c32b384cf2e2a8c
+ok 2:0=p/2-1 2:1=2 2:2=3 stops 6
 ok sha256 82e93fcba8c04f8d
+ok 2:0=p/2 2:1=2 2:2=3 stops 6
 ok sha256 d8159d3521491b6b
+ok 2:0=p/2+1 2:1=2 2:2=3 stops 6
 ok sha256 661def3e4bc7841a
+ok 2:0=p/2+2 2:1=2 2:2=3 stops 6
 ok sha256 67ef01122fe26bfd
+ok 2:0=0x555555555555560aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa 2:1=2 2:2=3 stops 6
 ok sha256 9fdb3f2f72616c98
+ok 2:0=2^251-1 2:1=2 2:2=3 stops 6
 ok sha256 e0ad14b44a28d1b5
+ok 2:0=2^251 2:1=2 2:2=3 stops 6
 ok sha256 d58b5334e1ac41c2
+ok 2:0=2^251+1 2:1=2 2:2=3 stops 6
 ok sha256 2a7b9a73fb26eb62
+ok 2:0=p-2^128-1 2:1=2 2:2=3 stops 6
 ok sha256 cbb85eb5a634037e
+ok 2:0=p-2^128 2:1=2 2:2=3 stops 6
 ok sha256 9aa297966894cfc1
+ok 2:0=p-2^128+1 2:1=2 2:2=3 stops 6
 ok sha256 a05648ecbc421c8f
+ok 2:0=p-2^127-1 2:1=2 2:2=3 stops 6
 ok sha256 6af1b959c6ae4253
+ok 2:0=p-2^127 2:1=2 2:2=3 stops 6
 ok sha256 46ceaeb658f4e9c8
+ok 2:0=p-2^127+1 2:1=2 2:2=3 stops 6
 ok sha256 6c6a693be148d88b
+ok 2:0=p-2^64-1 2:1=2 2:2=3 stops 6
 ok sha256 e8ade45d75c6c1ad
+ok 2:0=p-2^64 2:1=2 2:2=3 stops 6
 ok sha256 52facaf22ae3cb68
+ok 2:0=p-2^64+1 2:1=2 2:2=3 stops 6
 ok sha256 e87007a61756f823
+ok 2:0=p-3 2:1=2 2:2=3 stops 6
 ok sha256 7e156596ea5cd297
+ok 2:0=p-2 2:1=2 2:2=3 stops 6
 ok sha256 151c94405e01dc6a
-step 3 fails *2
+ok 2:0=p-1 2:1=2 2:2=3 stops 6
+step 3 fails
+ok 2:0=3:5 2:1=2 2:2=3 check fails
+step 3 fails
+ok 2:0=1:3 2:1=2 2:2=3 check fails
 step 2 fails
+ok 2:1=2 2:2=3 check fails
 ok sha256 3e2acf167c21fc35
 ok sha256 522da95c2b0a9bc0
 ok sha256 ea8d4b4321be72a8
@@ -10395,53 +10685,103 @@ ok sha256 a8ef04fa96f4b268
 step 3 fails *2
 step 2 fails
 ok sha256 9f8e13de43a967e8
+ok 2:0=1 2:1=2 2:2=0 stops 6
 ok sha256 e00484336fe69dbc
+ok 2:0=1 2:1=2 2:2=1 stops 6
 ok sha256 ec984fbe641d96bb
+ok 2:0=1 2:1=2 2:2=2 stops 6
 ok sha256 e075733a54fea6ee
+ok 2:0=1 2:1=2 2:2=2^63-1 stops 6
 ok sha256 43409ccb71a67be3
+ok 2:0=1 2:1=2 2:2=2^63 stops 6
 ok sha256 3c2ccb2081300200
+ok 2:0=1 2:1=2 2:2=2^63+1 stops 6
 ok sha256 e00dee998dc89f7e
+ok 2:0=1 2:1=2 2:2=2^64-1 stops 6
 ok sha256 2d215bd04d06f7ff
+ok 2:0=1 2:1=2 2:2=2^64 stops 6
 ok sha256 7a3b21ea642ee37a
+ok 2:0=1 2:1=2 2:2=2^64+1 stops 6
 ok sha256 f5a049bc32d02df6
+ok 2:0=1 2:1=2 2:2=2^96-1 stops 6
 ok sha256 00059c0cc9062453
+ok 2:0=1 2:1=2 2:2=2^96 stops 6
 ok sha256 6ddf1f6501b9dbf6
+ok 2:0=1 2:1=2 2:2=2^96+1 stops 6
 ok sha256 7b96420e3c7b4d0f
+ok 2:0=1 2:1=2 2:2=2^127-1 stops 6
 ok sha256 c2559d299e8360ee
+ok 2:0=1 2:1=2 2:2=2^127 stops 6
 ok sha256 1a1511f47cad2e0d
+ok 2:0=1 2:1=2 2:2=2^127+1 stops 6
 ok sha256 356d1b840850ffd3
+ok 2:0=1 2:1=2 2:2=2^128-1 stops 6
 ok sha256 a88d41088de27486
+ok 2:0=1 2:1=2 2:2=2^128 stops 6
 ok sha256 2b0d0934458883f8
+ok 2:0=1 2:1=2 2:2=2^128+1 stops 6
 ok sha256 f9a0fe4bb2a8d7f1
+ok 2:0=1 2:1=2 2:2=2^192-1 stops 6
 ok sha256 ddb4d9147f1f52f8
+ok 2:0=1 2:1=2 2:2=2^192 stops 6
 ok sha256 40b2c09e2610e8b5
+ok 2:0=1 2:1=2 2:2=2^192+1 stops 6
 ok sha256 aa5e8f331906232b
+ok 2:0=1 2:1=2 2:2=0x2aaaaaaaaaaaab0555555555555555555555555555555555555555555555555 stops 6
 ok sha256 d5a5f72431e41b2f
+ok 2:0=1 2:1=2 2:2=0x2aaaaaaaaaaaab0555555555555555555555555555555555555555555555556 stops 6
 ok sha256 92b96b7f27cf2c6e
+ok 2:0=1 2:1=2 2:2=2^250-1 stops 6
 ok sha256 e670d8c738adcd7e
+ok 2:0=1 2:1=2 2:2=2^250 stops 6
 ok sha256 97cf842093aaf080
+ok 2:0=1 2:1=2 2:2=2^250+1 stops 6
 ok sha256 f8f1b47e7f39891c
+ok 2:0=1 2:1=2 2:2=p/2-1 stops 6
 ok sha256 3db6ba1e1cdebb7b
+ok 2:0=1 2:1=2 2:2=p/2 stops 6
 ok sha256 119ffb7007f5623a
+ok 2:0=1 2:1=2 2:2=p/2+1 stops 6
 ok sha256 39afdfd881569d35
+ok 2:0=1 2:1=2 2:2=p/2+2 stops 6
 ok sha256 df841c0d905e00e7
+ok 2:0=1 2:1=2 2:2=0x555555555555560aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa stops 6
 ok sha256 0fe8c4d4b3d0daad
+ok 2:0=1 2:1=2 2:2=2^251-1 stops 6
 ok sha256 0e5004144c46549f
+ok 2:0=1 2:1=2 2:2=2^251 stops 6
 ok sha256 1623b3d55eb2a034
+ok 2:0=1 2:1=2 2:2=2^251+1 stops 6
 ok sha256 9fb50bd27040ad04
+ok 2:0=1 2:1=2 2:2=p-2^128-1 stops 6
 ok sha256 855be2d0aa19ad20
+ok 2:0=1 2:1=2 2:2=p-2^128 stops 6
 ok sha256 2a65144974c9b62a
+ok 2:0=1 2:1=2 2:2=p-2^128+1 stops 6
 ok sha256 0b4c0a9fc3bce2c4
+ok 2:0=1 2:1=2 2:2=p-2^127-1 stops 6
 ok sha256 c85ab5c6e09f1a75
+ok 2:0=1 2:1=2 2:2=p-2^127 stops 6
 ok sha256 b7d9f37d71d9562d
+ok 2:0=1 2:1=2 2:2=p-2^127+1 stops 6
 ok sha256 70b38d8966913385
+ok 2:0=1 2:1=2 2:2=p-2^64-1 stops 6
 ok sha256 d4d891e056193a48
+ok 2:0=1 2:1=2 2:2=p-2^64 stops 6
 ok sha256 a6ed20eecafe3420
+ok 2:0=1 2:1=2 2:2=p-2^64+1 stops 6
 ok sha256 65f5de9613901417
+ok 2:0=1 2:1=2 2:2=p-3 stops 6
 ok sha256 4d60e78562d52b73
+ok 2:0=1 2:1=2 2:2=p-2 stops 6
 ok sha256 c10717a2f3444cd8
-step 3 fails *2
+ok 2:0=1 2:1=2 2:2=p-1 stops 6
+step 3 fails
+ok 2:0=1 2:1=2 2:2=3:5 check fails
+step 3 fails
+ok 2:0=1 2:1=2 2:2=1:3 check fails
 step 2 fails
+ok 2:0=1 2:1=2 check fails
 ok sha256 6143b3073c768d3b
 ok sha256 40ef324476c496c8
 ok sha256 f74fe319243c2327
@@ -10605,8 +10945,106 @@ ok sha256 c3dd873b9fa4e1b3
 step 3 fails *9
 [builtin EC_OP]
 ok sha256 bde887d09c76e2df
-step 5 fails *49
+step 5 fails
+ok sha256 2bbd1be6756a39d4
+step 5 fails
+ok sha256 838540af56aa3636
+step 5 fails
+ok sha256 6b2d10ed3c810b11
+step 5 fails
+ok sha256 857cb477820255cf
+step 5 fails
+ok sha256 183a4fa5c55a4273
+step 5 fails
+ok sha256 f2b3e26ef1c97fee
+step 5 fails
+ok sha256 5795a3d5a64715a7
+step 5 fails
+ok sha256 1c94bb6cb51da89b
+step 5 fails
+ok sha256 f66c5a87970384e0
+step 5 fails
+ok sha256 1ff81582c0bf40f0
+step 5 fails
+ok sha256 f9cd1cf10fa668a6
+step 5 fails
+ok sha256 11b0005e5e721606
+step 5 fails
+ok sha256 e693f330e08bef0a
+step 5 fails
+ok sha256 024d5ed3bf597d5e
+step 5 fails
+ok sha256 4740e8ec94eb19bc
+step 5 fails
+ok sha256 fcef12b48d38ea9f
+step 5 fails
+ok sha256 6d3f3ad2b92e9d97
+step 5 fails
+ok sha256 33741f0c28e63658
+step 5 fails
+ok sha256 45ef1e0ea573b520
+step 5 fails
+ok sha256 0432e4d52f75f52f
+step 5 fails
+ok sha256 c2b8bfff0736411f
+step 5 fails
+ok sha256 2544cf62498f2741
+step 5 fails
+ok sha256 434905fe27aceaf3
+step 5 fails
+ok sha256 7a1716bb0b7c7230
+step 5 fails
+ok sha256 3cfa665bfcd7460c
+step 5 fails
+ok sha256 cfe9a7925a495284
+step 5 fails
+ok sha256 7bf72fa2a86e4b2e
+step 5 fails
+ok sha256 e640b423272a2102
+step 5 fails
+ok sha256 e9a034a3394e5033
+step 5 fails
+ok sha256 54eda549c1022919
+step 5 fails
+ok sha256 25cade484a8dd5f9
+step 5 fails
+ok sha256 77ed4426d79f7448
+step 5 fails
+ok sha256 6b99a7f86bdbda35
+step 5 fails
+ok sha256 172a2eaa2c7023d1
+step 5 fails
+ok sha256 e74c8fc6bbed86d2
+step 5 fails
+ok sha256 2472c7f46541f1d2
+step 5 fails
+ok sha256 774ad72508616026
+step 5 fails
+ok sha256 9fff0b5db10f69b7
+step 5 fails
+ok sha256 9be00f8efa6f8bd9
+step 5 fails
+ok sha256 2f588eb5f5cf7ed8
+step 5 fails
+ok sha256 5c546b924b6c3199
+step 5 fails
+ok sha256 93d6c250232e0b91
+step 5 fails
+ok sha256 0c259e8d25c4e280
+step 5 fails
+ok sha256 44dcd95234ba29f6
+step 5 fails
+ok sha256 e13e2204d1b82997
+step 5 fails
+ok sha256 7e0424399113bc88
+step 5 fails
+ok sha256 ee437579de4027b9
+step 5 fails
+ok sha256 ae5a1d16648c4e0d
+step 5 fails
+ok sha256 352f7904e3af6720
 step 4 fails
+ok sha256 365c5c27d7f79729
 step 5 fails *49
 step 4 fails
 step 5 fails *49
@@ -10614,54 +11052,105 @@ step 4 fails
 step 5 fails *49
 step 4 fails
 ok sha256 9ad5d6d980561d6d
+ok sha256 3ba6627b028413f5
 ok sha256 e25f1926badb208a
+ok sha256 941f0e87bc033bb8
 ok sha256 7280f9b616c1065b
+ok sha256 ed127888bd4a6418
 ok sha256 6b9d03075600d4d2
+ok sha256 d35e141174f3459c
 ok sha256 1b6fc4d9d3938c22
+ok sha256 524492d79d5a3af9
 ok sha256 240a3e4f00ab95e5
+ok sha256 26cc6a981bbb6c83
 ok sha256 da8adf740b9e5251
+ok sha256 cc5fc6e8d368161f
 ok sha256 c651bba6e2073e5d
+ok sha256 5af301b0701f6d63
 ok sha256 b64af2189bafd984
+ok sha256 7d575db87c83b28f
 ok sha256 f3e27135f3e0ee92
+ok sha256 62223da003006a9c
 ok sha256 824cbfc73b177c1e
+ok sha256 7a0a51ecc0d3fd11
 ok sha256 b195c2f0c68e445b
+ok sha256 d9c52f4a4c355f66
 ok sha256 9519d51df4c53227
+ok sha256 1594a1415b75211f
 ok sha256 a6e2cf9e5c086390
+ok sha256 03658f4f106ae189
 ok sha256 7025b36c7b6d4f89
+ok sha256 e936718ffafcdabb
 ok sha256 81460ba8d4195792
+ok sha256 54c3ff4a686075ca
 ok sha256 d758ae3043d5cfe2
+ok sha256 b773895c01095009
 ok sha256 e6468c30ca8d928d
+ok sha256 88ec531f3788207e
 ok sha256 568a516d30834f27
+ok sha256 9a065db402182e33
 ok sha256 d253ded371fbef66
+ok sha256 81d8bca1733a8117
 ok sha256 fe8e6b31aefecefb
+ok sha256 81b2ff40672d2dc0
 ok sha256 506bf811b365c08f
+ok sha256 330764a1774cb1dd
 ok sha256 ceec77ec4606edaf
+ok sha256 4ae86c1873d75193
 ok sha256 a9ea8c99aba36d6d
+ok sha256 13bfba85ca0585dc
 ok sha256 b7ae848976151b87
+ok sha256 3acd4a0e8d7bd35c
 ok sha256 121b8a68f2b8cfce
+ok sha256 07e05b64f046ac74
 ok sha256 a93d01c278346aa7
+ok sha256 893cb589f26926db
 ok sha256 95e8f7f1ec446741
+ok sha256 46f51afbdcd2b79b
 ok sha256 c5c4d8f001796085
+ok sha256 5cb49c8951cc1d02
 ok sha256 7663a71822b36c45
+ok sha256 f496411377eb4d4e
 ok sha256 9229f6e72caf6abe
+ok sha256 af8c495b3540743d
 ok sha256 3bec8ef6b3f6fd37
+ok sha256 b47f08f273eebc48
 ok sha256 5c28276a89eda324
+ok sha256 434ead99a0fddad3
 ok sha256 db63a6e5f78c90cd
+ok sha256 46376e801bcba8ab
 ok sha256 0447b71953ab9039
+ok sha256 1c30d413d174729a
 ok sha256 77de98522adf44f7
+ok sha256 be78cf6c3991321f
 ok sha256 685f384305933bb0
+ok sha256 ac12a59c91f19704
 ok sha256 8e41abee17ede7c0
+ok sha256 e154665469b68bd9
 ok sha256 8ea6be64f870f13f
+ok sha256 045df00d9ca0a89c
 ok sha256 4eb84b43ef430249
+ok sha256 82d0a08b622cfe7d
 ok sha256 21cfbc669ec9aa39
+ok sha256 0bb0b4612c778dfe
 ok sha256 c95c52506706d7b5
+ok sha256 aa0040baeb0ae779
 ok sha256 491a154e65982c90
+ok sha256 2a83769247aedaf1
 ok sha256 661c7bd13f390b45
+ok sha256 231b232b8e49f7c2
 ok sha256 f2d6f36baba0839a
+ok sha256 a6c585fc6ec89d79
 ok sha256 20644dd9f56e1819
+ok sha256 5385480e38e1ba54
 ok sha256 c8262e02de560535
-step 5 fails *2
+ok sha256 fc82bfafe8a96e71
+step 5 fails
+ok sha256 e1938b3c251220f9
+step 5 fails
+ok sha256 37af6b0ad5710c3d
 step 4 fails
+ok sha256 db9a0df64781c2d8
 step 5 fails *206
 ok sha256 e80e5b1e8f3ce203
 step 5 fails *11
@@ -10680,58 +11169,230 @@ step 5 fails *6
 [builtin KECCAK]
 ok sha256 9b2d3cca376aac70
 ok sha256 9f9795a93e03a6fe
+ok 2:0=0 2:1=2 2:2=3 2:3=4 2:4=5 2:5=6 2:6=7 2:7=8 stops 16
 ok sha256 85eabfe7ab2943c6
+ok 2:0=1 2:1=2 2:2=3 2:3=4 2:4=5 2:5=6 2:6=7 2:7=8 stops 16
 ok sha256 7218e95537728a17
+ok 2:0=2 2:1=2 2:2=3 2:3=4 2:4=5 2:5=6 2:6=7 2:7=8 stops 16
 ok sha256 79e017c301c0b49e
+ok 2:0=3 2:1=2 2:2=3 2:3=4 2:4=5 2:5=6 2:6=7 2:7=8 stops 16
 ok sha256 d42d861503d25736
+ok 2:0=2^63-1 2:1=2 2:2=3 2:3=4 2:4=5 2:5=6 2:6=7 2:7=8 stops 16
 ok sha256 4c7fb328c5f58288
+ok 2:0=2^63 2:1=2 2:2=3 2:3=4 2:4=5 2:5=6 2:6=7 2:7=8 stops 16
 ok sha256 2a23e0501432cf42
+ok 2:0=2^63+1 2:1=2 2:2=3 2:3=4 2:4=5 2:5=6 2:6=7 2:7=8 stops 16
 ok sha256 4ba606e057f37ad9
+ok 2:0=2^64-1 2:1=2 2:2=3 2:3=4 2:4=5 2:5=6 2:6=7 2:7=8 stops 16
 ok sha256 1ffce2273f6375a8
+ok 2:0=2^64 2:1=2 2:2=3 2:3=4 2:4=5 2:5=6 2:6=7 2:7=8 stops 16
 ok sha256 cfda79d64d6628f5
+ok 2:0=2^64+1 2:1=2 2:2=3 2:3=4 2:4=5 2:5=6 2:6=7 2:7=8 stops 16
 ok sha256 6fc6c025b6640911
+ok 2:0=2^96-1 2:1=2 2:2=3 2:3=4 2:4=5 2:5=6 2:6=7 2:7=8 stops 16
 ok sha256 050303f1bef8d38b
+ok 2:0=2^96 2:1=2 2:2=3 2:3=4 2:4=5 2:5=6 2:6=7 2:7=8 stops 16
 ok sha256 f85bc8ad7a3fef60
+ok 2:0=2^96+1 2:1=2 2:2=3 2:3=4 2:4=5 2:5=6 2:6=7 2:7=8 stops 16
 ok sha256 0b81053357c87e53
+ok 2:0=2^127-1 2:1=2 2:2=3 2:3=4 2:4=5 2:5=6 2:6=7 2:7=8 stops 16
 ok sha256 f25520bb4d499460
+ok 2:0=2^127 2:1=2 2:2=3 2:3=4 2:4=5 2:5=6 2:6=7 2:7=8 stops 16
 ok sha256 72660e098993b937
+ok 2:0=2^127+1 2:1=2 2:2=3 2:3=4 2:4=5 2:5=6 2:6=7 2:7=8 stops 16
 ok sha256 7b59b3723173ea2f
+ok 2:0=2^128-1 2:1=2 2:2=3 2:3=4 2:4=5 2:5=6 2:6=7 2:7=8 stops 16
 ok sha256 e3671454a8149802
+ok 2:0=2^128 2:1=2 2:2=3 2:3=4 2:4=5 2:5=6 2:6=7 2:7=8 stops 16
 ok sha256 ffeb6b0573353a69
+ok 2:0=2^128+1 2:1=2 2:2=3 2:3=4 2:4=5 2:5=6 2:6=7 2:7=8 stops 16
 ok sha256 734031d9cfeea9f2
+ok 2:0=2^192-1 2:1=2 2:2=3 2:3=4 2:4=5 2:5=6 2:6=7 2:7=8 stops 16
 ok sha256 3eaccc4e9896d6a4
+ok 2:0=2^192 2:1=2 2:2=3 2:3=4 2:4=5 2:5=6 2:6=7 2:7=8 stops 16
 ok sha256 32713ab68d1e0cd8
-step 8 fails *25
+ok 2:0=2^192+1 2:1=2 2:2=3 2:3=4 2:4=5 2:5=6 2:6=7 2:7=8 stops 16
+step 8 fails
+ok 2:0=0x2aaaaaaaaaaaab0555555555555555555555555555555555555555555555555 2:1=2 2:2=3 2:3=4 2:4=5 2:5=6 2:6=7 2:7=8 check fails
+step 8 fails
+ok 2:0=0x2aaaaaaaaaaaab0555555555555555555555555555555555555555555555556 2:1=2 2:2=3 2:3=4 2:4=5 2:5=6 2:6=7 2:7=8 check fails
+step 8 fails
+ok 2:0=2^250-1 2:1=2 2:2=3 2:3=4 2:4=5 2:5=6 2:6=7 2:7=8 check fails
+step 8 fails
+ok 2:0=2^250 2:1=2 2:2=3 2:3=4 2:4=5 2:5=6 2:6=7 2:7=8 check fails
+step 8 fails
+ok 2:0=2^250+1 2:1=2 2:2=3 2:3=4 2:4=5 2:5=6 2:6=7 2:7=8 check fails
+step 8 fails
+ok 2:0=p/2-1 2:1=2 2:2=3 2:3=4 2:4=5 2:5=6 2:6=7 2:7=8 check fails
+step 8 fails
+ok 2:0=p/2 2:1=2 2:2=3 2:3=4 2:4=5 2:5=6 2:6=7 2:7=8 check fails
+step 8 fails
+ok 2:0=p/2+1 2:1=2 2:2=3 2:3=4 2:4=5 2:5=6 2:6=7 2:7=8 check fails
+step 8 fails
+ok 2:0=p/2+2 2:1=2 2:2=3 2:3=4 2:4=5 2:5=6 2:6=7 2:7=8 check fails
+step 8 fails
+ok 2:0=0x555555555555560aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa 2:1=2 2:2=3 2:3=4 2:4=5 2:5=6 2:6=7 2:7=8 check fails
+step 8 fails
+ok 2:0=2^251-1 2:1=2 2:2=3 2:3=4 2:4=5 2:5=6 2:6=7 2:7=8 check fails
+step 8 fails
+ok 2:0=2^251 2:1=2 2:2=3 2:3=4 2:4=5 2:5=6 2:6=7 2:7=8 check fails
+step 8 fails
+ok 2:0=2^251+1 2:1=2 2:2=3 2:3=4 2:4=5 2:5=6 2:6=7 2:7=8 check fails
+step 8 fails
+ok 2:0=p-2^128-1 2:1=2 2:2=3 2:3=4 2:4=5 2:5=6 2:6=7 2:7=8 check fails
+step 8 fails
+ok 2:0=p-2^128 2:1=2 2:2=3 2:3=4 2:4=5 2:5=6 2:6=7 2:7=8 check fails
+step 8 fails
+ok 2:0=p-2^128+1 2:1=2 2:2=3 2:3=4 2:4=5 2:5=6 2:6=7 2:7=8 check fails
+step 8 fails
+ok 2:0=p-2^127-1 2:1=2 2:2=3 2:3=4 2:4=5 2:5=6 2:6=7 2:7=8 check fails
+step 8 fails
+ok 2:0=p-2^127 2:1=2 2:2=3 2:3=4 2:4=5 2:5=6 2:6=7 2:7=8 check fails
+step 8 fails
+ok 2:0=p-2^127+1 2:1=2 2:2=3 2:3=4 2:4=5 2:5=6 2:6=7 2:7=8 check fails
+step 8 fails
+ok 2:0=p-2^64-1 2:1=2 2:2=3 2:3=4 2:4=5 2:5=6 2:6=7 2:7=8 check fails
+step 8 fails
+ok 2:0=p-2^64 2:1=2 2:2=3 2:3=4 2:4=5 2:5=6 2:6=7 2:7=8 check fails
+step 8 fails
+ok 2:0=p-2^64+1 2:1=2 2:2=3 2:3=4 2:4=5 2:5=6 2:6=7 2:7=8 check fails
+step 8 fails
+ok 2:0=p-3 2:1=2 2:2=3 2:3=4 2:4=5 2:5=6 2:6=7 2:7=8 check fails
+step 8 fails
+ok 2:0=p-2 2:1=2 2:2=3 2:3=4 2:4=5 2:5=6 2:6=7 2:7=8 check fails
+step 8 fails
+ok 2:0=p-1 2:1=2 2:2=3 2:3=4 2:4=5 2:5=6 2:6=7 2:7=8 check fails
 ok sha256 aaffd9b2ffd0d26c
-step 8 fails *7
+ok 2:0=2^200-1 2:1=2 2:2=3 2:3=4 2:4=5 2:5=6 2:6=7 2:7=8 stops 16
+step 8 fails
+ok 2:0=2^200 2:1=2 2:2=3 2:3=4 2:4=5 2:5=6 2:6=7 2:7=8 check fails
+step 8 fails
+ok 2:0=2^200+1 2:1=2 2:2=3 2:3=4 2:4=5 2:5=6 2:6=7 2:7=8 check fails
+step 8 fails
+ok 2:0=2^248-1 2:1=2 2:2=3 2:3=4 2:4=5 2:5=6 2:6=7 2:7=8 check fails
+step 8 fails
+ok 2:0=2^248 2:1=2 2:2=3 2:3=4 2:4=5 2:5=6 2:6=7 2:7=8 check fails
+step 8 fails
+ok 2:0=2^248+1 2:1=2 2:2=3 2:3=4 2:4=5 2:5=6 2:6=7 2:7=8 check fails
+step 8 fails
+ok 2:0=3:5 2:1=2 2:2=3 2:3=4 2:4=5 2:5=6 2:6=7 2:7=8 check fails
+step 8 fails
+ok 2:0=1:3 2:1=2 2:2=3 2:3=4 2:4=5 2:5=6 2:6=7 2:7=8 check fails
 step 7 fails
+ok 2:1=2 2:2=3 2:3=4 2:4=5 2:5=6 2:6=7 2:7=8 check fails
 ok sha256 021156d869ec7bc4
 ok sha256 c42ebc271ef6f97f
+ok 2:0=1 2:1=2 2:2=3 2:3=4 2:4=5 2:5=6 2:6=7 2:7=0 stops 16
 ok sha256 2f71458f65af2150
+ok 2:0=1 2:1=2 2:2=3 2:3=4 2:4=5 2:5=6 2:6=7 2:7=1 stops 16
 ok sha256 b2df7a6a49a4607c
+ok 2:0=1 2:1=2 2:2=3 2:3=4 2:4=5 2:5=6 2:6=7 2:7=2 stops 16
 ok sha256 4917763673b3dd52
+ok 2:0=1 2:1=2 2:2=3 2:3=4 2:4=5 2:5=6 2:6=7 2:7=3 stops 16
 ok sha256 adfc7ad47d3eab77
+ok 2:0=1 2:1=2 2:2=3 2:3=4 2:4=5 2:5=6 2:6=7 2:7=2^63-1 stops 16
 ok sha256 7bb868d5b8c5d3c9
+ok 2:0=1 2:1=2 2:2=3 2:3=4 2:4=5 2:5=6 2:6=7 2:7=2^63 stops 16
 ok sha256 c32f4802a8caae8e
+ok 2:0=1 2:1=2 2:2=3 2:3=4 2:4=5 2:5=6 2:6=7 2:7=2^63+1 stops 16
 ok sha256 5561ed3d5409a308
+ok 2:0=1 2:1=2 2:2=3 2:3=4 2:4=5 2:5=6 2:6=7 2:7=2^64-1 stops 16
 ok sha256 b36a6aa0f2e9b3dc
+ok 2:0=1 2:1=2 2:2=3 2:3=4 2:4=5 2:5=6 2:6=7 2:7=2^64 stops 16
 ok sha256 a709ec9a6156c64b
+ok 2:0=1 2:1=2 2:2=3 2:3=4 2:4=5 2:5=6 2:6=7 2:7=2^64+1 stops 16
 ok sha256 29445e15e3e94516
+ok 2:0=1 2:1=2 2:2=3 2:3=4 2:4=5 2:5=6 2:6=7 2:7=2^96-1 stops 16
 ok sha256 17cfb53104f07387
+ok 2:0=1 2:1=2 2:2=3 2:3=4 2:4=5 2:5=6 2:6=7 2:7=2^96 stops 16
 ok sha256 730450f2b2f69590
+ok 2:0=1 2:1=2 2:2=3 2:3=4 2:4=5 2:5=6 2:6=7 2:7=2^96+1 stops 16
 ok sha256 7a02e47baf31082b
+ok 2:0=1 2:1=2 2:2=3 2:3=4 2:4=5 2:5=6 2:6=7 2:7=2^127-1 stops 16
 ok sha256 0801708d8142faad
+ok 2:0=1 2:1=2 2:2=3 2:3=4 2:4=5 2:5=6 2:6=7 2:7=2^127 stops 16
 ok sha256 11027c1088b46bcd
+ok 2:0=1 2:1=2 2:2=3 2:3=4 2:4=5 2:5=6 2:6=7 2:7=2^127+1 stops 16
 ok sha256 4e9d3cadb07b6ca9
+ok 2:0=1 2:1=2 2:2=3 2:3=4 2:4=5 2:5=6 2:6=7 2:7=2^128-1 stops 16
 ok sha256 bd1b8312852278f4
+ok 2:0=1 2:1=2 2:2=3 2:3=4 2:4=5 2:5=6 2:6=7 2:7=2^128 stops 16
 ok sha256 88d995ed940534f4
+ok 2:0=1 2:1=2 2:2=3 2:3=4 2:4=5 2:5=6 2:6=7 2:7=2^128+1 stops 16
 ok sha256 d428d087a91c30f8
+ok 2:0=1 2:1=2 2:2=3 2:3=4 2:4=5 2:5=6 2:6=7 2:7=2^192-1 stops 16
 ok sha256 510f007c8d9b5a4b
+ok 2:0=1 2:1=2 2:2=3 2:3=4 2:4=5 2:5=6 2:6=7 2:7=2^192 stops 16
 ok sha256 27d43697e96f2230
-step 8 fails *25
+ok 2:0=1 2:1=2 2:2=3 2:3=4 2:4=5 2:5=6 2:6=7 2:7=2^192+1 stops 16
+step 8 fails
+ok 2:0=1 2:1=2 2:2=3 2:3=4 2:4=5 2:5=6 2:6=7 2:7=0x2aaaaaaaaaaaab0555555555555555555555555555555555555555555555555 check fails
+step 8 fails
+ok 2:0=1 2:1=2 2:2=3 2:3=4 2:4=5 2:5=6 2:6=7 2:7=0x2aaaaaaaaaaaab0555555555555555555555555555555555555555555555556 check fails
+step 8 fails
+ok 2:0=1 2:1=2 2:2=3 2:3=4 2:4=5 2:5=6 2:6=7 2:7=2^250-1 check fails
+step 8 fails
+ok 2:0=1 2:1=2 2:2=3 2:3=4 2:4=5 2:5=6 2:6=7 2:7=2^250 check fails
+step 8 fails
+ok 2:0=1 2:1=2 2:2=3 2:3=4 2:4=5 2:5=6 2:6=7 2:7=2^250+1 check fails
+step 8 fails
+ok 2:0=1 2:1=2 2:2=3 2:3=4 2:4=5 2:5=6 2:6=7 2:7=p/2-1 check fails
+step 8 fails
+ok 2:0=1 2:1=2 2:2=3 2:3=4 2:4=5 2:5=6 2:6=7 2:7=p/2 check fails
+step 8 fails
+ok 2:0=1 2:1=2 2:2=3 2:3=4 2:4=5 2:5=6 2:6=7 2:7=p/2+1 check fails
+step 8 fails
+ok 2:0=1 2:1=2 2:2=3 2:3=4 2:4=5 2:5=6 2:6=7 2:7=p/2+2 check fails
+step 8 fails
+ok 2:0=1 2:1=2 2:2=3 2:3=4 2:4=5 2:5=6 2:6=7 2:7=0x555555555555560aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa check fails
+step 8 fails
+ok 2:0=1 2:1=2 2:2=3 2:3=4 2:4=5 2:5=6 2:6=7 2:7=2^251-1 check fails
+step 8 fails
+ok 2:0=1 2:1=2 2:2=3 2:3=4 2:4=5 2:5=6 2:6=7 2:7=2^251 check fails
+step 8 fails
+ok 2:0=1 2:1=2 2:2=3 2:3=4 2:4=5 2:5=6 2:6=7 2:7=2^251+1 check fails
+step 8 fails
+ok 2:0=1 2:1=2 2:2=3 2:3=4 2:4=5 2:5=6 2:6=7 2:7=p-2^128-1 check fails
+step 8 fails
+ok 2:0=1 2:1=2 2:2=3 2:3=4 2:4=5 2:5=6 2:6=7 2:7=p-2^128 check fails
+step 8 fails
+ok 2:0=1 2:1=2 2:2=3 2:3=4 2:4=5 2:5=6 2:6=7 2:7=p-2^128+1 check fails
+step 8 fails
+ok 2:0=1 2:1=2 2:2=3 2:3=4 2:4=5 2:5=6 2:6=7 2:7=p-2^127-1 check fails
+step 8 fails
+ok 2:0=1 2:1=2 2:2=3 2:3=4 2:4=5 2:5=6 2:6=7 2:7=p-2^127 check fails
+step 8 fails
+ok 2:0=1 2:1=2 2:2=3 2:3=4 2:4=5 2:5=6 2:6=7 2:7=p-2^127+1 check fails
+step 8 fails
+ok 2:0=1 2:1=2 2:2=3 2:3=4 2:4=5 2:5=6 2:6=7 2:7=p-2^64-1 check fails
+step 8 fails
+ok 2:0=1 2:1=2 2:2=3 2:3=4 2:4=5 2:5=6 2:6=7 2:7=p-2^64 check fails
+step 8 fails
+ok 2:0=1 2:1=2 2:2=3 2:3=4 2:4=5 2:5=6 2:6=7 2:7=p-2^64+1 check fails
+step 8 fails
+ok 2:0=1 2:1=2 2:2=3 2:3=4 2:4=5 2:5=6 2:6=7 2:7=p-3 check fails
+step 8 fails
+ok 2:0=1 2:1=2 2:2=3 2:3=4 2:4=5 2:5=6 2:6=7 2:7=p-2 check fails
+step 8 fails
+ok 2:0=1 2:1=2 2:2=3 2:3=4 2:4=5 2:5=6 2:6=7 2:7=p-1 check fails
 ok sha256 b35e4183ac044abe
-step 8 fails *7
+ok 2:0=1 2:1=2 2:2=3 2:3=4 2:4=5 2:5=6 2:6=7 2:7=2^200-1 stops 16
+step 8 fails
+ok 2:0=1 2:1=2 2:2=3 2:3=4 2:4=5 2:5=6 2:6=7 2:7=2^200 check fails
+step 8 fails
+ok 2:0=1 2:1=2 2:2=3 2:3=4 2:4=5 2:5=6 2:6=7 2:7=2^200+1 check fails
+step 8 fails
+ok 2:0=1 2:1=2 2:2=3 2:3=4 2:4=5 2:5=6 2:6=7 2:7=2^248-1 check fails
+step 8 fails
+ok 2:0=1 2:1=2 2:2=3 2:3=4 2:4=5 2:5=6 2:6=7 2:7=2^248 check fails
+step 8 fails
+ok 2:0=1 2:1=2 2:2=3 2:3=4 2:4=5 2:5=6 2:6=7 2:7=2^248+1 check fails
+step 8 fails
+ok 2:0=1 2:1=2 2:2=3 2:3=4 2:4=5 2:5=6 2:6=7 2:7=3:5 check fails
+step 8 fails
+ok 2:0=1 2:1=2 2:2=3 2:3=4 2:4=5 2:5=6 2:6=7 2:7=1:3 check fails
 step 7 fails
+ok 2:0=1 2:1=2 2:2=3 2:3=4 2:4=5 2:5=6 2:6=7 check fails
 ok sha256 85eabfe7ab2943c6
 step 8 fails
 ok 1:60=1 2:0=1 2:1=2 2:2=3 2:3=4 2:4=5 2:5=6 2:6=7 2:7=8 stops 16

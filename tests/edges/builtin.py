@@ -40,6 +40,8 @@ def builtin_cases(kind):
         if c.name not in seen:
             seen.add(c.name)
             yield c
+        if outs and values in [base[:i] + [x] + base[i + 1:] for i in (0, count - 1) for x in EDGES + wide + ODD]:
+            yield ask(values, "and no output is read")
     yield ask(base, "written backwards", range(count)[::-1], after=after)
     yield ask(base, "in the second row", after=[count + outs + i for i in after], at=count + outs)
     for i in range(count + outs):
@@ -47,6 +49,11 @@ def builtin_cases(kind):
     for i in after:
         yield from (Case(rule, f"cell {i} is {show(x)}", [put(0, j, 1 + j) for j in range(count)] + [put(0, i, 15), get(0, i)],
                          [(0, Ptr(RANGE)), *((1 + j, y) for j, y in enumerate(base)), (15, x)], builtins=(kind,), check=True) for x in (0, 8, Ptr(1)))
+    if kind in ("BITWISE", "PEDERSEN"):
+        for x in (Ptr(DATA, 5), 7):
+            for y in (8, None):
+                yield Case(rule, f"{show(x)} {show(y)} and an output of 9", [put(0, 0, 1), *([] if y is None else [put(0, 1, 2)]), put(0, 2, 15)],
+                           [(0, Ptr(RANGE)), (1, x), (2, y), (15, 9)], builtins=(kind,), check=True)
     if kind == "ECDSA":
         for i in (0, 1):
             for x in EDGES + near(ORDER) + [ORDER - SIGNATURE[1]] + ODD:

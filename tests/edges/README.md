@@ -6,7 +6,7 @@ wrong thing. So the limits are not written down here. They are asked.
 
 | File | What it is |
 | --- | --- |
-| [cases.py](cases.py) | 26,762 questions: each hint, builtin, kind of instruction and temporary segment with values next to its limits, with pointers, missing cells and equal operands. It never says what is right |
+| [cases.py](cases.py) | 27,280 questions: each hint, builtin, kind of instruction and temporary segment with values next to its limits, with pointers, missing cells and equal operands. It never says what is right |
 | [reference](reference/src/main.rs) | A program that asks `cairo-vm` 4.0.0. The hints of Cairo 1 are those of [fuzz/peer](../../fuzz/README.md) |
 | [answers.txt](answers.txt) | What it said, with the versions and a digest of the questions |
 | [rules.txt](rules.txt) | Each place where this library decides by a comparison, and who says what is right there |
