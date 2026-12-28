@@ -184,12 +184,14 @@ static CvmError integer(const Cvm *v, CvmAddr at, Felt *x)
     return CVM_OK;
 }
 
+CVM_APART
 static CvmError put(Cvm *v, CvmAddr at, const Felt *x)
 {
     CvmValue a;
     a.kind = CVM_FELT;
     a.as.f = *x;
-    return cvm_write(v,at,a);
+    TRY_ROOM(v,cvm_write(v,at,a));
+    return CVM_OK;
 }
 
 static CvmError bit(Cvm *v, CvmAddr at, int yes)

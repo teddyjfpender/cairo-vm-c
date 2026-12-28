@@ -131,14 +131,16 @@ FAULTS = {
         "an undeclared class is not named": ("w->failure.value = *hash;", ";"),
     },
     "src/call.c": {
-        "a write behind the calldata stops at once": ("    if (off >= cap) return 0;", "    return 0;"),
-        "a segment grows over the next one": ("    if (off >= cap) return 0;", "    if (off >= cap) cap = off+1;"),
-        "a segment grows by one cell too many": ("    if (off >= cap) return 0;", "    if (off > cap) return 0;\n    if (off == cap) ++cap;"),
+        "a write behind the calldata stops at once": ("    if (s->cap == cap) return 0;", "    return 0;"),
+        "a segment grows over the next one": ("    if (s->cap == cap) return 0;", "    if (s->cap >= cap) cap = s->cap+30000;"),
+        "a segment grows by one cell too many": ("    if (s->cap == cap) return 0;", "    if (s->cap > cap++) return 0;"),
         "a locked array of Cairo 0 may grow": ("    if (f->image->legacy) f->refused = 1;", ""),
         "only the calldata of Cairo 0 is locked":
             ("    if (f->image->legacy) f->refused = 1;", "    if (f->image->legacy) f->refused |= seg == f->system.seg+1;"),
         "a write with a gap is not refused":
-            ("    if (f->image->legacy) f->refused = 1;", "    if (f->image->legacy) f->refused |= off == s->used;"),
+            ("    if (f->refused) return cvm_stop(w,CVM_WHY_VM,CVM_ADDRESS);",
+             "    if (f->refused && (s[f->system.seg+1].used <= c->count || s[f->system.seg+1].data[c->count].kind))\n"
+             "        return cvm_stop(w,CVM_WHY_VM,CVM_ADDRESS);"),
         "a refused call takes one step more":
             ("    c->own.steps = f->base;", "    if (f->refused) { ++f->done; (void)cvm_count_steps(f); }\n    c->own.steps = f->base;"),
         "a refused array hides the failure before it":
@@ -241,10 +243,8 @@ FAULTS["src/store.c"] = {
     "a segment is as wide in the next call":
         ("            if (i >= first_plain && s->cap != plain_cells) s->cap = plain_cells;", ""),
     "a full segment is not named": ("return FULL(v,a.seg);", "return CVM_LIMIT;"),
-    "a hint has no room behind an array": ("return room(v,a) ? cvm_check(v,a,x) : CVM_LIMIT;", "return CVM_LIMIT;"),
-    "a write behind an array is not done again": (": cvm_write_ref(v,a,x);", ": CVM_OK;"),
-    "a gate behind an array cannot be undone":
-        ("return changes ? cvm_write_gate(v,a,x,changes,limit) : cvm_write_ref(v,a,x);", "(void)limit; return cvm_write_ref(v,a,x);"),
+    "nothing has room behind an array": ("return v->grow && v->grow(", "return 0 && v->grow("),
+    "a full segment is forgotten when it is asked for": ("v->grow(v->grow_context,*v->full)", "v->grow(v->grow_context,1)"),
     "a value a little over the largest felt is written":
         ("((x->as.f.limb[3] >> 59) &&", "((x->as.f.limb[3] >> 60) &&"),
     "a segment is still a builtin in the next call": ("            s->builtin = CVM_NONE;", ""),
@@ -254,6 +254,10 @@ FAULTS["src/store.c"] = {
     "BLAKE2s steps count for the next call": ("    v->blakes = 0;", ""),
 }
 FAULTS["src/legacy.c"] = {
+    "a hint of Cairo 0 has no room behind an array": ("TRY_ROOM(v,cvm_write(v,at,a));", "TRY(cvm_write(v,at,a));"),
+    "a write behind an array is not done again":
+        ("TRY_ROOM(v,cvm_write(v,at,a));",
+         "{ CvmError e = cvm_write(v,at,a); if (e && (e != CVM_LIMIT || !cvm_room(v))) return e; }"),
     "an unknown hint is accepted":
         ('if ((unsigned)h->kind >= sizeof arity) return "unknown Cairo 0 hint";',
          'if ((unsigned)h->kind >= sizeof arity) { row->kind = CVM_NO_HINT; return NULL; }'),
@@ -277,6 +281,8 @@ FAULTS["src/specialize.h"] = {
 FAULTS["src/hints.c"] = {
     "a pair that one hint writes is judged at the end":
         ("if (v->sign_at_write) for (i = 0; i < n; ++i) TRY(cvm_signed(v,at[i],out+i));", ""),
+    "a hint has no room behind an array": ("TRY_ROOM(v,cvm_check(v,at[i],out+i));", "TRY(cvm_check(v,at[i],out+i));"),
+    "a circuit has no room behind an array": ("TRY_ROOM(v,cvm_eval_circuit(", "TRY(cvm_eval_circuit("),
 }
 FAULTS["examples/revert_text.c"] = {
     "a text lacks the words of the class": ("if (c->message) t.bad = 1;", ""),
@@ -285,11 +291,18 @@ FAULTS["examples/revert_text.c"] = {
 FAULTS["src/dict.c"] = {
     "a dictionary without a segment names no limit":
         ("return FULL(v,CVM_FULL_SEGMENTS);", "return CVM_LIMIT;"),
+    "a new dictionary has no room behind an array": ("TRY_ROOM(v, cvm_write(v, dst, base));", "TRY(cvm_write(v, dst, base));"),
+    "a dictionary that finds no room is counted":
+        ("    TRY_ROOM(v, cvm_write(v, dst, base));", "    ++host->next_segment;\n    TRY_ROOM(v, cvm_write(v, dst, base));\n    --host->next_segment;"),
+    "the index of an access has no room behind an array":
+        ("TRY_ROOM(v, cvm_write(v, dst, number(a->index)));", "TRY(cvm_write(v, dst, number(a->index)));"),
 }
 FAULTS["src/circuit.c"] = {
     "a circuit with too many gates names no limit":
         ("muls > v->circuit_cap-adds)\n        return FULL(v,CVM_FULL_GATES);",
          "muls > v->circuit_cap-adds)\n        return CVM_LIMIT;"),
+    "a gate behind an array cannot be undone":
+        ("    if (status) rollback(&c);", "    if (status && status != CVM_LIMIT) rollback(&c);"),
 }
 FAULTS["src/proof.c"] = {
     "the end step has no row": ("    trace[*n] = last;", ""),

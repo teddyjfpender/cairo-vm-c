@@ -387,7 +387,7 @@ CvmError cvm_hint_commit(Cvm *v, const CvmAddr *at, const CvmValue *out, int n)
 {
     int i, j;
     for (i = 0; i < n; ++i) {
-        TRY(cvm_check(v,at[i],out+i));
+        TRY_ROOM(v,cvm_check(v,at[i],out+i));
         for (j = 0; j < i; ++j)
             if (SAME(at[i],at[j]) && !cvm_equal(out+i,out+j)) return CVM_CONFLICT;
     }
@@ -614,7 +614,9 @@ static CvmError run(Cvm *v, const CvmHint *h, CvmHost *host)
         break;
     case CVM_CIRCUIT:
         if (!FITS_WORD(in[0]) || !FITS_WORD(in[2])) return CVM_HINT;
-        return cvm_eval_circuit(v,x[1].as.p,in[0].limb[0],x[3].as.p,in[2].limb[0]);
+        /* It takes back all that it wrote if it fails. */
+        TRY_ROOM(v,cvm_eval_circuit(v,x[1].as.p,in[0].limb[0],x[3].as.p,in[2].limb[0]));
+        return CVM_OK;
     case CVM_DICT_ALLOC: return cvm_dict_new(v,host,x[0].as.p);
     case CVM_DICT_INIT:
         p = x[0].as.p;

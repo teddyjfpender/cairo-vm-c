@@ -150,10 +150,9 @@ struct Cvm {
     /* What was full at the last CVM_LIMIT: the segment, or one of the names
      * below. A pointer, because checks see a const machine. */
     long *full;
-    /* Asked when a write lies behind the end of a segment: did it grow, so that
-     * off is inside now? Then the write is done again. NULL: never. Within what
-     * cvm_new reserved for the segment only. */
-    int (*grow)(void *context, long seg, size_t off);
+    /* Asked when a write lies behind the end of a segment: did that grow now?
+     * NULL: never. Within what cvm_new reserved for the segment only, so once. */
+    int (*grow)(void *context, long seg);
     void *grow_context;
 };
 
@@ -227,6 +226,17 @@ int cvm_divrem(CvmWord *q, CvmWord *r, const CvmWord *a, int n, const CvmWord *b
 void cvm_wide(Felt *lo, Felt *hi, const Felt *a, const Felt *b);
 int cvm_equal(const CvmValue *x, const CvmValue *y);
 CvmError cvm_check(const Cvm *v, CvmAddr a, const CvmValue *x);
+/* Did the segment grow that was full at the last CVM_LIMIT? Then the write can be done
+ * again. The writes themselves do not ask: every one of them would pay for it. execute
+ * in call.c does so for instructions. A hint must not be done twice, so it asks where
+ * it writes, but only if that can be behind an array that the call was given: not in
+ * the stack, nor in a dictionary. */
+int cvm_room(const Cvm *v);
+#define TRY_ROOM(v,write) do { \
+    CvmError e_; \
+    do e_ = (write); while (e_ == CVM_LIMIT && cvm_room(v)); \
+    if (e_) return e_; \
+} while (0)
 /* Like cvm_write, for a stable source outside VM segment storage. */
 CvmError cvm_write_ref(Cvm *v, CvmAddr a, const CvmValue *x);
 CvmError cvm_write_gate(Cvm *v, CvmAddr a, const CvmValue *x,

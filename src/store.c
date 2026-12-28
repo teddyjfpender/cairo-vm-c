@@ -262,34 +262,15 @@ static CvmError check(const Cvm *v, CvmAddr a, const CvmValue *x, Segment **fres
     return CVM_OK;
 }
 
-/* When check says CVM_LIMIT nothing is written yet, so the whole of it can be done
- * again if the segment grows. These are the last calls of the functions
- * below, which so save no register for them: only a write behind the end pays.
- * No program that a compiler wrote comes here, except where a limit is too low. */
-static int room(const Cvm *v, CvmAddr a)
-{
-    return v->grow && v->grow(v->grow_context,a.seg,a.off);
-}
-
 CVM_COLD
-static CvmError check_again(const Cvm *v, CvmAddr a, const CvmValue *x)
+int cvm_room(const Cvm *v)
 {
-    return room(v,a) ? cvm_check(v,a,x) : CVM_LIMIT;
-}
-
-/* changes is NULL for a write that needs no undo record. */
-CVM_COLD
-static CvmError write_again(Cvm *v, CvmAddr a, const CvmValue *x,
-                            size_t *changes, size_t limit)
-{
-    if (!room(v,a)) return CVM_LIMIT;
-    return changes ? cvm_write_gate(v,a,x,changes,limit) : cvm_write_ref(v,a,x);
+    return v->grow && v->grow(v->grow_context,*v->full);
 }
 
 CvmError cvm_check(const Cvm *v, CvmAddr a, const CvmValue *x)
 {
-    CvmError err = check(v,a,x,NULL);
-    return err == CVM_LIMIT ? check_again(v,a,x) : err;
+    return check(v,a,x,NULL);
 }
 
 /* Called only after checking all proposed writes, including aliases. */
@@ -321,8 +302,7 @@ static void commit_fresh(Cvm *v, Segment *s, CvmAddr a, const CvmValue *x)
 CvmError cvm_write_ref(Cvm *v, CvmAddr a, const CvmValue *x)
 {
     Segment *fresh = NULL;
-    CvmError err = check(v,a,x,&fresh);
-    if (err) return err == CVM_LIMIT ? write_again(v,a,x,NULL,0) : err;
+    TRY(check(v,a,x,&fresh));
     if (fresh) commit_fresh(v,fresh,a,x);
     return CVM_OK;
 }
@@ -334,8 +314,7 @@ CvmError cvm_write_gate(Cvm *v, CvmAddr a, const CvmValue *x,
 {
     Segment *fresh = NULL;
     CvmUndo *undo;
-    CvmError err = check(v,a,x,&fresh);
-    if (err) return err == CVM_LIMIT ? write_again(v,a,x,changes,limit) : err;
+    TRY(check(v,a,x,&fresh));
     if (!fresh) return CVM_OK;
     if (*changes >= limit) return FULL(v,CVM_FULL_GATES);
     undo = v->undo + (*changes)++;
@@ -363,6 +342,7 @@ CvmError cvm_write(Cvm *v, CvmAddr a, CvmValue x)
     return cvm_write_ref(v,a,&x);
 }
 
+CVM_APART
 static void reset(Cvm *v, size_t first_plain, size_t plain_cells)
 {
     size_t i, initial;

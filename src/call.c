@@ -104,7 +104,7 @@ static int counts_holes(const Frame *f)
  * them then. So make room, once for each segment and only in the memory
  * that this call has for it: cvm_clear empties all of it. */
 CVM_COLD
-static int grow(void *context, long seg, size_t off)
+static int grow(void *context, long seg)
 {
     CvmTouch *touch;
     CvmAddr a;
@@ -116,8 +116,8 @@ static int grow(void *context, long seg, size_t off)
     if (!seg) cap += f->image->program->count+1;
     else if (seg <= f->system.seg || seg == caller_frame(f) ||
              (!f->image->legacy && seg == (long)f->info)) return 0;
-    if (off >= cap) return 0;
     s = f->vm->segments+seg;
+    if (s->cap == cap) return 0;
     s->cap = cap;
     touch = &f->machine->touch;
     if (!touch->whole[seg]) return 1;
@@ -279,6 +279,16 @@ static CvmWord steps_left(const CvmWorker *w, CvmWord metering)
     return metering == CVM_BY_STEPS && own < all ? own : all;
 }
 
+/* Do the instruction at which the loop ended. Both cases below share this one call:
+ * with two, GCC inlines other things and the loops with rows get slower. */
+static CvmError last_step(Frame *f, CvmRegs *rows)
+{
+    if (rows) *rows = f->vm->r;
+    TRY(cvm_step(f->vm));
+    ++f->done;
+    return CVM_OK;
+}
+
 /* A syscall that ran calls has ended the loop. Do the rest of its instruction, as
  * the Rust VM does before it looks at the steps again. No compiler writes a second
  * syscall there, and nobody could tell which of them it was. */
@@ -292,10 +302,20 @@ static CvmError finish_step(Frame *f, const CvmHints *h, CvmRegs *rows)
         if (h->hints[k].kind == CVM_SYSCALL) return cvm_stop(f->w,CVM_WHY_HINT,CVM_HINT);
     while (++i < end) TRY(cvm_hint_run(f->vm,h->hints+i,&f->host));
     f->vm->hint_failed = 0;             /* the syscall that ended the loop */
-    if (rows) *rows = f->vm->r;
-    TRY(cvm_step(f->vm));
-    ++f->done;
-    return CVM_OK;
+    return last_step(f,rows);
+}
+
+/* An instruction wrote behind the end of a segment. It checks all its writes before it
+ * changes anything, so if the segment can grow, do it again. */
+CVM_COLD
+static CvmError grown_step(Frame *f, CvmRegs *rows)
+{
+    CvmError err;
+    do {
+        if (!cvm_room(f->vm)) return CVM_LIMIT;
+        err = last_step(f,rows);
+    } while (err == CVM_LIMIT);
+    return err;
 }
 
 /* Something is full, and grow has made no room. Name the limit, so that the
@@ -463,6 +483,8 @@ static CvmError execute(Frame *f, const CvmHints *h, CvmAddr stop, int count_hol
             err = cvm_observe_hinted(f->vm,h,&f->host,n,&stop,rows,&f->done);
         else err = cvm_run_hinted(f->vm,h,&f->host,n,&stop,NULL,&f->done,1);
         if (f->cut) err = finish_step(f,h,rows ? rows+(f->done-skipped) : NULL);
+        if (!f->vm->hint_failed && err == CVM_LIMIT)
+            err = grown_step(f,rows ? rows+(f->done-skipped) : NULL);
         if (count_holes && cvm_touch_rows(f->vm,&f->machine->touch,rows,f->done-skipped) && !err)
             err = CVM_HINT;
         f->base += f->done;

@@ -1,7 +1,8 @@
 #include <assert.h>
 #include <string.h>
-#include "internal.h"
 #include "circuit.h"
+#include "dict.h"
+#include "internal.h"
 
 /* cvm_clear leaves what a new machine has, whatever the last program did, except for what
  * the owner of the machine gave it. */
@@ -50,15 +51,16 @@ static void cleared(const CvmProgram *p)
 }
 
 /* Segment 1 may grow to its 20 cells, no other. */
-static int widen(void *context, long seg, size_t off)
+static int widen(void *context, long seg)
 {
     Cvm *v = context;
-    if (seg != 1 || off >= 20) return 0;
+    if (seg != 1 || v->segments[1].cap == 20) return 0;
     v->segments[1].cap = 20;
     return 1;
 }
 
-/* Each way to write asks for room once and then does all of its work. */
+/* A write that finds no room changes nothing and names the segment, so that it can be
+ * done again if that grows. */
 static void growing(const CvmProgram *p)
 {
     const size_t sizes[] = {2,20};
@@ -74,30 +76,141 @@ static void growing(const CvmProgram *p)
     s->cap = 1;
     assert(cvm_check(v,at,&x) == CVM_LIMIT && cvm_write(v,at,x) == CVM_LIMIT);
     assert(cvm_write_gate(v,at,&x,&changes,9) == CVM_LIMIT && !changes && !s->used);
+    assert(*v->full == 1 && !cvm_room(v));
     v->grow = widen;
     v->grow_context = v;
-    assert(!cvm_check(v,at,&x) && s->cap == 20 && !s->used);
-    s->cap = 1;
-    assert(!cvm_write(v,at,x) && s->cap == 20 && s->used == 6);
+    assert(cvm_write(v,at,x) == CVM_LIMIT && s->cap == 1);
+    assert(cvm_room(v) && s->cap == 20 && !cvm_room(v) && !s->used);
+    assert(!cvm_check(v,at,&x) && !cvm_write(v,at,x) && s->used == 6);
     s->cap = 6;
     at.off = 7;
+    assert(cvm_write_gate(v,at,&x,&changes,9) == CVM_LIMIT && cvm_room(v));
     assert(!cvm_write_gate(v,at,&x,&changes,9) && s->used == 8);
     assert(changes == 1 && SAME(v->undo->addr,at) && v->undo->used == 6);
     y = cvm_read(v,at);
     assert(cvm_equal(&x,&y));
-    /* A value that is refused stays so when there is room for it. */
-    s->cap = 8;
     at.off = 8;
     x.as.f.limb[3] = ~0UL;
     assert(cvm_write(v,at,x) == CVM_OPERAND && s->used == 8);
     x.as.f.limb[3] = 0;
-    s->cap = 8;
     assert(cvm_write_gate(v,at,&x,&changes,1) == CVM_LIMIT && *v->full == CVM_FULL_GATES);
     assert(s->used == 8 && changes == 1);
     at.off = 20;
     assert(cvm_check(v,at,&x) == CVM_LIMIT && cvm_write(v,at,x) == CVM_LIMIT && *v->full == 1);
     assert(cvm_write_gate(v,at,&x,&changes,9) == CVM_LIMIT && changes == 1 && s->used == 8);
     assert(cvm_write(v,zero,x) == CVM_LIMIT && !*v->full);
+    cvm_free(v);
+}
+
+/* Segment 2 may grow once, no other. */
+static int longer(void *context, long seg)
+{
+    Cvm *v = context;
+    if (seg != 2 || v->segments[2].cap == 20) return 0;
+    v->segments[2].cap = 20;
+    return 1;
+}
+
+static CvmValue felt(CvmWord n)
+{
+    CvmValue x = {CVM_FELT,{{{0,0,0,0}}}};
+    x.as.f.limb[0] = n;
+    return x;
+}
+
+static CvmValue address(long seg, CvmWord off)
+{
+    CvmValue x = {CVM_PTR,{{{0,0,0,0}}}};
+    x.as.p.seg = seg;
+    x.as.p.off = off;
+    return x;
+}
+
+static void put(Cvm *v, long seg, CvmWord off, CvmValue x)
+{
+    assert(!cvm_write(v,address(seg,off).as.p,x));
+}
+
+static int holds(const Cvm *v, CvmWord off, CvmValue x)
+{
+    CvmValue y = cvm_read(v,address(2,off).as.p);
+    return cvm_equal(&x,&y);
+}
+
+/* The hints that can write behind an array ask for room and then have done their work
+ * once. Without room they have changed nothing. */
+static void hints(const CvmProgram *p)
+{
+    enum { ARENA = 3, ACCESSES, CIRCUIT, FREE, SEGMENTS };
+    const size_t sizes[] = {2,20,20,20,20,30,20};
+    CvmHint arcs, dict, access, circuit;
+    CvmHint *all[4];
+    CvmAddr out[2];
+    CvmHost host;
+    Felt two = {{2,0,0,0}};
+    Segment *s;
+    Cvm *v;
+    int i;
+    v = cvm_new(p,sizes,SEGMENTS,0);
+    assert(v && !cvm_circuit_reserve(v,1) && !cvm_dict_reserve(v,4,4));
+    memset(&host,0,sizeof host);
+    host.next_segment = FREE;
+    s = v->segments+2;
+    memset(&arcs,0,sizeof arcs);
+    arcs.args[0].kind = CVM_DEREF;
+    circuit = access = dict = arcs;
+    /* All four write where [ap] or a pointer in their own segment says: behind cell 8. */
+    for (i = 0; i < 8; ++i) put(v,2,(CvmWord)i,felt(i == 0 ? 3 : i == 4 ? 4 : 0));
+    put(v,1,0,address(2,8));
+    arcs.kind = CVM_ARCS;
+    arcs.args[1].imm.limb[0] = 1;
+    arcs.args[2].imm.limb[0] = 5;
+    access.kind = CVM_DICT_ACCESS;
+    put(v,ACCESSES,0,felt(9));
+    put(v,ACCESSES,3,felt(8));
+    out[0] = address(1,18).as.p;
+    out[1] = address(1,19).as.p;
+    assert(!cvm_dict_squash(v,address(ACCESSES,0).as.p,&two,out));
+    dict.kind = CVM_DICT_ALLOC;
+    dict.args[0].a.offset = 1;
+    put(v,ARENA,0,address(2,8));
+    put(v,ARENA,1,felt(0));
+    put(v,ARENA,2,felt(0));
+    put(v,1,1,address(ARENA,3));
+    /* values[8..] = values[0..] + values[4..] modulo 1000 */
+    circuit.kind = CVM_CIRCUIT;
+    circuit.args[0].kind = circuit.args[2].kind = CVM_IMM;
+    circuit.args[0].imm.limb[0] = 1;
+    circuit.args[1].kind = circuit.args[3].kind = CVM_DEREF;
+    circuit.args[1].a.offset = 2;
+    circuit.args[3].a.offset = 3;
+    put(v,1,2,address(CIRCUIT,0));
+    put(v,1,3,address(CIRCUIT,10));
+    for (i = 0; i < 4; ++i) put(v,CIRCUIT,10+(CvmWord)i,felt(i ? 0 : 1000));
+    put(v,CIRCUIT,14,address(2,0));
+    put(v,CIRCUIT,15,address(CIRCUIT,20));
+    put(v,CIRCUIT,5,address(CIRCUIT,20));
+    for (i = 0; i < 3; ++i) put(v,CIRCUIT,20+(CvmWord)i,felt((CvmWord)i*4));
+    all[0] = &arcs;
+    all[1] = &access;
+    all[2] = &dict;
+    all[3] = &circuit;
+    for (i = 0; i < 4; ++i) {
+        s->cap = i == 0 || i == 3 ? 10 : 8;     /* two of four cells, or none */
+        v->grow = NULL;
+        assert(cvm_hint_run(v,all[i],&host) == CVM_LIMIT && *v->full == 2);
+        assert(s->used == 8 && !s->data[8].kind && host.next_segment == FREE);
+        v->grow = longer;
+        v->grow_context = v;
+        assert(!cvm_hint_run(v,all[i],&host) && s->cap == 20 && s->used > 8);
+        if (i == 0) assert(s->used == 12);
+        if (i == 1) assert(holds(v,8,felt(1)) && s->used == 9);
+        if (i == 2) assert(holds(v,8,address(FREE,0)) && host.next_segment == FREE+1);
+        if (i == 3) assert(holds(v,8,felt(7)) && s->used == 12);
+        host.next_segment = FREE;
+        memset(s->data+8,0,12*sizeof *s->data);
+        s->used = 8;
+    }
     cvm_free(v);
 }
 
@@ -146,6 +259,7 @@ int main(void)
     b = cvm_new(p, sizes, 2, 0);
     assert(a && b);
     growing(p);
+    hints(p);
     x.kind = CVM_FELT;
     x.as.f = code;
     assert(cvm_write(a, dst, x) == CVM_OK);
