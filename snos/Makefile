@@ -70,3 +70,7 @@ check-host: decoder
 	$(MAKE) -C $(BF) build/play.class build/account.class CFLAGS="$(CFLAGS)"
 	$(CC) $(BF_FLAGS) host.c host_json.c test_host.c $(BF)/read_class.c $(BF_LIBS) -o $(BF)/build/test-snos
 	cd $(BF) && ./build/test-snos
+
+.PHONY: execute
+execute: decoder
+	$(CC) $(BF_FLAGS) -DSNOS_FETCH_MAIN -DSNOS_PATRICIA -DSNOS_EXECUTE fresh.c patricia.c host.c host_json.c empty.c $(BF_LIBS) -lcurl -o "$(OUT)/snos-execute"

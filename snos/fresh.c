@@ -13,7 +13,7 @@
 #include <string.h>
 
 typedef struct json_object Json;
-enum { CHAIN, PARENT, HEADER, RECEIPTS, UPDATE, BEFORE, AFTER, HISTORY, CALLS = HISTORY + 9 };
+enum { CHAIN, PARENT, HEADER, RECEIPTS, UPDATE, BEFORE, AFTER, HISTORY, CALLS = HISTORY + 9, ALIAS = CALLS, COUNTER, WITH_ALIAS };
 
 static Json *get(Json *obj, const char *key) {
     if (!json_object_is_type(obj, json_type_object)) return NULL;
@@ -90,16 +90,17 @@ static Json *parse(const char *p, size_t n) {
 }
 
 static int unpack(Json *batch, Json **v) {
-    if (!json_object_is_type(batch, json_type_array) ||
-        json_object_array_length(batch) != CALLS) return 0;
-    for (size_t i = 0; i < CALLS; ++i) {
+    if (!json_object_is_type(batch, json_type_array)) return 0;
+    size_t count = json_object_array_length(batch);
+    if (count != CALLS && count != WITH_ALIAS) return 0;
+    for (size_t i = 0; i < count; ++i) {
         Json *item = json_object_array_get_idx(batch, i), *error;
         Json *id = get(item, "id");
         if (!json_object_is_type(id, json_type_int) ||
             strcmp(str(get(item, "jsonrpc")), "2.0") ||
             json_object_object_get_ex(item, "error", &error)) return 0;
         int64_t k = json_object_get_int64(id);
-        if (k < 0 || k >= CALLS || v[k] || !(v[k] = get(item, "result"))) return 0;
+        if (k < 0 || (size_t)k >= count || v[k] || !(v[k] = get(item, "result"))) return 0;
     }
     return !strcmp(str(v[CHAIN]), "0x534e5f4d41494e");
 }
@@ -185,12 +186,15 @@ static int diff_shape(Json *diff) {
 }
 
 static const char *validate(SnosInput *s, const Felt *pin) {
-    Json *v[CALLS] = {0};
-    if (!unpack(s->batch, v)) return "expected sixteen distinct SN_MAIN RPC results";
+    Json *v[WITH_ALIAS] = {0};
+    if (!unpack(s->batch, v)) return "incomplete SN_MAIN RPC batch";
     s->parent = v[PARENT];
     s->block = v[RECEIPTS];
     s->transactions = get(s->block, "transactions");
     s->state_diff = get(v[UPDATE], "state_diff");
+    s->alias_proof = v[ALIAS];
+    if (s->alias_proof && !number(str(v[COUNTER]), &s->alias_counter))
+        return "invalid alias counter response";
     s->before = v[BEFORE];
     s->after = v[AFTER];
     if (!accepted(s->parent, s->height-1) ||
@@ -299,7 +303,7 @@ static size_t receive(char *p, size_t size, size_t count, void *ctx) {
     return n;
 }
 
-static int request(char *q, size_t size, uint32_t height) {
+static int request(char *q, size_t size, uint32_t height, int aliases) {
     static const char *const methods[CALLS] = {
         "chainId", "getBlockWithTxHashes", "getBlockWithTxHashes",
         "getBlockWithReceipts", "getStateUpdate", "getStorageProof", "getStorageProof"
@@ -324,19 +328,30 @@ static int request(char *q, size_t size, uint32_t height) {
         }
         int len = snprintf(q + used, size-used,
             "%c{\"jsonrpc\":\"2.0\",\"id\":%u,\"method\":\"starknet_%s\",\"params\":%s}%s",
-            i ? ',' : '[', i, methods[i >= HISTORY ? HEADER : i], params, i == CALLS-1 ? "]" : "");
+            i ? ',' : '[', i, methods[i >= HISTORY ? HEADER : i], params, i == CALLS-1 && !aliases ? "]" : "");
         if (len < 0 || (size_t)len >= size-used) return 0;
         used += (size_t)len;
+    }
+    if (aliases) {
+        int n = snprintf(q+used, size-used,
+            ",{\"jsonrpc\":\"2.0\",\"id\":%u,\"method\":\"starknet_getStorageProof\","
+            "\"params\":{\"block_id\":{\"block_number\":%u},\"class_hashes\":[],"
+            "\"contract_addresses\":[\"0x2\"],\"contracts_storage_keys\":["
+            "{\"contract_address\":\"0x2\",\"storage_keys\":[\"0x0\"]}]}},"
+            "{\"jsonrpc\":\"2.0\",\"id\":%u,\"method\":\"starknet_getStorageAt\","
+            "\"params\":{\"block_id\":{\"block_number\":%u},\"contract_address\":\"0x2\","
+            "\"key\":\"0x0\"}}]", ALIAS, height-1, COUNTER, height-1);
+        if (n < 0 || (size_t)n >= size-used) return 0;
     }
     return 1;
 }
 
-const char *snos_input_fetch(uint32_t height, char **bytes, size_t *length) {
+static const char *fetch(uint32_t height, char **bytes, size_t *length, int aliases) {
     if (!bytes || !length) return "missing RPC output";
     *bytes = NULL;
     *length = 0;
-    char q[4096];
-    if (height < 10 || !request(q, sizeof q, height)) return "invalid request";
+    char q[8192];
+    if (height < 10 || !request(q, sizeof q, height, aliases)) return "invalid request";
     CURL *curl = curl_easy_init();
     struct curl_slist *headers = curl_slist_append(NULL, "Content-Type: application/json");
     Buffer b = {0};
@@ -369,7 +384,18 @@ finish:
     return err;
 }
 
+const char *snos_input_fetch(uint32_t height, char **bytes, size_t *length) {
+    return fetch(height,bytes,length,0);
+}
+
+const char *snos_input_fetch_system(uint32_t height, char **bytes, size_t *length) {
+    return fetch(height,bytes,length,1);
+}
+
 #ifdef SNOS_FETCH_MAIN
+#ifdef SNOS_EXECUTE
+#include "empty.h"
+#endif
 #include <unistd.h>
 
 static const char *load(const char *path, char **bytes, size_t *size) {
@@ -414,16 +440,27 @@ int main(int argc, char **argv) {
     unsigned long h;
     Felt pin;
     int empty = 0;
+#ifdef SNOS_EXECUTE
+    int execute = argc > 1 && (!strcmp(argv[1], "execute") || !strcmp(argv[1], "check-execute"));
+    SnosCapture capture = {0};
+    void *arena = NULL;
+#else
+    const int execute = 0;
+#endif
 #ifdef SNOS_PATRICIA
     empty = argc > 1 && (!strcmp(argv[1], "empty") || !strcmp(argv[1], "check-empty"));
 #endif
     if ((argc != 4 && argc != 5) ||
-        (!empty && strcmp(argv[1], "mainnet") && strcmp(argv[1], "check")) ||
+        (!empty && !execute && strcmp(argv[1], "mainnet") && strcmp(argv[1], "check")) ||
         strspn(argv[2], "0123456789") != strlen(argv[2]) ||
         (h = strtoul(argv[2], NULL, 10)) < 10 || h > UINT32_MAX ||
         (argc == 5 && !number(argv[4], &pin))) {
         fprintf(stderr, "usage: snos-fetch mainnet HEIGHT OUT.json [0xBLOCK_HASH]\n"
                         "       snos-fetch check HEIGHT IN.json [0xBLOCK_HASH]\n"
+#ifdef SNOS_EXECUTE
+                        "       snos-fetch execute HEIGHT OUT.json [0xBLOCK_HASH]\n"
+                        "       snos-fetch check-execute HEIGHT IN.json [0xBLOCK_HASH]\n"
+#endif
 #ifdef SNOS_PATRICIA
                         "       snos-fetch empty HEIGHT OUT.json [0xBLOCK_HASH]\n"
                         "       snos-fetch check-empty HEIGHT IN.json [0xBLOCK_HASH]\n"
@@ -431,16 +468,30 @@ int main(int argc, char **argv) {
         );
         return 2;
     }
-    int live = !strcmp(argv[1], "mainnet") || !strcmp(argv[1], "empty");
+    int live = !strcmp(argv[1], "execute") || !strcmp(argv[1], "mainnet") || !strcmp(argv[1], "empty");
     if (live && curl_global_init(CURL_GLOBAL_DEFAULT)) return 1;
     char *body = NULL;
     size_t len = 0;
     SnosInput s = {0};
-    const char *err = live ? snos_input_fetch((uint32_t)h, &body, &len) :
+    const char *err = live && execute ? snos_input_fetch_system((uint32_t)h, &body, &len) :
+                      live ? snos_input_fetch((uint32_t)h, &body, &len) :
                              load(argv[3], &body, &len);
     if (!err) err = snos_input_parse(&s, (uint32_t)h, argc == 5 ? &pin : NULL, body, len);
 #ifdef SNOS_PATRICIA
-    if (!err && empty) err = snos_input_empty(&s);
+    if (!err && (empty || execute)) err = snos_input_empty(&s);
+#ifdef SNOS_EXECUTE
+    if (!err && execute) {
+        arena = malloc(65536);
+        if (!arena) err = "out of memory";
+        else if (!s.alias_proof || !snos_verify_alias(s.alias_proof,&s.old_root,&s.parent_hash,&s.alias_counter))
+            err = "invalid parent alias proof";
+        else err = snos_run_empty(&s,&s.alias_counter,arena,65536,&capture);
+    }
+    if (!err && execute)
+        fprintf(stderr,"Blockifier: %zu transactions, %zu OS reads, %zu writes, %zu capture bytes\n",
+                capture.count,capture.nos,capture.nwrites,capture.bytes);
+    free(arena);
+#endif
 #endif
     if (!err && live && !publish(argv[3], body, len)) err = "cannot publish new RPC batch";
     if (!err) {
@@ -450,8 +501,8 @@ int main(int argc, char **argv) {
         felt_hex(after, &s.new_root);
         printf("{\"height\":%lu,\"block_hash\":\"%s\",\"old_root\":\"%s\","
                "\"new_root\":\"%s\",\"transactions\":%zu,\"bytes\":%zu,"
-               "\"empty_transition_checked\":%s}\n",
-               h, block, before, after, s.count, len, empty ? "true" : "false");
+               "\"empty_transition_checked\":%s,\"blockifier_executed\":%s}\n",
+               h, block, before, after, s.count, len, (empty || execute) ? "true" : "false", execute ? "true" : "false");
     } else fprintf(stderr, "snos-fetch: %s\n", err);
     snos_input_close(&s);
     free(body);

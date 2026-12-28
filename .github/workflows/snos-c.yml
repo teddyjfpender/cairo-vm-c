@@ -32,7 +32,7 @@ jobs:
         working-directory: snos
         run: |
           make -j3 check-input
-          make -j3 check-host
+          make -j3 check-host execute
       - name: Read and recheck a recent block from SN_MAIN
         if: always() && (contains(github.event.head_commit.message, '[snos-mainnet]') || inputs.mainnet)
         working-directory: snos
@@ -56,6 +56,19 @@ jobs:
         run: |
           build/snos-fetch mainnet 20061000 "$RUNNER_TEMP/v3.json"
           build/snos-decode 20061000 "$RUNNER_TEMP/v3.json"
+      - name: Execute an empty 0.14.4 block with independently authenticated parent openings
+        if: contains(github.event.head_commit.message, '[snos-mainnet]') || inputs.mainnet
+        working-directory: snos
+        run: |
+          rpc=https://mainnet.nodes.starknet.org/rpc/v0_10
+          q=$(jq -nc '[range(20061000;20061064) as $h | {jsonrpc:"2.0",id:$h,method:"starknet_getBlockTransactionCount",params:{block_id:{block_number:$h}}}]')
+          h=$(curl --retry 2 -fsS -H 'Content-Type: application/json' -d "$q" "$rpc" | jq -er '[.[]|select(.result==0)|.id]|min // error("no empty blocks")')
+          file="$RUNNER_TEMP/execution.json"
+          /usr/bin/time -f 'network wall=%e peak_KiB=%M' build/snos-execute execute "$h" "$file" | tee "$RUNNER_TEMP/empty-result.json"
+          pin=$(jq -er .block_hash "$RUNNER_TEMP/empty-result.json")
+          /usr/bin/time -f 'offline wall=%e peak_KiB=%M' build/snos-execute check-execute "$h" "$file" "$pin"
+          jq 'map(if .id==17 then .result="0x10000" else . end)' "$file" > "$RUNNER_TEMP/bad.json"
+          if build/snos-execute check-execute "$h" "$RUNNER_TEMP/bad.json" "$pin"; then exit 1; fi
   reconstruct:
     if: "!contains(github.event.head_commit.message, '[inputs-only]')"
     runs-on: ubuntu-24.04

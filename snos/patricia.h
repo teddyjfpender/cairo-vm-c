@@ -14,4 +14,10 @@ struct json_object;
 int snos_empty_transition(struct json_object *proof, const Felt *old_root, const Felt *new_root,
                           uint64_t height, const Felt *historical_hash, const Felt *parent_hash);
 
+/* Authenticate an initialized (nonzero) alias counter at address 2, key 0.
+ * The parent result must cover only this system contract and storage key,
+ * with zero class hash and nonce. No state is changed. Returns 1 on success. */
+int snos_verify_alias(struct json_object *proof, const Felt *old_root,
+                      const Felt *parent_hash, const Felt *value);
+
 #endif

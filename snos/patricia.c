@@ -1,5 +1,5 @@
-/* One absent-key insertion in the height-251 Starknet storage trie and
- * replacement of its existing contract leaf. No post-state proof is used. */
+/* Single-key state checks for Starknet's historical hash and alias system
+ * contracts. Both use height-251 Patricia tries. No post-state proof is used. */
 #include "patricia.h"
 #include "curve.h"
 #include "engine.h"
@@ -191,7 +191,7 @@ static int update(struct json_object *proof, Felt root, Felt key, Felt old, Felt
     return 1;
 }
 
-/* For the historical hash table, both class hash and nonce are zero. */
+/* For both reserved contracts the supported profile requires zero class and nonce. */
 static int system_leaf(Felt *out, Felt storage)
 {
     return pair(out, zero, storage) && pair(out, *out, zero) && pair(out, *out, zero);
@@ -211,33 +211,66 @@ static int state_root(Felt *out, Felt contracts, Felt classes)
     return 1;
 }
 
-int snos_empty_transition(struct json_object *proof, const Felt *old_root, const Felt *new_root,
-                          uint64_t height, const Felt *historical_hash, const Felt *parent_hash)
+typedef struct {
+    struct json_object *accounts, *slots;
+    Felt contracts, classes, storage;
+} SystemProof;
+
+/* Decode the same single-contract RPC result for either system address.
+ * The caller must also prove the account's membership at its own address. */
+static int system_proof(SystemProof *p, struct json_object *proof, const Felt *old_root,
+                        const Felt *parent_hash)
 {
-    if (height <= 10 || !old_root || !new_root || !historical_hash || !parent_hash ||
-        !felt_valid(old_root) || !felt_valid(new_root) || !felt_valid(historical_hash) ||
-        !felt_valid(parent_hash) || equal(*historical_hash, zero))
+    if (!old_root || !parent_hash || !felt_valid(old_root) || !felt_valid(parent_hash))
         return 0;
     struct json_object *global = member(proof, "global_roots");
     struct json_object *contracts = member(proof, "contracts_proof");
     struct json_object *leaf = only(member(contracts, "contract_leaves_data"));
-    struct json_object *storage = only(member(proof, "contracts_storage_proofs"));
     struct json_object *classes = member(proof, "classes_proof");
-    Felt block, contract_root, class_root, state, storage_root, class_hash, nonce;
+    Felt block, state, class_hash, nonce;
     if (!json_object_is_type(classes, json_type_array) || json_object_array_length(classes) ||
         !field(global, "block_hash", &block) || !equal(block, *parent_hash) ||
-        !field(global, "contracts_tree_root", &contract_root) ||
-        !field(global, "classes_tree_root", &class_root) ||
-        !state_root(&state, contract_root, class_root) || !equal(state, *old_root) ||
+        !field(global, "contracts_tree_root", &p->contracts) ||
+        !field(global, "classes_tree_root", &p->classes) ||
+        !state_root(&state, p->contracts, p->classes) || !equal(state, *old_root) ||
         !field(leaf, "class_hash", &class_hash) || !equal(class_hash, zero) ||
         !field(leaf, "nonce", &nonce) || !equal(nonce, zero) ||
-        !field(leaf, "storage_root", &storage_root) || equal(storage_root, zero))
+        !field(leaf, "storage_root", &p->storage) || equal(p->storage, zero))
         return 0;
 
+    p->accounts = member(contracts, "nodes");
+    p->slots = only(member(proof, "contracts_storage_proofs"));
+    return 1;
+}
+
+int snos_verify_alias(struct json_object *proof, const Felt *old_root,
+                      const Felt *parent_hash, const Felt *value)
+{
+    const Felt address = {{2}};
+    SystemProof p;
+    Felt unchanged, leaf;
+    /* A no-op replacement checks the terminal value and rebuilds every
+     * path node. An absent key cannot authenticate a nonzero counter. */
+    return value && felt_valid(value) && !equal(*value, zero) &&
+           system_proof(&p, proof, old_root, parent_hash) &&
+           update(p.slots, p.storage, zero, *value, *value, &unchanged) &&
+           equal(unchanged, p.storage) && system_leaf(&leaf, p.storage) &&
+           update(p.accounts, p.contracts, address, leaf, leaf, &unchanged) &&
+           equal(unchanged, p.contracts);
+}
+
+int snos_empty_transition(struct json_object *proof, const Felt *old_root, const Felt *new_root,
+                          uint64_t height, const Felt *historical_hash, const Felt *parent_hash)
+{
+    SystemProof p;
+    if (height <= 10 || !new_root || !historical_hash || !felt_valid(new_root) ||
+        !felt_valid(historical_hash) || equal(*historical_hash, zero) ||
+        !system_proof(&p, proof, old_root, parent_hash))
+        return 0;
     const Felt key = {{height - 10}};
-    Felt changed_storage, before, after, changed_contracts;
-    return update(storage, storage_root, key, zero, *historical_hash, &changed_storage) &&
-           system_leaf(&before, storage_root) && system_leaf(&after, changed_storage) &&
-           update(member(contracts, "nodes"), contract_root, one, before, after, &changed_contracts) &&
-           state_root(&state, changed_contracts, class_root) && equal(state, *new_root);
+    Felt changed_storage, before, after, changed_contracts, state;
+    return update(p.slots, p.storage, key, zero, *historical_hash, &changed_storage) &&
+           system_leaf(&before, p.storage) && system_leaf(&after, changed_storage) &&
+           update(p.accounts, p.contracts, one, before, after, &changed_contracts) &&
+           state_root(&state, changed_contracts, p.classes) && equal(state, *new_root);
 }

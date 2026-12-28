@@ -17,7 +17,8 @@ extern "C" {
 struct json_object;
 typedef struct {
     struct json_object *batch, *parent, *block, *transactions, *state_diff;
-    struct json_object *before, *after;
+    struct json_object *before, *after, *alias_proof;
+    Felt alias_counter;
     Felt parent_hash, block_hash, old_root, new_root, historical_hash;
     uint32_t height;
     size_t count;
@@ -46,6 +47,9 @@ const char *snos_input_empty(const SnosInput *input);
  * after all users have finished. Fetch one bounded JSON-RPC batch over HTTPS.
  * Returns malloc-owned raw bytes on success. Pair with snos_input_parse. */
 const char *snos_input_fetch(uint32_t height, char **bytes, size_t *length);
+/* Include a separate parent proof and value for alias counter 2[0].
+ * Authenticate with snos_verify_alias before use. */
+const char *snos_input_fetch_system(uint32_t height, char **bytes, size_t *length);
 
 #ifdef __cplusplus
 }
