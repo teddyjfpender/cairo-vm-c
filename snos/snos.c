@@ -291,11 +291,18 @@ static void prepare(Job *j) {
         segment(j, json_object_array_get_idx(extra, i-15), i);
     json_object_put(resources);
     json_object_put(m);
-    size_t total = 0;
+    size_t total = 0, ceiling = 32000000;
+    const char *limit = getenv("SNOS_MAX_CELLS");
+    if (limit) {
+        CHECK(*limit && strspn(limit, "0123456789") == strlen(limit), "invalid SNOS_MAX_CELLS");
+        ceiling = strtoul(limit, NULL, 10);
+        CHECK(ceiling && ceiling <= 32000000, "invalid SNOS_MAX_CELLS");
+    }
     for (size_t i = 0; i < j->count; ++i) {
         total += j->sizes[i];
-        CHECK(total <= 32000000, "cell limit");
+        CHECK(total <= ceiling, "cell limit");
     }
+    fprintf(stderr, "reserved_cells=%zu cell_bytes=%zu\n", total, total*sizeof(CvmValue));
     CHECK(j->sizes[0] == n && j->entry < n && j->steps && j->sizes[1] >= FRAME+11 &&
           j->sizes[2] >= 10 && !j->sizes[5] && !j->sizes[13] && !j->sizes[14], "profile");
     j->program = cvm_program(code, n);

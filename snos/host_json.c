@@ -180,7 +180,11 @@ const char *snos_host_decode(const SnosInput *s, void *arena, size_t capacity,
     *out = (SnosDecoded){0};
     if (!s || !arena || (uintptr_t)arena % _Alignof(max_align_t) || capacity > PTRDIFF_MAX ||
         s->height < 10 || !array(s->transactions, s->count)) return "invalid decode input";
-    if (!label(s->block, "starknet_version", "0.14.4")) return "need Starknet 0.14.4";
+    /* No fee, admission, class execution or syscall schedule runs in
+     * the earlier empty profile. Its sole effect is the history write. */
+    int history_only = !s->count && label(s->block, "starknet_version", "0.14.3");
+    if (!history_only && !label(s->block, "starknet_version", "0.14.4"))
+        return "need Starknet 0.14.4 or empty 0.14.3";
     Buffer b = {arena, 0, capacity};
     BfBlock *block = ITEMS(&b, 1, BfBlock);
     Felt *old = ITEMS(&b, 1, Felt);
@@ -197,7 +201,7 @@ const char *snos_host_decode(const SnosInput *s, void *arena, size_t capacity,
     }
     if (index) *index = s->count;
     out->request = (SnosHostRequest){
-        .version = "0.14.4", .block = block, .old_hash = old,
+        .version = history_only ? "0.14.3" : "0.14.4", .block = block, .old_hash = old,
         .inputs = inputs, .expected = receipts, .count = s->count, .workers = 1
     };
     out->bytes = b.used;

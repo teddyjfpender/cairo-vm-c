@@ -127,6 +127,13 @@ def check(binary, case):
         reject(pie, pin, b'unknown or duplicate member')
         if case['blocks'] == [15627905, 15627907]:
             test_producer(binary, source, job, work)
+            for limit in ('1', '0', '-1', '32000001', '12junk'):
+                path = work / 'limited.zip'
+                limited = subprocess.run([binary, 'build', job, path, pin],
+                                         env={**os.environ, 'SNOS_MAX_CELLS':limit},
+                                         capture_output=True)
+                require(limited.returncode == 1 and not path.exists() and not limited.stdout,
+                        'cell budget did not fail closed')
             # The source pin never comes from the input being tested.
             duplicate = subprocess.run([binary, 'build', job, pie, pin], capture_output=True)
             require(duplicate.returncode == 1 and b'cannot publish' in duplicate.stderr

@@ -93,7 +93,7 @@ def check_execution(exe, fixture_exe, path):
         result = subprocess.check_output([exe, "check-execute", "17", path, "0x4"])
         assert json.loads(result)["blockifier_executed"] is True
     for i, key, value in [(17, None, "0x81"), (16, None, batch[5]["result"]),
-                          (3, "starknet_version", "0.14.3"), (3, "l1_gas_price", {})]:
+                          (3, "starknet_version", "0.14.2"), (3, "l1_gas_price", {})]:
         bad = deepcopy(batch)
         if key is None:
             bad[i]["result"] = value

@@ -227,7 +227,8 @@ SnosHostStatus snos_host_run(BfSession *session, const SnosHostRequest *r,
         (r->block->number >= 10) != (r->old_hash != NULL) ||
         !arena || (uintptr_t)arena % _Alignof(max_align_t) || capacity > PTRDIFF_MAX)
         return SNOS_HOST_INPUT;
-    if (!r->version || strcmp(r->version, "0.14.4")) return SNOS_HOST_VERSION;
+    if (!r->version || (strcmp(r->version, "0.14.4") &&
+        (r->count || strcmp(r->version, "0.14.3")))) return SNOS_HOST_VERSION;
 
     s.request = r;
     s.arena = arena;

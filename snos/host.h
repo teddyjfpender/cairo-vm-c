@@ -11,7 +11,7 @@ typedef struct {
 } SnosExpected;
 
 typedef struct {
-    const char *version; /* exact, currently "0.14.4" */
+    const char *version; /* 0.14.4, or 0.14.3 only when count is zero */
     const BfBlock *block;
     const Felt *old_hash;
     const BfBouncerConfig *config;

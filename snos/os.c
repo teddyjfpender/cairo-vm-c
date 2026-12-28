@@ -75,11 +75,17 @@ static CvmError access_cell(SnosRun *r, CvmAddr a) {
 /* Count distinct accesses in a bounded trace window, while operands are
  * still in VM memory. Write-once values do not change across the window. */
 static CvmError observe(SnosRun *r, CvmRegs before) {
-    CvmValue code = cvm_read(r->vm, before.pc);
     CvmInsn d;
     CvmAddr a[3];
-    if (code.kind != CVM_FELT || !cvm_decode(&d, code.as.f.limb[0], code.as.f.limb[1]))
-        return CVM_INSTRUCTION;
+    if (before.pc.seg == 0 && before.pc.off < r->program->count) {
+        const Plan *plan = r->program->plan + before.pc.off;
+        if (!plan->valid) return CVM_INSTRUCTION;
+        d = plan->insn;
+    } else {
+        CvmValue code = cvm_read(r->vm, before.pc);
+        if (code.kind != CVM_FELT || !cvm_decode(&d, code.as.f.limb[0], code.as.f.limb[1]))
+            return CVM_INSTRUCTION;
+    }
     TRY(cvm_operands_at(r->vm, &before, &d, a));
     TRY(access_cell(r, before.pc));
     for (int i = 0; i < 3; ++i) TRY(access_cell(r, a[i]));
@@ -167,6 +173,19 @@ static CvmError execute(SnosRun *r, const SnosPlan *p, const SnosHints *h) {
         r->page += 1+len.as.f.limb[0];
     }
     if (r->page >= r->stats.output_words) return CVM_ASSERT;
+    /* Reservations are upper bounds only. Validate targets against
+     * final extents, including pointers produced by the CPU. */
+    for (size_t i = 1; i < p->segments; ++i) {
+        const Segment *s = &r->vm->segments[i];
+        for (size_t k = 0; k < s->used; ++k) {
+            const CvmValue *cell = s->data+k;
+            if (cell->kind == CVM_PTR) {
+                CvmAddr a = cell->as.p;
+                if ((size_t)a.seg >= p->segments || a.off > r->seg[a.seg].size)
+                    return CVM_ADDRESS;
+            }
+        }
+    }
     free(r->seen);
     r->seen = NULL;
     return CVM_OK;
@@ -179,7 +198,8 @@ CvmError snos_execute(const SnosPlan *p, const SnosHints *h, SnosRun **result, S
     if (!p || !p->code || !p->capacity || !p->words || p->words > 1048576 ||
         p->main_pc >= p->words || p->segments < 16 || p->segments > 65536 ||
         !p->max_steps || p->max_steps > 100000000 || p->capacity[0] != p->words ||
-        p->capacity[5] || p->capacity[13] || p->capacity[14] || p->capacity[15] < 4)
+        p->capacity[5] || p->capacity[13] || p->capacity[14] || p->capacity[15] < 4 ||
+        (p->segments > 16 && p->capacity[15] != 4))
         return CVM_OPERAND;
     if (!FITS_WORD(p->expected[2]) || !FITS_WORD(p->expected[3]) ||
         p->expected[3].limb[0] <= p->expected[2].limb[0] ||
@@ -200,11 +220,13 @@ typedef struct {
     SnosSink sink;
     void *ctx;
     const char *name;
-    size_t used;
+    size_t used, total;
     unsigned char buf[16384];
 } Output;
 
 static CvmError flush(Output *o) {
+    if (o->used > (32UL<<20)-o->total) return CVM_LIMIT;
+    o->total += o->used;
     if (o->used) TRY(o->sink(o->ctx,o->name,o->buf,o->used));
     o->used = 0;
     return CVM_OK;
@@ -212,6 +234,7 @@ static CvmError flush(Output *o) {
 
 static CvmError finish(Output *o) {
     TRY(flush(o));
+    o->total = 0;
     return o->sink(o->ctx,o->name,NULL,0);
 }
 
@@ -291,7 +314,7 @@ static CvmError memory(void *arg, const unsigned char *bytes, size_t size) {
 
 CvmError snos_members(const SnosRun *r, SnosSink sink, void *ctx) {
     if (!r || !sink || r->writable || !r->stats.output_words) return CVM_OPERAND;
-    Output o = {sink,ctx,"version.json",0,{0}};
+    Output o = {sink,ctx,"version.json",0,0,{0}};
     TRY(add(&o,"{\"cairo_pie\":\"1.1\"}"));
     TRY(finish(&o));
     TRY(metadata(&o,r));

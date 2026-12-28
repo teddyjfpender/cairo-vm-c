@@ -12,7 +12,7 @@
  *
  * Pass a disjoint malloc arena as for snos_host_run. On success return
  * NULL and an owned capture in the caller's storage. On error return
- * a static diagnostic and an empty capture. Starknet 0.14.4 only. */
+ * a static diagnostic and an empty capture. Starknet 0.14.3 or 0.14.4, empty only. */
 const char *snos_run_empty(const SnosInput *s, const Felt *counter,
                            void *arena, size_t size, SnosCapture *result);
 

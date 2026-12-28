@@ -57,22 +57,14 @@ jobs:
         run: |
           build/snos-fetch mainnet 20061000 "$RUNNER_TEMP/v3.json"
           build/snos-decode 20061000 "$RUNNER_TEMP/v3.json"
-      - name: Execute an empty 0.14.4 block with independently authenticated parent openings
+      - name: Execute mainnet 15627905 with independently authenticated parent openings
         if: contains(github.event.head_commit.message, '[snos-mainnet]') || inputs.mainnet
         working-directory: snos
         run: |
-          rpc=https://mainnet.nodes.starknet.org/rpc/v0_10
-          for base in 20061064 20062000 20110000 20185000; do
-            q=$(jq -nc --argjson base "$base" '[range($base;$base+80) as $h | {jsonrpc:"2.0",id:$h,method:"starknet_getBlockWithTxHashes",params:{block_id:{block_number:$h}}}]')
-            rows=$(curl --retry 2 -fsS -H 'Content-Type: application/json' -d "$q" "$rpc")
-            echo "$rows" | jq 'group_by(.result.starknet_version) | map([.[0].result.starknet_version, length, (map(.result.transactions | length) | min)])'
-            h=$(echo "$rows" | jq -r '[.[]|.result|select(.starknet_version=="0.14.4" and .transactions==[])|.block_number]|min // empty')
-            if [[ -n "$h" ]]; then break; fi
-          done
-          test -n "$h"
+          h=15627905
+          pin=0x4b041715362d5c8fce496736f0741f0783add5f1ef95fde08a69a0d2ef7ca2f
           file="$RUNNER_TEMP/execution.json"
-          /usr/bin/time -f 'network wall=%e peak_KiB=%M' build/snos-execute execute "$h" "$file" | tee "$RUNNER_TEMP/empty-result.json"
-          pin=$(jq -er .block_hash "$RUNNER_TEMP/empty-result.json")
+          /usr/bin/time -f 'network wall=%e peak_KiB=%M' build/snos-execute execute "$h" "$file" "$pin"
           /usr/bin/time -f 'offline wall=%e peak_KiB=%M' build/snos-execute check-execute "$h" "$file" "$pin"
           jq 'map(if .id==17 then .result="0x10000" else . end)' "$file" > "$RUNNER_TEMP/bad.json"
           if build/snos-execute check-execute "$h" "$RUNNER_TEMP/bad.json" "$pin"; then exit 1; fi
