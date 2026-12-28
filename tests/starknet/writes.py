@@ -422,6 +422,9 @@ def cairo0(c):
         e.limit(hint, outputs)
         e.sent += not outputs
         e.finish()
+    # Nothing is returned, and it is said to be where nothing is.
+    e = c.entry("empty_result")
+    e.finish(e.add(e.system, 1000))
     e = c.entry("syscall_unread")
     e.store(e.system, 0, e.number(7))
     e.finish()

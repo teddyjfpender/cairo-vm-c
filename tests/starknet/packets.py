@@ -152,7 +152,8 @@ def add_limits(contract, text):
     """The limits of a transaction: calls inside calls, and events."""
     add_deep(contract, text)
     add_many(contract, text)
-    return [("deep", [to] * n) for to in (0x100, 0x200, 0x300) for n in DEPTHS] + [("many", [n]) for n in EVENTS]
+    return [("deep", [to] * n) for to in (0x100, 0x200, 0x300) for n in DEPTHS] + [
+        ("deep", [0x100] * (n-1) + [0x999]) for n in DEPTHS if n] + [("many", [n]) for n in EVENTS]
 
 
 def add_new(contract, text):
