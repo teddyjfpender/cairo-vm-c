@@ -94,7 +94,9 @@ priv fn modern_cli(args: [str]) needs { std.sys.Random, std.sys.Fs, std.sys.Stdi
     // Match window_rust.rs by repeating each height against one
     // unchanged snapshot. The stream mode visits every height once
     // before resetting the input-dependent caches for the next pass.
-    let repeat = args[0] == "modern-repeat"
+    let sync = args[0] == "modern-sync"
+    let repeat = sync || args[0] == "modern-repeat"
+    if sync && rounds == 0 { fail .Operand }
     let roots: Vec<Root> = []
     let prefixes: Vec<CalldataPrefix> = []
     let timings = Vec.filled<u64>(rounds * count, 0)
@@ -104,6 +106,14 @@ priv fn modern_cli(args: [str]) needs { std.sys.Random, std.sys.Fs, std.sys.Stdi
             for j in 0u64..3 { classes[j].vm.cache = block_cache(fast) }
             roots.clear()
             prefixes.clear()
+        }
+        if sync {
+            // The native peer just completed the same height. No IPC or
+            // verification is included in any worker's execution clock.
+            let input = std.bytes.Bytes.new()
+            if std.sys.Stdio.read_in(mut input)? != 1 || input.view_of()[0] != outer.to_u8() {
+                fail .Operand
+            }
         }
         for inner in 0..(if repeat { passes } else { count }) {
             let i = if repeat { outer } else { inner }
@@ -139,7 +149,14 @@ priv fn modern_cli(args: [str]) needs { std.sys.Random, std.sys.Fs, std.sys.Stdi
                 },
             }
         }
+        if sync {
+            for k in 0..rounds {
+                let ns = timings[k * count + outer]
+                std.sys.Stdio.write_out("$ns\n")?
+            }
+        }
     }
+    if sync { return }
     for k in 0..rounds {
         let round = k + 1
         for i in 0..count {

@@ -29,14 +29,15 @@ def summarize(rows, warmup):
     return summary
 
 
-def profile(args, verify=None):
+def profile(args, verify=None, records=None):
     settings = SimpleNamespace(oracle=args.oracle, fees=args.bin / "fees", exe=args.bin / "window_rust",
                                chained_os=True, pair=True, workers=1, rust_workers=1,
                                rounds=args.rounds + args.warmup, capture_dir=None,
                                check_migration=False, audit_reads=False)
     table = window.native.new_table()
     window.check(table, "Pedersen table")
-    records = []
+    if records is None:
+        records = []
     try:
         report = window.replay(settings, table, capture=records)
         if verify is not None:

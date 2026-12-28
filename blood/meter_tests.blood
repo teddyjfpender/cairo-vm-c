@@ -1,0 +1,55 @@
+namespace cairo
+
+test "holes are distinct untouched cells of partially visited segments" {
+    let vm = Machine.new([felt(0)], 512, start(0, 0))?
+    for i in 0u64..130 { vm.cells.push(felt(i)) }
+    let visits = AccessSet { stack: [], extra: [] }
+    let first = segment(mut vm, 0)?
+    let second = segment(mut vm, 0)?
+    store_extra(mut vm, Addr { seg: first, off: 8 }, felt(1))?
+    store_extra(mut vm, Addr { seg: second, off: 19 }, felt(2))?
+    visits.extra.push([])
+    visits.extra.push([])
+    for i in [0u64, 1u64, 64u64, 64u64, 129u64] { touch(mut visits.stack, i) }
+    touch(mut visits.extra[0], 8)
+    touch(mut visits.extra[0], 8)
+    // Six stack cells visited including four premarked entry arguments.
+    assert hole_count(vm, mut visits, 4)? == 130 - 6 + 8
+    assert holes([], 20)? == 0
+}
+
+test "0.14.4 bills raw VM and syscall resources with a single rounded maximum" {
+    let used = VmCharge { steps: 4298, holes: 41, range: 177, ec: 3 }
+    let u = ChargeUsage { deploy: false, calldata: 5, sierra: 0, vm: used, event_keys: 1,
+                          event_data: 5, modified_contracts: 2, storage_updates: 2 }
+    let b = price_signed(u)?
+    assert b.l2 == 1111680 && b.data == 256
+    u.vm.holes = 42
+    assert price_signed(u)? == b
+    u.vm.ec = 11
+    assert price_signed(u)?.l2 == 29 * 40000 + 14 * 5120
+    u.vm.holes = std.u64.MAX
+    assert (try price_signed(u)) is .Err(.Limit)
+}
+
+test "the accelerated V3 preimage binds all three price and amount bounds" {
+    let tx = MainnetTx { height: 53, timestamp: 9, sequencer: felt(1), prices: [1, 1, 1],
+                         limits: [7, 31000, 88], caps: [9, 3, 5], tip: 1, account: felt(3), nonce: 12,
+                         signature: Signature { r: felt(0), s: felt(0) }, data: [felt(7), felt(8)],
+                         previous: 12, slots: [], history: felt(2) }
+    let h = test_host()
+    let abi = mainnet_abi(tx.account)
+    let digest = mainnet_hash(tx, mut h, abi.seed, abi.empty)
+    for i in 0u64..3 {
+        tx.limits[i] += 1
+        assert mainnet_hash(tx, mut h, abi.seed, abi.empty) != digest
+        tx.limits[i] -= 1
+        tx.caps[i] += 1
+        let fresh = mainnet_hash(tx, mut h, abi.seed, abi.empty)
+        assert fresh != digest
+        h.fast = false
+        assert mainnet_hash(tx, mut h, abi.seed, abi.empty) == fresh
+        h.fast = true
+        tx.caps[i] -= 1
+    }
+}

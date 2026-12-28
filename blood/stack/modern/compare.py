@@ -9,12 +9,12 @@ import json
 import os
 from pathlib import Path
 from statistics import median
-import sys
+import subprocess
 import tempfile
 from types import SimpleNamespace
 
 import check as blood
-from prepare import ACCOUNT, HEIGHTS, ROOT, load, same, write
+from prepare import ACCOUNT, HEIGHTS, ROOT, load, same, unique, write
 from paired_mainnet import profile, window
 
 
@@ -36,8 +36,29 @@ def compare(args, image):
     expected = [blood.expected(archive[f"{h}.json"], history) for h in heights]
     blood.invoke(args.blood, image, expected, "ref")
     capture = {}
-    _, first = blood.invoke(args.blood, image, expected, "fast", args.rounds,
-                            args.warmup, repeat=True, capture=capture)
+    by_height = {row["height"]: row for row in expected}
+    elapsed = {}
+
+    class Synchronized(list):
+        # window.replay calls append after checking the paired result and
+        # before requesting the next block. Keep one warm Blood worker.
+        def append(self, record):
+            super().append(record)
+            if len(record) == 1:
+                return  # class registration
+            height = record[1]["number"]
+            if height not in by_height:
+                return
+            same(heights[len(capture)], height, "worker order")
+            worker.stdin.write(bytes([len(capture)]))
+            worker.stdin.flush()
+            row = json.loads(worker.stdout.readline(), object_pairs_hook=unique)
+            blood.verify(row, by_height[height])
+            capture[height] = row
+            samples = [int(worker.stdout.readline()) for _ in range(args.rounds + args.warmup)]
+            if min(samples) <= 0:
+                raise ValueError(f"invalid time at {height}")
+            elapsed[height] = samples
 
     def verify(records, table):
         context = SimpleNamespace(table=table, anchor=load(path, "execution"), modern=archive)
@@ -50,14 +71,23 @@ def compare(args, image):
             window.compare(height, archive[f"{height}.json"], response, tree)
         same(used, heights, "Blood contributions to the second tree")
 
-    result = profile(args, verify)
-    _, second = blood.invoke(args.blood, image, expected, "fast", args.rounds,
-                             args.warmup, repeat=True)
+    command = [args.blood, "modern-sync", image, str(args.rounds + args.warmup), "fast"]
+    with subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE) as worker:
+        try:
+            result = profile(args, verify, Synchronized())
+            worker.stdin.close()
+            same(worker.stdout.read(), b"", "unexpected worker output")
+            same(worker.wait(), 0, "worker exit")
+        finally:
+            if worker.poll() is None:
+                worker.kill()
     _, stream = blood.invoke(args.blood, image, expected, "fast", args.rounds,
                              args.warmup, repeat=False)
     shared = [row for row in result["blocks"] if row["transactions"] == 1]
     same([r["height"] for r in shared], heights, "same benchmark heights")
-    totals = first["samples_ns"] + second["samples_ns"]
+    for row in shared:
+        row["blood_ns"] = elapsed[row["height"]]
+    totals = [sum(column) for column in zip(*elapsed.values(), strict=True)][args.warmup:]
     summary = result["singles"]
     summary.update(heights=heights, blood_ns=totals, blood_ns_median=median(totals),
                    blood_stream_ns_median=median(stream["samples_ns"]),
@@ -66,14 +96,17 @@ def compare(args, image):
                    events=sum(len(r["events"]) for r in expected),
                    storage_updates=sum(len(r["writes"]) for r in expected))
     for name in ("blood", "c", "rust"):
-        blocks = ([median(col) for col in zip(*first["blocks_ns"], *second["blocks_ns"], strict=True)]
-                  if name == "blood" else [median(r[name + "_ns"][args.warmup:]) for r in shared])
+        blocks = [median(r[name + "_ns"][args.warmup:]) for r in shared]
         summary[name + "_block_p50_ns"] = median(blocks)
         summary[name + "_sum_block_p50_ns"] = sum(blocks)
-    result["blood"] = dict(before=first, after=second, distinct_heights=stream)
+    result["blood"] = dict(distinct_heights=stream)
+    result["environment"] = blood.environment(args.cpu, [args.blood, args.bin / "window_rust", args.bin / "fees"])
+    result["environment"].pop("c_flags", None)  # window_rust links the separately configured C archive
+    result["environment"]["blood_cpu"] = os.getenv("BLOOD_CPU", "toolchain default")
+    result["archive_sha256"] = blood.DIGESTS
     result["description"] = (
         "Single worker. C and Perseverance alternate within each block. Blood repeats "
-        "each height before and after the paired process. Each restarts from the same "
+        "each shared height immediately after the two peers. Each restarts from the same "
         "pre-state. No timed roots, class loading or JSON. Blood covers 31 heights. "
         "Other heights in the second tree use verified peer effects. The additional "
         "distinct-heights control resets arithmetic caches between complete passes.")

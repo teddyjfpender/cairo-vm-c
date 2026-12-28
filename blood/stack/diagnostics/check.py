@@ -87,7 +87,8 @@ def build_blood(tmp, env):
     system = src / "system.blood"
     edit(calls, "priv struct Host {", "priv struct Host {\n    work: Vec<[u64; 7]>")
     edit(src / "blockifier.blood", "Host { roots:", "Host { work: [], roots:")
-    edit(src / "blockifier_tests.blood", "Host { sender:", "Host { work: [], sender:")
+    for name in ("blockifier_tests", "genesis", "modern"):
+        edit(src / (name + ".blood"), "Host { sender:", "Host { work: [], sender:")
     edit(calls, "priv struct Frame {", """priv struct Frame {
     ticks: u64 = 0, requests: u64 = 0""")
     edit(system, "h.syscalls += 1", "h.syscalls += 1\n    f.requests += 1")
