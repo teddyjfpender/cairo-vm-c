@@ -2,8 +2,7 @@
 
 Compare the reference and fast Blood paths to RPC receipts, state diffs and
 traces. RPC does not publish raw Cairo steps or EC_OP counts here. Compare
-these counters to C VM measurements. The system block-hash write is separate from
-transaction execution. No Patricia roots are computed by this benchmark.
+these counters to C VM measurements. Also compare the system block-hash write. No Patricia roots are computed by this benchmark.
 """
 import argparse
 import hashlib
@@ -22,6 +21,10 @@ from bench import BUILD, environment
 # execute, its child and fee transfer. Only validate uses CVM_EC_OP.
 C_STEPS = 429 + 384 + 534 + 371
 C_EC_OP = 3
+# C's step-metered validate / execute / child own holes are 9, 13
+# and either 19 or 20. Exclude the gas-metered fee transfer.
+EXTRA_HOLE = {20061002, 20061004, 20061005, 20061008, 20061017, 20061021, 20061028,
+              20061040, 20061044, 20061045, 20061050, 20061056, 20061063, 20061065, 20061069}
 
 
 def collect(call, calls, events):
@@ -84,7 +87,8 @@ def expected(record, history):
     system = ["0x1", hex(height - 10), history[height - 10]]
     same(storage(record["update"]["state_diff"], nonce), sorted([*writes, system]), "block writes")
     return dict(height=height, hash=tx_hash, nonce=nonce, fee=fee, l2=l2, data=data,
-                events=events, calls=calls, writes=writes, steps=C_STEPS, ec_op=C_EC_OP)
+                events=events, calls=calls, writes=sorted([*writes, system]), steps=C_STEPS,
+                ec_op=C_EC_OP, holes=41 + (height in EXTRA_HOLE), syscalls=21)
 
 
 def verify(actual, want):
@@ -99,12 +103,14 @@ def verify(actual, want):
     return [actual["steps"], actual["ec_op"]]
 
 
-def invoke(binary, image, records, mode, rounds=0, warmup=0):
-    raw = subprocess.check_output([binary, "modern", image, str(rounds + warmup), mode], cwd=ROOT)
+def invoke(binary, image, records, mode, rounds=0, warmup=0, repeat=False, capture=None):
+    raw = subprocess.check_output([binary, "modern-repeat" if repeat else "modern", image, str(rounds + warmup), mode], cwd=ROOT)
     rows = [json.loads(line, object_pairs_hook=unique) for line in raw.splitlines()]
     n = len(records)
     same(len(rows), (1 + rounds + warmup) * n, mode + " output length")
     counters = [verify(rows[i], want) for i, want in enumerate(records)]
+    if capture is not None:
+        capture.update((row["height"], row) for row in rows[:n])
     times = []
     for r in range(1, rounds + warmup + 1):
         batch = []
@@ -139,7 +145,7 @@ def measure(args, image):
           f"{verified['events']} events, {verified['steps']} steps and {verified['ec_op']} EC_OP.")
     runs = []
     for _ in range(args.samples):
-        counter, sample = invoke(args.blood, image, records, "fast", args.rounds, args.warmup)
+        counter, sample = invoke(args.blood, image, records, "fast", args.rounds, args.warmup, args.repeat)
         same(counter, reference, "timed peer counters")
         runs.append(sample)
     summary = {}
@@ -162,6 +168,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("fixtures", type=Path, help="directory with modern.json.gz and execution.json.gz")
     parser.add_argument("--blood", type=Path, default=BUILD / "blood-vm")
+    parser.add_argument("--repeat", action="store_true",
+                        help="repeat each height as in the paired Perseverance/C benchmark")
     parser.add_argument("--samples", type=int, default=1,
                         help="processes, one by default as in the paired oracle")
     parser.add_argument("--rounds", type=int, default=16)
@@ -181,7 +189,7 @@ def main():
     args.blood = args.blood.resolve(strict=True)
     report = environment(args.cpu, [args.blood])
     report.pop("c_flags", None)
-    report.update(chain="SN_MAIN", protocol="0.14.4", archive_sha256=DIGESTS, samples=args.samples,
+    report.update(chain="SN_MAIN", protocol="0.14.4", repeat_per_height=args.repeat, archive_sha256=DIGESTS, samples=args.samples,
                   rounds_per_sample=args.rounds, warmup=args.warmup,
                   blood_cpu=os.getenv("BLOOD_CPU", "toolchain default"),
                   timing="sum of block execution times, excluding input decoding, pre-state setup, "

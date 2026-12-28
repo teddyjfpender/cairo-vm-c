@@ -1,10 +1,23 @@
 namespace cairo
 
+priv struct MainnetAbi {
+    account: Felt, seed: Sponge, empty: Felt
+    validate: Felt, execute: Felt, transfer: Felt, balances: Felt
+}
+
+priv fn mainnet_abi(account: Felt) -> MainnetAbi {
+    let zero = Sponge { x: felt(0), y: felt(0), z: felt(0) }
+    MainnetAbi { account, seed: absorb(zero, short_string("invoke"), felt(3)), empty: hash_many([]),
+                 validate: entry_selector("__validate__"), execute: entry_selector("__execute__"),
+                 transfer: entry_selector("transfer"), balances: entry_selector("ERC20_balances") }
+}
+
 priv fn mainnet_json(s: MainnetRun, height: u64, bill: ChargeBill) -> std.bytes.Bytes {
     let h = s.host
     let b = std.bytes.Bytes.new()
     b.push_str("{\"height\":$height,\"nonce\":${h.nonce},\"fee\":${bill.fee},\"l2\":${bill.l2},\"data\":${bill.data},\"hash\":")
     json_felt(mut b, h.hash)
+    b.push_str(",\"holes\":${s.meter.holes},\"syscalls\":${h.syscalls}")
     b.push_str(",\"steps\":${h.steps},\"ec_op\":${h.ec},\"events\":[")
     for i in 0..h.events.len() {
         let e = h.events[i]
@@ -60,29 +73,52 @@ priv fn modern_cli(args: [str]) needs { std.sys.Random, std.sys.Fs, std.sys.Stdi
     if !eqf(take_word(mut r)?, felt(0x534e5633)) { fail .Operand }
     let classes: Vec<Contract> = []
     let ids = [felt(0); 3]
+    let addresses = [felt(0); 3]
     for j in 0u64..3 {
+        addresses[j] = take_word(mut r)?
         ids[j] = take_word(mut r)?
+        if iszero(ids[j]) { fail .Operand }
         let c = load_contract(mut r)?
         if j != 0 { c.vm.table = PedersenTable.new() }
         if j == 0 && fast { c.vm.roots = root_table() }
         classes.push(c)
     }
-    let target = word("0x70512324327cca23545ba071b3675a53bc84376a60632a33eb8af7edb76db81")?
-    let token = word("0x4718f5a0fc34cc1af16a1cdee98ffb20c31f5cd61d6ab07201858f4287c938d")?
+    let abi = mainnet_abi(addresses[0])
+    let target = addresses[1]
+    let token = addresses[2]
     let count = reader_size(mut r, 100)?
     let blocks: Vec<MainnetTx> = []
     for _ in 0..count { blocks.push(mainnet_tx(mut r)?) }
     if count == 0 || r.pos != r.data.len() { fail .Operand }
     let expected: Vec<std.bytes.Bytes> = []
-    for round in 0..(rounds + 1) {
-        for i in 0..count {
+    // Match window_rust.rs by repeating each height against one
+    // unchanged snapshot. The stream mode visits every height once
+    // before resetting the input-dependent caches for the next pass.
+    let repeat = args[0] == "modern-repeat"
+    let roots: Vec<Root> = []
+    let prefixes: Vec<CalldataPrefix> = []
+    let timings = Vec.filled<u64>(rounds * count, 0)
+    let passes = if repeat && rounds > 0 { rounds } else { rounds + 1 }
+    for outer in 0..(if repeat { count } else { passes }) {
+        if !repeat || outer == 0 {
+            for j in 0u64..3 { classes[j].vm.cache = block_cache(fast) }
+            roots.clear()
+            prefixes.clear()
+        }
+        for inner in 0..(if repeat { passes } else { count }) {
+            let i = if repeat { outer } else { inner }
+            let round = if repeat { inner } else { outer }
             let tx = blocks[i]
             let height = tx.height
             let s = mainnet_host(tx, ids[0], target, token, fast)?
             let begin = std.perf.now_ns()
             let .Ok(bytes) = try std.sys.Random.bytes(32) else { fail .Hint }
             for j in 0u64..4 { s.host.seed[j] = std.bytes.load_u64_le(bytes, 8 * j) }
-            let result = try mainnet_execute(mut classes, tx, mut s)
+            s.host.roots = move roots
+            s.host.prefixes = move prefixes
+            let result = try mainnet_execute(mut classes, tx, mut s, abi)
+            roots = s.host.roots.clone()
+            prefixes = s.host.prefixes.clone()
             let ns = std.perf.now_ns() - begin
             match result {
                 .Err(e) => {
@@ -97,10 +133,19 @@ priv fn modern_cli(args: [str]) needs { std.sys.Random, std.sys.Fs, std.sys.Stdi
                         expected.push(b)
                     } else {
                         if b.view_of() != expected[i].view_of() { fail .Assertion }
-                        std.sys.Stdio.write_out("{\"round\":$round,\"height\":$height,\"ns\":$ns}\n")?
                     }
+                    if repeat && rounds > 0 { timings[round * count + i] = ns }
+                    if !repeat && round > 0 { timings[(round - 1) * count + i] = ns }
                 },
             }
+        }
+    }
+    for k in 0..rounds {
+        let round = k + 1
+        for i in 0..count {
+            let height = blocks[i].height
+            let ns = timings[k * count + i]
+            std.sys.Stdio.write_out("{\"round\":$round,\"height\":$height,\"ns\":$ns}\n")?
         }
     }
 }

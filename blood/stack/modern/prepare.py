@@ -90,6 +90,7 @@ def snapshots(archive, execution):
     nonce = reads["N", ACCOUNT, "0x0"]
     slots = {(a, k): v for (kind, a, k), v in reads.items() if kind == "S" and a in CLASSES}
     parent, root = execution["parent"], execution["root"]
+    history = {int(k): h for k, h in archive["history.json"]["hashes"].items()}
     for height in HEIGHTS:
         record = archive[f"{height}.json"]
         block, update = record["block"], record["update"]
@@ -99,7 +100,8 @@ def snapshots(archive, execution):
         same(block["transaction_count"], len(block["transactions"]), "transaction count")
         if block["transaction_count"] == 1:
             same(bindings, CLASSES, f"block {height} class hashes")
-            yield height, list(envelope(block, nonce, slots))
+            yield height, [*envelope(block, nonce, slots), int(history[height - 10], 16)]
+        history[height] = block["block_hash"]
         # Apply only after taking the input snapshot, including blocks not
         # selected for execution. Preserve explicit zeroes and newly seen keys.
         parent, root = block["block_hash"], block["new_root"]
@@ -123,7 +125,8 @@ def write(directory, path):
     batches = list(snapshots(archive, execution))
     same(len(batches), 31, "single-transaction block count")
     words = [0x534e5633]
-    for class_hash in CLASSES.values():
+    for address, class_hash in CLASSES.items():
+        words.append(int(address, 16))
         words.append(int(class_hash, 16))
         words.extend(class_words(execution["classes"][class_hash]["class"]))
     words.append(len(batches))

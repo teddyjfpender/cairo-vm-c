@@ -29,7 +29,7 @@ def summarize(rows, warmup):
     return summary
 
 
-def profile(args):
+def profile(args, verify=None):
     settings = SimpleNamespace(oracle=args.oracle, fees=args.bin / "fees", exe=args.bin / "window_rust",
                                chained_os=True, pair=True, workers=1, rust_workers=1,
                                rounds=args.rounds + args.warmup, capture_dir=None,
@@ -39,6 +39,8 @@ def profile(args):
     records = []
     try:
         report = window.replay(settings, table, capture=records)
+        if verify is not None:
+            verify(records[1:], table)
     finally:
         window.native.free_table(table)
     rows = []
