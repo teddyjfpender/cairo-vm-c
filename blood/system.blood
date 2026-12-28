@@ -113,11 +113,46 @@ priv fn syscall(mut classes: Vec<Contract>, index: u64, mut f: Frame, mut h: Hos
     } else { fail .Unsupported }
 }
 
-priv fn contract_step(mut vm: Machine, fast: bool) fails { Fault } {
+// The checked interpreter covers aliases, sparse writes and deductions.
+// Here the stack and the target segment must be disjoint.
+@inline
+priv fn indirect(mut vm: Machine, d: Insn) -> bool fails { Fault } {
+    let r = vm.regs
+    let a = offset(if d.op0_fp { r.fp } else { r.ap }, d.op0.to_u64())?
+    if a >= vm.cells.len() { return false }
+    let x = vm.cells[a]
+    if !is_ptr(x) || x.a < 2 || x.a - 2 >= vm.active || r.ap >= vm.capacity { return false }
+    let target = Addr { seg: x.a, off: offset(x.b, d.op1.to_u64())? }
+    let i = offset(if d.dst_fp { r.fp } else { r.ap }, d.dst.to_u64())?
+    let y = extrinsic(vm, target)
+    if i == vm.cells.len() && i < vm.capacity && !empty(y) {
+        vm.cells.push(y)
+    } else if i < vm.cells.len() && !empty(vm.cells[i]) {
+        let dst = vm.cells[i]
+        if empty(y) {
+            if vm.extra[x.a - 2].kind > 1 { return false }
+            store_extra(mut vm, target, dst)?
+        } else if !eqf(dst, y) { fail .Assertion }
+    } else { return false }
+    vm.regs.pc.off += 1
+    if d.ap == 2 { vm.regs.ap += 1 }
+    true
+}
+
+priv fn contract_step(mut vm: Machine, fast: bool, remaining: u64) -> u64 fails { Fault } {
     let plan = vm.plans[vm.regs.pc.off]
     if plan.path == .Invalid { fail plan.fault }
-    if fast && quick(mut vm, plan, plan.decoded, 1, std.u64.MAX) != 0 { return }
-    execute(mut vm, plan.decoded)?
+    let d = plan.decoded
+    if fast {
+        if plan.path == .Push {
+            let n = push_group(mut vm, std.num.min(plan.argument, remaining), std.u64.MAX, false)
+            if n != 0 { return n }
+        } else if d.opcode == 4 && d.src == 0 {
+            if indirect(mut vm, d)? { return 1 }
+        } else if quick(mut vm, plan, d, 1, std.u64.MAX) != 0 { return 1 }
+    }
+    execute(mut vm, d)?
+    1
 }
 
 priv fn invoke(mut classes: Vec<Contract>, index: u64, call: Call, data: [Felt], mut h: Host) -> Returned fails { Fault } {
@@ -137,8 +172,8 @@ priv fn invoke(mut classes: Vec<Contract>, index: u64, call: Call, data: [Felt],
             }
             i += 1
         }
-        contract_step(mut classes[index].vm, h.fast)?
-        h.steps += 1
+        if h.steps >= 20000000 { fail .Limit }
+        h.steps += contract_step(mut classes[index].vm, h.fast, 20000000 - h.steps)?
     }
     finish_call(classes[index].vm, f, mut h)?
 }

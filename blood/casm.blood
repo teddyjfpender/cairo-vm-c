@@ -75,6 +75,21 @@ priv fn load_contract(mut r: Reader) -> Contract fails { Fault } {
         }
         entries.push(Entry { category, name, pc, n: width, kinds })
     }
+    // End each span before a hint, even following immediate data.
+    // CPU-only batch lengths may cross observable boundaries.
+    let j = n
+    while j > 0 {
+        j -= 1
+        let plan = vm.plans[j]
+        if plan.path != .Batch && plan.path != .Push { continue }
+        let after = j + (if plan.decoded.src == 1 { 2 } else { 1 })
+        let span: u64 = 1
+        if after < n && first[after] == count && vm.plans[after].path == .Push {
+            span += vm.plans[after].argument
+        }
+        vm.plans[j].path = .Push
+        vm.plans[j].argument = span
+    }
     Contract { vm, first, hints, args, entries }
 }
 
