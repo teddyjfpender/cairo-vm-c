@@ -272,6 +272,9 @@ def check(lib):
 
 
 if __name__ == "__main__":
+    from div_rows import verify
+
+    verify()
     with tempfile.TemporaryDirectory() as scratch:
         check(library(scratch, "felt"))
     with tempfile.TemporaryDirectory() as scratch:
