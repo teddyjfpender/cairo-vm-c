@@ -459,6 +459,46 @@ theorem shared_collision (f : Registers Fp) (x y u v : Fp)
   · rintro rfl
     grind
 
+/-! ### Signed Pedersen table selections and FieldSqrt scheduling -/
+
+/-- A full window uses a negative digit exactly above the positive tie.
+    The final carry may make the input equal to the radix. -/
+theorem signed_digit (d radix : Int) (hd : 0 ≤ d) (hr : d ≤ radix) (size : radix ≤ 16384) :
+    let c : Int := if d > radix / 2 then 1 else 0
+    let n := d + c * (radix - 2*d)
+    2*d ≤ 32768 ∧ -16384 ≤ radix - 2*d ∧ radix - 2*d ≤ 16384 ∧ 0 ≤ n ∧ n ≤ radix / 2 ∧
+      (if c = 1 then -n else n) + c*radix = d := by
+  dsimp only
+  split <;> simp <;> omega
+
+/-- The mask in windows() selects the corresponding limb of y or 2p-y. -/
+theorem signed_limb (y neg c : BitVec 64) (bit : c = 0 ∨ c = 1) :
+    y ^^^ ((0 - c) &&& (y ^^^ neg)) = if c = 1 then neg else y := by
+  rcases bit with rfl | rfl
+  · change y ^^^ (0#64 &&& (y ^^^ neg)) = y
+    rw [BitVec.zero_and, BitVec.xor_zero]
+  · change y ^^^ ((0#64 - 1#64) &&& (y ^^^ neg)) = neg
+    rw [BitVec.zero_sub, BitVec.neg_one_eq_allOnes, BitVec.allOnes_and,
+        ← BitVec.xor_assoc, BitVec.xor_self, BitVec.zero_xor]
+
+/-- The two loops following a digit lookup in fast_root. Each tuple
+    names a destination power, a byte of the recovered exponent and
+    an inverse-table row. A zero byte omits its product in both orders. -/
+def corrections : List (Nat × Nat × Nat) :=
+  (List.range 12).flatMap fun j =>
+    let targets := (List.range 12).drop (j+1)
+    targets.map (fun i => (i, 2*j, 22 - 2*i + 2*j)) ++
+    targets.map (fun i => (i, 2*j+1, 23 - 2*i + 2*j))
+
+/-- For each power the exact sequence of factors equals the old one
+    applied immediately before its lookup. All indices stay in range. -/
+theorem correction_schedule :
+    (corrections.all fun (i, k, row) => i < 12 && k < 2*i && row < 22) = true ∧
+    ((List.range 12).all fun i =>
+      (corrections.filter fun op => op.1 == i) ==
+      (List.range (2*i)).map fun k => (i, k, 22 - 2*i + k)) = true := by
+  decide +kernel
+
 end Spec.Formulas
 
 #print axioms Spec.Formulas.join_bounds
@@ -478,3 +518,6 @@ end Spec.Formulas
 #print axioms Spec.Formulas.clear_point
 #print axioms Spec.Formulas.set_point
 #print axioms Spec.Formulas.shared_collision
+#print axioms Spec.Formulas.signed_digit
+#print axioms Spec.Formulas.signed_limb
+#print axioms Spec.Formulas.correction_schedule
