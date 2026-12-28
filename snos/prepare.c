@@ -11,13 +11,34 @@
 #include <string.h>
 #include <sys/stat.h>
 #include <unistd.h>
+#include <time.h>
 
 static const char usage[] =
     "usage: snos-prepare HEIGHT 0xBLOCK_HASH BATCH.json|mainnet PARENT.ndjson SHA256 [WORKERS] [--witness|--plan]\n"
     "       verify a nonempty SN_MAIN 0.14.4 block using a pinned chained parent snapshot\n"
     "       WORKERS defaults to 1 (max 6), --witness includes ordered calls, accesses and effects\n"
     "       --plan emits prefetch keys and deletion candidates for this block\n"
+    "       SNOS_STATS=1 writes stage timings and peak resident KiB to stderr\n"
     "       emits checked JSON, not an OS PIE. Trust the RPC headers and pin class artifacts independently.\n";
+
+/* Linux VmHWM excludes the fixture reader's memory inherited across exec. */
+static long peak_kib(void) {
+    FILE *f = fopen("/proc/self/status","r");
+    long value = -1;
+    if (f) {
+        char line[128];
+        while (fgets(line,sizeof line,f))
+            if (sscanf(line,"VmHWM: %ld",&value) == 1) break;
+        fclose(f);
+    }
+    return value;
+}
+
+static double ms(clockid_t id) {
+    struct timespec t;
+    if (clock_gettime(id,&t)) return 0;
+    return t.tv_sec*1e3+t.tv_nsec*1e-6;
+}
 
 static unsigned bounded(const char *s, unsigned max) {
     if (!s || !*s || strspn(s,"0123456789") != strlen(s)) return 0;
@@ -209,6 +230,8 @@ int main(int argc, char **argv) {
         return 2;
     }
 
+    const char *stats = getenv("SNOS_STATS");
+    double start = ms(CLOCK_MONOTONIC), cpu = ms(CLOCK_PROCESS_CPUTIME_ID);
     int network = !strcmp(argv[3],"mainnet");
     if (network && curl_global_init(CURL_GLOBAL_DEFAULT)) return 1;
     char *buf = NULL;
@@ -231,14 +254,17 @@ int main(int argc, char **argv) {
     buf = NULL;
     if (!input.count) { why = "empty block, use snos-execute"; goto done; }
 
+    double batch = ms(CLOCK_MONOTONIC);
     why = "cannot read pinned parent";
     if (!load(argv[4],1UL<<30,&buf,&n)) goto done;
+    double read = ms(CLOCK_MONOTONIC);
     why = "engine initialization failed";
     if (cvm_engine_create(CVM_ABI_VERSION,CVM_ENGINE_TABLES,&engine)) goto done;
     why = snos_snapshot_open(engine,&input,buf,n,digest,workers,&snapshot,&line);
     if (why) goto done;
     free(buf);
     buf = NULL;
+    double opened = ms(CLOCK_MONOTONIC);
     why = "cannot allocate chain session or workspace";
     chain = snos_chain_new(snos_snapshot_registry(snapshot),&input);
     session = bf_session_create(engine);
@@ -248,8 +274,17 @@ int main(int argc, char **argv) {
     snos_chain_set_witness(chain,1);
     why = snos_chain_stage(chain,&input,&space,session,workers,&report);
     if (why) goto done;
+    double prepared = ms(CLOCK_MONOTONIC);
     if (!emit(snos_chain_pending(chain),details,plan)) why = "cannot write capture";
     else if (snos_chain_commit(chain,&hash)) why = "cannot acknowledge prepared block";
+    if (!why && stats && !strcmp(stats,"1")) {
+        double end = ms(CLOCK_MONOTONIC);
+        fprintf(stderr,"{\"batch_ms\":%.3f,\"parent_read_ms\":%.3f,\"open_ms\":%.3f,"
+                "\"prepare_ms\":%.3f,\"emit_ms\":%.3f,\"elapsed_ms\":%.3f,\"cpu_ms\":%.3f,"
+                "\"parent_bytes\":%zu,\"decode_bytes\":%zu,\"capture_bytes\":%zu,\"peak_kib\":%ld}\n",
+                batch-start,read-batch,opened-read,prepared-opened,end-prepared,end-start,
+                ms(CLOCK_PROCESS_CPUTIME_ID)-cpu,n,report.decoded_bytes,report.capture_bytes,peak_kib());
+    }
 done:
     if (why) {
         fprintf(stderr,"snos-prepare: height=%u %s",h,why);

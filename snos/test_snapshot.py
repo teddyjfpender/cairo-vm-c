@@ -190,15 +190,26 @@ def run(driver, binary, folder, work):
         cmd = [binary, str(HEIGHT), block_hash, batch, snapshot, expected, str(workers)]
         if mode:
             cmd.append(mode)
+        env = {**os.environ, "SNOS_STATS": "1"}
         begin = perf_counter_ns()
-        result = subprocess.run(cmd, capture_output=True)
+        result = subprocess.run(cmd, capture_output=True, env=env)
         elapsed = (perf_counter_ns() - begin) / 1e6
-        if times is not None:
-            times.append(elapsed)
         if reject:
             require(result.returncode == 1 and not result.stdout.strip(), reject)
             return
         require(result.returncode == 0, 'snapshot preparation failed')
+        stats = json.loads(result.stderr)
+        require(stats['parent_bytes'] == snapshot.stat().st_size and
+                stats['capture_bytes'] > 0 and stats['decode_bytes'] > 0,
+                'invalid preparation stats')
+        if times is not None:
+            times.append(elapsed)
+            # Only print aggregate measurements with a fixed schema.
+            print('snapshot=' + ('full' if snapshot == parent else 'reduced'),
+                  f'wall_ms={elapsed:.3f} output_bytes={len(result.stdout)}',
+                  *(f'{k}={float(stats[k])}' for k in
+                    ('batch_ms', 'parent_read_ms', 'open_ms', 'prepare_ms', 'emit_ms',
+                     'cpu_ms', 'capture_bytes', 'peak_kib')), flush=True)
         report = json.loads(result.stdout)
         require(report['format'] == 'snos-capture-v1' and report['verified'] is True and
                 report['pie'] is False, 'wrong verification status')
