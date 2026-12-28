@@ -330,8 +330,9 @@ static CvmError advance(CvmAddr *at, CvmWord count)
 }
 
 /* signed_div_rem uses the centered field representative and Python
- * floor division. The two adjacent outputs are ordered: divmod writes
- * the remainder before the quotient assertion can fail. */
+ * floor division. Starknet accepts a quotient from -bound to +bound, both
+ * included, and writes neither cell for any other. So the biased quotient
+ * goes from 0 to 2*bound, which is at most 2^128. */
 CVM_COLD
 static CvmError signed_divrem(Cvm *v, const CvmExpr *refs, const Felt *x, CvmAddr b)
 {
@@ -355,17 +356,12 @@ static CvmError signed_divrem(Cvm *v, const CvmExpr *refs, const Felt *x, CvmAdd
         felt_add(&q,&q,&one);
         felt_sub(&r,&div,&r);
     }
+    /* q is the magnitude of the floor quotient. */
+    if (less(&bound,&q)) return CVM_ASSERT;
+    if (negative) felt_sub(&q,&bound,&q);
+    else felt_add(&q,&q,&bound);
     TRY(resolve(v,refs+3,&at));
     TRY(put(v,at,&r));
-    /* q is the magnitude of the floor quotient. -bound is admissible,
-     * +bound is not. Bias only after checking the half-open interval. */
-    if (negative) {
-        if (less(&bound,&q)) return CVM_ASSERT;
-        felt_sub(&q,&bound,&q);
-    } else {
-        if (!less(&q,&bound)) return CVM_ASSERT;
-        felt_add(&q,&q,&bound);
-    }
     TRY(advance(&at,1));
     return put(v,at,&q);
 }

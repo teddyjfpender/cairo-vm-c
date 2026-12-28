@@ -42,9 +42,10 @@ The hint needs the range-check builtin. The divisor is positive and at
 most floor(p / 2^128), and the bound is at most 2^127. Interpret the
 input in the centered interval of the field. Division rounds toward
 negative infinity. For example, -7 divided by 3 yields quotient -3 and
-remainder 2. At bound 3 the two cells contain 2 and 0. The remainder
-is written before the quotient check. When the quotient is outside
-`[-bound, bound)`, the hint fails without writing the biased quotient.
+remainder 2. At bound 3 the two cells contain 2 and 0. The quotient
+may be anything in `[-bound, bound]`, both ends included, as in the VM
+that Starknet runs. For any other the hint fails and writes neither cell.
+It is the assertion that Cairo's `signed_div_rem` makes afterwards that refuses `+bound`.
 The typed tests cover both ends of this interval in checked and fast
 execution. The Blockifier loader handles this historical source text.
 

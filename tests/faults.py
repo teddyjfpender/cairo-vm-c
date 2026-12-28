@@ -270,10 +270,14 @@ FAULTS["src/legacy.c"] = {
          "0) && !has_range_check(f))"),
     "signed division truncates toward zero":
         ("if (negative && !cvm_zero(&r))", "if (0 && negative && !cvm_zero(&r))"),
-    "signed division rejects minus bound":
-        ("if (less(&bound,&q)) return CVM_ASSERT;", "if (!less(&q,&bound)) return CVM_ASSERT;"),
-    "signed division accepts plus bound":
-        ("if (!less(&q,&bound)) return CVM_ASSERT;", "if (less(&bound,&q)) return CVM_ASSERT;"),
+    "signed division refuses minus bound":
+        ("if (less(&bound,&q)) return CVM_ASSERT;", "if (negative ? !less(&q,&bound) : less(&bound,&q)) return CVM_ASSERT;"),
+    "signed division refuses plus bound":
+        ("if (less(&bound,&q)) return CVM_ASSERT;", "if (negative ? less(&bound,&q) : !less(&q,&bound)) return CVM_ASSERT;"),
+    "signed division accepts any quotient": ("if (less(&bound,&q)) return CVM_ASSERT;", ""),
+    "signed division writes the remainder of a refused quotient":
+        ("    if (less(&bound,&q)) return CVM_ASSERT;",
+         "    TRY(resolve(v,refs+3,&at));\n    TRY(put(v,at,&r));\n    if (less(&bound,&q)) return CVM_ASSERT;"),
     "a quotient of any size is accepted":
         ("if (y.limb[3] || y.limb[2] || y.limb[1] > (1UL<<59)+17 ||\n            (y.limb[1] == (1UL<<59)+17 && y.limb[0]) ||",
          "if ("),

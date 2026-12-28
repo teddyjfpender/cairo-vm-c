@@ -463,16 +463,18 @@ static Results evaluate(CvmEngine *engine, CvmLegacyHint *h, size_t n, CvmStatus
     CHECK((x).kind == CVM_FELT && !memcmp(&(x).as.f,&want_,sizeof want_)); } while (0)
 
 /* Exercise the exact adjacent output layout of the Cairo 0 signed
- * division hint. A rejected quotient may already have written r. */
+ * division hint. A quotient may be -bound or +bound, as in the Rust VM that
+ * Starknet runs. A refused one leaves both cells empty. */
 static void signed_hints(CvmEngine *engine)
 {
     static const Felt div = {{0,(1UL<<59)+17,0,0}};
     static const Felt bound = {{0,1UL<<63,0,0}};
     static const Felt half = {{0,0,1UL<<63,(1UL<<58)+8}};
-    static const Felt biased_max = {{~0UL,~0UL,0,0}};
+    static const Felt biased_max = {{0,0,1,0}}, below_max = {{~0UL,~0UL,0,0}};
     static const int rows[][4] = {
         {-7,3,2,0}, {-6,3,0,1}, {-1,3,2,2}, {0,3,0,3},
-        {1,3,1,3}, {6,3,0,5}, {8,3,2,5}
+        {1,3,1,3}, {6,3,0,5}, {8,3,2,5}, {9,3,0,6}, {10,3,1,6}, {11,3,2,6},
+        {-8,3,1,0}, {-9,3,0,0}
     };
     CvmLegacyHint h;
     Results got;
@@ -495,16 +497,19 @@ static void signed_hints(CvmEngine *engine)
         VALUE(got.span[0],word((unsigned)rows[i][2]));
         VALUE(got.span[1],word((unsigned)rows[i][3]));
     }
-    args[0] = word(10);
-    got = evaluate(engine,&h,1,CVM_ENDED,__LINE__);
-    VALUE(got.span[0],word(1));
-    CHECK(got.span[1].kind == CVM_EMPTY);
-    felt_neg(args,args);
-    got = evaluate(engine,&h,1,CVM_ENDED,__LINE__);
-    VALUE(got.span[0],word(2));
-    CHECK(got.span[1].kind == CVM_EMPTY);
-    args[0] = word(0);
+    for (i = 0; i < 2; ++i) {           /* 12 and -10: one behind either end */
+        args[0] = word(i ? 10 : 12);
+        if (i) felt_neg(args,args);
+        got = evaluate(engine,&h,1,CVM_ENDED,__LINE__);
+        CHECK(got.span[0].kind == CVM_EMPTY && got.span[1].kind == CVM_EMPTY);
+    }
+    /* A bound of zero leaves the quotient zero. */
     args[2] = word(0);
+    args[0] = word(2);
+    got = EVAL(h);
+    VALUE(got.span[0],word(2));
+    VALUE(got.span[1],word(0));
+    args[0] = word(3);
     REJECT(h);
     /* floor(p/2) = max_div * max_bound. The next felt is its
      * negative. This separates both end points of the quotient range. */
@@ -512,7 +517,9 @@ static void signed_hints(CvmEngine *engine)
     args[1] = div;
     args[2] = bound;
     args[0] = half;
-    REJECT(h);
+    got = EVAL(h);
+    VALUE(got.span[0],word(0));
+    VALUE(got.span[1],biased_max);
     felt_neg(args,&half);
     got = EVAL(h);
     VALUE(got.span[0],word(0));
@@ -521,7 +528,7 @@ static void signed_hints(CvmEngine *engine)
     felt_sub(&r,&div,&one);
     got = EVAL(h);
     VALUE(got.span[0],r);
-    VALUE(got.span[1],biased_max);
+    VALUE(got.span[1],below_max);
     args[0] = word(1);
     ++args[2].limb[0];
     got = evaluate(engine,&h,1,CVM_ENDED,__LINE__);
