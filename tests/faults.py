@@ -289,13 +289,13 @@ FAULTS["examples/revert_text.c"] = {
     "a delegate call has the text of a call": ("c->via == CVM_SYS_DELEGATE_CALL ||", ""),
 }
 FAULTS["src/dict.c"] = {
-    "a dictionary without a segment names no limit":
-        ("return FULL(v,CVM_FULL_SEGMENTS);", "return CVM_LIMIT;"),
     "a new dictionary has no room behind an array": ("TRY_ROOM(v, cvm_write(v, dst, base));", "TRY(cvm_write(v, dst, base));"),
     "a dictionary that finds no room is counted":
         ("    TRY_ROOM(v, cvm_write(v, dst, base));", "    ++host->next_segment;\n    TRY_ROOM(v, cvm_write(v, dst, base));\n    --host->next_segment;"),
     "the index of an access has no room behind an array":
         ("TRY_ROOM(v, cvm_write(v, dst, number(a->index)));", "TRY(cvm_write(v, dst, number(a->index)));"),
+    "a dictionary without a segment names no limit":
+        ("return FULL(v,CVM_FULL_SEGMENTS);", "return CVM_LIMIT;"),
 }
 FAULTS["src/circuit.c"] = {
     "a circuit with too many gates names no limit":
