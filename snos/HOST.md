@@ -4,8 +4,9 @@
 for an OS host. The caller supplies typed transactions and a pinned parent.
 The execution needs neither a recorded PIE nor a Rust process.
 
-The supported candidate schedule is **0.14.4**. The recorded 0.14.3 leaves
-used by the replay CLI belong to a different schedule. This API rejects them.
+Transaction-bearing candidates require **0.14.4**. The host also accepts
+empty 0.14.3 candidates. The integrated empty-block path requires exactly
+one historical block hash write.
 It provides inputs for OS hints. It does not run the OS, build Patricia
 proofs or a PIE, verify a header, or supply fields absent from
 [BfReceipt](../blockifier/blockifier.h), including per-syscall storage
@@ -79,7 +80,73 @@ finalization. The class resolver must retain validated images, matching
 class hashes and compiled hashes, gas profiles and migration metadata.
 The RPC state update only lists changes. It cannot serve as this reader.
 The capture provides read keys and values for checking the openings,
-while separate state-trie work must authenticate the transition.
+and the write set for the transition verifier below.
+
+### Verified account reads
+
+[account.h](account.h) opens one existing account and 1 to 256 distinct
+storage keys in ascending order. Use `snos_account_fetch` for a single
+parent-hash-pinned RPC call or `snos_account_open` for an already parsed
+getStorageProof result. Both verify the global root, contract path, class
+hash, nonce and storage paths. Each node is hashed once per proof array.
+A divergent edge proves zero. A missing path or an unrequested key is
+an error. The account owns its values after the JSON is freed. See
+[test_account.c](test_account.c) for a live example.
+
+For a batch, pass accounts sorted by address into `snos_parent_create`.
+It checks that every proof belongs to the same parent hash and state
+root. Keep the account objects alive until after `snos_parent_free`.
+The index supports repeated reads from multiple workers without mutation,
+allocation or I/O. Wrap `snos_parent_read` in the embedding node's
+`BfRead` callback. Use a separate verified registry for `BF_COMPILED_HASH`
+and `BF_DECLARED`. A zero compiled hash alone cannot decide declaration.
+Never map missing evidence to a successful zero.
+
+Preload first touches, including accounts and slots read only by failed
+or nested calls. Blockifier can retry speculative reads. Use the ordered
+capture for the OS, and set `SnosState.keep_raw_reads` if the provider
+also needs pre-finalization keys. The account index excludes absent
+contracts, declaration proofs and class changes.
+
+### Verify the child state
+
+`snos_delta_fetch(input, table, &delta)` opens the write set from a
+parsed block. It obtains parent account proofs, expands deletion paths
+when needed and checks the child root. `delta->parent` can serve as a
+read cache for those slots. `snos_delta_free(delta)` releases the index,
+openings and journal together. Compare transaction results separately.
+Do not use this advertised delta as execution evidence. The network
+helper admits at most 256 accounts and 16,384 changes per block. Up to
+16 account queries share one HTTPS request. Responses are bound to query IDs
+and verified against the specific address, keys and parent. Only accounts
+requiring deletion siblings need additional requests. A large batch may hit
+the response cap. Build with `-DSNOS_ACCOUNT_BATCH=1` to issue smaller
+requests. Production nodes with local authenticated state can
+use `snos_account_open` and `snos_parent_create` directly.
+
+For storage and nonce updates to existing contracts, use
+`snos_parent_check` as the transition callback. If the shared context
+contains both the class registry and the verified parent, wrap the
+callback to pass only the parent. It checks the parent hash and root,
+rejects duplicate and unchanged writes, verifies the journal's old values,
+applies all changes to common paths and compares the child state root.
+`snos_parent_root` is the lower-level alternative. Both require that
+the classes trie and account class hashes stay unchanged.
+
+A deletion can leave one child under a branch. The new canonical edge then
+depends on the surviving child's structure. Call `snos_deletion_keys`
+with the full set of deleted slots on each account and an output array of
+`SNOS_MAX_KEYS` felts. It returns a sorted, expanded key set. Zero means
+failure. When the set grows, refetch that account before constructing the
+parent index. Missing sibling evidence fails the transition. The original
+account can be released after the replacement is verified.
+
+The index retains authenticated proof paths for reuse. The cap is 8,192
+nodes per storage proof, 256 queried keys per account, 65,536 accounts,
+262,144 changes and 524,288 contract path records across changed accounts.
+These are admission ceilings. Size your process budget for all live accounts
+and release them promptly. The trie traversal is bounded by 251 levels.
+Use a normal worker stack with headroom for that traversal.
 
 ## Embed
 

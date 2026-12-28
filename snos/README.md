@@ -1,35 +1,161 @@
-# SNOS-C recorded witness runner
+# SNOS-C
 
-Ported from [Stwo-Zig #556](https://github.com/starknet-innovation/stwo-zig/pull/556) at `a0edecd5d56af894b039350716bdc2fb9f5996e2` under Apache-2.0. This tree builds against the adjacent C VM. Proving stays in Stwo-Zig.
+[Build and test](#build-and-test) · [Mainnet examples](#mainnet-examples) · [C API](#embedding) · [Proof parity](#prove-and-verify) · [Results](BENCHMARKS.md)
 
-This Linux tool executes the Starknet OS from a sparse job and writes a Cairo PIE
-for the existing Stwo-zig CPU product. The C binary does not link Rust or
-invoke a second VM. It supports the committed Starknet 0.14.3 full-output,
-no-KZG leaves. The job is private execution material, even when the resulting
-block header is public.
+SNOS-C runs a supplied Starknet OS program in C and writes a Cairo PIE 1.1.
+It also collects fresh mainnet inputs and executes a narrowly defined system
+transition. **A block number alone cannot yet produce a PIE.** The compiled
+OS needs a trusted hint provider. Nonempty blocks additionally need parent
+openings and class images. The built-in transition check covers storage and
+nonce writes to existing accounts. Class changes require an external verifier.
 
-**Scope.** Capture starts from a trusted Rust SNOS PIE. This replaces repeated
-execution and PIE generation for a recorded job. Creating inputs for a new
-block still needs transaction execution, contract data, authenticated state
-reads, commitment updates and OS hints. The RPC check here provides header
-and state update binding only. Use the [collector](https://github.com/starknet-innovation/stwo-zig/blob/a0edecd5d56af894b039350716bdc2fb9f5996e2/tools/starknet-block-collector/README.md) for fresh Rust SNOS inputs.
-The installed proof path uses the official Rust simple bootloader adapter,
-the Zig CPU prover and two verifiers. Proving a PIE runs the bootloader task.
-It does not use the hint-free Cairo 0 bridge.
+| Input | Output | Where to start |
+| --- | --- | --- |
+| Height and a trusted RPC endpoint | Bounded block, receipts, updates, history and global roots | [fresh.h](fresh.h) |
+| 0.14.4 Invoke, Declare or DeployAccount V3 | Typed transactions and recomputed hashes | [host_json.h](host_json.h) |
+| Empty 0.14.3 or 0.14.4 block with only the historical hash write | Verified parent paths, computed child commitment and Blockifier capture | [empty.h](empty.h) |
+| One existing account and up to 256 keys | Verified storage values, class hash and nonce from one parent proof | [account.h](account.h) |
+| Verified accounts, storage changes and nonces | Recomputed child commitment, including opened deletion paths | [account.h](account.h) |
+| Versioned transactions and a parent reader | Owned call tree, receipts, hydrated reads and journal | [HOST.md](HOST.md) |
+| Compiled OS, segment budgets, expected boundaries and C hint callbacks | Validated run, member stream or ZIP | [os.h](os.h) |
+| Trusted recorded 0.14.3 full-output, no-KZG job | Reconstructed PIE, checked against an independent digest | [Recorded jobs](#recorded-jobs) |
 
-## Quick start
+## Build and test
 
-On Ubuntu 24.04 with Git, GNU Make, pkg-config, an LP64 C11 compiler and
-Python 3.11 or later for tests, start in this directory.
+Use a 64-bit Linux host with GCC or Clang in C11 mode, Git, GNU Make, pkg-config and
+Python 3.11 or later for tests. From this directory on Ubuntu 24.04 run
 
 ```sh
-sudo apt-get install libjson-c-dev libssl-dev libcurl4-openssl-dev libisal-dev libminizip-dev
-make -j3
+sudo apt-get install build-essential pkg-config libjson-c-dev libssl-dev libcurl4-openssl-dev libisal-dev libminizip-dev
+make -j3 native
+make -j3 smoke check-sdk
+make -j3 check-input
+make -j3 check-host
+```
+
+`native` builds the four commands, `build/libsnos.a`, the C VM and
+Blockifier. It requires neither a Rust toolchain nor a Stwo checkout.
+`smoke` links a standalone C client and checks that a modified opening
+is rejected before the OS host runs. The offline tests include malformed
+input, field and proof mutations, caller storage exhaustion and paid reverts.
+
+### Use from another project
+
+`make sdk` packages the commands, headers, static libraries and pkg-config
+file in `build/sdk`. Move the whole directory together. The SDK still needs
+the system packages above. The C and Blockifier headers share the same
+in-tree VM version. The interface is experimental and may change.
+
+```sh
+export PKG_CONFIG_PATH="$PWD/build/sdk/lib/pkgconfig:${PKG_CONFIG_PATH:-}"
+cc -std=c11 -O2 test_block.c $(pkg-config --cflags --libs snos-c) -o build/client
+build/client
+```
+
+`make check-sdk` also compiles a client from outside the source directory.
+Use `#include "snos.h"` for the block API. The account and OS interfaces can
+be used separately.
+
+## Mainnet examples
+
+The following commands use a fresh, private scratch directory. The data
+files are JSON-RPC batches. No recorded PIE is needed.
+
+```sh
+set -eu
+umask 077
+work=$(mktemp -d)
+pin=0x4b041715362d5c8fce496736f0741f0783add5f1ef95fde08a69a0d2ef7ca2f
+build/snos-execute execute 15627905 "$work/input.json" "$pin"
+build/snos-execute check-execute 15627905 "$work/input.json" "$pin"
+
+pin=0x2a23315e5583a61e3dff250f59c897f89e31984a2313f5a37cbffe60c1cd4f2
+build/snos-fetch mainnet 20061000 "$work/v3.json" "$pin"
+build/snos-decode 20061000 "$work/v3.json" "$pin"
+build/snos-fetch state 20061000 "$work/state.json" "$pin"
+```
+
+The first example checks the two parent storage proofs, recomputes the child
+state commitment and executes Blockifier on six authenticated parent values.
+The second example validates four transaction hashes. The `state` command
+checks the supplied storage and nonce changes against the parent and child
+roots using parent proofs. It requires a block hash and writes the base
+RPC batch. Its extra account proofs are in memory only. `delta_checked`
+records this check separately from `blockifier_executed`. Run
+`make check-account-live` to recheck the delta and separately test
+present and absent storage, STRK's class hash and nonce. See [Patricia checks](PATRICIA.md)
+and [host coverage](HOST.md) for the exact assumptions.
+
+A block hash argument checks the identifier returned by RPC. These commands
+trust header contents, including the state roots. They do not independently
+derive header hashes, verify consensus or authorize a source of classes.
+Compare the header and roots with your trusted chain before accepting them.
+
+## Embedding
+
+Start with [snos.h](snos.h) and [test_block.c](test_block.c).
+`snos_block` orchestrates a single candidate, checks the effects and derives
+the six expected OS boundary words from the parsed input. It returns a
+diagnostic on failure and never returns a partial run. A failed candidate
+may have written scratch bytes. Only consume a successful result.
+
+1. Initialize libcurl once. Use `snos_input_fetch_system` for the empty profile
+   or `snos_input_fetch` for the normal batch. The 32 MiB input cap applies
+   after HTTP decompression. Pass bytes to `snos_input_parse`, then free them.
+2. Reserve two disjoint malloc arenas for envelopes and capture. Supply the
+   [parent reader and resolver](HOST.md) and a state transition check for
+   nonempty blocks. Use `snos_parent_check` for supported changes. A state
+   diff cannot establish the initial values of
+   reads in nested or reverted calls.
+3. Supply a version-specific `SnosProvider`. Its prepare callback receives
+   the validated capture and returns a pinned program and hint callbacks.
+   Its finish callback checks host scopes and complete hint consumption.
+   Both hooks are required. The port includes a [test producer](test_os.c)
+   for recorded assignments. **The native mainnet implementation of those
+   hints is outstanding.** Do not substitute the recorded test provider.
+4. Pass the completed run to `snos_members` to consume a member stream without
+   an intermediate ZIP. Alternatively call `snos_save` with a new pathname.
+   It syncs the private file before linking it into place. The caller owns
+   directory durability. For smaller archives use
+   `snos_save_as(run, path, SNOS_COMPACT)`. Call `snos_free` and `snos_input_close` when finished.
+
+```c
+SnosRun *run = NULL;
+SnosReport report;
+const char *error = snos_block(input, workspace, state, provider, &run, &report);
+if (error) return error;
+CvmError saved = snos_save(run, destination);
+snos_free(run);
+return saved ? cvm_error(saved) : NULL;
+```
+
+For the standalone VM API, set `SnosPlan.capacity` to upper bounds in cells.
+Segment 0 is the exact code length. Use segment 1 for the stack, segments 2–12 for the eleven
+all_cairo builtins, zero capacity at 5 (ECDSA), 13 and 14 (return segments),
+four cells at 15 (modular zeros) and 16 onward for host allocations.
+The recorded profile also accepts a single coalesced auxiliary segment at
+15. Its original segment boundaries cannot be recovered. The producer
+checks final pointer extents, return pointers, builtins, full output flags
+and the six public boundary words. Keep ECDSA and KZG cases out of this profile.
+
+For repeated jobs reuse a read-only `CvmProgram` and `CvmPedersenTable`
+through the plan. They must outlive each resulting run. Mutable memory and
+access bits stay private per run. The trace window holds at most 1,024 rows.
+An arena must never overlap the input or another live result.
+
+## Recorded jobs
+
+Ported from [Stwo-Zig #556](https://github.com/starknet-innovation/stwo-zig/pull/556)
+at `a0edecd5d56af894b039350716bdc2fb9f5996e2` under Apache-2.0.
+The C runner links the adjacent VM. The installed proof path stays in
+Stwo-Zig and uses its Rust bootloader adapter, Zig CPU prover and two
+verifiers. Keep the fixture checkout and any private job data trusted.
+
+```sh
+# Optional, one-time sparse checkout. For an existing checkout export STWO instead.
+make fixtures
 export STWO="$PWD/build/stwo"
-git clone --no-checkout --filter=blob:none https://github.com/starknet-innovation/stwo-zig "$STWO"
-git -C "$STWO" checkout --detach a0edecd5d56af894b039350716bdc2fb9f5996e2
-make check
-make check CASES="15627902-15627904 15627905-15627907 15627902-15627907 15630654-15630683"
+make -j3 check CASES="15627905-15627907 15627902-15627904 15627902-15627907 15630654-15630683"
 ```
 
 The binary uses Linux /proc/self/fd and a same-filesystem hard link for
@@ -46,7 +172,7 @@ echo "e7e76d57001b6b05eac0024d8b8262a85ce496c95e96c9f22f4f6e71079f22f6  $src" | 
 pin=364a9c3a07da12c832b25f4a77c6949692aebd0accd9d84605bf88980a73b40c
 build/snos-c capture "$src" "$work/job.zip"
 build/snos-c build "$work/job.zip" "$work/leaf.zip" "$pin"
-python3 ../pie_info.py "$work/leaf.zip"
+python3 -m zipfile -t "$work/leaf.zip"
 build/snos-c mainnet "$work/job.zip" "$work/live.zip" "$pin"
 ```
 
@@ -65,7 +191,8 @@ Neither option independently authenticates the RPC provider.
 
 ## Prove and verify
 
-Install the CPU product from the Stwo-zig root with Zig 0.15.2 and Rust.
+For a sparse checkout first run `git -C "$STWO" sparse-checkout disable`.
+Install the CPU product from the Stwo-Zig root with Zig 0.15.2 and Rust.
 Keep dependency checkouts outside the source tree.
 
 ```sh
@@ -118,10 +245,28 @@ builtins, empty ECDSA, at most 32 million reserved cells, 100 million steps,
 256 MiB archive cap is enforced before publication. Unexpected profiles can
 fail closed. No general untrusted ZIP or arbitrary-program admission is intended.
 
+## Controlling the working set
+
+The recorded CLI accepts three optional settings. Invalid settings fail
+before publication. The in-process API takes budgets in the plan instead.
+
+| Setting | Values and default | Effect |
+| --- | --- | --- |
+| `SNOS_MAX_CELLS` | 1 to 32,000,000, default 32,000,000 | Reject larger segment reservations before creating the VM. This is a cell budget, not an RSS cap. |
+| `SNOS_IO_THREADS` | 2 or 3, default 3 with at least three online CPUs | Use a separate digest worker at 3. Both modes use bounded queues. |
+| `SNOS_DEFLATE` | 0 or 1, default 0 | Level 1 reduced bytes on disk in both tests. Compare on your target CPU and filesystem. |
+
+For a colocated consumer, `snos_members` avoids archive compression, fsync
+and a later unzip. A sink can receive earlier chunks before an error.
+Do not publish or prove the stream until the call returns `CVM_OK`.
+The bundled Stwo adapter consumes a ZIP. Integrating a direct sink with
+that adapter is separate work.
+
 ## Repeat measurements
 
 ```sh
-ROUNDS=3 make benchmark CASES="15627905-15627907 15630654-15630683"
+ROUNDS=4 make io-bench CASES="15627905-15627907 15630654-15630683"
+ROUNDS=4 make benchmark CASES="15627905-15627907 15630654-15630683"
 ```
 
 The isolated test oracle uses cairo-vm 3.2.0 and checks its dependency
@@ -134,10 +279,10 @@ processes, checks each output, and reports wall time, peak RSS in KiB, stage
 clocks and output bytes. Process wall time includes synchronization. File
 comparison runs after the clock. Capture, RPC, Rust SNOS preparation, proof
 generation and verification are outside these replay measurements. See
-[measurements and qualification](RESULTS.md).
+[measurements and qualification](BENCHMARKS.md) and [pre-port results](RESULTS.md).
 
 The scoped GitHub workflow runs fixture and sanitizer checks on code changes.
 For a push touching the tool or workflow, the commit markers `[snos-mainnet]`,
-`[snos-bench]` and `[snos-proof]` also request live checks, replay timing
+`[snos-io]`, `[snos-bench]` and `[snos-proof]` request live checks, I/O timing, replay timing
 and three-block proof parity respectively. Only the proof marker runs the
 expensive CPU build. The evidence artifact excludes the witness and PIE.

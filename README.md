@@ -9,6 +9,10 @@ and errors as on Starknet. You embed it in a C or Rust program and answer its qu
 
 **Experimental and not audited.** Keep the Rust VM as the judge.
 
+See [Blockifier-C](blockifier/README.md) for transaction execution and
+[SNOS-C](snos/README.md) for mainnet inputs, verified parent reads,
+PIE generation with a hint provider and recorded proof checks.
+
 ![Times as fast as the Rust VM, for five contract calls](docs/images/speed.svg)
 
 One contract on a shared GitHub machine, and hashes are slower in the portable build:
