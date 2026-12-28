@@ -1,0 +1,158 @@
+// Canonical little-endian limbs. The Cairo prime is 1 + PRIME_HI * 2^192.
+namespace cairo
+
+@derive(Copy, Eq, Show)
+pub struct Felt { pub a: u64, pub b: u64 = 0, pub c: u64 = 0, pub d: u64 = 0 }
+
+priv const PRIME_HI: u64 = 0x0800000000000011
+
+@inline(always)
+pub fn felt(x: u64) -> Felt { Felt { a: x } }
+
+@inline(always)
+pub fn iszero(x: Felt) -> bool { (x.a | x.b | x.c | x.d) == 0 }
+
+@inline(always)
+pub fn eqf(x: Felt, y: Felt) -> bool {
+    ((x.a ^ y.a) | (x.b ^ y.b) | (x.c ^ y.c) | (x.d ^ y.d)) == 0
+}
+
+@inline(always)
+pub fn canonical(x: Felt) -> bool {
+    x.d < PRIME_HI || (x.d == PRIME_HI && (x.a | x.b | x.c) == 0)
+}
+
+// The high bit is clear on input and x < 2p. One subtraction suffices.
+@inline(always)
+@overflow(wrap)
+priv fn reduce_once(x: Felt) -> Felt {
+    let (a, borrow) = std.u64.sub_borrow(x.a, 1, 0)
+    let (b, borrow) = std.u64.sub_borrow(x.b, 0, borrow)
+    let (c, borrow) = std.u64.sub_borrow(x.c, 0, borrow)
+    let d = x.d - PRIME_HI - borrow
+    if d >> 63 == 0 { Felt { a, b, c, d } } else { x }
+}
+
+@inline(always)
+@overflow(wrap)
+pub fn addf(x: Felt, y: Felt) -> Felt {
+    let (a, carry) = std.u64.add_carry(x.a, y.a, 0)
+    let (b, carry) = std.u64.add_carry(x.b, y.b, carry)
+    let (c, carry) = std.u64.add_carry(x.c, y.c, carry)
+    reduce_once(Felt { a, b, c, d: x.d + y.d + carry })
+}
+
+// Inputs strictly between -p and p, represented modulo 2^256.
+@inline(always)
+@overflow(wrap)
+priv fn add_if_negative(x: Felt) -> Felt {
+    let sign = x.d >> 63
+    let (a, carry) = std.u64.add_carry(x.a, sign, 0)
+    let (b, carry) = std.u64.add_carry(x.b, 0, carry)
+    let (c, carry) = std.u64.add_carry(x.c, 0, carry)
+    Felt { a, b, c, d: x.d + sign * PRIME_HI + carry }
+}
+
+@inline(always)
+@overflow(wrap)
+pub fn subf(x: Felt, y: Felt) -> Felt {
+    let (a, borrow) = std.u64.sub_borrow(x.a, y.a, 0)
+    let (b, borrow) = std.u64.sub_borrow(x.b, y.b, borrow)
+    let (c, borrow) = std.u64.sub_borrow(x.c, y.c, borrow)
+    add_if_negative(Felt { a, b, c, d: x.d - y.d - borrow })
+}
+
+pub fn negf(x: Felt) -> Felt { subf(felt(0), x) }
+
+// Return the low word of x*y + acc and the four words above it.
+@inline(always)
+@overflow(wrap)
+priv fn product_row(acc: Felt, x: u64, y: Felt) -> (u64, Felt) {
+    let p = x.mul_wide(y.a)
+    let q = x.mul_wide(y.b)
+    let r = x.mul_wide(y.c)
+    let s = x.mul_wide(y.d)
+    let (lo, k) = std.u64.add_carry(acc.a, p.lo, 0)
+    let (a, k) = std.u64.add_carry(acc.b, q.lo, k)
+    let (b, k) = std.u64.add_carry(acc.c, r.lo, k)
+    let (c, k) = std.u64.add_carry(acc.d, s.lo, k)
+    let (a, h) = std.u64.add_carry(a, p.hi, 0)
+    let (b, h) = std.u64.add_carry(b, q.hi, h)
+    let (c, h) = std.u64.add_carry(c, r.hi, h)
+    (lo, Felt { a, b, c, d: s.hi + k + h })
+}
+
+// Signed two-word intermediates in two's complement, radix B = 2^64.
+// Form z - 544*x. The high word represents floor(result / B).
+@inline(always)
+@overflow(wrap)
+priv fn fold_high(z: u64, x: std.u64.Wide) -> std.u64.Wide {
+    let t = x.lo.mul_wide(544)
+    let (lo, borrow) = std.u64.sub_borrow(z, t.lo, 0)
+    std.u64.Wide { lo, hi: 0 - t.hi - 544 * x.hi - borrow }
+}
+
+// Form z - 32*x + carry, sign-extending carry to two words.
+@inline(always)
+@overflow(wrap)
+priv fn fold_low(z: std.u64.Wide, x: std.u64.Wide, carry: u64) -> std.u64.Wide {
+    let (w, k) = std.u64.add_carry(z.lo, carry, 0)
+    let (lo, borrow) = std.u64.sub_borrow(w, x.lo << 5, 0)
+    let hi = z.hi + k - (carry >> 63) - ((x.hi << 5) | (x.lo >> 59)) - borrow
+    std.u64.Wide { lo, hi }
+}
+
+@overflow(wrap)
+pub fn mulf(x: Felt, y: Felt) -> Felt {
+    if (x.b | x.c | x.d | y.b | y.c | y.d) == 0 {
+        let p = x.a.mul_wide(y.a)
+        return Felt { a: p.lo, b: p.hi }
+    }
+    let (l0, acc) = product_row(felt(0), x.a, y)
+    let (l1, acc) = product_row(acc, x.b, y)
+    let (l2, acc) = product_row(acc, x.c, y)
+    let (l3, upper) = product_row(acc, x.d, y)
+
+    // B^4 = -544*B^3 - 32 (mod p). Each fold takes less than 10
+    // extra bits, so four folds starting with words give < 105 bits.
+    let t7 = std.u64.Wide { lo: upper.d, hi: 0 }
+    let t6 = fold_high(upper.c, t7)
+    let t5 = fold_high(upper.b, t6)
+    let t4 = fold_high(upper.a, t5)
+    let t3 = fold_high(l3, t4)
+    let u = fold_low(std.u64.Wide { lo: l0, hi: 0 }, t4, 0)
+    let v = fold_low(std.u64.Wide { lo: l1, hi: 0 }, t5, u.hi)
+    let w = fold_low(std.u64.Wide { lo: l2, hi: 0 }, t6, v.hi)
+    let z = fold_low(t3, t7, w.hi)
+
+    // Fold the signed quotient by 2^251. |q| < 2^47, so after
+    // subtracting q*(1 + 17*B^3) the value lies in (-p, 2p).
+    let q = (z.hi << 5) | (z.lo >> 59)
+    let sign = 0 - (q >> 63)
+    let (a, k) = std.u64.sub_borrow(u.lo, q, 0)
+    let (b, k) = std.u64.sub_borrow(v.lo, sign, k)
+    let (c, k) = std.u64.sub_borrow(w.lo, sign, k)
+    let d = (z.lo & 0x07ffffffffffffff) - sign - 17 * q - k
+    let out = Felt { a, b, c, d }
+    if d >> 63 == 1 { add_if_negative(out) } else { reduce_once(out) }
+}
+
+priv fn square_n(x: Felt, n: u64) -> Felt {
+    let v = x
+    for _ in 0u64..n { v = mulf(v, v) }
+    v
+}
+
+// For a nonzero divisor y, Fermat gives y^-1 = y^(p-2).
+// p-2 = (2^55 + 1) * 2^196 + (2^192-1). Append the last
+// 192 one bits in twelve groups using y^(2^16-1).
+pub fn divf(x: Felt, y: Felt) -> Felt requires !iszero(y) {
+    if iszero(x) || eqf(y, felt(1)) { return x }
+    let ones2 = mulf(mulf(y, y), y)
+    let ones4 = mulf(square_n(ones2, 2), ones2)
+    let ones8 = mulf(square_n(ones4, 4), ones4)
+    let ones16 = mulf(square_n(ones8, 8), ones8)
+    let v = square_n(mulf(square_n(y, 55), y), 4)
+    for _ in 0u64..12 { v = mulf(square_n(v, 16), ones16) }
+    mulf(x, v)
+}

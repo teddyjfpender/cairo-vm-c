@@ -1,0 +1,95 @@
+namespace cairo
+
+@derive(Copy)
+priv struct Plan {
+    decoded: Result<Insn, Fault>
+    span: u64 = 0
+}
+
+// Group consecutive identical pure pushes: [ap] = [ap-1] op K or
+// [ap] = [ap-1] op [ap-2], ap++. Never group across a different immediate.
+// Decoding every *word* also permits jumps into what was previously data.
+priv fn prepare(code: [Felt]) -> Vec<Plan> {
+    let plans = Vec.with_capacity<Plan>(code.len())
+    for word in code {
+        let decoded: Result<Insn, Fault> = try decode(word)
+        plans.push(Plan { decoded })
+    }
+    let i = code.len()
+    while i > 0 {
+        i -= 1
+        let .Ok(d) = plans[i].decoded else { continue }
+        if d.opcode != 4 || d.ap != 2 || d.dst_fp || d.dst != 32768 ||
+            d.res == 0 || d.op0_fp || d.op0 != 32767 { continue }
+        let imm = d.src == 1
+        if imm && i + 1 == code.len() { continue }
+        if !imm && (d.src != 4 || d.op1 != 32766) { continue }
+        let j = i + (if imm { 2 } else { 1 })
+        let n: u64 = 1
+        if j < code.len() && plans[j].span != 0 && eqf(code[i], code[j]) &&
+            (!imm || eqf(code[i + 1], code[j + 1])) {
+            n += plans[j].span
+        }
+        plans[i].span = n
+    }
+    plans
+}
+
+// At the append frontier there are no existing destinations to conflict
+// with. Two assigned number inputs inductively guarantee number outputs.
+priv fn batch(mut vm: Machine, d: Insn, count: u64) -> u64 {
+    let ap = vm.regs.ap
+    let pc = vm.regs.pc.off
+    let imm = d.src == 1
+    if ap != vm.cells.len() || ap < (if imm { 1 } else { 2 }) { return 0 }
+    let n = std.num.min(count, vm.capacity - ap)
+    if n == 0 { return 0 }
+    let x = vm.cells[ap - 1]
+    let y = if imm { vm.code[pc + 1] } else { vm.cells[ap - 2] }
+    if !canonical(x) || !canonical(y) { return 0 }
+    for _ in 0..n {
+        let z = if d.res == 1 { addf(x, y) } else { mulf(x, y) }
+        vm.cells.push(z)
+        if !imm { y = x }
+        x = z
+    }
+    vm.regs.ap += n
+    vm.regs.pc.off += n * (if imm { 2 } else { 1 })
+    n
+}
+
+@derive(Copy, Eq, Show)
+pub struct Outcome {
+    done: u64
+    fault: Option<Fault>
+}
+
+// One run is a finite prefix. On rejection the registers and memory still
+// describe precisely the first 'done' successful steps.
+pub fn Machine.run(mut vm: Machine, budget: u64, fast: bool) -> Outcome {
+    let done: u64 = 0
+    while done < budget {
+        let pc = vm.regs.pc
+        if fast && pc.seg == 0 && pc.off < vm.plans.len() {
+            let plan = vm.plans[pc.off]
+            let d = match plan.decoded {
+                .Err(e) => return Outcome { done, fault: .Some(e) },
+                .Ok(v) => v,
+            }
+            if plan.span != 0 {
+                let n = batch(mut vm, d, std.num.min(plan.span, budget - done))
+                if n != 0 {
+                    done += n
+                    continue
+                }
+            }
+            let rc: Result<(), Fault> = try execute(mut vm, d)
+            if rc is .Err(e) { return Outcome { done, fault: .Some(e) } }
+        } else {
+            let rc: Result<(), Fault> = try vm.step()
+            if rc is .Err(e) { return Outcome { done, fault: .Some(e) } }
+        }
+        done += 1
+    }
+    Outcome { done, fault: .None }
+}

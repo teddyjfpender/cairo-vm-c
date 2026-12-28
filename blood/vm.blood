@@ -1,0 +1,230 @@
+namespace cairo
+
+@derive(Copy, Eq, Show)
+pub struct Addr { seg: u64, off: u64 }
+
+@derive(Copy, Eq, Show)
+pub struct Regs { pc: Addr, ap: u64, fp: u64 }
+
+@derive(Copy)
+pub enum Value { Empty, Number(Felt), Pointer(Addr) }
+
+// Internally the unused high limb range gives us two tags without an
+// extra word per cell. Only canonical numbers can enter at the boundary.
+// A pointer has the same layout as bench/real.c's snapshot.
+priv fn hole() -> Felt {
+    Felt { a: 0, b: 0, c: 0, d: std.u64.MAX - 1 }
+}
+
+priv fn pointer(p: Addr) -> Felt {
+    Felt { a: p.seg, b: p.off, c: 0, d: std.u64.MAX }
+}
+
+priv fn empty(x: Felt) -> bool { x.d == std.u64.MAX - 1 }
+priv fn is_ptr(x: Felt) -> bool { x.d == std.u64.MAX }
+priv fn addr(x: Felt) -> Addr { Addr { seg: x.a, off: x.b } }
+priv fn stack(off: u64) -> Addr { Addr { seg: 1, off } }
+
+pub struct Machine {
+    priv code: Vec<Felt>
+    priv cells: Vec<Felt>
+    priv capacity: u64
+    priv regs: Regs
+    priv plans: Vec<Plan>
+}
+
+pub fn Machine.new(move code: Vec<Felt>, capacity: u64, regs: Regs) -> Machine fails { Fault } {
+    if code.is_empty() { fail .Instruction }
+    for word in code {
+        if !canonical(word) { fail .Operand }
+    }
+    let plans = prepare(code)
+    let cells = Vec.with_capacity<Felt>(capacity)
+    Machine { code, cells, capacity, regs, plans }
+}
+
+pub fn Machine.registers(vm: Machine) -> Regs { vm.regs }
+pub fn Machine.used(vm: Machine) -> u64 { vm.cells.len() }
+
+priv fn read(vm: Machine, p: Addr) -> Felt {
+    if p.seg == 0 && p.off < vm.code.len() { return vm.code[p.off] }
+    if p.seg == 1 && p.off < vm.cells.len() { return vm.cells[p.off] }
+    hole()
+}
+
+pub fn Machine.read_at(vm: Machine, p: Addr) -> Value {
+    let x = read(vm, p)
+    if empty(x) { return .Empty }
+    if is_ptr(x) { return .Pointer(addr(x)) }
+    .Number(x)
+}
+
+// Only an absent, checked stack cell gets here. Reserving once and
+// appending avoids eagerly writing to every page of a large stack.
+priv fn put(mut vm: Machine, off: u64, x: Felt) {
+    while vm.cells.len() < off { vm.cells.push(hole()) }
+    if off == vm.cells.len() { vm.cells.push(x) }
+    else { vm.cells[off] = x }
+}
+
+pub fn Machine.seed(mut vm: Machine, off: u64, value: Value) fails { Fault } {
+    if off >= vm.capacity { fail .Limit }
+    let x = match value {
+        .Empty => return,
+        .Pointer(p) => pointer(p),
+        .Number(f) => {
+            if !canonical(f) { fail .Operand }
+            f
+        },
+    }
+    let old = read(vm, stack(off))
+    if empty(old) { put(mut vm, off, x) }
+    else if !eqf(x, old) { fail .Conflict }
+}
+
+priv fn plus(base: u64, n: u64) -> u64 fails { Fault } {
+    if n > std.u64.MAX - base { fail .Address }
+    base + n
+}
+
+priv fn offset(base: u64, biased: u64) -> u64 fails { Fault } {
+    if biased >= 32768 { return plus(base, biased - 32768)? }
+    let n = 32768 - biased
+    if base < n { fail .Address }
+    base - n
+}
+
+priv fn narrow(x: Felt) -> u64 fails { Fault } {
+    if (x.b | x.c | x.d) != 0 { fail .Address }
+    x.a
+}
+
+// Reduce before narrowing. A branch by p-k is a backwards jump by k.
+priv fn shift(base: Addr, delta: Felt) -> Addr fails { Fault } {
+    if is_ptr(delta) { fail .Operand }
+    Addr { seg: base.seg, off: narrow(addf(felt(base.off), delta))? }
+}
+
+priv fn calculate(op: u64, x: Felt, y: Felt) -> Felt fails { Fault } {
+    if op == 0 { return y }
+    if !is_ptr(x) && !is_ptr(y) {
+        if op == 1 { return addf(x, y) }
+        if op == 2 { return mulf(x, y) }
+        if op == 3 { return subf(x, y) }
+        if iszero(y) { fail .Missing }
+        return divf(x, y)
+    }
+    if op == 4 { fail .Missing }
+    if op == 2 { fail .Operand }
+    if is_ptr(x) && is_ptr(y) {
+        if op != 3 || x.a != y.a { fail .Operand }
+        return subf(felt(x.b), felt(y.b))
+    }
+    if is_ptr(x) {
+        let delta = if op == 3 { negf(y) } else { y }
+        return pointer(shift(addr(x), delta)?)
+    }
+    if op == 3 { fail .Operand }
+    pointer(shift(addr(y), x)?)
+}
+
+priv fn advance(r: Regs, d: Insn, x: Felt, y: Felt, dst: Felt, result: Felt) -> Regs fails { Fault } {
+    let next = r
+    let width: u64 = if d.src == 1 { 2 } else { 1 }
+    if d.opcode == 1 {
+        let ret = Addr { seg: r.pc.seg, off: plus(r.pc.off, width)? }
+        if !eqf(x, pointer(ret)) || !eqf(dst, pointer(stack(r.fp))) { fail .Assertion }
+        next.ap = plus(r.ap, 2)?
+        next.fp = next.ap
+    } else if d.opcode == 2 {
+        next.fp = if is_ptr(dst) { dst.b } else { narrow(dst)? }
+    } else if d.opcode == 4 && !eqf(dst, result) { fail .Assertion }
+    if d.ap == 2 { next.ap = plus(r.ap, 1)? }
+    if d.ap == 1 { next.ap = shift(stack(r.ap), result)?.off }
+    if d.pc == 1 {
+        if !is_ptr(result) { fail .Operand }
+        next.pc = addr(result)
+    } else if d.pc == 2 {
+        next.pc = shift(r.pc, result)?
+    } else if d.pc == 4 && !iszero(dst) {
+        next.pc = shift(r.pc, y)?
+    } else {
+        next.pc.off = plus(r.pc.off, width)?
+    }
+    next
+}
+
+priv fn check_slot(vm: Machine, p: Addr) fails { Fault } {
+    if p.seg > 1 { fail .Address }
+    if p.seg == 0 || p.off >= vm.capacity { fail .Limit }
+}
+
+// Resolve in op0, op1, dst order. Check both the inverse and the forward
+// equation. All fallible work, including alias checks, precedes commit.
+priv fn execute(mut vm: Machine, d: Insn) fails { Fault } {
+    let r = vm.regs
+    let dest = stack(offset(if d.dst_fp { r.fp } else { r.ap }, d.dst)?)
+    let a = stack(offset(if d.op0_fp { r.fp } else { r.ap }, d.op0)?)
+    let x = read(vm, a)
+    let base = match d.src {
+        0 => {
+            if empty(x) { fail .Missing }
+            if !is_ptr(x) { fail .Operand }
+            addr(x)
+        },
+        1 => r.pc,
+        2 => stack(r.fp),
+        _ => stack(r.ap),
+    }
+    let b = Addr { seg: base.seg, off: offset(base.off, d.op1)? }
+    let y = read(vm, b)
+    let dst = read(vm, dest)
+    let need_x = empty(x)
+    let need_y = empty(y)
+    let need_dst = empty(dst)
+    if need_x {
+        if d.opcode == 1 {
+            let width: u64 = if d.src == 1 { 2 } else { 1 }
+            x = pointer(Addr { seg: r.pc.seg, off: plus(r.pc.off, width)? })
+        } else if d.opcode == 4 && d.res != 0 && !need_dst && !need_y {
+            x = calculate(d.res + 2, dst, y)?
+        } else { fail .Missing }
+    }
+    if need_y {
+        if d.opcode != 4 || need_dst { fail .Missing }
+        if d.res == 0 { y = dst }
+        else if d.res == 1 {
+            let inverse = try calculate(3, dst, x)
+            let .Ok(v) = inverse else { fail .Missing }
+            y = v
+        } else { y = calculate(4, dst, x)? }
+    }
+    let result = if d.pc == 4 { hole() } else { calculate(d.res, x, y)? }
+    if need_dst {
+        if d.opcode == 1 { dst = pointer(stack(r.fp)) }
+        else if d.opcode == 4 { dst = result }
+        else { fail .Missing }
+    }
+    if need_x { check_slot(vm, a)? }
+    if need_y {
+        check_slot(vm, b)?
+        if a == b && !eqf(x, y) { fail .Conflict }
+    }
+    if need_dst {
+        check_slot(vm, dest)?
+        if (dest == a && !eqf(x, dst)) || (dest == b && !eqf(y, dst)) { fail .Conflict }
+    }
+    let next = advance(r, d, x, y, dst, result)?
+    if need_x { put(mut vm, a.off, x) }
+    if need_y { put(mut vm, b.off, y) }
+    if need_dst { put(mut vm, dest.off, dst) }
+    vm.regs = next
+}
+
+pub fn Machine.step(mut vm: Machine) fails { Fault } {
+    let word = read(vm, vm.regs.pc)
+    if empty(word) { fail .Missing }
+    if is_ptr(word) { fail .Operand }
+    let d = decode(word)?
+    execute(mut vm, d)?
+}

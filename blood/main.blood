@@ -1,0 +1,165 @@
+namespace cairo
+
+priv fn decimal(s: str) -> u64 fails { Fault } {
+    let n: Option<u64> = try { std.num.parse_u64(s)? }
+    let .Some(value) = n else { fail .Operand }
+    value
+}
+
+priv fn word(s: str) -> Felt fails { Fault } {
+    if !s.starts_with("0x") || s.len() < 3 || s.len() > 66 { fail .Operand }
+    let x = felt(0)
+    for i in 2..s.len() {
+        let digit = std.enc.HEX_VALUES[s.byte(i).to_u64()]
+        if digit > 15 { fail .Operand }
+        x.d = (x.d << 4) | (x.c >> 60)
+        x.c = (x.c << 4) | (x.b >> 60)
+        x.b = (x.b << 4) | (x.a >> 60)
+        x.a = (x.a << 4) | digit.to_u64()
+    }
+    if !canonical(x) { fail .Operand }
+    x
+}
+
+priv fn load_words(path: str) -> Vec<Felt> needs { std.sys.Fs } fails { Fault } {
+    let text: Option<str> = try { std.sys.Fs.read_text(path)? }
+    let .Some(source) = text else { fail .Missing }
+    let code: Vec<Felt> = []
+    for line in source.lines() {
+        let s = line.trim()
+        if !s.is_empty() { code.push(word(s)?) }
+    }
+    code
+}
+
+priv fn parse_cell(s: str) -> Value fails { Fault } {
+    if s == "_" { return .Empty }
+    if s.starts_with("0x") { return .Number(word(s)?) }
+    let parts = s.split(":")
+    if parts.len() != 2 { fail .Operand }
+    .Pointer(Addr { seg: decimal(parts[0])?, off: decimal(parts[1])? })
+}
+
+priv fn mode(s: str) -> bool fails { Fault } {
+    if s == "fast" { return true }
+    if s == "ref" { return false }
+    fail .Operand
+}
+
+priv fn dump(vm: Machine, snapshot: bool) needs { std.sys.Stdio } fails { std.sys.IoError } {
+    let buf = std.bytes.Bytes.new()
+    for x in vm.cells {
+        if empty(x) {
+            buf.push_str("_")
+        } else if is_ptr(x) && !snapshot {
+            buf.push_str("${x.a}:${x.b}")
+        } else {
+            buf.push_str("0x")
+            buf.push_hex(x.d, 16, .Lower)
+            buf.push_hex(x.c, 16, .Lower)
+            buf.push_hex(x.b, 16, .Lower)
+            buf.push_hex(x.a, 16, .Lower)
+        }
+        buf.push_str("\n")
+        if buf.len() >= 65536 {
+            std.sys.Stdio.write_out(buf.view_of())?
+            buf.clear()
+        }
+    }
+    std.sys.Stdio.write_out(buf.view_of())?
+}
+
+priv fn start(ap: u64, fp: u64) -> Regs { Regs { pc: Addr { seg: 0, off: 0 }, ap, fp } }
+
+priv fn run_file(args: [str]) needs { std.sys.Fs, std.sys.Stdio } fails { Fault, std.sys.IoError } {
+    if args.len() < 7 { fail .Operand }
+    let steps = decimal(args[2])?
+    let capacity = decimal(args[3])?
+    if capacity > 16000000 || steps > 16000000 { fail .Limit }
+    let regs = start(decimal(args[4])?, decimal(args[5])?)
+    let fast = mode(args[6])?
+    let code = load_words(args[1])?
+    let vm = Machine.new(move code, capacity, regs)?
+    for i in 7..args.len() { vm.seed(i - 7, parse_cell(args[i])?)? }
+    let outcome = vm.run(steps, fast)
+    let r = vm.registers()
+    let status = match outcome.fault { .None => 0, .Some(e) => e.code() }
+    std.sys.Stdio.write_out("$status ${outcome.done} ${r.pc.seg} ${r.pc.off} ${r.ap} ${r.fp}\n")?
+    dump(vm, false)?
+}
+
+// Match the input programs and initial memory of bench/speed.c and bench/real.c.
+// The interpreter and the execution clock know nothing about workload names.
+priv fn workload(kind: str, steps: u64) -> Machine needs { std.sys.Env, std.sys.Fs } fails { Fault } {
+    if steps == 0 || steps > 16000000 { fail .Limit }
+    if kind == "recur" {
+        if steps < 4 || steps > 10000000 || (steps - 4) % 8 != 0 { fail .Operand }
+        let rounds = (steps - 4) / 8
+        let path = std.sys.Env.var("CVM_REAL_WORDS") ?? "bench/real.words"
+        let code = load_words(path)?
+        if code.len() != 14 { fail .Instruction }
+        let vm = Machine.new(move code, 7 * (rounds + 1), start(5, 5))?
+        vm.seed(0, .Number(felt(rounds)))?
+        vm.seed(1, .Number(felt(2)))?
+        vm.seed(2, .Number(felt(3)))?
+        vm.seed(3, .Pointer(stack(0)))?
+        vm.seed(4, .Pointer(Addr { seg: 0, off: 14 }))?
+        return vm
+    }
+    let instr: u64 = match kind {
+        "sum" => 0x482480017fff8000, "fib" => 0x48307ffe7fff8000,
+        "mul" => 0x48507ffe7fff8000, _ => fail .Operand,
+    }
+    let code: Vec<Felt> = []
+    for _ in 0..64 {
+        code.push(felt(instr))
+        if kind == "sum" { code.push(felt(1)) }
+    }
+    let back = negf(felt(code.len()))
+    code.push(felt(0x010780017fff7fff))
+    code.push(back)
+    let vm = Machine.new(move code, steps + 2, start(2, 2))?
+    vm.seed(0, .Number(felt(2)))?
+    vm.seed(1, .Number(felt(3)))?
+    vm
+}
+
+@overflow(wrap)
+priv fn digest(vm: Machine) -> u64 fails { Fault } {
+    let h: u64 = 14695981039346656037
+    for x in vm.cells {
+        if empty(x) { fail .Missing }
+        h = (h ^ x.a) * 1099511628211
+        h = (h ^ x.b) * 1099511628211
+        h = (h ^ x.c) * 1099511628211
+        h = (h ^ x.d) * 1099511628211
+    }
+    h
+}
+
+priv fn cli(args: [str]) needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { Fault, std.sys.IoError } {
+    if args.len() < 2 { fail .Operand }
+    if args[0] == "run" { return run_file(args)? }
+    if args.len() > 3 { fail .Operand }
+    let steps = decimal(args[1])?
+    let fast = args.len() == 2 || mode(args[2])?
+    let vm = workload(args[0], steps)?
+    let begin = std.perf.now_ns()
+    let outcome = vm.run(steps, fast)
+    let elapsed = std.perf.now_ns() - begin
+    if outcome.fault is .Some(e) { fail e }
+    let r = vm.registers()
+    if vm.used() != r.ap { fail .Assertion }
+    let checksum = digest(vm)?
+    std.sys.Stdio.write_out("$elapsed ${outcome.done} ${r.pc.seg} ${r.pc.off} ${r.ap} ${r.fp} $checksum\n")?
+    if std.sys.Env.var("CVM_BENCH_DUMP").is_some() { dump(vm, true)? }
+}
+
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
+    let ok: Option<()> = try { cli(std.os.args())? }
+    if ok.is_some() { return 0 }
+    std.sys.Stdio.eprintln("Could not run program. Check the input file, arguments and capacity.")
+    std.sys.Stdio.eprintln("blood-vm run FILE STEPS CAP AP FP fast|ref [0xHEX|SEG:OFF|_ ...]")
+    std.sys.Stdio.eprintln("blood-vm sum|fib|mul|recur STEPS [fast|ref]")
+    2
+}
