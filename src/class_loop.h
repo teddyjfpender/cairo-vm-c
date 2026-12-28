@@ -237,16 +237,16 @@ static size_t append_run(Cvm *v, const CvmHints *h, unsigned tag, size_t remain,
         n = i;
     }
     for (i = 0; i < n; ++i) {
-        /* The final word of this instruction is its literal, if any.
-         * Neither the next input nor the next literal needs a PC
-         * carried through the loop (CGuards.push_width). */
         unsigned code = push[i].code;
-        const CvmValue *word = p->image+pc+i+(code >> 3);
         k = base[code & PUSH_FP]+push[i].delta-128;
         if (!mem[k].kind) break;
-        if (code & PUSH_ADJUST) {
-            if (!append_adjustment(mem+ap+i,mem+k,&word->as.f)) break;
-        } else mem[ap+i] = *(code & PUSH_LITERAL ? word : mem+k);
+        /* A stack copy needs no image address. For both immediate
+         * forms the final word is the literal (CGuards.push_width). */
+        if (!(code & (PUSH_LITERAL | PUSH_ADJUST))) {
+            mem[ap+i] = mem[k];
+        } else if (code & PUSH_ADJUST) {
+            if (!append_adjustment(mem+ap+i,mem+k,&p->image[pc+i+(code >> 3)].as.f)) break;
+        } else mem[ap+i] = p->image[pc+i+(code >> 3)];
         if (marks) {
             marks[k] = 1;
             only_adjustments &= code;
