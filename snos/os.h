@@ -31,6 +31,15 @@ typedef struct {
     CvmRegs registers;
 } SnosStats;
 
+/* Allocation-free admission check. Counts logical cell payload, the
+ * access bitmap, optional step index and an upper bound on raw memory.bin.
+ * Excludes allocator rounding, program plans, VM caches and host storage.
+ * This checks the shape, not the code, hint semantics or output. */
+typedef struct {
+    size_t reserved_cells, cell_bytes, access_bytes, index_bytes, memory_bin_bound;
+} SnosFootprint;
+CvmError snos_preflight(const SnosPlan *plan, SnosFootprint *footprint);
+
 /* Both callbacks are optional. Seed is called once after frame setup.
  * Step runs immediately before each instruction. Return a VM error on
  * any unsupported hint. No callback may retain the borrowed run. */
@@ -71,6 +80,11 @@ typedef enum { SNOS_FAST, SNOS_COMPACT, SNOS_PARALLEL } SnosCompression;
  * Small inputs use STORE, larger ones use bounded parallel compression.
  * workers=0 selects the default. Explicit worker counts range from 1 to 6. */
 CvmError snos_seal(const SnosRun *run, unsigned workers, int *fd);
+/* Single-use variant for proving. With valid arguments, consumes *run
+ * and sets it to NULL even on I/O failure. The encoder can release
+ * complete private VM pages while building the archive. Optional released
+ * reports bytes successfully advised away, not peak RSS savings. */
+CvmError snos_seal_take(SnosRun **run, unsigned workers, int *fd, size_t *released);
 CvmError snos_save_as(const SnosRun *run, const char *destination, SnosCompression mode);
 CvmError snos_save(const SnosRun *run, const char *destination);
 

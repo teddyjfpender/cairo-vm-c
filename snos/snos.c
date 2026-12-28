@@ -237,7 +237,8 @@ typedef struct {
     size_t lengths[4], records, emitted;
     Writer writer;
     EVP_MD_CTX *digest;
-    int capture, sparse, check_chain, wide, pack;
+    int capture, sparse, check_chain, wide, pack, inspect;
+    size_t reserved;
     const char *recording, *invalid;
     double header_ms, cpu_ms, validate_ms;
 } Job;
@@ -345,6 +346,11 @@ static void prepare(Job *j) {
     fprintf(stderr, "reserved_cells=%zu cell_bytes=%zu\n", total, total*sizeof(CvmValue));
     CHECK(j->sizes[0] == n && j->entry < n && j->steps && j->sizes[1] >= FRAME+11 &&
           j->sizes[2] >= 10 && !j->sizes[5] && !j->sizes[13] && !j->sizes[14], "profile");
+    j->reserved = total;
+    if (j->inspect) {
+        free(code);
+        return;
+    }
     j->program = cvm_program(code, n);
     free(code);
     CHECK(j->program, "program");
@@ -390,6 +396,7 @@ static void read_job(Job *j, Reader *r, const char *path) {
               && m.size_filename < sizeof name && strlen(name) == m.size_filename &&
               !(m.flag & 1) && (!m.compression_method || m.compression_method == Z_DEFLATED),
               "unsupported ZIP entry");
+        if (j->inspect && !strcmp(name,"snos.cells")) j->sparse = 1;
         int i = 0;
         while (i < 5 && strcmp(name, i == 4 && j->sparse ? "snos.cells" : members[i])) ++i;
         CHECK(i < 5 && !(mask & (1u<<i)), "unknown or duplicate member");
@@ -852,6 +859,19 @@ static int handoff(int fd, char **args) {
 
 int main(int argc, char **argv) {
     stage = "usage";
+    if (argc == 2 && !strcmp(argv[1],"--help")) {
+        puts("Usage: snos-c COMMAND ...\n"
+             "  inspect ARCHIVE.zip                      report metadata and budgets only\n"
+             "  capture REFERENCE.zip JOB.zip            record a sparse job\n"
+             "  build JOB.zip PIE.zip DIGEST             reconstruct and verify\n"
+             "  replay SOURCE.zip PIE.zip DIGEST         check a complete assignment\n"
+             "  mainnet JOB.zip PIE.zip DIGEST           also query live header boundaries\n"
+             "  recorded JOB.zip PIE.zip DIGEST HEADERS  check saved header boundaries\n"
+             "  handoff[-live] JOB.zip DIGEST -- CMD ... @PIE@ ...\n"
+             "DIGEST must independently pin all five expanded members. Output paths must be new.");
+        return 0;
+    }
+    int inspect = argc == 3 && !strcmp(argv[1],"inspect");
     int capture = argc == 4 && !strcmp(argv[1], "capture");
     int chain = (argc == 5 && !strcmp(argv[1], "mainnet")) ||
                 (argc == 6 && !strcmp(argv[1], "recorded"));
@@ -864,7 +884,7 @@ int main(int argc, char **argv) {
     }
     int sparse = direct || chain || (argc == 5 && !strcmp(argv[1], "build"));
     int replay = argc == 5 && !strcmp(argv[1], "replay");
-    CHECK(capture || ((sparse || replay) && strlen(argv[direct ? 3 : 4]) == 64),
+    CHECK(inspect || capture || ((sparse || replay) && strlen(argv[direct ? 3 : 4]) == 64),
           "capture REFERENCE.zip JOB.zip | build|mainnet JOB.zip PIE.zip DIGEST | recorded JOB.zip PIE.zip DIGEST HEADERS.json | replay SOURCE.zip PIE.zip DIGEST | handoff[-live] JOB.zip DIGEST -- COMMAND ... @PIE@ ...");
     CHECK(!atexit(cleanup), "cleanup");
     double start = now();
@@ -881,6 +901,7 @@ int main(int argc, char **argv) {
         j->writer.level_buf = malloc(ISAL_DEF_LVL1_DEFAULT);
         CHECK(j->writer.level_buf, "compression scratch");
     }
+    j->inspect = inspect;
     j->capture = capture;
     j->sparse = sparse;
     j->check_chain = chain || live;
@@ -895,6 +916,22 @@ int main(int argc, char **argv) {
     CHECK(reader, "reader allocation");
     read_job(j, reader, input);
     prepare(j);
+    if (inspect) {
+        size_t bytes = reader->memory.uncompressed_size;
+        CHECK(bytes % WIDTH == 0 && bytes/WIDTH <= j->reserved, "invalid record count");
+        CHECK(unzClose(reader->file) == UNZ_OK && !close(fd), "close input");
+        printf("{\"kind\":\"%s\",\"verified\":false,\"steps\":%zu,\"segments\":%zu,"
+               "\"program_words\":%zu,\"input_records\":%zu,\"reserved_cells\":%zu,"
+               "\"cell_bytes\":%zu,\"memory_bin_bound\":%zu,\"archive_bytes\":%zu}\n",
+               j->sparse ? "job" : "pie",j->steps,j->count,j->sizes[0],bytes/WIDTH,
+               j->reserved,j->reserved*sizeof(CvmValue),j->reserved*WIDTH,(size_t)s.st_size);
+        free(reader);
+        EVP_MD_CTX_free(j->digest);
+        for (int i = 0; i < 4; ++i) free(j->json[i]);
+        free(j->writer.level_buf);
+        free(j);
+        return 0;
+    }
     double ready = now();
     stage = "memory";
     load_cells(j, reader);

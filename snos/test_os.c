@@ -156,6 +156,13 @@ int main(int argc, char **argv) {
     p.table = table;
     p.code = NULL;
     p.max_steps = 1;
+    SnosFootprint footprint;
+    size_t previous = caps[1];
+    caps[1] = SIZE_MAX;
+    ASSERT(snos_preflight(&p,&footprint) == CVM_LIMIT && !footprint.reserved_cells);
+    ASSERT(snos_execute(&p,&h,&r,&stats) == CVM_LIMIT && !r && !src.steps);
+    caps[1] = previous;
+    ASSERT(!snos_preflight(&p,&footprint));
     ASSERT(snos_execute(&p,&h,&r,&stats) == CVM_LIMIT && !r && stats.steps == 1);
     p.max_steps = 100000000;
     src.calls = src.visits = src.steps = 0;
@@ -191,6 +198,11 @@ int main(int argc, char **argv) {
         free(code);
         return 0;
     }
+    ASSERT(footprint.reserved_cells == stats.reserved_cells &&
+           footprint.cell_bytes == stats.reserved_cells*sizeof(CvmValue) &&
+           footprint.memory_bin_bound == stats.reserved_cells*40 &&
+           footprint.access_bytes == (stats.reserved_cells+7)/8 &&
+           footprint.index_bytes == 2*p.words);
     ASSERT(snos_members(r,fail_sink,NULL) == CVM_CONFLICT);
     SinkStats sink = {0};
     double begin = millis();
@@ -224,7 +236,19 @@ int main(int argc, char **argv) {
     }
     ASSERT(!n && length && !fclose(copy) && !close(fd));
     fprintf(stderr,"sealed ms=%.3f bytes=%zu\n",ready-start,length);
-    snos_free(r);
+    size_t released;
+    ASSERT(snos_seal_take(&r,7,&fd,&released) == CVM_OPERAND && r && fd == -1 && !released);
+    start = millis();
+    ASSERT(!snos_seal_take(&r,0,&fd,&released) && !r && fd >= 0);
+    fprintf(stderr,"consumed ms=%.3f discarded_mapping_bytes=%zu\n",millis()-start,released);
+    ASSERT(fcntl(fd,F_GET_SEALS) == seals);
+    copy = fopen(argv[5],"rb");
+    ASSERT(copy);
+    unsigned char check[65536];
+    while ((n=read(fd,buf,sizeof buf)) > 0) {
+        ASSERT(fread(check,1,(size_t)n,copy) == (size_t)n && !memcmp(check,buf,(size_t)n));
+    }
+    ASSERT(!n && fgetc(copy)==EOF && feof(copy) && !fclose(copy) && !close(fd));
     cvm_program_free(compiled);
     cvm_pedersen_table_free(table);
     p.compiled = NULL;

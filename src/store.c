@@ -3,6 +3,7 @@
 #define _DEFAULT_SOURCE 1
 #endif
 #include <sys/mman.h>
+#include <unistd.h>
 #endif
 #include <stdlib.h>
 #include <string.h>
@@ -143,6 +144,36 @@ static CvmValue *cells(Storage *space)
     }
 #endif
     return calloc(space->total,sizeof *space->cells);
+}
+
+/* A large private VM owns an anonymous mapping. Give back whole pages
+ * as the one-shot PIE writer advances. No sweeping shared program data,
+ * heap allocations, the page containing the next cell, or any other VM.
+ * Advice is optional. A failed request never changes the reported count. */
+size_t cvm_discard_before(Cvm *v, size_t segment, size_t offset, size_t bytes)
+{
+#if defined(MAP_ANONYMOUS) && defined(MADV_DONTNEED)
+    Storage *space;
+    const Segment *s;
+    size_t end;
+    long page;
+    if (!v || !segment || segment >= v->count) return bytes;
+    space = (Storage *)v;
+    s = v->segments+segment;
+    if (!space->mapped || !s->data || offset > s->used) return bytes;
+    end = ((size_t)(s->data-space->cells) + offset) * sizeof *space->cells;
+    if (end <= bytes || end-bytes < (2UL << 20)) return bytes;
+    page = sysconf(_SC_PAGESIZE);
+    if (page <= 0 || bytes % (size_t)page) return bytes;
+    end -= end % (size_t)page;
+    if (end > bytes && !madvise((unsigned char *)space->cells + bytes,
+                                end-bytes,MADV_DONTNEED)) return end;
+#else
+    (void)v;
+    (void)segment;
+    (void)offset;
+#endif
+    return bytes;
 }
 
 Cvm *cvm_new(const CvmProgram *p, const size_t *caps, size_t n, unsigned ext)

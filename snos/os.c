@@ -151,7 +151,6 @@ static CvmError execute(SnosRun *r, const SnosPlan *p, const SnosHints *h) {
     if (r->layout.zero != 15 || r->layout.target.seg != 14) return CVM_BUILTIN;
     for (size_t i = 0; i < p->segments; ++i) {
         r->seg[i].base = r->stats.reserved_cells;
-        if (p->capacity[i] > LIMIT-r->stats.reserved_cells) return CVM_LIMIT;
         r->stats.reserved_cells += p->capacity[i];
     }
     r->entry = p->main_pc;
@@ -250,10 +249,9 @@ static CvmError execute(SnosRun *r, const SnosPlan *p, const SnosHints *h) {
     return CVM_OK;
 }
 
-CvmError snos_execute(const SnosPlan *p, const SnosHints *h, SnosRun **result, SnosStats *stats) {
-    if (stats) memset(stats, 0, sizeof *stats);
-    if (!result) return CVM_OPERAND;
-    *result = NULL;
+CvmError snos_preflight(const SnosPlan *p, SnosFootprint *out) {
+    if (!out) return CVM_OPERAND;
+    *out = (SnosFootprint){0};
     if (!p || (!!p->code == !!p->compiled) || !p->capacity || !p->words || p->words > 1048576 ||
         p->main_pc >= p->words || p->segments < 16 || p->segments > 65536 ||
         !p->max_steps || p->max_steps > 100000000 || p->capacity[0] != p->words ||
@@ -263,6 +261,23 @@ CvmError snos_execute(const SnosPlan *p, const SnosHints *h, SnosRun **result, S
     if (!FITS_WORD(p->expected[2]) || !FITS_WORD(p->expected[3]) ||
         p->expected[3].limb[0] <= p->expected[2].limb[0] ||
         p->expected[3].limb[0] > 0xffffffffUL) return CVM_OPERAND;
+    if (p->compiled && p->compiled->count != p->words) return CVM_OPERAND;
+    size_t n = 0;
+    for (size_t i = 0; i < p->segments; ++i) {
+        if (p->capacity[i] > LIMIT-n) return CVM_LIMIT;
+        n += p->capacity[i];
+    }
+    *out = (SnosFootprint){n,n*sizeof(CvmValue),(n+7)/8,
+                           p->words*sizeof(uint16_t),40*n};
+    return CVM_OK;
+}
+
+CvmError snos_execute(const SnosPlan *p, const SnosHints *h, SnosRun **result, SnosStats *stats) {
+    if (stats) memset(stats, 0, sizeof *stats);
+    if (!result) return CVM_OPERAND;
+    *result = NULL;
+    SnosFootprint need;
+    TRY(snos_preflight(p,&need));
     SnosRun *r = calloc(1, sizeof *r + sizeof(Extent)*p->segments);
     if (!r) return CVM_LIMIT;
     CvmError e = execute(r,p,h);
@@ -368,7 +383,7 @@ static CvmError metadata(Output *o, const SnosRun *r) {
 
 /* Reuse the metadata buffer, without building a complete memory.bin.
  * The program image has no writable suffix in this profile. */
-static CvmError memory(Output *o, const Cvm *vm) {
+static CvmError memory(Output *o, Cvm *vm, size_t *released) {
     if (vm->temp_count || vm->program->count != vm->segments[0].used)
         return CVM_ADDRESS;
     for (size_t seg = 0; seg < vm->count; ++seg) {
@@ -376,6 +391,10 @@ static CvmError memory(Output *o, const Cvm *vm) {
         const CvmValue *data = seg ? s->data : vm->program->image;
         CvmWord base = (1UL<<63) | (seg<<47);
         for (size_t i = 0; i < s->used; ++i) {
+            /* The output buffer and all worker slots own copies. Cell
+             * encoding reads pointer values, never the referenced cells. */
+            if (released && seg && !(i & 65535))
+                *released = cvm_discard_before(vm,seg,i,*released);
             if (data[i].kind == CVM_EMPTY) continue;
             if (sizeof o->buf - o->used < 40) {
                 TRY(o->sink(o->ctx,o->name,o->buf,o->used));
@@ -388,7 +407,7 @@ static CvmError memory(Output *o, const Cvm *vm) {
     return finish(o);
 }
 
-CvmError snos_members(const SnosRun *r, SnosSink sink, void *ctx) {
+static CvmError members(const SnosRun *r, SnosSink sink, void *ctx, size_t *released) {
     if (!r || !sink || r->writable || !r->stats.output_words) return CVM_OPERAND;
     Output o = {sink,ctx,"version.json",0,0,{0}};
     TRY(add(&o,"{\"cairo_pie\":\"1.1\"}"));
@@ -432,7 +451,11 @@ CvmError snos_members(const SnosRun *r, SnosSink sink, void *ctx) {
     TRY(add(&o,"}}"));
     TRY(finish(&o));
     o.name = "memory.bin";
-    return memory(&o,r->vm);
+    return memory(&o,r->vm,released);
+}
+
+CvmError snos_members(const SnosRun *r, SnosSink sink, void *ctx) {
+    return members(r,sink,ctx,NULL);
 }
 
 typedef struct {
@@ -484,15 +507,15 @@ static CvmError compress_bytes(void *ctx, const char *name, const unsigned char 
     return CVM_OK;
 }
 
-static CvmError pack_run(const SnosRun *r, int fd, int store, unsigned workers) {
+static CvmError pack_run(const SnosRun *r, int fd, int store, unsigned workers, size_t *released) {
     SnosPack *p = snos_pack_start(fd,store,workers);
     if (!p) return CVM_LIMIT;
-    CvmError e = snos_members(r,snos_pack_bytes,p);
+    CvmError e = members(r,snos_pack_bytes,p,released);
     CvmError end = snos_pack_end(p);
     return e ? e : end;
 }
 
-CvmError snos_seal(const SnosRun *r, unsigned workers, int *out) {
+static CvmError seal(const SnosRun *r, unsigned workers, int *out, size_t *released) {
     if (!out) return CVM_OPERAND;
     *out = -1;
     if (!r || workers > 6) return CVM_OPERAND;
@@ -500,13 +523,31 @@ CvmError snos_seal(const SnosRun *r, unsigned workers, int *out) {
     if (fd < 0) return CVM_LIMIT;
     /* Even four maximum-size JSON members and all ZIP headers fit when
      * the memory reservation is below the STORE threshold. */
-    CvmError e = pack_run(r,fd,r->stats.reserved_cells <= (96UL<<20)/40,workers);
+    CvmError e = pack_run(r,fd,r->stats.reserved_cells <= (96UL<<20)/40,workers,released);
     if (e || !snos_pack_seal(fd)) {
         close(fd);
         return e ? e : CVM_LIMIT;
     }
     *out = fd;
     return CVM_OK;
+}
+
+CvmError snos_seal(const SnosRun *r, unsigned workers, int *out) {
+    return seal(r,workers,out,NULL);
+}
+
+CvmError snos_seal_take(SnosRun **run, unsigned workers, int *out, size_t *released) {
+    size_t bytes = 0;
+    if (released) *released = 0;
+    if (!out) return CVM_OPERAND;
+    *out = -1;
+    if (!run || !*run || workers > 6 || (*run)->writable) return CVM_OPERAND;
+    SnosRun *r = *run;
+    *run = NULL;
+    CvmError e = seal(r,workers,out,&bytes);
+    snos_free(r);
+    if (released) *released = bytes;
+    return e;
 }
 
 CvmError snos_save_as(const SnosRun *r, const char *dest, SnosCompression mode) {
@@ -522,7 +563,7 @@ CvmError snos_save_as(const SnosRun *r, const char *dest, SnosCompression mode) 
     if (fd < 0) return CVM_LIMIT;
     CvmError e = CVM_LIMIT;
     Archive *a = NULL;
-    if (mode == SNOS_PARALLEL) e = pack_run(r,fd,0,0);
+    if (mode == SNOS_PARALLEL) e = pack_run(r,fd,0,0,NULL);
     else a = calloc(1,sizeof *a);
     if (a && mode == SNOS_COMPACT) {
         a->scratch = malloc(ISAL_DEF_LVL1_DEFAULT);

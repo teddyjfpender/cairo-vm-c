@@ -140,6 +140,10 @@ int cvm_mod_eval(int mul, CvmWord x[6], const CvmWord p[6],
  * that the last one left while that program still exists. cvm_shape then binds
  * the next one. Its segments must fit in what cvm_new reserved. */
 void cvm_clear(Cvm *v, size_t first_plain, size_t plain_cells);
+/* Destructive streaming only. The caller has read every mutable cell
+ * before (segment,offset) for the last time. Pass 0 initially, then the
+ * previous return value. Only cvm_free may follow the final release. */
+size_t cvm_discard_before(Cvm *v, size_t segment, size_t offset, size_t bytes);
 CvmError cvm_shape(Cvm *v, const CvmProgram *p, const size_t *caps);
 /* cvm_run_hinted with the fast class loop and the registers before each step.
  * rows has room for budget entries, *done of them are valid. */

@@ -134,6 +134,13 @@ def check(binary, case):
                 require(total == 990840 * 40 and size == 441289 * 40, 'first touch count')
             print(source.name, 'sparse bytes', size, 'full bytes', total, pin, flush=True)
 
+        for archive, kind, records in [(job,'job',size//40),(pie,'pie',total//40)]:
+            report = json.loads(subprocess.check_output([binary, 'inspect', archive]))
+            require(report['kind'] == kind and report['verified'] is False and
+                    report['archive_bytes'] == archive.stat().st_size and
+                    report['input_records'] == records and report['reserved_cells'] >= records and
+                    report['memory_bin_bound'] >= total, 'incorrect preflight')
+
         def reject(file, token, reason):
             dest = work / 'bad.zip'
             p = subprocess.run([binary, 'build', file, dest, token], capture_output=True)
