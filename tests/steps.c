@@ -1227,6 +1227,12 @@ static void prepared_depth(void)
     for (i = 0; i < t.used; ++i) t.stack[i] = number();
     every_way(side,&t,h,CVM_RUN_MAX+1);
     assert(side->status == CVM_OK && side->done == CVM_RUN_MAX);
+    /* AP and FP both read stack zero before AP reaches the hole.
+     * The two committed copies and only their marks must survive. */
+    t.stack[2].kind = CVM_EMPTY;
+    every_way(side,&t,h,CVM_RUN_MAX+1);
+    assert(side->status == CVM_MISSING && side->done == 2);
+    t.stack[2].kind = CVM_FELT;
     t.start.fp = 2;
     every_way(side,&t,h,CVM_RUN_MAX+1);
     assert(side->done == 1);
