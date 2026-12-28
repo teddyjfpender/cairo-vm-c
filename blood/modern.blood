@@ -67,7 +67,15 @@ priv fn mainnet_host(tx: MainnetTx, account_hash: Felt, target: Felt, token: Fel
     MainnetRun { host: h, token, target, meter: VmCharge {}, calls: [] }
 }
 
-priv fn mainnet_hash(tx: MainnetTx, mut h: Host, seed: Sponge, empty: Felt) -> Felt {
+// Absorb unchanged fee terms and the account prefix once. A hit still
+// hashes the nonce, calldata and padding and executes account validation.
+// Match every varying input, including high limbs of the packed bounds.
+priv struct CostPrefix {
+    account: Felt, chain: Felt, prices: [Felt; 4], state: Sponge
+}
+
+priv fn mainnet_hash(tx: MainnetTx, mut h: Host, mut abi: MainnetAbi) -> Felt {
+    let empty = abi.empty
     let prices = [felt(tx.tip), felt(0), felt(0), felt(0)]
     let tags = [short_string("L1_GAS"), short_string("L2_GAS"), short_string("L1_DATA")]
     for i in 0u64..3 {
@@ -79,7 +87,16 @@ priv fn mainnet_hash(tx: MainnetTx, mut h: Host, seed: Sponge, empty: Felt) -> F
                      h.chain, felt(tx.nonce), felt(0), empty, payload]
         return hash_many(words)
     }
-    let prefix = absorb(absorb(seed, tx.account, hash_many(prices)), empty, h.chain)
+    for c in abi.costs {
+        if eqf(c.account, tx.account) && eqf(c.chain, h.chain) &&
+           eqf(c.prices[0], prices[0]) && eqf(c.prices[1], prices[1]) &&
+           eqf(c.prices[2], prices[2]) && eqf(c.prices[3], prices[3]) {
+            return invoke_from(InvokePrefix { state: c.state.clone(), empty }, felt(tx.nonce), payload)
+        }
+    }
+    let prefix = absorb(absorb(abi.seed, tx.account, hash_many(prices)), empty, h.chain)
+    if abi.costs.len() == 16 { abi.costs.clear() }
+    abi.costs.push(CostPrefix { account: tx.account, chain: h.chain, prices, state: prefix.clone() })
     invoke_from(InvokePrefix { state: prefix, empty }, felt(tx.nonce), payload)
 }
 
@@ -253,7 +270,7 @@ priv fn coverage(h: Host, token: Felt, payer: Felt, amount: Felt) fails { Fault 
 }
 
 priv fn mainnet_execute(mut classes: Vec<Contract>, tx: MainnetTx,
-                        mut s: MainnetRun, abi: MainnetAbi) -> ChargeBill fails { Fault } {
+                        mut s: MainnetRun, mut abi: MainnetAbi) -> ChargeBill fails { Fault } {
     if tx.nonce != s.host.nonce || tx.nonce == std.u64.MAX { fail .Transaction }
     let maximum = felt(0)
     for i in 0u64..3 {
@@ -263,7 +280,7 @@ priv fn mainnet_execute(mut classes: Vec<Contract>, tx: MainnetTx,
     }
     if tx.height < 10 || !eqf(tx.account, s.host.sender) { fail .Transaction }
     if s.first { set_slot(mut s.host, felt(1), felt(tx.height - 10), tx.history)? }
-    s.host.hash = mainnet_hash(tx, mut s.host, abi.seed, abi.empty)
+    s.host.hash = mainnet_hash(tx, mut s.host, mut abi)
     let payer = payer_key(mut classes[2].vm, abi.balances, tx.account)
     coverage(s.host, s.token, payer, maximum)?
     s.host.nonce += 1

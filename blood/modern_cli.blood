@@ -1,13 +1,13 @@
 namespace cairo
 
 priv struct MainnetAbi {
-    seed: Sponge, empty: Felt
+    seed: Sponge, empty: Felt, costs: Vec<CostPrefix>
     validate: Felt, execute: Felt, transfer: Felt, balances: Felt
 }
 
 priv fn mainnet_abi() -> MainnetAbi {
     let zero = Sponge { x: felt(0), y: felt(0), z: felt(0) }
-    MainnetAbi { seed: absorb(zero, short_string("invoke"), felt(3)), empty: hash_many([]),
+    MainnetAbi { costs: [], seed: absorb(zero, short_string("invoke"), felt(3)), empty: hash_many([]),
                  validate: entry_selector("__validate__"), execute: entry_selector("__execute__"),
                  transfer: entry_selector("transfer"), balances: entry_selector("ERC20_balances") }
 }
@@ -108,6 +108,7 @@ priv fn modern_cli(args: [str]) needs { std.sys.Random, std.sys.Fs, std.sys.Stdi
     for outer in 0..(if repeat { count } else { passes }) {
         if !repeat || outer == 0 {
             for j in 0u64..3 { classes[j].vm.cache = block_cache(fast) }
+            abi.costs.clear()
             roots.clear()
             prefixes.clear()
         }
@@ -130,7 +131,7 @@ priv fn modern_cli(args: [str]) needs { std.sys.Random, std.sys.Fs, std.sys.Stdi
             for j in 0u64..4 { s.host.seed[j] = std.bytes.load_u64_le(bytes, 8 * j) }
             s.host.roots = move roots
             s.host.prefixes = move prefixes
-            let result = try mainnet_execute(mut classes, tx, mut s, abi)
+            let result = try mainnet_execute(mut classes, tx, mut s, mut abi)
             roots = s.host.roots.clone()
             prefixes = s.host.prefixes.clone()
             let ns = std.perf.now_ns() - begin

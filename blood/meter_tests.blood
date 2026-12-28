@@ -39,16 +39,24 @@ test "the accelerated V3 preimage binds all three price and amount bounds" {
                          previous: 12, slots: [], history: felt(2) }
     let h = test_host()
     let abi = mainnet_abi()
-    let digest = mainnet_hash(tx, mut h, abi.seed, abi.empty)
+    let digest = mainnet_hash(tx, mut h, mut abi)
+    assert mainnet_hash(tx, mut h, mut abi) == digest
+    assert abi.costs.len() == 1
+    tx.nonce += 1
+    assert mainnet_hash(tx, mut h, mut abi) != digest && abi.costs.len() == 1
+    tx.nonce -= 1
+    tx.tip += 1
+    assert mainnet_hash(tx, mut h, mut abi) != digest && abi.costs.len() == 2
+    tx.tip -= 1
     for i in 0u64..3 {
         tx.limits[i] += 1
-        assert mainnet_hash(tx, mut h, abi.seed, abi.empty) != digest
+        assert mainnet_hash(tx, mut h, mut abi) != digest
         tx.limits[i] -= 1
         tx.caps[i] += 1
-        let fresh = mainnet_hash(tx, mut h, abi.seed, abi.empty)
+        let fresh = mainnet_hash(tx, mut h, mut abi)
         assert fresh != digest
         h.fast = false
-        assert mainnet_hash(tx, mut h, abi.seed, abi.empty) == fresh
+        assert mainnet_hash(tx, mut h, mut abi) == fresh
         h.fast = true
         tx.caps[i] -= 1
     }
