@@ -30,7 +30,7 @@ struct SnosDispatch {
     SnosHostRequest input;
     SnosCapture capture;
     Felt hash;
-    size_t ids;
+    size_t ids, calls, accesses;
     int bound, running, checked_block, checked_tx, loaded, started;
 };
 
@@ -56,7 +56,9 @@ static const char *const roles[SNOS_OP_END] = {
     [SNOS_FEE] = "w", [SNOS_KEY_SMALL] = "rw", [SNOS_CHECK_KEY] = "r",
     [SNOS_ADDRESS_SMALL] = "rw", [SNOS_ALIAS_COUNTER] = "w",
     [SNOS_INITIALIZE_STATE_CHANGES] = "", [SNOS_INITIALIZE_CLASS_HASHES] = "",
-    [SNOS_STATE_ENTRY] = "rrw"
+    [SNOS_STATE_ENTRY] = "rrw", [SNOS_CHECK_CALL] = "rrrrr",
+    [SNOS_CALL_INPUT] = "rww", [SNOS_CALL_RESULT] = "rww",
+    [SNOS_CALL_INFO] = "rwwww", [SNOS_NEXT_ACCESS] = "rrrrw", [SNOS_ACCESS_FLAGS] = "ww"
 };
 
 static int valid_site(const SnosSite *s)
@@ -564,6 +566,61 @@ static CvmError span(SnosDispatch *d, SnosRun *r, const CvmAddr *a, const Felt *
     return snos_assign(r, a[1], number(n));
 }
 
+/* Ordered, transaction-local VM witness. Never search for a later
+ * matching row. A mismatch must stop this execution at its first site. */
+static CvmError witness_hint(SnosDispatch *d, SnosRun *r, SnosOp op,
+                             const CvmValue *v, const CvmAddr *a)
+{
+    size_t i = d->progress.transactions;
+    if (!d->started || !d->checked_tx || !d->capture.witnesses ||
+        i >= d->capture.count) return CVM_HINT;
+    const BfWitness *w = d->capture.witnesses+i;
+    const BfReceipt *rc = &d->capture.transactions[i].receipt;
+    if (w->ncalls != rc->ncalls || (w->ncalls && (!rc->calls || !w->calldata)) ||
+        (w->naccesses && !w->accesses)) return CVM_OPERAND;
+    if (op == SNOS_CHECK_CALL) {
+        size_t k = d->calls;
+        if (k >= w->ncalls) return CVM_HINT;
+        const BfCall *c = rc->calls+k;
+        if ((c->parent != BF_ROOT && c->parent >= k) || !same(v[0],number(k)) ||
+            !matches(v[1],&c->caller) || !matches(v[2],&c->contract) ||
+            !matches(v[3],&c->class_hash) || !matches(v[4],&c->selector)) return CVM_IDENTITY;
+        ++d->calls;
+        return CVM_OK;
+    }
+    if (op == SNOS_NEXT_ACCESS) {
+        if (d->accesses >= w->naccesses) return CVM_HINT;
+        const CvmAccess *x = w->accesses+d->accesses;
+        if (x->call >= d->calls || x->kind > CVM_ACCESS_BLOCK_HASH ||
+            !same(v[0],number(x->call)) || !same(v[1],number(x->kind)) ||
+            !matches(v[2],&x->contract) || !matches(v[3],&x->key)) return CVM_IDENTITY;
+        ++d->accesses;
+        return put_felt(r,a[4],x->value);
+    }
+    if (op == SNOS_ACCESS_FLAGS) {
+        if (!d->accesses) return CVM_HINT;
+        const CvmAccess *x = w->accesses+(d->accesses-1);
+        CHECK(snos_assign(r,a[0],number(x->undone)));
+        return snos_assign(r,a[1],number(x->apply));
+    }
+    CvmWord k;
+    CHECK(word(v[0],&k));
+    if (k >= d->calls) return CVM_HINT;
+    const BfCall *c = rc->calls+k;
+    switch (op) {
+    case SNOS_CALL_INPUT:
+        return span(d,r,a+1,w->calldata[k].args,w->calldata[k].count);
+    case SNOS_CALL_RESULT:
+        return span(d,r,a+1,c->result,c->count);
+    case SNOS_CALL_INFO:
+        CHECK(snos_assign(r,a[1],number(c->phase)));
+        CHECK(snos_assign(r,a[2],number(c->kind)));
+        CHECK(snos_assign(r,a[3],number(c->delegate)));
+        return snos_assign(r,a[4],number(c->failed));
+    default: return CVM_HINT;
+    }
+}
+
 static CvmError tx_hint(SnosDispatch *d, SnosRun *r, SnosOp op,
                         const CvmValue *v, const CvmAddr *a)
 {
@@ -588,6 +645,7 @@ static CvmError tx_hint(SnosDispatch *d, SnosRun *r, SnosOp op,
         size_t len = strlen(name);
         for (size_t j = 0; j < len; ++j)
             type.limb[j/8] |= (CvmWord)(unsigned char)name[len-1-j] << (8*(j%8));
+        d->calls = d->accesses = 0;
         d->loaded = 1;
         return put_felt(r, a[0], type);
     }
@@ -603,6 +661,11 @@ static CvmError tx_hint(SnosDispatch *d, SnosRun *r, SnosOp op,
         return CVM_OK;
     case SNOS_END_TX:
         if (!d->started || !d->checked_tx) return CVM_HINT;
+        if (d->capture.witnesses) {
+            const BfWitness *w = d->capture.witnesses+i;
+            if (w->ncalls != rc->ncalls || d->calls != w->ncalls ||
+                d->accesses != w->naccesses) return CVM_HINT;
+        }
         d->started = d->loaded = d->checked_tx = 0;
         ++d->progress.transactions;
         return CVM_OK;
@@ -650,6 +713,8 @@ static CvmError invoke(SnosDispatch *d, SnosRun *r, const SnosSite *site, CvmReg
         return dictionary(d, r, op, v, a, ap);
     if (op >= SNOS_SQUASH && op <= SNOS_SQUASH_DONE)
         return squash(d, r, op, v, a);
+    if (op >= SNOS_CHECK_CALL && op <= SNOS_ACCESS_FLAGS)
+        return witness_hint(d, r, op, v, a);
     if (op >= SNOS_LOAD_NEXT_TX && op <= SNOS_FEE)
         return tx_hint(d, r, op, v, a);
     Scope *s = d->scopes + d->progress.depth-1;

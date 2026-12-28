@@ -135,7 +135,15 @@ static void run(SnosDispatch *d, CvmError expected, int complete)
         cell(r,1,17,801);
         cell(r,1,18,132);
     } else if (complete) {
-        CHECK(progress.executed == COUNT && progress.keys == 4 && progress.segments == 8);
+        CHECK(progress.executed == map.count && progress.keys == 4 &&
+              progress.segments == (capture.witnesses ? 10u : 8u));
+        if (capture.witnesses) {
+            pointer(r,1,48,22); cell(r,1,49,2); cell(r,22,0,77); cell(r,22,1,88);
+            pointer(r,1,50,23); cell(r,1,51,1); cell(r,23,0,88);
+            cell(r,1,52,BF_EXECUTE); cell(r,1,53,CVM_EXTERNAL);
+            cell(r,1,54,0); cell(r,1,55,1);
+            cell(r,1,56,31); cell(r,1,57,1); cell(r,1,58,0);
+        }
         CHECK(progress.transactions == 1 && progress.depth == 1);
         cell(r,16,1,9);
         cell(r,17,0,100); cell(r,17,1,234); cell(r,17,2,22);
@@ -176,6 +184,66 @@ static void invalid(SnosSite bad)
     SnosDispatch *d;
     CHECK(snos_dispatch_new(&map,&d) == CVM_HINT && !d);
     sites[0] = original;
+}
+
+static void call_witness(void)
+{
+    SnosSite extra[] = {
+        SITE(0,CHECK_CALL,I(0),I(11),I(12),I(13),I(14)),
+        SITE(0,CALL_INPUT,I(0),F(35),F(36)),
+        SITE(0,CALL_RESULT,I(0),F(37),F(38)),
+        SITE(0,CALL_INFO,I(0),F(39),F(40),F(41),F(42)),
+        SITE(0,NEXT_ACCESS,I(0),I(CVM_ACCESS_READ),I(12),I(6),F(43)),
+        SITE(0,ACCESS_FLAGS,F(44),F(45))
+    };
+    enum { EXTRA = sizeof extra/sizeof *extra };
+    SnosSite combined[COUNT+EXTRA];
+    size_t n = 0;
+    for (size_t i = 0; i < COUNT; ++i) {
+        if (sites[i].kind == SNOS_END_TX)
+            for (size_t j = 0; j < EXTRA; ++j) combined[n++] = extra[j];
+        combined[n++] = sites[i];
+    }
+    CHECK(n == COUNT+EXTRA);
+    SnosMap saved = map;
+    size_t capacities[27] = {0};
+    for (size_t i = 0; i < 22; ++i) capacities[i] = cap[i];
+    capacities[22] = 2;
+    capacities[23] = 1;
+    capacities[24] = 3;
+    map.plan.capacity = capacities;
+    map.plan.segments = 26;
+    map.count = map.hint_limit = n;
+    map.sites = combined;
+    BfCall call = {.parent=BF_ROOT,.caller={{11}},.contract={{12}},.class_hash={{13}},
+                   .selector={{14}},.phase=BF_EXECUTE,.kind=CVM_EXTERNAL,.failed=1,
+                   .result=data+1,.count=1};
+    BfCalldata args = {data,2};
+    CvmAccess log[] = {
+        {.kind=CVM_ACCESS_READ,.contract={{12}},.key={{6}},.value={{31}},.undone=1},
+        {.kind=CVM_ACCESS_WRITE,.contract={{12}},.key={{6}},.value={{3}},.undone=1}
+    };
+    BfWitness w = {&args,1,log,1};
+    receipt.receipt.ncalls = 1;
+    receipt.receipt.calls = &call;
+    SnosDispatch *d;
+    CHECK(!snos_dispatch_new(&map,&d));
+    run(d,CVM_HINT,0);
+    capture.witnesses = &w;
+    run(d,CVM_OK,1);
+    ++call.selector.limb[1]; run(d,CVM_IDENTITY,0); --call.selector.limb[1];
+    ++log[0].key.limb[2]; run(d,CVM_IDENTITY,0); --log[0].key.limb[2];
+    log[0].call = 1; run(d,CVM_IDENTITY,0); log[0].call = 0;
+    w.naccesses = 2; run(d,CVM_HINT,0); w.naccesses = 1;
+    w.ncalls = 0; run(d,CVM_OPERAND,0); w.ncalls = 1;
+    args.args = NULL; run(d,CVM_OPERAND,0); args.args = data;
+    run(d,CVM_OK,1);
+    snos_dispatch_free(d);
+    map = saved;
+    expect(CVM_HINT); /* EndTx with an unconsumed witness */
+    capture.witnesses = NULL;
+    receipt.receipt.ncalls = 0;
+    receipt.receipt.calls = NULL;
 }
 
 /* All addresses come from OS reads, including the read-only account
@@ -356,6 +424,7 @@ int main(void)
     run(d,CVM_OK,1);
     snos_dispatch_free(d);
     map.key_limit = 4;
+    call_witness();
     state_dictionaries();
     puts("dispatch ok");
 }

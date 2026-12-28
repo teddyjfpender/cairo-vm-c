@@ -129,3 +129,28 @@ binding, dispatcher reuse and incomplete finalization.
 
 The reference behavior comes from the [sequencer hint implementations](https://github.com/starkware-libs/sequencer/tree/8834bbc5cd1e1c2c9fcd7df52fe9a15727094da6/crates/starknet_os/src/hints/hint_implementation)
 and [Cairo VM hint definitions](https://github.com/lambdaclass/cairo-vm/blob/06700cbdb710ba8dc59cdb194c20c648624d6a0d/vm/src/hint_processor/builtin_hint_processor/hint_code.rs).
+
+## Call and access hints
+
+Enable witness capture only with a map that consumes the complete ordered
+call list and VM access log. The following six typed operations require a
+started transaction and a checked transaction hash. They read the capture
+directly in constant time per row, plus the span length for copies.
+No additional heap storage or searches are needed.
+
+* `SNOS_CHECK_CALL` consumes the next receipt call after matching its index,
+  caller, contract, class and selector. Parent indices must precede the child.
+* `SNOS_CALL_INPUT` and `SNOS_CALL_RESULT` copy a checked call's argument or
+  result span into a new reserved segment. `SNOS_CALL_INFO` returns the
+  Blockifier phase, VM entry point kind, delegate flag and failure flag.
+* `SNOS_NEXT_ACCESS` consumes the next VM access, matching the checked
+  call index, access kind, contract and key before assigning the value.
+  `SNOS_ACCESS_FLAGS` returns undone and apply for the most recent record.
+
+The numeric tags here are C API tags. Lower the pinned program's references
+explicitly. A transaction cannot end with an unconsumed call or access when
+a witness is supplied. The provider checks order within each list and
+requires a call to be checked before its accesses. It does not reconstruct
+a general syscall trace, drive dynamic contract bytecode or infer a
+mainnet site map. The [test](test_dispatch.c) checks a reverted call,
+missing arguments, trailing accesses, wrong identities and recovery.

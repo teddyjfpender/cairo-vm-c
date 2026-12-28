@@ -63,6 +63,12 @@ typedef enum {
     SNOS_INITIALIZE_STATE_CHANGES,   /* seeds initial_dict for DictNew */
     SNOS_INITIALIZE_CLASS_HASHES,    /* seeds initial_dict for DictNew */
     SNOS_STATE_ENTRY,                /* contract_state_changes, address -> state_entry */
+    SNOS_CHECK_CALL,                 /* index, caller, contract, class hash, selector */
+    SNOS_CALL_INPUT,                 /* checked index -> calldata, size */
+    SNOS_CALL_RESULT,                /* checked index -> retdata, size */
+    SNOS_CALL_INFO,                  /* checked index -> phase, kind, delegate, failed */
+    SNOS_NEXT_ACCESS,                /* checked index, kind, contract, key -> value */
+    SNOS_ACCESS_FLAGS,               /* -> undone, apply (most recent access) */
     SNOS_OP_END
 } SnosOp;
 typedef struct { size_t pc; SnosOp kind; SnosRef refs[5]; } SnosSite;
