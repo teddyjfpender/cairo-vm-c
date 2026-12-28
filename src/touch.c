@@ -34,7 +34,10 @@ static void mark_interval(const Cvm *v, CvmTouch *t, CvmAddr a, size_t n)
 
 #include "class_loop.h"
 
-/* Both ways to keep rows share one copy of the loop: it is large. */
+/* Specialize the class loop once for a full trace and once for
+ * direct stack metering. Keeping the mode constant lets the compiler
+ * drop the unused row stores and the per-step mode branches. */
+CVM_HOT
 static CvmError kept_rows(Cvm *v, const CvmHints *h, CvmHost *host, size_t budget,
                           const CvmAddr *stop, CvmRegs *rows, size_t *done,
                           CvmTouch *touch, size_t *skipped)
@@ -62,6 +65,7 @@ CvmError cvm_meter_hinted(Cvm *v, const CvmHints *h, CvmHost *host,
                           size_t *done, CvmTouch *touch, size_t *skipped)
 {
     *skipped = 0;
+    if (!touch) return cvm_observe_hinted(v,h,host,budget,stop,rows,done);
     return kept_rows(v,h,host,budget,stop,rows,done,touch,skipped);
 }
 

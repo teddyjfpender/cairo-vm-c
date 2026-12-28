@@ -6,7 +6,7 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: vm-cuts-${{ github.ref }}
+  group: vm-compare-${{ github.ref }}
   cancel-in-progress: true
 env:
   CFLAGS: -O3 -march=native -DCVM_USE_INT128 -DCVM_USE_SIMD
@@ -92,6 +92,24 @@ jobs:
           make clean
           make proof-tools TOOLS=lean
           make -j4 check-spec
+  experiment:
+    if: contains(github.event.head_commit.message, '[experiment]')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Isolate generator checks and trace specialization
+        run: |
+          git worktree add --detach ../earlier 5166e616a31baa9dea8d482c0ddea70897bce56a
+          lscpu
+          make -j4 -s all
+          make -j4 -s -C ../earlier all
+          size build/ec.o build/touch.o ../earlier/build/{ec,touch}.o
+          python3 -IB bench/crypto/measure.py ../earlier --pairs 15 --baseline-digests \
+            --drivers primitives ecdsa_calls public append_calls > build/incremental.json
   legacy:
     if: contains(github.event.head_commit.message, '[diagnose]')
     runs-on: ubuntu-24.04
