@@ -1,0 +1,41 @@
+namespace cairo
+
+// Encode the recorded pre-step rows, without padding or a final row.
+// The caller supplies at least 24 * vm.trace_len() bytes and retains
+// ownership. Return the byte count and leave any unused suffix untouched.
+pub fn Machine.encode_trace(vm: Machine, mut dst: [u8]) -> u64 fails { Fault } {
+    vm.encode_trace_with_sizes(vm.code.len(), vm.cells.len(), mut dst)?
+}
+
+// Match cvm_ranges for two segments, optionally reserving extra space
+// after either segment. Registers are pointers, so they can be past the
+// used cells. Only their relocated addresses have to fit in a host word.
+pub fn Machine.encode_trace_with_sizes(vm: Machine, program_words: u64, stack_words: u64,
+                                       mut dst: [u8]) -> u64 fails { Fault } {
+    if program_words < vm.code.len() || stack_words < vm.cells.len() ||
+        program_words == std.u64.MAX { fail .Address }
+    let base = program_words + 1
+    let room = std.u64.MAX - base
+    if stack_words > room { fail .Address }
+    if vm.rows.len() > dst.len() / 24 { fail .Limit }
+
+    // Preflight the entire trace so even a late failure preserves dst.
+    // The packed PC can only address a fetched word in segment 0 or 1.
+    // The segment sizes above already cover every such word.
+    for row in vm.rows {
+        if row.ap > room || row.fp > room { fail .Address }
+    }
+    let at: u64 = 0
+    for row in vm.rows {
+        let pc = if row.position >> 63 == 0 {
+            1 + row.position
+        } else {
+            base + (row.position & 0x7fffffffffffffff)
+        }
+        std.bytes.store_u64_le_slice(mut dst, at, base + row.ap)
+        std.bytes.store_u64_le_slice(mut dst, at + 8, base + row.fp)
+        std.bytes.store_u64_le_slice(mut dst, at + 16, pc)
+        at += 24
+    }
+    at
+}
