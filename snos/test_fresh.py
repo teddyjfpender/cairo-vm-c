@@ -118,16 +118,40 @@ def check_transition(exe, fixture_exe, path):
     valid = empty_input(fixture_exe)
     check(valid, True)
     check(valid[::-1], True)
+
+    def check_state(batch, expected):
+        path.write_text(json.dumps(batch))
+        result = subprocess.run([exe, "check-state", "17", path, "0x4"], capture_output=True)
+        assert result.returncode == (0 if expected else 1), (result.returncode, result.stderr)
+        if expected:
+            assert json.loads(result.stdout)["delta_checked"] is True
+            assert b"0 proof requests in 0 batches, 1 embedded" in result.stderr
+        else:
+            assert not result.stdout
+
+    check_state(valid, True)
+    check_state(empty_input(fixture_exe, aliases=True)[::-1], True)
+    bad = deepcopy(valid)
+    bad[4]["result"]["state_diff"]["storage_diffs"][0]["address"] = "0x7"
+    check_state(bad, False)  # Missing additional accounts cannot silently read as zero.
+    bad = deepcopy(valid)
+    bad[5]["result"]["contracts_storage_proofs"][0][0]["node"]["child"] = "0xc"
+    check_state(bad, False)
+    bad = deepcopy(valid)
+    bad[4]["result"]["state_diff"]["storage_diffs"] *= 2
+    check_state(bad, False)
     for key, value in [("key", "0x8"), ("value", "0xf")]:
         bad = deepcopy(valid)
         bad[4]["result"]["state_diff"]["storage_diffs"][0]["storage_entries"][0][key] = value
         check(bad, False)
+        check_state(bad, False)
     bad = deepcopy(valid)
     bad[4]["result"]["state_diff"]["nonces"].append({"contract_address": "0x2", "nonce": "0x1"})
     check(bad, False)
     bad = deepcopy(valid)
     bad[5]["result"]["contracts_storage_proofs"] = []
     check(bad, False)
+    check_state(bad, False)
     print("Parent proof to buffered-block-hash transition passed")
 
 

@@ -13,13 +13,21 @@ static void transition(const SnosInput *s, const CvmPedersenTable *table)
     const char *err = snos_delta_fetch(s,table,&d);
     if (err) fprintf(stderr,"%s\n",err);
     assert(!err && d && d->count == 10 && d->writes == 26);
-    assert(d->deletions == 1 && d->requests == 11 && d->batches == 2);
+    assert(d->deletions == 1 && d->embedded == 1 && d->requests == 10 && d->batches == 2);
     Felt root;
     assert(snos_parent_root(d->parent,d->changes,d->writes,table,&root));
     assert(!memcmp(&root,&s->new_root,sizeof root));
     printf("Derived root at %u from %zu accounts and %zu writes including %zu deletion\n",
            s->height,d->count,d->writes,d->deletions);
     SnosChange changed[26];
+    memcpy(changed,d->changes,sizeof changed);
+    for (size_t i = 0; i < 13; ++i) {
+        SnosChange tmp = changed[i];
+        changed[i] = changed[25-i];
+        changed[25-i] = tmp;
+    }
+    assert(snos_parent_root(d->parent,changed,d->writes,table,&root));
+    assert(!memcmp(&root,&s->new_root,sizeof root));
     memcpy(changed,d->changes,sizeof changed);
     changed[0].before.limb[0] ^= 1;
     assert(!snos_parent_root(d->parent,changed,d->writes,table,&root));
@@ -42,6 +50,8 @@ int main(void)
     assert(!snos_input_parse(&input,20061000,&pin,data,len));
     free(data);
     assert(input.count == 4);
+    SnosDelta *missing = NULL;
+    assert(snos_delta_embedded(&input,NULL,&missing) && !missing);
     CvmPedersenTable *table = cvm_pedersen_table_new();
     assert(table);
     SnosAccount *a = NULL;

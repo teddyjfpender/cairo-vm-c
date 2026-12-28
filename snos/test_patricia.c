@@ -12,6 +12,7 @@
 #include <stdio.h>
 #include <string.h>
 #include <stdlib.h>
+#include <time.h>
 
 static const char *const vectors[] = {
     "{\"height\":17,\"old\":\"0x6bf89e59076d6e16f9f0f5882597f309eb2cdf1e4e6a3919ee39227fb0768fc"
@@ -112,6 +113,146 @@ static struct json_object *at(struct json_object *root, const char *path)
     struct json_object *out = NULL;
     REQUIRE(json_pointer_get(root, path, &out) == 0 && out);
     return out;
+}
+
+/* Compile this same test against a prior patricia.c with
+ * -DSNOS_INDEPENDENT_OPENS to benchmark its uncached entry point. */
+#ifdef SNOS_INDEPENDENT_OPENS
+#define snos_account_open_reusing(previous, ...) snos_account_open(__VA_ARGS__)
+#endif
+
+static void check_reuse(void)
+{
+    struct json_object *root = json_tokener_parse(alias_fixture);
+    struct json_object *proof = at(root, "/proof"), *alias = at(root, "/alias");
+    const Felt parent = {{3}}, addr = {{1}}, other = {{2}}, keys[] = {{{6}},{{7}}};
+    const Felt zero = {{0}}, occupied = {{11}}, counter = {{179}};
+    Felt old, next, out;
+    REQUIRE(felt_parse(&old,json_object_get_string(at(root,"/old"))));
+    REQUIRE(felt_parse(&next,json_object_get_string(at(root,"/next"))));
+    SnosAccount *a = snos_account_open(proof,&old,&parent,&addr,keys,1,NULL);
+    SnosAccount *b = snos_account_open_reusing(a,proof,&old,&parent,&addr,keys,2,NULL);
+    SnosAccount *c = snos_account_open_reusing(b,alias,&old,&parent,&other,&zero,1,NULL);
+    REQUIRE(a && b && c);
+    snos_account_free(a);
+    REQUIRE(snos_storage(b,keys,&out) && !memcmp(&out,&occupied,sizeof out));
+    REQUIRE(snos_storage(b,keys+1,&out) && !memcmp(&out,&zero,sizeof out));
+    REQUIRE(snos_storage(c,&zero,&out) && !memcmp(&out,&counter,sizeof out));
+    REQUIRE(!snos_account_open_reusing(b,proof,&next,&parent,&addr,keys,1,NULL));
+    REQUIRE(!snos_account_open_reusing(b,proof,&old,&other,&addr,keys,1,NULL));
+    REQUIRE(!snos_account_open_reusing(b,proof,&old,&parent,&other,keys,1,NULL));
+    /* All nodes keep their original hashes. Reusing by hash alone would
+     * accept altered sibling data on a traversed branch or a shorter edge. */
+    static const struct { const char *path, *value; } faults[] = {
+        {"/proof/contracts_proof/nodes/1/node/right", "\"0x12\""},
+        {"/proof/contracts_proof/nodes/0/node/length", "248"},
+        {"/proof/contracts_proof/contract_leaves_data/0/nonce", "\"0x1\""},
+        {"/proof/contracts_storage_proofs/0/0/node/child", "\"0xc\""},
+        {"/proof/contracts_storage_proofs/0/0/node/path", "\"0x7\""},
+        {"/proof/global_roots/classes_tree_root", "\"0x6\""},
+        {"/proof/contracts_storage_proofs", "[[]]"}
+    };
+    for (size_t i = 0; i < sizeof faults / sizeof *faults; ++i) {
+        struct json_object *bad = json_tokener_parse(alias_fixture);
+        struct json_object *v = json_tokener_parse(faults[i].value);
+        REQUIRE(v && json_pointer_set(&bad,faults[i].path,v)==0);
+        REQUIRE(!snos_account_open_reusing(b,at(bad,"/proof"),&old,&parent,&addr,keys,2,NULL));
+        json_object_put(bad);
+    }
+    json_object_put(root);
+    SnosInput s = {.parent_hash=parent,.old_root=old};
+    SnosParent *p = snos_parent_create(&s,(SnosAccount *[]){b,c},2);
+    SnosChange rows[] = {
+        {.address=addr,.key=keys[1],.after={{13}}},
+        {.address=other,.before=counter,.after={{180}}}
+    };
+    REQUIRE(p && snos_parent_root(p,rows,1,NULL,&out) && !memcmp(&out,&next,sizeof out));
+    Felt reversed;
+    REQUIRE(snos_parent_root(p,rows,2,NULL,&out));
+    REQUIRE(snos_parent_root(p,(SnosChange[]){rows[1],rows[0]},2,NULL,&reversed));
+    REQUIRE(!memcmp(&out,&reversed,sizeof out));
+    REQUIRE(!snos_parent_root(p,(SnosChange[]){rows[1],rows[0],rows[1]},3,NULL,&out));
+    REQUIRE(!memcmp(&out,&reversed,sizeof out));
+    snos_parent_free(p);
+    snos_account_free(b);
+    snos_account_free(c);
+}
+
+/* Process CPU time, excluding JSON parsing and table construction. Each
+ * measured operation consumes the same previously parsed proof or journal. */
+static void benchmark(void)
+{
+    const unsigned rounds = 500;
+    struct json_object *root = json_tokener_parse(alias_fixture);
+    struct json_object *proof = at(root,"/proof"), *alias = at(root,"/alias");
+    const Felt parent = {{3}}, addr = {{1}}, other = {{2}}, keys[] = {{{6}},{{7}}};
+    const Felt zero = {{0}}, value = {{179}};
+    CvmPedersenTable *table = cvm_pedersen_table_new();
+    Felt old, next, out;
+    REQUIRE(table && felt_parse(&old,json_object_get_string(at(root,"/old"))));
+    REQUIRE(felt_parse(&next,json_object_get_string(at(root,"/next"))));
+    SnosAccount *a = snos_account_open(proof,&old,&parent,&addr,keys,1,table);
+    SnosAccount *b = snos_account_open(proof,&old,&parent,&addr,keys,2,table);
+    SnosInput s = {.parent_hash=parent,.old_root=old};
+    SnosParent *p = snos_parent_create(&s,&b,1);
+    SnosChange row = {.address=addr,.key=keys[1],.after={{13}}};
+    REQUIRE(a && b && p);
+    clock_t t0 = clock();
+    for (unsigned i = 0; i < rounds; ++i) REQUIRE(snos_verify_alias(alias,&old,&parent,&value));
+    clock_t t1 = clock();
+    for (unsigned i = 0; i < rounds; ++i) {
+        SnosAccount *r = snos_account_open_reusing(a,proof,&old,&parent,&addr,keys,2,table);
+        REQUIRE(r && snos_storage(r,keys+1,&out) && !memcmp(&out,&zero,sizeof out));
+        snos_account_free(r);
+    }
+    clock_t t2 = clock();
+    for (unsigned i = 0; i < rounds; ++i) {
+        SnosAccount *r = snos_account_open_reusing(a,alias,&old,&parent,&other,&zero,1,table);
+        REQUIRE(r && snos_storage(r,&zero,&out) && !memcmp(&out,&value,sizeof out));
+        snos_account_free(r);
+    }
+    clock_t t3 = clock();
+    for (unsigned i = 0; i < rounds; ++i)
+        REQUIRE(snos_parent_root(p,&row,1,table,&out) && !memcmp(&out,&next,sizeof out));
+    clock_t t4 = clock();
+    double us = 1e6 / (CLOCKS_PER_SEC * (double)rounds);
+    printf("rounds=%u alias_us=%.3f reopen_us=%.3f neighbor_us=%.3f root_us=%.3f\n",
+           rounds,(t1-t0)*us,(t2-t1)*us,(t3-t2)*us,(t4-t3)*us);
+    snos_parent_free(p);
+    snos_account_free(a);
+    snos_account_free(b);
+    cvm_pedersen_table_free(table);
+    json_object_put(root);
+}
+
+/* Compare the compressed walk against roots from the one-bit walk at
+ * bb745fd. Delete the only old leaf, with and without inserting eight
+ * new keys whose splits straddle every limb boundary. */
+static void check_boundaries(void)
+{
+    struct json_object *root = json_tokener_parse(vectors[0]);
+    const Felt parent = {{3}}, addr = {{1}}, keys[] = {
+        {{6}}, {{7}}, {{1UL<<63}}, {{0,1}}, {{0,1UL<<63}}, {{0,0,1}},
+        {{0,0,1UL<<63}}, {{0,0,0,1}}, {{0,0,0,1UL<<58}}
+    };
+    enum { N = sizeof keys / sizeof keys[0] };
+    Felt old, expected, actual;
+    REQUIRE(felt_parse(&old,json_object_get_string(at(root,"/old"))));
+    SnosAccount *a = snos_account_open(at(root,"/proof"),&old,&parent,&addr,keys,N,NULL);
+    SnosInput s = {.old_root=old,.parent_hash=parent};
+    SnosParent *p = snos_parent_create(&s,&a,1);
+    REQUIRE(p);
+    SnosChange rows[N];
+    for (size_t i = 0; i < N; ++i)
+        rows[i] = (SnosChange){.address=addr,.key=keys[i],.before={{i ? 0 : 11}},
+                               .after={{i ? i+100 : 0}}};
+    REQUIRE(felt_parse(&expected,"0x620aa2e49f8dfb6489b331b89e7c0c21f8d74a717d0b9ce715d911969d0b20d"));
+    REQUIRE(snos_parent_root(p,rows,N,NULL,&actual) && !memcmp(&expected,&actual,sizeof actual));
+    REQUIRE(felt_parse(&expected,"0x17ed19b594ef188c9689f421157d19f0dd160172373862f469269ed75dadf6"));
+    REQUIRE(snos_parent_root(p,rows,1,NULL,&actual) && !memcmp(&expected,&actual,sizeof actual));
+    snos_parent_free(p);
+    snos_account_free(a);
+    json_object_put(root);
 }
 
 static void check_vector(const char *fixture)
@@ -231,6 +372,10 @@ static void reject_mutations(void)
 
 int main(int argc, char **argv)
 {
+    if (argc == 2 && !strcmp(argv[1], "--bench")) {
+        benchmark();
+        return 0;
+    }
     if (argc == 2 && !strcmp(argv[1], "--fixture")) {
         puts(vectors[0]);
         return 0;
@@ -241,6 +386,8 @@ int main(int argc, char **argv)
     }
     REQUIRE(argc == 1);
     check_alias();
+    check_reuse();
+    check_boundaries();
     puts("Alias counter and block hash paths authenticated under one parent root");
     for (size_t i = 0; i < sizeof vectors / sizeof vectors[0]; ++i)
         check_vector(vectors[i]);

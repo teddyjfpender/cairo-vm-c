@@ -49,6 +49,15 @@ SnosAccount *snos_account_open(const struct json_object *proof,
                                const Felt *old_root, const Felt *parent_hash,
                                const Felt *address, const Felt *keys, size_t count,
                                const CvmPedersenTable *table);
+/* Same checks with one optional immutable opening from this parent.
+ * Reuse the digest only for an exactly matching, previously verified
+ * node. Proof parsing, path traversal, key and leaf checks still run.
+ * The returned object never borrows any part of the previous account. */
+SnosAccount *snos_account_open_reusing(const SnosAccount *previous,
+                               const struct json_object *proof,
+                               const Felt *old_root, const Felt *parent_hash,
+                               const Felt *address, const Felt *keys, size_t count,
+                               const CvmPedersenTable *table);
 /* Same checks, one bounded HTTPS request pinned to input->parent_hash.
  * Initialize libcurl once before use. Returns NULL on success. */
 const char *snos_account_fetch(const SnosInput *input, const Felt *address,
@@ -64,9 +73,15 @@ typedef struct {
     SnosAccount **accounts;
     SnosChange *changes;
     size_t count, writes, deletions, requests, batches;
+    size_t embedded; /* Account proofs opened from the original block batch. */
 } SnosDelta;
 const char *snos_delta_fetch(const SnosInput *s, const CvmPedersenTable *table,
                              SnosDelta **out);
+/* Same checks, no networking. Requires all needed proofs in input->before
+ * and/or input->alias_proof. Returns a diagnostic and no partial state
+ * when other accounts, keys or deletion siblings must be fetched. */
+const char *snos_delta_embedded(const SnosInput *s, const CvmPedersenTable *table,
+                                SnosDelta **out);
 void snos_delta_free(SnosDelta *d);
 
 #ifdef __cplusplus

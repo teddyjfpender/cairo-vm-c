@@ -347,8 +347,9 @@ static int request(char *q, size_t size, uint32_t height, int aliases) {
     return 1;
 }
 
-static const char *post(const char *q, char **bytes, size_t *length) {
-    CURL *curl = curl_easy_init();
+static const char *post_batch(CURL **connection, const char *q, char **bytes, size_t *length) {
+    if (!*connection) *connection = curl_easy_init();
+    CURL *curl = *connection;
     struct curl_slist *headers = curl_slist_append(NULL, "Content-Type: application/json");
     Buffer b = {0};
     long status = 0;
@@ -375,8 +376,17 @@ static const char *post(const char *q, char **bytes, size_t *length) {
     err = NULL;
 finish:
     free(b.data);
-    if (curl) curl_easy_cleanup(curl);
+    /* Detach borrowed request, callback and header pointers. Keep the
+     * connection and DNS cache for any follow-up batch of sibling paths. */
+    if (curl) curl_easy_reset(curl);
     curl_slist_free_all(headers);
+    return err;
+}
+
+static const char *post(const char *q, char **bytes, size_t *length) {
+    CURL *curl = NULL;
+    const char *err = post_batch(&curl,q,bytes,length);
+    if (curl) curl_easy_cleanup(curl);
     return err;
 }
 
@@ -503,7 +513,7 @@ static const char *delta_rows(Json *diff, SnosDelta *d) {
     }
     if (!total) return "missing state changes";
     d->changes = calloc(total,sizeof *d->changes);
-    d->accounts = calloc(MAX_ACCOUNTS,sizeof *d->accounts);
+    d->accounts = calloc(ng+nn < MAX_ACCOUNTS ? ng+nn : MAX_ACCOUNTS,sizeof *d->accounts);
     if (!d->changes || !d->accounts) return "cannot allocate state delta";
     for (size_t i = 0; i < ng; ++i) {
         Json *entries = get(json_object_array_get_idx(groups,i),"storage_entries");
@@ -537,14 +547,17 @@ typedef struct {
 } Probe;
 
 static const char *query_batch(const SnosInput *s, SnosDelta *d, Probe *probes,
-                               size_t n, const CvmPedersenTable *table) {
-    char *q = malloc(2+n*(QUERY_BYTES+1));
+                               size_t n, const CvmPedersenTable *table, CURL **connection) {
+    size_t room = 2;
+    for (size_t i = 0; i < n; ++i)
+        room += 1025 + probes[i].n*(FELT_HEX_SIZE+3);
+    char *q = malloc(room);
     if (!q) return "cannot allocate proof batch";
     size_t used = 0;
     for (size_t i = 0; i < n; ++i) {
         q[used++] = i ? ',' : '[';
         Probe *p = probes+i;
-        const char *err = account_query(q+used,QUERY_BYTES,i+1,s,&p->address,p->keys,p->n);
+        const char *err = account_query(q+used,room-used-1,i+1,s,&p->address,p->keys,p->n);
         if (err) { free(q); return err; }
         used += strlen(q+used);
     }
@@ -552,7 +565,7 @@ static const char *query_batch(const SnosInput *s, SnosDelta *d, Probe *probes,
     q[used] = 0;
     char *bytes = NULL;
     size_t length = 0;
-    const char *err = post(q,&bytes,&length);
+    const char *err = post_batch(connection,q,&bytes,&length);
     free(q);
     if (err) return err;
     ++d->batches;
@@ -562,18 +575,24 @@ static const char *query_batch(const SnosInput *s, SnosDelta *d, Probe *probes,
     err = "missing or malformed proof batch";
     if (!json_object_is_type(batch,json_type_array) || json_object_array_length(batch) != n)
         goto done;
-    unsigned seen = 0;
+    Json *results[SNOS_ACCOUNT_BATCH] = {0};
     for (size_t i = 0; i < n; ++i) {
         Json *r = json_object_array_get_idx(batch,i), *id = get(r,"id"), *error;
         if (!json_object_is_type(id,json_type_int) ||
             strcmp(str(get(r,"jsonrpc")),"2.0") ||
             json_object_object_get_ex(r,"error",&error)) goto done;
         int64_t index = json_object_get_int64(id);
-        if (index < 1 || (size_t)index > n || (seen & (1u<<index))) goto done;
-        seen |= 1u<<index;
-        const Probe *p = probes+(index-1);
-        SnosAccount *a = snos_account_open(get(r,"result"),&s->old_root,&s->parent_hash,
-                                           &p->address,p->keys,p->n,table);
+        if (index < 1 || (size_t)index > n || results[index-1] ||
+            !(results[index-1] = get(r,"result"))) goto done;
+    }
+    /* Neighbouring addresses often share the same contract path prefix.
+     * On a deletion repair the old opening also covers most storage nodes. */
+    for (size_t i = 0; i < n; ++i) {
+        const Probe *p = probes+i;
+        const SnosAccount *previous = d->accounts[p->slot];
+        if (!previous && p->slot) previous = d->accounts[p->slot-1];
+        SnosAccount *a = snos_account_open_reusing(previous,results[i],&s->old_root,
+                                      &s->parent_hash,&p->address,p->keys,p->n,table);
         if (!a) { err = "account proof failed"; goto done; }
         snos_account_free(d->accounts[p->slot]);
         d->accounts[p->slot] = a;
@@ -585,7 +604,7 @@ done:
 }
 
 static const char *fetch_round(const SnosInput *s, SnosDelta *d, Probe *probes,
-                               const CvmPedersenTable *table, int repair) {
+                               const CvmPedersenTable *table, int repair, CURL **connection) {
     size_t pending = 0, account = 0;
     for (size_t i = 0; i < d->writes; ++account) {
         if (account == MAX_ACCOUNTS) return "account cap";
@@ -612,23 +631,44 @@ static const char *fetch_round(const SnosInput *s, SnosDelta *d, Probe *probes,
         } else {
             ++d->count;
             if (!p->n) p->keys[p->n++] = zero;
+            /* The original batch already contains an opening for 1[n-10],
+             * and optionally 2[0]. Authenticate the exact requested path
+             * here. A failed embedded proof must not trigger a refetch. */
+            Json *proof = NULL;
+            if (p->n == 1 && s->height >= 10 && equal(&p->address,&(Felt){{1}}) &&
+                equal(p->keys,&(Felt){{s->height-10}})) proof = s->before;
+            if (p->n == 1 && equal(&p->address,&(Felt){{2}}) && equal(p->keys,&zero))
+                proof = s->alias_proof;
+            if (proof) {
+                d->accounts[account] = snos_account_open_reusing(
+                    account ? d->accounts[account-1] : NULL, proof, &s->old_root,
+                    &s->parent_hash, &p->address, p->keys, 1, table);
+                if (!d->accounts[account]) return "invalid embedded account proof";
+                ++d->embedded;
+                continue;
+            }
         }
+        if (!connection) return "additional parent proof required";
         if (++pending == SNOS_ACCOUNT_BATCH) {
-            const char *err = query_batch(s,d,probes,pending,table);
+            const char *err = query_batch(s,d,probes,pending,table,connection);
             if (err) return err;
             pending = 0;
         }
     }
-    return pending ? query_batch(s,d,probes,pending,table) : NULL;
+    return pending ? query_batch(s,d,probes,pending,table,connection) : NULL;
 }
 
-static const char *open_delta(const SnosInput *s, SnosDelta *d, const CvmPedersenTable *table) {
+static const char *open_delta(const SnosInput *s, SnosDelta *d, const CvmPedersenTable *table,
+                              int online) {
     const char *err = delta_rows(s->state_diff,d);
     if (err) return err;
-    Probe *probes = malloc(SNOS_ACCOUNT_BATCH*sizeof *probes);
+    size_t cap = d->writes < SNOS_ACCOUNT_BATCH ? d->writes : SNOS_ACCOUNT_BATCH;
+    Probe *probes = malloc(cap*sizeof *probes);
     if (!probes) return "cannot allocate proof requests";
-    err = fetch_round(s,d,probes,table,0);
-    if (!err) err = fetch_round(s,d,probes,table,1);
+    CURL *connection = NULL;
+    err = fetch_round(s,d,probes,table,0,online ? &connection : NULL);
+    if (!err) err = fetch_round(s,d,probes,table,1,online ? &connection : NULL);
+    if (connection) curl_easy_cleanup(connection);
     free(probes);
     if (err) return err;
     d->parent = snos_parent_create(s,d->accounts,d->count);
@@ -646,16 +686,25 @@ static const char *open_delta(const SnosInput *s, SnosDelta *d, const CvmPederse
     return equal(&root,&s->new_root) ? NULL : "derived child root differs from header";
 }
 
-const char *snos_delta_fetch(const SnosInput *s, const CvmPedersenTable *table, SnosDelta **out) {
+static const char *delta(const SnosInput *s, const CvmPedersenTable *table, SnosDelta **out,
+                         int online) {
     if (!out) return "missing delta output";
     *out = NULL;
     if (!s || !s->batch || !s->state_diff) return "missing parsed block";
     SnosDelta *d = calloc(1,sizeof *d);
     if (!d) return "cannot allocate delta";
-    const char *err = open_delta(s,d,table);
+    const char *err = open_delta(s,d,table,online);
     if (err) snos_delta_free(d);
     else *out = d;
     return err;
+}
+
+const char *snos_delta_fetch(const SnosInput *s, const CvmPedersenTable *table, SnosDelta **out) {
+    return delta(s,table,out,1);
+}
+
+const char *snos_delta_embedded(const SnosInput *s, const CvmPedersenTable *table, SnosDelta **out) {
+    return delta(s,table,out,0);
 }
 #endif
 
@@ -723,7 +772,7 @@ int main(int argc, char **argv) {
     const int execute = 0;
 #endif
 #ifdef SNOS_PATRICIA
-    state = argc > 1 && !strcmp(argv[1],"state");
+    state = argc > 1 && (!strcmp(argv[1],"state") || !strcmp(argv[1],"check-state"));
     empty = argc > 1 && (!strcmp(argv[1], "empty") || !strcmp(argv[1], "check-empty"));
 #endif
     if ((argc != 4 && argc != 5) ||
@@ -740,13 +789,15 @@ int main(int argc, char **argv) {
 #endif
 #ifdef SNOS_PATRICIA
                         "       snos-fetch state HEIGHT OUT.json 0xBLOCK_HASH\n"
+                        "       snos-fetch check-state HEIGHT IN.json 0xBLOCK_HASH\n"
                         "       snos-fetch empty HEIGHT OUT.json [0xBLOCK_HASH]\n"
                         "       snos-fetch check-empty HEIGHT IN.json [0xBLOCK_HASH]\n"
 #endif
         );
         return 2;
     }
-    int live = state || !strcmp(argv[1], "execute") || !strcmp(argv[1], "mainnet") || !strcmp(argv[1], "empty");
+    int live = !strcmp(argv[1],"state") || !strcmp(argv[1], "execute") ||
+               !strcmp(argv[1], "mainnet") || !strcmp(argv[1], "empty");
     if (live && curl_global_init(CURL_GLOBAL_DEFAULT)) return 1;
     char *body = NULL;
     size_t len = 0;
@@ -758,12 +809,13 @@ int main(int argc, char **argv) {
 #ifdef SNOS_PATRICIA
     if (!err && empty) err = snos_input_empty(&s);
     if (!err && state) {
-        CvmPedersenTable *table = cvm_pedersen_table_new();
+        CvmPedersenTable *table = live && s.count ? cvm_pedersen_table_new() : NULL;
         SnosDelta *delta = NULL;
-        err = snos_delta_fetch(&s,table,&delta);
+        err = live ? snos_delta_fetch(&s,table,&delta) : snos_delta_embedded(&s,table,&delta);
         if (!err) fprintf(stderr,"Authenticated delta: %zu accounts, %zu writes, "
-                "%zu deletions, %zu proof requests in %zu batches\n",delta->count,delta->writes,
-                delta->deletions,delta->requests,delta->batches);
+                "%zu deletions, %zu proof requests in %zu batches, %zu embedded\n",
+                delta->count,delta->writes,delta->deletions,delta->requests,
+                delta->batches,delta->embedded);
         snos_delta_free(delta);
         cvm_pedersen_table_free(table);
     }
