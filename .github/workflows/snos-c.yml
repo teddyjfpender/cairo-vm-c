@@ -134,7 +134,7 @@ jobs:
         if: always() && (contains(github.event.head_commit.message, '[snos-bench]') || inputs.benchmark)
         uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10
         with:
-          ref: bb745fdb94056d404b0285566fbe3992e36968ac
+          ref: d92b3a66f76f117189564e8d3cca59ea4b729c00
           path: .prior
           persist-credentials: false
       - name: Compare secure Rust replay and C replay

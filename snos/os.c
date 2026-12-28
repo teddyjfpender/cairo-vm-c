@@ -324,20 +324,33 @@ static CvmError add(Output *o, const char *fmt, ...) {
 }
 
 /* Convert the canonical 252-bit program words without narrowing via JSON. */
-static void decimal(char out[80], Felt f) {
-    char digits[80];
+static size_t decimal(unsigned char out[80], Felt f) {
+    /* Most instructions fit in a word. For larger values use base 10^19
+     * so each long division yields nineteen digits, including zeroes. */
+    const unsigned long base = 10000000000000000000UL;
+    unsigned char digits[80];
     size_t n = 0;
-    do {
+    int top = 3;
+    while (top && !f.limb[top]) --top;
+    while (top) {
         unsigned long rem = 0;
-        for (int i = 3; i >= 0; --i) {
+        for (int i = top; i >= 0; --i) {
             __uint128_t v = ((__uint128_t)rem<<64) | f.limb[i];
-            f.limb[i] = (unsigned long)(v/10);
-            rem = (unsigned long)(v%10);
+            f.limb[i] = (unsigned long)(v/base);
+            rem = (unsigned long)(v%base);
         }
-        digits[n++] = (char)('0'+rem);
-    } while (f.limb[0] || !FITS_WORD(f));
-    while (n) *out++ = digits[--n];
-    *out = 0;
+        for (int i = 0; i < 19; ++i) {
+            digits[n++] = (unsigned char)('0'+rem%10);
+            rem /= 10;
+        }
+        while (top && !f.limb[top]) --top;
+    }
+    do {
+        digits[n++] = (unsigned char)('0'+f.limb[0]%10);
+        f.limb[0] /= 10;
+    } while (f.limb[0]);
+    for (size_t i = 0; i < n; ++i) out[i] = digits[n-1-i];
+    return n;
 }
 
 static CvmError segment(Output *o, const SnosRun *r, size_t i) {
@@ -350,9 +363,9 @@ static CvmError metadata(Output *o, const SnosRun *r) {
     o->name = "metadata.json";
     TRY(add(o,"{\"program\":{\"data\":["));
     for (size_t i = 0; i < r->program->count; ++i) {
-        char word[80];
-        decimal(word,r->program->image[i].as.f);
-        TRY(add(o,"%s%s",i ? "," : "",word));
+        if (sizeof o->buf-o->used < 81) TRY(flush(o));
+        if (i) o->buf[o->used++] = ',';
+        o->used += decimal(o->buf+o->used,r->program->image[i].as.f);
     }
     TRY(add(o,"],\"builtins\":["));
     for (unsigned i = 0; i < BUILTINS; ++i)
@@ -381,30 +394,39 @@ static CvmError metadata(Output *o, const SnosRun *r) {
     return finish(o);
 }
 
-/* Reuse the metadata buffer, without building a complete memory.bin.
- * The program image has no writable suffix in this profile. */
+/* Encode into the next free compression slab when available. The sink
+ * still owns framing, byte limits, CRCs and finalization. */
 static CvmError memory(Output *o, Cvm *vm, size_t *released) {
     if (vm->temp_count || vm->program->count != vm->segments[0].used)
         return CVM_ADDRESS;
+    unsigned char *buf = o->buf;
+    size_t used = 0, capacity = sizeof o->buf;
+    SnosPack *pack = o->sink == snos_pack_bytes ? o->ctx : NULL;
+    if (pack) TRY(snos_pack_window(pack,&buf,&capacity));
     for (size_t seg = 0; seg < vm->count; ++seg) {
         const Segment *s = vm->segments+seg;
         const CvmValue *data = seg ? s->data : vm->program->image;
         CvmWord base = (1UL<<63) | (seg<<47);
-        for (size_t i = 0; i < s->used; ++i) {
-            /* The output buffer and all worker slots own copies. Cell
-             * encoding reads pointer values, never the referenced cells. */
-            if (released && seg && !(i & 65535))
-                *released = cvm_discard_before(vm,seg,i,*released);
-            if (data[i].kind == CVM_EMPTY) continue;
-            if (sizeof o->buf - o->used < 40) {
-                TRY(o->sink(o->ctx,o->name,o->buf,o->used));
-                o->used = 0;
+        for (size_t i = 0; i < s->used;) {
+            size_t end = s->used-i > 65536 ? i+65536 : s->used;
+            for (; i < end; ++i) {
+                if (data[i].kind == CVM_EMPTY) continue;
+                if (capacity-used < 40) {
+                    TRY(o->sink(o->ctx,o->name,buf,used));
+                    used = 0;
+                    if (pack) TRY(snos_pack_window(pack,&buf,&capacity));
+                }
+                TRY(snos_put_cell(buf+used,base | i,data+i,vm->count));
+                used += 40;
             }
-            TRY(snos_put_cell(o->buf+o->used,base | i,data+i,vm->count));
-            o->used += 40;
+            /* No worker reads the VM. Discard only completely encoded
+             * pages, including those at the tail of the last segment. */
+            if (released && seg)
+                *released = cvm_discard_before(vm,seg,i,*released);
         }
     }
-    return finish(o);
+    if (used) TRY(o->sink(o->ctx,o->name,buf,used));
+    return o->sink(o->ctx,o->name,NULL,0);
 }
 
 static CvmError members(const SnosRun *r, SnosSink sink, void *ctx, size_t *released) {

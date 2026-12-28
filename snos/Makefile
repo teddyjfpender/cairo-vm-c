@@ -15,7 +15,7 @@ vm: FORCE
 $(OUT)/snos-fetch: fresh.c fresh.h patricia.c patricia.h vm
 	$(CC) -pthread -std=c11 -Wall -Wextra -Werror $(CFLAGS) -DSNOS_FETCH_MAIN -DSNOS_PATRICIA -I../include $$(pkg-config --cflags json-c libcurl) fresh.c patricia.c ../build/libcvm.a $$(pkg-config --libs json-c libcurl) -o "$@"
 
-$(OUT)/snos-c: snos.c headers.c pack.c pack.h cell.h vm
+$(OUT)/snos-c: snos.c headers.c pack.c pack.h cell.h verify.h vm
 	$(CC) -pthread -std=c11 -Wall -Wextra -Werror $(CFLAGS) -I$(VM)/include $$(pkg-config --cflags $(PKGS)) $< headers.c pack.c $(VM)/build/libcvm.a $$(pkg-config --libs $(PKGS)) -o "$@"
 
 NATIVE := os dispatch pack casm load_class registry access fresh patricia host host_json empty block
@@ -35,7 +35,7 @@ check: all $(OUT)/test-os
 # Prune a private copy of the installed adapter lock to the VM dependency.
 # Reject any new package before compiling the test-only reference.
 .PHONY: benchmark oracle
-$(OUT)/reference: snos.c headers.c pack.c pack.h cell.h vm
+$(OUT)/reference: snos.c headers.c pack.c pack.h cell.h verify.h vm
 	$(CC) -pthread -std=c11 -Wall -Wextra -Werror -DSNOS_REFERENCE_CODEC $(CFLAGS) -I../include $$(pkg-config --cflags $(PKGS)) $< headers.c pack.c ../build/libcvm.a $$(pkg-config --libs $(PKGS)) -o "$@"
 
 oracle: vm
@@ -138,6 +138,8 @@ check-sdk: sdk
 check-transport: vm
 	$(CC) -std=c11 $(CFLAGS) -Wall -Wextra -Werror -I../include test_frozen.c ../build/libcvm.a -o "$(OUT)/test-frozen"
 	"$(OUT)/test-frozen"
+	$(CC) -pthread -std=c11 $(CFLAGS) -Wall -Wextra -Werror -I../include test_verify.c ../build/libcvm.a -o "$(OUT)/test-verify"
+	"$(OUT)/test-verify"
 	$(CC) -std=c11 $(CFLAGS) -Wall -Wextra -Werror -I../include $$(pkg-config --cflags libisal minizip) test_pack.c pack.c -pthread $$(pkg-config --libs libisal minizip) -o "$(OUT)/test-pack"
 	"$(OUT)/test-pack"
 

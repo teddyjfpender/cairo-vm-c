@@ -16,7 +16,7 @@
 #include <unistd.h>
 
 typedef unsigned char Byte;
-enum { NFILES = 5, MAX_WORKERS = 6, CHUNK = 512*1024, LIMIT = 256*1024*1024 };
+enum { NFILES = 5, MAX_WORKERS = 6, CHUNK = SNOS_PACK_CHUNK, LIMIT = 256*1024*1024 };
 static const char *const names[NFILES] = {
     "version.json","metadata.json","additional_data.json",
     "execution_resources.json","memory.bin"
@@ -33,7 +33,7 @@ typedef struct {
     int pending, stop, last;
     size_t in, out;
     struct isal_zstream stream;
-    _Alignas(64) Byte scratch[ISAL_DEF_LVL1_DEFAULT];
+    _Alignas(64) Byte scratch[ISAL_DEF_LVL1_MEDIUM];
     _Alignas(64) Byte input[CHUNK], output[CHUNK+4096];
 } Worker;
 
@@ -43,6 +43,7 @@ struct SnosPack {
     unsigned index, count;
     Entry entries[NFILES];
     Worker *workers;
+    Byte *borrowed;
 };
 
 static void put16(Byte *p, unsigned x) { p[0] = x; p[1] = x>>8; }
@@ -166,12 +167,35 @@ static void submit(SnosPack *p, int last) {
     p->used = 0;
 }
 
+/* Keep one full slab until more data arrives so an exact multiple of
+ * CHUNK still terminates with BFINAL. Never reuse a worker until drained. */
+static Byte *window(SnosPack *p) {
+    if (p->used == CHUNK) submit(p,0);
+    if (p->sent-p->drained == p->count && !drain(p)) return NULL;
+    return p->workers[p->sent % p->count].input+p->used;
+}
+
+CvmError snos_pack_window(SnosPack *p, Byte **out, size_t *capacity) {
+    if (!p || p->failed) return CVM_OPERAND;
+    p->failed = 1;
+    if (p->index != NFILES-1 || !out || !capacity || p->borrowed ||
+        (p->used && p->used != CHUNK)) return CVM_OPERAND;
+    if (!p->store) {
+        p->borrowed = window(p);
+        if (!p->borrowed) return CVM_LIMIT;
+        *out = p->borrowed;
+        *capacity = CHUNK;
+    }
+    p->failed = 0;
+    return CVM_OK;
+}
+
 static int feed(SnosPack *p, const Byte *data, size_t n) {
     while (n) {
-        if (p->used == CHUNK) submit(p,0);
-        if (p->sent-p->drained == p->count && !drain(p)) return 0;
+        Byte *dst = window(p);
+        if (!dst) return 0;
         size_t take = n < CHUNK-p->used ? n : CHUNK-p->used;
-        memcpy(p->workers[p->sent % p->count].input+p->used,data,take);
+        if (dst != data) memcpy(dst,data,take);
         data += take;
         p->used += take;
         n -= take;
@@ -198,9 +222,10 @@ SnosPack *snos_pack_start(int fd, int store, unsigned workers) {
     }
     p->workers = aligned_alloc(_Alignof(Worker),workers*sizeof(Worker));
     if (!p->workers) { free(p); return NULL; }
-    memset(p->workers,0,workers*sizeof(Worker));
     for (; p->count < workers; ++p->count) {
         Worker *w = p->workers+p->count;
+        /* ISA-L initializes its own state. Leave unused output pages cold. */
+        w->pending = w->stop = 0;
         if (pthread_mutex_init(&w->lock,NULL)) break;
         if (pthread_cond_init(&w->event,NULL)) {
             pthread_mutex_destroy(&w->lock);
@@ -222,6 +247,11 @@ CvmError snos_pack_bytes(void *ctx, const char *name, const Byte *data, size_t n
     p->failed = 1;
     if (p->index >= NFILES || !name || strcmp(name,names[p->index]) || (!data && n))
         return CVM_OPERAND;
+    if (p->borrowed) {
+        if (!n || data != p->borrowed) return CVM_OPERAND;
+        if (n > CHUNK) return CVM_LIMIT;
+        p->borrowed = NULL;
+    }
     if (!p->opened && !begin(p)) return CVM_LIMIT;
     Entry *e = p->entries+p->index;
     size_t limit = p->index == NFILES-1 ? 1UL<<30 : 32UL<<20;

@@ -15,7 +15,7 @@
     fprintf(stderr,"test_pack:%d: %s\n",__LINE__,#x); exit(1); \
 } } while (0)
 
-enum { BATCH = 512*1024, MAX_BYTES = 7*BATCH+19 };
+enum { BATCH = SNOS_PACK_CHUNK, MAX_BYTES = 7*BATCH+19 };
 static const char *const names[] = {
     "version.json", "metadata.json", "additional_data.json",
     "execution_resources.json", "memory.bin"
@@ -50,6 +50,54 @@ static int pack(const unsigned char *data, size_t size, int store, unsigned work
     CHECK(snos_pack_bytes(p,names[4],NULL,0) == CVM_OK);
     CHECK(snos_pack_end(p) == CVM_OK);
     return fd;
+}
+
+static int direct(const unsigned char *data, size_t size, int store) {
+    int fd = snos_pack_fd();
+    CHECK(fd >= 0);
+    SnosPack *p = snos_pack_start(fd,store,2);
+    CHECK(p);
+    metadata(p);
+    unsigned char fallback[16384];
+    while (size) {
+        unsigned char *out = fallback;
+        size_t capacity = sizeof fallback;
+        CHECK(!snos_pack_window(p,&out,&capacity));
+        CHECK(store ? out == fallback && capacity == sizeof fallback :
+                      out && capacity == BATCH && !(capacity%40));
+        size_t n = size < capacity ? size : capacity;
+        memcpy(out,data,n);
+        CHECK(!snos_pack_bytes(p,names[4],out,n));
+        size -= n;
+        data += n;
+    }
+    CHECK(!snos_pack_bytes(p,names[4],NULL,0) && !snos_pack_end(p));
+    return fd;
+}
+
+static void reject_window(const unsigned char *data) {
+    unsigned char *out = NULL;
+    size_t capacity = 0;
+    CHECK(snos_pack_window(NULL,&out,&capacity) == CVM_OPERAND);
+    enum { EARLY, NO_BUFFER, NO_SIZE, PARTIAL, TWICE, MISMATCH, ZERO, OVERRUN, CASES };
+    for (unsigned test = 0; test < CASES; ++test) {
+        int fd = snos_pack_fd();
+        SnosPack *p = snos_pack_start(fd,0,1);
+        CHECK(p);
+        if (test != EARLY) metadata(p);
+        if (test == PARTIAL) CHECK(!snos_pack_bytes(p,names[4],data,40));
+        if (test >= TWICE) CHECK(!snos_pack_window(p,&out,&capacity));
+        if (test == MISMATCH)
+            CHECK(snos_pack_bytes(p,names[4],data,1) == CVM_OPERAND);
+        else if (test == ZERO)
+            CHECK(snos_pack_bytes(p,names[4],NULL,0) == CVM_OPERAND);
+        else if (test == OVERRUN)
+            CHECK(snos_pack_bytes(p,names[4],out,capacity+1) == CVM_LIMIT);
+        else
+            CHECK(snos_pack_window(p,test == NO_BUFFER ? NULL : &out,
+                                   test == NO_SIZE ? NULL : &capacity) == CVM_OPERAND);
+        CHECK(snos_pack_end(p) != CVM_OK && !close(fd));
+    }
 }
 
 static unzFile open_zip(int fd) {
@@ -120,6 +168,10 @@ static void exercise(const unsigned char *data) {
         verify(parallel,data,n,0);
         verify(stored,data,n,1);
         identical(serial,parallel);
+        int slab = direct(data,n,0), fallback = direct(data,n,1);
+        identical(serial,slab);
+        identical(stored,fallback);
+        CHECK(!close(slab) && !close(fallback));
         CHECK(!close(serial) && !close(parallel) && !close(stored));
     }
 }
@@ -212,6 +264,7 @@ int main(void) {
         data[i] = (unsigned char)x;
     }
     reject(data);
+    reject_window(data);
     corrupt_crc(data);
     exercise(data);
     for (size_t i = 0; i < MAX_BYTES; ++i) data[i] = (unsigned char)(i/BATCH);

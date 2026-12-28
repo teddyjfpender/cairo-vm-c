@@ -6,6 +6,7 @@
 #include <fcntl.h>
 #include <errno.h>
 #include "os.h"
+#include "cell.h"
 #include <time.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -17,6 +18,31 @@ static unsigned long read64(const unsigned char *b) {
     for (int i = 7; i >= 0; --i) v = (v<<8) | b[i];
     return v;
 }
+/* Decode with an independent byte reader. Both pointer tags and all
+ * four felt limbs must survive an unaligned destination without overruns. */
+static void cell_encoding(void) {
+    unsigned char buf[42];
+    memset(buf,0xa5,sizeof buf);
+    unsigned char *row = buf+1;
+    unsigned long key = (1UL<<63) | (65535UL<<47) | 2345;
+    CvmValue x = {.kind=CVM_FELT, .as.f={{0x123456789abcdef0UL,1,~0UL,3}}};
+    ASSERT(!snos_put_cell(row,key,&x,65536) && read64(row) == key);
+    for (int k = 0; k < 4; ++k) ASSERT(read64(row+8+8*k) == x.as.f.limb[k]);
+    x.kind = CVM_PTR;
+    x.as.p = (CvmAddr){65535,(1UL<<47)-1};
+    ASSERT(!snos_put_cell(row,key,&x,65536) && read64(row) == key);
+    ASSERT(read64(row+8) == (1UL<<63)-1 && !read64(row+16) && !read64(row+24));
+    ASSERT(read64(row+32) == 1UL<<63);
+    ASSERT(snos_put_cell(row,key,&x,65535) == CVM_ADDRESS);
+    x.as.p.off++;
+    ASSERT(snos_put_cell(row,key,&x,65536) == CVM_ADDRESS);
+    x.as.p = (CvmAddr){-1,0};
+    ASSERT(snos_put_cell(row,key,&x,65536) == CVM_ADDRESS);
+    x.kind = CVM_EMPTY;
+    ASSERT(snos_put_cell(row,key,&x,65536) == CVM_OPERAND);
+    ASSERT(buf[0] == 0xa5 && buf[41] == 0xa5);
+}
+
 static CvmAddr addr(unsigned long k) {
     return (CvmAddr){(long)((k>>47)&65535),k&((1UL<<47)-1)};
 }
@@ -161,6 +187,7 @@ static void compare_members(int fd, const char *path) {
 }
 
 int main(int argc, char **argv) {
+    cell_encoding();
     int timing = argc == 4 && !strcmp(argv[3],"--timing");
     ASSERT(argc == 6 || timing);
     FILE *f = fopen(argv[1],"rb");

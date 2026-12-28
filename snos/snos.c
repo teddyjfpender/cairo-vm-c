@@ -27,6 +27,7 @@ extern char **environ;
 
 /* Only the private, single-use job uses the destructive decoder. */
 #include "../src/internal.h"
+#include "verify.h"
 _Static_assert(sizeof(unsigned long) == 8 && sizeof(Felt) == 32, "LP64");
 
 enum { WIDTH = 40, CHUNK = 4096, FRAME = 13, MAX_SEG = 65536, MAX_META = 32 << 20 };
@@ -238,7 +239,7 @@ typedef struct {
     Writer writer;
     EVP_MD_CTX *digest;
     int capture, sparse, check_chain, wide, pack, inspect;
-    size_t reserved;
+    size_t reserved, check_workers;
     const char *recording, *invalid;
     double header_ms, cpu_ms, validate_ms;
 } Job;
@@ -634,19 +635,25 @@ static const char *execute(Job *j) {
 }
 
 /* When replaying a complete PIE, assigned_run (including its fallback)
- * cannot install cells, even for extended opcodes. Only that worker reads
- * registers or touches builtin caches. Sparse reconstruction and capture
- * finish all writes before handing memory to this pair of readers. */
+ * cannot install cells, even for extended opcodes. Only that worker uses
+ * the original VM scratch. Sparse reconstruction and capture finish all
+ * writes before handing memory to the readers. */
 static const char *validate(Job *j) {
-    if (!j->sparse && !j->capture) {
-        const char *invalid = execute(j);
-        if (invalid) return invalid;
-    }
+    SnosChecks checks;
+    CvmAddr pedersen_end = {0};
+    check_begin(&checks,j->vm,j->sizes[3] >= 3*1024 ? j->check_workers : 1);
+    const char *invalid = (!j->sparse && !j->capture) ? execute(j) : NULL;
     double start = now();
+    CvmError pedersen_error = check_finish(&checks,&pedersen_end);
+    if (invalid) return invalid;
     CvmRegs r = cvm_regs(j->vm);
     for (int i = 0; i < 11; ++i) {
         CvmAddr end;
-        CvmError e = cvm_validate(j->vm, i+2, &end);
+        CvmError e;
+        if (i == 1 && checks.count) {
+            e = pedersen_error;
+            end = pedersen_end;
+        } else e = cvm_validate(j->vm, i+2, &end);
         if (e) return cvm_error(e);
         if (end.seg != i+2 || end.off != j->sizes[i+2]) return "builtin size";
         if (!pointer(j,r.ap-11+i,end.seg,end.off)) return "frame pointer";
@@ -893,6 +900,11 @@ int main(int argc, char **argv) {
     const char *threads = getenv("SNOS_IO_THREADS");
     CHECK(!threads || !strcmp(threads,"2") || !strcmp(threads,"3"), "SNOS_IO_THREADS must be 2 or 3");
     j->wide = threads ? *threads == '3' : sysconf(_SC_NPROCESSORS_ONLN) >= 3;
+    const char *checks = getenv("SNOS_CHECK_THREADS");
+    CHECK(!checks || (checks[0] >= '1' && checks[0] <= '0'+SNOS_CHECK_LIMIT && !checks[1]),
+          "SNOS_CHECK_THREADS must be 1 to 4");
+    long cores = sysconf(_SC_NPROCESSORS_ONLN);
+    j->check_workers = checks ? checks[0]-'0' : !j->wide ? 1 : cores >= 8 ? 3 : cores >= 4 ? 2 : 1;
     const char *level = getenv("SNOS_DEFLATE");
     if (level && !strcmp(level,"parallel")) j->pack = 1;
     else if (!level && direct) j->pack = 2;
