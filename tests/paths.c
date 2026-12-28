@@ -2,6 +2,7 @@
  * No dependence on Lean or on dynamic program generation at test time. */
 #include <assert.h>
 #include <stdio.h>
+#include <string.h>
 #include "internal.h"
 #include "specialize.h"
 
@@ -146,6 +147,48 @@ static void stale_inverse(void)
     cvm_program_free(p);
 }
 
+/* [ap] = [ap-1] + [ap-2] for all inputs below 2^192 with limbs at their borders: the sum is that
+ * of the field, a cell with another limb is refused, and a missing one is only written if
+ * the run may write. */
+static void short_sums(void)
+{
+    static const Felt code = {{0x40307ffe7fff8000UL,0,0,0}};
+    static const size_t caps[] = {1,3};
+    static const CvmWord limbs[] = {0,1,ULONG_MAX};
+    CvmRegs start = {{0,0},2,2};
+    CvmValue x[3];
+    CvmProgram *p;
+    Cvm *v;
+    CvmAddr at;
+    int i, j, k, way;
+    p = cvm_program(&code,1);
+    assert(p && p->plan[0].kind == CVM_EQUATION);
+    v = cvm_new(p,caps,2,0);
+    assert(v);
+    at.seg = 1;
+    memset(x,0,sizeof x);
+    for (i = 0; i < 3; ++i) x[i].kind = CVM_FELT;
+    for (i = 0; i < 729; ++i) {
+        for (j = 0, k = i; j < 6; ++j, k /= 3) x[j/3].as.f.limb[j%3] = limbs[k%3];
+        felt_add(&x[2].as.f,&x[0].as.f,&x[1].as.f);
+        for (way = 0; way < 7; ++way) {     /* 0 to 3: another limb, 4: right, 5 and 6: missing */
+            cvm_reset(v);
+            cvm_assigned_only(v,0);
+            if (way < 4) x[2].as.f.limb[way] ^= 1;
+            for (at.off = 0; at.off < (way < 5 ? 3U : 2U); ++at.off) assert(!cvm_write(v,at,x[at.off]));
+            if (way < 4) x[2].as.f.limb[way] ^= 1;
+            cvm_assigned_only(v,way == 6);
+            cvm_start(v,start);
+            assert(cvm_equation_with(v,&p->plan[0].insn,NULL) == (way == 4 || way == 5));
+            assert(cvm_regs(v).pc.off == (way == 4 || way == 5) && cvm_size(v,1) == (way == 6 ? 2 : 3));
+            if (way == 5) assert(cvm_equal(v->segments[1].data+2,x+2));
+            if (way == 6) assert(!v->segments[1].data[2].kind);
+        }
+    }
+    cvm_free(v);
+    cvm_program_free(p);
+}
+
 int main(void)
 {
     static const CvmWord insns[] = {
@@ -165,6 +208,7 @@ int main(void)
     CvmProgram *p;
     Cvm *a, *b;
     stale_inverse();
+    short_sums();
     for (i = 0; i < sizeof insns/sizeof *insns; ++i) {
         w = (insns[i] >> 50) & 1 ? 2 : 1;
         for (k = 0; k < 4; ++k) {
