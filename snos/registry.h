@@ -63,5 +63,29 @@ const char *snos_chain_block(SnosChain *chain, const SnosInput *input,
                              const SnosWorkspace *space, BfSession *session,
                              size_t workers, const SnosProvider *provider,
                              SnosRun **out, SnosReport *report);
+/* Two-phase option for a consumer that may fail or apply backpressure.
+ * stage performs the same checks as prepare but retains both snapshots.
+ * Until commit/discard/free, keep the input and both arenas alive and
+ * unchanged. The const view and its snapshots are borrowed from chain.
+ * There is at most one pending block. No reentrant calls from providers. */
+typedef struct {
+    SnosInput input;
+    SnosPrepared job;
+    const SnosParent *before, *after;
+} SnosPending;
+const char *snos_chain_stage(SnosChain *chain, const SnosInput *input,
+                             const SnosWorkspace *space, BfSession *session,
+                             size_t workers, SnosReport *report);
+const SnosPending *snos_chain_pending(const SnosChain *chain);
+/* Optional. Retry the OS without re-decoding, re-executing Blockifier
+ * or rehashing state. Each successful call returns a new owned run.
+ * Once attempted, commit requires the latest attempt to have succeeded. */
+const char *snos_chain_run(SnosChain *chain, const SnosProvider *provider,
+                           SnosRun **out, SnosReport *report);
+/* Acknowledge the exact pending block only after successful consumption.
+ * A failed commit leaves it intact. discard releases the child and allows
+ * a replacement input at the same height. Neither function frees arenas. */
+CvmError snos_chain_commit(SnosChain *chain, const Felt *block_hash);
+void snos_chain_discard(SnosChain *chain);
 void snos_chain_free(SnosChain *chain);
 #endif

@@ -63,9 +63,15 @@ const char *snos_block(const SnosInput *s, const SnosWorkspace *w,
     SnosPrepared job;
     const char *err = snos_prepare(s,w,state,&job,report);
     if (err) return err;
+    return snos_run_prepared(s,&job,provider,out,report);
+}
+
+const char *snos_run_prepared(const SnosInput *s, const SnosPrepared *job,
+                              const SnosProvider *provider, SnosRun **out, SnosReport *report)
+{
     SnosPlan p = {0};
     SnosHints h = {0};
-    err = provider->prepare(provider->context,s,&job.decoded,&job.capture,&p,&h);
+    const char *err = provider->prepare(provider->context,s,&job->decoded,&job->capture,&p,&h);
     if (err) return err;
     if (!h.seed && !h.step) return "missing OS hints";
     p.expected[0] = s->old_root;

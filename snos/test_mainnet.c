@@ -267,7 +267,22 @@ static void consecutive(SnosInput *s, SnosRegistry *r, BfSession *session,
             SnosRun *run = NULL;
             SnosProvider stop = {NULL,stop_before_os,unreachable};
             CHECK(snos_chain_block(chain,&current,w,session,workers,&stop,&run,&stats) == stopped);
-            CHECK(!run);
+            CHECK(!run && !snos_chain_pending(chain));
+            CHECK(!snos_chain_stage(chain,&current,w,session,workers,&stats));
+            const SnosPending *pending = snos_chain_pending(chain);
+            CHECK(pending && snos_parent_matches(pending->before,&current));
+            CHECK(snos_chain_stage(chain,&current,w,session,workers,&stats));
+            CHECK(snos_chain_prepare(chain,&current,w,session,workers,&job,&stats));
+            CHECK(snos_chain_block(chain,&current,w,session,workers,&stop,&run,&stats));
+            CHECK(snos_chain_pending(chain) == pending);
+            CHECK(snos_chain_commit(chain,&current.parent_hash) == CVM_OPERAND);
+            CHECK(snos_chain_run(chain,&stop,&run,&stats) == stopped && !run);
+            CHECK(snos_chain_run(chain,&stop,&run,&stats) == stopped && !run);
+            CHECK(stats.capture_bytes == pending->job.capture.bytes);
+            CHECK(snos_chain_commit(chain,&current.block_hash) == CVM_OPERAND);
+            snos_chain_discard(chain);
+            CHECK(!snos_chain_pending(chain));
+            CHECK(snos_chain_run(chain,&stop,&run,&stats) && !run);
             SnosInput bad = current;
             bad.new_root.limb[0] ^= 1;
             CHECK(snos_chain_prepare(chain,&bad,w,session,workers,&job,&stats));
@@ -277,7 +292,15 @@ static void consecutive(SnosInput *s, SnosRegistry *r, BfSession *session,
             CHECK(snos_chain_prepare(chain,&bad,w,session,workers,&job,&stats));
         }
         double begin = ms();
-        const char *why = snos_chain_prepare(chain,&current,w,session,workers,&job,&stats);
+        const char *why = witness ? snos_chain_stage(chain,&current,w,session,workers,&stats) :
+                                    snos_chain_prepare(chain,&current,w,session,workers,&job,&stats);
+        if (witness && !why) {
+            const SnosPending *pending = snos_chain_pending(chain);
+            CHECK(pending && equal(pending->input.block_hash,current.block_hash));
+            job = pending->job;
+            CHECK(!snos_chain_commit(chain,&current.block_hash));
+            CHECK(!snos_chain_pending(chain) && snos_chain_commit(chain,&current.block_hash));
+        }
         double elapsed = ms()-begin;
         if (why) fprintf(stderr,"block=%u %s tx=%zu host=%d engine=%d\n",current.height,
                          why,stats.tx_index,stats.host,stats.error.execution);

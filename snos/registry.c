@@ -16,7 +16,10 @@ struct SnosChain {
     SnosRegistry *registry;
     SnosParent *current;
     uint32_t height;
-    int keep_witness;
+    int keep_witness, os_failed;
+    SnosParent *next;
+    SnosPending pending;
+    SnosReport report;
 };
 
 /* Images can outlive their original parent, registry and class proof.
@@ -240,7 +243,7 @@ CvmError snos_registry_state(SnosRegistry *r, BfSession *session,
 SnosChain *snos_chain_new(SnosRegistry *r, const SnosInput *first) {
     if (!r || !snos_parent_matches(r->parent,first) || first->height < 10) return NULL;
     SnosChain *c = malloc(sizeof *c);
-    if (c) *c = (SnosChain){r,NULL,first->height-1,0};
+    if (c) *c = (SnosChain){.registry=r,.height=first->height-1};
     return c;
 }
 
@@ -250,19 +253,38 @@ void snos_chain_set_witness(SnosChain *c, int enabled) {
 
 void snos_chain_free(SnosChain *c) {
     if (!c) return;
+    snos_chain_discard(c);
     snos_parent_free(c->current);
     free(c);
 }
 
-/* A successful transition stages a private child in next. Even at that
- * point the OS or its host may fail. Retire the parent only on success. */
-static const char *step(SnosChain *c, const SnosInput *input, const SnosWorkspace *space,
-                        BfSession *session, size_t workers, const SnosProvider *provider,
-                        SnosPrepared *job, SnosRun **run, SnosReport *report) {
+const SnosPending *snos_chain_pending(const SnosChain *c) {
+    return c && c->next ? &c->pending : NULL;
+}
+
+void snos_chain_discard(SnosChain *c) {
+    if (!c) return;
+    snos_parent_free(c->next);
+    c->next = NULL;
+    c->pending = (SnosPending){0};
+    c->os_failed = 0;
+}
+
+CvmError snos_chain_commit(SnosChain *c, const Felt *hash) {
+    if (!c || !c->next || !hash || c->os_failed || cmp(hash,&c->pending.input.block_hash))
+        return CVM_OPERAND;
+    snos_parent_free(c->current);
+    c->current = c->next;
+    c->height = c->pending.input.height;
+    c->next = NULL;
+    c->pending = (SnosPending){0};
+    return CVM_OK;
+}
+
+const char *snos_chain_stage(SnosChain *c, const SnosInput *input, const SnosWorkspace *space,
+                             BfSession *session, size_t workers, SnosReport *report) {
     if (report) *report = (SnosReport){0};
-    if (job) *job = (SnosPrepared){0};
-    if (run) *run = NULL;
-    if (!job && (!run || !provider)) return "missing output or provider";
+    if (c && c->next) return "commit or discard the pending block first";
     if (!c || !input || !input->count || c->height == UINT32_MAX ||
         c->height+1 != input->height) return "expected consecutive nonempty block";
     SnosState state;
@@ -273,35 +295,71 @@ static const char *step(SnosChain *c, const SnosInput *input, const SnosWorkspac
     RegistryView view = {c->registry,workers,parent,&next};
     state.context = &view;
     state.keep_witness = c->keep_witness;
-    const char *err = job ? snos_prepare(input,space,&state,job,report) :
-                            snos_block(input,space,&state,provider,run,report);
+    SnosPrepared job;
+    const char *err = snos_prepare(input,space,&state,&job,&c->report);
+    if (report) *report = c->report;
     if (err || !next) {
         snos_parent_free(next);
-        if (job) *job = (SnosPrepared){0};
-        if (run && *run) { snos_free(*run); *run = NULL; }
         return err ? err : "no successor state";
     }
-    if (job) {
-        /* The decoded job is data only. Do not export a borrowed stack
-         * context or leave callbacks pointing at a retired parent. */
-        job->decoded.request.context = NULL;
-        job->decoded.request.read = NULL;
-        job->decoded.request.resolve = NULL;
-    }
-    snos_parent_free(c->current);
-    c->current = next;
-    c->height = input->height;
+    /* Export data only. No callbacks into a stack frame or retired parent. */
+    job.decoded.request.context = NULL;
+    job.decoded.request.read = NULL;
+    job.decoded.request.resolve = NULL;
+    c->pending = (SnosPending){.input=*input,.job=job,.before=parent,.after=next};
+    c->next = next;
     return NULL;
+}
+
+const char *snos_chain_run(SnosChain *c, const SnosProvider *provider,
+                           SnosRun **out, SnosReport *report) {
+    SnosReport local;
+    if (!report) report = &local;
+    *report = (SnosReport){0};
+    if (out) *out = NULL;
+    const SnosPending *p = snos_chain_pending(c);
+    if (!p) return "no pending block";
+    c->os_failed = 1;
+    *report = c->report;
+    if (!out || !provider || !provider->prepare || !provider->finish)
+        return "missing output or OS provider";
+    const char *err = snos_run_prepared(&p->input,&p->job,provider,out,report);
+    if (!err) c->os_failed = 0;
+    return err;
 }
 
 const char *snos_chain_prepare(SnosChain *c, const SnosInput *input, const SnosWorkspace *space,
                                BfSession *session, size_t workers, SnosPrepared *out,
                                SnosReport *report) {
-    return step(c,input,space,session,workers,NULL,out,NULL,report);
+    if (report) *report = (SnosReport){0};
+    if (!out) return "missing output";
+    *out = (SnosPrepared){0};
+    const char *err = snos_chain_stage(c,input,space,session,workers,report);
+    if (err) return err;
+    *out = c->pending.job;
+    if (snos_chain_commit(c,&input->block_hash)) {
+        *out = (SnosPrepared){0};
+        snos_chain_discard(c);
+        return "failed to advance chain";
+    }
+    return NULL;
 }
 
 const char *snos_chain_block(SnosChain *c, const SnosInput *input, const SnosWorkspace *space,
                              BfSession *session, size_t workers, const SnosProvider *provider,
                              SnosRun **out, SnosReport *report) {
-    return step(c,input,space,session,workers,provider,NULL,out,report);
+    if (report) *report = (SnosReport){0};
+    if (out) *out = NULL;
+    if (!out || !provider || !provider->prepare || !provider->finish)
+        return "missing output or OS provider";
+    const char *err = snos_chain_stage(c,input,space,session,workers,report);
+    if (err) return err;
+    err = snos_chain_run(c,provider,out,report);
+    if (!err && snos_chain_commit(c,&input->block_hash)) {
+        snos_free(*out);
+        *out = NULL;
+        err = "failed to advance chain";
+    }
+    if (err) snos_chain_discard(c);
+    return err;
 }
