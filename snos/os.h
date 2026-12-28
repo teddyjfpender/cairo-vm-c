@@ -17,6 +17,11 @@ typedef struct {
     const size_t *capacity;
     size_t segments, max_steps;
     Felt expected[6];
+    /* Optional shared, immutable inputs. If compiled is supplied, leave code
+     * NULL and set words to its length. Both borrowed objects must outlive
+     * the resulting run. The raw code and capacity arrays need not. */
+    const CvmProgram *compiled;
+    const CvmPedersenTable *table;
 } SnosPlan;
 
 typedef struct {
@@ -35,8 +40,8 @@ typedef struct {
 
 /* Trusted C hint providers may assign stack, builtin and auxiliary
  * cells. No direct program, frame, output, or return-segment writes.
- * On failure the partial run is destroyed. The result owns its VM, code
- * and access data. The input arrays only need to live through execution. */
+ * On failure the partial run is destroyed. The result owns its VM and any
+ * code and tables it builds. Keep borrowed compiled objects alive. */
 CvmError snos_assign(SnosRun *run, CvmAddr address, CvmValue value);
 CvmValue snos_read(const SnosRun *run, CvmAddr address);
 CvmError snos_execute(const SnosPlan *plan, const SnosHints *hints,

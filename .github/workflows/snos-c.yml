@@ -3,6 +3,8 @@ on:
   push:
     paths:
       - 'snos/**'
+      - '!snos/*.md'
+      - '!snos/results/**'
       - '.github/workflows/snos-c.yml'
   workflow_dispatch:
     inputs:
@@ -69,7 +71,6 @@ jobs:
           jq 'map(if .id==17 then .result="0x10000" else . end)' "$file" > "$RUNNER_TEMP/bad.json"
           if build/snos-execute check-execute "$h" "$RUNNER_TEMP/bad.json" "$pin"; then exit 1; fi
   reconstruct:
-    if: "!contains(github.event.head_commit.message, '[inputs-only]')"
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     steps:
@@ -92,6 +93,7 @@ jobs:
         working-directory: snos
         run: |
           make -j2 smoke
+          make -j2 smoke OUT=build/sanitized-host CFLAGS="-O1 -g -fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer -fPIC"
           make -j2 check CASES="15627905-15627907 15627902-15627904 15627902-15627907 15630654-15630683"
           SNOS_IO_THREADS=3 SNOS_DEFLATE=1 make -j2 check OUT=build/sanitize CFLAGS="-O1 -g -fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer"
       - name: Check reconstructed output against mainnet archive headers

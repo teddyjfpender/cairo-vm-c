@@ -88,6 +88,9 @@ native: all execute
 smoke: native
 	$(CC) $(BF_FLAGS) test_block.c "$(OUT)/libsnos.a" $(BF_LIBS) -lcurl -lisal -lminizip -o "$(OUT)/test-block"
 	"$(OUT)/test-block"
+	$(CC) -std=c11 $(CFLAGS) -Wall -Wextra -Werror -I../include test_patricia.c patricia.c ../build/libcvm.a $$(pkg-config --cflags --libs json-c) -o "$(OUT)/test_patricia"
+	python3 -B -c 'import json, test_fresh; print(json.dumps(test_fresh.empty_input("$(OUT)/test_patricia", True)))' > "$(OUT)/test-batch.json"
+	"$(OUT)/test-block" "$(OUT)/test-batch.json"
 
 PIN := a0edecd5d56af894b039350716bdc2fb9f5996e2
 # Network access is explicit. Never reset an existing checkout.

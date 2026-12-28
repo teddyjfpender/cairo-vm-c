@@ -85,6 +85,12 @@ int main(int argc, char **argv) {
     SnosHints h = {&src,feed,step};
     SnosRun *r = NULL;
     SnosStats stats;
+    CvmProgram *compiled = cvm_program(code,p.words);
+    CvmPedersenTable *table = cvm_pedersen_table_new();
+    ASSERT(compiled && table);
+    p.compiled = compiled;
+    p.table = table;
+    p.code = NULL;
     p.max_steps = 1;
     ASSERT(snos_execute(&p,&h,&r,&stats) == CVM_LIMIT && !r && stats.steps == 1);
     p.max_steps = 100000000;
@@ -98,6 +104,11 @@ int main(int argc, char **argv) {
     ASSERT(snos_save(r,argv[3]) == CVM_OK);
     ASSERT(snos_save(r,argv[3]) != CVM_OK);
     snos_free(r);
+    cvm_program_free(compiled);
+    cvm_pedersen_table_free(table);
+    p.compiled = NULL;
+    p.table = NULL;
+    p.code = code;
     h.step = NULL;
     p.expected[0].limb[0] ^= 1;
     ASSERT(snos_execute(&p,&h,&r,NULL) == CVM_IDENTITY && !r);

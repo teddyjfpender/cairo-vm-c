@@ -74,7 +74,9 @@ def test_producer(binary, source, job, work):
                     # value independently against secure Rust replay below.
                     premerge, merged = a.pop('n_memory_holes'), b.pop('n_memory_holes')
                     print('pre-merge holes', premerge, 'C merged holes', merged, flush=True)
-                    require(isinstance(merged, int) and 0 <= merged <= sum(sizes), 'holes')
+                    # Pinned for 15627905-15627907 by two secure Rust replays
+                    # in Actions run 52196071300. Neither value enters the VM.
+                    require((premerge, merged) == (174804, 328745), 'hole counts')
                 if a != b:
                     print('differing keys', member, [k for k in a if a[k] != b.get(k)])
                     if member == 'execution_resources.json':

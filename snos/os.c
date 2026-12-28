@@ -23,7 +23,8 @@ static const char *const names[BUILTINS] = {
 static const size_t widths[BUILTINS] = {1,3,1,2,5,7,16,6,1,7,7};
 typedef struct { size_t base, touched, size; } Extent;
 struct SnosRun {
-    CvmProgram *program;
+    const CvmProgram *program;
+    CvmProgram *owned;
     Cvm *vm;
     CvmPedersenTable *table;
     SnosStats stats;
@@ -38,7 +39,7 @@ void snos_free(SnosRun *r) {
     if (!r) return;
     cvm_free(r->vm);
     cvm_pedersen_table_free(r->table);
-    cvm_program_free(r->program);
+    cvm_program_free(r->owned);
     free(r->seen);
     free(r);
 }
@@ -108,8 +109,9 @@ static CvmError execute(SnosRun *r, const SnosPlan *p, const SnosHints *h) {
         r->stats.reserved_cells += p->capacity[i];
     }
     r->entry = p->main_pc;
-    r->program = cvm_program(p->code, p->words);
-    if (!r->program) return CVM_OPERAND;
+    if (!p->compiled) r->owned = cvm_program(p->code, p->words);
+    r->program = p->compiled ? p->compiled : r->owned;
+    if (!r->program || r->program->count != p->words) return CVM_OPERAND;
     r->vm = cvm_new(r->program, p->capacity, p->segments,
                     CVM_BLAKE | CVM_BLAKE_FINAL | CVM_QM31);
     r->seen = calloc((r->stats.reserved_cells+7)/8, 1);
@@ -119,7 +121,8 @@ static CvmError execute(SnosRun *r, const SnosPlan *p, const SnosHints *h) {
      * four-word modular zero area even if the PIE coalesced its extras.
      * A fresh unmerged host allocates other segments at 16 and above. */
     r->seg[15].touched = 4;
-    if (p->capacity[3] >= 3072) {
+    if (p->table) cvm_use_table(r->vm,p->table);
+    else if (p->capacity[3] >= 3072) {
         r->table = cvm_pedersen_table_new();
         if (r->table) cvm_use_table(r->vm, r->table);
     }
@@ -195,7 +198,7 @@ CvmError snos_execute(const SnosPlan *p, const SnosHints *h, SnosRun **result, S
     if (stats) memset(stats, 0, sizeof *stats);
     if (!result) return CVM_OPERAND;
     *result = NULL;
-    if (!p || !p->code || !p->capacity || !p->words || p->words > 1048576 ||
+    if (!p || (!!p->code == !!p->compiled) || !p->capacity || !p->words || p->words > 1048576 ||
         p->main_pc >= p->words || p->segments < 16 || p->segments > 65536 ||
         !p->max_steps || p->max_steps > 100000000 || p->capacity[0] != p->words ||
         p->capacity[5] || p->capacity[13] || p->capacity[14] || p->capacity[15] < 4 ||
