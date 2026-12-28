@@ -113,6 +113,54 @@ def zip_memory(z):
     return z.open('memory.bin')
 
 
+def check_replay(binary, source, work, pin):
+    """A fully assigned PIE has two independent representations.
+    Encoding the VM from immutable prefixes must agree with the staged
+    encoder. A partial decode, incomplete program image or invalid memory
+    may never escape the temporary file, even under the source's own pin.
+    """
+    for level in ('0', 'parallel'):
+        for threads in ('2', '3'):
+            out = work / 'replayed.zip'
+            result = subprocess.run([binary, 'replay', source, out, pin],
+                                    env={**os.environ, 'SNOS_IO_THREADS': threads,
+                                         'SNOS_DEFLATE': level}, capture_output=True)
+            require(result.returncode == 0 and result.stdout.strip() == pin.encode() and
+                    identity(out) == pin, ('replay', threads, level, result.stderr[-500:]))
+            out.unlink()
+    # Drop the very first program cell. The VM still has it in the code
+    # image, so the CPU can finish but an independent re-encoding differs.
+    missing = work / 'missing-code.zip'
+    with ZipFile(source) as src, ZipFile(missing, 'w') as dst:
+        for name in src.namelist():
+            data = src.read(name)
+            if name == 'memory.bin':
+                require(int.from_bytes(data[:8], 'little') == 1 << 63, 'unexpected first address')
+                data = data[40:]
+            dst.writestr(name, data)
+    # A CRC failure occurs after the last slot, when earlier prefixes
+    # have already reached the private archive. Mutate the directory.
+    corrupt = work / 'corrupt-input.zip'
+    raw = bytearray(source.read_bytes())
+    with ZipFile(source) as archive:
+        pos = archive.start_dir
+        for info in archive.infolist():
+            require(raw[pos:pos+4] == b'PK\x01\x02', 'central directory')
+            if info.filename == 'memory.bin':
+                raw[pos+16] ^= 1
+                break
+            pos += 46 + sum(int.from_bytes(raw[pos+k:pos+k+2], 'little') for k in (28, 30, 32))
+    corrupt.write_bytes(raw)
+    for file, token, reason in [(missing, identity(missing), b'source memory mismatch'),
+                                (corrupt, pin, b'memory'),
+                                (source, '0'*64, b'digest mismatch')]:
+        out = work / 'bad.zip'
+        result = subprocess.run([binary, 'replay', file, out, token], capture_output=True,
+                                env={**os.environ, 'SNOS_IO_THREADS':'3', 'SNOS_DEFLATE':'parallel'})
+        require(result.returncode == 1 and reason in result.stderr and not result.stdout and
+                not out.exists() and not list(work.glob('bad.zip.tmp.*')), result.stderr[-500:])
+
+
 def check(binary, case):
     source = VECTORS / case['file']
     with source.open('rb') as f:
@@ -153,6 +201,7 @@ def check(binary, case):
         child = [sys.executable, str(Path(__file__).resolve()), 'inspect-sealed', '@PIE@', pin]
         subprocess.run([binary, 'handoff', job, pin, '--', *child], check=True)
         if case['blocks'] == [15627905, 15627907]:
+            check_replay(binary, source, work, pin)
             marker = work / 'must-not-launch'
             refused = subprocess.run([binary, 'handoff', job, '0'*64, '--',
                                       'cp', '@PIE@', marker], capture_output=True)
@@ -300,6 +349,8 @@ def compare(binary, rust, case, rounds):
         if prior := os.getenv('PRIOR_REPLAY'):
             commands['prior'] = [prior, 'replay', source, pie, pin]
             commands['prior-build'] = [prior, 'build', job, pie, pin]
+            commands['prior-parallel'] = commands['prior']
+            commands['prior-build-parallel'] = commands['prior-build']
         if baseline := os.getenv('REFERENCE_CODEC'):
             commands['reference'] = [baseline, 'replay', source, pie, pin]
         data = {k: [] for k in commands}

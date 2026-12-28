@@ -237,6 +237,11 @@ typedef struct {
     Byte *json[4], digests[5][32];
     size_t lengths[4], records, emitted;
     Writer writer;
+    Pipe *incoming;
+    size_t next_seg, next_offset;
+    SnosPack *pack_state;
+    SnosChecks checks;
+    int fd;
     EVP_MD_CTX *digest;
     int capture, sparse, check_chain, wide, pack, inspect;
     size_t reserved, check_workers;
@@ -464,6 +469,8 @@ static CvmAddr unpack(unsigned long x) {
     return (CvmAddr){ (long)((x>>47)&65535), x & OFFSET_MASK };
 }
 
+static void encode_prefix(Job *j, size_t last);
+
 static void install_cells(void *ctx, Slot *s) {
     Job *j = ctx;
     unsigned long prev = TAG-1;
@@ -503,6 +510,18 @@ static void install_cells(void *ctx, Slot *s) {
         if (x == &tmp) ok(cvm_write_ref(j->vm,a,x));
         else seg->used = a.off+1;
     }
+    /* The loader is the only writer. Strict global address order freezes
+     * every cell and hole through this slot. The replay CPU subsequently
+     * runs assigned-only, so this exact prefix can already be encoded.
+     * Never use this for mutable sparse reconstruction or capture. */
+    if (j->incoming) {
+        size_t last = (size_t)unpack(prev).seg;
+        /* The first installed address beyond Pedersen seals that entire
+         * segment. The workers only read it and their private scratch. */
+        if (j->next_seg <= 3 && last > 3 && j->sizes[3] >= 3*1024)
+            check_begin(&j->checks,j->vm,j->check_workers);
+        encode_prefix(j,s->last ? j->count-1 : last);
+    }
 }
 
 #ifdef SNOS_REFERENCE_CODEC
@@ -519,7 +538,9 @@ static void reference_load(void *ctx, Slot *s) {
 
 #endif
 static void load_cells(Job *j, Reader *r) {
-    Pipe *p = &j->writer.pipe;
+    Pipe *p = j->incoming ? j->incoming : &j->writer.pipe;
+    EVP_MD_CTX *source = EVP_MD_CTX_new();
+    CHECK(source, "source hash allocation");
     _Static_assert(WIDTH*CHUNK <= BATCH, "queue slot");
     unsigned long prev = (1UL << 63) - 1;
     size_t length = r->memory.uncompressed_size;
@@ -531,9 +552,9 @@ static void load_cells(Job *j, Reader *r) {
     r->remaining = r->memory.compressed_size;
     CHECK(method || length == r->remaining, "stored size");
     isal_inflate_init(&r->state);
-    CHECK(EVP_DigestInit_ex(j->digest, EVP_sha256(), NULL), "sha init");
+    CHECK(EVP_DigestInit_ex(source, EVP_sha256(), NULL), "sha init");
     j->records = length/WIDTH;
-    if (j->wide && !j->sparse) start_hash(p,j->digest);
+    if (j->wide && !j->sparse) start_hash(p,source);
 #ifdef SNOS_REFERENCE_CODEC
     (void)install_cells;
     start_pipe(p, reference_load, j);
@@ -545,7 +566,7 @@ static void load_cells(Job *j, Reader *r) {
         size_t n = length > WIDTH*CHUNK ? WIDTH*CHUNK : length;
         read_exact(r, buf, n, n == length);
         CHECK(word(buf) > prev, "cross-chunk cell order");
-        if (!j->sparse && !p->hash) CHECK(EVP_DigestUpdate(j->digest, buf, n), "memory hash");
+        if (!j->sparse && !p->hash) CHECK(EVP_DigestUpdate(source, buf, n), "memory hash");
         prev = word(buf+n-WIDTH);
         length -= n;
         p->used = n;
@@ -553,7 +574,8 @@ static void load_cells(Job *j, Reader *r) {
     }
     CHECK(!r->remaining && r->crc == r->memory.crc && unzCloseCurrentFile(r->file) == UNZ_OK &&
           unzClose(r->file) == UNZ_OK, "memory length or CRC");
-    if (!j->sparse) CHECK(EVP_DigestFinal_ex(j->digest, j->digests[4], NULL), "memory hash");
+    if (!j->sparse) CHECK(EVP_DigestFinal_ex(source, j->digests[4], NULL), "memory hash");
+    EVP_MD_CTX_free(source);
 }
 
 static void touch(Job *j, CvmAddr a, int derive) {
@@ -640,18 +662,18 @@ static const char *execute(Job *j) {
  * the original VM scratch. Sparse reconstruction and capture finish all
  * writes before handing memory to the readers. */
 static const char *validate(Job *j) {
-    SnosChecks checks;
     CvmAddr pedersen_end = {0};
-    check_begin(&checks,j->vm,j->sizes[3] >= 3*1024 ? j->check_workers : 1);
+    if (!j->checks.count && j->sizes[3] >= 3*1024)
+        check_begin(&j->checks,j->vm,j->check_workers);
     const char *invalid = (!j->sparse && !j->capture) ? execute(j) : NULL;
     double start = now();
-    CvmError pedersen_error = check_finish(&checks,&pedersen_end);
+    CvmError pedersen_error = check_finish(&j->checks,&pedersen_end);
     if (invalid) return invalid;
     CvmRegs r = cvm_regs(j->vm);
     for (int i = 0; i < 11; ++i) {
         CvmAddr end;
         CvmError e;
-        if (i == 1 && checks.count) {
+        if (i == 1 && j->checks.count) {
             e = pedersen_error;
             end = pedersen_end;
         } else e = cvm_validate(j->vm, i+2, &end);
@@ -685,18 +707,22 @@ static void *verify(void *arg) {
 
 /* Serialize directly into the compression queue. Capture deliberately
  * keeps the VM encoder for an independent reconstruction check. In this
- * profile segment zero has no writable suffix. */
-static void encode_direct(Job *j) {
+ * profile segment zero has no writable suffix.
+ * Resume on the last segment because the next slot may extend it.
+ * The immutable program is always encoded from the VM in full, even
+ * if its source cells are missing. The two memory digests must agree. */
+static void encode_prefix(Job *j, size_t last) {
     Pipe *p = &j->writer.pipe;
     const Cvm *vm = j->vm;
     CHECK(!vm->temp_count && vm->count == j->count &&
           vm->program->count == vm->segments[0].used, "unexpected segment profile");
-    for (size_t seg = 0; seg < vm->count; ++seg) {
+    for (size_t seg = j->next_seg; seg <= last; ++seg) {
         const Segment *s = vm->segments+seg;
         const CvmValue *data = seg ? s->data : vm->program->image;
         CHECK(s->used <= j->sizes[seg], "segment overrun");
         unsigned long base = TAG | ((unsigned long)seg << 47);
-        for (size_t i = 0; i < s->used; ++i) {
+        size_t first = seg == j->next_seg ? j->next_offset : 0;
+        for (size_t i = first; i < s->used; ++i) {
             const CvmValue *x = data+i;
             if (!x->kind) continue;
             if (BATCH-p->used < WIDTH) {
@@ -708,7 +734,8 @@ static void encode_direct(Job *j) {
             ++j->emitted;
         }
     }
-    if (!p->hash) CHECK(EVP_DigestUpdate(j->digest, p->slots[p->slot].data, p->used), "memory hash");
+    j->next_seg = last;
+    j->next_offset = vm->segments[last].used;
 }
 
 static CvmError emit(void *ctx, const Byte *buf, size_t n) {
@@ -737,9 +764,7 @@ static void write_slot(void *ctx, Slot *slot) {
     if (slot->last) ok(snos_pack_bytes(ctx,members[4],NULL,0));
 }
 
-/* The receipt binds the four JSON members and the complete reconstructed
- * memory. Only a verified result may be linked or passed to a child. */
-static int publish(Job *j, const char *path, const char *expected, char receipt[65]) {
+static void begin_archive(Job *j, const char *path) {
     char *tmp = NULL;
     int fd;
     if (path) {
@@ -755,13 +780,6 @@ static int publish(Job *j, const char *path, const char *expected, char receipt[
     } else {
         fd = snos_pack_fd();
         CHECK(fd >= 0, "create memory file");
-    }
-    pthread_t checker;
-    int overlap = j->wide && !j->capture;
-    if (overlap) CHECK(!pthread_create(&checker,NULL,verify,j), "verification thread");
-    else {
-        verify(j);
-        if (j->invalid) fail(j->invalid);
     }
     Writer *w = &j->writer;
     SnosPack *pack = NULL;
@@ -792,16 +810,36 @@ static int publish(Job *j, const char *path, const char *expected, char receipt[
         begin(w, j->capture ? "snos.cells" : members[4]);
         start_pipe(&w->pipe, compress_slot, w);
     }
-    Byte result[32];
     CHECK(EVP_DigestInit_ex(j->digest, EVP_sha256(), NULL), "sha init");
+    j->pack_state = pack;
+    j->fd = fd;
+}
+
+/* The receipt binds the four JSON members and the complete reconstructed
+ * memory. Only a verified result may be linked or passed to a child. */
+static int publish(Job *j, const char *path, const char *expected, char receipt[65]) {
+    pthread_t checker;
+    int overlap = j->wide && !j->capture;
+    if (overlap) CHECK(!pthread_create(&checker,NULL,verify,j), "verification thread");
+    else {
+        verify(j);
+        if (j->invalid) fail(j->invalid);
+    }
+    if (!j->incoming) begin_archive(j,path);
+    int fd = j->fd;
+    char *tmp = temporary;
+    SnosPack *pack = j->pack_state;
+    Writer *w = &j->writer;
+    Byte result[32];
 #ifdef SNOS_REFERENCE_CODEC
-    (void)encode_direct;
     ok(cvm_encode_pie(j->vm, emit, j));
 #else
     if (j->capture) ok(cvm_encode_pie(j->vm, emit, j));
-    else {
+    else if (!j->incoming) {
         if (j->wide) start_hash(&w->pipe,j->digest);
-        encode_direct(j);
+        encode_prefix(j,j->count-1);
+        if (!w->pipe.hash) CHECK(EVP_DigestUpdate(j->digest, w->pipe.slots[w->pipe.slot].data,
+                                                  w->pipe.used), "memory hash");
     }
 #endif
     submit(&w->pipe, 1);
@@ -836,10 +874,19 @@ static int publish(Job *j, const char *path, const char *expected, char receipt[
         stage = "publication";
     }
     if (!path) return fd;
+    /* The file fsync above makes data durable. Sync its directory too
+     * after both namespace changes. On a late failure the checked file
+     * can already exist, but no success receipt will be issued. */
+    char *slash = strrchr(tmp,'/');
+    if (slash) *slash = 0;
+    int dir = open(!slash ? "." : slash == tmp ? "/" : tmp,O_RDONLY|O_DIRECTORY|O_CLOEXEC);
+    if (slash) *slash = '/';
+    CHECK(dir >= 0, "open publication directory");
     CHECK(link(tmp, path) == 0, "cannot publish (destination must be new)");
-    CHECK(unlink(tmp) == 0, "temporary cleanup");
+    CHECK(unlink(tmp) == 0, "temporary cleanup after link");
     temporary = NULL;
     free(tmp);
+    CHECK(!fsync(dir) && !close(dir), "directory sync after link");
     return -1;
 }
 
@@ -947,18 +994,27 @@ int main(int argc, char **argv) {
     }
     double ready = now();
     stage = "memory";
+#ifndef SNOS_REFERENCE_CODEC
+    if (replay && j->wide) {
+        stage = "replay";
+        j->incoming = calloc(1,sizeof *j->incoming);
+        CHECK(j->incoming,"input queue");
+        begin_archive(j,argv[3]);
+        start_hash(&j->writer.pipe,j->digest);
+    }
+#endif
     load_cells(j, reader);
     free(reader);
     CHECK(!close(fd), "close input");
     double loaded = now();
-    stage = "execution";
+    if (!j->incoming) stage = "execution";
     if (j->sparse || j->capture) {
         const char *invalid = execute(j);
         if (invalid) fail(invalid);
     }
     double ran = now();
     char receipt[65];
-    stage = "publication";
+    if (!j->incoming) stage = "publication";
     int sealed = publish(j, direct ? NULL : argv[3], capture ? NULL : argv[direct ? 3 : 4], receipt);
     double end = now();
     if (j->sparse) {
@@ -967,15 +1023,16 @@ int main(int argc, char **argv) {
     }
     fprintf(stderr, "mode=%s steps=%zu cells_in=%zu cells_out=%zu derived_stack=%zu "
             "derived_output=%zu metadata_ms=%.3f read_ms=%.3f cpu_ms=%.3f validate_ms=%.3f "
-            "verify_publish_ms=%.3f headers_ms=%.3f total_ms=%.3f\n",
+            "verify_publish_ms=%.3f headers_ms=%.3f total_ms=%.3f pipelined=%d\n",
             argv[1], j->steps, j->records, j->emitted, j->derived[1], j->derived[2],
-            (ready-start)*1e3, (loaded-ready)*1e3, j->cpu_ms, j->validate_ms, (end-ran)*1e3-j->header_ms, j->header_ms, (end-start)*1e3);
+            (ready-start)*1e3, (loaded-ready)*1e3, j->cpu_ms, j->validate_ms, (end-ran)*1e3-j->header_ms, j->header_ms, (end-start)*1e3, j->incoming != NULL);
     cvm_free(j->vm);
     cvm_program_free(j->program);
     cvm_pedersen_table_free(j->table);
     EVP_MD_CTX_free(j->digest);
     for (int i = 0; i < 4; ++i) free(j->json[i]);
     free(j->writer.level_buf);
+    free(j->incoming);
     free(j->marks[1]);
     free(j->marks[2]);
     free(j);
