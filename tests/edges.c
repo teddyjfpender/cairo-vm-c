@@ -249,8 +249,9 @@ static char *print_stops(char *out, const Cvm *v)
 
 /* The errors that src/call.c takes for the contract's fault. After any other one the
  * library gives no verdict and leaves the call to another VM. */
-static int is_verdict(CvmError err)
+static int is_verdict(const Cvm *v, CvmError err)
 {
+    if (err == CVM_INSTRUCTION && cvm_open_instruction(v)) return 0;
     return err <= CVM_MATH || err == CVM_BUILTIN;
 }
 
@@ -310,7 +311,7 @@ static void answer(char *out, int loop)
         free(t->seen);
     }
     if (err) sprintf(out,"%s %lu %s",v->hint_failed ? "hint" : "step",(unsigned long)done,
-                     is_verdict(err) && !around.worker.status ? "fails" : "has no answer");
+                     is_verdict(v,err) && !around.worker.status ? "fails" : "has no answer");
     else if (q.move_count && cvm_temp_finish(v,q.moves,q.move_count)) sprintf(out,"move fails");
     else {
         CHECK(done == q.steps);

@@ -3,6 +3,7 @@
 With the values that stand next to a limit, and the words of a question."""
 from pathlib import Path
 import re
+from functools import cache
 
 ROOT = Path(__file__).resolve().parents[2]
 P = 2**251 + 17 * 2**192 + 1
@@ -34,6 +35,11 @@ def show(x, seg=":"):
         return "-"
     if isinstance(x, Ptr):
         return f"{x.seg}{seg}{x.off}"
+    return named(x)
+
+
+@cache
+def named(x):
     if x < 10000:
         return str(x)
     for name, y in ROUND:

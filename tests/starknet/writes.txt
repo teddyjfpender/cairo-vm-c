@@ -65,13 +65,13 @@ left 1000000000 1000000
 why Out of bounds access to program segment
 case program_peek 0x100 0x70726f6772616d5f7065656b 1000000 2 5 6
 left 1000000000 1000000
-why Couldn't compute operand op1. Unknown value for memory cell 0:7353
+why Couldn't compute operand op1. Unknown value for memory cell 0:7363
 case program_twice 0x100 0x70726f6772616d5f7477696365 1000000 2 5 6
 left 1000000000 1000000
 why An ASSERT_EQ instruction failed: 8 != 7.
 case program_hole 0x100 0x70726f6772616d5f686f6c65 1000000 2 5 6
 left 1000000000 1000000
-why Couldn't compute operand op1. Unknown value for memory cell 0:7356
+why Couldn't compute operand op1. Unknown value for memory cell 0:7366
 case program_fail 0x100 0x70726f6772616d5f6661696c 1000000 2 5 6
 left 1000000000 1000000
 why An ASSERT_EQ instruction failed: 1 != 2.
@@ -206,10 +206,10 @@ left 999908640 1000000
 why Out of bounds access to program segment
 case program_send_hole 0x100 0x70726f6772616d5f73656e645f686f6c65 1000000 2 5 6
 left 1000000000 1000000
-why Unknown memory cell at address 0:7354
+why Unknown memory cell at address 0:7364
 case program_send_over 0x100 0x70726f6772616d5f73656e645f6f766572 1000000 2 5 6
 left 1000000000 1000000
-why Expected integer at address 0:7352
+why Expected integer at address 0:7362
 case program_run 0x100 0x70726f6772616d5f72756e 1000000 2 5 6
 left 1000000000 1000000
 why Out of bounds access to program segment
@@ -243,6 +243,10 @@ why An ASSERT_EQ instruction failed: 1 != 2.
 case frame 0x100 0x6672616d65 1000000 2 5 6
 left 1000000000 1000000
 why Memory addresses must be relocatable
+case odd_instruction 0x100 0x6f64645f696e737472756374696f6e 1000000 2 5 6
+call 0x100 returned gas 10000
+result 0
+left 999990000 1000000
 case stack 0x100 0x737461636b 1000000 2 5 6
 call 0x100 returned gas 10000
 result 0
@@ -653,13 +657,13 @@ left 0 999980
 why Out of bounds access to program segment
 case program_peek 0x200 0x70726f6772616d5f7065656b 1000000 2 5 6
 left 0 999995
-why Couldn't compute operand op1. Unknown value for memory cell 0:7353
+why Couldn't compute operand op1. Unknown value for memory cell 0:7363
 case program_twice 0x200 0x70726f6772616d5f7477696365 1000000 2 5 6
 left 0 999990
 why An ASSERT_EQ instruction failed: 8 != 7.
 case program_hole 0x200 0x70726f6772616d5f686f6c65 1000000 2 5 6
 left 0 999993
-why Couldn't compute operand op1. Unknown value for memory cell 0:7356
+why Couldn't compute operand op1. Unknown value for memory cell 0:7366
 case program_fail 0x200 0x70726f6772616d5f6661696c 1000000 2 5 6
 left 0 999992
 why An ASSERT_EQ instruction failed: 1 != 2.
@@ -794,10 +798,10 @@ left 0 999961
 why Out of bounds access to program segment
 case program_send_hole 0x200 0x70726f6772616d5f73656e645f686f6c65 1000000 2 5 6
 left 0 999981
-why Unknown memory cell at address 0:7354
+why Unknown memory cell at address 0:7364
 case program_send_over 0x200 0x70726f6772616d5f73656e645f6f766572 1000000 2 5 6
 left 0 999979
-why Expected integer at address 0:7352
+why Expected integer at address 0:7362
 case program_run 0x200 0x70726f6772616d5f72756e 1000000 2 5 6
 left 0 999983
 why Out of bounds access to program segment
@@ -831,6 +835,10 @@ why An ASSERT_EQ instruction failed: 1 != 2.
 case frame 0x200 0x6672616d65 1000000 2 5 6
 left 0 999999
 why Memory addresses must be relocatable
+case odd_instruction 0x200 0x6f64645f696e737472756374696f6e 1000000 2 5 6
+call 0x200 returned gas 0 steps 8 holes 1
+result 0
+left 0 999992
 case stack 0x200 0x737461636b 1000000 2 5 6
 call 0x200 returned gas 0 steps 8 holes 3
 result 0
@@ -1174,13 +1182,13 @@ left 0 999981
 why Out of bounds access to program segment
 case program_peek 0x300 0x70726f6772616d5f7065656b 1000000 2 5 6
 left 0 999994
-why Couldn't compute operand op1. Unknown value for memory cell 0:5531
+why Couldn't compute operand op1. Unknown value for memory cell 0:5540
 case program_twice 0x300 0x70726f6772616d5f7477696365 1000000 2 5 6
 left 0 999989
 why An ASSERT_EQ instruction failed: 8 != 7.
 case program_hole 0x300 0x70726f6772616d5f686f6c65 1000000 2 5 6
 left 0 999992
-why Couldn't compute operand op1. Unknown value for memory cell 0:5534
+why Couldn't compute operand op1. Unknown value for memory cell 0:5543
 case program_fail 0x300 0x70726f6772616d5f6661696c 1000000 2 5 6
 left 0 999991
 why An ASSERT_EQ instruction failed: 1 != 2.
@@ -1287,7 +1295,7 @@ left 0 999963
 why Out of bounds access to program segment
 case program_send_hole 0x300 0x70726f6772616d5f73656e645f686f6c65 1000000 2 5 6
 left 0 999981
-why Unknown memory cell at address 0:5532
+why Unknown memory cell at address 0:5541
 case program_send_over 0x300 0x70726f6772616d5f73656e645f6f766572 1000000 2 5 6
 left 0 999963
 why Out of bounds access to program segment
@@ -1324,6 +1332,10 @@ why An ASSERT_EQ instruction failed: 1 != 2.
 case frame 0x300 0x6672616d65 1000000 2 5 6
 left 0 999998
 why Memory addresses must be relocatable
+case odd_instruction 0x300 0x6f64645f696e737472756374696f6e 1000000 2 5 6
+call 0x300 returned gas 0 steps 7 holes 1
+result 0
+left 0 999993
 case stack 0x300 0x737461636b 1000000 2 5 6
 call 0x300 returned gas 0 steps 7 holes 5
 result 0

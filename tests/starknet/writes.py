@@ -355,6 +355,10 @@ def both(c):
     e = c.entry("frame")
     e.store(-2, 0, e.number(7))
     e.finish()
+    # An instruction that no compiler writes: nothing but ap++.
+    e = c.entry("odd_instruction")
+    e.op(0x080B, -1, -1, -3)
+    e.finish()
     # Not locked, for comparison: the stack, and what no array holds.
     e = c.entry("stack")
     e.op(0x4006, 9, -1, 1, 7)

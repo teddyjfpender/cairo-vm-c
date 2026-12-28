@@ -30,7 +30,8 @@ where Starknet's own implementation answers.
 ## When versions differ
 
 `split_int` with a remainder equal to its bound, `assert_250_bit` and the square root of Cairo 0 with 2^250:
-`cairo-vm` 3.2.0 accepts these and 4.0.0 refuses them. Starknet's `blockifier` 0.21.0-rc.1 has the first,
+`cairo-vm` 3.2.0 accepts these and 4.0.0 refuses them. The same goes for forms of instructions that no
+compiler writes, such as one that does nothing but `ap++`. Starknet's `blockifier` 0.21.0-rc.1 has the first,
 as [writes.txt](../starknet/writes.txt) shows. The library gives no verdict there, and `UNSETTLED` holds
 it to that.
 

@@ -47,6 +47,8 @@ REFUSED = {
     **{("stack", at): SHAPE for at in ["0x100", "0x200", "0x300"]},
     **{("prices_end", at): "refused 18 nothing" for at in ["0x100", "0x200"]},
     ("program_send_over", "0x300"): SHAPE,
+    # Here cairo-vm 3.2.0 goes on, too.
+    **{("odd_instruction", at): "refused 15 nothing" for at in ["0x100", "0x200", "0x300"]},
     # Here cairo-vm 3.2.0 goes on, which this Starknet uses, and 4.0.0 fails: ../edges.py asks it.
     **{(f"{name}_equal", "0x300"): "refused 15 nothing" for name in ["sqrt", "split_250", "split_int"]},
 }

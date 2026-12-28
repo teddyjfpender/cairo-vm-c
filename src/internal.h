@@ -268,4 +268,5 @@ void cvm_put(Cvm *v, CvmAddr a, CvmValue x);
 CvmError cvm_operands_at(const Cvm *v, const CvmRegs *before,
                          const CvmInsn *d, CvmAddr out[3]);
 CvmError cvm_execute(Cvm *v, const CvmInsn *d);
+int cvm_open_instruction(const Cvm *v);
 #endif

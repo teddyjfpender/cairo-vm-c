@@ -1,4 +1,6 @@
 """Questions about the hints of Cairo 0. A new one needs a row in OLD."""
+from functools import cache
+
 from question import *  # noqa: F403
 
 
@@ -33,6 +35,7 @@ NO_FELTS = "ALLOC SYSCALL ARC_FIRST ARC_SECOND ARC_LAST ECDSA ENTER EXIT CONTINU
 FLAGS = [step("old", "CONTINUE", ref(OUT + i)) for i in range(3)]
 
 
+@cache
 def old_kinds():
     text = (ROOT / "include/engine.h").read_text()
     return re.findall(r"CVM_LEGACY_(\w+)", text[text.index("CVM_LEGACY_ALLOC"):text.index("} CvmLegacyKind")])

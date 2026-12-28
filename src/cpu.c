@@ -224,6 +224,17 @@ CvmError cvm_execute(Cvm *v, const CvmInsn *d)
     return CVM_OK;
 }
 
+/* After CVM_INSTRUCTION: is it one that only the newer versions of the Rust VM refuse? */
+int cvm_open_instruction(const Cvm *v)
+{
+    Value x;
+    CvmInsn d;
+    x = cvm_read(v, v->r.pc);
+    return x.kind == CVM_FELT && !x.as.f.limb[2] && !x.as.f.limb[3] &&
+           cvm_decode(&d, x.as.f.limb[0], x.as.f.limb[1]) &&
+           (d.source != 1 || d.op1 == 1);       /* all refuse another immediate */
+}
+
 CvmError cvm_step(Cvm *v)
 {
     Value x;

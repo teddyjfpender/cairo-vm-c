@@ -498,6 +498,9 @@ static CvmError execute(Frame *f, const CvmHints *h, CvmAddr stop, int count_hol
             info_missed(f)) return cvm_stop(w,CVM_WHY_RETURN,err);
         if (w->status == CVM_RETURNED && f->sys < 0 && !f->vm->hint_failed)
             *diagnose = err;
+        /* Versions of the Rust VM differ about an instruction that no compiler writes. */
+        if (err == CVM_INSTRUCTION && !f->vm->hint_failed && cvm_open_instruction(f->vm))
+            return cvm_stop(w,CVM_WHY_HINT,err);
         /* A value that a builtin refuses is a fault of the contract. */
         return cvm_stop(w,err <= CVM_MATH || err == CVM_BUILTIN ? CVM_WHY_VM : CVM_WHY_HINT,err);
     }

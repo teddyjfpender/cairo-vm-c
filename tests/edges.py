@@ -8,6 +8,7 @@ The reference is the stock Rust VM. tests/edges/answers.txt has its answers, whi
     tests/edges.py --show TEXT      print the questions whose name has TEXT, and the answers"""
 from collections import Counter, defaultdict
 import hashlib
+from functools import cache
 from itertools import groupby
 import os
 from pathlib import Path
@@ -43,12 +44,13 @@ NO_ANSWER = {
 }
 # No compiler writes these operands, so a class with them is left to another VM.
 
-# cairo-vm 4.0.0 refuses these, and 3.2.0 accepts them, as tests/starknet/writes.txt shows:
-# a value that is the limit itself. There must be no verdict until all agree.
-UNSETTLED = {"old SPLIT": 1, "old SQRT": 1, "old SPLIT_INT": 22}
+# cairo-vm 4.0.0 refuses these by a rule that 3.2.0 does not have, see tests/starknet/writes.txt:
+# a value that is the limit itself, and forms of instructions that no compiler writes. There
+# must be no verdict until all agree.
+UNSETTLED = {"old SPLIT": 1, "old SQRT": 1, "old SPLIT_INT": 22, "cpu FLAGS": 562, "cpu JUMPS": 9}
 # Questions where the reference fails and the library has no answer, those among them. Such
 # a call goes to another VM. Fewer is better, more needs a reason.
-LEFT = 1137
+LEFT = 1708
 # Rows of rules.txt whose answers are elsewhere.
 OTHERS = ("memory EXPORT", "memory HOLES")
 # What every felt that a rule reads has to have been: P-1 and so on, a pointer, nothing.
@@ -58,6 +60,7 @@ ONE_SIDED = {"new OLD_NO_INDICES", "new OLD_ALL_ACCESSES", "new OLD_ALL_KEYS", "
              "new OLD_LT_INPUT", "old ENTER", "builtin OUTPUT"}
 
 
+@cache
 def builtin_kinds():
     text = (ROOT / "include/builtin.h").read_text()
     return re.findall(r"CVM_(\w+)", re.search(r"typedef enum \{(.*?)\} CvmBuiltin;", text, re.S)[1])
