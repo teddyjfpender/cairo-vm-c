@@ -38,17 +38,6 @@ priv fn stark_squares(x: Felt, n: u64) -> Felt {
     y
 }
 
-// The same fixed Fermat chain as divf, staying in Montgomery form.
-priv fn stark_inv(y: Felt) -> Felt {
-    let ones2 = mont_product(stark_mont_square(y), y)
-    let ones4 = mont_product(stark_squares(ones2, 2), ones2)
-    let ones8 = mont_product(stark_squares(ones4, 4), ones4)
-    let ones16 = mont_product(stark_squares(ones8, 8), ones8)
-    let v = stark_squares(mont_product(stark_squares(y, 55), y), 4)
-    for _ in 0u64..12 { v = mont_product(stark_squares(v, 16), ones16) }
-    v
-}
-
 @inline(always)
 priv fn stark_mixed(p: StarkJacobian, qy: Felt, h: Felt) -> StarkJacobian {
     let r = lane_sub(mont_product(mont_product(qy, p.z), p.zz), p.y, 4)

@@ -108,30 +108,32 @@ test "Pedersen table declines an equal x before changing the accumulator" {
 
 test "EC_OP checks equal x on zero bits before and after normalization" {
     let cache = ec_cache()
+    let ordinary = no_generator()
     let gx = Felt { a: 0x3d723d8bc943cfca, b: 0xdeacfd9b0d1819e0, c: 0x7beced415a40f0c7, d: 0x01ef15c18599971b }
     let gy = Felt { a: 0x2873000c36e8dc1f, b: 0xde53ecd11abe43a3, c: 0xb7be4801df46ec62, d: 0x005668060aa49730 }
     let x3 = Felt { a: 0x6fec5ba847310b20, b: 0x899a0c4ef23dd2f9, c: 0xd8262b0da1351e17, d: 0x0411494b501a98ab }
     let y3 = Felt { a: 0x53e22dfb802f0686, b: 0xf94f3bf6f301ed35, c: 0x2c26f409549191fc, d: 0x07e1b3ebac08924d }
-    let (x, y) = ec_op_cached(mut cache, gx, gy, gx, gy, felt(0))?
+    let (x, y) = ec_op_cached(mut cache, ordinary, gx, gy, gx, gy, felt(0))?
     assert x == gx && y == gy && cache.bases.is_empty()
-    assert (try ec_op_cached(mut cache, gx, gy, gx, felt(0), felt(0))) is .Err(.Builtin)
-    assert (try ec_op_cached(mut cache, gx, gy, gx, gy, felt(1))) is .Err(.Builtin)
-    assert (try ec_op_cached(mut cache, x3, y3, gx, gy, felt(9))) is .Err(.Builtin)
+    assert (try ec_op_cached(mut cache, ordinary, gx, gy, gx, felt(0), felt(0))) is .Err(.Builtin)
+    assert (try ec_op_cached(mut cache, ordinary, gx, gy, gx, gy, felt(1))) is .Err(.Builtin)
+    assert (try ec_op_cached(mut cache, ordinary, x3, y3, gx, gy, felt(9))) is .Err(.Builtin)
     let p = PEDERSEN_SHIFT
     for m in [felt(65535), felt(65535), negf(felt(1)), p.x] {
-        let (x, y) = ec_op_cached(mut cache, p.x, p.y, gx, gy, m)?
+        let (x, y) = ec_op_cached(mut cache, ordinary, p.x, p.y, gx, gy, m)?
         let (u, v) = ec_op(p.x, p.y, gx, gy, m)?
         assert x == u && y == v
     }
     assert cache.bases[0].affine == 252
-    assert (try ec_op_cached(mut cache, x3, y3, gx, gy, felt(9))) is .Err(.Builtin)
-    assert (try ec_op_cached(mut cache, gx, gy, gx, negf(gy), felt(2))) is .Err(.Builtin)
-    assert (try ec_op_cached(mut cache, gx, felt(1), gx, gy, felt(1))) is .Err(.Builtin)
-    assert (try ec_op_cached(mut cache, x3, y3, gx, gy, Felt { a: 1, d: PRIME_HI })) is .Err(.Builtin)
+    assert (try ec_op_cached(mut cache, ordinary, x3, y3, gx, gy, felt(9))) is .Err(.Builtin)
+    assert (try ec_op_cached(mut cache, ordinary, gx, gy, gx, negf(gy), felt(2))) is .Err(.Builtin)
+    assert (try ec_op_cached(mut cache, ordinary, gx, felt(1), gx, gy, felt(1))) is .Err(.Builtin)
+    assert (try ec_op_cached(mut cache, ordinary, x3, y3, gx, gy, Felt { a: 1, d: PRIME_HI })) is .Err(.Builtin)
 }
 
 test "EC_OP evicts whole chains and keys both signs of the base" {
     let cache = ec_cache()
+    let ordinary = no_generator()
     let p = PEDERSEN_SHIFT
     let bases = [PEDERSEN_X_LOW, PEDERSEN_Y_LOW, PEDERSEN_X_HIGH, PEDERSEN_Y_HIGH, PEDERSEN_BOTH_LOW]
     for _ in 0u64..2 {
@@ -139,7 +141,7 @@ test "EC_OP evicts whole chains and keys both signs of the base" {
             for qy in [q.y, negf(q.y)] {
                 for _ in 0u64..2 {
                     let m = felt(65535)
-                    let (x, y) = ec_op_cached(mut cache, p.x, p.y, q.x, qy, m)?
+                    let (x, y) = ec_op_cached(mut cache, ordinary, p.x, p.y, q.x, qy, m)?
                     let (u, v) = ec_op(p.x, p.y, q.x, qy, m)?
                     assert x == u && y == v
                 }
@@ -186,4 +188,71 @@ test "precomputed square roots match Tonelli-Shanks for both Cairo hints" {
         assert x == u && y == v
     }
     assert (try random_ec_point_with(table, [0, 0, 0, 0], 0)) is .Err(.Hint)
+}
+
+test "EC_OP generator windows retry possible collisions and respect short final digits" {
+    let generator = stark_generator()
+    assert generator.points.len() == 31 * 255 + 15
+    let cache = ec_cache()
+    let p = PEDERSEN_SHIFT
+    let gx = STARK_GX
+    let gy = STARK_GY
+    let dense = Felt { a: std.u64.MAX, b: std.u64.MAX, c: std.u64.MAX, d: 0x07ffffffffffffff }
+    for m in [felt(0), felt(1), felt(255), felt(256), p.x, dense, negf(felt(1))] {
+        let (x, y) = ec_op_cached(mut cache, generator, p.x, p.y, gx, gy, m)?
+        let (u, v) = ec_op(p.x, p.y, gx, gy, m)?
+        assert x == u && y == v
+    }
+    assert cache.bases.is_empty()
+    let x3 = Felt { a: 0x6fec5ba847310b20, b: 0x899a0c4ef23dd2f9, c: 0xd8262b0da1351e17, d: 0x0411494b501a98ab }
+    let y3 = Felt { a: 0x53e22dfb802f0686, b: 0xf94f3bf6f301ed35, c: 0x2c26f409549191fc, d: 0x07e1b3ebac08924d }
+    // P = 3G. A full-byte x test is conservative for m = 1
+    // and m = 3. At m = 9 the collision on clear bit 2 really occurs.
+    for m in [felt(1), felt(3)] {
+        let (x, y) = ec_op_cached(mut cache, generator, x3, y3, gx, gy, m)?
+        let (u, v) = ec_op(x3, y3, gx, gy, m)?
+        assert x == u && y == v
+    }
+    assert (try ec_op_cached(mut cache, generator, x3, y3, gx, gy, felt(9))) is .Err(.Builtin)
+    assert (try ec_op_cached(mut cache, generator, x3, negf(y3), gx, gy, felt(3))) is .Err(.Builtin)
+    assert (try ec_op_cached(mut cache, generator, gx, gy, gx, gy, felt(256))) is .Err(.Builtin)
+    let (x, y) = ec_op_cached(mut cache, generator, p.x, p.y, gx, negf(gy), p.y)?
+    let (u, v) = ec_op(p.x, p.y, gx, negf(gy), p.y)?
+    assert cache.bases.len() == 1 && x == u && y == v
+}
+
+test "EC_OP promotes a short chain and extends it across limb boundaries" {
+    let cache = ec_cache()
+    let ordinary = no_generator()
+    let p = PEDERSEN_SHIFT
+    let q = PEDERSEN_X_LOW
+    for _ in 0u64..8 {
+        let m = felt(65535)
+        let (x, y) = ec_op_cached(mut cache, ordinary, p.x, p.y, q.x, q.y, m)?
+        let (u, v) = ec_op(p.x, p.y, q.x, q.y, m)?
+        assert x == u && y == v
+    }
+    assert cache.bases[0].windows.len() == 4 * 15
+    for m in [negf(felt(1)), p.x, p.y, felt(15), felt(16), felt(17)] {
+        let (x, y) = ec_op_cached(mut cache, ordinary, p.x, p.y, q.x, q.y, m)?
+        let (u, v) = ec_op(p.x, p.y, q.x, q.y, m)?
+        assert x == u && y == v
+    }
+    assert cache.bases[0].windows.len() == 63 * 15
+    let m = negf(felt(1))
+    let (x, y) = ec_op_cached(mut cache, ordinary, p.x, p.y, q.x, negf(q.y), m)?
+    let (u, v) = ec_op(p.x, p.y, q.x, negf(q.y), m)?
+    assert x == u && y == v
+}
+
+test "Montgomery divsteps agree with Fermat inversion on reduced and redundant inputs" {
+    let x = PEDERSEN_SHIFT.x
+    let prime = Felt { a: 1, d: PRIME_HI }
+    for _ in 0u64..128 {
+        x = addf(mulf(x, x), felt(13))
+        let want = divf(felt(1), x)
+        let v = reduce_once(poseidon_in(x))
+        assert poseidon_out(stark_inv(v)) == want
+        assert poseidon_out(stark_inv(lane_add(v, prime))) == want
+    }
 }

@@ -1,14 +1,16 @@
 namespace cairo
 
-// The FieldSqrt and RandomEcPoint table from src/ec.c. Immutable after
-// construction, shared across calls. Empty tables select Tonelli-Shanks.
+// Immutable tables for FieldSqrt, RandomEcPoint and the EC_OP generator,
+// shared across calls as in src/ec.c. Empty tables select Tonelli-Shanks
+// and the ordinary base cache.
 priv struct RootTable {
     inverse: Vec<Felt>
     roots: Vec<Felt>
     slots: Vec<u16>
+    generator: StarkGenerator
 }
 
-priv fn empty_roots() -> RootTable { RootTable { inverse: [], roots: [], slots: [] } }
+priv fn empty_roots() -> RootTable { RootTable { inverse: [], roots: [], slots: [], generator: no_generator() } }
 
 @overflow(wrap)
 priv fn root_slot(x: Felt) -> u64 { (x.a * 0x9e3779b97f4a7c15) >> 54 }
@@ -18,6 +20,7 @@ priv fn root_table() -> RootTable {
         inverse: Vec.with_capacity<Felt>(24 * 256),
         roots: Vec.with_capacity<Felt>(256),
         slots: Vec.with_capacity<u16>(1024),
+        generator: stark_generator(),
     }
     for _ in 0u64..1024 { t.slots.push(256) }
     // p - 1 = odd * 2^192. g = 3^odd, with odd = 2^59 + 17.

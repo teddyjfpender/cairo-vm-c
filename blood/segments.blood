@@ -55,7 +55,7 @@ priv fn cache_output(mut s: Segment, off: u64, x: Felt) fails { Fault } {
 }
 
 // Resolve a whole builtin instance on the first output read.
-priv fn deduce(mut s: Segment, off: u64, table: PedersenTable, mut cache: BuiltinCache) fails { Fault } {
+priv fn deduce(mut s: Segment, off: u64, table: PedersenTable, generator: StarkGenerator, mut cache: BuiltinCache) fails { Fault } {
     if s.kind == 6 && off < 16384 && off % 5 >= 2 {
         let i = off - off % 5
         let x = checked_input(s, i)?
@@ -86,7 +86,7 @@ priv fn deduce(mut s: Segment, off: u64, table: PedersenTable, mut cache: Builti
         let qx = checked_input(s, base + 2)?
         let qy = checked_input(s, base + 3)?
         let m = checked_input(s, base + 4)?
-        let (a, b) = if cache.fast { ec_op_cached(mut cache.bases, x, y, qx, qy, m)? }
+        let (a, b) = if cache.fast { ec_op_cached(mut cache.bases, generator, x, y, qx, qy, m)? }
                      else { ec_op(x, y, qx, qy, m)? }
         cache_output(mut s, base + 5, a)?
         cache_output(mut s, base + 6, b)?

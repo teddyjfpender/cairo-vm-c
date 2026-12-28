@@ -223,7 +223,7 @@ priv fn execute(mut vm: Machine, d: Insn) fails { Fault } {
     let b = Addr { seg: base.seg, off: offset(base.off, d.op1.to_u64())? }
     let y = read(vm, b)
     if empty(y) && b.seg >= 2 && b.seg - 2 < vm.active {
-        deduce(mut vm.extra[b.seg - 2], b.off, vm.table, mut vm.cache)?
+        deduce(mut vm.extra[b.seg - 2], b.off, vm.table, vm.roots.generator, mut vm.cache)?
         y = read(vm, b)
     }
     let dst = read(vm, dest)
