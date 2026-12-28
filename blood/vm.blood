@@ -44,6 +44,31 @@ pub fn Machine.new(move code: Vec<Felt>, capacity: u64, regs: Regs) -> Machine f
     Machine { code, cells, capacity, regs, plans }
 }
 
+// Keep the immutable image, decode plans and stack allocation. Shortening
+// the vector hides old cells, including holes left by a rejected call.
+// A later sparse write explicitly fills every skipped position with hole().
+pub fn Machine.reset(mut vm: Machine, regs: Regs) {
+    vm.cells.clear()
+    vm.regs = regs
+}
+
+// Validate the entire frame before dropping the previous state. A rejected
+// seed therefore leaves the caller free to inspect or resume the last run.
+pub fn Machine.restart(mut vm: Machine, regs: Regs, frame: [Value]) fails { Fault } {
+    if frame.len() > vm.capacity { fail .Limit }
+    for cell in frame {
+        if cell is .Number(x) && !canonical(x) { fail .Operand }
+    }
+    vm.reset(regs)
+    for i in 0..frame.len() {
+        match frame[i] {
+            .Number(x) => put(mut vm, i, x),
+            .Pointer(p) => put(mut vm, i, pointer(p)),
+            .Empty => {},
+        }
+    }
+}
+
 pub fn Machine.registers(vm: Machine) -> Regs { vm.regs }
 pub fn Machine.used(vm: Machine) -> u64 { vm.cells.len() }
 

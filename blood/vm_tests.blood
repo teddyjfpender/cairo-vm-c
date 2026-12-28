@@ -84,3 +84,35 @@ test "a constant push batch crosses the word boundary" {
     assert read(vm, stack(1)) == felt(std.u64.MAX)
     assert read(vm, stack(2)) == Felt { a: 1, b: 1 }
 }
+
+@budget(max_heap_allocs: 0)
+priv fn repeat_frame(mut vm: Machine, frame: [Value]) fails { Fault } {
+    for _ in 0..100 {
+        vm.restart(start(2, 2), frame)?
+        if vm.run(2, true) != (Outcome { done: 2, fault: .None }) { fail .Assertion }
+        if read(vm, stack(3)) != felt(8) { fail .Assertion }
+    }
+}
+
+test "allocation-free restart clears old assignments and validates seeds first" {
+    let add = felt(0x48307ffe7fff8000)
+    let vm = Machine.new([add, add], 4, start(2, 2))?
+    let frame: [Value; 2] = [.Number(felt(2)), .Number(felt(3))]
+    repeat_frame(mut vm, frame)?
+    let before = vm.registers()
+    let bad: [Value; 2] = [.Empty, .Number(hole())]
+    assert (try vm.restart(start(0, 0), bad)).is_err()
+    assert vm.registers() == before
+    assert read(vm, stack(3)) == felt(8)
+    let sparse: [Value; 4] = [.Empty, .Number(felt(0)), .Pointer(stack(1)), .Empty]
+    vm.restart(start(2, 2), sparse)?
+    assert vm.used() == 3
+    assert vm.read_at(stack(0)) is .Empty
+    assert vm.read_at(stack(1)) is .Number(_)
+    assert vm.read_at(stack(2)) is .Pointer(_)
+    assert vm.read_at(stack(3)) is .Empty
+    vm.reset(start(0, 0))
+    assert vm.used() == 0
+    vm.seed(3, .Number(felt(1)))?
+    assert vm.read_at(stack(1)) is .Empty
+}
