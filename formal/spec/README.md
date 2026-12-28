@@ -96,9 +96,9 @@ step. That is the same row if the hints leave `ap` and `fp` alone (`early`).
 | C | Lean definition | Its theorem | C source checked |
 | --- | --- | --- | --- |
 | Append group of `run_class` | `append`, `solve`, `group` | `group_exact`, `group_rows` | Only the addition of an immediate, `append_adjustment`, in `check-source-copy` |
-| `OP_REPEAT`, `cvm_repeat` | `copy` | `copy_append`, `copy_rows`, `copy_slots` | The copy at any length, its guards within bounds, the loop that writes the rows not: `check-source-copy` |
-| `cvm_progression` | `sum` | `sum_append`, `word_sum`, `sum_rows` | No. It runs only without rows, stop and hints |
-| Last loop of `cvm_append`, for any repeated arithmetic | `append`, again and again | `append_exact`, `append_rows` | No. More than one step only without rows, stop and hints |
+| Copies in `OP_REPEAT` via `cvm_repeat` | `copy` | `copy_append`, `copy_rows`, `copy_slots` | `check-source-copy` covers copies at any length and their guards within bounds. It omits the row loop |
+| Word additions in `cvm_progression` | `sum` | `sum_append`, `word_sum`, `sum_rows` | No |
+| Repeated arithmetic in `cvm_append` | `append`, again and again | `append_exact`, `append_rows` | No |
 | `indirect_run`, stores and loads | `indirect`, `load` | `indirect_rows`, `load_exact`, `load_rows` | No |
 | `cvm_equation_with`, `cvm_equation_rest`, `cvm_append` for one step, `cvm_indirect` | `equation` and the loops above | `equation_exact` | No |
 | Calls joined with their return, returns that find returns, an adjustment with its jump, in `run_class` | `follows`, `oneAfterAnother` | `chain_rows` | Within bounds: `check-source-grouped` |
@@ -108,12 +108,19 @@ step. That is the same row if the hints leave `ap` and `fp` alone (`early`).
 | `cvm_proof_run` | `proof`, `padded`, `room` | `proof_rows`, `padding_holes` | No |
 | `cvm_ranges`, `cvm_relocate_*` | `base`, `finalRow`, `finalMemory` | `apart`, `in_range` | Within bounds: `check-source-memory` |
 
+For ordinary mutable programs with opcode tags, `cvm_run` uses the same fast
+loop as `cvm_run_hinted` with a host. The `OP_REPEAT` tag covers copies and
+arithmetic on `[ap-1]` with an immediate or `[ap-2]`. The span must be free of
+hints. The loop limits it by the budget and stop address. When tracing or
+metering, it records rows or marks accesses for the completed prefix.
+
 **What has no theorem here, or only part of one:**
 
 - That a shortcut of the C code which declines has changed nothing. In the
   definitions it cannot, in C it is tested by what follows.
-- `compareBranch` and `sum` have their own theorems, but are not blocks of
-  `classBlock`: the first also runs the hint, the second runs only without rows.
+- `compareBranch` and `sum` have their own theorems outside `classBlock`.
+  The first also runs the hint. The oracle can group arithmetic as a series
+  of appends, including when C keeps the running sum in a word.
 - `cvm_blake_run`, several Blake2s instructions at once.
 - `cvm_indirect` and `indirect_run` on the segment of a builtin, except the range
   check.
@@ -158,12 +165,14 @@ not matter, every point has an opposite, and equal x means equal or opposite.
 - Hints are functions of registers and memory in the theorems. The program has none: put the cells that
   a hint would write into the segments.
 - `limit` depends on the capacity that the caller chose, not on Cairo.
-- `make check-spec` compares samples, other ones with `SEED=0x1f`: 5,000 random programs and 2,500 made of groups, each
-  through the four loops of the library and twice more through the fast loop without
-  rows, once without its exit;
-  250 proof runs, 2,000 field operations, 2,000 unreduced products, 60 hashes,
-  about 415 EC_OP inputs in two ways, most of them on or next to a refusal or with a base
-  that shares one coordinate with one seen before, 800 Blake2s inputs.
+- `make check-spec` compares samples. Use `SEED=0x1f` for another set. It runs
+  5,000 random programs and 2,500 made of groups, each six ways. It checks
+  single steps, the fast VM and the class API with an empty hint table. Both
+  fast paths run with and without rows. A sixth run omits both rows and the
+  exit address. The samples also include 250 proof runs, 2,000 field operations,
+  2,000 unreduced products, 60 hashes, about 415 EC_OP inputs in two ways and
+  800 Blake2s inputs. Most EC_OP inputs are on or next to a refusal or have
+  a base that shares one coordinate with one seen before.
 
 ## The program
 
