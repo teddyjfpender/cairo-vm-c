@@ -1,0 +1,116 @@
+// General CASM registry for the SN_MAIN Invoke V3 executor. Code and
+// arithmetic tables live across heights. Storage and class bindings don't.
+namespace cairo
+
+@derive(Copy)
+priv struct WindowClass { hash: Felt, sierra: bool, busy: bool = false }
+
+@derive(Copy)
+priv struct Binding { address: Felt, hash: Felt }
+
+priv struct Registry {
+    token: Felt, abi: MainnetAbi, code: Vec<Contract>, meta: Vec<WindowClass>
+}
+
+priv struct WindowBlock {
+    bindings: Vec<Binding>, items: Vec<MainnetTx>
+}
+
+priv struct PanicFrame {
+    address: Felt, hash: Felt, selector: Felt, words: Vec<Felt>
+}
+
+priv struct WindowState {
+    run: MainnetRun, bindings: Vec<Binding>, changes: Vec<Binding>, panics: Vec<PanicFrame>
+    // changes before this transaction remain visible and already journaled.
+    base: u64 = 0, reverted: bool = false
+    sierra: u64 = 0, charged_steps: u64 = 0, step_limit: u64 = 0
+    arenas: u64 = 0, ranges96: u64 = 0, add_mods: u64 = 0, mul_mods: u64 = 0
+    depth: u64 = 0
+    pc: u64 = 0, image: u64 = 0, hint: u64 = 0, op: Felt = Felt { a: 0 }
+}
+
+priv fn read_registry(mut r: Reader, fast: bool) -> Registry fails { Fault } {
+    if !eqf(take_word(mut r)?, felt(0x534e5635)) { fail .Operand }
+    let token = take_word(mut r)?
+    let count = reader_size(mut r, 512)?
+    if count == 0 || iszero(token) { fail .Operand }
+    let engine = Registry { token, abi: mainnet_abi(), code: [], meta: [] }
+    let ped = if fast { PedersenTable.new() } else { PedersenTable { points: [] } }
+    let roots = if fast { root_table() } else { empty_roots() }
+    for i in 0..count {
+        let hash = take_word(mut r)?
+        if iszero(hash) || (i > 0 && !less_word(engine.meta[i - 1].hash, hash)) { fail .Conflict }
+        let sierra = reader_size(mut r, 1)? == 1
+        let c = load_contract(mut r)?
+        c.vm.cache = block_cache(fast)
+        if fast {
+            let hash_used = false
+            let curve_used = false
+            for e in c.entries {
+                for j in 0..e.n {
+                    let k = (e.kinds >> (8 * j)) & 255
+                    if k == 2 { hash_used = true }
+                    if k == 4 { curve_used = true }
+                }
+            }
+            if hash_used { c.vm.table = ped.clone() }
+            if curve_used { c.vm.roots = roots.clone() }
+        }
+        engine.code.push(move c)
+        engine.meta.push(WindowClass { hash, sierra })
+    }
+    engine
+}
+
+priv fn read_window(mut r: Reader) -> WindowBlock fails { Fault } {
+    let n = reader_size(mut r, 8192)?
+    let bindings = Vec.with_capacity<Binding>(n)
+    for _ in 0..n {
+        let address = take_word(mut r)?
+        let hash = take_word(mut r)?
+        if address.d >> 59 != 0 { fail .Address }
+        for b in bindings { if eqf(b.address, address) { fail .Conflict } }
+        bindings.push(Binding { address, hash })
+    }
+    let count = reader_size(mut r, 1024)?
+    if count == 0 { fail .Operand }
+    let items = Vec.with_capacity<MainnetTx>(count)
+    for i in 0..count {
+        let tx = read_invocation(mut r, true)?
+        if i != 0 {
+            let b = items[0]
+            if !tx.slots.is_empty() || tx.height != b.height || tx.timestamp != b.timestamp ||
+               !eqf(tx.sequencer, b.sequencer) || !eqf(tx.history, b.history) { fail .Conflict }
+            for j in 0u64..3 { if tx.prices[j] != b.prices[j] { fail .Conflict } }
+        }
+        items.push(move tx)
+    }
+    WindowBlock { bindings, items }
+}
+
+priv fn binding(s: WindowState, address: Felt) -> Felt fails { Fault } {
+    for row in s.changes { if eqf(row.address, address) { return row.hash } }
+    for row in s.bindings { if eqf(row.address, address) { return row.hash } }
+    fail .Missing
+}
+
+// Reentry needs an independent VM stack and segments. Allocate a second
+// image only when all prepared copies are live. Reuse it on later calls.
+priv fn resolve_code(mut engine: Registry, hash: Felt) -> u64 fails { Fault } {
+    let source = engine.meta.len()
+    for i in 0..engine.meta.len() {
+        if eqf(engine.meta[i].hash, hash) {
+            if !engine.meta[i].busy { return i }
+            source = i
+        }
+    }
+    if source == engine.meta.len() { fail .Missing }
+    if engine.meta.len() >= 1024 { fail .Limit }
+    let copy = engine.code[source].clone()
+    let desc = engine.meta[source]
+    let id = engine.meta.len()
+    engine.code.push(move copy)
+    engine.meta.push(WindowClass { hash, sierra: desc.sierra })
+    id
+}

@@ -12,7 +12,7 @@ priv fn mainnet_abi() -> MainnetAbi {
                  transfer: entry_selector("transfer"), balances: entry_selector("ERC20_balances") }
 }
 
-priv fn mainnet_json(s: MainnetRun, height: u64, bill: ChargeBill) -> std.bytes.Bytes {
+priv fn mainnet_fields(s: MainnetRun, height: u64, bill: ChargeBill) -> std.bytes.Bytes {
     let h = s.host
     let b = std.bytes.Bytes.new()
     b.push_str("{\"height\":$height,\"nonce\":${h.nonce},\"fee\":${bill.fee},\"l2\":${bill.l2},\"data\":${bill.data},\"hash\":")
@@ -60,7 +60,13 @@ priv fn mainnet_json(s: MainnetRun, height: u64, bill: ChargeBill) -> std.bytes.
         json_felt(mut b, slot.value)
         b.push_str("]")
     }
-    b.push_str("]}\n")
+    b.push_str("]")
+    b
+}
+
+priv fn mainnet_json(s: MainnetRun, height: u64, bill: ChargeBill) -> std.bytes.Bytes {
+    let b = mainnet_fields(s, height, bill)
+    b.push_str("}\n")
     b
 }
 

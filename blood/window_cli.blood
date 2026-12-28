@@ -1,0 +1,135 @@
+namespace cairo
+
+priv fn window_json(s: WindowState, height: u64, bill: ChargeBill) -> std.bytes.Bytes {
+    let b = mainnet_fields(s.run, height, bill)
+    let flag = if s.reverted { "true" } else { "false" }
+    b.push_str(",\"reverted\":$flag,\"deployed\":[")
+    for i in s.base..s.changes.len() {
+        if i > s.base { b.push_str(",") }
+        json_list(mut b, [s.changes[i].address, s.changes[i].hash])
+    }
+    b.push_str("],\"failure\":[")
+    for j in 0..s.panics.len() {
+        let frame = s.panics[s.panics.len() - 1 - j]
+        if j != 0 { b.push_str(",") }
+        b.push_str("[")
+        json_felt(mut b, frame.address)
+        b.push_str(",")
+        json_felt(mut b, frame.hash)
+        b.push_str(",")
+        json_felt(mut b, frame.selector)
+        b.push_str(",")
+        json_list(mut b, frame.words)
+        b.push_str("]")
+    }
+    b.push_str("]}\n")
+    b
+}
+
+priv fn start_next(mut s: WindowState, block: WindowBlock, i: u64) fails { Fault } {
+    let tx = block.items[i]
+    let j = i
+    while j > 0 {
+        j -= 1
+        let previous = block.items[j]
+        if eqf(previous.account, tx.account) {
+            if previous.nonce == std.u64.MAX || previous.nonce + 1 != tx.previous { fail .Transaction }
+            break
+        }
+    }
+    s.base = s.changes.len()
+    s.reverted = false
+    s.sierra = 0
+    s.charged_steps = 0
+    s.arenas = 0
+    s.ranges96 = 0
+    s.add_mods = 0
+    s.mul_mods = 0
+    s.panics.clear()
+    s.run.meter = VmCharge {}
+    s.run.calls.clear()
+    s.run.host.sender = tx.account
+    s.run.host.nonce = tx.previous
+    s.run.host.steps = 0
+    s.run.host.calls = 0
+    s.run.host.syscalls = 0
+    s.run.host.ranges = 0
+    s.run.host.ec = 0
+    s.run.host.hashes = 0
+    s.run.host.permutations = 0
+    s.run.host.bitwise = 0
+    s.run.host.arenas = 0
+    s.run.host.ranges96 = 0
+    s.run.host.add_mods = 0
+    s.run.host.mul_mods = 0
+    s.run.host.writes.clear()
+    s.run.host.events.clear()
+}
+
+priv fn window_cli(args: [str]) needs { std.sys.Random, std.sys.Fs, std.sys.Stdio } fails { Fault, std.sys.IoError } {
+    if args.len() < 3 || args.len() > 4 { fail .Operand }
+    let rounds = decimal(args[2])?
+    if rounds == 0 || rounds > 1000 { fail .Limit }
+    let fast = args.len() == 3 || mode(args[3])?
+    let r = Reader { data: load_words(args[1])? }
+    let e = read_registry(mut r, fast)?
+    let count = reader_size(mut r, 1024)?
+    let blocks: Vec<WindowBlock> = []
+    for _ in 0..count { blocks.push(read_window(mut r)?) }
+    if count == 0 || r.pos != r.data.len() { fail .Operand }
+    r.data.clear()
+    let roots: Vec<Root> = []
+    let prefixes: Vec<CalldataPrefix> = []
+    for k in 0..count {
+        let input = std.bytes.Bytes.new()
+        if std.sys.Stdio.read_in(mut input)? != 1 || input.view_of()[0] != (k & 255).to_u8() { fail .Operand }
+        let block = blocks[k]
+        let height = block.items[0].height
+        if height < 10 { fail .Operand }
+        let expected: Vec<std.bytes.Bytes> = []
+        let times: Vec<u64> = []
+        let fault = false
+        for round in 0..rounds {
+            let run = mainnet_host(block.items[0], felt(0), felt(0), e.token, fast)?
+            let s = WindowState { run: move run, bindings: block.bindings.clone(), changes: [], panics: [] }
+            let elapsed = 0u64
+            let begin = std.perf.now_ns()
+            let .Ok(bytes) = try std.sys.Random.bytes(32) else { fail .Hint }
+            for j in 0u64..4 { s.run.host.seed[j] = std.bytes.load_u64_le(bytes, 8 * j) }
+            s.run.host.roots = move roots
+            s.run.host.prefixes = move prefixes
+            set_slot(mut s.run.host, felt(1), felt(height - 10), block.items[0].history)?
+            for i in 0..block.items.len() {
+                if i != 0 { start_next(mut s, block, i)? }
+                let result = try window_execute(mut e, mut s, block.items[i])
+                elapsed += std.perf.now_ns() - begin
+                match result {
+                    .Err(err) => {
+                        if round != 0 { fail .Assertion }
+                        let b = std.bytes.Bytes.new()
+                        b.push_str("{\"fault\":${err.code()},\"tx\":$i,\"image\":${s.image},\"pc\":${s.pc},\"hint\":${s.hint},\"steps\":${s.run.host.steps},\"op\":")
+                        json_felt(mut b, s.op)
+                        b.push_str("}\n")
+                        std.sys.Stdio.write_out(b.view_of())?
+                        for j in 0..e.meta.len() { e.meta[j].busy = false }
+                        fault = true
+                    },
+                    .Ok(bill) => {
+                        let json = window_json(s, height, bill)
+                        if round == 0 {
+                            std.sys.Stdio.write_out(json.view_of())?
+                            expected.push(move json)
+                        } else if json.view_of() != expected[i].view_of() { fail .Assertion }
+                    },
+                }
+                if fault { break }
+                begin = std.perf.now_ns()
+            }
+            roots = s.run.host.roots.clone()
+            prefixes = s.run.host.prefixes.clone()
+            if fault { break }
+            times.push(elapsed + (std.perf.now_ns() - begin))
+        }
+        for ns in times { std.sys.Stdio.write_out("$ns\n")? }
+    }
+}
