@@ -28,6 +28,7 @@ make -j4 all            # build/libblockifier.a and build/libblockifier.so
 make check              # all tests, the signed run and the check below
 make mutations          # plant mistakes and see that the tests find them
 make sanitize           # with GCC on Linux
+make race               # ThreadSanitizer, with Clang on Linux
 make proofs             # with Lean and CBMC: first `make -C .. proof-tools TOOLS="lean cbmc"`
 make results            # recompute the stored measurements, runs nothing anew
 make compare            # against the published Rust Blockifier, needs cargo
@@ -83,12 +84,33 @@ folder's own.
 
 **Limits and memory.** `bf_limits` serves calls of usual size. A machine
 reserves address space for each depth and only touched cells become real
-memory: fifty nested calls took 28 MB. Calls that use most of the gas of a
-transaction can need more and give `BF_LIMIT`. For those create a second
-executor on the same state with `limits.vm = cvm_large_limits`, run the
-transaction again and destroy it after. It reserves about 5 GB of address
-space per depth and can keep some gigabytes. The executor does not do this
-by itself, because only the caller knows how much memory a block may take.
+memory: fifty nested calls took 28 MB. A valid transaction can need more than these
+limits, also a cheap one. The candidate calls and sessions reach them after
+([test_mixed.c](test_mixed.c) checks each number and the next one):
+
+| In one transaction of the test contract | Runs with the usual limits | L2 gas of that |
+| --- | ---: | ---: |
+| events | 248 | 13 million |
+| calls below the first | 248 | 39 million |
+| reads of different slots | 1,170 | 60 million |
+
+An executor of `bf_create` with `bf_limits` has fewer arrays and ends sooner. One execution may use 1,110 million, so this is no rare case.
+
+`BfHost.large` says what to do then. With 0, the default, the block ends with `BF_LIMIT`.
+Otherwise it is the number of bytes of address space that a second worker may take. That
+one is made for this transaction, with the largest limits, runs it again from the same
+state and is destroyed. There is at most one at a time, also with many workers. It takes
+5 to 11 GB of address space for each depth of calls. The three tests above, two or three
+calls deep, needed 10 to 33 GB. Of that 0.5 to 1.3 GB became real memory at the peak, and
+one event more than the usual limits took 5 ms and not 2 (on a laptop that was in use).
+2^38 bytes were enough for all tests. On a machine that does not overcommit memory it may
+not get them, and then the answer is still `BF_LIMIT`.
+
+**The second worker has limits too**, for example 6,400 arrays or arrays of 65,536 cells,
+and 4,000 calls in one transaction exceed them. So `BF_LIMIT` stays possible for a valid
+block, and whoever has only this executor stops there. Keep another one ready. The
+incremental `bf_execute` does not repeat anything by itself: make a second executor on
+the same state with `limits.vm = cvm_large_limits`.
 
 ## The version of a block
 
@@ -147,7 +169,8 @@ A successful paid revert commits the nonce and fees while rolling back
 the execution subtree. A failed validation commits nothing. A local read
 fault, unsupported feature, VM error or exhausted worker limit aborts the
 candidate. Never interpret one of those as a bad signature or a paid
-revert. The state cache retains reads across rollback. Run simulations on
+revert. [Some envelopes](failure.md#envelopes-without-a-verdict) that Blockifier executes
+are `BF_UNSUPPORTED` here. The state cache retains reads across rollback. Run simulations on
 a separate overlay when collecting a block's exact initial read set.
 
 ## Historical replay
@@ -236,6 +259,7 @@ The standalone binding and C executor have no such Rust dependency.
 | --- | --- |
 | Transaction identities | [Hash inputs and archive rules](tx.md), including deployment address derivation and fixed mainnet examples |
 | State | [Nested journals, storage, class declarations, aliases and OS reads](state.md) with a randomized model and rollback tests. [Publication](test_publish.c) of overlays against plain arrays and against a serial run |
+| Parallel execution | [Random blocks](test_mixed.c) whose transactions depend on each other, against the serial run, and ThreadSanitizer (`make race`) |
 | Execution | [Transaction phases](execute.c), [calls through cairo-vm-c](call.c), [curve arithmetic](crypto.md), [trees of calls](test_calls.c) and [planted mistakes](mutations.py) |
 | Charging | [Fee checks and gas estimates](fee.md), Sierra gas and CairoSteps counters, DA, reverted work and a Cairo fee transfer |
 | Capacity | [Eight admission dimensions, class hashing and migrations](bouncer.md) with standalone and marginal checks, and [a reference that counts every set again](test_admission.c) |

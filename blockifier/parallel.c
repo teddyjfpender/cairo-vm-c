@@ -163,6 +163,7 @@ static void *run(void *ctx)
     int stopped;
     for (; w->index < p->count; w->index += p->width) {
         const BfInput *input = p->inputs + w->index;
+        BfExecutor *large = NULL;
         bf_overlay_clear(w->state);
         w->ordered = w->stale = 0;
         w->exec->before_transfer = ordered;
@@ -175,13 +176,18 @@ static void *run(void *ctx)
             w->exec->before_transfer = NULL;
             s = bf_execute(w->exec,input,BF_CANDIDATE,&r);
         }
+        if (s == BF_LIMIT && w->exec->large) {
+            /* Only the worker whose turn it is gets here, so there is one at a time. */
+            bf_overlay_clear(w->state);
+            s = bf_execute_large(w->exec,input,&r,&large);
+        }
         pthread_mutex_lock(&p->lock);
         if (s != BF_INCLUDED && s != BF_REVERTED) {
             stop(p,s);
         } else if (!bf_overlay_publish(p->state,w->state)) {
             stop(p,BF_LOCAL);
         } else {
-            report(p,w->exec,&r);
+            report(p,large ? large : w->exec,&r);
             p->totals = w->exec->weight;
             if (++p->next < p->count) {
                 /* Once a full window of retries accounts for at least
@@ -197,6 +203,7 @@ static void *run(void *ctx)
         }
         stopped = p->stopped;
         pthread_mutex_unlock(&p->lock);
+        bf_destroy(large);
         if (stopped) break;
     }
     return NULL;
@@ -293,12 +300,15 @@ static void finish_serial(Pool *p)
     e->ctx = p->classes ? p->classes : p->host->context;
     e->weight = p->totals;
     for (; p->next < p->count; ++p->next) {
+        BfExecutor *large = NULL;
         s = bf_execute(e,p->inputs+p->next,BF_CANDIDATE,&r);
+        if (s == BF_LIMIT && e->large) s = bf_execute_large(e,p->inputs+p->next,&r,&large);
+        if (s == BF_INCLUDED || s == BF_REVERTED) report(p,large ? large : e,&r);
+        bf_destroy(large);
         if (s != BF_INCLUDED && s != BF_REVERTED) {
             p->status = s;
             return;
         }
-        report(p,e,&r);
     }
     p->totals = e->weight;
 }
@@ -336,6 +346,7 @@ static BfStatus parallel(void *ctx, const CvmEngine *engine, const BfHost *host,
                                     options->scratch ? options->scratch+i : NULL);
         if (!w->exec) goto done;
         if (!options->scratch) w->exec->grow = engine;
+        w->exec->large = host->large;
         w->exec->turn = w;
         /* Start every missing thread before any job can see this block.
          * On partial startup the initialized lanes stay idle and reusable. */

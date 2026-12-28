@@ -461,7 +461,7 @@ static void historical(CvmEngine *engine, BfBlock *block)
         tx.tx.class_hash = hash;          /* Cairo 1 cannot be declared by v0/v1. */
         assert(bf_execute(e,&tx,BF_REPLAY,&r) == BF_REJECTED);
         tx.tx.class_hash = valid;
-        assert(bf_execute(e,&tx,BF_CANDIDATE,&r) == BF_REJECTED);
+        assert(bf_execute(e,&tx,BF_CANDIDATE,&r) == BF_UNSUPPORTED);
         assert(bf_execute(e,&tx,BF_QUERY,&r) == BF_INCLUDED);
         expect(state,BF_DECLARED,&valid,NULL,&zero);
         assert(bf_tx_hash(&h,&tx.tx,&block->chain_id));
@@ -496,7 +496,7 @@ static void historical(CvmEngine *engine, BfBlock *block)
     assert(bf_contract_address(&address,&zero,&one,&valid,NULL,0));
     tx.tx.sender = address;
     assert(bf_tx_hash(&h,&tx.tx,&block->chain_id));
-    assert(bf_execute(e,&tx,BF_CANDIDATE,&r) == BF_REJECTED);
+    assert(bf_execute(e,&tx,BF_CANDIDATE,&r) == BF_UNSUPPORTED);
     assert(bf_execute(e,&tx,BF_QUERY,&r) == BF_INCLUDED);
     expect(state,BF_CLASS_HASH,&address,NULL,&zero);
     assert(bf_replay(e,&tx,&h,&r) == BF_INCLUDED);

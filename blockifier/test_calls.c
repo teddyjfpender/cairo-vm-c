@@ -20,6 +20,8 @@ enum { SENDER = 0x2a, TOKEN = 0x43, SEQUENCER = 0x77, OLD_SENDER = 0x2b };
 enum { A = 0x100, B = 0x200, OLD = 0x400, NOBODY = 0x999 };                 /* contracts */
 enum { ACCOUNT = 0xacc, OLD_ACCOUNT, PLAY, OLD_PLAY, HIDDEN };              /* classes */
 #define FUNDS 1000000000000000UL
+/* Fees of postcheck(), with every price 1. */
+enum { POST_BOUNDS = 2152335, POST_BALANCE = 1546934 };
 #define PASSWORD "0x50415353574f5244"
 /* Lines of a script, see play.cairo. */
 enum { PANIC, READ, WRITE, EVENT, MESSAGE, CALL, LIBRARY, DEPLOY, REPLACE, CLASS_AT, KECCAK,
@@ -729,6 +731,62 @@ static void large(World *w)
     }
 }
 
+/* An execution that succeeds and then fails the check of its fee is undone, but it is
+ * charged by the bill from before that: for a bound the least of use and bound of each
+ * gas, for the balance all of it. AccountTransaction::run_revertible takes
+ * recommended_fee() of the first report there. The bill of what is left is smaller. */
+static void postcheck(World *w)
+{
+    BfExecutor *e;
+    BfReceipt r;
+    BfBill bill;
+    Tx t;
+    Felt x;
+    unsigned long fee;
+    int i;
+    for (i = 0; i < 2; ++i) {
+        begin(&t,i ? "a balance spent below the fee" : "a bound below the use",SENDER,A);
+        if (i) {
+            t.count = 1;
+            put(&t,TOKEN);
+            CHECK(bf_selector(t.data+t.count++,"transfer"));
+            put(&t,3);
+            put(&t,NOBODY);
+            put(&t,FUNDS-5);
+            put(&t,0);
+            t.in.tx.calldata = t.data;
+            t.in.tx.calldata_len = t.count;
+            t.in.tx.bounds.l1 = t.in.tx.bounds.data = 100000;
+        } else {
+            for (fee = 0; fee < 5; ++fee) line(&t,WRITE,2,20+fee,7,0);
+            finish(&t);
+        }
+        /* The whole bill, from a sender with enough and without a bound in the way. */
+        e = fresh(w,NULL);
+        if (i) t.data[5] = num(5);
+        t.in.tx.query = 1;
+        CHECK(bf_execute(e,&t.in,BF_QUERY,&r) == BF_INCLUDED);
+        bill = r.bill;
+        t.in.tx.query = 0;
+        if (i) t.data[5] = num(FUNDS-5);
+        else t.in.tx.bounds.data = bill.gas.data-1;
+        fee = bill.gas.l1+bill.gas.l2+bill.gas.data;
+        CHECK(is(&bill.fee,fee));
+        fee -= !i;
+        CHECK(bf_execute(e,&t.in,BF_CANDIDATE,&r) == BF_REVERTED);
+        CHECK(r.fee_status == (i ? BF_FEE_BALANCE : BF_FEE_BOUNDS));
+        CHECK(fee == (i ? POST_BALANCE : POST_BOUNDS) && is(&r.bill.fee,fee));
+        CHECK(r.bill.gas.l1+r.bill.gas.l2+r.bill.gas.data < fee);
+        paid(w,&t,&r,FUNDS);
+        CHECK(!balance(w,NOBODY));
+        x = slot(w,A,20);
+        CHECK(is(&x,A+20));
+        CHECK(bf_failure(e) && bf_failure(e)->phase == BF_POSTCHECK && bf_failure(e)->text);
+        CHECK(strstr(bf_failure(e)->text,i ? "Insufficient fee token balance" : "Insufficient max L1DataGas"));
+        bf_destroy(e);
+    }
+}
+
 /* Constructors, replaced classes and the transaction in a transaction. */
 static void classes(World *w)
 {
@@ -836,6 +894,7 @@ int main(void)
     metering(&w);
     step_limits(&w);
     large(&w);
+    postcheck(&w);
     classes(&w);
     views(&w);
     depth(&w);

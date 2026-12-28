@@ -51,10 +51,12 @@ then a block of 0.14.5 can only be compared with a Blockifier of the same commit
 [node.rs](rust/node.rs) refuses any other.
 
 **The limit of events.** Since [a7a0a47f](https://github.com/starkware-libs/sequencer/commit/a7a0a47fd53f)
-0.14.4 allows 3,000 events, before that 1,000. The schedules have 3,000, but the arrays
-of `bf_limits` hold 1,000 per transaction. One with more ends with `BF_LIMIT`, which is
-no verdict. `bf_create` takes up to 3,000 in `BfLimits.events`. The candidate calls use
-`bf_limits` as it is, so such a block needs another executor.
+0.14.4 allows 3,000 events, before that 1,000. The rule is for validation, execution and
+the payment of the fee each, so a transaction can have more. The arrays of `bf_limits`
+hold 1,000 per transaction, and one with more ends with `BF_LIMIT`, which is no verdict.
+`bf_create` takes up to 9,000 in `BfLimits.events`, and so does the second worker of
+[`BfHost.large`](README.md#what-cairo-vm-c-does-and-what-is-here). With it 3,000 events in
+one execution are included and 3,001 are a paid revert, as in Blockifier.
 
 ## What the caller provides
 

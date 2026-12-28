@@ -16,6 +16,28 @@ all borrow the executor's storage. Copy the text before reusing the executor.
 | `BF_FULL` | Roll back all writes for the attempt. | Capacity phase. |
 | `BF_LOCAL`, `BF_LIMIT`, `BF_UNSUPPORTED`, `BF_VM_ERROR`, `BF_INVALID` | Roll back the attempt. Abort the candidate. | Phase, any VM diagnostic and the host error. |
 
+### Envelopes without a verdict
+
+A gateway refuses these transactions of an account, but Blockifier has no such rule and
+executes them. A block with one is not wrong, and this folder cannot say what it gives.
+New blocks (`BF_CANDIDATE`) and `BF_PREFLIGHT` end with `BF_UNSUPPORTED`:
+
+* a version other than 3, or bounds for L1 gas only,
+* a data availability mode other than 0 for the nonce or the fee,
+* paymaster data or account deployment data,
+* no fee at all, so that `TransactionInfo::enforce_fee` is false: every bound times its
+  price is zero, and there is no tip on L2 gas. Blockifier then checks no bound and no
+  balance and transfers nothing. `BF_REPLAY` gives the same answer for it, except for the
+  old forms that never had a fee.
+
+The [Rust comparison](oracle/README.md) checks that Blockifier includes the V3 ones.
+`BF_REJECTED` remains where Blockifier refuses too: a wrong nonce, signature or balance,
+bounds below the minimum, and a sender that cannot be an address. A call from a
+transaction of version 0, such as a message from L1, to the one class that Blockifier
+refuses there gives `BF_UNSUPPORTED` as well.
+
+### Outcomes in detail
+
 An account validation panic has phase `BF_VALIDATE` and status
 `CVM_PANICKED`. Cairo 1 prints the validation panic summary directly.
 A Cairo 1 account that returns the wrong validation data has phase
@@ -23,7 +45,9 @@ A Cairo 1 account that returns the wrong validation data has phase
 retdata. Cairo 0 accepts any successful validation result.
 
 A fee postcheck that reverts a successful execution has phase
-`BF_POSTCHECK` and status `CVM_RETURNED`. Its text uses the original fee,
+`BF_POSTCHECK` and status `CVM_RETURNED`. The fee that is charged comes from the bill
+before the rollback: what the bounds allow if one is exceeded, all of it if the balance
+is too low. Its text uses the original fee,
 resource amounts and balances before rollback. Nonce mismatches,
 duplicate declarations and replay proof-fact errors record the transaction
 phase, `CVM_RETURNED` and `BF_ROOT`. No VM frame owns those errors. Addresses

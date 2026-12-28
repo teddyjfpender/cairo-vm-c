@@ -11,6 +11,12 @@ typedef struct {
     BfSink receipt;
     BfVisit diff, compressed, os_reads;
     void *context;
+    /* A transaction that needs more than the usual limits runs once more, on a separate
+     * worker with the largest ones, which is destroyed after it. This is how many bytes
+     * of address space that worker may take, 5 to 11 GB for each depth of calls. There is
+     * at most one at a time. With zero there is none, and the block ends with BF_LIMIT,
+     * which is no verdict. It can end so in any case: have another executor ready. */
+    size_t large;
 } BfHost;
 
 typedef struct {

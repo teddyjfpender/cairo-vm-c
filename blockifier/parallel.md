@@ -92,6 +92,11 @@ provided the host has not failed.
 The expanded worker can serve subsequent calls in the same session.
 The incremental `bf_create` API always honors the caller's explicit limits.
 
+A transaction that still ends with `BF_LIMIT` runs once more on a separate large worker
+if `BfHost.large` allows it, see [Limits and memory](README.md#what-cairo-vm-c-does-and-what-is-here).
+Only the worker whose turn it is does this, so there is never more than one, and it reads
+the final state before the transaction.
+
 ## Execution and invariants
 
 Each worker handles indices congruent to its slot modulo the width. Only
@@ -171,6 +176,18 @@ and calldata are replaced in place. Half of the blocks have an input with a faul
 few are too small, and between any two comes one whose version has no rules. Each must
 equal a run that keeps nothing, with a new executor, worker and hash cache for every
 transaction: the first error, all receipts, hashes and totals, and the state.
+
+[test_mixed.c](test_mixed.c) is for the code that runs after a conflict. It draws 1,500
+blocks from a seed. Their transactions pay each other, call, deploy, declare and replace
+classes, get messages from L1, fail, and share a few slots, and some senders can pay only
+after an earlier transaction. The reader waits now and then, so that attempts become
+stale. Each block runs serially, with new threads and in a warm session with one to six
+workers, and every byte that a caller sees must be equal. About 1,800 attempts are
+repeated. `build/test-mixed BLOCKS SEED` draws others. Five mistakes planted in the
+restart and in the serial rest must be found (`make mutations`).
+
+`make race` runs the three tests of this folder's threads under ThreadSanitizer. Then it
+removes a lock, and the sanitizer has to report that.
 
 The optional benchmark alternates serial and four-worker runs, reporting
 the median of seven per workload. Each candidate runs 96 transactions

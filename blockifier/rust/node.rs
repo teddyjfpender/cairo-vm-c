@@ -93,6 +93,7 @@ pub struct Registry<'a> {
     engine: &'a bf::Engine,
     pricing: bf::Pricing,
     entries: HashMap<Word, Image<'a>>,
+    large: usize,
 }
 
 impl<'a> Registry<'a> {
@@ -101,7 +102,15 @@ impl<'a> Registry<'a> {
             engine,
             pricing,
             entries: HashMap::new(),
+            large: 0,
         }
+    }
+
+    /// What [`bf::Parent::large`] says for every block: how much address space a second
+    /// worker may take for a transaction that needs more than the usual limits. It is 0,
+    /// so none, until a node says otherwise.
+    pub fn allow_large(&mut self, bytes: usize) {
+        self.large = bytes;
     }
 
     /// A cache belongs to a single engine and OS cost model. Supply V2
@@ -447,6 +456,9 @@ impl<'a, R: StateReader> bf::Parent<'a> for Snapshot<'a, R> {
                 }
             }
         })
+    }
+    fn large(&self) -> usize {
+        self.registry.large
     }
     fn resolve(&self, hash: Word) -> Option<bf::Resolved<'a>> {
         let image = self.registry.entries.get(&hash)?;

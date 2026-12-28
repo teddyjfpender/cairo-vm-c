@@ -296,6 +296,13 @@ pub enum Key {
 pub trait Parent<'a> {
     fn read(&self, key: Key) -> Option<Felt>;
     fn resolve(&self, hash: Felt) -> Option<Resolved<'a>>;
+    /// Bytes of address space for a second worker, which runs a transaction again that
+    /// needs more than the usual limits. It takes 5 to 11 GB for each depth of calls
+    /// and is destroyed after that transaction. With zero such a block ends with
+    /// [`Failure::Limit`], which is no verdict.
+    fn large(&self) -> usize {
+        0
+    }
 }
 
 #[repr(C)]
@@ -539,6 +546,7 @@ struct Host {
     compressed: Visit,
     os_reads: Visit,
     context: Context,
+    large: usize,
 }
 const _: () = {
     assert!(size_of::<Input>() == 512 && size_of::<Block>() == 360 && size_of::<Config>() == 176);
@@ -546,7 +554,7 @@ const _: () = {
     assert!(
         size_of::<RawEvent>() == 72 && size_of::<RawMessage>() == 88 && size_of::<RawCall>() == 200
     );
-    assert!(size_of::<Summary>() == 128 && size_of::<Host>() == 56);
+    assert!(size_of::<Summary>() == 128 && size_of::<Host>() == 64);
 };
 #[repr(C)]
 struct RawFailure {
@@ -972,6 +980,7 @@ fn execute<'a, const CAPTURE: bool>(
         compressed: visit::<1>,
         os_reads: visit::<2>,
         context: ptr::addr_of_mut!(stage).cast(),
+        large: parent.large(),
     };
     let mut summary = Summary::default();
     let mut stats = ParallelStats::default();

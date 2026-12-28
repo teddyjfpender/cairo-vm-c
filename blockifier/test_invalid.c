@@ -66,13 +66,29 @@ static void check(Probe *p, BfTx tx, BfMode mode, BfStatus expected)
     assert(!bf_weight(p->exec).transactions);
 }
 
-/* Each field is representable in a historical transaction hash. The
- * current candidate restrictions follow apollo_gateway's stateless
- * validator, starknet_api ContractAddress::validate and V3 RPC bounds. */
-static void historical(Probe *p, BfTx tx)
+/* No contract can be at such an address, so Blockifier never accepts one either. */
+static void impossible(Probe *p, BfTx tx)
 {
     check(p,tx,BF_CANDIDATE,BF_REJECTED);
     check(p,tx,BF_REPLAY,BF_LOCAL);
+}
+
+/* apollo_gateway's stateless validator refuses these, but Blockifier has no such rule.
+ * So a new block with one of them gets no verdict here. */
+static void unusual(Probe *p, BfTx tx)
+{
+    check(p,tx,BF_CANDIDATE,BF_UNSUPPORTED);
+    check(p,tx,BF_PREFLIGHT,BF_UNSUPPORTED);
+    check(p,tx,BF_REPLAY,BF_LOCAL);
+}
+
+/* TransactionInfo::enforce_fee is false for it: Blockifier runs it without a fee. */
+static void unpaid(Probe *p, BfTx tx)
+{
+    check(p,tx,BF_CANDIDATE,BF_UNSUPPORTED);
+    check(p,tx,BF_PREFLIGHT,BF_UNSUPPORTED);
+    check(p,tx,BF_REPLAY,BF_UNSUPPORTED);
+    check(p,tx,BF_QUERY,BF_LOCAL);
 }
 
 static void current(Probe *p, BfTx base)
@@ -80,34 +96,59 @@ static void current(Probe *p, BfTx base)
     BfTx tx;
     tx = base;
     tx.sender = zero;
-    historical(p,tx);
+    impossible(p,tx);
     tx.sender = one;
-    historical(p,tx);
+    impossible(p,tx);
     tx.sender.limb[0] = 2;
     check(p,tx,BF_CANDIDATE,BF_LOCAL);
     tx.sender = upper;
-    historical(p,tx);
+    impossible(p,tx);
     --tx.sender.limb[0];
     check(p,tx,BF_CANDIDATE,BF_LOCAL);
     tx = base;
     tx.paymaster_data = &one;
     tx.paymaster_data_len = 1;
-    historical(p,tx);
+    unusual(p,tx);
     tx = base;
     tx.account_deployment_data = &one;
     tx.account_deployment_data_len = 1;
-    historical(p,tx);
+    unusual(p,tx);
     tx = base;
     tx.nonce_da_mode = 1;
-    historical(p,tx);
+    unusual(p,tx);
     tx = base;
     tx.fee_da_mode = 1;
-    historical(p,tx);
+    unusual(p,tx);
     tx = base;
     tx.l1_only = 1;
     tx.bounds.l2 = tx.bounds.data = 0;
     tx.max_prices.l2 = tx.max_prices.data = zero;
-    historical(p,tx);
+    unusual(p,tx);
+    tx.bounds.l1 = 0;
+    unpaid(p,tx);
+    tx = base;
+    tx.max_prices.l1 = tx.max_prices.l2 = tx.max_prices.data = zero;
+    unpaid(p,tx);
+    tx.tip = 1;                 /* a price of the L2 gas too */
+    check(p,tx,BF_CANDIDATE,BF_LOCAL);
+    tx.tip = 0;
+    tx.bounds.l1 = tx.bounds.data = 0;
+    unpaid(p,tx);
+    tx.max_prices.l1 = tx.max_prices.data = one;
+    unpaid(p,tx);
+    tx.bounds.data = 1;
+    check(p,tx,BF_CANDIDATE,BF_LOCAL);
+    tx.bounds.data = 0;
+    tx.bounds.l1 = 1;
+    check(p,tx,BF_CANDIDATE,BF_LOCAL);
+    tx = base;
+    tx.version = 1;
+    tx.bounds.l1 = tx.bounds.l2 = tx.bounds.data = 0;
+    tx.max_prices.l1 = tx.max_prices.l2 = tx.max_prices.data = zero;
+    if (tx.kind == BF_DECLARE) tx.compiled_class_hash = zero;
+    unpaid(p,tx);
+    tx.max_fee = one;
+    unusual(p,tx);
     tx = base;
     tx.query = 1;
     check(p,tx,BF_CANDIDATE,BF_REJECTED);

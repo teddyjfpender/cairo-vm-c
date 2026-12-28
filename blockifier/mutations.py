@@ -1,6 +1,6 @@
 """Plant mistakes, one at a time, and show that the tests refuse each of them.
 
-Run it by `make mutations`. The sources stay as they are: each changed copy is
+Run it by `make mutations`, or by `make race` for --race. The sources stay as they are: each changed copy is
 compiled below build/. The last rows are uses of cairo-vm-c that it does not
 promise, for check_public.py."""
 import os
@@ -20,6 +20,29 @@ PARALLEL = [
      "!bf_overlay_discard_suffix(e->state,validated)", "0"),
     ("retain the discarded call's gas debit", "execute.c",
      "p->remaining = remaining;", "(void)remaining;"),
+]
+# Mistakes that only blocks with every kind of dependency show: see test_mixed.c.
+MIXED = [
+    ("the faulty class runs below a transaction of version 0", "call.c",
+     "    if (!e->input->tx.version && BF_EQ(hash,&blocked)) return stop(e,BF_UNSUPPORTED);\n", ""),
+    ("a stale attempt is published", "parallel.c",
+     "w->stale = result == BF_RESTART;", "w->stale = 0;"),
+    ("an early answer is not repeated after a conflict", "parallel.c",
+     "if (!w->ordered) ordered(w,0);", "if (!w->ordered) { ordered(w,0); w->stale = 0; }"),
+    ("the status of the second attempt is ignored", "parallel.c",
+     "            w->exec->before_transfer = NULL;\n            s = bf_execute(",
+     "            w->exec->before_transfer = NULL;\n            bf_execute("),
+    ("the serial rest loses the totals of the block", "parallel.c",
+     "    e->weight = p->totals;\n", ""),
+    ("the serial rest skips a transaction", "parallel.c",
+     "for (; p->next < p->count; ++p->next)", "for (++p->next; p->next < p->count; ++p->next)"),
+    ("a larger worker begins without the totals of the block", "execute.c",
+     "    (*large)->weight = e->weight;\n", ""),
+    ("the totals of a larger worker are lost", "execute.c",
+     "    e->weight = (*large)->weight;\n", ""),
+    ("a larger worker has no more arrays", "execute.c", "        l.vm.segments = arrays;\n", ""),
+    ("a revert on a larger worker loses its text", "parallel.c",
+     "report(p,large ? large : w->exec,&r);", "report(p,w->exec,&r);"),
 ]
 # The new tests against a model, and the choice of the rules. Each row names its test.
 MODELS = [
@@ -71,6 +94,12 @@ MISTAKES = [
      "if (a->apply ? !bf_state_set(", "if (1 ? !bf_state_set("),
     ("an undone write forgets the initial read", "call.c",
      "!bf_state_get(e->state,space,&a->contract,key,&old)) return BF_LOCAL;", "0) return BF_LOCAL;"),
+    ("a failed check of the fee charges the bill after it", "execute.c",
+     "r->bill.fee = post ? recommended : adjusted;", "r->bill.fee = adjusted;"),
+    ("a transaction without a fee is rejected", "execute.c",
+     "t->account_deployment_data_len || no_fee(t);", "t->account_deployment_data_len;"),
+    ("an old envelope is a rejection", "execute.c",
+     "if (current ? unusual(t) :", "if (current && unusual(t)) return BF_REJECTED;\n    if (current ? 0 :"),
     ("a revert does not pay for its gas", "execute.c",
      "saved.usage.reverted_sierra = r->usage.sierra-saved.usage.sierra;", "saved.usage.reverted_sierra = 0;"),
     ("a revert does not pay for its steps", "execute.c",
@@ -95,6 +124,17 @@ MISTAKES = [
     ("execution gets the steps of validation again", "execute.c",
      "return most > spent ? most-spent : 0;", "return most;"),
 ]
+# Only ThreadSanitizer sees this one: `make race`.
+RACES = [
+    ("a class is looked up without the lock", "parallel.c",
+     """    pthread_mutex_lock(&p->lock);
+    ok = !p->stopped && (p->classes ? bf_pinned_class(p->classes,hash,out) :
+                          p->host->resolve(p->host->context,hash,out) == 1);
+    pthread_mutex_unlock(&p->lock);
+""", """    ok = !p->stopped && (p->classes ? bf_pinned_class(p->classes,hash,out) :
+                          p->host->resolve(p->host->context,hash,out) == 1);
+"""),
+]
 PRIVATE = [
     ("a private header", '#include "cvm.h"\n'),
     ("a function that is no promise", "int cvm_keccak(void);\n"),
@@ -108,14 +148,18 @@ def run(*command):
 
 def main():
     cc = shlex.split(os.environ.get("CC", "cc"))
-    flags = ["-O1", "-Ibuild/cvm/include/cairo-vm-c", "-I.", *shlex.split(os.environ["CRYPTO_CFLAGS"])]
+    race = sys.argv[1:] == ["--race"]
+    flags = [*(shlex.split(os.environ["CFLAGS"]) if race else ["-O1"]), "-Ibuild/cvm/include/cairo-vm-c", "-I.", *shlex.split(os.environ["CRYPTO_CFLAGS"])]
     libs = shlex.split(os.environ["CRYPTO_LIBS"])
     objects = sorted(HERE / f"build/{Path(name).stem}.o" for name in os.environ["SRC"].split())
     shutil.rmtree(OUT, ignore_errors=True)
     OUT.mkdir()
     missed = []
-    cases = [(case, ("parallel",)) for case in PARALLEL] + [(case[1:], case[:1]) for case in MODELS]
+    cases = [(case, ("parallel",)) for case in PARALLEL] + [(case, ("mixed",)) for case in MIXED]
+    cases += [(case[1:], case[:1]) for case in MODELS]
     cases += [(case, TESTS) for case in MISTAKES]
+    if race:
+        cases = [(case, ("mixed",)) for case in RACES]
     for (title, name, old, new), tests in cases:
         text = (HERE / name).read_text()
         if text.count(old) != 1:
@@ -131,7 +175,7 @@ def main():
         (OUT / name).unlink()
         found = ""
         for test in tests:
-            extra = ["read_class.c"] if test in ("calls", "parallel") else []
+            extra = ["read_class.c"] if test in ("calls", "parallel", "mixed") else []
             run(*cc, *flags, f"test_{test}.c", *extra, *linked, "build/cvm/lib/libcvm.a", *libs, "-o", OUT / "test")
             result = subprocess.run([OUT / "test"], cwd=HERE, text=True, stdout=subprocess.PIPE,
                                     stderr=subprocess.STDOUT)
@@ -141,7 +185,7 @@ def main():
         print(f"{'refused' if found else 'MISSED'}  {title}\n         {found}"[:160])
         if not found:
             missed.append(title)
-    for title, text in PRIVATE:
+    for title, text in [] if race else PRIVATE:
         plant = OUT / "plant.c"
         plant.write_text(text)
         result = subprocess.run([sys.executable, "-B", "check_public.py", plant], cwd=HERE, text=True,

@@ -14,7 +14,7 @@ CPPFLAGS += -pthread -I$(PUBLIC) -I. $(CRYPTO_CFLAGS)
 SRC = candidate call execute fee state tx permute crypto bouncer revert_text parallel
 OBJ = $(SRC:%=build/%.o)
 HDR = $(wildcard *.h)
-TESTS = $(addprefix build/test-,state publish tx fee crypto bouncer admission execute invalid calls parallel threads legacy)
+TESTS = $(addprefix build/test-,state publish tx fee crypto bouncer admission execute invalid calls parallel threads mixed legacy)
 LIBS = build/libblockifier.a build/cvm/lib/libcvm.a $(CRYPTO_LIBS)
 # For the scripts that compile a driver.
 TOOLS = CC="$(CC)" CFLAGS="$(CFLAGS)" CRYPTO_CFLAGS="$(CRYPTO_CFLAGS)" CRYPTO_LIBS="$(CRYPTO_LIBS)"
@@ -43,7 +43,7 @@ build/libblockifier.so: $(OBJ)
 # Play is a contract whose arguments are a script. It makes any tree of calls.
 build/%.class: fixtures/%.casm.json.gz casm.py build/libblockifier.so
 	$(PYTHON) casm.py $< > $@.tmp && mv $@.tmp $@
-build/test-calls build/test-parallel: build/test-%: test_%.c read_class.c read_class.h build/play.class build/account.class build/libblockifier.a
+build/test-calls build/test-parallel build/test-mixed: build/test-%: test_%.c read_class.c read_class.h build/play.class build/account.class build/libblockifier.a
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARN) $< read_class.c $(LIBS) -o $@
 build/test-threads: test_threads.c parallel.c test_parallel.c read_class.c read_class.h build/play.class build/account.class build/libblockifier.a
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARN) -DBF_TEST_THREADS test_threads.c test_parallel.c read_class.c $(LIBS) -o $@
@@ -105,6 +105,19 @@ SANFLAGS = -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=all -fno-om
 SANPYTHON = env ASAN_OPTIONS=detect_leaks=0 LD_PRELOAD=$(shell gcc -print-file-name=libasan.so) python3 -B
 sanitize:
 	$(MAKE) check CC=gcc CFLAGS="$(SANFLAGS)" PYTHON="$(SANPYTHON)"
+# The parallel executor under ThreadSanitizer, then with a race planted in it. The classes
+# come from an ordinary build, because Python cannot load a library with this sanitizer.
+# On Linux it may need: sysctl vm.mmap_rnd_bits=28
+RACE = CC=clang CFLAGS="-O1 -g -fsanitize=thread"
+CLASSES = build/play.class build/account.class
+.PHONY: race
+race:
+	$(MAKE) $(CLASSES)
+	$(MAKE) $(CLASSES:%=-o %) $(RACE) build/test-parallel build/test-threads build/test-mixed
+	./build/test-parallel
+	./build/test-threads
+	./build/test-mixed 400
+	$(TOOLS) $(RACE) SRC="$(SRC)" $(PYTHON) mutations.py --race
 # The same transactions on the published Rust Blockifier. This builds it with cargo.
 compare: all
 	$(TOOLS) $(PYTHON) oracle/public.py

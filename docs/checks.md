@@ -22,7 +22,7 @@ CI runs all but those that need the private model.
 | May threads share a class, and do handles free what they should? | The job `rust` in CI | ThreadSanitizer and AddressSanitizer in the C code, called from Rust |
 | Does the README work? | `make check-readme` | CI pastes its commands into an empty folder |
 | Is a speed-up acceptable? | `make judge` | [Lean definitions](../formal/spec/README.md), models, tests, budgets and a score, [in one command](../research/README.md) |
-| Does the transaction executor in C say what Blockifier says? | `make -C blockifier check`, `make -C blockifier compare` | [blockifier](../blockifier/README.md#what-is-covered). Its state, the limits of a block and the hash cache are also compared with simple models, and `make -C blockifier mutations` breaks each. Its workflow runs when that folder or the interface changes |
+| Does the transaction executor in C say what Blockifier says? | `make -C blockifier check`, `make -C blockifier compare` | [blockifier](../blockifier/README.md#what-is-covered). Its state, the limits of a block and the hash cache are also compared with simple models, and `make -C blockifier mutations` breaks each. `make -C blockifier race` runs its threads under ThreadSanitizer. Its workflow runs when that folder or the interface changes |
 | Did it get slower? | `make check-speed` | Counts instructions, and allows 0.1% more |
 
 **What nothing here shows:** that the whole VM equals the Cairo specification, and that a real block

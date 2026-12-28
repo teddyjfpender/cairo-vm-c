@@ -4,6 +4,9 @@
 #include <stddef.h>
 #include <stdio.h>
 
+/* The rule of 3,000 is for validation, execution and the payment of the fee each. */
+#define BF_MOST_EVENTS 9000
+
 void bf_limits(BfLimits *l)
 {
     if (!l) return;
@@ -81,7 +84,7 @@ static BfExecutor *create(unsigned long abi, const CvmEngine *engine, BfState *s
         l->words > (size_t)-1/sizeof *e->visited ||
         l->words > (size_t)-1/sizeof *e->arena ||
         !l->calls || !l->words || !l->depth || l->depth > 50 ||
-        cvm_limits_fault(&l->vm) || l->events > 3000 || !felt_valid(&b->chain_id) || b->sequencer.limb[3] >> 59 ||
+        cvm_limits_fault(&l->vm) || l->events > BF_MOST_EVENTS || !felt_valid(&b->chain_id) || b->sequencer.limb[3] >> 59 ||
         b->strk.limb[3] >> 59 || b->eth.limb[3] >> 59 || (b->blob != 0 && b->blob != 1))
         return NULL;
     v = bf_block_schedule(b,replay);
@@ -722,15 +725,31 @@ static BfStatus admit(BfExecutor *e)
     return BF_INCLUDED;
 }
 
-/* Current account payload envelope. Archive hashing and replay retain
- * support for old bounds and version-specific fields. */
-static int candidate_shape(const BfTx *t)
+/* Whether the transaction commits to no fee at all, as in TransactionInfo::enforce_fee.
+ * Blockifier runs such a one without a check of its bounds or balance and without a
+ * transfer. This folder cannot. */
+static int no_fee(const BfTx *t)
+{
+    const BfGas *n = &t->bounds;
+    const BfPrices *p = &t->max_prices;
+    if (t->version < 3) return BF_ZERO(&t->max_fee);
+    return (!n->l1 || BF_ZERO(&p->l1)) && (t->l1_only ||
+           ((!n->l2 || (BF_ZERO(&p->l2) && !t->tip)) && (!n->data || BF_ZERO(&p->data))));
+}
+
+/* A valid envelope that a gateway refuses and Blockifier takes. So a new block with it
+ * is not wrong, and only another executor can say what it gives. */
+static int unusual(const BfTx *t)
+{
+    return t->version != 3 || t->l1_only || t->nonce_da_mode || t->fee_da_mode ||
+           t->paymaster_data_len || t->account_deployment_data_len || no_fee(t);
+}
+
+/* No contract can be at the other addresses, so the validation there always fails. */
+static int possible_sender(const BfTx *t)
 {
     const unsigned long *a;
     a = t->sender.limb;
-    if (t->version != 3 || t->kind == BF_L1_HANDLER || t->l1_only ||
-        t->nonce_da_mode || t->fee_da_mode || t->paymaster_data_len ||
-        t->account_deployment_data_len) return 0;
     if (t->kind != BF_INVOKE && t->kind != BF_DECLARE) return 1;
     /* ContractAddress::validate, 2 <= sender < 2^251 - 256. */
     if (!(a[1] | a[2] | a[3]) && a[0] < 2) return 0;
@@ -771,6 +790,7 @@ static BfStatus attempt(BfExecutor *e, BfMode mode, const Felt *expected)
     Transaction p;
     BfStatus status, s;
     const BfTx *t;
+    int current = 0;
     t = &e->input->tx;
     if (t->query && mode != BF_QUERY) return BF_REJECTED;
     if (mode == BF_CANDIDATE && t->kind == BF_L1_HANDLER) {
@@ -778,8 +798,10 @@ static BfStatus attempt(BfExecutor *e, BfMode mode, const Felt *expected)
          * before any VM work, including a potential revert. The regular
          * hash check below validates the v0 envelope and L1 sender. */
         if (BF_ZERO(&t->paid_fee_on_l1)) return BF_REJECTED;
-    } else if ((mode == BF_CANDIDATE || mode == BF_PREFLIGHT) && !candidate_shape(t))
-        return BF_REJECTED;
+    } else if (mode == BF_CANDIDATE || mode == BF_PREFLIGHT) {
+        if (t->kind == BF_L1_HANDLER || !possible_sender(t)) return BF_REJECTED;
+        current = 1;
+    }
     /* A transaction hash is not a proof. Only a replay-only handle may
      * consume facts from a previously authenticated block. */
     if (t->proof_facts_len && (!e->replay_only || t->l1_only)) return BF_UNSUPPORTED;
@@ -792,6 +814,9 @@ static BfStatus attempt(BfExecutor *e, BfMode mode, const Felt *expected)
             return BF_REJECTED;
         e->receipt.hash = *expected;
     } else if (!bf_cached_hash(&e->cache,&e->receipt.hash,t,&e->block.chain_id)) return BF_REJECTED;
+    /* Only now is it known to be well formed. */
+    if (current ? unusual(t) : mode == BF_REPLAY && t->version && t->kind != BF_DEPLOY && no_fee(t))
+        return BF_UNSUPPORTED;
     if (t->kind == BF_DEPLOY || (t->kind == BF_INVOKE && !t->version && BF_ZERO(&t->max_fee))) {
         status = before_accounts(e,t);
         if (status != BF_INCLUDED) return status;
@@ -934,6 +959,35 @@ BfStatus bf_execute(BfExecutor *e, const BfInput *input, BfMode mode, BfReceipt 
     return execute_one(e,input,mode,NULL,out);
 }
 
+/* The failed attempt has left no write and no weight. The one here runs from the same
+ * state and asks for the same values in the same order, only further. */
+BfStatus bf_execute_large(BfExecutor *e, const BfInput *input, BfReceipt *out, BfExecutor **large)
+{
+    const BfFailure *f = &e->failure;
+    BfLimits l = e->limits;
+    BfStatus s;
+    const size_t arrays = 6400, felts = 32768;
+    l.vm = cvm_large_limits;
+    /* Both many and long arrays would take 17 GB of address space for each depth. Long
+     * ones are for the call that needed them. All others get six times as many. */
+    if (input->tx.calldata_len < felts && !(f->status == CVM_UNSUPPORTED && f->detail.field &&
+                                            !strcmp(f->detail.field,"limits.cells"))) {
+        l.vm.segments = arrays;
+        l.vm.cells = felts;
+    }
+    l.vm.bytes = e->large;
+    l.calls = l.vm.calls;
+    l.events = BF_MOST_EVENTS;
+    l.messages = 16384;
+    l.words = 1UL << 20;
+    *large = create(BF_ABI_VERSION,e->cache.engine,e->state,e->resolve,e->ctx,&e->block,&l,NULL,0);
+    if (!*large) return out->status = BF_LIMIT;
+    (*large)->weight = e->weight;
+    s = bf_execute(*large,input,BF_CANDIDATE,out);
+    e->weight = (*large)->weight;
+    return s;
+}
+
 BfStatus bf_replay(BfExecutor *e, const BfInput *input, const Felt *hash, BfReceipt *out)
 {
     Felt expected;
@@ -953,6 +1007,7 @@ BfStatus bf_candidate_with_reverts(BfExecutor *e, const BfInput *inputs, size_t 
 {
     BfWeight prior;
     BfBouncer *b;
+    BfExecutor *large;
     BfStatus s;
     BfReceipt receipt;
     size_t i;
@@ -966,8 +1021,11 @@ BfStatus bf_candidate_with_reverts(BfExecutor *e, const BfInput *inputs, size_t 
     if (!bf_state_begin(e->state)) return BF_LOCAL;
     if (b && !bf_bouncer_begin(b)) { bf_state_rollback(e->state); return BF_LOCAL; }
     for (i = 0; i < count; ++i) {
+        large = NULL;
         s = bf_execute(e,inputs+i,BF_CANDIDATE,&receipt);
+        if (s == BF_LIMIT && e->large) s = bf_execute_large(e,inputs+i,&receipt,&large);
         if (s != BF_INCLUDED && s != BF_REVERTED) {
+            bf_destroy(large);
             *failed = i;
             bf_state_rollback(e->state);
             if (b) bf_bouncer_rollback(b);
@@ -976,8 +1034,9 @@ BfStatus bf_candidate_with_reverts(BfExecutor *e, const BfInput *inputs, size_t 
         }
         e->active = 1;
         if (sink) sink(ctx,i,&receipt);
-        if (s == BF_REVERTED && revert) revert(ctx,i,bf_failure(e));
+        if (s == BF_REVERTED && revert) revert(ctx,i,bf_failure(large ? large : e));
         e->active = 0;
+        bf_destroy(large);
     }
     bf_state_commit(e->state);
     if (b) bf_bouncer_commit(b);

@@ -17,6 +17,11 @@ linked Blockifier and refuses those that are not of [the pinned files](../fee.md
 rules. Its error says which version has none. In starknet.rs that is
 `Error::UnsupportedVersion`.
 
+`Parent::large`, and `Registry::allow_large` in node.rs, set how much address space a
+second worker may take for a transaction that needs more than the
+[usual limits](../README.md#what-cairo-vm-c-does-and-what-is-here). Without it such a
+block ends with `Failure::Limit`, which is no verdict.
+
 ## Another checkout of the VM
 
 By default Cargo uses the VM and the Rust binding in this tree. To compare another

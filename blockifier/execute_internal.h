@@ -53,6 +53,8 @@ struct BfExecutor {
      * ordered turn before any fee transfer or block admission. */
     BfTurn (*before_transfer)(void *, size_t validated);
     void *turn;
+    /* BfHost.large. Zero in an executor that a caller has made. */
+    size_t large;
 
     /* Only the suffix below is retained across blocks. No callbacks,
      * state pointers, lengths, diagnostics or scheduler links survive. */
@@ -72,6 +74,10 @@ struct BfExecutor {
     BfHashCache cache;
 };
 extern const Felt bf_zero, bf_one;
+/* Once more, after BF_LIMIT from e, on an executor with the largest limits. That one
+ * owns what the receipt and the failure point to. Destroy it after their use. It is
+ * NULL if there was no memory for it. */
+BfStatus bf_execute_large(BfExecutor *e, const BfInput *input, BfReceipt *out, BfExecutor **large);
 #define BF_EQ(x,y) (memcmp((x),(y),sizeof(Felt)) == 0)
 #define BF_ZERO(x) BF_EQ((x),&bf_zero)
 #define BF_MIN(x,y) ((x)<(y) ? (x) : (y))
