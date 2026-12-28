@@ -175,3 +175,63 @@ test "Bitwise permits unread outputs but validates each input pair and the round
     c.vm.extra[0].cells[1] = Felt { a: 0, d: 1u64 << 59 }
     assert (try finish_call(c.vm, f, mut h)) is .Err(.Builtin)
 }
+
+test "one-word Euclidean quotient corrects an overestimate and falls back when needed" {
+    let u = nat_word(0)
+    u.d[1] = 4
+    let v = nat_word(1)
+    v.d[1] = 2
+    let r = WitnessNat {}
+    let next = WitnessNat {}
+    assert nat_short_step(u, v, nat_word(0), nat_word(1), 2, mut r, mut next)
+    assert nat_same(next, nat_word(1))
+    assert r.d[0] == std.u64.MAX && r.d[1] == 1
+    v.d[1] = 1
+    assert !nat_short_step(u, v, nat_word(0), nat_word(1), 2, mut r, mut next)
+    v.d[1] = 0
+    assert !nat_short_step(u, v, nat_word(0), nat_word(1), 2, mut r, mut next)
+    let (g, inv) = nat_extended(v, u)?
+    assert nat_same(g, nat_word(1)) && nat_same(inv, nat_word(1))
+}
+
+test "AddMod keeps the 385th bit and reduces noncanonical inputs" {
+    let max = WitnessNat {}
+    for i in 0u64..6 { max.d[i] = std.u64.MAX }
+    let below = nat_diff(max, nat_word(1))?
+    let expected = nat_diff(max, nat_word(2))?
+    assert nat_same(gate_residue(false, max, below, below)?, expected)
+    assert nat_same(gate_residue(false, max, max, max)?, nat_word(0))
+    let (_, rem) = nat_div(nat_sum(max, max)?, nat_word(29))?
+    assert nat_same(gate_residue(false, nat_word(29), max, max)?, rem)
+    assert (try gate_residue(false, nat_word(0), max, below)) is .Err(.Hint)
+}
+
+test "batched circuit headers roll back on later conflicts and validate every field" {
+    let vm = sample_circuit()?
+    // Two products (4,11) followed by two sums (4,10) modulo 13.
+    let offsets = array_segment(mut vm, [felt(0), felt(4), felt(8), felt(8), felt(4), felt(12),
+                                          felt(12), felt(4), felt(16), felt(16), felt(4), felt(20)])?
+    vm.extra[0].cells[5] = ptr(offsets, 6)
+    vm.extra[1].cells[5] = ptr(offsets, 0)
+    let args = [test_imm(2), test_deref(0), test_imm(2), test_deref(1)]
+    vm.extra[1].cells.push(felt(3))
+    assert (try circuit_hint(mut vm, args)) is .Err(.Conflict)
+    assert vm.extra[2].cells.len() == 8 && vm.extra[0].cells.len() == 6
+    assert empty(vm.extra[0].cells[0]) && vm.extra[1].cells[6] == felt(3)
+    vm.extra[1].cells.truncate(6)
+    circuit_hint(mut vm, args)?
+    assert nat_same(require_gate_value(vm, Addr { seg: 4, off: 20 })?, nat_word(10))
+    // Rerunning the hint exercises equality checks on existing cells.
+    circuit_hint(mut vm, args)?
+    validate_gates(vm, 2, false)?
+    validate_gates(vm, 3, true)?
+    for i in 7u64..14 {
+        let saved = vm.extra[0].cells[i]
+        vm.extra[0].cells[i].a ^= 1
+        assert (try validate_gates(vm, 2, false)) is .Err(.Builtin)
+        assert (try circuit_hint(mut vm, args)) is .Err(.Conflict)
+        vm.extra[0].cells[i] = saved
+    }
+    vm.extra[2].cells[20].b = 1u64 << 32
+    assert (try validate_gates(vm, 2, false)) is .Err(.Hint)
+}

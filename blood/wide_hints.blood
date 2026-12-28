@@ -63,6 +63,16 @@ priv fn nat_product(a: WitnessNat, b: WitnessNat) -> WitnessNat fails { Fault } 
     let n = nat_len(b)
     if m + n > 12 { fail .Hint }
     let r = WitnessNat {}
+    if m == 4 && n == 4 {
+        // Reuse the ordinary integer rows, before field reduction.
+        let y = Felt { a: b.d[0], b: b.d[1], c: b.d[2], d: b.d[3] }
+        let (w0, c) = product_row(felt(0), a.d[0], y)
+        let (w1, c) = product_row(c, a.d[1], y)
+        let (w2, c) = product_row(c, a.d[2], y)
+        let (w3, c) = product_row(c, a.d[3], y)
+        r.d = [w0, w1, w2, w3, c.a, c.b, c.c, c.d, 0, 0, 0, 0]
+        return r
+    }
     for i in 0..m {
         let carry = 0u64
         for j in 0..n {
@@ -152,18 +162,71 @@ priv fn nat_div(a: WitnessNat, b: WitnessNat) -> (WitnessNat, WitnessNat) fails 
     (q, rem)
 }
 
+// Same one-word quotient case as src/circuit.c and tools/lean_natural.lean.
+// With top digits A,B of equal weight and B > 0, d = floor(A/B)
+// overestimates floor(u/v) by at most one when d <= B. This follows
+// from d*B >= (d-1)*(B+1). An underflow therefore needs one add-back.
+// The caller supplies fresh zeroed outputs and inputs of at most six words.
+@inline(always)
+priv fn nat_short_step(u: WitnessNat, v: WitnessNat, x: WitnessNat, y: WitnessNat,
+                      words: u64, mut r: WitnessNat, mut next: WitnessNat) -> bool {
+    let top = v.d[words - 1]
+    if top == 0 { return false }
+    let d = u.d[words - 1] / top
+    let carry = 0u64
+    if words == 1 {
+        r.d[0] = u.d[0] % top
+    } else {
+        if d > top { return false }
+        for i in 0u64..6 {
+            let p = d.mul_wide(v.d[i])
+            let (low, c) = std.u64.add_carry(p.lo, carry, 0)
+            let (diff, borrow) = std.u64.sub_borrow(u.d[i], low, 0)
+            r.d[i] = diff
+            carry = p.hi + c + borrow
+        }
+        if carry != 0 {
+            d -= 1
+            carry = 0
+            for i in 0u64..6 {
+                let (word, c) = std.u64.add_carry(r.d[i], v.d[i], carry)
+                r.d[i] = word
+                carry = c
+            }
+        }
+    }
+    // u*y + v*x = n and u >= d*v imply x + d*y <= n for v > 0.
+    carry = 0
+    for i in 0u64..6 {
+        let p = d.mul_wide(y.d[i])
+        let (a, c) = std.u64.add_carry(p.lo, x.d[i], 0)
+        let (b, e) = std.u64.add_carry(a, carry, 0)
+        next.d[i] = b
+        carry = p.hi + c + e
+    }
+    true
+}
+
 // Extended Euclidean algorithm for the ordinary CASM inverse witness.
 // Coefficients alternate in sign. Keep just their magnitudes.
 priv fn nat_extended(b: WitnessNat, n: WitnessNat) -> (WitnessNat, WitnessNat) fails { Fault } {
-    if nat_len(n) == 0 { fail .Hint }
+    if nat_len(n) == 0 || nat_len(n) > 6 || nat_len(b) > 6 { fail .Hint }
     let u = n.clone()
     let v = b.clone()
     let x = nat_word(0)
     let y = nat_word(1)
     let negative = true
-    while nat_len(v) != 0 {
-        let (q, r) = nat_div(u, v)?
-        let next = nat_sum(x, nat_product(q, y)?)?
+    let words = 6u64
+    while (v.d[0] | v.d[1] | v.d[2] | v.d[3] | v.d[4] | v.d[5]) != 0 {
+        // The next pair is (v, u % v), so this bound never grows.
+        while (u.d[words - 1] | v.d[words - 1]) == 0 { words -= 1 }
+        let r = WitnessNat {}
+        let next = WitnessNat {}
+        if !nat_short_step(u, v, x, y, words, mut r, mut next) {
+            let (q, rest) = nat_div(u, v)?
+            r = rest
+            next = nat_sum(x, nat_product(q, y)?)?
+        }
         u = move v
         v = r
         x = move y

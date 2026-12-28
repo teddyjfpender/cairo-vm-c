@@ -11,6 +11,22 @@ priv struct GateSet {
 priv struct GateWrite { position: Addr, size: u64 }
 
 priv fn read_gate_value(vm: Machine, p: Addr) -> (WitnessNat, bool) fails { Fault } {
+    // The usual RangeCheck96 span already exists. Check all four
+    // words together, including their tags. Holes, stack and program
+    // data take the ordinary checked read path.
+    if p.seg >= 2 && p.seg - 2 < vm.active {
+        let seg = p.seg - 2
+        let size = vm.extra[seg].cells.len()
+        if p.off < size && size - p.off >= 4 {
+            let a = vm.extra[seg].cells[p.off]
+            let b = vm.extra[seg].cells[p.off + 1]
+            let c = vm.extra[seg].cells[p.off + 2]
+            let d = vm.extra[seg].cells[p.off + 3]
+            if (((a.b | b.b | c.b | d.b) >> 32) | a.c | b.c | c.c | d.c | a.d | b.d | c.d | d.d) == 0 {
+                return (pack_gate_value(a, b, c, d), true)
+            }
+        }
+    }
     let words = [felt(0); 4]
     let known = true
     for i in 0u64..4 {
@@ -21,15 +37,14 @@ priv fn read_gate_value(vm: Machine, p: Addr) -> (WitnessNat, bool) fails { Faul
             words[i] = x
         }
     }
-    let n = WitnessNat {}
-    for i in 0u64..2 {
-        let a = words[2 * i]
-        let b = words[2 * i + 1]
-        n.d[3 * i] = a.a
-        n.d[3 * i + 1] = a.b | (b.a << 32)
-        n.d[3 * i + 2] = (b.a >> 32) | (b.b << 32)
-    }
-    (n, known)
+    (pack_gate_value(words[0], words[1], words[2], words[3]), known)
+}
+
+@inline(always)
+priv fn pack_gate_value(a: Felt, b: Felt, c: Felt, d: Felt) -> WitnessNat {
+    WitnessNat { d: [a.a, a.b | (b.a << 32), (b.a >> 32) | (b.b << 32),
+                     c.a, c.b | (d.a << 32), (d.a >> 32) | (d.b << 32),
+                     0, 0, 0, 0, 0, 0] }
 }
 
 priv fn require_gate_value(vm: Machine, p: Addr) -> WitnessNat fails { Fault } {
@@ -51,12 +66,24 @@ priv fn gate_write(mut vm: Machine, mut writes: Vec<GateWrite>, p: Addr, x: Felt
 }
 
 priv fn write_gate_value(mut vm: Machine, mut writes: Vec<GateWrite>, p: Addr, value: WitnessNat) fails { Fault } {
-    for i in 0u64..2 {
-        let a = value.d[i * 3]
-        let b = value.d[i * 3 + 1]
-        let c = value.d[i * 3 + 2]
-        gate_write(mut vm, mut writes, advance_addr(p, i * 2)?, Felt { a, b: b & 0xffffffff })?
-        gate_write(mut vm, mut writes, advance_addr(p, i * 2 + 1)?, Felt { a: (b >> 32) | (c << 32), b: c >> 32 })?
+    let words = [Felt { a: value.d[0], b: value.d[1] & 0xffffffff },
+                 Felt { a: (value.d[1] >> 32) | (value.d[2] << 32), b: value.d[2] >> 32 },
+                 Felt { a: value.d[3], b: value.d[4] & 0xffffffff },
+                 Felt { a: (value.d[4] >> 32) | (value.d[5] << 32), b: value.d[5] >> 32 }]
+    // Each generated word is 96 bits by construction. An appended
+    // RangeCheck96 span only needs its original extent for rollback.
+    if p.seg >= 2 && p.seg - 2 < vm.active && p.off <= 1048576 - 4 {
+        let seg = p.seg - 2
+        let size = vm.extra[seg].cells.len()
+        if vm.extra[seg].kind == 8 && p.off >= size {
+            writes.push(GateWrite { position: p, size })
+            while vm.extra[seg].cells.len() < p.off { vm.extra[seg].cells.push(hole()) }
+            for w in words { vm.extra[seg].cells.push(w) }
+            return
+        }
+    }
+    for i in 0u64..4 {
+        gate_write(mut vm, mut writes, advance_addr(p, i)?, words[i])?
     }
 }
 
@@ -65,8 +92,32 @@ priv fn gate_arg(vm: Machine, set: GateSet, pos: u64) -> Addr fails { Fault } {
     advance_addr(set.values, offset)?
 }
 
+// Circuit inputs occupy six words. A sum or recovered left operand
+// can need a 385th bit, which participates in the trial subtraction.
+// Fall back to full division for unreduced inputs at or above 2*p.
+priv fn gate_reduce(raw: WitnessNat, p: WitnessNat) -> WitnessNat fails { Fault } {
+    let diff = WitnessNat {}
+    let borrow = 0u64
+    for i in 0u64..6 {
+        let (word, next) = std.u64.sub_borrow(raw.d[i], p.d[i], borrow)
+        diff.d[i] = word
+        borrow = next
+    }
+    if raw.d[6] < borrow { return raw.clone() }
+    if raw.d[6] == borrow {
+        for i in 0u64..6 {
+            let j = 5 - i
+            if diff.d[j] < p.d[j] { return diff }
+            if diff.d[j] > p.d[j] { break }
+        }
+    }
+    let (_, rem) = nat_div(raw, p)?
+    rem
+}
+
 priv fn gate_residue(mul: bool, p: WitnessNat, x: WitnessNat, y: WitnessNat) -> WitnessNat fails { Fault } {
-    let raw = if mul { nat_product(x, y)? } else { nat_sum(x, y)? }
+    if !mul { return gate_reduce(nat_sum(x, y)?, p)? }
+    let raw = nat_product(x, y)?
     let (_, rem) = nat_div(raw, p)?
     rem
 }
@@ -102,10 +153,28 @@ priv fn eval_gate(mut vm: Machine, mut writes: Vec<GateWrite>, set: GateSet,
     } else {
         let (result, known) = read_gate_value(vm, gate_arg(vm, set, 3 * i + 2)?)?
         if !known { return .Blocked }
-        let (_, recovered) = nat_div(nat_diff(nat_sum(result, set.modulus)?, y)?, set.modulus)?
+        let recovered = gate_reduce(nat_diff(nat_sum(result, set.modulus)?, y)?, set.modulus)?
         write_gate_value(mut vm, mut writes, left, recovered)?
     }
     .Filled
+}
+
+priv fn append_gate_headers(mut cells: Vec<Felt>, base: u64, offsets: Addr, count: u64) {
+    let a = cells[base]
+    let b = cells[base + 1]
+    let c = cells[base + 2]
+    let d = cells[base + 3]
+    let values = cells[base + 4]
+    cells.reserve(7 * (count - 1))
+    for i in 1..count {
+        cells.push(a)
+        cells.push(b)
+        cells.push(c)
+        cells.push(d)
+        cells.push(values)
+        cells.push(ptr(offsets.seg, offsets.off + 3 * i))
+        cells.push(felt(count - i))
+    }
 }
 
 priv fn gate_headers(mut vm: Machine, mut writes: Vec<GateWrite>, set: GateSet,
@@ -116,6 +185,22 @@ priv fn gate_headers(mut vm: Machine, mut writes: Vec<GateWrite>, set: GateSet,
         gate_write(mut vm, mut writes, advance_addr(p, 4)?, pointer(set.values))?
         gate_write(mut vm, mut writes, advance_addr(p, 5)?, pointer(advance_addr(set.offsets, 3 * i)?))?
         gate_write(mut vm, mut writes, advance_addr(p, 6)?, felt(count - i))?
+        // The rest of a fresh builtin run is contiguous and append-only.
+        // After checking the first row and both final offsets, one entry
+        // can restore the entire new suffix on rollback. Retain individual
+        // checks for preexisting cells and non-builtin destinations.
+        if i == 0 && count > 1 && base.seg >= 2 && base.seg - 2 < vm.active {
+            let index = base.seg - 2
+            let kind = vm.extra[index].kind
+            let size = vm.extra[index].cells.len()
+            if (kind == 9 || kind == 10) && size == base.off + 7 &&
+               count * 7 <= 1048576 - base.off {
+                let _ = advance_addr(set.offsets, 3 * (count - 1))?
+                writes.push(GateWrite { position: Addr { seg: base.seg, off: size }, size })
+                append_gate_headers(mut vm.extra[index].cells, base.off, set.offsets, count)
+                return
+            }
+        }
     }
 }
 
@@ -192,11 +277,14 @@ priv fn validate_gates(vm: Machine, seg: u64, mul: bool) fails { Fault } {
         let set = GateSet { modulus, values, offsets }
         for i in 0..count {
             if i != 0 {
-                let p = advance_addr(base, 7 * i)?
-                if !nat_same(require_gate_value(vm, p)?, set.modulus) ||
-                   hint_pointer(vm, advance_addr(p, 4)?)? != values ||
-                   hint_pointer(vm, advance_addr(p, 5)?)? != advance_addr(offsets, 3 * i)? ||
-                   narrow(hint_value(vm, advance_addr(p, 6)?)?)? != count - i { fail .Builtin }
+                // Every field except the offset pointer and count must
+                // exactly match the validated first row, including tags.
+                let j = pos + 7 * i
+                for k in 0u64..5 {
+                    if !eqf(vm.extra[seg - 2].cells[j + k], vm.extra[seg - 2].cells[pos + k]) { fail .Builtin }
+                }
+                if !eqf(vm.extra[seg - 2].cells[j + 5], pointer(advance_addr(offsets, 3 * i)?)) ||
+                   !eqf(vm.extra[seg - 2].cells[j + 6], felt(count - i)) { fail .Builtin }
             }
             let x = require_gate_value(vm, gate_arg(vm, set, 3 * i)?)?
             let y = require_gate_value(vm, gate_arg(vm, set, 3 * i + 1)?)?
