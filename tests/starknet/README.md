@@ -37,7 +37,7 @@ storage values and keys, classes and block hashes that it read; then the state d
 
 ## Writes behind an array
 
-[writes.py](writes.py) assembles two classes that no compiler makes, one of Cairo 1 and one of Cairo 0. They write behind their calldata, their program,
+[writes.py](writes.py) assembles classes that no compiler makes, of Cairo 1 and of Cairo 0. They write behind their calldata, their program,
 the result of a call and the segment of the return address: next to the end, with a gap, further than there is room for, twice, with another failure or a call after it.
 They read it back, run it as code and send it in a syscall. `writes.txt` has what Starknet says about each, by gas and by steps, also with
 too few steps, then about 100 drawn mixtures, and about the five entry points of the public
@@ -53,7 +53,10 @@ this one and its neighbours, a flag of 2, 51 keys, spans that are empty, reverse
 price. `deep` calls itself 49, 50 and 51 times, `many` emits 2,999, 3,000 and 3,001 events. Nothing there says what is right: `writes.txt` has what
 Starknet answers. `play.txt` has 12 of its lists with the least gas and the fewest steps that do, and with one less.
 
-Compiled code cannot hand over a felt that is no word to SHA-2, or more gas than it has. `blockifier` relies on that and cannot be asked.
+Compiled code cannot hand over a felt that is no word to SHA-2, or more gas than it has, so there are no cases for these.
+
+The cases `told_*` compare the whole text of a revert: next to code that has an error message, and after a call, a delegate call and a library
+call that failed. A third class has a constructor of another name, which nobody can deploy.
 
 ## Large and random calls
 
