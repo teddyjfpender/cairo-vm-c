@@ -243,8 +243,9 @@ FAULTS["src/store.c"] = {
     "a segment is as wide in the next call":
         ("            if (i >= first_plain && s->cap != plain_cells) s->cap = plain_cells;", ""),
     "a full segment is not named": ("return FULL(v,a.seg);", "return CVM_LIMIT;"),
-    "nothing has room behind an array": ("return v->grow && v->grow(", "return 0 && v->grow("),
+    "nothing has room behind an array": ("if (!v->grow || !v->grow(", "if (1 || !v->grow("),
     "a full segment is forgotten when it is asked for": ("v->grow(v->grow_context,*v->full)", "v->grow(v->grow_context,1)"),
+    "a segment that grew is still the full one": ("    *v->full = CVM_FULL_NOTHING;        /* a later", "    /* a later"),
     "a value a little over the largest felt is written":
         ("((x->as.f.limb[3] >> 59) &&", "((x->as.f.limb[3] >> 60) &&"),
     "a segment is still a builtin in the next call": ("            s->builtin = CVM_NONE;", ""),

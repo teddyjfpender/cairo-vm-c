@@ -80,7 +80,9 @@ static void growing(const CvmProgram *p)
     v->grow = widen;
     v->grow_context = v;
     assert(cvm_write(v,at,x) == CVM_LIMIT && s->cap == 1);
-    assert(cvm_room(v) && s->cap == 20 && !cvm_room(v) && !s->used);
+    assert(cvm_room(v) && s->cap == 20 && *v->full == CVM_FULL_NOTHING && !s->used);
+    *v->full = 1;
+    assert(!cvm_room(v));
     assert(!cvm_check(v,at,&x) && !cvm_write(v,at,x) && s->used == 6);
     s->cap = 6;
     at.off = 7;
