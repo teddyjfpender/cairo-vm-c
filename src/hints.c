@@ -368,8 +368,13 @@ static CvmError operand(const Cvm *v, const CvmExpr *e, CvmValue *out)
         out->as.f = e->imm;
         return CVM_OK;
     }
+    /* The first dereference of a hint reference is always in segment
+     * one. Ordinary workers always have this segment and compact workers
+     * have no hints. Check the extent before reading, including on an
+     * empty stack. Only a second dereference can change segments. */
     TRY(address(v,e->a,&a));
-    x = cvm_read(v,a);
+    if (a.off >= v->segments[1].used) return CVM_MISSING;
+    x = v->segments[1].data[a.off];
     if (!x.kind) return CVM_MISSING;
     if (e->kind == CVM_DEREF) {
         *out = x;
@@ -384,7 +389,8 @@ static CvmError operand(const Cvm *v, const CvmExpr *e, CvmValue *out)
     }
     if (e->kind == CVM_ADD_REF || e->kind == CVM_MUL_REF) {
         TRY(address(v,e->b,&a));
-        y = cvm_read(v,a);
+        if (a.off >= v->segments[1].used) return CVM_MISSING;
+        y = v->segments[1].data[a.off];
         if (y.kind != CVM_FELT) return y.kind ? CVM_HINT : CVM_MISSING;
     } else {
         y.kind = CVM_FELT;
