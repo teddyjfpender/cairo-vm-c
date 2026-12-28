@@ -119,6 +119,7 @@ typedef enum {
     SNOS_DESCEND,                    /* height, path -> [ap] */
     SNOS_SPLIT_DESCEND,              /* -> length, word */
     SNOS_ENTER_DESCEND,              /* length, word */
+    SNOS_SYSTEM_CALL,                /* syscall_ptr, strict Cairo 1 packet accounting */
     SNOS_OP_END
 } SnosOp;
 enum { SNOS_MAX_REFS = 6 };

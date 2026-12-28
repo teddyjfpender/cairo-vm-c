@@ -67,7 +67,8 @@ struct SnosDispatch {
     Felt hash;
     size_t ids, calls, accesses;
     CvmAddr syscall;
-    size_t syscall_call;
+    size_t syscall_call, child, events, messages, packets, opened;
+    int strict_syscalls;
     Traversal *tree;
     int bound, running, checked_block, checked_tx, loaded, started;
 };
@@ -116,7 +117,8 @@ static const char *const roles[SNOS_OP_END] = {
     [SNOS_CASE_NOT_LEFT] = "w", [SNOS_ASSERT_RIGHT] = "",
     [SNOS_ENTER_LEFT] = "", [SNOS_ENTER_RIGHT] = "", [SNOS_ENTER_NEW_NODE] = "w",
     [SNOS_ENTER_BIT_0] = "r", [SNOS_ENTER_BIT_1] = "r", [SNOS_DESCEND] = "rrw",
-    [SNOS_SPLIT_DESCEND] = "ww", [SNOS_ENTER_DESCEND] = "rr"
+    [SNOS_SPLIT_DESCEND] = "ww", [SNOS_ENTER_DESCEND] = "rr",
+    [SNOS_SYSTEM_CALL] = "r"
 };
 
 static int valid_site(const SnosSite *s)
@@ -177,11 +179,13 @@ CvmError snos_dispatch_new(const SnosMap *m, SnosDispatch **out)
             return CVM_HINT;
         if (m->sites[i].kind >= SNOS_WRITE_OLD_BLOCK &&
             m->sites[i].kind <= SNOS_UPDATE_ALIAS_COUNTER) storage = 1;
-        if (m->sites[i].kind >= SNOS_STATE_ROOTS) tree = 1;
+        if (m->sites[i].kind >= SNOS_STATE_ROOTS && m->sites[i].kind <= SNOS_ENTER_DESCEND) tree = 1;
     }
     SnosDispatch *d = calloc(1, sizeof *d);
     if (!d) return CVM_LIMIT;
     d->map = *m;
+    for (size_t i = 0; i < m->count; ++i)
+        if (m->sites[i].kind == SNOS_SYSTEM_CALL) d->strict_syscalls = 1;
     if (tree) {
         size_t depth = m->scope_limit < TREE_HEIGHT+1 ? m->scope_limit : TREE_HEIGHT+1;
         d->tree = calloc(1,sizeof *d->tree + depth*sizeof(Branch));
@@ -850,65 +854,216 @@ static CvmError span(SnosDispatch *d, SnosRun *r, const CvmAddr *a, const Felt *
 
 static Felt short_string(const char *name);
 
-/* The Cairo 1 contract receives a response in its syscall segment.
- * The OS validates this later during execute_syscalls, at which point
- * storage_hint applies the mutation. Never update the cache twice. */
-static CvmError storage_syscall(SnosDispatch *d, SnosRun *r, const BfWitness *w,
-                                const BfCall *call)
+/* Cairo 1 requests are in VM memory. Spans are checked even on the
+ * out-of-gas path. Never allocate a host array proportional to a request. */
+typedef struct { CvmAddr first; size_t count; } Words;
+
+static CvmValue take_cell(SnosRun *r, CvmAddr *p)
 {
-    CvmAddr p = d->syscall;
-    CvmValue selector = snos_read(r,p);
-    const Felt read = short_string("StorageRead"), write = short_string("StorageWrite");
-    int writing = matches(selector,&write);
-    if (!writing && !matches(selector,&read)) return CVM_HINT;
-    /* 0.14.4 charges 10000 before dispatch. Request fields are
-     * selector, gas, reserved, key and (for writes) value. */
-    CvmWord gas, debit = (writing ? 59970 : 24070) - 10000;
+    CvmValue v = snos_read(r,*p);
+    ++p->off;
+    return v;
+}
+
+static CvmError take_words(SnosDispatch *d, SnosRun *r, CvmAddr *p, Words *out)
+{
+    CvmValue a = take_cell(r,p);
+    CvmValue b = take_cell(r,p);
+    *out = (Words){0};
+    if (a.kind == CVM_FELT && same(a,b)) return CVM_OK;
+    if (a.kind != CVM_PTR || b.kind != CVM_PTR ||
+        a.as.p.seg != b.as.p.seg || a.as.p.seg < 0 ||
+        (size_t)a.as.p.seg >= FIRST_SEGMENT+d->progress.segments ||
+        a.as.p.off > b.as.p.off || b.as.p.off > d->map.plan.capacity[a.as.p.seg])
+        return CVM_ADDRESS;
+    out->first = a.as.p;
+    out->count = b.as.p.off-a.as.p.off;
+    for (CvmAddr i = out->first; i.off < b.as.p.off; ++i.off)
+        if (snos_read(r,i).kind != CVM_FELT) return CVM_OPERAND;
+    return CVM_OK;
+}
+
+static int equal_words(SnosRun *r, Words view, const Felt *data, size_t count)
+{
+    if (view.count != count || (count && !data)) return 0;
+    for (size_t i = 0; i < count; ++i)
+        if (!matches(take_cell(r,&view.first),data+i)) return 0;
+    return 1;
+}
+
+static CvmError response(SnosDispatch *d, SnosRun *r, CvmAddr p, CvmWord gas,
+                         int failed, const Felt *value)
+{
+    CHECK(snos_assign(r,p,number(gas)));
     ++p.off;
-    CHECK(word(snos_read(r,p),&gas));
+    CHECK(snos_assign(r,p,number(failed)));
     ++p.off;
-    if (!same(snos_read(r,p),number(0))) return CVM_OPERAND;
-    ++p.off;
-    CvmValue key = snos_read(r,p);
-    if (key.kind != CVM_FELT || key.as.f.limb[3] >> 59) return CVM_OPERAND;
-    ++p.off;
-    CvmValue value;
-    if (writing) {
-        value = snos_read(r,p);
-        if (value.kind != CVM_FELT) return CVM_OPERAND;
+    if (value) {
+        CHECK(put_felt(r,p,*value));
         ++p.off;
-    }
-    if (gas < debit) {
-        CvmAddr reason;
-        CHECK(segment(d,1,&reason));
-        CHECK(put_felt(r,reason,short_string("Out of gas")));
-        CHECK(snos_assign(r,p,number(gas)));
-        ++p.off;
-        CHECK(snos_assign(r,p,number(1)));
-        ++p.off;
-        CHECK(put_pointer(r,p,reason));
-        ++p.off;
-        ++reason.off;
-        CHECK(put_pointer(r,p,reason));
-        ++p.off;
-    } else {
-        if (d->accesses >= w->naccesses) return CVM_MISSING;
-        const CvmAccess *x = w->accesses+d->accesses;
-        if (x->call != d->syscall_call || x->kind != (writing ? CVM_ACCESS_WRITE : CVM_ACCESS_READ) ||
-            cmp(&x->contract,&call->contract) || !matches(key,&x->key) ||
-            (writing && !matches(value,&x->value))) return CVM_IDENTITY;
-        CHECK(snos_assign(r,p,number(gas-debit)));
-        ++p.off;
-        CHECK(snos_assign(r,p,number(0)));
-        ++p.off;
-        if (!writing) {
-            CHECK(put_felt(r,p,x->value));
-            ++p.off;
-        }
-        ++d->accesses;
     }
     d->syscall = p;
     return CVM_OK;
+}
+
+static CvmError response_span(SnosDispatch *d, SnosRun *r, CvmAddr p, CvmWord gas,
+                              const Felt *data, size_t n, const char *error)
+{
+    CvmAddr at;
+    if ((n && !data) || n == SIZE_MAX) return CVM_OPERAND;
+    CHECK(segment(d,n+!!error,&at));
+    CHECK(response(d,r,p,gas,!!error,NULL));
+    CHECK(put_pointer(r,d->syscall,at));
+    ++d->syscall.off;
+    for (size_t i = 0; i < n; ++i, ++at.off) CHECK(put_felt(r,at,data[i]));
+    if (error) {
+        CHECK(put_felt(r,at,short_string(error)));
+        ++at.off;
+    }
+    CHECK(put_pointer(r,d->syscall,at));
+    ++d->syscall.off;
+    return CVM_OK;
+}
+
+/* Calls are in preorder. There is no searching ahead for a child with
+ * matching arguments. Skip only the previous child's descendants. */
+static size_t next_child(const SnosDispatch *d, const BfReceipt *rc)
+{
+    for (size_t i = d->child; i < rc->ncalls; ++i) {
+        size_t parent = rc->calls[i].parent;
+        if (parent == BF_ROOT || parent < d->syscall_call) break;
+        if (parent == d->syscall_call) return i;
+    }
+    return BF_ROOT;
+}
+
+static CvmError child_response(SnosDispatch *d, SnosRun *r, const BfReceipt *rc,
+                               const BfWitness *w, CvmAddr p, CvmWord gas, int library,
+                               const Felt *target, const Felt *selector, Words args)
+{
+    static const Felt execute = {{ /* sn_keccak("__execute__") */
+        0x5e85627ee876e5adUL,0xb056fef9bb7357acUL,0x0f4031e42be28da9UL,0x015d40a3d6ca2ac3UL}};
+    const BfCall *parent = rc->calls+d->syscall_call;
+    if (!library && parent->phase == BF_VALIDATE && cmp(target,&parent->contract))
+        return CVM_HINT;
+    if (!library && !cmp(selector,&execute))
+        return response_span(d,r,p,gas,NULL,0,"Invalid argument");
+    size_t k = next_child(d,rc);
+    if (k == BF_ROOT) return CVM_MISSING;
+    const BfCall *c = rc->calls+k;
+    if (c->phase != parent->phase || c->kind != CVM_EXTERNAL || c->delegate != library ||
+        cmp(&c->caller,library ? &parent->caller : &parent->contract) ||
+        cmp(&c->contract,library ? &parent->contract : target) ||
+        (library && cmp(&c->class_hash,target)) || cmp(&c->selector,selector) ||
+        !equal_words(r,args,w->calldata[k].args,w->calldata[k].count) ||
+        (c->sierra ? (!parent->sierra || gas != c->gas || c->gas_left > gas)
+                   : c->gas_left != c->gas)) return CVM_IDENTITY;
+    d->child = k+1;
+    return response_span(d,r,p,c->sierra ? c->gas_left : gas,c->result,c->count,
+                         c->failed ? "ENTRYPOINT_FAILED" : NULL);
+}
+
+/* No state mutation here. The OS later applies the actual updates via
+ * storage_hint. The VM witness is consumed once in execution order. */
+static CvmError system_call(SnosDispatch *d, SnosRun *r, const BfWitness *w,
+                            const BfReceipt *rc, int storage_only)
+{
+    static const struct { const char *name; BfSyscall kind; } supported[] = {
+        {"StorageRead",BF_SYS_STORAGE_READ}, {"StorageWrite",BF_SYS_STORAGE_WRITE},
+        {"GetBlockHash",BF_SYS_GET_BLOCK_HASH}, {"GetClassHashAt",BF_SYS_GET_CLASS_HASH_AT},
+        {"EmitEvent",BF_SYS_EMIT_EVENT}, {"SendMessageToL1",BF_SYS_SEND_MESSAGE_TO_L1},
+        {"CallContract",BF_SYS_CALL_CONTRACT}, {"LibraryCall",BF_SYS_LIBRARY_CALL}
+    };
+    const BfCall *call = rc->calls+d->syscall_call;
+    CvmAddr p = d->syscall;
+    CvmValue selector = take_cell(r,&p);
+    BfSyscall kind = BF_SYS_COUNT;
+    for (size_t i = 0; i < sizeof supported/sizeof *supported; ++i) {
+        Felt name = short_string(supported[i].name);
+        if (matches(selector,&name)) { kind = supported[i].kind; break; }
+    }
+    int writing = kind == BF_SYS_STORAGE_WRITE;
+    if (kind == BF_SYS_COUNT || (storage_only && !writing && kind != BF_SYS_STORAGE_READ))
+        return CVM_HINT;
+    CvmWord gas, debit, height = 0;
+    CHECK(word(take_cell(r,&p),&gas));
+    if (gas > call->gas) return CVM_HINT;
+    Words a = {0}, b = {0};
+    CvmValue x = {0}, y = {0};
+    if (kind == BF_SYS_EMIT_EVENT) {
+        CHECK(take_words(d,r,&p,&a));
+        CHECK(take_words(d,r,&p,&b));
+    } else {
+        if ((writing || kind == BF_SYS_STORAGE_READ) && !same(take_cell(r,&p),number(0)))
+            return CVM_OPERAND;
+        x = take_cell(r,&p);
+        if (x.kind != CVM_FELT) return CVM_OPERAND;
+        if (kind == BF_SYS_GET_BLOCK_HASH) {
+            CHECK(word(x,&height));
+        } else if (kind != BF_SYS_LIBRARY_CALL && kind != BF_SYS_SEND_MESSAGE_TO_L1 &&
+                   x.as.f.limb[3] >> 59) return CVM_OPERAND;
+        if (writing || kind == BF_SYS_CALL_CONTRACT || kind == BF_SYS_LIBRARY_CALL) {
+            y = take_cell(r,&p);
+            if (y.kind != CVM_FELT) return CVM_OPERAND;
+        }
+        if (kind == BF_SYS_SEND_MESSAGE_TO_L1 || kind == BF_SYS_CALL_CONTRACT ||
+            kind == BF_SYS_LIBRARY_CALL) CHECK(take_words(d,r,&p,&a));
+    }
+    size_t items = kind == BF_SYS_SEND_MESSAGE_TO_L1 ? a.count : 0;
+    if (bf_fee_syscall_at(bf_schedule(d->input.version),NULL,kind,items,&debit) != BF_FEE_OK)
+        return CVM_LIMIT;
+    ++d->packets;
+    if (gas < debit) return response_span(d,r,p,gas,NULL,0,"Out of gas");
+    gas -= debit;
+    switch (kind) {
+    case BF_SYS_CALL_CONTRACT: case BF_SYS_LIBRARY_CALL:
+        return child_response(d,r,rc,w,p,gas,kind == BF_SYS_LIBRARY_CALL,&x.as.f,&y.as.f,a);
+    case BF_SYS_EMIT_EVENT: {
+        if (d->events >= rc->nevents || !rc->events) return CVM_MISSING;
+        const BfEvent *e = rc->events+d->events;
+        if (e->call != d->syscall_call || cmp(&e->contract,&call->contract) ||
+            !equal_words(r,a,e->keys,e->nkeys) || !equal_words(r,b,e->data,e->ndata))
+            return CVM_IDENTITY;
+        ++d->events;
+        return response(d,r,p,gas,0,NULL);
+    }
+    case BF_SYS_SEND_MESSAGE_TO_L1: {
+        if (x.as.f.limb[3] || x.as.f.limb[2] >> 32) return CVM_OPERAND;
+        if (d->messages >= rc->nmessages || !rc->messages) return CVM_MISSING;
+        const BfMessage *m = rc->messages+d->messages;
+        if (m->call != d->syscall_call || cmp(&m->from,&call->contract) ||
+            !matches(x,&m->to) || !equal_words(r,a,m->payload,m->count)) return CVM_IDENTITY;
+        ++d->messages;
+        return response(d,r,p,gas,0,NULL);
+    }
+    default: break;
+    }
+    const Felt zero = {{0}};
+    const Felt *contract = &call->contract, *key = &x.as.f, *expected = NULL;
+    CvmWord access = writing ? CVM_ACCESS_WRITE : CVM_ACCESS_READ;
+    if (kind == BF_SYS_GET_CLASS_HASH_AT) {
+        if (call->phase == BF_VALIDATE) return CVM_HINT;
+        access = CVM_ACCESS_CLASS_HASH;
+        contract = &x.as.f;
+        key = &zero;
+    } else if (kind == BF_SYS_GET_BLOCK_HASH) {
+        CvmWord last = d->input.block->number-10;
+        if (height > last) {
+            if (call->phase == BF_VALIDATE) return CVM_HINT;
+            return response_span(d,r,p,gas,NULL,0,"Block number out of range");
+        }
+        access = CVM_ACCESS_BLOCK_HASH;
+        contract = &zero;
+        if (height == last) expected = d->input.old_hash;
+    }
+    if (d->accesses >= w->naccesses) return CVM_MISSING;
+    const CvmAccess *row = w->accesses+d->accesses;
+    if (row->call != d->syscall_call || row->kind != access ||
+        cmp(contract,&row->contract) || cmp(key,&row->key) ||
+        (writing && !matches(y,&row->value)) || (expected && cmp(expected,&row->value)))
+        return CVM_IDENTITY;
+    ++d->accesses;
+    return response(d,r,p,gas,0,writing ? NULL : &row->value);
 }
 
 /* Ordered, transaction-local VM witness. Never search for a later
@@ -923,12 +1078,13 @@ static CvmError witness_hint(SnosDispatch *d, SnosRun *r, SnosOp op,
     const BfReceipt *rc = &d->capture.transactions[i].receipt;
     if (w->ncalls != rc->ncalls || (w->ncalls && (!rc->calls || !w->calldata)) ||
         (w->naccesses && !w->accesses)) return CVM_OPERAND;
-    if (op == SNOS_STORAGE_SYSCALL || op == SNOS_CHECK_SYSCALL_END) {
+    if (op == SNOS_STORAGE_SYSCALL || op == SNOS_SYSTEM_CALL || op == SNOS_CHECK_SYSCALL_END) {
         if (!d->syscall.seg || v[0].kind != CVM_PTR ||
             v[0].as.p.seg != d->syscall.seg || v[0].as.p.off != d->syscall.off)
             return CVM_IDENTITY;
-        if (op == SNOS_STORAGE_SYSCALL)
-            return storage_syscall(d,r,w,rc->calls+d->syscall_call);
+        if (op != SNOS_CHECK_SYSCALL_END)
+            return system_call(d,r,w,rc,op == SNOS_STORAGE_SYSCALL);
+        if (d->strict_syscalls && next_child(d,rc) != BF_ROOT) return CVM_HINT;
         d->syscall = (CvmAddr){0};
         return CVM_OK;
     }
@@ -967,6 +1123,9 @@ static CvmError witness_hint(SnosDispatch *d, SnosRun *r, SnosOp op,
         if (v[1].kind != CVM_PTR || v[1].as.p.seg < FIRST_SEGMENT ||
             (size_t)v[1].as.p.seg >= FIRST_SEGMENT+d->progress.segments ||
             v[1].as.p.off) return CVM_ADDRESS;
+        if (d->strict_syscalls && k != d->opened) return CVM_IDENTITY;
+        ++d->opened;
+        d->child = k+1;
         d->syscall_call = k;
         d->syscall = v[1].as.p;
         return CVM_OK;
@@ -1041,6 +1200,7 @@ static CvmError tx_hint(SnosDispatch *d, SnosRun *r, SnosOp op,
         default: return CVM_HINT;
         }
         d->calls = d->accesses = 0;
+        d->events = d->messages = d->packets = d->opened = 0;
         d->loaded = 1;
         return put_felt(r, a[0], short_string(name));
     }
@@ -1056,6 +1216,8 @@ static CvmError tx_hint(SnosDispatch *d, SnosRun *r, SnosOp op,
         return CVM_OK;
     case SNOS_END_TX:
         if (!d->started || !d->checked_tx || d->syscall.seg) return CVM_HINT;
+        if (d->strict_syscalls && (!d->capture.witnesses || d->packets != rc->syscalls ||
+            d->opened != rc->ncalls || d->events != rc->nevents || d->messages != rc->nmessages)) return CVM_HINT;
         if (d->capture.witnesses) {
             const BfWitness *w = d->capture.witnesses+i;
             if (w->ncalls != rc->ncalls || d->calls != w->ncalls ||
@@ -1483,13 +1645,13 @@ static CvmError invoke(SnosDispatch *d, SnosRun *r, const SnosSite *site, CvmReg
             }
         }
     }
-    if (op >= SNOS_STATE_ROOTS) return traversal_hint(d,r,op,v,a);
+    if (op >= SNOS_STATE_ROOTS && op <= SNOS_ENTER_DESCEND) return traversal_hint(d,r,op,v,a);
     if (op == SNOS_STATE_ENTRY) return state_entry(d,r,v,a[2],NULL);
     if (op >= SNOS_DEFAULT_DICT_NEW && op <= SNOS_DICT_UPDATE_PTR)
         return dictionary(d, r, op, v, a, ap);
     if (op >= SNOS_SQUASH && op <= SNOS_SQUASH_DONE)
         return squash(d, r, op, v, a);
-    if ((op >= SNOS_CHECK_CALL && op <= SNOS_ACCESS_FLAGS) ||
+    if (op == SNOS_SYSTEM_CALL || (op >= SNOS_CHECK_CALL && op <= SNOS_ACCESS_FLAGS) ||
         (op >= SNOS_SET_SYSCALL_PTR && op <= SNOS_CHECK_SYSCALL_END))
         return witness_hint(d, r, op, v, a);
     if ((op >= SNOS_LOAD_NEXT_TX && op <= SNOS_FEE) ||

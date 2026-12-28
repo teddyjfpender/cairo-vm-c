@@ -106,7 +106,7 @@ smoke: native check-transport check-classes $(OUT)/test_patricia
 	"$(OUT)/test-block"
 	python3 -B -c 'import json, test_fresh; print(json.dumps(test_fresh.empty_input("$(OUT)/test_patricia", True)))' > "$(OUT)/test-batch.json"
 	"$(OUT)/test-block" "$(OUT)/test-batch.json"
-	$(CC) $(BF_FLAGS) test_dispatch.c "$(OUT)/libsnos.a" ../build/libcvm.a -pthread -lisal -lminizip -ljson-c -o "$(OUT)/test-dispatch"
+	$(CC) $(BF_FLAGS) test_dispatch.c "$(OUT)/libsnos.a" $(BF_LIBS) -lcurl -lisal -lminizip -o "$(OUT)/test-dispatch"
 	"$(OUT)/test-dispatch"
 	$(CC) $(BF_FLAGS) test_dispatch_block.c "$(OUT)/libsnos.a" $(BF_LIBS) -lcurl -lisal -lminizip -o "$(OUT)/test-dispatch-block"
 	"$(OUT)/test-dispatch-block" "$(OUT)/test-batch.json"

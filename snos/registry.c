@@ -55,6 +55,13 @@ struct SnosRegistry {
     SnosImage *images[SNOS_MAX_KEYS];
 };
 
+int snos_registry_compiled_at(const SnosRegistry *r, size_t i, Felt *key, Felt *compiled) {
+    if (!r || !r->parent || i >= r->count || !key || !compiled) return 0;
+    *key = r->keys[i];
+    *compiled = r->hashes[i];
+    return 1;
+}
+
 const CvmPedersenTable *snos_registry_table(const SnosRegistry *r) {
     return r ? r->table->value : NULL;
 }
@@ -181,6 +188,15 @@ static SnosImage *find_image(const SnosRegistry *r, const Felt *hash) {
 static const BfClass *lookup(const SnosRegistry *r, const Felt *hash) {
     SnosImage *image = find_image(r,hash);
     return image ? &image->value : NULL;
+}
+
+const SnosClassIndex *snos_registry_opening(const SnosRegistry *r) {
+    return r && r->parent ? r->index : NULL;
+}
+
+const BfClass *snos_registry_code(const SnosRegistry *r, const SnosClassIndex *opening,
+                                  const Felt *hash) {
+    return opening && snos_registry_opening(r) == opening ? lookup(r,hash) : NULL;
 }
 
 const char *snos_registry_share(SnosRegistry *dst, const SnosRegistry *src, const Felt *hash) {

@@ -10,5 +10,11 @@ const char *snos_registry_stage(const SnosRegistry *r, const Felt *hash,
                                 struct json_object *casm, int sierra_gas, SnosImage **out);
 const char *snos_registry_attach(SnosRegistry *r, const Felt *hash, SnosImage *image);
 void snos_image_drop(SnosImage *image);
+/* Borrow only from a bound registry. Equality of the class root alone
+ * does not identify the set of staged classes or their compiled images. */
+const SnosClassIndex *snos_registry_opening(const SnosRegistry *r);
+const BfClass *snos_registry_code(const SnosRegistry *r, const SnosClassIndex *opening,
+                                  const Felt *hash);
+int snos_registry_compiled_at(const SnosRegistry *r, size_t i, Felt *key, Felt *compiled);
 const CvmPedersenTable *snos_registry_table(const SnosRegistry *r);
 #endif

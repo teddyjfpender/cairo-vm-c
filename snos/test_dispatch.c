@@ -3,6 +3,7 @@
 #include "dispatch.h"
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 
 #define CHECK(x) do { if (!(x)) { fprintf(stderr,"test_dispatch:%d: %s\n",__LINE__,#x); exit(1); } } while (0)
 #define F(x) {SNOS_FP,x,0}
@@ -360,7 +361,7 @@ static void storage_syscalls(void)
     tx.tx.calldata = request;
     tx.tx.calldata_len = 4;
     BfCall call = {.parent=BF_ROOT,.caller={{11}},.contract={{12}},.class_hash={{13}},
-                   .selector={{14}},.phase=BF_EXECUTE,.kind=CVM_EXTERNAL,.failed=1};
+                   .selector={{14}},.phase=BF_EXECUTE,.kind=CVM_EXTERNAL,.gas=50000,.failed=1};
     BfCalldata args = {request,4};
     CvmAccess access = {.kind=CVM_ACCESS_READ,.contract={{12}},.key={{6}},.value={{31}},.undone=1};
     BfWitness w = {&args,1,&access,1};
@@ -417,6 +418,176 @@ static void storage_syscalls(void)
     capture.witnesses = NULL;
     receipt.receipt.ncalls = 0;
     receipt.receipt.calls = NULL;
+    tx.tx = original;
+    map = saved;
+}
+
+/* One real Cairo frame writes the packet end before returning. Use
+ * independently encoded selectors and the pinned 0.14.4 debit vectors. */
+static void system_calls(void)
+{
+    SnosMap saved = map;
+    BfTx original = tx.tx;
+    BfReceipt saved_receipt = receipt.receipt;
+    SnosSite sequence[] = {
+        SITE(0,LOAD_NEXT_TX,F(2)), SITE(0,TX_CALLDATA,F(0),F(1)),
+        SITE(0,CHECK_TX_HASH,I(77)), ZERO(0,START_TX),
+        SITE(0,CHECK_CALL,I(0),I(11),I(12),I(13),I(14)),
+        SITE(0,SET_SYSCALL_PTR,I(0),F(0)), SITE(0,SYSTEM_CALL,F(0)),
+        SITE(8,CHECK_SYSCALL_END,F(62)), ZERO(8,END_TX),
+        SITE(51,CHECK_BLOCK_HASH,P(-13,5))
+    };
+    size_t capacities[19] = {cap[0],128,13,[15]=4,10,2,0};
+    map.plan.capacity = capacities;
+    map.plan.segments = 17;
+    map.sites = sequence;
+    map.count = sizeof sequence/sizeof *sequence;
+    Felt request[6] = {{{0}},{{90000}},{{90}}};
+    CHECK(felt_parse(request,"0x476574426c6f636b48617368"));
+    tx.tx.calldata = request;
+    tx.tx.calldata_len = 3;
+    BfCall calls[] = {
+        {.parent=BF_ROOT,.caller={{11}},.contract={{12}},.class_hash={{13}},.selector={{14}},
+         .gas=90000,.sierra=1,.phase=BF_EXECUTE,.kind=CVM_EXTERNAL},
+        {.parent=0,.caller={{12}},.contract={{23}},.class_hash={{24}},.selector={{25}},
+         .gas=8640,.gas_left=1,.sierra=1,.phase=BF_EXECUTE,.kind=CVM_EXTERNAL,.count=1,.result=data}
+    };
+    BfCalldata args[2] = {{0}};
+    CvmAccess access = {.kind=CVM_ACCESS_BLOCK_HASH,.key={{90}},.value={{66}}};
+    BfWitness w = {args,1,&access,1};
+    BfReceipt *rc = &receipt.receipt;
+    rc->ncalls = rc->syscalls = 1;
+    rc->calls = calls;
+    capture.witnesses = &w;
+    code[7].limb[0] = 6;
+    SnosDispatch *d;
+    CHECK(!snos_dispatch_new(&map,&d));
+    SnosRun *r = execute(d,CVM_OK,1);
+    cell(r,16,3,89190); cell(r,16,4,0); cell(r,16,5,66);
+    snos_free(r);
+    ++access.value.limb[2]; run(d,CVM_IDENTITY,0); --access.value.limb[2];
+    ++access.key.limb[0]; run(d,CVM_IDENTITY,0); --access.key.limb[0];
+    ++request[2].limb[2]; run(d,CVM_OPERAND,0); --request[2].limb[2];
+    ++request[1].limb[0]; run(d,CVM_HINT,0); --request[1].limb[0];
+    ++rc->syscalls; run(d,CVM_HINT,0); --rc->syscalls;
+    CHECK(felt_parse(request,"0x476574436c617373486173684174"));
+    access = (CvmAccess){.kind=CVM_ACCESS_CLASS_HASH,.contract={{90}},.value={{99}}};
+    r = execute(d,CVM_OK,1);
+    cell(r,16,3,90000); cell(r,16,4,0); cell(r,16,5,99);
+    snos_free(r);
+    calls->phase = BF_VALIDATE; run(d,CVM_HINT,0); calls->phase = BF_EXECUTE;
+    request[2].limb[3] = 1UL<<59; run(d,CVM_OPERAND,0); request[2].limb[3] = 0;
+    ++access.key.limb[0]; run(d,CVM_IDENTITY,0); --access.key.limb[0];
+
+    CHECK(felt_parse(request,"0x456d69744576656e74"));
+    w.naccesses = 0;
+    tx.tx.calldata_len = 6;
+    request[3] = request[2];
+    code[7].limb[0] = 8;
+    BfEvent event = {.contract={{12}}};
+    rc->events = &event;
+    rc->nevents = 1;
+    r = execute(d,CVM_OK,1);
+    cell(r,16,6,90000); cell(r,16,7,0);
+    snos_free(r);
+    ++event.call; run(d,CVM_IDENTITY,0); --event.call;
+    ++event.ndata; run(d,CVM_IDENTITY,0); --event.ndata;
+    ++request[5].limb[0]; run(d,CVM_ADDRESS,0); --request[5].limb[0];
+    ++rc->nevents; run(d,CVM_HINT,0); rc->nevents = 0;
+    run(d,CVM_MISSING,0);
+    snos_dispatch_free(d);
+
+    /* Assemble a nonempty payload [16:0,16:2) at offsets 3,4. */
+    Felt save[8];
+    for (size_t i = 0; i < 8; ++i) save[i] = code[2+i];
+    code[3].limb[0] = 0;
+    code[4].limb[0] = 0x4002800380007fffUL;
+    code[5].limb[0] = 0x4826800180008000UL;
+    code[6].limb[0] = 2;
+    code[7].limb[0] = 0x4002800480007fffUL;
+    code[8].limb[0] = 0x4826800180008000UL;
+    code[9].limb[0] = 7;
+    sequence[6].pc = sequence[7].pc = sequence[8].pc = 10;
+    CHECK(felt_parse(request,"0x53656e644d657373616765546f4c31"));
+    tx.tx.calldata_len = 3;
+    Felt payload[] = {request[0],request[1]};
+    BfMessage msg = {.from={{12}},.to={{90}},.count=2,.payload=payload};
+    rc->messages = &msg;
+    rc->nmessages = 1;
+    CHECK(!snos_dispatch_new(&map,&d));
+    r = execute(d,CVM_OK,1);
+    cell(r,16,5,86030); cell(r,16,6,0);
+    snos_free(r);
+    ++payload[1].limb[2]; run(d,CVM_IDENTITY,0); --payload[1].limb[2];
+    ++msg.to.limb[0]; run(d,CVM_IDENTITY,0); --msg.to.limb[0];
+    request[2].limb[2] = 1UL<<32; run(d,CVM_OPERAND,0); request[2].limb[2] = 0;
+    ++code[6].limb[0]; run(d,CVM_IDENTITY,0);
+    ++code[6].limb[0]; run(d,CVM_OPERAND,0);
+    snos_dispatch_free(d);
+    for (size_t i = 0; i < 8; ++i) code[2+i] = save[i];
+    sequence[6].pc = 0;
+    sequence[7].pc = sequence[8].pc = 8;
+    rc->nmessages = 0;
+
+    CHECK(felt_parse(request,"0x476574426c6f636b48617368"));
+    request[2].limb[0] = 91;
+    map.plan.segments = 18;
+    code[7].limb[0] = 7;
+    CHECK(!snos_dispatch_new(&map,&d));
+    r = execute(d,CVM_OK,1);
+    cell(r,16,3,89190); cell(r,16,4,1); pointer(r,16,5,17);
+    snos_free(r);
+    calls->phase = BF_VALIDATE; run(d,CVM_HINT,0); calls->phase = BF_EXECUTE;
+    snos_dispatch_free(d);
+
+    SnosSite nested[14];
+    for (size_t i = 0; i < 8; ++i) nested[i] = sequence[i];
+    nested[8] = (SnosSite)SITE(8,CHECK_CALL,I(1),I(12),I(23),I(24),I(25));
+    nested[9] = (SnosSite)SITE(8,CALL_INPUT,I(1),F(3),F(4));
+    nested[10] = (SnosSite)SITE(8,SET_SYSCALL_PTR,I(1),F(3));
+    nested[11] = (SnosSite)SITE(8,CHECK_SYSCALL_END,F(3));
+    nested[12] = sequence[8]; nested[13] = sequence[9];
+    map.sites = nested;
+    map.count = 14;
+    map.plan.segments = 19;
+    rc->ncalls = w.ncalls = 2;
+    tx.tx.calldata_len = 6;
+    code[7].limb[0] = 10;
+    CHECK(felt_parse(request,"0x43616c6c436f6e7472616374"));
+    request[2].limb[0] = 23;
+    request[3].limb[0] = 25;
+    CHECK(!snos_dispatch_new(&map,&d));
+    r = execute(d,CVM_OK,1);
+    cell(r,16,6,1); cell(r,16,7,0); pointer(r,16,8,17); cell(r,17,0,77);
+    snos_free(r);
+    ++calls[1].gas; run(d,CVM_IDENTITY,0); --calls[1].gas;
+    ++calls[1].caller.limb[2]; run(d,CVM_IDENTITY,0); --calls[1].caller.limb[2];
+    ++args[1].count; run(d,CVM_IDENTITY,0); --args[1].count;
+    ++calls[1].parent; run(d,CVM_MISSING,0); --calls[1].parent;
+    ++calls[1].delegate; run(d,CVM_IDENTITY,0);
+    snos_dispatch_free(d);
+
+    CHECK(felt_parse(request,"0x4c69627261727943616c6c"));
+    request[2].limb[0] = 24;
+    calls[1].caller = calls->caller;
+    calls[1].contract = calls->contract;
+    calls[1].gas = 11340;
+    calls[1].failed = 1;
+    nested[8] = (SnosSite)SITE(8,CHECK_CALL,I(1),I(11),I(12),I(24),I(25));
+    CHECK(!snos_dispatch_new(&map,&d));
+    r = execute(d,CVM_OK,1);
+    cell(r,16,6,1); cell(r,16,7,1); pointer(r,16,8,17); cell(r,17,0,77);
+    Felt suffix;
+    CHECK(felt_parse(&suffix,"0x454e545259504f494e545f4641494c4544"));
+    CvmValue error = snos_read(r,(CvmAddr){17,1});
+    CHECK(error.kind == CVM_FELT && !memcmp(&suffix,&error.as.f,sizeof suffix));
+    snos_free(r);
+    ++request[2].limb[0]; run(d,CVM_IDENTITY,0); --request[2].limb[0];
+    --capacities[17]; run(d,CVM_LIMIT,0);
+    snos_dispatch_free(d);
+    capture.witnesses = NULL;
+    code[7].limb[0] = 9;
+    receipt.receipt = saved_receipt;
     tx.tx = original;
     map = saved;
 }
@@ -714,6 +885,7 @@ int main(void)
     transaction_fields();
     call_witness();
     storage_syscalls();
+    system_calls();
     storage_updates();
     state_dictionaries();
     puts("dispatch ok");
