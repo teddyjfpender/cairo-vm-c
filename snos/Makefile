@@ -13,7 +13,7 @@ vm: FORCE
 	$(MAKE) -C "$(VM)" build/libcvm.a CFLAGS="$(CFLAGS)"
 
 $(OUT)/snos-fetch: fresh.c fresh.h patricia.c patricia.h vm
-	$(CC) -std=c11 -Wall -Wextra -Werror $(CFLAGS) -DSNOS_FETCH_MAIN -DSNOS_PATRICIA -I../include $(pkg-config --cflags json-c libcurl) fresh.c patricia.c ../build/libcvm.a $(pkg-config --libs json-c libcurl) -o "$@"
+	$(CC) -std=c11 -Wall -Wextra -Werror $(CFLAGS) -DSNOS_FETCH_MAIN -DSNOS_PATRICIA -I../include $$(pkg-config --cflags json-c libcurl) fresh.c patricia.c ../build/libcvm.a $$(pkg-config --libs json-c libcurl) -o "$@"
 
 $(OUT)/snos-c: snos.c headers.c vm
 	$(CC) -pthread -std=c11 -Wall -Wextra -Werror $(CFLAGS) -I$(VM)/include $$(pkg-config --cflags $(PKGS)) $< headers.c $(VM)/build/libcvm.a $$(pkg-config --libs $(PKGS)) -o "$@"
@@ -42,7 +42,9 @@ prove prove-live: all
 
 .PHONY: vm check-input check-host
 check-input: $(OUT)/snos-fetch
-	python3 test_fresh.py "$(OUT)/snos-fetch"
+	$(CC) -std=c11 $(CFLAGS) -Wall -Wextra -Werror -I../include test_patricia.c patricia.c ../build/libcvm.a $$(pkg-config --cflags --libs json-c) -o "$(OUT)/test_patricia"
+	"$(OUT)/test_patricia"
+	python3 test_fresh.py "$(OUT)/snos-fetch" "$(OUT)/test_patricia"
 
 BF := ../blockifier
 check-host:

@@ -50,6 +50,9 @@ def check(binary, case):
         require(pie.stat().st_size <= 256 << 20, 'sidecar limit')
         require(identity(pie) == pin, 'member divergence')
         with ZipFile(job) as z, ZipFile(pie) as ref:
+            print('resources', ref.read('execution_resources.json')[:900],
+                  'extra data lengths', {k: len(x) if x else 0 for k, x in
+                  json.loads(ref.read('additional_data.json')).items()}, flush=True)
             size = z.getinfo('snos.cells').file_size
             total = ref.getinfo('memory.bin').file_size
             require(0 < size < total and size % 40 == 0, 'sparse size')

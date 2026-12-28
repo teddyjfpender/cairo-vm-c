@@ -50,6 +50,57 @@ def fixture():
     return [dict(id=i, result=value, jsonrpc="2.0") for i, value in enumerate(data)]
 
 
+def empty_input(fixture_exe):
+    """Supply actual parent proof paths in an independent JSON-RPC transcript."""
+    source = json.loads(subprocess.check_output([fixture_exe, "--fixture"]))
+    assert source["height"] == 17
+    batch = fixture()
+    child = dict(block_hash="0x4", classes_tree_root="0x5",
+                 contracts_tree_root="0x31a32dd8dc7170f7d0888bb6a069257e98f496b17f21afb776d0f468e1fa76c")
+    assert int(source["next"], 16) == int(state_root(int(child["contracts_tree_root"], 16), 5), 16)
+    data = [item["result"] for item in batch]
+    data[1].update(block_number=16, block_hash="0x3", parent_hash="0xf", new_root=source["old"])
+    for i in (2, 3):
+        data[i].update(block_number=17, block_hash="0x4", parent_hash="0x3",
+                       new_root=source["next"], transactions=[])
+    data[4].update(block_hash="0x4", old_root=source["old"], new_root=source["next"])
+    data[4]["state_diff"]["storage_diffs"][0]["storage_entries"][0].update(key="0x7", value="0xd")
+    batch[5]["result"] = source["proof"]
+    batch[6]["result"] = dict(global_roots=child)
+    # Nine immediate predecessors of #16. Link the last hash to the buffered write.
+    for i, n in enumerate(range(15, 6, -1), start=7):
+        data[i].update(block_number=n, block_hash=hex(n+16 if n != 7 else 13),
+                       parent_hash=hex(n+15 if n != 8 else 13))
+    data[1]["parent_hash"] = data[7]["block_hash"]
+    return batch
+
+
+def check_transition(exe, fixture_exe, path):
+    def check(batch, expected):
+        path.write_text(json.dumps(batch))
+        result = subprocess.run([exe, "check-empty", "17", path, "0x4"], capture_output=True)
+        assert result.returncode == (0 if expected else 1), (result.returncode, result.stderr)
+        if expected:
+            assert json.loads(result.stdout)["empty_transition_checked"] is True
+        else:
+            assert not result.stdout
+
+    valid = empty_input(fixture_exe)
+    check(valid, True)
+    check(valid[::-1], True)
+    for key, value in [("key", "0x8"), ("value", "0xf")]:
+        bad = deepcopy(valid)
+        bad[4]["result"]["state_diff"]["storage_diffs"][0]["storage_entries"][0][key] = value
+        check(bad, False)
+    bad = deepcopy(valid)
+    bad[4]["result"]["state_diff"]["nonces"].append({"contract_address": "0x2", "nonce": "0x1"})
+    check(bad, False)
+    bad = deepcopy(valid)
+    bad[5]["result"]["contracts_storage_proofs"] = []
+    check(bad, False)
+    print("Parent proof to buffered-block-hash transition passed")
+
+
 def main(exe, path):
     def run(data, *, expect=False, pin="0x14", height=20):
         path.write_bytes(data if isinstance(data, bytes) else json.dumps(data).encode())
@@ -103,4 +154,8 @@ def main(exe, path):
 
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as directory:
-        main(Path(sys.argv[1]).resolve(), Path(directory) / "batch.json")
+        exe = Path(sys.argv[1]).resolve()
+        path = Path(directory) / "batch.json"
+        main(exe, path)
+        if len(sys.argv) == 3:
+            check_transition(exe, Path(sys.argv[2]).resolve(), path)
