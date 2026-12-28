@@ -1,11 +1,11 @@
 # SNOS-C
 
-[Build and test](#build-and-test) · [Mainnet examples](#mainnet-examples) · [Prepare a block](#prepare-a-nonempty-block) · [C API](#embedding) · [Proof parity](#prove-and-verify) · [Results](BENCHMARKS.md)
+[Operations and release gates](OPERATIONS.md) · [Build and test](#build-and-test) · [Mainnet examples](#mainnet-examples) · [Prepare a block](#prepare-a-nonempty-block) · [C API](#embedding) · [Proof parity](#prove-and-verify) · [Results](BENCHMARKS.md)
 
 SNOS-C prepares authenticated Starknet blocks, runs a supplied Cairo OS
 with native callbacks and writes Cairo PIE 1.1. **A block number alone
 cannot yet produce a PIE.** The [typed provider](DISPATCH.md) implements 102 operations,
-including authenticated Patricia traversal and Cairo 1 storage syscalls. The complete pinned OS site map and remaining mainnet
+including authenticated Patricia traversal, Cairo 1 syscall packets and verified CASM entry and return. The complete pinned OS site map and remaining mainnet
 hints are outstanding. Proof parity below uses recorded inputs.
 
 | Input | Output | Where to start |
@@ -27,11 +27,12 @@ Use a 64-bit Linux host with GCC or Clang in C11 mode, Git, GNU Make, pkg-config
 Python 3.11 or later for tests. The SDK test also uses a C++17 compiler. From this directory on Ubuntu 24.04 run
 
 ```sh
-sudo apt-get install build-essential pkg-config libjson-c-dev libssl-dev libcurl4-openssl-dev libisal-dev libminizip-dev libzstd-dev
+sudo apt-get install build-essential pkg-config libjson-c-dev libssl-dev libcurl4-openssl-dev libisal-dev libminizip-dev libzstd-dev zstd
 make -j3 native
 make -j3 check-native
 ```
 
+The `zstd` CLI is used for independent stream decompression in the archive tests.
 `native` builds the five commands, `build/libsnos.a`, the C VM and
 Blockifier. It requires neither a Rust toolchain nor a Stwo checkout.
 `smoke` links a standalone C client and checks that a modified opening
@@ -39,6 +40,10 @@ is rejected before the OS host runs. The offline tests include malformed
 input, field and proof mutations, caller storage exhaustion and paid reverts.
 
 ### Use from another project
+
+Run `make -j3 check-dist` to build and verify a [relocatable SDK](PACKAGING.md)
+with a checksum manifest, header and library allowlist, five commands,
+and C11 and C++17 clients compiled after extraction.
 
 `make sdk` packages the commands, headers, static libraries and pkg-config
 file in `build/sdk`. Move the whole directory together. The SDK still needs
@@ -161,6 +166,69 @@ include input acquisition, parent read, import, block preparation and
 stdout flush. CPU time includes workers. Peak KiB uses Linux VmHWM, or
 -1 when unavailable. Time the whole process to include teardown.
 
+### Read parent ranges
+
+Use the same immutable parent archive, trusted digest, pinned block and
+saved batch as above. At ingestion, choose one of the following. Both
+verify the entire parent, including class compilation and the proofs.
+Keep the resulting pin in the producer's trusted metadata store. The
+index and bundle are alternative delivery formats for the same source.
+
+```sh
+# Option 1 keeps the original NDJSON in place. Publish the sidecar only
+# after successful exit in a private, new working directory.
+build/snos-prepare 20061000 "$pin" "$work/v3.json" "$PARENT" "$PARENT_SHA256" 4 \
+  --make-index > "$work/parent.sni"
+index_pin=$(sha256sum "$work/parent.sni" | cut -d' ' -f1)
+SNOS_STATS=1 build/snos-prepare --indexed "$work/parent.sni" 20061000 "$pin" \
+  "$work/v3.json" "$PARENT" "$index_pin" 4 --witness > "$work/from-index.json"
+
+# Option 2 creates a new file and prints its directory pin after sync.
+bundle_pin=$(build/snos-prepare --bundle "$work/parent.snp" 20061000 "$pin" \
+  "$work/v3.json" "$PARENT" "$PARENT_SHA256" 4)
+SNOS_STATS=1 build/snos-prepare --packed 20061000 "$pin" "$work/v3.json" \
+  "$work/parent.snp" "$bundle_pin" 4 --witness > "$work/from-bundle.json"
+cmp "$work/from-index.json" "$work/from-bundle.json"
+```
+
+A consumer receives its pin from the trusted producer. `--indexed` expects
+SHA-256 of **all index bytes**. `--packed` expects SHA-256 of **the bundle
+directory only**. Neither consumer accepts the original parent digest in
+that position. Both support `mainnet` in place of the saved batch for a
+single block. Creation requires a saved batch.
+
+Single-block reads authenticate the full class multiproof and verify
+each used class or account on demand. The SHA-256 of each stored record
+is checked before decompression. The raw digest, size and framing are
+checked before parsing. An unused row is only checked when requested.
+Access can include speculative calls. Missing data stops execution.
+For a full import use the stream mode below. In the timing report,
+`parent_bytes` includes the packed directory. Add `index_bytes` for the
+separate sidecar. `range_reads` counts record and packed directory
+callbacks. Their elapsed time is charged to import or preparation,
+so `parent_read_ms` alone is not the I/O cost.
+
+For integration see [index.h](index.h) and [bundle.h](bundle.h).
+`snos_index_open` takes an index and an exact-read callback. A bundle
+uses `snos_bundle_open` and the borrowed `snos_bundle_index`. Reuse
+`snos_index_run` for candidates at one parent. To retain state for OS
+attempts use `snos_index_stage` and [the retry sequence](OPERATIONS.md#acknowledgement-and-retries).
+Use `snos_index_snapshot` to import all classes and accounts for a chain
+without keeping the full raw archive in memory.
+
+**Wire formats.** The fixed 48-byte header has eight magic bytes,
+big-endian u32 class and account counts and the 32-byte original archive
+digest. `SNOSIDX1` follows this with rows for the header, classes, class
+proof and accounts in source order. Each row contains the big-endian u32
+length including LF and the 32-byte raw digest. Class rows append the class
+and compiled hashes. Account rows append the address. Felts use 32-byte
+big-endian form. `SNOSBND2` uses that same table, then a stored length
+and digest pair per row. These tables and header are the directory.
+Payloads follow consecutively. A stored length equal to the original means
+verbatim bytes, otherwise the payload is one sized Zstandard frame. The
+reader also understands the earlier `SNOSBND1` raw DEFLATE encoding.
+Use the library to issue and validate these files.
+
 ### Stream verified blocks
 
 Use `--stream` for a sequence of nonempty blocks over one parent. Keep
@@ -196,6 +264,53 @@ for their batch. On malformed or missing input the process exits nonzero
 and prior complete captures remain valid. Discard partial output on write
 failure. A flush alone does not guarantee durable delivery. For consumer
 acknowledgement use the staged SDK below.
+
+### Compress witness traffic
+
+Prefix `--stream` with `--packed` or `--indexed INDEX` to import the entire
+chain parent one record at a time. All its rows are authenticated before
+the first capture. The range source is then closed. Use `--witness-zstd`
+in place of `--witness` on a single block or stream to get one checksummed
+Zstandard frame per JSON line. With the one-record example above, run
+
+```sh
+SNOS_STATS=1 build/snos-prepare --packed --stream 20061000 1 \
+  "$work/parent.snp" "$bundle_pin" 4 --witness-zstd \
+  < "$work/jobs" > "$work/captures.ndjson.zst" 2> "$work/packed-timings.ndjson"
+zstd -dc "$work/captures.ndjson.zst" | cmp - "$work/captures.ndjson"
+```
+
+`json_bytes` measures the uncompressed line including LF. `written_bytes`
+counts the bytes emitted. A Zstandard checksum detects accidental damage.
+Authenticate the transport separately. Consumers must check frame completion,
+success status and the expected block identity. No capture is a PIE.
+
+For a synchronous consumer, [output.h](output.h) provides the same encoder
+as the CLI. It buffers two 64 KiB slabs plus the optional codec state.
+A blocked sink pauses the producer. A failed sink suppresses subsequent
+writes for that attempt. Keep the pending block and retry with a clean
+destination. To avoid serialization, read the borrowed `SnosPending`
+directly before committing.
+
+```c
+#include <snos_sdk.h>
+#include <stdio.h>
+
+static int write_chunk(void *ctx, const unsigned char *data, size_t size) {
+    return fwrite(data, 1, size, (FILE *)ctx) == size;
+}
+
+/* Pass the pending view from a chain or an index with witnesses enabled.
+ * Reuse one writer across the window when the sink is unchanged. */
+int write_capture(FILE *sink, const SnosPending *pending) {
+    SnosOutput *writer = snos_output_new(SNOS_WITNESS_ZSTD, write_chunk, sink);
+    if (!writer) return 0;
+    SnosOutputStats stats;
+    const char *error = snos_output_write(writer, pending, &stats);
+    snos_output_free(writer);
+    return !error && !fflush(sink) && !ferror(sink);
+}
+```
 
 ## Prepare consecutive blocks
 
@@ -492,7 +607,7 @@ and can release private pages during encoding. Close fd after use.
 `snos_seal` leaves the run intact. Both use STORE for small inputs and
 parallel compression above a 96 MiB estimate. Budget for shared memory.
 
-The recorded CLI accepts four optional settings. Invalid settings fail
+The recorded CLI accepts these optional settings. Invalid settings fail
 before publication. The in-process API takes budgets in the plan instead.
 
 | Setting | Values and default | Effect |
@@ -500,6 +615,8 @@ before publication. The in-process API takes budgets in the plan instead.
 | `SNOS_MAX_CELLS` | 1 to 32,000,000, default 32,000,000 | Reject larger segment reservations before creating the VM. This is a cell budget, not an RSS cap. |
 | `SNOS_IO_THREADS` | 2 or 3, default 3 with at least three online CPUs | Use a separate digest worker at 3. Both modes use bounded queues. |
 | `SNOS_CHECK_THREADS` | 1 to 4. Automatic uses 1, 2 or 3 depending on online cores and I/O mode. | Parallel Pedersen verification starts at 1,024 rows. Each range uses private scratch. Publication waits for all checks. |
+| `SNOS_HUGEPAGES` | 0 (default) or 1 | Request Linux transparent huge pages for aligned interior regions of dense segments. Measure minor faults and RSS before opting in. |
+| `SNOS_REPLAY_OVERLAP` | 0 (default) or 1 | With three I/O threads only, encode immutable full-replay prefixes during import. This adds a bounded queue and can increase CPU contention. |
 | `SNOS_DEFLATE` | 0, 1 or parallel. Disk defaults to 0. Handoff defaults to automatic selection. | Level 1 favors size. Parallel uses bounded independent compression workers. |
 
 For a colocated consumer, `snos_members` avoids archive compression, fsync

@@ -12,6 +12,8 @@ and errors as on Starknet. You embed it in a C or Rust program and answer its qu
 See [Blockifier-C](blockifier/README.md) for transaction execution and
 [SNOS-C](snos/README.md) for mainnet inputs, verified parent reads,
 PIE generation with a hint provider and recorded proof checks.
+The [SNOS-C integration guide](snos/OPERATIONS.md) covers supported inputs,
+the Linux SDK, witness streaming, recovery and outstanding release gates.
 
 ![Times as fast as the Rust VM, for five contract calls](docs/images/speed.svg)
 

@@ -385,6 +385,18 @@ ordinary contract worker, then calls it from Cairo 0. The CASM executes
 `SystemCall(GetBlockHash)` and `TestLessThan`. Negative cases change the
 opening, compiled hash, call target, budgets, receipt and witness.
 
+### Executing against an indexed parent
+
+Stage the same authenticated block once with `snos_index_stage`, then
+call `snos_dispatch_bind_index` before every `snos_index_run_os` attempt
+that uses commitment or dynamic call sites. The binding points at the
+staged job, both contract snapshots, the verified class opening and the
+reader's loaded class images. Resolution during the OS call cannot
+initiate a range read. Missing images fail. A failed provider does not
+commit or discard the capture. Keep the input, session dependencies,
+reader and arenas alive for retries. Discard only after consumption or
+cancellation. See [the integration protocol](OPERATIONS.md#acknowledgement-and-retries).
+
 ### Remaining integration work
 
 * Lower the full pinned Cairo 0 artifact, references and AP tracking

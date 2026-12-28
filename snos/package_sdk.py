@@ -17,7 +17,7 @@ def archive(sdk, members):
     # retired headers and fixtures that do not belong in a distribution.
     source = Path(__file__).resolve().parent
     paths = {'LICENSE': source.parent / 'LICENSE'}
-    for name in ('README.md', 'PACKAGING.md', 'HOST.md', 'DISPATCH.md', 'PATRICIA.md',
+    for name in ('README.md', 'OPERATIONS.md', 'PACKAGING.md', 'HOST.md', 'DISPATCH.md', 'PATRICIA.md',
                  'BENCHMARKS.md', 'test_block.c', 'test_sdk.cpp'):
         paths[name] = source / name
     for name in members:
