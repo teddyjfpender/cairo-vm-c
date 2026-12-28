@@ -13,7 +13,7 @@ static void transition(const SnosInput *s, const CvmPedersenTable *table)
     const char *err = snos_delta_fetch(s,table,&d);
     if (err) fprintf(stderr,"%s\n",err);
     assert(!err && d && d->count == 10 && d->writes == 26);
-    assert(d->deletions == 1 && d->requests == 11);
+    assert(d->deletions == 1 && d->requests == 11 && d->batches == 2);
     Felt root;
     assert(snos_parent_root(d->parent,d->changes,d->writes,table,&root));
     assert(!memcmp(&root,&s->new_root,sizeof root));

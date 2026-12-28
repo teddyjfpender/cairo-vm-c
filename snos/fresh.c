@@ -390,22 +390,24 @@ static const char *fetch(uint32_t height, char **bytes, size_t *length, int alia
 }
 
 #ifdef SNOS_PATRICIA
-const char *snos_account_fetch(const SnosInput *s, const Felt *address, const Felt *keys,
-                               size_t count, const CvmPedersenTable *table, SnosAccount **out) {
-    if (!out) return "missing account output";
-    *out = NULL;
+enum { QUERY_BYTES = 1024+SNOS_MAX_KEYS*(FELT_HEX_SIZE+3) };
+#ifndef SNOS_ACCOUNT_BATCH
+#define SNOS_ACCOUNT_BATCH 16
+#endif
+_Static_assert(SNOS_ACCOUNT_BATCH >= 1 && SNOS_ACCOUNT_BATCH <= 16, "account batch limit");
+static const char *account_query(char *q, size_t limit, size_t id, const SnosInput *s,
+                                 const Felt *address, const Felt *keys, size_t count) {
     if (!s || !s->batch || !address || address->limb[3] >> 59 ||
         !keys || !count || count > SNOS_MAX_KEYS) return "invalid account query";
     char addr[FELT_HEX_SIZE], parent[FELT_HEX_SIZE], key[FELT_HEX_SIZE];
-    char q[1024+SNOS_MAX_KEYS*(FELT_HEX_SIZE+3)];
     felt_hex(addr,address);
     felt_hex(parent,&s->parent_hash);
-    int n = snprintf(q,sizeof q,
-        "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"starknet_getStorageProof\","
+    int n = snprintf(q,limit,
+        "{\"jsonrpc\":\"2.0\",\"id\":%zu,\"method\":\"starknet_getStorageProof\","
         "\"params\":{\"block_id\":{\"block_hash\":\"%s\"},\"class_hashes\":[],"
         "\"contract_addresses\":[\"%s\"],\"contracts_storage_keys\":["
-        "{\"contract_address\":\"%s\",\"storage_keys\":[",parent,addr,addr);
-    if (n < 0 || (size_t)n >= sizeof q) return "invalid account request";
+        "{\"contract_address\":\"%s\",\"storage_keys\":[",id,parent,addr,addr);
+    if (n < 0 || (size_t)n >= limit) return "invalid account request";
     size_t used = (size_t)n;
     for (size_t i = 0; i < count; ++i) {
         if (keys[i].limb[3] >> 59) return "key exceeds tree height";
@@ -415,15 +417,25 @@ const char *snos_account_fetch(const SnosInput *s, const Felt *address, const Fe
             if (k < 0 || keys[i].limb[k] < keys[i-1].limb[k]) return "keys must increase";
         }
         felt_hex(key,keys+i);
-        n = snprintf(q+used,sizeof q-used,"%s\"%s\"",i ? "," : "",key);
-        if (n < 0 || (size_t)n >= sizeof q-used) return "key list too long";
+        n = snprintf(q+used,limit-used,"%s\"%s\"",i ? "," : "",key);
+        if (n < 0 || (size_t)n >= limit-used) return "key list too long";
         used += (size_t)n;
     }
-    if (sizeof q-used < sizeof "]}]}}") return "request too long";
+    if (limit-used < sizeof "]}]}}") return "request too long";
     memcpy(q+used,"]}]}}",sizeof "]}]}}");
+    return NULL;
+}
+
+const char *snos_account_fetch(const SnosInput *s, const Felt *address, const Felt *keys,
+                               size_t count, const CvmPedersenTable *table, SnosAccount **out) {
+    if (!out) return "missing account output";
+    *out = NULL;
+    char q[QUERY_BYTES];
+    const char *err = account_query(q,sizeof q,1,s,address,keys,count);
+    if (err) return err;
     char *bytes = NULL;
     size_t length = 0;
-    const char *err = post(q,&bytes,&length);
+    err = post(q,&bytes,&length);
     if (err) return err;
     Json *rpc = parse(bytes,length), *id = get(rpc,"id"), *error;
     free(bytes);
@@ -517,47 +529,119 @@ static const char *delta_rows(Json *diff, SnosDelta *d) {
     return NULL;
 }
 
+/* One bounded response at a time. Bind each response id to its requested
+ * address, keys, parent hash and old root. Never rely on RPC order. */
+typedef struct {
+    size_t slot, n;
+    Felt address, keys[SNOS_MAX_KEYS];
+} Probe;
+
+static const char *query_batch(const SnosInput *s, SnosDelta *d, Probe *probes,
+                               size_t n, const CvmPedersenTable *table) {
+    char *q = malloc(2+n*(QUERY_BYTES+1));
+    if (!q) return "cannot allocate proof batch";
+    size_t used = 0;
+    for (size_t i = 0; i < n; ++i) {
+        q[used++] = i ? ',' : '[';
+        Probe *p = probes+i;
+        const char *err = account_query(q+used,QUERY_BYTES,i+1,s,&p->address,p->keys,p->n);
+        if (err) { free(q); return err; }
+        used += strlen(q+used);
+    }
+    q[used++] = ']';
+    q[used] = 0;
+    char *bytes = NULL;
+    size_t length = 0;
+    const char *err = post(q,&bytes,&length);
+    free(q);
+    if (err) return err;
+    ++d->batches;
+    d->requests += n;
+    Json *batch = parse(bytes,length);
+    free(bytes);
+    err = "missing or malformed proof batch";
+    if (!json_object_is_type(batch,json_type_array) || json_object_array_length(batch) != n)
+        goto done;
+    unsigned seen = 0;
+    for (size_t i = 0; i < n; ++i) {
+        Json *r = json_object_array_get_idx(batch,i), *id = get(r,"id"), *error;
+        if (!json_object_is_type(id,json_type_int) ||
+            strcmp(str(get(r,"jsonrpc")),"2.0") ||
+            json_object_object_get_ex(r,"error",&error)) goto done;
+        int64_t index = json_object_get_int64(id);
+        if (index < 1 || (size_t)index > n || (seen & (1u<<index))) goto done;
+        seen |= 1u<<index;
+        const Probe *p = probes+(index-1);
+        SnosAccount *a = snos_account_open(get(r,"result"),&s->old_root,&s->parent_hash,
+                                           &p->address,p->keys,p->n,table);
+        if (!a) { err = "account proof failed"; goto done; }
+        snos_account_free(d->accounts[p->slot]);
+        d->accounts[p->slot] = a;
+    }
+    err = NULL;
+done:
+    json_object_put(batch);
+    return err;
+}
+
+static const char *fetch_round(const SnosInput *s, SnosDelta *d, Probe *probes,
+                               const CvmPedersenTable *table, int repair) {
+    size_t pending = 0, account = 0;
+    for (size_t i = 0; i < d->writes; ++account) {
+        if (account == MAX_ACCOUNTS) return "account cap";
+        Probe *p = probes + pending;
+        p->address = d->changes[i].address;
+        p->slot = account;
+        p->n = 0;
+        Felt deleted[SNOS_MAX_KEYS], zero = {{0}};
+        size_t removed = 0;
+        while (i < d->writes && equal(&d->changes[i].address,&p->address)) {
+            const SnosChange *c = d->changes+i++;
+            if (c->nonce) continue;
+            if (p->n == SNOS_MAX_KEYS) return "key cap";
+            p->keys[p->n++] = c->key;
+            if (equal(&c->after,&zero)) deleted[removed++] = c->key;
+        }
+        if (repair) {
+            if (!removed) continue;
+            d->deletions += removed;
+            size_t extra = snos_deletion_keys(d->accounts[account],deleted,removed,p->keys);
+            if (extra < p->n) return "cannot open deleted slots";
+            if (extra == p->n) continue;
+            p->n = extra;
+        } else {
+            ++d->count;
+            if (!p->n) p->keys[p->n++] = zero;
+        }
+        if (++pending == SNOS_ACCOUNT_BATCH) {
+            const char *err = query_batch(s,d,probes,pending,table);
+            if (err) return err;
+            pending = 0;
+        }
+    }
+    return pending ? query_batch(s,d,probes,pending,table) : NULL;
+}
+
 static const char *open_delta(const SnosInput *s, SnosDelta *d, const CvmPedersenTable *table) {
     const char *err = delta_rows(s->state_diff,d);
     if (err) return err;
-    for (size_t i = 0; i < d->writes;) {
-        if (d->count == MAX_ACCOUNTS) return "account cap";
-        Felt keys[SNOS_MAX_KEYS] = {0}, deleted[SNOS_MAX_KEYS], zero = {{0}};
-        size_t end = i, len = 0, removed = 0;
-        const Felt *address = &d->changes[i].address;
-        while (end < d->writes && equal(&d->changes[end].address,address)) {
-            const SnosChange *c = d->changes+end++;
-            if (c->nonce) continue;
-            if (len == SNOS_MAX_KEYS) return "key cap";
-            keys[len++] = c->key;
-            if (equal(&c->after,&zero)) deleted[removed++] = c->key;
-        }
-        SnosAccount **a = d->accounts+d->count++;
-        ++d->requests;
-        err = snos_account_fetch(s,address,keys,len ? len : 1,table,a);
-        if (err) return err;
-        if (removed) {
-            d->deletions += removed;
-            size_t extra = snos_deletion_keys(*a,deleted,removed,keys);
-            if (extra < len) return "cannot open deleted slots";
-            if (extra > len) {
-                snos_account_free(*a);
-                *a = NULL;
-                ++d->requests;
-                err = snos_account_fetch(s,address,keys,extra,table,a);
-                if (err) return err;
-            }
-        }
-        for (size_t j = i; j < end; ++j) {
-            SnosChange *c = d->changes+j;
-            if (c->nonce) c->before = snos_leaf(*a)->nonce;
-            else if (!snos_storage(*a,&c->key,&c->before)) return "missing verified opening";
-        }
-        i = end;
-    }
+    Probe *probes = malloc(SNOS_ACCOUNT_BATCH*sizeof *probes);
+    if (!probes) return "cannot allocate proof requests";
+    err = fetch_round(s,d,probes,table,0);
+    if (!err) err = fetch_round(s,d,probes,table,1);
+    free(probes);
+    if (err) return err;
     d->parent = snos_parent_create(s,d->accounts,d->count);
+    if (!d->parent) return "invalid parent index";
+    for (size_t i = 0; i < d->writes; ++i) {
+        SnosChange *c = d->changes+i;
+        const SnosAccount *a = snos_parent_get(d->parent,&c->address);
+        if (!a) return "missing account";
+        if (c->nonce) c->before = snos_leaf(a)->nonce;
+        else if (!snos_storage(a,&c->key,&c->before)) return "missing verified opening";
+    }
     Felt root;
-    if (!d->parent || !snos_parent_root(d->parent,d->changes,d->writes,table,&root))
+    if (!snos_parent_root(d->parent,d->changes,d->writes,table,&root))
         return "cannot apply authenticated changes";
     return equal(&root,&s->new_root) ? NULL : "derived child root differs from header";
 }
@@ -678,8 +762,8 @@ int main(int argc, char **argv) {
         SnosDelta *delta = NULL;
         err = snos_delta_fetch(&s,table,&delta);
         if (!err) fprintf(stderr,"Authenticated delta: %zu accounts, %zu writes, "
-                "%zu deletions, %zu proof requests\n",delta->count,delta->writes,
-                delta->deletions,delta->requests);
+                "%zu deletions, %zu proof requests in %zu batches\n",delta->count,delta->writes,
+                delta->deletions,delta->requests,delta->batches);
         snos_delta_free(delta);
         cvm_pedersen_table_free(table);
     }

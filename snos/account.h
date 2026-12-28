@@ -63,7 +63,7 @@ typedef struct {
     SnosParent *parent;
     SnosAccount **accounts;
     SnosChange *changes;
-    size_t count, writes, deletions, requests;
+    size_t count, writes, deletions, requests, batches;
 } SnosDelta;
 const char *snos_delta_fetch(const SnosInput *s, const CvmPedersenTable *table,
                              SnosDelta **out);
