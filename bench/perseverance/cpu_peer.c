@@ -24,7 +24,7 @@ typedef struct {
     Felt *code;
     CvmValue *stack;
     size_t words, count, steps;
-    int trace;
+    int trace, return_only;
 } Input;
 
 typedef struct {
@@ -128,7 +128,8 @@ static CvmWord mix(CvmWord hash, CvmWord x)
     return (hash ^ x) * 1099511628211UL;
 }
 
-/* Fold every used execution cell, including any writes beyond AP. */
+/* Fold the whole execution segment by default. CVM_BENCH_RETURN=1
+ * consumes only the last two used cells and leaves any trace unscanned. */
 static State run(const Input *in, void *vm, CvmRegs *trace, int dump)
 {
     CvmAddr a = {1, 0}, stop = {0, 0};
@@ -150,7 +151,8 @@ static State run(const Input *in, void *vm, CvmRegs *trace, int dump)
         die("wrong step count or final PC");
     out.cells = CPU(size, (vm, 1));
     out.memory = 14695981039346656037UL;
-    for (a.off = 0; a.off < out.cells; ++a.off) {
+    if (in->return_only && out.cells < 2) die("return needs two used cells");
+    for (a.off = in->return_only ? out.cells-2 : 0; a.off < out.cells; ++a.off) {
         v = CPU(read, (vm, a));
         if (v.kind == CVM_PTR) {
             x.limb[0] = (CvmWord)v.as.p.seg;
@@ -163,8 +165,10 @@ static State run(const Input *in, void *vm, CvmRegs *trace, int dump)
         if (dump) printf("0x%016lx%016lx%016lx%016lx\n", x.limb[3], x.limb[2],
                          x.limb[1], x.limb[0]);
     }
-    out.rows = trace ? 14695981039346656037UL : 0;
-    if (trace) for (i = 0; i < done; ++i) {
+    out.rows = 0;
+    if (!trace || in->return_only) return out;
+    out.rows = 14695981039346656037UL;
+    for (i = 0; i < done; ++i) {
         if (trace[i].pc.seg) die("trace PC outside program segment");
         out.rows = mix(out.rows, trace[i].pc.off);
         out.rows = mix(out.rows, trace[i].ap);
@@ -240,6 +244,8 @@ int main(int argc, char **argv)
     if (!calls || !in.steps || in.steps > (size_t)-1 / sizeof(CvmRegs))
         die("invalid calls or steps");
     dump = enabled("CVM_BENCH_DUMP");
+    in.return_only = enabled("CVM_BENCH_RETURN");
+    if (dump && in.return_only) die("dump and return are mutually exclusive");
     if (dump && calls != 1) die("dump needs one call");
     in.trace = !strcmp(argv[4], "trace");
     if (!in.trace && strcmp(argv[4], "plain")) die("expected plain or trace");
