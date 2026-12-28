@@ -1133,6 +1133,55 @@ static void prepared_depth(void)
     cvm_program_free(p);
 }
 
+/* Pin the tag layout in formal/Guards.lean to actual tables. Test
+ * every length including both neighbours of the 3..11 interval,
+ * with and without a hint. All three inputs are stack operands,
+ * and the destination aliases the first addend. */
+static void calculation_tags(void)
+{
+    static const size_t caps[SEGMENTS] = {CVM_CALC_MAX+1,STACK,8,16*MOST,1,1};
+    static Side side[2];
+    static Input t;
+    CvmProgram *p;
+    CvmHints *h;
+    CvmHint hint;
+    Felt code[CVM_CALC_MAX+1];
+    size_t i, n, taken, hinted;
+
+    assert(OP_AP == 11 && OP_ARITH == 17 && CVM_EQUATION == 8);
+    assert(OP_CALC == 236 && OP_HINT == 245 && OP_WITNESS == 246 &&
+           OP_FUSED == 255 && CVM_CALC_MAX == 11);
+    memset(code,0,sizeof code);
+    for (i = 0; i <= CVM_CALC_MAX; ++i) code[i].limb[0] = 0x402b7ffe7fff7fffUL;
+    t.start.ap = t.start.fp = t.used = 2;
+    t.stack[0].kind = t.stack[1].kind = CVM_FELT;
+    t.stack[1].as.f.limb[0] = 1;
+    memset(&hint,0,sizeof hint);
+    hint.kind = CVM_LT;
+    hint.args[1].imm.limb[0] = 1;
+    for (n = 2; n <= CVM_CALC_MAX+1; ++n) {
+        p = cvm_program(code,n);
+        assert(p);
+        for (i = 0; i < 2; ++i) {
+            side[i].vm = cvm_new(p,caps,SEGMENTS,0);
+            assert(side[i].vm);
+        }
+        for (hinted = 0; hinted < 2; ++hinted) {
+            h = cvm_hints(p,&hint,hinted);
+            assert(h);
+            taken = n > CVM_CALC_MAX ? CVM_CALC_MAX : n;
+            if (n < 3) assert(h->ops[0] == (hinted ? OP_HINT : CVM_EQUATION));
+            else assert(h->ops[0] == (hinted ? OP_WITNESS : OP_CALC)+taken-3);
+            for (i = 1; i < n; ++i) assert(h->ops[i] == CVM_EQUATION);
+            every_way(side,&t,h,n);
+            assert(!side->status && side->done == n);
+            cvm_hints_free(h);
+        }
+        for (i = 0; i < 2; ++i) cvm_free(side[i].vm);
+        cvm_program_free(p);
+    }
+}
+
 /* A division hint proposes [ap] and [ap+1]. Multiply, send two
  * operands to a range segment, check the sum, append an adjustment
  * and check it in place. The final missing addend needs the ordinary
@@ -1286,6 +1335,7 @@ static void prepared_comparison(void)
 int main(void)
 {
     unsigned k;
+    calculation_tags();
     prepared_arithmetic();
     prepared_comparison();
     prepared_depth();

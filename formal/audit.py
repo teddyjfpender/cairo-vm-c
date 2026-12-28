@@ -25,7 +25,7 @@ PUBLIC = {
     'Journal': ('CJournal', 'trace_refines nested_replay parent_failure nested_exit'),
     'Hints': ('CvmHint', 'image_exact divmod_unique sound complete word_iff guard_iff'),
     'CheckedDiv': ('CCheckedDiv', 'kernel_eq accept_iff unique_proposal'),
-    'Guards': ('CGuards', 'frame frame_index resolved distance barriers select'),
+    'Guards': ('CGuards', 'frame frame_index resolved distance barriers select calc_tag calc_index calc_range calc_prefix calc_marks class_pointer'),
 }
 STORE = {
     'Memory': ('CMemory', 'chain walk_exact walk_row span_covers skip_rescan graph conflicting_alias compatible_iff repeat_guard reorder snapshot suffix'),
