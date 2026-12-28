@@ -1,5 +1,8 @@
 # Second round on the compiled-run branch
 
+The [final revision](dispatch.md) supersedes these intermediate numbers
+and corrects the instruction budget misses shown below.
+
 **The 10× execution target was missed.** The 100-block replay measured
 about 5× serially. The previous and current VMs also ran side by side.
 Serial throughput improved 3–5%. Four-worker throughput fell 1–4% on

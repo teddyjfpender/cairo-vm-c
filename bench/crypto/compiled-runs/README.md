@@ -1,8 +1,10 @@
 # Prepared class runs and native curve and hash kernels
 
-[Round two](round-two.md) includes the direct Perseverance test, two
-100-block series and a connected 200-block replay. The target of over
-10× was **missed** in all three series.
+[Final results](dispatch.md) include the direct Perseverance comparison,
+two 100-block series and a connected 200-block replay. The measured VM
+passes all 52 local instruction budgets. Execution remains below the
+10× target. [Earlier measurements](round-two.md) preserve the intermediate
+build that missed four instruction limits and regressed in parallel.
 
 ## First round
 
