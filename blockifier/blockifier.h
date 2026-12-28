@@ -161,6 +161,18 @@ BfStatus bf_replay(BfExecutor *e, const BfInput *input, const Felt *hash, BfRece
 BfStatus bf_view(BfExecutor *e, const Felt *address, const Felt *selector,
                  const Felt *calldata, size_t count, BfReceipt *out);
 typedef void (*BfSink)(void *, size_t, const BfReceipt *);
+/* Optional transaction witness, borrowed only during the callback.
+ * Access.call indexes calldata in receipt order, across all phases.
+ * A reverted L1 handler has an empty receipt by protocol, but its
+ * attempted calls and accesses are still present here. */
+typedef struct { const Felt *args; size_t count; } BfCalldata;
+typedef struct {
+    const BfCalldata *calldata;
+    size_t ncalls;
+    const CvmAccess *accesses;
+    size_t naccesses;
+} BfWitness;
+typedef void (*BfWitnessSink)(void *, size_t, const BfWitness *);
 /* Optional additional sink after each ordered BF_REVERTED receipt. The
  * diagnostic is borrowed for the callback and may be NULL. Stage these
  * in the same context as receipts and discard them on any block failure. */

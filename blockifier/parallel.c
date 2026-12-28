@@ -146,11 +146,12 @@ static BfTurn ordered(void *ctx, size_t validated)
  * contract executes exactly once. The bouncer needs only this transaction's
  * diff, which the private journal supplies at the same depth as bf_execute. */
 /* Only publish the final ordered attempt. The worker arena is still
- * live and the host sees the same context for both callbacks. */
+ * live and the host sees the same context for all callbacks. */
 static void report(Pool *p, BfExecutor *e, const BfReceipt *r)
 {
     void *ctx = p->host->context;
     if (p->host->receipt) p->host->receipt(ctx,p->next,r);
+    if (e->witness) bf_report_witness(e,ctx,p->next);
     if (r->status == BF_REVERTED && p->revert) p->revert(ctx,p->next,bf_failure(e));
 }
 
@@ -335,6 +336,7 @@ static BfStatus parallel(void *ctx, const CvmEngine *engine, const BfHost *host,
         w->exec = bf_create_cached(BF_ABI_VERSION,engine,w->state,resolve,&pool,block,limits,
                                     options->scratch ? options->scratch+i : NULL);
         if (!w->exec) goto done;
+        w->exec->witness = options->witness;
         if (!options->scratch) w->exec->grow = engine;
         w->exec->turn = w;
         /* Start every missing thread before any job can see this block.
@@ -399,7 +401,7 @@ static BfStatus dispatch(const CvmEngine *engine, const BfHost *host,
                          const BfBouncerConfig *config,
                          const BfInput *inputs, size_t count, size_t workers,
                          BfParallelStats *stats, BfRevertSink revert, BfSummary *out,
-                         BfSession *session, BfVisit capture)
+                         BfSession *session, BfVisit capture, BfWitnessSink witness)
 {
     BfRunOptions options;
     BfParallelStats local;
@@ -420,6 +422,7 @@ static BfStatus dispatch(const CvmEngine *engine, const BfHost *host,
     stats->workers = workers ? workers : 1;
     options.stats = stats;
     options.revert = revert;
+    options.witness = witness;
     options.scratch = session ? session->scratch : NULL;
     options.hot = session ? session->hot : NULL;
     return bf_run_block(engine,host,block,old_hash,config,inputs,count,out,
@@ -432,7 +435,7 @@ BfStatus bf_run_parallel_with_reverts(const CvmEngine *engine, const BfHost *hos
                                       const BfInput *inputs, size_t count, size_t workers,
                                       BfParallelStats *stats, BfRevertSink revert, BfSummary *out)
 {
-    return dispatch(engine,host,block,old_hash,config,inputs,count,workers,stats,revert,out,NULL,NULL);
+    return dispatch(engine,host,block,old_hash,config,inputs,count,workers,stats,revert,out,NULL,NULL,NULL);
 }
 
 BfSession *bf_session_create(const CvmEngine *engine)
@@ -475,11 +478,22 @@ BfStatus bf_session_run_capture(BfSession *s, const BfHost *host,
                                 BfParallelStats *stats, BfRevertSink revert,
                                 BfVisit capture, BfSummary *out)
 {
+    return bf_session_run_witness(s,host,block,old_hash,config,inputs,count,workers,
+                                  stats,revert,capture,out,NULL);
+}
+
+BfStatus bf_session_run_witness(BfSession *s, const BfHost *host,
+                                const BfBlock *block, const Felt *old_hash,
+                                const BfBouncerConfig *config,
+                                const BfInput *inputs, size_t count, size_t workers,
+                                BfParallelStats *stats, BfRevertSink revert,
+                                BfVisit capture, BfSummary *out, BfWitnessSink witness)
+{
     BfStatus status;
     if (!s || s->busy) return BF_INVALID;
     s->busy = 1;
     status = dispatch(s->engine,host,block,old_hash,config,inputs,count,workers,
-                      stats,revert,out,s,capture);
+                      stats,revert,out,s,capture,witness);
     s->busy = 0;
     return status;
 }

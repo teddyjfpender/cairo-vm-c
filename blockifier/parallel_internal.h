@@ -22,6 +22,7 @@ typedef struct {
     BfHistory *hot;
     BfParallelStats *stats;
     BfRevertSink revert;
+    BfWitnessSink witness;
     BfScratch *scratch;
     BfClassCache classes;
 } BfRunOptions;

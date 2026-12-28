@@ -6,6 +6,7 @@
 #include "constants.h"
 #include "fee_internal.h"
 #include <openssl/rand.h>
+#include <stdlib.h>
 
 #define LEN(a) (sizeof(a)/sizeof *(a))
 
@@ -450,6 +451,42 @@ static void remember_failure(BfExecutor *e, const CvmRequest *q, const CvmReceip
     f->text = f->length ? e->failure_text : NULL;
 }
 
+/* Only the next VM call owns its argument slices and access log. Retain
+ * them in separate, bounded transaction storage, so receipt limits and
+ * the normal (witness disabled) path are unaffected. Never realloc: earlier
+ * calldata slices must stay valid through fee transfer and publication. */
+static BfStatus keep_witness(BfExecutor *e, const CvmReceipt *out, size_t base)
+{
+    BfWitnessMark *m = &e->mark;
+    size_t i, cap = e->limits.vm.accesses;
+    if (base != m->calls || out->calls > e->limits.calls-base ||
+        out->access_count > cap-m->accesses ||
+        e->limits.calls > (size_t)-1/sizeof *e->calldata ||
+        cap > (size_t)-1/sizeof *e->accesses) return BF_LIMIT;
+    if (!e->calldata) e->calldata = malloc(e->limits.calls*sizeof *e->calldata);
+    if (!e->arguments) e->arguments = malloc(e->limits.words*sizeof *e->arguments);
+    if (!e->accesses) e->accesses = malloc(cap*sizeof *e->accesses);
+    if (!e->calldata || !e->arguments || !e->accesses) return BF_LOCAL;
+    for (i = 0; i < out->calls; ++i) {
+        const CvmCall *c = cvm_call_at(e->worker,i);
+        BfCalldata *data = e->calldata+base+i;
+        if (c->count > e->limits.words-m->words) return BF_LIMIT;
+        data->count = c->count;
+        data->args = c->count ? e->arguments+m->words : NULL;
+        if (c->count) memcpy(e->arguments+m->words,c->args,c->count*sizeof(Felt));
+        m->words += c->count;
+    }
+    for (i = 0; i < out->access_count; ++i) {
+        CvmAccess *a = e->accesses+m->accesses+i;
+        *a = out->accesses[i];
+        if (a->call >= out->calls) return BF_LOCAL;
+        a->call += base;
+    }
+    m->calls += out->calls;
+    m->accesses += out->access_count;
+    return BF_INCLUDED;
+}
+
 static BfStatus collect(BfExecutor *e, const CvmReceipt *out)
 {
     BfStatus status, s;
@@ -459,6 +496,10 @@ static BfStatus collect(BfExecutor *e, const CvmReceipt *out)
     if (blocked_below_meta(e)) return BF_UNSUPPORTED;
     base = e->receipt.ncalls;
     if (!copy_calls(e,out)) return BF_LIMIT;
+    if (e->witness) {
+        s = keep_witness(e,out,base);
+        if (s != BF_INCLUDED) return s;
+    }
     if (status == BF_REJECTED) {
         e->gas_left = out->failure.gas_left;
         e->steps_taken = out->failure.steps;

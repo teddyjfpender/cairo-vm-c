@@ -29,7 +29,7 @@ static int same(const Felt *x, const Felt *y) { return !memcmp(x,y,sizeof *x); }
  * instead of addresses. The benchmark disables this copy on both sides. */
 typedef struct {
     unsigned char *bytes;
-    size_t len, cap, receipts, exports, reverted, diagnostics;
+    size_t len, cap, receipts, exports, reverted, diagnostics, witnesses;
     unsigned long fees, paid;
 } Trace;
 typedef struct {
@@ -43,6 +43,7 @@ typedef struct {
     unsigned long bad_slot, resolves;
     int bad_class, bad_export, timing;
     Trace *trace;
+    const BfInput *witness_inputs;
 } World;
 
 static void append(Trace *t, const void *x, size_t n)
@@ -344,6 +345,118 @@ static void captures(World *w)
     free(fail.bytes);
 }
 
+/* Validation and execute take the full envelope arguments. The nested
+ * Play call takes a slice and transfer receives three stack temporaries.
+ * The witness must own all of them until this ordered callback. */
+static void witness(void *ctx, size_t index, const BfWitness *v)
+{
+    World *w = ctx;
+    Trace *t = w->trace;
+    const BfTx *tx = &w->witness_inputs[index].tx;
+    const Felt *args = tx->calldata;
+    size_t i, n = tx->calldata_len, writes = 0, reads = 0, transfer = 0;
+    int failed = n == 18;
+    CHECK(index == t->witnesses++ && t->receipts == index+1);
+    CHECK(t->diagnostics+failed == t->reverted);
+    CHECK(v->ncalls == 4 && v->calldata && v->naccesses && v->accesses);
+    SAVE(v->ncalls);
+    for (i = 0; i < v->ncalls; ++i) {
+        const BfCalldata *d = v->calldata+i;
+        if (i < 2) CHECK(d->count == n && !memcmp(d->args,args,n*sizeof(Felt)));
+        if (i == 2) CHECK(d->count == n-4 && !memcmp(d->args,args+4,(n-4)*sizeof(Felt)));
+        if (i == 3) CHECK(d->count == 3 && same(d->args,&w->block.sequencer) &&
+                          d->args[1].limb[0] && same(d->args+2,&bf_zero));
+        SAVE(d->count); WORDS(d->args,d->count);
+    }
+    SAVE(v->naccesses);
+    for (i = 0; i < v->naccesses; ++i) {
+        const CvmAccess *a = v->accesses+i;
+        CHECK(a->call < v->ncalls);
+        if (a->call == 2) {
+            CHECK(a->contract.limb[0] == PLAY && same(&a->key,args+6));
+            CHECK(a->undone == failed);
+            if (a->kind == CVM_ACCESS_READ) {
+                CHECK(!a->apply && !writes);
+                ++reads;
+            } else {
+                CHECK(a->kind == CVM_ACCESS_WRITE && a->apply == !failed);
+                CHECK(same(&a->value,args+9) && reads == 1);
+                ++writes;
+            }
+        } else if (a->call == 3) {
+            CHECK(a->contract.limb[0] == TOKEN && !a->undone);
+            if (a->apply) ++transfer;
+        }
+        SAVE(a->kind); SAVE(a->call); SAVE(a->contract); SAVE(a->key);
+        SAVE(a->value); SAVE(a->undone); SAVE(a->apply);
+    }
+    CHECK(reads == 1 && writes == 1 && transfer);
+}
+
+static void witnesses(World *w)
+{
+    BfInput inputs[12];
+    Args args[12];
+    Trace a, b, stop;
+    BfSummary summary;
+    size_t width;
+    memset(&a,0,sizeof a);
+    memset(&b,0,sizeof b);
+    memset(&stop,0,sizeof stop);
+    prepare(w,inputs,args,12,SHARED);
+    w->witness_inputs = inputs;
+    for (width = 1; width <= 4; width *= 4) {
+        w->trace = width == 1 ? &a : &b;
+        CHECK(bf_session_run_witness(w->session,&w->host,&w->block,&w->old_hash,&w->config,
+              inputs,12,width,NULL,revert,capture,&summary,witness) == BF_INCLUDED);
+        CHECK(w->trace->witnesses == 12 && w->trace->diagnostics == 2);
+    }
+    CHECK(a.len == b.len && !memcmp(a.bytes,b.bytes,a.len));
+    /* No attempted or speculative suffix escapes after rejection. */
+    inputs[5].tx.nonce = number(0);
+    w->trace = &stop;
+    CHECK(bf_session_run_witness(w->session,&w->host,&w->block,&w->old_hash,&w->config,
+          inputs,12,4,NULL,revert,NULL,&summary,witness) == BF_REJECTED);
+    CHECK(summary.index == 5 && stop.witnesses == 5 && !stop.exports);
+    w->witness_inputs = NULL;
+    free(a.bytes);
+    free(b.bytes);
+    free(stop.bytes);
+}
+
+static void witness_bound(World *w)
+{
+    BfInput input;
+    Args args;
+    BfLimits limits;
+    BfExecutor *e;
+    BfState *state;
+    BfReceipt r;
+    int enabled;
+    prepare(w,&input,&args,1,INDEPENDENT);
+    bf_limits(&limits);
+    /* Three copies of the script, minus the four envelope words for
+     * Play, plus three fee arguments. Stop one word short. */
+    limits.words = 3*input.tx.calldata_len-2;
+    for (enabled = 0; enabled <= 1; ++enabled) {
+        state = bf_state_create(parent,w);
+        e = bf_create(BF_ABI_VERSION,w->engine,state,resolve,w,&w->block,&limits);
+        CHECK(e && !e->calldata && !e->arguments && !e->accesses);
+        if (!enabled) {
+            CHECK(bf_execute(e,&input,BF_CANDIDATE,&r) == BF_INCLUDED);
+            CHECK(!e->calldata && !e->arguments && !e->accesses);
+        } else {
+            e->witness = witness;
+            CHECK(bf_execute(e,&input,BF_CANDIDATE,&r) == BF_LIMIT);
+            CHECK(!bf_state_depth(state) && !bf_weight(e).transactions);
+            e->witness = NULL;
+            CHECK(bf_execute(e,&input,BF_CANDIDATE,&r) == BF_INCLUDED);
+        }
+        bf_destroy(e);
+        bf_state_destroy(state);
+    }
+}
+
 /* Identical low limbs with different high limbs must collide without
  * aliasing. Failed resolution leaves no hit and does not evict the
  * previous positive entry. Each candidate starts with an empty cache. */
@@ -482,6 +595,8 @@ static void suffix_retry(World *w, size_t index)
         w->trace = retry ? &b : &a;
         e = bf_create(BF_ABI_VERSION,w->engine,c.local,resolve,w,&w->block,&limits);
         CHECK(e && c.parent && c.local);
+        w->witness_inputs = inputs+index;
+        e->witness = witness;
         if (retry) {
             e->before_transfer = change_after_execute;
             e->turn = &c;
@@ -490,6 +605,8 @@ static void suffix_retry(World *w, size_t index)
         CHECK(status == (index == 4 ? BF_REVERTED : BF_INCLUDED));
         CHECK(c.turns == retry && bf_overlay_current(c.parent,c.local));
         receipt(w,0,&r);
+        bf_report_witness(e,w,0);
+        w->witness_inputs = NULL;
         if (status == BF_REVERTED) revert(w,0,bf_failure(e));
         else CHECK(!bf_failure(e));
         CHECK(bf_state_reads(c.local,reads,w) && bf_state_diff(c.local,0,diff,w));
@@ -897,6 +1014,8 @@ int main(int argc, char **argv)
     w.session = bf_session_create(w.engine);
     CHECK(w.session);
     captures(&w);
+    witnesses(&w);
+    witness_bound(&w);
     /* Replay with VM scratch retained across successes, faults, capacity
      * stops, changed inputs, a one-sender fallback and worker count changes. */
     candidates(&w);

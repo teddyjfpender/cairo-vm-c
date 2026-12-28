@@ -22,6 +22,9 @@ typedef enum { BF_RESTART, BF_CURRENT, BF_RETRY_EXECUTE } BfTurn;
 size_t bf_overlay_size(const BfState *);
 int bf_overlay_discard_suffix(BfState *, size_t keep);
 
+typedef struct { size_t calls, words, accesses; } BfWitnessMark;
+void bf_report_witness(BfExecutor *e, void *ctx, size_t index);
+
 struct BfExecutor {
     BfScratch *scratch;
     BfState *state;
@@ -53,6 +56,8 @@ struct BfExecutor {
      * ordered turn before any fee transfer or block admission. */
     BfTurn (*before_transfer)(void *, size_t validated);
     void *turn;
+    BfWitnessSink witness;
+    BfWitnessMark mark;
 
     /* Only the suffix below is retained across blocks. No callbacks,
      * state pointers, lengths, diagnostics or scheduler links survive. */
@@ -67,6 +72,9 @@ struct BfExecutor {
     BfMessage *messages;
     BfCall *calls;
     Felt *arena;
+    BfCalldata *calldata;
+    Felt *arguments;
+    CvmAccess *accesses;
     /* Scratch for the full stack before Starknet's middle truncation. */
     char failure_text[98304];
     BfHashCache cache;
