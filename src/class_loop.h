@@ -179,6 +179,14 @@ int cvm_compare_branch(Cvm *v, const Plan *z, const CvmHint *h, unsigned tag,
 #endif
 
 #ifndef CVM_BORROW
+/* GCC would make two copies of a loop that asks whether to mark, and the test is
+ * next to nothing. It may not know that the answer is always the same. */
+#if defined(__GNUC__) && !defined(__clang__) && !defined(__CPROVER__) && !defined(CVM_NO_ASM)
+#define ONE_LOOP(p) __asm__("" : "+r"(p))
+#else
+#define ONE_LOOP(p) ((void)0)
+#endif
+
 /* A straight run has no hints, extensions or control transfers. Its
  * inputs are constants or strictly earlier cells. Check freshness, the
  * entire AP range and the stop once. On a cut, take a valid prefix.
@@ -256,6 +264,7 @@ CVM_LENT size_t cvm_append_run(Cvm *v, const CvmHints *h, unsigned tag, size_t r
     }
     for (i = 0; i < n; ++i) {
         unsigned code = push[i].code;
+        ONE_LOOP(marks);
         k = base[code & PUSH_FP]+push[i].delta-128;
         if (!mem[k].kind) break;
         /* A stack copy needs no image address. For both immediate
@@ -328,6 +337,7 @@ CVM_LENT size_t cvm_calculation_run(Cvm *v, const CvmHints *h, size_t n,
         const CvmInsn *d = &p->plan[pc].insn;
         const CvmValue *a, *b;
         CvmValue *dst;
+        ONE_LOOP(marks);
         i = base[d->op0_fp]+(size_t)d->op0;
         k = base[d->dst_fp]+(size_t)d->dst;
         if (i >= s->cap || k >= s->cap) break;

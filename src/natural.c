@@ -182,41 +182,6 @@ static void divide(CvmWord *q, CvmWord *r, const CvmWord *a, int words,
     knuth(q,r,a,words,b,n,width,u,v);
 }
 
-/* r is the low n words of a, with zeros up to width. */
-CVM_HOT
-static void low_words(CvmWord *r, const CvmWord *a, int n, int width)
-{
-    int i;
-    for (i = 0; i < n; ++i) r[i] = a[i];
-    for (; i < width; ++i) r[i] = 0;
-}
-
-/* q is a without its low `from` words and `shift` more bits. */
-CVM_HOT
-static void high_words(CvmWord *q, const CvmWord *a, int words, int from, int shift)
-{
-    int i;
-    for (i = from; i < words; ++i) {
-        q[i-from] = a[i] >> shift;
-        if (shift && i+1 < words) q[i-from] |= a[i+1] << (64-shift);
-    }
-}
-
-/* For any width there is one small copy of each: compilers unroll such loops. */
-CVM_APART
-static void low_words_any(CvmWord *r, const CvmWord *a, int n, int width)
-{
-    low_words(r,a,n,width);
-}
-
-CVM_APART
-static void high_words_any(CvmWord *q, const CvmWord *a, int words, int from, int shift)
-{
-    high_words(q,a,words,from,shift);
-}
-#define LOW(r,a,n) (four ? low_words(r,a,n,width) : low_words_any(r,a,n,width))
-#define HIGH(q,a,n,from,shift) (four ? high_words(q,a,n,from,shift) : high_words_any(q,a,n,from,shift))
-
 /* Cairo 0 helpers combine unreduced felt limbs at 128-bit offsets. Two
  * extra words on each side suffice even before the guest range checks.
  * Keep the stricter CASM and modulo API limits on the wrapper below.
@@ -240,11 +205,15 @@ static int divrem(CvmWord *q, CvmWord *r, const CvmWord *a, int words,
     if (!(u & (u-1))) {
         for (j = 0; j < n-1 && !b[j]; ++j) {}
         if (j == n-1) {
-            LOW(r,a,words <= j ? words : j+1);
+            for (i = 0; i < width; ++i)
+                r[i] = (i < words && i <= j) ? a[i] : 0;
             r[j] &= u-1;
             if (!q) return 1;
             shift = u == 1 ? 0 : high_bit(u);
-            HIGH(q,a,words,j,shift);
+            for (i = j; i < words; ++i) {
+                q[i-j] = a[i] >> shift;
+                if (shift && i+1 < words) q[i-j] |= a[i+1] << (64-shift);
+            }
             return 1;
         }
     }
@@ -258,7 +227,8 @@ static int divrem(CvmWord *q, CvmWord *r, const CvmWord *a, int words,
             digit = div_word(u,a[i],b[0],&u);
             if (q) q[i] = digit;
         }
-        LOW(r,&u,1);
+        r[0] = u;
+        for (i = 1; i < width; ++i) r[i] = 0;
         return 1;
     }
 #else
@@ -272,24 +242,23 @@ static int divrem(CvmWord *q, CvmWord *r, const CvmWord *a, int words,
             if (q) q[i] |= u/b[0];
             u %= b[0];
         }
-        LOW(r,&u,1);
+        r[0] = u;
+        for (i = 1; i < width; ++i) r[i] = 0;
         return 1;
     }
 #endif
     if (words < n || (words == n && a[n-1] < b[n-1])) {
-        LOW(r,a,words);
+        for (i = 0; i < width; ++i) r[i] = i < words ? a[i] : 0;
     } else if (words == 1) {
         if (q) q[0] = a[0]/b[0];
-        u = a[0]%b[0];
-        LOW(r,&u,1);
+        r[0] = a[0]%b[0];
+        for (i = 1; i < width; ++i) r[i] = 0;
     } else if (four)
         divide_four(q,r,a,words,b,n);
     else
         divide(q,r,a,words,b,n,width);
     return 1;
 }
-#undef LOW
-#undef HIGH
 
 int cvm_divrem_legacy(CvmWord *q, CvmWord *r, const CvmWord *a, int words,
                       const CvmWord *b, int width)

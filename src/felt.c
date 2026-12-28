@@ -2,11 +2,12 @@
 #include "felt.h"
 #include "borrow.h"
 
-/* Text is for people. Small code matters there, not speed. */
+/* Text is for people, and a root is taken here only without the tables of ec.c.
+ * Small code matters there, not speed. */
 #ifdef __GNUC__
-#define TEXT __attribute__((cold,noinline))
+#define SMALL __attribute__((cold,noinline))
 #else
-#define TEXT
+#define SMALL
 #endif
 
 typedef unsigned long Word;
@@ -683,7 +684,7 @@ static int tonelli(Felt *y, const Felt *a)
 }
 
 /* Follow Ecdsa.root? by checking the result and taking the lower root. */
-int felt_sqrt(Felt *out, const Felt *value)
+SMALL int felt_sqrt(Felt *out, const Felt *value)
 {
     Felt y, t;
 
@@ -779,7 +780,7 @@ static int parse_hex(Felt *v, const char *s, int n)
     return 1;
 }
 
-TEXT int felt_parse(Felt *r, const char *s)
+SMALL int felt_parse(Felt *r, const char *s)
 {
     int n, hex, limit;
     Felt v;
@@ -807,7 +808,7 @@ TEXT int felt_parse(Felt *r, const char *s)
     return 1;
 }
 
-TEXT void felt_hex(char dest[FELT_HEX_SIZE], const Felt *a)
+SMALL void felt_hex(char dest[FELT_HEX_SIZE], const Felt *a)
 {
     static const char digits[] = "0123456789abcdef";
     int i, j, start;
