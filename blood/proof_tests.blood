@@ -93,3 +93,52 @@ test "FP may exceed the stack extent but its relocated value must fit" {
     vm.step()?
     assert (try vm.encode_trace(mut bytes)) is .Err(.Address)
 }
+
+@budget(max_heap_allocs: 0)
+priv fn reuse_plain(mut vm: Machine) fails { Fault } {
+    for _ in 0..20 {
+        let run = vm.run_plain(0, 6, .PowerOfTwo, true)?
+        if run.steps != 8 || run.end_rows != 4 { fail .Assertion }
+    }
+}
+
+test "canonical end row, power of two, prefix limit and reuse without allocation" {
+    let push = felt(0x480680017fff8000)
+    let fib = felt(0x48307ffe7fff8000)
+    let end = felt(0x010780017fff7fff)
+    let vm = Machine.new([push, felt(2), push, felt(3), fib, fib, end, felt(0)], 6, start(0, 0))?
+    vm.set_trace(4)?
+    assert (try vm.run_plain(0, 6, .EndOnly, true)) is .Err(.Limit)
+    assert vm.trace_len() == 4
+    vm.set_trace(7)?
+    assert (try vm.run_plain(0, 6, .PowerOfTwo, true)) is .Err(.Limit)
+    assert vm.trace_len() == 5
+    vm.set_trace(8)?
+    for fast in [false, true] {
+        let raw = vm.run_plain(0, 6, .EndOnly, fast)?
+        assert raw == PlainRun { steps: 5, end_rows: 1, return_base: 6, stack_words: 6 }
+        let run = vm.run_plain(0, 6, .PowerOfTwo, fast)?
+        assert run == PlainRun { steps: 8, end_rows: 4, return_base: 6, stack_words: 6 }
+        assert read(vm, stack(5)) == felt(8)
+        for i in 4..8 { assert vm.trace_at(i)? == vm.registers() }
+    }
+    reuse_plain(mut vm)?
+    assert (try vm.run_plain(0, 4, .PowerOfTwo, true)) is .Err(.Instruction)
+}
+
+test "plain layout counts skipped cells, initial access and a later fill" {
+    let distant = felt(0x400680017fff8008)
+    let first = felt(0x480a7ffe7fff8000)
+    let end = felt(0x010780017fff7fff)
+    // Write stack[10] first. Eight holes plus untouched stack[0] need
+    // eight rows, where touching [0] and filling stack[2] need four.
+    let vm = Machine.new([distant, felt(7), end, felt(0), distant, felt(7), first, end, felt(0)], 11, start(0, 0))?
+    vm.set_trace(8)?
+    for fast in [false, true] {
+        assert vm.run_plain(0, 2, .PowerOfTwo, fast)?.steps == 8
+        assert vm.gaps == 8
+        assert vm.run_plain(4, 7, .PowerOfTwo, fast)?.steps == 4
+        assert vm.gaps == 7
+        assert vm.read_at(stack(2)) is .Pointer(_)
+    }
+}

@@ -33,6 +33,7 @@ pub struct Machine {
     priv plans: Vec<Plan>
     priv rows: Vec<TraceRow>
     priv row_limit: u64
+    priv gaps: u64 = 0
 }
 
 pub fn Machine.new(move code: Vec<Felt>, capacity: u64, regs: Regs) -> Machine fails { Fault } {
@@ -51,6 +52,7 @@ pub fn Machine.new(move code: Vec<Felt>, capacity: u64, regs: Regs) -> Machine f
 // A later sparse write explicitly fills every skipped position with hole().
 pub fn Machine.reset(mut vm: Machine, regs: Regs) {
     vm.cells.clear()
+    vm.gaps = 0
     vm.rows.clear()
     vm.regs = regs
 }
@@ -91,9 +93,15 @@ pub fn Machine.read_at(vm: Machine, p: Addr) -> Value {
 // Only an absent, checked stack cell gets here. Reserving once and
 // appending avoids eagerly writing to every page of a large stack.
 priv fn put(mut vm: Machine, off: u64, x: Felt) {
-    while vm.cells.len() < off { vm.cells.push(hole()) }
+    while vm.cells.len() < off {
+        vm.cells.push(hole())
+        vm.gaps += 1
+    }
     if off == vm.cells.len() { vm.cells.push(x) }
-    else { vm.cells[off] = x }
+    else {
+        vm.cells[off] = x
+        vm.gaps -= 1
+    }
 }
 
 pub fn Machine.seed(mut vm: Machine, off: u64, value: Value) fails { Fault } {

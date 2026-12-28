@@ -1,5 +1,7 @@
 //! Execute trusted, hint-free fixtures with the Perseverance runner.
-//! CLI: blood_peer FILE CALLS STEPS plain|trace warm|cold [0xFELT|SEG:OFF ...]
+//! CLI: blood_peer FILE CALLS STEPS plain|trace|proof|padded warm|cold [0xFELT|SEG:OFF ...]
+//! Proof modes use the canonical Cairo 0 initial frame and require a trailing
+//! jmp rel 0. STEPS counts the end row and, for padded, all padding rows.
 //! The clock includes runner setup, stack loading, execution, both checksums
 //! and teardown. CVM_BENCH_RETURN=1 reads only the last two outputs and skips
 //! trace hashing, after a separate full-state preflight. Only cold calls also construct the Program from parsed words.
@@ -17,9 +19,10 @@ fn main() -> std::io::Result<()> {
 
 #[cfg(feature = "perseverance")]
 mod peer {
-    use cairo_vm::cairo_run::Cairo0RunConfig;
+    use cairo_vm::cairo_run::{cairo_run_program, Cairo0RunConfig};
     use cairo_vm::hint_processor::builtin_hint_processor::builtin_hint_processor_definition::BuiltinHintProcessor;
     use cairo_vm::serde::deserialize_program::ReferenceManager;
+    use cairo_vm::types::layout_name::LayoutName;
     use cairo_vm::types::program::Program;
     use cairo_vm::types::relocatable::{MaybeRelocatable as Cell, Relocatable as Addr};
     use cairo_vm::vm::runners::cairo_runner::{CairoRunner, RunResources};
@@ -57,7 +60,35 @@ mod peer {
         }
     }
 
-    fn program(words: &[Cell]) -> Program {
+    #[derive(Clone, Copy, PartialEq, Eq)]
+    enum Mode {
+        Plain,
+        Trace,
+        Proof,
+        Padded,
+    }
+
+    impl Mode {
+        fn proof(self) -> bool {
+            matches!(self, Self::Proof | Self::Padded)
+        }
+    }
+
+    fn program(words: &[Cell], mode: Mode) -> Program {
+        if mode.proof() {
+            return Program::new_for_proof(
+                vec![],
+                words.to_vec(),
+                0,
+                words.len() - 2,
+                Default::default(),
+                ReferenceManager { references: vec![] },
+                Default::default(),
+                vec![],
+                None,
+            )
+            .unwrap();
+        }
         Program::new(
             vec![],
             words.to_vec(),
@@ -76,29 +107,39 @@ mod peer {
         stack: &[Cell],
         stop: Addr,
         steps: usize,
-        trace: bool,
+        mode: Mode,
     ) -> CairoRunner {
         let config = Cairo0RunConfig {
-            trace_enabled: trace,
+            layout: LayoutName::plain,
+            trace_enabled: mode != Mode::Plain,
+            proof_mode: mode.proof(),
+            disable_trace_padding: mode == Mode::Proof,
             relocate_trace: false,
             ..Default::default()
-        }
-        .run_config()
-        .unwrap();
-        let mut runner = CairoRunner::new(image, &config);
-        runner.initialize_function_runner_cairo_1(&[]).unwrap();
-        assert!(runner.share_program_data());
-        runner.vm.load_data((1, 0).into(), stack).unwrap();
-        runner.vm.set_pc((0, 0).into());
-        runner.vm.set_ap(stack.len());
-        runner.vm.set_fp(stack.len());
-        // Empty extra hints plus an explicit budget lets this fork dispatch
-        // compiled blocks while bounding an accidental infinite loop.
-        let mut processor = BuiltinHintProcessor::new(Default::default(), RunResources::new(steps));
-        runner.run_until_pc(stop, &mut processor).unwrap();
+        };
+        // In proof mode reserve one row for __end__. The fork's end_run
+        // computes layout padding independently of our expected row count.
+        let budget = if mode.proof() { steps - 1 } else { steps };
+        let mut processor =
+            BuiltinHintProcessor::new(Default::default(), RunResources::new(budget));
+        let runner = if mode.proof() {
+            // Canonical [1:2, 0] frame, run_until_pc, one end step, end_run,
+            // read_return_values and finalize_segments. No trace relocation.
+            cairo_run_program(image, &config, &mut processor).unwrap()
+        } else {
+            let mut runner = CairoRunner::new(image, &config.run_config().unwrap());
+            runner.initialize_function_runner_cairo_1(&[]).unwrap();
+            assert!(runner.share_program_data());
+            runner.vm.load_data((1, 0).into(), stack).unwrap();
+            runner.vm.set_pc((0, 0).into());
+            runner.vm.set_ap(stack.len());
+            runner.vm.set_fp(stack.len());
+            runner.run_until_pc(stop, &mut processor).unwrap();
+            runner.vm.compute_segments_effective_sizes();
+            runner
+        };
         assert_eq!(runner.vm.get_current_step(), steps);
         assert_eq!(runner.vm.get_pc(), stop);
-        runner.vm.compute_segments_effective_sizes();
         runner
     }
 
@@ -168,16 +209,19 @@ mod peer {
         let args: Vec<_> = env::args().collect();
         assert!(
             args.len() >= 6,
-            "expected FILE CALLS STEPS plain|trace warm|cold [CELL...]"
+            "expected FILE CALLS STEPS plain|trace|proof|padded warm|cold [CELL...]"
         );
         let calls: usize = args[2].parse().unwrap();
         let steps: usize = args[3].parse().unwrap();
         assert!(calls > 0 && steps > 0);
-        let trace = match args[4].as_str() {
-            "plain" => false,
-            "trace" => true,
-            _ => panic!("expected plain or trace"),
+        let mode = match args[4].as_str() {
+            "plain" => Mode::Plain,
+            "trace" => Mode::Trace,
+            "proof" => Mode::Proof,
+            "padded" => Mode::Padded,
+            _ => panic!("expected plain, trace, proof or padded"),
         };
+        let trace = mode != Mode::Plain;
         let words: Vec<_> = std::fs::read_to_string(&args[1])?
             .lines()
             .map(str::trim)
@@ -186,9 +230,25 @@ mod peer {
             .collect();
         assert!(!words.is_empty());
         let stack: Vec<_> = args[6..].iter().map(|s| seed(s)).collect();
-        let stop = Addr::from((0, words.len()));
+        let end = if mode.proof() {
+            assert!(
+                stack.is_empty(),
+                "proof modes use the implicit Cairo 0 frame"
+            );
+            assert!(
+                words.ends_with(&[
+                    Cell::Int(Felt252::from(0x0107_8001_7fff_7fff_u64)),
+                    Cell::Int(Felt252::ZERO),
+                ]),
+                "expected jmp rel 0 at __end__"
+            );
+            words.len() - 2
+        } else {
+            words.len()
+        };
+        let stop = Addr::from((0, end));
         let shared = match args[5].as_str() {
-            "warm" => Some(program(&words)),
+            "warm" => Some(program(&words, mode)),
             "cold" => None,
             _ => panic!("expected warm or cold"),
         };
@@ -203,11 +263,11 @@ mod peer {
             let image = match &shared {
                 Some(image) => image,
                 None => {
-                    cold = program(&words);
+                    cold = program(&words, mode);
                     &cold
                 }
             };
-            execute(image, &stack, stop, steps, trace)
+            execute(image, &stack, stop, steps, mode)
         };
         let start = Instant::now();
         let state = check(&call(), trace, returns);

@@ -6,7 +6,7 @@ and require final registers and the selected outputs on every timed call.
 
 import argparse
 from dataclasses import dataclass
-from itertools import chain, product
+from itertools import chain
 import json
 import os
 from pathlib import Path
@@ -20,6 +20,7 @@ from bench import BUILD, ROOT, compare, environment, interval
 
 P = compare.PRIME
 MASK = compare.MASK
+MODES = ("plain", "trace", "proof", "padded")
 KINDS = ("short", "recur", "loop", "mixed", "sum", "fib", "mul")
 
 
@@ -37,11 +38,12 @@ class Case:
     memory: list
     rows: list
     fp: int
+    proof: bool = False
 
     def header(self, trace, returns=False):
         cells = self.memory[-2:] if returns else self.memory
         limbs = ((x >> shift) & MASK for x in cells for shift in range(0, 256, 64))
-        return [len(self.rows), 0, len(self.words), len(self.memory), self.fp,
+        return [len(self.rows), 0, len(self.words) - 2*int(self.proof), len(self.memory), self.fp,
                 checksum(limbs), checksum(chain.from_iterable(self.rows)) if trace and not returns else 0]
 
 
@@ -59,7 +61,7 @@ def recurrence(n):
                 list(compare.recurrence_cells(n)), rows, 0)
 
 
-def fixture(kind):
+def fixture(kind, mode="plain"):
     if kind in ("short", "recur"):
         return recurrence(2 if kind == "short" else 512)
     # A hot backward edge vs a larger straight-line code footprint. The
@@ -68,11 +70,22 @@ def fixture(kind):
     n, repeats = (64, 64) if looping else (1024, 1)
     ops = ("sum", "fib", "mul", "copy", "fib", "fp", "mul", "sum")
     frame = [2, 3, repeats] if looping else [2, 3]
-    mem, rows = frame[:], []
+    proof = mode in ("proof", "padded")
+    fp = 2 if proof else len(frame)
+    words, mem, rows = [], frame[:], []
+    if proof:
+        if not looping:
+            n = 1020
+        mem = [(MASK << 192) | (2 << 64) | 1, 0]
+        for value in frame:
+            rows.append((len(words), len(mem), fp))
+            words.extend([0x480680017fff8000, value])
+            mem.append(value)
+    prefix = words[:]
     for iteration in range(repeats):
-        words = []
+        words = prefix[:]
         for i in range(n):
-            rows.append((len(words), len(mem), len(frame)))
+            rows.append((len(words), len(mem), fp))
             op = ops[i % len(ops)] if kind in ("mixed", "loop") else kind
             if op == "sum":
                 words.extend([0x482480017fff8000, 1])
@@ -84,18 +97,25 @@ def fixture(kind):
                 words.append(0x48507ffe7fff8000)
                 mem.append(mem[-2] * mem[-1] % P)
             elif op == "fp":
-                words.append(0x480a7ffe7fff8000)
+                words.append(0x480a7ffe7fff8000 + ((len(frame) << 32) if proof else 0))
                 mem.append(frame[-2])
             else:
                 words.append(0x48127fff7fff8000)
                 mem.append(mem[-1])
         if looping:
-            rows.append((len(words), len(mem), len(frame)))
+            rows.append((len(words), len(mem), fp))
             words.extend([0x482480017fff8000 - (n << 16), P - 1])
             mem.append(repeats - iteration - 1)
-            rows.append((len(words), len(mem), len(frame)))
-            words.extend([0x020680017fff7fff, P - len(words)])
-    return Case(words, list(map(hex, frame)), mem, rows, len(frame))
+            rows.append((len(words), len(mem), fp))
+            words.extend([0x020680017fff7fff, P + len(prefix) - len(words)])
+    if proof:
+        rows.append((len(words), len(mem), fp))
+        words.extend([0x010780017fff7fff, 0])
+        # These dense frames and small offsets meet the other layout bounds.
+        if mode == "padded":
+            target = 1 << (len(rows) - 1).bit_length()
+            rows.extend([rows[-1]] * (target - len(rows)))
+    return Case(words, [] if proof else list(map(hex, frame)), mem, rows, fp, proof)
 
 
 def invoke(engine, binary, path, case, mode, cache, calls, expected, dump=False, returns=False):
@@ -115,28 +135,32 @@ def invoke(engine, binary, path, case, mode, cache, calls, expected, dump=False,
         if [int(x, 16) for x in data[:n]] != case.memory:
             raise ValueError(f"{engine} {path.name}: incorrect stack")
         rows = [tuple(map(int, x.split())) for x in data[n:]]
-        if rows != (case.rows if mode == "trace" else []):
+        if rows != (case.rows if mode != "plain" else []):
             raise ValueError(f"{engine} {path.name}: incorrect trace")
     elif data or ns <= 0:
         raise ValueError(f"{engine}: invalid timing output")
     return ns, wall
 
 
-def verify_export(binary, path, case):
+def verify_export(binary, path, case, workload_mode):
     base = 1 + len(case.words)
     data = b"".join(struct.pack("<QQQ", base + ap, base + fp, 1 + pc)
                     for pc, ap, fp in case.rows)
     for mode in ("fast", "ref"):
-        n = str(len(case.seed))
-        export = subprocess.check_output([binary, "trace", path, str(len(case.rows)),
-                                          str(len(case.memory)), n, n, mode, *case.seed], timeout=90)
+        size = [str(2 * len(case.rows) if case.proof else len(case.rows)), str(len(case.memory))]
+        if case.proof:
+            command = [binary, "witness", path, *size, workload_mode, mode]
+        else:
+            n = str(len(case.seed))
+            command = [binary, "trace", path, *size, n, n, mode, *case.seed]
+        export = subprocess.check_output(command, timeout=90)
         if data != export:
             raise ValueError(f"{path.name}: incorrect relocated trace in {mode}")
 
 
 def measure(arms, case, path, mode, cache, calls, samples, returns):
-    full = case.header(mode == "trace")
-    expected = case.header(mode == "trace", returns)
+    full = case.header(mode != "plain")
+    expected = case.header(mode != "plain", returns)
     for name, binary in arms.items():
         invoke(name, binary, path, case, mode, cache, 1, full, dump=True)
         invoke(name, binary, path, case, mode, cache, calls, expected, returns=returns)
@@ -164,7 +188,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--peer", type=Path, default=BUILD/"blood_peer")
     parser.add_argument("--blood", type=Path, default=BUILD/"blood-vm")
-    parser.add_argument("--before-blood", type=Path)
+    parser.add_argument("--before-blood", type=Path, help="earlier peer driver for plain and trace only")
     parser.add_argument("--base-c", type=Path)
     parser.add_argument("--c", type=Path, help="PR 48 cpu_peer, compares both worker layouts")
     parser.add_argument("--outputs", choices=("full", "return"), default="full")
@@ -172,7 +196,7 @@ def main():
     parser.add_argument("--steps-per-sample", type=int, default=131072)
     parser.add_argument("--workload", choices=KINDS, nargs="+", default=KINDS)
     parser.add_argument("--cache", choices=("warm", "cold"), nargs="+", default=("warm", "cold"))
-    parser.add_argument("--mode", choices=("plain", "trace"), nargs="+", default=("plain", "trace"))
+    parser.add_argument("--mode", choices=MODES, nargs="+", default=MODES)
     parser.add_argument("--cpu", type=int)
     parser.add_argument("--check-only", action="store_true")
     parser.add_argument("--json", type=Path)
@@ -194,17 +218,26 @@ def main():
                   cases={})
     with tempfile.TemporaryDirectory() as d:
         for kind in args.workload:
-            case = fixture(kind)
-            path = Path(d) / (kind + ".words")
-            path.write_text("".join(f"{x:#x}\n" for x in case.words))
-            verify_export(arms["blood"], path, case)
-            calls = max(2, args.steps_per_sample // len(case.rows))
-            for mode, cache in product(args.mode, args.cache):
-                result["cases"][f"{kind}-{mode}-{cache}"] = measure(
-                    arms, case, path, mode, cache, 2 if args.check_only else calls,
-                    0 if args.check_only else args.samples, args.outputs == "return")
+            for mode in args.mode:
+                if mode in ("proof", "padded") and kind in ("short", "recur"):
+                    continue  # The compiled function has no __end__ loop.
+                case = fixture(kind, mode)
+                selected = {k: v for k, v in arms.items() if not case.proof or k not in ("compact", "blood-before")}
+                path = Path(d) / (kind + ".words")
+                path.write_text("".join(f"{x:#x}\n" for x in case.words))
+                verify_export(arms["blood"], path, case, mode)
+                calls = max(2, args.steps_per_sample // len(case.rows))
+                for cache in args.cache:
+                    result["cases"][f"{kind}-{mode}-{cache}"] = measure(
+                        selected, case, path, mode, cache, 2 if args.check_only else calls,
+                        0 if args.check_only else args.samples, args.outputs == "return")
+    if not result["cases"]:
+        parser.error("the compiled recurrence has no proof-mode end label")
     if args.json:
-        args.json.write_text(json.dumps(result, separators=(",", ":")) + "\n")
+        cases = result.pop("cases")
+        header = json.dumps(result, indent=2).removesuffix("\n}")
+        lines = ",\n".join(f'    "{k}": {json.dumps(v, separators=(",", ":"))}' for k, v in cases.items())
+        args.json.write_text(header + ',\n  "cases": {\n' + lines + '\n  }\n}\n')
 
 
 if __name__ == "__main__":

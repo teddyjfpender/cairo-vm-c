@@ -39,3 +39,88 @@ pub fn Machine.encode_trace_with_sizes(vm: Machine, program_words: u64, stack_wo
     }
     at
 }
+
+// Canonical empty-builtin CairoZero plain layout. This prepares the
+// execution witness only. end_rows includes the mandatory jmp rel 0.
+@derive(Copy, Eq, Show)
+pub struct PlainRun {
+    steps: u64
+    end_rows: u64
+    return_base: u64
+    stack_words: u64
+}
+
+@inline(always)
+priv fn reads_zero(base: u64, biased: u16) -> bool {
+    base <= 32768 && base + biased.to_u64() == 32768
+}
+
+// Every assigned cell after the initial two was written by an operand
+// of a successful instruction. Every skipped, unfilled cell is a hole.
+// The end jump reads [fp-1] = [1:1]. Only the initial [1:0] might still
+// be unaccessed. No bitmap or clear proportional to stack extent needed.
+priv fn plain_size(vm: Machine, fast: bool) -> u64 fails { Fault } {
+    let lo: u16 = 65535
+    let hi: u16 = 0
+    let zero = false
+    let i: u64 = 0
+    while i < vm.rows.len() {
+        let r = vm.rows[i]
+        if r.position >= vm.plans.len() { fail .Address }
+        let plan = vm.plans[r.position]
+        let d = plan.decoded
+        lo = std.num.min(lo, std.num.min(d.dst, std.num.min(d.op0, d.op1)))
+        hi = std.num.max(hi, std.num.max(d.dst, std.num.max(d.op0, d.op1)))
+        if !zero {
+            let a = if d.op0_fp { r.fp } else { r.ap }
+            zero = reads_zero(if d.dst_fp { r.fp } else { r.ap }, d.dst) || reads_zero(a, d.op0)
+            if d.src == 0 {
+                let x = vm.cells[offset(a, d.op0.to_u64())?]
+                zero = zero || (x.a == 1 && reads_zero(x.b, d.op1))
+            } else if d.src >= 2 {
+                zero = zero || reads_zero(if d.src == 2 { r.fp } else { r.ap }, d.op1)
+            }
+        }
+        // Identical direct appends have identical biased offsets. Their
+        // AP-based addresses increase, so only the first can access zero.
+        if fast && plan.path == .Batch {
+            i += std.num.min(plan.argument, vm.rows.len() - i)
+        } else { i += 1 }
+    }
+    let holes = vm.gaps + (if zero { 0 } else { 1 })
+    let span = (hi - lo).to_u64()
+    let n: u64 = 1
+    while n < vm.rows.len() || 13 * n < span || 2 * n < holes {
+        if n > vm.row_limit / 2 { fail .Limit }
+        n *= 2
+    }
+    n
+}
+
+@derive(Copy, Eq)
+pub enum Padding { EndOnly, PowerOfTwo }
+
+// Use set_trace(limit) before the first call. Each new run replaces the
+// previous frame. A failure leaves a diagnostic prefix, never a witness.
+pub fn Machine.run_plain(mut vm: Machine, entry: u64, finish: u64, padding: Padding, fast: bool)
+    -> PlainRun fails { Fault } {
+    if vm.row_limit == 0 || vm.row_limit > 0x1fffffff { fail .Limit }
+    if entry >= vm.code.len() || finish >= vm.code.len() || vm.code.len() - finish < 2 { fail .Address }
+    if !eqf(vm.code[finish], felt(0x010780017fff7fff)) || !iszero(vm.code[finish + 1]) { fail .Instruction }
+    let frame: [Value; 2] = [.Pointer(stack(2)), .Number(felt(0))]
+    vm.restart(Regs { pc: Addr { seg: 0, off: entry }, ap: 2, fp: 2 }, frame)?
+    let stop = Addr { seg: 0, off: finish }
+    let out = vm.run_until(vm.row_limit, fast, stop)
+    if out.fault is .Some(e) { fail e }
+    if out.done == vm.row_limit || vm.regs.pc != stop { fail .Limit }
+    let last = vm.regs
+    if last.fp != 2 { fail .Assertion }
+    vm.step()?
+    if vm.regs != last { fail .Assertion }
+    if padding == .PowerOfTwo {
+        let count = plain_size(vm, fast)?
+        while vm.rows.len() < count { record(mut vm, last) }
+    }
+    PlainRun { steps: vm.rows.len(), end_rows: vm.rows.len() - out.done,
+               return_base: last.ap, stack_words: vm.cells.len() }
+}

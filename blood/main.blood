@@ -73,6 +73,29 @@ priv fn dump(vm: Machine, snapshot: bool) needs { std.sys.Stdio } fails { std.sy
 
 priv fn start(ap: u64, fp: u64) -> Regs { Regs { pc: Addr { seg: 0, off: 0 }, ap, fp } }
 
+priv fn emit_trace(vm: Machine) needs { std.sys.Stdio } fails { Fault, std.sys.IoError } {
+    let bytes = Vec.filled<u8>(vm.trace_len() * 24, 0)
+    let size = vm.encode_trace(mut bytes)?
+    std.sys.Stdio.write_out(bytes[..size])?
+}
+
+priv fn witness(args: [str]) needs { std.sys.Fs, std.sys.Stdio } fails { Fault, std.sys.IoError } {
+    if args.len() != 6 { fail .Operand }
+    let limit = decimal(args[2])?
+    let capacity = decimal(args[3])?
+    if capacity > 16000000 || limit > 16000000 { fail .Limit }
+    let padding: Padding = match args[4] { "proof" => .EndOnly, "padded" => .PowerOfTwo, _ => fail .Operand }
+    let fast = mode(args[5])?
+    let code = load_words(args[1])?
+    if code.len() < 2 { fail .Address }
+    let finish = code.len() - 2
+    let vm = Machine.new(move code, capacity, start(0, 0))?
+    vm.set_trace(limit)?
+    let run = vm.run_plain(0, finish, padding, fast)?
+    if vm.trace_len() != run.steps { fail .Assertion }
+    emit_trace(vm)?
+}
+
 priv fn run_file(args: [str]) needs { std.sys.Fs, std.sys.Stdio } fails { Fault, std.sys.IoError } {
     if args.len() < 7 { fail .Operand }
     let steps = decimal(args[2])?
@@ -88,9 +111,7 @@ priv fn run_file(args: [str]) needs { std.sys.Fs, std.sys.Stdio } fails { Fault,
     let outcome = vm.run(steps, fast)
     if binary {
         if outcome.fault is .Some(e) { fail e }
-        let bytes = Vec.filled<u8>(vm.trace_len() * 24, 0)
-        let size = vm.encode_trace(mut bytes)?
-        std.sys.Stdio.write_out(bytes[..size])?
+        emit_trace(vm)?
         return
     }
     let r = vm.registers()
@@ -151,6 +172,7 @@ priv fn digest(cells: [Felt]) -> u64 fails { Fault } {
 priv fn cli(args: [str]) needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { Fault, std.sys.IoError } {
     if args.len() < 2 { fail .Operand }
     if args[0] == "run" || args[0] == "trace" { return run_file(args)? }
+    if args[0] == "witness" { return witness(args)? }
     if args[0] == "peer" { return peer(args)? }
     if args.len() > 3 { fail .Operand }
     let steps = decimal(args[1])?
@@ -172,7 +194,8 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
     if ok.is_some() { return 0 }
     std.sys.Stdio.eprintln("Could not run program. Check the input file, arguments and capacity.")
     std.sys.Stdio.eprintln("blood-vm run|trace FILE STEPS CAP AP FP fast|ref [0xHEX|SEG:OFF|_ ...]")
-    std.sys.Stdio.eprintln("blood-vm peer FILE CALLS STEPS plain|trace warm|cold [0xHEX|SEG:OFF ...]")
+    std.sys.Stdio.eprintln("blood-vm witness FILE LIMIT CAP proof|padded fast|ref")
+    std.sys.Stdio.eprintln("blood-vm peer FILE CALLS STEPS plain|trace|proof|padded warm|cold [0xHEX|SEG:OFF ...]")
     std.sys.Stdio.eprintln("blood-vm sum|fib|mul|recur STEPS [fast|ref]")
     2
 }
