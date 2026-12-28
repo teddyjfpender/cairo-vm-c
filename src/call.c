@@ -646,6 +646,7 @@ static CvmError show_witness(Frame *f, CvmError err)
 }
 
 /* A call that fails before its first step has one word to say. */
+CVM_COLD
 static CvmError fail_early(CvmWorker *w, CvmCall *c, const char *why)
 {
     Felt *word;
@@ -929,6 +930,7 @@ static void sum_up(CvmWorker *w, CvmReceipt *out)
     }
 }
 
+CVM_COLD
 static CvmStatus refused(CvmReceipt *out, CvmReason why, const char *field)
 {
     out->failure.reason = why;

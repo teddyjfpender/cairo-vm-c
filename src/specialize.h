@@ -177,11 +177,12 @@ static int cvm_inverse(CvmValue *r, const CvmValue *x, const CvmValue *y, unsign
 }
 
 /* Each file that includes this has its own copy of all functions. But the two
- * files with the loop of a class share the two largest, which do not go into
+ * files with the loop of a class share four large ones, which do not go into
  * that loop: cpu.c lends them and touch.c borrows them. */
 #if defined(CVM_LEND) || defined(CVM_BORROW)
 size_t cvm_equation_with(Cvm *v, const CvmInsn *d, CvmDivisors *m);
 size_t cvm_append(Cvm *v, const CvmInsn *d, size_t n);
+size_t cvm_indirect(Cvm *v, const CvmInsn *d);
 #define CVM_LENT
 #else
 #define CVM_LENT static
@@ -402,11 +403,10 @@ CVM_LENT size_t cvm_append(Cvm *v, const CvmInsn *d, size_t n)
     }
     return i;
 }
-#endif
 
 /* [dst] = [[op0]+offset]. The plan excludes arithmetic and control
  * transfers. Never treat the program suffix as image data. */
-static size_t cvm_indirect(Cvm *v, const CvmInsn *d)
+CVM_LENT size_t cvm_indirect(Cvm *v, const CvmInsn *d)
 {
     Segment *s, *t;
     CvmValue *x, *y;
@@ -487,6 +487,7 @@ static size_t cvm_indirect(Cvm *v, const CvmInsn *d)
     ++v->r.pc.off;
     return 1;
 }
+#endif
 
 /* Control transfers share their guards between the class loop, the
  * traced runner and generated modules. No state change on refusal. */

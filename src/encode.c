@@ -1,3 +1,4 @@
+#include <string.h>
 #include "encode.h"
 #include "internal.h"
 
@@ -21,13 +22,23 @@ static CvmError flush(Buffer *b)
     return e;
 }
 
+/* On most machines a word has its bytes in the order of the file already. */
+#if defined(__BYTE_ORDER__) && __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__
+#define SAME_ORDER
+#endif
+
 static void emit(Buffer *b, CvmWord x)
 {
+#ifdef SAME_ORDER
+    memcpy(b->data+b->n,&x,sizeof x);
+    b->n += sizeof x;
+#else
     int i;
     for (i = 0; i < 8; ++i) {
         b->data[b->n++] = (unsigned char)x;
         x >>= 8;
     }
+#endif
 }
 
 static CvmError cell(void *ctx, CvmWord key, const Felt *f)
@@ -86,9 +97,13 @@ CvmError cvm_encode_trace(const CvmRange *r, size_t count, const CvmRegs *trace,
 static CvmWord load_word(const unsigned char *p)
 {
     CvmWord x;
+#ifdef SAME_ORDER
+    memcpy(&x,p,sizeof x);
+#else
     int i;
     x = 0;
     for (i = 7; i >= 0; --i) x = (x << 8) | p[i];
+#endif
     return x;
 }
 

@@ -77,6 +77,7 @@ void cvm_syscall_names(Felt names[CVM_SYS_WITH_LEGACY])
 int cvm_syscall_items(size_t sys) { return strpbrk(table[sys].layout,"Sk") != NULL; }
 
 /* The request is wrong in this cell. x is the value at fault, if there is one. */
+CVM_COLD
 static CvmError malformed(Frame *f, size_t cell, const CvmValue *x)
 {
     CvmFailure *failure;
@@ -152,6 +153,7 @@ static CvmError add_span(Frame *f, Answer *a, const Felt *data, size_t n,
     return CVM_OK;
 }
 
+CVM_COLD
 static CvmError fail(Frame *f, Answer *a, const char *why)
 {
     a->failed = 1;
@@ -451,6 +453,7 @@ static CvmError deploy(Frame *f, const Request *r, Answer *a)
     return nested(f,&t,a);
 }
 
+CVM_COLD
 static CvmError meta_tx(Frame *f, const Request *r, Answer *a)
 {
     const CvmCallbacks *host;

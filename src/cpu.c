@@ -225,6 +225,7 @@ CvmError cvm_execute(Cvm *v, const CvmInsn *d)
 }
 
 /* After CVM_INSTRUCTION: is it one that only the newer versions of the Rust VM refuse? */
+CVM_COLD
 int cvm_open_instruction(const Cvm *v)
 {
     Value x;

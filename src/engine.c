@@ -15,6 +15,7 @@ void cvm_engine_destroy(CvmEngine *e)
     free(e);
 }
 
+CVM_COLD
 CvmError cvm_engine_create(CvmWord version, CvmWord flags, CvmEngine **out)
 {
     CvmEngine *e;
@@ -186,6 +187,7 @@ static void free_machine(Machine *m)
     free(m);
 }
 
+CVM_COLD
 void cvm_worker_destroy(CvmWorker *w)
 {
     size_t i;
@@ -226,6 +228,7 @@ static size_t reserve_caps(CvmWorker *w, size_t count)
     return total;
 }
 
+CVM_COLD
 Machine *cvm_machine(CvmWorker *w, const CvmProgram *p, size_t depth)
 {
     const CvmLimits *l;

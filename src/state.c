@@ -9,6 +9,7 @@
 static const Felt class_key = {{0,0,0,1UL << 59}};
 static const Felt block_address = {{1,0,0,1UL << 59}};
 
+CVM_COLD
 CvmError cvm_stop(CvmWorker *w, CvmReason why, CvmError error)
 {
     if (!error) error = CVM_HINT;
@@ -21,18 +22,21 @@ CvmError cvm_stop(CvmWorker *w, CvmReason why, CvmError error)
     return error;
 }
 
+CVM_COLD
 CvmError cvm_blame(CvmWorker *w, const char *name, CvmReason why)
 {
     if (w->status == CVM_RETURNED) w->failure.field = name;
     return cvm_stop(w,why,CVM_HINT);
 }
 
+CVM_COLD
 CvmError cvm_over(CvmWorker *w, const char *name)
 {
     if (w->status == CVM_RETURNED) w->failure.field = name;
     return cvm_stop(w,CVM_WHY_LIMIT,CVM_LIMIT);
 }
 
+CVM_COLD
 CvmError cvm_refuse(CvmWorker *w, const Target *t, CvmReason why)
 {
     CvmRefused *r;

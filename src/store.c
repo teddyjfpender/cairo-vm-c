@@ -97,6 +97,7 @@ typedef struct {
     ResultMemo results;
 } Storage;
 
+CVM_COLD
 void cvm_free(Cvm *v)
 {
     Storage *space = (Storage *)v;
@@ -172,6 +173,7 @@ static CvmValue *cells(Storage *space)
     return calloc(space->total,sizeof *space->cells);
 }
 
+CVM_COLD
 Cvm *cvm_new(const CvmProgram *p, const size_t *caps, size_t n, unsigned ext)
 {
     Storage *space;
