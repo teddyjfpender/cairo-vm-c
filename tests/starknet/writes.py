@@ -15,6 +15,8 @@ PRIME = 2**251 + 17 * 2**192 + 1
 GAS, STEPS, HAND, SECURITY = 0x100, 0x200, 0x300, 0x400
 MANY = 1_000_000
 RET = 0x208B7FFF7FFF7FFE
+SPLIT_INT = ("memory[ids.output] = res = (int(ids.value) % PRIME) % ids.base\n"
+             "assert res < ids.bound, f'split_int(): Limb {res} is out of range.'")
 
 
 def text(s):
@@ -113,6 +115,14 @@ class New(Entry):
         self.sent, self.left = 5, 2
         return self.load(self.system, 4)
 
+    def arcs(self, cell):
+        """A hint that writes four cells itself, at the address in cell."""
+        self.copy(cell)
+        self.hints[len(self.code)] = {"AssertLeFindSmallArcs": {
+            "range_check_ptr": {"Deref": {"register": "AP", "offset": -1}},
+            "a": {"Immediate": "0x1"}, "b": {"Immediate": "0x5"}}}
+        self.number(0)
+
     def arguments(self):
         return self.start, self.end
 
@@ -140,6 +150,14 @@ class Old(Entry):
 
     def arguments(self):
         return -3, self.op(0x482A, 0, -3, -4)
+
+    def split_int(self, cell):
+        """A hint that writes 12 % 5 itself, at the address in cell."""
+        for n in [12, 5, 5]:
+            self.number(n)
+        self.copy(cell)
+        self.hints[len(self.code)] = SPLIT_INT
+        self.number(0)
 
     def finish(self, start=None, size=0, moved=0):
         n = self.number(size)
@@ -182,16 +200,19 @@ class Contract:
         if not self.old:
             last = {"SystemCall": {"system": {"Deref": {"register": "AP", "offset": -1}}}}
             return {"prime": hex(PRIME), "compiler_version": "2.19.0", "bytecode": [hex(x) for x in code],
-                    "bytecode_segment_lengths": len(code), "hints": [[pc, [last]] for pc in hints],
+                    "bytecode_segment_lengths": len(code), "hints": [[pc, [name or last]] for pc, name in hints.items()],
                     "entry_points_by_type": table}
-        flow = {"ap_tracking": {"group": 0, "offset": 0}, "reference_ids": {"hand.syscall_ptr": 0}}
+        flow = {"ap_tracking": {"group": 0, "offset": 0}, "reference_ids": {
+            f"hand.{name}": i for i, name in enumerate(["syscall_ptr", "output", "bound", "base", "value"])}}
         return {"entry_points_by_type": table, "program": {
             "attributes": [], "builtins": [], "compiler_version": "0.14.0.1", "data": [hex(x) for x in code],
             "hints": {str(pc): [{"accessible_scopes": ["hand"], "flow_tracking_data": flow, "code":
+                      name if name == SPLIT_INT else
                       f"syscall_handler.{name}(segments=segments, syscall_ptr=ids.syscall_ptr)"}]
                       for pc, name in hints.items()},
             "identifiers": {}, "main_scope": "hand", "prime": hex(PRIME), "reference_manager": {"references": [
-                {"ap_tracking_data": flow["ap_tracking"], "pc": 0, "value": "[cast(ap + (-1), felt**)]"}]}}}
+                {"ap_tracking_data": flow["ap_tracking"], "pc": 0, "value": f"[cast(ap + (-{i}), felt{stars})]"}
+                for i, stars in [(1, "**"), (1, "**"), (2, "*"), (3, "*"), (4, "*")]]}}}
 
 
 def back(e):
@@ -325,6 +346,14 @@ def both(c):
 
 def cairo1(c):
     both(c)
+    # A hint writes there. It cannot be done twice like an instruction.
+    for what in ["args", "program", "result"]:
+        e = c.entry(f"{what}_arcs")
+        start, end = e.arguments()
+        at = end if what == "args" else e.program() if what == "program" else e.call(GAS, text("echo"), start, end)[1]
+        e.arcs(at)
+        e.load(at, 3)
+        e.finish()
     # The words of a failed call are not locked either.
     e = c.entry("failure_end")
     start, end = e.arguments()
@@ -360,6 +389,12 @@ def cairo0(c):
     e = c.entry("implicit_gap")
     e.store(-5, 4, e.number(7))
     e.finish()
+    for what in ["args", "program"]:        # a hint writes there
+        e = c.entry(f"{what}_split")
+        at = e.arguments()[1] if what == "args" else e.program()
+        e.split_int(at)
+        e.same(e.load(at, 0), 2)
+        e.finish()
     e = c.entry("syscall_unread")
     e.store(e.system, 0, e.number(7))
     e.finish()

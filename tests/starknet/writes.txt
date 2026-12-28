@@ -65,13 +65,13 @@ left 1000000000 1000000
 why Out of bounds access to program segment
 case program_peek 0x100 0x70726f6772616d5f7065656b 1000000 2 5 6
 left 1000000000 1000000
-why Couldn't compute operand op1. Unknown value for memory cell 0:5129
+why Couldn't compute operand op1. Unknown value for memory cell 0:5194
 case program_twice 0x100 0x70726f6772616d5f7477696365 1000000 2 5 6
 left 1000000000 1000000
 why An ASSERT_EQ instruction failed: 8 != 7.
 case program_hole 0x100 0x70726f6772616d5f686f6c65 1000000 2 5 6
 left 1000000000 1000000
-why Couldn't compute operand op1. Unknown value for memory cell 0:5132
+why Couldn't compute operand op1. Unknown value for memory cell 0:5197
 case program_fail 0x100 0x70726f6772616d5f6661696c 1000000 2 5 6
 left 1000000000 1000000
 why An ASSERT_EQ instruction failed: 1 != 2.
@@ -206,10 +206,10 @@ left 999908640 1000000
 why Out of bounds access to program segment
 case program_send_hole 0x100 0x70726f6772616d5f73656e645f686f6c65 1000000 2 5 6
 left 1000000000 1000000
-why Unknown memory cell at address 0:5130
+why Unknown memory cell at address 0:5195
 case program_send_over 0x100 0x70726f6772616d5f73656e645f6f766572 1000000 2 5 6
 left 1000000000 1000000
-why Expected integer at address 0:5128
+why Expected integer at address 0:5193
 case program_run 0x100 0x70726f6772616d5f72756e 1000000 2 5 6
 left 1000000000 1000000
 why Out of bounds access to program segment
@@ -247,6 +247,19 @@ case stack 0x100 0x737461636b 1000000 2 5 6
 call 0x100 returned gas 10000
 result 0
 left 999990000 1000000
+case args_arcs 0x100 0x617267735f61726373 1000000 2 5 6
+call 0x100 returned gas 10000
+result 0
+left 999990000 1000000
+case program_arcs 0x100 0x70726f6772616d5f61726373 1000000 2 5 6
+left 1000000000 1000000
+why Out of bounds access to program segment
+case result_arcs 0x100 0x726573756c745f61726373 1000000 2 5 6
+call 0x100 returned gas 101360
+result 0
+call 0x100 returned gas 10000
+result 2 0x5 0x6
+left 999898640 1000000
 case failure_end 0x100 0x6661696c7572655f656e64 1000000 2 5 6
 call 0x100 returned gas 91360
 result 0
@@ -640,13 +653,13 @@ left 0 999980
 why Out of bounds access to program segment
 case program_peek 0x200 0x70726f6772616d5f7065656b 1000000 2 5 6
 left 0 999995
-why Couldn't compute operand op1. Unknown value for memory cell 0:5129
+why Couldn't compute operand op1. Unknown value for memory cell 0:5194
 case program_twice 0x200 0x70726f6772616d5f7477696365 1000000 2 5 6
 left 0 999990
 why An ASSERT_EQ instruction failed: 8 != 7.
 case program_hole 0x200 0x70726f6772616d5f686f6c65 1000000 2 5 6
 left 0 999993
-why Couldn't compute operand op1. Unknown value for memory cell 0:5132
+why Couldn't compute operand op1. Unknown value for memory cell 0:5197
 case program_fail 0x200 0x70726f6772616d5f6661696c 1000000 2 5 6
 left 0 999992
 why An ASSERT_EQ instruction failed: 1 != 2.
@@ -781,10 +794,10 @@ left 0 999961
 why Out of bounds access to program segment
 case program_send_hole 0x200 0x70726f6772616d5f73656e645f686f6c65 1000000 2 5 6
 left 0 999981
-why Unknown memory cell at address 0:5130
+why Unknown memory cell at address 0:5195
 case program_send_over 0x200 0x70726f6772616d5f73656e645f6f766572 1000000 2 5 6
 left 0 999979
-why Expected integer at address 0:5128
+why Expected integer at address 0:5193
 case program_run 0x200 0x70726f6772616d5f72756e 1000000 2 5 6
 left 0 999983
 why Out of bounds access to program segment
@@ -822,6 +835,19 @@ case stack 0x200 0x737461636b 1000000 2 5 6
 call 0x200 returned gas 0 steps 8 holes 3
 result 0
 left 0 999992
+case args_arcs 0x200 0x617267735f61726373 1000000 2 5 6
+call 0x200 returned gas 0 steps 10 holes 3
+result 0
+left 0 999990
+case program_arcs 0x200 0x70726f6772616d5f61726373 1000000 2 5 6
+left 0 999985
+why Out of bounds access to program segment
+case result_arcs 0x200 0x726573756c745f61726373 1000000 2 5 6
+call 0x200 returned gas 0 steps 24 holes 4
+result 0
+call 0x100 returned gas 0 steps 7 holes 0
+result 2 0x5 0x6
+left 0 999969
 case failure_end 0x200 0x6661696c7572655f656e64 1000000 2 5 6
 call 0x200 returned gas 0 steps 23 holes 5
 result 0
@@ -1148,13 +1174,13 @@ left 0 999981
 why Out of bounds access to program segment
 case program_peek 0x300 0x70726f6772616d5f7065656b 1000000 2 5 6
 left 0 999994
-why Couldn't compute operand op1. Unknown value for memory cell 0:5192
+why Couldn't compute operand op1. Unknown value for memory cell 0:5241
 case program_twice 0x300 0x70726f6772616d5f7477696365 1000000 2 5 6
 left 0 999989
 why An ASSERT_EQ instruction failed: 8 != 7.
 case program_hole 0x300 0x70726f6772616d5f686f6c65 1000000 2 5 6
 left 0 999992
-why Couldn't compute operand op1. Unknown value for memory cell 0:5195
+why Couldn't compute operand op1. Unknown value for memory cell 0:5244
 case program_fail 0x300 0x70726f6772616d5f6661696c 1000000 2 5 6
 left 0 999991
 why An ASSERT_EQ instruction failed: 1 != 2.
@@ -1261,7 +1287,7 @@ left 0 999963
 why Out of bounds access to program segment
 case program_send_hole 0x300 0x70726f6772616d5f73656e645f686f6c65 1000000 2 5 6
 left 0 999981
-why Unknown memory cell at address 0:5193
+why Unknown memory cell at address 0:5242
 case program_send_over 0x300 0x70726f6772616d5f73656e645f6f766572 1000000 2 5 6
 left 0 999963
 why Out of bounds access to program segment
@@ -1310,6 +1336,12 @@ case implicit_gap 0x300 0x696d706c696369745f676170 1000000 2 5 6
 call 0x300 returned gas 0 steps 8 holes 3
 result 0
 left 0 999992
+case args_split 0x300 0x617267735f73706c6974 1000000 2 5 6
+left 0 999986
+why Validation failed: Read-only segments.
+case program_split 0x300 0x70726f6772616d5f73706c6974 1000000 2 5 6
+left 0 999982
+why Out of bounds access to program segment
 case syscall_unread 0x300 0x73797363616c6c5f756e72656164 1000000 2 5 6
 left 0 999992
 why Validation failed: Syscall segment size.
