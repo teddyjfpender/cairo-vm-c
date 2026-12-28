@@ -474,33 +474,34 @@ static void install_cells(void *ctx, Slot *s) {
         prev = key;
         CvmAddr a = unpack(key);
         CHECK(!j->sparse || (a.seg && a.seg != 2), "source contains program or output");
-        CvmValue x = {0};
         unsigned long high = word(p+32);
+        /* Only fresh ordinary cells may be decoded in place. Keep aliases,
+         * builtin rules, large felts and invalid addresses on the VM path. */
+        CvmValue tmp, *x = &tmp;
+        Segment *seg = NULL;
+        if (a.seg > 0 && (size_t)a.seg < j->count && ((high & TAG) || !(high >> 59))) {
+            seg = j->vm->segments+a.seg;
+            if (!seg->builtin && a.off >= seg->used && a.off < seg->cap)
+                x = seg->data+a.off;
+        }
         if (high & TAG) {
             unsigned long low = word(p+8);
             CHECK(high == TAG && !(low & TAG) && !word(p+16) && !word(p+24),
                   "noncanonical pointer");
-            x.kind = CVM_PTR;
-            x.as.p = unpack(low);
-            CHECK((size_t)x.as.p.seg < j->count && x.as.p.off <= j->sizes[x.as.p.seg],
+            CvmAddr target = unpack(low);
+            CHECK((size_t)target.seg < j->count && target.off <= j->sizes[target.seg],
                   "pointer outside reservation");
+            *x = (CvmValue){.kind=CVM_PTR,.as.p=target};
         } else {
-            x.kind = CVM_FELT;
-            for (size_t i = 0; i < 4; ++i) x.as.f.limb[i] = word(p+8+8*i);
+            x->kind = CVM_FELT;
+#if __BYTE_ORDER__ == __ORDER_BIG_ENDIAN__
+            for (size_t i = 0; i < 4; ++i) x->as.f.limb[i] = word(p+8+8*i);
+#else
+            memcpy(x->as.f.limb,p+8,32);
+#endif
         }
-        /* Sorted input into a new plain segment cannot overwrite a cell.
-         * Keep program aliases, builtin rules, large felts and all
-         * out-of-bounds errors on the general VM write path. */
-        if (a.seg > 0 && (size_t)a.seg < j->count) {
-            Segment *seg = j->vm->segments+a.seg;
-            if (!seg->builtin && a.off >= seg->used && a.off < seg->cap &&
-                (x.kind == CVM_PTR || !(high >> 59))) {
-                seg->data[a.off] = x;
-                seg->used = a.off+1;
-                continue;
-            }
-        }
-        ok(cvm_write_ref(j->vm, a, &x));
+        if (x == &tmp) ok(cvm_write_ref(j->vm,a,x));
+        else seg->used = a.off+1;
     }
 }
 
