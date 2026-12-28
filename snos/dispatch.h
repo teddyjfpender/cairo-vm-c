@@ -1,5 +1,9 @@
 #ifndef SNOS_DISPATCH_H
 #define SNOS_DISPATCH_H
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 #include "registry.h"
 
 /* References are resolved using the registers immediately before the
@@ -152,4 +156,8 @@ CvmError snos_dispatch_bind_pending(SnosDispatch *d, const SnosPending *pending)
 SnosProvider snos_dispatch_provider(SnosDispatch *d);
 SnosProgress snos_dispatch_progress(const SnosDispatch *d);
 void snos_dispatch_free(SnosDispatch *d);
+
+#ifdef __cplusplus
+}
+#endif
 #endif

@@ -1,6 +1,10 @@
 #ifndef SNOS_REGISTRY_H
 #define SNOS_REGISTRY_H
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 #include "snos.h"
 
 /* Existing Sierra classes with V2 commitments, for Invoke-only execution.
@@ -97,4 +101,8 @@ const char *snos_chain_run(SnosChain *chain, const SnosProvider *provider,
 CvmError snos_chain_commit(SnosChain *chain, const Felt *block_hash);
 void snos_chain_discard(SnosChain *chain);
 void snos_chain_free(SnosChain *chain);
+
+#ifdef __cplusplus
+}
+#endif
 #endif

@@ -1,6 +1,10 @@
 #ifndef SNOS_H
 #define SNOS_H
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 #include "host_json.h"
 #include "os.h"
 #include "account.h"
@@ -96,4 +100,8 @@ const char *snos_prepare(const SnosInput *input, const SnosWorkspace *space,
 const char *snos_block(const SnosInput *input, const SnosWorkspace *space,
                        const SnosState *state, const SnosProvider *provider,
                        SnosRun **out, SnosReport *report);
+
+#ifdef __cplusplus
+}
+#endif
 #endif

@@ -1,6 +1,10 @@
 #ifndef SNOS_HOST_JSON_H
 #define SNOS_HOST_JSON_H
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 #include "fresh.h"
 #include "host.h"
 
@@ -26,4 +30,7 @@ const char *snos_host_check_receipts(const SnosInput *input, const SnosCapture *
  * This compares effects, not the authenticated Patricia roots. */
 const char *snos_host_check_diff(const SnosInput *input, const SnosCapture *out);
 
+#ifdef __cplusplus
+}
+#endif
 #endif

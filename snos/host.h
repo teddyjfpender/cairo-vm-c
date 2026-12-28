@@ -1,6 +1,10 @@
 #ifndef SNOS_HOST_H
 #define SNOS_HOST_H
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 #include "parallel.h"
 
 /* The caller pins block metadata, the parent reader and class registry, and
@@ -71,4 +75,7 @@ SnosHostStatus snos_host_run(BfSession *session, const SnosHostRequest *request,
                              void *arena, size_t capacity, SnosCapture *out,
                              SnosHostError *error);
 
+#ifdef __cplusplus
+}
+#endif
 #endif

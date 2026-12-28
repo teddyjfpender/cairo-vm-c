@@ -1,6 +1,10 @@
 #ifndef SNOS_EMPTY_H
 #define SNOS_EMPTY_H
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 #include "fresh.h"
 #include "host.h"
 
@@ -11,4 +15,8 @@
  * Only the single history write in empty 0.14.3 or 0.14.4 blocks is supported. */
 const char *snos_checked_empty(const SnosInput *s, void *arena, size_t size,
                                SnosCapture *result);
+
+#ifdef __cplusplus
+}
+#endif
 #endif

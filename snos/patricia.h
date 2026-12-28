@@ -1,6 +1,10 @@
 #ifndef SNOS_PATRICIA_H
 #define SNOS_PATRICIA_H
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 #include "felt.h"
 #include <stdint.h>
 
@@ -20,4 +24,7 @@ int snos_empty_transition(struct json_object *proof, const Felt *old_root, const
 int snos_verify_alias(struct json_object *proof, const Felt *old_root,
                       const Felt *parent_hash, const Felt *value);
 
+#ifdef __cplusplus
+}
+#endif
 #endif

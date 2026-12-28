@@ -1,5 +1,9 @@
 #ifndef SNOS_ACCESS_H
 #define SNOS_ACCESS_H
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 #include "host.h"
 
 /* A loading plan, never a source of values. Account keys include reads
@@ -23,4 +27,8 @@ typedef struct {
  * list to omit unknown reads or accept an unauthenticated opening. */
 CvmError snos_access_plan(const SnosCapture *capture, SnosAccessPlan **out);
 void snos_access_free(SnosAccessPlan *plan);
+
+#ifdef __cplusplus
+}
+#endif
 #endif

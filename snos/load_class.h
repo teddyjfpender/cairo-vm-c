@@ -1,10 +1,11 @@
 #ifndef SNOS_LOAD_CLASS_H
 #define SNOS_LOAD_CLASS_H
-#include "blockifier.h"
 
 #ifdef __cplusplus
 extern "C" {
 #endif
+
+#include "blockifier.h"
 
 struct json_object;
 

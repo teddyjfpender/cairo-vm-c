@@ -126,7 +126,7 @@ SDK = $(OUT)/sdk
 .PHONY: sdk check-sdk
 sdk: native
 	mkdir -p "$(SDK)/include/snos" "$(SDK)/lib/pkgconfig" "$(SDK)/bin"
-	cp snos.h os.h dispatch.h casm.h load_class.h registry.h loader.h snapshot.h access.h fresh.h account.h empty.h host.h host_json.h patricia.h "$(SDK)/include/snos/"
+	cp snos_sdk.h snos.h os.h dispatch.h casm.h load_class.h registry.h loader.h snapshot.h access.h fresh.h account.h empty.h host.h host_json.h patricia.h "$(SDK)/include/snos/"
 	cp $(BF)/build/cvm/include/cairo-vm-c/* "$(SDK)/include/snos/"
 	cp $(addprefix $(BF)/,parallel.h candidate.h blockifier.h tx.h fee.h bouncer.h state.h) "$(SDK)/include/snos/"
 	cp $(OUT)/libsnos.a $(BF)/build/libblockifier.a $(BF)/build/cvm/lib/libcvm.a "$(SDK)/lib/"
@@ -140,7 +140,10 @@ check-sdk: sdk
 	cp test_dispatch.c "$(SDK)/client.c"
 	cd "$(SDK)" && export PKG_CONFIG_PATH="$$PWD/lib/pkgconfig:$$PKG_CONFIG_PATH" && \
 	    $(CC) -std=c11 $(CFLAGS) -Wall -Wextra -Werror client.c $$(pkg-config --cflags --libs snos-c) -o client && ./client
-	rm -f "$(SDK)/client.c" "$(SDK)/client"
+	cp test_sdk.cpp "$(SDK)/client.cpp"
+	cd "$(SDK)" && export PKG_CONFIG_PATH="$$PWD/lib/pkgconfig:$$PKG_CONFIG_PATH" && \
+	    $(CXX) -std=c++17 -Wall -Wextra -Werror client.cpp $$(pkg-config --cflags --libs snos-c) -o client && ./client
+	rm -f "$(SDK)/client.c" "$(SDK)/client.cpp" "$(SDK)/client"
 
 .PHONY: check-transport
 check-transport: vm
