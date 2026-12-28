@@ -96,10 +96,18 @@ priv fn push_group(mut vm: Machine, remaining: u64, stop_pc: u64, traced: bool) 
             if empty(x) || empty(y) { break }
             y
         } else {
-            // Both internal tags have the high bit set. No canonical
-            // number does. Delegate pointer arithmetic and deduction.
-            if (x.d | y.d) >> 63 != 0 { break }
-            if d.res == 1 { addf(x, y) } else { mulf(x, y) }
+            if (x.d | y.d) >> 63 == 0 {
+                if d.res == 1 { addf(x, y) } else { mulf(x, y) }
+            } else {
+                // A positive u64 displacement from a pointer cannot cross
+                // the field modulus. Fall back for wrap, holes and p-k.
+                if d.res != 1 { break }
+                let base = if is_ptr(x) { x } else { y }
+                let delta = if is_ptr(x) { y } else { x }
+                if !is_ptr(base) || (delta.b | delta.c | delta.d) != 0 ||
+                   delta.a > std.u64.MAX - base.b { break }
+                ptr(base.a, base.b + delta.a)
+            }
         }
         vm.cells.push(z)
         if traced { vm.rows.push(TraceRow { position: pc, ap, fp: r.fp }) }

@@ -124,16 +124,23 @@ priv fn indirect(mut vm: Machine, d: Insn) -> bool fails { Fault } {
     if !is_ptr(x) || x.a < 2 || x.a - 2 >= vm.active || r.ap >= vm.capacity { return false }
     let target = Addr { seg: x.a, off: offset(x.b, d.op1.to_u64())? }
     let i = offset(if d.dst_fp { r.fp } else { r.ap }, d.dst.to_u64())?
+    let seg = x.a - 2
     let y = extrinsic(vm, target)
-    if i == vm.cells.len() && i < vm.capacity && !empty(y) {
-        vm.cells.push(y)
-    } else if i < vm.cells.len() && !empty(vm.cells[i]) {
+    if empty(y) && vm.extra[seg].kind >= 2 && vm.extra[seg].kind <= 6 {
+        deduce(mut vm.extra[seg], target.off, vm.table, vm.roots.generator, mut vm.cache)?
+        y = extrinsic(vm, target)
+    }
+    // Deduction happens before resolving an empty destination, as in
+    // execute(). Preserve the single-assignment check for occupied cells.
+    if i >= vm.capacity { return false }
+    if i >= vm.cells.len() || empty(vm.cells[i]) {
+        if empty(y) { fail .Missing }
+        put(mut vm, i, y)
+    } else {
         let dst = vm.cells[i]
-        if empty(y) {
-            if vm.extra[x.a - 2].kind > 1 { return false }
-            store_extra(mut vm, target, dst)?
-        } else if !eqf(dst, y) { fail .Assertion }
-    } else { return false }
+        if empty(y) { store_extra(mut vm, target, dst)? }
+        else if !eqf(dst, y) { fail .Assertion }
+    }
     vm.regs.pc.off += 1
     if d.ap == 2 { vm.regs.ap += 1 }
     true

@@ -217,3 +217,39 @@ test "VM inversion distinguishes exact integer quotients from field quotients" {
         }
     }
 }
+
+test "pointer pushes check carry and preserve negative field displacements" {
+    for base in [0u64, 3u64, std.u64.MAX - 1] {
+        for delta in [felt(1), felt(2), negf(felt(1))] {
+            for swapped in [false, true] {
+                let a = ptr(4, base)
+                let vm = Machine.new([felt(0x48307ffe7fff8000)], 4, start(2, 2))?
+                vm.cells.push(if swapped { delta } else { a })
+                vm.cells.push(if swapped { a } else { delta })
+                let other = vm.clone()
+                let slow = vm.run(1, false)
+                assert other.run(1, true) == slow
+                assert other.regs == vm.regs && other.cells.len() == vm.cells.len()
+                if slow.done == 1 { assert other.cells[2] == vm.cells[2] }
+            }
+        }
+    }
+}
+
+test "indirect CASM writes validate builtin inputs and fill sparse stack slots" {
+    let vm = Machine.new([felt(0)], 16, start(2, 2))?
+    let id = segment(mut vm, 8)?
+    vm.cells.push(ptr(id, 0))
+    vm.cells.push(Felt { a: 0, b: 0x100000000 })
+    let d = Insn { opcode: 4, op0: 32766, dst: 32767, op1: 32768 }
+    assert (try indirect(mut vm, d)) is .Err(.Builtin)
+    assert vm.extra[0].cells.is_empty() && vm.regs == start(2, 2)
+    vm.cells[1] = felt(9)
+    assert indirect(mut vm, d)?
+    d.dst = 32770
+    assert indirect(mut vm, d)?
+    assert vm.gaps == 2 && vm.cells[4] == felt(9)
+    d.dst = 32769
+    assert indirect(mut vm, d)?
+    assert vm.gaps == 1 && vm.cells[3] == felt(9)
+}
