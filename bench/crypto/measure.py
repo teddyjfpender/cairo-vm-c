@@ -48,16 +48,19 @@ def read_public(root, rows):
             for r, line in zip(rows, result[-len(rows):], strict=True)}
 
 
-def read(root, driver, seed):
-    param = {"sha_calls": 16384, "ecdsa_calls": 64, "hash_calls": seed, "primitives": seed, "field_calls": seed,
+def read(root, driver, seed, poseidon_tails=False):
+    param = {"sha_calls": 16384, "ecdsa_calls": 64, "hash_calls": seed, "primitives": seed, "curve_calls": seed, "field_calls": seed,
              "pedersen_calls": seed, "poseidon_rows": seed, "append_calls": seed}[driver]
     binary = root / "build" / driver
     if driver == "poseidon_rows":
         result = {}
+        widths = [*range(1, 17), 64] if poseidon_tails else [1, 7, 8, 9, 16, 64]
         for suffix, args in (("", []), ("_cache", ["cache"])):
+            if poseidon_tails:
+                args.append("--tails")
             lines = subprocess.check_output([binary, *args], text=True).splitlines()
-            if len(lines) != 6:
-                raise ValueError("incomplete Poseidon row measurements")
+            if [int(line.split()[0]) for line in lines] != widths:
+                raise ValueError("unexpected Poseidon row widths")
             for n, _, ns, _, _, digest in map(str.split, lines):
                 result["poseidon_rows"+suffix+"_"+n] = float(ns), digest
         return result
@@ -79,8 +82,12 @@ def main():
     parser.add_argument("--baseline-digests", action="store_true",
                         help="also exercise the optional byte APIs in the baseline")
     parser.add_argument("--candidate", type=Path, default=ROOT)
-    parser.add_argument("--drivers", choices=DRIVERS+["field_calls", "pedersen_calls", "poseidon_rows", "append_calls"], nargs="+", default=DRIVERS)
+    parser.add_argument("--drivers", choices=DRIVERS+["curve_calls", "field_calls", "pedersen_calls", "poseidon_rows", "append_calls"], nargs="+", default=DRIVERS)
+    parser.add_argument("--poseidon-tails", action="store_true",
+                        help="measure every Poseidon row width from 1 to 16 and the 64-row control")
     args = parser.parse_args()
+    if args.poseidon_tails and "poseidon_rows" not in args.drivers:
+        parser.error("--poseidon-tails requires poseidon_rows in --drivers")
     roots = [args.baseline.resolve(), args.candidate.resolve()]
     flags = [(p / "build/.flags").read_text().splitlines() for p in roots]
     if args.pairs < 1 or roots[0] == roots[1] or flags[0] != flags[1]:
@@ -97,7 +104,7 @@ def main():
             sample = [None, None]
             for j in (i % 2, 1 - i % 2):
                 sample[j] = (read_public(roots[j], contracts) if driver == "public"
-                             else read(roots[j], driver, args.seed + i))
+                             else read(roots[j], driver, args.seed + i, args.poseidon_tails))
             before, after = sample
             for key in before.keys() | after.keys():
                 if key in before and before[key][1] != after[key][1]:

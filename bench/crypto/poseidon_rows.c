@@ -2,6 +2,8 @@
  * cc -O3 -Iinclude bench/crypto/poseidon_rows.c build/libcvm.a -o build/rows
  * ./build/rows
  * ./build/rows cache
+ * Append --tails to either command for every width from 1 through 16
+ * and the 64-row control. The paired driver exposes --poseidon-tails.
  * Run both builds on the same CPU. Results time reset, writes, completion
  * and reads in CPU nanoseconds per permutation. Reuse only the allocation. */
 #include <stdio.h>
@@ -50,7 +52,10 @@ static unsigned long run(Cvm *v, size_t rows, size_t n)
 int main(int argc, char **argv)
 {
     static const size_t caps[] = {1,0,64*6};
-    static const size_t widths[] = {1,7,8,9,16,64};
+    static const size_t standard[] = {1,7,8,9,16,64};
+    static const size_t tails[] = {1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,64};
+    const size_t *widths = standard;
+    size_t count = sizeof standard / sizeof standard[0];
     static const Felt code = {{0x480080027fff8000UL,0,0,0}};
     CvmProgram *p = cvm_program(&code,1);
     Cvm *v;
@@ -62,12 +67,17 @@ int main(int argc, char **argv)
     if (!p) abort();
     v = cvm_new(p,caps,3,0);
     if (!v || cvm_bind(v,2,CVM_POSEIDON)) abort();
+    if (argc > 1 && !strcmp(argv[argc-1],"--tails")) {
+        widths = tails;
+        count = sizeof tails / sizeof tails[0];
+        --argc;
+    }
     if (argc == 2 && !strcmp(argv[1],"cache")) {
         cache = cvm_cache_new(128);
         if (!cache) abort();
         cvm_use_cache(v,cache);
     } else if (argc != 1) return 2;
-    for (i = 0; i < sizeof widths/sizeof widths[0]; ++i) {
+    for (i = 0; i < count; ++i) {
         n = 8192/widths[i];
         run(v,widths[i],4);
         start = clock();
