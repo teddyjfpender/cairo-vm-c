@@ -13,7 +13,7 @@ Run the commands below in the folder `blockifier/`.
 `make compare` builds [the oracle](public.py) on `blockifier` 0.21.0-rc.1 from
 crates.io, with [Cargo.lock](Cargo.lock) pinning every package. It takes no timings. It compares:
 
-* 10,000 gas and fee vectors per schedule, plus the default API and the
+* 10,000 gas and fee vectors for each of the 15 versions, and the
   prices of all syscalls (`../check_fees.py`),
 * the costs of class hashes and migrations (`class_cost.py`),
 * the signed deployment, payment and paid revert (`check_signed.py`),
@@ -23,6 +23,9 @@ crates.io, with [Cargo.lock](Cargo.lock) pinning every package. It takes no timi
 * chosen and 2,000 random trees of calls (`trees.rs`), each as a transaction alone in a
   block and then up to forty together. They fail at any depth, run out of gas or steps,
   mix both kinds of metering, deploy, replace classes and use all syscalls.
+
+The last two run once under 0.14.4 and once under 0.14.5 at the release candidate, with
+other random trees for each. A block of 0.14.3 must be refused by name.
 
 For blocks [check.rs](check.rs) wants the same status, gas, DA gas, fee, ordered events
 and messages, usage (steps, holes, builtins, reverted gas and steps), every call with its

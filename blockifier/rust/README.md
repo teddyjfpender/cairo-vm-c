@@ -10,6 +10,12 @@
 
 The three modules are compiled and tested by `make compare`, against the published crates.
 How a node wires them into its own block production is not in this repository.
+node.rs needs the crate `sha2` as well. It takes the SHA-256 of the constants of the
+linked Blockifier and refuses those that are not of [the pinned files](../fee.md#starknet-0145).
+
+`Block.version` is a `Version`, and `Version::new` gives one only for versions with
+rules. Its error says which version has none. In starknet.rs that is
+`Error::UnsupportedVersion`.
 
 ## Another checkout of the VM
 
