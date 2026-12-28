@@ -5,6 +5,7 @@
  * in between can see. */
 #include <assert.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include "internal.h"
 #include "touch.h"
@@ -33,6 +34,8 @@ typedef struct {
 } Input;
 
 static CvmWord seed = 7693;
+/* The table of hints for single steps, if it is not the one of the joined steps. */
+static const CvmHints *alone;
 static unsigned long runs, steps, ends[CVM_IDENTITY+1], joined;
 
 static unsigned pick(unsigned n)
@@ -241,6 +244,7 @@ static void run_at_once(Side *s, const CvmHints *h, int way, size_t budget, cons
 static void run_singly(Side *s, const CvmHints *h, int way, size_t budget, const CvmAddr *stop)
 {
     CvmHost *host = way == OLD || way == OLD_TRACED ? NULL : &s->host;
+    if (alone) h = alone;
     for (; !s->status && s->base < budget; ++s->base) {
         s->rows[s->base] = cvm_regs(s->vm);
         if (stop && SAME(*stop,s->rows[s->base].pc)) break;
@@ -309,11 +313,46 @@ static void every_way(Side side[2], const Input *t, const CvmHints *h, size_t n)
     }
 }
 
+/* A class with more than 65,535 hints has a table of another form and another loop. Put
+ * so many at the last word of p, behind those given. The first of them reads a missing
+ * cell, so no other runs. A table with only that one has to give the same run. */
+static CvmHints *long_table(const CvmProgram *p, const CvmHint *hints, size_t n, size_t more)
+{
+    CvmHint *rows;
+    CvmHints *h;
+    size_t i;
+    rows = calloc(n+more,sizeof *rows);
+    assert(rows);
+    memcpy(rows,hints,n*sizeof *rows);
+    for (i = n; i < n+more; ++i) {
+        rows[i].pc = p->count-1;
+        rows[i].kind = CVM_LT;
+        rows[i].args[0].kind = CVM_DEREF;
+        rows[i].args[0].a.offset = 32767;
+    }
+    h = cvm_hints(p,rows,n+more);
+    assert(h && (h->wide != NULL) == (n+more > 65535));
+    free(rows);
+    return h;
+}
+
+static void with_long_table(Side side[2], const Input *t, const CvmHint *hints, size_t hint_count)
+{
+    const CvmProgram *p = side->vm->program;
+    CvmHints *h = long_table(p,hints,hint_count,65536);
+    CvmHints *few = long_table(p,hints,hint_count,1);
+    alone = few;
+    every_way(side,t,h,p->count);
+    alone = NULL;
+    cvm_hints_free(few);
+    cvm_hints_free(h);
+}
+
 static void trial(unsigned k)
 {
     static Side side[2];
     static Input t;
-    Felt code[MOST];
+    Felt code[MOST+1];
     CvmHint hints[2];
     CvmProgram *p;
     CvmHints *h;
@@ -321,7 +360,9 @@ static void trial(unsigned k)
     unsigned n, extensions;
     n = 1+pick(MOST);
     program(code,n);
-    p = cvm_program(code,n);
+    memset(code+n,0,sizeof *code);
+    /* Another word for the hints of a long table. */
+    p = cvm_program(code,n+(k%100 == 37));
     assert(p);
     memset(hints,0,sizeof hints);
     hint_count = k%4 ? pick(3) : 0;
@@ -348,6 +389,7 @@ static void trial(unsigned k)
     }
     input(&t,n,k & 1,!pick(8));
     every_way(side,&t,h,n);
+    if (k%100 == 37) with_long_table(side,&t,hints,hint_count);
     for (i = 0; i < 2; ++i) cvm_free(side[i].vm);
     cvm_hints_free(h);
     cvm_program_free(p);
@@ -372,7 +414,7 @@ static CvmValue wide(void)
  * before. Between them are assertions about the frame, that two cells are equal
  * or that one is a sum or product, which may also fill an empty one. The stack
  * may have gaps, be written ahead of ap, or fill up. */
-static void copies(void)
+static void copies(unsigned k)
 {
     static Side side[2];
     static Input t;
@@ -423,7 +465,7 @@ static void copies(void)
         hints[i].kind = CVM_SYSCALL;
         hints[i].args[0].kind = CVM_ADD_IMM;
     }
-    p = cvm_program(code,n);
+    p = cvm_program(code,n+(k%100 == 37));
     assert(p);
     h = cvm_hints(p,hints,hint_count);
     assert(h);
@@ -434,6 +476,7 @@ static void copies(void)
         assert(side[i].vm);
     }
     every_way(side,&t,h,n);
+    if (k%100 == 37) with_long_table(side,&t,hints,hint_count);
     for (i = 0; i < 2; ++i) cvm_free(side[i].vm);
     cvm_hints_free(h);
     cvm_program_free(p);
@@ -942,7 +985,7 @@ int main(void)
     again();
     together();
     for (k = 0; k < 1500; ++k) trial(k);
-    for (k = 0; k < 1000; ++k) copies();
+    for (k = 0; k < 1000; ++k) copies(k);
     printf("%lu runs and %lu steps, BLAKE2s %s, end like single steps:",runs,steps,
            joined ? "several at once" : "each alone in this build");
     for (k = 0; k <= CVM_IDENTITY; ++k)

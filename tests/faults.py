@@ -288,6 +288,10 @@ FAULTS["src/specialize.h"] = {
 FAULTS["src/hints.c"] = {
     "a pair that one hint writes is judged at the end":
         ("if (v->sign_at_write) for (i = 0; i < n; ++i) TRY(cvm_signed(v,at[i],out+i));", ""),
+    "a wide table of hints begins an instruction early":
+        ("        if (h->wide) h->wide[i] = j;", "        if (h->wide) h->wide[i] = j+(j < n && rows[j].pc == i+1);"),
+    "the hint behind 65,535 others is lost":
+        ("        if (h->wide) h->wide[i] = j;", "        if (h->wide) h->wide[i] = (unsigned short)j;"),
     "a hint has no room behind an array": ("TRY_ROOM(v,cvm_check(v,at[i],out+i));", "TRY(cvm_check(v,at[i],out+i));"),
     "a circuit has no room behind an array": ("TRY_ROOM(v,cvm_eval_circuit(", "TRY(cvm_eval_circuit("),
 }
