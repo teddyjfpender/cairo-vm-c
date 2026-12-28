@@ -175,6 +175,7 @@ priv fn cli(args: [str]) needs { std.sys.Random, std.sys.Env, std.sys.Fs, std.sy
     if args[0] == "witness" { return witness(args)? }
     if args[0] == "peer" { return peer(args)? }
     if args[0] == "genesis" { return genesis_cli(args)? }
+    if args[0] == "multi-sync" { return multi_cli(args)? }
     if args[0] == "modern" || args[0] == "modern-repeat" || args[0] == "modern-sync" { return modern_cli(args)? }
     if args[0] == "signed" || args[0] == "signed-check" { return signed_cli(args)? }
     if args.len() > 3 { fail .Operand }
@@ -200,7 +201,7 @@ pub fn main() -> u8 needs { std.sys.Random, std.sys.Env, std.sys.Fs, std.sys.Std
     std.sys.Stdio.eprintln("blood-vm witness FILE LIMIT CAP proof|padded fast|ref")
     std.sys.Stdio.eprintln("blood-vm signed IMAGE ROUNDS [fast|ref [CORPUS]]")
     std.sys.Stdio.eprintln("blood-vm genesis IMAGE ROUNDS [fast|ref]")
-    std.sys.Stdio.eprintln("blood-vm modern|modern-repeat IMAGE ROUNDS [fast|ref]")
+    std.sys.Stdio.eprintln("blood-vm modern|modern-repeat|modern-sync|multi-sync IMAGE ROUNDS [fast|ref]")
     std.sys.Stdio.eprintln("blood-vm peer FILE CALLS STEPS plain|trace|proof|padded warm|cold [0xHEX|SEG:OFF ...]")
     std.sys.Stdio.eprintln("blood-vm sum|fib|mul|recur STEPS [fast|ref]")
     2

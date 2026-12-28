@@ -38,7 +38,7 @@ test "the accelerated V3 preimage binds all three price and amount bounds" {
                          signature: Signature { r: felt(0), s: felt(0) }, data: [felt(7), felt(8)],
                          previous: 12, slots: [], history: felt(2) }
     let h = test_host()
-    let abi = mainnet_abi(tx.account)
+    let abi = mainnet_abi()
     let digest = mainnet_hash(tx, mut h, abi.seed, abi.empty)
     for i in 0u64..3 {
         tx.limits[i] += 1
@@ -52,4 +52,35 @@ test "the accelerated V3 preimage binds all three price and amount bounds" {
         h.fast = true
         tx.caps[i] -= 1
     }
+}
+
+test "only the designated account sees V1 within the 0.14.4 tip threshold" {
+    let account = Felt { a: 0xd48e6b6a9d1f2003, b: 0x1089f80811cd6aca,
+                         c: 0x257f02b1ccdf4d9d, d: 0x1a736d6ed154502 }
+    assert eqf(visible_version(account, 0x746a5288000), felt(1))
+    assert eqf(visible_version(account, 0x746a5288001), felt(3))
+    assert eqf(visible_version(addf(account, felt(1)), 0), felt(3))
+}
+
+test "second transaction keeps prior writes but resets the fee journal and counters" {
+    let tx = MainnetTx { height: 80, timestamp: 10, sequencer: felt(7), prices: [1, 1, 1],
+                         limits: [2, 3, 4], caps: [5, 6, 7], tip: 0, account: felt(2), nonce: 9,
+                         signature: Signature { r: felt(1), s: felt(2) }, data: [],
+                         previous: 9, slots: [], history: felt(4) }
+    let block = MainnetBatch { items: [tx.clone(), tx.clone()], indices: [0, 0] }
+    let s = mainnet_host(tx, felt(6), felt(8), felt(9), true)?
+    s.host.steps = 100
+    s.host.draws = 3
+    s.paying_fee = true
+    s.meter.range = 11
+    set_slot(mut s.host, felt(9), felt(7), felt(4))?
+    assert (try batch_nonce(block, 1)) is .Err(.Transaction)
+    block.items[1].previous = 10
+    block.items[1].nonce = 10
+    next_invocation(mut s, block, 1, felt(6))?
+    assert !s.first && !s.paying_fee && s.host.steps == 0 && s.meter.range == 0
+    assert s.host.draws == 3 && s.host.nonce == 10 && s.host.writes.is_empty()
+    assert eqf(lookup(s.host, felt(9), felt(7)), felt(4))
+    set_slot(mut s.host, felt(9), felt(7), felt(13))?
+    assert s.host.writes.len() == 1 && eqf(s.host.writes[0].old, felt(4))
 }

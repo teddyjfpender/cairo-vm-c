@@ -1,13 +1,13 @@
 namespace cairo
 
 priv struct MainnetAbi {
-    account: Felt, seed: Sponge, empty: Felt
+    seed: Sponge, empty: Felt
     validate: Felt, execute: Felt, transfer: Felt, balances: Felt
 }
 
-priv fn mainnet_abi(account: Felt) -> MainnetAbi {
+priv fn mainnet_abi() -> MainnetAbi {
     let zero = Sponge { x: felt(0), y: felt(0), z: felt(0) }
-    MainnetAbi { account, seed: absorb(zero, short_string("invoke"), felt(3)), empty: hash_many([]),
+    MainnetAbi { seed: absorb(zero, short_string("invoke"), felt(3)), empty: hash_many([]),
                  validate: entry_selector("__validate__"), execute: entry_selector("__execute__"),
                  transfer: entry_selector("transfer"), balances: entry_selector("ERC20_balances") }
 }
@@ -83,12 +83,16 @@ priv fn modern_cli(args: [str]) needs { std.sys.Random, std.sys.Fs, std.sys.Stdi
         if j == 0 && fast { c.vm.roots = root_table() }
         classes.push(c)
     }
-    let abi = mainnet_abi(addresses[0])
+    let abi = mainnet_abi()
     let target = addresses[1]
     let token = addresses[2]
     let count = reader_size(mut r, 100)?
     let blocks: Vec<MainnetTx> = []
-    for _ in 0..count { blocks.push(mainnet_tx(mut r)?) }
+    for _ in 0..count {
+        let tx = mainnet_tx(mut r)?
+        if !eqf(tx.account, addresses[0]) { fail .Transaction }
+        blocks.push(move tx)
+    }
     if count == 0 || r.pos != r.data.len() { fail .Operand }
     let expected: Vec<std.bytes.Bytes> = []
     // Match window_rust.rs by repeating each height against one

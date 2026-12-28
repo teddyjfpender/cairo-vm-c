@@ -52,9 +52,14 @@ def load(directory, name):
 
 def envelope(block, nonce, slots, index=0):
     tx = block["transactions"][index]["transaction"]
-    same((tx["type"], tx["version"], tx["sender_address"]), ("INVOKE", "0x3", ACCOUNT), "sender")
-    same(tx["nonce"], nonce, "pre-state nonce")
+    same(tx["sender_address"], ACCOUNT, "sender")
     same(tx["calldata"][1], TARGET, "callee")
+    yield from envelope_words(block, tx, nonce, slots)
+
+
+def envelope_words(block, tx, nonce, slots):
+    same((tx["type"], tx["version"]), ("INVOKE", "0x3"), "transaction")
+    same(tx["nonce"], nonce, "pre-state nonce")
     same((tx["nonce_data_availability_mode"], tx["fee_data_availability_mode"]),
          ("L1", "L1"), "DA modes")
     same((tx["account_deployment_data"], tx["paymaster_data"]), ([], []), "auxiliary data")
