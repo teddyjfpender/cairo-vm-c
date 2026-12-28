@@ -11,8 +11,10 @@
 #define CVM_HAVE_ADX_PRODUCT 1
 
 /* Local consumers, such as the Poseidon partial rounds, can keep
- * intermediate operands in registers instead of materializing a Felt. */
-#ifdef CVM_ADX_REG_INPUTS
+ * intermediate operands in registers instead of materializing a Felt.
+ * Clang takes memory whenever it may, and would first copy each operand
+ * to the stack. So it reads them where they are. */
+#if defined(CVM_ADX_REG_INPUTS) && !defined(__clang__)
 #define ADX_IN "rm"
 #else
 #define ADX_IN "m"
