@@ -271,6 +271,99 @@ static size_t append_run(Cvm *v, unsigned tag, size_t remain, size_t halt,
     return i;
 }
 
+/* The entry hints have committed, so return the exact successful
+ * prefix. With a low starting AP, the bounded number of increments
+ * and the positive signed-16 offsets cannot overflow. Any wrapped
+ * negative offset exceeds a segment capacity. */
+CVM_APART
+static size_t calculation_run(Cvm *v, size_t n, size_t halt, unsigned char *marks)
+{
+    const CvmProgram *p = v->program;
+    Segment *s = v->segments+1;
+    CvmValue *mem = s->data;
+    size_t j, k, i, pc, step, base[2];
+    if ((v->r.ap | v->r.fp) > ULONG_MAX/2) return 0;
+    pc = v->r.pc.off;
+    base[0] = v->r.ap;
+    base[1] = v->r.fp;
+    for (step = 0; step < n && pc != halt; ++step) {
+        const CvmInsn *d = &p->plan[pc].insn;
+        const CvmValue *a, *b;
+        CvmValue *dst;
+        i = base[d->op0_fp]+(size_t)d->op0;
+        k = base[d->dst_fp]+(size_t)d->dst;
+        if (i >= s->cap || k >= s->cap) break;
+        a = mem+i;
+        dst = mem+k;
+        if (!d->source) {
+            CvmAddr at;
+            Segment *t;
+            if (a->kind != CVM_PTR || dst->kind != CVM_FELT ||
+                (dst->as.f.limb[2] | dst->as.f.limb[3])) break;
+            at = a->as.p;
+            if (at.seg < 2 || (size_t)at.seg >= v->count || at.off > ULONG_MAX/2) break;
+            at.off += (size_t)d->op1;
+            t = v->segments+at.seg;
+            if (t->builtin != CVM_RANGE128 || at.off != t->used || at.off >= t->cap) break;
+            t->data[t->used++] = *dst;
+        } else {
+            if (a->kind != CVM_FELT) break;
+            if (d->source == 1) {
+                b = p->image+pc+1;
+                j = 0;
+            } else {
+                j = base[d->source == 2]+(size_t)d->op1;
+                if (j >= s->cap || mem[j].kind != CVM_FELT) break;
+                b = mem+j;
+            }
+            if (dst->kind) {
+                Felt result;
+                if (dst->kind != CVM_FELT) break;
+                cvm_felt_result(&result,&a->as.f,&b->as.f,d->res);
+                if (!cvm_felt_equal(&result,&dst->as.f)) break;
+            } else {
+                cvm_felt_result(&dst->as.f,&a->as.f,&b->as.f,d->res);
+                dst->kind = CVM_FELT;
+                if (k >= s->used) s->used = k+1;
+            }
+            if (marks && d->source != 1) marks[j] = 1;
+        }
+        if (marks) {
+            marks[i] = 1;
+            marks[k] = 1;
+        }
+        pc += 1+(d->source == 1);
+        base[0] += d->ap == 2;
+    }
+    v->r.pc.off = pc;
+    v->r.ap = base[0];
+    return step;
+}
+
+/* The operands of a prepared sum comparison must still be assigned
+ * felts. A pointer addition or a missing input takes the full handler,
+ * with no effect on the predicate or instruction. */
+static int compare_sum(const Cvm *v, const CvmHint *h, int *take)
+{
+    const CvmExpr *e;
+    const CvmValue *mem;
+    const Felt *b;
+    Felt sum;
+    size_t i, j;
+    int right = h->args[0].kind == CVM_IMM;
+    e = h->args+right;
+    mem = v->segments[1].data;
+    if (!stack_slot(v,&e->a,&i) || mem[i].kind != CVM_FELT) return 0;
+    if (e->kind == CVM_ADD_REF) {
+        if (!stack_slot(v,&e->b,&j) || mem[j].kind != CVM_FELT) return 0;
+        b = &mem[j].as.f;
+    } else b = &e->imm;
+    cvm_felt_result(&sum,&mem[i].as.f,b,1);
+    *take = right ? quick_order(&h->args[0].imm,&sum,h->kind == CVM_LE) :
+                    quick_order(&sum,&h->args[1].imm,h->kind == CVM_LE);
+    return 1;
+}
+
 /* A single comparison hint often supplies the predicate for a
  * relative jump. Resolve both from the same bit. Its value is still
  * published for future reads. No write or PC change on a guard miss. */
@@ -282,20 +375,24 @@ static int compare_branch(Cvm *v, const Plan *z, const CvmHint *h, unsigned tag)
     Segment *s;
     size_t i;
     int take;
-    if (tag != CVM_LT && tag != CVM_LE && tag != Q_LT128) return 0;
+    if (tag && tag != CVM_LT && tag != CVM_LE && tag != Q_LT128) return 0;
     if (z->insn.dst_fp != h->out[0].fp || z->insn.dst != h->out[0].offset) return 0;
     s = v->segments+1;
     /* Validate the dummy [fp-1] before fusing the instruction. On
      * failure the ordinary path still executes its hint first. */
     if (!quick_registers(v) || !cvm_frame_ready(s,v->r.fp) ||
         !stack_slot(v,h->out,&i) || s->data[i].kind) return 0;
-    a = simple_input(v,h->args);
-    if (!a) return 0;
-    if (tag == Q_LT128) take = !(a->limb[2] | a->limb[3]);
-    else {
-        b = simple_input(v,h->args+1);
-        if (!b) return 0;
-        take = quick_order(a,b,tag == CVM_LE);
+    if (!tag) {
+        if (!compare_sum(v,h,&take)) return 0;
+    } else {
+        a = simple_input(v,h->args);
+        if (!a) return 0;
+        if (tag == Q_LT128) take = !(a->limb[2] | a->limb[3]);
+        else {
+            b = simple_input(v,h->args+1);
+            if (!b) return 0;
+            take = quick_order(a,b,tag == CVM_LE);
+        }
     }
     dst = s->data+i;
     dst->kind = CVM_FELT;
@@ -382,10 +479,10 @@ static CvmError run_class(Cvm *v, const CvmHints *h, CvmHost *host,
                 continue;
             }
             do {
-                if (simple_hint(v,h->hints+i,h->direct[i])) continue;
+                if (h->direct[i] && simple_hint(v,h->hints+i,h->direct[i])) continue;
                 /* A syscall can observe the completed prefix. */
                 if (h->hints[i].kind == CVM_SYSCALL) *done = n;
-                err = cvm_hint_run(v,h->hints+i,host);
+                err = cvm_class_hint(v,h->hints+i,host);
                 if (err) break;
                 /* A syscall may update the host-owned stop through
                  * its context. Apply it from the next fetch, as in drive. */
@@ -402,7 +499,7 @@ static CvmError run_class(Cvm *v, const CvmHints *h, CvmHost *host,
                 }
             } while (++i < end);
             if (err) break;
-            op = z->kind;
+            op = op >= OP_WITNESS && op < OP_FUSED ? OP_CALC+(op-OP_WITNESS) : z->kind;
         } else if (op == CVM_EQUATION && !v->module) {
             /* The direct assertion tag excludes hints. */
             goto equation;
@@ -422,9 +519,24 @@ static CvmError run_class(Cvm *v, const CvmHints *h, CvmHost *host,
             }
             op = z->kind;
         }
+        if (op >= OP_CALC) {
+            size_t length = 3+(op-OP_CALC);
+            if (length > budget-n) length = budget-n;
+            i = calculation_run(v,length,halt,marks);
+            if (i) {
+                if (marks) omit += i;
+#ifdef CVM_KEEP_ROWS
+                else if (rows && i > 1) group_rows(p,rows+n,rows[n],i);
+#endif
+                n += i-1;
+                continue;
+            }
+            /* No arithmetic step ran. Any entry hints already did. */
+            op = z->kind;
+        }
         ap = v->r.ap;
         fp = v->r.fp;
-        /* OP_HINT has already resolved to a base kind. Keep append
+        /* A preceding hint or module has been serviced. Keep append
          * groups out of the control-transfer switch. OP_REPEAT is
          * above this family and has its own bounded copy path below.
          * A failed first guard still permits inverse deduction. */

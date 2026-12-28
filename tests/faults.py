@@ -286,6 +286,10 @@ FAULTS["src/specialize.h"] = {
         ("if (v->sign_at_write && t->builtin == CVM_ECDSA) return 0;", ""),
 }
 FAULTS["src/hints.c"] = {
+    "a prepared syscall forgets its pointer adjustment":
+        ("a->off += arg->imm.limb[0];", ""),
+    "a prepared calculation bypasses an intervening hint":
+        ("if (n && h->ops[pc] >= OP_HINT) break;", ""),
     "a periodic append bypasses an intervening hint":
         ("h->compact[pc] == h->compact[pc+p->plan[pc].argument]",
          "h->compact[pc] <= h->compact[pc+p->plan[pc].argument]"),
@@ -387,6 +391,14 @@ FAULTS["src/copy_limit.h"] = {
     "constants that are copied together stop too late": ("        distance /= 2;", ""),
 }
 FAULTS["src/class_loop.h"] = {
+    "a prepared calculation runs over the stop":
+        ("step < n && pc != halt", "step < n"),
+    "a prepared calculation ignores a failed equality":
+        ("if (!cvm_felt_equal(&result,&dst->as.f)) break;", ""),
+    "a prepared calculation forgets the destination":
+        ("            marks[k] = 1;\n        }\n        pc += 1+", "        }\n        pc += 1+"),
+    "a comparison on a sum excludes equality":
+        ("quick_order(&h->args[0].imm,&sum,h->kind == CVM_LE)", "quick_order(&h->args[0].imm,&sum,0)"),
     "a short call steps past its target stop":
         ("op != CVM_CALL && n+1 < budget && z->argument != halt",
          "op != CVM_CALL && n+1 < budget"),

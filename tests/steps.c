@@ -14,7 +14,7 @@ enum { MOST = 20, SEGMENTS = 6, STACK = 8*MOST };
 enum { STATE = 2, MESSAGE, DIGEST, NARROW };
 #define NEVER (-1000L)          /* nothing was full */
 
-typedef struct { size_t done; CvmRegs r; } Seen;
+typedef struct { size_t done; CvmRegs r; CvmAddr at; } Seen;
 /* One way to run, and what a syscall saw. */
 typedef struct {
     Cvm *vm;
@@ -134,8 +134,8 @@ static void input(Input *t, unsigned n, int chain, int onto_stack)
 static CvmError look(void *context, Cvm *v, CvmAddr at)
 {
     Side *s = context;
-    (void)at;
     assert(s->calls < MOST);
+    s->seen[s->calls].at = at;
     s->seen[s->calls].done = s->base+s->done;
     s->seen[s->calls++].r = cvm_regs(v);
     return CVM_OK;
@@ -187,7 +187,8 @@ static void compare(const Side *a, const Side *b, int traced)
     assert(*a->vm->full == *b->vm->full && (*a->vm->full != NEVER) == (a->status == CVM_LIMIT));
     assert(a->calls == b->calls);
     for (i = 0; i < a->calls; ++i)
-        assert(a->seen[i].done == b->seen[i].done && same_regs(a->seen[i].r,b->seen[i].r));
+        assert(a->seen[i].done == b->seen[i].done && same_regs(a->seen[i].r,b->seen[i].r) &&
+               SAME(a->seen[i].at,b->seen[i].at));
     if (traced) for (i = 0; i < a->done; ++i) assert(same_regs(a->rows[i],b->rows[i]));
     for (i = 0; i < SEGMENTS; ++i) {
         x = a->vm->segments+i;
@@ -1132,9 +1133,161 @@ static void prepared_depth(void)
     cvm_program_free(p);
 }
 
+/* A division hint proposes [ap] and [ap+1]. Multiply, send two
+ * operands to a range segment, check the sum, append an adjustment
+ * and check it in place. The final missing addend needs the ordinary
+ * inverse path after six successful arithmetic steps. */
+static void prepared_arithmetic(void)
+{
+    static const CvmWord words[] = {
+        0x4844800180008002UL, 2,      /* [ap+2] = [ap]*2, ap++ */
+        0x480280007ffd8000UL,         /* [ap] = [[fp-3]], ap++ */
+        0x480280017ffd8000UL,         /* [ap] = [[fp-3]+1], ap++ */
+        0x40317ffe7fff7ffeUL,         /* [fp-2] = [ap-1]+[ap-2] */
+        0x482480017ffe8000UL, 1,      /* [ap] = [ap-2]+1, ap++ */
+        0x404480017fff7fffUL, 1,      /* [ap-1] = [ap-1]*1 */
+        0x4824800180007fffUL, 1       /* [ap-1] = [ap]+1, ap++ */
+    };
+    static const size_t caps[SEGMENTS] = {11,STACK,8,16*MOST,2,1};
+    static Side side[2];
+    static Input t;
+    CvmHint hint[2];
+    Felt code[11];
+    CvmProgram *p;
+    CvmHints *h;
+    size_t i;
+
+    memset(code,0,sizeof code);
+    for (i = 0; i < 11; ++i) code[i].limb[0] = words[i];
+    p = cvm_program(code,11);
+    assert(p);
+    for (i = 0; i < 2; ++i) {
+        side[i].vm = cvm_new(p,caps,SEGMENTS,0);
+        assert(side[i].vm && !cvm_bind(side[i].vm,DIGEST,CVM_RANGE128));
+    }
+    t.start.ap = t.start.fp = t.used = 3;
+    t.stack[0] = pointer(DIGEST,0);
+    t.stack[1].kind = t.stack[2].kind = CVM_FELT;
+    t.stack[1].as.f.limb[0] = 23;
+    memset(hint,0,sizeof hint);
+    hint[0].kind = CVM_DIVMOD;
+    hint[0].args[0].kind = CVM_DEREF;
+    hint[0].args[0].a.offset = -2;
+    hint[0].args[1].imm.limb[0] = 2;
+    hint[0].out[1].offset = 1;
+    h = cvm_hints(p,hint,1);
+    assert(h && h->ops[0] == OP_WITNESS+4);
+    every_way(side,&t,h,11);
+    assert(!side->status && side->done == 7 && side->vm->r.ap == 8);
+    t.written = 1;
+    every_way(side,&t,h,11);
+    assert(side->status && side->done == 1);
+    t.written = 0;
+    t.stack[1].as.f.limb[2] = 1;
+    every_way(side,&t,h,11);
+    assert(side->status && side->done == 2);
+    t.stack[1].as.f.limb[2] = 0;
+    t.used = 6;
+    t.stack[5].kind = CVM_FELT;
+    every_way(side,&t,h,11);
+    assert(side->status && !side->done && side->vm->segments[1].data[3].as.f.limb[0] == 11);
+    t.used = 3;
+    cvm_hints_free(h);
+
+    /* The syscall sees the completed prefix and cuts the prepared span. */
+    hint[1].pc = 5;
+    hint[1].kind = CVM_SYSCALL;
+    hint[1].args[0].kind = CVM_ADD_IMM;
+    hint[1].args[0].imm.limb[0] = 7;
+    hint[1].args[0].a.offset = -3;
+    hint[1].args[0].a.fp = 1;
+    h = cvm_hints(p,hint,2);
+    assert(h && h->ops[0] == OP_WITNESS+1 && h->ops[5] == OP_HINT);
+    every_way(side,&t,h,11);
+    assert(!side->status && side->done == 7 && side->calls == 1 && side->seen[0].done == 4);
+    assert(side->seen[0].at.seg == DIGEST && side->seen[0].at.off == 7);
+    cvm_hints_free(h);
+
+    /* Enter the same body with the quotient and remainder already present. */
+    h = cvm_hints(p,NULL,0);
+    assert(h && h->ops[0] == OP_CALC+4);
+    t.used = 5;
+    t.stack[3].kind = t.stack[4].kind = CVM_FELT;
+    t.stack[3].as.f.limb[0] = 11;
+    t.stack[4].as.f.limb[0] = 1;
+    every_way(side,&t,h,11);
+    assert(!side->status && side->done == 7);
+    ++t.stack[3].as.f.limb[0];
+    every_way(side,&t,h,11);
+    assert(side->status && side->done == 3);
+    for (i = 0; i < 2; ++i) cvm_free(side[i].vm);
+    cvm_hints_free(h);
+    cvm_program_free(p);
+}
+
+/* Test both orders of a comparison on a sum, including reduction
+ * at the prime, a missing input and a pointer taking the slow path. */
+static void prepared_comparison(void)
+{
+    static const size_t caps[SEGMENTS] = {4,STACK,8,16*MOST,1,1};
+    static Side side[2];
+    static Input t;
+    Felt code[4] = {{{0x0a0680017fff8000UL,0,0,0}},{{4,0,0,0}},
+                    {{0x040780017fff7fffUL,0,0,0}},{{1,0,0,0}}};
+    Felt one = {{1,0,0,0}};
+    CvmProgram *p;
+    CvmHints *h;
+    CvmHint hint;
+    unsigned i;
+
+    p = cvm_program(code,4);
+    assert(p);
+    for (i = 0; i < 2; ++i) {
+        side[i].vm = cvm_new(p,caps,SEGMENTS,0);
+        assert(side[i].vm);
+    }
+    t.start.ap = t.start.fp = t.used = 2;
+    t.stack[0].kind = t.stack[1].kind = CVM_FELT;
+    t.stack[0].as.f = one;
+    felt_neg(&t.stack[1].as.f,&one);
+    memset(&hint,0,sizeof hint);
+    hint.kind = CVM_LT;
+    hint.args[0].kind = CVM_ADD_REF;
+    hint.args[0].a.offset = -1;
+    hint.args[0].b.fp = 1;
+    hint.args[0].b.offset = -2;
+    hint.args[1].imm = one;
+    h = cvm_hints(p,&hint,1);
+    assert(h && h->ops[0] == OP_FUSED && !h->direct[0]);
+    every_way(side,&t,h,4);
+    assert(!side->status && side->done == 1);
+    t.stack[0].kind = CVM_EMPTY;
+    every_way(side,&t,h,4);
+    assert(side->status == CVM_MISSING && !side->done);
+    cvm_hints_free(h);
+
+    memset(&hint,0,sizeof hint);
+    hint.kind = CVM_LE;
+    hint.args[1].kind = CVM_ADD_IMM;
+    hint.args[1].a.offset = -1;
+    hint.args[1].imm = one;
+    h = cvm_hints(p,&hint,1);
+    assert(h && h->ops[0] == OP_FUSED && !h->direct[0]);
+    every_way(side,&t,h,4);
+    assert(!side->status && side->done == 1);
+    t.stack[1] = pointer(STATE,3);
+    every_way(side,&t,h,4);
+    assert(!side->status && side->done == 2);
+    for (i = 0; i < 2; ++i) cvm_free(side[i].vm);
+    cvm_hints_free(h);
+    cvm_program_free(p);
+}
+
 int main(void)
 {
     unsigned k;
+    prepared_arithmetic();
+    prepared_comparison();
     prepared_depth();
     prepared_period();
     prepared_moves();

@@ -54,8 +54,11 @@ static void prepare_frame(void)
     row.kind = CVM_DIVMOD;
     table = cvm_hints(&program, &row, 1);
     __CPROVER_assume(table != NULL);
-    for (i = 1; i < 13; ++i) ordinary &= table->ops[i] != OP_HINT;
-    CHECK(table->ops[0] == OP_HINT && ordinary, "only PC 0 is a hint barrier");
+    /* The eight eligible instructions start at 0,1,3,4,5,6,7,8.
+     * The missing addend at 3 still requires the inverse helper. */
+    for (i = 1; i < 13; ++i) ordinary &= table->ops[i] < OP_HINT;
+    CHECK(table->ops[0] == OP_WITNESS+5 && ordinary,
+          "only PC 0 is a hint barrier and its prepared span ends at PC 10");
     v.program = &program;
     v.count = 4;
     v.strict_v4 = 1;

@@ -62,13 +62,16 @@ struct CvmProgram {
 enum {
     OP_LEAF = CVM_EQUATION+1, OP_PROLOGUE,
     OP_AP, OP_FP, OP_CONSTANT, OP_BUMP, OP_TEST, OP_SOLVE, OP_ARITH, OP_REPEAT,
-    OP_RUN, OP_MOVE = 211, OP_PERIOD = 253, OP_HINT, OP_FUSED           /* a hint runs first, FUSED is one comparison and its jump */
+    OP_RUN, OP_MOVE = 211, OP_PERIOD = 235, OP_CALC,
+    /* All tags from OP_HINT upwards run the hint first. */
+    OP_HINT = 245, OP_WITNESS, OP_FUSED = 255
 };
 
-enum { CVM_RUN_MAX = 2 + (OP_MOVE-OP_RUN)/8 };
-/* All refinements including the longest move fit below the hint tags. */
+enum { CVM_RUN_MAX = 2 + (OP_MOVE-OP_RUN)/8,
+       CVM_CALC_MAX = 2 + OP_HINT-OP_CALC };
+/* All unhinted spans fit below OP_HINT. Witness spans fit below OP_FUSED. */
 typedef char CvmTagLayout[(OP_RUN < OP_MOVE && OP_MOVE+CVM_RUN_MAX-3 < OP_PERIOD &&
-                           OP_FUSED <= 255) ? 1 : -1];
+                           OP_WITNESS+CVM_CALC_MAX-3 < OP_FUSED && OP_FUSED <= 255) ? 1 : -1];
 
 /* Per-hint tags. Zero selects the generic path. Other rows use their
  * simple CvmHintKind, LE for LE_ADDR, or an exact immediate case here. */
@@ -223,6 +226,8 @@ CvmHints *cvm_plan_hints(const CvmProgram *p, const CvmHint *rows, size_t n);
 CvmError cvm_legacy_hint(Cvm *v, const CvmHint *h, CvmHost *host);
 /* cvm_hint for a row that cvm_hints has checked. */
 CvmError cvm_hint_run(Cvm *v, const CvmHint *h, CvmHost *host);
+/* Class loop only. The host, PC and mutability are established. */
+CvmError cvm_class_hint(Cvm *v, const CvmHint *h, CvmHost *host);
 const char *cvm_hint_name(CvmHintKind kind);
 /* NULL if code of this many words can have the hints, else what is wrong with
  * the first bad one. */

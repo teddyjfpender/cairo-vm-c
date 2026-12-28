@@ -42,7 +42,7 @@ def get(seg, off):
     return int(cell.v.f) if cell.kind else None
 
 
-def hint(name, *args, ok=True):
+def hint(name, *args, ok=True, fast=False):
     _, sources, dests, _ = casm.HINTS[name][0]
     names = sources + dests
     assert len(names) == len(args)
@@ -51,7 +51,19 @@ def hint(name, *args, ok=True):
     except casm.HintError:
         assert not ok, (name, args)     # refused before it runs
         return
-    rc = casm.hint(v, h, host)
+    if fast:
+        # The sole instruction jumps to its own PC with [fp-1] as dummy.
+        table = casm.hints(p, h, 1)
+        assert table
+        try:
+            vm.start(v, vm.Regs(vm.Addr(), 0, 1))
+            done = vm.Word()
+            rc = casm.run(v, table, host, 1, None, None, done, True)
+            assert done.value == int(ok)
+        finally:
+            casm.release(table)
+    else:
+        rc = casm.hint(v, h, host)
     assert (rc == 0) == ok, (name, args, vm.error(rc).decode())
 
 
@@ -126,6 +138,30 @@ def dictionaries():
         assert get(4, 6*CAP+4) == 5
 
 
+def prepared():
+    fresh()
+    hint("AllocFelt252Dict", ptr(0))
+    put(1, 8, 47)
+    put(4, 0, 47)
+    put(4, 3, 47)
+    hint("Felt252DictEntryInit", ptr(1), ptr(8), fast=True)
+    assert get(4, 1) == 0
+    hint("Felt252DictEntryUpdate", ptr(1, 3), ptr(2), fast=True)
+    hint("Felt252DictEntryInit", ptr(1, 3), ptr(8), fast=True)
+    assert get(4, 4) == (5, 0)
+    hint("Felt252DictEntryInit", ptr(1), ptr(8), ok=False, fast=True)
+    hint("Felt252DictEntryInit", ptr(5, 1), ptr(8), ok=False, fast=True)
+    hint("Felt252DictEntryUpdate", ptr(1, 6), ptr(11), ok=False, fast=True)
+    hint("InitSquashData", ptr(1), imm(6), imm(2), ref(9), ref(10))
+    hint("ShouldContinueSquashLoop", ref(11), fast=True)
+    assert get(1, 11) == 1
+    hint("GetCurrentAccessDelta", ref(0), ok=False, fast=True)
+    hint("GetCurrentAccessDelta", ref(12), fast=True)
+    hint("ShouldContinueSquashLoop", ref(13), fast=True)
+    assert get(1, 12) == 0 and get(1, 13) == 0
+    hint("GetCurrentAccessDelta", ref(14), ok=False, fast=True)
+
+
 def squash():
     rng = Random(218)
     for keys in ([0], [1 << 128], [1, 2, 1, 4, 1, 2], [P-1, 0, 0, (1 << 128)-1],
@@ -178,12 +214,13 @@ def squash():
 
 
 if __name__ == "__main__":
-    p = vm.program((vm.Felt * 1)(), 1)
-    v = vm.new(p, (vm.Word * 8)(1, 4096, 10, 12, 6*CAP+8, 16, 3*CAP, CAP), 8, 0)
+    p = vm.program((vm.Felt * 2)(vm.Felt.parse(str(0x010780017fff7fff)), vm.Felt()), 2)
+    v = vm.new(p, (vm.Word * 8)(2, 4096, 10, 12, 6*CAP+8, 16, 3*CAP, CAP), 8, 0)
     host = casm.Host(4)
     assert p and v and not bind(v, 3, 9)  # Segment arena and info.
     try:
         dictionaries()
+        prepared()
         squash()
     finally:
         vm.free(v)
