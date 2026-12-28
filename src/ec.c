@@ -25,8 +25,9 @@
 /* Tables hold residues in the form of the build that made them. A process
  * may load two builds of this file. Each ignores tables of the other form. */
 #define FORM (fe_one.limb[0])
-/* Distinguish the 8-bit layout from older tables in the same process. */
-#define CURVE_FORM (FORM ^ 0x0800UL)
+/* Distinguish tables with a per-window x filter from older layouts. */
+#define CURVE_FORM (FORM ^ 0x0801UL)
+#define FILTER_BITS 2048
 
 struct CvmCurveTable {
     Word form;
@@ -35,6 +36,7 @@ struct CvmCurveTable {
     Fe inverse[DIGITS][256];            /* g^(-d 256^i), g = 3^ODD */
     Fe root[256];                       /* g^(d 2^184), all 256th roots of 1 */
     unsigned char filled[SLOTS], log[SLOTS];
+    Word possible[WINDOWS][FILTER_BITS/64];
 };
 
 typedef struct {
@@ -217,6 +219,7 @@ static int windows(CvmCurveTable *t, const Affine *power,
     const Affine *q;
     Fe h;
     int i, j, k, b;
+    Word low, slot;
 
     for (i = 0; i < 256; ++i) {
         comparisons(t->full[i], i, 255);
@@ -238,6 +241,16 @@ static int windows(CvmCurveTable *t, const Affine *power,
             b *= 2;
         }
         if (!normalize(t->multiple[i/WIDTH], row, prefix, b-1)) return 0;
+        /* All x residues are below 2p and the bottom word of p is
+         * one. A congruent x can differ by -1, 0 or 1 at the bottom.
+         * Only a missing bit can rule out the entire row. */
+        for (j = 0; j < b-1; ++j) {
+            low = t->multiple[i/WIDTH][j].x.limb[0];
+            for (k = 0; k < 3; ++k) {
+                slot = (low-1+k) & (FILTER_BITS-1);
+                t->possible[i/WIDTH][slot/64] |= 1UL << (slot%64);
+            }
+        }
     }
     return 1;
 }
@@ -256,8 +269,12 @@ CvmCurveTable *cvm_curve_table_new(void)
     } *work;
     CvmCurveTable *t;
     Affine g;
+    Felt generator[2];
     int ok;
 
+    generator[0] = gx;
+    generator[1] = gy;
+    if (!cvm_on_curve(generator)) return NULL;
     t = calloc(1, sizeof *t);
     work = malloc(sizeof *work);
     ok = 0;
@@ -436,6 +453,7 @@ static int window_walk(Jacobian *p, const CvmCurveTable *t, const Felt *m,
     const unsigned char *check;
     const Affine *row;
     Fe iz, zz, x;
+    Word slot;
     int j, i, d, width;
 
     for (j = 0, i = 0; i < steps; ++j, i += WIDTH) {
@@ -464,6 +482,8 @@ static int window_walk(Jacobian *p, const CvmCurveTable *t, const Felt *m,
                 fe_mul(&x, &saved[j].x, &zz);  /* <1.1 */
             } else x = saved[j].x;             /* Z starts at one */
         }
+        slot = x.limb[0] & (FILTER_BITS-1);
+        if (!(t->possible[j][slot/64] & (1UL << (slot%64)))) continue;
         row = t->multiple[j];
         check = saved[j].check;
         while (*check)
@@ -788,14 +808,20 @@ static int fast_op(Felt out[2], const Felt in[5], const CvmCurveTable *t, CvmBas
         if (!felt_valid(in+i)) return 0;
     fe_in(&a.x, in);
     fe_in(&a.y, in+1);
-    fe_in(&q.x, in+2);
-    fe_in(&q.y, in+3);
     fe_in(&iz, &beta);
-    if (!on_curve(&a, &iz) || !on_curve(&q, &iz)) return 0;
+    if (!on_curve(&a, &iz)) return 0;
     steps = bits(in+4);
+    /* The generator was checked at construction. Require an exact
+     * match of both coordinates before relying on that check. */
     if (t && (!same(in+2, &gx) || !same(in+3, &gy))) t = NULL;
-    /* Keep table admission and hit counts even when m is 0 or 1. */
-    row = !t && b ? recall(b, in+2, &q) : NULL;
+    row = NULL;
+    if (!t) {
+        fe_in(&q.x, in+2);
+        fe_in(&q.y, in+3);
+        if (!on_curve(&q, &iz)) return 0;
+        /* Keep table admission and hits even when m is 0 or 1. */
+        if (b) row = recall(b, in+2, &q);
+    }
     if (!steps) {
         memmove(out, in, 2*sizeof *out);
         return 1;
