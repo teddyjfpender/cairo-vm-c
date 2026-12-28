@@ -33,6 +33,7 @@ order. Each fault must produce its own counterexample.
 
 These checks start from constructed tables. They do not establish that every
 possible history of inserts, expansions and rollbacks constructs such a table.
+[Growth during a publication](#publication-while-the-table-grows) is checked on one table below.
 They assume a stable parent and an immutable fallback snapshot. The collision
 checks cover the stated layouts and bounds, without establishing correctness
 for all table sizes or arbitrary probe lengths.
@@ -138,3 +139,57 @@ two separate transaction numbers. For arbitrary old marks and any nonzero
 transaction number, it checks both update orders, the previous values,
 the exact number of undo records and restoration after rollback. Cover
 goals exercise new, repeated and mixed marks.
+
+## Publication while the table grows
+
+`grown` in [publish.c](publish.c) publishes an overlay of two leaves into a parent whose
+four buckets are full with three. One leaf is there already, the other makes the
+table grow to eight buckets after its place was looked up. The four slots are fixed and
+differ only in the highest limb. They all start at the last bucket before the growth.
+After it a leaf moves away, so the place found before is wrong. All values before the
+block, now and in the overlay range over every valid felt.
+
+It checks each leaf by its key, the dependency bits, the values before the block, one
+undo per net change, and that a rollback returns all four limbs and keeps the reads.
+Two more runs refuse the memory for the buckets and for the cells. The old table must
+then be whole, with exactly the unused memory given back. state.c is included as it
+is. Only the allocator and `felt_valid` are replaced. The allocator also spoils
+the cells that it takes back, and `felt_valid` asserts that no invalid felt arrives.
+
+`witness` asks for the reads of the OS for a contract with one touched slot. The host
+fails at the first read, at the second or not at all, after it wrote something into the
+answer. No part of the stream may come out, no cell may stay for the failed read, and
+the next attempt asks only for what is missing.
+
+Two planted mistakes must fail: the place from before the growth, and a failed
+read taken for an answer. The first violates four assertions. While `felt_valid` still
+branched, CBMC 6.11.0 reported a fifth, the values by key. That cannot happen: the
+write that follows finds or makes the leaf again with the same value. 33,833 compiled
+runs of the harness with random values never did it. With the constant answer CBMC agrees.
+
+These are single layouts. Other sizes, orders and longer histories are left to the
+random runs of [test_publish.c](../test_publish.c).
+
+## Replacing a fee policy
+
+`replaced` in [policy.c](policy.c) hashes two V3 transactions with one cache, then the
+second again. Tips, amounts and prices are free, and each of the two gives L1 gas only
+or all three resources: four runs, with policies of three or four words. The policy hash
+in the second transaction hash must be that of a run without a cache, and the same policy
+must not be hashed again. Poseidon is replaced by an ideal hash without collisions, so
+this says nothing about Poseidon. Comparing only the beginning of a policy must fail.
+The other keys of the cache are left to [test_admission.c](../test_admission.c).
+
+## Memory
+
+check.py measures the peak memory of every CBMC process and fails above 4 GB, the limit
+of [docs/maintaining.md](../../docs/maintaining.md). Its last line names the largest. On
+Linux x86-64 with CBMC 6.11.0:
+
+| Check | Peak |
+| --- | ---: |
+| All checks above these two sections | at most 110 MB |
+| Publication while the table grows | 1,530 MB |
+| The same with the first planted mistake | 1,520 MB |
+| Reads for the OS | 40 MB |
+| Two fee policies | at most 460 MB |
