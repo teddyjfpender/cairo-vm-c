@@ -82,6 +82,7 @@ void cvm_cache_free(CvmCache *cache)
     free(cache);
 }
 
+CVM_COLD
 void cvm_cache_clear(CvmCache *cache)
 {
     /* Logically invalidate all tables in constant time. Zero marks

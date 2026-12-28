@@ -7,6 +7,7 @@
 
 CvmWord cvm_abi_version(void) { return CVM_ABI_VERSION; }
 
+CVM_COLD
 void cvm_engine_destroy(CvmEngine *e)
 {
     if (!e) return;
@@ -219,7 +220,7 @@ void cvm_worker_destroy(CvmWorker *w)
 
 /* Builtin segments come first, whatever class runs, so any of them fits. Behind
  * the program is one cell and room for what a class writes there, see grow in call.c. */
-CVM_COLD
+CVM_LOOP
 static size_t reserve_caps(CvmWorker *w, size_t count)
 {
     size_t i, wide, total;

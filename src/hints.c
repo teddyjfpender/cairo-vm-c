@@ -242,6 +242,7 @@ static int word_adjustment(const Felt *x)
            x->limb[0] >= 2;
 }
 
+CVM_COLD
 CvmHints *cvm_hints(const CvmProgram *p, const CvmHint *rows, size_t n)
 {
     size_t i;

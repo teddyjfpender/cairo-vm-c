@@ -82,7 +82,6 @@ const char *cvm_rules_fault(const CvmRules *r, size_t *sys)
  * array. An invalid scalar still gets the usual first fault, even when
  * no price array may be read. The layout assertion above covers the
  * scalar tail and a miss always goes through the complete validator. */
-CVM_COLD
 const char *cvm_worker_rules_fault(CvmWorker *w, const CvmRules *r, size_t *sys)
 {
     const size_t at = offsetof(CvmRules,syscall_prepaid);
@@ -110,7 +109,6 @@ const char *cvm_code_fault(const CvmCode *code, const CvmEngine *e)
     return code->shown & ~(CVM_SHOW_VERSION_1 | CVM_SHOW_TWO_BOUNDS) ? "code.shown" : NULL;
 }
 
-CVM_COLD
 const char *cvm_request_fault(const CvmRequest *r, const CvmEngine *e)
 {
     const char *why;

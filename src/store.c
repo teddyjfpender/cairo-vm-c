@@ -121,6 +121,7 @@ void cvm_free(Cvm *v)
  * and segment zero only the suffix after the program. Stagger large,
  * power-of-two segments so their leading words do not all conflict in the
  * same cache sets. Returns 0 if the sum is not addressable. */
+CVM_LOOP
 static int reservation(const CvmProgram *p, const size_t *caps, size_t n, size_t *total)
 {
     size_t i, cap, limit;
@@ -138,6 +139,7 @@ static int reservation(const CvmProgram *p, const size_t *caps, size_t n, size_t
     return 1;
 }
 
+CVM_LOOP
 static void slice(Cvm *v, const size_t *caps)
 {
     size_t i, cap, at;
