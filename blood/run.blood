@@ -1,11 +1,12 @@
 namespace cairo
 
 @derive(Copy, Eq)
-priv enum Path { General, Push, Batch, Call, Return, Jump, Branch }
+priv enum Path { Invalid, General, Push, Batch, Call, Return, Jump, Branch }
 
 @derive(Copy)
 priv struct Plan {
-    decoded: Result<Insn, Fault>
+    decoded: Insn
+    fault: Fault = .Instruction
     path: Path = .General
     argument: u64 = 0
 }
@@ -15,13 +16,16 @@ priv struct Plan {
 priv fn prepare(code: [Felt]) -> Vec<Plan> {
     let plans = Vec.with_capacity<Plan>(code.len())
     for word in code {
-        let decoded: Result<Insn, Fault> = try decode(word)
-        plans.push(Plan { decoded })
+        match try decode(word) {
+            .Ok(d) => plans.push(Plan { decoded: d }),
+            .Err(e) => plans.push(Plan { decoded: Insn {}, path: .Invalid, fault: e }),
+        }
     }
     let i = code.len()
     while i > 0 {
         i -= 1
-        let .Ok(d) = plans[i].decoded else { continue }
+        if plans[i].path == .Invalid { continue }
+        let d = plans[i].decoded
         let imm = d.src == 1
         if imm && i + 1 == code.len() { continue }
         if d.opcode == 2 {
@@ -64,13 +68,13 @@ priv fn push_group(mut vm: Machine, remaining: u64, stop_pc: u64, traced: bool) 
     let end = ap + std.num.min(remaining, vm.capacity - ap)
     while ap < end && pc < vm.plans.len() && pc != stop_pc {
         if vm.plans[pc].path != .Push { break }
-        let .Ok(d) = vm.plans[pc].decoded else { break }
-        let i = (if d.op0_fp { r.fp } else { ap }) + d.op0 - 32768
+        let d = vm.plans[pc].decoded
+        let i = (if d.op0_fp { r.fp } else { ap }) + d.op0.to_u64() - 32768
         if i >= ap { break }
         let x = vm.cells[i]
         if empty(x) { break }
         let y = if d.src == 1 { vm.code[pc + 1] } else {
-            let j = (if d.src == 2 { r.fp } else { ap }) + d.op1 - 32768
+            let j = (if d.src == 2 { r.fp } else { ap }) + d.op1.to_u64() - 32768
             if j >= ap { break }
             vm.cells[j]
         }
@@ -90,7 +94,7 @@ priv fn push_group(mut vm: Machine, remaining: u64, stop_pc: u64, traced: bool) 
 priv fn quick(mut vm: Machine, plan: Plan, d: Insn, remaining: u64, stop_pc: u64) -> u64 {
     let r = vm.regs
     match plan.path {
-        .General | .Push => 0,
+        .Invalid | .General | .Push => 0,
         .Batch => {
             let width: u64 = if d.src == 1 { 2 } else { 1 }
             let n = std.num.min(plan.argument, remaining)
@@ -124,7 +128,7 @@ priv fn quick(mut vm: Machine, plan: Plan, d: Insn, remaining: u64, stop_pc: u64
             if r.fp == 0 || r.fp > vm.cells.len() || empty(vm.cells[r.fp - 1]) { return 0 }
             let target = plan.argument
             if plan.path == .Branch {
-                let .Ok(i) = try offset(if d.dst_fp { r.fp } else { r.ap }, d.dst) else { return 0 }
+                let .Ok(i) = try offset(if d.dst_fp { r.fp } else { r.ap }, d.dst.to_u64()) else { return 0 }
                 if i >= vm.cells.len() || empty(vm.cells[i]) { return 0 }
                 if iszero(vm.cells[i]) { target = r.pc.off + 2 }
             }
@@ -207,10 +211,8 @@ priv fn drive(mut vm: Machine, budget: u64, fast: bool, stop: Option<Addr>) -> O
         if stop is .Some(end) && pc == end { break }
         if fast && pc.seg == 0 && pc.off < vm.plans.len() {
             let plan = vm.plans[pc.off]
-            let d = match plan.decoded {
-                .Err(e) => return Outcome { done, fault: .Some(e) },
-                .Ok(v) => v,
-            }
+            if plan.path == .Invalid { return Outcome { done, fault: .Some(plan.fault) } }
+            let d = plan.decoded
             let group = plan.path == .Push
             let n = if group { push_group(mut vm, limit - done, stop_pc, traced) }
                     else { quick(mut vm, plan, d, limit - done, stop_pc) }

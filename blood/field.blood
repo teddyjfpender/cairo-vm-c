@@ -102,6 +102,7 @@ priv fn fold_low(z: std.u64.Wide, x: std.u64.Wide, carry: u64) -> std.u64.Wide {
     std.u64.Wide { lo, hi }
 }
 
+@inline(always)
 @overflow(wrap)
 pub fn mulf(x: Felt, y: Felt) -> Felt {
     if (x.b | x.c | x.d | y.b | y.c | y.d) == 0 {

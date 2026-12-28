@@ -192,8 +192,8 @@ priv fn check_slot(vm: Machine, p: Addr) fails { Fault } {
 // equation. All fallible work, including alias checks, precedes commit.
 priv fn execute(mut vm: Machine, d: Insn) fails { Fault } {
     let r = vm.regs
-    let dest = stack(offset(if d.dst_fp { r.fp } else { r.ap }, d.dst)?)
-    let a = stack(offset(if d.op0_fp { r.fp } else { r.ap }, d.op0)?)
+    let dest = stack(offset(if d.dst_fp { r.fp } else { r.ap }, d.dst.to_u64())?)
+    let a = stack(offset(if d.op0_fp { r.fp } else { r.ap }, d.op0.to_u64())?)
     let x = read(vm, a)
     let base = match d.src {
         0 => {
@@ -205,7 +205,7 @@ priv fn execute(mut vm: Machine, d: Insn) fails { Fault } {
         2 => stack(r.fp),
         _ => stack(r.ap),
     }
-    let b = Addr { seg: base.seg, off: offset(base.off, d.op1)? }
+    let b = Addr { seg: base.seg, off: offset(base.off, d.op1.to_u64())? }
     let y = read(vm, b)
     let dst = read(vm, dest)
     let need_x = empty(x)
