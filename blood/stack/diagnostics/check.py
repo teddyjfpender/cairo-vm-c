@@ -145,9 +145,10 @@ def run(tmp, name, command, n):
     return receipts, calls
 
 
-def check(tmp, rust, n):
+def check(tmp, rust, n, wide=False):
     corpus = tmp / "block.words"
-    corpus.write_bytes(subprocess.check_output([tmp / "build/sign-block", str(n)]))
+    mode = ["wide"] if wide else []
+    corpus.write_bytes(subprocess.check_output([tmp / "build/sign-block", str(n), *mode]))
     receipts, calls = run(tmp, "rust", [rust, "account.json", "token.json", corpus, "0"], n)
     peers = {"c": [*PY, "blood/stack/c/run.py", "--corpus", corpus]}
     for mode in ("fast", "ref"):
@@ -164,20 +165,24 @@ def check(tmp, rust, n):
     totals = (len(flat), *map(sum, zip(*flat, strict=True)))
     if totals != EXPECTED[n]:
         raise ValueError(f"unexpected total work: {totals} != {EXPECTED[n]}")
-    print(f"{n} transactions matched for Rust, C and both Blood modes",
+    label = "wide" if wide else "single recipient"
+    print(f"{n} transactions ({label}) matched for Rust, C and both Blood modes",
           dict(zip(COLS, totals, strict=True)))
 
 
 def main():
     with tempfile.TemporaryDirectory() as directory:
         tmp = Path(directory).resolve()
+        # CVM follows make -C blockifier's convention for relative paths.
+        vm = (ROOT / "blockifier" / os.environ.get("CVM", "..")).resolve()
         for name in ("blockifier", "src", "include", "examples", "blood"):
-            shutil.copytree(ROOT / name, tmp / name,
+            base = ROOT if name in ("blood", "blockifier") else vm
+            shutil.copytree(base / name, tmp / name,
                             ignore=shutil.ignore_patterns("build", "target", "results", "__pycache__"))
-        shutil.copy(ROOT / "Makefile", tmp)
+        shutil.copy(vm / "Makefile", tmp)
         # The VM install target reads its pkg-config version from this file.
         (tmp / "bindings/rust").mkdir(parents=True)
-        shutil.copy(ROOT / "bindings/rust/Cargo.toml", tmp / "bindings/rust")
+        shutil.copy(vm / "bindings/rust/Cargo.toml", tmp / "bindings/rust")
         # prepare.py verifies both SHA-256 digests on the decompressed CASM.
         subprocess.run([*PY, "blood/stack/prepare.py", "image.words"], cwd=tmp, check=True)
         for name in ("account", "token"):
@@ -192,6 +197,7 @@ def main():
         rust = build_rust(tmp, env)
         for n in EXPECTED:
             check(tmp, rust, n)
+        check(tmp, rust, 128, wide=True)
 
 
 if __name__ == "__main__":
