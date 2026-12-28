@@ -598,7 +598,26 @@ int main(int argc, char **argv) {
         ++n;
         json_object_put(j);
     }
-    SnosParent *parent = snos_parent_create(&s,accounts,n);
+    SnosParent *parent;
+    if (witness && getenv("SNOS_CHECK_PATHS")) {
+        /* Simulate one additional authenticated opening. Require the
+         * full window and OS walk to agree after releasing all original
+         * account handles and the initial partial index. */
+        CHECK(n == 299);
+        SnosParent *partial = snos_parent_create(&s,accounts,n-1);
+        const Felt *last = &snos_leaf(accounts[n-1])->address;
+        CHECK(partial && !snos_parent_get(partial,last));
+        double begin = ms();
+        parent = snos_parent_extend(partial,accounts+n-1,1);
+        double end = ms();
+        CHECK(parent && snos_parent_get(parent,last) && !snos_parent_get(partial,last));
+        snos_parent_free(partial);
+        for (size_t i = 0; i < n; ++i) {
+            snos_account_free(accounts[i]);
+            accounts[i] = NULL;
+        }
+        printf("extend_ms=%.3f existing=%zu added=1\n",end-begin,n-1);
+    } else parent = snos_parent_create(&s,accounts,n);
     BfSession *session = bf_session_create(engine);
     SnosState state;
     CHECK(parent && session && snos_registry_state(registry,session,1,&state) == CVM_OPERAND);

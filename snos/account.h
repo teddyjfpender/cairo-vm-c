@@ -27,6 +27,15 @@ int snos_storage(const SnosAccount *account, const Felt *key, Felt *value);
  * snos_parent_get are borrowed until the parent is freed. */
 typedef struct SnosParent SnosParent;
 SnosParent *snos_parent_create(const SnosInput *s, SnosAccount *const *accounts, size_t n);
+/* Extend the read set at the current parent, including after advance.
+ * Supply 1..65536 new authenticated openings in increasing address order.
+ * Existing addresses require a strict superset of the original keys and
+ * their unchanged values. All proofs must bind to this exact parent.
+ * No keys may be dropped. The union is limited to 65536 accounts.
+ * On success the new parent retains its own references. The old parent
+ * and all caller-owned accounts can be released independently. On
+ * failure returns NULL and leaves every input unchanged. */
+SnosParent *snos_parent_extend(const SnosParent *p, SnosAccount *const *more, size_t count);
 const SnosAccount *snos_parent_get(const SnosParent *p, const Felt *address);
 
 /* Patricia inner-node facts for OS hints. The binary children are in
@@ -125,9 +134,10 @@ SnosAccount *snos_account_absent(const struct json_object *proof,
                                  const Felt *old_root, const Felt *parent_hash,
                                  const Felt *address, const Felt *keys, size_t count,
                                  const CvmPedersenTable *table);
-/* Same checks with one optional immutable opening from this parent.
- * Reuse the digest only for an exactly matching, previously verified
- * node. Proof parsing, path traversal, key and leaf checks still run.
+/* Same checks with one optional immutable opening, including one from
+ * a different block. Reuse only previously verified node digests with
+ * an exact match on the complete body. The new header binding, roots,
+ * proof parsing, path traversal, key and leaf checks still run.
  * The returned object never borrows any part of the previous account. */
 SnosAccount *snos_account_open_reusing(const SnosAccount *previous,
                                const struct json_object *proof,

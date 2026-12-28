@@ -35,6 +35,13 @@ typedef struct PathSet {
     ContractIndex *contracts;
 } PathSet;
 static int compare_node(const void *a, const void *b);
+static const Node *find_node(const PathSet *set, Felt hash);
+
+static int same_node(const Node *a, const Node *b)
+{
+    return a->length == b->length && !memcmp(&a->first,&b->first,sizeof(Felt)) &&
+           !memcmp(&a->second,&b->second,sizeof(Felt));
+}
 
 static const Felt zero = {{0}}, one = {{1}};
 
@@ -148,10 +155,9 @@ static int read_node(struct json_object *row, Node *n, const CvmPedersenTable *t
     }
     /* A repeated node hash alone is insufficient. Check the complete
      * decoded body, including branch vs edge, before reusing its digest. */
-    if (kind == PEDERSEN_TREE && previous && previous->n) {
-        const Node *known = bsearch(n,previous->nodes,previous->n,sizeof *n,compare_node);
-        if (known && known->length == n->length && equal(known->first,n->first) &&
-            equal(known->second,n->second)) return 1;
+    if (kind == PEDERSEN_TREE && previous) {
+        const Node *known = find_node(previous,n->hash);
+        if (known) return same_node(known,n);
     }
     Felt computed;
     if (kind == CLASS_TREE) {
@@ -678,12 +684,15 @@ SnosAccount *snos_account_open_parallel(const SnosAccount *previous,
         !field(leaf, "class_hash", &l.class_hash) || !field(leaf, "nonce", &l.nonce) ||
         !field(leaf, "storage_root", &l.storage_root))
         return NULL;
-    if (previous && (!equal(previous->parent,block) || !equal(previous->state,*old_root) ||
-        !equal(previous->contracts_root,accounts) || !equal(previous->class_root,class_root)))
-        previous = NULL;
-    if (previous) state = previous->state;
+    /* A state digest can be reused only under identical roots. Individual
+     * already verified node bodies remain facts even across a reorg. Verify
+     * reachability, leaf membership and requested storage paths anew. */
+    int same_state = previous && equal(previous->state,*old_root) &&
+                     equal(previous->contracts_root,accounts) && equal(previous->class_root,class_root);
+    if (same_state) state = previous->state;
     else if (!state_root(&state,accounts,class_root) || !equal(state,*old_root)) return NULL;
-    int same_leaf = previous && equal(previous->leaf.address,*address) &&
+    int same_account = previous && equal(previous->leaf.address,*address);
+    int same_leaf = same_account && snos_account_exists(previous) &&
                     equal(previous->leaf.storage_root,l.storage_root) &&
                     equal(previous->leaf.class_hash,l.class_hash) &&
                     equal(previous->leaf.nonce,l.nonce);
@@ -711,7 +720,7 @@ SnosAccount *snos_account_open_parallel(const SnosAccount *previous,
     for (size_t i = 0; i < count; ++i) a->slots[i].key = keys[i];
     if (!openings(only(member(proof, "contracts_storage_proofs")),
                   l.storage_root, a->slots, count, table, &a->storage,
-                  same_leaf ? &previous->storage : NULL, PEDERSEN_TREE,workers)) {
+                  same_account ? &previous->storage : NULL, PEDERSEN_TREE,workers)) {
         snos_account_free(a);
         return NULL;
     }
@@ -793,8 +802,7 @@ static ContractIndex *contract_index(SnosAccount *const *accounts, size_t n)
         const Node *next = index->nodes[i];
         if (used && equal(next->hash,index->nodes[used-1]->hash)) {
             const Node *prev = index->nodes[used-1];
-            if (prev->length != next->length || !equal(prev->first,next->first) ||
-                !equal(prev->second,next->second)) {
+            if (!same_node(prev,next)) {
                 free(index);
                 return NULL;
             }
@@ -859,6 +867,119 @@ const SnosAccount *snos_parent_get(const SnosParent *p, const Felt *address)
     if (!p || !address) return NULL;
     size_t i = parent_index(p,address);
     return i < p->n ? p->accounts[i] : NULL;
+}
+
+/* Adding only new addresses preserves every existing node owner. Merge
+ * the already sorted pointer lists, without sorting old proof rows again.
+ * A replacement instead rebuilds the index from the remaining owners. */
+static ContractIndex *add_contracts(const ContractIndex *base, SnosAccount *const *more, size_t n)
+{
+    ContractIndex *extra = contract_index(more,n);
+    if (!extra) return NULL;
+    size_t total = base->n + extra->n;
+    ContractIndex *out = malloc(sizeof *out + total*sizeof *out->nodes);
+    if (out) {
+        size_t i = 0, j = 0, used = 0;
+        while (i < base->n && j < extra->n) {
+            int order = compare_node(base->nodes[i],extra->nodes[j]);
+            if (!order && !same_node(base->nodes[i],extra->nodes[j])) {
+                free(out);
+                free(extra);
+                return NULL;
+            }
+            out->nodes[used++] = order > 0 ? extra->nodes[j] : base->nodes[i];
+            if (order <= 0) ++i;
+            if (order >= 0) ++j;
+        }
+        if (i < base->n) {
+            memcpy(out->nodes+used,base->nodes+i,(base->n-i)*sizeof *out->nodes);
+            used += base->n-i;
+        }
+        if (j < extra->n) {
+            memcpy(out->nodes+used,extra->nodes+j,(extra->n-j)*sizeof *out->nodes);
+            used += extra->n-j;
+        }
+        atomic_init(&out->refs,1);
+        out->n = used;
+    }
+    free(extra);
+    return out;
+}
+
+/* A replacement proof must cover all previously visible keys. Both sets
+ * are strictly ordered. Never fill a missing key from unproved state. */
+static int covers(const SnosAccount *a, const SnosAccount *old)
+{
+    if (a->count <= old->count || !equal(a->leaf_hash,old->leaf_hash) ||
+        !equal(a->leaf.storage_root,old->leaf.storage_root) ||
+        !equal(a->leaf.nonce,old->leaf.nonce) || !equal(a->leaf.class_hash,old->leaf.class_hash))
+        return 0;
+    size_t i = 0;
+    for (size_t j = 0; j < a->count && i < old->count; ++j) {
+        if (!equal(a->slots[j].key,old->slots[i].key)) continue;
+        if (!equal(a->slots[j].value,old->slots[i].value)) return 0;
+        ++i;
+    }
+    return i == old->count;
+}
+
+SnosParent *snos_parent_extend(const SnosParent *p, SnosAccount *const *more, size_t count)
+{
+    if (!p || !more || !count || count > 65536) return NULL;
+    size_t n = p->n;
+    for (size_t j = 0; j < count; ++j) {
+        SnosAccount *a = more[j];
+        if (!a || a->origin || !equal(a->parent,p->parent) || !equal(a->state,p->state) ||
+            !equal(a->contracts_root,p->contracts_root) || !equal(a->class_root,p->class_root) ||
+            (j && compare_key(&more[j-1]->leaf.address,&a->leaf.address) >= 0))
+            return NULL;
+        const SnosAccount *old = snos_parent_get(p,&a->leaf.address);
+        if (old) {
+            if (!covers(a,old)) return NULL;
+        } else if (++n > 65536) return NULL;
+        for (size_t k = 0; k < a->contracts.n; ++k) {
+            const Node *added = a->contracts.nodes+k;
+            const Node *prior = find_node(&p->patch,added->hash);
+            if (prior && !same_node(added,prior)) return NULL;
+        }
+    }
+
+    SnosParent *q = calloc(1,sizeof *q + n*sizeof *q->accounts);
+    if (!q) return NULL;
+    atomic_init(&q->refs,1);
+    q->owned = 1;
+    q->n = n;
+    q->parent = p->parent;
+    q->state = p->state;
+    q->height = p->height;
+    q->contracts_root = p->contracts_root;
+    q->class_root = p->class_root;
+    size_t i = 0, j = 0;
+    for (size_t k = 0; k < n; ++k) {
+        int order = i == p->n ? 1 : j == count ? -1 :
+                    compare_key(&p->accounts[i]->leaf.address,&more[j]->leaf.address);
+        q->accounts[k] = retain(order < 0 ? p->accounts[i] : more[j]);
+        if (order <= 0) ++i;
+        if (order >= 0) ++j;
+    }
+    /* Rebuild the pointer index. Keeping p's index alive alone would
+     * leave it pointing into a discarded account after replacement.
+     * Keep the committed overlay as well. An unchanged account can still
+     * need an ancestor computed while advancing an earlier block. */
+    q->patch.contracts = n == p->n + count ? add_contracts(p->patch.contracts,more,count) :
+                         contract_index(q->accounts,n);
+    if (!q->patch.contracts) goto fail;
+    if (p->patch.n) {
+        size_t bytes = p->patch.n*sizeof(Node);
+        q->patch.nodes = malloc(bytes);
+        if (!q->patch.nodes) goto fail;
+        memcpy(q->patch.nodes,p->patch.nodes,bytes);
+        q->patch.n = p->patch.n;
+    }
+    return q;
+fail:
+    snos_parent_free(q);
+    return NULL;
 }
 
 int snos_parent_roots(const SnosParent *p, Felt *contracts, Felt *classes)
@@ -977,8 +1098,7 @@ static int finish_patch(PathSet *dst, const PathSet *old, Patch *patch, Felt roo
         else next = patch->nodes+i++;
         if (used && equal(next->hash,merged[used-1].hash)) {
             const Node *prev = merged+used-1;
-            if (prev->length != next->length || !equal(prev->first,next->first) ||
-                !equal(prev->second,next->second)) {
+            if (!same_node(prev,next)) {
                 free(merged);
                 return 0;
             }

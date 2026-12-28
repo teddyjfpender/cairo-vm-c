@@ -1,4 +1,42 @@
-# Empty-block state transition
+# Authenticated state transitions
+
+## Extending a partial parent
+
+Use [account.h](account.h) to recover from a missing account, storage
+key or deletion sibling at the same committed parent. The caller decides
+which paths are needed and obtains their proofs. This works for either an
+initial parent or one returned by `snos_parent_advance`.
+
+1. Authenticate the header and use the same parent hash and state root for
+   every new opening. For a known account, include its earlier keys in the
+   request. Every replacement must add at least one key, stay within
+   `SNOS_MAX_OPEN_KEYS` and preserve all previously verified values.
+2. Use `snos_account_open_reusing` with the prior verified account or
+   `snos_account_open_parallel` for a larger proof. Previously verified
+   Pedersen records can be reused even across blocks when their full
+   bodies match. Every requested path must open under the supplied root.
+   Use `snos_account_absent` for a proven missing address.
+3. Call `snos_parent_extend(parent, openings, count)` with the new and
+   expanded openings in strictly increasing address order. On success,
+   the new parent owns its account references. It rebuilds the sorted
+   contracts index and copies the current contract overlay. It shares
+   unchanged accounts and their storage nodes without rehashing them.
+   A failed extension leaves the parent untouched.
+4. Bind the result with [snos_registry_rebase](registry.h) if the class
+   root and trusted class inputs still match. Keep the result alive until
+   the new registry and its chains are released. Retry from the same
+   height. Missing classes and unavailable proofs still require the
+   caller to supply additional authenticated inputs.
+
+`make check-paths` with the [pinned fixtures](README.md#prepare-consecutive-blocks)
+starts with 298 accounts, adds the final opening, frees all original
+handles and checks 100 subsequent transitions and their paths. Its
+`extend_ms` covers index construction from already authenticated inputs.
+It excludes proof parsing, proof verification and the initial index.
+The public synthetic regression replaces an opening, advances the block,
+adds another contract and checks both writes against a direct transition.
+
+## Empty-block state transition
 
 `snos_empty_transition` checks one fresh state change without a PIE or a
 post-state proof. In the supported mainnet profile a block with zero

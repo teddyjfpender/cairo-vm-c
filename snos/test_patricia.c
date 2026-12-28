@@ -340,6 +340,78 @@ static struct json_object *hex_word(Felt value)
     return json_object_new_string(hex);
 }
 
+/* Extend a sparse opening twice, first adding a key, then adding a
+ * neighboring contract to the advanced snapshot. The reference result
+ * applies both writes in a single transition from the original parent. */
+static void check_extend(void)
+{
+    struct json_object *root = json_tokener_parse(alias_fixture);
+    struct json_object *proof = at(root,"/proof"), *alias = at(root,"/alias");
+    const Felt addr = {{1}}, other = {{2}}, keys[] = {{{6}},{{7}}}, zero = {{0}};
+    SnosInput s = {.height=17,.parent_hash={{3}},.block_hash={{4}}};
+    REQUIRE(felt_parse(&s.old_root,json_object_get_string(at(root,"/old"))));
+    REQUIRE(felt_parse(&s.new_root,json_object_get_string(at(root,"/next"))));
+    SnosAccount *a = snos_account_open(proof,&s.old_root,&s.parent_hash,&addr,keys,1,NULL);
+    SnosAccount *b = snos_account_open_reusing(a,proof,&s.old_root,&s.parent_hash,&addr,keys,2,NULL);
+    SnosAccount *c = snos_account_open(alias,&s.old_root,&s.parent_hash,&other,&zero,1,NULL);
+    REQUIRE(a && b && c);
+    SnosParent *p = snos_parent_create(&s,&a,1);
+    SnosChange edits[] = {{.address=addr,.key=keys[1],.after={{13}}},
+                          {.address=other,.before={{179}},.after={{180}}}};
+    Felt expected, value;
+    REQUIRE(p && !snos_parent_root(p,edits,1,NULL,&value));
+    REQUIRE(!snos_parent_extend(NULL,&a,1) && !snos_parent_extend(p,NULL,1));
+    REQUIRE(!snos_parent_extend(p,&a,0) && !snos_parent_extend(p,&a,65537));
+    REQUIRE(!snos_parent_extend(p,(SnosAccount *[]){NULL},1));
+    REQUIRE(!snos_parent_extend(p,&a,1));
+    REQUIRE(!snos_parent_extend(p,(SnosAccount *[]){b,b},2));
+    REQUIRE(!snos_parent_extend(p,(SnosAccount *[]){c,b},2));
+    SnosParent *all = snos_parent_extend(p,(SnosAccount *[]){b,c},2);
+    REQUIRE(all && snos_parent_root(all,edits,2,NULL,&expected));
+    snos_parent_free(all);
+    SnosParent *expanded = snos_parent_extend(p,&b,1);
+    REQUIRE(expanded && !snos_parent_extend(expanded,&a,1));
+    REQUIRE(!snos_parent_get(p,&other) && !snos_storage(snos_parent_get(p,&addr),keys+1,&value));
+    snos_parent_free(p);
+    snos_account_free(a);
+    snos_account_free(b);
+    SnosParent *next = snos_parent_advance(expanded,&s,edits,1,NULL,1);
+    REQUIRE(next && !snos_parent_extend(next,&c,1));
+    snos_parent_free(expanded);
+
+    /* The alias storage and its final edge are unchanged. Replace the
+     * two ancestor records and the header with the new authenticated ones. */
+    Felt contracts, classes;
+    SnosPreimage edge, branch;
+    REQUIRE(snos_parent_roots(next,&contracts,&classes));
+    REQUIRE(snos_parent_preimage(next,&contracts,&edge) && edge.kind == SNOS_PATRICIA_EDGE);
+    REQUIRE(snos_parent_preimage(next,&edge.edge.child,&branch) && branch.kind == SNOS_PATRICIA_BINARY);
+    struct json_object *rows = at(alias,"/contracts_proof/nodes");
+    json_object_object_add(at(rows,"/0"),"node_hash",hex_word(contracts));
+    json_object_object_add(at(rows,"/0/node"),"child",hex_word(edge.edge.child));
+    json_object_object_add(at(rows,"/1"),"node_hash",hex_word(edge.edge.child));
+    json_object_object_add(at(rows,"/1/node"),"left",hex_word(branch.binary.left));
+    json_object_object_add(at(alias,"/global_roots"),"block_hash",hex_word(s.block_hash));
+    json_object_object_add(at(alias,"/global_roots"),"contracts_tree_root",hex_word(contracts));
+    REQUIRE(!snos_account_open_reusing(c,alias,&s.new_root,&s.parent_hash,&other,&zero,1,NULL));
+    REQUIRE(!snos_account_open_reusing(c,alias,&s.old_root,&s.block_hash,&other,&zero,1,NULL));
+    SnosAccount *fresh = snos_account_open_reusing(c,alias,&s.new_root,&s.block_hash,&other,
+                                                   &zero,1,NULL);
+    REQUIRE(fresh);
+    json_object_object_add(at(rows,"/2/node"),"path",hex_word(addr));
+    REQUIRE(!snos_account_open_reusing(c,alias,&s.new_root,&s.block_hash,&other,&zero,1,NULL));
+    json_object_put(root);
+    snos_account_free(c);
+    SnosParent *ready = snos_parent_extend(next,&fresh,1);
+    REQUIRE(ready && !snos_parent_get(next,&other));
+    snos_account_free(fresh);
+    snos_parent_free(next);
+    REQUIRE(snos_storage(snos_parent_get(ready,&addr),keys+1,&value) && value.limb[0]==13);
+    REQUIRE(snos_storage(snos_parent_get(ready,&other),&zero,&value) && value.limb[0]==179);
+    REQUIRE(snos_parent_root(ready,edits+1,1,NULL,&value) && !memcmp(&expected,&value,sizeof value));
+    snos_parent_free(ready);
+}
+
 static Felt test_pair(Felt left, Felt right, const CvmPedersenTable *table)
 {
     Felt out;
@@ -812,6 +884,7 @@ int main(int argc, char **argv)
     check_parallel_advance();
     check_large_opening();
     check_snapshots();
+    check_extend();
     puts("Sierra compiled class openings and refusal cases passed");
 #endif
     check_alias();
