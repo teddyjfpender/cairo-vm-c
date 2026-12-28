@@ -5,6 +5,8 @@
 #include "curve.h"
 #include "pedersen.h"
 #include "curve_constants.h"
+/* The mixed additions consume register results from the preceding digit. */
+#define CVM_ADX_REG_INPUTS
 #include "xyzz.h"
 #include "signature.h"
 #include "stark_scalar.h"
@@ -479,7 +481,9 @@ static int windows(Xyzz *p, const Felt *x, int side,
     static const Fe none = {{0, 0, 0, 0}};
     const Entry *e;
     Affine q;
-    int offsets[FULL_ROWS+1], i, d, carry, count;
+    Fe neg;
+    Word mask;
+    int offsets[FULL_ROWS+1], i, d, carry, count, j;
 
     /* Decode first so independent table reads can overlap the point
        additions. Each nonzero digit contributes one signed, one-based
@@ -493,8 +497,9 @@ static int windows(Xyzz *p, const Felt *x, int side,
             d &= TAIL_LEN-1;
         d += carry;
         carry = i < FULL_ROWS && d > ROW_LEN;
-        if (carry)
-            d = RADIX - d;
+        /* A carry selects RADIX-d. With 8..14 bits and d <= RADIX
+           both alternatives and the difference fit in int. */
+        d += carry*(RADIX-2*d);
         if (!d)
             continue;
         d += i*ROW_LEN;
@@ -511,8 +516,13 @@ static int windows(Xyzz *p, const Felt *x, int side,
         e = table->low[side]+(d-1);
         q.x = e->xy[0];
         q.y = e->xy[1];
-        if (carry)
-            fe_sub(&q.y, &none, &q.y, 2);
+        /* The sign of an independent public digit is unpredictable.
+           Select y or 2p-y limbwise. Both operands are below 2p
+           because a finite table entry has nonzero y. */
+        mask = 0UL - (Word)carry;
+        fe_sub(&neg, &none, &q.y, 2);
+        for (j = 0; j < 4; ++j)
+            q.y.limb[j] ^= mask & (q.y.limb[j] ^ neg.limb[j]);
         /* A right component with high digit zero starts at infinity.
            Its first nonzero signed digit supplies the entire point. */
         if (!finite) {
@@ -520,7 +530,7 @@ static int windows(Xyzz *p, const Felt *x, int side,
             finite = 1;
             continue;
         }
-        if (!xyzz_add(p, &q, NULL)) return 0;
+        if (!xyzz_add_local(p, &q, NULL)) return 0;
     }
     return finite;
 }

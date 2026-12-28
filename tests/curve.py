@@ -80,6 +80,14 @@ def check(lib, points, cases, ec):
     split = 1 << 248
     inputs = [(0, 0), (split, 0), (0, split), (split-1, split-1), (P-1, P-1)]
     inputs += [(rng.randrange(P), rng.randrange(P)) for _ in range(12)]
+    # Alternate a negative signed digit with a zero from a carried
+    # full window, followed by a positive tie. Cross limb boundaries
+    # and exercise both input orders against independent affine sums.
+    for width in range(8, 15):
+        half = 1 << (width-1)
+        pattern = (half+1, 2*half-1, half-1)
+        x = sum(pattern[i % 3] << (i*width) for i in range(248 // width))
+        inputs.extend(((x, split-1-x), (split-1-x, x)))
     for x, y in inputs:
         p = points[0]
         for q, m in zip(points[1:], (x % split, x // split, y % split, y // split)):
