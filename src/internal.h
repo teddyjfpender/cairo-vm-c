@@ -81,6 +81,12 @@ struct CvmHints {
     size_t *wide;
 };
 
+/* Up to this many hints their indices fit into two bytes. formal/source/width.c puts a
+ * small number here, and an index that wraps behind it, to see both sides of the limit. */
+#ifndef CVM_COMPACT_MOST
+#define CVM_COMPACT_MOST USHRT_MAX
+#define CVM_COMPACT(j) ((unsigned short)(j))
+#endif
 #define CVM_BOUND(h,i) ((h)->wide ? (h)->wide[i] : (size_t)(h)->compact[i])
 
 struct CvmModule {

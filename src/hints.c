@@ -317,13 +317,13 @@ CvmHints *cvm_plan_hints(const CvmProgram *p, const CvmHint *rows, size_t n)
     /* cvm_program bounds the product by limiting the number of words
      * to SIZE_MAX / sizeof(CvmValue). Add one tag per hint after the
      * bounds and opcode tables, which each include an end sentinel. */
-    stride = n <= USHRT_MAX ? sizeof *h->compact : sizeof *h->wide;
+    stride = n <= CVM_COMPACT_MOST ? sizeof *h->compact : sizeof *h->wide;
     bytes = (p->count+1)*(stride+sizeof *h->ops);
     if (n > (size_t)-1-bytes) return NULL;
     h = calloc(1,sizeof *h);
     if (!h) return NULL;
     indices = malloc(bytes+n);
-    if (n <= USHRT_MAX) h->compact = indices;
+    if (n <= CVM_COMPACT_MOST) h->compact = indices;
     else h->wide = indices;
     h->hints = n ? malloc(n*sizeof *rows) : NULL;
     if (!indices || (n && !h->hints)) {
@@ -338,7 +338,7 @@ CvmHints *cvm_plan_hints(const CvmProgram *p, const CvmHint *rows, size_t n)
     for (i = j = 0; i <= p->count; ++i) {
         while (j < n && rows[j].pc < i) ++j;
         if (h->wide) h->wide[i] = j;
-        else h->compact[i] = (unsigned short)j;
+        else h->compact[i] = CVM_COMPACT(j);
     }
     plan_ops(h,p,n != 0);
     return h;

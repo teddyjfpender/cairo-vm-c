@@ -16,6 +16,12 @@
 #include "quick.h"
 #include "touch.h"
 
+/* Is there another turn of the loop? formal/source/grouped.c takes the first turn only and
+ * compares it with single steps. */
+#ifndef CVM_MORE
+#define CVM_MORE(n,budget) ((n) < (budget))
+#endif
+
 /* The registers before each of n > 0 steps that ran together from r. In such a
  * group only the last instruction may do more than go to the next one, with AP
  * the same, one higher, or higher by its own constant. So the plan alone gives
@@ -258,7 +264,7 @@ static CvmError run_class(Cvm *v, const CvmHints *h, CvmHost *host,
     halt = stop && !stop->seg ? stop->off : (size_t)-1;
     divisors.count = 0;
     err = CVM_OK;
-    for (n = 0; n < budget; ++n) {
+    for (n = 0; CVM_MORE(n,budget); ++n) {
         pc = v->r.pc.off;
         if (v->r.pc.seg || pc >= p->count) {
             if (stop && SAME(*stop,v->r.pc)) break;

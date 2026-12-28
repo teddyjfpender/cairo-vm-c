@@ -13,8 +13,11 @@ its own target. None of them needs the private Lean model.
 
 `make proof-tools` fetches these versions. The solver runs of
 `check-source-memory` and `check-source-given` come one after another.
-`SOURCE_JOBS=3` runs three at a time, as CI does. Each needs up to 1.1 GB for
-the first target and up to 4 GB for the second.
+`SOURCE_JOBS=3` runs three at a time, as CI does. That goes for the targets below that
+have many cases, too. The checks of `cache.py`, `dict.py`, `reuse.py`, `grouped.py` and
+`verify_c.py` print the memory that each solver took. On Linux none of them may take more than 5 GB,
+so that three fit into the 16 GB of a hosted runner. `SOURCE_GB` sets another limit,
+`SOURCE_SECONDS` one for the time of a solver.
 
 ## How to read a result
 
@@ -149,9 +152,77 @@ any formula that finds a slot, also for one where somebody can make two inputs c
 | `states` | `cvm_cached_poseidon`, the permutations that a worker keeps: any three states one after the other, with one or two places, cleared in between or not. A place that was never written holds anything. Each answer is the permutation of its own state, and a state outside the field is refused. |
 | `rows` | `cvm_deduce`: two segments of Pedersen, Poseidon or EC_OP with two rows each, of any content. Each answer is that of its own row. |
 
-[The driver](cache.py) plants nine faults that have to be rejected. Not covered: larger
-caches, Keccak, the left half that `src/curve.c` keeps, and the tables of recurring bases in
+These three follow a few calls from an empty cache. The next ones need no such number. They
+begin with a cache that holds anything, as long as one rule is kept: a place with a current tag
+holds the result of the input that stands there, and no tag is ahead of the cache. One call then
+gives the right answer and keeps the rule. An empty cache keeps it too, so it holds after any
+number of calls. The bound is the number of places.
+
+Instead of any function the prover gets one input, chosen freely, with any answer. A wrong
+answer for some input is a wrong answer for that one.
+
+| Proof | One operation in any cache that keeps the rule |
+| --- | --- |
+| `kept_states` | A permutation, with 1 and 8 places: the whole set of eight ways, the cursor at each of them |
+| `kept_pairs` | A pair hash, with 1 and 8 places, wherever the search begins and however many places are taken from there on, all of them included |
+| `kept_halves` | One half of a pair hash, with 1 and 4 places for each side, in the same cases |
+| `kept_joined` | A pair hash that is made of its halves, with 1 place for the pair and 1 for each half |
+| `kept_roots` | A square root, or that there is none, with all 64 places of `CvmCache` |
+| `kept_rows` | A row of a Pedersen, Poseidon or EC_OP segment, asked after any other rows of any builtin |
+| `emptied` | A clear, at any generation, also at the one where the counter begins again: no place is current |
+
+[The driver](cache.py) plants 19 faults that have to be rejected. Not covered: more places than
+these at once, Keccak, the left half that `src/curve.c` keeps, and the tables of recurring bases in
 `src/ec.c`. `make check-spec` and stage 3 of the judge try those with inputs that look alike.
+
+## One worker for many classes
+
+`make check-source-reuse` proves with [machine.c](machine.c) that nothing of one call is left
+for the next one, whatever the call was and however it ended. Each proof begins in any state.
+
+| Proof | Quantification and observation |
+| --- | --- |
+| `laid` | `bind` after any class with 0 to 9 builtins or in a new machine, for a class with 0 to 9 builtins, Cairo 0 or Cairo 1. Each segment has the place, length and used length of a machine that was made for this class, inside what was reserved. Limits of 255 to 258 cells, which is where a segment gets its two spare cells, and classes of 1,024 and 4,096 words. |
+| `wiped` | The memory of a machine after a call: any cells, counts, narrowed segments, names of builtins, registers and remembered rows. All of it is as in a new machine. It starts from one rule: a cell behind the used length was never written. |
+| `unmarked` | The marks of the touched cells are gone, and the holes were counted right. |
+
+The rule that `wiped` starts from is tested and not proven: `tests/steps.c` compares every cell of
+the segments, also those behind the used length. `tests/engine.c` runs four classes with six
+ends each, returns, panics, errors and the step limit among them, in every order of two in one worker,
+and compares each receipt with that of a new worker.
+
+## The table of hints
+
+The table that says which hints belong to a word has two bytes for each word, or four when a class
+has more than 65,535 hints. [width.c](width.c), in the same target:
+
+| Proof | Quantification and observation |
+| --- | --- |
+| `exact` | Every number up to 65,535 fits into the short form, and 65,536 does not. |
+| `intervals` | `cvm_hints` for any table of 0 to 4 hints, with the change of form moved to 2 hints and the short numbers made to wrap there. Every word gets its own hints, in both forms, and a call is only joined with a return that has none. |
+
+`tests/steps.c` does the same with tables of 65,536 hints behind drawn programs, and compares them
+with single steps. [The driver](reuse.py) plants 14 faults for these five proofs.
+
+## Steps that run together
+
+`make check-source-grouped` takes the first turn of the class loop, without rows, with rows and with
+marks (the returns only in the last two ways), and compares it with as many single steps in [grouped.c](grouped.c). It has five small
+programs: a call and the return behind it, an adjustment and the jump that tests it, the same behind
+an append, an append and a jump that raises AP, and returns that find returns.
+
+- *Any:* what the stack holds, how much of it is used, FP, the budget and where the caller stops.
+- *Fixed:* the program, its first word and AP. The call has two values for AP, one without room
+  for its second cell. The stack has four cells. The last three programs also fix FP and the
+  used length. The jump that raises AP tests a fixed number, and the returns have a budget of at most 2.
+- *Compared:* error, steps, registers, cells, used length, rows and marked cells. No step begins at the stop
+  or behind the budget.
+
+That a later turn does the same as the first is read off the loop and not proven. That chains of
+any length, in any program, are single steps is a theorem about the definitions,
+[chain_rows](../spec/Class.lean), and no statement about the C code. Hints, products, quotients
+and BLAKE2s do not occur here, which is checked. [The driver](grouped.py) plants seven faults:
+guards for the stop and the budget that are missing, and marks that are forgotten.
 
 ## Dictionaries, calls and hints
 
