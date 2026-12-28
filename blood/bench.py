@@ -10,6 +10,7 @@ import json
 import os
 from pathlib import Path
 import platform
+from random import Random
 import statistics
 import subprocess
 import sys
@@ -37,6 +38,13 @@ def check(kind, arms):
     return probes
 
 
+def interval(ratios):
+    """Percentile bootstrap of paired medians. Keep both members of a pair together."""
+    rng = Random(47)
+    estimates = sorted(statistics.median(rng.choices(ratios, k=len(ratios))) for _ in range(10_000))
+    return [estimates[249], estimates[9749]]
+
+
 def measure(kind, arms, steps, count):
     state = compare.expected(kind, steps)
     for binary, mode in arms.values():
@@ -54,19 +62,22 @@ def measure(kind, arms, steps, count):
     for name in arms:
         times = [row[name]["ns"] / steps for row in samples]
         q1, p50, q3 = statistics.quantiles(times, n=4, method="inclusive")
-        speed = statistics.median(row["c-fast"]["ns"] / row[name]["ns"] for row in samples)
+        ratios = [row["c-fast"]["ns"] / row[name]["ns"] for row in samples]
+        speed = statistics.median(ratios)
+        bounds = interval(ratios)
         process = statistics.median(row[name]["process_ns"] for row in samples)
         cpu = statistics.median(row[name]["process_cpu_ns"] for row in samples)
         rss = statistics.median(row[name]["rss_kib"] for row in samples)
         summary[name] = {
             "ns_per_step": {"p25": q1, "p50": p50, "p75": q3},
             "median_paired_speedup_over_c_fast": speed,
+            "paired_speedup_bootstrap_95": bounds,
             "median_process_ns": process,
             "median_process_cpu_ns": cpu,
             "median_peak_rss_kib": rss,
         }
         print(f"  {name:10} {p50:8.2f} ns/step [{q1:.2f}, {q3:.2f}]  "
-              f"{speed:6.3f}x C fast throughput  "
+              f"{speed:6.3f}x C fast throughput [{bounds[0]:.3f}, {bounds[1]:.3f}]  "
               f"{process / 1e6:7.2f} ms process ({cpu / 1e6:.2f} ms CPU)  "
               f"{rss / 1024:5.1f} MiB peak RSS")
     return {"steps_pc_segment_pc_offset_ap_fp_checksum": state, "summary": summary, "samples": samples}
