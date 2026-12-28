@@ -393,17 +393,17 @@ static int compare_sum(const Cvm *v, const CvmHint *h, int *take)
  * relative jump. Resolve both from the same bit. Its value is still
  * published for future reads. No write or PC change on a guard miss. */
 CVM_APART
-static int compare_branch(Cvm *v, const Plan *z, const CvmHint *h, unsigned tag)
+static int compare_branch(Cvm *v, const Plan *z, const CvmHint *h, unsigned tag,
+                          unsigned char *marks)
 {
     const Felt *a, *b;
     CvmValue *dst;
     Segment *s;
     size_t i;
     int take;
-    if (tag && tag != CVM_LT && tag != CVM_LE && tag != Q_LT128) return 0;
-    if (z->insn.dst_fp != h->out[0].fp || z->insn.dst != h->out[0].offset) return 0;
     s = v->segments+1;
-    /* Validate the dummy [fp-1] before fusing the instruction. On
+    /* OP_FUSED certifies the comparison tag and matching destination.
+     * Validate the dummy [fp-1] before fusing the instruction. On
      * failure the ordinary path still executes its hint first. */
     if (!quick_registers(v) || !cvm_frame_ready(s,v->r.fp) ||
         !stack_slot(v,h->out,&i) || s->data[i].kind) return 0;
@@ -423,6 +423,12 @@ static int compare_branch(Cvm *v, const Plan *z, const CvmHint *h, unsigned tag)
     dst->kind = CVM_FELT;
     dst->as.f.limb[0] = take;
     dst->as.f.limb[1] = dst->as.f.limb[2] = dst->as.f.limb[3] = 0;
+    /* The checked output index already uses the entry registers.
+     * Mark it before the AP update without saving a scratch row. */
+    if (marks) {
+        marks[v->r.fp-1] = 1;
+        marks[i] = 1;
+    }
     v->r.pc.off = take ? z->argument : v->r.pc.off+2;
     if (i >= s->used) s->used = i+1;
     v->r.ap += z->insn.ap == 2;
@@ -488,19 +494,11 @@ static CvmError run_class(Cvm *v, const CvmHints *h, CvmHost *host,
         if (op >= OP_HINT) {
             /* cvm_hints tags a PC only for a nonempty hint interval.
              * Keep the last successful hint separate from fallback. */
-#ifdef CVM_KEEP_ROWS
-            if (marks && op == OP_FUSED) rows[n-omit] = v->r;
-#endif
             i = h->compact[pc];
             end = h->compact[pc+1];
             if (op == OP_FUSED && !v->module &&
-                compare_branch(v,z,h->hints+i,h->direct[i])) {
-                if (marks) {
-                    const CvmRegs *r = rows+(n-omit);
-                    marks[r->fp-1] = 1;
-                    marks[(d->dst_fp ? r->fp : r->ap)+(size_t)d->dst] = 1;
-                    ++omit;
-                }
+                compare_branch(v,z,h->hints+i,h->direct[i],marks)) {
+                if (marks) ++omit;
                 continue;
             }
             do {
@@ -524,6 +522,13 @@ static CvmError run_class(Cvm *v, const CvmHints *h, CvmHost *host,
                 }
             } while (++i < end);
             if (err) break;
+            /* Comparison, syscall and dictionary hints often precede
+             * a reservation of locals. The next instruction is known
+             * here. Use the post-hint registers, including syscall edits. */
+            if (z->kind == CVM_ADVANCE && !v->module) {
+                fp = v->r.fp;
+                goto advance;
+            }
             op = op >= OP_WITNESS && op < OP_FUSED ? OP_CALC+(op-OP_WITNESS) : z->kind;
         } else if (op == CVM_EQUATION && !v->module) {
             /* The direct assertion tag excludes hints. */
@@ -792,6 +797,7 @@ static CvmError run_class(Cvm *v, const CvmHints *h, CvmHost *host,
             }
             break;
         case CVM_ADVANCE:
+advance:
             if (cvm_advance(v,z->argument)) {
                 if (marks) {
                     marks[fp-1] = 1;

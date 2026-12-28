@@ -1450,6 +1450,50 @@ static void range_witnesses(void)
     cvm_program_free(p);
 }
 
+/* A syscall precedes a reservation. It runs once even when the
+ * dummy frame operand is missing or AP cannot advance. */
+static void hinted_reservation(void)
+{
+    static const Felt code[] = {
+        {{0x040780017fff7fffUL,0,0,0}}, {{3,0,0,0}}
+    };
+    static const size_t caps[SEGMENTS] = {2,STACK,8,16*MOST,1,1};
+    static Side side[2];
+    static Input t;
+    CvmProgram *p;
+    CvmHints *h;
+    CvmHint hint;
+    size_t i;
+    p = cvm_program(code,2);
+    assert(p && p->plan[0].kind == CVM_ADVANCE);
+    memset(&hint,0,sizeof hint);
+    hint.kind = CVM_SYSCALL;
+    hint.args[0].kind = CVM_DEREF;
+    hint.args[0].a.fp = 1;
+    hint.args[0].a.offset = -2;
+    h = cvm_hints(p,&hint,1);
+    assert(h && h->ops[0] == OP_HINT);
+    for (i = 0; i < 2; ++i) {
+        side[i].vm = cvm_new(p,caps,SEGMENTS,0);
+        assert(side[i].vm);
+    }
+    t.start.ap = t.start.fp = t.used = 2;
+    t.stack[0] = pointer(STATE,0);
+    t.stack[1].kind = CVM_FELT;
+    every_way(side,&t,h,2);
+    assert(!side->status && side->done == 1 && side->calls == 1 && side->vm->r.ap == 5);
+    t.stack[1].kind = CVM_EMPTY;
+    every_way(side,&t,h,2);
+    assert(side->status && !side->done && side->calls == 1);
+    t.stack[1].kind = CVM_FELT;
+    t.start.ap = ULONG_MAX-2;
+    every_way(side,&t,h,2);
+    assert(side->status && !side->done && side->calls == 1);
+    for (i = 0; i < 2; ++i) cvm_free(side[i].vm);
+    cvm_hints_free(h);
+    cvm_program_free(p);
+}
+
 /* Test both orders of a comparison on a sum, including reduction
  * at the prime, a missing input and a pointer taking the slow path. */
 static void prepared_comparison(void)
@@ -1503,8 +1547,26 @@ static void prepared_comparison(void)
     t.stack[1] = pointer(STATE,3);
     every_way(side,&t,h,4);
     assert(!side->status && side->done == 2);
-    for (i = 0; i < 2; ++i) cvm_free(side[i].vm);
     cvm_hints_free(h);
+
+    /* The hint writes one, the branch tests a different zero cell.
+     * Matching the offset alone would incorrectly take the jump. */
+    memset(&hint,0,sizeof hint);
+    hint.kind = CVM_LT;
+    hint.args[1].imm = one;
+    t.start.fp = t.used = 3;
+    t.stack[2].kind = CVM_FELT;
+    for (i = 0; i < 2; ++i) {
+        hint.out[0].fp = i;
+        hint.out[0].offset = 1-i;
+        h = cvm_hints(p,&hint,1);
+        assert(h && h->ops[0] == OP_HINT);
+        every_way(side,&t,h,4);
+        assert(!side->status && side->done == 2);
+        assert(side->vm->segments[1].data[3].as.f.limb[0] == 1);
+        cvm_hints_free(h);
+    }
+    for (i = 0; i < 2; ++i) cvm_free(side[i].vm);
     cvm_program_free(p);
 }
 
@@ -1515,6 +1577,7 @@ int main(void)
     prepared_arithmetic();
     range_witnesses();
     prepared_comparison();
+    hinted_reservation();
     prepared_depth();
     prepared_period();
     prepared_moves();

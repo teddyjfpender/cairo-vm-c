@@ -278,10 +278,16 @@ static void plan_ops(CvmHints *h, const CvmProgram *p, int has_hints)
     for (i = 0; i < p->count; ++i) {
         const Plan *z = p->plan+i;
         if (has_hints && CVM_BOUND(h,i) != CVM_BOUND(h,i+1)) {
+            const CvmHint *first = h->hints+CVM_BOUND(h,i);
             j = h->direct[CVM_BOUND(h,i)];
+            /* Resolve the comparison and branch against this immutable
+             * hint copy. Even equal offsets from AP and FP can identify
+             * different cells on the next invocation. */
             h->ops[i] = z->kind == CVM_BRANCH && CVM_BOUND(h,i+1)-CVM_BOUND(h,i) == 1 &&
                 (j == CVM_LT || j == CVM_LE || j == Q_LT128 ||
-                 (!j && sum_predicate(h->hints+CVM_BOUND(h,i)))) ? OP_FUSED : OP_HINT;
+                 (!j && sum_predicate(first))) &&
+                z->insn.dst_fp == first->out[0].fp && z->insn.dst == first->out[0].offset ?
+                OP_FUSED : OP_HINT;
         }
         /* dst = [ap] + op1, ap++ is also a one-cell append when AP is
          * fresh and both inputs are assigned. An equation has a different
