@@ -136,10 +136,16 @@ jobs:
       - name: Capture block range 15627905 to 15627907
         run: |
           dir="$GITHUB_WORKSPACE/snos"
-          make -j3 -C "$dir" OUT="$RUNNER_TEMP/snos-build"
+          make -j3 -C "$dir" OUT="$RUNNER_TEMP/snos-build" all "$RUNNER_TEMP/snos-build/test-os"
           src=vectors/starknet/mainnet/pies/leaves/15627905-15627907.zip
           echo "e7e76d57001b6b05eac0024d8b8262a85ce496c95e96c9f22f4f6e71079f22f6  $src" | sha256sum -c -
           "$RUNNER_TEMP/snos-build/snos-c" capture "$src" "$RUNNER_TEMP/job.zip"
+          PYTHONPATH="$dir" python3 - "$RUNNER_TEMP" "$src" <<'PY'
+          import check, sys
+          from pathlib import Path
+          temp = Path(sys.argv[1])
+          check.test_producer(temp/'snos-build/snos-c', Path(sys.argv[2]), temp/'job.zip', temp)
+          PY
           git status --porcelain
       - name: Build the installed CPU prover and bootloader
         run: zig build stwo-cairo-cpu -Doptimize=ReleaseFast -j2
@@ -171,6 +177,12 @@ jobs:
           cat "$RUNNER_TEMP/ref.json"
           jq -se '.[0].input.sha256 == .[1].input.sha256 and (.[0].input.sha256 | length == 64)' evidence/report.json "$RUNNER_TEMP/ref.json"
           cmp evidence/leaf.proof "$RUNNER_TEMP/ref.proof"
+      - name: Prove the independently serialized C PIE and compare with the Rust input
+        run: |
+          zig-out/bin/stwo-cairo-cpu run-and-prove --program "$RUNNER_TEMP/created.zip" --program-type pie \
+            --proof "$RUNNER_TEMP/producer.proof" --proof-format binary --report-out "$RUNNER_TEMP/producer.json" --verify
+          jq -se '.[0].input.sha256 == .[1].input.sha256' "$RUNNER_TEMP/producer.json" "$RUNNER_TEMP/ref.json"
+          cmp "$RUNNER_TEMP/producer.proof" "$RUNNER_TEMP/ref.proof"
       - name: Retain proof and reports
         if: always() && hashFiles('.stwo/evidence/leaf.proof') != ''
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02

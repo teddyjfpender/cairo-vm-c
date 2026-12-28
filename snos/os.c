@@ -50,7 +50,8 @@ CvmValue snos_read(const SnosRun *r, CvmAddr a) {
 
 CvmError snos_assign(SnosRun *r, CvmAddr a, CvmValue x) {
     if (!r || !r->writable || (size_t)a.seg >= r->vm->count || !a.seg ||
-        (a.seg == 1 && a.off < 13) || a.seg == 2 || a.seg == 13 || a.seg == 14)
+        (a.seg == 1 && a.off < 13) || a.seg == 2 || a.seg == 13 || a.seg == 14 ||
+        (a.seg == 15 && a.off < 4))
         return CVM_ADDRESS;
     if (x.kind == CVM_PTR && ((size_t)x.as.p.seg >= r->vm->count ||
         x.as.p.off > r->vm->segments[x.as.p.seg].cap)) return CVM_ADDRESS;
@@ -58,7 +59,7 @@ CvmError snos_assign(SnosRun *r, CvmAddr a, CvmValue x) {
 }
 
 static CvmError access_cell(SnosRun *r, CvmAddr a) {
-    if (!a.seg || (a.seg >= 3 && a.seg <= 12)) return CVM_OK;
+    if (!a.seg || (a.seg >= 3 && a.seg <= 12) || a.seg == 15) return CVM_OK;
     if ((size_t)a.seg >= r->vm->count || a.off >= r->vm->segments[a.seg].cap)
         return CVM_ADDRESS;
     Extent *s = r->seg + a.seg;
@@ -82,6 +83,12 @@ static CvmError observe(SnosRun *r, CvmRegs before) {
     TRY(cvm_operands_at(r->vm, &before, &d, a));
     TRY(access_cell(r, before.pc));
     for (int i = 0; i < 3; ++i) TRY(access_cell(r, a[i]));
+    if (d.ext == 1 || d.ext == 2) {
+        CvmValue x = cvm_read(r->vm,(CvmAddr){1,before.ap});
+        if (x.kind != CVM_PTR || x.as.p.off > ULONG_MAX-7) return CVM_ADDRESS;
+        for (int i = 0; i < 8; ++i)
+            TRY(access_cell(r,(CvmAddr){x.as.p.seg,x.as.p.off+i}));
+    }
     return CVM_OK;
 }
 
@@ -94,10 +101,6 @@ static CvmError execute(SnosRun *r, const SnosPlan *p, const SnosHints *h) {
         if (p->capacity[i] > LIMIT-r->stats.reserved_cells) return CVM_LIMIT;
         r->stats.reserved_cells += p->capacity[i];
     }
-    /* The OS coalesces auxiliary segments into segment 15, including
-     * the modular zero area. The provider supplies the merged addresses. */
-    r->layout.zero = 0;
-    r->layout.segments = FIRST_EXTRA;
     r->entry = p->main_pc;
     r->program = cvm_program(p->code, p->words);
     if (!r->program) return CVM_OPERAND;
@@ -106,6 +109,10 @@ static CvmError execute(SnosRun *r, const SnosPlan *p, const SnosHints *h) {
     r->seen = calloc((r->stats.reserved_cells+7)/8, 1);
     if (!r->seen || !r->vm) return CVM_LIMIT;
     TRY(cvm_initialize(r->vm, &r->layout));
+    /* Rust cairo-vm 3.2.0 get_memory_holes treats this segment as the
+     * four-word modular zero area even if the PIE coalesced its extras.
+     * A fresh unmerged host allocates other segments at 16 and above. */
+    r->seg[15].touched = 4;
     if (p->capacity[3] >= 3072) {
         r->table = cvm_pedersen_table_new();
         if (r->table) cvm_use_table(r->vm, r->table);
@@ -170,9 +177,9 @@ CvmError snos_execute(const SnosPlan *p, const SnosHints *h, SnosRun **result, S
     if (!result) return CVM_OPERAND;
     *result = NULL;
     if (!p || !p->code || !p->capacity || !p->words || p->words > 1048576 ||
-        p->main_pc >= p->words || p->segments != 16 ||
+        p->main_pc >= p->words || p->segments < 16 || p->segments > 65536 ||
         !p->max_steps || p->max_steps > 100000000 || p->capacity[0] != p->words ||
-        p->capacity[5] || p->capacity[13] || p->capacity[14] || !p->capacity[15])
+        p->capacity[5] || p->capacity[13] || p->capacity[14] || p->capacity[15] < 4)
         return CVM_OPERAND;
     if (!FITS_WORD(p->expected[2]) || !FITS_WORD(p->expected[3]) ||
         p->expected[3].limb[0] <= p->expected[2].limb[0] ||

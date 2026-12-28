@@ -34,7 +34,7 @@ check: all $(OUT)/test-os
 $(OUT)/reference: snos.c headers.c vm
 	$(CC) -pthread -std=c11 -Wall -Wextra -Werror -DSNOS_REFERENCE_CODEC $(CFLAGS) -I../include $$(pkg-config --cflags $(PKGS)) $< headers.c ../build/libcvm.a $$(pkg-config --libs $(PKGS)) -o "$@"
 
-benchmark: all $(OUT)/reference
+benchmark: all $(OUT)/reference $(OUT)/test-os
 	mkdir -p "$(OUT)/oracle"
 	cp baseline.rs "$(OUT)/oracle/"
 	cp Cargo.toml.in "$(OUT)/oracle/Cargo.toml"

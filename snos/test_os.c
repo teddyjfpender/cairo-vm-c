@@ -33,7 +33,7 @@ static CvmError feed(void *ctx, SnosRun *r, CvmRegs regs) {
             x.kind = CVM_FELT;
             for (int i = 0; i < 4; ++i) x.as.f.limb[i] = read64(buf+8+8*i);
         }
-        if (a.seg == 1 && a.off < 13) {
+        if ((a.seg == 1 && a.off < 13) || (a.seg == 15 && a.off < 4)) {
             CvmValue known = snos_read(r,a);
             ASSERT(known.kind == x.kind);
             if (x.kind == CVM_PTR) {

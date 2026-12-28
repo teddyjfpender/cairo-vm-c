@@ -68,12 +68,28 @@ def test_producer(binary, source, job, work):
                 require(digest(a) == digest(b), 'producer memory')
             for member in MEMBERS[:4]:
                 a, b = json.loads(ref.read(member)), json.loads(got.read(member))
+                if member == 'execution_resources.json':
+                    # The source retains pre-merge holes, which cannot be
+                    # recovered from coalesced segments. Compare the measured
+                    # value independently against secure Rust replay below.
+                    premerge, merged = a.pop('n_memory_holes'), b.pop('n_memory_holes')
+                    print('pre-merge holes', premerge, 'C merged holes', merged, flush=True)
+                    require(isinstance(merged, int) and 0 <= merged <= sum(sizes), 'holes')
                 if a != b:
                     print('differing keys', member, [k for k in a if a[k] != b.get(k)])
                     if member == 'execution_resources.json':
                         print('expected', a, 'actual', b)
                     raise RuntimeError('producer mismatch ' + member)
-        print('C producer matched all five members (parsed JSON and binary memory)', flush=True)
+        print('Producer matched memory, metadata, version, additional data, steps and builtin counts', flush=True)
+        if rust := os.getenv('RUST_REPLAY'):
+            for i, src in enumerate((source, candidate)):
+                replayed = work / f'secure{i}.zip'
+                subprocess.run([rust, src, replayed], check=True)
+                with ZipFile(replayed) as z:
+                    reference = json.loads(z.read('execution_resources.json'))['n_memory_holes']
+                    print('secure Rust merged holes', reference, flush=True)
+                    require(reference == merged, 'Rust merged hole mismatch')
+        return candidate
 
 
 def zip_memory(z):
@@ -207,6 +223,8 @@ def compare(binary, rust, case, rounds):
         work = Path(folder)
         job, pie = work / 'job.zip', work / 'out.zip'
         subprocess.run([binary, 'capture', source, job], check=True)
+        if case['blocks'] == [15627905, 15627907]:
+            test_producer(Path(binary), source, job, work)
         commands = {'rust': [rust, source, pie], 'replay': [binary, 'replay', source, pie, pin],
                     'build': [binary, 'build', job, pie, pin]}
         if baseline := os.getenv('REFERENCE_CODEC'):
