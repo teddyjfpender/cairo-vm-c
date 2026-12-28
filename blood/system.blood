@@ -146,6 +146,49 @@ priv fn indirect(mut vm: Machine, d: Insn) -> bool fails { Fault } {
     true
 }
 
+// Fast CASM assertions have only code/stack operands and no branch.
+// Once two distinct values are known, there is at most one cell to
+// assign. Retry ambiguous aliases and out-of-range addresses in execute.
+@overflow(wrap)
+priv fn stack_assert(mut vm: Machine, d: Insn) -> bool fails { Fault } {
+    let r = vm.regs
+    if r.ap >= vm.capacity || r.fp >> 63 != 0 { return false }
+    let dst = (if d.dst_fp { r.fp } else { r.ap }) + d.dst.to_u64() - 32768
+    let a = (if d.op0_fp { r.fp } else { r.ap }) + d.op0.to_u64() - 32768
+    let imm = d.src == 1
+    let b = if imm { r.pc.off + 1 } else {
+        (if d.src == 2 { r.fp } else { r.ap }) + d.op1.to_u64() - 32768
+    }
+    if dst >= vm.capacity || a >= vm.capacity || (if imm { b >= vm.code.len() } else { b >= vm.capacity }) {
+        return false
+    }
+    let n = vm.cells.len()
+    let x = if a < n { vm.cells[a] } else { hole() }
+    let y = if imm { vm.code[b] } else if b < n { vm.cells[b] } else { hole() }
+    let z = if dst < n { vm.cells[dst] } else { hole() }
+    let target = dst
+    if empty(x) {
+        if d.res == 0 || empty(y) || empty(z) { return false }
+        x = calculate(d.res + 2, z, y)?
+        target = a
+    } else if empty(y) {
+        if imm || empty(z) { return false }
+        if d.res == 0 { y = z }
+        else if d.res == 1 {
+            let .Ok(v) = try calculate(3, z, x) else { fail .Missing }
+            y = v
+        } else { y = calculate(4, z, x)? }
+        target = b
+    }
+    let value = calculate(d.res, x, y)?
+    if !empty(z) && !eqf(value, z) { fail .Assertion }
+    if empty(z) { put(mut vm, dst, value) }
+    else if target != dst { put(mut vm, target, if target == a { x } else { y }) }
+    vm.regs.pc.off += if imm { 2 } else { 1 }
+    if d.ap == 2 { vm.regs.ap += 1 }
+    true
+}
+
 @inline(always)
 priv fn contract_step(mut vm: Machine, fast: bool, remaining: u64) -> u64 fails { Fault } {
     let plan = vm.plans[vm.regs.pc.off]
@@ -158,6 +201,7 @@ priv fn contract_step(mut vm: Machine, fast: bool, remaining: u64) -> u64 fails 
         } else if d.opcode == 4 && d.src == 0 {
             if indirect(mut vm, d)? { return 1 }
         } else if quick(mut vm, plan, d, 1, std.u64.MAX) != 0 { return 1 }
+        if d.opcode == 4 && d.src != 0 && stack_assert(mut vm, d)? { return 1 }
     }
     execute(mut vm, d)?
     1

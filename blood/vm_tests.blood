@@ -253,3 +253,42 @@ test "indirect CASM writes validate builtin inputs and fill sparse stack slots" 
     assert indirect(mut vm, d)?
     assert vm.gaps == 1 && vm.cells[3] == felt(9)
 }
+
+priv fn check_assertion(op: u8, src: u8, a: Felt, b: Felt, c: Felt) fails { Fault } {
+    if src == 1 && (empty(b) || is_ptr(b)) { return }
+    let insn = Insn { opcode: 4, ap: 2, dst: 32766, op0: 32765,
+                      op1: if src == 1 { 32769 } else { 32767 }, src, res: op }
+    let vm = Machine.new([felt(0), if src == 1 { b } else { felt(0) }], 8, start(3, 3))?
+    if !empty(a) { put(mut vm, 0, a) }
+    if !empty(c) { put(mut vm, 1, c) }
+    if !empty(b) { put(mut vm, 2, b) }
+    let slow = vm.clone()
+    let reference = try execute(mut slow, insn)
+    let got = try stack_assert(mut vm, insn)
+    match got {
+        .Ok(hit) => {
+            if !hit { return }
+            assert reference is .Ok(_)
+        },
+        .Err(err) => {
+            let .Err(other) = reference else { fail Fault.Assertion }
+            assert err == other
+        },
+    }
+    assert vm.regs == slow.regs && vm.gaps == slow.gaps && vm.used() == slow.used()
+    for j in 0..vm.used() { assert vm.cells[j] == slow.cells[j] }
+}
+
+test "CASM stack assertions agree with checked execution including inverse deduction and conflicts" {
+    let values = [hole(), felt(0), felt(1), felt(2), negf(felt(1)), ptr(2, 1), ptr(2, 3)]
+    for op in [0u8, 1u8, 2u8] {
+        for a in values {
+            for b in values {
+                for c in values {
+                    check_assertion(op, 1, a, b, c)?
+                    check_assertion(op, 4, a, b, c)?
+                }
+            }
+        }
+    }
+}
