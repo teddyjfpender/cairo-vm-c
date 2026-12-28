@@ -277,11 +277,14 @@ static void plan_ops(CvmHints *h, const CvmProgram *p, int has_hints)
             h->ops[i] = p->plan[z->argument].kind == CVM_RET ? OP_LEAF : CVM_CALL;
         }
         else if (z->kind != CVM_APPEND) h->ops[i] = z->kind;
-        /* The plan counts identical instructions and immediate data.
-         * Only use the snapshot if the whole run is free of hints.
-         * An immediate with a hint conservatively disables this shortcut. */
-        else if (!z->insn.res && z->argument >= 4 &&
-                 (z->insn.source != 4 || z->insn.op1 == -1) &&
+        /* Identical copies, or [ap-1] added to or multiplied by
+         * an immediate or [ap-2]. All later stack inputs of arithmetic
+         * were read or written by its first steps. The full span,
+         * including immediate words, must be hint-free. */
+        else if (z->argument >= 4 &&
+                 (z->insn.res ? !z->insn.op0_fp && z->insn.op0 == -1 &&
+                     (z->insn.source == 1 || (z->insn.source == 4 && z->insn.op1 == -2)) :
+                     z->insn.source != 4 || z->insn.op1 == -1) &&
                  (!has_hints || h->bounds[i] == h->bounds[i+z->argument*(1+(z->insn.source == 1))]))
             h->ops[i] = OP_REPEAT;
         else if (!z->insn.res) h->ops[i] = z->insn.source == 1 ? OP_CONSTANT :
@@ -365,8 +368,13 @@ static CvmError operand(const Cvm *v, const CvmExpr *e, CvmValue *out)
         out->as.f = e->imm;
         return CVM_OK;
     }
+    /* The first dereference of a hint reference is always in segment
+     * one. Ordinary workers always have this segment and compact workers
+     * have no hints. Check the extent before reading, including on an
+     * empty stack. Only a second dereference can change segments. */
     TRY(address(v,e->a,&a));
-    x = cvm_read(v,a);
+    if (a.off >= v->segments[1].used) return CVM_MISSING;
+    x = v->segments[1].data[a.off];
     if (!x.kind) return CVM_MISSING;
     if (e->kind == CVM_DEREF) {
         *out = x;
@@ -381,7 +389,8 @@ static CvmError operand(const Cvm *v, const CvmExpr *e, CvmValue *out)
     }
     if (e->kind == CVM_ADD_REF || e->kind == CVM_MUL_REF) {
         TRY(address(v,e->b,&a));
-        y = cvm_read(v,a);
+        if (a.off >= v->segments[1].used) return CVM_MISSING;
+        y = v->segments[1].data[a.off];
         if (y.kind != CVM_FELT) return y.kind ? CVM_HINT : CVM_MISSING;
     } else {
         y.kind = CVM_FELT;

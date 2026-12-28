@@ -2,12 +2,28 @@
 #include "internal.h"
 #include "proof.h"
 
+/* Count a contiguous interval once, including overlaps with other operands. */
+static size_t mark(unsigned char *seen, size_t count)
+{
+    size_t fresh = 0, i;
+    if (count == 1) {
+        fresh = !*seen;
+        *seen = 1;
+        return fresh;
+    }
+    for (i = 0; i < count; ++i) {
+        fresh += !seen[i];
+        seen[i] = 1;
+    }
+    return fresh;
+}
+
 /* Program words are marked at initialization. All other accesses in
  * this profile are CPU operands. Reconstruct those addresses from each
  * pre-step row and write-once memory, including indirect operands.
  * No unobserved initialized stack cell is counted as an access. */
 static CvmError usage(const Cvm *v, const CvmRegs *trace, size_t rows,
-                      unsigned char *seen, size_t bytes, CvmProof *q)
+                      unsigned char *seen, size_t bytes, CvmProof *q, int fast)
 {
     size_t stack, output, i, j, k, touched[3];
     CvmAddr at[3];
@@ -27,14 +43,43 @@ static CvmError usage(const Cvm *v, const CvmRegs *trace, size_t rows,
             return CVM_ADDRESS;
         plan = v->program->plan+trace[i].pc.off;
         d = &plan->insn;
-        if (!plan->valid || d->ext || !cvm_supported(d)) return CVM_INSTRUCTION;
         offsets[0] = d->dst + 32768;
         offsets[1] = d->op0 + 32768;
         offsets[2] = d->op1 + 32768;
-        TRY(cvm_operands_at(v,trace+i,d,at));
         for (j = 0; j < 3; ++j) {
             if (offsets[j] < q->rc_min) q->rc_min = offsets[j];
             if (offsets[j] > q->rc_max) q->rc_max = offsets[j];
+        }
+        /* Only the successful, hint-free trace from to_end enters here.
+         * A direct APPEND plan proves a supported instruction, AP++ and
+         * fall-through. Its argument counts identical words and immediate
+         * data. The three raw offsets therefore have the same range in
+         * every row. An AP source walks with AP, an FP source stays put.
+         * Leave the reference path independent of this reconstruction. */
+        if (fast && plan->kind == CVM_APPEND && trace[i].fp <= ULONG_MAX/2) {
+            size_t n, ap, fp, a, b, na, nb;
+            n = plan->argument;
+            if (n > rows-i) n = rows-i;
+            ap = trace[i].ap;
+            fp = trace[i].fp;
+            if (ap >= stack || n > stack-ap) return CVM_ADDRESS;
+            a = (d->op0_fp ? fp : ap)+(size_t)d->op0;
+            na = d->op0_fp ? 1 : n;
+            if (a >= stack || na > stack-a) return CVM_ADDRESS;
+            touched[1] += mark(seen+ap,n);
+            touched[1] += mark(seen+a,na);
+            if (d->source != 1) {
+                b = (d->source == 2 ? fp : ap)+(size_t)d->op1;
+                nb = d->source == 2 ? 1 : n;
+                if (b >= stack || nb > stack-b) return CVM_ADDRESS;
+                touched[1] += mark(seen+b,nb);
+            }
+            i += n-1;
+            continue;
+        }
+        if (!plan->valid || d->ext || !cvm_supported(d)) return CVM_INSTRUCTION;
+        TRY(cvm_operands_at(v,trace+i,d,at));
+        for (j = 0; j < 3; ++j) {
             if (!at[j].seg) continue;
             if ((unsigned long)at[j].seg > 2 ||
                 at[j].off >= cvm_size(v,at[j].seg)) return CVM_ADDRESS;
@@ -126,7 +171,7 @@ CvmError cvm_proof_run(Cvm *v, const CvmConfig *cfg, size_t limit,
         q.sizes[i] = cvm_size(v,(long)i);
         if (i >= 2+cfg->count && q.sizes[i]) return CVM_BUILTIN;
     }
-    TRY(usage(v,trace,n+1,seen,bytes,&q));
+    TRY(usage(v,trace,n+1,seen,bytes,&q,fast));
     q.steps = 1;
     while (q.steps <= n || !enough(&q,q.steps,small)) {
         if (q.steps > limit/2) return CVM_LIMIT;

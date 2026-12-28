@@ -506,18 +506,20 @@ tested:
                 /* Check the committed prefix, including a capacity cut.
                  * Immediate data takes a word but never a trace row. */
                 if (marks) {
-                    /* OP_REPEAT copies an immediate, a fixed FP slot or
-                     * [ap-1]. In the last case every later input is also
-                     * a destination. cvm_append bounded the interval. */
-                    marks[fp-1] = 1;
+                    /* cvm_append bounded both inputs and all outputs.
+                     * A copy needs the dummy FP cell. Arithmetic always
+                     * reads [ap-1] and may also read [ap-2]. Later AP
+                     * inputs are already in this marked interval. */
+                    marks[d->res ? ap-1 : fp-1] = 1;
                     if (d->source == 2) marks[fp+(size_t)d->op1] = 1;
-                    if (d->source == 4) marks[ap-1] = 1;
+                    if (d->source == 4) marks[ap+(size_t)d->op1] = 1;
                     memset(marks+ap,1,i);
                     omit += i;
                 } else if (rows) for (j = 1; j < i; ++j) {
-                    rows[n+j] = rows[n];
+                    rows[n+j].pc.seg = 0;
                     rows[n+j].pc.off = pc+j*(1+(d->source == 1));
-                    rows[n+j].ap += j;
+                    rows[n+j].ap = ap+j;
+                    rows[n+j].fp = fp;
                 }
                 n += i-1;
                 continue;

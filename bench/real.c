@@ -1,6 +1,6 @@
 /* Run StarkWare's compiled recurrence program with no host shortcuts. */
 #define _POSIX_C_SOURCE 200809L
-#include "cvm.h"
+#include "plain.h"
 #include <limits.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -44,7 +44,7 @@ static void load(Felt code[14])
         exit(2);
 }
 
-static int setup(Cvm *vm, unsigned long rounds)
+static int setup(Plain *vm, unsigned long rounds)
 {
     CvmRegs start = {{0, 0}, 5, 5};
     CvmAddr a = {1, 0};
@@ -59,15 +59,15 @@ static int setup(Cvm *vm, unsigned long rounds)
             v.as.p.seg = a.off == 3 ? 1 : 0;
             v.as.p.off = a.off == 3 ? 0 : 14;
         }
-        if (cvm_write(vm, a, v) != CVM_OK)
+        if (plain_write(vm, a, v) != CVM_OK)
             return 0;
     }
-    cvm_start(vm, start);
+    plain_start(vm, start);
     return 1;
 }
 
 /* Pointers get an all-ones high limb, outside the canonical felt range. */
-static unsigned long snapshot(Cvm *vm, unsigned long ap, int dump)
+static unsigned long snapshot(Plain *vm, unsigned long ap, int dump)
 {
     CvmAddr a = {1, 0};
     CvmValue v;
@@ -76,7 +76,7 @@ static unsigned long snapshot(Cvm *vm, unsigned long ap, int dump)
     unsigned long digest = 14695981039346656037UL;
 
     for (; a.off < ap; ++a.off) {
-        v = cvm_read(vm, a);
+        v = plain_read(vm, a);
         if (v.kind == CVM_PTR) {
             x.limb[0] = (unsigned long)v.as.p.seg;
             x.limb[1] = v.as.p.off;
@@ -101,7 +101,7 @@ static unsigned long snapshot(Cvm *vm, unsigned long ap, int dump)
 int main(int argc, char **argv)
 {
     CvmProgram *p;
-    Cvm *vm;
+    Plain vm;
     CvmError rc;
     CvmRegs r;
     Felt code[14];
@@ -117,7 +117,7 @@ int main(int argc, char **argv)
     if (*end || steps < 4 || steps > 10000000 || (steps-4)%8)
         return 2;
     engine = argc == 4 ? argv[3] : "fast";
-    if (strcmp(engine, "fast") && strcmp(engine, "ref")
+    if (strcmp(engine, "fast") && strcmp(engine, "ref") && strcmp(engine, "compact")
 #ifdef CVM_BENCH_AOT
         && strcmp(engine, "aot")
 #endif
@@ -130,32 +130,30 @@ int main(int argc, char **argv)
     p = cvm_program(code, 14);
     if (!p)
         return 2;
-    vm = cvm_new(p, caps, 2, 0);
-    if (!vm || !setup(vm, rounds))
+    if (!plain_new(&vm, p, caps, !strcmp(engine, "compact")) || !setup(&vm, rounds))
         goto out;
-    cvm_require_v4(vm, 1);
     elapsed = now_ns();
 #ifdef CVM_BENCH_AOT
     if (!strcmp(engine, "aot"))
-        rc = cvm_recur(vm, steps, NULL, NULL, &done);
+        rc = cvm_recur(vm.regular, steps, NULL, NULL, &done);
     else
 #endif
-        rc = cvm_run(vm, steps, NULL, NULL, &done, !strcmp(engine, "fast"));
+        rc = plain_run(&vm, steps, &done, !strcmp(engine, "fast"));
     elapsed = now_ns() - elapsed;
-    r = cvm_regs(vm);
+    r = plain_regs(&vm);
     if (rc || done != steps || r.ap != caps[1] ||
         r.pc.seg != 0 || r.pc.off != 14 || r.fp != 0) {
         fprintf(stderr, "recur failed at %lu: %s\n", (unsigned long)done, cvm_error(rc));
         goto out;
     }
-    digest = snapshot(vm, r.ap, 0);
+    digest = snapshot(&vm, r.ap, 0);
     printf("%lu %lu %ld %lu %lu %lu %lu\n",
            elapsed, (unsigned long)done, r.pc.seg, r.pc.off, r.ap, r.fp, digest);
     if (getenv("CVM_BENCH_DUMP"))
-        snapshot(vm, r.ap, 1);
+        snapshot(&vm, r.ap, 1);
     result = 0;
 out:
-    cvm_free(vm);
+    plain_free(&vm);
     cvm_program_free(p);
     return result;
 }
