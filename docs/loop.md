@@ -188,6 +188,12 @@ lake env python3 -IB "$dir/tests/live_plans.py" \
   --openzeppelin "$dir/build/erc20.casm.json" --account "$dir/build/account.casm.json"
 ```
 
+**Not run for today's plans.** The expected bytes in the reader, the two digests in the adapter and the counts below
+belong to an earlier table of operations. Since then fused comparisons, solved appends, calls that return at once
+and adjustments with their jump have got tags of their own, and the numbers behind them moved. Whoever has the
+model has to renew all three before this check can pass. `make check` only compiles the inspector. What checks
+today's tags is `tests/steps.c`, `make check-source-reuse` and `make check-source-grouped`.
+
 [The test-only inspector](../tests/plan.c) reads both the ordinary plan
 and its hint-aware operation byte. It repacks every accepted instruction
 including extension bits, checks the ordering and sentinel, and exposes

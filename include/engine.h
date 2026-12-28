@@ -673,7 +673,7 @@ typedef struct {
     size_t gates;               /* of one arithmetic circuit [4096] */
     size_t cache_pairs;         /* Pedersen results kept, a power of 2 [4096].
                                  * Table workers at 1024 or more may also keep
-                                 * 128 contributions per input position. */
+                                 * 64 contributions per input position. */
     CvmWord flags;
 } CvmLimits;
 

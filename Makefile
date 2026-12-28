@@ -60,7 +60,10 @@ build/play: tests/play.c $(COPIED) $(COPIED:.c=.h) examples/starknet_0_14_4.h bu
 	$(CC) $(CPPFLAGS) -Iexamples $(CFLAGS) $(WARN) $< $(COPIED) build/libcvm.a -o $@
 build/writes: tests/writes.c $(COPIED) $(COPIED:.c=.h) examples/starknet_0_14_4.h build/libcvm.a
 	$(CC) $(CPPFLAGS) -Iexamples $(CFLAGS) $(WARN) $< $(COPIED) build/libcvm.a -o $@
-check-c: $(TESTS)
+# tests/live_plans.py loads this file, but needs a model that is not public. It has to compile.
+build/plan-inspector.o: tests/plan.c $(HDR) build/.flags | build
+	$(CC) $(CPPFLAGS) -Isrc $(CFLAGS) $(WARN) -fPIC -c $< -o $@
+check-c: $(TESTS) build/plan-inspector.o
 	@set -e; for t in $(TESTS); do echo "$$t"; ./$$t; done
 check: export FIELD_FLAGS = $(CFLAGS)
 check: all check-c cli build/starknet build/play build/writes

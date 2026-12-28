@@ -361,7 +361,8 @@ version until someone has decided what a caller that does not know its new field
   for more of them when a call needs more. That counts towards `limits.bytes`, and later calls use the same room.
 - Workers retain public builtin inputs across calls. Each keeps up to 128 Poseidon permutations
   (fewer if `cache_pairs` is smaller). With `CVM_ENGINE_TABLES` a worker also reserves 32 EC_OP base
-  tables, populated only for recurring points. Workers never share these mutable caches. A lookup
+  tables, populated only for recurring points, and with `cache_pairs` of 1024 or more it keeps the curve points of 64 left
+  and 64 right Pedersen inputs (17 KiB). Each worker also keeps 64 results of the FieldSqrt hint. Workers never share these mutable caches. A lookup
   compares the complete input and stop validation still checks every supplied result.
 - Each machine reserves address space for its limits, about 57 MB with the defaults, but only the cells that calls touch become real memory.
   `CvmLimits.bytes` bounds the sum ([more](#how-far-the-limits-reach)): fifty depths fit in the default of 2^32. `CVM_WORKER_TRACE` reserves a register row for each of `steps`, so
