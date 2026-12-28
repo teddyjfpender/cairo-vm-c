@@ -10,6 +10,8 @@ typedef struct {
     SnosCapture view;
     SnosExecution *txs;
     SnosWrite *writes;
+    BfWitness *witnesses;
+    size_t witness_count;
 } Stage;
 
 static int fail(Stage *s, SnosHostStatus status)
@@ -120,6 +122,40 @@ static void receipt(void *ctx, size_t index, const BfReceipt *r)
         m->payload = COPY(s, m->payload, m->count, Felt);
     }
     ++s->view.count;
+}
+
+/* Each report is delivered only after the ordered receipt. The VM scratch
+ * can be reused as soon as this callback returns. Own every variable span
+ * here, including inputs of failed calls. */
+static void witness(void *ctx, size_t index, const BfWitness *src)
+{
+    Stage *s = ctx;
+    if (s->status != SNOS_HOST_OK) return;
+    if (!src || index != s->witness_count || index >= s->view.count ||
+        src->ncalls != s->txs[index].receipt.ncalls) {
+        fail(s,SNOS_HOST_INVARIANT);
+        return;
+    }
+    BfWitness *dst = s->witnesses+index;
+    *dst = *src;
+    BfCalldata *inputs = COPY(s,src->calldata,src->ncalls,BfCalldata);
+    dst->calldata = inputs;
+    dst->accesses = COPY(s,src->accesses,src->naccesses,CvmAccess);
+    if (s->status != SNOS_HOST_OK) return;
+    for (size_t k = 0; k < src->ncalls; ++k) {
+        inputs[k].args = COPY(s,inputs[k].args,inputs[k].count,Felt);
+        if (s->status != SNOS_HOST_OK) return;
+    }
+    for (size_t k = 0; k < src->naccesses; ++k) {
+        const CvmAccess *a = dst->accesses+k;
+        if (a->call >= src->ncalls || a->kind > CVM_ACCESS_BLOCK_HASH ||
+            (a->apply && (a->undone || (a->kind != CVM_ACCESS_WRITE &&
+              a->kind != CVM_ACCESS_DEPLOY && a->kind != CVM_ACCESS_REPLACE)))) {
+            fail(s,SNOS_HOST_INVARIANT);
+            return;
+        }
+    }
+    ++s->witness_count;
 }
 
 static void diagnostic(void *ctx, size_t index, const BfFailure *f)
@@ -234,20 +270,23 @@ SnosHostStatus snos_host_run(BfSession *session, const SnosHostRequest *r,
     s.arena = arena;
     s.capacity = capacity;
     s.txs = TAKE(&s, r->count, SnosExecution);
+    if (r->keep_witness) s.witnesses = TAKE(&s,r->count,BfWitness);
     if (s.status != SNOS_HOST_OK) return s.status;
     BfHost host = {
         .read = read_parent, .resolve = resolve, .receipt = receipt,
         .diff = diff, .compressed = compressed, .os_reads = os_read, .context = &s
     };
-    BfStatus status = bf_session_run_capture(session, &host, r->block, r->old_hash,
+    BfStatus status = bf_session_run_witness(session, &host, r->block, r->old_hash,
         r->config, r->inputs, r->count, r->workers, NULL, diagnostic,
-        r->keep_raw_reads ? raw_read : NULL, &s.view.summary);
+        r->keep_raw_reads ? raw_read : NULL, &s.view.summary, r->keep_witness ? witness : NULL);
     if (error) *error = (SnosHostError){status,
         s.status == SNOS_HOST_OK ? s.view.summary.index : s.index};
     if (s.status != SNOS_HOST_OK) return s.status;
     if (status != BF_INCLUDED) return SNOS_HOST_EXECUTION;
     if (s.view.count != r->count || s.view.summary.index != r->count ||
+        (r->keep_witness && s.witness_count != r->count) ||
         s.compressed != s.view.nwrites) return SNOS_HOST_INVARIANT;
+    s.view.witnesses = s.witnesses;
     s.view.transactions = s.txs;
     s.view.writes = s.writes;
     *out = s.view;

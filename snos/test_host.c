@@ -298,7 +298,7 @@ static void test_invoke_deploy(World *w, void *arena)
         SnosHostRequest r = {
             .version = "0.14.4", .block = &w->block, .old_hash = &w->old_hash,
             .config = &w->config, .read = parent, .resolve = resolve, .context = w,
-            .inputs = &input, .expected = expected, .count = 1, .workers = 2
+            .inputs = &input, .expected = expected, .count = 1, .workers = 2, .keep_witness = 1
         };
         SnosCapture out;
         CHECK(snos_host_run(w->session, &r, arena, CAP, &out, NULL) == SNOS_HOST_OK);
@@ -319,9 +319,19 @@ static void test_invoke_deploy(World *w, void *arena)
             else CHECK(0);
         }
         const BfReceipt *receipt = &out.transactions[0].receipt;
+        CHECK(out.witnesses && out.witnesses->ncalls == receipt->ncalls);
+        const BfWitness *data = out.witnesses;
+        for (size_t j = 0; j < data->naccesses; ++j) {
+            const CvmAccess *a = data->accesses+j;
+            CHECK(a->call < receipt->ncalls);
+            if (panic && receipt->calls[a->call].phase == BF_EXECUTE)
+                CHECK(a->undone && !a->apply);
+        }
         for (size_t i = 0; i < receipt->ncalls; ++i) {
             const BfCall *c = receipt->calls + i;
             if (c->kind != CVM_CONSTRUCTOR) continue;
+            CHECK(data->calldata[i].count == 4 &&
+                  !memcmp(data->calldata[i].args,args+9,4*sizeof(Felt)));
             CHECK(c->parent < i && same(&c->contract, &at) && same(&c->class_hash, args+6));
             ++constructors;
         }
@@ -362,6 +372,7 @@ int main(void)
         .inputs = inputs, .expected = expected, .count = N, .workers = 4, .keep_raw_reads = 1
     };
     CHECK(snos_host_run(w.session, &r, arena, CAP, &out, NULL) == SNOS_HOST_OK);
+    CHECK(!out.witnesses);
     size_t exact = out.bytes;
     CHECK(exact && exact < CAP);
     CHECK(snos_host_run(w.session, &r, arena, exact - 1, &out, &err) == SNOS_HOST_SPACE);
@@ -401,6 +412,11 @@ int main(void)
     r.count = N;
     r.keep_raw_reads = 1;
     CHECK(snos_host_run(w.session, &r, arena, exact, &out, NULL) == SNOS_HOST_OK);
+    r.keep_witness = 1;
+    CHECK(snos_host_run(w.session,&r,arena,exact,&out,NULL) == SNOS_HOST_SPACE);
+    check_empty(&out);
+    CHECK(snos_host_run(w.session,&r,arena,CAP,&out,NULL) == SNOS_HOST_OK);
+    CHECK(out.witnesses && out.bytes > exact);
     /* No transient VM pointers, input references or session lifetime. */
     bf_session_destroy(w.session);
     cvm_class_destroy(w.play);
@@ -408,6 +424,19 @@ int main(void)
     cvm_engine_destroy(w.engine);
     memset(inputs, 0, sizeof inputs);
     memset(args, 0, sizeof args);
+    size_t words = 0, accesses = 0;
+    for (size_t i = 0; i < N; ++i) {
+        const BfWitness *data = out.witnesses+i;
+        CHECK(data->ncalls == out.transactions[i].receipt.ncalls);
+        for (size_t j = 0; j < data->ncalls; ++j) {
+            const BfCalldata *input = data->calldata+j;
+            for (size_t k = 0; k < input->count; ++k)
+                words += input->args[k].limb[0] != 0;
+        }
+        for (size_t j = 0; j < data->naccesses; ++j)
+            accesses += data->accesses[j].call < data->ncalls;
+    }
+    CHECK(words && accesses);
     encode(&w, &out, &actual);
     CHECK(!memcmp(&out.summary, &summary, sizeof summary));
     CHECK(reference.len == actual.len && !memcmp(reference.bytes, actual.bytes, actual.len));

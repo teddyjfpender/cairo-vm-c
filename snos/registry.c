@@ -16,6 +16,7 @@ struct SnosChain {
     SnosRegistry *registry;
     SnosParent *current;
     uint32_t height;
+    int keep_witness;
 };
 
 struct SnosRegistry {
@@ -173,8 +174,12 @@ CvmError snos_registry_state(SnosRegistry *r, BfSession *session,
 SnosChain *snos_chain_new(SnosRegistry *r, const SnosInput *first) {
     if (!r || !snos_parent_matches(r->parent,first) || first->height < 10) return NULL;
     SnosChain *c = malloc(sizeof *c);
-    if (c) *c = (SnosChain){r,NULL,first->height-1};
+    if (c) *c = (SnosChain){r,NULL,first->height-1,0};
     return c;
+}
+
+void snos_chain_set_witness(SnosChain *c, int enabled) {
+    if (c) c->keep_witness = enabled != 0;
 }
 
 void snos_chain_free(SnosChain *c) {
@@ -201,6 +206,7 @@ static const char *step(SnosChain *c, const SnosInput *input, const SnosWorkspac
     SnosParent *next = NULL;
     RegistryView view = {c->registry,workers,parent,&next};
     state.context = &view;
+    state.keep_witness = c->keep_witness;
     const char *err = job ? snos_prepare(input,space,&state,job,report) :
                             snos_block(input,space,&state,provider,run,report);
     if (err || !next) {

@@ -22,6 +22,7 @@ typedef struct {
     const SnosExpected *expected;
     size_t count, workers;
     int keep_raw_reads;
+    int keep_witness; /* opt in to call inputs and ordered VM accesses */
 } SnosHostRequest;
 
 typedef struct {
@@ -46,6 +47,9 @@ typedef struct {
     const SnosRead *raw_reads, *os_reads;
     const SnosWrite *writes;
     size_t count, nraw, nos, nwrites, bytes;
+    /* One entry per committed transaction with keep_witness, otherwise
+     * NULL. Calls refer to the corresponding transaction's receipt. */
+    const BfWitness *witnesses;
 } SnosCapture;
 
 typedef enum {

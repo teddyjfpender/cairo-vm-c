@@ -29,6 +29,7 @@ const char *snos_prepare(const SnosInput *s, const SnosWorkspace *w,
         q->context = state->context;
         q->workers = state->workers;
         q->keep_raw_reads = state->keep_raw_reads;
+        q->keep_witness = state->keep_witness;
         report->host = snos_host_run(state->session,q,w->capture,w->capture_size,
                                      &captured,&report->error);
         if (report->host) {

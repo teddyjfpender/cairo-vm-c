@@ -117,7 +117,7 @@ def rows(folder, plan, window=False):
             hashes[str(i)] = block['block_hash']
 
 
-def chain(binary, folder):
+def chain(binary, folder, witness):
     with TemporaryFile('w+b') as f:
         for row in rows(folder, None, window=True):
             f.write(json.dumps(row, separators=(',', ':')).encode()+b'\n')
@@ -126,12 +126,14 @@ def chain(binary, folder):
             raise ValueError('ROUNDS must be in [1, 100]')
         expected = None
         variants = ['--serial', '--parallel']
+        oracle = None
         for trial in range(rounds):
             for variant in variants:
                 f.seek(0)
                 before = resource.getrusage(resource.RUSAGE_CHILDREN)
                 start = perf_counter_ns()
-                result = subprocess.run([binary, variant], stdin=f, check=True,
+                cmd = [binary, variant] + (['--witness'] if witness else [])
+                result = subprocess.run(cmd, stdin=f, check=True,
                                         text=True, stdout=subprocess.PIPE)
                 wall = (perf_counter_ns()-start)/1e6
                 after = resource.getrusage(resource.RUSAGE_CHILDREN)
@@ -143,6 +145,14 @@ def chain(binary, folder):
                 if expected is not None and agreement[0] != expected:
                     raise ValueError('serial/parallel capture disagreement')
                 expected = agreement[0]
+                if witness:
+                    # RPC traces never enter the native process. Read them
+                    # only for a second comparison after it exits.
+                    if oracle is None:
+                        from trace_check import trace_digest
+                        oracle = trace_digest(load(folder, 'modern'))
+                    if [s[6:] for s in lines if s.startswith('trace=')] != [oracle]:
+                        raise ValueError('native calls differ from RPC trace')
                 samples = [float(line.split('prepare_ms=')[1])
                            for line in lines if line.startswith('height=')]
                 if len(samples) != 100:
@@ -178,7 +188,7 @@ def run(binary, folder, *args):
 
 
 if __name__ == '__main__':
-    if sys.argv[3:] == ['--window']:
-        chain(sys.argv[1], Path(sys.argv[2]))
+    if sys.argv[3:] in (['--window'], ['--witness']):
+        chain(sys.argv[1], Path(sys.argv[2]), sys.argv[3] == '--witness')
     else:
         run(sys.argv[1], Path(sys.argv[2]), *sys.argv[3:])

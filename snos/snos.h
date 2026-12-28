@@ -56,6 +56,7 @@ typedef struct {
     /* Check all openings and derive the child commitment from the parent
      * and the complete write set. Return NULL only on success. */
     const char *(*transition)(void *, const SnosInput *, const SnosCapture *);
+    int keep_witness; /* copy committed call arguments and VM accesses */
 } SnosState;
 
 typedef struct {

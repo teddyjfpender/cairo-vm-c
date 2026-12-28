@@ -34,6 +34,9 @@ void snos_registry_free(SnosRegistry *r);
  * commitments. Do not concurrently use the same chain or session. */
 typedef struct SnosChain SnosChain;
 SnosChain *snos_chain_new(SnosRegistry *r, const SnosInput *first);
+/* Opt in between blocks to preserve nested calldata and ordered accesses
+ * including reverted calls in the arena. Off by default. */
+void snos_chain_set_witness(SnosChain *chain, int enabled);
 /* Verify and execute the next block, advancing only on success. On any
  * failure retry with a corrected input/workspace. Results borrow the
  * arenas as in snos_prepare. The decoded request has no reader callbacks.

@@ -140,7 +140,7 @@ check-transport: vm
 	$(CC) -std=c11 $(CFLAGS) -Wall -Wextra -Werror -I../include $$(pkg-config --cflags libisal minizip) test_pack.c pack.c -pthread $$(pkg-config --libs libisal minizip) -o "$(OUT)/test-pack"
 	"$(OUT)/test-pack"
 
-.PHONY: check-classes check-mainnet check-mainnet-live check-window
+.PHONY: check-classes check-mainnet check-mainnet-live check-window check-witness
 check-classes: native
 	$(CC) $(BF_FLAGS) test_load_class.c "$(OUT)/libsnos.a" $(BF_LIBS) -o "$(OUT)/test-load-class"
 	"$(OUT)/test-load-class" ../examples/hello.casm.json ../examples/account.casm.json
@@ -152,7 +152,8 @@ $(OUT)/test-mainnet: test_mainnet.c native
 	$(CC) $(BF_FLAGS) $< "$(OUT)/libsnos.a" $(BF_LIBS) -lcurl -lisal -lminizip -o "$@"
 
 check-window: ARG = --window
+check-witness: ARG = --witness
 check-mainnet-live: ARG = --live
-check-mainnet check-mainnet-live check-window: $(OUT)/test-mainnet
+check-mainnet check-mainnet-live check-window check-witness: $(OUT)/test-mainnet
 	@test -n "$(ORACLE)" || { echo 'Supply ORACLE=/path/to/tools/oracle/fixtures'; exit 2; }
 	python3 -B test_mainnet.py "$<" "$(ORACLE)" $(ARG)

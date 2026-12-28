@@ -171,6 +171,66 @@ static void fingerprint(EVP_MD_CTX *ctx, const SnosCapture *c) {
 #undef FIELD
 }
 
+/* Independent RPC trace comparison. Use only the exposed call frames.
+ * The RPC elides execution calls for paid reverts. The agreement check
+ * above still covers those receipts, and the loop below their witnesses. */
+static void u64(EVP_MD_CTX *ctx, uint64_t value) {
+    unsigned char bytes[8];
+    for (unsigned i = 0; i < 8; ++i) bytes[i] = (unsigned char)(value >> (8*i));
+    CHECK(EVP_DigestUpdate(ctx,bytes,sizeof bytes));
+}
+
+static void felt(EVP_MD_CTX *ctx, const Felt *value) {
+    for (unsigned i = 0; i < 4; ++i) u64(ctx,value->limb[i]);
+}
+
+typedef struct { size_t visible, calls, accesses, words, undone; } Coverage;
+
+static void check_frames(EVP_MD_CTX *trace, EVP_MD_CTX *digest, const SnosCapture *c,
+                         Coverage *counts) {
+    CHECK(c->witnesses);
+    for (size_t i = 0; i < c->count; ++i) {
+        const BfReceipt *r = &c->transactions[i].receipt;
+        const BfWitness *w = c->witnesses+i;
+        CHECK(w->ncalls == r->ncalls);
+        felt(trace,&r->hash);
+        counts->calls += w->ncalls;
+        counts->accesses += w->naccesses;
+        for (size_t k = 0; k < w->ncalls; ++k) {
+            const BfCall *v = r->calls+k;
+            const BfCalldata *d = w->calldata+k;
+            counts->words += d->count;
+            u64(digest,d->count);
+            for (size_t j = 0; j < d->count; ++j) felt(digest,d->args+j);
+            if (r->status == BF_REVERTED && v->phase == BF_EXECUTE) continue;
+            size_t depth = 0;
+            for (size_t p = k; r->calls[p].parent != BF_ROOT; p = r->calls[p].parent) {
+                CHECK(r->calls[p].parent < p);
+                ++depth;
+            }
+            ++counts->visible;
+            u64(trace,v->phase); u64(trace,depth); u64(trace,v->kind); u64(trace,v->delegate);
+            felt(trace,&v->caller); felt(trace,&v->contract);
+            felt(trace,&v->selector); felt(trace,&v->class_hash);
+            u64(trace,d->count);
+            for (size_t j = 0; j < d->count; ++j) felt(trace,d->args+j);
+            u64(trace,v->count);
+            for (size_t j = 0; j < v->count; ++j) felt(trace,v->result+j);
+        }
+        u64(digest,w->naccesses);
+        for (size_t j = 0; j < w->naccesses; ++j) {
+            const CvmAccess *a = w->accesses+j;
+            CHECK(a->call < w->ncalls);
+            counts->undone += a->undone != 0;
+            if (r->status == BF_REVERTED && r->calls[a->call].phase == BF_EXECUTE)
+                CHECK(a->undone && !a->apply);
+            u64(digest,a->call); u64(digest,a->kind);
+            felt(digest,&a->contract); felt(digest,&a->key); felt(digest,&a->value);
+            u64(digest,a->undone); u64(digest,a->apply);
+        }
+    }
+}
+
 static const char stopped[] = "stop after authenticated execution";
 static const char *stop_before_os(void *ctx, const SnosInput *s, const SnosDecoded *d,
                                   const SnosCapture *c, SnosPlan *p, SnosHints *h) {
@@ -185,9 +245,13 @@ static const char *unreachable(void *ctx, const SnosRun *r) {
 }
 
 static void consecutive(SnosInput *s, SnosRegistry *r, BfSession *session,
-                        SnosWorkspace *w, size_t workers) {
+                        SnosWorkspace *w, size_t workers, int witness) {
     SnosChain *chain = snos_chain_new(r,s);
     CHECK(chain);
+    snos_chain_set_witness(chain,witness);
+    EVP_MD_CTX *trace = EVP_MD_CTX_new();
+    CHECK(trace && EVP_DigestInit_ex(trace,EVP_sha256(),NULL));
+    Coverage counts = {0};
     size_t txs = 0, reads = 0, writes = 0, reverts = 0, deploys = 0, peak_capture = 0;
     EVP_MD_CTX *digest = EVP_MD_CTX_new();
     CHECK(digest && EVP_DigestInit_ex(digest,EVP_sha256(),NULL));
@@ -223,6 +287,8 @@ static void consecutive(SnosInput *s, SnosRegistry *r, BfSession *session,
         CHECK(c->count == current.count && c->nwrites && c->nos && !c->nraw);
         CHECK(!job.decoded.request.context && !job.decoded.request.read && !job.decoded.request.resolve);
         fingerprint(digest,c);
+        if (witness) check_frames(trace,digest,c,&counts);
+        else CHECK(!c->witnesses);
         txs += c->count;
         reads += c->nos;
         writes += c->nwrites;
@@ -246,13 +312,24 @@ static void consecutive(SnosInput *s, SnosRegistry *r, BfSession *session,
     printf("agreement=");
     for (size_t i = 0; i < sizeof hash; ++i) printf("%02x",hash[i]);
     putchar('\n');
+    if (witness) {
+        CHECK(EVP_DigestFinal_ex(trace,hash,NULL));
+        CHECK(counts.calls == 3837 && counts.visible == 3340 && counts.accesses == 20146 &&
+              counts.words == 30392 && counts.undone == 1656);
+        printf("calls=%zu visible=%zu accesses=%zu words=%zu undone=%zu\ntrace=",
+               counts.calls,counts.visible,counts.accesses,counts.words,counts.undone);
+        for (size_t i = 0; i < sizeof hash; ++i) printf("%02x",hash[i]);
+        putchar('\n');
+    }
+    EVP_MD_CTX_free(trace);
     snos_chain_free(chain);
 }
 
 int main(int argc, char **argv) {
     int live = argc == 2 && !strcmp(argv[1],"--live");
-    size_t workers = argc == 2 && !strcmp(argv[1],"--serial") ? 1 :
-                     argc == 2 && !strcmp(argv[1],"--parallel") ? 4 : 0;
+    int witness = argc == 3 && !strcmp(argv[2],"--witness");
+    size_t workers = (argc == 2 || witness) && !strcmp(argv[1],"--serial") ? 1 :
+                     (argc == 2 || witness) && !strcmp(argv[1],"--parallel") ? 4 : 0;
     CHECK(argc == 1 || live || workers);
     Json *header = row();
     int classes = json_object_get_int(get(header,"count"));
@@ -336,7 +413,7 @@ int main(int argc, char **argv) {
     w.decode = malloc(w.decode_size);
     w.capture = malloc(w.capture_size);
     CHECK(w.decode && w.capture);
-    if (workers) consecutive(&s,registry,session,&w,workers);
+    if (workers) consecutive(&s,registry,session,&w,workers,witness);
     else {
         execute(&s,registry,session,&w,1);
         execute(&s,registry,session,&w,4);
