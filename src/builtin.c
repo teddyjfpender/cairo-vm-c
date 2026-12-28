@@ -348,11 +348,11 @@ static CvmError settle(const Cvm *v, long seg, CvmAddr *stop, int fill)
     while (base < s->used) {
 #ifdef CVM_POSEIDON_BATCH
         /* Count complete input triples, including a final row whose
-         * outputs have not been written. Below four rows prefer scalar.
+         * outputs have not been written. Below three rows prefer scalar.
          * After a mismatch (-1), finish in order up to the first error
          * without recomputing overlapping batches. A cache hit (0)
          * requires only one scalar row before we can try again. */
-        if (s->builtin == CVM_POSEIDON && batch >= 0 && s->used-base >= 21) {
+        if (s->builtin == CVM_POSEIDON && batch >= 0 && s->used-base >= 15) {
             size_t rows = s->used-base >= 45 ? 8 : (s->used-base+3)/6;
             if (s->cap-base >= 6*rows) {
                 batch = settle_batch(v,s,base,rows,fill);

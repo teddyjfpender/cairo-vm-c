@@ -132,7 +132,7 @@ static void check_rows(CvmProgram *p, size_t slots, size_t rows, enum Condition 
     result = fill ? cvm_complete(v,2,&stop) : cvm_validate(v,2,&stop);
     assert(result == error);
     misses = rows - (mode == WARM || mode == LOCAL);
-    assert(batches == (unsigned)(misses >= 4 && mode != SHORT &&
+    assert(batches == (unsigned)(misses >= 3 && mode != SHORT &&
                                  mode != POINTER && mode != HOLE));
     if (!error) assert(stop.seg == 2 && stop.off == rows*6);
     /* Completion extends a whole row before checking its outputs.
@@ -206,10 +206,10 @@ int main(void)
     check_many();
     for (n = 0; n < sizeof sizes / sizeof sizes[0]; ++n)
         for (fill = 0; fill < 2; ++fill) {
-            /* Three misses stay scalar, four through seven use only
+            /* Two misses stay scalar, three through seven use only
              * the real prefix of a batch. Include cache hits before
              * each tail and use exact capacities to catch overreads. */
-            for (rows = 3; rows <= 8; ++rows) {
+            for (rows = 2; rows <= 8; ++rows) {
                 check_rows(p,sizes[n],rows,COLD,0,0,fill);
                 check_rows(p,sizes[n],rows,REPEATED,0,0,fill);
                 check_rows(p,sizes[n],rows+1,WARM,0,0,fill);

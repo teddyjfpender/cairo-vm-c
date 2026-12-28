@@ -48,13 +48,15 @@ void product8(Fe8 *r, const Fe8 *a, const Fe8 *b)
 #define ROW8(i) MAC8(i,0); MAC8(i,1); MAC8(i,2); MAC8(i,3); MAC8(i,4)
     if (a == b) {
         /* The ten distinct cross products appear twice in the square.
-         * Double those columns, then add the five diagonal products. */
+         * Combine high and low halves before doubling, so each column
+         * is doubled only once. Then add the five diagonal products. */
         MAC8(0,1); MAC8(0,2); MAC8(0,3); MAC8(0,4);
         MAC8(1,2); MAC8(1,3); MAC8(1,4);
         MAC8(2,3); MAC8(2,4); MAC8(3,4);
         for (i = 1; i < 9; ++i) {
+            t[i] = ADD8(t[i], h[i]);
             t[i] = ADD8(t[i], t[i]);
-            h[i] = ADD8(h[i], h[i]);
+            h[i] = zero;
         }
         MAC8(0,0); MAC8(1,1); MAC8(2,2); MAC8(3,3); MAC8(4,4);
     } else {
@@ -73,8 +75,8 @@ void product8(Fe8 *r, const Fe8 *a, const Fe8 *b)
     m = SUB8(carry, t[i]); \
     carry = _mm512_srai_epi64(m, 52); \
     t[i+3] = LO8(t[i+3], m, SPLAT(P8_H3)); \
-    t[i+4] = HI8(t[i+4], m, SPLAT(P8_H3)); \
     t[i+4] = LO8(t[i+4], m, SPLAT(P8_H4)); \
+    t[i+4] = HI8(t[i+4], m, SPLAT(P8_H3)); \
     t[i+5] = HI8(t[i+5], m, SPLAT(P8_H4))
     CANCEL8(0); CANCEL8(1); CANCEL8(2); CANCEL8(3); CANCEL8(4);
 #undef CANCEL8

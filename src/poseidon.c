@@ -157,7 +157,7 @@ int cvm_poseidon_many(Felt *states, size_t count)
         states += 24;
         count -= 8;
     }
-    if (count >= 4) {
+    if (count >= 3) {
         Felt rows[24];
         for (i = 0; i < 3 * count; ++i) rows[i] = states[i];
         for (; i < 24; ++i) rows[i] = states[0];
