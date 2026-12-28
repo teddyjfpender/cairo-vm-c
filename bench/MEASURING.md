@@ -189,6 +189,10 @@ cargo build --release --locked --manifest-path bench/rust/Cargo.toml
 python3 -B bench/compare.py --engine fast compact --steps 500004 --samples 9 --json build/compact.json
 ```
 
+For mixed instructions, pre-step rows and padded or STWO proof preparation,
+see [the span measurements](spans.md). They include reset and setup of a
+warm worker and compare all outputs against the checked interpreter.
+
 ## Older measurements
 
 The [release tables](results/README.md) and the
