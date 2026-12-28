@@ -6,6 +6,11 @@ and its standard library. The executable contains no C VM or C field bindings.
 The C build is unchanged. Use trusted test programs only. Blood is pre-alpha
 and this implementation has no audit or formal refinement proof.
 
+Start with the [Perseverance comparison](PERSEVERANCE.md). It measures
+whole CPU calls with the actual vendored runner, both cold and reused,
+with tracing off and on. It also measures canonical plain-layout witness
+preparation with and without padding.
+
 ## Run it
 
 Install the pinned [Blood toolchain](https://github.com/anomalyco/blood#get-started)
@@ -48,14 +53,50 @@ capacity at 16 million each. The API accepts a step budget and can resume.
   `2^251 + 17 * 2^192 + 1`. It uses wide products, reduction for this
   modulus and exponentiation for nonzero divisors.
 - [run.blood](run.blood) offers a single-step reference and a fast loop.
-  The latter predecodes words, checks frame transitions, and batches adjacent
-  pushes with equal operands and a fresh destination. It checks the step
-  budget and available space before a batch. A failed guard retries that
-  instruction with full deduction.
+  The latter decodes immutable code into 24-byte plans on x86-64, reuses
+  equal decodes and checks frame transitions. It batches mixed pushes of
+  different widths, and keeps the last two inputs in registers for repeated
+  arithmetic. A guard failure retries that instruction with full deduction.
+- [trace.blood](trace.blood) stores a 24-byte pre-step row for each successful
+  step. Stops, limits and faults preserve the completed prefix. A stop
+  inside immediate data only matches if the CPU actually branches there.
+- [proof.blood](proof.blood) supports a CairoZero plain proof entry with
+  no builtins, its mandatory end jump, optional power-of-two padding,
+  range-check and memory-hole accounting for padding, and relocation of
+  the two-segment register trace. It exports AP, FP, PC as little-endian
+  64-bit integers. A caller-owned buffer is left untouched on failure.
 
 Memory has an immutable program segment and one write-once execution segment.
 This slice excludes additional or temporary segments, builtins, hints, opcode
-extensions, gas, Starknet calls, relocation, proof traces and PIE production.
+extensions, gas, Starknet calls, relocated memory files, full AIR inputs,
+PIE production and proof generation.
+
+## Reuse and trace exports
+
+Construct one `Machine` per worker with a stack capacity. Reserve rows
+with `set_trace(limit)` once, or pass zero to disable recording. Use
+`restart(regs, frame)` between calls and `run_until(budget, fast, stop)`
+to stop before fetching a given PC. The first two calls to reserve the
+stack and trace can allocate. Resetting or executing within the reserved
+bounds does not allocate. The benchmark checks the heap counter after the
+first warm call, including in trace and proof modes.
+
+The CLI can stream a relocated register trace to stdout. A fault exits
+with a nonzero code and no partial trace. These commands run 20 steps of
+the compiled recurrence and a minimal proof program.
+
+```sh
+build/blood-vm trace bench/real.words 20 21 5 5 fast 0x2 0x2 0x3 1:0 0:14 > build/trace.bin
+printf '%s\n' 0x480680017fff8000 0x7 0x010780017fff7fff 0x0 > build/demo.words
+build/blood-vm witness build/demo.words 16 16 padded fast > build/padded.bin
+```
+
+`witness FILE LIMIT CAP proof|padded fast|ref` sets the entry PC to
+zero and the end PC to the last pair of words, which must encode
+`jmp rel 0`. The initial frame is `1:2, 0`. The API also accepts
+explicit labels. `proof` emits the end step exactly once. `padded`
+repeats it until the plain layout bounds hold. The limit is checked
+before any output is emitted.
 
 ## Correctness checks
 
@@ -74,7 +115,15 @@ the loop boundary and recursive returns. Every timed run must also match the
 independent step count, PC, AP, FP and 64-bit memory digest. A digest alone
 cannot rule out collisions.
 
-## Results
+[proof_parity.py](proof_parity.py) checks 118 programs against the C
+reference proof runner and requires both Blood execution modes to reject
+a one-row-short buffer. Cases include AP gaps, sparse out-of-order writes,
+pointer indirection, calls, returns and repeated arithmetic.
+
+## Historical C-only comparison
+
+The original measurements below predate the reuse and trace changes.
+Use [the current comparison](PERSEVERANCE.md) for the new execution paths.
 
 The most consistent difference was memory use. Blood used **19.3–19.5% less
 peak RSS** than the tuned C fast loop. Small immediate additions were faster.
