@@ -22,6 +22,13 @@ int snos_storage(const SnosAccount *account, const Felt *key, Felt *value);
 typedef struct SnosParent SnosParent;
 SnosParent *snos_parent_create(const SnosInput *s, SnosAccount *const *accounts, size_t n);
 const SnosAccount *snos_parent_get(const SnosParent *p, const Felt *address);
+/* Extend the sorted original request with paths needed to collapse deleted
+ * branches. Pass all deleted keys together. The output array must hold
+ * SNOS_MAX_KEYS entries. A zero return indicates an unsupported request.
+ * Refetch only when the returned count exceeds the original count. */
+size_t snos_deletion_keys(const SnosAccount *a, const Felt *deletions, size_t n,
+                          Felt keys[SNOS_MAX_KEYS]);
+
 /* Compute an updated state commitment from authenticated existing accounts.
  * Use one row per changed key. Nonce rows use key 0 and nonce=1. Class
  * commitments and class hashes are unchanged. A deletion that would merge

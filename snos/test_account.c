@@ -80,12 +80,35 @@ static void transition(const SnosInput *s, const CvmPedersenTable *table)
         const char *err = snos_account_fetch(s,&changes[i].address,keys,len ? len : 1,table,&opened);
         if (err) fprintf(stderr,"account %zu, %zu keys: %s\n",count,len,err);
         assert(!err && opened);
+        Felt deleted[SNOS_MAX_KEYS], zero = {{0}};
+        size_t removed = 0;
+        for (size_t j = i; j < end; ++j)
+            if (!changes[j].nonce && !compare(changes[j].after,zero))
+                deleted[removed++] = changes[j].key;
+        if (removed) {
+            size_t extra = snos_deletion_keys(opened,deleted,removed,keys);
+            fprintf(stderr,"account %zu, %zu deletes, paths %zu -> %zu\n",count,removed,len,extra);
+            assert(extra >= len);
+            if (extra > len) {
+                snos_account_free(opened);
+                err = snos_account_fetch(s,&changes[i].address,keys,extra,table,&opened);
+                assert(!err && opened);
+            }
+        }
         accounts[count++] = opened;
         for (size_t j = i; j < end; ++j) {
             SnosChange *c = changes+j;
             if (c->nonce) c->before = snos_leaf(opened)->nonce;
             else assert(snos_storage(opened,&c->key,&c->before));
         }
+        for (size_t j = i; j < end; ++j) assert(compare(changes[j].before,changes[j].after));
+        SnosParent *one = snos_parent_create(s,&opened,1);
+        Felt trial;
+        if (!one || !snos_parent_root(one,changes+i,end-i,table,&trial)) {
+            fprintf(stderr,"cannot derive subroot for account %zu at row %zu with %zu keys\n",count-1,i,len);
+            abort();
+        }
+        snos_parent_free(one);
         i = end;
     }
     SnosParent *parent = snos_parent_create(s,accounts,count);

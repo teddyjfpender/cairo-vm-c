@@ -659,3 +659,50 @@ done:
     free(rows);
     return ok;
 }
+
+static int order_felts(const void *a, const void *b) { return compare_key(a,b); }
+
+size_t snos_deletion_keys(const SnosAccount *a, const Felt *deletions, size_t n,
+                          Felt keys[SNOS_MAX_KEYS])
+{
+    if (!a || !keys || n > a->count || (n && !deletions)) return 0;
+    size_t count = a->count;
+    for (size_t i = 0; i < count; ++i) keys[i] = a->slots[i].key;
+    for (size_t i = 0; i < n; ++i) {
+        Felt key = deletions[i], value, cursor = a->leaf.storage_root;
+        if (!snos_storage(a,&key,&value) || equal(value,zero)) return 0;
+        unsigned h = TREE_HEIGHT, probe = TREE_HEIGHT;
+        while (h) {
+            Node target = {.hash=cursor};
+            const Node *node = bsearch(&target,a->storage.nodes,a->storage.n,
+                                       sizeof(Node),compare_node);
+            if (!node || node->length > h) return 0;
+            if (node->length) {
+                h -= node->length;
+                cursor = node->first;
+                continue;
+            }
+            unsigned dir = bit(key,--h);
+            cursor = dir ? node->second : node->first;
+            target.hash = dir ? node->first : node->second;
+            /* Walk from the root down. Only the deepest sealed sibling
+             * can need opening. Any higher sealed sibling still has that
+             * intact subtree on its other side after all deletions. */
+            if (h && !bsearch(&target,a->storage.nodes,a->storage.n,
+                               sizeof(Node),compare_node)) probe = h;
+        }
+        if (probe == TREE_HEIGHT) continue;
+        key.limb[probe/64] ^= 1UL<<(probe%64);
+        /* Select one representative per sibling prefix. */
+        for (unsigned k = 0; k < probe/64; ++k) key.limb[k] = 0;
+        key.limb[probe/64] &= ~((1UL<<(probe%64))-1);
+        size_t j = 0;
+        while (j < count && !equal(keys[j],key)) ++j;
+        if (j == count) {
+            if (count == SNOS_MAX_KEYS) return 0;
+            keys[count++] = key;
+        }
+    }
+    qsort(keys,count,sizeof *keys,order_felts);
+    return count;
+}
