@@ -1,0 +1,255 @@
+// SN_MAIN 0.14.4 Invoke V3. The snapshot preparer verifies the three
+// class bindings and the two-word Stark signature envelope.
+namespace cairo
+
+priv struct MainnetTx {
+    height: u64, timestamp: u64, sequencer: Felt
+    prices: [u64; 3], limits: [u64; 3], caps: [u64; 3], tip: u64
+    account: Felt, nonce: u64, signature: Signature, data: Vec<Felt>
+    previous: u64, slots: Vec<Slot>
+}
+
+priv struct MainnetCall { contract: Felt, selector: Felt, result: Vec<Felt> }
+
+priv struct MainnetRun {
+    host: Host, meter: VmCharge, calls: Vec<MainnetCall>
+    token: Felt, target: Felt
+}
+
+priv fn mainnet_tx(mut r: Reader) -> MainnetTx fails { Fault } {
+    let height = narrow(take_word(mut r)?)?
+    let timestamp = narrow(take_word(mut r)?)?
+    let sequencer = take_word(mut r)?
+    let prices = [0u64; 3]
+    let limits = [0u64; 3]
+    let caps = [0u64; 3]
+    for i in 0u64..3 { prices[i] = reader_size(mut r, 0xffffffffffff)? }
+    let account = take_word(mut r)?
+    let nonce = narrow(take_word(mut r)?)?
+    let tip = reader_size(mut r, 0xffffffff)?
+    for i in 0u64..3 {
+        limits[i] = reader_size(mut r, 0xffffffff)?
+        caps[i] = reader_size(mut r, 0xffffffffffff)?
+    }
+    let signature = read_sig(mut r)?
+    let n = reader_size(mut r, 4096)?
+    let data = Vec.with_capacity<Felt>(n)
+    for _ in 0..n { data.push(take_word(mut r)?) }
+    let previous = narrow(take_word(mut r)?)?
+    let count = reader_size(mut r, 2048)?
+    let slots = Vec.with_capacity<Slot>(count)
+    for _ in 0..count {
+        let contract = take_word(mut r)?
+        let key = take_word(mut r)?
+        let value = take_word(mut r)?
+        slots.push(Slot { contract, key, value })
+    }
+    MainnetTx { height, timestamp, sequencer, prices, limits, caps, tip, account, nonce,
+                signature, data, previous, slots }
+}
+
+priv fn mainnet_host(tx: MainnetTx, account_hash: Felt, target: Felt, token: Felt, fast: bool) -> MainnetRun fails { Fault } {
+    let h = Host { sender: tx.account, class_hash: account_hash, hash: felt(0), chain: short_string("SN_MAIN"),
+                   signature: tx.signature, nonce: tx.previous, storage: [], writes: [], events: [],
+                   roots: [], prefixes: [], fast }
+    // Keep zero-valued leaves too. Missing openings must fail closed.
+    for row in tx.slots {
+        let j = slot_bucket(h, row.contract, row.key)
+        if h.index[j] != 0 { fail .Conflict }
+        h.storage.push(row.clone())
+        h.index[j] = h.storage.len().to_u16()
+    }
+    MainnetRun { host: h, token, target, meter: VmCharge {}, calls: [] }
+}
+
+priv fn mainnet_hash(tx: MainnetTx, chain: Felt) -> Felt {
+    let prices = [felt(tx.tip), felt(0), felt(0), felt(0)]
+    let tags = [short_string("L1_GAS"), short_string("L2_GAS"), short_string("L1_DATA")]
+    for i in 0u64..3 {
+        prices[i + 1] = Felt { a: tx.caps[i], c: tx.limits[i], d: tags[i].a }
+    }
+    let empty = hash_many([])
+    let words = [short_string("invoke"), felt(3), tx.account, hash_many(prices), empty,
+                 chain, felt(tx.nonce), felt(0), empty, hash_many(tx.data)]
+    hash_many(words)
+}
+
+priv fn mainnet_info(mut vm: Machine, mut f: Frame, h: Host, tx: MainnetTx) -> Felt fails { Fault } {
+    if f.info == 0 {
+        let id = vm.active + 2
+        let z = felt(0)
+        let height = if f.call.validate { tx.height - tx.height % 100 } else { tx.height }
+        let time = if f.call.validate { tx.timestamp - tx.timestamp % 3600 } else { tx.timestamp }
+        let seq = if f.call.validate { z } else { tx.sequencer }
+        let data = [
+            felt(height), felt(time), seq, felt(3), h.sender, z, ptr(id, 27), ptr(id, 29),
+            h.hash, h.chain, felt(tx.nonce), ptr(id, 29), ptr(id, 38), felt(tx.tip),
+            ptr(id, 38), ptr(id, 38), z, z, ptr(id, 38), ptr(id, 38), ptr(id, 38), ptr(id, 38),
+            ptr(id, 0), ptr(id, 3), f.call.caller, f.call.contract, f.call.name,
+            tx.signature.r, tx.signature.s,
+            short_string("L1_GAS"), felt(tx.limits[0]), felt(tx.caps[0]),
+            short_string("L2_GAS"), felt(tx.limits[1]), felt(tx.caps[1]),
+            short_string("L1_DATA"), felt(tx.limits[2]), felt(tx.caps[2]),
+        ]
+        f.info = array_segment(mut vm, data)?
+    }
+    ptr(f.info, 22)
+}
+
+priv fn mainnet_syscall(mut classes: Vec<Contract>, i: u64, mut f: Frame, mut s: MainnetRun,
+                         tx: MainnetTx, p: Felt) fails { Fault } {
+    if !eqf(p, ptr(f.entry.n + 3, f.cursor)) { fail .Hint }
+    let op = scalar(classes[i].vm, f, 0)?
+    let gas = narrow(scalar(classes[i].vm, f, 1)?)?
+    if gas > f.call.gas { fail .Assertion }
+    if eqf(op, short_string("GetExecutionInfo")) {
+        s.host.syscalls += 1
+        let info = mainnet_info(mut classes[i].vm, mut f, s.host, tx)?
+        respond(mut classes[i].vm, mut f, 2, debit(gas, 1240)?, false, [info])?
+        if i != 2 {
+            s.meter.steps += 111
+            s.meter.range += 2
+        }
+    } else if eqf(op, short_string("CallContract")) {
+        s.host.syscalls += 1
+        let contract = scalar(classes[i].vm, f, 2)?
+        let name = scalar(classes[i].vm, f, 3)?
+        if i != 0 || f.call.validate || !eqf(contract, s.target) { fail .Unsupported }
+        let args: Vec<Felt> = []
+        let a = packet(classes[i].vm, f, 4)?
+        let b = packet(classes[i].vm, f, 5)?
+        copy_span(classes[i].vm, a, b, mut args, 4096)?
+        // Step metering propagates to children even for Sierra classes.
+        let call = Call { contract, caller: f.call.contract, name, gas: 10000000000 }
+        let id = mainnet_call(mut classes, 1, call, args, mut s, tx)?
+        let seg = array_segment(mut classes[i].vm, s.calls[id].result)?
+        respond(mut classes[i].vm, mut f, 6, debit(gas, 81360)?, false,
+                [ptr(seg, 0), ptr(seg, s.calls[id].result.len())])?
+        s.meter.steps += 901
+        s.meter.range += 18
+    } else {
+        if eqf(op, short_string("StorageRead")) || eqf(op, short_string("StorageWrite")) {
+            let key = scalar(classes[i].vm, f, 3)?
+            if s.host.index[slot_bucket(s.host, f.call.contract, key)] == 0 { fail .Missing }
+            if i != 2 {
+                s.meter.steps += if eqf(op, short_string("StorageRead")) { 240 } else { 599 }
+                s.meter.range += 1
+            }
+        } else if eqf(op, short_string("EmitEvent")) {
+            if i != 2 {
+                s.meter.steps += 47
+                s.meter.range += 1
+            }
+        } else { fail .Unsupported }
+        syscall(mut classes, i, mut f, mut s.host, p)?
+    }
+}
+
+priv fn mainnet_call(mut classes: Vec<Contract>, index: u64, call: Call, data: [Felt],
+                     mut s: MainnetRun, tx: MainnetTx) -> u64 fails { Fault } {
+    let id = s.calls.len()
+    s.calls.push(MainnetCall { contract: call.contract, selector: call.name, result: [] })
+    s.host.calls += 1
+    let f = begin_call(mut classes[index], call, data)?
+    let visits = AccessSet { stack: [], extra: [] }
+    while classes[index].vm.regs.pc.seg == 0 {
+        let pc = classes[index].vm.regs.pc.off
+        if pc >= classes[index].first.len() || s.host.steps >= 1000000 { fail .Limit }
+        let i = classes[index].first[pc]
+        while i < classes[index].hints.len() && classes[index].hints[i].pc == pc {
+            let hint = classes[index].hints[i]
+            if hint.kind == 5 {
+                let p = eval_expr(classes[index].vm, classes[index].args[hint.at])?
+                mainnet_syscall(mut classes, index, mut f, mut s, tx, p)?
+            } else {
+                hint_op(mut classes[index].vm, mut f, mut s.host, hint.kind, classes[index].args[hint.at..])?
+            }
+            i += 1
+        }
+        if s.host.steps >= 1000000 { fail .Limit }
+        let before = classes[index].vm.regs
+        let count = contract_step(mut classes[index].vm, s.host.fast, 1000000 - s.host.steps)?
+        if index != 2 { meter_group(classes[index].vm, mut visits, before, count)? }
+        s.host.steps += count
+    }
+    let outcome = finish_call(classes[index].vm, f, mut s.host)?
+    if outcome.failed { fail .Transaction }
+    if index != 2 { s.meter.holes += hole_count(classes[index].vm, mut visits, f.entry.n + 4)? }
+    s.calls[id].result = outcome.words.clone()
+    id
+}
+
+priv fn mainnet_price(s: MainnetRun, tx: MainnetTx, payer: Felt) -> ChargeBill fails { Fault } {
+    let h = s.host
+    let meter = s.meter
+    meter.steps += h.steps
+    meter.range += h.ranges
+    meter.ec = h.ec
+    meter.hashes = h.hashes
+    meter.permutations = h.permutations
+    meter.bitwise = h.bitwise
+    // Modified contracts start with the account's nonce update. The
+    // sender balance is always counted and the fee contract is excluded.
+    let u = ChargeUsage { deploy: false, calldata: tx.data.len(), sierra: 0, vm: meter }
+    let changed_target = false
+    for e in h.events {
+        u.event_keys += e.nk
+        u.event_data += e.nd
+    }
+    for i in 0..h.writes.len() {
+        let w = h.writes[i]
+        let slot = h.storage[w.index]
+        if eqf(slot.contract, s.token) && eqf(slot.key, payer) { continue }
+        let first = true
+        for j in 0..i { if h.writes[j].index == w.index { first = false } }
+        if !first || eqf(w.old, slot.value) { continue }
+        if eqf(slot.contract, s.target) { changed_target = true }
+        if iszero(w.old) { u.allocated += 1 }
+        u.storage_updates += 1
+    }
+    if changed_target { u.modified_contracts += 1 }
+    let bill = price_signed(u)?
+    if bill.data > tx.limits[2] || bill.l2 > tx.limits[1] { fail .Transaction }
+    let a = mulf(felt(bill.l2), felt(tx.prices[1] + tx.tip))
+    let b = mulf(felt(bill.data), felt(tx.prices[2]))
+    bill.fee = narrow(addf(a, b))?
+    bill
+}
+
+priv fn coverage(h: Host, token: Felt, payer: Felt, amount: Felt) fails { Fault } {
+    let high = addf(payer, felt(1))
+    if h.index[slot_bucket(h, token, payer)] == 0 || h.index[slot_bucket(h, token, high)] == 0 { fail .Missing }
+    let x = lookup(h, token, payer)
+    let y = lookup(h, token, high)
+    if (x.d | x.c | y.d | y.c) != 0 || (iszero(y) && less_word(x, amount)) { fail .Transaction }
+}
+
+priv fn mainnet_execute(mut classes: Vec<Contract>, tx: MainnetTx,
+                        mut s: MainnetRun) -> ChargeBill fails { Fault } {
+    if tx.nonce != s.host.nonce || tx.nonce == std.u64.MAX { fail .Transaction }
+    let maximum = felt(0)
+    for i in 0u64..3 {
+        if tx.prices[i] > tx.caps[i] { fail .Transaction }
+        let price = tx.caps[i] + (if i == 1 { tx.tip } else { 0 })
+        maximum = addf(maximum, mulf(felt(price), felt(tx.limits[i])))
+        classes[i].vm.cache = block_cache(s.host.fast)
+    }
+    s.host.hash = mainnet_hash(tx, s.host.chain)
+    let payer = classes[2].vm.table.balance_key(tx.account)
+    coverage(s.host, s.token, payer, maximum)?
+    s.host.nonce += 1
+    let call = Call { contract: tx.account, caller: felt(0), name: entry_selector("__validate__"),
+                      gas: 10000000000, validate: true }
+    let valid = mainnet_call(mut classes, 0, call, tx.data, mut s, tx)?
+    if s.calls[valid].result.len() != 1 || !eqf(s.calls[valid].result[0], short_string("VALID")) {
+        fail .Transaction
+    }
+    call.name = entry_selector("__execute__")
+    call.validate = false
+    let _ = mainnet_call(mut classes, 0, call, tx.data, mut s, tx)?
+    let bill = mainnet_price(s, tx, payer)?
+    coverage(s.host, s.token, payer, felt(bill.fee))?
+    let transfer = Call { contract: s.token, caller: tx.account, name: entry_selector("transfer"), gas: 10000000000 }
+    let _ = mainnet_call(mut classes, 2, transfer, [tx.sequencer, felt(bill.fee), felt(0)], mut s, tx)?
+    bill
+}

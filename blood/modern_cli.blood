@@ -1,0 +1,106 @@
+namespace cairo
+
+priv fn mainnet_json(s: MainnetRun, height: u64, bill: ChargeBill) -> std.bytes.Bytes {
+    let h = s.host
+    let b = std.bytes.Bytes.new()
+    b.push_str("{\"height\":$height,\"nonce\":${h.nonce},\"fee\":${bill.fee},\"l2\":${bill.l2},\"data\":${bill.data},\"hash\":")
+    json_felt(mut b, h.hash)
+    b.push_str(",\"steps\":${h.steps},\"ec_op\":${h.ec},\"events\":[")
+    for i in 0..h.events.len() {
+        let e = h.events[i]
+        if i > 0 { b.push_str(",") }
+        b.push_str("[")
+        json_felt(mut b, e.contract)
+        b.push_str(",")
+        json_list(mut b, e.keys[..e.nk])
+        b.push_str(",")
+        json_list(mut b, e.data[..e.nd])
+        b.push_str("]")
+    }
+    b.push_str("],\"calls\":[")
+    for i in 0..s.calls.len() {
+        let c = s.calls[i]
+        if i > 0 { b.push_str(",") }
+        b.push_str("[")
+        json_felt(mut b, c.contract)
+        b.push_str(",")
+        json_felt(mut b, c.selector)
+        b.push_str(",")
+        json_list(mut b, c.result)
+        b.push_str("]")
+    }
+    b.push_str("],\"writes\":[")
+    let seen = Vec.filled<bool>(h.storage.len(), false)
+    let comma = false
+    for w in h.writes {
+        if seen[w.index] { continue }
+        seen[w.index] = true
+        let slot = h.storage[w.index]
+        if eqf(w.old, slot.value) { continue }
+        if comma { b.push_str(",") }
+        comma = true
+        b.push_str("[")
+        json_felt(mut b, slot.contract)
+        b.push_str(",")
+        json_felt(mut b, slot.key)
+        b.push_str(",")
+        json_felt(mut b, slot.value)
+        b.push_str("]")
+    }
+    b.push_str("]}\n")
+    b
+}
+
+priv fn modern_cli(args: [str]) needs { std.sys.Random, std.sys.Fs, std.sys.Stdio } fails { Fault, std.sys.IoError } {
+    if args.len() < 3 || args.len() > 4 { fail .Operand }
+    let rounds = decimal(args[2])?
+    if rounds > 10000 { fail .Limit }
+    let fast = args.len() == 3 || mode(args[3])?
+    let r = Reader { data: load_words(args[1])? }
+    if !eqf(take_word(mut r)?, felt(0x534e5633)) { fail .Operand }
+    let classes: Vec<Contract> = []
+    let ids = [felt(0); 3]
+    for j in 0u64..3 {
+        ids[j] = take_word(mut r)?
+        let c = load_contract(mut r)?
+        if j != 0 { c.vm.table = PedersenTable.new() }
+        if j == 0 && fast { c.vm.roots = root_table() }
+        classes.push(c)
+    }
+    let target = word("0x70512324327cca23545ba071b3675a53bc84376a60632a33eb8af7edb76db81")?
+    let token = word("0x4718f5a0fc34cc1af16a1cdee98ffb20c31f5cd61d6ab07201858f4287c938d")?
+    let count = reader_size(mut r, 100)?
+    let blocks: Vec<MainnetTx> = []
+    for _ in 0..count { blocks.push(mainnet_tx(mut r)?) }
+    if count == 0 || r.pos != r.data.len() { fail .Operand }
+    let expected: Vec<std.bytes.Bytes> = []
+    for round in 0..(rounds + 1) {
+        for i in 0..count {
+            let tx = blocks[i]
+            let height = tx.height
+            let s = mainnet_host(tx, ids[0], target, token, fast)?
+            let begin = std.perf.now_ns()
+            let .Ok(bytes) = try std.sys.Random.bytes(32) else { fail .Hint }
+            for j in 0u64..4 { s.host.seed[j] = std.bytes.load_u64_le(bytes, 8 * j) }
+            let result = try mainnet_execute(mut classes, tx, mut s)
+            let ns = std.perf.now_ns() - begin
+            match result {
+                .Err(e) => {
+                    std.sys.Stdio.eprintln("modern fault ${e.code()} height $height calls ${s.host.calls} steps ${s.host.steps} syscalls ${s.host.syscalls} holes ${s.meter.holes}")
+                    for c in classes { std.sys.Stdio.eprintln("pc ${c.vm.regs.pc.off}") }
+                    fail e
+                },
+                .Ok(bill) => {
+                    let b = mainnet_json(s, height, bill)
+                    if round == 0 {
+                        std.sys.Stdio.write_out(b.view_of())?
+                        expected.push(b)
+                    } else {
+                        if b.view_of() != expected[i].view_of() { fail .Assertion }
+                        std.sys.Stdio.write_out("{\"round\":$round,\"height\":$height,\"ns\":$ns}\n")?
+                    }
+                },
+            }
+        }
+    }
+}
