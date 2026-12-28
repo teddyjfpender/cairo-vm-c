@@ -303,14 +303,19 @@ CvmError cvm_dict_write(Cvm *v, CvmAddr entry, const Felt *key, const CvmValue *
 CvmError cvm_dict_update(Cvm *v, CvmAddr end, const CvmValue *value)
 {
     Tracker *t;
-    CvmValue key;
+    const Segment *s;
+    const CvmValue *key;
 
     TRY(owner(v, end, &t));
     if (end.off < 3) return CVM_ADDRESS;
     end.off -= 3;
-    key = cvm_read(v, end);
-    if (key.kind != CVM_FELT) return CVM_HINT;
-    return set(v, t, &key.as.f, value, NULL);
+    /* owner verified a registered dictionary segment (always >= 2).
+     * set with no old-value destination cannot grow or write VM memory. */
+    s = v->segments + end.seg;
+    if (end.off >= s->used) return CVM_HINT;
+    key = s->data + end.off;
+    if (key->kind != CVM_FELT) return CVM_HINT;
+    return set(v, t, &key->as.f, value, NULL);
 }
 
 static int before(const Access *a, const Access *b)

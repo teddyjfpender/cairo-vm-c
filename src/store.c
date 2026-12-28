@@ -7,6 +7,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include "internal.h"
+#include "packed.h"
 
 static const CvmValue empty = {0, {{{0,0,0,0}}}};
 
@@ -227,22 +228,26 @@ size_t cvm_size(const Cvm *v, long seg)
 /* Caller has already checked the segment index. Avoid copying a 40-byte
  * cell to answer assignment and conflict queries. Segment zero owns only
  * the suffix following the immutable image. */
-static const CvmValue *existing(const Cvm *v, const Segment *s, CvmAddr a)
+static const CvmValue *existing(const Cvm *v, const Segment *s, CvmAddr a,
+                                CvmValue *scratch)
 {
     if (a.off >= s->used) return &empty;
     if (!a.seg) {
         if (a.off < v->program->count) return v->program->image + a.off;
         a.off -= v->program->count;
     }
-    return s->data + a.off;
+    if (!v->packed) return s->data + a.off;
+    *scratch = packed_value(v->packed[a.seg] + a.off);
+    return scratch;
 }
 
 CvmValue cvm_read(const Cvm *v, CvmAddr a)
 {
     const Segment *s;
-    if ((size_t)a.seg < v->count) return *existing(v,v->segments+a.seg,a);
+    CvmValue scratch;
+    if ((size_t)a.seg < v->count) return *existing(v,v->segments+a.seg,a,&scratch);
     s = cvm_temp_segment(v,a.seg);
-    return s ? *existing(v,s,a) : empty;
+    return s ? *existing(v,s,a,&scratch) : empty;
 }
 
 static int same_felt(const CvmValue *x, const CvmValue *y)
@@ -269,10 +274,11 @@ __attribute__((always_inline)) __inline__
 static CvmError check(const Cvm *v, CvmAddr a, const CvmValue *x, Segment **fresh)
 {
     const CvmValue *prev;
+    CvmValue scratch;
     Segment *s;
     s = (size_t)a.seg < v->count ? v->segments+a.seg : cvm_temp_segment(v,a.seg);
     if (!s) return CVM_ADDRESS;
-    prev = existing(v,s,a);
+    prev = existing(v,s,a,&scratch);
     if (v->assigned_only && !prev->kind) return CVM_MISSING;
     if (a.off >= s->cap) return FULL(v,a.seg);
     /* A nonnegative integer below 2^251 is already canonical. */
@@ -315,7 +321,9 @@ static void put(Cvm *v, CvmAddr a, const CvmValue *x)
         if (a.off < v->program->count) return;
         a.off -= v->program->count;
     }
-    s->data[a.off] = *x;
+    if (!v->packed) s->data[a.off] = *x;
+    else v->packed[a.seg][a.off] = x->kind == CVM_PTR ?
+        packed_pointer(x->as.p) : packed_number(x->as.f);
 }
 
 void cvm_put(Cvm *v, CvmAddr a, CvmValue x)

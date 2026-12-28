@@ -381,6 +381,57 @@ static void complete(void)
     cvm_program_free(p);
 }
 
+/* Enter after a gap, then mix immediate data, AP feedback and fixed FP
+ * sources in either operand. The AP sources overlap previous outputs.
+ * Distinct raw offsets must be counted even when their addresses alias. */
+static void append_usage(void)
+{
+    static const CvmWord ops[] = {
+        0x480680017fff8000UL,   /* push 13 */
+        0x48307ffe7fff8000UL,   /* [ap-1] + [ap-2] */
+        0x48327ffe7fff8000UL,   /* [fp-1] + [ap-2] */
+        0x482880027fff8000UL    /* [ap-1] + [fp+2] */
+    };
+    CvmConfig cfg = {"plain",NULL,0,1,0,0,0,0};
+    CvmRegs rows[2][64];
+    CvmProof q[2];
+    unsigned char seen[2][64];
+    Felt code[64];
+    CvmProgram *p;
+    Cvm *v;
+    size_t caps[2] = {0,64};
+    size_t len, n, i, j;
+    int fast;
+    for (len = 2; len <= 12; ++len) {
+        memset(code,0,sizeof code);
+        code[0].limb[0] = 0x040780017fff7fffUL;
+        code[1].limb[0] = 2;
+        n = 2;
+        for (i = 0; i < sizeof ops/sizeof ops[0]; ++i)
+            for (j = 0; j < len; ++j) {
+                code[n++].limb[0] = ops[i];
+                if (!i) code[n++].limb[0] = 13;
+            }
+        cfg.finish = n;
+        code[n].limb[0] = 0x010780017fff7fffUL;
+        caps[0] = n+2;
+        p = cvm_program(code,caps[0]);
+        assert(p);
+        v = cvm_new(p,caps,2,0);
+        assert(v);
+        for (fast = 0; fast <= 1; ++fast) {
+            assert(!cvm_proof_run(v,&cfg,64,rows[fast],seen[fast],64,q+fast,fast));
+            assert(q[fast].holes == 3 && q[fast].sizes[1] == 4+4*len);
+            assert(q[fast].rc_min == 32766 && q[fast].rc_max == 32770);
+        }
+        assert(!memcmp(q,q+1,sizeof q[0]));
+        assert(!memcmp(rows[0],rows[1],q[0].steps*sizeof rows[0][0]));
+        assert(!memcmp(seen[0],seen[1],q[0].sizes[1]));
+        cvm_free(v);
+        cvm_program_free(p);
+    }
+}
+
 /* Reserve a stack gap, write one cell and end in the canonical loop.
  * Two real instructions need 1,024 rows because 1,025 addresses were
  * never accessed. A power-of-two round-up alone would choose four. */
@@ -435,5 +486,6 @@ int main(void)
     refused();
     instructions();
     complete();
+    append_usage();
     return 0;
 }

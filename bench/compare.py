@@ -156,7 +156,7 @@ def main():
     parser.add_argument("--rust", type=Path, default=target / "release/cvm-rust-baseline")
     parser.add_argument("--c", type=Path, default=ROOT / "build/speed")
     parser.add_argument("--real", type=Path, default=ROOT / "build/real")
-    parser.add_argument("--engine", choices=["ref", "fast", "aot"], nargs="+", default=["ref", "fast"])
+    parser.add_argument("--engine", choices=["ref", "fast", "aot", "compact"], nargs="+", default=["ref", "fast"])
     parser.add_argument("--workload", choices=KINDS, nargs="+", default=KINDS)
     parser.add_argument("--steps", type=int, default=500_000)
     parser.add_argument("--samples", type=int, default=9)
