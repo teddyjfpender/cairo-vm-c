@@ -202,13 +202,12 @@ static size_t cvm_equation_rest(Cvm *v, const CvmInsn *d, CvmDivisors *m,
      * destination can receive the arithmetic result directly. */
     if (a->kind == CVM_FELT && b->kind == CVM_FELT && d->res) {
         Felt expected;
+        if (dst->kind ? dst->kind != CVM_FELT : v->assigned_only) return 0;
+        /* One place for both, because this code is large in each build. */
+        cvm_felt_result(dst->kind ? &expected : &dst->as.f,&a->as.f,&b->as.f,d->res);
         if (dst->kind) {
-            if (dst->kind != CVM_FELT) return 0;
-            cvm_felt_result(&expected,&a->as.f,&b->as.f,d->res);
             if (!cvm_felt_equal(&expected,&dst->as.f)) return 0;
         } else {
-            if (v->assigned_only) return 0;
-            cvm_felt_result(&dst->as.f,&a->as.f,&b->as.f,d->res);
             dst->kind = CVM_FELT;
             fresh = dst;
         }
