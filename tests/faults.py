@@ -468,17 +468,67 @@ FAULTS["src/cache.c"] = {
         ("!memcmp(in,p->input,sizeof p->input)", "!memcmp(in,p->input,2*sizeof *p->input)"),
     "a permutation is found where nobody wrote one": ("cache->perm_tags[i] == cache->generation &&", ""),
 }
-TESTS = {name: [f"tests/{name}.c", "tests/contract.c", "tests/shown.c"] for name in ("given", "calls")}
+# Their answers were recorded from another implementation. They come first: what they
+# notice is a mistake because the reference says so, not because we do.
+RECORDED = ("edges", "starknet", "play", "writes")
+TESTS = {"edges": ["tests/edges.c"]}
+for name in RECORDED[1:]:
+    TESTS[name] = [f"tests/{name}.c", "examples/read_class.c", "examples/revert_text.c"]
+for name in ("given", "calls"):
+    TESTS[name] = [f"tests/{name}.c", "tests/contract.c", "tests/shown.c"]
 TESTS["calls"].append("examples/revert_text.c")
 TESTS["legacy"] = ["tests/legacy.c", "examples/revert_text.c"]
 TESTS["syscalls"] = ["tests/syscalls.c", "bench/contracts/window_meter.c", "tests/contract.c", "tests/shown.c", "examples/revert_text.c"]
 for name in ("store", "full", "steps", "proof", "cache"):
     TESTS[name] = [f"tests/{name}.c"]
+# A rule that is wrong by one, or that was wrong here once. ../tests/edges/README.md
+LIMITS = {
+    "src/hints.c": {
+        "an inverse of 256 bits without an answer fails the contract": ("if (!mask) return CVM_HINT;", "if (!mask) return CVM_MATH;"),
+        "a split by zero fails the contract": ("return h->kind == CVM_SPLIT ? CVM_HINT : CVM_MATH;", "return CVM_MATH;"),
+        "less than is less or equal": ("out[0].as.f.limb[0] = cmp(in,in+1) < 0;", "out[0].as.f.limb[0] = cmp(in,in+1) <= 0;"),
+    },
+    "src/circuit.c": {
+        "a circuit modulo 1 fails the contract":
+            ("is_one(&c->modulus)) return CVM_HINT;", "is_one(&c->modulus)) return CVM_MATH;"),
+        "a gate without inputs fails the contract": ("if (i < adds) return CVM_HINT;", "if (i < adds) return CVM_MISSING;"),
+    },
+    "src/call.c": {
+        "an instruction that only new versions refuse fails the contract":
+            ("if (err == CVM_INSTRUCTION && !f->vm->hint_failed && cvm_open_instruction(f->vm))", "if (0)"),
+    },
+    "src/legacy.c": {
+        "a value at an open limit fails the contract":
+            ("return less(limit,x) ? CVM_ASSERT : CVM_HINT;", "return CVM_ASSERT;"),
+        "a value over a limit is left open": ("return less(limit,x) ? CVM_ASSERT : CVM_HINT;", "return CVM_HINT;"),
+        "ten is less than ten": ("x.limb[0] >= 10)", "x.limb[0] > 10)"),
+        "equal is not less or equal": ("return bit(v,ap,less(&y,&x));", "return bit(v,ap,!less(&x,&y));"),
+        "equal is less than": ("return less(&x,&y) ? CVM_OK : CVM_ASSERT;", "return !less(&y,&x) ? CVM_OK : CVM_ASSERT;"),
+    },
+    "src/builtin.c": {
+        "a range check of 96 bits allows 97": ("x->as.f.limb[1] >> 32)", "x->as.f.limb[1] >> 33)"),
+        "bitwise allows 252 bits": ("(in[0].limb[3] | in[1].limb[3]) >> 59)", "(in[0].limb[3] | in[1].limb[3]) >> 60)"),
+        "Keccak allows 201 bits": ("(in[i].limb[3] >> 8)", "(in[i].limb[3] >> 9)"),
+    },
+    "src/syscall.c": {
+        "an address has 252 bits": ("good = !(v->limb[3] >> 59);", "good = !(v->limb[3] >> 60);"),
+        "a flag may be 2": ("good = FITS_WORD(*v) && v->limb[0] < 2;", "good = FITS_WORD(*v) && v->limb[0] <= 2;"),
+        "half a number has 129 bits": ("good = !(v->limb[3] | v->limb[2]);", "good = !(v->limb[3] | v->limb[2] >> 1);"),
+        "an L1 address has 161 bits": ("(x->limb[3] || x->limb[2] >> 32))", "(x->limb[3] || x->limb[2] >> 33))"),
+        "one event more than the rules allow": ("if (n <= most) return CVM_OK;", "if (n <= most+1) return CVM_OK;"),
+        "one event less than the rules allow": ("if (n <= most) return CVM_OK;", "if (n < most) return CVM_OK;"),
+        "a block hash one block too new": ("number > now-lag)", "number > now-lag+1)"),
+        "a block hash one block too old": ("number > now-lag)", "number >= now-lag)"),
+        "calls one deeper than the rules allow":
+            ("depth == f->w->request->rules->max_depth;", "depth == f->w->request->rules->max_depth+1;"),
+    },
+}
+for file, limits in LIMITS.items():
+    FAULTS.setdefault(file, {}).update(limits)
+
 # make writes the generated code. It is compiled with the planted headers.
 GENERATED = ["cvm_pair.c", "cvm_block.c", "cvm_mixed.c"]
 TESTS["aot"] = ["tests/aot.c", *(f"tests/{name}" for name in GENERATED)]
-for name in ("starknet", "play", "writes"):
-    TESTS[name] = [f"tests/{name}.c", "examples/read_class.c", "examples/revert_text.c"]
 TESTS["engine"] = ["tests/engine.c", "tests/contract.c", "tests/shown.c", "examples/revert_text.c"]
 
 
@@ -508,10 +558,11 @@ def fails(root, changed):
         objects.append(str(out))
     for name, sources in TESTS.items():
         compile_c(root/name, [*sources, *objects], root)
-        command = {"starknet": [sys.executable, "-B", str(ROOT/"tests/starknet.py"), str(root/name)],
+        command = {"edges": [sys.executable, "-B", str(ROOT/"tests/edges.py")],
+                   "starknet": [sys.executable, "-B", str(ROOT/"tests/starknet.py"), str(root/name)],
                    "play": [sys.executable, "-B", str(ROOT/"tests/play.py")],
                    "writes": [sys.executable, "-B", str(ROOT/"tests/writes.py")]}.get(name, [root/name])
-        built = {"PLAY": str(root/"play"), "WRITES": str(root/"writes")}
+        built = {"EDGES": str(root/"edges"), "PLAY": str(root/"play"), "WRITES": str(root/"writes")}
         if subprocess.run(command, env={**os.environ, **built}, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode:
             return name
     return None
