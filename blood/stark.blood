@@ -31,14 +31,10 @@ priv const PEDERSEN_BOTH_LOW: StarkPoint = StarkPoint {
     y: Felt { a: 0x619e9f6cc7f2d91e, b: 0x99a8c0005a7013c3, c: 0x689eacf8a13d4b65, d: 0x004d3f6e76f2d6bd },
 }
 
-// Keep the full product and reduction out of each point formula.
-@inline(never)
-priv fn stark_mul(x: Felt, y: Felt) -> Felt { mulf(x, y) }
-
-priv fn stark_square(x: Felt) -> Felt { stark_mul(x, x) }
+priv fn stark_square(x: Felt) -> Felt { mulf(x, x) }
 
 priv fn stark_rhs(x: Felt) -> Felt {
-    addf(stark_mul(addf(stark_square(x), felt(1)), x), STARK_BETA)
+    addf(mulf(addf(stark_square(x), felt(1)), x), STARK_BETA)
 }
 
 priv fn stark_on_curve(x: Felt, y: Felt) -> bool {
@@ -52,14 +48,14 @@ priv fn stark_infinity() -> StarkPoint {
 // Double a finite point. EC_OP shares Z^2 with the equal-x check.
 priv fn stark_double(p: StarkPoint, zz: Felt) -> StarkPoint {
     let yy = stark_square(p.y)
-    let s2 = stark_mul(addf(p.x, p.x), yy)
+    let s2 = mulf(addf(p.x, p.x), yy)
     let s = addf(s2, s2)
     let xx = stark_square(p.x)
     let m = addf(addf(xx, addf(xx, xx)), stark_square(zz))
     let x = subf(stark_square(m), addf(s, s))
     let t = stark_square(addf(yy, yy))
-    let y = subf(stark_mul(m, subf(s, x)), addf(t, t))
-    let z = stark_mul(addf(p.y, p.y), p.z)
+    let y = subf(mulf(m, subf(s, x)), addf(t, t))
+    let z = mulf(addf(p.y, p.y), p.z)
     StarkPoint { x, y, z }
 }
 
@@ -67,11 +63,11 @@ priv fn stark_double(p: StarkPoint, zz: Felt) -> StarkPoint {
 // h and r are the differences to the second point over that denominator.
 priv fn stark_add(u: Felt, s: Felt, h: Felt, r: Felt, z: Felt) -> StarkPoint {
     let hh = stark_square(h)
-    let hhh = stark_mul(h, hh)
-    let v = stark_mul(u, hh)
+    let hhh = mulf(h, hh)
+    let v = mulf(u, hh)
     let x = subf(subf(stark_square(r), hhh), addf(v, v))
-    let y = subf(stark_mul(r, subf(v, x)), stark_mul(s, hhh))
-    StarkPoint { x, y, z: stark_mul(z, h) }
+    let y = subf(mulf(r, subf(v, x)), mulf(s, hhh))
+    StarkPoint { x, y, z: mulf(z, h) }
 }
 
 priv fn stark_bits(x: Felt) -> u64 {
@@ -97,13 +93,13 @@ priv fn ec_op(px: Felt, py: Felt, qx: Felt, qy: Felt, m: Felt) -> (Felt, Felt) f
     let n = stark_bits(m)
     for i in 0u64..n {
         let qzz = stark_square(q.z)
-        let u = stark_mul(p.x, qzz)
-        let h = subf(stark_mul(q.x, pzz), u)
+        let u = mulf(p.x, qzz)
+        let h = subf(mulf(q.x, pzz), u)
         if iszero(h) || iszero(q.z) { fail .Builtin }
         if stark_bit(m, i) != 0 {
-            let s = stark_mul(stark_mul(p.y, qzz), q.z)
-            let r = subf(stark_mul(stark_mul(q.y, pzz), p.z), s)
-            p = stark_add(u, s, h, r, stark_mul(p.z, q.z))
+            let s = mulf(mulf(p.y, qzz), q.z)
+            let r = subf(mulf(mulf(q.y, pzz), p.z), s)
+            p = stark_add(u, s, h, r, mulf(p.z, q.z))
             pzz = stark_square(p.z)
         }
         if i + 1 < n { q = stark_double(q, qzz) }
@@ -111,15 +107,15 @@ priv fn ec_op(px: Felt, py: Felt, qx: Felt, qy: Felt, m: Felt) -> (Felt, Felt) f
     if iszero(p.z) { fail .Builtin }
     let iz = divf(felt(1), p.z)
     let iz2 = stark_square(iz)
-    (stark_mul(p.x, iz2), stark_mul(p.y, stark_mul(iz, iz2)))
+    (mulf(p.x, iz2), mulf(p.y, mulf(iz, iz2)))
 }
 
 // Pedersen uses the complete group law with a fixed affine addend.
 priv fn pedersen_add(p: StarkPoint, q: StarkPoint) -> StarkPoint {
     if iszero(p.z) { return q }
     let zz = stark_square(p.z)
-    let h = subf(stark_mul(q.x, zz), p.x)
-    let r = subf(stark_mul(stark_mul(q.y, zz), p.z), p.y)
+    let h = subf(mulf(q.x, zz), p.x)
+    let r = subf(mulf(mulf(q.y, zz), p.z), p.y)
     if iszero(h) {
         if iszero(r) { return stark_double(p, zz) }
         return stark_infinity()

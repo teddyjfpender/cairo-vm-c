@@ -1,0 +1,105 @@
+namespace cairo
+
+// One table per worker or batch, immutable after construction. The low
+// 248 bits form 31 bytes. The last byte is at most 8 for a canonical
+// felt and uses a different base. Each low row stores multiples 1..256,
+// with the last entry supplying the next row's base.
+priv const PEDERSEN_SIDE: u64 = 31 * 256 + 8
+
+@derive(Copy)
+priv struct StarkAffine { x: Felt, y: Felt }
+
+pub struct PedersenTable { priv points: Vec<StarkAffine> }
+
+priv fn StarkAffine.point(p: StarkAffine) -> StarkPoint { StarkPoint { x: p.x, y: p.y } }
+
+// Normalize the whole row with a single field inversion. The unfilled
+// x coordinates hold prefix products of the Jacobian denominators.
+priv fn pedersen_row(mut table: PedersenTable, mut row: Vec<StarkPoint>, base: StarkPoint, n: u64) {
+    row.clear()
+    row.push(base.clone())
+    for i in 1u64..n {
+        let next = pedersen_add(row[i - 1], base)
+        row.push(move next)
+    }
+    let start = table.points.len()
+    let prod = felt(1)
+    for p in row {
+        table.points.push(StarkAffine { x: prod, y: felt(0) })
+        prod = mulf(prod, p.z)
+    }
+    // Every row contains only nonzero multiples of a fixed base.
+    let inv = divf(felt(1), prod)
+    let i = n
+    while i != 0 {
+        i -= 1
+        let iz = mulf(inv, table.points[start + i].x)
+        inv = mulf(inv, row[i].z)
+        let iz2 = stark_square(iz)
+        table.points[start + i] = StarkAffine {
+            x: mulf(row[i].x, iz2), y: mulf(row[i].y, mulf(iz2, iz)),
+        }
+    }
+}
+
+priv fn pedersen_side(mut table: PedersenTable, mut row: Vec<StarkPoint>, low: StarkPoint, high: StarkPoint) {
+    let p = low
+    for _ in 0u64..31 {
+        pedersen_row(mut table, mut row, p, 256)
+        p = table.points[table.points.len() - 1].point()
+    }
+    pedersen_row(mut table, mut row, high, 8)
+}
+
+pub fn PedersenTable.new() -> PedersenTable {
+    let table = PedersenTable { points: Vec.with_capacity<StarkAffine>(2 * PEDERSEN_SIDE) }
+    let row = Vec.with_capacity<StarkPoint>(256)
+    pedersen_side(mut table, mut row, PEDERSEN_X_LOW, PEDERSEN_X_HIGH)
+    pedersen_side(mut table, mut row, PEDERSEN_Y_LOW, PEDERSEN_Y_HIGH)
+    // Use the same Montgomery representation as Poseidon for lookups.
+    for i in 0..table.points.len() {
+        let p = table.points[i]
+        table.points[i] = StarkAffine { x: poseidon_in(p.x), y: poseidon_in(p.y) }
+    }
+    table
+}
+
+// Mixed addition from src/jacobian.h. Coordinates are scaled by R = 2^256.
+// The invariants are x,z < 2p, y < 4p, zz = z^2 < 1.2p. A Montgomery
+// product of values below ap and bp is below (1 + ab/31.9)p.
+priv struct PedersenAcc { x: Felt, y: Felt, z: Felt, zz: Felt }
+
+priv fn pedersen_join(mut p: PedersenAcc, q: StarkAffine) -> bool {
+    let h = lane_sub(mont_product(q.x, p.zz), p.x, 2)
+    // h < 3.2p. For equal x, retry the complete group law from the start.
+    if (h.b | h.c) == 0 && h.a <= 3 && h.d == h.a * PRIME_HI { return false }
+    let r = lane_sub(mont_product(mont_product(q.y, p.z), p.zz), p.y, 4)
+    let hh = mont_product(h, h)
+    let hhh = mont_product(h, hh)
+    let v = mont_product(p.x, hh)
+    p.z = mont_product(p.z, h)
+    p.zz = mont_product(p.z, p.z)
+    let t = lane_add(lane_add(v, v), hhh)
+    p.x = lane_tidy(lane_sub(mont_product(r, r), t, 5))
+    let y = mont_product(lane_sub(v, p.x, 2), r)
+    p.y = lane_sub(y, mont_product(p.y, hhh), 2)
+    true
+}
+
+pub fn PedersenTable.hash(table: PedersenTable, x: Felt, y: Felt) -> Felt requires canonical(x) && canonical(y) {
+    let xl: [u64; 4] = [x.a, x.b, x.c, x.d]
+    let yl: [u64; 4] = [y.a, y.b, y.c, y.d]
+    let one = poseidon_in(felt(1))
+    let p = PedersenAcc { x: poseidon_in(PEDERSEN_SHIFT.x), y: poseidon_in(PEDERSEN_SHIFT.y), z: one, zz: one }
+    for i in 0u64..32 {
+        let shift = (i & 7) * 8
+        let a = (xl[i >> 3] >> shift) & 255
+        let b = (yl[i >> 3] >> shift) & 255
+        if a != 0 && !pedersen_join(mut p, table.points[256 * i + a - 1]) { return pedersen(x, y) }
+        if b != 0 && !pedersen_join(mut p, table.points[PEDERSEN_SIDE + 256 * i + b - 1]) {
+            return pedersen(x, y)
+        }
+    }
+    // R cancels between the numerator and denominator of X / Z^2.
+    divf(reduce_once(p.x), reduce_once(p.zz))
+}

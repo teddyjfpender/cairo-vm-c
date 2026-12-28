@@ -1,0 +1,88 @@
+namespace cairo
+
+priv fn json_felt(mut buf: std.bytes.Bytes, x: Felt) {
+    buf.push_str("\"0x")
+    let limbs = [x.d, x.c, x.b, x.a]
+    let skip = true
+    for i in 0u64..4 {
+        if skip && i != 3 && limbs[i] == 0 { continue }
+        let width: u64 = 16
+        if skip {
+            while width > 1 && limbs[i] >> ((width - 1) * 4) == 0 { width -= 1 }
+        }
+        buf.push_hex(limbs[i], width, .Lower)
+        skip = false
+    }
+    buf.push_str("\"")
+}
+
+priv fn json_list(mut buf: std.bytes.Bytes, xs: [Felt]) {
+    buf.push_str("[")
+    for i in 0..xs.len() {
+        if i > 0 { buf.push_str(",") }
+        json_felt(mut buf, xs[i])
+    }
+    buf.push_str("]")
+}
+
+priv fn json_receipts(h: Host, receipts: [Receipt], t: Inputs) needs { std.sys.Stdio } fails { Fault, std.sys.IoError } {
+    let buf = std.bytes.Bytes.new()
+    for i in 0..receipts.len() {
+        let r = receipts[i]
+        let b = r.bill
+        buf.push_str("{\"tx\":$i,\"hash\":")
+        json_felt(mut buf, r.hash)
+        let flag = if r.reverted { "true" } else { "false" }
+        buf.push_str(",\"reverted\":$flag,\"fee\":${b.fee},\"gas\":[${b.l1},${b.l2},${b.data}],\"da\":[0,0,${b.da}],\"events\":[")
+        for j in r.first..r.end {
+            let ev = h.events[j]
+            if j > r.first { buf.push_str(",") }
+            buf.push_str("[")
+            json_felt(mut buf, ev.contract)
+            buf.push_str(",")
+            json_list(mut buf, ev.keys[..ev.nk])
+            buf.push_str(",")
+            json_list(mut buf, ev.data[..ev.nd])
+            buf.push_str("]")
+        }
+        buf.push_str("]}\n")
+    }
+    let payer = balance(h, t.payer)?
+    let recipient = balance(h, t.recipient)?
+    let seq = balance(h, t.sequencer)?
+    buf.push_str("{\"nonce\":${h.nonce},\"balances\":[$payer,$recipient,$seq]}\n")
+    std.sys.Stdio.write_out(buf.view_of())?
+}
+
+priv fn signed_cli(args: [str]) needs { std.sys.Fs, std.sys.Stdio } fails { Fault, std.sys.IoError } {
+    if args.len() < 3 || args.len() > 4 { fail .Operand }
+    let rounds = decimal(args[2])?
+    if rounds > 10000 { fail .Limit }
+    let fast = args.len() == 3 || mode(args[3])?
+    let reader = Reader { data: load_words(args[1])? }
+    let classes: Vec<Contract> = []
+    classes.push(load_contract(mut reader)?)
+    classes.push(load_contract(mut reader)?)
+    classes[1].vm.table = PedersenTable.new()
+    let t = read_inputs(mut reader, classes[1].vm.table)?
+    for i in 0..(rounds + 1) {
+        let h = funded(t, fast)
+        let begin = std.perf.now_ns()
+        let result = try signed_batch(mut classes, mut h, t)
+        let ns = std.perf.now_ns() - begin
+        match result {
+            .Err(e) => {
+                let a = classes[0].vm.regs.pc
+                let b = classes[1].vm.regs.pc
+                std.sys.Stdio.eprintln("signed fault ${e.code()} at nonce ${h.nonce}, call ${h.calls}, step ${h.steps}, syscall ${h.syscalls}, account PC ${a.seg}:${a.off}, token PC ${b.seg}:${b.off}")
+                fail e
+            },
+            .Ok(rs) => {
+                if i == 0 { json_receipts(h, rs, t)? }
+                else {
+                    std.sys.Stdio.write_out("{\"round\":$i,\"ns\":$ns,\"steps\":${h.steps},\"calls\":${h.calls},\"syscalls\":${h.syscalls},\"ec_op\":${h.ec},\"pedersen\":${h.hashes},\"poseidon\":${h.permutations}}\n")?
+                }
+            },
+        }
+    }
+}

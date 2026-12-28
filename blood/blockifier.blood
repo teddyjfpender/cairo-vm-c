@@ -1,0 +1,166 @@
+namespace cairo
+
+priv struct Inputs {
+    account: Felt, token: Felt, owner: Felt, sender: Felt, chain: Felt
+    signatures: [Signature; 3]
+    construct: Felt, validate_deploy: Felt, validate: Felt, execute: Felt, transfer: Felt
+    payer: Felt, recipient: Felt, sequencer: Felt
+    pay: [Felt; 7], multi: [Felt; 13]
+}
+
+@derive(Copy)
+priv struct Receipt {
+    hash: Felt, reverted: bool, bill: ChargeBill
+    first: u64, end: u64
+}
+
+priv fn read_sig(mut r: Reader) -> Signature fails { Fault } {
+    let a = take_word(mut r)?
+    let b = take_word(mut r)?
+    Signature { r: a, s: b }
+}
+
+priv fn read_inputs(mut r: Reader, table: PedersenTable) -> Inputs fails { Fault } {
+    let account = take_word(mut r)?
+    let token = take_word(mut r)?
+    let owner = take_word(mut r)?
+    let sender = take_word(mut r)?
+    let chain = take_word(mut r)?
+    let deploy_sig = read_sig(mut r)?
+    let pay_sig = read_sig(mut r)?
+    let revert_sig = read_sig(mut r)?
+    if r.pos != r.data.len() || iszero(account) || iszero(token) || eqf(account, token) { fail .Operand }
+    let transfer = entry_selector("transfer")
+    let asset = felt(0x400)
+    let to = felt(0x200)
+    let n = felt(3)
+    let z = felt(0)
+    Inputs {
+        account, token, owner, sender, chain, signatures: [deploy_sig, pay_sig, revert_sig],
+        construct: entry_selector("constructor"), validate_deploy: entry_selector("__validate_deploy__"),
+        validate: entry_selector("__validate__"), execute: entry_selector("__execute__"), transfer,
+        payer: table.balance_key(sender), recipient: table.balance_key(to),
+        sequencer: table.balance_key(felt(0x300)),
+        pay: [felt(1), asset, transfer, n, to, felt(7), z],
+        multi: [felt(2), asset, transfer, n, to, felt(13), z,
+                asset, transfer, n, to, felt(1000000000000001), z],
+    }
+}
+
+priv fn funded(t: Inputs, fast: bool) -> Host {
+    let writes: Vec<Slot> = []
+    writes.push(Slot { contract: felt(0x400), key: t.payer, value: felt(1000000000000000) })
+    Host { writes, events: [], sender: t.sender, chain: t.chain, signature: t.signatures[0],
+           hash: felt(0), class_hash: felt(0), fast }
+}
+
+priv fn balance(h: Host, key: Felt) -> u64 fails { Fault } {
+    let asset = felt(0x400)
+    if !iszero(lookup(h.writes, asset, addf(key, felt(1)))) { fail .Unsupported }
+    narrow(lookup(h.writes, asset, key))?
+}
+
+// Count net changes exactly once, even when the token overwrites a
+// storage slot during a multicall. Reverted writes are already gone.
+priv fn measure_usage(h: Host, start: Mark, t: Inputs, calldata: u64, sierra: u64) -> ChargeUsage {
+    let u = ChargeUsage { deploy: iszero(start.class_hash), calldata, sierra }
+    for i in start.events..h.events.len() {
+        u.event_keys += h.events[i].nk
+        u.event_data += h.events[i].nd
+    }
+    for i in start.writes..h.writes.len() {
+        let w = h.writes[i]
+        if eqf(w.contract, felt(0x400)) && eqf(w.key, t.payer) { continue }
+        let latest = true
+        for j in i + 1..h.writes.len() {
+            if eqf(w.contract, h.writes[j].contract) && eqf(w.key, h.writes[j].key) { latest = false }
+        }
+        if !latest { continue }
+        let old = lookup(h.writes[..start.writes], w.contract, w.key)
+        if !eqf(old, w.value) {
+            u.storage_updates += 1
+            if iszero(old) { u.allocated += 1 }
+        }
+    }
+    u
+}
+
+priv fn apply_tx(mut classes: Vec<Contract>, mut h: Host, t: Inputs, prefix: InvokePrefix,
+                 deploy: bool, nonce: u64, sig: Signature, data: [Felt]) -> Receipt fails { Fault } {
+    let before = mark(h)
+    let salt = felt(42)
+    if h.nonce != nonce || deploy != iszero(h.class_hash) { fail .Transaction }
+    if deploy {
+        let address = classes[1].vm.table.contract_address(felt(0), salt, t.account, data)
+        if !eqf(address, h.sender) { fail .Transaction }
+        h.hash = deploy_v3(h.chain, h.sender, felt(nonce), t.account, salt, data)
+    } else {
+        if !eqf(h.class_hash, t.account) { fail .Transaction }
+        h.hash = invoke_from(prefix, felt(nonce), hash_many(data))
+    }
+    if balance(h, t.payer)? < 100200000 { fail .Transaction }
+    h.signature = sig
+    let gas: u64 = 100000000
+    let call = Call { contract: h.sender, caller: felt(0), name: t.validate, gas, validate: true }
+    let validation = if deploy {
+        h.class_hash = t.account
+        call.category = 0
+        call.name = t.construct
+        let made = invoke(mut classes, 0, call, data, mut h)?
+        if made.failed { fail .Transaction }
+        call.gas = made.gas
+        call.category = 1
+        call.name = t.validate_deploy
+        if data.len() != 1 { fail .Unsupported }
+        invoke(mut classes, 0, call, [t.account, salt, data[0]], mut h)?
+    } else {
+        invoke(mut classes, 0, call, data, mut h)?
+    }
+    if validation.failed || validation.words.len() != 1 || !eqf(validation.words[0], short_string("VALID")) {
+        fail .Transaction
+    }
+    gas = validation.gas
+    let reverted = false
+    if !deploy {
+        let save = mark(h)
+        call.name = t.execute
+        call.gas = gas
+        call.validate = false
+        let outcome = invoke(mut classes, 0, call, data, mut h)?
+        gas = outcome.gas
+        if outcome.failed {
+            restore(mut h, save)
+            reverted = true
+        }
+    }
+    let bill = price_signed(measure_usage(h, before, t, data.len(), 100000000 - gas))?
+    if bill.data > 100000 || bill.l2 > 100000000 || balance(h, t.payer)? < bill.fee { fail .Transaction }
+    let fee_call = Call { contract: felt(0x400), caller: h.sender, name: t.transfer, gas: 10000000000 }
+    let paid = invoke(mut classes, 1, fee_call, [felt(0x300), felt(bill.fee), felt(0)], mut h)?
+    if paid.failed { fail .Transaction }
+    h.fees += bill.fee
+    h.nonce += 1
+    Receipt { hash: h.hash, reverted, bill, first: before.events, end: h.events.len() }
+}
+
+// Roll back the entire attempted transaction on admission, VM or fee errors.
+// A paid execution revert is an included transaction and returns a receipt.
+priv fn transact(mut classes: Vec<Contract>, mut h: Host, t: Inputs, prefix: InvokePrefix,
+                 deploy: bool, nonce: u64, sig: Signature, data: [Felt]) -> Receipt fails { Fault } {
+    let save = mark(h)
+    match try apply_tx(mut classes, mut h, t, prefix, deploy, nonce, sig, data) {
+        .Ok(r) => r,
+        .Err(e) => {
+            restore(mut h, save)
+            fail e
+        },
+    }
+}
+
+priv fn signed_batch(mut classes: Vec<Contract>, mut h: Host, t: Inputs) -> [Receipt; 3] fails { Fault } {
+    let prefix = invoke_prefix(h.chain, h.sender)
+    let a = transact(mut classes, mut h, t, prefix, true, 0, t.signatures[0], [t.owner])?
+    let b = transact(mut classes, mut h, t, prefix, false, 1, t.signatures[1], t.pay)?
+    let c = transact(mut classes, mut h, t, prefix, false, 2, t.signatures[2], t.multi)?
+    [a, b, c]
+}

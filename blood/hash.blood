@@ -17,10 +17,11 @@ priv fn mont_reduce(lo: Felt, hi: Felt) -> Felt {
     let (t, k) = std.u64.add_carry(lo.d, p0.lo, k)
     let (m3, h) = std.u64.sub_borrow(0, t, 0)
     let p3 = m3.mul_wide(PRIME_HI)
-    let (a, k) = std.u64.add_carry(hi.a, p1.lo, k)
+    let hi0 = p0.hi + k + h
+    let (a, k) = std.u64.add_carry(hi.a, p1.lo, 0)
     let (b, k) = std.u64.add_carry(hi.b, p2.lo, k)
     let (c, k) = std.u64.add_carry(hi.c, p3.lo, k)
-    let (a, h) = std.u64.add_carry(a, p0.hi, h)
+    let (a, h) = std.u64.add_carry(a, hi0, 0)
     let (b, h) = std.u64.add_carry(b, p1.hi, h)
     let (c, h) = std.u64.add_carry(c, p2.hi, h)
     Felt { a, b, c, d: hi.d + p3.hi + k + h }
@@ -64,6 +65,8 @@ priv fn lane_sub(x: Felt, y: Felt, n: u64) -> Felt {
     let (b, k) = std.u64.sub_borrow(x.b, y.b, k)
     let (c, k) = std.u64.sub_borrow(x.c, y.c, k)
     let d = x.d - y.d - k + n * PRIME_HI
+    // Only a low-limb wrap changes the remaining words.
+    if a + n >= n { return Felt { a: a + n, b, c, d } }
     let (a, k) = std.u64.add_carry(a, n, 0)
     let (b, k) = std.u64.add_carry(b, 0, k)
     let (c, k) = std.u64.add_carry(c, 0, k)
@@ -76,6 +79,7 @@ priv fn lane_sub(x: Felt, y: Felt, n: u64) -> Felt {
 priv fn lane_tidy(x: Felt) -> Felt {
     let q = x.d >> 59
     let n = if q > 0 { q - 1 } else { 0 }
+    if x.a >= n { return Felt { a: x.a - n, b: x.b, c: x.c, d: x.d - n * PRIME_HI } }
     let (a, k) = std.u64.sub_borrow(x.a, n, 0)
     let (b, k) = std.u64.sub_borrow(x.b, 0, k)
     let (c, k) = std.u64.sub_borrow(x.c, 0, k)
@@ -84,6 +88,7 @@ priv fn lane_tidy(x: Felt) -> Felt {
 
 // Even lane z is below 8p before adding the key. Since R > 31.9p,
 // a keyed input below 9p squares below 3.54p and cubes below 2p.
+@inline(always)
 priv fn keyed_cube(x: Felt, key: Felt) -> Felt {
     let t = lane_add(x, key)
     mont_product(mont_product(t, t), t)
@@ -91,6 +96,7 @@ priv fn keyed_cube(x: Felt, key: Felt) -> Felt {
 
 priv struct Sponge { x: Felt, y: Felt, z: Felt }
 
+@overflow(wrap)
 priv fn permute(s: Sponge) -> Sponge {
     let x = s.x
     let y = s.y

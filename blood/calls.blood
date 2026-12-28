@@ -1,0 +1,185 @@
+namespace cairo
+
+// Limited offline Starknet 0.14.4 profile. Only the pinned two contracts
+// are installed. All storage reads see the latest unrolled journal entry.
+@derive(Copy)
+priv struct Slot { contract: Felt, key: Felt, value: Felt }
+
+@derive(Copy)
+priv struct Event {
+    contract: Felt
+    nk: u64, nd: u64
+    keys: [Felt; 8]
+    data: [Felt; 16]
+}
+
+@derive(Copy)
+priv struct Signature { r: Felt, s: Felt }
+
+@derive(Copy)
+priv struct Mark { writes: u64, events: u64, nonce: u64, class_hash: Felt, fees: u64 }
+
+priv struct Host {
+    writes: Vec<Slot>
+    events: Vec<Event>
+    sender: Felt, chain: Felt, signature: Signature, hash: Felt, class_hash: Felt
+    nonce: u64 = 0, fees: u64 = 0
+    steps: u64 = 0, calls: u64 = 0, syscalls: u64 = 0, draws: u64 = 0
+    ec: u64 = 0, hashes: u64 = 0, permutations: u64 = 0
+    fast: bool = true
+}
+
+priv fn mark(h: Host) -> Mark {
+    Mark { writes: h.writes.len(), events: h.events.len(), nonce: h.nonce, class_hash: h.class_hash, fees: h.fees }
+}
+
+priv fn restore(mut h: Host, m: Mark) {
+    h.writes.truncate(m.writes)
+    h.events.truncate(m.events)
+    h.nonce = m.nonce
+    h.class_hash = m.class_hash
+    h.fees = m.fees
+}
+
+priv fn lookup(writes: [Slot], contract: Felt, key: Felt) -> Felt {
+    let i = writes.len()
+    while i > 0 {
+        i -= 1
+        if eqf(writes[i].contract, contract) && eqf(writes[i].key, key) { return writes[i].value }
+    }
+    felt(0)
+}
+
+@derive(Copy)
+priv struct Call {
+    contract: Felt, caller: Felt, name: Felt, gas: u64
+    validate: bool = false, category: u64 = 1
+}
+
+priv struct Frame {
+    call: Call, entry: Entry
+    cursor: u64 = 0, info: u64 = 0, arena: u64 = 0, next: u64 = 0
+}
+
+priv struct Returned { gas: u64, failed: bool, words: Vec<Felt> }
+
+priv fn entry(c: Contract, call: Call) -> Entry fails { Fault } {
+    for e in c.entries {
+        if e.category == call.category && eqf(e.name, call.name) { return e }
+    }
+    fail .Unsupported
+}
+
+priv fn array_segment(mut vm: Machine, words: [Felt]) -> u64 fails { Fault } {
+    let id = segment(mut vm, 5)?
+    for w in words { vm.extra[id - 2].cells.push(w) }
+    id
+}
+
+priv fn begin_call(mut c: Contract, call: Call, data: [Felt]) -> Frame fails { Fault } {
+    let e = entry(c, call)?
+    let n = e.n
+    if call.gas < 10000 || data.len() > 4096 { fail .Limit }
+    c.vm.reset(Regs { pc: Addr { seg: 0, off: e.pc }, ap: n + 6, fp: n + 6 })
+    for i in 0..n {
+        let id = segment(mut c.vm, (e.kinds >> (i * 8)) & 255)?
+        c.vm.cells.push(ptr(id, 0))
+    }
+    let prices = array_segment(mut c.vm, [felt(4050), felt(583), felt(4085), felt(491), felt(230), felt(604), felt(3334)])?
+    let last = c.vm.code.len() - 1
+    c.vm.code[last] = ptr(prices, 0)
+    let system = segment(mut c.vm, 0)?
+    let input = array_segment(mut c.vm, data)?
+    let fp = segment(mut c.vm, 5)?
+    let ret = segment(mut c.vm, 5)?
+    c.vm.cells.push(felt(call.gas - 10000))
+    c.vm.cells.push(ptr(system, 0))
+    c.vm.cells.push(ptr(input, 0))
+    c.vm.cells.push(ptr(input, data.len()))
+    c.vm.cells.push(ptr(fp, 0))
+    c.vm.cells.push(ptr(ret, 0))
+    Frame { call, entry: e }
+}
+
+priv fn copy_span(vm: Machine, a: Felt, b: Felt, mut words: Vec<Felt>, limit: u64) fails { Fault } {
+    if !is_ptr(a) || !is_ptr(b) || a.a != b.a || a.b > b.b || b.b - a.b > limit ||
+        a.a >= vm.active + 2 { fail .Address }
+    for i in a.b..b.b {
+        let w = read(vm, Addr { seg: a.a, off: i })
+        if empty(w) || is_ptr(w) { fail .Operand }
+        words.push(w)
+    }
+}
+
+priv fn finish_call(vm: Machine, f: Frame, mut h: Host) -> Returned fails { Fault } {
+    let n = f.entry.n
+    let ap = vm.regs.ap
+    if ap < n + 5 || ap > vm.cells.len() || vm.regs.pc != (Addr { seg: n + 6, off: 0 }) { fail .Assertion }
+    for i in 0..n {
+        let size = vm.extra[i].cells.len()
+        let width: u64 = match vm.extra[i].kind { 1 => 1, 2 => 3, 3 => 6, _ => 7 }
+        if size % width != 0 || !eqf(vm.cells[ap - 5 - n + i], ptr(i + 2, size)) { fail .Builtin }
+        for w in vm.extra[i].cells {
+            if empty(w) { fail .Builtin }
+        }
+        if width == 7 { h.ec += size / width }
+        if width == 3 { h.hashes += size / width }
+        if width == 6 { h.permutations += size / width }
+    }
+    let gas = narrow(vm.cells[ap - 5])?
+    let flag = narrow(vm.cells[ap - 3])?
+    if gas > f.call.gas || flag > 1 || !eqf(vm.cells[ap - 4], ptr(n + 3, f.cursor)) ||
+        vm.extra[n + 1].cells.len() != f.cursor { fail .Assertion }
+    let words: Vec<Felt> = []
+    copy_span(vm, vm.cells[ap - 2], vm.cells[ap - 1], mut words, 4096)?
+    Returned { gas, failed: flag == 1, words }
+}
+
+priv fn hint_op(mut vm: Machine, mut f: Frame, mut h: Host, kind: u64, a: [Expr]) fails { Fault } {
+    match kind {
+        0 => {
+            let id = segment(mut vm, 0)?
+            assign(mut vm, a[0], ptr(id, 0))?
+        },
+        1 | 2 => {
+            let x = number(vm, a[0])?
+            let y = number(vm, a[1])?
+            let yes = less_word(x, y) || (kind == 2 && eqf(x, y))
+            assign(mut vm, a[2], felt(if yes { 1 } else { 0 }))?
+        },
+        3 | 4 => {
+            let x = number(vm, a[0])?
+            let y = number(vm, a[1])?
+            let (q, r) = divmod_word(x, y)?
+            let out: u64 = if kind == 3 { 3 } else { 2 }
+            if kind == 3 {
+                let cap = number(vm, a[2])?
+                if less_word(cap, q) {
+                    q = cap
+                    r = subf(x, mulf(cap, y))
+                }
+            }
+            assign(mut vm, a[out], q)?
+            assign(mut vm, a[out + 1], r)?
+        },
+        6 => {
+            // Reproducible offline blinding stream, never for live sequencing.
+            let (x, y) = random_ec_point([1, 0, 0, 0], h.draws)?
+            h.draws += 1
+            assign(mut vm, a[0], x)?
+            assign(mut vm, a[1], y)?
+        },
+        7 => {
+            let x = field_sqrt(number(vm, a[0])?)
+            assign(mut vm, a[1], x)?
+        },
+        8 => {
+            if f.arena == 0 { f.arena = segment(mut vm, 0)? }
+            let size = narrow(number(vm, a[0])?)?
+            if size > 16384 - f.next { fail .Limit }
+            assign(mut vm, a[1], ptr(f.arena, f.next))?
+            f.next += size
+        },
+        _ => fail .Unsupported,
+    }
+}

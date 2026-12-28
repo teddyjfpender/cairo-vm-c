@@ -25,16 +25,30 @@ priv fn balance_key(account: Felt) -> Felt {
     reduce_address(pedersen(entry_selector("ERC20_balances"), account))
 }
 
-priv fn pedersen_many(words: [Felt]) -> Felt {
+pub fn PedersenTable.balance_key(table: PedersenTable, account: Felt) -> Felt {
+    reduce_address(table.hash(entry_selector("ERC20_balances"), account))
+}
+
+priv fn pedersen_many(words: [Felt], pair: (Felt, Felt) -> Felt) -> Felt {
     let s = felt(0)
-    for w in words { s = pedersen(s, w) }
-    pedersen(s, felt(words.len()))
+    for w in words { s = pair(s, w) }
+    pair(s, felt(words.len()))
+}
+
+priv fn derive_address(deployer: Felt, salt: Felt, class_hash: Felt, args: [Felt],
+                       pair: (Felt, Felt) -> Felt) -> Felt {
+    let fields: [Felt; 5] = [short_string("STARKNET_CONTRACT_ADDRESS"), deployer, salt,
+                             class_hash, pedersen_many(args, pair)]
+    reduce_address(pedersen_many(fields, pair))
 }
 
 priv fn contract_address(deployer: Felt, salt: Felt, class_hash: Felt, args: [Felt]) -> Felt {
-    let fields: [Felt; 5] = [short_string("STARKNET_CONTRACT_ADDRESS"), deployer, salt,
-                             class_hash, pedersen_many(args)]
-    reduce_address(pedersen_many(fields))
+    derive_address(deployer, salt, class_hash, args) { x, y => pedersen(x, y) }
+}
+
+pub fn PedersenTable.contract_address(table: PedersenTable, deployer: Felt, salt: Felt,
+                                       class_hash: Felt, args: [Felt]) -> Felt {
+    derive_address(deployer, salt, class_hash, args) { x, y => table.hash(x, y) }
 }
 
 // The V3 envelopes here are the non-query forms in blockifier/{signed,oracle}.

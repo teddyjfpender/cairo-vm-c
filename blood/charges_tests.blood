@@ -1,0 +1,15 @@
+namespace cairo
+
+// Resource counts and receipts from blockifier/signed/driver.c
+// with the 0.14.4 schedule and unit prices.
+test "signed DeployAccount, transfer and reverted multicall fees" {
+    let deploy = ChargeUsage { deploy: true, calldata: 1, sierra: 135735, storage_updates: 2, allocated: 1 }
+    assert price_signed(deploy)? == ChargeBill { l1: 0, l2: 1153095, data: 256, da: 224, fee: 1153351 }
+    let pay = ChargeUsage { deploy: false, calldata: 7, sierra: 637515, event_keys: 1, event_data: 4,
+                            storage_updates: 2, allocated: 1 }
+    assert price_signed(pay)? == ChargeBill { l1: 0, l2: 1676315, data: 224, da: 192, fee: 1676539 }
+    let reverted = ChargeUsage { deploy: false, calldata: 13, sierra: 90525 + 737710 }
+    assert price_signed(reverted)? == ChargeBill { l1: 0, l2: 1465035, data: 128, da: 128, fee: 1465163 }
+    let too_big = ChargeUsage { deploy: false, calldata: 0, sierra: std.u64.MAX }
+    assert (try price_signed(too_big)) is .Err(.Limit)
+}

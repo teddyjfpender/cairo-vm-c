@@ -65,4 +65,14 @@ test "contract addresses and ERC20 balance keys" {
     let sender = contract_address(felt(0), felt(42), class_hash, [owner])
     assert sender == word("0x6f9cca06dd74fbe10879af189d2c16369b26837f2650ea9d5e1644c71f3e2ce")?
     assert balance_key(felt(31337)) == word("0x7e058fe6c39f2df5b240b66ecb1916c451182b45d36bf2d362e2fd223459df4")?
+    let table = PedersenTable.new()
+    assert table.contract_address(felt(0), felt(42), class_hash, [owner]) == sender
+    assert table.balance_key(felt(31337)) == balance_key(felt(31337))
+}
+
+test "Poseidon lane corrections carry across all three low limbs" {
+    let twice = 2 * PRIME_HI
+    assert lane_sub(felt(0), felt(1), 2) == Felt { a: 1, d: twice }
+    assert lane_tidy(Felt { a: 0, d: twice }) == negf(felt(2))
+    assert poseidon_out(Felt { a: 4, d: 4 * PRIME_HI }) == felt(0)
 }

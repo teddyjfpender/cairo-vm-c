@@ -53,7 +53,7 @@ priv fn cache_output(mut s: Segment, off: u64, x: Felt) fails { Fault } {
 }
 
 // Resolve a whole builtin instance on the first output read.
-priv fn deduce(mut s: Segment, off: u64) fails { Fault } {
+priv fn deduce(mut s: Segment, off: u64, table: PedersenTable) fails { Fault } {
     if s.kind < 2 || s.kind > 4 || off >= 16384 { return }
     let width: u64 = match s.kind { 2 => 3, 3 => 6, _ => 7 }
     let inputs: u64 = match s.kind { 2 => 2, 3 => 3, _ => 5 }
@@ -63,7 +63,7 @@ priv fn deduce(mut s: Segment, off: u64) fails { Fault } {
     let x = checked_input(s, base)?
     let y = checked_input(s, base + 1)?
     if s.kind == 2 {
-        let z = pedersen(x, y)
+        let z = if table.points.is_empty() { pedersen(x, y) } else { table.hash(x, y) }
         cache_output(mut s, base + 2, z)?
     } else if s.kind == 3 {
         let (a, b, c) = poseidon(x, y, checked_input(s, base + 2)?)

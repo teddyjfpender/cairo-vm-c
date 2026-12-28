@@ -21,14 +21,14 @@ priv struct Contract {
 
 priv struct Reader { data: Vec<Felt>, pos: u64 = 0 }
 
-priv fn Reader.take(mut r: Reader) -> Felt fails { Fault } {
+priv fn take_word(mut r: Reader) -> Felt fails { Fault } {
     if r.pos >= r.data.len() { fail .Missing }
     r.pos += 1
     r.data[r.pos - 1]
 }
 
 priv fn Reader.size(mut r: Reader, cap: u64) -> u64 fails { Fault } {
-    let n = narrow(r.take()?)?
+    let n = narrow(take_word(mut r)?)?
     if n > cap { fail .Limit }
     n
 }
@@ -37,7 +37,7 @@ priv fn load_contract(mut r: Reader) -> Contract fails { Fault } {
     let n = r.size(1000000)?
     if n == 0 { fail .Operand }
     let code = Vec.with_capacity<Felt>(n + 2)
-    for _ in 0..n { code.push(r.take()?) }
+    for _ in 0..n { code.push(take_word(mut r)?) }
     code.push(felt(0x208b7fff7fff7ffe))
     code.push(felt(0)) // Bound to the entry's price segment at call time.
     let vm = Machine.new(move code, 65536, start(0, 0))?
@@ -56,7 +56,7 @@ priv fn load_contract(mut r: Reader) -> Contract fails { Fault } {
         hints.push(Hint { pc, kind, at: args.len() })
         for _ in 0..arity {
             let tag = r.size(655359)?
-            let value = r.take()?
+            let value = take_word(mut r)?
             args.push(Expr { tag, value })
         }
     }
@@ -64,7 +64,7 @@ priv fn load_contract(mut r: Reader) -> Contract fails { Fault } {
     let total = r.size(1024)?
     for _ in 0..total {
         let category = r.size(2)?
-        let name = r.take()?
+        let name = take_word(mut r)?
         let pc = r.size(n - 1)?
         let width = r.size(8)?
         let kinds: u64 = 0

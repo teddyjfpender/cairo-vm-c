@@ -67,3 +67,33 @@ test "RandomEcPoint agrees with the seeded C worker" {
     assert stark_on_curve(ax, ay) && stark_on_curve(bx, by) && stark_on_curve(cx, cy)
     assert (try random_ec_point([0, 0, 0, 0], 0)) is .Err(.Hint)
 }
+
+test "fixed-base Pedersen matches the complete group law across byte boundaries" {
+    let table = PedersenTable.new()
+    let max = negf(felt(1))
+    let low = Felt { a: std.u64.MAX, b: std.u64.MAX, c: std.u64.MAX, d: 0x00ffffffffffffff }
+    assert table.hash(felt(0), felt(0)) == PEDERSEN_SHIFT.x
+    assert table.hash(max, max) == pedersen(max, max)
+    assert table.hash(low, low) == pedersen(low, low)
+    for i in 0u64..9 {
+        let hi = Felt { a: 0, d: i << 56 }
+        let other = Felt { a: 0, d: (8 - i) << 56 }
+        assert table.hash(hi, other) == pedersen(hi, other)
+    }
+    let x = PEDERSEN_SHIFT.x
+    for _ in 0u64..16 {
+        let y = mulf(x, x)
+        let next = table.hash(x, y)
+        assert next == pedersen(x, y)
+        x = next
+    }
+}
+
+test "Pedersen table declines an equal x before changing the accumulator" {
+    let x = poseidon_in(PEDERSEN_SHIFT.x)
+    let y = poseidon_in(PEDERSEN_SHIFT.y)
+    let one = poseidon_in(felt(1))
+    let p = PedersenAcc { x, y, z: one, zz: one }
+    assert !pedersen_join(mut p, StarkAffine { x, y })
+    assert p.x == x && p.y == y && p.z == one && p.zz == one
+}

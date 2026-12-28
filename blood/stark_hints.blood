@@ -15,10 +15,10 @@ priv fn smaller_root(y: Felt) -> Felt {
 priv fn stark_sqrt(x: Felt) -> Option<Felt> {
     if iszero(x) { return .Some(x) }
     let x8 = square_n(x, 3)
-    let b = stark_mul(square_n(x8, 55), x8)
-    let y = stark_mul(x, b)
+    let b = mulf(square_n(x8, 55), x8)
+    let y = mulf(x, b)
     let saved: [Felt; 12] = [felt(0); 12]
-    saved[0] = stark_mul(y, b)
+    saved[0] = mulf(y, b)
     if eqf(saved[0], felt(1)) { return .Some(smaller_root(y)) }
     for j in 1u64..12 { saved[j] = square_n(saved[j - 1], 16) }
     let z: [Felt; 192] = [felt(0); 192]
@@ -35,13 +35,13 @@ priv fn stark_sqrt(x: Felt) -> Option<Felt> {
         if i == m { return .None }
         if m == 192 {
             // 3 is a quadratic nonresidue. z[k] = (3^odd)^(2^k).
-            let three = felt(3)
-            z[0] = stark_mul(square_n(three, 59), felt(129140163))
+            let three17 = felt(129140163) // 3^17, since odd = 2^59 + 17
+            z[0] = mulf(square_n(felt(3), 59), three17)
             for k in 1u64..192 { z[k] = stark_square(z[k - 1]) }
         }
-        y = stark_mul(y, z[191 - i])
+        y = mulf(y, z[191 - i])
         for k in 0u64..((i + 15) / 16) {
-            saved[k] = stark_mul(saved[k], z[192 - i + k * 16])
+            saved[k] = mulf(saved[k], z[192 - i + k * 16])
         }
         m = i
     }

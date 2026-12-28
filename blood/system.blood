@@ -1,0 +1,144 @@
+namespace cairo
+
+// BlockInfo, TxInfo V3 and ExecutionInfo in Cairo ABI order (src/info.h).
+priv fn execution_info(mut vm: Machine, mut f: Frame, h: Host) -> Felt fails { Fault } {
+    if f.info == 0 {
+        let id = vm.active + 2
+        let z = felt(0)
+        let one = felt(1)
+        let timestamp: u64 = if f.call.validate { 1700000000 - 1700000000 % 3600 } else { 1700000000 }
+        let sequencer = if f.call.validate { z } else { felt(0x300) }
+        let data = [
+            felt(10000), felt(timestamp), sequencer,
+            felt(3), h.sender, z, ptr(id, 27), ptr(id, 29), h.hash, h.chain, felt(h.nonce),
+            ptr(id, 29), ptr(id, 38), z, ptr(id, 38), ptr(id, 38), z, z,
+            ptr(id, 38), ptr(id, 38), ptr(id, 38), ptr(id, 38),
+            ptr(id, 0), ptr(id, 3), f.call.caller, f.call.contract, f.call.name,
+            h.signature.r, h.signature.s,
+            short_string("L1_GAS"), felt(100000), one,
+            short_string("L2_GAS"), felt(100000000), one,
+            short_string("L1_DATA"), felt(100000), one,
+        ]
+        f.info = array_segment(mut vm, data)?
+    }
+    ptr(f.info, 22)
+}
+
+priv fn packet(vm: Machine, f: Frame, index: u64) -> Felt fails { Fault } {
+    let v = read(vm, Addr { seg: f.entry.n + 3, off: f.cursor + index })
+    if empty(v) { fail .Missing }
+    v
+}
+
+priv fn scalar(vm: Machine, f: Frame, index: u64) -> Felt fails { Fault } {
+    let v = packet(vm, f, index)?
+    if is_ptr(v) { fail .Operand }
+    v
+}
+
+priv fn respond(mut vm: Machine, mut f: Frame, width: u64, gas: u64, failed: bool, values: [Felt]) fails { Fault } {
+    f.cursor += width
+    let seg = f.entry.n + 3
+    store_extra(mut vm, Addr { seg, off: f.cursor }, felt(gas))?
+    store_extra(mut vm, Addr { seg, off: f.cursor + 1 }, felt(if failed { 1 } else { 0 }))?
+    f.cursor += 2
+    for v in values {
+        store_extra(mut vm, Addr { seg, off: f.cursor }, v)?
+        f.cursor += 1
+    }
+}
+
+priv fn emit_event(vm: Machine, f: Frame, mut h: Host) fails { Fault } {
+    let keys: Vec<Felt> = []
+    let data: Vec<Felt> = []
+    copy_span(vm, packet(vm, f, 2)?, packet(vm, f, 3)?, mut keys, 8)?
+    copy_span(vm, packet(vm, f, 4)?, packet(vm, f, 5)?, mut data, 16)?
+    let ev = Event { contract: f.call.contract, nk: keys.len(), nd: data.len(),
+                     keys: [felt(0); 8], data: [felt(0); 16] }
+    for i in 0..keys.len() { ev.keys[i] = keys[i] }
+    for i in 0..data.len() { ev.data[i] = data[i] }
+    if h.events.len() >= 3000 { fail .Limit }
+    h.events.push(ev)
+}
+
+priv fn debit(gas: u64, amount: u64) -> u64 fails { Fault } {
+    if gas < amount { fail .Limit }
+    gas - amount
+}
+
+// Syscall debits exclude the prepaid 10,000 already charged in CASM.
+// The only permitted cross-contract edge in this profile is account -> token.
+priv fn syscall(mut classes: Vec<Contract>, index: u64, mut f: Frame, mut h: Host, p: Felt) fails { Fault } {
+    if !eqf(p, ptr(f.entry.n + 3, f.cursor)) { fail .Hint }
+    h.syscalls += 1
+    let op = scalar(classes[index].vm, f, 0)?
+    let gas = narrow(scalar(classes[index].vm, f, 1)?)?
+    if gas > f.call.gas { fail .Assertion }
+    if eqf(op, short_string("GetExecutionInfo")) {
+        let info = execution_info(mut classes[index].vm, mut f, h)?
+        respond(mut classes[index].vm, mut f, 2, debit(gas, 1240)?, false, [info])?
+    } else if eqf(op, short_string("StorageRead")) || eqf(op, short_string("StorageWrite")) {
+        if !iszero(scalar(classes[index].vm, f, 2)?) { fail .Unsupported }
+        let key = scalar(classes[index].vm, f, 3)?
+        if key.d >= 0x800000000000000 { fail .Operand }
+        if eqf(op, short_string("StorageRead")) {
+            let v = lookup(h.writes, f.call.contract, key)
+            respond(mut classes[index].vm, mut f, 4, debit(gas, 14070)?, false, [v])?
+        } else {
+            if h.writes.len() >= 8192 { fail .Limit }
+            let value = scalar(classes[index].vm, f, 4)?
+            h.writes.push(Slot { contract: f.call.contract, key, value })
+            respond(mut classes[index].vm, mut f, 5, debit(gas, 49970)?, false, [])?
+        }
+    } else if eqf(op, short_string("EmitEvent")) {
+        emit_event(classes[index].vm, f, mut h)?
+        respond(mut classes[index].vm, mut f, 6, gas, false, [])?
+    } else if eqf(op, short_string("CallContract")) {
+        let contract = scalar(classes[index].vm, f, 2)?
+        let name = scalar(classes[index].vm, f, 3)?
+        if index != 0 || f.call.validate || !eqf(contract, felt(0x400)) { fail .Unsupported }
+        let data: Vec<Felt> = []
+        let a = packet(classes[index].vm, f, 4)?
+        let b = packet(classes[index].vm, f, 5)?
+        copy_span(classes[index].vm, a, b, mut data, 4096)?
+        let call = Call { contract, caller: f.call.contract, name, gas: debit(gas, 81360)? }
+        let saved = mark(h)
+        let result = invoke(mut classes, 1, call, data, mut h)?
+        if result.failed {
+            restore(mut h, saved)
+            result.words.push(short_string("ENTRYPOINT_FAILED"))
+        }
+        let id = array_segment(mut classes[index].vm, result.words)?
+        respond(mut classes[index].vm, mut f, 6, result.gas, result.failed, [ptr(id, 0), ptr(id, result.words.len())])?
+    } else { fail .Unsupported }
+}
+
+priv fn contract_step(mut vm: Machine, fast: bool) fails { Fault } {
+    let plan = vm.plans[vm.regs.pc.off]
+    if plan.path == .Invalid { fail plan.fault }
+    if fast && quick(mut vm, plan, plan.decoded, 1, std.u64.MAX) != 0 { return }
+    execute(mut vm, plan.decoded)?
+}
+
+priv fn invoke(mut classes: Vec<Contract>, index: u64, call: Call, data: [Felt], mut h: Host) -> Returned fails { Fault } {
+    h.calls += 1
+    let f = begin_call(mut classes[index], call, data)?
+    while classes[index].vm.regs.pc.seg == 0 {
+        let pc = classes[index].vm.regs.pc.off
+        if pc >= classes[index].first.len() || h.steps >= 1000000 { fail .Limit }
+        let i = classes[index].first[pc]
+        while i < classes[index].hints.len() && classes[index].hints[i].pc == pc {
+            let hint = classes[index].hints[i]
+            if hint.kind == 5 {
+                let p = eval_expr(classes[index].vm, classes[index].args[hint.at])?
+                syscall(mut classes, index, mut f, mut h, p)?
+            } else {
+                hint_op(mut classes[index].vm, mut f, mut h, hint.kind, classes[index].args[hint.at..])?
+            }
+            i += 1
+        }
+        contract_step(mut classes[index].vm, h.fast)?
+        h.steps += 1
+    }
+    finish_call(classes[index].vm, f, mut h)?
+}
