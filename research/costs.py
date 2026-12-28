@@ -74,13 +74,15 @@ def loaded(data):
 
 
 def functions(files):
-    """{file and function: bytes}. The parts and copies that GCC makes of a function count with it."""
+    """{file and function: bytes}. The parts and copies that GCC makes of a function count with it.
+    In a build whose files are joined, a static function has the name of its file in front."""
     size = Counter()
     for file in files:
         for line in out(["nm", "-S", file]).splitlines():
             row = line.split()
             if len(row) == 4 and row[2] in "tTwW":
-                size[f"{file.stem}: {row[3].split('.')[0]}"] += int(row[1], 16)
+                name = row[3].removeprefix(f"{file.stem}.").split(".")[0]
+                size[f"{file.stem}: {name}"] += int(row[1], 16)
     return size
 
 
