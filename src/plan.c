@@ -12,6 +12,9 @@ void cvm_prepare(CvmProgram *p)
     for (i = p->count; i-- > 0;) {
         z = p->plan+i;
         d = &z->insn;
+        /* Without an opcode only a step with a constant has a plan. Most words that
+         * are constants themselves stop here. */
+        if (!d->opcode && d->source != 1) continue;
         if (!z->valid || d->ext || !cvm_supported(d)) continue;
         width = d->source == 1 ? 2 : 1;
         j = i+width;

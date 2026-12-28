@@ -152,7 +152,7 @@ CvmError cvm_class_compile(const CvmEngine *e, const Felt *code, size_t words,
         hint_count > (size_t)-1/sizeof *hints) return CVM_LIMIT;
     for (i = 0; i < count; ++i) TRY(check_entry(entries,i,words,wrong));
     for (i = 0; i < words; ++i)
-        if (!felt_valid(code+i))
+        if (!VALID_WORD(code+i))
             return refuse(wrong,"code",i,i,"the word is not a felt",CVM_OPERAND);
     reason = cvm_hints_refused(hints,hint_count,words,&i);
     if (reason) {

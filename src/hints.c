@@ -375,6 +375,11 @@ static void prepare_runs(CvmHints *h, const CvmProgram *p)
     const CvmInsn *d;
     int op, back, depth, shift, interval;
     for (pc = 0; pc < p->count;) {
+        /* Most words start nothing. The kinds of a Plan come before OP_AP. */
+        if (h->ops[pc] < OP_AP && h->ops[pc] != CVM_EQUATION) {
+            ++pc;
+            continue;
+        }
         if ((h->ops[pc] == OP_HINT && h->direct[h->bounds[pc]]) ||
             h->ops[pc] == CVM_EQUATION) {
             pc = prepare_calculation(h,p,pc);
@@ -419,8 +424,9 @@ static void prepare_runs(CvmHints *h, const CvmProgram *p)
             }
             next += 1+(d->source == 1);
         }
+        /* No suffix of a short run is longer. The step that ended it may start one. */
         if (n < 3) {
-            ++pc;
+            pc = n ? next : pc+1;
             continue;
         }
         /* A short suffix within an existing arithmetic append group

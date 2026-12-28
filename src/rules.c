@@ -109,6 +109,7 @@ const char *cvm_code_fault(const CvmCode *code, const CvmEngine *e)
     return code->shown & ~(CVM_SHOW_VERSION_1 | CVM_SHOW_TWO_BOUNDS) ? "code.shown" : NULL;
 }
 
+CVM_COLD
 const char *cvm_request_fault(const CvmRequest *r, const CvmEngine *e)
 {
     const char *why;

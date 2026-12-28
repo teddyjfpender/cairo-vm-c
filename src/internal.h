@@ -202,6 +202,8 @@ enum { CVM_FULL_SEGMENTS = -1, CVM_FULL_KEYS = -2, CVM_FULL_ACCESSES = -3, CVM_F
 /* cvm_new sets the pointer. The proofs in formal/ have machines without it. */
 #define FULL(v,what) ((v)->full ? (void)(*(v)->full = (long)(what)) : (void)0, CVM_LIMIT)
 #define FITS_WORD(f) (!((f).limb[1] | (f).limb[2] | (f).limb[3]))
+/* For words of a program, whose top limb is nearly always zero. */
+#define VALID_WORD(p) (!(p)->limb[3] || felt_valid(p))
 #define SAME(a,b) ((a).seg == (b).seg && (a).off == (b).off)
 #define TRY(action) do { CvmError err_ = (action); if (err_ != CVM_OK) return err_; } while (0)
 

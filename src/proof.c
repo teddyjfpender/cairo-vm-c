@@ -6,6 +6,9 @@
  * this profile are CPU operands. Reconstruct those addresses from each
  * pre-step row and write-once memory, including indirect operands.
  * No unobserved initialized stack cell is counted as an access. */
+#ifdef __GNUC__
+__attribute__((hot,noinline))   /* it reads every row, its only caller is cold */
+#endif
 static CvmError usage(const Cvm *v, const CvmRegs *trace, size_t rows,
                       unsigned char *seen, size_t bytes, CvmProof *q)
 {
@@ -105,6 +108,7 @@ static CvmError to_end(Cvm *v, const CvmConfig *cfg, size_t limit, CvmRegs *trac
     return CVM_OK;
 }
 
+CVM_COLD
 CvmError cvm_proof_run(Cvm *v, const CvmConfig *cfg, size_t limit,
                        CvmRegs *trace, unsigned char *seen, size_t bytes,
                        CvmProof *out, int fast)

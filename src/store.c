@@ -53,7 +53,7 @@ static CvmProgram *program_image(const Felt *code, size_t words, int footer)
     p->count = n;
     for (i = 0; i < n; ++i) {
         word = i == words ? &ret : code+i;
-        if (!felt_valid(word)) {
+        if (!VALID_WORD(word)) {
             cvm_program_free(p);
             return NULL;
         }

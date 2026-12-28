@@ -50,6 +50,7 @@ struct CvmCache {
     Entry *entries;
 };
 
+CVM_COLD
 CvmCache *cvm_cache_new(size_t n)
 {
     CvmCache *cache;
