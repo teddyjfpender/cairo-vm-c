@@ -76,6 +76,34 @@ def lean_vectors(path):
         yield inp
 
 
+def check_local_cube(lib):
+    """Check the exact two products on the partial-round critical path."""
+    fn = lib.check_local_cube
+    fn.argtypes = [c.POINTER(Felt)]
+    fn.restype = None
+    wide = lib.check_partial_wide()
+    radix = 1 << 256
+    neg_inv = -pow(P, -1, radix)
+    bound = 9*P if wide else P
+    rng = Random(0xADC83)
+    values = [0, 1, bound-1, bound-2]
+    for n in [2**64, 2**128, 2**192, 2**251] + [k*P for k in range(1, 9)]:
+        values.extend(v for v in (n-1, n, n+1) if v < bound)
+    values.extend(rng.randrange(bound) for _ in range(512))
+
+    def reduce(t):
+        return (t + (t*neg_inv % radix)*P) // radix if wide else t % P
+
+    for z in values:
+        s = (Felt * 2)(Felt(z), Felt())
+        fn(s)
+        square = reduce(z*z)
+        doubled = reduce(square * (2*z))
+        assert tuple(map(int, s)) == (doubled, square), z
+        assert doubled < 3*P and square*100 < 354*P, z
+    print(f"poseidon: {len(values)} exact square and double-cube pairs passed")
+
+
 def check_partial(lib):
     """Start just before partial round zero and check all three exit lanes."""
     fn = lib.check_partial
@@ -217,6 +245,7 @@ if __name__ == "__main__":
         check(library(scratch, "felt", "poseidon"), list(lean_vectors(args.lean)))
     with tempfile.TemporaryDirectory() as scratch:
         lib = library(scratch, "felt", "../tests/poseidon_partial")
+        check_local_cube(lib)
         check_partial(lib)
         if not check_eight(lib, "native IFMA"):
             print("poseidon: no native IFMA in this build, running the arithmetic model")

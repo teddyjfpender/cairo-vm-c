@@ -12,6 +12,17 @@ int check_partial_wide(void)
 #endif
 }
 
+/* Check the unreduced square and double cube exactly, before any
+ * later round or conversion could hide an out-of-range representative. */
+void check_local_cube(Felt s[2])
+{
+    Fe twice;
+
+    fe_sqr_local(&s[1], &s[0]);
+    fe_add(&twice, &s[0], &s[0]);
+    fe_mul_local(&s[0], &s[1], &twice);
+}
+
 void check_partial(Felt s[3])
 {
 #ifdef CVM_USE_INT128

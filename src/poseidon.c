@@ -1,6 +1,8 @@
 /* Compressed schedule from CairoVM.Builtin.Poseidon.permute. */
 #include "poseidon.h"
 #include "poseidon_keys.h"
+/* The square feeds the product immediately in the partial rounds. */
+#define CVM_ADX_REG_INPUTS
 #include "residue.h"
 
 /* fe_sqr and fe_mul read individual limbs. Store the mixed state and
@@ -72,18 +74,19 @@ static void partial(Fe s[3], const Fe *k)
          * squaring and double the multiplicand before the product.
          * Only one subtraction separates the product from the next
          * square. The doubled cube is below 3p by double_cube. */
-        fe_sqr(&square, &z);
+        fe_sqr_local(&square, &z);
         fe_add(&twice, &z, &z);         /* <18 */
         fe_add(&t, &u, &v);
         fe_add(&t, &t, &t);             /* <24 */
         fe_add(&v, &u, &u);             /* <8 */
         fe_add(&keyed, &u, k++);        /* <5 */
-        fe_mul(&x, &square, &twice);    /* <3 */
-        fe_sub(&z, &keyed, &x, 4);      /* <9 */
+        fe_mul_local(&x, &square, &twice); /* <3 */
+        fe_sub(&y, &keyed, &x, 4);      /* <9 */
+        store(&z, &y);
         fe_add(&u, &t, &x);             /* <27 */
         fe_tidy(&u);
     }
-    fe_sqr(&square, &z);
+    fe_sqr_local(&square, &z);
     fe_mul(&s[2], &square, &z);
     fe_add(&y, &v, &s[2]);
     fe_add(&x, &u, &u);

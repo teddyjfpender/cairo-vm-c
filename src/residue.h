@@ -113,24 +113,47 @@ RESIDUE void fe_store(Fe *r, Word x0, Word x1, Word x2, Word x3)
           "+&r"(t[4]), "+&r"(t[5]), "+&r"(t[6]), "+&r"(t[7]), \
           "=&r"(l), "=&r"(h) : "d"(HIGH) : "cc")
 
-RESIDUE __attribute__((noinline)) void fe_mul(Fe *r, const Fe *a, const Fe *b)
+/* In a tight chain of products the intermediate value may stay in
+ * registers. Keep the out-of-line entry points for other callers, so
+ * a large formula does not replicate both assembly sequences. */
+RESIDUE __inline__ __attribute__((always_inline))
+void fe_mul_local(Fe *r, const Fe *a, const Fe *b)
 {
     Word t[8], l, h;
 
     cvm_mul_words(t, a, b);
     REDUCE_ADX(t);
-    fe_store(r, t[4], t[5], t[6], t[7]);
+    r->limb[0] = t[4]; r->limb[1] = t[5];
+    r->limb[2] = t[6]; r->limb[3] = t[7];
 }
 
-RESIDUE __attribute__((noinline)) void fe_sqr(Fe *r, const Fe *a)
+RESIDUE __inline__ __attribute__((always_inline))
+void fe_sqr_local(Fe *r, const Fe *a)
 {
     Word t[8], l, h;
 
     cvm_square_words(t, a);
     REDUCE_ADX(t);
-    fe_store(r, t[4], t[5], t[6], t[7]);
+    r->limb[0] = t[4]; r->limb[1] = t[5];
+    r->limb[2] = t[6]; r->limb[3] = t[7];
 }
 #undef REDUCE_ADX
+
+RESIDUE __attribute__((noinline)) void fe_mul(Fe *r, const Fe *a, const Fe *b)
+{
+    Fe v;
+
+    fe_mul_local(&v, a, b);
+    fe_store(r, v.limb[0], v.limb[1], v.limb[2], v.limb[3]);
+}
+
+RESIDUE __attribute__((noinline)) void fe_sqr(Fe *r, const Fe *a)
+{
+    Fe v;
+
+    fe_sqr_local(&v, a);
+    fe_store(r, v.limb[0], v.limb[1], v.limb[2], v.limb[3]);
+}
 #else
 #define fe_mul fe_mul_c
 RESIDUE void fe_sqr(Fe *r, const Fe *a)
@@ -293,5 +316,10 @@ RESIDUE void fe_scale(Fe *r, const Fe *a, unsigned n)
 #define fe_zero(a) (!((a)->limb[0] | (a)->limb[1] | (a)->limb[2] | (a)->limb[3]))
 #define fe_in(r,a) (*(r) = *(a))
 #define fe_out(r,a) (*(r) = *(a))
+#endif
+
+#ifndef CVM_HAVE_ADX_PRODUCT
+#define fe_mul_local fe_mul
+#define fe_sqr_local fe_sqr
 #endif
 #endif

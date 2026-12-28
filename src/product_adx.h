@@ -10,6 +10,14 @@
     defined(__GNUC__) && defined(__OPTIMIZE__) && !defined(CVM_NO_ASM)
 #define CVM_HAVE_ADX_PRODUCT 1
 
+/* Local consumers, such as the Poseidon partial rounds, can keep
+ * intermediate operands in registers instead of materializing a Felt. */
+#ifdef CVM_ADX_REG_INPUTS
+#define ADX_IN "rm"
+#else
+#define ADX_IN "m"
+#endif
+
 /* After the first row, add a word times b to four words at offset i.
  * CF carries the low halves, OF the high halves. Neither carry leaves
  * the five-word sum. The unshifted new row is < R^5 - R^4, and the
@@ -34,8 +42,8 @@
         "adcq $0, %[end]" \
         : [s0] "+&r"(w), [s1] "+&r"(x), [s2] "+&r"(y), [s3] "+&r"(z), \
           [end] "=&r"(last), [l] "=&r"(l), [h] "=&r"(h) \
-        : [a] "m"(a->limb[i]), [b0] "m"(b->limb[0]), [b1] "m"(b->limb[1]), \
-          [b2] "m"(b->limb[2]), [b3] "m"(b->limb[3]) : "cc", "rdx")
+        : [a] ADX_IN(a->limb[i]), [b0] ADX_IN(b->limb[0]), [b1] ADX_IN(b->limb[1]), \
+          [b2] ADX_IN(b->limb[2]), [b3] ADX_IN(b->limb[3]) : "cc", "rdx")
 
 static __inline__ __attribute__((always_inline))
 void cvm_mul_words(unsigned long r[8], const Felt *a, const Felt *b)
@@ -53,8 +61,8 @@ void cvm_mul_words(unsigned long r[8], const Felt *a, const Felt *b)
         "adcq $0, %[t4]"
         : [t0] "=&r"(t0), [t1] "=&r"(t1), [t2] "=&r"(t2),
           [t3] "=&r"(t3), [t4] "=&r"(t4), [l] "=&r"(l)
-        : [a] "m"(a->limb[0]), [b0] "m"(b->limb[0]), [b1] "m"(b->limb[1]),
-          [b2] "m"(b->limb[2]), [b3] "m"(b->limb[3]) : "cc", "rdx");
+        : [a] ADX_IN(a->limb[0]), [b0] ADX_IN(b->limb[0]), [b1] ADX_IN(b->limb[1]),
+          [b2] ADX_IN(b->limb[2]), [b3] ADX_IN(b->limb[3]) : "cc", "rdx");
     ADDROW(1,t1,t2,t3,t4,t5);
     ADDROW(2,t2,t3,t4,t5,t6);
     ADDROW(3,t3,t4,t5,t6,t7);
@@ -91,8 +99,8 @@ void cvm_square_words(unsigned long r[8], const Felt *a)
         "adcq $0, %5"
         : "=&r"(t1), "=&r"(t2), "=&r"(t3), "=&r"(t4), "=&r"(t5),
           "=&r"(t6), "=&r"(l), "=&r"(h)
-        : [a0] "m"(a->limb[0]), [a1] "m"(a->limb[1]),
-          [a2] "m"(a->limb[2]), [a3] "m"(a->limb[3])
+        : [a0] ADX_IN(a->limb[0]), [a1] ADX_IN(a->limb[1]),
+          [a2] ADX_IN(a->limb[2]), [a3] ADX_IN(a->limb[3])
         : "cc", "rdx");
     /* Double off-diagonals with CF while adding squares with OF. */
     __asm__(
@@ -122,12 +130,13 @@ void cvm_square_words(unsigned long r[8], const Felt *a)
         : "=&r"(t0), "+&r"(t1), "+&r"(t2), "+&r"(t3),
           "+&r"(t4), "+&r"(t5), "+&r"(t6), "=&r"(t7),
           "=&r"(l), "=&r"(h)
-        : [a0] "m"(a->limb[0]), [a1] "m"(a->limb[1]),
-          [a2] "m"(a->limb[2]), [a3] "m"(a->limb[3])
+        : [a0] ADX_IN(a->limb[0]), [a1] ADX_IN(a->limb[1]),
+          [a2] ADX_IN(a->limb[2]), [a3] ADX_IN(a->limb[3])
         : "cc", "rdx");
     r[0] = t0; r[1] = t1; r[2] = t2; r[3] = t3;
     r[4] = t4; r[5] = t5; r[6] = t6; r[7] = t7;
 }
 #undef ADDROW
+#undef ADX_IN
 #endif
 #endif
