@@ -9,9 +9,9 @@ window_counters.json. Never time a diagnostic binary as a performance peer.
 
 Each call supplies its own VM counts. Include reverted calls, validation,
 execution and fee transfer. Sierra gas-metered calls do not supply billable
-holes. For this window those calls all return positive gas usage. On a
-paid revert the charged meter retains validation holes only. raw_holes
-also includes the step-metered execution subtree before rollback.
+holes. Use each frame's runtime metering mode. On a paid revert the
+charged meter retains validation holes only. raw_holes also includes
+the step-metered execution subtree before rollback.
 """
 import argparse
 import json
@@ -23,15 +23,17 @@ from prepare import HEIGHTS, ROOT, load, same, unique
 FIXTURE = Path(__file__).with_name("window_counters.json")
 METRICS = ("steps", "ec_op", "syscalls", "holes")
 FIELDS = ("height", "transactions", "calls", *METRICS, "raw_holes")
-LINE = re.compile(r"HEIGHT (\d+) FRAME ([457]) (\d+): steps=(\d+) holes=(\d+) gas=\d+ gas_used=(\d+)(?: failed=([01]))?,"
+LINE = re.compile(r"HEIGHT (\d+) FRAME ([457]) (\d+): steps=(\d+) holes=(\d+) gas=\d+ gas_used=(\d+)"
+                  r"(?: failed=([01]))?(?: sierra=([01]))?,"
                   r" builtins((?: \d+=\d+)*), syscalls((?: \d+=\d+)*)")
 HOOK = r"""
         {
             size_t j;
-            fprintf(stderr,"HEIGHT %lu FRAME %d %lu: steps=%lu holes=%lu gas=%lu gas_used=%lu failed=%d, builtins",
+            fprintf(stderr,"HEIGHT %lu FRAME %d %lu: steps=%lu holes=%lu gas=%lu gas_used=%lu failed=%d sierra=%d, builtins",
                     e->block.number, r->phase, (unsigned long)i,
                     (unsigned long)from->own.steps, (unsigned long)from->own.holes,
-                    from->gas_given, from->gas_used, from->status != CVM_RETURNED);
+                    from->gas_given, from->gas_used, from->status != CVM_RETURNED,
+                    from->metering == CVM_BY_GAS);
             for (j=0; j<from->own.builtin_count; ++j)
                 if (from->own.builtins[j]) fprintf(stderr," %lu=%lu",(unsigned long)j,from->own.builtins[j]);
             fprintf(stderr,", syscalls");
@@ -94,9 +96,12 @@ def parse(path, archive=None):
         row = log[h][-1]
         row["calls"] += 1
         row["steps"] += steps
-        row["ec_op"] += counts(match[8]).get(7, 0)
-        row["syscalls"] += sum(counts(match[9]).values())
-        if not gas:
+        row["ec_op"] += counts(match[9]).get(7, 0)  # CVM_EC_OP in include/builtin.h
+        row["syscalls"] += sum(counts(match[10]).values())
+        # The first diagnostic did not print metering. In this
+        # pinned window every Sierra frame used positive gas.
+        sierra = match[8] == "1" if match[8] is not None else bool(gas)
+        if not sierra:
             row["raw_holes"] += holes
             if phase != 5 or not reverted:
                 row["holes"] += holes

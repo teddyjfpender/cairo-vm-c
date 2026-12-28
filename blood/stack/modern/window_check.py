@@ -7,9 +7,9 @@ window_compare.py to require the authenticated tree and all three stacks.
 import argparse
 from collections import Counter
 from contextlib import contextmanager
+from itertools import islice
 import json
 from pathlib import Path
-from itertools import islice
 import subprocess
 import tempfile
 
@@ -48,6 +48,11 @@ def panic(frames):
     """Render the observed failure chain, following examples/revert_text.c."""
     if not frames:
         raise ValueError("missing failure stack")
+    # A parent can handle or replace an inner panic. Validate even
+    # those inner frames omitted from the user-visible reason.
+    for address, class_hash, selector, data in frames:
+        for word in (address, class_hash, selector, *data):
+            felt(word)
     root = frames[0]
     text = ("Transaction execution has failed:\n0: Error in the called contract" +
             location(root) + "Execution failed. Failure reason:\n")
@@ -65,11 +70,13 @@ def panic(frames):
     return text + reason + ".\n"
 
 
-def collect(call, calls):
+def collect(call, calls, events):
     same((call["is_reverted"], call["messages"]), (False, []), "returned call")
     calls.append([call["contract_address"], call["entry_point_selector"], call["result"]])
+    for event in call["events"]:
+        events.append((event["order"], [call["contract_address"], event["keys"], event["data"]]))
     for child in call["calls"]:
-        collect(child, calls)
+        collect(child, calls, events)
 
 
 def expected(record, index, delayed=None):
@@ -94,13 +101,21 @@ def expected(record, index, delayed=None):
     same(receipt["actual_fee"], {"unit": "FRI", "amount": hex(fee)}, "fee")
     reverted = "revert_reason" in receipt
     same(receipt["execution_status"], "REVERTED" if reverted else "SUCCEEDED", "status")
-    calls = []
+    calls, events = [], []
+    for phase in ("validate", "execute", "fee_transfer"):
+        invocation = root[phase + "_invocation"]
+        if reverted and phase == "execute":
+            same(invocation["revert_reason"], receipt["revert_reason"], "failure text")
+            continue
+        ordered = []
+        collect(invocation, calls, ordered)
+        for i, (order, event) in enumerate(sorted(ordered)):
+            same(order, i, phase + " event index")
+            events.append(event)
+    same(events, [[e["from_address"], e["keys"], e["data"]] for e in receipt["events"]],
+         "ordered events")
     if reverted:
-        same(root["execute_invocation"]["revert_reason"], receipt["revert_reason"], "failure text")
-    else:
-        for phase in ("validate", "execute", "fee_transfer"):
-            collect(root[phase + "_invocation"], calls)
-    events = [[e["from_address"], e["keys"], e["data"]] for e in receipt["events"]]
+        calls = []  # The worker reports the failure stack instead of results on rollback.
     nonce = int(tx["nonce"], 16) + 1
     changes = window.normalized(root["state_diff"])
     same(changes.pop(("N", tx["sender_address"], "0x0")), hex(nonce), "nonce")
@@ -205,7 +220,7 @@ def allocate(diff, parent):
     return [["S", hex(a), hex(k), hex(v)] for (a, k), v in edits.items()]
 
 
-def candidate(height, rows, transactions, parent, *, native=True):
+def candidate(height, rows, transactions, parent):
     receipts, changes = [], {}
     for row, item in zip(rows, transactions, strict=True):
         receipt = dict(
@@ -223,19 +238,15 @@ def candidate(height, rows, transactions, parent, *, native=True):
             changes["H", address, "0x0"] = value
     diff = [[*key, value] for key, value in changes.items() if parent.get(key) != value]
     aliases = allocate(diff, parent)
-    if native:
-        observed = [["S", "0x2", key, value] for key, value in rows[-1]["aliases"]]
-        same(sorted(observed), sorted(aliases), f"alias allocation at {height}")
-        diff.extend(observed)
-    else:
-        # Earlier development images are accepted only by this diagnostic.
-        diff.extend(aliases)
+    observed = [["S", "0x2", key, value] for key, value in rows[-1]["aliases"]]
+    same(sorted(observed), sorted(aliases), f"alias allocation at {height}")
+    diff.extend(observed)
     return dict(number=height, receipts=receipts, diff=diff)
 
 
 def jobs(args, image, archive, anchor, heights):
-    # Each worker accepts up to 100 parent snapshots. In isolated mode
-    # they are separate transactions, possibly from the same height.
+    # Limit each image to 100 snapshots to bound temporary memory use
+    # even when isolating each transaction at a busy height.
     if args.all_isolated:
         indices = [(h, i) for h in heights
                    for i in range(archive[f"{h}.json"]["block"]["transaction_count"])]
@@ -265,10 +276,7 @@ def check(args, heights, image):
     if args.image:
         with image.open() as stream:
             magic = int(stream.readline(), 16)
-        if magic == ISOLATED_MAGIC:
-            native = False
-        elif magic != MAGIC:
-            raise ValueError("unknown window image")
+        same(magic, MAGIC if native else ISOLATED_MAGIC, "full block / isolated image mode")
     measured = counters.fixture()
     traces = counters.parse(args.c_log, archive) if args.c_log else None
     if traces is not None:
@@ -307,7 +315,7 @@ def check(args, heights, image):
                 parent.update(window.normalized(archive[f"{last}.json"]["update"]["state_diff"]))
                 last += 1
             try:
-                output = candidate(h, rows, record["block"]["transactions"], parent, native=native)
+                output = candidate(h, rows, record["block"]["transactions"], parent)
                 net = {(k, a, key): val for k, a, key, val in output["diff"]}
                 same(net, window.normalized(record["update"]["state_diff"]), f"block {h} net changes")
                 counters.check(rows, measured, h)

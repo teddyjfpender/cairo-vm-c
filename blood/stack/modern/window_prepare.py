@@ -51,7 +51,7 @@ def initial_state(anchor):
     return bindings, nonces, slots
 
 
-def apply(diff, bindings, nonces, slots):
+def apply(diff, bindings, nonces, slots, *, include_aliases=True):
     for key, rows in diff.items():
         if key not in ("storage_diffs", "nonces", "deployed_contracts"):
             same(rows, [], "unsupported change " + key)
@@ -61,6 +61,8 @@ def apply(diff, bindings, nonces, slots):
     for row in diff["nonces"]:
         nonces[row["contract_address"]] = row["nonce"]
     for row in diff["storage_diffs"]:
+        if not include_aliases and row["address"] == "0x2":
+            continue
         for entry in row["storage_entries"]:
             slots[row["address"], entry["key"]] = entry["value"]
 
@@ -115,13 +117,13 @@ def snapshots(archive, anchor, heights, tx_index=None):
                         if i == tx_index:
                             return
                     if i + 1 < len(txs):
-                        apply(record["traces"][i]["trace_root"]["state_diff"], *state)
+                        apply(record["traces"][i]["trace_root"]["state_diff"], *state, include_aliases=False)
 
         # The block under test is complete before we advance the parent.
         parent, root = block["block_hash"], block["new_root"]
         history[height] = parent
         same((update["block_hash"], update["new_root"]), (parent, root), "state update")
-        apply(update["state_diff"], bindings, nonces, slots)
+        apply(update["state_diff"], bindings, nonces, slots, include_aliases=tx_index is None)
 
 
 def write(directory, path, heights=HEIGHTS, tx_index=None):
