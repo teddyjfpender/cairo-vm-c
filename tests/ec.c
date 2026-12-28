@@ -174,6 +174,38 @@ static void scalar_reference(Felt *res, const Felt *a, const Felt *b)
     }
 }
 
+#ifdef CVM_USE_INT128
+/* Check recoding as an exact integer equality. A partial sum after
+ * consuming bits down to i is floor(k/2^i) or that value plus one.
+ * Even the last doubling stays below order+8, hence below p. */
+static void recode(const Felt *k)
+{
+    signed char digits[253] = {0};
+    Felt got, v;
+    int top, i, d, previous;
+
+    top = scalar_digits(digits, k);
+    if (equal(k, &zero, 1)) {
+        CHECK(top == -1);
+        return;
+    }
+    CHECK(top >= 0 && top <= 252 && digits[top] > 0);
+    got = v = zero;
+    previous = 257;
+    for (i = top; i >= 0; --i) {
+        felt_add(&got, &got, &got);
+        d = digits[i];
+        if (!d) continue;
+        CHECK(previous-i >= 4 && (abs(d)&1) && abs(d) <= 7);
+        previous = i;
+        v.limb[0] = (Word)abs(d);
+        if (d < 0) felt_sub(&got, &got, &v);
+        else felt_add(&got, &got, &v);
+    }
+    CHECK(equal(k, &got, 1));
+}
+#endif
+
 static void scalar_products(void)
 {
     Felt edge[8], a, b, want, got;
@@ -211,6 +243,8 @@ static void scalar_products(void)
         CHECK(equal(&want, &got, 1));
         CHECK(cmp(&got, &order) < 0);
 #ifdef CVM_USE_INT128
+        recode(&a);
+        recode(&b);
         if (!equal(&b, &zero, 1)) {
             scalar_inverse(&got, &b);
             CHECK(cmp(&got, &order) < 0);
@@ -636,6 +670,27 @@ static void root(const Felt *x, const CvmCurveTable *t, int *none)
     CHECK(ok && cvm_field_sqrt_fast(&b,x,t) && equal(&a,&b,1));
 }
 
+/* (3^d)^ODD has low two bytes d, so this visits every slot key,
+ * every collision chain and both signs. Check the returned field
+ * root directly, including the required smaller-root convention. */
+static void paired_digits(const CvmCurveTable *t)
+{
+    Felt x, next, y, z, other;
+    int i;
+
+    x = one;
+    for (i = 0; i < 65536; ++i) {
+        felt_add(&next, &x, &x);
+        felt_add(&next, &next, &x);
+        CHECK(cvm_field_sqrt_fast(&y, &x, t));
+        felt_mul(&z, &y, &y);
+        CHECK(equal(&z, i & 1 ? &next : &x, 1));
+        felt_neg(&other, &y);
+        CHECK(cmp(&y, &other) <= 0);
+        x = next;
+    }
+}
+
 static void roots(const CvmCurveTable *t)
 {
     Felt x, y, g;
@@ -694,6 +749,7 @@ int main(void)
     rotating(t);
     walks(t);
     roots(t);
+    paired_digits(t);
     cvm_curve_table_free(t);
     cvm_curve_table_free(NULL);
     puts("ec: kernel bounds, fresh, tabled and generator walks, 3 x 250 collision bits, replacement and roots passed");

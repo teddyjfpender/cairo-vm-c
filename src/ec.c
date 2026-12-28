@@ -17,16 +17,17 @@
 #define WINDOWS ((STEPS+WIDTH-1)/WIDTH)
 #define MULTIPLES CVM_SIGN_MULTIPLES
 
-/* p-1 = 2^192 * ODD. Logarithms in the 2-part use base-256 digits. */
+/* p-1 = 2^192 * ODD. Recover two base-256 digits together. */
 #define ODD ((1UL << 59) + 17)
 #define DIGITS 24
-#define SLOTS 1024
+#define SLOTS (1UL << 16)
 
 /* Tables hold residues in the form of the build that made them. A process
  * may load two builds of this file. Each ignores tables of the other form. */
 #define FORM (fe_one.limb[0])
-/* Distinguish tables with a per-window x filter from older layouts. */
-#define CURVE_FORM (FORM ^ 0x0801UL)
+/* Distinguish this table's root index and window filters from
+ * earlier layouts, including when two builds share a process. */
+#define CURVE_FORM (FORM ^ 0x0810UL)
 #define FILTER_BITS 2048
 
 struct CvmCurveTable {
@@ -34,8 +35,8 @@ struct CvmCurveTable {
     unsigned char full[256][16], last[256][16];
     Affine multiple[WINDOWS][MULTIPLES];/* (k+1) 2^(8i) G */
     Fe inverse[DIGITS][256];            /* g^(-d 256^i), g = 3^ODD */
-    Fe root[256];                       /* g^(d 2^184), all 256th roots of 1 */
-    unsigned char filled[SLOTS], log[SLOTS];
+    Fe low[256], high[128];             /* g^(d 2^176) and g^(d 2^184) */
+    unsigned short log[SLOTS];          /* one plus a 15-bit digit */
     Word possible[WINDOWS][FILTER_BITS/64];
 };
 
@@ -97,46 +98,6 @@ static int same(const Felt *a, const Felt *b)
              (a->limb[2] ^ b->limb[2]) | (a->limb[3] ^ b->limb[3]));
 }
 
-/* A product of two residues in [0,2p) is below 1.13p. Every
- * denominator passed here is below 2p. In Montgomery form R^2/(R*z)
- * gives R/z directly, including when the destination is the source. */
-static int invert(Fe *r, const Fe *a)
-{
-#ifdef CVM_USE_INT128
-    Fe t;
-    t = *a;
-    fe_unique(&t);
-    return felt_div(r, &fe_square_radix, &t);
-#else
-    return felt_div(r, &fe_one, a);
-#endif
-}
-
-/* Share one inversion among n > 0 finite points. */
-static int normalize(Affine *out, const Jacobian *p, Fe *prefix, int n)
-{
-    Fe all, iz, t;
-    int i;
-
-    all = p[0].z;
-    for (i = 1; i < n; ++i) {
-        prefix[i] = all;
-        fe_mul(&all, &all, &p[i].z);
-    }
-    if (!invert(&all, &all)) return 0;
-    while (n--) {
-        if (n) {
-            fe_mul(&iz, &all, &prefix[n]);
-            fe_mul(&all, &all, &p[n].z);
-        } else iz = all;
-        fe_sqr(&t, &iz);
-        fe_mul(&out[n].x, &p[n].x, &t);
-        fe_mul(&t, &t, &iz);
-        fe_mul(&out[n].y, &p[n].y, &t);
-    }
-    return 1;
-}
-
 static int powers(Affine out[STEPS], const Affine *q, Jacobian *walk, Fe *prefix)
 {
     int i;
@@ -146,12 +107,18 @@ static int powers(Affine out[STEPS], const Affine *q, Jacobian *walk, Fe *prefix
         walk[i] = walk[i-1];
         jacobian_twice(walk+i, NULL);
     }
-    return normalize(out, walk, prefix, STEPS);
+    return jacobian_normalize(out, walk, prefix, STEPS);
 }
 
 static int log2_slot(const Fe *a)
 {
-    return (int)((a->limb[0] * 0x9e3779b97f4a7c15UL) >> 54);
+    Word low;
+
+    /* A root and its negative have opposite parity and the same
+     * even representative. p = 1 mod 2^64. */
+    low = a->limb[0];
+    if (low & 1) low = 1-low;
+    return (int)((low * 0x9e3779b97f4a7c15UL) >> 48);
 }
 
 static int roots(CvmCurveTable *t)
@@ -166,26 +133,29 @@ static int roots(CvmCurveTable *t)
         fe_sqr(&g, &g);
         if ((ODD >> i) & 1) fe_mul(&g, &g, &b);
     }
-    if (!invert(&step, &g)) return 0;
+    if (!fe_inverse(&step, &g)) return 0;
     for (i = 0; i < DIGITS; ++i) {
         t->inverse[i][0] = fe_one;
         for (j = 1; j < 256; ++j)
             fe_mul(&t->inverse[i][j], &t->inverse[i][j-1], &step);
         fe_mul(&step, &t->inverse[i][255], &step);
     }
-    for (i = 0; i < 184; ++i) fe_sqr(&g, &g);
+    /* Every 65536th root is +/- low[d % 256] * high[d / 256]
+     * for exactly one d in [0,32768). Index one of each pair and
+     * reconstruct both signs at lookup rather than storing 2 MiB. */
+    for (i = 0; i < 176; ++i) fe_sqr(&g, &g);
     b = fe_one;
-    for (i = 0; i < 256; ++i) {
-        t->root[i] = b;
-        fe_unique(&t->root[i]);
-        slot = log2_slot(&t->root[i]);
-        while (t->filled[slot]) slot = (slot+1) % SLOTS;
-        t->filled[slot] = 1;
-        t->log[slot] = (unsigned char)i;
+    for (i = 0; i < 32768; ++i) {
+        if (i < 256) t->low[i] = b;
+        if (!(i & 255)) t->high[i >> 8] = b;
+        fe_unique(&b);
+        slot = log2_slot(&b);
+        while (t->log[slot]) slot = (slot+1) % SLOTS;
+        t->log[slot] = (unsigned short)(i+1);
         fe_mul(&b, &b, &g);
     }
-    fe_unique(&b);
-    return same(&b, t->root);           /* The group closes after 256 steps. */
+    fe_add(&b, &b, &fe_one);
+    return fe_zero(&b);                 /* g^(2^15) = -1 */
 }
 
 /* At bit b, S + low B and b B have equal x exactly when S is
@@ -240,7 +210,7 @@ static int windows(CvmCurveTable *t, const Affine *power,
             }
             b *= 2;
         }
-        if (!normalize(t->multiple[i/WIDTH], row, prefix, b-1)) return 0;
+        if (!jacobian_normalize(t->multiple[i/WIDTH], row, prefix, b-1)) return 0;
         /* All x residues are below 2p and the bottom word of p is
          * one. A congruent x can differ by -1, 0 or 1 at the bottom.
          * Only a missing bit can rule out the entire row. */
@@ -561,7 +531,7 @@ static int extend_triples(Triples *t, const Affine *q, int first, int end)
             fe_mul(&all, &all, &out->x);       /* <1.2 by induction */
         }
     }
-    if (!invert(&all, &all)) return 0;
+    if (!fe_inverse(&all, &all)) return 0;
     for (j = end-1; j >= first; --j) {
         for (k = 3; k >= 0; --k) {
             a = q+3*j+left[k];
@@ -849,7 +819,7 @@ static int fast_op(Felt out[2], const Felt in[5], const CvmCurveTable *t, CvmBas
             ok = sparse_walk(&p, &q, in+4, steps);
         else
             ok = fresh_walk(&p, &q, in+4, steps);
-        if (!ok || !invert(&iz, &p.z)) return 0;
+        if (!ok || !fe_inverse(&iz, &p.z)) return 0;
     }
     fe_sqr(&zz, &iz);
     fe_mul(&p.x, &p.x, &zz);
@@ -869,21 +839,31 @@ int cvm_ec_op_fast(Felt out[2], const Felt in[5],
     return cvm_ec_op(out, in);
 }
 
-/* Return d with v = g^(d 2^184), or -1. */
+/* Recover a 16-bit digit. Only slot numbers are cached. Compare
+ * the entire reconstructed root even when the initial slot agrees. */
 static int logarithm(const CvmCurveTable *t, Fe *v)
 {
-    int slot;
+    int slot, d;
+    Fe root;
 
     fe_unique(v);
-    for (slot = log2_slot(v); t->filled[slot]; slot = (slot+1) % SLOTS)
-        if (same(t->root + t->log[slot], v)) return t->log[slot];
+    for (slot = log2_slot(v); t->log[slot]; slot = (slot+1) % SLOTS) {
+        d = t->log[slot]-1;
+        fe_mul(&root, &t->low[d & 255], &t->high[d >> 8]);
+        fe_unique(&root);
+        if (same(v, &root)) return d;
+        fe_add(&root, &root, v);
+        if (fe_zero(&root)) return d+32768;
+    }
     return -1;
 }
 
 /* Write x^ODD = g^e. x is a square exactly when e is even, and then its
  * root is x^((ODD+1)/2) g^(-e/2). Find e from its lowest digit up. The
- * power 256^(23-j) of x^ODD, cleared of digits below j, is a 256th root
- * of one with logarithm e_j. Return 1 for a verified result, 0 for
+ * power 256^(22-j) of x^ODD, cleared of bytes below j, is a 65536th
+ * root of one with index e_j + 256 e_(j+1). This halves the number of
+ * stages and reduces the maximum number of byte corrections from 276
+ * to 132. Return 1 for a verified result, 0 for
  * a nonresidue outside FieldSqrt, or -1 to decline. */
 static int fast_root(Felt *out, const Felt *value, const CvmCurveTable *t,
                      int field_hint)
@@ -893,7 +873,7 @@ static int fast_root(Felt *out, const Felt *value, const CvmCurveTable *t,
         0x757f50af91d85ac0UL, 0x16d421b3911564b3UL,
         0x775b22cd56b0fb4aUL, 0x0365b26a8dc150acUL
     }};
-    Fe x, b, y, v, power[DIGITS];
+    Fe x, b, y, v, power[DIGITS/2];
     Felt r, n;
     int e[DIGITS], i, j, d;
 
@@ -905,18 +885,20 @@ static int fast_root(Felt *out, const Felt *value, const CvmCurveTable *t,
     for (i = 0; i < 55; ++i) fe_sqr(&b, &b);
     fe_mul(&b, &b, &v);
     fe_mul(&y, &x, &b);
-    fe_mul(&power[DIGITS-1], &y, &b);
-    for (j = DIGITS-1; j > 0; --j) {
+    fe_mul(&power[DIGITS/2-1], &y, &b);
+    for (j = DIGITS/2-1; j > 0; --j) {
         power[j-1] = power[j];
-        for (i = 0; i < 8; ++i) fe_sqr(&power[j-1], &power[j-1]);
+        for (i = 0; i < 16; ++i) fe_sqr(&power[j-1], &power[j-1]);
     }
-    for (j = 0; j < DIGITS; ++j) {
-        v = power[j];
+    for (j = 0; j < DIGITS; j += 2) {
+        v = power[j/2];
         for (i = 0; i < j; ++i)
-            if (e[i]) fe_mul(&v, &v, &t->inverse[DIGITS-1-j+i][e[i]]);
-        e[j] = logarithm(t, &v);
-        if (e[j] < 0) return -1;
-        if (!field_hint && !j && (e[0] & 1)) return 0;
+            if (e[i]) fe_mul(&v, &v, &t->inverse[DIGITS-2-j+i][e[i]]);
+        d = logarithm(t, &v);
+        if (d < 0) return -1;
+        if (!field_hint && !j && (d & 1)) return 0;
+        e[j] = d & 255;
+        e[j+1] = d >> 8;
     }
     for (j = 0; j < DIGITS; ++j) {
         d = e[j] >> 1;

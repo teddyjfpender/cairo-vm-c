@@ -539,7 +539,16 @@ static int to_residues(Xyzz *r, const Point *p)
     return 1;
 }
 
-/* Cache a Jacobian representative with Z' = Z^2. Its numerators
+static void from_residues(Point *r, Jacobian *p)
+{
+    fe_tidy(&p->y);
+    fe_out(&r->x, &p->x);
+    fe_out(&r->y, &p->y);
+    fe_out(&r->z, &p->z);
+}
+#endif
+
+/* Export a Jacobian representative with Z' = Z^2. Its numerators
  * need one more factor of Z^2 and Z^3 respectively. */
 static void xyzz_point(Point *r, const Xyzz *p)
 {
@@ -551,15 +560,6 @@ static void xyzz_point(Point *r, const Xyzz *p)
     fe_out(&r->y, &y);
     fe_out(&r->z, &p->zz);
 }
-
-static void from_residues(Point *r, Jacobian *p)
-{
-    fe_tidy(&p->y);
-    fe_out(&r->x, &p->x);
-    fe_out(&r->y, &p->y);
-    fe_out(&r->z, &p->z);
-}
-#endif
 
 void cvm_pedersen_part(CvmPoint *p, const Felt *x, int side,
                        const CvmPedersenTable *table)
@@ -850,9 +850,8 @@ static void triple(Felt *r, const Felt *k)
 static int generator_term(Point *out, const Felt *k,
                           const Affine (*rows)[CVM_SIGN_MULTIPLES])
 {
-    Jacobian p;
+    Xyzz p;
     const Affine *q;
-    Fe h;
     int i, d, finite;
 
     finite = 0;
@@ -861,24 +860,60 @@ static int generator_term(Point *out, const Felt *k,
         if (!d) continue;
         q = rows[i/CVM_SIGN_WIDTH]+d-1;
         if (!finite) {
-            jacobian(&p, q);
+            xyzz_start(&p, q);
             finite = 1;
-        } else {
-            gap(&h, &p, q);
-            if (fe_zero(&h)) return 0;
-            join(&p, q, &h);
-        }
+        } else if (!xyzz_add(&p, q, NULL)) return 0;
     }
     if (!finite) return 0;
-#ifdef CVM_USE_INT128
-    from_residues(out, &p);
-#else
-    out->x = p.x;
-    out->y = p.y;
-    out->z = p.z;
-#endif
+    xyzz_point(out, &p);
     return 1;
 }
+
+#ifdef CVM_USE_INT128
+/* Odd entries 3Q, 5Q and 7Q cost one shared inversion. Table i
+ * comes from twice table floor(i/2), then +Q for odd i or -Q
+ * for even i. A shared x declines to the complete signed walk. */
+static int window_term(Point *out, const Point *base, const Felt *k)
+{
+    signed char digits[253] = {0};
+    Affine odd[4], add;
+    Jacobian row[4], p;
+    Fe h, prefix[3];
+    int top, i, d;
+
+    top = scalar_digits(digits, k);
+    if (top < 0) return 0;
+    fe_in(&odd[0].x, &base->x);
+    fe_in(&odd[0].y, &base->y);
+    jacobian(row, odd);
+    for (i = 1; i < 4; ++i) {
+        if (i < 3) {
+            row[i] = row[i/2];
+            jacobian_twice(row+i, NULL);
+            if (i == 2) row[3] = row[2]; /* Share 6Q for 5Q and 7Q. */
+        }
+        add = odd[0];
+        if (!(i & 1)) fe_sub(&add.y, &zero, &add.y, 2);
+        gap(&h, row+i, &add);
+        if (fe_zero(&h)) return 0;
+        join(row+i, &add, &h);
+    }
+    if (!jacobian_normalize(odd+1, row+1, prefix, 3)) return 0;
+    jacobian(&p, odd + digits[top]/2);
+    while (--top >= 0) {
+        jacobian_twice(&p, NULL);
+        d = digits[top];
+        if (!d) continue;
+        add = odd[abs(d)/2];
+        if (d < 0) fe_sub(&add.y, &zero, &add.y, 2);
+        gap(&h, &p, &add);
+        if (fe_zero(&h)) return 0;
+        join(&p, &add, &h);
+    }
+    from_residues(out, &p);
+    return 1;
+}
+#endif
 
 static void term(Point *out, const Point *base, const Felt *n, const Felt *w,
                  const Affine (*rows)[CVM_SIGN_MULTIPLES])
@@ -896,6 +931,10 @@ static void term(Point *out, const Point *base, const Felt *n, const Felt *w,
     out->x = out->y = out->z = zero;
     if (is_zero(&k)) return;
     if (rows && generator_term(out, &k, rows)) return;
+#ifdef CVM_USE_INT128
+    /* Short public scalars do not amortize the table inversion. */
+    if (k.limb[3] && window_term(out, base, &k)) return;
+#endif
     triple(&three, &k);
     neg = *base;
     felt_neg(&neg.y, &neg.y);

@@ -15,6 +15,46 @@ RESIDUE void jacobian(Jacobian *p, const Affine *a)
     p->z = p->zz = fe_one;
 }
 
+/* A product of two residues in [0,2p) is below 1.13p. Every
+ * denominator passed here is below 2p. In Montgomery form R^2/(R*z)
+ * gives R/z directly, including when the destination is the source. */
+RESIDUE int fe_inverse(Fe *r, const Fe *a)
+{
+#ifdef CVM_USE_INT128
+    Fe t;
+    t = *a;
+    fe_unique(&t);
+    return felt_div(r, &fe_square_radix, &t);
+#else
+    return felt_div(r, &fe_one, a);
+#endif
+}
+
+/* Share one inversion among n > 0 finite points. */
+RESIDUE int jacobian_normalize(Affine *out, const Jacobian *p, Fe *prefix, int n)
+{
+    Fe all, iz, t;
+    int i;
+
+    all = p[0].z;
+    for (i = 1; i < n; ++i) {
+        prefix[i] = all;
+        fe_mul(&all, &all, &p[i].z);
+    }
+    if (!fe_inverse(&all, &all)) return 0;
+    while (n--) {
+        if (n) {
+            fe_mul(&iz, &all, &prefix[n]);
+            fe_mul(&all, &all, &p[n].z);
+        } else iz = all;
+        fe_sqr(&t, &iz);
+        fe_mul(&out[n].x, &p[n].x, &t);
+        fe_mul(&t, &t, &iz);
+        fe_mul(&out[n].y, &p[n].y, &t);
+    }
+    return 1;
+}
+
 /* No point of this prime-order curve has y = 0. A second point
  * sharing p's denominator must follow its rescaling by 2y. Here
  * both points satisfy the Jacobian bounds above on entry. On exit

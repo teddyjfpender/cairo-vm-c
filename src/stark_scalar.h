@@ -111,6 +111,37 @@ static void scalar_mul(Felt *out, const Felt *a, const Felt *b)
 #ifdef CVM_USE_INT128
 #include "divsteps.h"
 
+/* Represent a public scalar k < order as a width-four signed sum.
+ * At bit i the remaining integer is (k >> i) + carry. If it is
+ * even, the source bit equals carry, which therefore survives
+ * division by two. Otherwise emit its signed residue mod 16 and
+ * divide the remainder by 16. The final carry fits at bit 252.
+ * Caller zeroes digits before entry. */
+static int scalar_digits(signed char digits[253], const Felt *k)
+{
+    unsigned long word;
+    int carry, d, i, shift, top;
+
+    top = -1;
+    carry = 0;
+    for (i = 0; i <= 252;) {
+        shift = i % 64;
+        word = k->limb[i/64] >> shift;
+        if (shift > 60)                  /* i <= 252, so i/64 < 3 */
+            word |= k->limb[i/64+1] << (64-shift);
+        d = (int)(word & 15) + carry;
+        if (!(d & 1)) {
+            ++i;
+            continue;
+        }
+        carry = d >> 3;
+        digits[i] = (signed char)(d - 16*carry);
+        top = i;
+        i += 4;
+    }
+    return top;
+}
+
 /* Compute (a*x + b*y + k*n)/B, B=2^62, n=order. For the GCD
  * rows (mod=NULL), k=0 and division is exact. For coefficient
  * rows, SCALAR_CANCEL = -1/n mod B determines 0 <= k < B.
