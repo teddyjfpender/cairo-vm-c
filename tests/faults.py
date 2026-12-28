@@ -439,7 +439,11 @@ FAULTS["src/copy_limit.h"] = {
 }
 FAULTS["src/class_loop.h"] = {
     "prepared arithmetic and appends leave no trace rows after the first":
-        ("                else if (rows && i > 1) group_rows(p,rows+n,rows[n],i);\n", ""),
+        ("                else if (rows && i > 1) run_rows(plan,rows+n,i,pc,ap,fp);\n", ""),
+    "a row after an immediate in a prepared run has the PC of a shorter step":
+        ("        pc += 1+(d->source & 1);", "        ++pc;"),
+    "the rows of a prepared run all have the AP of the first one":
+        ("        ap += d->ap > 1; ", "        "),
     "a witness with only a high word is treated as zero":
         ("if (!(lo | hi)) { *out = *a; return 1; }", "if (!lo) { *out = *a; return 1; }"),
     "the 123-bit witness shift drops the low carry":
@@ -717,6 +721,9 @@ a committed copy range is one slot short
 copies that run together leave no registers behind
 joined steps leave no registers behind
 generated code leaves no registers behind
+a group has a wrong row inside
+a group forgets the length of a constant
+a group has one row too few
 a group forgets the jump of AP
 a group has a row after its last step
 a deferred instruction keeps the AP from before a preceding append

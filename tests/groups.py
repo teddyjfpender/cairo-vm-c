@@ -120,15 +120,15 @@ def table(found, steps):
 def untraced():
     """The loop without rows is compiled without the lines for groups that keep them. They
     would never run there, but GCC's code with them needed up to 7% more for calls and jumps."""
-    # (file, calls of group_rows, places that store the registers of one step)
-    # Prepared arithmetic and appends now share one row writer. Modules and BLAKE2s each have their own.
+    # (file, calls of group_rows and run_rows, places that store the registers of one step)
+    # Prepared arithmetic and appends share run_rows. Modules and BLAKE2s each call group_rows.
     # Metering has three extra sites for modules, BLAKE2s and fallback.
     for file, *wanted in ("cpu.c", 0, 3), ("touch.c", 3, 7):
         text = subprocess.run([*CC, *FLAGS, f"-I{ROOT}/include", "-E", str(ROOT / "src" / file)], check=True,
                               text=True, capture_output=True).stdout
         loop = text[text.index("static CvmError run_class("):]
         loop = loop[:loop.index("\n}\n")]
-        found = [loop.count("group_rows(p,"), loop.count("rows[n-omit] = v->r;")]
+        found = [loop.count("group_rows(p,")+loop.count("run_rows(plan,"), loop.count("rows[n-omit] = v->r;")]
         if found != wanted:
             raise SystemExit(f"src/{file}: the loop of a class writes rows of groups and of steps in {found} places, not {wanted}")
 
