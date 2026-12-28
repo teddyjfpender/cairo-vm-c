@@ -40,11 +40,14 @@ stack-peers: all
 	./stack/rust/build.sh
 	./stack/rust/build-block.sh
 	../build/sign-block 128 > ../build/signed128.words
+	../build/sign-block 128 wide > ../build/wide128.words
 
 check-stack: stack-peers
 	python3 -B stack/compare.py --check-only
 	python3 -B stack/compare.py --check-only --corpus ../build/signed128.words
+	python3 -B stack/compare.py --check-only --corpus ../build/wide128.words
 
 bench-stack: stack-peers
 	python3 -B stack/compare.py $(BENCH)
 	python3 -B stack/compare.py --corpus ../build/signed128.words $(BENCH)
+	python3 -B stack/compare.py --corpus ../build/wide128.words $(BENCH)

@@ -45,11 +45,10 @@ priv fn admission_checks(mut classes: Vec<Contract>, t: Inputs, fast: bool) fail
 priv fn verify_ledger(h: Host, t: Inputs, receipts: [Receipt]) fails { Fault } {
     let key = entry_selector("public_key")
     if h.nonce != receipts.len() || !eqf(h.class_hash, t.account) ||
-        !eqf(lookup(h.storage, h.sender, key), t.owner) || h.storage.len() > 4 ||
-        balance(h, t.sequencer)? != h.fees ||
-        balance(h, t.payer)? + h.fees + balance(h, t.recipient)? != 1000000000000000 { fail .Assertion }
+        !eqf(lookup(h, h.sender, key), t.owner) || h.storage.len() > 4 + t.recipients.len() ||
+        balance(h, t.sequencer)? != h.fees { fail .Assertion }
     let transfer = entry_selector("Transfer")
-    let paid: u64 = 0
+    let totals: [u64; 513] = [0; 513]
     for i in 0..receipts.len() {
         let r = receipts[i]
         if r.end <= r.first || (r.reverted && r.end != r.first + 1) { fail .Assertion }
@@ -60,10 +59,18 @@ priv fn verify_ledger(h: Host, t: Inputs, receipts: [Receipt]) fails { Fault } {
             if j + 1 == r.end {
                 if !eqf(ev.data[1], felt(0x300)) || !eqf(ev.data[2], felt(r.bill.fee)) { fail .Assertion }
             } else {
-                if !eqf(ev.data[1], felt(0x200)) { fail .Assertion }
-                paid = plus(paid, narrow(ev.data[2])?)?
+                let to = narrow(ev.data[1])?
+                if to != 0x200 && (to < 0x1000 || to >= 0x1200) { fail .Assertion }
+                let index = if to == 0x200 { 512 } else { to - 0x1000 }
+                totals[index] = plus(totals[index], narrow(ev.data[2])?)?
             }
         }
     }
-    if paid != balance(h, t.recipient)? { fail .Assertion }
+    let paid = balance(h, t.recipient)?
+    if totals[512] != paid { fail .Assertion }
+    for r in t.recipients {
+        if totals[r.id] != balance(h, r.key)? { fail .Assertion }
+        paid = plus(paid, totals[r.id])?
+    }
+    if plus(plus(paid, h.fees)?, balance(h, t.payer)?)? != 1000000000000000 { fail .Assertion }
 }

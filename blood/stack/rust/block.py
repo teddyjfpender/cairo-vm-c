@@ -7,7 +7,7 @@
 The corpus uses one hexadecimal felt per line, starting with the transaction
 count. Each record contains nonce, signature r and s, calldata length and
 calldata. Nonce zero deploys the account. Invokes send one to four transfers
-to 0x200. A deliberate final overdraw tests whole-multicall rollback.
+to 0x200 or the wide corpus recipient range 0x1000..0x11ff. A deliberate final overdraw tests whole-multicall rollback.
 The initial receipt and balance trace precedes all timed fresh ledgers.
 """
 import argparse

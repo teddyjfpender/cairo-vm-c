@@ -50,7 +50,12 @@ priv fn json_receipts(h: Host, receipts: [Receipt], t: Inputs) -> std.bytes.Byte
     let payer = balance(h, t.payer)?
     let recipient = balance(h, t.recipient)?
     let seq = balance(h, t.sequencer)?
-    buf.push_str("{\"nonce\":${h.nonce},\"balances\":[$payer,$recipient,$seq]}\n")
+    buf.push_str("{\"nonce\":${h.nonce},\"balances\":[$payer,$recipient")
+    for r in t.recipients {
+        let amount = balance(h, r.key)?
+        buf.push_str(",$amount")
+    }
+    buf.push_str(",$seq]}\n")
     buf
 }
 
@@ -71,6 +76,7 @@ priv fn signed_cli(args: [str]) needs { std.sys.Random, std.sys.Fs, std.sys.Stdi
         let corpus = Reader { data: load_words(args[4])? }
         load_block(mut corpus, t)?
     } else { original_block(t) }
+    watch_recipients(mut t, txs, classes[1].vm.table)
     let expected = std.bytes.Bytes.new()
     for i in 0..(rounds + 1) {
         let h = funded(t, fast)

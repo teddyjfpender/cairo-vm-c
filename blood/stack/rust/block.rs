@@ -14,12 +14,13 @@ mod reference {
             DeployAccountTransaction, DeployAccountTransactionV3,
         },
     };
+    use std::collections::BTreeMap;
 
     struct Block {
         deploy: DeployAccountTransaction,
         invokes: Vec<InvokeTransaction>,
         events: Vec<usize>,
-        paid: u64,
+        recipients: BTreeMap<u64, u64>,
     }
 
     fn parse(path: &str, sender: ContractAddress, class_hash: ClassHash) -> Block {
@@ -59,13 +60,12 @@ mod reference {
             deploy,
             invokes: Vec::new(),
             events: vec![1],
-            paid: 0,
+            recipients: BTreeMap::from([(RECIPIENT, 0)]),
         };
         let transfer = [
             Felt::from(STRK),
             selector_from_name("transfer").0,
             Felt::THREE,
-            Felt::from(RECIPIENT),
         ];
         for i in 1..count {
             let (nonce, signature, data) = record(i);
@@ -74,7 +74,11 @@ mod reference {
             assert_eq!(data.len(), 1 + 6 * calls as usize);
             let mut amount = 0_u64;
             for call in data[1..].chunks_exact(6) {
-                assert_eq!(call[..4], transfer);
+                assert_eq!(call[..3], transfer);
+                let recipient = u64::try_from(call[3]).unwrap();
+                assert!(recipient == RECIPIENT || (0x1000..=0x11ff).contains(&recipient));
+                // Keep zero balances for recipients seen only in reverted calls.
+                block.recipients.entry(recipient).or_default();
                 assert_eq!(call[5], Felt::ZERO);
                 amount = amount.checked_add(u64::try_from(call[4]).unwrap()).unwrap();
             }
@@ -83,7 +87,13 @@ mod reference {
                 block.events.push(1);
             } else {
                 block.events.push(1 + calls as usize);
-                block.paid = block.paid.checked_add(amount).unwrap();
+                for call in data[1..].chunks_exact(6) {
+                    let recipient = u64::try_from(call[3]).unwrap();
+                    let balance = block.recipients.get_mut(&recipient).unwrap();
+                    *balance = balance
+                        .checked_add(u64::try_from(call[4]).unwrap())
+                        .unwrap();
+                }
             }
             block
                 .invokes
@@ -141,12 +151,26 @@ mod reference {
                 black_box(&info);
             }
             let ns = start.elapsed().as_nanos();
-            let values = balances(&state, sender);
             assert_eq!(state.get_nonce_at(sender).unwrap().0, Felt::from(count));
             assert_eq!(state.get_class_hash_at(sender).unwrap(), class);
-            assert_eq!(values[1], block.paid);
-            assert_eq!(values[2] as u128, fees);
-            assert_eq!(values.iter().sum::<u64>(), INITIAL);
+            let balance = |address| {
+                let (low, high) = state.get_fee_token_balance(address, STRK.into()).unwrap();
+                assert_eq!(high, Felt::ZERO);
+                u64::try_from(low).unwrap()
+            };
+            let mut values = vec![balance(sender)];
+            for (&recipient, &expected) in &block.recipients {
+                let actual = balance(recipient.into());
+                assert_eq!(actual, expected, "recipient {recipient:#x}");
+                values.push(actual);
+            }
+            let sequencer = balance(SEQUENCER.into());
+            assert_eq!(sequencer as u128, fees);
+            values.push(sequencer);
+            assert_eq!(
+                values.iter().map(|&v| v as u128).sum::<u128>(),
+                INITIAL as u128
+            );
             if round == 0 {
                 println!("{{\"nonce\":{count},\"balances\":{values:?}}}");
             } else {

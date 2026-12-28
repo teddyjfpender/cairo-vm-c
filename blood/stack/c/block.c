@@ -4,12 +4,22 @@
 
 typedef struct { BfInput input; BfStatus expected; } Entry;
 
-static unsigned long parse_batch(Ledger *l, Entry *batch, size_t count, Felt *w, size_t words)
+/* Array order is final ledger order. Track presence separately so recipients
+ * mentioned only by reverted calls appear with their zero balances. */
+enum { PAYER, PRIMARY, OTHERS, SEQUENCER = OTHERS + 512, SLOTS };
+typedef struct { Felt key; unsigned long amount; int seen; } Balance;
+
+static unsigned long parse_batch(Ledger *l, Entry *batch, size_t count, Felt *w, size_t words,
+                                 Balance balances[SLOTS])
 {
-    size_t i, j, k, n, calls;
-    unsigned long paid, amount, total;
-    Felt transfer, *p;
+    size_t i, j, k, n, calls, to[4], slot;
+    unsigned long paid, amount, total, addr;
+    Felt transfer, *p, *call;
     REQUIRE(bf_selector(&transfer,"transfer"));
+    balances[PAYER].key = l->keys[0];
+    balances[PRIMARY].key = l->keys[1];
+    balances[SEQUENCER].key = l->keys[2];
+    balances[PAYER].seen = balances[PRIMARY].seen = balances[SEQUENCER].seen = 1;
     paid = 0;
     k = 1;
     for (i = 0; i < count; ++i) {
@@ -28,17 +38,30 @@ static unsigned long parse_batch(Ledger *l, Entry *batch, size_t count, Felt *w,
         calls = p[0].limb[0];
         REQUIRE(calls <= 4 && n == 1 + 6*calls && same(p[0],num(calls)));
         total = 0;
-        for (j = 1; j < n; j += 6) {
-            REQUIRE(same(p[j],l->b.strk) && same(p[j+1],transfer) && same(p[j+2],num(3)));
-            REQUIRE(same(p[j+3],l->recipient) && same(p[j+5],num(0)));
-            amount = p[j+4].limb[0];
-            REQUIRE(same(p[j+4],num(amount)) && amount <= ULONG_MAX-total);
+        for (j = 0; j < calls; ++j) {
+            call = p + 1 + 6*j;
+            REQUIRE(same(call[0],l->b.strk) && same(call[1],transfer) && same(call[2],num(3)));
+            REQUIRE(same(call[5],num(0)));
+            slot = PRIMARY;
+            if (!same(call[3],l->recipient)) {
+                addr = call[3].limb[0];
+                REQUIRE(same(call[3],num(addr)) && addr >= 0x1000 && addr <= 0x11ff);
+                slot = OTHERS + addr - 0x1000;
+                if (!balances[slot].seen) {
+                    REQUIRE(bf_balance_key(&balances[slot].key,call+3));
+                    balances[slot].seen = 1;
+                }
+            }
+            to[j] = slot;
+            amount = call[4].limb[0];
+            REQUIRE(same(call[4],num(amount)) && amount <= ULONG_MAX-total);
             total += amount;
         }
         if (total > INITIAL) batch[i].expected = BF_REVERTED;
         else {
             REQUIRE(total <= INITIAL-paid);
             paid += total;
+            for (j = 0; j < calls; ++j) balances[to[j]].amount += p[5+6*j].limb[0];
         }
     }
     REQUIRE(k == words);
@@ -53,7 +76,8 @@ int bf_signed_block(const CvmEngine *engine, const CvmClass *account, const CvmC
     BfReceipt r;
     BfStatus status;
     Felt high, one;
-    unsigned long round, start, elapsed, paid, balances[3];
+    Balance balances[SLOTS];
+    unsigned long round, start, elapsed, paid;
     size_t i, count;
 
     REQUIRE(words && rounds <= 10000);
@@ -62,6 +86,7 @@ int bf_signed_block(const CvmEngine *engine, const CvmClass *account, const CvmC
     batch = calloc(count,sizeof *batch);
     REQUIRE(batch);
     memset(&l,0,sizeof l);
+    memset(balances,0,sizeof balances);
     l.account = account;
     l.token = token;
     paid = 0;
@@ -69,7 +94,7 @@ int bf_signed_block(const CvmEngine *engine, const CvmClass *account, const CvmC
     for (round = 0; round <= rounds; ++round) {
         l.fees = 0;
         init(&l,engine);
-        if (!round) paid = parse_batch(&l,batch,count,w,words);
+        if (!round) paid = parse_batch(&l,batch,count,w,words,balances);
         start = now();
         for (i = 0; i < count; ++i) {
             status = bf_execute(l.e,&batch[i].input,BF_CANDIDATE,&r);
@@ -82,19 +107,25 @@ int bf_signed_block(const CvmEngine *engine, const CvmClass *account, const CvmC
         REQUIRE(same(read_state(&l,BF_NONCE,l.sender,NULL),num(count)));
         REQUIRE(same(read_state(&l,BF_CLASS_HASH,l.sender,NULL),l.account_hash));
         REQUIRE(l.fees <= INITIAL-paid);
-        balances[0] = INITIAL - paid - l.fees;
-        balances[1] = paid;
-        balances[2] = l.fees;
-        for (i = 0; i < 3; ++i) {
-            REQUIRE(same(read_state(&l,BF_STORAGE,l.b.strk,l.keys+i),num(balances[i])));
-            felt_add(&high,l.keys+i,&one);
+        if (!round) {
+            balances[PAYER].amount = INITIAL - paid - l.fees;
+            balances[SEQUENCER].amount = l.fees;
+        }
+        REQUIRE(l.fees == balances[SEQUENCER].amount);
+        for (i = 0; i < SLOTS; ++i) {
+            if (!balances[i].seen) continue;
+            REQUIRE(same(read_state(&l,BF_STORAGE,l.b.strk,&balances[i].key),num(balances[i].amount)));
+            felt_add(&high,&balances[i].key,&one);
             REQUIRE(same(read_state(&l,BF_STORAGE,l.b.strk,&high),num(0)));
         }
         if (round)
             printf("{\"round\":%lu,\"ns\":%lu}\n",round,elapsed);
-        else
-            printf("{\"nonce\":%lu,\"balances\":[%lu,%lu,%lu]}\n",
-                   (unsigned long)count,balances[0],balances[1],balances[2]);
+        else {
+            printf("{\"nonce\":%lu,\"balances\":[",(unsigned long)count);
+            for (i = 0; i < SLOTS; ++i)
+                if (balances[i].seen) printf("%s%lu",i ? "," : "",balances[i].amount);
+            puts("]}");
+        }
         bf_destroy(l.e);
         bf_state_destroy(l.state);
     }

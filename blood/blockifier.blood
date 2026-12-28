@@ -1,6 +1,10 @@
 namespace cairo
 
+@derive(Copy)
+priv struct Recipient { id: u64, key: Felt }
+
 priv struct Inputs {
+    recipients: Vec<Recipient>
     account: Felt, token: Felt, owner: Felt, sender: Felt, chain: Felt
     signatures: [Signature; 3]
     construct: Felt, validate_deploy: Felt, validate: Felt, execute: Felt, transfer: Felt
@@ -35,7 +39,7 @@ priv fn read_inputs(mut r: Reader, table: PedersenTable) -> Inputs fails { Fault
     let n = felt(3)
     let z = felt(0)
     Inputs {
-        account, token, owner, sender, chain, signatures: [deploy_sig, pay_sig, revert_sig],
+        recipients: [], account, token, owner, sender, chain, signatures: [deploy_sig, pay_sig, revert_sig],
         construct: entry_selector("constructor"), validate_deploy: entry_selector("__validate_deploy__"),
         validate: entry_selector("__validate__"), execute: entry_selector("__execute__"), transfer,
         payer: table.balance_key(sender), recipient: table.balance_key(to),
@@ -49,14 +53,17 @@ priv fn read_inputs(mut r: Reader, table: PedersenTable) -> Inputs fails { Fault
 priv fn funded(t: Inputs, fast: bool) -> Host {
     let writes: Vec<Slot> = []
     writes.push(Slot { contract: felt(0x400), key: t.payer, value: felt(1000000000000000) })
-    Host { roots: [], prefixes: [], storage: writes, writes: [], events: [], sender: t.sender, chain: t.chain, signature: t.signatures[0],
+    let h = Host { roots: [], prefixes: [], storage: writes, writes: [], events: [], sender: t.sender, chain: t.chain, signature: t.signatures[0],
            hash: felt(0), class_hash: felt(0), fast }
+    let bucket = slot_bucket(h, felt(0x400), t.payer)
+    h.index[bucket] = 1
+    h
 }
 
 priv fn balance(h: Host, key: Felt) -> u64 fails { Fault } {
     let asset = felt(0x400)
-    if !iszero(lookup(h.storage, asset, addf(key, felt(1)))) { fail .Unsupported }
-    narrow(lookup(h.storage, asset, key))?
+    if !iszero(lookup(h, asset, addf(key, felt(1)))) { fail .Unsupported }
+    narrow(lookup(h, asset, key))?
 }
 
 // Count net changes exactly once, even when the token overwrites a
@@ -194,8 +201,9 @@ priv fn load_block(mut r: Reader, t: Inputs) -> Vec<Envelope> fails { Fault } {
             if calls == 0 || calls > 4 || n != 1 + 6 * calls { fail .Unsupported }
             for j in 0..calls {
                 let k = 1 + 6 * j
+                let to = narrow(data[k + 3])?
                 if !eqf(data[k], felt(0x400)) || !eqf(data[k + 1], t.transfer) ||
-                    !eqf(data[k + 2], felt(3)) || !eqf(data[k + 3], felt(0x200)) ||
+                    !eqf(data[k + 2], felt(3)) || (to != 0x200 && (to < 0x1000 || to >= 0x1200)) ||
                     (data[k + 4].b | data[k + 4].c | data[k + 4].d) != 0 || !iszero(data[k + 5]) { fail .Unsupported }
             }
         }
@@ -203,6 +211,21 @@ priv fn load_block(mut r: Reader, t: Inputs) -> Vec<Envelope> fails { Fault } {
     }
     if r.pos != r.data.len() { fail .Operand }
     txs
+}
+
+// Prepare the independent list of balances to read back. These keys
+// are only used after the clock stops. The contract derives its own.
+priv fn watch_recipients(mut t: Inputs, txs: [Envelope], table: PedersenTable) {
+    let seen: [bool; 512] = [false; 512]
+    for i in 1..txs.len() {
+        for j in 0..txs[i].data[0].a {
+            let to = txs[i].data[4 + 6 * j].a
+            if to != 0x200 { seen[to - 0x1000] = true }
+        }
+    }
+    for i in 0u64..512 {
+        if seen[i] { t.recipients.push(Recipient { id: i, key: table.balance_key(felt(0x1000 + i)) }) }
+    }
 }
 
 priv fn signed_batch(mut classes: Vec<Contract>, mut h: Host, t: Inputs,

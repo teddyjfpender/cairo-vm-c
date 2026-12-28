@@ -8,6 +8,7 @@ priv struct BuiltinCache {
     fast: bool
     bases: EcCache
     pairs: Vec<HashEntry>
+    left: Option<LeftTerm> = .None
     next: u64 = 0
     hits: u64 = 0
 }
@@ -24,7 +25,7 @@ priv fn hash_pair(mut cache: BuiltinCache, table: PedersenTable, x: Felt, y: Fel
             return entry.value
         }
     }
-    let value = table.hash(x, y)
+    let value = table_hash(table, mut cache.left, x, y)
     let entry = HashEntry { x, y, value }
     if cache.pairs.len() < 16 { cache.pairs.push(entry) }
     else {

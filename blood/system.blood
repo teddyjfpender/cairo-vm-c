@@ -82,7 +82,7 @@ priv fn syscall(mut classes: Vec<Contract>, index: u64, mut f: Frame, mut h: Hos
         let key = scalar(classes[index].vm, f, 3)?
         if key.d >= 0x800000000000000 { fail .Operand }
         if eqf(op, short_string("StorageRead")) {
-            let v = lookup(h.storage, f.call.contract, key)
+            let v = lookup(h, f.call.contract, key)
             respond(mut classes[index].vm, mut f, 4, debit(gas, 14070)?, false, [v])?
         } else {
             if h.writes.len() >= 200000 { fail .Limit }

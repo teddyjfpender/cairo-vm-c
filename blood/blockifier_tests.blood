@@ -22,8 +22,8 @@ test "nested journal rollback restores overwritten slots and drops new keys" {
     h.nonce += 1
     h.fees += 1
     restore(mut h, inner)
-    assert h.storage.len() == 1 && lookup(h.storage, a, b) == felt(42)
-    assert iszero(lookup(h.storage, b, b)) && h.nonce == 1 && h.fees == 4
+    assert h.storage.len() == 1 && lookup(h, a, b) == felt(42)
+    assert iszero(lookup(h, b, b)) && h.nonce == 1 && h.fees == 4
     restore(mut h, base)
     assert h.storage.is_empty() && h.writes.is_empty() && iszero(h.class_hash) && h.nonce == 0 && h.fees == 0
 }
@@ -70,4 +70,33 @@ test "linear split quotients agree with integer reconstruction" {
     let (q, r) = divmod_word(Felt { a: 9, b: 0, c: 17 }, Felt { a: 0, b: 17 })?
     assert q == Felt { a: 0, b: 1 } && r == felt(9)
     assert (try divmod_word(x, felt(0))) is .Err(.Hint)
+}
+
+test "undoing colliding storage keys maintains wraparound probe chains" {
+    let h = test_host()
+    let address = felt(0)
+    set_slot(mut h, address, felt(2047), felt(11))?
+    let first = mark(h)
+    set_slot(mut h, address, felt(4095), felt(22))?
+    set_slot(mut h, address, felt(6143), felt(33))?
+    assert lookup(h, address, felt(6143)) == felt(33)
+    restore(mut h, first)
+    set_slot(mut h, address, felt(8191), felt(44))?
+    assert lookup(h, address, felt(2047)) == felt(11)
+    assert iszero(lookup(h, address, felt(4095)))
+    assert iszero(lookup(h, address, felt(6143)))
+    assert lookup(h, address, felt(8191)) == felt(44)
+}
+
+test "Pedersen partial sums check both sides across map and slot changes" {
+    let cache = block_cache(true)
+    let table = PedersenTable.new()
+    for i in 0u64..19 {
+        let x = if i < 17 { felt(99) } else { felt(100) }
+        let y = negf(felt(i))
+        assert hash_pair(mut cache, table, x, y) == pedersen(x, y)
+        assert hash_pair(mut cache, table, x, y) == pedersen(x, y)
+    }
+    assert cache.hits == 19
+    assert hash_pair(mut cache, table, felt(99), felt(0)) == pedersen(felt(99), felt(0))
 }
