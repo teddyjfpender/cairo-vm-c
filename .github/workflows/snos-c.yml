@@ -59,7 +59,7 @@ jobs:
   reconstruct:
     if: "!contains(github.event.head_commit.message, '[inputs-only]')"
     runs-on: ubuntu-24.04
-    timeout-minutes: 12
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10
         with:
@@ -94,9 +94,9 @@ jobs:
           build/snos-c capture "$src" "$RUNNER_TEMP/large-job.zip"
           build/snos-c mainnet "$RUNNER_TEMP/large-job.zip" "$RUNNER_TEMP/large-leaf.zip" dcb504175a9bbacafbbef24f384100f3e7ef5cf88b418d1f1bd421111a072adf
       - name: Compare secure Rust replay and C replay
-        if: contains(github.event.head_commit.message, '[snos-bench]') || inputs.benchmark
+        if: always() && (contains(github.event.head_commit.message, '[snos-bench]') || inputs.benchmark)
         working-directory: snos
-        run: make -j3 benchmark CASES="15627905-15627907 15630654-15630683"
+        run: ROUNDS=4 make -j3 benchmark CASES="15627905-15627907 15630654-15630683"
   prove:
     defaults:
       run:

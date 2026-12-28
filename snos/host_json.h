@@ -22,4 +22,8 @@ const char *snos_host_decode(const SnosInput *input, void *arena, size_t capacit
 const char *snos_host_check_receipts(const SnosInput *input, const SnosCapture *out,
                                      size_t *index);
 
+/* Compare the canonical state maps with the uncompressed execution journal.
+ * This compares effects, not the authenticated Patricia roots. */
+const char *snos_host_check_diff(const SnosInput *input, const SnosCapture *out);
+
 #endif

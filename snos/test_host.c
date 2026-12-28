@@ -172,6 +172,48 @@ static void test_decode(void *arena)
     puts("Checked V3 decode, receipt effects, changed hashes, limits and detached lifetimes");
 }
 
+static void test_diff(void)
+{
+    static const char json[] =
+        "{\"storage_diffs\":[{\"address\":\"0xb\",\"storage_entries\":["
+        "{\"key\":\"0x1\",\"value\":\"0x2\"},{\"key\":\"0x0\",\"value\":\"0x3\"}]}],"
+        "\"nonces\":[{\"contract_address\":\"0xb\",\"nonce\":\"0x4\"}],"
+        "\"deployed_contracts\":[{\"address\":\"0xd\",\"class_hash\":\"0x5\"}],"
+        "\"replaced_classes\":[{\"contract_address\":\"0xe\",\"class_hash\":\"0x6\"}],"
+        "\"declared_classes\":[{\"class_hash\":\"0xf\",\"compiled_class_hash\":\"0x7\"}],"
+        "\"migrated_compiled_classes\":[{\"class_hash\":\"0x10\",\"compiled_class_hash\":\"0x8\"}],"
+        "\"deprecated_declared_classes\":[]}";
+    SnosInput s = {.state_diff = json_tokener_parse(json)};
+    SnosWrite rows[] = {
+        {.space = BF_STORAGE, .address = number(11), .after = number(3)},
+        {.space = BF_NONCE, .address = number(11), .after = number(4)},
+        {.space = BF_COMPILED_HASH, .address = number(15), .after = number(7)},
+        {.space = BF_STORAGE, .address = number(11), .key = number(1), .after = number(2)},
+        {.space = BF_CLASS_HASH, .address = number(13), .after = number(5)},
+        {.space = BF_CLASS_HASH, .address = number(14), .before = number(1), .after = number(6)},
+        {.space = BF_COMPILED_HASH, .address = number(16), .before = number(1), .after = number(8)},
+        {.space = BF_DECLARED, .address = number(15), .after = number(1)}
+    };
+    SnosCapture view = {.writes = rows, .nwrites = sizeof rows / sizeof *rows};
+    CHECK(!snos_host_check_diff(&s, &view));
+    for (size_t i = 0; i < view.nwrites; ++i) {
+        rows[i].after.limb[2] ^= 1;
+        CHECK(snos_host_check_diff(&s, &view));
+        rows[i].after.limb[2] ^= 1;
+    }
+    rows[4].before = number(3);
+    CHECK(snos_host_check_diff(&s, &view));
+    rows[4].before = number(0);
+    view.nwrites--;
+    CHECK(snos_host_check_diff(&s, &view));
+    view.nwrites++;
+    CHECK(!snos_host_check_diff(&s, &view));
+    json_object *groups = json_object_object_get(s.state_diff, "storage_diffs");
+    json_object_array_add(groups, json_object_get(json_object_array_get_idx(groups, 0)));
+    CHECK(snos_host_check_diff(&s, &view));
+    json_object_put(s.state_diff);
+}
+
 int main(void)
 {
     World w;
@@ -185,6 +227,7 @@ int main(void)
 
     CHECK(arena);
     test_decode(arena);
+    test_diff();
     setup(&w);
     w.session = bf_session_create(w.engine);
     CHECK(arena && w.session);

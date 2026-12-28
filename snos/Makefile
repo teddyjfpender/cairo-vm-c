@@ -31,7 +31,10 @@ check: all $(OUT)/test-os
 # Prune a private copy of the installed adapter lock to the VM dependency.
 # Reject any new package before compiling the test-only reference.
 .PHONY: benchmark
-benchmark: all
+$(OUT)/reference: snos.c headers.c vm
+	$(CC) -pthread -std=c11 -Wall -Wextra -Werror -DSNOS_REFERENCE_CODEC $(CFLAGS) -I../include $$(pkg-config --cflags $(PKGS)) $< headers.c ../build/libcvm.a $$(pkg-config --libs $(PKGS)) -o "$@"
+
+benchmark: all $(OUT)/reference
 	mkdir -p "$(OUT)/oracle"
 	cp baseline.rs "$(OUT)/oracle/"
 	cp Cargo.toml.in "$(OUT)/oracle/Cargo.toml"
@@ -39,7 +42,7 @@ benchmark: all
 	env -u MAKEFLAGS cargo metadata --format-version=1 --manifest-path "$(OUT)/oracle/Cargo.toml" > /dev/null
 	python3 check.py lock "$(OUT)/oracle/Cargo.lock"
 	env -u MAKEFLAGS CARGO_TARGET_DIR="$(abspath $(OUT))/cargo" cargo build --release --locked --manifest-path "$(OUT)/oracle/Cargo.toml"
-	RUST_REPLAY="$(abspath $(OUT))/cargo/release/snos-replay-baseline" python3 check.py "$(OUT)/snos-c" $(CASES)
+	REFERENCE_CODEC="$(abspath $(OUT))/reference" RUST_REPLAY="$(abspath $(OUT))/cargo/release/snos-replay-baseline" python3 check.py "$(OUT)/snos-c" $(CASES)
 
 .PHONY: prove prove-live
 prove prove-live: all

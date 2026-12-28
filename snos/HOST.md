@@ -51,10 +51,18 @@ if (snos_host_run(session, &decoded.request, capture_buffer, capture_bytes,
     return "Blockifier capture failed";
 why = snos_host_check_receipts(input, &result, &index);
 if (why) return why;
+why = snos_host_check_diff(input, &result);
+if (why) return why;
 ```
 
-The final comparison checks ordered events and L2-to-L1 messages, L1,
-L2 and data gas, status, fee and hash. The capture needs both the
+The receipt comparison checks ordered events and L2-to-L1 messages, L1,
+L2 and data gas, status, fee and hash. The diff comparison sorts a temporary
+index of the uncompressed journal, checking all storage, nonce,
+deployment, replacement, declaration and compiled-hash migration changes.
+Repeated and missing keys fail. This confirms agreement with the supplied
+diff. The parent and child state roots require separate verification.
+
+The capture needs both the
 typed envelopes and the resulting execution records for subsequent OS
 processing. Keep both arenas alive. Release the JSON document after
 the comparison. The CLI stops at decoding and hash checking.

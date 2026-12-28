@@ -3,6 +3,7 @@
 #include <json-c/json.h>
 #include <stdint.h>
 #include <string.h>
+#include <stdlib.h>
 
 typedef struct json_object Json;
 typedef struct {
@@ -254,9 +255,121 @@ const char *snos_host_check_receipts(const SnosInput *s, const SnosCapture *out,
     return NULL;
 }
 
+/* Sorting references preserves the execution journal, including compressed
+ * aliases. Exact key comparisons do not depend on RPC iteration order. */
+typedef struct {
+    const SnosWrite *row;
+    int seen, group;
+} Change;
+
+static int key_order(const void *left, const void *right)
+{
+    const SnosWrite *a = ((const Change *)left)->row;
+    const SnosWrite *b = ((const Change *)right)->row;
+    if (a->space != b->space) return a->space < b->space ? -1 : 1;
+    int order = memcmp(&a->address, &b->address, sizeof(Felt));
+    return order ? order : memcmp(&a->key, &b->key, sizeof(Felt));
+}
+
+static size_t lower_bound(Change *rows, size_t n, const SnosWrite *key)
+{
+    Change needle = {.row = key};
+    size_t lo = 0, hi = n;
+    while (lo < hi) {
+        size_t mid = lo + (hi - lo) / 2;
+        if (key_order(rows + mid, &needle) < 0) lo = mid + 1;
+        else hi = mid;
+    }
+    return lo;
+}
+
+/* prior_zero distinguishes deployment from replacement, and a newly
+ * declared compiled class from an existing class being migrated. */
+static int consume(Change *rows, size_t n, const SnosWrite *key, int prior_zero)
+{
+    const Felt zero = {{0}};
+    Change needle = {.row = key};
+    size_t i = lower_bound(rows, n, key);
+    if (i == n || key_order(rows + i, &needle) || rows[i].seen) return 0;
+    const SnosWrite *v = rows[i].row;
+    if (memcmp(&v->after, &key->after, sizeof(Felt)) ||
+        (prior_zero >= 0 && (memcmp(&v->before, &zero, sizeof(Felt)) == 0) != prior_zero)) return 0;
+    rows[i].seen = 1;
+    return 1;
+}
+
+static const char *check_changes(Json *diff, Change *rows, size_t n)
+{
+    static const struct {
+        const char *name, *address, *value;
+        BfSpace space;
+        int prior_zero;
+    } maps[] = {
+        {"nonces", "contract_address", "nonce", BF_NONCE, -1},
+        {"deployed_contracts", "address", "class_hash", BF_CLASS_HASH, 1},
+        {"replaced_classes", "contract_address", "class_hash", BF_CLASS_HASH, 0},
+        {"declared_classes", "class_hash", "compiled_class_hash", BF_COMPILED_HASH, 1},
+        {"migrated_compiled_classes", "class_hash", "compiled_class_hash", BF_COMPILED_HASH, 0}
+    };
+    Json *groups = get(diff, "storage_diffs"), *migrations;
+    int extra = json_object_object_get_ex(diff, "migrated_compiled_classes", &migrations);
+    if (json_object_object_length(diff) != 6 + extra ||
+        !array(get(diff, "deprecated_declared_classes"), 0) ||
+        !json_object_is_type(groups, json_type_array)) return "unexpected state diff shape";
+    for (size_t g = 0; g < json_object_array_length(groups); ++g) {
+        Json *group = json_object_array_get_idx(groups, g);
+        Json *entries = get(group, "storage_entries");
+        SnosWrite key = {.space = BF_STORAGE};
+        if (!number(get(group, "address"), &key.address) ||
+            !json_object_is_type(entries, json_type_array) || !json_object_array_length(entries))
+            return "malformed storage group";
+        size_t first = lower_bound(rows, n, &key);
+        if (first >= n || rows[first].group) return "unexpected or repeated storage group";
+        rows[first].group = 1;
+        for (size_t i = 0; i < json_object_array_length(entries); ++i) {
+            Json *v = json_object_array_get_idx(entries, i);
+            if (!number(get(v, "key"), &key.key) || !number(get(v, "value"), &key.after) ||
+                !consume(rows, n, &key, -1)) return "storage write mismatch";
+        }
+    }
+    for (size_t m = 0; m < sizeof maps / sizeof *maps; ++m) {
+        if (!extra && !strcmp(maps[m].name, "migrated_compiled_classes")) continue;
+        Json *list = get(diff, maps[m].name);
+        if (!json_object_is_type(list, json_type_array)) return "missing state diff array";
+        for (size_t i = 0; i < json_object_array_length(list); ++i) {
+            Json *v = json_object_array_get_idx(list, i);
+            SnosWrite key = {.space = maps[m].space};
+            if (!number(get(v, maps[m].address), &key.address) ||
+                !number(get(v, maps[m].value), &key.after) ||
+                !consume(rows, n, &key, maps[m].prior_zero)) return "state write mismatch";
+            if (key.space == BF_COMPILED_HASH && maps[m].prior_zero) {
+                key.space = BF_DECLARED;
+                key.after = (Felt){{1}};
+                if (!consume(rows, n, &key, 1)) return "missing class declaration";
+            }
+        }
+    }
+    for (size_t i = 0; i < n; ++i)
+        if (!rows[i].seen) return "missing RPC change";
+    return NULL;
+}
+
+const char *snos_host_check_diff(const SnosInput *s, const SnosCapture *out)
+{
+    if (!s || !out || !json_object_is_type(s->state_diff, json_type_object) ||
+        s->count != out->count || !out->nwrites || !out->writes ||
+        out->nwrites > PTRDIFF_MAX / sizeof(Change)) return "missing block changes";
+    Change *rows = calloc(out->nwrites, sizeof *rows);
+    if (!rows) return "cannot allocate change index";
+    for (size_t i = 0; i < out->nwrites; ++i) rows[i].row = out->writes + i;
+    qsort(rows, out->nwrites, sizeof *rows, key_order);
+    const char *why = check_changes(s->state_diff, rows, out->nwrites);
+    free(rows);
+    return why;
+}
+
 #ifdef SNOS_HOST_MAIN
 #include <stdio.h>
-#include <stdlib.h>
 
 int main(int argc, char **argv)
 {

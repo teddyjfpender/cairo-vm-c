@@ -209,10 +209,13 @@ def compare(binary, rust, case, rounds):
         subprocess.run([binary, 'capture', source, job], check=True)
         commands = {'rust': [rust, source, pie], 'replay': [binary, 'replay', source, pie, pin],
                     'build': [binary, 'build', job, pie, pin]}
+        if baseline := os.getenv('REFERENCE_CODEC'):
+            commands['reference'] = [baseline, 'replay', source, pie, pin]
         data = {k: [] for k in commands}
         for i in range(rounds):
             order = list(commands)
-            for k in order[i % 3:] + order[:i % 3]:
+            offset = i % len(order)
+            for k in order[offset:] + order[:offset]:
                 log = work / 'rss'
                 start = time.monotonic_ns()
                 p = subprocess.run(['/usr/bin/time', '-f', '%M', '-o', log, *commands[k]],
@@ -234,6 +237,9 @@ def compare(binary, rust, case, rounds):
                 pie.unlink()
                 data[k].append(metrics)
                 print('sample', source.stem, i, k, json.dumps(metrics), flush=True)
+        if 'reference' in data:
+            for old, new in zip(data['reference'], data['replay']):
+                require(old['bytes'] == new['bytes'], 'codec archive size drift')
         for k, rows in data.items():
             print('median', source.stem, k,
                   json.dumps({key: statistics.median(r[key] for r in rows) for key in rows[0]}), flush=True)
