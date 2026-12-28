@@ -1,0 +1,205 @@
+// The V0 archive predates account validation and fee charging. Transactions
+// are raw deployment or invoke envelopes. No expected outcomes in the image.
+namespace cairo
+
+priv struct LegacyTx { deploy: bool, first: Felt, second: Felt, args: Vec<Felt> }
+priv struct LegacyBlock { txs: Vec<LegacyTx> }
+@derive(Copy)
+priv struct LegacyReceipt { hash: Felt, call: u64, message: u64, steps: u64 }
+
+priv fn load_genesis(mut r: Reader) -> Vec<LegacyBlock> fails { Fault } {
+    let blocks: Vec<LegacyBlock> = []
+    let count = reader_size(mut r, 100)?
+    if count == 0 { fail .Missing }
+    for height in 0..count {
+        if reader_size(mut r, 99)? != height { fail .Operand }
+        let n = reader_size(mut r, 4096)?
+        let txs = Vec.with_capacity<LegacyTx>(n)
+        for _ in 0..n {
+            let deploy = reader_size(mut r, 1)? == 1
+            let first = take_word(mut r)?
+            let second = take_word(mut r)?
+            let len = reader_size(mut r, 4096)?
+            let args = Vec.with_capacity<Felt>(len)
+            for _ in 0..len { args.push(take_word(mut r)?) }
+            txs.push(LegacyTx { deploy, first, second, args })
+        }
+        blocks.push(LegacyBlock { txs })
+    }
+    if r.pos != r.data.len() { fail .Operand }
+    blocks
+}
+
+priv fn fresh_legacy(class_hash: Felt, fast: bool) -> LegacyState {
+    let z = felt(0)
+    let host = Host { sender: z, class_hash, hash: z, chain: short_string("SN_MAIN"),
+                      signature: Signature { r: z, s: z }, storage: [], writes: [], events: [],
+                      roots: [], prefixes: [], fast }
+    LegacyState { host, deployed: [], calls: [], messages: [] }
+}
+
+priv fn legacy_chain(mut vm: Machine, fields: [Felt]) -> Felt {
+    let h = felt(0)
+    for x in fields { h = hash_pair(mut vm.cache, vm.table, h, x) }
+    hash_pair(mut vm.cache, vm.table, h, felt(fields.len()))
+}
+
+priv fn legacy_tx(mut frames: Vec<Contract>, mut s: LegacyState, tx: LegacyTx) -> LegacyReceipt fails { Fault } {
+    let args_hash = legacy_chain(mut frames[0].vm, tx.args)
+    let sender = tx.first
+    let name = tx.second
+    let prefix = short_string("invoke")
+    if tx.deploy {
+        if !eqf(tx.second, s.host.class_hash) { fail .Unsupported }
+        prefix = short_string("deploy")
+        name = entry_selector("constructor")
+        sender = reduce_address(legacy_chain(mut frames[0].vm, [
+            short_string("STARKNET_CONTRACT_ADDRESS"), felt(0), tx.first, tx.second, args_hash,
+        ]))
+        if installed(s, sender) { fail .Conflict }
+        s.deployed.push(sender)
+    } else if !installed(s, sender) { fail .Unsupported }
+    let hash = legacy_chain(mut frames[0].vm, [prefix, sender, name, args_hash, s.host.chain])
+    s.host.hash = hash
+    s.host.sender = sender
+    s.tx_steps = 0
+    let message = s.messages.len()
+    let call = Call { contract: sender, caller: felt(0), name, gas: 0, category: if tx.deploy { 2 } else { 1 } }
+    let index = legacy_call(mut frames, 0, mut s, call, tx.args, std.u64.MAX)?
+    LegacyReceipt { hash, call: index, message, steps: s.tx_steps }
+}
+
+priv fn legacy_block(mut frames: Vec<Contract>, mut s: LegacyState, block: LegacyBlock) -> Vec<LegacyReceipt> fails { Fault } {
+    s.calls.clear()
+    s.messages.clear()
+    s.host.writes.clear()
+    for i in 0..frames.len() { frames[i].vm.cache = block_cache(true) }
+    let before = mark(s.host)
+    let deployed = s.deployed.len()
+    let receipts = Vec.with_capacity<LegacyReceipt>(block.txs.len())
+    for tx in block.txs {
+        match try legacy_tx(mut frames, mut s, tx) {
+            .Ok(r) => { receipts.push(r) },
+            .Err(e) => {
+                restore(mut s.host, before)
+                s.deployed.truncate(deployed)
+                fail e
+            },
+        }
+    }
+    receipts
+}
+
+priv fn legacy_json(s: LegacyState, receipts: [LegacyReceipt], deployed: u64) -> std.bytes.Bytes {
+    let b = std.bytes.Bytes.new()
+    b.push_str("{\"txs\":[")
+    for i in 0..receipts.len() {
+        if i != 0 { b.push_str(",") }
+        let r = receipts[i]
+        b.push_str("[")
+        json_felt(mut b, r.hash)
+        b.push_str(",${r.call},${r.message},${r.steps}]")
+    }
+    b.push_str("],\"calls\":[")
+    for i in 0..s.calls.len() {
+        if i != 0 { b.push_str(",") }
+        let c = s.calls[i]
+        if c.parent == std.u64.MAX { b.push_str("[-1,") }
+        else { b.push_str("[${c.parent},") }
+        json_felt(mut b, c.contract)
+        b.push_str(",")
+        json_felt(mut b, c.caller)
+        b.push_str(",")
+        json_felt(mut b, c.selector)
+        b.push_str(",")
+        json_list(mut b, c.args)
+        b.push_str(",")
+        json_list(mut b, c.result)
+        b.push_str("]")
+    }
+    b.push_str("],\"messages\":[")
+    for i in 0..s.messages.len() {
+        if i != 0 { b.push_str(",") }
+        let m = s.messages[i]
+        b.push_str("[")
+        json_felt(mut b, m.sender)
+        b.push_str(",")
+        json_felt(mut b, m.to)
+        b.push_str(",")
+        json_list(mut b, m.payload)
+        b.push_str("]")
+    }
+    b.push_str("],\"classes\":[")
+    json_felt(mut b, s.host.class_hash)
+    for i in deployed..s.deployed.len() {
+        b.push_str(",")
+        json_felt(mut b, s.deployed[i])
+    }
+    b.push_str("],\"writes\":[")
+    // Emit net changes. Only the first old value belongs to pre-state.
+    let seen = Vec.filled<bool>(s.host.storage.len(), false)
+    let comma = false
+    for w in s.host.writes {
+        if seen[w.index] { continue }
+        seen[w.index] = true
+        let slot = s.host.storage[w.index]
+        if eqf(w.old, slot.value) { continue }
+        if comma { b.push_str(",") }
+        comma = true
+        b.push_str("[")
+        json_felt(mut b, slot.contract)
+        b.push_str(",")
+        json_felt(mut b, slot.key)
+        b.push_str(",")
+        json_felt(mut b, slot.value)
+        b.push_str("]")
+    }
+    b.push_str("]}\n")
+    b
+}
+
+priv fn genesis_cli(args: [str]) needs { std.sys.Fs, std.sys.Stdio } fails { Fault, std.sys.IoError } {
+    if args.len() < 3 || args.len() > 4 { fail .Operand }
+    let rounds = decimal(args[2])?
+    if rounds > 10000 { fail .Limit }
+    let fast = args.len() == 3 || mode(args[3])?
+    let reader = Reader { data: load_words(args[1])? }
+    if !eqf(take_word(mut reader)?, felt(0x434149524f30)) { fail .Operand }
+    let class_hash = take_word(mut reader)?
+    let frames: Vec<Contract> = []
+    let start_pos = reader.pos
+    for _ in 0u64..8 {
+        reader.pos = start_pos
+        let image = load_image(mut reader, true)?
+        image.vm.table = PedersenTable.new()
+        frames.push(image)
+    }
+    let blocks = load_genesis(mut reader)?
+    let expected: Vec<std.bytes.Bytes> = []
+    for round in 0..(rounds + 1) {
+        let state = fresh_legacy(class_hash, fast)
+        for i in 0..blocks.len() {
+            let deployed = state.deployed.len()
+            let begin = std.perf.now_ns()
+            let result = try legacy_block(mut frames, mut state, blocks[i])
+            let ns = std.perf.now_ns() - begin
+            match result {
+                .Err(e) => {
+                    std.sys.Stdio.eprintln("genesis fault ${e.code()} height $i calls ${state.calls.len()} step ${state.tx_steps}")
+                    for frame in frames { std.sys.Stdio.eprintln("pc ${frame.vm.regs.pc.off}") }
+                    fail e
+                },
+                .Ok(rs) => {
+                    let b = legacy_json(state, rs, deployed)
+                    if round == 0 {
+                        std.sys.Stdio.write_out(b.view_of())?
+                        expected.push(b)
+                    } else {
+                        if b.view_of() != expected[i].view_of() { fail .Assertion }
+                        std.sys.Stdio.write_out("{\"round\":$round,\"height\":$i,\"ns\":$ns}\n")?
+                    }
+                },
+            }
+        }
+    }
+}
