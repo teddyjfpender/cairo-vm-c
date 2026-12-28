@@ -669,13 +669,17 @@ CvmPedersenTable *cvm_pedersen_table_for_prefix(const Felt *left)
     return table;
 }
 
-int cvm_pedersen_memo(Felt *out, const Felt in[2],
-                      const CvmPedersenTable *table, PedersenPrefix *prefix)
+/* Return 2 only when both projective coordinates are available to
+ * the batch normalizer. Otherwise return the usual scalar verdict. */
+static int pair_x(Felt *out, const Felt in[2], const CvmPedersenTable *table,
+                  PedersenPrefix *prefix, Fe *denominator)
 {
     Point p, q;
     int high, delta, side, hit;
 #ifdef CVM_USE_INT128
     Xyzz fast;
+#else
+    (void)denominator;
 #endif
 
     if (!table)
@@ -736,6 +740,11 @@ int cvm_pedersen_memo(Felt *out, const Felt in[2],
 finish:
     if (!windows(&fast, in+(1-side), 1-side, table, 1))
         return cvm_pedersen(out, in);
+    if (denominator) {
+        *out = fast.x;
+        *denominator = fast.zz;
+        return 2;
+    }
     /* Both residues are below 2p. The common Montgomery factor
        cancels in the quotient, so only canonicalization is needed. */
     fe_unique(&fast.x);
@@ -747,6 +756,69 @@ finish:
     if (!affine(&p, out, NULL))
         *out = zero;
 #endif
+    return 1;
+}
+
+int cvm_pedersen_memo(Felt *out, const Felt in[2],
+                      const CvmPedersenTable *table, PedersenPrefix *prefix)
+{
+    return pair_x(out, in, table, prefix, NULL);
+}
+
+#ifdef CVM_USE_INT128
+/* Keep up to sixteen X and Z^2 pairs in Montgomery form. The prefix
+ * starts below 1.2p and stays below 1.05p. Each reverse product and
+ * scaled x is below 1.13p. The caller keeps the prefix private until
+ * all outputs are checked, and retries scalar on an exceptional point. */
+int cvm_pedersen_group(Felt *out, const Felt *in, size_t n,
+                       const CvmPedersenTable *table, PedersenPrefix *prefix)
+{
+    Fe x[CVM_PED_GROUP], zz[CVM_PED_GROUP], product[CVM_PED_GROUP], inv, t;
+    size_t i;
+    if (!n || n > CVM_PED_GROUP || !table) return 0;
+    for (i = 0; i < n; ++i) {
+        if (pair_x(x+i, in+2*i, table, prefix, zz+i) != 2) return 0;
+        if (!i) product[i] = zz[i];
+        else fe_mul(product+i, product+i-1, zz+i);
+    }
+    if (!fe_inverse(&inv, product+n-1)) return 0;
+    for (i = n-1; i; --i) {
+        fe_mul(&t, product+i-1, &inv);
+        fe_mul(&inv, &inv, zz+i);
+        fe_mul(&t, &t, x+i);
+        fe_out(out+i, &t);
+    }
+    fe_mul(&t, &inv, x);
+    fe_out(out, &t);
+    return 1;
+}
+#endif
+
+int cvm_pedersen_many(Felt *out, const Felt *pairs, size_t count,
+                      const CvmPedersenTable *table)
+{
+    size_t i;
+#ifdef CVM_USE_INT128
+    size_t n;
+#endif
+    if (!count) return 1;
+    if (!out || !pairs || count > (size_t)-1 / sizeof(Felt) / 2) return 0;
+    for (i = 0; i < 2*count; ++i)
+        if (!felt_valid(pairs+i)) return 0;
+    i = 0;
+    while (i < count) {
+#ifdef CVM_USE_INT128
+        n = count-i < CVM_PED_GROUP ? count-i : CVM_PED_GROUP;
+        if (table && n > 1 && cvm_pedersen_group(out+i,pairs+2*i,n,table,NULL)) {
+            i += n;
+            continue;
+        }
+#endif
+        /* The complete scalar law is total on canonical inputs. An in-place
+         * compacted result never overwrites any subsequent pair. */
+        if (!cvm_pedersen_fast(out+i,pairs+2*i,table)) return 0;
+        ++i;
+    }
     return 1;
 }
 
