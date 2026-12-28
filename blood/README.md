@@ -1,4 +1,4 @@
-# Cairo CPU in Blood
+# Cairo VM and signed transaction execution in Blood
 
 An independent, experimental interpreter for the **strict v4 base instruction set**.
 It uses [Blood 0.0.25](https://github.com/anomalyco/blood/releases/tag/v0.0.25)
@@ -6,7 +6,11 @@ and its standard library. The executable contains no C VM or C field bindings.
 The C build is unchanged. Use trusted test programs only. Blood is pre-alpha
 and this implementation has no audit or formal refinement proof.
 
-Start with the [Perseverance comparison](PERSEVERANCE.md). It measures
+For signed V3 blocks, see the [Rust, C and Blood stack comparison](STACK.md).
+The restricted Blood Blockifier profile runs the real account and token CASM,
+including validation, fee transfers and rollback.
+
+The [Perseverance comparison](PERSEVERANCE.md) measures
 whole CPU calls with the actual vendored runner, both cold and reused,
 with tracing off and on. It also measures canonical plain-layout witness
 preparation with and without padding.
@@ -42,7 +46,7 @@ A VM fault returns the committed prefix and a nonzero status **in the header**.
 Invalid CLI input instead exits with code 2. The CLI caps steps and stack
 capacity at 16 million each. The API accepts a step budget and can resume.
 
-## Scope
+## Standalone CPU scope
 
 - [decode.blood](decode.blood) checks the instruction flags, biased offsets,
   addressing modes and v4 restrictions. Invalid data words fail only on fetch.
@@ -66,8 +70,8 @@ capacity at 16 million each. The API accepts a step budget and can resume.
   the two-segment register trace. It exports AP, FP, PC as little-endian
   64-bit integers. A caller-owned buffer is left untouched on failure.
 
-Memory has an immutable program segment and one write-once execution segment.
-This slice excludes additional or temporary segments, builtins, hints, opcode
+Standalone CPU calls have an immutable program and a write-once execution segment.
+The standalone CPU interface excludes additional segments, builtins, hints, opcode
 extensions, gas, Starknet calls, relocated memory files, full AIR inputs,
 PIE production and proof generation.
 
