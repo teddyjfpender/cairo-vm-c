@@ -18,7 +18,7 @@ $(OUT)/snos-fetch: fresh.c fresh.h patricia.c patricia.h vm
 $(OUT)/snos-c: snos.c headers.c pack.c pack.h cell.h vm
 	$(CC) -pthread -std=c11 -Wall -Wextra -Werror $(CFLAGS) -I$(VM)/include $$(pkg-config --cflags $(PKGS)) $< headers.c pack.c $(VM)/build/libcvm.a $$(pkg-config --libs $(PKGS)) -o "$@"
 
-NATIVE := os pack fresh patricia host host_json empty block
+NATIVE := os dispatch pack fresh patricia host host_json empty block
 OBJS := $(NATIVE:%=$(OUT)/%.o)
 $(OUT)/%.o: %.c $(wildcard *.h ../blockifier/*.h ../include/*.h) vm
 	$(CC) -std=c11 -Wall -Wextra -Werror $(CFLAGS) -I../include -I../blockifier -DSNOS_PATRICIA $$(pkg-config --cflags $(PKGS)) -c $< -o "$@"
@@ -50,8 +50,8 @@ oracle: vm
 benchmark: all $(OUT)/reference $(OUT)/test-os oracle
 	REFERENCE_CODEC="$(abspath $(OUT))/reference" RUST_REPLAY="$(abspath $(OUT))/cargo/release/snos-replay-baseline" python3 check.py "$(OUT)/snos-c" $(CASES)
 
-.PHONY: prove prove-live
-prove prove-live: all
+.PHONY: prove prove-live prove-memory prove-memory-live
+prove prove-live prove-memory prove-memory-live: all
 	@test -n "$(JOB)" -a -n "$(PINNED_DIGEST)" -a -n "$(DEST)" || \
 	    { echo 'Supply JOB=... PINNED_DIGEST=... DEST=...'; exit 2; }
 	python3 check.py $@ "$(OUT)/snos-c" "$(JOB)" "$(PINNED_DIGEST)" "$(DEST)"
@@ -93,6 +93,10 @@ smoke: native check-transport
 	$(CC) -std=c11 $(CFLAGS) -Wall -Wextra -Werror -I../include test_patricia.c patricia.c ../build/libcvm.a $$(pkg-config --cflags --libs json-c) -o "$(OUT)/test_patricia"
 	python3 -B -c 'import json, test_fresh; print(json.dumps(test_fresh.empty_input("$(OUT)/test_patricia", True)))' > "$(OUT)/test-batch.json"
 	"$(OUT)/test-block" "$(OUT)/test-batch.json"
+	$(CC) $(BF_FLAGS) test_dispatch.c "$(OUT)/libsnos.a" ../build/libcvm.a -pthread -lisal -lminizip -o "$(OUT)/test-dispatch"
+	"$(OUT)/test-dispatch"
+	$(CC) $(BF_FLAGS) test_dispatch_block.c "$(OUT)/libsnos.a" $(BF_LIBS) -lcurl -lisal -lminizip -o "$(OUT)/test-dispatch-block"
+	"$(OUT)/test-dispatch-block" "$(OUT)/test-batch.json"
 
 PIN := a0edecd5d56af894b039350716bdc2fb9f5996e2
 # Network access is explicit. Never reset an existing checkout.
@@ -113,7 +117,7 @@ SDK = $(OUT)/sdk
 .PHONY: sdk check-sdk
 sdk: native
 	mkdir -p "$(SDK)/include/snos" "$(SDK)/lib/pkgconfig" "$(SDK)/bin"
-	cp snos.h os.h fresh.h account.h empty.h host.h host_json.h patricia.h "$(SDK)/include/snos/"
+	cp snos.h os.h dispatch.h fresh.h account.h empty.h host.h host_json.h patricia.h "$(SDK)/include/snos/"
 	cp $(BF)/build/cvm/include/cairo-vm-c/* "$(SDK)/include/snos/"
 	cp $(addprefix $(BF)/,parallel.h candidate.h blockifier.h tx.h fee.h bouncer.h state.h) "$(SDK)/include/snos/"
 	cp $(OUT)/libsnos.a $(BF)/build/libblockifier.a $(BF)/build/cvm/lib/libcvm.a "$(SDK)/lib/"
@@ -124,8 +128,10 @@ check-sdk: sdk
 	cp test_block.c "$(SDK)/client.c"
 	cd "$(SDK)" && export PKG_CONFIG_PATH="$$PWD/lib/pkgconfig:$$PKG_CONFIG_PATH" && \
 	    $(CC) -std=c11 $(CFLAGS) -Wall -Wextra -Werror client.c $$(pkg-config --cflags --libs snos-c) -o client && ./client
+	cp test_dispatch.c "$(SDK)/client.c"
+	cd "$(SDK)" && export PKG_CONFIG_PATH="$$PWD/lib/pkgconfig:$$PKG_CONFIG_PATH" && \
+	    $(CC) -std=c11 $(CFLAGS) -Wall -Wextra -Werror client.c $$(pkg-config --cflags --libs snos-c) -o client && ./client
 	rm -f "$(SDK)/client.c" "$(SDK)/client"
-
 
 .PHONY: check-transport
 check-transport: vm

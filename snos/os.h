@@ -1,6 +1,7 @@
 #ifndef SNOS_OS_H
 #define SNOS_OS_H
 
+#include <stdint.h>
 #include "cvm.h"
 #include "curve.h"
 #ifdef __cplusplus
@@ -38,6 +39,13 @@ typedef struct {
     void *context;
     SnosHint seed, step;
 } SnosHints;
+
+/* Optional seed-time index. bounds[0..words] are monotone cumulative
+ * hint counts beginning at zero, one interval per program word. A step
+ * callback is required. It still runs for all out-of-image PCs and once
+ * before every visit to a nonempty interval. The index is copied into
+ * bounded execution spans. The caller can release bounds on return. */
+CvmError snos_index_hints(SnosRun *run, const uint32_t *bounds, size_t words);
 
 /* Trusted C hint providers may assign stack, builtin and auxiliary
  * cells. No direct program, frame, output, or return-segment writes.

@@ -1,0 +1,97 @@
+#ifndef SNOS_DISPATCH_H
+#define SNOS_DISPATCH_H
+#include "snos.h"
+
+/* References are resolved using the registers immediately before the
+ * instruction. INDIRECT follows one stack pointer then adds the field
+ * offset. A small nonnegative integer is allowed only as an input. */
+typedef enum {
+    SNOS_NO_REF, SNOS_AP, SNOS_FP, SNOS_AP_INDIRECT, SNOS_FP_INDIRECT,
+    SNOS_INTEGER
+} SnosBase;
+typedef struct { SnosBase base; int offset, field; } SnosRef;
+
+/* The comments give the exact operand order. The loader must lower
+ * references (including Cairo 0 AP tracking) before constructing sites.
+ * An AP result is implicit for AddSegment, DictNew and DefaultDictNew. */
+typedef enum {
+    SNOS_ADD_SEGMENT = 1,
+    SNOS_ENTER_SCOPE,
+    SNOS_EXIT_SCOPE,
+    SNOS_ENTER_LOOP,                 /* n */
+    SNOS_CONTINUE_LOOP,              /* -> continue_copying / continue_loop */
+    SNOS_DEFAULT_DICT_NEW,           /* default_value */
+    SNOS_DICT_READ,                  /* ptr, key -> value */
+    SNOS_DICT_WRITE,                 /* ptr, key, new_value */
+    SNOS_DICT_UPDATE,                /* ptr, key, prev_value, new_value */
+    SNOS_DICT_COPY,                  /* dict_accesses_end, enters new scope */
+    SNOS_DICT_NEW,                   /* consumes the scope's initial_dict */
+    SNOS_DICT_UPDATE_PTR,            /* squashed_start, squashed_end */
+    SNOS_SQUASH,                     /* ptr, ptr_diff, n -> big_keys, first_key */
+    SNOS_SQUASH_FIRST,               /* -> *range_check_ptr */
+    SNOS_SQUASH_SKIP,                /* -> should_skip_loop */
+    SNOS_SQUASH_DELTA,               /* -> index_delta_minus1 */
+    SNOS_SQUASH_CONTINUE,            /* -> should_continue */
+    SNOS_SQUASH_USED,                /* n_used_accesses */
+    SNOS_SQUASH_ASSERT_EMPTY,        /* no more indices of this key */
+    SNOS_SQUASH_NEXT,                /* -> next_key */
+    SNOS_SQUASH_DONE,                /* no more keys */
+    SNOS_N_BLOCKS,                   /* -> n_blocks */
+    SNOS_BLOCK_INFO,                 /* -> block_info */
+    SNOS_CHAIN,                      /* -> chain_id, fee_token_address */
+    SNOS_OUTPUT_MODE,                /* -> use_kzg_da, full_output */
+    SNOS_OLD_HASH,                   /* old_block_number -> old_block_hash */
+    SNOS_CHECK_BLOCK_HASH,           /* block_hash */
+    SNOS_N_TXS,                      /* -> n_txs */
+    SNOS_LOAD_NEXT_TX,               /* -> tx_type */
+    SNOS_START_TX,
+    SNOS_END_TX,
+    SNOS_TX_VERSION,                 /* -> tx_version */
+    SNOS_CONTRACT,                   /* -> contract_address */
+    SNOS_NONCE,                      /* -> nonce */
+    SNOS_TX_CALLDATA,                /* -> calldata, calldata_size */
+    SNOS_SIGNATURE,                  /* -> signature_start, signature_len */
+    SNOS_ACCOUNT_DEPLOYMENT,         /* -> account_deployment_data, size */
+    SNOS_PROOF_FACTS,                /* -> proof_facts, size */
+    SNOS_CHECK_TX_HASH,              /* transaction_hash */
+    SNOS_IS_REVERTED,                /* -> is_reverted */
+    SNOS_FEE,                        /* -> low_actual_fee */
+    SNOS_KEY_SMALL,                  /* key -> key_lt_min_alias_alloc_value */
+    SNOS_CHECK_KEY,                  /* key */
+    SNOS_ADDRESS_SMALL,              /* contract_address -> le_max_for_compression */
+    SNOS_ALIAS_COUNTER,              /* -> next_available_alias */
+    SNOS_INITIALIZE_STATE_CHANGES,   /* seeds initial_dict for DictNew */
+    SNOS_INITIALIZE_CLASS_HASHES,    /* seeds initial_dict for DictNew */
+    SNOS_STATE_ENTRY,                /* contract_state_changes, address -> state_entry */
+    SNOS_OP_END
+} SnosOp;
+typedef struct { size_t pc; SnosOp kind; SnosRef refs[5]; } SnosSite;
+
+typedef struct {
+    /* Program and segment capacities must outlive the dispatcher and run.
+     * The trusted site list is copied once. Equal PCs keep source order. */
+    SnosPlan plan;
+    const SnosSite *sites;
+    size_t count;
+    size_t scope_limit;  /* including root */
+    size_t key_limit;    /* total dictionary entries including copies */
+    size_t read_limit;   /* hydrated OS read rows for state or aliases */
+    size_t squash_limit; /* rows in a single squash */
+    size_t hint_limit;   /* total dynamic dispatches, including loops */
+} SnosMap;
+
+typedef struct SnosDispatch SnosDispatch;
+typedef struct {
+    size_t executed, segments, keys, depth, transactions;
+    size_t site; /* last attempted site or SIZE_MAX */
+} SnosProgress;
+
+/* One dispatcher per concurrent invocation. Bind as the provider in
+ * snos_block. On a failure the next prepare discards all transient state.
+ * The provider supports a subset. Never omit an unknown site or pass an
+ * untrusted map. The caller must pin the program and the complete map. */
+CvmError snos_dispatch_new(const SnosMap *map, SnosDispatch **out);
+SnosProvider snos_dispatch_provider(SnosDispatch *d);
+SnosProgress snos_dispatch_progress(const SnosDispatch *d);
+void snos_dispatch_free(SnosDispatch *d);
+#endif

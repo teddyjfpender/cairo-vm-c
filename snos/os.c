@@ -35,7 +35,8 @@ struct SnosRun {
     CvmRunner layout;
     size_t entry, page;
     unsigned char *seen;
-    int writable;
+    int writable, indexing;
+    uint16_t *spans;
     Extent seg[];
 };
 
@@ -45,7 +46,33 @@ void snos_free(SnosRun *r) {
     cvm_pedersen_table_free(r->table);
     cvm_program_free(r->owned);
     free(r->seen);
+    free(r->spans);
     free(r);
+}
+
+enum { HOOK = 1 << 15 };
+CvmError snos_index_hints(SnosRun *r, const uint32_t *bounds, size_t words) {
+    if (!r || !r->indexing || !bounds || r->spans || words != r->program->count || *bounds)
+        return CVM_OPERAND;
+    uint16_t *spans = malloc(words*sizeof *spans);
+    if (!spans) return CVM_LIMIT;
+    /* A span executes the current word and subsequent fallthroughs up to
+     * but excluding the next hook. A control transfer, invalid instruction
+     * or exit from the image ends the span. Immediate data is never visited
+     * on fallthrough, but can still be targeted by a dynamic jump. */
+    for (size_t i = words; i--;) {
+        if (bounds[i] > bounds[i+1]) { free(spans); return CVM_OPERAND; }
+        const Plan *p = r->program->plan+i;
+        size_t n = 1;
+        if (p->valid && !p->insn.pc) {
+            size_t next = i+1+(p->insn.source == 1);
+            if (next < words && !(spans[next] & HOOK))
+                n = spans[next] < WINDOW ? 1+spans[next] : WINDOW;
+        }
+        spans[i] = n | (bounds[i] != bounds[i+1] ? HOOK : 0);
+    }
+    r->spans = spans;
+    return CVM_OK;
 }
 
 CvmValue snos_read(const SnosRun *r, CvmAddr a) {
@@ -91,6 +118,21 @@ static CvmError observe(SnosRun *r, CvmRegs before) {
         if (code.kind != CVM_FELT || !cvm_decode(&d, code.as.f.limb[0], code.as.f.limb[1]))
             return CVM_INSTRUCTION;
     }
+    /* The successful CPU step already checked these two stack offsets.
+     * On a fallthrough or jump in the immutable program we need no PC
+     * mark. Indirect, extended and out-of-image operands retain the full
+     * address resolver. Unsigned offsets model the checked signed sums. */
+#ifndef SNOS_REFERENCE_OBSERVER
+    if (!before.pc.seg && !d.ext && d.source) {
+        size_t op = (d.op0_fp ? before.fp : before.ap) + (size_t)d.op0;
+        size_t dst = (d.dst_fp ? before.fp : before.ap) + (size_t)d.dst;
+        TRY(access_cell(r,(CvmAddr){1,op}));
+        TRY(access_cell(r,(CvmAddr){1,dst}));
+        if (d.source == 1) return CVM_OK;
+        size_t rhs = (d.source == 2 ? before.fp : before.ap) + (size_t)d.op1;
+        return access_cell(r,(CvmAddr){1,rhs});
+    }
+#endif
     TRY(cvm_operands_at(r->vm, &before, &d, a));
     TRY(access_cell(r, before.pc));
     for (int i = 0; i < 3; ++i) TRY(access_cell(r, a[i]));
@@ -131,15 +173,23 @@ static CvmError execute(SnosRun *r, const SnosPlan *p, const SnosHints *h) {
         if (r->table) cvm_use_table(r->vm, r->table);
     }
     r->writable = 1;
-    if (h && h->seed) TRY(h->seed(h->context, r, cvm_regs(r->vm)));
+    if (h && h->seed) {
+        r->indexing = h->step != NULL;
+        TRY(h->seed(h->context, r, cvm_regs(r->vm)));
+        r->indexing = 0;
+    }
     CvmRegs rows[WINDOW];
     while (!SAME(r->vm->r.pc, r->layout.target)) {
         size_t left = p->max_steps-r->stats.steps, done = 0;
         if (!left) return CVM_LIMIT;
         if (left > WINDOW) left = WINDOW;
         if (h && h->step) {
-            TRY(h->step(h->context, r, cvm_regs(r->vm)));
-            left = 1;
+            CvmRegs before = r->vm->r;
+            unsigned span = HOOK | 1;
+            if (r->spans && !before.pc.seg && before.pc.off < p->words)
+                span = r->spans[before.pc.off];
+            if (span & HOOK) TRY(h->step(h->context, r, before));
+            if (left > (span & ~HOOK)) left = span & ~HOOK;
         }
         CvmError e = cvm_run(r->vm, left, &r->layout.target, rows, &done, 1);
         r->stats.steps += done;
@@ -148,6 +198,8 @@ static CvmError execute(SnosRun *r, const SnosPlan *p, const SnosHints *h) {
         for (size_t i = 0; i < done; ++i) TRY(observe(r, rows[i]));
     }
     r->writable = 0;
+    free(r->spans);
+    r->spans = NULL;
     size_t ret;
     TRY(cvm_finish(r->vm, &r->layout, &ret));
     if (ret < 13 || r->vm->r.ap != cvm_size(r->vm, 1)) return CVM_ASSERT;

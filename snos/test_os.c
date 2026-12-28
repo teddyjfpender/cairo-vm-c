@@ -19,16 +19,49 @@ static unsigned long read64(const unsigned char *b) {
 static CvmAddr addr(unsigned long k) {
     return (CvmAddr){(long)((k>>47)&65535),k&((1UL<<47)-1)};
 }
-typedef struct { FILE *file; size_t steps; } Source;
+static double millis(void);
+typedef struct {
+    FILE *file;
+    size_t steps, calls, entry, words;
+    uint64_t visits;
+    int indexed;
+    double seeded;
+} Source;
+
+static int selected(const Source *s, CvmAddr pc) {
+    return pc.seg || pc.off >= s->words || pc.off == s->entry || pc.off % 257 == 0;
+}
 static CvmError feed(void *ctx, SnosRun *r, CvmRegs regs) {
     Source *s = ctx;
     if (regs.ap != 13 || regs.fp != 13) return CVM_ASSERT;
-    unsigned char buf[40];
+    if (s->indexed) {
+        uint32_t *bounds = calloc(s->words+1,sizeof *bounds);
+        ASSERT(bounds);
+        ASSERT(snos_index_hints(r,NULL,s->words) == CVM_OPERAND);
+        ASSERT(snos_index_hints(r,bounds,s->words-1) == CVM_OPERAND);
+        bounds[1] = 2;
+        ASSERT(snos_index_hints(r,bounds,s->words) == CVM_OPERAND);
+        for (size_t i = 0; i < s->words; ++i)
+            bounds[i+1] = bounds[i]+selected(s,(CvmAddr){0,i});
+        ASSERT(!snos_index_hints(r,bounds,s->words));
+        ASSERT(snos_index_hints(r,bounds,s->words) == CVM_OPERAND);
+        free(bounds);
+    }
+    unsigned char bytes[40*1024];
+    size_t offset = 0, n = 0;
     rewind(s->file);
     for (;;) {
-        size_t n = fread(buf,1,sizeof buf,s->file);
-        if (!n && feof(s->file)) return CVM_OK;
-        if (n != sizeof buf) return CVM_OPERAND;
+        if (offset == n) {
+            n = fread(bytes,1,sizeof bytes,s->file);
+            if (!n && feof(s->file) && !ferror(s->file)) {
+                s->seeded = millis();
+                return CVM_OK;
+            }
+            if (!n || n%40) return CVM_OPERAND;
+            offset = 0;
+        }
+        const unsigned char *buf = bytes+offset;
+        offset += 40;
         CvmAddr a = addr(read64(buf));
         CvmValue x = {0};
         if (buf[39] & 128) {
@@ -60,6 +93,10 @@ static CvmError step(void *ctx, SnosRun *r, CvmRegs regs) {
         ASSERT(snos_assign(r,regs.pc,v) == CVM_ADDRESS);
     }
     ++s->steps;
+    if (selected(s,regs.pc)) {
+        ++s->calls;
+        s->visits = (s->visits*1000003u + regs.pc.off)*31u + regs.ap + regs.fp*17u;
+    } else ASSERT(!s->indexed);
     return CVM_OK;
 }
 static CvmError fail_sink(void *ctx, const char *name, const unsigned char *p, size_t n) {
@@ -89,7 +126,8 @@ static CvmError count_member(void *ctx, const char *name, const unsigned char *d
 }
 
 int main(int argc, char **argv) {
-    ASSERT(argc == 6);
+    int timing = argc == 4 && !strcmp(argv[3],"--timing");
+    ASSERT(argc == 6 || timing);
     FILE *f = fopen(argv[1],"rb");
     SnosPlan p = {0};
     ASSERT(f && fscanf(f,"%zu %zu %zu",&p.words,&p.main_pc,&p.segments) == 3);
@@ -106,7 +144,7 @@ int main(int argc, char **argv) {
     fclose(f);
     p.code = code;
     p.capacity = caps;
-    Source src = {fopen(argv[2],"rb"),0};
+    Source src = {.file=fopen(argv[2],"rb"), .entry=p.main_pc, .words=p.words};
     ASSERT(src.file);
     SnosHints h = {&src,feed,step};
     SnosRun *r = NULL;
@@ -120,12 +158,39 @@ int main(int argc, char **argv) {
     p.max_steps = 1;
     ASSERT(snos_execute(&p,&h,&r,&stats) == CVM_LIMIT && !r && stats.steps == 1);
     p.max_steps = 100000000;
-    src.steps = 0;
+    src.calls = src.visits = src.steps = 0;
+    double start_reference = millis();
     CvmError e = snos_execute(&p,&h,&r,&stats);
     fprintf(stderr,"os execution: %s, steps=%zu holes=%zu output=%zu pc=%ld:%lu\n",
             cvm_error(e),stats.steps,stats.holes,stats.output_words,
             stats.registers.pc.seg,stats.registers.pc.off);
     ASSERT(!e && r && stats.steps == src.steps);
+    double complete = millis();
+    size_t calls = src.calls;
+    uint64_t visits = src.visits;
+    SnosStats plain = stats;
+    double seeded = src.seeded;
+    snos_free(r);
+    src.calls = src.visits = src.steps = 0;
+    src.indexed = 1;
+    double start_index = millis();
+    ASSERT(!snos_execute(&p,&h,&r,&stats));
+    double indexed = millis();
+    ASSERT(src.calls == calls && calls == src.steps && calls > 0 && calls < plain.steps);
+    ASSERT(src.visits == visits && stats.steps == plain.steps && stats.holes == plain.holes &&
+           stats.output_words == plain.output_words);
+    fprintf(stderr, "dispatch steps=%zu calls=%zu all_ms=%.3f indexed_ms=%.3f "
+            "all_with_seed_ms=%.3f indexed_with_seed_ms=%.3f\n",stats.steps,calls,
+            complete-seeded,indexed-src.seeded,complete-start_reference,indexed-start_index);
+    if (timing) {
+        snos_free(r);
+        cvm_program_free(compiled);
+        cvm_pedersen_table_free(table);
+        fclose(src.file);
+        free(caps);
+        free(code);
+        return 0;
+    }
     ASSERT(snos_members(r,fail_sink,NULL) == CVM_CONFLICT);
     SinkStats sink = {0};
     double begin = millis();
@@ -166,6 +231,7 @@ int main(int argc, char **argv) {
     p.table = NULL;
     p.code = code;
     h.step = NULL;
+    src.indexed = 0;
     p.expected[0].limb[0] ^= 1;
     ASSERT(snos_execute(&p,&h,&r,NULL) == CVM_IDENTITY && !r);
     fclose(src.file);

@@ -181,7 +181,8 @@ def check(binary, case):
                                          capture_output=True)
                 require(invalid.returncode == 1 and b'frame pointer' in invalid.stderr and
                         not invalid.stdout and not path.exists() and not list(work.glob('bad.zip.tmp.*')),
-                        'invalid assignment escaped concurrent verification')
+                        (mode, invalid.returncode, invalid.stderr[-1200:], invalid.stdout,
+                         list(work.glob('bad.zip*'))))
             # The source pin never comes from the input being tested.
             duplicate = subprocess.run([binary, 'build', job, pie, pin], capture_output=True)
             require(duplicate.returncode == 1 and b'cannot publish' in duplicate.stderr
@@ -333,35 +334,57 @@ def compare(binary, rust, case, rounds):
                   json.dumps({key: statistics.median(r[key] for r in rows) for key in rows[0]}), flush=True)
 
 
-def prove(binary, job, pin, directory, live):
+def sealed_digest(path):
+    import fcntl
+    with open(path, 'rb') as f:
+        # Linux UAPI numbers when a Python build omits seal constants.
+        mask = 0x0f  # WRITE, SHRINK, GROW, SEAL
+        require(fcntl.fcntl(f, getattr(fcntl, 'F_GET_SEALS', 1034)) & mask == mask,
+                'missing handoff seals')
+        return digest(f).hex()
+
+
+def prove_program(pie, work):
+    cpu = ROOT / 'zig-out/bin/stwo-cairo-cpu'
+    subprocess.run([cpu, 'run-and-prove', '--program', pie, '--program-type', 'pie',
+                    '--proof', work / 'leaf.proof', '--proof-format', 'binary',
+                    '--report-out', work / 'report.json', '--verify'], check=True)
+
+
+def prove(binary, job, pin, directory, live, memory):
     """Only expose the resulting bundle after independent verification."""
     from os import rename
     destination = Path(directory).resolve()
     require(not destination.exists(), 'choose a new proof directory')
     with TemporaryDirectory(dir=destination.parent) as folder:
         work = Path(folder)
-        pie = work / 'leaf.zip'
-        receipt = subprocess.check_output([binary, 'mainnet' if live else 'build', job, pie, pin],
-                                          text=True)
-        require(receipt.strip() == pin and identity(pie) == pin, 'PIE identity')
-        cpu = ROOT / 'zig-out/bin/stwo-cairo-cpu'
+        if memory:
+            mode = 'handoff-live' if live else 'handoff'
+            subprocess.run([binary, mode, job, pin, '--', sys.executable, Path(__file__).resolve(),
+                            'prove-sealed', '@PIE@', work], check=True)
+            program = (work / 'program.sha256').read_text()
+        else:
+            pie = work / 'leaf.zip'
+            receipt = subprocess.check_output([binary, 'mainnet' if live else 'build', job, pie, pin],
+                                              text=True)
+            require(receipt.strip() == pin and identity(pie) == pin, 'PIE identity')
+            with pie.open('rb') as f:
+                program = digest(f).hex()
+            prove_program(pie, work)
         verifier = ROOT / 'tools/stwo-cairo-official-verifier-rs/target/release/stwo-cairo-official-verifier'
         proof = work / 'leaf.proof'
         report, result = work / 'report.json', work / 'verdict.json'
-        subprocess.run([cpu, 'run-and-prove', '--program', pie, '--program-type', 'pie',
-                        '--proof', proof, '--proof-format', 'binary', '--report-out', report,
-                        '--verify'], check=True)
         subprocess.run([verifier, 'verify', '--proof', proof, '--channel', 'blake2s',
                         '--proof-format', 'binary', '--result', result], check=True)
         r, v = json.loads(report.read_bytes()), json.loads(result.read_bytes())
-        with pie.open('rb') as f:
-            require(r['execution']['program_type'] == 'pie' and
-                    r['execution']['program_sha256'] == digest(f).hex(), 'wrong PIE')
+        require(r['execution']['program_type'] == 'pie' and
+                r['execution']['program_sha256'] == program, 'wrong PIE')
         with proof.open('rb') as f:
             require(r['verification']['zig'] is True and v['verified'] is True and
                     r['proof']['sha256'] == v['proof_sha256'] == digest(f).hex(), 'verdict')
         (work / 'receipt.json').write_text(json.dumps({
-            'members_sha256': pin, 'headers': 'mainnet' if live else 'offline',
+            'members_sha256': pin, 'program_sha256': program,
+            'transport': 'sealed' if memory else 'file', 'headers': 'mainnet' if live else 'offline',
             'proof_sha256': v['proof_sha256']}, indent=2) + '\n')
         require(not destination.exists(), 'proof directory appeared during run')
         rename(work, destination)
@@ -379,16 +402,17 @@ def check_lock():
 
 if __name__ == '__main__':
     if sys.argv[1] == 'inspect-sealed':
-        import fcntl
-        with open(sys.argv[2], 'rb') as f:
-            # Linux UAPI numbers when a Python build omits seal constants.
-            mask = 0x0f  # WRITE, SHRINK, GROW, SEAL
-            require(fcntl.fcntl(f, getattr(fcntl, "F_GET_SEALS", 1034)) == mask, 'missing handoff seals')
-            require(identity(f) == sys.argv[3], 'handoff digest')
+        sealed_digest(sys.argv[2])
+        require(identity(sys.argv[2]) == sys.argv[3], 'handoff digest')
         sys.exit(0)
-    if sys.argv[1] in ('prove', 'prove-live'):
+    if sys.argv[1] == 'prove-sealed':
+        pie, work = Path(sys.argv[2]), Path(sys.argv[3])
+        (work / 'program.sha256').write_text(sealed_digest(pie))
+        prove_program(pie, work)
+        sys.exit(0)
+    if sys.argv[1] in ('prove', 'prove-live', 'prove-memory', 'prove-memory-live'):
         _, mode, binary, job, pin, dest = sys.argv
-        prove(Path(binary).resolve(), job, pin, dest, mode == 'prove-live')
+        prove(Path(binary).resolve(), job, pin, dest, mode.endswith('-live'), 'memory' in mode)
         sys.exit(0)
     if sys.argv[1] == 'lock':
         check_lock()

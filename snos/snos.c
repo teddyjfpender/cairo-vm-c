@@ -238,7 +238,7 @@ typedef struct {
     Writer writer;
     EVP_MD_CTX *digest;
     int capture, sparse, check_chain, wide, pack;
-    const char *recording;
+    const char *recording, *invalid;
     double header_ms, cpu_ms, validate_ms;
 } Job;
 
@@ -596,15 +596,16 @@ static void classify(Job *j, CvmRegs r) {
     }
 }
 
-static void pointer(Job *j, size_t offset, long seg, size_t expected) {
+static int pointer(Job *j, size_t offset, long seg, size_t expected) {
     CvmValue x = cvm_read(j->vm, (CvmAddr){1,offset});
-    CHECK(x.kind == CVM_PTR && x.as.p.seg == seg && x.as.p.off == expected, "frame pointer");
+    return x.kind == CVM_PTR && x.as.p.seg == seg && x.as.p.off == expected;
 }
 
-static void execute(Job *j) {
+static const char *execute(Job *j) {
     double start = now();
     CvmAddr stop = {14,0};
-    for (int i = 0; i < FRAME; ++i) pointer(j, i, i+2, 0);
+    for (int i = 0; i < FRAME; ++i)
+        if (!pointer(j, i, i+2, 0)) return "frame pointer";
     cvm_start(j->vm, (CvmRegs){{0,j->entry}, FRAME, FRAME});
     cvm_assigned_only(j->vm, !j->sparse);
     CvmRegs rows[CHUNK];
@@ -613,38 +614,42 @@ static void execute(Job *j) {
         CvmError err = cvm_run(j->vm, n, &stop, j->capture ? rows : NULL, &done, 1);
         if (err || n != done)
             fprintf(stderr, "stopped at step %zu of %zu\n", j->steps-left+done, j->steps);
-        ok(err);
-        CHECK(done == n, "early stop");
+        if (err) return cvm_error(err);
+        if (done != n) return "early stop";
         if (j->capture) for (size_t k = 0; k < done; ++k) classify(j, rows[k]);
         left -= n;
     }
     CvmRegs r = cvm_regs(j->vm);
-    CHECK(r.pc.seg == 14 && !r.pc.off && !r.fp && r.ap == j->sizes[1], "final state");
-    if (j->capture) CHECK(j->derived[2] == j->sizes[2], "output not fully derivable");
+    if (r.pc.seg != 14 || r.pc.off || r.fp || r.ap != j->sizes[1]) return "final state";
+    if (j->capture && j->derived[2] != j->sizes[2]) return "output not fully derivable";
     j->cpu_ms = (now()-start)*1e3;
+    return NULL;
 }
 
 /* When replaying a complete PIE, assigned_run (including its fallback)
  * cannot install cells, even for extended opcodes. Only that worker reads
  * registers or touches builtin caches. Sparse reconstruction and capture
  * finish all writes before handing memory to this pair of readers. */
-static void *verify(void *arg) {
-    Job *j = arg;
-    if (!j->sparse && !j->capture) execute(j);
+static const char *validate(Job *j) {
+    if (!j->sparse && !j->capture) {
+        const char *invalid = execute(j);
+        if (invalid) return invalid;
+    }
     double start = now();
     CvmRegs r = cvm_regs(j->vm);
     for (int i = 0; i < 11; ++i) {
         CvmAddr end;
-        ok(cvm_validate(j->vm, i+2, &end));
-        CHECK(end.seg == i+2 && end.off == j->sizes[i+2], "builtin size");
-        pointer(j, r.ap-11+i, end.seg, end.off);
+        CvmError e = cvm_validate(j->vm, i+2, &end);
+        if (e) return cvm_error(e);
+        if (end.seg != i+2 || end.off != j->sizes[i+2]) return "builtin size";
+        if (!pointer(j,r.ap-11+i,end.seg,end.off)) return "frame pointer";
     }
     for (size_t i = 0; i < j->sizes[2]; ++i) {
         CvmValue x = cvm_read(j->vm, (CvmAddr){2,i});
-        CHECK(x.kind == CVM_FELT, "output gap");
-        if (i == 8 || i == 9)
-            CHECK(x.as.f.limb[0] == i-8 && !(x.as.f.limb[1] | x.as.f.limb[2] | x.as.f.limb[3]),
-                  "expected full output without KZG");
+        if (x.kind != CVM_FELT) return "output gap";
+        if ((i == 8 || i == 9) && (x.as.f.limb[0] != i-8 ||
+            x.as.f.limb[1] || x.as.f.limb[2] || x.as.f.limb[3]))
+            return "expected full output without KZG";
         if (i < 6) {
             fprintf(stderr, "output[%zu]=0x", i);
             for (int k = 3; k >= 0; --k) fprintf(stderr, "%016lx", x.as.f.limb[k]);
@@ -652,6 +657,14 @@ static void *verify(void *arg) {
         }
     }
     j->validate_ms = (now()-start)*1e3;
+    return NULL;
+}
+
+/* Report errors to the owner. Never run process teardown from the
+ * checker while OpenSSL and the ZIP workers are still active. */
+static void *verify(void *arg) {
+    Job *j = arg;
+    j->invalid = validate(j);
     return NULL;
 }
 
@@ -731,7 +744,10 @@ static int publish(Job *j, const char *path, const char *expected, char receipt[
     pthread_t checker;
     int overlap = j->wide && !j->capture;
     if (overlap) CHECK(!pthread_create(&checker,NULL,verify,j), "verification thread");
-    else verify(j);
+    else {
+        verify(j);
+        if (j->invalid) fail(j->invalid);
+    }
     Writer *w = &j->writer;
     SnosPack *pack = NULL;
     if (j->pack && !j->capture) {
@@ -776,6 +792,12 @@ static int publish(Job *j, const char *path, const char *expected, char receipt[
     submit(&w->pipe, 1);
     /* No digest, publication or consumer before the validation barrier. */
     if (overlap) CHECK(!pthread_join(checker,NULL), "verification join");
+    if (j->invalid) {
+        if (pack) snos_pack_end(pack);
+        else zipClose(w->file,NULL);
+        close(fd);
+        fail(j->invalid);
+    }
     CHECK(EVP_DigestFinal_ex(j->digest, result, NULL), "sha final");
     if (!j->sparse) CHECK(!memcmp(j->digests[4], result, 32), "source memory mismatch");
     else memcpy(j->digests[4], result, 32);
@@ -833,7 +855,8 @@ int main(int argc, char **argv) {
     int capture = argc == 4 && !strcmp(argv[1], "capture");
     int chain = (argc == 5 && !strcmp(argv[1], "mainnet")) ||
                 (argc == 6 && !strcmp(argv[1], "recorded"));
-    int direct = argc >= 7 && !strcmp(argv[1],"handoff") && !strcmp(argv[4],"--");
+    int live = argc >= 7 && !strcmp(argv[1],"handoff-live");
+    int direct = argc >= 7 && (live || !strcmp(argv[1],"handoff")) && !strcmp(argv[4],"--");
     if (direct) {
         int positions = 0;
         for (int i = 6; i < argc; ++i) positions += !strcmp(argv[i],"@PIE@");
@@ -842,7 +865,7 @@ int main(int argc, char **argv) {
     int sparse = direct || chain || (argc == 5 && !strcmp(argv[1], "build"));
     int replay = argc == 5 && !strcmp(argv[1], "replay");
     CHECK(capture || ((sparse || replay) && strlen(argv[direct ? 3 : 4]) == 64),
-          "capture REFERENCE.zip JOB.zip | build|mainnet JOB.zip PIE.zip DIGEST | recorded JOB.zip PIE.zip DIGEST HEADERS.json | replay SOURCE.zip PIE.zip DIGEST | handoff JOB.zip DIGEST -- COMMAND ... @PIE@ ...");
+          "capture REFERENCE.zip JOB.zip | build|mainnet JOB.zip PIE.zip DIGEST | recorded JOB.zip PIE.zip DIGEST HEADERS.json | replay SOURCE.zip PIE.zip DIGEST | handoff[-live] JOB.zip DIGEST -- COMMAND ... @PIE@ ...");
     CHECK(!atexit(cleanup), "cleanup");
     double start = now();
     Job *j = calloc(1, sizeof *j);
@@ -860,7 +883,7 @@ int main(int argc, char **argv) {
     }
     j->capture = capture;
     j->sparse = sparse;
-    j->check_chain = chain;
+    j->check_chain = chain || live;
     j->recording = argc == 6 ? argv[5] : NULL;
     stage = "metadata";
     int fd = open(argv[2], O_RDONLY);
@@ -879,7 +902,10 @@ int main(int argc, char **argv) {
     CHECK(!close(fd), "close input");
     double loaded = now();
     stage = "execution";
-    if (j->sparse || j->capture) execute(j);
+    if (j->sparse || j->capture) {
+        const char *invalid = execute(j);
+        if (invalid) fail(invalid);
+    }
     double ran = now();
     char receipt[65];
     stage = "publication";
