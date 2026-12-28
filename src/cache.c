@@ -133,6 +133,7 @@ void cvm_cache_stats(const CvmCache *cache, size_t *hits, size_t *misses)
     *misses = cache->misses;
 }
 
+CVM_COLD
 CvmError cvm_cache_components(CvmCache *cache, size_t n)
 {
     if (!cache || cache->parts) return CVM_HINT;

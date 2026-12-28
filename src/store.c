@@ -98,6 +98,7 @@ typedef struct {
     ResultMemo results;
 } Storage;
 
+CVM_COLD
 void cvm_free(Cvm *v)
 {
     Storage *space = (Storage *)v;

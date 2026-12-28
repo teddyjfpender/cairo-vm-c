@@ -180,6 +180,7 @@ CvmError cvm_class_compile(const CvmEngine *e, const Felt *code, size_t words,
 
 /* ---- Workers ------------------------------------------------------------ */
 
+CVM_COLD
 static void free_machine(Machine *m)
 {
     if (!m) return;
@@ -193,6 +194,7 @@ static void free_machine(Machine *m)
     free(m);
 }
 
+CVM_COLD
 void cvm_worker_destroy(CvmWorker *w)
 {
     size_t i;
@@ -217,6 +219,7 @@ void cvm_worker_destroy(CvmWorker *w)
 
 /* Builtin segments come first, whatever class runs, so any of them fits. Behind
  * the program is one cell and room for what a class writes there, see grow in call.c. */
+CVM_COLD
 static size_t reserve_caps(CvmWorker *w, size_t count)
 {
     size_t i, wide, total;
@@ -233,12 +236,12 @@ static size_t reserve_caps(CvmWorker *w, size_t count)
     return total;
 }
 
-Machine *cvm_machine(CvmWorker *w, const CvmProgram *p, size_t depth)
+CVM_COLD
+static Machine *new_machine(CvmWorker *w, const CvmProgram *p, size_t depth)
 {
     const CvmLimits *l;
     Machine *m;
     size_t cells;
-    if (w->machines[depth]) return w->machines[depth];
     l = &w->limits;
     if (w->machine_bytes > l->bytes-w->bytes) {
         (void)cvm_over(w,"limits.bytes");
@@ -268,6 +271,11 @@ Machine *cvm_machine(CvmWorker *w, const CvmProgram *p, size_t depth)
     cvm_use_cache(m->vm,w->cache);
     w->bytes += w->machine_bytes;
     return w->machines[depth] = m;
+}
+
+Machine *cvm_machine(CvmWorker *w, const CvmProgram *p, size_t depth)
+{
+    return w->machines[depth] ? w->machines[depth] : new_machine(w,p,depth);
 }
 
 #define MANY 0x7fffffffUL
