@@ -130,3 +130,14 @@ scalar schedule. Defining `BF_SCALAR_HASHES` selects that path for all
 candidates. [test_tx.c](test_tx.c) compares both schedules with the
 uncached hash over strided inputs, cache collisions, age wrap, mixed
 lengths, duplicate preimages and noncanonical words.
+
+Run `make proofs-hash` in `blockifier/` to check the
+[Lean scheduler model](formal/Invoke.lean). It proves the indexed
+padding rule for every calldata length, progress of a nonempty frame
+and equality with the scalar V3 digest for a completed slot under
+arbitrary interleavings. A transition models one completed absorption.
+A full-state cache hit or a shared permutation result must implement
+that same transition. The model assumes canonical packed fee words, an
+immutable input and a correct mapping from scheduled lanes to output
+slots. The C implementation, cache, array checks and machine code are
+outside this proof. Differential and mutation tests cover that boundary.

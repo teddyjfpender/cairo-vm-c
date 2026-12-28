@@ -104,7 +104,9 @@ clean:
 	rm -rf build
 
 # Optional verification uses the same pinned compilers as the VM.
-.PHONY: proofs
-proofs:
+.PHONY: proofs proofs-hash
+proofs-hash:
+	PATH="$(abspath $(CVM))/build/tools/bin:$$PATH" lean formal/Invoke.lean
+proofs: proofs-hash
 	PATH="$(abspath $(CVM))/build/tools/bin:$$PATH" lean Serial.lean
 	$(PYTHON) -I formal/check.py
