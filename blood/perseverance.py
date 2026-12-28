@@ -1,7 +1,7 @@
 """Time complete hint-free Cairo calls with the Perseverance VM as denominator.
 
 Each invocation starts a new process. Validate every cell and row before timing
-and require the same final registers and both checksums on every timed call.
+and require final registers and the selected outputs on every timed call.
 """
 
 import argparse
@@ -38,10 +38,11 @@ class Case:
     rows: list
     fp: int
 
-    def header(self, trace):
-        limbs = ((x >> shift) & MASK for x in self.memory for shift in range(0, 256, 64))
+    def header(self, trace, returns=False):
+        cells = self.memory[-2:] if returns else self.memory
+        limbs = ((x >> shift) & MASK for x in cells for shift in range(0, 256, 64))
         return [len(self.rows), 0, len(self.words), len(self.memory), self.fp,
-                checksum(limbs), checksum(chain.from_iterable(self.rows)) if trace else 0]
+                checksum(limbs), checksum(chain.from_iterable(self.rows)) if trace and not returns else 0]
 
 
 def recurrence(n):
@@ -97,11 +98,11 @@ def fixture(kind):
     return Case(words, list(map(hex, frame)), mem, rows, len(frame))
 
 
-def invoke(engine, binary, path, case, mode, cache, calls, expected, dump=False):
+def invoke(engine, binary, path, case, mode, cache, calls, expected, dump=False, returns=False):
     cmd = [binary] + (["peer"] if engine.startswith("blood") else [])
     cmd += [path, str(calls), str(len(case.rows)), mode, cache, *case.seed]
     env = dict(os.environ, CVM_COMPACT=str(int(engine == "compact")),
-               CVM_BENCH_DUMP=str(int(dump)))
+               CVM_BENCH_RETURN=str(int(returns)), CVM_BENCH_DUMP=str(int(dump)))
     begin = perf_counter_ns()
     out = subprocess.check_output(cmd, env=env, timeout=90, text=True)
     wall = perf_counter_ns() - begin
@@ -133,15 +134,16 @@ def verify_export(binary, path, case):
             raise ValueError(f"{path.name}: incorrect relocated trace in {mode}")
 
 
-def measure(arms, case, path, mode, cache, calls, samples):
-    expected = case.header(mode == "trace")
+def measure(arms, case, path, mode, cache, calls, samples, returns):
+    full = case.header(mode == "trace")
+    expected = case.header(mode == "trace", returns)
     for name, binary in arms.items():
-        invoke(name, binary, path, case, mode, cache, 1, expected, True)
-        invoke(name, binary, path, case, mode, cache, calls, expected)
+        invoke(name, binary, path, case, mode, cache, 1, full, dump=True)
+        invoke(name, binary, path, case, mode, cache, calls, expected, returns=returns)
     order, runs = list(arms), []
     for i in range(samples):
         names = order if i % 2 == 0 else reversed(order)
-        runs.append({name: invoke(name, arms[name], path, case, mode, cache, calls, expected)
+        runs.append({name: invoke(name, arms[name], path, case, mode, cache, calls, expected, returns=returns)
                      for name in names})
         if i % 2:
             order = order[1:] + order[:1]
@@ -165,6 +167,7 @@ def main():
     parser.add_argument("--before-blood", type=Path)
     parser.add_argument("--base-c", type=Path)
     parser.add_argument("--c", type=Path, help="PR 48 cpu_peer, compares both worker layouts")
+    parser.add_argument("--outputs", choices=("full", "return"), default="full")
     parser.add_argument("--samples", type=int, default=12)
     parser.add_argument("--steps-per-sample", type=int, default=131072)
     parser.add_argument("--workload", choices=KINDS, nargs="+", default=KINDS)
@@ -187,7 +190,7 @@ def main():
         arms.update(c=args.c, compact=args.c)
     arms = {k: v.resolve() for k, v in arms.items()}
     result = environment(args.cpu, set(arms.values()))
-    result.update(engines={k: v.name for k, v in arms.items()}, units=["batch_ns", "process_ns"],
+    result.update(outputs=args.outputs, engines={k: v.name for k, v in arms.items()}, units=["batch_ns", "process_ns"],
                   cases={})
     with tempfile.TemporaryDirectory() as d:
         for kind in args.workload:
@@ -199,7 +202,7 @@ def main():
             for mode, cache in product(args.mode, args.cache):
                 result["cases"][f"{kind}-{mode}-{cache}"] = measure(
                     arms, case, path, mode, cache, 2 if args.check_only else calls,
-                    0 if args.check_only else args.samples)
+                    0 if args.check_only else args.samples, args.outputs == "return")
     if args.json:
         args.json.write_text(json.dumps(result, separators=(",", ":")) + "\n")
 

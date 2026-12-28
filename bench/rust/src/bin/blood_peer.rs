@@ -1,7 +1,8 @@
 //! Execute trusted, hint-free fixtures with the Perseverance runner.
 //! CLI: blood_peer FILE CALLS STEPS plain|trace warm|cold [0xFELT|SEG:OFF ...]
 //! The clock includes runner setup, stack loading, execution, both checksums
-//! and teardown. Only cold calls also construct the Program from parsed words.
+//! and teardown. CVM_BENCH_RETURN=1 reads only the last two outputs and skips
+//! trace hashing, after a separate full-state preflight. Only cold calls also construct the Program from parsed words.
 
 #[cfg(not(feature = "perseverance"))]
 fn main() {
@@ -127,16 +128,21 @@ mod peer {
         rows: u64,
     }
 
-    fn check(runner: &CairoRunner, trace: bool) -> State {
+    fn check(runner: &CairoRunner, trace: bool, returns: bool) -> State {
         let vm = &runner.vm;
         let cells = vm.get_segment_used_size(1).unwrap();
         let mut memory = START;
-        for i in 0..cells {
+        let first = if returns {
+            cells.checked_sub(2).unwrap()
+        } else {
+            0
+        };
+        for i in first..cells {
             memory = limbs(vm, i).into_iter().fold(memory, mix);
         }
         let steps = vm.get_current_step();
         let mut rows = 0;
-        if trace {
+        if trace && !returns {
             let entries = runner.get_relocatable_trace().unwrap();
             assert_eq!(entries.len(), steps);
             rows = START;
@@ -187,7 +193,11 @@ mod peer {
             _ => panic!("expected warm or cold"),
         };
         let dump = env::var("CVM_BENCH_DUMP").as_deref() == Ok("1");
-        assert!(!dump || calls == 1, "dump needs one call");
+        let returns = env::var("CVM_BENCH_RETURN").as_deref() == Ok("1");
+        assert!(
+            !dump || (calls == 1 && !returns),
+            "dump needs one full call"
+        );
         let call = || {
             let cold;
             let image = match &shared {
@@ -200,9 +210,9 @@ mod peer {
             execute(image, &stack, stop, steps, trace)
         };
         let start = Instant::now();
-        let state = check(&call(), trace);
+        let state = check(&call(), trace, returns);
         for _ in 1..calls {
-            assert_eq!(check(&call(), trace), state);
+            assert_eq!(check(&call(), trace, returns), state);
         }
         let ns = start.elapsed().as_nanos();
         let mut out = BufWriter::new(io::stdout().lock());
@@ -220,7 +230,7 @@ mod peer {
         if dump {
             // Replay outside the clock to keep the measured teardown identical.
             let runner = call();
-            assert_eq!(check(&runner, trace), state);
+            assert_eq!(check(&runner, trace, returns), state);
             for offset in 0..state.cells {
                 let [a, b, c, d] = limbs(&runner.vm, offset);
                 writeln!(out, "0x{d:016x}{c:016x}{b:016x}{a:016x}")?;

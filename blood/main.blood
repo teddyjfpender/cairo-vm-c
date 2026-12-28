@@ -136,9 +136,9 @@ priv fn workload(kind: str, steps: u64) -> Machine needs { std.sys.Env, std.sys.
 }
 
 @overflow(wrap)
-priv fn digest(vm: Machine) -> u64 fails { Fault } {
+priv fn digest(cells: [Felt]) -> u64 fails { Fault } {
     let h: u64 = 14695981039346656037
-    for x in vm.cells {
+    for x in cells {
         if empty(x) { fail .Missing }
         h = (h ^ x.a) * 1099511628211
         h = (h ^ x.b) * 1099511628211
@@ -162,7 +162,7 @@ priv fn cli(args: [str]) needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } fails 
     if outcome.fault is .Some(e) { fail e }
     let r = vm.registers()
     if vm.used() != r.ap { fail .Assertion }
-    let checksum = digest(vm)?
+    let checksum = digest(vm.cells)?
     std.sys.Stdio.write_out("$elapsed ${outcome.done} ${r.pc.seg} ${r.pc.off} ${r.ap} ${r.fp} $checksum\n")?
     if std.sys.Env.var("CVM_BENCH_DUMP").is_some() { dump(vm, true)? }
 }

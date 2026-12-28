@@ -16,7 +16,7 @@ priv fn trace_digest(vm: Machine) -> u64 fails { Fault } {
     h
 }
 
-priv fn measured_call(mut vm: Machine, frame: [Value], steps: u64) -> Snapshot fails { Fault } {
+priv fn measured_call(mut vm: Machine, frame: [Value], steps: u64, returns: bool) -> Snapshot fails { Fault } {
     vm.restart(start(frame.len(), frame.len()), frame)?
     let end = Addr { seg: 0, off: vm.code.len() }
     let out = vm.run_until(steps, true, end)
@@ -24,33 +24,35 @@ priv fn measured_call(mut vm: Machine, frame: [Value], steps: u64) -> Snapshot f
     if out.done != steps || vm.regs.pc != end { fail .Assertion }
     let traced = vm.row_limit != 0
     if traced && vm.trace_len() != steps { fail .Assertion }
-    Snapshot { regs: vm.registers(), used: vm.used(), memory: digest(vm)?,
-               trace: if traced { trace_digest(vm)? } else { 0 } }
+    if returns && vm.used() < 2 { fail .Missing }
+    let first: u64 = if returns { vm.used() - 2 } else { 0 }
+    Snapshot { regs: vm.registers(), used: vm.used(), memory: digest(vm.cells[first..])?,
+               trace: if traced && !returns { trace_digest(vm)? } else { 0 } }
 }
 
-priv fn cold_call(code: Vec<Felt>, frame: [Value], steps: u64, rows: u64) -> Snapshot fails { Fault } {
+priv fn cold_call(code: Vec<Felt>, frame: [Value], steps: u64, rows: u64, returns: bool) -> Snapshot fails { Fault } {
     let vm = Machine.new(code.clone(), frame.len() + 2 * steps, start(0, 0))?
     vm.set_trace(rows)?
-    measured_call(mut vm, frame, steps)?
+    measured_call(mut vm, frame, steps, returns)?
 }
 
-priv fn cold_calls(code: Vec<Felt>, frame: [Value], steps: u64, rows: u64, calls: u64) -> Snapshot fails { Fault } {
-    let state = cold_call(code, frame, steps, rows)?
+priv fn cold_calls(code: Vec<Felt>, frame: [Value], steps: u64, rows: u64, calls: u64, returns: bool) -> Snapshot fails { Fault } {
+    let state = cold_call(code, frame, steps, rows, returns)?
     for _ in 1..calls {
-        if cold_call(code, frame, steps, rows)? != state { fail .Assertion }
+        if cold_call(code, frame, steps, rows, returns)? != state { fail .Assertion }
     }
     state
 }
 
-priv fn warm_calls(mut vm: Machine, frame: [Value], steps: u64, rows: u64, calls: u64) -> Snapshot fails { Fault } {
+priv fn warm_calls(mut vm: Machine, frame: [Value], steps: u64, rows: u64, calls: u64, returns: bool) -> Snapshot fails { Fault } {
     // Time one reservation, every restart and the final stack and trace release.
     vm.capacity = frame.len() + 2 * steps
     vm.cells.reserve(vm.capacity)
     vm.set_trace(rows)?
-    let state = measured_call(mut vm, frame, steps)?
+    let state = measured_call(mut vm, frame, steps, returns)?
     let allocations = std.perf.heap_allocs()
     for _ in 1..calls {
-        if measured_call(mut vm, frame, steps)? != state { fail .Assertion }
+        if measured_call(mut vm, frame, steps, returns)? != state { fail .Assertion }
     }
     if std.perf.heap_allocs() != allocations { fail .Limit }
     vm.cells = []
@@ -75,15 +77,16 @@ priv fn peer(args: [str]) needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } fails
         frame.push(v)
     }
     let show = (std.sys.Env.var("CVM_BENCH_DUMP") ?? "") == "1"
-    if show && calls != 1 { fail .Operand }
+    let returns = (std.sys.Env.var("CVM_BENCH_RETURN") ?? "") == "1"
+    if show && (calls != 1 || returns) { fail .Operand }
     let (elapsed, state) = if warm {
         let vm = Machine.new(code.clone(), 0, start(0, 0))?
         let begin = std.perf.now_ns()
-        let result = warm_calls(mut vm, frame, steps, rows, calls)?
+        let result = warm_calls(mut vm, frame, steps, rows, calls, returns)?
         (std.perf.now_ns() - begin, result)
     } else {
         let begin = std.perf.now_ns()
-        let result = cold_calls(code, frame, steps, rows, calls)?
+        let result = cold_calls(code, frame, steps, rows, calls, returns)?
         (std.perf.now_ns() - begin, result)
     }
     let r = state.regs
@@ -91,7 +94,7 @@ priv fn peer(args: [str]) needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } fails
     if show {
         let vm = Machine.new(move code, frame.len() + 2 * steps, start(0, 0))?
         vm.set_trace(rows)?
-        if measured_call(mut vm, frame, steps)? != state { fail .Assertion }
+        if measured_call(mut vm, frame, steps, returns)? != state { fail .Assertion }
         dump(vm, true)?
         for i in 0..vm.trace_len() {
             let row = vm.trace_at(i)?
