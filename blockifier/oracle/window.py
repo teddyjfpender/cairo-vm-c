@@ -95,6 +95,7 @@ def receive(proc, height, stage):
 
 def replay(args, table, capture=None):
     full = getattr(args, "full_receipts", False)
+    owned = getattr(args, "owned_receipts", False)
     execution_only = getattr(args, "full_execution_only", False)
     observations = []
     path = args.oracle / "fixtures"
@@ -160,6 +161,7 @@ def replay(args, table, capture=None):
             init["execution_only"] = True
         if full:
             init["full_receipts"] = True
+            init["owned_receipts"] = owned
         init["rust_workers"] = args.rust_workers
         init["audit_reads"] = args.audit_reads
     speculative = {}
@@ -229,6 +231,7 @@ def replay(args, table, capture=None):
                     rows = output["full_samples"]
                     check(len(rows) == args.rounds, "missing full capture timings")
                     for i, sample in enumerate(rows):
+                        check(sample.get("owned") is owned, "wrong retention policy")
                         validate(sample, len(payload["transactions"]), counts["REVERTED"],
                                  (n + i) % 2 == 0, args.audit_reads)
                         check(sample["c"]["execution_witness_ns"] == output["c_ns"][i] and
@@ -361,6 +364,7 @@ def main():
                           help="time full records and finalization without witness retention or encoding")
     profiles.add_argument("--full-receipts", action="store_true",
                    help="time native records, hydrated witness, retention and PVEXCAP1 encoding on both arms")
+    p.add_argument("--owned-receipts", action="store_true", help="move native records on both capture arms")
     p.add_argument("--check-migration", action="store_true",
                    help="also compare a separate V1 fee-token parent on the first block")
     args = p.parse_args()
@@ -368,6 +372,8 @@ def main():
         p.error("--connected cannot record SNOS captures")
     if args.stream_classes and args.record_input:
         p.error("--stream-classes cannot record input")
+    if args.owned_receipts and not args.full_receipts:
+        p.error("--owned-receipts requires --full-receipts")
     if args.full_execution_only and args.capture_dir:
         p.error("--full-execution-only excludes capture")
     if (args.full_receipts or args.full_execution_only) and (

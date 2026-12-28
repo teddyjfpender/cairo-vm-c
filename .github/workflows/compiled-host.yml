@@ -58,3 +58,38 @@ jobs:
           make -s -C blockifier clean
           make -s -j3 -C blockifier CVM="$PWD" sanitize \
             SANFLAGS="-O1 -g -DCVM_USE_INT128 -DCVM_DISPATCH_IFMA -fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer"
+  full-receipts:
+    if: github.ref == 'refs/heads/perf/compiled-runs-full-receipts'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      CFLAGS: -O3 -march=native -DCVM_USE_INT128 -DCVM_USE_SIMD -DCVM_USE_MMAP
+      RUSTFLAGS: -Ctarget-cpu=native
+      CARGO_PROFILE_RELEASE_CODEGEN_UNITS: 16
+      CARGO_BUILD_JOBS: 3
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Check both retention policies on the signed fixture
+        run: |
+          export CARGO_TARGET_DIR="$RUNNER_TEMP/full-receipts" CAIRO_VM_C="$PWD"
+          python3 -B blockifier/oracle/build.py --public
+          python3 -B blockifier/oracle/full_receipts.py "$CARGO_TARGET_DIR/release" --rounds 7 > borrowed.json
+          python3 -B blockifier/oracle/full_receipts.py "$CARGO_TARGET_DIR/release" --rounds 7 --owned-receipts > owned.json
+          python3 - <<'PY'
+          import json
+          a, b = [json.load(open(name + '.json')) for name in ('borrowed', 'owned')]
+          assert (a['owned_receipts'], b['owned_receipts']) == (False, True)
+          assert a['sha256'] == b['sha256']
+          assert a['signed']['classes'] == b['signed']['classes']
+          for arm in ('c', 'rust'):
+              assert a['signed']['summary'][arm]['summed_bytes'] == b['signed']['summary'][arm]['summed_bytes']
+          PY
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: checked-receipts
+          path: |
+            borrowed.json
+            owned.json
+          if-no-files-found: error

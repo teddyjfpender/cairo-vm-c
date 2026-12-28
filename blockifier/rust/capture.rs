@@ -49,15 +49,67 @@ pub struct Retained<I> {
 
 /// Serial producer output before Blockifier's finalize, from the very same
 /// payload and pinned parent. No rejected/excluded attempts are admissible.
-pub struct Native<'a> {
+pub struct NativeInput<'a, T> {
     pub hashes: &'a [TransactionHash],
-    pub infos: &'a [TransactionExecutionInfo],
+    pub infos: T,
     pub hydrated: &'a StateMaps,
     pub excluded: usize,
 }
 
+pub type Native<'a> = NativeInput<'a, &'a [TransactionExecutionInfo]>;
+pub type OwnedNative<'a> = NativeInput<'a, Vec<TransactionExecutionInfo>>;
+
 fn invalid(reason: &'static str) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, reason)
+}
+
+fn eligible<T: AsRef<[TransactionExecutionInfo]>>(
+    anchor: Anchor,
+    candidate: &node::Output,
+    parent: &impl StateReader,
+    native: &NativeInput<'_, T>,
+) -> io::Result<StateMaps> {
+    let receipts = &candidate.report.candidate.receipts;
+    if anchor.block_number == 0
+        || candidate.summary.block_info.block_number.0 != anchor.block_number
+        || native.excluded != 0
+        || native.infos.as_ref().len() != receipts.len()
+        || native.hashes.len() != receipts.len()
+    {
+        return Err(invalid(
+            "ineligible height, excluded attempts or incomplete results",
+        ));
+    }
+    let initial_reads = candidate.capture_reads(parent).map_err(io::Error::other)?;
+    if initial_reads != *native.hydrated {
+        return Err(invalid("pre-finalization witness mismatch"));
+    }
+    candidate
+        .check_native(native.hashes, native.infos.as_ref())
+        .map_err(|i| {
+            io::Error::new(
+                io::ErrorKind::InvalidData,
+                format!("transaction {i} differs from the ordered C candidate"),
+            )
+        })?;
+    Ok(initial_reads)
+}
+
+impl Body {
+    // Consume the existing records. Neither the hashes nor their order may
+    // be inferred from a different executor. No JSON round trip is needed.
+    fn owned(
+        anchor: Anchor,
+        hashes: &[TransactionHash],
+        infos: Vec<TransactionExecutionInfo>,
+        initial_reads: StateMaps,
+    ) -> io::Result<Self> {
+        if hashes.len() != infos.len() || anchor.block_number == 0 {
+            return Err(invalid("invalid capture height or record count"));
+        }
+        let transactions = hashes.iter().map(|h| h.0).zip(infos).collect();
+        Ok(Self { schema: SCHEMA.into(), anchor, transactions, initial_reads })
+    }
 }
 
 impl<I: Eq> Retained<I> {
@@ -71,30 +123,8 @@ impl<I: Eq> Retained<I> {
         parent: &impl StateReader,
         native: Native<'_>,
     ) -> io::Result<Self> {
-        let receipts = &candidate.report.candidate.receipts;
-        if anchor.block_number == 0
-            || candidate.summary.block_info.block_number.0 != anchor.block_number
-            || native.excluded != 0
-            || native.infos.len() != receipts.len()
-            || native.hashes.len() != receipts.len()
-        {
-            return Err(invalid(
-                "ineligible height, excluded attempts or incomplete results",
-            ));
-        }
-        let initial_reads = candidate.capture_reads(parent).map_err(io::Error::other)?;
-        if initial_reads != *native.hydrated {
-            return Err(invalid("pre-finalization witness mismatch"));
-        }
-        candidate
-            .check_native(native.hashes, native.infos)
-            .map_err(|i| {
-                io::Error::new(
-                    io::ErrorKind::InvalidData,
-                    format!("transaction {i} differs from the ordered C candidate"),
-                )
-            })?;
-        let mut transactions = Vec::with_capacity(receipts.len());
+        let initial_reads = eligible(anchor, candidate, parent, &native)?;
+        let mut transactions = Vec::with_capacity(native.hashes.len());
         for (hash, info) in native.hashes.iter().zip(native.infos) {
             // ExecutionInfo is not Clone. Preserve the fork's exact wire type.
             let copied = serde_json::from_slice(&serde_json::to_vec(info)?)?;
@@ -112,6 +142,20 @@ impl<I: Eq> Retained<I> {
                 initial_reads,
             },
         })
+    }
+
+    /// For producers able to give up the native records after validation.
+    /// Apply exactly the same eligibility, witness and binding gates as retain.
+    pub fn retain_owned(
+        identity: I,
+        anchor: Anchor,
+        candidate: &node::Output,
+        parent: &impl StateReader,
+        native: OwnedNative<'_>,
+    ) -> io::Result<Self> {
+        let initial_reads = eligible(anchor, candidate, parent, &native)?;
+        let body = Body::owned(anchor, native.hashes, native.infos, initial_reads)?;
+        Ok(Self { identity, body })
     }
 
     /// Consume only at the node's post-Applied boundary. The identity must
@@ -144,17 +188,18 @@ impl Bound {
         Ok(bytes)
     }
 
-    fn check(&self, bytes: &[u8]) -> io::Result<()> {
+    fn check(&self, bytes: &[u8]) -> io::Result<Body> {
         let payload = bytes
             .get(40..)
             .ok_or_else(|| invalid("truncated capture"))?;
         if &bytes[..8] != MAGIC || Sha256::digest(payload)[..] != bytes[8..40] {
             return Err(invalid("capture framing or checksum"));
         }
-        if serde_json::from_slice::<Body>(payload)? != self.0 {
+        let decoded = serde_json::from_slice::<Body>(payload)?;
+        if decoded != self.0 {
             return Err(invalid("capture contents changed on disk"));
         }
-        Ok(())
+        Ok(decoded)
     }
 
     /// For a detached producer or a local differential run in an existing
@@ -199,11 +244,12 @@ impl Bound {
 
 // In-memory benchmark only. Neither the unverified anchor nor these bytes
 // can authorize publication. The regular owner and shadow checks still gate
-// any detached capture. Both arms pay retain_borrowed's JSON copy and encode.
+// any detached capture. Both arms use the same retention policy and encoder.
 #[cfg(feature = "window-c")]
 pub(crate) struct Probe {
     copy: Bound,
     pub bytes: Vec<u8>,
+    pub owned: bool,
     pub retain_ns: u64,
     pub encode_ns: u64,
 }
@@ -213,21 +259,26 @@ impl Probe {
     pub fn measure(
         anchor: Anchor,
         hashes: &[TransactionHash],
-        infos: &[TransactionExecutionInfo],
+        infos: &mut Vec<TransactionExecutionInfo>,
         initial_reads: StateMaps,
+        owned: bool,
     ) -> Self {
         let clock = std::time::Instant::now();
         assert_eq!(hashes.len(), infos.len());
         assert_ne!(anchor.block_number, 0);
-        let transactions = hashes.iter().zip(infos).map(|(hash, info)| {
-            let bytes = serde_json::to_vec(info).unwrap();
-            (hash.0, serde_json::from_slice(&bytes).unwrap())
-        }).collect();
-        let copy = Bound(Body { schema: SCHEMA.into(), anchor, transactions, initial_reads });
+        let copy = if owned {
+            Bound(Body::owned(anchor, hashes, std::mem::take(infos), initial_reads).unwrap())
+        } else {
+            let transactions = hashes.iter().zip(infos.iter()).map(|(hash, info)| {
+                let bytes = serde_json::to_vec(info).unwrap();
+                (hash.0, serde_json::from_slice(&bytes).unwrap())
+            }).collect();
+            Bound(Body { schema: SCHEMA.into(), anchor, transactions, initial_reads })
+        };
         let retain_ns = clock.elapsed().as_nanos() as u64;
         let bytes = copy.encode().unwrap();
         let encode_ns = clock.elapsed().as_nanos() as u64 - retain_ns;
-        Self { copy, bytes, retain_ns, encode_ns }
+        Self { copy, bytes, owned, retain_ns, encode_ns }
     }
 
     pub fn reads(&self) -> &StateMaps {
@@ -236,8 +287,15 @@ impl Probe {
 
     // Decode and verify after both timers. Randomized map order means that
     // equality of the wire bytes is neither required nor sufficient.
-    pub fn verify(&self, anchor: Anchor, hashes: &[TransactionHash], infos: &[TransactionExecutionInfo]) {
-        self.copy.check(&self.bytes).unwrap();
+    pub fn verify(&mut self, anchor: Anchor, hashes: &[TransactionHash], infos: &mut Vec<TransactionExecutionInfo>) {
+        let decoded = self.copy.check(&self.bytes).unwrap();
+        if self.owned {
+            // After both clocks have stopped, hand the originals back to
+            // the differential checker. Keep the verified decode for staging.
+            assert!(infos.is_empty());
+            let original = std::mem::replace(&mut self.copy.0, decoded);
+            *infos = original.transactions.into_iter().map(|(_, info)| info).collect();
+        }
         let body = &self.copy.0;
         assert_eq!(body.schema, SCHEMA);
         assert_eq!(body.anchor, anchor);
@@ -280,6 +338,22 @@ mod tests {
                 initial_reads: StateMaps::default(),
             },
         }
+    }
+
+    #[test]
+    fn consuming_records_preserves_order_and_refuses_truncation() {
+        let expected = retained();
+        let hashes = [TransactionHash(Felt::ONE), TransactionHash(Felt::TWO)];
+        let anchor = expected.body.anchor;
+        for n in [0, 1, 3] {
+            let infos = (0..n).map(|_| TransactionExecutionInfo::default()).collect();
+            assert!(Body::owned(anchor, &hashes, infos, StateMaps::default()).is_err());
+        }
+        let infos = vec![Default::default(), Default::default()];
+        let body = Body::owned(anchor, &hashes, infos, StateMaps::default()).unwrap();
+        assert_eq!(body, expected.body);
+        let bound = Bound(body);
+        assert_eq!(bound.check(&bound.encode().unwrap()).unwrap(), expected.body);
     }
 
     #[test]

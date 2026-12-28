@@ -54,7 +54,7 @@ impl Pair {
             "total_ns": ns + p.retain_ns + p.encode_ns, "bytes": p.bytes.len(),
         });
         json!({
-            "rust_first": self.rust_first, "transactions": self.c_infos.len(),
+            "owned": self.c_capture.owned, "rust_first": self.rust_first, "transactions": self.c_infos.len(),
             "paid_reverts": self.c.report.reverts.len(),
             "additional_rust_capture_reads": extra,
             "c": arm(self.c_ns, &self.c_capture), "rust": arm(self.rust.ns, &self.rust_capture),
@@ -73,32 +73,34 @@ pub fn measure<R: StateReader + Clone + Send + Sync + 'static>(
     payload: &[Account],
     anchor: Anchor,
     rust_first: bool,
+    owned: bool,
 ) -> Pair {
     assert_eq!(anchor.block_number, ctx.block_info().block_number.0);
     assert_eq!(txs.len(), payload.len());
     let rust = || {
         let mut out = execute(pool, config, parent, ctx, old, txs, true);
-        let probe = Probe::measure(anchor, &out.hashes, &out.infos, out.witness.take().unwrap());
+        let probe = Probe::measure(anchor, &out.hashes, &mut out.infos, out.witness.take().unwrap(), owned);
         (out, probe)
     };
     let mut c = || {
         let start = Instant::now();
-        let (_, out, (hashes, infos)) = execute_typed(runner, parent, ctx, old, payload);
+        let (_, out, (hashes, mut infos)) = execute_typed(runner, parent, ctx, old, payload);
         let reads = out.capture_reads(parent).unwrap();
         let ns = start.elapsed().as_nanos() as u64;
-        let probe = Probe::measure(anchor, &hashes, &infos, reads);
+        let probe = Probe::measure(anchor, &hashes, &mut infos, reads, owned);
         (out, hashes, infos, ns, probe)
     };
-    let ((mut rust, rust_capture), (c, c_hashes, c_infos, c_ns, c_capture)) = if rust_first {
+    let ((mut rust, mut rust_capture), (c, c_hashes, mut c_infos, c_ns, mut c_capture)) = if rust_first {
         (rust(), c())
     } else {
         let first = c();
         (rust(), first)
     };
     // All validation is outside the two measured arms, on every round.
+    assert_eq!(rust_capture.owned, c_capture.owned);
+    rust_capture.verify(anchor, &rust.hashes, &mut rust.infos);
+    c_capture.verify(anchor, &c_hashes, &mut c_infos);
     check(txs.len(), anchor.block_number, &c, &c_hashes, &c_infos, &rust);
-    rust_capture.verify(anchor, &rust.hashes, &rust.infos);
-    c_capture.verify(anchor, &c_hashes, &c_infos);
     rust.witness = Some(rust_capture.reads().clone());
     Pair { rust, c, c_hashes, c_infos, c_ns, c_capture, rust_capture, rust_first }
 }
@@ -153,6 +155,8 @@ pub mod signed {
     }
 
     pub fn run(args: &[String]) {
+        let owned = args.last().is_some_and(|arg| arg == "--owned-receipts");
+        let args = if owned { &args[..args.len() - 1] } else { args };
         assert!(args.len() == 5 || (args.len() == 6 && args[5] == "--chained-os"));
         let count = args[3].parse::<usize>().unwrap();
         let rounds = args[4].parse::<usize>().unwrap();
@@ -231,7 +235,7 @@ pub mod signed {
                 }
                 let mut pair = measure(
                     &mut runner, None, &Default::default(), &parent, &ctx, &old,
-                    &txs, &payload, anchor, rust_first,
+                    &txs, &payload, anchor, rust_first, owned,
                 );
                 assert_eq!(pair.c_capture.reads(), pair.rust_capture.reads());
                 for (n, info) in pair.c_infos.iter().enumerate() {

@@ -796,6 +796,8 @@ fn run() {
     let audit_reads = init["audit_reads"] == true;
     let capture = directory.is_some();
     let full = init["full_receipts"] == true;
+    let owned = init["owned_receipts"] == true;
+    assert!(!owned || full);
     let execution_only = init["execution_only"] == true;
     assert!(!execution_only || (!capture && !full));
     if full || execution_only {
@@ -875,7 +877,7 @@ fn run() {
                 let anchor: capture::Anchor = serde_json::from_value(row["anchor"].clone()).unwrap();
                 let pair = receipt_pair::measure(
                     runner.as_mut().unwrap(), pool.as_ref(), &config, &parent,
-                    &ctx, &old, &txs, &payload, anchor, (number + round) % 2 == 0,
+                    &ctx, &old, &txs, &payload, anchor, (number + round) % 2 == 0, owned,
                 );
                 let serial = audit_reads.then(|| execute(
                     None, &Default::default(), &parent, &ctx, &old, &txs, true,

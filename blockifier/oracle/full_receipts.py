@@ -55,7 +55,7 @@ def digest(path):
     return sha256(path.read_bytes()).hexdigest()
 
 
-def signed(binary, flags, rounds):
+def signed(binary, flags, rounds, owned=False):
     with TemporaryDirectory() as tmp:
         paths = []
         for name in ("account", "token"):
@@ -63,6 +63,8 @@ def signed(binary, flags, rounds):
             path.write_bytes(gzip.decompress((HERE.parent / "signed" / (path.name + ".gz")).read_bytes()))
             paths.append(path)
         command = [binary, "--signed-full", *paths, "128", str(rounds), *flags]
+        if owned:
+            command.append("--owned-receipts")
         pairs = [json.loads(line) for line in subprocess.check_output(command, text=True).splitlines()]
         require(len(pairs) == rounds, "missing signed rounds")
         order = [pair["capture_first"] for pair in pairs]
@@ -78,6 +80,7 @@ def signed(binary, flags, rounds):
         execution_only = dict(samples=execution, c_ms=c / 1e6, rust_ms=rust / 1e6, speedup=rust / c)
         rows = [pair["capture"] for pair in pairs]
         for i, row in enumerate(rows):
+            require(row.get("owned") is owned, "wrong signed retention policy")
             validate(row, 128, 32, i % 2 == 0)
         return dict(classes={p.name: digest(p) for p in paths}, execution_only=execution_only, samples=rows,
                     capture_first=order, summary=summarize([[row] for row in rows]))
@@ -91,6 +94,8 @@ def windows(args, width, flags, execution=False):
                    args.bin / "window_rust", "--pair", "--stream-classes", mode, *flags,
                    "--workers", str(width), "--rust-workers", str(width),
                    "--check-migration" if width == 1 else "--audit-reads"]
+        if args.owned_receipts and not execution:
+            command.append("--owned-receipts")
         row = json.loads(subprocess.check_output(command))
         require((row["root"], row["SUCCEEDED"], row["REVERTED"], row["events"], row["classes"]) ==
                 (ROOT, 279, 95, 1525, 75), "incomplete window")
@@ -111,6 +116,7 @@ def windows(args, width, flags, execution=False):
         require([b["height"] for b in blocks] == list(range(20061000, 20061100)), "wrong heights")
         require(all(len(b["samples"]) == 1 for b in blocks), "expected a fresh traversal")
         trial = [b["samples"][0] for b in blocks]
+        require(all(r.get("owned") is args.owned_receipts for r in trial), "wrong retention policy")
         require(sum(r["transactions"] for r in trial) == 374 and
                 sum(r["paid_reverts"] for r in trial) == 95, "receipt coverage")
         reports.append(row)
@@ -127,6 +133,8 @@ def main():
     p.add_argument("bin", type=Path, help="directory containing window_rust and (for replay) fees")
     p.add_argument("--oracle", type=Path, help="also verify and time the authenticated mainnet window")
     p.add_argument("--chained-os", action="store_true", help="Perseverance pricing")
+    p.add_argument("--owned-receipts", action="store_true",
+                   help="both engines transfer native records into the capture instead of copying them")
     p.add_argument("--serial-cpu", type=int, help="pin signed and single-worker trials within the allowed set")
     p.add_argument("--workers", nargs="+", type=int, default=[1, 4])
     p.add_argument("--trials", type=int, default=3)
@@ -144,13 +152,13 @@ def main():
     os.environ.pop("BF_TEST_UNDEPLOYED", None)
     files = ["window_rust"] + (["fees"] if args.oracle else [])
     hashes = {name: digest(args.bin / name) for name in files}
-    report = dict(machine=platform.machine(), chained_os=args.chained_os, sha256=hashes,
+    report = dict(machine=platform.machine(), owned_receipts=args.owned_receipts, chained_os=args.chained_os, sha256=hashes,
                   cpus=affinity[:max(args.workers) if args.oracle else 1])
     flags = ["--chained-os"] if args.chained_os else []
     try:
         report["serial_cpu"] = serial[0]
         os.sched_setaffinity(0, serial)
-        report["signed"] = signed(args.bin / "window_rust", flags, args.rounds)
+        report["signed"] = signed(args.bin / "window_rust", flags, args.rounds, args.owned_receipts)
         if args.oracle:
             for width in args.workers:
                 os.sched_setaffinity(0, serial if width == 1 else affinity[:width])
