@@ -151,6 +151,8 @@ static void report(Pool *p, BfExecutor *e, const BfReceipt *r)
 {
     void *ctx = p->host->context;
     if (p->host->receipt) p->host->receipt(ctx,p->next,r);
+    if (e->scratch && e->scratch->full)
+        e->scratch->full(ctx,p->next,e->frames,r->ncalls,e->accesses,e->naccess);
     if (r->status == BF_REVERTED && p->revert) p->revert(ctx,p->next,bf_failure(e));
 }
 
@@ -479,11 +481,27 @@ BfStatus bf_session_run_capture(BfSession *s, const BfHost *host,
                                 BfParallelStats *stats, BfRevertSink revert,
                                 BfVisit capture, BfSummary *out)
 {
+    return bf_session_run_full(s,host,block,old_hash,config,inputs,count,workers,
+                               stats,revert,capture,NULL,out);
+}
+
+BfStatus bf_session_run_full(BfSession *s, const BfHost *host,
+                             const BfBlock *block, const Felt *old_hash,
+                             const BfBouncerConfig *config,
+                             const BfInput *inputs, size_t count, size_t workers,
+                             BfParallelStats *stats, BfRevertSink revert,
+                             BfVisit capture, BfFullSink full, BfSummary *out)
+{
     BfStatus status;
+    size_t i;
     if (!s || s->busy) return BF_INVALID;
+    if (full && workers <= BF_MAX_WORKERS)
+        for (i = 0; i < workers; ++i) s->scratch[i].full = full;
     s->busy = 1;
     status = dispatch(s->engine,host,block,old_hash,config,inputs,count,workers,
                       stats,revert,out,s,capture);
+    if (full && workers <= BF_MAX_WORKERS)
+        for (i = 0; i < workers; ++i) s->scratch[i].full = NULL;
     s->busy = 0;
     return status;
 }

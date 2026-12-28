@@ -18,6 +18,10 @@ outside both clocks. The ordinary input format remains the default for
 old binaries and `--record-input`. With `paired.py`, both binaries must
 support the selected format. Both receive identical class records.
 
+For matched native execution records and independently encoded producer
+captures use the [full-receipt comparison](full_receipts.md). The default
+commands below preserve the compact benchmark.
+
 ## Reproducing the modern comparison
 
 From the cairo-vm-c root, set `ORACLE` to the directory containing

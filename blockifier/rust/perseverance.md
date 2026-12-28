@@ -90,6 +90,11 @@ reverted computation and all surviving effects. The native producer
 remains authoritative for extra per-call data such as its storage tracker.
 This check belongs to capture staging and is excluded from candidate timing.
 
+The [opt-in benchmark](../oracle/full_receipts.md) collects VM frame detail
+and constructs a separate C-origin native record for each supported invoke.
+It checks all fields and both hydrated captures against independent execution.
+It does not remove the production observer or change the publication rules.
+
 ## Link and compatibility check
 
 After [the archive check](../oracle/window.md#durable-producer-captures),

@@ -322,6 +322,45 @@ static int capture(void *ctx, BfSpace space, const Felt *a, const Felt *k,
     return leaf(w,4,space,a,k,before,after);
 }
 
+static void save_access(Trace *t, const CvmAccess *a)
+{
+    SAVE(a->kind); SAVE(a->call); SAVE(a->contract); SAVE(a->key); SAVE(a->value);
+    SAVE(a->undone); SAVE(a->apply);
+}
+
+/* Compare the ordered detail stream across retries and session reuse. */
+static void detail(void *ctx, size_t index, const BfFrame *frames, size_t count,
+                   const CvmAccess *log, size_t n)
+{
+    World *w = ctx;
+    Trace *t = w->trace;
+    size_t i;
+    int found = 0;
+    CHECK(index+1 == t->receipts && count >= 4);
+    CHECK(frames[0].count && frames[0].args[0].limb[0] == 1);
+    SAVE(count);
+    for (i = 0; i < count; ++i) {
+        const BfFrame *f = frames+i;
+        CHECK(f->nsys == CVM_SYS_COUNT);
+        SAVE(f->count); WORDS(f->args,f->count); SAVE(f->initial_gas);
+        SAVE(f->via); SAVE(f->own); SAVE(f->undone); SAVE(f->panicked);
+        append(t,f->sys,sizeof f->sys);
+    }
+    SAVE(n);
+    for (i = 0; i < n; ++i) {
+        const CvmAccess *a = log+i;
+        CHECK(a->call < count);
+        save_access(t,a);
+        if (a->contract.limb[0] == PLAY && a->kind == CVM_ACCESS_WRITE) {
+            CHECK(a->key.limb[0] == 155 && a->value.limb[0] == 771+index);
+            CHECK(a->undone == (index%5 == 4));
+            CHECK(frames[a->call].sys[CVM_SYS_STORAGE_WRITE].count);
+            ++found;
+        }
+    }
+    CHECK(found == 1);
+}
+
 static void captures(World *w)
 {
     BfInput inputs[12];
@@ -334,8 +373,8 @@ static void captures(World *w)
     prepare(w,inputs,args,12,SHARED);
     for (width = 1; width <= 4; width *= 4) {
         w->trace = width == 1 ? &a : &b;
-        CHECK(bf_session_run_capture(w->session,&w->host,&w->block,&w->old_hash,
-                                     &w->config,inputs,12,width,NULL,revert,capture,
+        CHECK(bf_session_run_full(w->session,&w->host,&w->block,&w->old_hash,
+                                  &w->config,inputs,12,width,NULL,revert,capture,detail,
                                      &summary) == BF_INCLUDED);
     }
     CHECK(a.len && a.len == b.len && !memcmp(a.bytes,b.bytes,a.len));
@@ -479,6 +518,8 @@ static BfTurn change_after_execute(void *ctx, size_t validated)
 static void suffix_retry(World *w, size_t index)
 {
     Trace a, b;
+    BfScratch scratch;
+    size_t i;
     Change c;
     BfExecutor *e;
     BfLimits limits;
@@ -491,6 +532,8 @@ static void suffix_retry(World *w, size_t index)
     memset(&b,0,sizeof b);
     prepare(w,inputs,args,5,INDEPENDENT);
     bf_limits(&limits);
+    memset(&scratch,0,sizeof scratch);
+    scratch.full = detail;
     for (retry = 0; retry < 2; ++retry) {
         c.parent = bf_state_create(parent,w);
         c.local = bf_state_create(sample,c.parent);
@@ -499,7 +542,7 @@ static void suffix_retry(World *w, size_t index)
         c.updated = number(702);
         c.turns = 0;
         w->trace = retry ? &b : &a;
-        e = bf_create(BF_ABI_VERSION,w->engine,c.local,resolve,w,&w->block,&limits);
+        e = bf_create_cached(BF_ABI_VERSION,w->engine,c.local,resolve,w,&w->block,&limits,&scratch);
         CHECK(e && c.parent && c.local);
         if (retry) {
             e->before_transfer = change_after_execute;
@@ -509,9 +552,17 @@ static void suffix_retry(World *w, size_t index)
         CHECK(status == (index == 4 ? BF_REVERTED : BF_INCLUDED));
         CHECK(c.turns == retry && bf_overlay_current(c.parent,c.local));
         receipt(w,0,&r);
+        /* A discarded execution cannot contribute accesses, even on revert. */
+        CHECK(e->naccess > 0);
+        append(w->trace,&e->naccess,sizeof e->naccess);
+        for (i = 0; i < e->naccess; ++i) {
+            CHECK(e->accesses[i].call < r.ncalls);
+            save_access(w->trace,e->accesses+i);
+        }
         if (status == BF_REVERTED) revert(w,0,bf_failure(e));
         else CHECK(!bf_failure(e));
         CHECK(bf_state_reads(c.local,reads,w) && bf_state_diff(c.local,0,diff,w));
+        e->scratch = NULL;
         bf_destroy(e);
         bf_state_destroy(c.local);
         bf_state_destroy(c.parent);

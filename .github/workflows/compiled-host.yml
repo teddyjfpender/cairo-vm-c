@@ -1,7 +1,7 @@
 name: Checked Blockifier integration
 on:
   push:
-    branches: [perf/compiled-runs-blockifier]
+    branches: [perf/compiled-runs-blockifier, perf/compiled-runs-full-receipts]
   workflow_dispatch:
 permissions:
   contents: read

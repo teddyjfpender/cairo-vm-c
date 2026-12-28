@@ -6,6 +6,7 @@
 #include <string.h>
 typedef struct {
     BfExecutor *idle;
+    BfFullSink full;
     struct BfLane *lane;
     BfState *overlay;
     /* The dispatcher alone uses the block and bouncer slots on lane 0. */
@@ -49,7 +50,7 @@ struct BfExecutor {
     BfWeight weight;
     CvmPrice prices[CVM_SYS_COUNT];
     CvmRules rules;
-    size_t used, tx_depth;
+    size_t used, tx_depth, naccess;
     /* What the last call left: its gas counter and the steps it took from its
      * allowance. A failed execution pays for the difference. */
     unsigned long gas_left;
@@ -81,6 +82,9 @@ struct BfExecutor {
     BfVisited *visited;
     BfMessage *messages;
     BfCall *calls;
+    BfFrame *frames;
+    CvmAccess *accesses;
+    size_t frame_cap, access_cap;
     Felt *arena;
     /* Scratch for the full stack before Starknet's middle truncation. */
     char failure_text[98304];

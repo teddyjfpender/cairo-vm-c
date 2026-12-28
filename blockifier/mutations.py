@@ -27,6 +27,8 @@ PARALLEL = [
      "validated && i >= validated", "validated && i+1 >= validated"),
     ("keep stale reads when replaying execute", "execute.c",
      "!bf_overlay_discard_suffix(e->state,validated)", "0"),
+    ("retain accesses from the discarded execution", "execute.c",
+     "e->naccess = kept_access;", "(void)kept_access;"),
     ("retain the discarded call's gas debit", "execute.c",
      "p->remaining = remaining;", "(void)remaining;"),
 ]

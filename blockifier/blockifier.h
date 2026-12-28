@@ -160,6 +160,22 @@ BfStatus bf_replay(BfExecutor *e, const BfInput *input, const Felt *hash, BfRece
  * default version-zero transaction with three resource bounds. */
 BfStatus bf_view(BfExecutor *e, const Felt *address, const Felt *selector,
                  const Felt *calldata, size_t count, BfReceipt *out);
+/* Optional session output alongside the compact receipt. Frames have exactly
+ * the same indices as receipt->calls. Keep the original VM gas (step-mode
+ * roots may have a different transaction allowance). Counts are local,
+ * before OS charges. Gas-metered holes may be CVM_NOT_COUNTED. */
+typedef struct {
+    const Felt *args;
+    size_t count;
+    unsigned long initial_gas, via;
+    BfVmUsage own;
+    size_t nsys;
+    CvmUsage sys[35]; /* ABI v2 modern and legacy selectors */
+    int undone, panicked;
+} BfFrame;
+typedef void (*BfFullSink)(void *, size_t, const BfFrame *, size_t,
+                           const CvmAccess *, size_t);
+
 typedef void (*BfSink)(void *, size_t, const BfReceipt *);
 /* Optional additional sink after each ordered BF_REVERTED receipt. The
  * diagnostic is borrowed for the callback and may be NULL. Stage these

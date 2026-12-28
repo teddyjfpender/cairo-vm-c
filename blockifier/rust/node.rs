@@ -608,8 +608,9 @@ impl Output {
 }
 
 /// Match the ordinary effects and call information available in both
-/// executors. Native-only fields, including the per-call storage tracker,
-/// must still come from the producer; never synthesize them from a receipt.
+/// executors. This compact guard does not compare storage trackers.
+/// The full benchmark separately compares every native field, using
+/// ordered VM details captured during the original C execution.
 impl Output {
     /// Return the index of the first mismatched transaction, or the end
     /// of the common prefix if a receipt, result or hash is missing.

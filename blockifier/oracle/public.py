@@ -1,11 +1,11 @@
 """Compare the C executor with the published Rust Blockifier: `make compare`.
 
-Needs cargo and the network, or its cache. Cargo.lock pins every package. The
-timings of the other scripts here are not taken: this only asks whether both say
-the same."""
+Needs cargo and the network, or its cache. Cargo.lock pins every package.
+Full signed timings are diagnostic. Only correctness gates this comparison."""
 import argparse
 import gzip
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -51,6 +51,14 @@ def main():
     classes = [folders["signed"] / f"{name}.casm.json" for name in ("account", "token")]
     run(programs["bridge"], *classes, "--signed", 32, 1, stdout=subprocess.DEVNULL)
     print("Signed payloads through the Rust adapter matched Blockifier")
+    if sys.platform.startswith("linux"):
+        run(*python, HERE / "full_receipts.py", programs["window_rust"].parent, "--rounds", 7)
+        # Preserve the old work boundary and report it separately on the same CPU.
+        print("Compact signed diagnostic (asymmetric)", flush=True)
+        run(*python, HERE / "signed_candidate.py", programs["bridge"], "--cpu",
+            min(os.sched_getaffinity(0)), "--counts", 128, "--rounds", 7)
+    else:
+        run(programs["window_rust"], "--signed-full", *classes, 128, 1)
     result = subprocess.run([programs["bridge"], "--trees", folders["trees"], str(args.trees), str(args.seed)],
                             text=True, stdout=subprocess.PIPE)
     lines = result.stdout.splitlines()

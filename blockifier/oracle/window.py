@@ -94,6 +94,9 @@ def receive(proc, height, stage):
 
 
 def replay(args, table, capture=None):
+    full = getattr(args, "full_receipts", False)
+    execution_only = getattr(args, "full_execution_only", False)
+    observations = []
     path = args.oracle / "fixtures"
     seed = read_archive(path, "execution")
     modern = read_archive(path, "modern")
@@ -153,6 +156,10 @@ def replay(args, table, capture=None):
     init = dict(classes=classes, reads=reads, workers=args.workers, rounds=args.rounds,
                 chained=args.chained_os)
     if args.pair:
+        if execution_only:
+            init["execution_only"] = True
+        if full:
+            init["full_receipts"] = True
         init["rust_workers"] = args.rust_workers
         init["audit_reads"] = args.audit_reads
     speculative = {}
@@ -203,7 +210,7 @@ def replay(args, table, capture=None):
                            "block_number", "timestamp", "l1_gas_price", "l2_gas_price", "l1_data_gas_price")}
                 payload.update(delayed=history[str(n-10)], transactions=[t["transaction"]
                                for t in block["transactions"]])
-                if args.capture_dir:
+                if args.capture_dir or full:
                     anchor = dict(block_number=n, block_hash=block["block_hash"], state_root=block["new_root"],
                                   parent_hash=block["parent_hash"], parent_state_root=data["update"]["old_root"])
                     payload["anchor"] = anchor
@@ -214,7 +221,22 @@ def replay(args, table, capture=None):
                 proc.stdin.write(request)
                 proc.stdin.flush()
                 output = receive(proc, n, "execution")
-                total.update(compare(n, data, output, tree))
+                counts = compare(n, data, output, tree)
+                check(output.get("execution_only", False) is execution_only, "wrong receipt profile")
+                total.update(counts)
+                if full:
+                    from full_receipts import validate
+                    rows = output["full_samples"]
+                    check(len(rows) == args.rounds, "missing full capture timings")
+                    for i, sample in enumerate(rows):
+                        validate(sample, len(payload["transactions"]), counts["REVERTED"],
+                                 (n + i) % 2 == 0, args.audit_reads)
+                        check(sample["c"]["execution_witness_ns"] == output["c_ns"][i] and
+                              sample["rust"]["execution_witness_ns"] == output["ns"][i],
+                              "clock mismatch")
+                    observations.append(dict(height=n, samples=rows))
+                else:
+                    check(not output.get("full_samples"), "unexpected full receipt timings")
                 if capture is not None:
                     capture.append((request, output))
                 if args.capture_dir:
@@ -258,6 +280,8 @@ def replay(args, table, capture=None):
                     native_times.append(output["c_ns"])
                 retries += output["retries"]
             proc.stdin.close()
+            if full or execution_only:
+                check(not proc.stdout.read(), "unexpected executor output")
             code = proc.wait()
             if code:
                 cause = f"signal {-code}" if code < 0 else f"exit {code}"
@@ -283,7 +307,19 @@ def replay(args, table, capture=None):
         if args.audit_reads:
             report["additional_rust_reads"] = speculative
         samples = [sum(run) for run in zip(*native_times, strict=True)]
-        if args.capture_dir:
+        if full:
+            from full_receipts import summarize
+            check(total["events"] == 1525 and class_count == 75, "wrong window")
+            report["full_receipts"] = observations
+            report["capture_summary"] = summarize(
+                [[block["samples"][r] for block in observations] for r in range(args.rounds)])
+            if args.capture_dir:
+                report["publication_untimed"] = True
+        elif execution_only:
+            report["full_execution_only"] = True
+            report["full_blocks_ns"] = dict(c=native_times, rust=times)
+            report["full_execution_speedup"] = median(report["rust_ns"]) / median(samples)
+        elif args.capture_dir:
             # Retention, comparisons, verification, fsync and readback are
             # outside the paired clocks. Never score this as a benchmark.
             report["capture_verification_only"] = True
@@ -320,6 +356,11 @@ def main():
     p.add_argument("--stream-classes", action="store_true",
                    help="load one class at a time with a matching window or window_rust")
     p.add_argument("--pair", action="store_true", help="use window_rust and check both engines each round")
+    profiles = p.add_mutually_exclusive_group()
+    profiles.add_argument("--full-execution-only", action="store_true",
+                          help="time full records and finalization without witness retention or encoding")
+    profiles.add_argument("--full-receipts", action="store_true",
+                   help="time native records, hydrated witness, retention and PVEXCAP1 encoding on both arms")
     p.add_argument("--check-migration", action="store_true",
                    help="also compare a separate V1 fee-token parent on the first block")
     args = p.parse_args()
@@ -327,6 +368,12 @@ def main():
         p.error("--connected cannot record SNOS captures")
     if args.stream_classes and args.record_input:
         p.error("--stream-classes cannot record input")
+    if args.full_execution_only and args.capture_dir:
+        p.error("--full-execution-only excludes capture")
+    if (args.full_receipts or args.full_execution_only) and (
+            not args.pair or args.workers != args.rust_workers or
+            (args.workers > 1 and not args.audit_reads)):
+        p.error("full receipts need --pair and matched workers, plus --audit-reads if parallel")
     if args.record_input and not args.capture_dir:
         p.error("--record-input requires --capture-dir")
     if args.capture_dir and (not args.pair or args.rounds != 1 or

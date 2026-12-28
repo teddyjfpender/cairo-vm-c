@@ -39,6 +39,8 @@ void bf_destroy(BfExecutor *e)
     bf_curves_free(&e->curves);
     free(e->events);
     free(e->messages);
+    free(e->frames);
+    free(e->accesses);
     free(e->calls);
     free(e->arena);
     free(e->visited);
@@ -584,7 +586,7 @@ static BfStatus execute(BfExecutor *e, Transaction *p)
     BfFeeStatus reason;
     Felt recommended, adjusted;
     int post;
-    size_t validated, kept;
+    size_t validated, kept, kept_access;
     unsigned long remaining;
     r = &e->receipt;
     t = &e->input->tx;
@@ -604,6 +606,7 @@ static BfStatus execute(BfExecutor *e, Transaction *p)
         return bill(e,p,&recommended);
     saved = *r;
     kept = e->used;
+    kept_access = e->naccess;
     remaining = p->remaining;
     validated = e->before_transfer && t->kind == BF_INVOKE ? bf_overlay_size(e->state) : 0;
 execute_body:
@@ -621,6 +624,7 @@ execute_body:
                 !bf_overlay_discard_suffix(e->state,validated)) return BF_LOCAL;
             *r = saved;
             e->used = kept;
+            e->naccess = kept_access;
             p->remaining = remaining;
             e->fault = BF_INCLUDED;
             memset(&e->failure,0,sizeof e->failure);
@@ -648,6 +652,7 @@ execute_body:
          * payload and OS overhead. The execution summary is empty, including
          * the calls and steps, even when the failure was a postcheck. */
         *r = saved;
+        e->naccess = 0; /* L1 handlers have no validation phase. */
     } else {
         r->nevents = saved.nevents;
         r->nmessages = saved.nmessages;
@@ -805,6 +810,7 @@ static BfReceipt *start_attempt(BfExecutor *e, const BfInput *input)
     BfReceipt *r;
     e->active = 1;
     e->input = input;
+    e->naccess = 0;
     e->used = e->validation_steps = 0;
     e->tx_depth = bf_state_depth(e->state);
     e->fault = BF_INCLUDED;
@@ -983,6 +989,8 @@ BfStatus bf_candidate_with_reverts(BfExecutor *e, const BfInput *inputs, size_t 
         }
         e->active = 1;
         if (sink) sink(ctx,i,&receipt);
+        if (e->scratch && e->scratch->full)
+            e->scratch->full(ctx,i,e->frames,receipt.ncalls,e->accesses,e->naccess);
         if (s == BF_REVERTED && revert) revert(ctx,i,bf_failure(e));
         e->active = 0;
     }
