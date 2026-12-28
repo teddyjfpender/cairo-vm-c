@@ -8,6 +8,7 @@
  */
 #include "patricia.h"
 #include "account.h"
+#include "poseidon.h"
 #include <json-c/json.h>
 #include <stdio.h>
 #include <string.h>
@@ -269,6 +270,143 @@ static void check_snapshots(void)
     }
     REQUIRE(!memcmp(&original,&s.new_root,sizeof original));
     snos_parent_free(next);
+}
+
+static struct json_object *hex_word(Felt value)
+{
+    char hex[FELT_HEX_SIZE];
+    felt_hex(hex,&value);
+    return json_object_new_string(hex);
+}
+
+static Felt test_pair(Felt left, Felt right, const CvmPedersenTable *table)
+{
+    Felt out;
+    REQUIRE(cvm_pedersen_fast(&out,(Felt[]){left,right},table));
+    return out;
+}
+
+/* Build a complete seven-level storage trie beneath one edge. Its 128
+ * records cover four verification batches, including a final edge. */
+static void check_parallel_open(void)
+{
+    struct json_object *root = json_tokener_parse(vectors[0]);
+    struct json_object *proof = at(root,"/proof"), *nodes = json_object_new_array();
+    struct json_object *contracts = at(proof,"/contracts_proof/nodes");
+    CvmPedersenTable *table = cvm_pedersen_table_new();
+    REQUIRE(table);
+    enum { N = 128 };
+    Felt keys[N], hashes[N];
+    const Felt zero = {{0}}, addr = {{1}}, parent = {{3}}, classes = {{5}};
+    for (size_t i = 0; i < N; ++i) {
+        keys[i] = (Felt){{i}};
+        hashes[i] = (Felt){{11+i}};
+    }
+    for (size_t n = N; n > 1; n /= 2) {
+        for (size_t i = 0; i < n; i += 2) {
+            struct json_object *row = json_object_new_object(), *node = json_object_new_object();
+            json_object_object_add(node,"left",hex_word(hashes[i]));
+            json_object_object_add(node,"right",hex_word(hashes[i+1]));
+            hashes[i/2] = test_pair(hashes[i],hashes[i+1],table);
+            json_object_object_add(row,"node",node);
+            json_object_object_add(row,"node_hash",hex_word(hashes[i/2]));
+            json_object_array_add(nodes,row);
+        }
+    }
+    struct json_object *edge = at(proof,"/contracts_storage_proofs/0/0");
+    json_object_object_add(at(edge,"/node"),"length",json_object_new_int(244));
+    json_object_object_add(at(edge,"/node"),"child",hex_word(hashes[0]));
+    json_object_object_add(at(edge,"/node"),"path",hex_word(zero));
+    Felt storage = test_pair(hashes[0],zero,table);
+    felt_add(&storage,&storage,&(Felt){{244}});
+    json_object_object_add(edge,"node_hash",hex_word(storage));
+    json_object_array_add(nodes,json_object_get(edge));
+    json_object_array_put_idx(at(proof,"/contracts_storage_proofs"),0,nodes);
+    json_object_object_add(at(proof,"/contracts_proof/contract_leaves_data/0"),
+                           "storage_root",hex_word(storage));
+    Felt leaf = test_pair(test_pair(test_pair(zero,storage,table),zero,table),zero,table);
+    Felt branch = test_pair(leaf,addr,table);
+    felt_add(&branch,&branch,&(Felt){{250}});
+    Felt accounts = test_pair(branch,(Felt){{85}},table);
+    json_object_object_add(at(contracts,"/0/node"),"child",hex_word(leaf));
+    json_object_object_add(at(contracts,"/0"),"node_hash",hex_word(branch));
+    json_object_object_add(at(contracts,"/1/node"),"left",hex_word(branch));
+    json_object_object_add(at(contracts,"/1"),"node_hash",hex_word(accounts));
+    json_object_object_add(at(proof,"/global_roots"),"contracts_tree_root",hex_word(accounts));
+    Felt state[3] = {zero,accounts,zero};
+    REQUIRE(felt_parse(state,"0x535441524b4e45545f53544154455f5630") && cvm_poseidon(state,state));
+    felt_add(state,state,&classes);
+    felt_add(state+1,state+1,&addr);
+    REQUIRE(cvm_poseidon(state,state));
+
+    REQUIRE(!snos_account_open_parallel(NULL,proof,state,&parent,&addr,keys,N,table,0));
+    REQUIRE(!snos_account_open_parallel(NULL,proof,state,&parent,&addr,keys,N,table,65));
+    SnosAccount *a = snos_account_open_parallel(NULL,proof,state,&parent,&addr,keys,N,table,4);
+    REQUIRE(a);
+    SnosAccount *b = snos_account_open_parallel(a,proof,state,&parent,&addr,keys,N,table,64);
+    REQUIRE(b);
+    snos_account_free(a);
+    /* Corrupt a non-first batch while leaving its claimed hash in place. */
+    json_object_object_add(at(nodes,"/101/node"),"right",hex_word(addr));
+    REQUIRE(!snos_account_open_parallel(b,proof,state,&parent,&addr,keys,N,table,4));
+    REQUIRE(!snos_account_open_parallel(NULL,proof,state,&parent,&addr,keys,N,table,4));
+    json_object_put(root);
+    for (size_t i = 0; i < N; ++i) {
+        Felt value;
+        REQUIRE(snos_storage(b,keys+i,&value) && !memcmp(&value,&(Felt){{11+i}},sizeof value));
+    }
+    snos_account_free(b);
+    cvm_pedersen_table_free(table);
+}
+
+/* Split the same divergent edge many times. The first transition builds
+ * a large overlay. Later rounds must read it after the previous snapshot
+ * and the original openings have already been released. */
+static void check_parallel_advance(void)
+{
+    enum { N = 270 };
+    struct json_object *root = json_tokener_parse(vectors[0]);
+    struct json_object *proof = at(root,"/proof");
+    json_object_object_add(at(proof,"/contracts_proof"),"contract_leaves_data",json_object_new_array());
+    json_object_object_add(proof,"contracts_storage_proofs",json_object_new_array());
+    SnosInput s = {.height=17,.parent_hash={{3}},.block_hash={{4}}};
+    REQUIRE(felt_parse(&s.old_root,json_object_get_string(at(root,"/old"))));
+    CvmPedersenTable *table = cvm_pedersen_table_new();
+    REQUIRE(table);
+    SnosAccount *accounts[N];
+    SnosChange rows[N];
+    Felt key = {{7}};
+    for (size_t i = 0; i < N; ++i) {
+        Felt address = {{i+2}};
+        if (i >= N-3) address.limb[i-(N-3)+1] = 1;
+        accounts[i] = snos_account_absent(proof,&s.old_root,&s.parent_hash,&address,&key,1,table);
+        REQUIRE(accounts[i]);
+        rows[N-1-i] = (SnosChange){.address=address,.after={{11+i}},.nonce=SNOS_DEPLOY};
+    }
+    json_object_put(root);
+    SnosParent *p = snos_parent_create(&s,accounts,N);
+    REQUIRE(p);
+    for (size_t round = 0; round < 3; ++round) {
+        REQUIRE(snos_parent_root(p,rows,N,table,&s.new_root));
+        SnosParent *next = snos_parent_advance(p,&s,rows,N,table,6);
+        REQUIRE(next);
+        snos_parent_free(p);
+        if (!round) for (size_t i = 0; i < N; ++i) snos_account_free(accounts[i]);
+        p = next;
+        s.parent_hash = s.block_hash;
+        ++s.block_hash.limb[0];
+        ++s.height;
+        s.old_root = s.new_root;
+        for (size_t i = 0; i < N; ++i) {
+            Felt value, address = rows[i].address;
+            const SnosAccount *a = snos_parent_get(p,&address);
+            REQUIRE(snos_account_exists(a) && snos_storage(a,&key,&value));
+            REQUIRE(!memcmp(&value,&(Felt){{round}},sizeof value));
+            rows[i] = (SnosChange){.address=address,.key=key,.before=value,.after={{round+1}}};
+        }
+    }
+    snos_parent_free(p);
+    cvm_pedersen_table_free(table);
 }
 
 /* A single compressed edge can open many absent keys. Exercise the
@@ -603,6 +741,8 @@ int main(int argc, char **argv)
     REQUIRE(argc == 1);
 #ifndef SNOS_INDEPENDENT_OPENS
     check_classes();
+    check_parallel_open();
+    check_parallel_advance();
     check_large_opening();
     check_snapshots();
     puts("Sierra compiled class openings and refusal cases passed");

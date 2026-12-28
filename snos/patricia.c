@@ -11,13 +11,14 @@
 #include <string.h>
 
 #define TREE_HEIGHT 251u
+_Static_assert(TREE_HEIGHT <= 255, "node height fits in a byte");
 
 typedef struct {
     Felt hash;
     Felt first, second; /* left, right for a branch or child, path for an edge */
-    unsigned length;    /* zero denotes a branch */
-    unsigned side;
-    int used;
+    unsigned short length; /* zero denotes a branch, at most TREE_HEIGHT */
+    unsigned char side;
+    unsigned char used;    /* boolean or highest reachable height */
 } Node;
 typedef struct PathSet {
     Node *nodes;
@@ -386,9 +387,35 @@ static int lookup(Node *nodes, size_t count, Felt root, Felt key, Felt *value)
     return 1;
 }
 
+static int run_jobs(size_t count, size_t workers, int (*run)(const void *,size_t),
+                    const void *context);
+
+typedef struct {
+    struct json_object *array;
+    Node *nodes;
+    size_t count;
+    const CvmPedersenTable *table;
+    const PathSet *previous;
+    TreeKind kind;
+} NodeBatch;
+
+enum { NODE_BATCH = 32 };
+
+/* Read-only proof records and previously verified paths, disjoint output
+ * ranges. The single sorted index and all path checks follow the join. */
+static int verify_nodes(const void *ctx, size_t index)
+{
+    const NodeBatch *b = ctx;
+    size_t first = index * NODE_BATCH;
+    for (size_t i = first; i < first + NODE_BATCH && i < b->count; ++i)
+        if (!read_node(json_object_array_get_idx(b->array,i),b->nodes+i,
+                       b->table,b->previous,b->kind)) return 0;
+    return 1;
+}
+
 static int openings(struct json_object *array, Felt root, Opened *slots, size_t count,
                     const CvmPedersenTable *table, PathSet *keep, const PathSet *previous,
-                    TreeKind kind)
+                    TreeKind kind, size_t workers)
 {
     if (!json_object_is_type(array, json_type_array)) return 0;
     size_t len = json_object_array_length(array);
@@ -398,9 +425,12 @@ static int openings(struct json_object *array, Felt root, Opened *slots, size_t 
     Node *nodes = calloc(len ? len : 1, sizeof *nodes);
     if (!nodes) return 0;
     int ok = 0;
-    for (size_t i = 0; i < len; ++i)
-        if (!read_node(json_object_array_get_idx(array, i), nodes+i, table, previous, kind))
-            goto done;
+    NodeBatch batch = {array,nodes,len,table,previous,kind};
+    size_t jobs = (len + NODE_BATCH - 1) / NODE_BATCH;
+    if (workers > 1 && len >= 2 * NODE_BATCH) {
+        if (!run_jobs(jobs,workers,verify_nodes,&batch)) goto done;
+    } else for (size_t i = 0; i < jobs; ++i)
+        if (!verify_nodes(&batch,i)) goto done;
     qsort(nodes, len, sizeof *nodes, compare_node);
     for (size_t i = 1; i < len; ++i)
         if (equal(nodes[i-1].hash, nodes[i].hash)) goto done;
@@ -454,7 +484,7 @@ int snos_class_open(const struct json_object *body, const Felt *old_root,
     Felt tag;
     PathSet paths;
     if (!felt_parse(&tag,"0x434f4e54524143545f434c4153535f4c4541465f5630") ||
-        !openings(member(proof,"classes_proof"),classes,slots,count,NULL,&paths,NULL,CLASS_TREE))
+        !openings(member(proof,"classes_proof"),classes,slots,count,NULL,&paths,NULL,CLASS_TREE,1))
         return 0;
     free(paths.nodes);
     for (size_t i = 0; i < count; ++i) {
@@ -503,7 +533,7 @@ SnosAccount *snos_account_absent(const struct json_object *body, const Felt *old
     atomic_init(&a->refs,1);
     Opened account = {.key=*address};
     if (!openings(member(contracts,"nodes"),accounts,&account,1,table,&a->contracts,
-                  NULL,PEDERSEN_TREE) || !equal(account.value,zero)) {
+                  NULL,PEDERSEN_TREE,1) || !equal(account.value,zero)) {
         snos_account_free(a);
         return NULL;
     }
@@ -529,7 +559,16 @@ SnosAccount *snos_account_open_reusing(const SnosAccount *previous,
                                const Felt *parent_hash, const Felt *address,
                                const Felt *keys, size_t count, const CvmPedersenTable *table)
 {
-    if (!body || !old_root || !parent_hash || !address || !keys ||
+    return snos_account_open_parallel(previous,body,old_root,parent_hash,address,keys,count,table,1);
+}
+
+SnosAccount *snos_account_open_parallel(const SnosAccount *previous,
+                               const struct json_object *body, const Felt *old_root,
+                               const Felt *parent_hash, const Felt *address,
+                               const Felt *keys, size_t count, const CvmPedersenTable *table,
+                               size_t workers)
+{
+    if (!workers || workers > 64 || !body || !old_root || !parent_hash || !address || !keys ||
         !count || count > SNOS_MAX_OPEN_KEYS || address->limb[3] >> 59) return NULL;
     for (size_t i = 0; i < count; ++i)
         if ((keys[i].limb[3] >> 59) || (i && compare_key(keys+i-1, keys+i) >= 0))
@@ -567,7 +606,7 @@ SnosAccount *snos_account_open_reusing(const SnosAccount *previous,
     if (!a) return NULL;
     atomic_init(&a->refs,1);
     if (!openings(member(contracts, "nodes"), accounts, &account, 1, table, &a->contracts,
-                  previous ? &previous->contracts : NULL, PEDERSEN_TREE) ||
+                  previous ? &previous->contracts : NULL, PEDERSEN_TREE,workers) ||
         equal(account.value,zero) || !equal(account.value,hash)) {
         snos_account_free(a);
         return NULL;
@@ -582,7 +621,7 @@ SnosAccount *snos_account_open_reusing(const SnosAccount *previous,
     for (size_t i = 0; i < count; ++i) a->slots[i].key = keys[i];
     if (!openings(only(member(proof, "contracts_storage_proofs")),
                   l.storage_root, a->slots, count, table, &a->storage,
-                  same_leaf ? &previous->storage : NULL, PEDERSEN_TREE)) {
+                  same_leaf ? &previous->storage : NULL, PEDERSEN_TREE,workers)) {
         snos_account_free(a);
         return NULL;
     }
@@ -721,19 +760,38 @@ static int remember(Patch *patch, Felt hash, Felt first, Felt second, unsigned l
     return 1;
 }
 
-static void mark_reachable(PathSet *set, Felt hash, unsigned height)
+/* The array is sorted by canonical hash. A transient prefix directory
+ * narrows each reachability lookup to a small sorted range. No hashing,
+ * allocation or retained per-snapshot table, even on a large chain. */
+enum { PREFIXES = 1024 };
+
+static unsigned node_prefix(const Felt *hash)
+{
+    /* The field extends slightly above 2^251. Put the tail in the
+     * last bucket as well. Always compare the entire key on lookup. */
+    unsigned prefix = (unsigned)(hash->limb[3] >> 49);
+    return prefix < PREFIXES ? prefix : PREFIXES-1;
+}
+
+static void mark_reachable(PathSet *set, Felt hash, unsigned height, const uint32_t *offset)
 {
     if (!height || !set->n) return;
     Node key = {.hash=hash};
-    Node *n = bsearch(&key,set->nodes,set->n,sizeof(Node),compare_node);
+    size_t first = 0, end = set->n;
+    if (offset) {
+        unsigned b = node_prefix(&hash);
+        first = offset[b];
+        end = offset[b+1];
+    }
+    Node *n = bsearch(&key,set->nodes+first,end-first,sizeof(Node),compare_node);
     /* A digest can be referenced at different heights. Revisit it if
      * this path has more levels remaining than an earlier walk. */
     if (!n || (unsigned)n->used >= height) return;
-    n->used = (int)height;
+    n->used = (unsigned char)height;
     if (!n->length) {
-        mark_reachable(set,n->first,height-1);
-        mark_reachable(set,n->second,height-1);
-    } else if (n->length < height) mark_reachable(set,n->first,height-n->length);
+        mark_reachable(set,n->first,height-1,offset);
+        mark_reachable(set,n->second,height-1,offset);
+    } else if (n->length < height) mark_reachable(set,n->first,height-n->length,offset);
 }
 
 /* Merge just the two patch generations. Identical subtrees at different
@@ -765,11 +823,25 @@ static int finish_patch(PathSet *dst, const PathSet *old, Patch *patch, Felt roo
     }
     dst->nodes = merged;
     dst->n = used;
-    mark_reachable(dst,root,TREE_HEIGHT);
+    uint32_t offset[PREFIXES+1];
+    if (used >= 256) {
+        unsigned bucket = 0;
+        for (i = 0; i < used; ++i)
+            while (bucket <= node_prefix(&merged[i].hash)) offset[bucket++] = (uint32_t)i;
+        while (bucket <= PREFIXES) offset[bucket++] = (uint32_t)used;
+        mark_reachable(dst,root,TREE_HEIGHT,offset);
+    } else mark_reachable(dst,root,TREE_HEIGHT,NULL);
     dst->n = 0;
     for (i = 0; i < used; ++i)
         if (merged[i].used) merged[dst->n++] = merged[i];
-    return dst->n <= 524288;
+    if (dst->n > 524288) return 0;
+    /* Release capacity after large deletions. An unsuccessful shrink
+     * leaves the valid, compacted prefix in its original allocation. */
+    if (n >= 2*dst->n && dst->n) {
+        Node *smaller = realloc(merged,dst->n*sizeof *merged);
+        if (smaller) dst->nodes = smaller;
+    }
+    return 1;
 }
 
 /* A pending edge is kept as (child,path,length) until it meets a branch.
@@ -781,6 +853,22 @@ typedef struct {
     unsigned length;
     int sealed;
 } Part;
+
+/* Partition at the first point on each path where only one update is
+ * left. Each such subtree is disjoint, including its pending edge. The
+ * second traversal of the shared prefix splices the results back in
+ * before normal edge compression and hashing. */
+typedef struct {
+    Part tree;
+    unsigned height;
+    Patch patch;
+} Subtree;
+
+typedef struct {
+    const Opened *leaves;
+    Subtree *parts;
+    int planning;
+} Partition;
 
 static int expand(const PathSet *set, Part *p, unsigned height)
 {
@@ -810,9 +898,20 @@ static int digest(Felt *out, Part p, const CvmPedersenTable *table, Patch *patch
 
 static int apply_paths(const PathSet *set, Part *tree, unsigned h,
                        const Opened *updates, size_t n, const CvmPedersenTable *table,
-                       Patch *patch)
+                       Patch *patch, const Partition *split_at)
 {
     if (!n) return 1;
+    if (split_at && n == 1) {
+        Subtree *part = split_at->parts + (updates - split_at->leaves);
+        if (split_at->planning) {
+            part->tree = *tree;
+            part->height = h;
+        } else {
+            if (part->height != h) return 0;
+            *tree = part->tree;
+        }
+        return 1;
+    }
     if (!h) {
         if (n != 1) return 0;
         *tree = (Part){.child = updates[0].value};
@@ -836,7 +935,8 @@ static int apply_paths(const PathSet *set, Part *tree, unsigned h,
             tree->path = slice(tree->path,0,tree->length);
             tree->sealed = !tree->length;
         }
-        if (!apply_paths(set,tree,h-skip,updates,n,table,patch)) return 0;
+        if (!apply_paths(set,tree,h-skip,updates,n,table,patch,split_at)) return 0;
+        if (split_at && split_at->planning) return 1;
         if (equal(tree->child,zero)) return 1;
         if (!expand(set,tree,h-skip) || tree->length > h-skip) return 0;
         Felt prefix = slice(updates[0].key,h-skip,skip);
@@ -867,8 +967,9 @@ static int apply_paths(const PathSet *set, Part *tree, unsigned h,
     }
     size_t split = 0;
     while (split < n && !bit(updates[split].key,h-1)) ++split;
-    if (!apply_paths(set,children,h-1,updates,split,table,patch) ||
-        !apply_paths(set,children+1,h-1,updates+split,n-split,table,patch)) return 0;
+    if (!apply_paths(set,children,h-1,updates,split,table,patch,split_at) ||
+        !apply_paths(set,children+1,h-1,updates+split,n-split,table,patch,split_at)) return 0;
+    if (split_at && split_at->planning) return 1;
     int left = !equal(children[0].child,zero), right = !equal(children[1].child,zero);
     if (left && right) {
         Felt a, b, result;
@@ -939,7 +1040,7 @@ static int update_leaf(const SnosAccount *a, const SnosChange *rows, size_t n,
         updates[i] = (Opened){rows[i].key,rows[i].after};
     }
     Part tree = {.child=a->leaf.storage_root,.sealed=1};
-    ok = apply_paths(&a->storage,&tree,TREE_HEIGHT,updates,n,table,patch) &&
+    ok = apply_paths(&a->storage,&tree,TREE_HEIGHT,updates,n,table,patch,NULL) &&
          digest(&storage,tree,table,patch) && fast_pair(&hash,class_hash,storage,table) &&
          fast_pair(&hash,hash,nonce,table) && fast_pair(out,hash,zero,table) && !equal(*out,zero);
     if (ok && next) {
@@ -962,17 +1063,24 @@ typedef struct {
     const SnosAccount *account;
     const SnosChange *rows;
     size_t n;
-    Felt *value;
+    Opened *leaf;
     SnosAccount *next;
+    Subtree *part;
 } LeafJob;
 
 typedef struct {
     const LeafJob *jobs;
     const CvmPedersenTable *table;
+    const PathSet *paths;
+} LeafBatch;
+
+typedef struct {
+    int (*run)(const void *, size_t);
+    const void *context;
     size_t count;
     atomic_size_t next, finished;
     atomic_int failed;
-} LeafQueue;
+} WorkQueue;
 
 static int by_work(const void *a, const void *b)
 {
@@ -980,14 +1088,23 @@ static int by_work(const void *a, const void *b)
     return (x->n < y->n) - (x->n > y->n);
 }
 
-static void *leaf_worker(void *arg)
+static int update_subtree(const void *ctx, size_t index)
 {
-    LeafQueue *q = arg;
+    const LeafBatch *batch = ctx;
+    const LeafJob *j = batch->jobs + index;
+    Subtree *part = j->part;
+    return update_leaf(j->account,j->rows,j->n,batch->table,&j->leaf->value,j->next) &&
+           apply_paths(batch->paths,&part->tree,part->height,j->leaf,1,batch->table,
+                       j->next ? &part->patch : NULL,NULL);
+}
+
+static void *worker(void *arg)
+{
+    WorkQueue *q = arg;
     while (!atomic_load_explicit(&q->failed,memory_order_relaxed)) {
         size_t i = atomic_fetch_add_explicit(&q->next,1,memory_order_relaxed);
         if (i >= q->count) break;
-        const LeafJob *j = q->jobs+i;
-        if (!update_leaf(j->account,j->rows,j->n,q->table,j->value,j->next)) {
+        if (!q->run(q->context,i)) {
             atomic_store(&q->failed,1);
             break;
         }
@@ -996,28 +1113,52 @@ static void *leaf_worker(void *arg)
     return NULL;
 }
 
-static int update_leaves(LeafJob *jobs, size_t count, const CvmPedersenTable *table,
-                         size_t workers)
+static int run_jobs(size_t count, size_t workers, int (*run)(const void *,size_t),
+                    const void *context)
 {
     enum { MAX_ACTIVE = 6 };
     pthread_t threads[MAX_ACTIVE-1];
     if (workers > count) workers = count;
     if (workers > MAX_ACTIVE) workers = MAX_ACTIVE;
-    qsort(jobs,count,sizeof *jobs,by_work);
-    LeafQueue queue = {.jobs=jobs,.table=table,.count=count};
+    WorkQueue queue = {.run=run,.context=context,.count=count};
     size_t started = 0;
     for (; started+1 < workers; ++started) {
-        if (pthread_create(threads+started,NULL,leaf_worker,&queue)) {
+        if (pthread_create(threads+started,NULL,worker,&queue)) {
             atomic_store(&queue.failed,1);
             break;
         }
     }
-    leaf_worker(&queue);
+    worker(&queue);
     for (size_t i = 0; i < started; ++i)
         if (pthread_join(threads[i],NULL)) atomic_store(&queue.failed,1);
     /* Even a failed join must not release storage a worker still uses. */
     while (atomic_load(&queue.finished) < started+1) {}
     return !atomic_load(&queue.failed);
+}
+
+/* Join private records only after every worker has stopped. Keep the
+ * same aggregate cap as the serial patch, including shared ancestors. */
+static int join_patches(Patch *out, Subtree *parts, size_t count)
+{
+    size_t total = 0;
+    for (size_t i = 0; i < count; ++i) {
+        if (parts[i].patch.n > 524288 - total) return 0;
+        total += parts[i].patch.n;
+    }
+    if (!total) return 1;
+    size_t cap = 32;
+    while (cap < total) cap *= 2;
+    out->nodes = malloc(cap*sizeof(Node));
+    if (!out->nodes) return 0;
+    out->cap = cap;
+    for (size_t i = 0; i < count; ++i) {
+        Patch *patch = &parts[i].patch;
+        if (patch->n) memcpy(out->nodes+out->n,patch->nodes,patch->n*sizeof(Node));
+        out->n += patch->n;
+        free(patch->nodes);
+        patch->nodes = NULL;
+    }
+    return 1;
 }
 
 static int derive_root(const SnosParent *p, const SnosChange *changes, size_t n,
@@ -1028,6 +1169,7 @@ static int derive_root(const SnosParent *p, const SnosChange *changes, size_t n,
     SnosChange *sorted = NULL;
     Opened single, *leaves = NULL;
     LeafJob *jobs = NULL;
+    Partition plan = {0};
     PathSet set = {0};
     Patch fresh = {0}, *patch = child ? &fresh : NULL;
     int ok = 0;
@@ -1054,7 +1196,9 @@ static int derive_root(const SnosParent *p, const SnosChange *changes, size_t n,
     if (!leaves) goto done;
     if (workers > 1 && addresses > 1) {
         jobs = malloc(addresses*sizeof *jobs);
-        if (!jobs) goto done;
+        plan.leaves = leaves;
+        plan.parts = calloc(addresses,sizeof *plan.parts);
+        if (!jobs || !plan.parts) goto done;
     }
     const PathSet *paths = &set;
     size_t count = 0, cap = 0;
@@ -1069,7 +1213,7 @@ static int derive_root(const SnosParent *p, const SnosChange *changes, size_t n,
             if (!next) goto done;
             child->accounts[index] = next;
         }
-        if (jobs) jobs[count] = (LeafJob){a,rows+i,end-i,&leaves[count].value,next};
+        if (jobs) jobs[count] = (LeafJob){a,rows+i,end-i,leaves+count,next,plan.parts+count};
         else if (!update_leaf(a,rows+i,end-i,table,&leaves[count].value,next)) goto done;
         leaves[count++].key = rows[i].address;
         if (addresses == 1) {
@@ -1092,13 +1236,22 @@ static int derive_root(const SnosParent *p, const SnosChange *changes, size_t n,
         set.n = need;
         i = end;
     }
-    if (jobs && !update_leaves(jobs,count,table,workers)) goto done;
     if (set.n) qsort(set.nodes,set.n,sizeof(Node),compare_node);
     PathSet current = p->patch;
     current.base = paths;
     Part tree = {.child=p->contracts_root,.sealed=1};
+    if (jobs) {
+        Part scan = tree;
+        plan.planning = 1;
+        if (!apply_paths(&current,&scan,TREE_HEIGHT,leaves,count,table,NULL,&plan)) goto done;
+        qsort(jobs,count,sizeof *jobs,by_work);
+        LeafBatch batch = {jobs,table,&current};
+        if (!run_jobs(count,workers,update_subtree,&batch) ||
+            (patch && !join_patches(patch,plan.parts,count))) goto done;
+        plan.planning = 0;
+    }
     Felt contracts, state;
-    if (apply_paths(&current,&tree,TREE_HEIGHT,leaves,count,table,patch) &&
+    if (apply_paths(&current,&tree,TREE_HEIGHT,leaves,count,table,patch,jobs ? &plan : NULL) &&
         digest(&contracts,tree,table,patch) && state_root(&state,contracts,p->class_root)) {
         if (child) {
             if (!equal(state,child->state) ||
@@ -1110,6 +1263,9 @@ static int derive_root(const SnosParent *p, const SnosChange *changes, size_t n,
     }
 done:
     free(fresh.nodes);
+    if (plan.parts)
+        for (size_t i = 0; i < addresses; ++i) free(plan.parts[i].patch.nodes);
+    free(plan.parts);
     free(jobs);
     free(set.nodes);
     if (leaves != &single) free(leaves);

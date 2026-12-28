@@ -45,8 +45,8 @@ typedef struct { Felt address, key, before, after; int nonce; } SnosChange;
 int snos_parent_root(const SnosParent *parent, const SnosChange *rows, size_t n,
                      const CvmPedersenTable *table, Felt *root);
 /* Same result and failure semantics. Request 1..64 workers including the
- * caller. Up to six run independent account updates concurrently. The
- * contracts tree is always merged serially after all workers finish. */
+ * caller. Up to six update storage and disjoint contracts subtrees.
+ * Shared ancestors are merged once, after all workers finish. */
 int snos_parent_root_parallel(const SnosParent *parent, const SnosChange *rows, size_t n,
                               const CvmPedersenTable *table, size_t workers, Felt *root);
 /* Verify the parent identity and new root against the supplied block.
@@ -94,6 +94,14 @@ SnosAccount *snos_account_open_reusing(const SnosAccount *previous,
                                const Felt *old_root, const Felt *parent_hash,
                                const Felt *address, const Felt *keys, size_t count,
                                const CvmPedersenTable *table);
+/* As above, with 1..64 workers including the caller. Up to six verify
+ * independent node bodies on large proofs. Pass NULL for previous on
+ * the first call. No inputs are retained after return. */
+SnosAccount *snos_account_open_parallel(const SnosAccount *previous,
+                               const struct json_object *proof,
+                               const Felt *old_root, const Felt *parent_hash,
+                               const Felt *address, const Felt *keys, size_t count,
+                               const CvmPedersenTable *table, size_t workers);
 /* Same checks, at most SNOS_MAX_KEYS in one bounded HTTPS request pinned
  * to input->parent_hash.
  * Initialize libcurl once before use. Returns NULL on success. */
