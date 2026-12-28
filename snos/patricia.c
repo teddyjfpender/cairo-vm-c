@@ -76,10 +76,10 @@ static int field(struct json_object *obj, const char *name, Felt *out)
            !memchr(s, 0, (size_t)n) && felt_parse(out, s);
 }
 
-static int pair(Felt *out, Felt a, Felt b)
+static int fast_pair(Felt *out, Felt a, Felt b, const CvmPedersenTable *table)
 {
-    const Felt in[2] = {a, b};
-    return cvm_pedersen(out, in);
+    const Felt in[2] = {a,b};
+    return cvm_pedersen_fast(out, in, table);
 }
 
 /* All bit operations use offsets from the least significant bit. */
@@ -102,20 +102,18 @@ static Felt slice(Felt x, unsigned offset, unsigned length)
     return out;
 }
 
-static int edge(Felt *out, Felt child, Felt path, unsigned length)
+static int edge(Felt *out, Felt child, Felt path, unsigned length, const CvmPedersenTable *table)
 {
     if (!length) {
         *out = child;
         return 1;
     }
     const Felt len = {{length}};
-    if (!pair(out, child, path))
+    if (!fast_pair(out, child, path, table))
         return 0;
     felt_add(out, out, &len);
     return 1;
 }
-
-static int fast_pair(Felt *out, Felt a, Felt b, const CvmPedersenTable *table);
 
 /* Starknet's two-input Poseidon is the first word after permuting
  * (a,b,2). The state commitment above the two tries uses hash-many. */
@@ -172,7 +170,8 @@ static int read_node(struct json_object *row, Node *n, const CvmPedersenTable *t
 
 /* A divergent edge authenticates absence. Preserve the opaque old child
  * and branch at the first mismatching bit, retaining both suffixes. */
-static int split_edge(const Node *n, unsigned h, Felt key, Felt value, Felt *out)
+static int split_edge(const Node *n, unsigned h, Felt key, Felt value, Felt *out,
+                      const CvmPedersenTable *table)
 {
     unsigned same = 0;
     while (same < n->length && bit(key, h - 1 - same) == bit(n->second, n->length - 1 - same))
@@ -182,15 +181,16 @@ static int split_edge(const Node *n, unsigned h, Felt key, Felt value, Felt *out
     unsigned below = h - same - 1, tail = n->length - same - 1;
     unsigned side = bit(key, below);
     Felt child[2], branch;
-    return edge(&child[side], value, slice(key, 0, below), below) &&
-           edge(&child[1 - side], n->first, slice(n->second, 0, tail), tail) &&
-           pair(&branch, child[0], child[1]) &&
-           edge(out, branch, slice(key, below + 1, same), same);
+    return edge(&child[side], value, slice(key, 0, below), below, table) &&
+           edge(&child[1 - side], n->first, slice(n->second, 0, tail), tail, table) &&
+           fast_pair(&branch, child[0], child[1], table) &&
+           edge(out, branch, slice(key, below + 1, same), same, table);
 }
 
 /* Single-path proofs may arrive in any order. Every record must be used
  * exactly once. The work space is bounded by the fixed trie height. */
-static int update(struct json_object *proof, Felt root, Felt key, Felt old, Felt value, Felt *out)
+static int update(struct json_object *proof, Felt root, Felt key, Felt old, Felt value, Felt *out,
+                  const CvmPedersenTable *table)
 {
     Node nodes[TREE_HEIGHT], *path[TREE_HEIGHT];
     if (!json_object_is_type(proof, json_type_array) ||
@@ -198,7 +198,7 @@ static int update(struct json_object *proof, Felt root, Felt key, Felt old, Felt
         return 0;
     size_t count = json_object_array_length(proof);
     for (size_t i = 0; i < count; ++i) {
-        if (!read_node(json_object_array_get_idx(proof, i), &nodes[i], NULL, NULL, PEDERSEN_TREE))
+        if (!read_node(json_object_array_get_idx(proof, i), &nodes[i], table, NULL, PEDERSEN_TREE))
             return 0;
         for (size_t j = 0; j < i; ++j)
             if (equal(nodes[i].hash, nodes[j].hash))
@@ -222,7 +222,7 @@ static int update(struct json_object *proof, Felt root, Felt key, Felt old, Felt
             if (depth && path[depth - 1]->length)
                 return 0;
             if (!equal(slice(key, h - n->length, n->length), n->second)) {
-                if (!equal(old, zero) || !split_edge(n, h, key, value, &replacement))
+                if (!equal(old, zero) || !split_edge(n, h, key, value, &replacement, table))
                     return 0;
                 break;
             }
@@ -245,10 +245,10 @@ static int update(struct json_object *proof, Felt root, Felt key, Felt old, Felt
     while (depth) {
         const Node *n = path[--depth];
         if (n->length) {
-            if (!edge(&replacement, replacement, n->second, n->length))
+            if (!edge(&replacement, replacement, n->second, n->length, table))
                 return 0;
-        } else if (!pair(&replacement, n->side ? n->first : replacement,
-                         n->side ? replacement : n->second)) {
+        } else if (!fast_pair(&replacement, n->side ? n->first : replacement,
+                              n->side ? replacement : n->second, table)) {
             return 0;
         }
     }
@@ -257,9 +257,10 @@ static int update(struct json_object *proof, Felt root, Felt key, Felt old, Felt
 }
 
 /* For both reserved contracts the supported profile requires zero class and nonce. */
-static int system_leaf(Felt *out, Felt storage)
+static int system_leaf(Felt *out, Felt storage, const CvmPedersenTable *table)
 {
-    return pair(out, zero, storage) && pair(out, *out, zero) && pair(out, *out, zero);
+    return fast_pair(out,zero,storage,table) && fast_pair(out,*out,zero,table) &&
+           fast_pair(out,*out,zero,table);
 }
 
 static int state_root(Felt *out, Felt contracts, Felt classes)
@@ -311,20 +312,36 @@ static int system_proof(SystemProof *p, struct json_object *proof, const Felt *o
 int snos_verify_alias(struct json_object *proof, const Felt *old_root,
                       const Felt *parent_hash, const Felt *value)
 {
+    return snos_verify_alias_with_table(proof,old_root,parent_hash,value,NULL);
+}
+
+int snos_verify_alias_with_table(struct json_object *proof, const Felt *old_root,
+                                 const Felt *parent_hash, const Felt *value,
+                                 const CvmPedersenTable *table)
+{
     const Felt address = {{2}};
     SystemProof p;
     Felt unchanged, leaf;
     /* An absent key cannot authenticate a nonzero counter. */
     return value && felt_valid(value) && !equal(*value, zero) &&
            system_proof(&p, proof, old_root, parent_hash) &&
-           update(p.slots, p.storage, zero, *value, *value, &unchanged) &&
-           equal(unchanged, p.storage) && system_leaf(&leaf, p.storage) &&
-           update(p.accounts, p.contracts, address, leaf, leaf, &unchanged) &&
+           update(p.slots, p.storage, zero, *value, *value, &unchanged, table) &&
+           equal(unchanged, p.storage) && system_leaf(&leaf, p.storage, table) &&
+           update(p.accounts, p.contracts, address, leaf, leaf, &unchanged, table) &&
            equal(unchanged, p.contracts);
 }
 
 int snos_empty_transition(struct json_object *proof, const Felt *old_root, const Felt *new_root,
                           uint64_t height, const Felt *historical_hash, const Felt *parent_hash)
+{
+    return snos_empty_transition_with_table(proof,old_root,new_root,height,historical_hash,
+                                            parent_hash,NULL);
+}
+
+int snos_empty_transition_with_table(struct json_object *proof, const Felt *old_root,
+                                     const Felt *new_root, uint64_t height,
+                                     const Felt *historical_hash, const Felt *parent_hash,
+                                     const CvmPedersenTable *table)
 {
     SystemProof p;
     if (height <= 10 || !new_root || !historical_hash || !felt_valid(new_root) ||
@@ -333,9 +350,9 @@ int snos_empty_transition(struct json_object *proof, const Felt *old_root, const
         return 0;
     const Felt key = {{height - 10}};
     Felt changed_storage, before, after, changed_contracts, state;
-    return update(p.slots, p.storage, key, zero, *historical_hash, &changed_storage) &&
-           system_leaf(&before, p.storage) && system_leaf(&after, changed_storage) &&
-           update(p.accounts, p.contracts, one, before, after, &changed_contracts) &&
+    return update(p.slots, p.storage, key, zero, *historical_hash, &changed_storage, table) &&
+           system_leaf(&before, p.storage, table) && system_leaf(&after, changed_storage, table) &&
+           update(p.accounts, p.contracts, one, before, after, &changed_contracts, table) &&
            state_root(&state, changed_contracts, p.classes) && equal(state, *new_root);
 }
 
@@ -589,12 +606,6 @@ void snos_class_index_free(SnosClassIndex *index)
     if (!index || atomic_fetch_sub_explicit(&index->refs,1,memory_order_acq_rel) != 1) return;
     free(index->paths.nodes);
     free(index);
-}
-
-static int fast_pair(Felt *out, Felt a, Felt b, const CvmPedersenTable *table)
-{
-    const Felt in[2] = {a,b};
-    return cvm_pedersen_fast(out, in, table);
 }
 
 int snos_account_exists(const SnosAccount *a)

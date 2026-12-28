@@ -1,6 +1,8 @@
 /* Link the public API exactly as a node would and exercise refusal paths. */
 #include "snos.h"
 #include "access.h"
+#include "empty.h"
+#include <time.h>
 #include <assert.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -202,6 +204,29 @@ int main(int argc, char **argv)
         const char *err = snos_block(&s,&w,NULL,&provider,&run,&stats);
         assert(err && !strcmp(err,"stop before OS") && !run && called == 1);
         assert(stats.decoded_bytes && stats.capture_bytes);
+        CvmPedersenTable *table = cvm_pedersen_table_new();
+        SnosCapture checked;
+        assert(table && !snos_checked_empty_with_table(&s,w.capture,w.capture_size,&checked,table));
+        assert(!checked.count && checked.nos == 6 && checked.nwrites == 1);
+        assert(!memcmp(&checked.writes->after,&s.historical_hash,sizeof(Felt)));
+        assert(checked.bytes == stats.capture_bytes);
+        if (getenv("SNOS_BENCH_EMPTY")) {
+            enum { ROUNDS = 100 };
+            double cpu[2] = {0};
+            for (int i = 0; i < ROUNDS; ++i) {
+                for (int j = 0; j < 2; ++j) {
+                    int fast = (i+j)%2;
+                    clock_t start = clock();
+                    const char *failure = snos_checked_empty_with_table(&s,w.capture,w.capture_size,
+                                                                        &checked,fast ? table : NULL);
+                    cpu[fast] += clock() - start;
+                    assert(!failure && checked.bytes == stats.capture_bytes);
+                }
+            }
+            double scale = 1e6/(ROUNDS*(double)CLOCKS_PER_SEC);
+            printf("rounds=%d capture_us=%.3f capture_table_us=%.3f\n",
+                   ROUNDS,cpu[0]*scale,cpu[1]*scale);
+        }
         Felt address = {{1}}, keys[] = {{{6}},{{7}}}, value;
         SnosAccount *a = snos_account_open(s.before,&s.old_root,&s.parent_hash,
                                             &address,keys,2,NULL);
@@ -230,6 +255,9 @@ int main(int argc, char **argv)
         s.old_root.limb[0] ^= 1;
         snos_account_free(a);
         s.alias_counter.limb[0] ^= 1;
+        assert(snos_checked_empty_with_table(&s,w.capture,w.capture_size,&checked,table));
+        assert(!checked.bytes && !checked.nos && !checked.nwrites && !checked.writes);
+        cvm_pedersen_table_free(table);
         err = snos_block(&s,&w,NULL,&provider,&run,&stats);
         assert(err && !run && called == 1 && !stats.capture_bytes);
         puts("Verified capture precedes OS callback, malformed opening never reaches it");

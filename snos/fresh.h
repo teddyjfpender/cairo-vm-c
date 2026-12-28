@@ -3,7 +3,7 @@
 
 #include <stddef.h>
 #include <stdint.h>
-#include "felt.h"
+#include "curve.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -41,6 +41,8 @@ void snos_input_close(SnosInput *input);
  * Patricia proof and compare to the accepted child commitment. This checks
  * the transition conditional on the supplied header chain and parent root. */
 const char *snos_input_empty(const SnosInput *input);
+/* Same checks with an optional borrowed immutable Pedersen table. */
+const char *snos_input_empty_with_table(const SnosInput *input, const CvmPedersenTable *table);
 #endif
 
 /* Call curl_global_init before using this function and curl_global_cleanup

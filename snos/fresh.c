@@ -236,6 +236,10 @@ static const char *validate(SnosInput *s, const Felt *pin) {
 
 #ifdef SNOS_PATRICIA
 const char *snos_input_empty(const SnosInput *s) {
+    return snos_input_empty_with_table(s,NULL);
+}
+
+const char *snos_input_empty_with_table(const SnosInput *s, const CvmPedersenTable *table) {
     if (!s || !s->batch || s->height < 10 || s->count)
         return "expected a parsed block with zero transactions";
     /* Reject additional state changes, including extension fields. */
@@ -258,8 +262,8 @@ const char *snos_input_empty(const SnosInput *s) {
         !matches(get(write, "key"), &key) ||
         !matches(get(write, "value"), &s->historical_hash))
         return "buffered block hash differs from ancestor";
-    if (!snos_empty_transition(s->before, &s->old_root, &s->new_root,
-                               s->height, &s->historical_hash, &s->parent_hash))
+    if (!snos_empty_transition_with_table(s->before, &s->old_root, &s->new_root,
+                                          s->height, &s->historical_hash, &s->parent_hash, table))
         return "could not derive child root from parent Patricia proof";
     return NULL;
 }

@@ -15,6 +15,10 @@ extern "C" {
  * Only the single history write in empty 0.14.3 or 0.14.4 blocks is supported. */
 const char *snos_checked_empty(const SnosInput *s, void *arena, size_t size,
                                SnosCapture *result);
+/* Same checks with one optional immutable table for both proof paths.
+ * Build once with cvm_pedersen_table_new and retain through the call. */
+const char *snos_checked_empty_with_table(const SnosInput *s, void *arena, size_t size,
+                                          SnosCapture *result, const CvmPedersenTable *table);
 
 #ifdef __cplusplus
 }

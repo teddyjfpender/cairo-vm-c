@@ -711,6 +711,21 @@ static void benchmark(void)
     double us = 1e6 / (CLOCKS_PER_SEC * (double)rounds);
     printf("rounds=%u alias_us=%.3f reopen_us=%.3f neighbor_us=%.3f root_us=%.3f\n",
            rounds,(t1-t0)*us,(t2-t1)*us,(t3-t2)*us,(t4-t3)*us);
+#ifndef SNOS_INDEPENDENT_OPENS
+    Felt history = {{13}};
+    clock_t t5 = clock();
+    for (unsigned i = 0; i < rounds; ++i)
+        REQUIRE(snos_verify_alias_with_table(alias,&old,&parent,&value,table));
+    clock_t t6 = clock();
+    for (unsigned i = 0; i < rounds; ++i)
+        REQUIRE(snos_empty_transition(proof,&old,&next,17,&history,&parent));
+    clock_t t7 = clock();
+    for (unsigned i = 0; i < rounds; ++i)
+        REQUIRE(snos_empty_transition_with_table(proof,&old,&next,17,&history,&parent,table));
+    clock_t t8 = clock();
+    printf("rounds=%u alias_table_us=%.3f empty_us=%.3f empty_table_us=%.3f\n",
+           rounds,(t6-t5)*us,(t7-t6)*us,(t8-t7)*us);
+#endif
     snos_parent_free(p);
     snos_account_free(a);
     snos_account_free(b);
@@ -775,6 +790,13 @@ static void check_vector(const char *fixture)
     REQUIRE(!snos_account_open(proof,&a,&parent,&parent,&key,1,NULL));
     REQUIRE(!snos_account_open(proof,&a,&parent,&addr,(Felt[]){key,key},2,NULL));
     REQUIRE(snos_empty_transition(proof, &a, &b, h, &historical, &parent));
+#ifndef SNOS_INDEPENDENT_OPENS
+    CvmPedersenTable *table = cvm_pedersen_table_new();
+    REQUIRE(table && snos_empty_transition_with_table(proof,&a,&b,h,&historical,&parent,table));
+    REQUIRE(!snos_empty_transition_with_table(proof,&a,&a,h,&historical,&parent,table));
+    REQUIRE(!snos_empty_transition_with_table(proof,&a,&b,h,&parent,&historical,table));
+    cvm_pedersen_table_free(table);
+#endif
     REQUIRE(!snos_empty_transition(proof, &b, &b, h, &historical, &parent));
     REQUIRE(!snos_empty_transition(proof, &a, &a, h, &historical, &parent));
     REQUIRE(!snos_empty_transition(proof, &a, &b, h, &parent, &parent));
@@ -802,6 +824,13 @@ static void check_alias(void)
     REQUIRE(felt_parse(&value, json_object_get_string(at(root, "/value"))));
     REQUIRE(snos_empty_transition(proof, &old, &next, 17, &history, &parent));
     REQUIRE(snos_verify_alias(alias, &old, &parent, &value));
+#ifndef SNOS_INDEPENDENT_OPENS
+    CvmPedersenTable *table = cvm_pedersen_table_new();
+    REQUIRE(table && snos_verify_alias_with_table(alias,&old,&parent,&value,table));
+    REQUIRE(!snos_verify_alias_with_table(alias,&next,&parent,&value,table));
+    REQUIRE(!snos_verify_alias_with_table(alias,&old,&parent,&changed,table));
+    cvm_pedersen_table_free(table);
+#endif
     Felt addr = {{2}}, probe[SNOS_MAX_KEYS];
     SnosAccount *a = snos_account_open(alias,&old,&parent,&addr,&none,1,NULL);
     REQUIRE(a && snos_deletion_keys(a,&none,1,probe)==2);
@@ -850,6 +879,10 @@ static void reject_mutations(void)
         {"/contracts_proof/nodes", "{}"},
         {"/classes_proof", "[{}]"}
     };
+#ifndef SNOS_INDEPENDENT_OPENS
+    CvmPedersenTable *table = cvm_pedersen_table_new();
+    REQUIRE(table);
+#endif
     for (size_t i = 0; i < sizeof cases / sizeof cases[0]; ++i) {
         struct json_object *root = json_tokener_parse(vectors[0]);
         struct json_object *proof = at(root, "/proof");
@@ -859,8 +892,14 @@ static void reject_mutations(void)
         REQUIRE(felt_parse(&b, json_object_get_string(at(root, "/next"))));
         REQUIRE(v && json_pointer_set(&proof, cases[i].path, v) == 0);
         REQUIRE(!snos_empty_transition(proof, &a, &b, 17, &historical, &parent));
+#ifndef SNOS_INDEPENDENT_OPENS
+        REQUIRE(!snos_empty_transition_with_table(proof,&a,&b,17,&historical,&parent,table));
+#endif
         json_object_put(root);
     }
+#ifndef SNOS_INDEPENDENT_OPENS
+    cvm_pedersen_table_free(table);
+#endif
 }
 
 int main(int argc, char **argv)

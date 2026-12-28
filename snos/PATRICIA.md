@@ -18,9 +18,10 @@ initial parent or one returned by `snos_parent_advance`.
    Use `snos_account_absent` for a proven missing address.
 3. Call `snos_parent_extend(parent, openings, count)` with the new and
    expanded openings in strictly increasing address order. On success,
-   the new parent owns its account references. It rebuilds the sorted
-   contracts index and copies the current contract overlay. It shares
-   unchanged accounts and their storage nodes without rehashing them.
+   the new parent owns its account references. New addresses merge
+   into the sorted index. Replacements rebuild the index to avoid
+   dangling references. Both paths copy the current contract overlay
+   and share unchanged accounts and storage nodes without rehashing.
    A failed extension leaves the parent untouched.
 4. Bind the result with [snos_registry_rebase](registry.h) if the class
    root and trusted class inputs still match. Keep the result alive until
@@ -36,6 +37,29 @@ It excludes proof parsing, proof verification and the initial index.
 The public synthetic regression replaces an opening, advances the block,
 adds another contract and checks both writes against a direct transition.
 
+To compare adding that opening with rebuilding all 299 entries, run from
+`snos/` with the pinned fixtures and the default optimized build.
+
+```sh
+SNOS_BENCH_EXTEND=1 SNOS_CLASS_THREADS=3 make check-paths ORACLE=/path/to/tools/oracle/fixtures
+```
+
+The benchmark alternates order over 100 pairs, using the same verified
+account objects. Each CPU sample includes constructing the index, looking
+up the added address and releasing the result. Both cases exclude input
+loading, proof authentication and creating the initial 298-entry index.
+These averages were measured on the shared host described below.
+
+| Window run | Full index CPU | Add one CPU | Ratio |
+| --- | ---: | ---: | ---: |
+| Serial | 1,829.78 µs | 148.60 µs | 12.31× |
+| Four workers | 685.51 µs | 22.92 µs | 29.91× |
+
+Both index operations are single-threaded. The per-run variation reflects
+different host conditions. Only compare columns within a row. These ratios
+apply to updating the initial index alone. Both runs then agreed on all
+100 blocks and checked 416,338 path nodes each.
+
 ## Empty-block state transition
 
 `snos_empty_transition` checks one fresh state change without a PIE or a
@@ -45,6 +69,53 @@ of contract `0x1`. The caller must check the block profile, zero transactions,
 the exact diff, the header chain and the historical hash. This helper
 checks the state commitment implied by those inputs. It does not execute
 the Cairo OS, generate a PIE, or establish that a provider is canonical.
+
+### Reusing an immutable Pedersen table
+
+Nodes that process many empty blocks can create one
+`cvm_pedersen_table_new()` and pass it to `snos_checked_empty_with_table`
+for the entire checked capture. For lower-level use,
+`snos_input_empty_with_table` checks the empty-block profile and transition,
+`snos_empty_transition_with_table` checks the transition alone and
+`snos_verify_alias_with_table` checks the alias path. Each API accepts
+the original parameters followed by the borrowed immutable table. Wait
+for all users before `cvm_pedersen_table_free`. A null table takes the
+direct path. The original functions retain their behavior. A long-lived
+table costs roughly 2.77 MiB with the default VM build. Avoid building one
+per block.
+
+From `snos/`, use the same Linux dependencies as [the SDK](README.md#build-and-test).
+
+```sh
+make -j3 smoke
+for trial in 1 2 3 4
+do
+    build/test_patricia --bench
+    SNOS_BENCH_EMPTY=1 build/test-block build/test-batch.json
+done
+```
+
+The synthetic height-17 fixture produced these medians of four process
+averages on a shared Xeon Platinum 8573C with GCC 14.2,
+`-O3 -DCVM_USE_INT128`. Values are process CPU time per call.
+Each proof microbenchmark uses 500 calls per variant. The checked capture
+alternates direct and table order over 100 pairs and includes both proofs,
+creating and destroying an engine and session, executing the empty block
+and checking the output. This sample excludes loading and parsing RPC
+JSON, table construction, OS execution, serialization and proving.
+
+| Operation | Direct CPU | Warm table CPU | Ratio |
+| --- | ---: | ---: | ---: |
+| Alias membership | 809 µs | 59 µs | 13.65× |
+| Empty transition | 1,349 µs | 100 µs | 13.50× |
+| Checked empty capture | 11,884 µs | 1,471 µs | 8.08× |
+
+Host load varied considerably. The four paired capture averages in µs
+were 12,177/1,601, 3,959/470, 12,096/1,565 and 11,672/1,376
+(direct/table). The proof and capture tests ran in separate processes.
+Compare the two variants within each row. These are C-to-C comparisons
+on a small synthetic proof. Nonempty account verification already uses
+the table when supplied.
 
 ## Input
 

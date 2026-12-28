@@ -130,12 +130,19 @@ static const char *run_empty(const SnosInput *s, const Felt *counter,
 const char *snos_checked_empty(const SnosInput *s, void *arena, size_t size,
                                SnosCapture *result)
 {
+    return snos_checked_empty_with_table(s,arena,size,result,NULL);
+}
+
+const char *snos_checked_empty_with_table(const SnosInput *s, void *arena, size_t size,
+                                          SnosCapture *result, const CvmPedersenTable *table)
+{
     if (!result) return "missing empty block output";
     *result = (SnosCapture){0};
-    const char *err = snos_input_empty(s);
+    const char *err = snos_input_empty_with_table(s,table);
     if (err) return err;
     if (!s->alias_proof ||
-        !snos_verify_alias(s->alias_proof,&s->old_root,&s->parent_hash,&s->alias_counter))
+        !snos_verify_alias_with_table(s->alias_proof,&s->old_root,&s->parent_hash,
+                                      &s->alias_counter,table))
         return "invalid parent alias proof";
     return run_empty(s,&s->alias_counter,arena,size,result);
 }

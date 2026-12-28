@@ -5,7 +5,7 @@
 extern "C" {
 #endif
 
-#include "felt.h"
+#include "curve.h"
 #include <stdint.h>
 
 struct json_object;
@@ -23,6 +23,16 @@ int snos_empty_transition(struct json_object *proof, const Felt *old_root, const
  * with zero class hash and nonce. No state is changed. Returns 1 on success. */
 int snos_verify_alias(struct json_object *proof, const Felt *old_root,
                       const Felt *parent_hash, const Felt *value);
+
+/* Same checks with a borrowed immutable table for repeated calls.
+ * A NULL table selects the original direct implementation. */
+int snos_empty_transition_with_table(struct json_object *proof, const Felt *old_root,
+                                     const Felt *new_root, uint64_t height,
+                                     const Felt *historical_hash, const Felt *parent_hash,
+                                     const CvmPedersenTable *table);
+int snos_verify_alias_with_table(struct json_object *proof, const Felt *old_root,
+                                 const Felt *parent_hash, const Felt *value,
+                                 const CvmPedersenTable *table);
 
 #ifdef __cplusplus
 }

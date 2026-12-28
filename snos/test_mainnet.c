@@ -611,6 +611,26 @@ int main(int argc, char **argv) {
         parent = snos_parent_extend(partial,accounts+n-1,1);
         double end = ms();
         CHECK(parent && snos_parent_get(parent,last) && !snos_parent_get(partial,last));
+        if (getenv("SNOS_BENCH_EXTEND")) {
+            /* Clock only construction and release. Both variants use
+             * the same authenticated account objects. */
+            enum { ROUNDS = 100 };
+            double cpu[2] = {0};
+            for (int trial = 0; trial < ROUNDS; ++trial) {
+                for (int j = 0; j < 2; ++j) {
+                    int add = (trial+j)%2;
+                    clock_t start = clock();
+                    SnosParent *candidate = add ? snos_parent_extend(partial,accounts+n-1,1) :
+                                            snos_parent_create(&s,accounts,n);
+                    CHECK(candidate && snos_parent_get(candidate,last) == accounts[n-1]);
+                    snos_parent_free(candidate);
+                    cpu[add] += clock() - start;
+                }
+            }
+            double scale = 1e6/(ROUNDS*(double)CLOCKS_PER_SEC);
+            printf("index_pairs=%d full_index_us=%.3f extend_index_us=%.3f\n",
+                   ROUNDS,cpu[0]*scale,cpu[1]*scale);
+        }
         snos_parent_free(partial);
         for (size_t i = 0; i < n; ++i) {
             snos_account_free(accounts[i]);
