@@ -65,4 +65,4 @@ if __name__ == "__main__":
     p.add_argument("--rust", type=Path, help="optional starknet-crypto verification driver")
     args = p.parse_args()
     with tempfile.TemporaryDirectory() as scratch:
-        check(library(scratch, "felt", "curve"), vectors(args.lean), args.rust)
+        check(library(scratch, "felt", "curve", "ec", "extra", "natural"), vectors(args.lean), args.rust)

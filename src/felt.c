@@ -2,6 +2,13 @@
 #include "felt.h"
 #include "borrow.h"
 
+/* Text is for people. Small code matters there, not speed. */
+#ifdef __GNUC__
+#define TEXT __attribute__((cold,noinline))
+#else
+#define TEXT
+#endif
+
 typedef unsigned long Word;
 #define HIGH 0x0800000000000011UL
 #define MASK 0xffffffffUL
@@ -772,7 +779,7 @@ static int parse_hex(Felt *v, const char *s, int n)
     return 1;
 }
 
-int felt_parse(Felt *r, const char *s)
+TEXT int felt_parse(Felt *r, const char *s)
 {
     int n, hex, limit;
     Felt v;
@@ -800,7 +807,7 @@ int felt_parse(Felt *r, const char *s)
     return 1;
 }
 
-void felt_hex(char dest[FELT_HEX_SIZE], const Felt *a)
+TEXT void felt_hex(char dest[FELT_HEX_SIZE], const Felt *a)
 {
     static const char digits[] = "0123456789abcdef";
     int i, j, start;

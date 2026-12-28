@@ -9,6 +9,7 @@
 #include "extra.h"
 /* Keep consecutive ADX operations in the dense EC_OP loop local. */
 #define CVM_ADX_REG_INPUTS
+#define CVM_LEND
 #include "residue.h"
 #include "xyzz.h"
 #include "curve_constants.h"

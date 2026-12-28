@@ -43,11 +43,18 @@ JACOBIAN_LOCAL int xyzz_add_with(Xyzz *p, const Affine *q, Fe *save, int local)
     fe_sub(&p->y, &t, &hhh, 2);            /* <3.50 */
     return 1;
 }
-/* EC_OP shares this operation across several walks. Keep one copy
- * there, while the single Pedersen digit loop can inline it. */
-RESIDUE int xyzz_add(Xyzz *p, const Affine *q, Fe *save)
+/* The one copy for all walks but the digit loop of Pedersen, which is worth
+ * products in line where ADX has them. */
+JACOBIAN int xyzz_add(Xyzz *p, const Affine *q, Fe *save);
+#ifndef CVM_BORROW
+JACOBIAN int xyzz_add(Xyzz *p, const Affine *q, Fe *save)
 {
     return xyzz_add_with(p, q, save, 0);
 }
+#endif
+#ifdef CVM_HAVE_ADX_PRODUCT
 #define xyzz_add_local(p, q, save) xyzz_add_with(p, q, save, 1)
+#else
+#define xyzz_add_local xyzz_add
+#endif
 #endif

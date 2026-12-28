@@ -2,6 +2,7 @@
  * sides. Build from the repository root and run with an optional seed.
  *
  * cc -O3 -march=native -DCVM_USE_INT128 -Iinclude src/felt.c src/curve.c \
+ *    src/ec.c src/extra.c src/natural.c \
  *    bench/crypto/pedersen_many.c -o build/pedersen-many
  * build/pedersen-many 0x216
  *

@@ -398,6 +398,7 @@ static int hash_list(const CvmPedersenTable *table, const Felt *x, size_t n, Fel
 
 /* Pedersen hash of the prefix, deployer, salt, class and hash of the
  * arguments, modulo 2^251 - 256. */
+CVM_COLD
 int cvm_deploy_with_table(const CvmPedersenTable *table, const CvmDeploy *d, Felt *contract)
 {
     static const Felt bound = {{0xffffffffffffff00UL,~0UL,~0UL,0x07ffffffffffffffUL}};

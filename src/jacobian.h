@@ -4,6 +4,18 @@
 #include <stddef.h>
 #include "residue.h"
 
+/* ec.c lends the larger formulas and curve.c borrows them, so that the library has
+ * each once. Any other file that includes this gets copies of its own. */
+#if defined(CVM_LEND) || defined(CVM_BORROW)
+#define JACOBIAN
+#define jacobian_scale cvm_jacobian_scale
+#define jacobian_normalize cvm_jacobian_normalize
+#define join_xyz cvm_join_xyz
+#define xyzz_add cvm_xyzz_add
+#else
+#define JACOBIAN RESIDUE
+#endif
+
 /* Keep the two dense EC_OP bit updates in the same loop. For ADX,
  * avoiding a call per product also avoids saving and restoring all
  * the integer registers that the two carry chains use. One product in
@@ -45,8 +57,13 @@ RESIDUE int fe_inverse(Fe *r, const Fe *a)
 #endif
 }
 
+JACOBIAN int jacobian_normalize(Affine *out, const Jacobian *p, Fe *prefix, int n);
+JACOBIAN void jacobian_scale(Jacobian *p, Jacobian *other, Fe *fourth);
+JACOBIAN void join_xyz(Jacobian *p, const Affine *q, const Fe *h);
+
+#ifndef CVM_BORROW
 /* Share one inversion among n > 0 finite points. */
-RESIDUE int jacobian_normalize(Affine *out, const Jacobian *p, Fe *prefix, int n)
+JACOBIAN int jacobian_normalize(Affine *out, const Jacobian *p, Fe *prefix, int n)
 {
     Fe all, iz, t;
     int i;
@@ -115,10 +132,11 @@ JACOBIAN_LOCAL void jacobian_scale_with(Jacobian *p, Jacobian *other, Fe *fourth
 }
 
 /* The one copy that every other caller shares. */
-RESIDUE void jacobian_scale(Jacobian *p, Jacobian *other, Fe *fourth)
+JACOBIAN void jacobian_scale(Jacobian *p, Jacobian *other, Fe *fourth)
 {
     jacobian_scale_with(p, other, fourth, 0);
 }
+#endif
 #ifdef CVM_HAVE_ADX_PRODUCT
 #define jacobian_scale_local(p, other, fourth) jacobian_scale_with(p, other, fourth, 1)
 #else
@@ -130,9 +148,10 @@ RESIDUE void jacobian_twice(Jacobian *p)
     jacobian_scale(p, NULL, NULL);
 }
 
+#ifndef CVM_BORROW
 /* Update x,y,z for distinct x, with h = xq zz - xp <3.2. The caller
  * must refresh zz after any additional scaling of z. */
-RESIDUE void join_xyz(Jacobian *p, const Affine *q, const Fe *h)
+JACOBIAN void join_xyz(Jacobian *p, const Affine *q, const Fe *h)
 {
     Fe r, hh, hhh, v, t;
 
@@ -153,6 +172,7 @@ RESIDUE void join_xyz(Jacobian *p, const Affine *q, const Fe *h)
     fe_mul(&hhh, &p->y, &hhh);          /* <1.2 */
     fe_sub(&p->y, &t, &hhh, 2);         /* <3.5 */
 }
+#endif
 
 RESIDUE void join(Jacobian *p, const Affine *q, const Fe *h)
 {

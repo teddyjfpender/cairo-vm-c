@@ -318,4 +318,4 @@ if __name__ == "__main__":
         generated.write_text(header(beta, points))
     assert generated.read_text() == header(beta, points)
     with tempfile.TemporaryDirectory() as scratch:
-        check(library(scratch, "felt", "curve"), points, cases, ec)
+        check(library(scratch, "felt", "curve", "ec", "extra", "natural"), points, cases, ec)

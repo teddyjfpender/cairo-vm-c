@@ -231,6 +231,7 @@ CvmError cvm_class_at(CvmWorker *w, const Felt *contract, Felt *hash)
     return CVM_OK;
 }
 
+CVM_COLD
 CvmError cvm_set_class(CvmWorker *w, size_t call, CvmWord kind, const Felt *contract,
                        const Felt *hash)
 {

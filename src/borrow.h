@@ -1,8 +1,10 @@
 #ifndef CVM_BORROW_H
 #define CVM_BORROW_H
 
+/* Only for GCC. Clang keeps the carry in the flags by itself, and its code from
+ * the builtins below is shorter than with this assembly. */
 #if defined(CVM_USE_INT128) && defined(__x86_64__) && defined(__GNUC__) && \
-    defined(__OPTIMIZE__) && !defined(CVM_PORTABLE_CARRY) && !defined(CVM_NO_ASM)
+    !defined(__clang__) && defined(__OPTIMIZE__) && !defined(CVM_PORTABLE_CARRY) && !defined(CVM_NO_ASM)
 #define CVM_X86_CARRY 1
 #endif
 /* Some translation units, e.g. modulo.c, only need the single-word pair. */

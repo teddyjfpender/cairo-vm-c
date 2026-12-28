@@ -139,7 +139,18 @@ void fe_sqr_local(Fe *r, const Fe *a)
 }
 #undef REDUCE_ADX
 
-RESIDUE __attribute__((noinline)) void fe_mul(Fe *r, const Fe *a, const Fe *b)
+/* ec.c lends its copies and curve.c borrows them, as in jacobian.h. */
+#if defined(CVM_LEND) || defined(CVM_BORROW)
+#define fe_mul cvm_fe_mul
+#define fe_sqr cvm_fe_sqr
+void fe_mul(Fe *r, const Fe *a, const Fe *b);
+void fe_sqr(Fe *r, const Fe *a);
+#define PRODUCT __attribute__((noinline))
+#else
+#define PRODUCT RESIDUE __attribute__((noinline))
+#endif
+#ifndef CVM_BORROW
+PRODUCT void fe_mul(Fe *r, const Fe *a, const Fe *b)
 {
     Fe v;
 
@@ -147,13 +158,14 @@ RESIDUE __attribute__((noinline)) void fe_mul(Fe *r, const Fe *a, const Fe *b)
     fe_store(r, v.limb[0], v.limb[1], v.limb[2], v.limb[3]);
 }
 
-RESIDUE __attribute__((noinline)) void fe_sqr(Fe *r, const Fe *a)
+PRODUCT void fe_sqr(Fe *r, const Fe *a)
 {
     Fe v;
 
     fe_sqr_local(&v, a);
     fe_store(r, v.limb[0], v.limb[1], v.limb[2], v.limb[3]);
 }
+#endif
 #else
 #define fe_mul fe_mul_c
 RESIDUE void fe_sqr(Fe *r, const Fe *a)

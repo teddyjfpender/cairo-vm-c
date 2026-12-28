@@ -67,6 +67,7 @@ static const char *const legacy_names[] = {
 ENSURE(all_legacy_names,sizeof legacy_names/sizeof *legacy_names+CVM_SYS_COUNT ==
        CVM_SYS_WITH_LEGACY);
 
+CVM_COLD
 void cvm_syscall_names(Felt names[CVM_SYS_WITH_LEGACY])
 {
     int i;

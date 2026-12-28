@@ -260,6 +260,7 @@ static int divrem(CvmWord *q, CvmWord *r, const CvmWord *a, int words,
     return 1;
 }
 
+CVM_COLD
 int cvm_divrem_legacy(CvmWord *q, CvmWord *r, const CvmWord *a, int words,
                       const CvmWord *b, int width)
 {

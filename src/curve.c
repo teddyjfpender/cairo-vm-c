@@ -8,6 +8,7 @@
 #include "curve_constants.h"
 /* The mixed additions consume register results from the preceding digit. */
 #define CVM_ADX_REG_INPUTS
+#define CVM_BORROW
 #include "xyzz.h"
 #include "signature.h"
 #include "stark_scalar.h"
@@ -192,6 +193,7 @@ static int bit(const Felt *a, int i)
     return (int)((a->limb[i / 64] >> (i % 64)) & 1);
 }
 
+CVM_COLD
 int cvm_ec_op(Felt out[2], const Felt in[5])
 {
     Point p, q;

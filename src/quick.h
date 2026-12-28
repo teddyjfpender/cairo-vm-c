@@ -1,7 +1,9 @@
 #ifndef CVM_QUICK_H
 #define CVM_QUICK_H
 #include "specialize.h"
+#ifndef CVM_BORROW
 #include "hint_word.h"
+#endif
 
 static int quick_registers(const Cvm *v)
 {
@@ -66,9 +68,17 @@ static int propose_pair(CvmValue *q, CvmValue *r, const Felt *div, const Felt *r
     return 1;
 }
 
+/* Lent by cpu.c to touch.c, as in specialize.h. */
+#if defined(CVM_LEND) || defined(CVM_BORROW)
+#define quick_divide cvm_quick_divide
+int quick_divide(const Cvm *v, const CvmHint *h, CvmValue *q, CvmValue *r,
+                 const Felt *a, const Felt *b);
+#endif
+
+#ifndef CVM_BORROW
 /* A capped LinearSplit needs the generic handler. Leave both outputs
  * untouched until its quotient is known to fit. */
-static int quick_divide(const Cvm *v, const CvmHint *h, CvmValue *q, CvmValue *r,
+CVM_LENT int quick_divide(const Cvm *v, const CvmHint *h, CvmValue *q, CvmValue *r,
                         const Felt *a, const Felt *b)
 {
     Felt div, rem;
@@ -83,6 +93,7 @@ static int quick_divide(const Cvm *v, const CvmHint *h, CvmValue *q, CvmValue *r
     }
     return propose_pair(q,r,&div,&rem);
 }
+#endif
 
 /* If a hint needs richer addressing, alias checks or a diagnostic, fall
  * back to the generic handler with the entire original state intact. */
