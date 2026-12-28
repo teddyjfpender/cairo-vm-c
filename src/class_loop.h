@@ -250,6 +250,7 @@ static CvmError run_class(Cvm *v, const CvmHints *h, CvmHost *host,
     CvmDivisors divisors;
     size_t pc, ap, fp, i, j, n, end, limit, halt;
     int op;
+    CvmRegs *row;
     size_t omit = 0;
     p = v->program;
     s = v->segments+1;
@@ -347,13 +348,17 @@ static CvmError run_class(Cvm *v, const CvmHints *h, CvmHost *host,
              * A source may be an output of the immediately prior step. */
             limit = s->cap;
             if (budget-n < limit-ap) limit = ap+(budget-n);
+            row = rows && !marks ? rows+n : NULL;
             do {
                 d = &p->plan[pc].insn;
-                if (rows && !marks && ap != v->r.ap) {
-                    i = n+(ap-v->r.ap);
-                    rows[i] = v->r;
-                    rows[i].pc.off = pc;
-                    rows[i].ap = ap;
+                if (rows && !marks) {
+                    /* The first row is there already. To ask whether this
+                     * is the first costs more than to write it again. */
+                    row->pc.seg = 0;
+                    row->pc.off = pc;
+                    row->ap = ap;
+                    row->fp = fp;
+                    ++row;
                 }
                 dst = mem+ap;
                 if (op <= OP_CONSTANT) {

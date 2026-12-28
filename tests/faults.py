@@ -374,6 +374,12 @@ FAULTS["src/class_loop.h"] = {
     "generated code leaves no registers behind":
         ("                if (rows) group_rows(p,rows+(n-omit),rows[n-omit],i);\n#endif\n                n +=",
          "#endif\n                n +="),
+    "appends that run together write one row again and again": ("                    ++row;\n", ""),
+    "a row of an append has the AP of the first one":
+        ("                    row->ap = ap;\n", "                    row->ap = v->r.ap;\n"),
+    "a row of an append has the PC of the first one":
+        ("                    row->pc.off = pc;\n", "                    row->pc.off = v->r.pc.off;\n"),
+    "a row of an append has no FP": ("                    row->fp = fp;\n", "                    row->fp = 0;\n"),
     "a group has a wrong row inside": ("        if (z->insn.ap == 2) ++r.ap;", "        if (z->insn.ap == 2) r.ap += 2;"),
     "a group forgets the length of a constant": ("r.pc.off += 1+(z->insn.source == 1);", "++r.pc.off;"),
     "a group forgets the jump of AP": ("        else if (z->kind == CVM_ADVANCE) r.ap += z->argument;\n", ""),
