@@ -4,7 +4,7 @@ export STWO
 OUT ?= build
 VM := ..
 CFLAGS ?= -O3 -DCVM_USE_INT128
-PKGS := json-c libcrypto libcurl libisal minizip
+PKGS := json-c libcrypto libcurl libisal minizip libzstd
 .PHONY: all check FORCE
 all: $(OUT)/snos-c $(OUT)/snos-fetch $(OUT)/libsnos.a
 
@@ -24,7 +24,10 @@ $(OUT)/%.o: %.c $(wildcard *.h ../blockifier/*.h ../include/*.h) vm
 	$(CC) -pthread -std=c11 -Wall -Wextra -Werror $(CFLAGS) -I../include -I../blockifier -DSNOS_PATRICIA $$(pkg-config --cflags $(PKGS)) -c $< -o "$@"
 
 $(OUT)/libsnos.a: $(OBJS)
-	$(AR) rcs "$@" $(OBJS)
+	# Replacing members in place would retain objects removed from NATIVE.
+	rm -f "$@.tmp"
+	$(AR) rcs "$@.tmp" $(OBJS)
+	mv "$@.tmp" "$@"
 
 $(OUT)/test-os: test_os.c $(OUT)/libsnos.a
 	$(CC) $(CFLAGS) -std=c11 -Wall -Wextra -Werror -I../include $< "$(OUT)/libsnos.a" ../build/libcvm.a -pthread -lisal -lminizip -o "$@"
@@ -91,7 +94,7 @@ io-bench: $(OUT)/snos-c
 native: all execute $(OUT)/snos-prepare
 
 $(OUT)/snos-prepare: prepare.c $(OUT)/libsnos.a decoder
-	$(CC) $(BF_FLAGS) $< "$(OUT)/libsnos.a" $(BF_LIBS) -lcurl -lisal -lminizip -o "$@"
+	$(CC) $(BF_FLAGS) $< "$(OUT)/libsnos.a" $(BF_LIBS) -lcurl -lisal -lminizip -lzstd -o "$@"
 
 .PHONY: check-snapshot check-stream
 check-stream: $(OUT)/test-mainnet $(OUT)/snos-prepare
@@ -99,7 +102,7 @@ check-stream: $(OUT)/test-mainnet $(OUT)/snos-prepare
 	python3 -B test_stream.py "$<" "$(OUT)/snos-prepare" "$(ORACLE)"
 
 $(OUT)/test-index: test_index.c $(OUT)/libsnos.a decoder
-	$(CC) $(BF_FLAGS) $< "$(OUT)/libsnos.a" $(BF_LIBS) -lcurl -lisal -lminizip -o "$@"
+	$(CC) $(BF_FLAGS) $< "$(OUT)/libsnos.a" $(BF_LIBS) -lcurl -lisal -lminizip -lzstd -o "$@"
 
 check-snapshot: $(OUT)/test-mainnet $(OUT)/snos-prepare $(OUT)/test-index
 	@test -n "$(ORACLE)" || { echo 'Supply ORACLE=/path/to/tools/oracle/fixtures'; exit 2; }
@@ -130,14 +133,19 @@ check-account-live: vm
 # A relocatable static SDK. pkg-config resolves our three archives by
 # absolute path so a system-wide VM cannot silently replace this build.
 SDK = $(OUT)/sdk
+SNOS_HEADERS := snos_sdk.h snos.h os.h dispatch.h casm.h load_class.h registry.h loader.h \
+                snapshot.h index.h bundle.h access.h fresh.h account.h empty.h host.h host_json.h patricia.h
+VM_HEADERS := builtin.h curve.h cvm.h decode.h engine.h felt.h hint.def hints.h starknet_0_14_4.h
+BF_HEADERS := parallel.h candidate.h blockifier.h tx.h fee.h bouncer.h state.h
+SDK_TOOLS := snos-fetch snos-c snos-execute snos-decode snos-prepare
+SDK_LIBS = $(OUT)/libsnos.a $(BF)/build/libblockifier.a $(BF)/build/cvm/lib/libcvm.a
 .PHONY: sdk check-sdk
 sdk: native
 	mkdir -p "$(SDK)/include/snos" "$(SDK)/lib/pkgconfig" "$(SDK)/bin"
-	cp snos_sdk.h snos.h os.h dispatch.h casm.h load_class.h registry.h loader.h snapshot.h index.h bundle.h access.h fresh.h account.h empty.h host.h host_json.h patricia.h "$(SDK)/include/snos/"
-	cp $(BF)/build/cvm/include/cairo-vm-c/* "$(SDK)/include/snos/"
-	cp $(addprefix $(BF)/,parallel.h candidate.h blockifier.h tx.h fee.h bouncer.h state.h) "$(SDK)/include/snos/"
-	cp $(OUT)/libsnos.a $(BF)/build/libblockifier.a $(BF)/build/cvm/lib/libcvm.a "$(SDK)/lib/"
-	cp $(addprefix $(OUT)/,snos-fetch snos-c snos-execute snos-decode snos-prepare) "$(SDK)/bin/"
+	cp $(SNOS_HEADERS) $(addprefix $(BF)/build/cvm/include/cairo-vm-c/,$(VM_HEADERS)) \
+	   $(addprefix $(BF)/,$(BF_HEADERS)) "$(SDK)/include/snos/"
+	cp $(SDK_LIBS) "$(SDK)/lib/"
+	cp $(addprefix $(OUT)/,$(SDK_TOOLS)) "$(SDK)/bin/"
 	cp snos-c.pc "$(SDK)/lib/pkgconfig/"
 
 check-sdk: sdk
@@ -195,3 +203,27 @@ check-archive: check-native check-mainnet check-window check-witness check-snaps
 .PHONY: check-paths
 check-paths: export SNOS_CHECK_PATHS = 1
 check-paths: check-witness
+
+# Package only the installed interface, even when reusing a build directory.
+SDK_ARCHIVE = $(OUT)/snos-c-sdk.tar.gz
+SDK_PACKAGE = "$(SDK)" "$(SDK_ARCHIVE)" lib/pkgconfig/snos-c.pc \
+              $(addprefix include/snos/,$(SNOS_HEADERS) $(VM_HEADERS) $(BF_HEADERS)) \
+              $(addprefix lib/,$(notdir $(SDK_LIBS))) $(addprefix bin/,$(SDK_TOOLS))
+.PHONY: dist check-dist
+dist: sdk
+	python3 -B package_sdk.py $(SDK_PACKAGE)
+
+check-dist: dist
+	python3 -B package_sdk.py --check $(SDK_PACKAGE)
+	cd "$(OUT)" && sha256sum -c --strict snos-c-sdk.tar.gz.sha256
+	@set -eu; dest=$$(mktemp -d); trap 'rm -rf "$$dest"' EXIT; \
+	    dest=$$(cd "$$dest" && pwd); \
+	    tar -xzf "$(SDK_ARCHIVE)" -C "$$dest"; cd "$$dest/snos-c-sdk"; \
+	    sha256sum -c --strict --quiet SHA256SUMS; \
+	    export PKG_CONFIG_PATH="$$PWD/lib/pkgconfig:$${PKG_CONFIG_PATH:-}"; \
+	    test "$$(pkg-config --variable=pcfiledir snos-c)" = "$$PWD/lib/pkgconfig"; \
+	    flags=$$(pkg-config --cflags --libs snos-c); \
+	    $(CC) -std=c11 $(CFLAGS) -Wall -Wextra -Werror test_block.c $$flags -o client; ./client; \
+	    $(CXX) -std=c++17 $(CXXFLAGS) $(filter -fsanitize=% -fno-sanitize-recover=% -no-pie,$(CFLAGS)) \
+	        -Wall -Wextra -Werror test_sdk.cpp $$flags -o cpp-client; ./cpp-client; \
+	    bin/snos-prepare --help >/dev/null; echo "Relocated SNOS-C SDK passed"

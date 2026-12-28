@@ -29,6 +29,16 @@ def check(binary, parent):
     reject(row, b'cannot read pinned parent')
     parent.write_bytes(b'{}\n')
     reject(row, b'snapshot digest mismatch')
+    rpc = parent.with_suffix('.json')
+    rpc.write_bytes(batch)
+    for raw in (b'!', b'SNOSBND2' + bytes(40), b'SNOSBND2' + b'\xff'*40,
+                b'SNOSBND2' + (1).to_bytes(4, 'big')*2 + bytes(1024)):
+        parent.write_bytes(raw)
+        args = [binary, '--packed', '20', '0x14', rpc, parent, '0'*64, '4', '--witness']
+        result = subprocess.run(args, capture_output=True)
+        if result.returncode != 1 or result.stdout or b'bundle' not in result.stderr:
+            raise AssertionError('malformed bundle framing')
+
 
 
 if __name__ == '__main__':

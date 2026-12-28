@@ -3,12 +3,14 @@
 #include "snapshot_internal.h"
 #include "publish_internal.h"
 #include <errno.h>
+#include <zstd.h>
 #include <isa-l/igzip_lib.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <sys/stat.h>
 
-#define BUNDLE_TAG "SNOSBND1"
+#define BUNDLE_TAG "SNOSBND2"
+#define LEGACY_TAG "SNOSBND1"
 #define LIMIT (1UL << 30)
 
 typedef struct {
@@ -22,6 +24,7 @@ struct SnosBundle {
     void *ctx;
     SnosIndex *index;
     size_t bytes, count;
+    int legacy;
     Entry entries[];
 };
 
@@ -45,17 +48,16 @@ static int write_all(int fd, const unsigned char *p, size_t n) {
     return 1;
 }
 
-/* Independent raw DEFLATE per row. An equal stored length denotes
+/* Independent Zstandard frame per row. An equal stored length denotes
  * verbatim bytes. Never grow or split a record, even for small inputs. */
 static int store(int fd, const unsigned char *bytes, size_t n,
                  unsigned char *index, size_t index_size, unsigned char digest[32]) {
     size_t classes = number(index+8), count = classes+number(index+12)+2;
     size_t total = index_size + ROW_BYTES*count;
     unsigned char *dir = malloc(total);
-    struct isal_zstream *z = malloc(sizeof *z);
-    unsigned char *scratch = malloc(ISAL_DEF_LVL1_DEFAULT);
+    ZSTD_CCtx *z = ZSTD_createCCtx();
     int ok = 0;
-    if (!dir || !z || !scratch || lseek(fd,(off_t)total,SEEK_SET) < 0) goto done;
+    if (!dir || !z || lseek(fd,(off_t)total,SEEK_SET) < 0) goto done;
     memcpy(dir,index,index_size);
     memcpy(dir,BUNDLE_TAG,8);
     const unsigned char *p = index+INDEX_HEADER;
@@ -65,19 +67,10 @@ static int store(int fd, const unsigned char *bytes, size_t n,
         if (len > n || !len || len > SNOS_INPUT_MAX+1) goto done;
         unsigned char *buf = malloc(len);
         if (!buf) goto done;
-        isal_deflate_stateless_init(z);
-        z->level = 1;
-        z->level_buf = scratch;
-        z->level_buf_size = ISAL_DEF_LVL1_DEFAULT;
-        z->next_in = (unsigned char *)bytes;
-        z->avail_in = (unsigned)len;
-        z->next_out = buf;
-        z->avail_out = (unsigned)len;
-        z->end_of_stream = 1;
-        int compact = isal_deflate_stateless(z) == COMP_OK && !z->avail_in &&
-                      z->total_in == len && z->total_out && z->total_out < len;
+        size_t written = ZSTD_compressCCtx(z,buf,len,bytes,len,1);
+        int compact = !ZSTD_isError(written) && written < len;
         const unsigned char *data = compact ? buf : bytes;
-        size_t size = compact ? z->total_out : len;
+        size_t size = compact ? written : len;
         for (unsigned j = 0; j < 4; ++j) metadata[3-j] = (unsigned char)(size >> (8*j));
         int saved = snos_snapshot_sha(data,size,metadata+4) && write_all(fd,data,size);
         free(buf);
@@ -90,8 +83,7 @@ static int store(int fd, const unsigned char *bytes, size_t n,
     ok = !n && p == index+index_size && snos_snapshot_sha(dir,total,digest) &&
          !lseek(fd,0,SEEK_SET) && write_all(fd,dir,total) && !fsync(fd);
 done:
-    free(z);
-    free(scratch);
+    ZSTD_freeCCtx(z);
     free(dir);
     return ok;
 }
@@ -151,6 +143,15 @@ static int unpack(void *ctx, size_t offset, unsigned char *dst, size_t n) {
     b->bytes += size;
     if (!snos_snapshot_sha(buf,size,digest) || memcmp(digest,e->digest,32)) goto done;
     if (buf == dst) return 1;
+    if (!b->legacy) {
+        /* Require exactly one sized frame, with no suffix or dictionary.
+         * One-shot decoding uses the caller's bounded output as history. */
+        ok = ZSTD_getFrameContentSize(buf,size) == n &&
+             ZSTD_findFrameCompressedSize(buf,size) == size &&
+             !ZSTD_getDictID_fromFrame(buf,size) &&
+             ZSTD_decompress(dst,n,buf,size) == n;
+        goto done;
+    }
     struct inflate_state *z = malloc(sizeof *z);
     if (!z) goto done;
     isal_inflate_init(z);
@@ -173,7 +174,8 @@ const char *snos_bundle_open(const CvmEngine *engine, const SnosInput *input,
     unsigned char head[16], hash[32];
     if (!engine || !input || !out || !directory_sha256 || !read || !workers ||
         workers > BF_MAX_WORKERS || size < INDEX_HEADER || size > LIMIT+(8UL<<20) ||
-        read(ctx,0,head,sizeof head) != 1 || memcmp(head,BUNDLE_TAG,8))
+        read(ctx,0,head,sizeof head) != 1 ||
+        (memcmp(head,BUNDLE_TAG,8) && memcmp(head,LEGACY_TAG,8)))
         return "invalid bundle";
     size_t classes = number(head+8), accounts = number(head+12);
     if (!classes || classes > SNOS_MAX_KEYS || !accounts || accounts > 65536)
@@ -191,6 +193,7 @@ const char *snos_bundle_open(const CvmEngine *engine, const SnosInput *input,
     err = "bundle directory allocation failed";
     b = calloc(1,sizeof *b+count*sizeof *b->entries);
     if (!b) goto done;
+    b->legacy = !memcmp(head,LEGACY_TAG,8);
     b->ctx = ctx;
     b->read = read;
     b->count = count;

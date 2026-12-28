@@ -4,7 +4,7 @@
 
 SNOS-C prepares authenticated Starknet blocks, runs a supplied Cairo OS
 with native callbacks and writes Cairo PIE 1.1. **A block number alone
-cannot yet produce a PIE.** The [typed provider](DISPATCH.md) implements 99 operations,
+cannot yet produce a PIE.** The [typed provider](DISPATCH.md) implements 102 operations,
 including authenticated Patricia traversal and Cairo 1 storage syscalls. The complete pinned OS site map and remaining mainnet
 hints are outstanding. Proof parity below uses recorded inputs.
 
@@ -27,7 +27,7 @@ Use a 64-bit Linux host with GCC or Clang in C11 mode, Git, GNU Make, pkg-config
 Python 3.11 or later for tests. The SDK test also uses a C++17 compiler. From this directory on Ubuntu 24.04 run
 
 ```sh
-sudo apt-get install build-essential pkg-config libjson-c-dev libssl-dev libcurl4-openssl-dev libisal-dev libminizip-dev
+sudo apt-get install build-essential pkg-config libjson-c-dev libssl-dev libcurl4-openssl-dev libisal-dev libminizip-dev libzstd-dev
 make -j3 native
 make -j3 check-native
 ```

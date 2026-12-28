@@ -106,11 +106,11 @@ jobs:
             tools/stwo-cairo-vm-adapter-rs
           persist-credentials: false
       - name: Install C development headers
-        run: sudo apt-get update -qq && sudo apt-get install -y libjson-c-dev libssl-dev libcurl4-openssl-dev libisal-dev libminizip-dev
+        run: sudo apt-get update -qq && sudo apt-get install -y libjson-c-dev libssl-dev libcurl4-openssl-dev libisal-dev libminizip-dev libzstd-dev
       - name: Reconstruct mainnet leaves and check independent member digests
         working-directory: snos
         run: |
-          make -j2 smoke check-sdk
+          make -j2 smoke check-sdk check-dist
           make -j2 smoke OUT=build/sanitized-host CFLAGS="-O1 -g -fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer -fPIC"
           make -j2 check CASES="15627905-15627907 15627902-15627904 15627902-15627907 15630654-15630683"
           SNOS_IO_THREADS=3 SNOS_DEFLATE=1 make -j2 check OUT=build/sanitize CFLAGS="-O1 -g -fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer"
@@ -175,7 +175,7 @@ jobs:
       - name: Prepare locked CPU build
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y libjson-c-dev libssl-dev libcurl4-openssl-dev libisal-dev libminizip-dev
+          sudo apt-get install -y libjson-c-dev libssl-dev libcurl4-openssl-dev libisal-dev libminizip-dev libzstd-dev
           rustup toolchain install nightly-2025-07-14 --profile minimal
           cargo fetch --locked --manifest-path tools/stwo-cairo-vm-adapter-rs/Cargo.toml
           cargo fetch --locked --manifest-path tools/stwo-cairo-official-verifier-rs/Cargo.toml

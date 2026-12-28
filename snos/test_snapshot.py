@@ -207,8 +207,11 @@ def run(driver, binary, folder, work, index_test=None):
     pin = block['block_hash']
     batch.write_bytes(encode(rpc))
 
+    expected_witness = None
+
     def prepare(workers, *, mode=None, block_hash=pin, snapshot=parent, expected=digest,
                 reject=None, times=None):
+        nonlocal expected_witness
         cmd = [binary, str(HEIGHT), block_hash, batch, snapshot, expected, str(workers)]
         if mode:
             cmd.append(mode)
@@ -244,6 +247,9 @@ def run(driver, binary, folder, work, index_test=None):
         require(all(type(n) is int and n > 0 for n in counts) and
                 counts[:4] == (HEIGHT, 4, 98, 26), 'unexpected execution counts')
         if mode == '--witness':
+            if expected_witness is None:
+                expected_witness = result.stdout
+            require(result.stdout == expected_witness, 'witness bytes disagree')
             check_witness(report, block, update['state_diff'])
         return report
 
@@ -287,7 +293,7 @@ def run(driver, binary, folder, work, index_test=None):
         start = perf_counter_ns()
         result = subprocess.run(cmd, capture_output=True, env=dict(os.environ, SNOS_STATS='1'))
         wall = (perf_counter_ns()-start)/1e6
-        require(result.returncode == 0 and json.loads(result.stdout) == reference,
+        require(result.returncode == 0 and result.stdout == expected_witness,
                 'indexed and full witnesses differ')
         stats = json.loads(result.stderr)
         require(stats['index_bytes'] == len(created.stdout) and
@@ -298,6 +304,67 @@ def run(driver, binary, folder, work, index_test=None):
               *(f'{k}={float(stats[k])}' for k in
                 ('cpu_ms', 'parent_bytes', 'index_bytes', 'range_reads', 'indexed_classes',
                  'indexed_accounts', 'peak_kib')), flush=True)
+    # A packed source is authenticated by its directory pin. Check both
+    # the no-plan case and one explicitly projected by the archive owner.
+    bundles = []
+    for label, source, source_pin in [('packed', parent, digest),
+                                      ('packed-plan', reduced, reduced_digest)]:
+        dest = work / (label + '.snp')
+        pack = [binary, '--bundle', dest, str(HEIGHT), pin, batch, source, source_pin, '4']
+        start = perf_counter_ns()
+        built = subprocess.run(pack, capture_output=True)
+        build_ms = (perf_counter_ns()-start)/1e6
+        require(built.returncode == 0 and re.fullmatch(rb'[0-9a-f]{64}\n', built.stdout),
+                'bundle creation failed')
+        saved = dest.read_bytes()
+        directory = built.stdout.strip().decode()
+        nclass, naccount = (int.from_bytes(saved[i:i+4], 'big') for i in (8, 12))
+        end = 48 + 36*2 + nclass*100 + naccount*68
+        start_data = end + 36*(nclass+naccount+2)
+        require(saved[:8] == b'SNOSBND2' and saved[16:48] == bytes.fromhex(source_pin) and
+                sha256(saved[:start_data]).hexdigest() == directory,
+                'directory pin or source digest mismatch')
+        conflict = subprocess.run(pack, capture_output=True)
+        require(conflict.returncode == 1 and not conflict.stdout and dest.read_bytes() == saved,
+                'bundle must never overwrite')
+        print(f'archive={label} stored_bytes={len(saved)} build_ms={build_ms:.3f}', flush=True)
+        packed = [binary, '--packed', str(HEIGHT), pin, batch, dest, directory, '4', '--witness']
+        bundles.append((label, packed, len(saved)))
+        def bad_bundle(data, expected=directory):
+            dest.write_bytes(data)
+            bad = subprocess.run([*packed[:6], expected, *packed[7:]], capture_output=True)
+            require(bad.returncode == 1 and not bad.stdout, 'invalid bundle accepted')
+        bad_bundle(saved, '0'*64)
+        bad_bundle(saved[:-1])
+        damaged = bytearray(saved)
+        damaged[start_data] ^= 1
+        bad_bundle(damaged)
+        damaged = bytearray(saved)
+        damaged[end:end+4] = bytes(4)
+        bad_bundle(damaged, sha256(damaged[:start_data]).hexdigest())
+        # Even with a new valid stored digest, the raw record must match.
+        damaged = bytearray(saved)
+        damaged[start_data] ^= 1
+        length = int.from_bytes(saved[end:end+4], 'big')
+        damaged[end+4:end+36] = sha256(damaged[start_data:start_data+length]).digest()
+        bad_bundle(damaged, sha256(damaged[:start_data]).hexdigest())
+        dest.write_bytes(saved)
+    for trial in range(rounds):
+        for label, packed, stored in bundles:
+            start = perf_counter_ns()
+            result = subprocess.run(packed, capture_output=True, env=dict(os.environ, SNOS_STATS='1'))
+            wall = (perf_counter_ns()-start)/1e6
+            require(result.returncode == 0 and result.stdout == expected_witness,
+                    'packed witness differs from original bytes')
+            stats = json.loads(result.stderr)
+            require(0 < stats['parent_bytes'] <= stored and stats['index_bytes'] == 0 and
+                    stats['range_reads'] == 4 + stats['indexed_classes'] + stats['indexed_accounts'],
+                    'packed read accounting failed')
+            print(f'snapshot={label} trial={trial} wall_ms={wall:.3f}',
+                  *(f'{k}={float(stats[k])}' for k in
+                    ('cpu_ms', 'parent_bytes', 'range_reads', 'indexed_classes',
+                     'indexed_accounts', 'peak_kib')), flush=True)
+        bundles.reverse()
     if index_test:
         checked = subprocess.run([index_test, parent, index, batch, pin], capture_output=True)
         require(checked.returncode == 0, 'indexed reader retry checks failed')
