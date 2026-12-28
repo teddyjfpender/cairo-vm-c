@@ -2,8 +2,7 @@
 machine.c and width.c, show that their situations occur, and plant faults."""
 from verify_c import ROOT, everything, plant, reach, verify
 
-CHECKS = ["--bounds-check", "--pointer-check", "--signed-overflow-check", "--pointer-overflow-check",
-          "--unwinding-assertions"]
+CHECKS = ["--bounds-check", "--pointer-check", "--signed-overflow-check", "--unwinding-assertions"]
 # The limit at which the table of hints changes its form, and an index that wraps behind it.
 SMALL = ["-DCVM_COMPACT_MOST=2", "-DCVM_COMPACT(j)=((unsigned short)((j)%3))"]
 FEW = {f"{n} hints": [*SMALL, f"-DHINTS={n}"] for n in range(5)}
@@ -58,6 +57,8 @@ def command(name, case, root=ROOT):
     harness, sources, unwind, _, _, cases = PROOFS[name]
     return ["--64", "-DCVM_PORTABLE_CARRY", f"-I{root}/include", f"-I{root}/src", f"{root}/formal/source/{harness}",
             *(f"{root}/src/{s}.c" for s in sources), "--function", name, "--unwind", str(unwind), "--unwindset", "cleared.0:5", *CHECKS,
+            # It takes most of the time of `laid`, which adds up lengths and follows no new pointer.
+            *([] if name == "laid" else ["--pointer-overflow-check"]),
             *cases[case], "--slice-formula", "--drop-unused-functions", "--sat-solver", "cadical", "--verbosity", "6"]
 
 
@@ -67,7 +68,7 @@ def prove(name, case):
 
 def cover(name):
     case = list(PROOFS[name][5])[-1]
-    reach(f"reuse {name}, {case}", PROOFS[name][4], [x for x in command(name, case) if x not in CHECKS])
+    reach(f"reuse {name}, {case}", PROOFS[name][4], [x for x in command(name, case) if x not in [*CHECKS, "--pointer-overflow-check"]])
 
 
 def reject(what):

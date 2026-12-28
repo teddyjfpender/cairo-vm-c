@@ -86,6 +86,9 @@ static const Felt code[WORDS] = {
 #endif
 };
 
+/* Is this word an instruction, or the constant of the one before? */
+#define BEGINS(i) (PROGRAM == 4 || (i)%2 == 0 || (PROGRAM == 0 && (i) == 3))
+
 typedef struct {
     Cvm vm;
     Segment segments[2];
@@ -217,21 +220,21 @@ void grouped(void)
 #else
     a.error = cvm_meter_hinted(&a.vm,h,&host,budget,at,a_rows,&a.done,&one,&skipped);
 #endif
-    CHECK(a.done <= budget && a.done <= MOST, "no step behind the budget");
+    CHECK(a.done <= budget && a.done+(a.error != 0) <= MOST, "no step behind the budget");
     CHECK(a.done || a.error || !budget || (at && SAME(stop,start.pc)), "no turn without a step");
     b.error = CVM_OK;
-    for (n = 0; n < MOST+1 && n < a.done+(a.error != 0); ++n) {
+    for (n = 0; n < MOST && n < a.done+(a.error != 0); ++n) {
         CHECK(!at || !SAME(stop,b.vm.r.pc), "no step begins at the stop");
         b_rows[n] = b.vm.r;
         /* Each place on its own, so that the solver knows the instruction. */
-        for (i = 0; i < WORDS; ++i) if (!b.vm.r.pc.seg && b.vm.r.pc.off == i) {
+        for (i = 0; i < WORDS; ++i) if (BEGINS(i) && !b.vm.r.pc.seg && b.vm.r.pc.off == i) {
             b.vm.r.pc.seg = 0;
             b.vm.r.pc.off = i;
             b.error = cvm_step(&b.vm);
             if (!b.error) touches(&plan[i].insn,b_rows+n,b_seen);
             break;
         }
-        CHECK(i < WORDS, "no turn goes on behind the program");
+        CHECK(i < WORDS, "each step begins at an instruction of the program");
         if (b.error) break;
     }
 
