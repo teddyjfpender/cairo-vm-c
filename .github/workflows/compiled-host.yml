@@ -1,0 +1,60 @@
+name: Checked Blockifier integration
+on:
+  push:
+    branches: [perf/compiled-runs-blockifier]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: checked-host-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  native:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      CFLAGS: -O3 -march=native -DCVM_USE_INT128 -DCVM_USE_SIMD -DCVM_USE_MMAP
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Compare serial, speculative and signed execution and plant faults
+        run: |
+          lscpu
+          gcc --version
+          make -s -j4 -C blockifier CVM="$PWD" mutations
+      - name: Check and measure both hash schedules
+        run: |
+          make -s -j4 all build/test-pedersen_rows build/test-poseidon_rows
+          for name in pedersen poseidon; do
+            "build/test-${name}_rows"
+            cc $CFLAGS -std=c89 -pedantic-errors -Wall -Wextra -Werror -Iinclude \
+              "bench/crypto/${name}_many.c" build/libcvm.a -o "build/$name-many"
+            "build/$name-many" > "build/$name.csv"
+          done
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: checked-kernel-timings
+          path: |
+            build/pedersen.csv
+            build/poseidon.csv
+          if-no-files-found: error
+      - name: Check sponge scheduling and VM formula proofs
+        run: |
+          make proof-tools TOOLS=lean
+          make -s -C blockifier CVM="$PWD" proofs-hash
+          make -s -j4 check-formal-lean
+  portable:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Check the scalar integration with wide arithmetic and assembly disabled
+        run: make -s -j4 -C blockifier CVM="$PWD" CFLAGS="-O3" check
+      - name: Exercise sanitizers with runtime dispatch
+        run: |
+          make -s -C blockifier clean
+          make -s -j3 -C blockifier CVM="$PWD" sanitize \
+            SANFLAGS="-O1 -g -DCVM_USE_INT128 -DCVM_DISPATCH_IFMA -fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer"
