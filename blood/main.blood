@@ -48,12 +48,14 @@ priv fn mode(s: str) -> bool fails { Fault } {
 
 priv fn dump(vm: Machine, snapshot: bool) needs { std.sys.Stdio } fails { std.sys.IoError } {
     let buf = std.bytes.Bytes.new()
-    for x in vm.cells {
-        if empty(x) {
+    for i in 0..vm.used() {
+        let cell = vm.read_at(stack(i))
+        if cell is .Empty {
             buf.push_str("_")
-        } else if is_ptr(x) && !snapshot {
-            buf.push_str("${x.a}:${x.b}")
+        } else if !snapshot && cell is .Pointer(p) {
+            buf.push_str("${p.seg}:${p.off}")
         } else {
+            let x = vm.cells[i]
             buf.push_str("0x")
             buf.push_hex(x.d, 16, .Lower)
             buf.push_hex(x.c, 16, .Lower)

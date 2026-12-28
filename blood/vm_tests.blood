@@ -1,0 +1,86 @@
+namespace cairo
+
+test "field input rejects the prime, tag bits and malformed hexadecimal" {
+    assert word("0x800000000000011000000000000000000000000000000000000000000000000")? == negf(felt(1))
+    assert (try word("0x800000000000011000000000000000000000000000000000000000000000001")).is_err()
+    assert (try word("0xffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff")).is_err()
+    assert (try word("0x")).is_err()
+    assert (try word("0x1g")).is_err()
+    assert (try parse_cell("1:18446744073709551616")).is_err()
+    assert (try mode("unknown")).is_err()
+}
+
+test "a failed call leaves no partial frame" {
+    let vm = Machine.new([felt(0x1104800180018000), felt(2)], 1, start(0, 0))?
+    let out = vm.run(1, true)
+    assert out == Outcome { done: 0, fault: .Some(.Limit) }
+    assert vm.registers() == start(0, 0)
+    assert vm.used() == 0
+}
+
+test "write once stack and backwards deduction" {
+    let vm = Machine.new([felt(0x48307ffe7fff8000)], 3, start(2, 2))?
+    vm.seed(0, .Number(felt(4)))?
+    vm.seed(0, .Number(felt(4)))?
+    let result: Result<(), Fault> = try vm.seed(0, .Number(felt(5)))
+    assert result is .Err(.Conflict)
+    vm.seed(2, .Number(felt(11)))?
+    assert vm.read_at(stack(1)) is .Empty
+    vm.step()?
+    let .Number(n) = vm.read_at(stack(1)) else { fail Fault.Assertion }
+    assert n == felt(7)
+    assert vm.registers().ap == 3
+}
+
+@budget(max_heap_allocs: 0)
+priv fn run_reserved(mut vm: Machine, n: u64) -> Outcome {
+    vm.run(n, true)
+}
+
+test "resume in the middle of a span and stop at capacity" {
+    let op = felt(0x48307ffe7fff8000)
+    let vm = Machine.new([op, op, op, op], 5, start(2, 2))?
+    vm.seed(0, .Number(felt(2)))?
+    vm.seed(1, .Number(felt(3)))?
+    assert run_reserved(mut vm, 0).done == 0
+    assert run_reserved(mut vm, 2) == Outcome { done: 2, fault: .None }
+    assert run_reserved(mut vm, 2) == Outcome { done: 1, fault: .Some(.Limit) }
+    assert vm.registers().pc.off == 3
+    assert vm.used() == 5
+    assert read(vm, stack(4)) == felt(13)
+}
+
+// The expected digest was computed by src/decode.c: 1 for an invalid
+// instruction or v4 rejection, 8 for disabled extensions, 0 otherwise.
+// Sweep every flag word with offsets around the special call/ret forms.
+@overflow(wrap)
+priv fn decoder_digest() -> u64 {
+    let h: u64 = 14695981039346656037
+    for dst in 32766..32770 {
+        for op0 in 32767..32770 {
+            for op1 in 32767..32770 {
+                for flags in 0..131072 {
+                    let lo = ((flags & 65535) << 48) | (op1 << 32) | (op0 << 16) | dst
+                    let status = match try decode(Felt { a: lo, b: flags >> 16 }) {
+                        .Ok(_) => 0, .Err(e) => e.code(),
+                    }
+                    h = (h ^ status) * 1099511628211
+                }
+            }
+        }
+    }
+    h
+}
+
+test "strict decoder agrees with C on 4718592 inputs" {
+    assert decoder_digest() == 0xc41cd7d6c6705d3c
+}
+
+test "a constant push batch crosses the word boundary" {
+    let op = felt(0x482480017fff8000)
+    let vm = Machine.new([op, felt(2), op, felt(2)], 3, start(1, 1))?
+    vm.seed(0, .Number(felt(std.u64.MAX - 2)))?
+    assert run_reserved(mut vm, 2) == Outcome { done: 2, fault: .None }
+    assert read(vm, stack(1)) == felt(std.u64.MAX)
+    assert read(vm, stack(2)) == Felt { a: 1, b: 1 }
+}

@@ -34,6 +34,7 @@ pub struct Machine {
 }
 
 pub fn Machine.new(move code: Vec<Felt>, capacity: u64, regs: Regs) -> Machine fails { Fault } {
+    if capacity > std.u64.MAX / 32 { fail .Limit }
     if code.is_empty() { fail .Instruction }
     for word in code {
         if !canonical(word) { fail .Operand }
@@ -105,7 +106,7 @@ priv fn shift(base: Addr, delta: Felt) -> Addr fails { Fault } {
     Addr { seg: base.seg, off: narrow(addf(felt(base.off), delta))? }
 }
 
-priv fn calculate(op: u64, x: Felt, y: Felt) -> Felt fails { Fault } {
+priv fn calculate(op: u8, x: Felt, y: Felt) -> Felt fails { Fault } {
     if op == 0 { return y }
     if !is_ptr(x) && !is_ptr(y) {
         if op == 1 { return addf(x, y) }
