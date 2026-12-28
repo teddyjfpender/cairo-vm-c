@@ -11,6 +11,68 @@ proofs or a PIE, verify a header, or supply fields absent from
 [BfReceipt](../blockifier/blockifier.h), including per-syscall storage
 read values and inner calldata.
 
+## Decode a mainnet block
+
+Use an accepted batch from [snos-fetch](fresh.h). To check an existing
+capture from the 0.14.4 mainnet window in `blockifier/oracle`, run these
+commands from `snos/`.
+
+```sh
+build/snos-fetch mainnet 20061000 block.json
+build/snos-decode 20061000 block.json
+```
+
+Supply a trusted block hash as a final argument to both commands when
+available. The decoder builds a typed `BfBlock`, reconstructs V3 hashes
+on SN_MAIN and checks each against the receipt before execution. It
+supports Invoke, Declare and DeployAccount with all three resource bounds,
+L1 fee and nonce DA and empty paymaster, account-deployment and proof-fact
+data. The transaction profile excludes L1 handlers. The RPC body alone
+cannot establish L1 payment or origin.
+
+For in-process use, parse with `snos_input_parse` and pass the resulting
+`SnosInput` directly to [host_json.h](host_json.h). Allocate separate,
+non-overlapping decode and capture buffers. Each call returns a diagnostic
+on failure. The caller checks all three results before consuming any data.
+
+```c
+SnosDecoded decoded;
+SnosCapture result;
+SnosHostError detail;
+size_t index;
+const char *why = snos_host_decode(input, decode_buffer, decode_bytes, &decoded, &index);
+if (why) return why;
+decoded.request.read = parent->read;
+decoded.request.resolve = parent->resolve;
+decoded.request.context = parent->context;
+decoded.request.workers = 4;
+if (snos_host_run(session, &decoded.request, capture_buffer, capture_bytes,
+                  &result, &detail) != SNOS_HOST_OK)
+    return "Blockifier capture failed";
+why = snos_host_check_receipts(input, &result, &index);
+if (why) return why;
+```
+
+The final comparison checks ordered events and L2-to-L1 messages, L1,
+L2 and data gas, status, fee and hash. The capture needs both the
+typed envelopes and the resulting execution records for subsequent OS
+processing. Keep both arenas alive. Release the JSON document after
+the comparison. The CLI stops at decoding and hash checking.
+
+### What the parent must supply
+
+`snos-fetch` gets the history contract probe and block metadata. A
+general block can read undeclared keys and additional classes, including
+in reverted or nested calls. Every such first touch needs a read from
+the pinned parent. A missing opening is an error, even when a state diff
+does not mention that key. A successful zero means the host established
+absence. Include aliases, account nonces and class leaves needed at
+finalization. The class resolver must retain validated images, matching
+class hashes and compiled hashes, gas profiles and migration metadata.
+The RPC state update only lists changes. It cannot serve as this reader.
+The capture provides read keys and values for checking the openings,
+while separate state-trie work must authenticate the transition.
+
 ## Embed
 
 Follow the [Blockifier setup](../blockifier/README.md#executing-a-fixed-candidate).
@@ -62,20 +124,20 @@ Authenticate the parent, class registry, header and L1 inputs outside this API.
 
 ## Differential check
 
-From the repository root, using the same compiler and flags for both libraries
-and the test, run
+From the repository root, using the same compiler for both libraries and the test, run
 
 ```sh
-make -C blockifier build/play.class build/account.class
+make -C blockifier build/libblockifier.a build/play.class build/account.class
 cc -std=c11 -O2 -Wall -Wextra -Werror \
    -Iblockifier -Iblockifier/build/cvm/include/cairo-vm-c \
-   snos/host.c snos/test_host.c blockifier/read_class.c \
+   snos/host.c snos/host_json.c snos/test_host.c blockifier/read_class.c \
    blockifier/build/libblockifier.a blockifier/build/cvm/lib/libcvm.a \
-   -pthread -lcrypto -o blockifier/build/test-snos
+   -pthread -lcrypto -ljson-c -o blockifier/build/test-snos
 (cd blockifier && ./build/test-snos)
 ```
 
-The test runs twelve synthetic Cairo invocations touching a shared key with
+The test checks all three V3 envelopes, changed hashes, gas, events,
+messages, overflowing bounds and detached lifetimes. It then runs twelve synthetic Cairo invocations touching a shared key with
 two paid reverts. It compares the four-worker capture with the single-worker
 callback stream after destroying the session, classes and engine. It changes a
 hash, fee and status separately, forces a parent fault, and tests an empty block,

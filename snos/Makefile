@@ -18,7 +18,14 @@ $(OUT)/snos-fetch: fresh.c fresh.h patricia.c patricia.h vm
 $(OUT)/snos-c: snos.c headers.c vm
 	$(CC) -pthread -std=c11 -Wall -Wextra -Werror $(CFLAGS) -I$(VM)/include $$(pkg-config --cflags $(PKGS)) $< headers.c $(VM)/build/libcvm.a $$(pkg-config --libs $(PKGS)) -o "$@"
 
-check: all
+$(OUT)/libsnos.a: os.c os.h vm
+	$(CC) $(CFLAGS) -std=c11 -Wall -Wextra -Werror -I../include -c os.c -o "$(OUT)/os.o"
+	$(AR) rcs "$@" "$(OUT)/os.o"
+
+$(OUT)/test-os: test_os.c $(OUT)/libsnos.a
+	$(CC) $(CFLAGS) -std=c11 -Wall -Wextra -Werror -I../include $< "$(OUT)/libsnos.a" ../build/libcvm.a -lisal -lminizip -o "$@"
+
+check: all $(OUT)/test-os
 	python3 check.py "$(OUT)/snos-c" $(CASES)
 
 # Prune a private copy of the installed adapter lock to the VM dependency.

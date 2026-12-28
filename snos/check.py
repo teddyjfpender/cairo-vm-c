@@ -36,6 +36,50 @@ def identity(path):
         return h.hexdigest()
 
 
+def test_producer(binary, source, job, work):
+    """Use recorded hints as a stand-in producer, never as a fresh benchmark."""
+    import shutil
+    with ZipFile(source) as ref, ZipFile(job) as seed:
+        plan, cells, candidate = work / 'plan', work / 'cells', work / 'created.zip'
+        meta = json.loads(ref.read('metadata.json'))
+        code = meta['program']
+        sizes = [0] * 16
+        for seg in [meta['program_segment'], meta['execution_segment'],
+                    *meta['builtin_segments'].values(), *meta['extra_segments']]:
+            sizes[seg['index']] = seg['size']
+        # Leave unused space. The producer must measure actual extents.
+        sizes[1] += 100
+        sizes[2] += 20
+        sizes[15] += 37
+        with zip_memory(ref) as f:
+            output = []
+            while len(output) < 6:
+                cell = f.read(40)
+                require(len(cell) == 40, 'missing output')
+                if (int.from_bytes(cell[:8], 'little') >> 47) & 65535 == 2:
+                    output.append(int.from_bytes(cell[8:], 'little'))
+        with plan.open('w') as f:
+            print(len(code['data']), code['main'], len(sizes), *sizes, *code['data'], *output, file=f)
+        with seed.open('snos.cells') as stream, cells.open('wb') as f:
+            shutil.copyfileobj(stream, f)
+        subprocess.run([binary.parent / 'test-os', plan, cells, candidate], check=True)
+        with ZipFile(candidate) as got:
+            with zip_memory(ref) as a, zip_memory(got) as b:
+                require(digest(a) == digest(b), 'producer memory')
+            for member in MEMBERS[:4]:
+                a, b = json.loads(ref.read(member)), json.loads(got.read(member))
+                if a != b:
+                    print('differing keys', member, [k for k in a if a[k] != b.get(k)])
+                    if member == 'execution_resources.json':
+                        print('expected', a, 'actual', b)
+                    raise RuntimeError('producer mismatch ' + member)
+        print('C producer matched all five members (parsed JSON and binary memory)', flush=True)
+
+
+def zip_memory(z):
+    return z.open('memory.bin')
+
+
 def check(binary, case):
     source = VECTORS / case['file']
     with source.open('rb') as f:
@@ -50,9 +94,6 @@ def check(binary, case):
         require(pie.stat().st_size <= 256 << 20, 'sidecar limit')
         require(identity(pie) == pin, 'member divergence')
         with ZipFile(job) as z, ZipFile(pie) as ref:
-            print('resources', ref.read('execution_resources.json')[:900],
-                  'extra data lengths', {k: len(x) if x else 0 for k, x in
-                  json.loads(ref.read('additional_data.json')).items()}, flush=True)
             size = z.getinfo('snos.cells').file_size
             total = ref.getinfo('memory.bin').file_size
             require(0 < size < total and size % 40 == 0, 'sparse size')
@@ -69,6 +110,7 @@ def check(binary, case):
         reject(job, ('0' if pin[0] != '0' else '1') + pin[1:], b'digest mismatch')
         reject(pie, pin, b'unknown or duplicate member')
         if case['blocks'] == [15627905, 15627907]:
+            test_producer(binary, source, job, work)
             # The source pin never comes from the input being tested.
             duplicate = subprocess.run([binary, 'build', job, pie, pin], capture_output=True)
             require(duplicate.returncode == 1 and b'cannot publish' in duplicate.stderr

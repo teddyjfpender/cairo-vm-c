@@ -1,0 +1,57 @@
+#ifndef SNOS_OS_H
+#define SNOS_OS_H
+
+#include "encode.h"
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+/* all_cairo, eleven builtins, untampered full output without KZG.
+ * The caller pins the compiled program and the six expected output words
+ * (old root, new root, predecessor height, last height, parent and tip hash).
+ * The VM never uses those outputs as hint inputs. */
+typedef struct SnosRun SnosRun;
+typedef struct {
+    const Felt *code;
+    size_t words, main_pc;
+    const size_t *capacity;
+    size_t segments, max_steps;
+    Felt expected[6];
+} SnosPlan;
+
+typedef struct {
+    size_t steps, holes, output_words, reserved_cells;
+    CvmRegs registers;
+} SnosStats;
+
+/* Both callbacks are optional. Seed is called once after frame setup.
+ * Step runs immediately before each instruction. Return a VM error on
+ * any unsupported hint. No callback may retain the borrowed run. */
+typedef CvmError (*SnosHint)(void *context, SnosRun *run, CvmRegs regs);
+typedef struct {
+    void *context;
+    SnosHint seed, step;
+} SnosHints;
+
+/* Trusted C hint providers may assign stack, builtin and auxiliary
+ * cells. No direct program, frame, output, or return-segment writes.
+ * On failure the partial run is destroyed. The result owns its VM, code
+ * and access data. The input arrays only need to live through execution. */
+CvmError snos_assign(SnosRun *run, CvmAddr address, CvmValue value);
+CvmValue snos_read(const SnosRun *run, CvmAddr address);
+CvmError snos_execute(const SnosPlan *plan, const SnosHints *hints,
+                      SnosRun **result, SnosStats *stats);
+void snos_free(SnosRun *run);
+
+/* Direct streaming handoff. Member name and bytes are borrowed. Each member
+ * is contiguous and ends with one zero-length callback. Discard the entire
+ * stream on any error. The ZIP helper never overwrites a destination. */
+typedef CvmError (*SnosSink)(void *, const char *member,
+                             const unsigned char *data, size_t size);
+CvmError snos_members(const SnosRun *run, SnosSink sink, void *context);
+CvmError snos_save(const SnosRun *run, const char *destination);
+
+#ifdef __cplusplus
+}
+#endif
+#endif

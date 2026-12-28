@@ -1,0 +1,389 @@
+#define _POSIX_C_SOURCE 200809L
+#include "os.h"
+#include "../src/internal.h"
+#include <minizip/zip.h>
+#include <isa-l/igzip_lib.h>
+#include <isa-l/crc.h>
+#include <stdlib.h>
+#include <string.h>
+#include <stdio.h>
+#include <stdarg.h>
+#include <unistd.h>
+#include <sys/stat.h>
+
+enum { BUILTINS = 11, FIRST_EXTRA = 15, WINDOW = 1024, LIMIT = 32000000 };
+static const CvmBuiltin kinds[BUILTINS] = {
+    CVM_OUTPUT, CVM_PEDERSEN, CVM_RANGE128, CVM_ECDSA, CVM_BITWISE, CVM_EC_OP,
+    CVM_KECCAK, CVM_POSEIDON, CVM_RANGE96, CVM_ADD_MOD, CVM_MUL_MOD
+};
+static const char *const names[BUILTINS] = {
+    "output", "pedersen", "range_check", "ecdsa", "bitwise", "ec_op",
+    "keccak", "poseidon", "range_check96", "add_mod", "mul_mod"
+};
+static const size_t widths[BUILTINS] = {1,3,1,2,5,7,16,6,1,7,7};
+typedef struct { size_t base, touched, size; } Extent;
+struct SnosRun {
+    CvmProgram *program;
+    Cvm *vm;
+    CvmPedersenTable *table;
+    SnosStats stats;
+    CvmRunner layout;
+    size_t entry, page;
+    unsigned char *seen;
+    int writable;
+    Extent seg[];
+};
+
+void snos_free(SnosRun *r) {
+    if (!r) return;
+    cvm_free(r->vm);
+    cvm_pedersen_table_free(r->table);
+    cvm_program_free(r->program);
+    free(r->seen);
+    free(r);
+}
+
+CvmValue snos_read(const SnosRun *r, CvmAddr a) {
+    if (!r) return (CvmValue){0};
+    return cvm_read(r->vm, a);
+}
+
+CvmError snos_assign(SnosRun *r, CvmAddr a, CvmValue x) {
+    if (!r || !r->writable || (size_t)a.seg >= r->vm->count || !a.seg ||
+        (a.seg == 1 && a.off < 13) || a.seg == 2 || a.seg == 13 || a.seg == 14)
+        return CVM_ADDRESS;
+    if (x.kind == CVM_PTR && ((size_t)x.as.p.seg >= r->vm->count ||
+        x.as.p.off > r->vm->segments[x.as.p.seg].cap)) return CVM_ADDRESS;
+    return cvm_write_ref(r->vm, a, &x);
+}
+
+static CvmError access_cell(SnosRun *r, CvmAddr a) {
+    if (!a.seg || (a.seg >= 3 && a.seg <= 12)) return CVM_OK;
+    if ((size_t)a.seg >= r->vm->count || a.off >= r->vm->segments[a.seg].cap)
+        return CVM_ADDRESS;
+    Extent *s = r->seg + a.seg;
+    size_t index = s->base + a.off;
+    unsigned char *b = r->seen + index/8, mask = 1u << (index%8);
+    if (!(*b & mask)) {
+        *b |= mask;
+        ++s->touched;
+    }
+    return CVM_OK;
+}
+
+/* Count distinct accesses in a bounded trace window, while operands are
+ * still in VM memory. Write-once values do not change across the window. */
+static CvmError observe(SnosRun *r, CvmRegs before) {
+    CvmValue code = cvm_read(r->vm, before.pc);
+    CvmInsn d;
+    CvmAddr a[3];
+    if (code.kind != CVM_FELT || !cvm_decode(&d, code.as.f.limb[0], code.as.f.limb[1]))
+        return CVM_INSTRUCTION;
+    TRY(cvm_operands_at(r->vm, &before, &d, a));
+    TRY(access_cell(r, before.pc));
+    for (int i = 0; i < 3; ++i) TRY(access_cell(r, a[i]));
+    return CVM_OK;
+}
+
+static CvmError execute(SnosRun *r, const SnosPlan *p, const SnosHints *h) {
+    CvmConfig cfg = {"all_cairo", kinds, BUILTINS, 0, 1, 0, p->main_pc, 0};
+    TRY(cvm_prepare_runner(&r->layout, &cfg));
+    if (r->layout.zero != 15 || r->layout.target.seg != 14) return CVM_BUILTIN;
+    for (size_t i = 0; i < p->segments; ++i) {
+        r->seg[i].base = r->stats.reserved_cells;
+        if (p->capacity[i] > LIMIT-r->stats.reserved_cells) return CVM_LIMIT;
+        r->stats.reserved_cells += p->capacity[i];
+    }
+    /* The OS coalesces auxiliary segments into segment 15, including
+     * the modular zero area. The provider supplies the merged addresses. */
+    r->layout.zero = 0;
+    r->layout.segments = FIRST_EXTRA;
+    r->entry = p->main_pc;
+    r->program = cvm_program(p->code, p->words);
+    if (!r->program) return CVM_OPERAND;
+    r->vm = cvm_new(r->program, p->capacity, p->segments,
+                    CVM_BLAKE | CVM_BLAKE_FINAL | CVM_QM31);
+    r->seen = calloc((r->stats.reserved_cells+7)/8, 1);
+    if (!r->seen || !r->vm) return CVM_LIMIT;
+    TRY(cvm_initialize(r->vm, &r->layout));
+    if (p->capacity[3] >= 3072) {
+        r->table = cvm_pedersen_table_new();
+        if (r->table) cvm_use_table(r->vm, r->table);
+    }
+    r->writable = 1;
+    if (h && h->seed) TRY(h->seed(h->context, r, cvm_regs(r->vm)));
+    CvmRegs rows[WINDOW];
+    while (!SAME(r->vm->r.pc, r->layout.target)) {
+        size_t left = p->max_steps-r->stats.steps, done = 0;
+        if (!left) return CVM_LIMIT;
+        if (left > WINDOW) left = WINDOW;
+        if (h && h->step) {
+            TRY(h->step(h->context, r, cvm_regs(r->vm)));
+            left = 1;
+        }
+        CvmError e = cvm_run(r->vm, left, &r->layout.target, rows, &done, 1);
+        r->stats.steps += done;
+        if (e) return e;
+        if (!done) return CVM_INSTRUCTION;
+        for (size_t i = 0; i < done; ++i) TRY(observe(r, rows[i]));
+    }
+    r->writable = 0;
+    size_t ret;
+    TRY(cvm_finish(r->vm, &r->layout, &ret));
+    if (ret < 13 || r->vm->r.ap != cvm_size(r->vm, 1)) return CVM_ASSERT;
+    for (size_t i = 0; i < p->segments; ++i) {
+        Extent *s = r->seg+i;
+        s->size = cvm_size(r->vm, i);
+        if (i >= 2 && i <= 12) {
+            CvmValue x = cvm_read(r->vm, (CvmAddr){1,ret+i-2});
+            s->size = x.as.p.off;
+            if (s->size > p->capacity[i] || s->size % widths[i-2]) return CVM_BUILTIN;
+        }
+        if (s->touched > s->size) return CVM_ADDRESS;
+        if (s->touched) r->stats.holes += s->size-s->touched;
+    }
+    r->stats.output_words = r->seg[2].size;
+    if (r->stats.output_words < 10) return CVM_ASSERT;
+    for (size_t i = 0; i < r->stats.output_words; ++i) {
+        CvmValue x = cvm_read(r->vm, (CvmAddr){2,i});
+        if (x.kind != CVM_FELT) return CVM_MISSING;
+        if (i < 6 && memcmp(&x.as.f, &p->expected[i], sizeof(Felt))) return CVM_IDENTITY;
+        if ((i == 8 || i == 9) && (!FITS_WORD(x.as.f) || x.as.f.limb[0] != i-8))
+            return CVM_ASSERT;
+    }
+    r->page = 10;
+    for (int i = 0; i < 2; ++i) {
+        if (r->page >= r->stats.output_words) return CVM_ASSERT;
+        CvmValue len = snos_read(r,(CvmAddr){2,r->page});
+        if (!FITS_WORD(len.as.f) || len.as.f.limb[0] >= r->stats.output_words-r->page)
+            return CVM_ASSERT;
+        r->page += 1+len.as.f.limb[0];
+    }
+    if (r->page >= r->stats.output_words) return CVM_ASSERT;
+    free(r->seen);
+    r->seen = NULL;
+    return CVM_OK;
+}
+
+CvmError snos_execute(const SnosPlan *p, const SnosHints *h, SnosRun **result, SnosStats *stats) {
+    if (stats) memset(stats, 0, sizeof *stats);
+    if (!result) return CVM_OPERAND;
+    *result = NULL;
+    if (!p || !p->code || !p->capacity || !p->words || p->words > 1048576 ||
+        p->main_pc >= p->words || p->segments != 16 ||
+        !p->max_steps || p->max_steps > 100000000 || p->capacity[0] != p->words ||
+        p->capacity[5] || p->capacity[13] || p->capacity[14] || !p->capacity[15])
+        return CVM_OPERAND;
+    if (!FITS_WORD(p->expected[2]) || !FITS_WORD(p->expected[3]) ||
+        p->expected[3].limb[0] <= p->expected[2].limb[0] ||
+        p->expected[3].limb[0] > 0xffffffffUL) return CVM_OPERAND;
+    SnosRun *r = calloc(1, sizeof *r + sizeof(Extent)*p->segments);
+    if (!r) return CVM_LIMIT;
+    CvmError e = execute(r,p,h);
+    if (r->vm) r->stats.registers = cvm_regs(r->vm);
+    if (stats) *stats = r->stats;
+    if (e) snos_free(r);
+    else *result = r;
+    return e;
+}
+
+/* Serialize in bounded chunks. A consumer can hand the uncompressed
+ * members directly to an adapter, or use the file sink below. */
+typedef struct {
+    SnosSink sink;
+    void *ctx;
+    const char *name;
+    size_t used;
+    unsigned char buf[16384];
+} Output;
+
+static CvmError flush(Output *o) {
+    if (o->used) TRY(o->sink(o->ctx,o->name,o->buf,o->used));
+    o->used = 0;
+    return CVM_OK;
+}
+
+static CvmError finish(Output *o) {
+    TRY(flush(o));
+    return o->sink(o->ctx,o->name,NULL,0);
+}
+
+static CvmError add(Output *o, const char *fmt, ...) {
+    if (sizeof o->buf-o->used < 512) TRY(flush(o));
+    va_list ap;
+    va_start(ap, fmt);
+    int n = vsnprintf((char *)o->buf+o->used,sizeof o->buf-o->used,fmt,ap);
+    va_end(ap);
+    if (n < 0 || (size_t)n >= sizeof o->buf-o->used) return CVM_LIMIT;
+    o->used += (size_t)n;
+    return CVM_OK;
+}
+
+/* Convert the canonical 252-bit program words without narrowing via JSON. */
+static void decimal(char out[80], Felt f) {
+    char digits[80];
+    size_t n = 0;
+    do {
+        unsigned long rem = 0;
+        for (int i = 3; i >= 0; --i) {
+            __uint128_t v = ((__uint128_t)rem<<64) | f.limb[i];
+            f.limb[i] = (unsigned long)(v/10);
+            rem = (unsigned long)(v%10);
+        }
+        digits[n++] = (char)('0'+rem);
+    } while (f.limb[0] || !FITS_WORD(f));
+    while (n) *out++ = digits[--n];
+    *out = 0;
+}
+
+static CvmError segment(Output *o, const SnosRun *r, size_t i) {
+    return add(o,"{\"index\":%zu,\"size\":%zu}",i,r->seg[i].size);
+}
+
+static const unsigned order[] = {0,2,1,3,6,4,5,7,8,9,10};
+
+static CvmError metadata(Output *o, const SnosRun *r) {
+    o->name = "metadata.json";
+    TRY(add(o,"{\"program\":{\"data\":["));
+    for (size_t i = 0; i < r->program->count; ++i) {
+        char word[80];
+        decimal(word,r->program->image[i].as.f);
+        TRY(add(o,"%s%s",i ? "," : "",word));
+    }
+    TRY(add(o,"],\"builtins\":["));
+    for (unsigned i = 0; i < BUILTINS; ++i)
+        TRY(add(o,"%s\"%s\"",i ? "," : "",names[i]));
+    TRY(add(o,"],\"main\":%zu,\"prime\":3618502788666131213697322783095070105623107215331596699973092056135872020481},"
+              "\"program_segment\":",r->entry));
+    TRY(segment(o,r,0));
+    TRY(add(o,",\"execution_segment\":"));
+    TRY(segment(o,r,1));
+    TRY(add(o,",\"ret_fp_segment\":"));
+    TRY(segment(o,r,13));
+    TRY(add(o,",\"ret_pc_segment\":"));
+    TRY(segment(o,r,14));
+    TRY(add(o,",\"builtin_segments\":{"));
+    for (unsigned i = 0; i < BUILTINS; ++i) {
+        unsigned k = order[i];
+        TRY(add(o,"%s\"%s\":",i ? "," : "",names[k]));
+        TRY(segment(o,r,k+2));
+    }
+    TRY(add(o,"},\"extra_segments\":["));
+    for (size_t i = FIRST_EXTRA; i < r->vm->count; ++i) {
+        if (i != FIRST_EXTRA) TRY(add(o,","));
+        TRY(segment(o,r,i));
+    }
+    TRY(add(o,"]}"));
+    return finish(o);
+}
+
+static CvmError memory(void *arg, const unsigned char *bytes, size_t size) {
+    Output *o = arg;
+    return o->sink(o->ctx,o->name,bytes,size);
+}
+
+CvmError snos_members(const SnosRun *r, SnosSink sink, void *ctx) {
+    if (!r || !sink || r->writable || !r->stats.output_words) return CVM_OPERAND;
+    Output o = {sink,ctx,"version.json",0,{0}};
+    TRY(add(&o,"{\"cairo_pie\":\"1.1\"}"));
+    TRY(finish(&o));
+    TRY(metadata(&o,r));
+    o.name = "additional_data.json";
+    TRY(add(&o,"{"));
+    for (unsigned i = 0; i < BUILTINS; ++i) {
+        unsigned k = order[i];
+        TRY(add(&o,"%s\"%s_builtin\":",i ? "," : "",names[k]));
+        if (k == 0) {
+            TRY(add(&o,"{\"pages\":{\"1\":[%zu,%zu]},\"attributes\":{\"gps_fact_topology\":[2,1,0,2]}}",
+                    r->page,r->stats.output_words-r->page));
+        } else if (k == 1) {
+            TRY(add(&o,"["));
+            for (size_t j = 2; j < r->seg[3].size; j += 3)
+                TRY(add(&o,"%s[3,%zu]", j == 2 ? "" : ",",j));
+            TRY(add(&o,"]"));
+        } else TRY(add(&o,k == 3 ? "[]" : "null"));
+    }
+    TRY(add(&o,"}"));
+    TRY(finish(&o));
+    o.name = "execution_resources.json";
+    TRY(add(&o,"{\"n_steps\":%zu,\"n_memory_holes\":%zu,\"builtin_instance_counter\":{",
+            r->stats.steps,r->stats.holes));
+    for (unsigned i = 0; i < BUILTINS; ++i) {
+        unsigned k = order[i];
+        TRY(add(&o,"%s\"%s_builtin\":%zu",i ? "," : "",names[k],r->seg[k+2].size/widths[k]));
+    }
+    TRY(add(&o,"}}"));
+    TRY(finish(&o));
+    o.name = "memory.bin";
+    TRY(cvm_encode_pie(r->vm,memory,&o));
+    return finish(&o);
+}
+
+typedef struct {
+    zipFile file;
+    struct isal_zstream z;
+    unsigned char buffer[256<<10];
+    unsigned crc, size;
+    int opened;
+} Archive;
+
+static CvmError compress_bytes(void *ctx, const char *name, const unsigned char *data, size_t n) {
+    Archive *a = ctx;
+    if (!a->opened) {
+        if (zipOpenNewFileInZip2(a->file,name,NULL,NULL,0,NULL,0,NULL,Z_DEFLATED,1,1) != ZIP_OK)
+            return CVM_LIMIT;
+        a->opened = 1;
+        a->crc = a->size = 0;
+        isal_deflate_init(&a->z);
+    }
+    if (n > (1UL<<30)-a->size) return CVM_LIMIT;
+    if (n) a->crc = crc32_gzip_refl(a->crc,data,n);
+    a->size += (unsigned)n;
+    struct isal_zstream *z = &a->z;
+    /* ISA-L does not mutate its input. */
+    z->next_in = n ? (unsigned char *)data : a->buffer;
+    z->avail_in = (unsigned)n;
+    z->end_of_stream = !n;
+    do {
+        unsigned left = z->avail_in;
+        z->next_out = a->buffer;
+        z->avail_out = sizeof a->buffer;
+        if (isal_deflate(z) != COMP_OK) return CVM_LIMIT;
+        unsigned used = sizeof a->buffer-z->avail_out;
+        if (used && zipWriteInFileInZip(a->file,a->buffer,used) != ZIP_OK) return CVM_LIMIT;
+        if (!used && left == z->avail_in && (n || z->internal_state.state != ZSTATE_END))
+            return CVM_LIMIT;
+    } while (z->avail_in || (!n && z->internal_state.state != ZSTATE_END));
+    if (!n) {
+        if (z->total_in != a->size ||
+            zipCloseFileInZipRaw(a->file,a->size,a->crc) != ZIP_OK) return CVM_LIMIT;
+        a->opened = 0;
+    }
+    return CVM_OK;
+}
+
+CvmError snos_save(const SnosRun *r, const char *dest) {
+    if (!r || !dest || !*dest || strlen(dest) > 4096) return CVM_OPERAND;
+    char tmp[4128], proc[64];
+    snprintf(tmp,sizeof tmp,"%s.tmp.XXXXXX",dest);
+    int fd = mkstemp(tmp);
+    if (fd < 0) return CVM_LIMIT;
+    CvmError e = CVM_LIMIT;
+    Archive *a = calloc(1,sizeof *a);
+    if (a) {
+        snprintf(proc,sizeof proc,"/proc/self/fd/%d",fd);
+        a->file = zipOpen64(proc,APPEND_STATUS_CREATE);
+        if (a->file) {
+            e = snos_members(r,compress_bytes,a);
+            if (zipClose(a->file,NULL) != ZIP_OK) e = CVM_LIMIT;
+        }
+        free(a);
+    }
+    struct stat st;
+    if (!e && (fstat(fd,&st) || st.st_size <= 0 || st.st_size > (256L<<20) || fsync(fd)))
+        e = CVM_LIMIT;
+    if (close(fd)) e = CVM_LIMIT;
+    if (!e && link(tmp,dest)) e = CVM_LIMIT;
+    unlink(tmp);
+    return e;
+}
