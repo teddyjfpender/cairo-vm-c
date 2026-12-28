@@ -180,8 +180,8 @@ static size_t append_run(Cvm *v, unsigned tag, size_t remain, size_t halt,
     fp = v->r.fp;
     if (ap < s->used || ap >= s->cap || !cvm_frame_ready(s,fp)) return 0;
     if (tag >= OP_MOVE-OP_RUN) {
-        size_t distance;
-        n = tag-(OP_MOVE-OP_RUN)+3;
+        size_t distance, chunk;
+        n = tag == OP_PERIOD-OP_RUN ? p->plan[pc].argument : tag-(OP_MOVE-OP_RUN)+3;
         if (n > remain) n = remain;
         if (n > s->cap-ap) n = s->cap-ap;
         if (n > halt-pc) n = halt-pc;
@@ -196,12 +196,22 @@ static size_t append_run(Cvm *v, unsigned tag, size_t remain, size_t halt,
             if (!mem[k+i].kind) break;
         if (!i) return 0;
         memcpy(mem+ap,mem+k,i*sizeof *mem);
-        if (i == distance)
-            for (; i < n; ++i) mem[ap+i] = mem[k+i];
+        /* Double a complete period, with a possibly short tail.
+         * chunk <= i keeps the source and destination disjoint. */
+        if (i == distance) {
+            while (i < n) {
+                chunk = n-i < i ? n-i : i;
+                memcpy(mem+ap+i,mem+ap,chunk*sizeof *mem);
+                i += chunk;
+            }
+        }
         if (marks) {
             marks[fp-1] = 1;
-            memset(marks+k,1,i);
-            memset(marks+ap,1,i);
+            if (i >= distance) memset(marks+k,1,distance+i);
+            else {
+                memset(marks+k,1,i);
+                memset(marks+ap,1,i);
+            }
         }
         s->used = v->r.ap = ap+i;
         v->r.pc.off = pc+i;

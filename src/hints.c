@@ -323,6 +323,16 @@ static void prepare_runs(CvmHints *h, const CvmProgram *p)
     const CvmInsn *d;
     int op, back, depth, shift, interval;
     for (pc = 0; pc < p->count;) {
+        /* The base plan already proved the length of identical AP
+         * copies. In one word per step, equal endpoint indices exclude
+         * every intervening hint. Consume the full period at once. */
+        if (h->ops[pc] == OP_AP && p->plan[pc].argument > CVM_RUN_MAX &&
+            p->plan[pc].insn.op1 < 0 &&
+            h->compact[pc] == h->compact[pc+p->plan[pc].argument]) {
+            h->ops[pc] = OP_PERIOD;
+            pc += p->plan[pc].argument;
+            continue;
+        }
         depth = 1;
         interval = h->ops[pc] == OP_AP || h->ops[pc] == OP_FP;
         next = pc;

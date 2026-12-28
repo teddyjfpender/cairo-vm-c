@@ -1029,9 +1029,58 @@ static void prepared_moves(void)
     }
 }
 
+/* Exceed a byte tag's run length and double a three-cell seed.
+ * Check every cut, a missing source and a hint inside the span. */
+static void prepared_period(void)
+{
+    enum { LENGTH = 37 };
+    static const size_t caps[SEGMENTS] = {LENGTH,STACK,8,16*MOST,1,1};
+    static Side side[2];
+    static Input t;
+    Felt code[LENGTH];
+    CvmProgram *p;
+    CvmHints *h;
+    CvmHint hint;
+    unsigned i;
+
+    memset(code,0,sizeof code);
+    for (i = 0; i < LENGTH; ++i) code[i].limb[0] = 0x48127ffd7fff8000UL;
+    t.stack[0] = pointer(STATE,2);
+    t.stack[1] = number();
+    t.stack[2] = number();
+    t.used = t.start.fp = t.start.ap = 3;
+    p = cvm_program(code,LENGTH);
+    assert(p);
+    h = cvm_hints(p,NULL,0);
+    assert(h && h->ops[0] == OP_PERIOD);
+    for (i = 0; i < 2; ++i) {
+        side[i].vm = cvm_new(p,caps,SEGMENTS,0);
+        assert(side[i].vm);
+    }
+    every_way(side,&t,h,LENGTH);
+    assert(!side->status && side->done == LENGTH);
+    t.stack[1].kind = CVM_EMPTY;
+    every_way(side,&t,h,LENGTH);
+    assert(side->status == CVM_MISSING && side->done == 1);
+    t.stack[1] = number();
+    cvm_hints_free(h);
+    memset(&hint,0,sizeof hint);
+    hint.kind = CVM_SYSCALL;
+    hint.pc = 17;
+    hint.args[0].kind = CVM_ADD_IMM;
+    hint.args[0].a.fp = 1;
+    h = cvm_hints(p,&hint,1);
+    assert(h && h->ops[0] != OP_PERIOD && h->ops[17] >= OP_HINT);
+    every_way(side,&t,h,LENGTH);
+    for (i = 0; i < 2; ++i) cvm_free(side[i].vm);
+    cvm_hints_free(h);
+    cvm_program_free(p);
+}
+
 int main(void)
 {
     unsigned k;
+    prepared_period();
     prepared_moves();
     prepared_appends();
     indirect_meter();

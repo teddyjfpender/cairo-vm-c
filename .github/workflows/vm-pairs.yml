@@ -6,7 +6,7 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: vm-intervals-${{ github.ref }}
+  group: vm-chunks-${{ github.ref }}
   cancel-in-progress: true
 env:
   CFLAGS: -O3 -march=native -DCVM_USE_INT128 -DCVM_USE_SIMD
@@ -44,7 +44,7 @@ jobs:
 
       - name: Validate VM code in the benchmark build
         run: |
-          make -j4 check-c
+          make -j4 check-c check-heap check-stack
           FIELD_FLAGS="$CFLAGS" python3 -B tests/poseidon.py
           FIELD_FLAGS="$CFLAGS" python3 -B tests/field.py
           python3 -B bench/crypto/ec_oracle.py --seed 1 build/libcvm.so
@@ -91,6 +91,29 @@ jobs:
           make clean
           make proof-tools TOOLS=lean
           make -j4 check-spec
+  legacy:
+    if: contains(github.event.head_commit.message, '[diagnose]')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Recheck both revisions with GCC PIE and fatal sanitizer errors
+        run: |
+          lscpu
+          gcc --version
+          git worktree add --detach ../control "$VM_REV"
+          rc=0
+          for side in ../control .; do
+            make -s -C "$side" -j4 CFLAGS="$CFLAGS -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer -fno-sanitize-recover=all" build/test-legacy
+            objdump -d "$side/build/test-legacy" | sed -n '/<random_point>:/,+95p'
+            for i in 1 2 3 4; do
+              (cd "$side" && ./build/test-legacy) || rc=1
+            done
+          done
+          exit "$rc"
   coverage:
     if: contains(github.event.head_commit.message, '[mix]')
     runs-on: ubuntu-24.04

@@ -370,9 +370,15 @@ theorem prepared_bounds {fp used ap cap depth back i n pc here halt : Nat}
 /-- The disjoint seed can be copied in bulk. After that, every source
     is precisely a destination that has already committed. -/
 theorem move_interval {src ap n i : Nat} (earlier : src < ap) (inside : i < n) :
-    src + min n (ap - src) ≤ ap ∧
+    ap + i < ap + n ∧ src + min n (ap - src) ≤ ap ∧
     (i < ap - src → src + i < ap) ∧
     (ap - src ≤ i → i - (ap - src) < i ∧ src + i = ap + (i - (ap - src))) := by
+  omega
+
+/-- The next memcpy consumes at most the written prefix. Its end stays
+    within the budgeted destination and each iteration makes progress. -/
+theorem move_chunk {i n : Nat} (seed : 0 < i) (more : i < n) :
+    0 < min (n-i) i ∧ min (n-i) i ≤ i ∧ i + min (n-i) i ≤ n := by
   omega
 
 def prepared (p : Program) : Nat → Locals → Option Locals
@@ -1032,6 +1038,7 @@ end Spec.Groups
 #print axioms Spec.Groups.group_exact
 #print axioms Spec.Groups.prepared_bounds
 #print axioms Spec.Groups.move_interval
+#print axioms Spec.Groups.move_chunk
 #print axioms Spec.Groups.prepared_exact
 #print axioms Spec.Groups.load_exact
 #print axioms Spec.Groups.copy_append

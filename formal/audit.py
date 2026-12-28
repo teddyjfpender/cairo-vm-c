@@ -48,7 +48,7 @@ SPEC = {
     'spec/Step': ('Spec.Step', 'refused'),
     'spec/Shortcuts': ('Spec.Shortcuts', 'assert_step append_exact indirect_exact append_sound indirect_sound engine_eq'),
     'spec/Groups': ('Spec.Groups', 'write_reads memory_keeps equation_exact solve_exact group_exact '
-                                   'prepared_bounds move_interval prepared_exact load_exact '
+                                   'prepared_bounds move_interval move_chunk prepared_exact load_exact '
                                    'copy_append word_sum sum_append jump_exact branch_exact advance_exact ret_exact call_exact '
                                    'compare_branch_exact compare_branch_run'),
     'spec/Class': ('Spec.Class', 'append_rows indirect_rows group_rows load_rows copy_rows copy_slots sum_rows '

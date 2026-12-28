@@ -62,7 +62,7 @@ struct CvmProgram {
 enum {
     OP_LEAF = CVM_EQUATION+1, OP_PROLOGUE,
     OP_AP, OP_FP, OP_CONSTANT, OP_BUMP, OP_TEST, OP_SOLVE, OP_ARITH, OP_REPEAT,
-    OP_RUN, OP_MOVE = 211, OP_HINT = 254, OP_FUSED           /* a hint runs first, FUSED is one comparison and its jump */
+    OP_RUN, OP_MOVE = 211, OP_PERIOD = 253, OP_HINT, OP_FUSED           /* a hint runs first, FUSED is one comparison and its jump */
 };
 
 enum { CVM_RUN_MAX = 2 + (OP_MOVE-OP_RUN)/8 };
