@@ -51,15 +51,33 @@ typedef struct {
 #define USES 3
 typedef struct { Word tag; unsigned uses; } Seen;
 
+/* A 3-bit row uses A, 2A, 4A and the NEXT power, 8A. Keep the
+ * highest three bits in the existing binary walk. The derived table
+ * fits in temporary storage used when building a new owner's powers. */
+#define TRIPLES ((STEPS-1)/3)
+#define TRIPLE_BATCH 4
+#define BASE_FORM (FORM ^ 0x0300UL)
+typedef struct {
+    Affine row[TRIPLES][7];
+    unsigned char check[8][6];
+} Triples;
+
 struct CvmBases {
     Word form;
     Owner *owner;
     Affine *power;                      /* count rows of STEPS */
     size_t count, hand, hits, built;
+    const Affine *active, *candidate;
+    int consecutive, ready;
     unsigned char next[SETS];           /* 0: seen[n] is not yet written */
     Seen seen[SETS][WAYS];
-    Jacobian walk[STEPS];
-    Fe prefix[STEPS];
+    union {
+        struct {
+            Jacobian walk[STEPS];
+            Fe prefix[STEPS];
+        } setup;
+        Triples triples;
+    } scratch;
 };
 
 static const Felt gx = {{
@@ -268,7 +286,8 @@ CvmBases *cvm_bases_new(size_t count)
     b = malloc(sizeof *b);
     if (!b) return NULL;
     memset(b, 0, offsetof(struct CvmBases, seen));
-    b->form = FORM;
+    b->form = BASE_FORM;
+    b->active = b->candidate = NULL;
     b->count = count;
     b->owner = calloc(count, sizeof *b->owner);
     b->power = malloc(count * (STEPS*sizeof(Affine)));
@@ -347,7 +366,11 @@ static const Affine *recall(CvmBases *b, const Felt q[2], const Affine *base)
     }
     o = b->owner+i;
     row = b->power + i*STEPS;
-    if (!powers(row, base, b->walk, b->prefix)) return NULL;
+    /* The scratch area changes role. Forget both associations before
+     * writing it, even if powers fails or reuses the very same row. */
+    b->active = b->candidate = NULL;
+    if (!powers(row, base, b->scratch.setup.walk, b->scratch.setup.prefix))
+        return NULL;
     o->base[0] = q[0];
     o->base[1] = q[1];
     o->used = o->recent = 1;
@@ -375,12 +398,11 @@ static int equal_x(const Fe *x, const Fe *y)
 /* Each walk returns 0 as soon as two points share an affine x. The
  * builtin compares them at every bit up to the highest set one, whether
  * or not that bit adds. */
-static int affine_walk(Jacobian *p, const Affine *q, const Felt *m, int steps)
+static int affine_walk(Jacobian *p, const Affine *q, const Felt *m, int i, int steps)
 {
     Fe h;
-    int i;
 
-    for (i = 0; i < steps; ++i) {
+    for (; i < steps; ++i) {
         if (!digit(m, i, 1)) {
             fe_mul(&h, &q[i].x, &p->zz);
             if (equal_x(&h, &p->x)) return 0;
@@ -476,6 +498,117 @@ static int sparse(const Felt *m, int steps)
 #endif
     }
     return 9*ones < steps;
+}
+
+/* Complete up to four triples per long call. For A = 2^(3j) Q,
+ * 3A = 2A + A, 5A = 4A + A, 6A = 4A + 2A, 7A = 8A - A.
+ * Hence all sixteen slopes share one inversion. Use the still
+ * unpublished slots for denominators and numerators. */
+static int extend_triples(Triples *t, const Affine *q, int first, int end)
+{
+    static const int left[] = {1, 2, 2, 3};
+    static const int right[] = {0, 0, 1, 0};
+    static const int index[] = {2, 4, 5, 6};
+    Fe prefix[4*TRIPLE_BATCH], all, inv, slope, tmp;
+    const Affine *a, *b;
+    Affine *r, *out;
+    int j, k, n;
+
+    all = fe_one;
+    n = 0;
+    for (j = first; j < end; ++j) {
+        r = t->row[j];
+        r[0] = q[3*j];
+        r[1] = q[3*j+1];
+        r[3] = q[3*j+2];
+        for (k = 0; k < 4; ++k) {
+            a = q+3*j+left[k];
+            b = q+3*j+right[k];
+            out = r+index[k];
+            fe_sub(&out->x, &a->x, &b->x, 2);  /* <4 */
+            if (k == 3) fe_add(&out->y, &a->y, &b->y);
+            else fe_sub(&out->y, &a->y, &b->y, 2);
+            prefix[n++] = all;
+            fe_mul(&all, &all, &out->x);       /* <1.2 by induction */
+        }
+    }
+    if (!invert(&all, &all)) return 0;
+    for (j = end-1; j >= first; --j) {
+        for (k = 3; k >= 0; --k) {
+            a = q+3*j+left[k];
+            b = q+3*j+right[k];
+            out = t->row[j]+index[k];
+            --n;
+            fe_mul(&inv, &all, prefix+n);      /* <1.1 */
+            fe_mul(&all, &all, &out->x);       /* <1.2 */
+            fe_mul(&slope, &out->y, &inv);     /* <1.14 */
+            fe_sqr(&tmp, &slope);
+            fe_sub(&tmp, &tmp, &a->x, 2);
+            fe_sub(&out->x, &tmp, &b->x, 2);   /* <5.1 */
+            fe_tidy(&out->x);
+            fe_sub(&tmp, &a->x, &out->x, 2);
+            fe_mul(&tmp, &tmp, &slope);
+            fe_sub(&out->y, &tmp, &a->y, 2);   /* <3.2 */
+            fe_tidy(&out->y);
+        }
+    }
+    return 1;
+}
+
+static int cached_walk(Jacobian *p, CvmBases *b, const Affine *q,
+                       const Felt *m, int steps)
+{
+    Triples *t;
+    const Affine *row;
+    const unsigned char *check;
+    Fe h;
+    Word word;
+    int i, j, d, end, shift;
+
+    if (steps < 192 || sparse(m, steps))
+        return affine_walk(p, q, m, 0, steps);
+    /* recall already matched both coordinates. An owner row remains
+     * immutable until recall invalidates active and candidate together.
+     * Require four consecutive long walks before paying for promotion. */
+    t = &b->scratch.triples;
+    if (q != b->active) {
+        if (q != b->candidate) {
+            b->candidate = q;
+            b->consecutive = 1;
+        } else ++b->consecutive;
+        if (b->consecutive < 4) return affine_walk(p, q, m, 0, steps);
+        b->active = q;
+        b->ready = 0;
+        for (i = 0; i < 8; ++i) comparisons(t->check[i], i, 7);
+    }
+    b->candidate = NULL;
+    if (b->ready < TRIPLES) {
+        end = b->ready + TRIPLE_BATCH;
+        if (end > TRIPLES) end = TRIPLES;
+        if (!extend_triples(t, q, b->ready, end))
+            return affine_walk(p, q, m, 0, steps);
+        b->ready = end;
+    }
+    /* Only full triples use the table. The original walk handles the
+     * last partial digit and all rows still waiting to be built. */
+    for (j = 0, i = 0; j < b->ready && i+3 <= steps; ++j, i += 3) {
+        shift = i%64;
+        word = m->limb[i/64] >> shift;
+        if (shift > 61) word |= m->limb[i/64+1] << (64-shift);
+        d = (int)(word & 7);
+        row = t->row[j];
+        check = t->check[d];
+        while (*check) {
+            fe_mul(&h, &row[*check++ - 1].x, &p->zz);
+            if (equal_x(&h, &p->x)) return 0;
+        }
+        if (d) {
+            gap(&h, p, row+d-1);
+            if (fe_zero(&h)) return 0;
+            join(p, row+d-1, &h);
+        }
+    }
+    return affine_walk(p, q, m, i, steps);
 }
 
 static int sparse_walk(Jacobian *p, const Affine *base, const Felt *m, int steps)
@@ -673,7 +806,7 @@ static int fast_op(Felt out[2], const Felt in[5], const CvmCurveTable *t, CvmBas
         if (!window_walk(&p, t, in+4, steps, &iz)) return 0;
     } else {
         if (row)
-            ok = affine_walk(&p, row, in+4, steps);
+            ok = cached_walk(&p, b, row, in+4, steps);
         else if (steps > 8 && sparse(in+4, steps))
             ok = sparse_walk(&p, &q, in+4, steps);
         else
@@ -693,7 +826,7 @@ int cvm_ec_op_fast(Felt out[2], const Felt in[5],
                    const CvmCurveTable *table, CvmBases *bases)
 {
     if (table && table->form != CURVE_FORM) table = NULL;
-    if (bases && bases->form != FORM) bases = NULL;
+    if (bases && bases->form != BASE_FORM) bases = NULL;
     if ((table || bases) && fast_op(out, in, table, bases)) return 1;
     return cvm_ec_op(out, in);
 }

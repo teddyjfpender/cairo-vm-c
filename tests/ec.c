@@ -7,6 +7,7 @@
 #include "curve.h"
 #include "extra.h"
 #include "../src/residue.h"
+#include "../src/curve_constants.h"
 
 #define CHECK(c) do { if (!(c)) { \
     printf("ec: line %d failed: %s\n", __LINE__, #c); exit(1); } } while (0)
@@ -298,6 +299,66 @@ static void common_denominator(const CvmCurveTable *t)
     }
 }
 
+/* Reuse one VM and one owner slot. Force scratch reuse after
+ * partial and full promotion, including a new base with the same x.
+ * A VM reset keeps its bindings and drops its computed coordinates. */
+static void rotating(const CvmCurveTable *t)
+{
+    size_t caps[3] = {1,0,7}, hits, built;
+    CvmAddr a = {2,0}, stop;
+    CvmValue x;
+    CvmProgram *program;
+    Cvm *v;
+    CvmBases *b;
+    Felt in[5], expected[2], bad[5];
+    int group, i, j, count;
+
+    program = cvm_program(&one, 1);
+    b = cvm_bases_new(1);
+    CHECK(program && b);
+    v = cvm_new(program, caps, 3, 0);
+    CHECK(v && !cvm_bind(v, 2, CVM_EC_OP));
+    cvm_use_curve(v, t, b);
+    in[0] = bases[0][0];
+    in[1] = bases[0][1];
+    for (group = 0; group < 6; ++group) {
+        in[2] = bases[1+group/2][0];
+        in[3] = bases[1+group/2][1];
+        if (group&1) felt_neg(in+3, in+3);
+        count = group%3 ? 40 : 9;
+        for (i = 0; i < count; ++i) {
+            in[4] = beta;
+            in[4].limb[0] ^= 0x9e3779b97f4a7c15UL*(unsigned long)i;
+            in[4].limb[1] ^= (unsigned long)i << 60;
+            if (i >= 32) in[4].limb[3] >>= i-31;
+            CHECK(cvm_ec_op(expected, in));
+            cvm_reset(v);
+            x.kind = CVM_FELT;
+            for (j = 0; j < 5; ++j) {
+                a.off = (CvmWord)j;
+                x.as.f = in[j];
+                CHECK(!cvm_write(v, a, x));
+            }
+            for (j = 0; j < 2; ++j) {
+                a.off = 5+(CvmWord)j;
+                CHECK(!cvm_deduce(v, a, &x));
+                CHECK(x.kind == CVM_FELT && equal(&x.as.f, expected+j, 1));
+                CHECK(!cvm_write(v, a, x));
+            }
+            CHECK(!cvm_validate(v, 2, &stop) && stop.off == 7);
+        }
+        cvm_bases_stats(b, &hits, &built);
+        CHECK(built == (size_t)(group+1) && hits > 0);
+        memcpy(bad, in, sizeof bad);
+        bad[4] = beta;
+        for (i = 62; i <= 127; i += 16)
+            if (collide(bad, i, group&1)) CHECK(!compare(bad, t, b));
+    }
+    cvm_free(v);
+    cvm_bases_free(b);
+    cvm_program_free(program);
+}
+
 static void walks(const CvmCurveTable *t)
 {
     static const Word low[] = {0,1,2,3,15,16,17,0xffffUL,~0UL};
@@ -489,6 +550,7 @@ int main(void)
     CHECK(t);
     separated_windows(t);
     common_denominator(t);
+    rotating(t);
     walks(t);
     roots(t);
     cvm_curve_table_free(t);
