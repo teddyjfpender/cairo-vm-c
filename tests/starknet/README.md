@@ -29,7 +29,7 @@ every version it reads each builtin price once. The texts have to come out of [e
 class, hash, multiply curve points, fail. So one contract makes any tree of calls with all 25 syscalls. [play.rs](reference/src/play.rs) runs such lists
 on `blockifier` and writes **all that it knows about each call** into `play.txt`: result, gas, steps, holes, builtins, syscall counts, events, messages,
 storage values and keys, classes and block hashes that it read; then the state diff, the gas and steps that a failed transaction pays for, and its text.
-58 lists are chosen, for each syscall and each way to fail, by gas and by steps. 60 are random.
+58 lists are chosen, for each syscall and each way to fail, by gas and by steps, and 24 of them again with as little gas or steps as possible, and with one less. 60 are random.
 
 `python3 -B tests/play.py`, also a part of `make check`, wants the same from [play.c](../play.c) on every loop. play.c fills in the fields of `CallInfo` and
 `StateMaps` from the receipt as [docs/node.md](../../docs/node.md) says, so it tests that page too. The host answers curve questions with the points that
@@ -44,6 +44,16 @@ too few steps, then about 100 drawn mixtures, and about the five entry points of
 [security contract](../legacy/fixtures/security.json) that do such a thing. `python3 -B tests/writes.py`, a part of `make check`, wants the same
 status, result, gas, steps, holes and reason on every loop, from one worker for all. A few cases have no verdict here. The list is in
 [tests/writes.py](../writes.py), and [docs/host.md](../../docs/host.md#how-far-the-limits-reach) has the reasons.
+
+## Syscalls at their limits
+
+[packets.py](packets.py) adds an entry point for each kind of request to these two classes. It takes the cells of the request from
+its calldata, so a call can put any value into each: keys at 2^251, a receiver at 2^160, halves at 2^128, words at 2^64, the block ten behind
+this one and its neighbours, a flag of 2, 51 keys, spans that are empty, reversed, one cell too long or half a number, and gas that is one less than the
+price. `deep` calls itself 49, 50 and 51 times, `many` emits 2,999, 3,000 and 3,001 events. Nothing there says what is right: `writes.txt` has what
+Starknet answers. `play.txt` has 12 of its lists with the least gas and the fewest steps that do, and with one less.
+
+Compiled code cannot hand over a felt that is no word to SHA-2, or more gas than it has. `blockifier` relies on that and cannot be asked.
 
 ## Large and random calls
 

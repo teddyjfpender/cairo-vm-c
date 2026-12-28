@@ -3,20 +3,26 @@
     writes.py DIR [COUNT SEED]
 
 It writes hand.casm.json and hand.json, a Cairo 1 and a Cairo 0 class, and writes.cases,
-the calls of them and of the public ../legacy/fixtures/security.json. COUNT more calls
-are drawn. The reference answers all of them, and ../writes.py compares."""
+the calls of them and of the public ../legacy/fixtures/security.json. packets.py adds
+syscalls with arguments at their limits. COUNT more calls are drawn. The reference answers all of them, and ../writes.py compares."""
 import json
+from math import isqrt
 from pathlib import Path
 from random import Random
 import sys
+
+from packets import add_new, add_old
 
 PRIME = 2**251 + 17 * 2**192 + 1
 # Contracts: the Cairo 1 class metered by gas and by steps, then the two of Cairo 0.
 GAS, STEPS, HAND, SECURITY = 0x100, 0x200, 0x300, 0x400
 MANY = 1_000_000
 RET = 0x208B7FFF7FFF7FFE
+HINTS = json.loads((Path(__file__).parents[1]/"legacy/hints.json").read_text())
+CONSTANTS = json.loads((Path(__file__).parents[1]/"legacy/constants.json").read_text())
 SPLIT_INT = ("memory[ids.output] = res = (int(ids.value) % PRIME) % ids.base\n"
              "assert res < ids.bound, f'split_int(): Limb {res} is out of range.'")
+SPLIT, SQRT = (next(text for text, (kind, *_) in HINTS.items() if kind == name) for name in ("SPLIT", "SQRT"))
 
 
 def text(s):
@@ -159,6 +165,17 @@ class Old(Entry):
         self.hints[len(self.code)] = SPLIT_INT
         self.number(0)
 
+    def limit(self, hint, outputs):
+        """A hint with arguments of the call, and what it has to write next to ap."""
+        self.load(-3, 0)
+        self.load(-3, 1)
+        self.load(-3, 2)
+        self.add(self.system, self.sent)
+        self.hints[len(self.code)] = hint
+        for i in range(outputs):
+            self.load(-3, 1+i)
+        self.number(0)
+
     def finish(self, start=None, size=0, moved=0):
         n = self.number(size)
         self.add(self.system, self.sent+moved)
@@ -203,16 +220,16 @@ class Contract:
                     "bytecode_segment_lengths": len(code), "hints": [[pc, [name or last]] for pc, name in hints.items()],
                     "entry_points_by_type": table}
         flow = {"ap_tracking": {"group": 0, "offset": 0}, "reference_ids": {
-            f"hand.{name}": i for i, name in enumerate(["syscall_ptr", "output", "bound", "base", "value"])}}
+            f"hand.{name}": i for i, name in enumerate(["syscall_ptr", "output", "bound", "base", "value", "root", "high", "low"])}}
         return {"entry_points_by_type": table, "program": {
             "attributes": [], "builtins": [], "compiler_version": "0.14.0.1", "data": [hex(x) for x in code],
             "hints": {str(pc): [{"accessible_scopes": ["hand"], "flow_tracking_data": flow, "code":
-                      name if name == SPLIT_INT else
+                      name if "\n" in name else
                       f"syscall_handler.{name}(segments=segments, syscall_ptr=ids.syscall_ptr)"}]
                       for pc, name in hints.items()},
-            "identifiers": {}, "main_scope": "hand", "prime": hex(PRIME), "reference_manager": {"references": [
-                {"ap_tracking_data": flow["ap_tracking"], "pc": 0, "value": f"[cast(ap + (-{i}), felt{stars})]"}
-                for i, stars in [(1, "**"), (1, "**"), (2, "*"), (3, "*"), (4, "*")]]}}}
+            "identifiers": {name: {"type": "const", "value": int(n)} for name, n in CONSTANTS["SPLIT"].items()}, "main_scope": "hand", "prime": hex(PRIME), "reference_manager": {"references": [
+                {"ap_tracking_data": flow["ap_tracking"], "pc": 0, "value": f"[cast(ap + ({i}), felt{stars})]"}
+                for i, stars in [(-1, "**"), (-1, "**"), (-2, "*"), (-3, "*"), (-4, "*"), (0, "*"), (0, "*"), (1, "*")]]}}}
 
 
 def back(e):
@@ -395,6 +412,12 @@ def cairo0(c):
         e.split_int(at)
         e.same(e.load(at, 0), 2)
         e.finish()
+    # Limits of three hints. The first hint writes to the syscalls.
+    for name, hint, outputs in [("split_int", SPLIT_INT, 0), ("sqrt", SQRT, 1), ("split_250", SPLIT, 2)]:
+        e = c.entry(f"{name}_limit")
+        e.limit(hint, outputs)
+        e.sent += not outputs
+        e.finish()
     e = c.entry("syscall_unread")
     e.store(e.system, 0, e.number(7))
     e.finish()
@@ -457,6 +480,17 @@ def cases(count, seed):
             continue
         for steps in [MANY, 4, 8, 12, 15, 20, 23, 25, 26, 40, 51, 52]:
             case(name, SECURITY, int(e["selector"], 16), arguments.get(name, []), steps)
+    for value in (2**250-1, 2**250, 2**250+1):
+        at = "equal" if value == 2**250 else "near"
+        case(f"sqrt_{at}", HAND, text("sqrt_limit"), [value, isqrt(value), 0])
+        case(f"split_250_{at}", HAND, text("split_250_limit"), [value, value >> 128, value % 2**128])
+    for bound in (1, 2, 3):
+        case(f"split_int_{'equal' if bound == 12 % 5 else 'near'}", HAND, text("split_int_limit"), [12, 5, bound])
+    for c, contracts, add in [(new, [GAS, STEPS], add_new), (old, [HAND], add_old)]:
+        calls = add(c, text)
+        for contract in contracts:
+            for name, args in calls:
+                case(name, contract, text(name), args)
     for i in range(count):
         for c, contracts in [(new, [GAS, STEPS]), (old, [HAND])]:
             drawn(c, i, dice)
