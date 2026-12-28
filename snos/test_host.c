@@ -148,6 +148,28 @@ static void test_decode(void *arena)
                 .messages = &msg, .nmessages = 1}};
             SnosCapture view = {.transactions = &item, .count = 1};
             CHECK(!snos_host_check_receipts(&s, &view, NULL));
+            json_object_object_add(receipt_json, "type", json_object_new_string("DEPLOY_ACCOUNT"));
+            CHECK(snos_host_check_receipts(&s, &view, NULL));
+            json_object_object_add(receipt_json, "type", json_object_new_string("INVOKE"));
+            json_object_object_add(receipt_json, "revert_reason", json_object_new_string("panic"));
+            CHECK(snos_host_check_receipts(&s, &view, NULL));
+            json_object_object_add(receipt_json, "execution_status", json_object_new_string("REVERTED"));
+            item.receipt.status = BF_REVERTED;
+            CHECK(snos_host_check_receipts(&s, &view, NULL));
+            BfFailure failure = {.text = "panic", .length = 5};
+            item.failure = &failure;
+            CHECK(!snos_host_check_receipts(&s, &view, NULL));
+            failure.text = "other";
+            CHECK(snos_host_check_receipts(&s, &view, NULL));
+            failure.text = "panic";
+            json_object_object_add(receipt_json, "revert_reason", json_object_new_string_len("panic\0", 6));
+            CHECK(snos_host_check_receipts(&s, &view, NULL));
+            json_object_object_del(receipt_json, "revert_reason");
+            CHECK(snos_host_check_receipts(&s, &view, NULL));
+            item.failure = NULL;
+            item.receipt.status = BF_INCLUDED;
+            json_object_object_add(receipt_json, "execution_status", json_object_new_string("SUCCEEDED"));
+            CHECK(!snos_host_check_receipts(&s, &view, NULL));
             event.ndata = 0;
             CHECK(snos_host_check_receipts(&s, &view, NULL));
             event.ndata = 1;
@@ -183,7 +205,7 @@ static void test_diff(void)
         "\"declared_classes\":[{\"class_hash\":\"0xf\",\"compiled_class_hash\":\"0x7\"}],"
         "\"migrated_compiled_classes\":[{\"class_hash\":\"0x10\",\"compiled_class_hash\":\"0x8\"}],"
         "\"deprecated_declared_classes\":[]}";
-    SnosInput s = {.state_diff = json_tokener_parse(json)};
+    SnosInput s = {.state_diff = json_tokener_parse(json), .count = 1};
     SnosWrite rows[] = {
         {.space = BF_STORAGE, .address = number(11), .after = number(3)},
         {.space = BF_NONCE, .address = number(11), .after = number(4)},
@@ -194,7 +216,45 @@ static void test_diff(void)
         {.space = BF_COMPILED_HASH, .address = number(16), .before = number(1), .after = number(8)},
         {.space = BF_DECLARED, .address = number(15), .after = number(1)}
     };
-    SnosCapture view = {.writes = rows, .nwrites = sizeof rows / sizeof *rows};
+    BfCall calls[] = {
+        {.kind = CVM_EXTERNAL, .parent = BF_ROOT, .phase = BF_EXECUTE},
+        {.kind = CVM_CONSTRUCTOR, .parent = 0, .phase = BF_EXECUTE,
+         .contract = number(13), .class_hash = number(5)},
+        {.kind = CVM_CONSTRUCTOR, .parent = 0, .phase = BF_EXECUTE,
+         .contract = number(13), .class_hash = number(5)}
+    };
+    SnosExecution tx = {.receipt = {.status = BF_INCLUDED, .calls = calls, .ncalls = 2}};
+    SnosRead reads[] = {
+        {.space = BF_CLASS_HASH, .address = number(13)},
+        {.space = BF_CLASS_HASH, .address = number(13)}
+    };
+    SnosCapture view = {.writes = rows, .nwrites = sizeof rows / sizeof *rows,
+                        .transactions = &tx, .count = 1, .os_reads = reads, .nos = 1};
+    CHECK(!snos_host_check_diff(&s, &view));
+    calls[1].class_hash = number(9); /* deploy + replace in one block */
+    CHECK(!snos_host_check_diff(&s, &view));
+    calls[1].contract = number(14);
+    CHECK(snos_host_check_diff(&s, &view));
+    calls[1].contract = number(13);
+    tx.receipt.ncalls = 3;
+    CHECK(snos_host_check_diff(&s, &view));
+    tx.receipt.ncalls = 1;
+    CHECK(snos_host_check_diff(&s, &view));
+    tx.receipt.ncalls = 2;
+    tx.receipt.status = BF_REVERTED;
+    CHECK(snos_host_check_diff(&s, &view));
+    tx.receipt.status = BF_INCLUDED;
+    calls[0].failed = 1;
+    CHECK(snos_host_check_diff(&s, &view));
+    calls[0].failed = 0;
+    view.nos = 0;
+    CHECK(snos_host_check_diff(&s, &view));
+    view.nos = 2;
+    CHECK(snos_host_check_diff(&s, &view));
+    view.nos = 1;
+    reads[0].value = number(8);
+    CHECK(snos_host_check_diff(&s, &view));
+    reads[0].value = number(0);
     CHECK(!snos_host_check_diff(&s, &view));
     for (size_t i = 0; i < view.nwrites; ++i) {
         rows[i].after.limb[2] ^= 1;
@@ -214,6 +274,64 @@ static void test_diff(void)
     json_object_put(s.state_diff);
 }
 
+/* Invoke the real Play CASM. Deploy another Play from zero with a
+ * constructor writing slot 3, then repeat with a paid panic after Deploy.
+ * The failed transaction still reads the target but commits neither write. */
+static void test_invoke_deploy(World *w, void *arena)
+{
+    Args args;
+    BfInput input;
+    prepare(w, &input, &args, 1, SINGLE);
+    const unsigned long script[] = {7, PLAY, 5, 1, 3, 2, 3, 8, 0, 55};
+    for (size_t i = 0; i < sizeof script / sizeof *script; ++i) args[5+i] = number(script[i]);
+    Felt at, zero = number(0), slot = number(3), value = number(8);
+    CHECK(bf_contract_address(&at, &zero, args+7, args+6, args+9, 4));
+    for (int panic = 0; panic <= 1; ++panic) {
+        size_t n = panic ? 15 : 13;
+        input.tx.calldata_len = n;
+        args[3] = number(n - 4);
+        args[4] = number(n - 5);
+        Trace trace = {0};
+        BfSummary summary;
+        CHECK(run(w, &input, 1, 1, &trace, NULL, &summary) == BF_INCLUDED);
+        CHECK(expected[0].status == (panic ? BF_REVERTED : BF_INCLUDED));
+        SnosHostRequest r = {
+            .version = "0.14.4", .block = &w->block, .old_hash = &w->old_hash,
+            .config = &w->config, .read = parent, .resolve = resolve, .context = w,
+            .inputs = &input, .expected = expected, .count = 1, .workers = 2
+        };
+        SnosCapture out;
+        CHECK(snos_host_run(w->session, &r, arena, CAP, &out, NULL) == SNOS_HOST_OK);
+        int hashes = 0, slots = 0, reads = 0, constructors = 0;
+        for (size_t i = 0; i < out.nos; ++i) {
+            const SnosRead *v = out.os_reads + i;
+            if (!same(&v->address, &at)) continue;
+            CHECK(same(&v->value, &zero));
+            if (v->space == BF_CLASS_HASH) ++reads;
+        }
+        for (size_t i = 0; i < out.nwrites; ++i) {
+            const SnosWrite *v = out.writes + i;
+            if (!same(&v->address, &at)) continue;
+            CHECK(same(&v->before, &zero));
+            if (v->space == BF_CLASS_HASH && same(&v->after, args+6)) ++hashes;
+            else if (v->space == BF_STORAGE && same(&v->key, &slot) &&
+                     same(&v->after, &value)) ++slots;
+            else CHECK(0);
+        }
+        const BfReceipt *receipt = &out.transactions[0].receipt;
+        for (size_t i = 0; i < receipt->ncalls; ++i) {
+            const BfCall *c = receipt->calls + i;
+            if (c->kind != CVM_CONSTRUCTOR) continue;
+            CHECK(c->parent < i && same(&c->contract, &at) && same(&c->class_hash, args+6));
+            ++constructors;
+        }
+        CHECK(reads == 1 && slots == !panic && hashes == !panic);
+        CHECK(panic || constructors == 1);
+        free(trace.bytes);
+    }
+    puts("Checked nested INVOKE deployment, constructor storage and rollback");
+}
+
 int main(void)
 {
     World w;
@@ -231,8 +349,9 @@ int main(void)
     setup(&w);
     w.session = bf_session_create(w.engine);
     CHECK(arena && w.session);
-    w.trace = &reference;
     w.host.receipt = record;
+    test_invoke_deploy(&w, arena);
+    w.trace = &reference;
     prepare(&w, inputs, args, N, SHARED);
     CHECK(bf_session_run_capture(w.session, &w.host, &w.block, &w.old_hash,
           &w.config, inputs, N, 1, NULL, revert, capture, &summary) == BF_INCLUDED);

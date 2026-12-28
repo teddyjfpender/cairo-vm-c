@@ -210,10 +210,23 @@ const char *snos_host_decode(const SnosInput *s, void *arena, size_t capacity,
 
 static int same_words(Json *j, const Felt *values, size_t count)
 {
-    if (!array(j, count)) return 0;
+    if (!array(j, count) || (count && !values)) return 0;
     for (size_t i = 0; i < count; ++i)
         if (!matches(json_object_array_get_idx(j, i), values + i)) return 0;
     return 1;
+}
+
+/* An omitted diagnostic cannot verify an RPC paid revert. Compare by
+ * length as well as bytes, including any embedded NUL. */
+static int same_reason(Json *receipt, const SnosExecution *tx)
+{
+    Json *reason = NULL;
+    int present = json_object_object_get_ex(receipt, "revert_reason", &reason);
+    const BfFailure *f = tx->failure;
+    if (tx->receipt.status == BF_INCLUDED) return !present && !f;
+    return present && f && f->text && json_object_is_type(reason, json_type_string) &&
+        (size_t)json_object_get_string_len(reason) == f->length &&
+        !memcmp(json_object_get_string(reason), f->text, f->length);
 }
 
 const char *snos_host_check_receipts(const SnosInput *s, const SnosCapture *out,
@@ -225,20 +238,26 @@ const char *snos_host_check_receipts(const SnosInput *s, const SnosCapture *out,
         return "wrong receipt count";
     for (size_t i = 0; i < s->count; ++i) {
         if (index) *index = i;
-        Json *receipt = get(json_object_array_get_idx(s->transactions, i), "receipt");
+        Json *pair = json_object_array_get_idx(s->transactions, i);
+        Json *receipt = get(pair, "receipt"), *tx = get(pair, "transaction");
         Json *events = get(receipt, "events"), *messages = get(receipt, "messages_sent");
         Json *resources = get(receipt, "execution_resources");
         const BfReceipt *r = &out->transactions[i].receipt;
         SnosExpected e;
         unsigned long l1, l2, data;
         if (!expected(receipt, &e) || e.status != r->status ||
+            !((label(tx, "type", "INVOKE") && label(receipt, "type", "INVOKE")) ||
+              (label(tx, "type", "DECLARE") && label(receipt, "type", "DECLARE")) ||
+              (label(tx, "type", "DEPLOY_ACCOUNT") && label(receipt, "type", "DEPLOY_ACCOUNT"))) ||
             memcmp(&e.hash, &r->hash, sizeof(Felt)) ||
             memcmp(&e.fee, &r->bill.fee, sizeof(Felt))) return "receipt identity mismatch";
+        if (!same_reason(receipt, out->transactions + i)) return "receipt revert reason mismatch";
         if (!integer(get(resources, "l1_gas"), &l1) || l1 != r->bill.gas.l1 ||
             !integer(get(resources, "l2_gas"), &l2) || l2 != r->bill.gas.l2 ||
             !integer(get(resources, "l1_data_gas"), &data) || data != r->bill.gas.data)
             return "receipt gas mismatch";
-        if (!array(events, r->nevents) || !array(messages, r->nmessages))
+        if (!array(events, r->nevents) || !array(messages, r->nmessages) ||
+            (r->nevents && !r->events) || (r->nmessages && !r->messages))
             return "receipt event or message count mismatch";
         for (size_t n = 0; n < r->nevents; ++n) {
             const BfEvent *v = r->events + n;
@@ -263,7 +282,7 @@ const char *snos_host_check_receipts(const SnosInput *s, const SnosCapture *out,
  * aliases. Exact key comparisons do not depend on RPC iteration order. */
 typedef struct {
     const SnosWrite *row;
-    int seen, group;
+    int seen, group, constructor, parent;
 } Change;
 
 static int key_order(const void *left, const void *right)
@@ -285,6 +304,68 @@ static size_t lower_bound(Change *rows, size_t n, const SnosWrite *key)
         else hi = mid;
     }
     return lo;
+}
+
+static Change *class_change(Change *rows, size_t n, const Felt *address)
+{
+    SnosWrite key = {.space = BF_CLASS_HASH, .address = *address};
+    Change needle = {.row = &key};
+    size_t i = lower_bound(rows, n, &key);
+    return i < n && !key_order(rows + i, &needle) ? rows + i : NULL;
+}
+
+/* A deployment is a successful constructor (possibly nested inside an
+ * INVOKE) and a class change from zero at the same address. A later
+ * replace_class may change the final image. Verify that image against
+ * the final state diff, never against the constructor's original hash. */
+static const char *check_deployments(const SnosCapture *out, Change *rows)
+{
+    const Felt zero = {{0}};
+    size_t n = out->nwrites, deployed = 0;
+    for (size_t i = 0; i < out->count; ++i) {
+        const BfReceipt *r = &out->transactions[i].receipt;
+        if (r->ncalls && !r->calls) return "missing call tree";
+        for (size_t k = 0; k < r->ncalls; ++k) {
+            const BfCall *call = r->calls + k;
+            if (call->kind != CVM_CONSTRUCTOR ||
+                (r->status == BF_REVERTED && call->phase == BF_EXECUTE)) continue;
+            /* A caught panic in an enclosing call rolls the deployment back. */
+            size_t p = k;
+            while (!r->calls[p].failed && r->calls[p].parent != BF_ROOT) {
+                if (r->calls[p].parent >= p) return "invalid constructor ancestry";
+                p = r->calls[p].parent;
+            }
+            if (r->calls[p].failed) continue;
+            Change *change = class_change(rows, n, &call->contract);
+            if (!change || change->constructor || !memcmp(&call->contract, &zero, sizeof zero) ||
+                !memcmp(&call->class_hash, &zero, sizeof zero) ||
+                memcmp(&change->row->before, &zero, sizeof zero))
+                return "constructor without unique deployment";
+            change->constructor = 1;
+            ++deployed;
+        }
+    }
+    if (deployed) {
+        if (!out->os_reads) return "missing deployment parent reads";
+        for (size_t i = 0; i < out->nos; ++i) {
+            const SnosRead *r = out->os_reads + i;
+            if (r->space != BF_CLASS_HASH) continue;
+            Change *change = class_change(rows, n, &r->address);
+            if (!change || !change->constructor) continue;
+            if (change->parent || memcmp(&r->value, &zero, sizeof zero) ||
+                memcmp(&r->key, &zero, sizeof zero)) return "invalid deployment parent read";
+            change->parent = 1;
+        }
+    }
+    for (size_t i = 0; i < n; ++i) {
+        const SnosWrite *w = rows[i].row;
+        if (w->space != BF_CLASS_HASH) continue;
+        if (!memcmp(&w->after, &zero, sizeof zero) ||
+            !memcmp(&w->before, &w->after, sizeof zero)) return "invalid class change";
+        if (!memcmp(&w->before, &zero, sizeof zero) && !rows[i].parent)
+            return "incomplete deployment";
+    }
+    return NULL;
 }
 
 /* prior_zero distinguishes deployment from replacement, and a newly
@@ -361,13 +442,15 @@ static const char *check_changes(Json *diff, Change *rows, size_t n)
 const char *snos_host_check_diff(const SnosInput *s, const SnosCapture *out)
 {
     if (!s || !out || !json_object_is_type(s->state_diff, json_type_object) ||
-        s->count != out->count || !out->nwrites || !out->writes ||
+        s->count != out->count || (out->count && !out->transactions) ||
+        !out->nwrites || !out->writes ||
         out->nwrites > PTRDIFF_MAX / sizeof(Change)) return "missing block changes";
     Change *rows = calloc(out->nwrites, sizeof *rows);
     if (!rows) return "cannot allocate change index";
     for (size_t i = 0; i < out->nwrites; ++i) rows[i].row = out->writes + i;
     qsort(rows, out->nwrites, sizeof *rows, key_order);
     const char *why = check_changes(s->state_diff, rows, out->nwrites);
+    if (!why) why = check_deployments(out, rows);
     free(rows);
     return why;
 }
