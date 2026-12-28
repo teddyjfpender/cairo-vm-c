@@ -1,8 +1,8 @@
 /* Trusted, hint-free peer for bench/rust/src/bin/blood_peer.rs.
- * FILE CALLS STEPS plain|trace warm|cold [0xFELT|SEG:OFF ...]
+ * FILE CALLS STEPS plain|trace|proof|padded warm|cold [0xFELT|SEG:OFF ...]
  * Compile with -DCPU_PEER_BASE against a tree predating compact.h. */
 #define _POSIX_C_SOURCE 200809L
-#include "cvm.h"
+#include "proof.h"
 #include <ctype.h>
 #include <errno.h>
 #include <limits.h>
@@ -20,11 +20,13 @@ static int compact;
 #define CPU(name, args) (compact ? cvm_compact_##name args : cvm_##name args)
 #endif
 
+enum { PLAIN, TRACE, PROOF, PADDED };
+
 typedef struct {
     Felt *code;
     CvmValue *stack;
     size_t words, count, steps;
-    int trace, return_only;
+    int mode, return_only;
 } Input;
 
 typedef struct {
@@ -128,9 +130,43 @@ static CvmWord mix(CvmWord hash, CvmWord x)
     return (hash ^ x) * 1099511628211UL;
 }
 
+/* Plain CairoZero proof entry, no builtins. Both paths initialize
+ * [1:2, 0], run to __end__ and include the first self-jump. */
+static size_t proof_run(const Input *in, Cvm *vm, CvmRegs *trace, unsigned char *seen)
+{
+    CvmConfig cfg = {"plain", NULL, 0, 1, 0, 0, 0, 0};
+    CvmRunner runner;
+    CvmProof proof;
+    CvmRegs end;
+    CvmError rc;
+    size_t done, base;
+    cfg.finish = in->words-2;
+    if (in->mode == PADDED) {
+        rc = cvm_proof_run(vm, &cfg, in->steps, trace, seen, 2+2*in->steps, &proof, 1);
+        if (rc) die(cvm_error(rc));
+        return proof.steps;
+    }
+    rc = cvm_prepare_runner(&runner, &cfg);
+    if (rc) die(cvm_error(rc));
+    rc = cvm_initialize(vm, &runner);
+    if (rc) die(cvm_error(rc));
+    rc = cvm_run(vm, in->steps, &runner.target, trace, &done, 1);
+    if (rc) die(cvm_error(rc));
+    if (done != in->steps-1) die("wrong proof step count");
+    rc = cvm_finish(vm, &runner, &base);
+    if (rc) die(cvm_error(rc));
+    trace[done] = cvm_regs(vm);
+    rc = cvm_step(vm);
+    if (rc) die(cvm_error(rc));
+    end = cvm_regs(vm);
+    if (end.ap != trace[done].ap || end.fp != trace[done].fp)
+        die("end jump changed registers");
+    return done+1;
+}
+
 /* Fold the whole execution segment by default. CVM_BENCH_RETURN=1
  * consumes only the last two used cells and leaves any trace unscanned. */
-static State run(const Input *in, void *vm, CvmRegs *trace, int dump)
+static State run(const Input *in, void *vm, CvmRegs *trace, unsigned char *seen, int dump)
 {
     CvmAddr a = {1, 0}, stop = {0, 0};
     CvmRegs start = {{0, 0}, 0, 0};
@@ -139,13 +175,18 @@ static State run(const Input *in, void *vm, CvmRegs *trace, int dump)
     CvmError rc;
     Felt x;
     State out;
-    stop.off = in->words;
-    start.ap = start.fp = in->count;
-    CPU(start, (vm, start));
-    for (a.off = 0; a.off < in->count; ++a.off)
-        if (CPU(write, (vm, a, in->stack[a.off]))) die("seed write failed");
-    rc = CPU(run, (vm, in->steps, &stop, trace, &done, 1));
-    if (rc) die(cvm_error(rc));
+    if (in->mode >= PROOF) {
+        stop.off = in->words-2;
+        done = proof_run(in, vm, trace, seen);
+    } else {
+        stop.off = in->words;
+        start.ap = start.fp = in->count;
+        CPU(start, (vm, start));
+        for (a.off = 0; a.off < in->count; ++a.off)
+            if (CPU(write, (vm, a, in->stack[a.off]))) die("seed write failed");
+        rc = CPU(run, (vm, in->steps, &stop, trace, &done, 1));
+        if (rc) die(cvm_error(rc));
+    }
     out.regs = CPU(regs, (vm));
     if (done != in->steps || out.regs.pc.seg || out.regs.pc.off != stop.off)
         die("wrong step count or final PC");
@@ -192,11 +233,12 @@ static State batch(const Input *in, CvmProgram *shared, size_t calls, int dump)
     size_t caps[2], i;
     CvmProgram *p = NULL;
     CvmRegs *trace = NULL;
+    unsigned char *seen = NULL;
     void *vm = NULL;
     State out, first;
     caps[0] = in->words;
     /* At most two new cells per instruction in a dense execution segment. */
-    caps[1] = in->count + 2 * in->steps;
+    caps[1] = (in->mode >= PROOF ? 2 : in->count) + 2 * in->steps;
     for (i = 0; i < calls; ++i) {
         if (!shared || !i) {
             p = shared ? shared : cvm_program(in->code, in->words);
@@ -208,17 +250,22 @@ static State batch(const Input *in, CvmProgram *shared, size_t calls, int dump)
                 vm = cvm_new(p, caps, 2, 0);
             if (!vm) die("worker allocation failed");
             CPU(require_v4, (vm, 1));
-            if (in->trace) {
+            if (in->mode != PLAIN) {
                 trace = malloc(in->steps * sizeof *trace);
                 if (!trace) die("trace allocation failed");
             }
-        } else CPU(reset, (vm));
-        out = run(in, vm, trace, dump);
+            if (in->mode == PADDED) {
+                seen = malloc(caps[1]);
+                if (!seen) die("access bitmap allocation failed");
+            }
+        } else if (in->mode < PROOF) CPU(reset, (vm));
+        out = run(in, vm, trace, seen, dump);
         if (!i) first = out;
         else verify(first, out);
         if (!shared || i + 1 == calls) {
             CPU(free, (vm));
             free(trace);
+            free(seen);
             if (!shared) cvm_program_free(p);
         }
     }
@@ -233,7 +280,7 @@ int main(int argc, char **argv)
     int dump;
     CvmWord begin, elapsed;
     State result;
-    if (argc < 6) die("expected FILE CALLS STEPS plain|trace warm|cold [CELL...]");
+    if (argc < 6) die("expected FILE CALLS STEPS plain|trace|proof|padded warm|cold [CELL...]");
 #ifdef CPU_PEER_BASE
     if (enabled("CVM_COMPACT")) die("baseline has no compact worker");
 #else
@@ -247,10 +294,21 @@ int main(int argc, char **argv)
     in.return_only = enabled("CVM_BENCH_RETURN");
     if (dump && in.return_only) die("dump and return are mutually exclusive");
     if (dump && calls != 1) die("dump needs one call");
-    in.trace = !strcmp(argv[4], "trace");
-    if (!in.trace && strcmp(argv[4], "plain")) die("expected plain or trace");
+    if (!strcmp(argv[4], "plain")) in.mode = PLAIN;
+    else if (!strcmp(argv[4], "trace")) in.mode = TRACE;
+    else if (!strcmp(argv[4], "proof")) in.mode = PROOF;
+    else if (!strcmp(argv[4], "padded")) in.mode = PADDED;
+    else die("expected plain, trace, proof or padded");
     load(&in, argv[1]);
-    parse_stack(&in, (size_t)(argc - 6), argv + 6);
+    if (in.mode >= PROOF) {
+        static const Felt end[] = {{{0x010780017fff7fffUL}}, {{0}}};
+        if (argc != 6) die("proof entry takes no stack arguments");
+#ifndef CPU_PEER_BASE
+        if (compact) die("compact worker does not support proof entry");
+#endif
+        if (in.words < 2 || memcmp(in.code+in.words-2, end, sizeof end))
+            die("proof program must end with jmp rel 0");
+    } else parse_stack(&in, (size_t)(argc - 6), argv + 6);
     if (!strcmp(argv[5], "warm")) {
         shared = cvm_program(in.code, in.words);
         if (!shared) die("program construction failed");
