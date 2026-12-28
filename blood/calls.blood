@@ -28,6 +28,8 @@ priv struct Host {
     steps: u64 = 0, calls: u64 = 0, syscalls: u64 = 0, draws: u64 = 0
     ranges: u64 = 0, ec: u64 = 0, hashes: u64 = 0, permutations: u64 = 0
     roots: Vec<Root>
+    prefixes: Vec<CalldataPrefix>
+    prefix_hits: u64 = 0
     root_hits: u64 = 0
     seed: [u64; 4] = [0; 4]
     fast: bool = true

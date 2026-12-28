@@ -44,15 +44,25 @@ def invoke(name, command, rounds, expected, transactions):
     return rows[:cut], rows[cut:]
 
 
-def measure(commands, samples, rounds, transactions):
+def measure(commands, samples, rounds, transactions, check):
     reference = None
     for name, command in commands.items():
         rows, _ = invoke(name, command, 0, reference, transactions)
         if reference is None:
             reference = rows
+    for name, command in check.items():
+        invoke(name, command, 0, reference, transactions)
+    receipts = reference[:-1]
+    if len({r["hash"] for r in receipts}) != transactions:
+        raise ValueError("expected distinct transaction hashes")
+    verified = dict(ledger=reference[-1], events=sum(len(r["events"]) for r in receipts),
+                    reverts=sum(r["reverted"] for r in receipts),
+                    sha256=hashlib.sha256(json.dumps(reference, sort_keys=True).encode()).hexdigest())
+    if transactions <= 3:
+        verified["receipts"] = receipts
     print(f"{transactions} receipts, ordered events, nonce and balances match.")
     if not samples:
-        return dict(verified=reference, summary={}, runs=[])
+        return dict(verified=verified, summary={}, runs=[])
 
     # Reverse and rotate in pairs. With three peers every six samples cover
     # all permutations. Keep each process together when resampling speedups.
@@ -77,7 +87,7 @@ def measure(commands, samples, rounds, transactions):
         summary[name] = stats
         print(f"{name:6} {mid / 1e6:8.3f} ms/batch  {stats['tx_per_second']:8.1f} tx/s  "
               f"{stats['speedup_over_c']:.3f}x C  {stats['speedup_over_rust']:.3f}x Rust")
-    return dict(verified=reference, summary=summary, runs=runs)
+    return dict(verified=verified, summary=summary, runs=runs)
 
 
 def main():
@@ -115,6 +125,7 @@ def main():
     report.update(chain="BF_SIGNED_TEST", protocol="0.14.4", transactions_per_batch=count,
                   samples=0 if args.check_only else args.samples,
                   rounds_per_sample=0 if args.check_only else args.rounds)
+    report["blood_cpu"] = os.getenv("BLOOD_CPU", "toolchain default")
     report["c_flags"] = (BF / "build/cvm/.installed").read_text().splitlines()
     report["c_driver"] = [os.getenv("CC", "cc"), os.getenv("CFLAGS", "-O2")]
     report["rust_flags"] = (BUILD / flags / ".flags").read_text().splitlines()
@@ -134,7 +145,10 @@ def main():
                 "rust": lambda n: [*PYTHON, HERE / "rust/run.py", "--rounds", n],
                 "blood": lambda n: [blood, "signed", image, n],
             }
-        report.update(measure(commands, report["samples"], report["rounds_per_sample"], count))
+        extra = [corpus] if args.corpus else []
+        checks = {mode: (lambda n, m=mode: [blood, "signed-check", image, n, m, *extra])
+                  for mode in ("fast", "ref")}
+        report.update(measure(commands, report["samples"], report["rounds_per_sample"], count, checks))
     if args.json:
         args.json.write_text(json.dumps(report, indent=2) + "\n")
 

@@ -60,6 +60,7 @@ priv fn stark_gap_zero(h: Felt) -> bool {
 // Given coordinates u,s and differences h,r over a shared denominator
 // z, join two points with distinct x. Input bounds are u,z < 2p,
 // s < 4p, h < 3.2p and r < 5.1p.
+@inline(always)
 priv fn stark_join(u: Felt, s: Felt, h: Felt, r: Felt, denominator: Felt) -> StarkJacobian {
     let hh = stark_mont_square(h)
     let hhh = mont_product(h, hh)
@@ -89,6 +90,7 @@ priv fn stark_inv(y: Felt) -> Felt {
     v
 }
 
+@inline(always)
 priv fn stark_mixed(p: StarkJacobian, qy: Felt, h: Felt) -> StarkJacobian {
     let r = lane_sub(mont_product(mont_product(qy, p.z), p.zz), p.y, 4)
     stark_join(p.x, p.y, h, r, p.z)
@@ -96,6 +98,7 @@ priv fn stark_mixed(p: StarkJacobian, qy: Felt, h: Felt) -> StarkJacobian {
 
 // Jacobian doubling from src/jacobian.h without a shared denominator.
 // With the bounds on StarkJacobian, 4yy < 6.04p, s < 1.4p, m < 4.7p.
+@inline(always)
 priv fn stark_mont_double(p: StarkJacobian) -> StarkJacobian {
     let yy = stark_mont_square(p.y)
     let xx = stark_mont_square(p.x)

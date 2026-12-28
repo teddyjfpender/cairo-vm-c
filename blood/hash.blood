@@ -132,7 +132,11 @@ priv fn absorb(s: Sponge, a: Felt, b: Felt) -> Sponge {
 }
 
 priv fn hash_many(words: [Felt]) -> Felt {
-    let s = Sponge { x: felt(0), y: felt(0), z: felt(0) }
+    hash_suffix(Sponge { x: felt(0), y: felt(0), z: felt(0) }, words)
+}
+
+priv fn hash_suffix(initial: Sponge, words: [Felt]) -> Felt {
+    let s = initial
     let i = 0u64
     while i + 1 < words.len() {
         s = absorb(s, words[i], words[i + 1])

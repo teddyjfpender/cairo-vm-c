@@ -50,7 +50,7 @@ priv fn read_inputs(mut r: Reader, table: PedersenTable) -> Inputs fails { Fault
 priv fn funded(t: Inputs, fast: bool) -> Host {
     let writes: Vec<Slot> = []
     writes.push(Slot { contract: felt(0x400), key: t.payer, value: felt(1000000000000000) })
-    Host { roots: [], storage: writes, writes: [], events: [], sender: t.sender, chain: t.chain, signature: t.signatures[0],
+    Host { roots: [], prefixes: [], storage: writes, writes: [], events: [], sender: t.sender, chain: t.chain, signature: t.signatures[0],
            hash: felt(0), class_hash: felt(0), fast }
 }
 
@@ -97,7 +97,8 @@ priv fn apply_tx(mut classes: Vec<Contract>, mut h: Host, t: Inputs, prefix: Inv
         h.hash = deploy_v3(h.chain, h.sender, felt(nonce), t.account, salt, data)
     } else {
         if !eqf(h.class_hash, t.account) { fail .Transaction }
-        h.hash = invoke_from(prefix, felt(nonce), hash_many(data))
+        let payload = hash_calldata(mut h, data)
+        h.hash = invoke_from(prefix, felt(nonce), payload)
     }
     if balance(h, t.payer)? < 100200000 { fail .Transaction }
     h.signature = sig
