@@ -177,9 +177,11 @@ def main():
         for test in tests:
             extra = ["read_class.c"] if test in ("calls", "parallel", "mixed") else []
             run(*cc, *flags, f"test_{test}.c", *extra, *linked, "build/cvm/lib/libcvm.a", *libs, "-o", OUT / "test")
-            result = subprocess.run([OUT / "test"], cwd=HERE, text=True, stdout=subprocess.PIPE,
-                                    stderr=subprocess.STDOUT)
-            if result.returncode:
+            # A race has to be reported by the sanitizer, and its first report is enough.
+            result = subprocess.run([OUT / "test", *(["100"] if race else [])], cwd=HERE, text=True,
+                                    stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                    env={**os.environ, "TSAN_OPTIONS": "halt_on_error=1"}, timeout=600)
+            if result.returncode and (not race or "ThreadSanitizer: data race" in result.stdout):
                 found = f"test_{test}: {result.stdout.strip().splitlines()[-1]}"
                 break
         print(f"{'refused' if found else 'MISSED'}  {title}\n         {found}"[:160])
