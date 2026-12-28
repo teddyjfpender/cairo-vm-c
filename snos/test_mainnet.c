@@ -3,6 +3,8 @@
  * while keeping the independently verified class and account openings. */
 #define _POSIX_C_SOURCE 200809L
 #include "registry.h"
+#include "access.h"
+
 #include <curl/curl.h>
 #include <json-c/json.h>
 #include <stdio.h>
@@ -45,6 +47,53 @@ static double ms(void) {
     return 1e3*t.tv_sec+1e-6*t.tv_nsec;
 }
 
+/* ru_maxrss can include the fixture reader before exec. */
+static long peak_kib(void) {
+    FILE *fp = fopen("/proc/self/status","r");
+    long value = -1;
+    char line[256];
+    if (fp) {
+        while (fgets(line,sizeof line,fp))
+            if (sscanf(line,"VmHWM: %ld",&value) == 1) break;
+        fclose(fp);
+    }
+    return value;
+}
+
+static void print_word(Felt f) {
+    char s[FELT_HEX_SIZE];
+    felt_hex(s,&f);
+    printf("\"%s\"",s);
+}
+static void print_words(const Felt *values, size_t n) {
+    putchar('[');
+    for (size_t i = 0; i < n; ++i) {
+        if (i) putchar(',');
+        print_word(values[i]);
+    }
+    putchar(']');
+}
+static void output_keys(const SnosCapture *c) {
+    SnosAccessPlan *p = NULL;
+    CHECK(!snos_access_plan(c,&p));
+    printf("plan {\"classes\":");
+    print_words(p->classes,p->nclasses);
+    printf(",\"accounts\":[");
+    for (size_t i = 0; i < p->count; ++i) {
+        const SnosAccess *a = p->accounts+i;
+        if (i) putchar(',');
+        printf("[");
+        print_word(a->address);
+        printf(",");
+        print_words(a->keys,a->count);
+        printf(",");
+        print_words(a->deletions,a->ndeleted);
+        printf("]");
+    }
+    puts("]}");
+    snos_access_free(p);
+}
+
 static void execute(SnosInput *s, SnosRegistry *registry, BfSession *session,
                     SnosWorkspace *w, size_t workers) {
     SnosPrepared job;
@@ -62,6 +111,7 @@ static void execute(SnosInput *s, SnosRegistry *registry, BfSession *session,
         CHECK(!why);
         SnosCapture *c = &job.capture;
         CHECK(c->count == 4 && c->nwrites == 26 && c->nos && c->nraw);
+        if (i == 0 && workers == 1) output_keys(c);
         printf("height=%u workers=%zu sample=%zu txs=%zu raw=%zu reads=%zu writes=%zu "
                "decode_bytes=%zu capture_bytes=%zu prepare_ms=%.3f\n",
                s->height,workers,i,c->count,c->nraw,c->nos,c->nwrites,
@@ -78,7 +128,8 @@ int main(int argc, char **argv) {
     int live = argc == 2 && !strcmp(argv[1],"--live");
     CHECK(argc == 1 || live);
     Json *header = row(), *b = get(header,"block"), *u = get(header,"update");
-    CHECK(json_object_get_int(get(header,"count")) == 75);
+    int classes = json_object_get_int(get(header,"count"));
+    CHECK(classes > 0 && classes <= 75);
     Felt pin;
     CHECK(felt_parse(&pin,"0x2a23315e5583a61e3dff250f59c897f89e31984a2313f5a37cbffe60c1cd4f2"));
     /* Only this test can import the digest-pinned header and history
@@ -104,11 +155,12 @@ int main(int argc, char **argv) {
         s = fresh;
     }
 
+    double started = ms();
     CvmEngine *engine = NULL;
     CHECK(!cvm_engine_create(CVM_ABI_VERSION,CVM_ENGINE_TABLES,&engine));
     SnosRegistry *registry = snos_registry_new(engine,BF_CHAINED_OS);
     CHECK(registry);
-    for (int i = 0; i < 75; ++i) {
+    for (int i = 0; i < classes; ++i) {
         Json *j = row();
         Felt h = word(get(j,"hash"));
         int gas = json_object_get_int(get(j,"sierra"));
@@ -118,6 +170,7 @@ int main(int argc, char **argv) {
         CHECK(snos_registry_add(registry,&h,get(j,"casm"),gas));
         json_object_put(j);
     }
+    double loaded = ms();
     Json *proof = row();
     CvmPedersenTable *table = cvm_pedersen_table_new();
     CHECK(table);
@@ -146,7 +199,8 @@ int main(int argc, char **argv) {
     if (why) fprintf(stderr,"%s\n",why);
     CHECK(!why && snos_registry_bind(registry,&s,parent,proof));
     json_object_put(proof);
-    printf("verified 75 Sierra class commitments and %zu parent accounts\n",n);
+    printf("classes=%d accounts=%zu class_ms=%.3f setup_ms=%.3f setup_peak_kib=%ld\n",
+           classes,n,loaded-started,ms()-started,peak_kib());
     SnosWorkspace w = {.decode_size=1<<20,.capture_size=32<<20};
     w.decode = malloc(w.decode_size);
     w.capture = malloc(w.capture_size);

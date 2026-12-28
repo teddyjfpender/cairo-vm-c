@@ -51,7 +51,9 @@ static void execute(const CvmEngine *engine)
     CHECK(receipt.result_count == 1 && !memcmp(receipt.result,&arg,sizeof arg));
     arg.limb[0] = 41;
     /* The final hint now conflicts with the previous assignments. */
-    CHECK(cvm_worker_call(worker,&call,&receipt) != CVM_RETURNED);
+    CHECK(cvm_worker_call(worker,&call,&receipt) == CVM_ENDED);
+    CHECK(receipt.failure.reason == CVM_WHY_VM && receipt.failure.error == CVM_CONFLICT &&
+          receipt.failure.pc == 2);
     cvm_worker_destroy(worker);
     cvm_class_destroy(image);
 }

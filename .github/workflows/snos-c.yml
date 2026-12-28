@@ -74,7 +74,7 @@ jobs:
           jq '.batches |= .[:-1]' "$RUNNER_TEMP/parent.json" > "$RUNNER_TEMP/omitted.json"
           if build/snos-fetch check-state 20061000 "$RUNNER_TEMP/delta.json" "$pin" --proofs "$RUNNER_TEMP/omitted.json"; then exit 1; fi
           jq -e '.delta_checked and (.blockifier_executed | not)' "$RUNNER_TEMP/result.json"
-          cc -std=c11 -O3 -DCVM_USE_INT128 -DSNOS_ACCOUNT_BATCH=1 -DSNOS_PATRICIA -DSNOS_FETCH_MAIN -I../include fresh.c patricia.c ../build/libcvm.a $(pkg-config --cflags --libs json-c libcurl) -o build/single
+          cc -pthread -std=c11 -O3 -DCVM_USE_INT128 -DSNOS_ACCOUNT_BATCH=1 -DSNOS_PATRICIA -DSNOS_FETCH_MAIN -I../include fresh.c patricia.c ../build/libcvm.a $(pkg-config --cflags --libs json-c libcurl) -o build/single
           /usr/bin/time -f 'single request wall=%e peak_KiB=%M' build/single state 20061000 "$RUNNER_TEMP/single.json" "$pin" > "$RUNNER_TEMP/reference.json"
           jq -se '.[0].new_root == .[1].new_root and .[1].delta_checked' "$RUNNER_TEMP/result.json" "$RUNNER_TEMP/reference.json"
       - name: Execute mainnet 15627905 with independently authenticated parent openings

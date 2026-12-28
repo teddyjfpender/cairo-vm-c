@@ -191,8 +191,9 @@ done:
     return err;
 }
 
-const char *snos_parent_check_with_table(const SnosParent *p, const SnosInput *s,
-                                         const SnosCapture *c, const CvmPedersenTable *table)
+const char *snos_parent_check_parallel(const SnosParent *p, const SnosInput *s,
+                                         const SnosCapture *c, const CvmPedersenTable *table,
+                                         size_t workers)
 {
     if (!s || !p || !c || !c->writes || !c->nwrites || c->nwrites > 262144 ||
         !snos_parent_matches(p,s)) return "missing or unbound parent transition";
@@ -206,12 +207,18 @@ const char *snos_parent_check_with_table(const SnosParent *p, const SnosInput *s
                               r->before,r->after,r->space == BF_NONCE};
     }
     Felt root;
-    if (!snos_parent_root(p,rows,c->nwrites,table,&root)) err = "cannot derive child root";
+    if (!snos_parent_root_parallel(p,rows,c->nwrites,table,workers,&root)) err = "cannot derive child root";
     else if (memcmp(&root,&s->new_root,sizeof root)) err = "incorrect child commitment";
     else err = NULL;
 done:
     free(rows);
     return err;
+}
+
+const char *snos_parent_check_with_table(const SnosParent *p, const SnosInput *s,
+                                         const SnosCapture *c, const CvmPedersenTable *table)
+{
+    return snos_parent_check_parallel(p,s,c,table,1);
 }
 
 const char *snos_parent_check(void *context, const SnosInput *s, const SnosCapture *c)

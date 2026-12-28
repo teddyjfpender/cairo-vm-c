@@ -9,6 +9,9 @@ import json
 from pathlib import Path
 import subprocess
 import sys
+from tempfile import TemporaryFile
+
+from window_proofs import account_proofs, _path, _rows
 
 DIGESTS = {
     "execution": "4b20af9c74d04c52fe3cc40aaab3e0af9d5d36cab135aa7478713f4ae9e5a41d",
@@ -24,12 +27,11 @@ def load(folder, key):
     return json.loads(gzip.decompress(data))
 
 
-def classes(proof):
-    nodes = []
-    for h, (n, x, y) in proof['class_nodes'].items():
-        node = dict(length=n, child=x, path=y) if n else dict(left=x, right=y)
-        nodes.append(dict(node_hash=h, node=node))
-    return dict(classes_proof=nodes,
+def classes(proof, selected):
+    nodes = {}
+    for key in selected:
+        _path(proof['class_nodes'], proof['classes_root'], int(key, 16), nodes)
+    return dict(classes_proof=_rows(nodes),
                 contracts_proof=dict(nodes=[], contract_leaves_data=[]),
                 contracts_storage_proofs=[],
                 global_roots=dict(block_hash=proof['block_hash'],
@@ -37,7 +39,27 @@ def classes(proof):
                                   classes_tree_root=proof['classes_root']))
 
 
-def rows(folder):
+def deletion_sibling(nodes, root, key, slots):
+    # Retain one opening on the other side of the deepest fork so
+    # collapsing an edge can recover the sibling's path.
+    height = 251
+    sibling = None
+    while height and int(root, 16):
+        n, x, y = nodes[root]
+        if n:
+            height -= n
+            root = x
+        else:
+            height -= 1
+            sibling = (height, (key >> height) ^ 1)
+            root = y if (key >> height) & 1 else x
+    if sibling and sibling[0]:
+        h, prefix = sibling
+        return next(slot for slot in slots if slot >> h == prefix)
+    return None
+
+
+def rows(folder, plan):
     seed, modern, proof = (load(folder, k) for k in DIGESTS)
     snapshot = modern['20061000.json']
     history = modern['history.json']
@@ -47,27 +69,60 @@ def rows(folder):
             snapshot['update']['old_root'] == history['root'] == seed['root'] and
             set(proof['classes']) == set(seed['classes'])):
         raise ValueError('wrong parent snapshot')
+    selected = sorted(seed['classes'] if plan is None else plan['classes'],
+                      key=lambda x: int(x, 16))
     yield dict(block=snapshot['block'], update=snapshot['update'],
-               historical_hash=history['hashes']['20060990'], count=len(seed['classes']))
-    for h in sorted(seed['classes'], key=lambda x: int(x, 16)):
+               historical_hash=history['hashes']['20060990'], count=len(selected))
+    for h in selected:
         row = seed['classes'][h]
         yield dict(hash=h, sierra=int(row['version'] >= [1, 7, 0]), casm=row['class'])
-    yield classes(proof)
-    from window_proofs import account_proofs
-    yield from account_proofs(seed, modern, proof)
+    yield classes(proof, selected)
+    requests = {a: (keys, gone) for a, keys, gone in plan['accounts']} if plan else {}
+    for row in account_proofs(seed, modern, proof):
+        address = row['address']
+        if plan:
+            if address not in requests:
+                continue
+            keys, gone = requests.pop(address)
+            root = proof['accounts'][address][1]
+            slots = [int(k, 16) for k in row['keys']]
+            needed = {int(k, 16) for k in keys} or {slots[0]}
+            for k in gone:
+                extra = deletion_sibling(proof['nodes'], root, int(k, 16), slots)
+                if extra is not None:
+                    needed.add(extra)
+            storage = {}
+            row['keys'] = []
+            for slot in sorted(needed):
+                _path(proof['nodes'], root, slot, storage)
+                row['keys'].append(hex(slot))
+            row['proof']['contracts_storage_proofs'] = [_rows(storage)]
+        yield row
+    if requests:
+        raise ValueError('missing account openings')
 
 
 def run(binary, folder, *args):
-    with subprocess.Popen([binary, *args], stdin=subprocess.PIPE, text=True) as p:
-        try:
-            with p.stdin as stream:
-                for row in rows(folder):
-                    print(json.dumps(row, separators=(',', ':')), file=stream)
-        except BrokenPipeError:
-            p.wait()
-            raise
-        if p.wait():
-            raise RuntimeError('native mainnet test failed')
+    plan = None
+    for mode in ('window', 'planned'):
+        with TemporaryFile('w+b') as f:
+            slots = 0
+            for row in rows(folder, plan):
+                slots += len(row.get('keys', []))
+                f.write(json.dumps(row, separators=(',', ':')).encode()+b'\n')
+            print(f'mode={mode} input_bytes={f.tell()} opened_slots={slots}', flush=True)
+            f.seek(0)
+            result = subprocess.run([binary, *args], stdin=f, text=True, stdout=subprocess.PIPE,
+                                    check=True)
+        found = []
+        for line in result.stdout.splitlines():
+            if line.startswith('plan '):
+                found.append(json.loads(line[5:]))
+            else:
+                print(line)
+        if len(found) != 1 or (plan and plan != found[0]):
+            raise ValueError('access plan mismatch')
+        plan = found[0]
 
 
 if __name__ == '__main__':

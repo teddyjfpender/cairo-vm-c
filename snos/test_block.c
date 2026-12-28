@@ -1,5 +1,6 @@
 /* Link the public API exactly as a node would and exercise refusal paths. */
 #include "snos.h"
+#include "access.h"
 #include <assert.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -62,6 +63,22 @@ static void reverted_reads(const SnosInput *s, SnosParent *p)
     assert(reads.rows[written].value.limb[0] == 0);
     assert(!memcmp(&reads.rows[read_only].value,&s->alias_counter,sizeof(Felt)));
     SnosCapture c = {.os_reads=reads.rows,.nos=reads.count};
+    SnosAccessPlan *plan;
+    SnosWrite remove = {.space=BF_STORAGE,.address=alias,.key=zero,.before=s->alias_counter};
+    c.writes = &remove;
+    c.nwrites = 1;
+    assert(!snos_access_plan(&c,&plan));
+    assert(plan->count == 2 && plan->nclasses == 1 && plan->nkeys == 3);
+    assert(plan->classes[0].limb[0] == 2 && plan->accounts[0].count == 2);
+    assert(plan->accounts[0].keys[0].limb[0] == 6 && plan->accounts[0].keys[1].limb[0] == 7);
+    assert(plan->accounts[1].ndeleted == 1 && plan->accounts[1].deletions[0].limb[0] == 0);
+    snos_access_free(plan);
+    remove.key = slot;
+    assert(snos_access_plan(&c,&plan) && !plan);
+    c.nwrites = 0;
+    reads.rows[c.nos++] = reads.rows[written];
+    assert(snos_access_plan(&c,&plan) && !plan);
+    --c.nos;
     SnosInput copy = *s;
     size_t bad;
     assert(snos_parent_check_reads(p,&copy,&c,NULL,NULL,&bad) && bad == class_row);

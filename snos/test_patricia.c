@@ -296,6 +296,36 @@ static void check_reuse(void)
     REQUIRE(!memcmp(&out,&reversed,sizeof out));
     REQUIRE(!snos_parent_root(p,(SnosChange[]){rows[1],rows[0],rows[1]},3,NULL,&out));
     REQUIRE(!memcmp(&out,&reversed,sizeof out));
+#ifndef SNOS_INDEPENDENT_OPENS
+    /* Preserve address order across different work sizes and an unsorted
+     * journal. A failure in either group must leave the supplied root alone. */
+    SnosChange mixed[] = {rows[1],rows[0],
+        {.address=addr,.key=keys[0],.before=occupied,.after={{10}}}};
+    CvmPedersenTable *table = cvm_pedersen_table_new();
+    Felt serial, parallel;
+    REQUIRE(table && snos_parent_root(p,mixed,3,NULL,&serial));
+    const size_t workers[] = {1,2,6,64};
+    for (size_t i = 0; i < sizeof workers / sizeof *workers; ++i) {
+        REQUIRE(snos_parent_root_parallel(p,rows,1,table,workers[i],&parallel));
+        REQUIRE(!memcmp(&parallel,&next,sizeof next));
+        REQUIRE(snos_parent_root_parallel(p,rows,2,NULL,workers[i],&parallel));
+        REQUIRE(!memcmp(&parallel,&out,sizeof out));
+        REQUIRE(snos_parent_root_parallel(p,mixed,3,table,workers[i],&parallel));
+        REQUIRE(!memcmp(&parallel,&serial,sizeof serial));
+        for (size_t j = 0; j < 3; ++j) {
+            SnosChange bad[] = {mixed[0],mixed[1],mixed[2]};
+            bad[j].before = parent;
+            REQUIRE(!snos_parent_root_parallel(p,bad,3,table,workers[i],&parallel));
+            REQUIRE(!memcmp(&parallel,&serial,sizeof serial));
+        }
+    }
+    REQUIRE(!snos_parent_root_parallel(p,mixed,3,table,0,&parallel));
+    REQUIRE(!snos_parent_root_parallel(p,mixed,3,table,65,&parallel));
+    REQUIRE(!snos_parent_root_parallel(p,(SnosChange[]){rows[0],rows[1],rows[0]},3,
+                                       table,2,&parallel));
+    REQUIRE(!memcmp(&parallel,&serial,sizeof serial));
+    cvm_pedersen_table_free(table);
+#endif
     snos_parent_free(p);
     snos_account_free(b);
     snos_account_free(c);

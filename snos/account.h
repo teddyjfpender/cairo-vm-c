@@ -39,6 +39,11 @@ size_t snos_deletion_keys(const SnosAccount *a, const Felt *deletions, size_t n,
 typedef struct { Felt address, key, before, after; int nonce; } SnosChange;
 int snos_parent_root(const SnosParent *parent, const SnosChange *rows, size_t n,
                      const CvmPedersenTable *table, Felt *root);
+/* Same result and failure semantics. Request 1..64 workers including the
+ * caller. Up to six run independent account updates concurrently. The
+ * contracts tree is always merged serially after all workers finish. */
+int snos_parent_root_parallel(const SnosParent *parent, const SnosChange *rows, size_t n,
+                              const CvmPedersenTable *table, size_t workers, Felt *root);
 int snos_parent_matches(const SnosParent *parent, const SnosInput *s);
 void snos_parent_free(SnosParent *p);
 void snos_account_free(SnosAccount *account);

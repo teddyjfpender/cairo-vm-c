@@ -2,6 +2,8 @@
  * No post-state proof is used. */
 #include "patricia.h"
 #include "account.h"
+#include <pthread.h>
+#include <stdatomic.h>
 #include <stdlib.h>
 #include "curve.h"
 #include "engine.h"
@@ -750,14 +752,79 @@ done:
     return ok;
 }
 
-int snos_parent_root(const SnosParent *p, const SnosChange *changes, size_t n,
-                     const CvmPedersenTable *table, Felt *out)
+/* Each job owns one distinct output slot. Inputs are immutable, including
+ * the optional Pedersen table. Schedule larger storage journals first,
+ * preserving address order in the leaves consumed by the contracts trie. */
+typedef struct {
+    const SnosAccount *account;
+    const SnosChange *rows;
+    size_t n;
+    Felt *value;
+} LeafJob;
+
+typedef struct {
+    const LeafJob *jobs;
+    const CvmPedersenTable *table;
+    size_t count;
+    atomic_size_t next, finished;
+    atomic_int failed;
+} LeafQueue;
+
+static int by_work(const void *a, const void *b)
 {
-    if (!p || !out || !changes || !n || n > 262144) return 0;
+    const LeafJob *x = a, *y = b;
+    return (x->n < y->n) - (x->n > y->n);
+}
+
+static void *leaf_worker(void *arg)
+{
+    LeafQueue *q = arg;
+    while (!atomic_load_explicit(&q->failed,memory_order_relaxed)) {
+        size_t i = atomic_fetch_add_explicit(&q->next,1,memory_order_relaxed);
+        if (i >= q->count) break;
+        const LeafJob *j = q->jobs+i;
+        if (!update_leaf(j->account,j->rows,j->n,q->table,j->value)) {
+            atomic_store(&q->failed,1);
+            break;
+        }
+    }
+    atomic_fetch_add(&q->finished,1);
+    return NULL;
+}
+
+static int update_leaves(LeafJob *jobs, size_t count, const CvmPedersenTable *table,
+                         size_t workers)
+{
+    enum { MAX_ACTIVE = 6 };
+    pthread_t threads[MAX_ACTIVE-1];
+    if (workers > count) workers = count;
+    if (workers > MAX_ACTIVE) workers = MAX_ACTIVE;
+    qsort(jobs,count,sizeof *jobs,by_work);
+    LeafQueue queue = {.jobs=jobs,.table=table,.count=count};
+    size_t started = 0;
+    for (; started+1 < workers; ++started) {
+        if (pthread_create(threads+started,NULL,leaf_worker,&queue)) {
+            atomic_store(&queue.failed,1);
+            break;
+        }
+    }
+    leaf_worker(&queue);
+    for (size_t i = 0; i < started; ++i)
+        if (pthread_join(threads[i],NULL)) atomic_store(&queue.failed,1);
+    /* Even a failed join must not release storage a worker still uses. */
+    while (atomic_load(&queue.finished) < started+1) {}
+    return !atomic_load(&queue.failed);
+}
+
+int snos_parent_root_parallel(const SnosParent *p, const SnosChange *changes, size_t n,
+                              const CvmPedersenTable *table, size_t workers, Felt *out)
+{
+    if (!p || !out || !changes || !n || n > 262144 || !workers || workers > 64) return 0;
     const SnosAccount *base = p->accounts[0];
     const SnosChange *rows = changes;
     SnosChange *sorted = NULL;
     Opened single, *leaves = NULL;
+    LeafJob *jobs = NULL;
     PathSet set = {0};
     int ok = 0;
     /* RPC deltas already arrive sorted. Preserve caller order for journals
@@ -781,6 +848,10 @@ int snos_parent_root(const SnosParent *p, const SnosChange *changes, size_t n,
     if (addresses > p->n) goto done;
     leaves = addresses == 1 ? &single : malloc(addresses*sizeof *leaves);
     if (!leaves) goto done;
+    if (workers > 1 && addresses > 1) {
+        jobs = malloc(addresses*sizeof *jobs);
+        if (!jobs) goto done;
+    }
     const PathSet *paths = &set;
     size_t count = 0, cap = 0;
     for (size_t i = 0; i < n;) {
@@ -788,8 +859,9 @@ int snos_parent_root(const SnosParent *p, const SnosChange *changes, size_t n,
         while (end < n && equal(rows[end].address,rows[i].address)) ++end;
         const SnosAccount *a = snos_parent_get(p,&rows[i].address);
         if (!a || count == p->n || !equal(a->contracts_root,base->contracts_root) ||
-            !equal(a->class_root,base->class_root) ||
-            !update_leaf(a,rows+i,end-i,table,&leaves[count].value)) goto done;
+            !equal(a->class_root,base->class_root)) goto done;
+        if (jobs) jobs[count] = (LeafJob){a,rows+i,end-i,&leaves[count].value};
+        else if (!update_leaf(a,rows+i,end-i,table,&leaves[count].value)) goto done;
         leaves[count++].key = rows[i].address;
         if (addresses == 1) {
             paths = &a->contracts;
@@ -810,6 +882,7 @@ int snos_parent_root(const SnosParent *p, const SnosChange *changes, size_t n,
         set.n = need;
         i = end;
     }
+    if (jobs && !update_leaves(jobs,count,table,workers)) goto done;
     if (set.n) qsort(set.nodes,set.n,sizeof(Node),compare_node);
     Part tree = {.child=base->contracts_root,.sealed=1};
     Felt contracts, state;
@@ -819,10 +892,17 @@ int snos_parent_root(const SnosParent *p, const SnosChange *changes, size_t n,
         ok = 1;
     }
 done:
+    free(jobs);
     free(set.nodes);
     if (leaves != &single) free(leaves);
     free(sorted);
     return ok;
+}
+
+int snos_parent_root(const SnosParent *p, const SnosChange *changes, size_t n,
+                     const CvmPedersenTable *table, Felt *out)
+{
+    return snos_parent_root_parallel(p,changes,n,table,1,out);
 }
 
 static int order_felts(const void *a, const void *b) { return compare_key(a,b); }

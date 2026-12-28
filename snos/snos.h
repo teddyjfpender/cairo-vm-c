@@ -33,6 +33,11 @@ const char *snos_parent_check(void *parent, const SnosInput *s, const SnosCaptur
 const char *snos_parent_check_with_table(const SnosParent *parent, const SnosInput *s,
                                          const SnosCapture *c, const CvmPedersenTable *table);
 
+/* As above, using up to six workers for independent account updates. */
+const char *snos_parent_check_parallel(const SnosParent *parent, const SnosInput *s,
+                                       const SnosCapture *c, const CvmPedersenTable *table,
+                                       size_t workers);
+
 /* Compose the mainnet parser, Blockifier capture and OS VM in one process.
  * Inputs and the two malloc arenas must be disjoint. The decoded envelopes
  * and capture are views into the arenas. Reuse them after this call. */

@@ -4,7 +4,13 @@
 #include <stdlib.h>
 #include <string.h>
 
+typedef struct {
+    SnosRegistry *registry;
+    size_t workers;
+} RegistryView;
+
 struct SnosRegistry {
+    RegistryView views[BF_MAX_WORKERS];
     const CvmEngine *engine;
     BfPricing pricing;
     CvmPedersenTable *table;
@@ -25,6 +31,8 @@ SnosRegistry *snos_registry_new(const CvmEngine *engine, BfPricing pricing) {
     if (!engine || (pricing != BF_CHAINED_OS && pricing != BF_PUBLIC_OS)) return NULL;
     SnosRegistry *r = calloc(1,sizeof *r);
     if (r) {
+        for (size_t i = 0; i < BF_MAX_WORKERS; ++i)
+            r->views[i] = (RegistryView){r,i+1};
         r->engine = engine;
         r->pricing = pricing;
         r->table = cvm_pedersen_table_new();
@@ -86,7 +94,7 @@ static const BfClass *lookup(const SnosRegistry *r, const Felt *hash) {
 }
 
 static int resolve(void *ctx, const Felt *hash, BfClass *out) {
-    const BfClass *image = lookup(ctx,hash);
+    const BfClass *image = lookup(((RegistryView *)ctx)->registry,hash);
     if (!image || !out) return 0;
     *out = *image;
     return 1;
@@ -94,7 +102,7 @@ static int resolve(void *ctx, const Felt *hash, BfClass *out) {
 
 static int parent_read(void *ctx, BfSpace space, const Felt *address,
                        const Felt *key, Felt *out) {
-    const SnosRegistry *r = ctx;
+    const SnosRegistry *r = ((RegistryView *)ctx)->registry;
     if (!r || !r->parent || !out || !address) return 0;
     if (space != BF_COMPILED_HASH && space != BF_DECLARED)
         return snos_parent_read(r->parent,space,address,key,out);
@@ -113,10 +121,11 @@ static int class_check(void *ctx, const SnosInput *input,
 }
 
 static const char *verify(void *ctx, const SnosInput *input, const SnosCapture *capture) {
-    SnosRegistry *r = ctx;
-    if (!r) return "missing registry";
+    const RegistryView *view = ctx;
+    if (!view) return "missing registry";
+    SnosRegistry *r = view->registry;
     const char *err = snos_parent_check_reads(r->parent,input,capture,class_check,r,NULL);
-    return err ? err : snos_parent_check_with_table(r->parent,input,capture,r->table);
+    return err ? err : snos_parent_check_parallel(r->parent,input,capture,r->table,view->workers);
 }
 
 CvmError snos_registry_state(SnosRegistry *r, BfSession *session,
@@ -126,6 +135,6 @@ CvmError snos_registry_state(SnosRegistry *r, BfSession *session,
     if (!r || !r->parent || !session || !workers || workers > BF_MAX_WORKERS)
         return CVM_OPERAND;
     *out = (SnosState){.session=session,.read=parent_read,.resolve=resolve,
-        .workers=workers,.context=r,.transition=verify};
+        .workers=workers,.context=r->views+(workers-1),.transition=verify};
     return CVM_OK;
 }
