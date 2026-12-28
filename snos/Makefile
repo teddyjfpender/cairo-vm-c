@@ -93,7 +93,11 @@ native: all execute $(OUT)/snos-prepare
 $(OUT)/snos-prepare: prepare.c $(OUT)/libsnos.a decoder
 	$(CC) $(BF_FLAGS) $< "$(OUT)/libsnos.a" $(BF_LIBS) -lcurl -lisal -lminizip -o "$@"
 
-.PHONY: check-snapshot
+.PHONY: check-snapshot check-stream
+check-stream: $(OUT)/test-mainnet $(OUT)/snos-prepare
+	@test -n "$(ORACLE)" || { echo 'Supply ORACLE=/path/to/tools/oracle/fixtures'; exit 2; }
+	python3 -B test_stream.py "$<" "$(OUT)/snos-prepare" "$(ORACLE)"
+
 check-snapshot: $(OUT)/test-mainnet $(OUT)/snos-prepare
 	@test -n "$(ORACLE)" || { echo 'Supply ORACLE=/path/to/tools/oracle/fixtures'; exit 2; }
 	python3 -B test_snapshot.py "$<" "$(OUT)/snos-prepare" "$(ORACLE)"
@@ -142,7 +146,7 @@ check-sdk: sdk
 	    $(CC) -std=c11 $(CFLAGS) -Wall -Wextra -Werror client.c $$(pkg-config --cflags --libs snos-c) -o client && ./client
 	cp test_sdk.cpp "$(SDK)/client.cpp"
 	cd "$(SDK)" && export PKG_CONFIG_PATH="$$PWD/lib/pkgconfig:$$PKG_CONFIG_PATH" && \
-	    $(CXX) -std=c++17 -Wall -Wextra -Werror client.cpp $$(pkg-config --cflags --libs snos-c) -o client && ./client
+	    $(CXX) -std=c++17 $(CXXFLAGS) $(filter -fsanitize=% -fno-sanitize-recover=% -no-pie,$(CFLAGS)) -Wall -Wextra -Werror client.cpp $$(pkg-config --cflags --libs snos-c) -o client && ./client
 	rm -f "$(SDK)/client.c" "$(SDK)/client.cpp" "$(SDK)/client"
 
 .PHONY: check-transport
@@ -163,6 +167,7 @@ check-classes: native
 	$(CC) $(BF_FLAGS) test_snapshot.c "$(OUT)/libsnos.a" $(BF_LIBS) -lcurl -lisal -lminizip -o "$(OUT)/test-snapshot"
 	"$(OUT)/test-snapshot"
 	"$(OUT)/snos-prepare" --help
+	python3 -B test_prepare.py "$(OUT)/snos-prepare"
 	$(CC) $(BF_FLAGS) test_casm.c "$(OUT)/libsnos.a" $(BF_LIBS) -o "$(OUT)/test-casm"
 	python3 -B test_casm.py "$(OUT)/test-casm"
 
@@ -181,7 +186,7 @@ check-mainnet check-mainnet-live check-window check-witness: $(OUT)/test-mainnet
 # the pinned local mainnet fixture directory. Neither target uses RPC.
 .PHONY: check-native check-archive
 check-native: smoke check-sdk check-input check-host
-check-archive: check-native check-mainnet check-window check-witness check-snapshot
+check-archive: check-native check-mainnet check-window check-witness check-snapshot check-stream
 
 .PHONY: check-paths
 check-paths: export SNOS_CHECK_PATHS = 1

@@ -15,6 +15,8 @@
 
 static const char usage[] =
     "usage: snos-prepare HEIGHT 0xBLOCK_HASH BATCH.json|mainnet PARENT.ndjson SHA256 [WORKERS] [--witness|--plan]\n"
+    "       snos-prepare --stream HEIGHT COUNT PARENT.ndjson SHA256 [WORKERS] [--witness|--plan]\n"
+    "       stream COUNT lines of 0xBLOCK_HASH, a space, and a single-line RPC batch on stdin\n"
     "       verify a nonempty SN_MAIN 0.14.4 block using a pinned chained parent snapshot\n"
     "       WORKERS defaults to 1 (max 6), --witness includes ordered calls, accesses and effects\n"
     "       --plan emits prefetch keys and deletion candidates for this block\n"
@@ -215,26 +217,57 @@ static int emit(const SnosPending *p, int details, int plan) {
     return !fflush(stdout) && !ferror(stdout);
 }
 
+static int parse_hash(const char *s, Felt *hash) {
+    return !strncmp(s,"0x",2) && strlen(s) <= 66 && felt_parse(hash,s);
+}
+
+/* A bounded line, including a maximal pin, delimiter, LF and terminator.
+ * No getline growth, path interpretation, or implicit network access.
+ * An embedded NUL hides the required newline and fails the whole record. */
+enum { RECORD_CAP = 66+1+SNOS_INPUT_MAX+2 };
+static const char *record(char *row, unsigned h, Felt *hash, SnosInput *input) {
+    if (!fgets(row,RECORD_CAP,stdin)) return "missing stream record";
+    char *end = strchr(row,'\n');
+    if (!end) return "oversized, binary or unterminated stream record";
+    char *sep = strchr(row,' ');
+    if (!sep) return "missing stream pin";
+    *sep++ = '\0';
+    if (!parse_hash(row,hash)) return "invalid stream pin";
+    return snos_input_parse(input,h,hash,sep,(size_t)(end-sep));
+}
+
+static void timing(const SnosReport *r, size_t bytes, double start, double cpu, double batch,
+                   double read, double opened, double prepared) {
+    double end = ms(CLOCK_MONOTONIC);
+    fprintf(stderr,"{\"batch_ms\":%.3f,\"parent_read_ms\":%.3f,\"open_ms\":%.3f,"
+            "\"prepare_ms\":%.3f,\"emit_ms\":%.3f,\"elapsed_ms\":%.3f,\"cpu_ms\":%.3f,"
+            "\"parent_bytes\":%zu,\"decode_bytes\":%zu,\"capture_bytes\":%zu,\"peak_kib\":%ld}\n",
+            batch-start,read-batch,opened-read,prepared-opened,end-prepared,end-start,
+            ms(CLOCK_PROCESS_CPUTIME_ID)-cpu,bytes,r->decoded_bytes,r->capture_bytes,peak_kib());
+}
+
 int main(int argc, char **argv) {
     if (argc == 2 && !strcmp(argv[1],"--help")) { fputs(usage,stdout); return 0; }
     int details = argc > 1 && !strcmp(argv[argc-1],"--witness");
     int plan = argc > 1 && !strcmp(argv[argc-1],"--plan");
     argc -= details || plan;
     unsigned workers = argc == 7 ? bounded(argv[6],6) : 1;
-    unsigned h = argc >= 2 ? bounded(argv[1],UINT32_MAX-1) : 0;
+    int stream = argc >= 2 && !strcmp(argv[1],"--stream");
+    unsigned h = argc >= 3 ? bounded(argv[1+stream],UINT32_MAX-1) : 0;
+    unsigned count = stream && argc >= 4 ? bounded(argv[3],UINT32_MAX-h) : 1;
     Felt hash;
     unsigned char digest[32];
-    if ((argc != 6 && argc != 7) || !workers || h < 10 || strncmp(argv[2],"0x",2) ||
-        strlen(argv[2]) > 66 || !felt_parse(&hash,argv[2]) || !pin(argv[5],digest)) {
+    if ((argc != 6 && argc != 7) || !workers || h < 10 || !count ||
+        (!stream && !parse_hash(argv[2],&hash)) || !pin(argv[5],digest)) {
         fputs(usage,stderr);
         return 2;
     }
 
     const char *stats = getenv("SNOS_STATS");
     double start = ms(CLOCK_MONOTONIC), cpu = ms(CLOCK_PROCESS_CPUTIME_ID);
-    int network = !strcmp(argv[3],"mainnet");
+    int network = !stream && !strcmp(argv[3],"mainnet");
     if (network && curl_global_init(CURL_GLOBAL_DEFAULT)) return 1;
-    char *buf = NULL;
+    char *buf = NULL, *row = NULL;
     size_t n = 0, line = 0;
     SnosInput input = {0};
     CvmEngine *engine = NULL;
@@ -243,47 +276,65 @@ int main(int argc, char **argv) {
     BfSession *session = NULL;
     SnosReport report = {0};
     SnosWorkspace space = {.decode_size=8UL<<20,.capture_size=64UL<<20};
-    const char *why = "cannot read RPC batch";
-    if (network) {
-        why = snos_input_fetch(h,&buf,&n);
+    Felt recent[10];
+    const char *why = "cannot allocate stream reader";
+    if (stream && !(row = malloc(RECORD_CAP))) goto done;
+    for (unsigned i = 0; i < count; ++i, ++h) {
+        if (i) {
+            start = ms(CLOCK_MONOTONIC);
+            cpu = ms(CLOCK_PROCESS_CPUTIME_ID);
+            report = (SnosReport){0};
+        }
+        if (stream) {
+            why = record(row,h,&hash,&input);
+        } else {
+            if (network) {
+                why = snos_input_fetch(h,&buf,&n);
+                if (why) goto done;
+            } else if (!load(argv[3],SNOS_INPUT_MAX,&buf,&n)) {
+                why = "cannot read RPC batch";
+                goto done;
+            }
+            why = snos_input_parse(&input,h,&hash,buf,n);
+            free(buf);
+            buf = NULL;
+        }
         if (why) goto done;
-    } else if (!load(argv[3],SNOS_INPUT_MAX,&buf,&n)) goto done;
-    why = snos_input_parse(&input,h,&hash,buf,n);
-    if (why) goto done;
-    free(buf);
-    buf = NULL;
-    if (!input.count) { why = "empty block, use snos-execute"; goto done; }
-
-    double batch = ms(CLOCK_MONOTONIC);
-    why = "cannot read pinned parent";
-    if (!load(argv[4],1UL<<30,&buf,&n)) goto done;
-    double read = ms(CLOCK_MONOTONIC);
-    why = "engine initialization failed";
-    if (cvm_engine_create(CVM_ABI_VERSION,CVM_ENGINE_TABLES,&engine)) goto done;
-    why = snos_snapshot_open(engine,&input,buf,n,digest,workers,&snapshot,&line);
-    if (why) goto done;
-    free(buf);
-    buf = NULL;
-    double opened = ms(CLOCK_MONOTONIC);
-    why = "cannot allocate chain session or workspace";
-    chain = snos_chain_new(snos_snapshot_registry(snapshot),&input);
-    session = bf_session_create(engine);
-    space.decode = malloc(space.decode_size);
-    space.capture = malloc(space.capture_size);
-    if (!chain || !session || !space.decode || !space.capture) goto done;
-    snos_chain_set_witness(chain,1);
-    why = snos_chain_stage(chain,&input,&space,session,workers,&report);
-    if (why) goto done;
-    double prepared = ms(CLOCK_MONOTONIC);
-    if (!emit(snos_chain_pending(chain),details,plan)) why = "cannot write capture";
-    else if (snos_chain_commit(chain,&hash)) why = "cannot acknowledge prepared block";
-    if (!why && stats && !strcmp(stats,"1")) {
-        double end = ms(CLOCK_MONOTONIC);
-        fprintf(stderr,"{\"batch_ms\":%.3f,\"parent_read_ms\":%.3f,\"open_ms\":%.3f,"
-                "\"prepare_ms\":%.3f,\"emit_ms\":%.3f,\"elapsed_ms\":%.3f,\"cpu_ms\":%.3f,"
-                "\"parent_bytes\":%zu,\"decode_bytes\":%zu,\"capture_bytes\":%zu,\"peak_kib\":%ld}\n",
-                batch-start,read-batch,opened-read,prepared-opened,end-prepared,end-start,
-                ms(CLOCK_PROCESS_CPUTIME_ID)-cpu,n,report.decoded_bytes,report.capture_bytes,peak_kib());
+        if (!input.count) { why = "empty block, use snos-execute"; goto done; }
+        if (i >= 10 && memcmp(recent[i%10].limb,input.historical_hash.limb,sizeof hash.limb)) {
+            why = "history differs from committed stream";
+            goto done;
+        }
+        double batch = ms(CLOCK_MONOTONIC), read = batch, opened = batch;
+        if (!i) {
+            why = "cannot read pinned parent";
+            if (!load(argv[4],1UL<<30,&buf,&n)) goto done;
+            read = ms(CLOCK_MONOTONIC);
+            why = "engine initialization failed";
+            if (cvm_engine_create(CVM_ABI_VERSION,CVM_ENGINE_TABLES,&engine)) goto done;
+            why = snos_snapshot_open(engine,&input,buf,n,digest,workers,&snapshot,&line);
+            if (why) goto done;
+            free(buf);
+            buf = NULL;
+            opened = ms(CLOCK_MONOTONIC);
+            why = "cannot allocate chain session or workspace";
+            chain = snos_chain_new(snos_snapshot_registry(snapshot),&input);
+            session = bf_session_create(engine);
+            space.decode = malloc(space.decode_size);
+            space.capture = malloc(space.capture_size);
+            if (!chain || !session || !space.decode || !space.capture) goto done;
+            snos_chain_set_witness(chain,1);
+        }
+        why = snos_chain_stage(chain,&input,&space,session,workers,&report);
+        if (why) goto done;
+        double prepared = ms(CLOCK_MONOTONIC);
+        if (!emit(snos_chain_pending(chain),details,plan)) why = "cannot write capture";
+        else if (snos_chain_commit(chain,&hash)) why = "cannot acknowledge prepared block";
+        if (why) goto done;
+        recent[i%10] = hash;
+        if (stats && !strcmp(stats,"1"))
+            timing(&report,i ? 0 : n,start,cpu,batch,read,opened,prepared);
+        snos_input_close(&input);
     }
 done:
     if (why) {
@@ -301,6 +352,7 @@ done:
     if (engine) cvm_engine_destroy(engine);
     snos_input_close(&input);
     free(buf);
+    free(row);
     if (network) curl_global_cleanup();
     return why != NULL;
 }

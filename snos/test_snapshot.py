@@ -91,42 +91,46 @@ def write_snapshot(path, lines):
     return digest.hexdigest()
 
 
-def child_root(driver, archive):
+def child_roots(driver, archive, *, window=False):
     archive.seek(0)
     result = subprocess.run([driver, '--serial', '--witness'], stdin=archive,
-                            env=dict(os.environ, SNOS_TEST_CHILD_ROOT='1'), capture_output=True)
+                            env=dict(os.environ, SNOS_TEST_CHILD_ROOT='all' if window else '1'),
+                            capture_output=True)
     require(result.returncode == 0, 'native witness driver failed')
     roots = re.findall(rb'^child_contracts=(0x[0-9a-fA-F]{1,64})$', result.stdout, re.M)
-    require(len(roots) == 1, 'missing or ambiguous child contracts root')
-    return roots[0].decode('ascii')
+    require(len(roots) == (100 if window else 1), 'missing or ambiguous child contracts root')
+    return [r.decode('ascii') for r in roots]
 
 
-def rpc_batch(folder, snapshot, child):
-    modern = load(folder, 'modern')
+def rpc_batches(modern, snapshot, children):
     history = modern['history.json']
-    first = modern[f'{HEIGHT}.json']
-    block, update = first['block'], first['update']
+    hashes = dict(history['hashes'])
+    old = history['root']
     with snapshot.open('rb') as f:
         for _ in range(CLASSES + 1):
             next(f)
         before = json.loads(next(f))['global_roots']
-    require(before['block_hash'] == block['parent_hash'] and
-            update['old_root'] == history['root'], 'archive parent mismatch')
-    require(not any(update['state_diff'].get(k) for k in
-                    ('declared_classes', 'deprecated_declared_classes',
-                     'migrated_compiled_classes', 'replaced_classes')), 'unexpected class update')
-    after = dict(before, contracts_tree_root=child, block_hash=block['block_hash'])
-    ancestors = []
-    for height in range(HEIGHT-1, HEIGHT-11, -1):
-        row = dict(status=block['status'], block_number=height,
-                   block_hash=history['hashes'][str(height)])
-        if height > HEIGHT-10:
-            row['parent_hash'] = history['hashes'][str(height-1)]
-        ancestors.append(row)
-    ancestors[0]['new_root'] = history['root']
-    results = ['0x534e5f4d41494e', ancestors[0], first['hashes'], block, update,
-               dict(global_roots=before), dict(global_roots=after), *ancestors[1:]]
-    return [dict(jsonrpc='2.0', id=i, result=v) for i, v in enumerate(results)]
+    for height, child in enumerate(children, HEIGHT):
+        item = modern[f'{height}.json']
+        block, update = item['block'], item['update']
+        require(before['block_hash'] == block['parent_hash'] == hashes[str(height-1)] and
+                update['old_root'] == old, 'archive parent mismatch')
+        require(not any(update['state_diff'].get(k) for k in
+                        ('declared_classes', 'deprecated_declared_classes',
+                         'migrated_compiled_classes', 'replaced_classes')), 'unexpected class update')
+        after = dict(before, contracts_tree_root=child, block_hash=block['block_hash'])
+        ancestors = []
+        for h in range(height-1, height-11, -1):
+            row = dict(status=block['status'], block_number=h, block_hash=hashes[str(h)])
+            if h > height-10:
+                row['parent_hash'] = hashes[str(h-1)]
+            ancestors.append(row)
+        ancestors[0]['new_root'] = old
+        results = ['0x534e5f4d41494e', ancestors[0], item['hashes'], block, update,
+                   dict(global_roots=before), dict(global_roots=after), *ancestors[1:]]
+        yield [dict(jsonrpc='2.0', id=i, result=v) for i, v in enumerate(results)]
+        before, old = after, block['new_root']
+        hashes[str(height)] = block['block_hash']
 
 
 def broken_rows(source, duplicate):
@@ -144,7 +148,7 @@ def broken_rows(source, duplicate):
 
 def check_witness(report, block, diff):
     receipts = report['receipts']
-    require(len(receipts) == report['transactions'] and
+    require(len(receipts) == report['transactions'] == len(block['transactions']) and
             len(report['os_reads']) == report['reads'] and
             len(report['journal']) == report['writes'] and
             sum(len(r['calls']) for r in receipts) == report['calls'] and
@@ -156,18 +160,36 @@ def check_witness(report, block, diff):
                 int(receipt['fee'], 16) == int(source['actual_fee']['amount'], 16) and
                 receipt['reverted'] is (source['execution_status'] == 'REVERTED'),
                 'receipt mismatch')
+        def values(items):
+            return [int(v, 16) for v in items]
+
+        require(len(receipt['events']) == len(source['events']) and
+                len(receipt['messages']) == len(source['messages_sent']), 'effect count mismatch')
+        for event, expected in zip(receipt['events'], source['events']):
+            require(0 <= event['call'] < len(receipt['calls']) and
+                    int(event['contract'], 16) == int(expected['from_address'], 16) and
+                    all(values(event[k]) == values(expected[k]) for k in ('keys', 'data')),
+                    'event content or ordering mismatch')
+        for message, expected in zip(receipt['messages'], source['messages_sent']):
+            require(0 <= message['call'] < len(receipt['calls']) and
+                    int(message['from'], 16) == int(expected['from_address'], 16) and
+                    int(message['to'], 16) == int(expected['to_address'], 16) and
+                    values(message['payload']) == values(expected['payload']),
+                    'message content or ordering mismatch')
         for i, call in enumerate(receipt['calls']):
             require(call['parent'] is None or 0 <= call['parent'] < i, 'bad call parent')
         for access in receipt['accesses']:
             require(0 <= access['call'] < len(receipt['calls']) and
                     not (access['undone'] and access['apply']), 'bad access ownership or rollback')
 
-    # BfSpace tags for storage and nonces. Compare sorted lists so a repeated
+    # BfSpace tags for storage, nonces and deployments. Compare sorted lists so a repeated
     # journal entry cannot silently replace another write.
     writes = [(0, int(group['address'], 16), int(row['key'], 16), int(row['value'], 16))
               for group in diff['storage_diffs'] for row in group['storage_entries']]
     writes += [(1, int(row['contract_address'], 16), 0, int(row['nonce'], 16))
                for row in diff['nonces']]
+    writes += [(2, int(row['address'], 16), 0, int(row['class_hash'], 16))
+               for row in diff['deployed_contracts']]
     journal = [(row['space'], int(row['address'], 16), int(row['key'], 16), int(row['after'], 16))
                for row in report['journal']]
     require(sorted(writes) == sorted(journal), 'journal differs from pinned state update')
@@ -179,8 +201,8 @@ def run(driver, binary, folder, work):
     parent, batch = work / 'parent.ndjson', work / 'batch.json'
     with TemporaryFile('w+b', dir=work) as archive:
         digest = write_snapshot(parent, snapshot_lines(folder, archive))
-        child = child_root(driver, archive)
-    rpc = rpc_batch(folder, parent, child)
+        children = child_roots(driver, archive)
+    rpc = next(rpc_batches(load(folder, 'modern'), parent, children))
     block = rpc[3]['result']
     pin = block['block_hash']
     batch.write_bytes(encode(rpc))
