@@ -6,7 +6,7 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: vm-runs-${{ github.ref }}
+  group: vm-verify-${{ github.ref }}
   cancel-in-progress: true
 env:
   CFLAGS: -O3 -march=native -DCVM_USE_INT128 -DCVM_USE_SIMD
@@ -80,10 +80,15 @@ jobs:
           persist-credentials: false
       - name: Exercise VM paths under ASan and UBSan
         run: |
-          make -s -j4 CFLAGS="$CFLAGS -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer -fno-sanitize-recover=all" check-c
+          lscpu
+          make -s -j4 sanitize SANBUILD="-DCVM_USE_INT128 -DCVM_USE_SIMD -march=native"
+          make clean
+          make -s -j4 CC=clang sanitize SANBUILD="-DCVM_USE_INT128 -DCVM_USE_SIMD -march=native"
           make clean
       - name: Compare with the executable Lean specification
+        if: always()
         run: |
+          make clean
           make proof-tools TOOLS=lean
           make -j4 check-spec
   coverage:
