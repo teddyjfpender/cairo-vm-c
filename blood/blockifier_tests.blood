@@ -100,3 +100,18 @@ test "Pedersen partial sums check both sides across map and slot changes" {
     assert cache.hits == 19
     assert hash_pair(mut cache, table, felt(99), felt(0)) == pedersen(felt(99), felt(0))
 }
+
+test "Pedersen collisions only replace the full matching pair" {
+    let c = block_cache(true)
+    let t = PedersenTable.new()
+    let a = felt(11)
+    let b = Felt { a: 11, d: 1024 }
+    let z = felt(2)
+    for x in [a, b, a] {
+        assert hash_pair(mut c, t, x, z) == pedersen(x, z)
+        assert hash_pair(mut c, t, z, x) == pedersen(z, x)
+    }
+    assert c.hits == 0 && c.pairs.len() == 1
+    assert hash_pair(mut c, t, z, a) == pedersen(z, a)
+    assert c.hits == 1
+}

@@ -1,6 +1,6 @@
 namespace cairo
 
-// Scratch belongs to one block and one class. Never memoize signatures,
+// Scratch belongs to a single prepared VM. Never memoize signatures,
 // transaction results, random draws, or any state-dependent decisions.
 priv struct HashEntry { x: Felt, y: Felt, value: Felt }
 
@@ -9,7 +9,7 @@ priv struct BuiltinCache {
     bases: EcCache
     pairs: Vec<HashEntry>
     left: Option<LeftTerm> = .None
-    next: u64 = 0
+    index: [u16; 1024] = [0; 1024]
     hits: u64 = 0
 }
 
@@ -19,7 +19,12 @@ priv fn block_cache(fast: bool) -> BuiltinCache {
 
 priv fn hash_pair(mut cache: BuiltinCache, table: PedersenTable, x: Felt, y: Felt) -> Felt {
     if !cache.fast || table.points.is_empty() { return pedersen(x, y) }
-    for entry in cache.pairs {
+    // A direct-mapped hint bounds both lookup time and memory. A
+    // collision replaces the candidate only after computing the full hash.
+    let bucket = (x.a ^ x.b ^ x.c ^ x.d ^ y.a ^ y.b ^ y.c ^ y.d) & 1023
+    let id = cache.index[bucket].to_u64()
+    if id != 0 {
+        let entry = cache.pairs[id - 1]
         if eqf(x, entry.x) && eqf(y, entry.y) {
             cache.hits += 1
             return entry.value
@@ -27,10 +32,10 @@ priv fn hash_pair(mut cache: BuiltinCache, table: PedersenTable, x: Felt, y: Fel
     }
     let value = table_hash(table, mut cache.left, x, y)
     let entry = HashEntry { x, y, value }
-    if cache.pairs.len() < 16 { cache.pairs.push(entry) }
+    if id != 0 { cache.pairs[id - 1] = entry }
     else {
-        cache.pairs[cache.next] = entry
-        cache.next = (cache.next + 1) % 16
+        cache.pairs.push(entry)
+        cache.index[bucket] = cache.pairs.len().to_u16()
     }
     value
 }
