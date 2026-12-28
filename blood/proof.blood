@@ -60,6 +60,20 @@ priv fn reads_zero(base: u64, biased: u16) -> bool {
 // The end jump reads [fp-1] = [1:1]. Only the initial [1:0] might still
 // be unaccessed. No bitmap or clear proportional to stack extent needed.
 priv fn plain_size(vm: Machine, fast: bool) -> u64 fails { Fault } {
+    let n: u64 = 1
+    while n < vm.rows.len() || vm.gaps > 2 * n {
+        if n > vm.row_limit / 2 { fail .Limit }
+        n *= 2
+    }
+    // Only inspect the first public cell when that one hole changes
+    // the answer. Large traces already cover every 16-bit displacement.
+    let needs_zero = vm.gaps == 2 * n
+    if fast && !needs_zero && 13 * n >= 65535 {
+        for row in vm.rows {
+            if row.position >> 63 != 0 { fail .Address }
+        }
+        return n
+    }
     let lo: u16 = 65535
     let hi: u16 = 0
     let zero = false
@@ -71,7 +85,7 @@ priv fn plain_size(vm: Machine, fast: bool) -> u64 fails { Fault } {
         let d = plan.decoded
         lo = std.num.min(lo, std.num.min(d.dst, std.num.min(d.op0, d.op1)))
         hi = std.num.max(hi, std.num.max(d.dst, std.num.max(d.op0, d.op1)))
-        if !zero {
+        if (!fast || needs_zero) && !zero {
             let a = if d.op0_fp { r.fp } else { r.ap }
             zero = reads_zero(if d.dst_fp { r.fp } else { r.ap }, d.dst) || reads_zero(a, d.op0)
             if d.src == 0 {
@@ -89,8 +103,7 @@ priv fn plain_size(vm: Machine, fast: bool) -> u64 fails { Fault } {
     }
     let holes = vm.gaps + (if zero { 0 } else { 1 })
     let span = (hi - lo).to_u64()
-    let n: u64 = 1
-    while n < vm.rows.len() || 13 * n < span || 2 * n < holes {
+    while 13 * n < span || 2 * n < holes {
         if n > vm.row_limit / 2 { fail .Limit }
         n *= 2
     }
