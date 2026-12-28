@@ -270,6 +270,9 @@ static int witness_product(Felt *out, const Felt *a, unsigned shift)
 {
     CvmWord lo = a->limb[0], hi = a->limb[1];
     if (a->limb[2] | a->limb[3]) return 0;
+    /* A zero witness needs no shift or multiplier dispatch. The
+     * caller already checked both operands and the fresh output. */
+    if (!(lo | hi)) { *out = *a; return 1; }
     if (shift == 64) {
         out->limb[1] = lo;
         out->limb[2] = hi;

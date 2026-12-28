@@ -88,7 +88,9 @@ static void check_segment(CvmProgram *p, CvmPedersenTable *table, size_t n,
         }
     }
     divisions = 0;
+#ifdef CVM_USE_INT128
     refuse = mode == REFUSE;
+#endif
     error = fill ? cvm_complete(v,2,&stop) : cvm_validate(v,2,&stop);
     refuse = 0;
     if (mode == HOLE) assert(error == CVM_MISSING);

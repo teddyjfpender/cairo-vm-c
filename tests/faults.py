@@ -404,6 +404,8 @@ FAULTS["src/copy_limit.h"] = {
 FAULTS["src/class_loop.h"] = {
     "prepared arithmetic and appends leave no trace rows after the first":
         ("                else if (rows && i > 1) group_rows(p,rows+n,rows[n],i);\n", ""),
+    "a witness with only a high word is treated as zero":
+        ("if (!(lo | hi)) { *out = *a; return 1; }", "if (!lo) { *out = *a; return 1; }"),
     "the 123-bit witness shift drops the low carry":
         ("out->limb[2] = (lo >> 5) + (hi << 59);", "out->limb[2] = hi << 59;"),
     "the 128-bit witness shift admits a 124-bit factor":
