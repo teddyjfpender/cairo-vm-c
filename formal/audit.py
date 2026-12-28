@@ -39,7 +39,8 @@ SPEC = {
     'spec/Group': ('Spec.Group', 'windows digits_exact digits_small digits_sum hit_shift walk_some other_walk '
                                  'window_check'),
     'spec/Curve': ('Spec.Curve', 'constants add_on add_comm neg_add sign times_eq pedersen_windows ecOp_iff'),
-    'spec/Reduce': ('Spec.Reduce', 'lower_exact reduce_exact reduce_unique formula unique_eq out_eq zero_iff'),
+    'spec/Reduce': ('Spec.Reduce', 'lower_exact reduce_exact reduce_unique formula unique_eq out_eq zero_iff '
+                                   'partial_mix partial_bound double_cube double_mix'),
     'spec/Formulas': ('Spec.Formulas', 'join_bounds twice_bounds join_point twice_point join_words twice_words'),
     'spec/Blake': ('Spec.Blake', 'mix_comm half_any_order rows_rounds lanes_rounds iv_exact sigma_permutes'),
     'spec/Block': ('Spec.Block', 'run_split mixed_eq Sound.either Sound.only Sound.one Sound.andThen loop_sound traced_run loop_eq'),

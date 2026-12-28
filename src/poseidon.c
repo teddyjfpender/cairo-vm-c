@@ -58,7 +58,7 @@ static void mix(Fe s[3])
  *
  * Thus only u' needs a tidy. The last round emits x'=2*u+v+w and
  * y'=v+w directly, so the change of coordinates needs no division.
- * See partial_mix and partial_bound in tools/lean_residue.lean. */
+ * See partial_mix and partial_bound in formal/spec/Reduce.lean. */
 static void partial(Fe s[3], const Fe *k)
 {
     Fe u, v, t, twice, z, x, y, keyed, square;
