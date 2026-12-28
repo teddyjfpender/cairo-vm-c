@@ -116,3 +116,38 @@ test "allocation-free restart clears old assignments and validates seeds first" 
     vm.seed(3, .Number(felt(1)))?
     assert vm.read_at(stack(1)) is .Empty
 }
+
+test "trace, budget and stop cut a span without logging failed steps" {
+    let op = felt(0x482480017fff8000)
+    let vm = Machine.new([op, felt(1), op, felt(1), op, felt(1)], 4, start(1, 1))?
+    vm.set_trace(2)?
+    vm.seed(0, .Number(felt(7)))?
+    let stop = Addr { seg: 0, off: 4 }
+    assert vm.run_until(8, true, stop) == Outcome { done: 2, fault: .None }
+    assert vm.trace_len() == 2
+    assert vm.trace_at(0)? == start(1, 1)
+    assert vm.trace_at(1)? == Regs { pc: Addr { seg: 0, off: 2 }, ap: 2, fp: 1 }
+    assert vm.run(1, true) == Outcome { done: 0, fault: .Some(.Limit) }
+    assert (try vm.step()).is_err()
+    assert vm.used() == 3
+    vm.reset(start(1, 1))
+    assert vm.trace_len() == 0
+    assert vm.run(1, true).fault is .Some(.Missing)
+    assert vm.trace_len() == 0
+    vm.seed(0, .Number(felt(2)))?
+    assert vm.run_until(3, true, Addr { seg: 0, off: 1 }) == Outcome { done: 2, fault: .Some(.Limit) }
+    assert vm.registers().pc == stop
+    assert vm.trace_len() == 2
+}
+
+test "traced step on stack code preserves PC segment" {
+    let r = Regs { pc: stack(0), ap: 2, fp: 2 }
+    let vm = Machine.new([felt(0)], 3, r)?
+    vm.seed(0, .Number(felt(0x480680017fff8000)))?
+    vm.seed(1, .Number(felt(9)))?
+    vm.set_trace(2)?
+    vm.step()?
+    assert vm.trace_at(0)? == r
+    assert (try vm.trace_at(1)).is_err()
+    assert read(vm, stack(2)) == felt(9)
+}

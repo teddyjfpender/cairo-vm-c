@@ -73,11 +73,20 @@ priv fn push_one(mut vm: Machine, d: Insn) -> u64 {
 }
 
 @inline
-priv fn quick(mut vm: Machine, plan: Plan, d: Insn, remaining: u64) -> u64 {
+priv fn quick(mut vm: Machine, plan: Plan, d: Insn, remaining: u64, stop_pc: u64) -> u64 {
     let r = vm.regs
     match plan.path {
         .General => 0,
-        .Batch => batch(mut vm, d, std.num.min(plan.argument, remaining)),
+        .Batch => {
+            let width: u64 = if d.src == 1 { 2 } else { 1 }
+            let n = std.num.min(plan.argument, remaining)
+            // The PC cannot stop on immediate data within this span.
+            if stop_pc > r.pc.off && stop_pc < r.pc.off + n * width {
+                let delta = stop_pc - r.pc.off
+                if delta % width == 0 { n = delta / width }
+            }
+            batch(mut vm, d, n)
+        },
         .Push => push_one(mut vm, d),
         .Call => {
             if r.ap != vm.cells.len() || vm.capacity - r.ap < 2 { return 0 }
@@ -167,27 +176,49 @@ pub struct Outcome {
 // One run is a finite prefix. On rejection the registers and memory still
 // describe precisely the first 'done' successful steps.
 pub fn Machine.run(mut vm: Machine, budget: u64, fast: bool) -> Outcome {
+    drive(mut vm, budget, fast, .None)
+}
+
+pub fn Machine.run_until(mut vm: Machine, budget: u64, fast: bool, stop: Addr) -> Outcome {
+    drive(mut vm, budget, fast, .Some(stop))
+}
+
+priv fn drive(mut vm: Machine, budget: u64, fast: bool, stop: Option<Addr>) -> Outcome {
     let done: u64 = 0
-    while done < budget {
-        let pc = vm.regs.pc
+    let traced = vm.row_limit != 0
+    let limit = if traced { std.num.min(budget, vm.row_limit - vm.rows.len()) } else { budget }
+    let stop_pc = match stop { .Some(p) if p.seg == 0 => p.off, _ => std.u64.MAX }
+    while done < limit {
+        let before = vm.regs
+        let pc = before.pc
+        if stop is .Some(end) && pc == end { break }
         if fast && pc.seg == 0 && pc.off < vm.plans.len() {
             let plan = vm.plans[pc.off]
             let d = match plan.decoded {
                 .Err(e) => return Outcome { done, fault: .Some(e) },
                 .Ok(v) => v,
             }
-            let n = quick(mut vm, plan, d, budget - done)
+            let n = quick(mut vm, plan, d, limit - done, stop_pc)
             if n != 0 {
+                if traced {
+                    if n == 1 { record(mut vm, before) }
+                    else { record_span(mut vm, before, n, if d.src == 1 { 2 } else { 1 }) }
+                }
                 done += n
                 continue
             }
             let rc: Result<(), Fault> = try execute(mut vm, d)
             if rc is .Err(e) { return Outcome { done, fault: .Some(e) } }
         } else {
-            let rc: Result<(), Fault> = try vm.step()
+            let rc: Result<(), Fault> = try checked_step(mut vm)
             if rc is .Err(e) { return Outcome { done, fault: .Some(e) } }
         }
+        if traced { record(mut vm, before) }
         done += 1
+    }
+    if done == limit && limit < budget {
+        if stop is .Some(end) && vm.regs.pc == end { return Outcome { done, fault: .None } }
+        return Outcome { done, fault: .Some(.Limit) }
     }
     Outcome { done, fault: .None }
 }

@@ -31,6 +31,8 @@ pub struct Machine {
     priv capacity: u64
     priv regs: Regs
     priv plans: Vec<Plan>
+    priv rows: Vec<TraceRow>
+    priv row_limit: u64
 }
 
 pub fn Machine.new(move code: Vec<Felt>, capacity: u64, regs: Regs) -> Machine fails { Fault } {
@@ -41,7 +43,7 @@ pub fn Machine.new(move code: Vec<Felt>, capacity: u64, regs: Regs) -> Machine f
     }
     let plans = prepare(code)
     let cells = Vec.with_capacity<Felt>(capacity)
-    Machine { code, cells, capacity, regs, plans }
+    Machine { code, cells, capacity, regs, plans, rows: [], row_limit: 0 }
 }
 
 // Keep the immutable image, decode plans and stack allocation. Shortening
@@ -49,6 +51,7 @@ pub fn Machine.new(move code: Vec<Felt>, capacity: u64, regs: Regs) -> Machine f
 // A later sparse write explicitly fills every skipped position with hole().
 pub fn Machine.reset(mut vm: Machine, regs: Regs) {
     vm.cells.clear()
+    vm.rows.clear()
     vm.regs = regs
 }
 
@@ -247,10 +250,17 @@ priv fn execute(mut vm: Machine, d: Insn) fails { Fault } {
     vm.regs = next
 }
 
-pub fn Machine.step(mut vm: Machine) fails { Fault } {
+priv fn checked_step(mut vm: Machine) fails { Fault } {
     let word = read(vm, vm.regs.pc)
     if empty(word) { fail .Missing }
     if is_ptr(word) { fail .Operand }
     let d = decode(word)?
     execute(mut vm, d)?
+}
+
+pub fn Machine.step(mut vm: Machine) fails { Fault } {
+    let before = vm.regs
+    if vm.row_limit != 0 && vm.rows.len() == vm.row_limit { fail .Limit }
+    checked_step(mut vm)?
+    if vm.row_limit != 0 { record(mut vm, before) }
 }

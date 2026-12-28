@@ -1,0 +1,35 @@
+namespace cairo
+
+// Only segments 0 and 1 can be fetched. A successfully fetched word
+// lies in a Vec<Felt>, so its offset fits in 63 bits even on host64.
+@derive(Copy)
+priv struct TraceRow { position: u64, ap: u64, fp: u64 }
+
+// Zero disables logging. Reset retains the allocation and the limit.
+pub fn Machine.set_trace(mut vm: Machine, limit: u64) fails { Fault } {
+    if limit > std.u64.MAX / 24 { fail .Limit }
+    vm.rows.clear()
+    vm.rows.reserve(limit)
+    vm.row_limit = limit
+}
+
+pub fn Machine.trace_len(vm: Machine) -> u64 { vm.rows.len() }
+
+pub fn Machine.trace_at(vm: Machine, index: u64) -> Regs fails { Fault } {
+    if index >= vm.rows.len() { fail .Missing }
+    let row = vm.rows[index]
+    let pc = Addr { seg: row.position >> 63, off: row.position & 0x7fffffffffffffff }
+    Regs { pc, ap: row.ap, fp: row.fp }
+}
+
+@inline
+priv fn record(mut vm: Machine, r: Regs) {
+    vm.rows.push(TraceRow { position: (r.pc.seg << 63) | r.pc.off, ap: r.ap, fp: r.fp })
+}
+
+// Equal pushes have a fixed stride, AP++ and no frame changes.
+priv fn record_span(mut vm: Machine, before: Regs, n: u64, width: u64) {
+    for i in 0..n {
+        vm.rows.push(TraceRow { position: before.pc.off + i * width, ap: before.ap + i, fp: before.fp })
+    }
+}
