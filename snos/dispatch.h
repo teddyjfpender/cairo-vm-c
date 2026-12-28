@@ -69,9 +69,32 @@ typedef enum {
     SNOS_CALL_INFO,                  /* checked index -> phase, kind, delegate, failed */
     SNOS_NEXT_ACCESS,                /* checked index, kind, contract, key -> value */
     SNOS_ACCESS_FLAGS,               /* -> undone, apply (most recent access) */
+    SNOS_LOAD_COMMON_TX_FIELDS,      /* -> tip, paymaster_data, length, nonce_da, fee_da, bounds */
+    SNOS_PREPARE_CONSTRUCTOR,        /* -> salt, class_hash, calldata, size */
+    SNOS_DECLARE_TX_FIELDS,          /* -> sender, deployment_data, size, class_hash_ptr, compiled_hash */
+    SNOS_INITIAL_GE_REQUIRED_GAS,    /* initial_gas, required_gas -> result */
+    SNOS_GAS_LT_INITIAL_BUDGET,      /* remaining_gas -> result */
+    SNOS_BLOCK_HASH_IN_BUFFER,       /* request_block_number, current_block_number -> result */
+    SNOS_DUMMY_OUTPUTS,              /* -> outputs for a reverted call */
+    SNOS_WRITE_OLD_BLOCK,            /* old_block_number, old_block_hash */
+    SNOS_CACHE_STORAGE_READ,         /* contract, key, response_value */
+    SNOS_WRITE_STORAGE,              /* changes_ptr, contract, key, value -> prev_value, state_entry */
+    SNOS_PREPARE_REVERT,             /* changes_ptr, contract -> state_entry */
+    SNOS_READ_REVERT,                /* key -> prev_value */
+    SNOS_WRITE_REVERT,               /* key, value */
+    SNOS_READ_ALIAS,                 /* key -> prev_value */
+    SNOS_WRITE_ALIAS,                /* key, next_available_alias */
+    SNOS_INITIALIZE_ALIAS_COUNTER,
+    SNOS_UPDATE_ALIAS_COUNTER,       /* next_available_alias */
+    SNOS_SET_SYSCALL_PTR,            /* checked call index, syscall_ptr */
+    SNOS_STORAGE_SYSCALL,            /* syscall_ptr (Cairo 1 request header) */
+    SNOS_CHECK_SYSCALL_END,          /* syscall_ptr_end */
+    SNOS_REMAINING_GAS_GT_MAX,       /* remaining_gas, max_gas -> result */
+    SNOS_FILL_RC96,                  /* range_check96_ptr */
     SNOS_OP_END
 } SnosOp;
-typedef struct { size_t pc; SnosOp kind; SnosRef refs[5]; } SnosSite;
+enum { SNOS_MAX_REFS = 6 };
+typedef struct { size_t pc; SnosOp kind; SnosRef refs[SNOS_MAX_REFS]; } SnosSite;
 
 typedef struct {
     /* Program and segment capacities must outlive the dispatcher and run.
@@ -80,7 +103,7 @@ typedef struct {
     const SnosSite *sites;
     size_t count;
     size_t scope_limit;  /* including root */
-    size_t key_limit;    /* total dictionary entries including copies */
+    size_t key_limit;    /* dictionary entries, copies and distinct slots written */
     size_t read_limit;   /* hydrated OS read rows for state or aliases */
     size_t squash_limit; /* rows in a single squash */
     size_t hint_limit;   /* total dynamic dispatches, including loops */

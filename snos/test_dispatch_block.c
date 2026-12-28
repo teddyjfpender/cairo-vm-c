@@ -33,7 +33,8 @@ static const SnosSite sites[] = {
     {0,SNOS_INITIALIZE_STATE_CHANGES,{{0}}}, {0,SNOS_DICT_NEW,{{0}}},
     {2,SNOS_INITIALIZE_CLASS_HASHES,{{0}}}, {2,SNOS_DICT_NEW,{{0}}},
     {2,SNOS_STATE_ENTRY,{F(0),I(1),F(2)}}, {2,SNOS_STATE_ENTRY,{F(0),I(2),F(3)}},
-    {2,SNOS_ALIAS_COUNTER,{F(4)}}, {2,SNOS_OLD_HASH,{I(7),F(5)}},
+    {2,SNOS_OLD_HASH,{I(7),F(5)}}, {2,SNOS_WRITE_OLD_BLOCK,{I(7),F(5)}},
+    {2,SNOS_ALIAS_COUNTER,{F(4)}}, {2,SNOS_UPDATE_ALIAS_COUNTER,{F(4)}},
     {2,SNOS_BLOCK_INFO,{F(6)}}, {2,SNOS_N_TXS,{F(7)}},
     {48,SNOS_CHECK_BLOCK_HASH,{{SNOS_FP_INDIRECT,-13,5}}}
 };
@@ -70,7 +71,7 @@ int main(int argc, char **argv)
     CHECK(felt_parse(&code[14],"0x2a11e020d74ced08271e7c53ef49164e4be4e08f993d39c7d7bb64c43f38c6e"));
     size_t cap[23] = {N(code),64,13,[15]=4,[17]=3,[19]=3,[22]=3};
     SnosMap map = {.plan={.code=code,.words=N(code),.capacity=cap,.segments=N(cap),.max_steps=100},
-                   .sites=sites,.count=N(sites),.scope_limit=1,.key_limit=2,.read_limit=6,
+                   .sites=sites,.count=N(sites),.scope_limit=1,.key_limit=3,.read_limit=6,
                    .hint_limit=N(sites)};
     SnosDispatch *d;
     CHECK(!snos_dispatch_new(&map,&d));

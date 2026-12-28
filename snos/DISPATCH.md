@@ -26,6 +26,8 @@ return why;
 
 * Sort `SnosSite` by program counter, preserving hint order within each
   instruction. The header lists operand order. Zero unused operands.
+  Recompile callers with this header. `SnosSite.refs` grew from five
+  entries to six to accommodate `LoadCommonTxFields` and storage writes.
   Resolve Cairo AP tracking and structure offsets when producing the map.
   The dispatcher evaluates references at the current registers before
   execution. For example, `{SNOS_FP_INDIRECT, -3, 2}` means
@@ -33,7 +35,7 @@ return why;
 * Pin the exact map alongside the program. Reject **every** unsupported
   site at lowering time. A PC without entries is an ordinary instruction.
   No dispatcher can detect a hint silently removed by its loader. Dynamic
-  bytecode, OS syscall and call tracking, Patricia traversal and the full
+  bytecode, general syscall dispatch, Patricia traversal and the full
   state update and class loaders remain unsupported.
 * Supply all segment capacities in allocation order. Segment 15 has four
   modular zero cells. Segment 16 starts the extra segments. Empty spans
@@ -74,6 +76,30 @@ on load. The alias counter must have a unique captured parent read.
 Finish requires the block hash comparison, every transaction completed,
 all extra segments allocated and no pending scopes or squash.
 
+### Transaction fields and gas
+
+The following hints run after `SNOS_LOAD_NEXT_TX` and may precede
+`SNOS_START_TX`, matching the [account transaction functions](https://github.com/starkware-libs/sequencer/blob/8834bbc5cd1e1c2c9fcd7df52fe9a15727094da6/crates/apollo_starknet_os_program/src/cairo/starkware/starknet/core/os/execution/transaction_impls.cairo).
+
+* `SNOS_LOAD_COMMON_TX_FIELDS` assigns the tip, paymaster span and both
+  DA modes. Reserve a paymaster segment followed by nine cells for three
+  resource bounds. Each row contains a name, u64 maximum amount and u128
+  maximum price. The order is `L1_GAS`, `L2_GAS`, `L1_DATA`.
+* `SNOS_PREPARE_CONSTRUCTOR` assigns the salt, class hash and constructor
+  calldata span for deploy-account transactions.
+* `SNOS_DECLARE_TX_FIELDS` assigns sender, deployment span, class hash
+  pointer and compiled hash for declarations. Reserve a separate cell
+  for the class hash after the deployment segment. The Sierra component
+  hash preimage still requires a loader.
+
+JSON admission retains its existing restrictions. The low-level hints
+also test nonempty paymaster and deployment spans directly. A query or
+L1-only resource envelope fails at load. Gas comparisons use full felts,
+with an entry point budget of 10000. The block hash buffer test checks
+the block identity and excludes the ten newest block numbers.
+`SNOS_FILL_RC96` fills holes before the supplied stop pointer, preserving
+existing cells and rejecting pointers outside the RC96 segment.
+
 ## State and class dictionaries
 
 Pass authenticated readers and the transition check through `snos_block`.
@@ -108,15 +134,48 @@ Missing parent leaves, duplicate reads, inconsistent previous values,
 duplicate OS writes and a missing or incorrect buffered block hash stop
 execution. Declaration flags do not have an OS leaf. The class registry
 and transition provider are responsible for authenticating them. The
-initial dictionaries alone cannot service contract calls, storage syscalls
-or Patricia updates.
+initial dictionaries alone cannot service contract calls or Patricia updates.
+
+### Storage updates and reverts
+
+Including a storage operation from `SNOS_WRITE_OLD_BLOCK` through
+`SNOS_UPDATE_ALIAS_COUNTER` enables a mutable view over the immutable
+hydrated reads. Initialize both dictionaries first. Unknown storage
+addresses or keys fail, including attempts to write an uncaptured slot.
+The cache compares all limbs and uses a 32-bit bucket per hash slot.
+Reserve the next power of two above or equal to `2 * read_limit` buckets.
+Only the prefix sized for this block is cleared. Charge `key_limit` one
+entry per distinct changed slot, including temporary writes later reverted.
+Repeated writes reuse that entry. No new heap allocation occurs on a hint.
+
+1. Before the first transaction, `SNOS_WRITE_OLD_BLOCK` stores the
+   authenticated hash at contract 1, key `height - 10`.
+2. During a started transaction with a checked hash, lower both storage
+   ABIs to `SNOS_CACHE_STORAGE_READ` and `SNOS_WRITE_STORAGE`. Pass the
+   modern request key or the deprecated address. The read compares the
+   response against current storage. The write returns the previous
+   value and the current state entry before changing the cache. Cairo
+   still writes DictAccess rows and advances the contract tracker.
+3. For a reverted call, `SNOS_DUMMY_OUTPUTS` allocates a three-cell
+   carried output and its empty message segment. `SNOS_PREPARE_REVERT`
+   binds the contract to the current scope and transaction.
+   `SNOS_READ_REVERT` and `SNOS_WRITE_REVERT` follow Cairo's reverse log.
+4. After all transactions, `SNOS_ALIAS_COUNTER` reads the current counter.
+   `SNOS_INITIALIZE_ALIAS_COUNTER` promotes zero to 128.
+   `SNOS_READ_ALIAS` and `SNOS_WRITE_ALIAS` operate on large keys in
+   contract 2. `SNOS_UPDATE_ALIAS_COUNTER` stores the resulting counter.
+
+Finish requires the old block write and exact agreement with the native
+net storage diff, including the number of changed keys. Extra writes,
+missing changes and mismatched final values fail. This comparison is
+separate from state proof and transition verification.
 
 ## Verification
 
 `test_dispatch_block.c` uses the synthetic block at height 17 generated
 by the smoke suite. It rejects a corrupt alias before dispatch, then
-runs the real Blockifier empty-block path and checks both state entries
-in VM memory. Its tiny Cairo program asserts the alias counter, historical
+runs the real Blockifier empty-block path, checks both state entries
+in VM memory and reconciles the buffered write. Its tiny Cairo program asserts the alias counter, historical
 hash and transaction count. Fixed test roots and synthetic output stay
 in the test binary.
 
@@ -154,3 +213,25 @@ requires a call to be checked before its accesses. It does not reconstruct
 a general syscall trace, drive dynamic contract bytecode or infer a
 mainnet site map. The [test](test_dispatch.c) checks a reverted call,
 missing arguments, trailing accesses, wrong identities and recovery.
+
+### Cairo 1 storage syscall responses
+
+For a storage-only call, use `SNOS_SET_SYSCALL_PTR` with its checked
+index and the start of the syscall segment. At each contract syscall
+site pass the current pointer to `SNOS_STORAGE_SYSCALL`. The dispatcher
+checks the [request layout](https://github.com/starkware-libs/sequencer/blob/8834bbc5cd1e1c2c9fcd7df52fe9a15727094da6/crates/apollo_starknet_os_program/src/cairo/starkware/starknet/common/new_syscalls.cairo),
+selector, zero address domain, key and gas. After the 10000 base charge,
+the remaining debit is 14070 for reads and 49970 for writes. A successful
+request consumes exactly one matching access, including the write value
+when present. The VM receives the remaining gas, success flag 0 and, for
+reads, the captured value. Out of gas preserves the supplied gas and
+writes flag 1 and a one-felt error span in a new segment without consuming
+an access. Close with `SNOS_CHECK_SYSCALL_END` using the returned pointer.
+An incorrect pointer, unsupported selector or unfinished call fails.
+
+These response hints run during contract execution. The OS subsequently
+checks storage in [execute_storage_read and execute_storage_write](https://github.com/starkware-libs/sequencer/blob/8834bbc5cd1e1c2c9fcd7df52fe9a15727094da6/crates/apollo_starknet_os_program/src/cairo/starkware/starknet/core/os/execution/syscall_impls.cairo).
+Map the storage update hints there. Applying writes while producing a
+response would lose the previous value needed by the OS. The unit tests
+seed request cells directly and check response layouts, gas boundaries,
+RC96 holes, reverts, aliases, cache reuse and final diff mismatches.
