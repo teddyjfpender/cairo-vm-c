@@ -1,6 +1,6 @@
 #ifndef SNOS_DISPATCH_H
 #define SNOS_DISPATCH_H
-#include "snos.h"
+#include "registry.h"
 
 /* References are resolved using the registers immediately before the
  * instruction. INDIRECT follows one stack pointer then adds the field
@@ -13,7 +13,8 @@ typedef struct { SnosBase base; int offset, field; } SnosRef;
 
 /* The comments give the exact operand order. The loader must lower
  * references (including Cairo 0 AP tracking) before constructing sites.
- * An AP result is implicit for AddSegment, DictNew and DefaultDictNew. */
+ * An AP result is implicit for AddSegment, DictNew and DefaultDictNew.
+ * For [ap] results below pass {SNOS_AP,0,0} as the output reference. */
 typedef enum {
     SNOS_ADD_SEGMENT = 1,
     SNOS_ENTER_SCOPE,
@@ -91,6 +92,29 @@ typedef enum {
     SNOS_CHECK_SYSCALL_END,          /* syscall_ptr_end */
     SNOS_REMAINING_GAS_GT_MAX,       /* remaining_gas, max_gas -> result */
     SNOS_FILL_RC96,                  /* range_check96_ptr */
+    SNOS_STATE_ROOTS,                /* -> initial_root, final_root */
+    SNOS_CLASS_ROOTS,                /* -> initial_root, final_root */
+    SNOS_STORAGE_ROOTS,              /* contract -> initial_root, final_root */
+    SNOS_READ_OPTIMIZED,             /* -> should_use_read_optimized */
+    SNOS_BUILD_DESCENT_MAP,          /* update_ptr, n_updates, height, prev_root, new_root */
+    SNOS_ENTER_NODE,                 /* enter previous, then new traversal */
+    SNOS_BINARY_OR_LEAF,             /* height, node -> [ap] */
+    SNOS_LOAD_EDGE,                  /* node, hash_ptr -> edge */
+    SNOS_LOAD_BOTTOM,                /* edge.bottom, hash_ptr */
+    SNOS_PREPARE_BINARY,             /* node, current_hash -> [ap] */
+    SNOS_DECODE_NODE,                /* -> [ap] (case != both) */
+    SNOS_SET_BIT,                    /* edge.path, new_length -> bit */
+    SNOS_CASE_RIGHT_XOR,             /* bit -> [ap] */
+    SNOS_CASE_NOT_LEFT,              /* -> [ap] */
+    SNOS_ASSERT_RIGHT,
+    SNOS_ENTER_LEFT,
+    SNOS_ENTER_RIGHT,
+    SNOS_ENTER_NEW_NODE,             /* -> child_bit */
+    SNOS_ENTER_BIT_0,                /* bit, left if 0 */
+    SNOS_ENTER_BIT_1,                /* bit, left if 1 */
+    SNOS_DESCEND,                    /* height, path -> [ap] */
+    SNOS_SPLIT_DESCEND,              /* -> length, word */
+    SNOS_ENTER_DESCEND,              /* length, word */
     SNOS_OP_END
 } SnosOp;
 enum { SNOS_MAX_REFS = 6 };
@@ -105,7 +129,7 @@ typedef struct {
     size_t scope_limit;  /* including root */
     size_t key_limit;    /* dictionary entries, copies and distinct slots written */
     size_t read_limit;   /* hydrated OS read rows for state or aliases */
-    size_t squash_limit; /* rows in a single squash */
+    size_t squash_limit; /* rows in a single squash or Patricia update */
     size_t hint_limit;   /* total dynamic dispatches, including loops */
 } SnosMap;
 
@@ -120,6 +144,11 @@ typedef struct {
  * The provider supports a subset. Never omit an unknown site or pass an
  * untrusted map. The caller must pin the program and the complete map. */
 CvmError snos_dispatch_new(const SnosMap *map, SnosDispatch **out);
+/* For maps using commitment hints. Bind the exact snos_chain_pending()
+ * view before each snos_chain_run(). One prepare consumes this binding
+ * even on failure. Leave the staged job and its snapshots alive and
+ * unchanged for the entire run. A failed bind cancels any previous one. */
+CvmError snos_dispatch_bind_pending(SnosDispatch *d, const SnosPending *pending);
 SnosProvider snos_dispatch_provider(SnosDispatch *d);
 SnosProgress snos_dispatch_progress(const SnosDispatch *d);
 void snos_dispatch_free(SnosDispatch *d);

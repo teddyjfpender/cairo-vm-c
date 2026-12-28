@@ -35,8 +35,8 @@ return why;
 * Pin the exact map alongside the program. Reject **every** unsupported
   site at lowering time. A PC without entries is an ordinary instruction.
   No dispatcher can detect a hint silently removed by its loader. Dynamic
-  bytecode, general syscall dispatch, Patricia traversal and the full
-  state update and class loaders remain unsupported.
+  bytecode, general syscall dispatch and the full state update and class
+  loaders remain unsupported.
 * Supply all segment capacities in allocation order. Segment 15 has four
   modular zero cells. Segment 16 starts the extra segments. Empty spans
   still allocate a segment. No direct writes to program, frame, output or
@@ -170,14 +170,74 @@ net storage diff, including the number of changed keys. Extra writes,
 missing changes and mismatched final values fail. This comparison is
 separate from state proof and transition verification.
 
+## Authenticated commitment hints
+
+For a map using any commitment hint, stage the block first. The provider
+uses the chain's verified parent and successor snapshots plus the retained
+class proof. It borrows the exact staged job until the run returns.
+
+```c
+const char *why = snos_chain_stage(chain, input, workspace, session, workers, report);
+if (why) return why;
+const SnosPending *pending = snos_chain_pending(chain);
+CvmError err = snos_dispatch_bind_pending(d, pending);
+if (err) return cvm_error(err);
+SnosProvider provider = snos_dispatch_provider(d);
+return snos_chain_run(chain, &provider, out, report);
+```
+
+After successful consumption, commit using the pending block hash.
+On failure, either discard the pending block or retry from the bind
+step. Every prepare consumes its binding, including a rejected prepare.
+Binding checks the block and parent identities, both state roots and
+the unchanged class root. The class index is mandatory for nonempty
+blocks. Keep the staged input, arenas and snapshots unchanged throughout.
+Never manufacture a pending job from unverified caller data.
+
+* `SNOS_STORAGE_ROOTS`, `SNOS_STATE_ROOTS` and `SNOS_CLASS_ROOTS` set
+  the active tree and write its old and new roots. The storage variant
+  requires the contract in both snapshots. `SNOS_READ_OPTIMIZED` enables
+  the read/write split for the current storage tree.
+* Pass the sorted, unique three-cell DictAccess rows to
+  `SNOS_BUILD_DESCENT_MAP`. Use height 251, the selected roots, and
+  at most `squash_limit` rows. Cairo handles the zero-update case
+  directly. A split read list gets only the previous traversal. Writes
+  and ordinary unsplit lists require both previous and new traversals.
+* Each `SNOS_ENTER_NODE` starts one traversal. The typed decode, case
+  and child hints operate on a range of the original, write-once VM
+  rows. `SNOS_DESCEND` computes the longest common path across the
+  update range and both trees. `SNOS_SPLIT_DESCEND` returns its length
+  and word. Use `SNOS_EXIT_SCOPE` for all corresponding exits. The
+  dispatcher checks the path, child order and both leaf values. A missing
+  opening, unvisited child or unfinished traversal rejects the run.
+* `SNOS_LOAD_EDGE` reserves three cells for length, path and bottom,
+  and sets the hash result to the node minus the length in the field.
+  `SNOS_LOAD_BOTTOM` and `SNOS_PREPARE_BINARY` supply both hash inputs.
+  Only nodes reached from the chosen roots are eligible. Pedersen uses
+  segment 3 and class Poseidon uses segment 9. Cairo supplies the other
+  builtin fields. The VM checks the resulting instances.
+
+In the map, pass a destination explicitly for every `[ap]` result
+shown in the header. Allow one scope for each active traversal level.
+The dispatcher reserves at most 252 frames, each holding a range and two
+tree cursors. The sorted VM rows stay in place. No update tree is
+materialized and no per-node allocation occurs in the hint provider.
+The Cairo program still needs space for edge segments and builtins.
+The reference layouts are in [Cairo 0.14.3a3 Patricia](https://github.com/starkware-libs/cairo-lang/blob/8262bd97a01e47e4ffe5dc4a1b51f84a496176a6/src/starkware/cairo/common/patricia.cairo)
+and [the Poseidon variant](https://github.com/starkware-libs/cairo-lang/blob/8262bd97a01e47e4ffe5dc4a1b51f84a496176a6/src/starkware/cairo/common/patricia_with_sponge.cairo).
+
 ## Verification
 
 `test_dispatch_block.c` uses the synthetic block at height 17 generated
 by the smoke suite. It rejects a corrupt alias before dispatch, then
 runs the real Blockifier empty-block path, checks both state entries
-in VM memory and reconciles the buffered write. Its tiny Cairo program asserts the alias counter, historical
-hash and transaction count. Fixed test roots and synthetic output stay
-in the test binary.
+in VM memory and reconciles the buffered write. Another test program walks
+both authenticated storage roots for key 7, splitting a 251-bit edge into
+a 250-bit edge and a binary node. It exercises three Pedersen instances.
+The read-only case walks the alias counter using only the previous tree.
+Negative cases cover stale bindings, mismatched roots, incorrect paths
+and skipped branches. Fixed test roots and synthetic output stay in the
+test binary.
 
 `test_dispatch.c` exercises the provider through `snos_execute` using a
 small assembled program. The CPU writes the output and returns the

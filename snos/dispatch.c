@@ -18,6 +18,32 @@ typedef struct { size_t id, cursor; CvmValue fallback; } Tracker;
 typedef struct { uint32_t id, next; Felt key; CvmValue value; } Entry;
 typedef struct { size_t count, first, pos, depth; } Squash;
 
+/* Each cursor starts at a verified root. While traversing a compressed
+ * edge keep its original hash and the number of bits already consumed. */
+enum { TREE_HEIGHT = 251 };
+typedef struct { Felt hash; unsigned skip; } Cursor;
+typedef struct {
+    Cursor side[2];
+    CvmAddr rows;
+    size_t scope;
+    uint32_t count, left, visited;
+    unsigned height, descent, decoded;
+} Branch;
+typedef struct {
+    const SnosPending *pending;
+    const SnosParent *parent[2];
+    const SnosClassIndex *classes;
+    Felt block_hash, contracts[2], class_root;
+    uint32_t height;
+} Binding;
+typedef struct {
+    Binding binding;
+    SnosOp kind;
+    const SnosAccount *account[2];
+    unsigned optimized, depth, side, remaining;
+    Branch root, branch[];
+} Traversal;
+
 struct SnosDispatch {
     SnosMap map;
     SnosSite *sites;
@@ -42,6 +68,7 @@ struct SnosDispatch {
     size_t ids, calls, accesses;
     CvmAddr syscall;
     size_t syscall_call;
+    Traversal *tree;
     int bound, running, checked_block, checked_tx, loaded, started;
 };
 
@@ -80,7 +107,16 @@ static const char *const roles[SNOS_OP_END] = {
     [SNOS_INITIALIZE_ALIAS_COUNTER] = "", [SNOS_UPDATE_ALIAS_COUNTER] = "r",
     [SNOS_SET_SYSCALL_PTR] = "rr", [SNOS_STORAGE_SYSCALL] = "r",
     [SNOS_CHECK_SYSCALL_END] = "r", [SNOS_REMAINING_GAS_GT_MAX] = "rrw",
-    [SNOS_FILL_RC96] = "r"
+    [SNOS_FILL_RC96] = "r", [SNOS_STATE_ROOTS] = "ww", [SNOS_CLASS_ROOTS] = "ww",
+    [SNOS_STORAGE_ROOTS] = "rww", [SNOS_READ_OPTIMIZED] = "w",
+    [SNOS_BUILD_DESCENT_MAP] = "rrrrr", [SNOS_ENTER_NODE] = "",
+    [SNOS_BINARY_OR_LEAF] = "rrw", [SNOS_LOAD_EDGE] = "rrw",
+    [SNOS_LOAD_BOTTOM] = "rr", [SNOS_PREPARE_BINARY] = "rrw",
+    [SNOS_DECODE_NODE] = "w", [SNOS_SET_BIT] = "rrw", [SNOS_CASE_RIGHT_XOR] = "rw",
+    [SNOS_CASE_NOT_LEFT] = "w", [SNOS_ASSERT_RIGHT] = "",
+    [SNOS_ENTER_LEFT] = "", [SNOS_ENTER_RIGHT] = "", [SNOS_ENTER_NEW_NODE] = "w",
+    [SNOS_ENTER_BIT_0] = "r", [SNOS_ENTER_BIT_1] = "r", [SNOS_DESCEND] = "rrw",
+    [SNOS_SPLIT_DESCEND] = "ww", [SNOS_ENTER_DESCEND] = "rr"
 };
 
 static int valid_site(const SnosSite *s)
@@ -118,6 +154,7 @@ void snos_dispatch_free(SnosDispatch *d)
     free(d->order);
     free(d->keys);
     free(d->storage);
+    free(d->tree);
     free(d);
 }
 
@@ -133,17 +170,22 @@ CvmError snos_dispatch_new(const SnosMap *m, SnosDispatch **out)
         m->scope_limit > 65536 || m->key_limit > 32000000 ||
         m->read_limit > 32000000 || m->squash_limit > 32000000)
         return CVM_LIMIT;
-    int storage = 0;
+    int storage = 0, tree = 0;
     for (size_t i = 0; i < m->count; ++i) {
         if (m->sites[i].pc >= m->plan.words ||
             (i && m->sites[i-1].pc > m->sites[i].pc) || !valid_site(m->sites+i))
             return CVM_HINT;
         if (m->sites[i].kind >= SNOS_WRITE_OLD_BLOCK &&
             m->sites[i].kind <= SNOS_UPDATE_ALIAS_COUNTER) storage = 1;
+        if (m->sites[i].kind >= SNOS_STATE_ROOTS) tree = 1;
     }
     SnosDispatch *d = calloc(1, sizeof *d);
     if (!d) return CVM_LIMIT;
     d->map = *m;
+    if (tree) {
+        size_t depth = m->scope_limit < TREE_HEIGHT+1 ? m->scope_limit : TREE_HEIGHT+1;
+        d->tree = calloc(1,sizeof *d->tree + depth*sizeof(Branch));
+    }
     d->sites = malloc(m->count * sizeof *d->sites);
     d->start = malloc((m->plan.words+1)*sizeof *d->start);
     d->scopes = calloc(m->scope_limit, sizeof *d->scopes);
@@ -166,7 +208,7 @@ CvmError snos_dispatch_new(const SnosMap *m, SnosDispatch **out)
     if (m->squash_limit) d->keys = malloc(m->squash_limit*sizeof *d->keys);
     if (!d->sites || !d->start || !d->scopes || !d->trackers || !d->slots || !d->heads ||
         (m->key_limit && !d->entries) || (rows && !d->order) ||
-        (m->squash_limit && !d->keys) || (storage && !d->storage)) {
+        (m->squash_limit && !d->keys) || (storage && !d->storage) || (tree && !d->tree)) {
         snos_dispatch_free(d);
         return CVM_LIMIT;
     }
@@ -192,6 +234,46 @@ static int cmp(const Felt *a, const Felt *b)
     for (int i = 3; i >= 0; --i)
         if (a->limb[i] != b->limb[i]) return a->limb[i] < b->limb[i] ? -1 : 1;
     return 0;
+}
+
+static int identities_match(const SnosPending *p)
+{
+    if (p->input.height == UINT32_MAX) return 0;
+    const SnosInput child = {.parent_hash=p->input.block_hash,.old_root=p->input.new_root,
+                             .height=p->input.height+1};
+    return snos_parent_matches(p->before,&p->input) && snos_parent_matches(p->after,&child);
+}
+
+CvmError snos_dispatch_bind_pending(SnosDispatch *d, const SnosPending *p)
+{
+    if (!d || !d->tree) return CVM_OPERAND;
+    d->bound = d->running = 0;
+    memset(d->tree,0,sizeof *d->tree);
+    if (!p || !p->before || !p->after || (p->input.count && !p->classes))
+        return CVM_OPERAND;
+    Binding b = {.pending=p,.parent={p->before,p->after},.classes=p->classes,
+                 .height=p->input.height,.block_hash=p->input.block_hash};
+    Felt after;
+    if (!identities_match(p) || p->before == p->after ||
+        !snos_parent_roots(p->before,b.contracts,&b.class_root) ||
+        !snos_parent_roots(p->after,b.contracts+1,&after) || cmp(&b.class_root,&after) ||
+        (b.classes && cmp(snos_class_root(b.classes),&b.class_root))) return CVM_IDENTITY;
+    d->tree->binding = b;
+    return CVM_OK;
+}
+
+static int consume_binding(Traversal *t, const SnosInput *s, const SnosDecoded *decoded,
+                           const SnosCapture *capture)
+{
+    Binding *b = &t->binding;
+    const SnosPending *p = b->pending;
+    b->pending = NULL;
+    /* A pending view can be reused at the same address for the next
+     * block. Check the block identity as well as the exact job. */
+    return p && s == &p->input && decoded == &p->job.decoded && capture == &p->job.capture &&
+           s->height == b->height && !cmp(&s->block_hash,&b->block_hash) &&
+           b->parent[0] == p->before && b->parent[1] == p->after && b->classes == p->classes &&
+           identities_match(p);
 }
 
 static int matches(CvmValue v, const Felt *f)
@@ -1021,6 +1103,369 @@ static CvmError tx_hint(SnosDispatch *d, SnosRun *r, SnosOp op,
     }
 }
 
+/* Patricia traversal uses ranges of the already sorted Cairo DictAccess
+ * rows. No layer maps, copied leaf arrays or per-node allocations. */
+static unsigned path_bit(const Felt *key, unsigned i)
+{
+    return (unsigned)(key->limb[i/64] >> (i%64)) & 1;
+}
+
+/* All callers maintain offset + length <= TREE_HEIGHT. */
+static Felt path_slice(const Felt *key, unsigned offset, unsigned length)
+{
+    Felt out = {{0}};
+    unsigned first = offset/64, shift = offset%64;
+    for (unsigned i = 0; 64*i < length; ++i) {
+        CvmWord x = key->limb[first+i] >> shift;
+        if (shift && first+i < 3) x |= key->limb[first+i+1] << (64-shift);
+        unsigned n = length-64*i;
+        out.limb[i] = n < 64 ? x & ((1UL << n)-1) : x;
+    }
+    return out;
+}
+
+static int empty_hash(const Felt *h)
+{
+    return !(h->limb[0] | h->limb[1] | h->limb[2] | h->limb[3]);
+}
+
+/* Compare from bit width-1 down to bit zero. The keys are known to
+ * share their prefix above width. A full edge takes at most four word
+ * comparisons, even when only the last bit differs. */
+static unsigned common_prefix(const Felt *a, const Felt *b, unsigned width)
+{
+    for (int i = 3; i >= 0; --i) {
+        CvmWord diff = a->limb[i] ^ b->limb[i];
+        if (!diff) continue;
+#ifdef __GNUC__
+        unsigned bits = 64-(unsigned)__builtin_clzl(diff);
+#else
+        unsigned bits = 0;
+        while (diff) { ++bits; diff >>= 1; }
+#endif
+        bits += 64*(unsigned)i;
+        return bits >= width ? 0 : width-bits;
+    }
+    return width;
+}
+
+static CvmError facts(Traversal *t, unsigned i, const Felt *hash, SnosPreimage *out)
+{
+    int ok;
+    switch (t->kind) {
+    case SNOS_STATE_ROOTS: ok = snos_parent_preimage(t->binding.parent[i],hash,out); break;
+    case SNOS_STORAGE_ROOTS: ok = snos_storage_preimage(t->account[i],hash,out); break;
+    case SNOS_CLASS_ROOTS: ok = snos_class_preimage(t->binding.classes,hash,out); break;
+    default: return CVM_HINT;
+    }
+    return ok ? CVM_OK : CVM_MISSING;
+}
+
+static CvmError commitments(SnosDispatch *d, SnosRun *r, SnosOp op,
+                            const CvmValue *v, const CvmAddr *a)
+{
+    Traversal *t = d->tree;
+    if (d->loaded || d->progress.transactions != d->input.count || t->depth || t->remaining)
+        return CVM_HINT;
+    if (op == SNOS_READ_OPTIMIZED) {
+        if (t->kind != SNOS_STORAGE_ROOTS) return CVM_HINT;
+        t->optimized = 1;
+        return snos_assign(r,a[0],number(1));
+    }
+    if (op == SNOS_STORAGE_ROOTS) {
+        if (v[0].kind != CVM_FELT || v[0].as.f.limb[3] >> 59) return CVM_OPERAND;
+        ++a;
+    }
+    t->kind = op;
+    t->optimized = 0;
+    for (unsigned i = 0; i < 2; ++i) {
+        const Felt *root;
+        if (op == SNOS_STATE_ROOTS) root = t->binding.contracts+i;
+        else if (op == SNOS_CLASS_ROOTS) root = &t->binding.class_root;
+        else {
+            t->account[i] = snos_parent_get(t->binding.parent[i],&v[0].as.f);
+            const SnosLeaf *leaf = snos_leaf(t->account[i]);
+            if (!leaf) return CVM_MISSING;
+            root = &leaf->storage_root;
+        }
+        t->root.side[i] = (Cursor){.hash=*root};
+        CHECK(put_felt(r,a[i],*root));
+    }
+    return CVM_OK;
+}
+
+static CvmError build_tree(SnosDispatch *d, SnosRun *r, const CvmValue *v)
+{
+    Traversal *t = d->tree;
+    if (!t->kind || t->depth || t->remaining) return CVM_HINT;
+    if (v[0].kind != CVM_PTR || !same(v[2],number(TREE_HEIGHT))) return CVM_OPERAND;
+    if (!matches(v[3],&t->root.side[0].hash) || !matches(v[4],&t->root.side[1].hash))
+        return CVM_IDENTITY;
+    CvmWord n;
+    CHECK(word(v[1],&n));
+    if (!n || n > d->map.squash_limit) return CVM_LIMIT;
+    CvmAddr p = v[0].as.p;
+    if ((size_t)p.seg >= d->map.plan.segments ||
+        p.off > d->map.plan.capacity[p.seg] ||
+        DICT_STRIDE*n > d->map.plan.capacity[p.seg]-p.off) return CVM_ADDRESS;
+    t->root.rows = p;
+    t->root.count = (uint32_t)n;
+    t->root.height = TREE_HEIGHT;
+    Felt last = {{0}};
+    int reads = 0, writes = 0;
+    for (size_t i = 0; i < n; ++i) {
+        CvmValue key = snos_read(r,p);
+        ++p.off;
+        CvmValue before = snos_read(r,p);
+        ++p.off;
+        CvmValue after = snos_read(r,p);
+        ++p.off;
+        if (key.kind != CVM_FELT || key.as.f.limb[3] >> 59 ||
+            before.kind != CVM_FELT || after.kind != CVM_FELT) return CVM_OPERAND;
+        if (i && cmp(&last,&key.as.f) >= 0) return CVM_IDENTITY;
+        last = key.as.f;
+        if (same(before,after)) reads = 1;
+        else writes = 1;
+    }
+    /* patricia_update_read_optimized splits reads and writes before
+     * calling traverse_prev_tree. A read list has only one traversal. */
+    if ((t->optimized && reads && writes) || (t->kind == SNOS_CLASS_ROOTS && writes))
+        return CVM_IDENTITY;
+    t->remaining = t->optimized && reads ? 1 : 2;
+    t->side = 0;
+    return CVM_OK;
+}
+
+static Felt update_key(SnosRun *r, const Branch *b, uint32_t i)
+{
+    CvmAddr p = b->rows;
+    p.off += DICT_STRIDE*i;
+    /* build_tree checked the complete range. VM memory is write-once. */
+    return snos_read(r,p).as.f;
+}
+
+static CvmError enter_branch(SnosDispatch *d, SnosRun *r, Branch b)
+{
+    Traversal *t = d->tree;
+    if (!b.count || t->depth > TREE_HEIGHT) return CVM_HINT;
+    if (!b.height) {
+        if (b.count != 1) return CVM_ASSERT;
+        CvmAddr p = b.rows;
+        for (unsigned i = 0; i < 2; ++i) {
+            ++p.off;
+            if (b.side[i].skip || !matches(snos_read(r,p),&b.side[i].hash)) return CVM_IDENTITY;
+        }
+        b.visited = 1;
+    }
+    CHECK(push(d,0,0));
+    b.scope = d->progress.depth;
+    t->branch[t->depth++] = b;
+    return CVM_OK;
+}
+
+/* Move both roots along the chosen update path. The empty cursor stays
+ * empty. A divergent edge also leads to an empty subtree. Descents are
+ * allowed only for a common prefix, so they cannot skip a binary node. */
+static CvmError follow(Traversal *t, const Branch *b, const Felt *key, unsigned length,
+                       Branch *child)
+{
+    child->height = b->height-length;
+    for (unsigned i = 0; i < 2; ++i) {
+        const Cursor *c = b->side+i;
+        if (empty_hash(&c->hash)) continue;
+        SnosPreimage p;
+        CHECK(facts(t,i,&c->hash,&p));
+        if (p.kind == SNOS_PATRICIA_BINARY) {
+            if (c->skip || length != 1) return CVM_ASSERT;
+            child->side[i].hash = path_bit(key,b->height-1) ? p.binary.right : p.binary.left;
+            continue;
+        }
+        if (p.edge.length <= c->skip) return CVM_ASSERT;
+        unsigned left = p.edge.length-c->skip;
+        if (left > b->height || length > left) return CVM_ASSERT;
+        Felt want = path_slice(&p.edge.path,left-length,length);
+        Felt got = path_slice(key,child->height,length);
+        if (cmp(&want,&got)) {
+            if (length != 1) return CVM_ASSERT;
+            continue;
+        }
+        if (length == left) child->side[i].hash = p.edge.child;
+        else child->side[i] = (Cursor){c->hash,c->skip+length};
+    }
+    return CVM_OK;
+}
+
+static CvmError decode_node(SnosRun *r, Branch *b, CvmAddr dst)
+{
+    if (!b->height || b->decoded) return CVM_HINT;
+    uint32_t lo = 0, hi = b->count;
+    while (lo < hi) {
+        uint32_t mid = lo+(hi-lo)/2;
+        Felt key = update_key(r,b,mid);
+        if (path_bit(&key,b->height-1)) hi = mid;
+        else lo = mid+1;
+    }
+    b->left = lo;
+    b->decoded = 1;
+    return snos_assign(r,dst,number(!lo || lo == b->count));
+}
+
+/* For sorted updates, the first and last keys bound every path in the
+ * range. Clip their common prefix to the matching edge in each nonempty
+ * snapshot. This computes only the descent Cairo is about to consume. */
+static CvmError descent(Traversal *t, SnosRun *r, Branch *b,
+                         const CvmValue *v, CvmAddr dst)
+{
+    Felt first = update_key(r,b,0), last = update_key(r,b,b->count-1);
+    Felt path = path_slice(&first,b->height,TREE_HEIGHT-b->height);
+    if (!b->height || !same(v[0],number(b->height)) || !matches(v[1],&path))
+        return CVM_IDENTITY;
+    unsigned n = common_prefix(&first,&last,b->height);
+    for (unsigned i = 0; i < 2 && n > 1; ++i) {
+        const Cursor *c = b->side+i;
+        if (empty_hash(&c->hash)) continue;
+        SnosPreimage p;
+        CHECK(facts(t,i,&c->hash,&p));
+        if (p.kind == SNOS_PATRICIA_BINARY) { n = 0; break; }
+        if (p.edge.length <= c->skip || p.edge.length-c->skip > b->height) return CVM_ASSERT;
+        unsigned length = p.edge.length-c->skip;
+        if (length < n) n = length;
+        Felt a = path_slice(&first,b->height-n,n);
+        Felt edge = path_slice(&p.edge.path,length-n,n);
+        n = common_prefix(&a,&edge,n);
+    }
+    b->descent = n > 1 ? n : 0;
+    return snos_assign(r,dst,number(b->descent != 0));
+}
+
+static CvmError child_branch(SnosDispatch *d, SnosRun *r, Branch *b, int right)
+{
+    if (!b->decoded || (right ? b->visited != b->left : b->visited != 0)) return CVM_HINT;
+    uint32_t n = right ? b->count-b->left : b->left;
+    if (!n) return CVM_HINT;
+    Branch child = {.rows=b->rows,.count=n};
+    child.rows.off += DICT_STRIDE*b->visited;
+    Felt key = update_key(r,&child,0);
+    CHECK(follow(d->tree,b,&key,1,&child));
+    b->visited += n;
+    return enter_branch(d,r,child);
+}
+
+static CvmError open_node(SnosDispatch *d, SnosRun *r, Branch *b, SnosOp op,
+                          const CvmValue *v, const CvmAddr *a)
+{
+    Traversal *t = d->tree;
+    const Cursor *c = b->side+t->side;
+    if (empty_hash(&c->hash)) return CVM_IDENTITY;
+    if (op == SNOS_BINARY_OR_LEAF) {
+        if (c->skip || !same(v[0],number(b->height)) || !matches(v[1],&c->hash))
+            return CVM_IDENTITY;
+        if (!b->height) return snos_assign(r,a[2],number(1));
+    } else if (!b->height) return CVM_HINT;
+    SnosPreimage p;
+    CHECK(facts(t,t->side,&c->hash,&p));
+    if (op == SNOS_BINARY_OR_LEAF)
+        return snos_assign(r,a[2],number(p.kind == SNOS_PATRICIA_BINARY));
+    if (op == SNOS_LOAD_BOTTOM) {
+        /* The non-updated sibling may be the bottom of a length-one
+         * edge in the new tree. Cairo verifies that it is binary. */
+        if (!t->side || b->height <= 1 || p.kind != SNOS_PATRICIA_EDGE ||
+            p.edge.length != c->skip+1 || !matches(v[0],&p.edge.child)) return CVM_IDENTITY;
+        CHECK(facts(t,t->side,&v[0].as.f,&p));
+    } else if (c->skip || !matches(v[0],&c->hash)) return CVM_IDENTITY;
+    /* HashBuiltin(x,y,result) and SpongeHashBuiltin(x,y,c_in,result,...).
+     * Never suppress the VM builtin consistency check. */
+    int sponge = t->kind == SNOS_CLASS_ROOTS;
+    long seg = sponge ? 9 : 3;
+    size_t width = sponge ? 6 : 3;
+    if (v[1].kind != CVM_PTR || v[1].as.p.seg != seg || v[1].as.p.off % width ||
+        v[1].as.p.off + width > d->map.plan.capacity[seg]) return CVM_ADDRESS;
+    CvmAddr hash = v[1].as.p;
+    if (op == SNOS_LOAD_EDGE) {
+        if (p.kind != SNOS_PATRICIA_EDGE || p.edge.length > b->height) return CVM_ASSERT;
+        CvmAddr edge;
+        CHECK(segment(d,3,&edge));
+        CHECK(put_pointer(r,a[2],edge));
+        const Felt length = {{p.edge.length}};
+        CHECK(put_felt(r,edge,length));
+        ++edge.off;
+        CHECK(put_felt(r,edge,p.edge.path));
+        ++edge.off;
+        CHECK(put_felt(r,edge,p.edge.child));
+        Felt result;
+        felt_sub(&result,&c->hash,&length);
+        hash.off += sponge ? 3 : 2;
+        return put_felt(r,hash,result);
+    }
+    if (p.kind != SNOS_PATRICIA_BINARY) return CVM_ASSERT;
+    CHECK(put_felt(r,hash,p.binary.left));
+    ++hash.off;
+    CHECK(put_felt(r,hash,p.binary.right));
+    return op == SNOS_PREPARE_BINARY ? decode_node(r,b,a[2]) : CVM_OK;
+}
+
+static CvmError traversal_hint(SnosDispatch *d, SnosRun *r, SnosOp op,
+                               const CvmValue *v, const CvmAddr *a)
+{
+    Traversal *t = d->tree;
+    if (op <= SNOS_READ_OPTIMIZED) return commitments(d,r,op,v,a);
+    if (op == SNOS_BUILD_DESCENT_MAP) return build_tree(d,r,v);
+    if (op == SNOS_ENTER_NODE) {
+        if (t->depth || !t->remaining) return CVM_HINT;
+        return enter_branch(d,r,t->root);
+    }
+    if (!t->depth) return CVM_HINT;
+    Branch *b = t->branch+(t->depth-1);
+    if (b->scope != d->progress.depth) return CVM_HINT;
+    if (op >= SNOS_BINARY_OR_LEAF && op <= SNOS_PREPARE_BINARY)
+        return open_node(d,r,b,op,v,a);
+    if (op == SNOS_DECODE_NODE) return decode_node(r,b,a[0]);
+    if (op == SNOS_SET_BIT) {
+        CvmWord bit;
+        CHECK(word(v[1],&bit));
+        if (v[0].kind != CVM_FELT || bit >= b->height) return CVM_OPERAND;
+        return snos_assign(r,a[2],number(path_bit(&v[0].as.f,(unsigned)bit)));
+    }
+    if (op == SNOS_DESCEND) return descent(t,r,b,v,a[2]);
+    if (op == SNOS_SPLIT_DESCEND || op == SNOS_ENTER_DESCEND) {
+        if (!b->descent || b->visited) return CVM_HINT;
+        Felt first = update_key(r,b,0);
+        Felt path = path_slice(&first,b->height-b->descent,b->descent);
+        if (op == SNOS_SPLIT_DESCEND) {
+            CHECK(snos_assign(r,a[0],number(b->descent)));
+            return put_felt(r,a[1],path);
+        }
+        if (!same(v[0],number(b->descent)) || !matches(v[1],&path)) return CVM_IDENTITY;
+        Branch child = {.rows=b->rows,.count=b->count};
+        CHECK(follow(t,b,&first,b->descent,&child));
+        b->visited = b->count;
+        return enter_branch(d,r,child);
+    }
+    if (!b->decoded) return CVM_HINT;
+    int right = b->left == 0;
+    int both = !right && b->left != b->count;
+    switch (op) {
+    case SNOS_CASE_NOT_LEFT: return snos_assign(r,a[0],number(right || both));
+    case SNOS_ASSERT_RIGHT: return right ? CVM_OK : CVM_ASSERT;
+    case SNOS_ENTER_LEFT: return child_branch(d,r,b,0);
+    case SNOS_ENTER_RIGHT: return child_branch(d,r,b,1);
+    case SNOS_ENTER_NEW_NODE:
+        if (both) return CVM_ASSERT;
+        CHECK(snos_assign(r,a[0],number(right)));
+        return child_branch(d,r,b,right);
+    case SNOS_ENTER_BIT_0:
+    case SNOS_ENTER_BIT_1:
+    case SNOS_CASE_RIGHT_XOR: {
+        CvmWord bit;
+        CHECK(word(v[0],&bit));
+        if (bit > 1) return CVM_OPERAND;
+        if (op == SNOS_CASE_RIGHT_XOR) return snos_assign(r,a[1],number(bit != (CvmWord)right));
+        return child_branch(d,r,b,(int)bit ^ (op == SNOS_ENTER_BIT_1));
+    }
+    default: return CVM_HINT;
+    }
+}
+
 static CvmError invoke(SnosDispatch *d, SnosRun *r, const SnosSite *site, CvmRegs regs)
 {
     SnosOp op = site->kind;
@@ -1038,6 +1483,7 @@ static CvmError invoke(SnosDispatch *d, SnosRun *r, const SnosSite *site, CvmReg
             }
         }
     }
+    if (op >= SNOS_STATE_ROOTS) return traversal_hint(d,r,op,v,a);
     if (op == SNOS_STATE_ENTRY) return state_entry(d,r,v,a[2],NULL);
     if (op >= SNOS_DEFAULT_DICT_NEW && op <= SNOS_DICT_UPDATE_PTR)
         return dictionary(d, r, op, v, a, ap);
@@ -1063,6 +1509,14 @@ static CvmError invoke(SnosDispatch *d, SnosRun *r, const SnosSite *site, CvmReg
     case SNOS_EXIT_SCOPE:
         if (d->progress.depth == 1 || s->initial || s->remaining ||
             d->squash.depth == d->progress.depth) return CVM_HINT;
+        if (d->tree && d->tree->depth) {
+            Traversal *t = d->tree;
+            Branch *b = t->branch+(t->depth-1);
+            if (b->scope == d->progress.depth) {
+                if (b->visited != b->count) return CVM_HINT;
+                if (!--t->depth) { ++t->side; --t->remaining; }
+            }
+        }
         --d->progress.depth;
         return CVM_OK;
     case SNOS_ENTER_LOOP:
@@ -1211,6 +1665,7 @@ static const char *prepare(void *ctx, const SnosInput *s, const SnosDecoded *dec
     if (!d) return "missing hint dispatcher";
     d->bound = d->running = 0;
     reset_tables(d);
+    if (d->tree && !consume_binding(d->tree,s,decoded,c)) return "missing or stale pending state";
     if (!s || !decoded || !c || !plan || !h) return "missing hint inputs";
     const SnosHostRequest *q = &decoded->request;
     if (!q->block || !q->version || strcmp(q->version,"0.14.4") ||
@@ -1248,6 +1703,7 @@ static const char *finish(void *ctx, const SnosRun *r)
     if (d->loaded || d->progress.transactions != d->input.count)
         return "unfinished transaction sequence";
     if (d->storage && !storage_complete(d)) return "inconsistent storage updates";
+    if (d->tree && (d->tree->remaining || d->tree->depth)) return "incomplete Patricia traversal";
     if (FIRST_SEGMENT + d->progress.segments != d->map.plan.segments)
         return "unused reserved segments";
     return NULL;
