@@ -126,19 +126,30 @@ static void pair_sum(Felt *out, size_t n)
 
 /* Copies of an identical arithmetic instruction take both inputs from
  * earlier cells, or the first from [ap-1] and the second from a fixed
- * immediate. Once the first inputs are numbers all outputs are too. */
+ * immediate. Once the first inputs are numbers all outputs are too.
+ * The caller checked budget, capacity and stop, so n is positive. */
 CVM_APART
 static void chain(Felt *out, size_t n, const Felt *imm, int op)
 {
     Felt a, b;
     size_t i;
     if (op == 2) {
-        for (i = 0; i < n; ++i, ++out) {
-            a = packed_as_felt(out[-1]);
-            b = imm ? *imm : packed_as_felt(out[-2]);
-            felt_mul(out,&a,&b);
-            ++out->limb[3];
+        /* The last two results are still inputs. Leave them in field
+         * form until the multiplier has read them for the last time.
+         * This helper cannot fail or invoke an observer. */
+        const Felt *x, *y;
+        a = packed_as_felt(out[-1]);
+        b = imm ? *imm : packed_as_felt(out[-2]);
+        x = &a;
+        y = &b;
+        for (i = 0; i < n; ++i) {
+            felt_mul(out+i,x,y);
+            if (i >= 2) ++out[i-2].limb[3];
+            if (!imm) y = x;
+            x = out+i;
         }
+        if (n >= 2) ++out[n-2].limb[3];
+        ++out[n-1].limb[3];
         return;
     }
     if (!imm) {
