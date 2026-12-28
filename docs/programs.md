@@ -261,6 +261,23 @@ Bind the optional tables of [ec.h](../include/ec.h) with `cvm_use_curve` to spee
 EC_OP, field square roots and ECDSA validation of public inputs. See the
 [comparison with Perseverance](../bench/perseverance/README.md).
 
+## Independent Pedersen pairs
+
+For public inputs, pass a contiguous array of `2 * count` canonical words
+to `cvm_engine_pedersen_many(engine, out, pairs, count)`. Output word `i`
+hashes words `2*i` and `2*i+1`. Either provide a separate output array or
+use exactly `out == pairs` for in-place compaction. Other overlap is
+unsupported. A live engine is required. Zero pairs succeed. The function
+checks all input words and the size before the first write. An invalid
+word anywhere in the span fails the entire request.
+
+The lower-level `cvm_pedersen_many(out, pairs, count, table)` accepts a
+null table for scalar evaluation. With `CVM_USE_INT128` and a table,
+up to 16 independent pairs share one field inversion. A singular case or
+a failed group falls back to complete scalar addition before committing
+that group. The VM uses the same kernel for eligible builtin rows. A
+hash chain still has to complete each link before consuming the next.
+
 ## Independent Poseidon permutations
 
 For contiguous canonical rows of three felts, call
