@@ -105,3 +105,36 @@ situations, so they cannot pass on an empty case, and VeriFast must reject
 | [Dict.md](Dict.md), [Calls.md](Calls.md), [Hints.md](Hints.md) | Dictionaries, nested calls, the division hint. [docs/hints.md](../docs/hints.md) has all hints |
 | [source/README.md](source/README.md) | Every C function that is checked, with its exact bounds |
 | [Measurements.md](Measurements.md) | What the shortcuts gain in speed |
+
+## Emitted ADX instructions
+
+Run `make check-adx` on x86-64 Linux with GCC, GNU binutils, Python 3
+and libz3 (on Ubuntu the runtime package is `libz3-4`). No AVX, BMI2
+or ADX instructions are executed. The compiler emits four small SysV
+witnesses with the production inline assembly, first with memory inputs
+and again with register-or-memory inputs. Vectorization is disabled so
+the wrappers themselves use only the supported scalar instructions.
+
+[The checker](adx.py) reads the disassembly from the entry point through
+the return. It tracks argument pointers, input and output bounds, register
+spills in the red zone, preservation of the stack and callee-saved registers,
+CF and OF. All input loads precede output writes. Unsupported instructions,
+register uses and address forms fail the check.
+
+For the product and square the goal is equality of all eight result limbs
+with the schoolbook expansion. Each distinct limb product is a symbolic
+integer between zero and `(2^64 - 1)^2`. The same symbol represents both
+orders of the operands. Ignoring other correlations enlarges the domain,
+so an unsatisfiable mismatch covers actual limb products. For the combined
+kernels, let `T` be the full product, `R = 2^256` and `p` the Cairo prime.
+The four cancellation digits consumed by MULX give `0 <= q < R`. The
+checker requires `R * output = T + q * p` for `T < R * (R - p)`. The latter
+condition rules out overflow of the full sum and must be met by callers.
+The odd modulus makes the cancellation multiple unique. Each check must
+first admit a consistent execution. Three mutations must admit mismatches.
+
+This is a solver check of these compiled kernels, conditional on the
+instruction model and disassembly. It does not prove the compiler, every
+inlining context, the C callers' preconditions, side-channel properties
+or other architectures. Keep the differential tests against the portable
+implementation and independent integer arithmetic.

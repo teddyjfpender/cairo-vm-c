@@ -571,3 +571,8 @@ judge:
 		$(if $(ONLY),--only $(ONLY)) $(JUDGE)
 check-judge:
 	python3 -B research/planted.py $(PLANTED)
+
+# Disassembly only. Requires x86-64 GCC, objdump and libz3.
+.PHONY: check-adx
+check-adx:
+	python3 -IB formal/adx.py --cc "$(CC)"
