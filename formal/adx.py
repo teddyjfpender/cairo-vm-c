@@ -78,6 +78,8 @@ def decode(asm, names):
             match = re.fullmatch(r"\s*[0-9a-f]+:\s+(.+)", line)
             require(match, line)
             insn = match[1].strip()
+            if insn == "endbr64" and not kernels[name]:
+                continue
             if insn == "ret":
                 name = None
             else:
@@ -161,6 +163,7 @@ class Machine:
         return self.mem[addr]
 
     def step(self, instruction):
+        require(len(instruction.split(None, 1)) == 2, instruction)
         op, rest = instruction.split(None, 1)
         args = rest.split(",")
         d = args[0]
