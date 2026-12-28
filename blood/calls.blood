@@ -201,8 +201,18 @@ priv fn finish_call(vm: Machine, f: Frame, mut h: Host) -> Returned fails { Faul
             if kind == 9 { h.add_mods += size / 7 } else { h.mul_mods += size / 7 }
             continue
         }
+        if kind == 6 {
+            // The program may skip reading any instance's outputs. Only
+            // deduce can write them, so validate each input pair even when
+            // the outputs remain holes, and charge the full instance.
+            let count = (size + 4) / 5
+            if !eqf(end, ptr(i + 2, count * 5)) { fail .Builtin }
+            for row in 0..count { let _ = bitwise_inputs(vm.extra[i], row * 5)? }
+            h.bitwise += count
+            continue
+        }
         let width: u64 = match kind {
-            1 => 1, 2 => 3, 3 => 6, 4 => 7, 6 => 5, _ => fail .Builtin,
+            1 => 1, 2 => 3, 3 => 6, 4 => 7, _ => fail .Builtin,
         }
         if size % width != 0 || !eqf(vm.cells[ap - 5 - n + i], ptr(i + 2, size)) { fail .Builtin }
         for w in vm.extra[i].cells {
@@ -212,7 +222,6 @@ priv fn finish_call(vm: Machine, f: Frame, mut h: Host) -> Returned fails { Faul
         if width == 7 { h.ec += size / width }
         if width == 3 { h.hashes += size / width }
         if width == 6 { h.permutations += size / width }
-        if width == 5 { h.bitwise += size / width }
     }
     let gas = narrow(vm.cells[ap - 5])?
     let flag = narrow(vm.cells[ap - 3])?

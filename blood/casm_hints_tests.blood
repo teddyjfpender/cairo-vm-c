@@ -151,3 +151,27 @@ test "circuit four-word packing retains all 384 bits" {
     write_gate_value(mut vm, mut writes, pos, n)?
     assert nat_same(require_gate_value(vm, pos)?, n)
 }
+
+test "Bitwise permits unread outputs but validates each input pair and the rounded stop" {
+    let z = felt(0)
+    let one = felt(1)
+    let r = Reader { data: [one, z, z, one, one, one, z, one, felt(6)] }
+    let c = load_contract(mut r)?
+    let f = begin_call(mut c, Call { contract: z, caller: z, name: one, gas: 10000 }, [])?
+    for i in [0u64, 1, 5, 6, 10] {
+        store_extra(mut c.vm, Addr { seg: 2, off: i }, felt(i))?
+    }
+    deduce(mut c.vm.extra[0], 7, c.vm.table, c.vm.roots.generator, mut c.vm.cache)?
+    for result in [ptr(2, 15), z, ptr(4, 0), z, ptr(5, 0), ptr(5, 0)] { c.vm.cells.push(result) }
+    c.vm.regs = Regs { pc: Addr { seg: 7, off: 0 }, ap: 13, fp: 0 }
+    let h = test_host()
+    assert (try finish_call(c.vm, f, mut h)) is .Err(.Builtin)
+    store_extra(mut c.vm, Addr { seg: 2, off: 11 }, felt(11))?
+    let result = finish_call(c.vm, f, mut h)?
+    assert !result.failed && h.bitwise == 3 && empty(c.vm.extra[0].cells[2])
+    c.vm.cells[7] = ptr(2, 12)
+    assert (try finish_call(c.vm, f, mut h)) is .Err(.Builtin)
+    c.vm.cells[7] = ptr(2, 15)
+    c.vm.extra[0].cells[1] = Felt { a: 0, d: 1u64 << 59 }
+    assert (try finish_call(c.vm, f, mut h)) is .Err(.Builtin)
+}

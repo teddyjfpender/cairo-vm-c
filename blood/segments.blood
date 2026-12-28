@@ -55,13 +55,18 @@ priv fn cache_output(mut s: Segment, off: u64, x: Felt) fails { Fault } {
     s.cells[off] = x
 }
 
+priv fn bitwise_inputs(s: Segment, base: u64) -> (Felt, Felt) fails { Fault } {
+    let x = checked_input(s, base)?
+    let y = checked_input(s, base + 1)?
+    if (x.d | y.d) >> 59 != 0 { fail .Builtin }
+    (x, y)
+}
+
 // Resolve a whole builtin instance on the first output read.
 priv fn deduce(mut s: Segment, off: u64, table: PedersenTable, generator: StarkGenerator, mut cache: BuiltinCache) fails { Fault } {
     if s.kind == 6 && off < 1048576 && off % 5 >= 2 {
         let i = off - off % 5
-        let x = checked_input(s, i)?
-        let y = checked_input(s, i + 1)?
-        if (x.d | y.d) >> 59 != 0 { fail .Builtin }
+        let (x, y) = bitwise_inputs(s, i)?
         cache_output(mut s, i + 2, Felt { a: x.a & y.a, b: x.b & y.b, c: x.c & y.c, d: x.d & y.d })?
         cache_output(mut s, i + 3, Felt { a: x.a ^ y.a, b: x.b ^ y.b, c: x.c ^ y.c, d: x.d ^ y.d })?
         cache_output(mut s, i + 4, Felt { a: x.a | y.a, b: x.b | y.b, c: x.c | y.c, d: x.d | y.d })?
