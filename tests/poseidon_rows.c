@@ -3,6 +3,7 @@
  * expected cache processes exactly the scalar prefix, in row order. */
 #include <assert.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include "internal.h"
 #include "poseidon.h"
@@ -168,6 +169,31 @@ static void check_rows(CvmProgram *p, size_t slots, size_t rows, enum Condition 
     cvm_free(v);
 }
 
+/* Give ASan an exact allocation boundary immediately after every tail. */
+static void check_many(void)
+{
+    static const Felt p = {{1,0,0,0x0800000000000011UL}};
+    Felt *a, expected[51];
+    size_t i, n, bytes;
+
+    assert(cvm_poseidon_many(NULL,0) && !cvm_poseidon_many(NULL,1));
+    assert(!cvm_poseidon_many(expected,(size_t)-1 / sizeof(Felt) / 3 + 1));
+    for (n = 1; n <= 17; ++n) {
+        bytes = 3 * n * sizeof(Felt);
+        a = (Felt *)calloc(3 * n, sizeof(Felt));
+        assert(a);
+        for (i = 0; i < 3*n; ++i) a[i].limb[0] = i;
+        a[3*n-1] = p;
+        memcpy(expected,a,bytes);
+        assert(!cvm_poseidon_many(a,n) && !memcmp(expected,a,bytes));
+        --a[3*n-1].limb[0];
+        for (i = 0; i < 3*n; i += 3)
+            assert(cvm_poseidon(expected+i,a+i));
+        assert(cvm_poseidon_many(a,n) && !memcmp(expected,a,bytes));
+        free(a);
+    }
+}
+
 int main(void)
 {
     static const Felt code = {{0x480080027fff8000UL,0,0,0}};
@@ -177,6 +203,7 @@ int main(void)
     int fill;
 
     assert(p);
+    check_many();
     for (n = 0; n < sizeof sizes / sizeof sizes[0]; ++n)
         for (fill = 0; fill < 2; ++fill) {
             /* Three misses stay scalar, four through seven use only

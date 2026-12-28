@@ -215,6 +215,28 @@ def check_eight(lib, label="native IFMA"):
     return True
 
 
+def check_many(lib, states):
+    many = lib.cvm_poseidon_many
+    many.argtypes = [c.POINTER(Felt), c.c_size_t]
+    lib.cvm_poseidon_width.restype = c.c_size_t
+    width = lib.cvm_poseidon_width()
+    assert width in (1, 8)
+    assert many(None, 0) == 1 and many(None, 1) == 0
+    assert many((Felt * 1)(), c.c_size_t(-1).value // 96 + 1) == 0
+    flat = [x for row in states for x in row]
+    answer = [x for row in states for x in reference(row)]
+    for n in [*range(1, 26), len(states)]:
+        rows = (Felt * (3*n+2))(*map(Felt, [42] + flat[:3*n] + [43]))
+        start = c.cast(c.byref(rows, c.sizeof(Felt)), c.POINTER(Felt))
+        assert many(start, n) == 1 and list(map(int, rows)) == [42] + answer[:3*n] + [43]
+    for word in range(51):
+        rows = (Felt * 51)(*map(Felt, flat[:51]))
+        rows[word] = Felt(P if word % 2 else 2**256-1)
+        before = bytes(rows)
+        assert many(rows, 17) == 0 and bytes(rows) == before
+    print(f"poseidon: width {width}, all tails and 51 atomic refusals passed")
+
+
 def check(lib, vectors):
     fn = lib.cvm_poseidon
     fn.argtypes = [c.POINTER(Felt)] * 2
@@ -223,6 +245,7 @@ def check(lib, vectors):
     states = vectors + [(P-1, P-1, P-1), (P-1, 0, 1)]
     states += [tuple(rng.randrange(P) for _ in range(3)) for _ in range(100)]
     states += [(P-1-i, i, P-1) for i in range(3)] + [((2**251-1) % P, 2**192, 2**64)]
+    check_many(lib, states)
     for state in states:
         x = triple(*map(Felt, state))
         assert fn(x, x)
