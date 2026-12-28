@@ -141,6 +141,26 @@ int cvm_poseidon(Felt out[3], const Felt in[3])
 #include "poseidon_ifma.h"
 #endif
 
+static size_t active_width(void)
+{
+#ifdef CVM_IFMA_RUNTIME
+    /* Compiler CPU detection accounts for OS-enabled vector state.
+     * Use no mutable local cache shared by workers. */
+    if (!__builtin_cpu_supports("avx512f") ||
+        !__builtin_cpu_supports("avx512ifma")) return 1;
+#endif
+#ifdef CVM_POSEIDON_BATCH
+    return CVM_POSEIDON_BATCH;
+#else
+    return 1;
+#endif
+}
+
+size_t cvm_poseidon_width(void)
+{
+    return active_width();
+}
+
 /* Check the whole span before overwriting any input. The IFMA kernel
  * always accesses 24 words. Stage a partial group in private storage. */
 int cvm_poseidon_many(Felt *states, size_t count)
@@ -152,12 +172,12 @@ int cvm_poseidon_many(Felt *states, size_t count)
     for (i = 0; i < 3 * count; ++i)
         if (!felt_valid(states + i)) return 0;
 #ifdef CVM_POSEIDON_BATCH
-    while (count >= 8) {
+    while (count >= 8 && active_width() == 8) {
         cvm_poseidon_batch(states);
         states += 24;
         count -= 8;
     }
-    if (count >= 3) {
+    if (count >= 3 && active_width() == 8) {
         Felt rows[24];
         for (i = 0; i < 3 * count; ++i) rows[i] = states[i];
         for (; i < 24; ++i) rows[i] = states[0];
@@ -169,13 +189,4 @@ int cvm_poseidon_many(Felt *states, size_t count)
     for (i = 0; i < 3 * count; i += 3)
         if (!cvm_poseidon(states + i, states + i)) return 0;
     return 1;
-}
-
-size_t cvm_poseidon_width(void)
-{
-#ifdef CVM_POSEIDON_BATCH
-    return CVM_POSEIDON_BATCH;
-#else
-    return 1;
-#endif
 }

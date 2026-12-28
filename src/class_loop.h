@@ -166,14 +166,16 @@ wide:
  * entire AP range and the stop once. On a cut, take a valid prefix.
  * A stop in a literal is harmless. */
 CVM_APART
-static size_t append_run(Cvm *v, unsigned tag, size_t remain, size_t halt,
-                         unsigned char *marks)
+static size_t append_run(Cvm *v, const CvmHints *h, unsigned tag, size_t remain,
+                         size_t halt, unsigned char *marks)
 {
     const CvmProgram *p = v->program;
     const CvmInsn *d;
     Segment *s = v->segments+1;
     CvmValue *mem = s->data;
-    size_t i, k, n, pc, ap, fp;
+    size_t i, k, n, pc, ap, fp, base[2];
+    const CvmPush *push;
+    unsigned only_adjustments = PUSH_ADJUST;
 
     pc = v->r.pc.off;
     ap = v->r.ap;
@@ -220,53 +222,43 @@ static size_t append_run(Cvm *v, unsigned tag, size_t remain, size_t halt,
     n = 3 + (tag >> 3);
     if (n > remain) n = remain;
     if (n > s->cap-ap) n = s->cap-ap;
+    push = h->push+pc;
+    base[0] = ap;
+    base[1] = fp;
     if (fp < ((size_t)1 << (tag & 7)) || halt-pc < 2*n) {
-        /* Short frames can still serve deep AP offsets. Check exact
-         * sources only on a missed depth bound or a nearby stop.
-         * No instruction writes before all offsets in the prefix fit.
-         * Word offsets are negative, so a wrap exceeds any stack. */
+        /* A short frame can still cover every source in a prefix.
+         * No append uses a nonnegative offset from its own AP or FP. */
         size_t at = pc;
         for (i = 0; i < n && at != halt; ++i) {
-            d = &p->plan[at].insn;
-            if (d->source == 1) {
-                if (d->res && (d->op0_fp ? fp : ap+i)+(size_t)d->op0 >= ap+i) break;
-                at += 2;
-            } else {
-                if ((d->source == 2 ? fp : ap+i)+(size_t)d->op1 >= ap+i) break;
-                ++at;
-            }
+            unsigned code = push[i].code;
+            if (base[code & PUSH_FP]+push[i].delta < 128) break;
+            at = pc+i+1+(code >> 3);
         }
         n = i;
     }
     for (i = 0; i < n; ++i) {
-        d = &p->plan[pc].insn;
-        if (d->source == 1) {
-            if (d->res) {
-                k = (d->op0_fp ? fp : ap) + (size_t)d->op0;
-                if (!mem[k].kind ||
-                    !append_adjustment(mem+ap,mem+k,&p->image[pc+1].as.f)) break;
-                if (marks) marks[k] = 1;
-            } else {
-                mem[ap] = p->image[pc+1];
-                if (marks) marks[fp-1] = 1;
-            }
-            pc += 2;
-        } else {
-            k = (d->source == 2 ? fp : ap) + (size_t)d->op1;
-            if (!mem[k].kind) break;
-            mem[ap] = mem[k];
-            if (marks) {
-                marks[k] = 1;
-                marks[fp-1] = 1;
-            }
-            ++pc;
+        /* The final word of this instruction is its literal, if any.
+         * Neither the next input nor the next literal needs a PC
+         * carried through the loop (CGuards.push_width). */
+        unsigned code = push[i].code;
+        const CvmValue *word = p->image+pc+i+(code >> 3);
+        k = base[code & PUSH_FP]+push[i].delta-128;
+        if (!mem[k].kind) break;
+        if (code & PUSH_ADJUST) {
+            if (!append_adjustment(mem+ap+i,mem+k,&word->as.f)) break;
+        } else mem[ap+i] = *(code & PUSH_LITERAL ? word : mem+k);
+        if (marks) {
+            marks[k] = 1;
+            only_adjustments &= code;
         }
-        ++ap;
     }
     if (i) {
+        /* A copy also reads the dummy [fp-1]. An adjustment does
+         * not. Only the committed prefix contributes to this flag. */
+        if (marks && !only_adjustments) marks[fp-1] = 1;
         if (marks) memset(marks+v->r.ap,1,i);
-        s->used = v->r.ap = ap;
-        v->r.pc.off = pc;
+        s->used = v->r.ap = ap+i;
+        v->r.pc.off = pc+i+(push[i-1].code >> 3);
     }
     return i;
 }
@@ -401,17 +393,17 @@ static int compare_sum(const Cvm *v, const CvmHint *h, int *take)
  * relative jump. Resolve both from the same bit. Its value is still
  * published for future reads. No write or PC change on a guard miss. */
 CVM_APART
-static int compare_branch(Cvm *v, const Plan *z, const CvmHint *h, unsigned tag)
+static int compare_branch(Cvm *v, const Plan *z, const CvmHint *h, unsigned tag,
+                          unsigned char *marks)
 {
     const Felt *a, *b;
     CvmValue *dst;
     Segment *s;
     size_t i;
     int take;
-    if (tag && tag != CVM_LT && tag != CVM_LE && tag != Q_LT128) return 0;
-    if (z->insn.dst_fp != h->out[0].fp || z->insn.dst != h->out[0].offset) return 0;
     s = v->segments+1;
-    /* Validate the dummy [fp-1] before fusing the instruction. On
+    /* OP_FUSED certifies the comparison tag and matching destination.
+     * Validate the dummy [fp-1] before fusing the instruction. On
      * failure the ordinary path still executes its hint first. */
     if (!quick_registers(v) || !cvm_frame_ready(s,v->r.fp) ||
         !stack_slot(v,h->out,&i) || s->data[i].kind) return 0;
@@ -431,6 +423,12 @@ static int compare_branch(Cvm *v, const Plan *z, const CvmHint *h, unsigned tag)
     dst->kind = CVM_FELT;
     dst->as.f.limb[0] = take;
     dst->as.f.limb[1] = dst->as.f.limb[2] = dst->as.f.limb[3] = 0;
+    /* The checked output index already uses the entry registers.
+     * Mark it before the AP update without saving a scratch row. */
+    if (marks) {
+        marks[v->r.fp-1] = 1;
+        marks[i] = 1;
+    }
     v->r.pc.off = take ? z->argument : v->r.pc.off+2;
     if (i >= s->used) s->used = i+1;
     v->r.ap += z->insn.ap == 2;
@@ -496,19 +494,11 @@ static CvmError run_class(Cvm *v, const CvmHints *h, CvmHost *host,
         if (op >= OP_HINT) {
             /* cvm_hints tags a PC only for a nonempty hint interval.
              * Keep the last successful hint separate from fallback. */
-#ifdef CVM_KEEP_ROWS
-            if (marks && op == OP_FUSED) rows[n-omit] = v->r;
-#endif
             i = h->compact[pc];
             end = h->compact[pc+1];
             if (op == OP_FUSED && !v->module &&
-                compare_branch(v,z,h->hints+i,h->direct[i])) {
-                if (marks) {
-                    const CvmRegs *r = rows+(n-omit);
-                    marks[r->fp-1] = 1;
-                    marks[(d->dst_fp ? r->fp : r->ap)+(size_t)d->dst] = 1;
-                    ++omit;
-                }
+                compare_branch(v,z,h->hints+i,h->direct[i],marks)) {
+                if (marks) ++omit;
                 continue;
             }
             do {
@@ -532,6 +522,13 @@ static CvmError run_class(Cvm *v, const CvmHints *h, CvmHost *host,
                 }
             } while (++i < end);
             if (err) break;
+            /* Comparison, syscall and dictionary hints often precede
+             * a reservation of locals. The next instruction is known
+             * here. Use the post-hint registers, including syscall edits. */
+            if (z->kind == CVM_ADVANCE && !v->module) {
+                fp = v->r.fp;
+                goto advance;
+            }
             op = op >= OP_WITNESS && op < OP_FUSED ? OP_CALC+(op-OP_WITNESS) : z->kind;
         } else if (op == CVM_EQUATION && !v->module) {
             /* The direct assertion tag excludes hints. */
@@ -800,6 +797,7 @@ static CvmError run_class(Cvm *v, const CvmHints *h, CvmHost *host,
             }
             break;
         case CVM_ADVANCE:
+advance:
             if (cvm_advance(v,z->argument)) {
                 if (marks) {
                     marks[fp-1] = 1;
@@ -862,7 +860,7 @@ equation:
                      * range pointer can require ordinary load deduction. */
                     if (!i && z->kind == CVM_INDIRECT) goto indirect;
                 } else {
-                    i = append_run(v,(unsigned)(op-OP_RUN),budget-n,halt,marks);
+                    i = append_run(v,h,(unsigned)(op-OP_RUN),budget-n,halt,marks);
                 }
                 if (!i) goto equation;
                 if (marks) omit += i;

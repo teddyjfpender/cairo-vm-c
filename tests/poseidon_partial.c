@@ -36,6 +36,9 @@ void check_partial(Felt s[3])
 int check_eight(Felt s[24])
 {
 #ifdef CVM_POSEIDON_BATCH
+#ifdef CVM_IFMA_RUNTIME
+    if (cvm_poseidon_width() != 8) return 0;
+#endif
     cvm_poseidon_batch(s);
     return 1;
 #else
@@ -48,7 +51,7 @@ int check_eight(Felt s[24])
 /* Raw base-2^52 digits, digit-major with one limb of each lane.
  * Exercise aliasing for both square and product. Return the loose
  * columns consumed by mixing and the digits required for IFMA. */
-void check_products8(Word out[80], const Word a[40], const Word b[40])
+CVM_IFMA_TARGET void check_products8(Word out[80], const Word a[40], const Word b[40])
 {
     Fe8 x, y;
     int i;

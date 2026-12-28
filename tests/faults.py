@@ -290,6 +290,11 @@ FAULTS["src/specialize.h"] = {
         ("if (v->sign_at_write && t->builtin == CVM_ECDSA) return 0;", ""),
 }
 FAULTS["src/hints.c"] = {
+    "a comparison on FP supplies a branch on AP":
+        ("z->insn.dst_fp == first->out[0].fp && z->insn.dst == first->out[0].offset",
+         "z->insn.dst == first->out[0].offset"),
+    "a packed AP source omits prior advances":
+        ("128-back+((kind & PUSH_FP) ? 0 : n)", "128-back"),
     "a prepared syscall forgets its pointer adjustment":
         ("a->off += arg->imm.limb[0];", ""),
     "a prepared calculation bypasses an intervening hint":
@@ -419,14 +424,17 @@ FAULTS["src/class_loop.h"] = {
     "a paired adjustment reports the previous PC for its second row":
         ("rows[n].pc.off = pc;", "rows[n].pc.off = pc-2;"),
     "a comparison branch forgets its predicate":
-        ("marks[r->fp-1] = 1;\n                    marks[(d->dst_fp ? r->fp : r->ap)+(size_t)d->dst] = 1;",
-         "marks[r->fp-1] = 1;"),
+        ("marks[v->r.fp-1] = 1;\n        marks[i] = 1;", "marks[v->r.fp-1] = 1;"),
     "a successful arithmetic append forgets its input":
         ("marks[i] = 1;\n                        if (d->source != 1)", "if (d->source != 1)"),
     "a committed copy range is one slot short":
         ("                    memset(marks+ap,1,i);", "                    memset(marks+ap,1,i-1);"),
     "a repeated period loses its committed tail":
         ("memcpy(mem+ap+i,mem+ap,chunk*sizeof *mem);", "memset(mem+ap+i,0,chunk*sizeof *mem);"),
+    "a packed run marks a dummy frame slot even for pure adjustments":
+        ("if (marks && !only_adjustments) marks[fp-1] = 1;", "if (marks) marks[fp-1] = 1;"),
+    "a packed append counts the last immediate as another instruction":
+        ("pc+i+(push[i-1].code >> 3);", "pc+i;"),
     "a prepared append forgets its last destination mark":
         ("memset(marks+v->r.ap,1,i);", "memset(marks+v->r.ap,1,i-1);"),
     "copies that run together leave no registers behind":

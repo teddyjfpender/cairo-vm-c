@@ -78,6 +78,8 @@ def decode(asm, names):
             match = re.fullmatch(r"\s*[0-9a-f]+:\s+(.+)", line)
             require(match, line)
             insn = match[1].strip()
+            if insn == "endbr64" and not kernels[name]:
+                continue
             if insn == "ret":
                 name = None
             else:
@@ -99,6 +101,8 @@ class Machine:
         self.mont = name.startswith("mont")
         self.square = name in ("square", "mont_sqr")
         self.smt = ["(set-logic QF_LIA)", "(set-option :timeout 15000)"]
+        self.flags = []
+        self.used = set()
         self.mem = {}
         self.high = {"0": 0, str(HIGH): HIGH}
         self.reg = {r: "saved_" + r for r in PRESERVED}
@@ -161,6 +165,7 @@ class Machine:
         return self.mem[addr]
 
     def step(self, instruction):
+        require(len(instruction.split(None, 1)) == 2, instruction)
         op, rest = instruction.split(None, 1)
         args = rest.split(",")
         d = args[0]
@@ -202,6 +207,8 @@ class Machine:
                 self.reg[d], self.read(args[1]), self.cf)
             require(carry is not None, instruction)
             self.reg[d], self.cf = self.split(f"(- {a} {b} {carry})", B-1, True)
+            self.used.add(carry)
+            self.flags.append(self.cf)
             self.of = None
         elif op in ("adc", "add", "adcx", "adox"):
             a, b = self.reg[d], self.read(args[1])
@@ -209,6 +216,8 @@ class Machine:
             require(c is not None, "undefined or unmodelled flags: " + instruction)
             limit = self.high[a] + self.high[b] + self.high[c]
             self.reg[d], flag = self.split(f"(+ {a} {b} {c})", limit)
+            self.used.add(c)
+            self.flags.append(flag)
             if op == "adox":
                 self.of = flag
             else:
@@ -219,7 +228,7 @@ class Machine:
         else:
             raise ValueError("unsupported instruction " + instruction)
 
-    def query(self, code):
+    def query(self, code, mutation=False):
         for line in code:
             self.step(line)
         require(not self.sp and all(self.reg[r] == "saved_" + r for r in PRESERVED),
@@ -236,9 +245,21 @@ class Machine:
             rhs = f"(+ {rhs} (* {P} {join(self.q)}))"
         else:
             require(not self.q, "unexpected reduction")
-        # First check consistency. An unsatisfiable premise is not a proof.
-        return "\n".join(self.smt + ["(check-sat)", f"(assert (distinct {lhs} {rhs}))",
-                                     "(check-sat)"])
+        # Every dead flag is an integer bit. Work over the strictly larger
+        # real relaxation. Refuting bit=1 licenses bit=0 for the subsequent
+        # queries. The final polynomial identity can then be checked without
+        # a large integer search. Each query must be discharged, in order.
+        constraints = []
+        if not mutation:
+            for flag in self.flags:
+                if flag not in self.used:
+                    constraints.extend(["(push)", f"(assert (= {flag} 1))", "(check-sat)",
+                                        "(pop)", f"(assert (= {flag} 0))"])
+        text = "\n".join(self.smt + constraints + ["(check-sat)",
+                         f"(assert (distinct {lhs} {rhs}))", "(check-sat)"])
+        if mutation:
+            return text
+        return text.replace("QF_LIA", "QF_LRA").replace(" Int)", " Real)")
 
 
 def negative(kernels):
@@ -249,7 +270,7 @@ def negative(kernels):
         code = kernels[name][:]
         index = max(i for i, line in enumerate(code) if line.split()[0] == old)
         code[index] = code[index].replace(old, new, 1)
-        result = solve(Machine(name).query(code))
+        result = solve(Machine(name).query(code, mutation=True))
         require(result == ["sat", "sat"], f"mutation escaped: {name} {result}")
     print("Rejected three changes to the carry chains")
 
@@ -261,9 +282,12 @@ def main():
     for register in (False, True):
         kernels = disassemble(args.cc, register)
         for name, code in kernels.items():
-            result = solve(Machine(name).query(code))
-            print(name, "rm" if register else "m", len(code), result, flush=True)
-            require(result == ["sat", "unsat"], name)
+            q = Machine(name).query(code)
+            result = solve(q)
+            n = q.count("(push)")
+            require(result == ["unsat"] * n + ["sat", "unsat"], f"{name}: {result}")
+            print(name, "rm" if register else "m", len(code), "instructions,",
+                  n, "dead flags proved zero, identity checked", flush=True)
         if not register:
             negative(kernels)
 

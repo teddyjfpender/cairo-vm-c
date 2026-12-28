@@ -735,6 +735,40 @@ static void paired_digits(const CvmCurveTable *t)
     }
 }
 
+/* Let y = 3^e for two widely separated nonzero bytes in e.
+ * Then y^2 and 3*y^2 force exponents 2e and 2e+1 in the digit walk.
+ * The requested roots are respectively +/-y and +/-3y. */
+static void scattered_digits(const CvmCurveTable *t)
+{
+    static const Felt three = {{3,0,0,0}};
+    Felt x, y, want, other, got;
+    int start, i, digit, odd;
+
+    for (start = 0; start < 24; ++start) {
+        y = one;
+        for (i = 190; i >= 0; --i) {
+            digit = i/8 == start ? 255 : i/8 == (start+13)%24 ? 65 : 0;
+            felt_mul(&y, &y, &y);
+            if ((digit >> (i%8)) & 1) felt_mul(&y, &y, &three);
+        }
+        felt_mul(&x, &y, &y);
+        for (odd = 0; odd < 2; ++odd) {
+            want = y;
+            if (odd) {
+                felt_mul(&x, &x, &three);
+                felt_mul(&want, &want, &three);
+            }
+            felt_neg(&other, &want);
+            if (cmp(&other, &want) < 0) want = other;
+            CHECK(cvm_sqrt_fast(&got, &x, t) == !odd);
+            if (!odd) CHECK(equal(&got, &want, 1));
+            got = x;
+            CHECK(cvm_field_sqrt_fast(&got, &got, t));
+            CHECK(equal(&got, &want, 1));
+        }
+    }
+}
+
 static void roots(const CvmCurveTable *t)
 {
     Felt x, y, g;
@@ -795,6 +829,7 @@ int main(void)
     walks(t);
     roots(t);
     paired_digits(t);
+    scattered_digits(t);
     cvm_curve_table_free(t);
     cvm_curve_table_free(NULL);
     puts("ec: kernel bounds, fresh, tabled and generator walks, 3 x 250 collision bits, replacement and roots passed");

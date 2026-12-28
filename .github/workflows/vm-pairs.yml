@@ -70,6 +70,12 @@ jobs:
             sudo apt-get install -y libz3-4
           fi
           make check-kernels CC=gcc
+      - name: Exercise generic x86 dispatch and missing CPU support
+        run: |
+          generic="-O3 -march=x86-64 -DCVM_USE_INT128 -DCVM_DISPATCH_IFMA"
+          FIELD_FLAGS="$generic" python3 -B tests/poseidon.py
+          FIELD_FLAGS="$generic -D__builtin_cpu_supports(x)=0" python3 -B tests/poseidon.py
+          CC=clang FIELD_FLAGS="$generic" python3 -B tests/poseidon.py
       - name: Portable GCC and native Clang checks
         run: |
           make -s -j4 CFLAGS="-O3" check

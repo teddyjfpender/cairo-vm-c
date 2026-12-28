@@ -18,7 +18,7 @@ typedef struct { V8 d[5]; } Fe8;
 
 /* Normalize the low digits. Mixed rows may temporarily have negative
  * digits. Arithmetic shift gives floor division even in those lanes. */
-static void carry8(Fe8 *a)
+static CVM_IFMA_TARGET void carry8(Fe8 *a)
 {
     int i;
 
@@ -33,7 +33,7 @@ static void carry8(Fe8 *a)
  * most nine product halves and four reduction halves, each < B, and a
  * small carry. Leave the resulting columns below 14B. A caller that
  * needs normalized digits for another product must call carry8. */
-static __inline__ __attribute__((always_inline))
+static CVM_IFMA_TARGET __inline__ __attribute__((always_inline))
 void product8(Fe8 *r, const Fe8 *a, const Fe8 *b)
 {
     V8 t[10], h[10], m, carry, zero;
@@ -88,7 +88,7 @@ void product8(Fe8 *r, const Fe8 *a, const Fe8 *b)
  * this lies in (0,2p). Even if the quotient is zero, adding one p
  * is safe. The low and middle adjustments can wait for carry8.
  * The quotient times H3 fits one 52-bit digit. */
-static void tidy8(Fe8 *a)
+static CVM_IFMA_TARGET void tidy8(Fe8 *a)
 {
     V8 q, middle;
 
@@ -104,7 +104,7 @@ static void tidy8(Fe8 *a)
  * represent k*R, unpacking to five digits at the same time. The
  * unreduced key is <16p, the mixed input <8p, so the keyed input
  * is <24p. Since R > 511p, the square is <2.13p and cube <2p. */
-static __inline__ __attribute__((always_inline))
+static CVM_IFMA_TARGET __inline__ __attribute__((always_inline))
 void cube8(Fe8 *a, const Fe *key)
 {
     Fe8 square;
@@ -124,14 +124,14 @@ void cube8(Fe8 *a, const Fe *key)
     product8(a, &square, a);
 }
 
-static void bias8(Fe8 *a, Word k)
+static CVM_IFMA_TARGET void bias8(Fe8 *a, Word k)
 {
     a->d[0] = ADD8(a->d[0], SPLAT(k));
     a->d[3] = ADD8(a->d[3], SPLAT(k*P8_H3));
     a->d[4] = ADD8(a->d[4], SPLAT(k*P8_H4));
 }
 
-static void full8(Fe8 s[3], const Fe *key)
+static CVM_IFMA_TARGET void full8(Fe8 s[3], const Fe *key)
 {
     V8 x, y, z, xy, xz;
     int i, j;
@@ -157,7 +157,7 @@ static void full8(Fe8 s[3], const Fe *key)
  * is below 14B and each tidied digit below 2B in magnitude. Even
  * the full round's 3*x+y+z stays below 70B, and the partial rounds
  * have |u| < 4B and |v| < 8B per digit before mixing. */
-static void partial8(Fe8 s[3], const Fe *key)
+static CVM_IFMA_TARGET void partial8(Fe8 s[3], const Fe *key)
 {
     Fe8 u, v;
     V8 t, w;
@@ -193,7 +193,7 @@ static void partial8(Fe8 s[3], const Fe *key)
     tidy8(s+1);
 }
 
-void cvm_poseidon_batch(Felt state[24])
+CVM_IFMA_TARGET void cvm_poseidon_batch(Felt state[24])
 {
     /* 2^520 mod p in base B for conversion to Montgomery form. */
     static const Word square[5] = {

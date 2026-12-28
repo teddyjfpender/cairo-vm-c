@@ -97,6 +97,7 @@ def check(code, square):
             require(len(stored) == 5, "early vzeroupper")
             values.clear()
             continue
+        require(len(line.split(None, 1)) == 2, line)
         op, rest = line.split(None, 1)
         args = rest.split(",")
         d = args[0]

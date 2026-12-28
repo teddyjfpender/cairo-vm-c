@@ -885,25 +885,37 @@ static int fast_root(Felt *out, const Felt *value, const CvmCurveTable *t,
     fe_in(&x, value);
     /* (ODD-1)/2 = 2^58 + 8. */
     b = x;
-    for (i = 0; i < 3; ++i) fe_sqr(&b, &b);
+    for (i = 0; i < 3; ++i) fe_sqr_local(&b, &b);
     v = b;
-    for (i = 0; i < 55; ++i) fe_sqr(&b, &b);
+    for (i = 0; i < 55; ++i) fe_sqr_local(&b, &b);
     fe_mul(&b, &b, &v);
     fe_mul(&y, &x, &b);
-    fe_mul(&power[DIGITS/2-1], &y, &b);
+    fe_mul(&v, &y, &b);
+    power[DIGITS/2-1] = v;
     for (j = DIGITS/2-1; j > 0; --j) {
-        power[j-1] = power[j];
-        for (i = 0; i < 16; ++i) fe_sqr(&power[j-1], &power[j-1]);
+        for (i = 0; i < 16; ++i) fe_sqr_local(&v, &v);
+        power[j-1] = v;
     }
     for (j = 0; j < DIGITS; j += 2) {
         v = power[j/2];
-        for (i = 0; i < j; ++i)
-            if (e[i]) fe_mul(&v, &v, &t->inverse[DIGITS-2-j+i][e[i]]);
         d = logarithm(t, &v);
         if (d < 0) return -1;
         if (!field_hint && !j && (d & 1)) return 0;
         e[j] = d & 255;
         e[j+1] = d >> 8;
+        /* Apply each recovered byte to every later power now.
+         * For target byte i the exponent was shifted by DIGITS-2-i
+         * bytes. Thus k contributes row DIGITS-2-i+k, in 0..DIGITS-3.
+         * Each power receives the same factors in ascending order.
+         * The products in the inner loop have independent destinations. */
+        if (e[j]) {
+            for (i = j+2; i < DIGITS; i += 2)
+                fe_mul_local(power+i/2, power+i/2, &t->inverse[DIGITS-2-i+j][e[j]]);
+        }
+        if (e[j+1]) {
+            for (i = j+2; i < DIGITS; i += 2)
+                fe_mul_local(power+i/2, power+i/2, &t->inverse[DIGITS-1-i+j][e[j+1]]);
+        }
     }
     for (j = 0; j < DIGITS; ++j) {
         d = e[j] >> 1;

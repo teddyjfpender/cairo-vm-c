@@ -154,7 +154,7 @@ def scalar_lanes(scratch):
     target = Path(scratch) / "lanes.so"
     cmd = shlex.split(os.getenv("CC", "cc"))
     cmd += shlex.split(os.getenv("FIELD_FLAGS", "-O3"))
-    cmd += ["-UCVM_USE_SIMD", "-DCVM_NO_ASM", "-std=c89", "-pedantic-errors",
+    cmd += ["-UCVM_USE_SIMD", "-UCVM_DISPATCH_IFMA", "-DCVM_NO_ASM", "-std=c89", "-pedantic-errors",
             "-Wall", "-Wextra", "-Werror", "-fPIC", "-shared", "-Iinclude",
             "-Isrc", "-Itests", "src/felt.c", str(source), "-o", str(target)]
     subprocess.run(cmd, cwd=ROOT, check=True)

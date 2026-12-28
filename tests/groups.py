@@ -34,7 +34,7 @@ PLACES = [
     (CLASS, CALCULATIONS, "class_loop.h",
      "                    i = calculation_run(v,length,halt,marks);", "i"),
     (CLASS, PREPARED, "class_loop.h",
-     "                    i = append_run(v,(unsigned)(op-OP_RUN),budget-n,halt,marks);", "i"),
+     "                    i = append_run(v,h,(unsigned)(op-OP_RUN),budget-n,halt,marks);", "i"),
     (CLASS, APPENDS, "class_loop.h", "            if (marks) omit += ap-v->r.ap;", "ap-v->r.ap"),
 ]
 ENDS = [("cpu.c", "    *done = completed;", "trace", "completed", 0), ("class_loop.h", "    *done = n;", "rows", "n", 1)]
@@ -122,8 +122,8 @@ def untraced():
     would never run there, but GCC's code with them needed up to 7% more for calls and jumps."""
     # (file, calls of group_rows, places that store the registers of one step)
     # Prepared arithmetic and appends now share one row writer. Modules and BLAKE2s each have their own.
-    # Metering has four extra sites for fused hints, modules, BLAKE2s and fallback.
-    for file, *wanted in ("cpu.c", 0, 3), ("touch.c", 3, 8):
+    # Metering has three extra sites for modules, BLAKE2s and fallback.
+    for file, *wanted in ("cpu.c", 0, 3), ("touch.c", 3, 7):
         text = subprocess.run([*CC, *FLAGS, f"-I{ROOT}/include", "-E", str(ROOT / "src" / file)], check=True,
                               text=True, capture_output=True).stdout
         loop = text[text.index("static CvmError run_class("):]

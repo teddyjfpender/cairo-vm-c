@@ -56,6 +56,11 @@ fn main() {
     // kernel when the corresponding features are required by the Rust
     // binary as well. A generic x86-64 build keeps the C fallback.
     if of_target("CARGO_CFG_TARGET_ARCH") == "x86_64" {
+        if of_target("CARGO_CFG_TARGET_OS") == "linux" {
+            // Keep the generic ABI. Only the isolated Poseidon routines
+            // use IFMA, and only after a runtime CPU/OS feature check.
+            build.define("CVM_DISPATCH_IFMA", None);
+        }
         let features = of_target("CARGO_CFG_TARGET_FEATURE");
         let has = |name| features.split(',').any(|f| f == name);
         if has("adx") && has("bmi2") {
