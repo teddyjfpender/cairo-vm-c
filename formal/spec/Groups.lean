@@ -18,7 +18,7 @@ of `Shortcuts` and those below then deliver the rows of single steps, by
 | `indirect`, `load` | `indirect_run`, both directions |
 | `equation` | `cvm_equation_with`, `cvm_equation_rest`, `cvm_append` on a cell that has its value, `cvm_indirect` except for builtins |
 | `call`, `ret`, `jump`, `branch`, `advance` | `cvm_call`, `cvm_ret`, `cvm_jump`, `cvm_branch`, `cvm_advance` |
-| `compareBranch` | `compare_branch`, a comparison hint joined with the jump behind it |
+| `compareBranch` | `cvm_compare_branch`, a comparison hint joined with the jump behind it |
 
 Not here: `cvm_blake_run` (only without rows), `cvm_indirect` and `indirect_run` on
 a segment of a builtin other than the range check, code that the compiler for

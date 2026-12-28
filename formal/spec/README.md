@@ -114,7 +114,7 @@ step. That is the same row if the hints leave `ap` and `fp` alone (`early`).
 | `cvm_equation_with`, `cvm_equation_rest`, `cvm_append` for one step, `cvm_indirect` | `equation` and the loops above | `equation_exact` | No |
 | Calls joined with their return, returns that find returns, an adjustment with its jump, in `run_class` | `follows`, `oneAfterAnother` | `chain_rows` | Within bounds: `check-source-grouped` |
 | `cvm_call`, `cvm_ret`, `cvm_jump`, `cvm_branch`, `cvm_advance` | `call`, `ret`, `jump`, `branch`, `advance` | `call_exact` and so on, `one_exact` | No |
-| `compare_branch` | `compareBranch` | `compare_branch_exact`, `compare_branch_run` | No, and `check-spec` has no hints |
+| `cvm_compare_branch` | `compareBranch` | `compare_branch_exact`, `compare_branch_run` | No, and `check-spec` has no hints |
 | `run_class` with rows, `cvm_observe_hinted` | `classBlock`, `engine` | `class_rows`, `class_inside`, `class_rows_eq` | No |
 | `cvm_proof_run` | `proof`, `padded`, `room` | `proof_rows`, `padding_holes` | No |
 | `cvm_ranges`, `cvm_relocate_*` | `base`, `finalRow`, `finalMemory` | `apart`, `in_range` | Within bounds: `check-source-memory` |

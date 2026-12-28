@@ -303,6 +303,7 @@ struct CvmPedersenTable {
    to share a single field inversion across the m denominators.
    count is a power of two. After a full row the next base is
    2*count*P = RADIX*P. The tail needs no next base. */
+CVM_COLD
 static int prepare_row(Entry *row, int count, Point *base, int advance)
 {
     const Fe *d, *a;
@@ -406,6 +407,7 @@ static void shift_points(CvmPedersenTable *table)
     }
 }
 
+CVM_COLD
 CvmPedersenTable *cvm_pedersen_table_new(void)
 {
     CvmPedersenTable *table;
@@ -1007,64 +1009,45 @@ static int window_term(Point *out, const Point *base, const Felt *k)
 }
 #endif
 
+/* k > 0 times the base, with formulas that know infinity and equal points. */
+#ifdef CVM_USE_INT128
+CVM_COLD
+#endif
+static void complete_term(Point *out, const Point *base, const Felt *k)
+{
+    Felt three;
+    Point neg;
+    int i, d;
+
+    triple(&three, k);
+    neg = *base;
+    felt_neg(&neg.y, &neg.y);
+    for (i = 253; i > 1 && !bit(&three, i); --i)
+        ;
+    /* The leading nonzero digit is +1. */
+    *out = *base;
+    while (--i > 0) {
+        twice(out);
+        d = bit(&three, i) - bit(k, i);
+        if (d) accumulate(out, d < 0 ? &neg : base, NULL, 1);
+    }
+}
+
+/* EC_OP's per-bit rejection policy does not apply to ECDSA. A walk that
+   meets a shared x starts again with the complete formulas. */
 static void term(Point *out, const Point *base, const Felt *n, const Felt *w,
                  const Affine (*rows)[CVM_SIGN_MULTIPLES])
 {
-    Felt k, three;
-    Point neg;
-    int i, d;
-#ifdef CVM_USE_INT128
-    Affine q[2];
-    Jacobian p;
-    Fe h;
-#endif
+    Felt k;
 
     scalar_mul(&k, n, w);
     out->x = out->y = out->z = zero;
     if (is_zero(&k)) return;
     if (rows && generator_term(out, &k, rows)) return;
 #ifdef CVM_USE_INT128
-    /* Short public scalars do not amortize the table inversion. */
-    if (k.limb[3] && window_term(out, base, &k)) return;
+    if (window_term(out, base, &k)) return;
 #endif
-    triple(&three, &k);
-    neg = *base;
-    felt_neg(&neg.y, &neg.y);
-    for (i = 253; i > 1 && !bit(&three, i); --i)
-        ;
-    /* The leading nonzero digit is +1. Both bases are affine here.
-       EC_OP's per-bit rejection policy does not apply to ECDSA. */
-#ifdef CVM_USE_INT128
-    fe_in(&q[0].x, &base->x);
-    fe_in(&q[0].y, &base->y);
-    q[1].x = q[0].x;
-    fe_in(&q[1].y, &neg.y);
-    jacobian(&p, q);
-    while (--i > 0) {
-        jacobian_twice(&p);
-        d = bit(&three, i) - bit(&k, i);
-        if (!d) continue;
-        gap(&h, &p, q);
-        if (fe_zero(&h)) {
-            /* Finish the current and remaining additions using the
-               complete group law, including infinity. */
-            from_residues(out, &p);
-            accumulate(out, d < 0 ? &neg : base, NULL, 1);
-            goto complete;
-        }
-        join(&p, &q[d < 0], &h);
-    }
-    from_residues(out, &p);
-    return;
-complete:
-#else
-    *out = *base;
-#endif
-    while (--i > 0) {
-        twice(out);
-        d = bit(&three, i) - bit(&k, i);
-        if (d) accumulate(out, d < 0 ? &neg : base, NULL, 1);
-    }
+    complete_term(out, base, &k);
 }
 
 static int x_matches(const Point *p, const Felt *r)

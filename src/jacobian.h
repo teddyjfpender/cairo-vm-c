@@ -6,12 +6,17 @@
 
 /* Keep the two dense EC_OP bit updates in the same loop. For ADX,
  * avoiding a call per product also avoids saving and restoring all
- * the integer registers that the two carry chains use. */
+ * the integer registers that the two carry chains use. One product in
+ * line takes about 400 bytes. So only that loop and the digit loop of
+ * Pedersen have them, and the rest shares one copy of each formula,
+ * which calls: `local` says which of the two a formula is for. */
 #ifdef CVM_HAVE_ADX_PRODUCT
 #define JACOBIAN_LOCAL RESIDUE __inline__ __attribute__((always_inline))
 #else
 #define JACOBIAN_LOCAL RESIDUE
 #endif
+#define FE_MUL(r,a,b) (local ? fe_mul_local(r,a,b) : fe_mul(r,a,b))
+#define FE_SQR(r,a) (local ? fe_sqr_local(r,a) : fe_sqr(r,a))
 
 typedef struct { Fe x, y; } Affine;
 /* (x/z^2, y/z^3), with zz = z^2. Always finite here.
@@ -72,44 +77,55 @@ RESIDUE int jacobian_normalize(Affine *out, const Jacobian *p, Fe *prefix, int n
  * to form (2 y Z)^4 = 16 y^4 Z^4 in one product. On entry and exit
  * fourth <2.3 since 1 + 17.6*2.3/31.9 < 2.3. The ordinary single
  * point path keeps ZZ. Both paths return x,y below 2. */
-JACOBIAN_LOCAL void jacobian_scale(Jacobian *p, Jacobian *other, Fe *fourth)
+JACOBIAN_LOCAL void jacobian_scale_with(Jacobian *p, Jacobian *other, Fe *fourth, int local)
 {
     Fe yy, s, m, t, u, y2, xx, zz;
 
-    fe_sqr_local(&yy, &p->y);               /* <1.51 */
-    fe_sqr_local(&xx, &p->x);               /* <1.2 */
+    FE_SQR(&yy, &p->y);               /* <1.51 */
+    FE_SQR(&xx, &p->x);               /* <1.2 */
     if (other) zz = *fourth;                /* <2.3 */
-    else fe_sqr_local(&zz, &p->zz);         /* <1.1 */
+    else FE_SQR(&zz, &p->zz);         /* <1.1 */
     fe_add(&y2, &p->y, &p->y);              /* <8 */
     fe_scale(&s, &yy, 2);                   /* 4 y^2 <6.04 */
     if (other) {
-        fe_mul_local(&other->x, &other->x, &s); /* <1.4 */
-        fe_mul_local(&t, &s, &y2);          /* 8 y^3 <2.52 */
-        fe_mul_local(&other->y, &other->y, &t); /* <1.4 */
+        FE_MUL(&other->x, &other->x, &s); /* <1.4 */
+        FE_MUL(&t, &s, &y2);          /* 8 y^3 <2.52 */
+        FE_MUL(&other->y, &other->y, &t); /* <1.4 */
     }
-    fe_mul_local(&s, &p->x, &s);            /* s = 4 x y^2 <1.4 */
+    FE_MUL(&s, &p->x, &s);            /* s = 4 x y^2 <1.4 */
     fe_add(&m, &xx, &xx);
     fe_add(&m, &m, &xx);
     fe_add(&m, &m, &zz);                    /* m = 3 x^2 + z^4 <5.9 */
-    fe_mul_local(&p->z, &y2, &p->z);        /* <1.51 */
-    if (!other) fe_sqr_local(&p->zz, &p->z);
-    fe_sqr_local(&t, &m);                   /* <2.1 */
-    fe_sqr_local(&xx, &yy);                 /* y^4 <1.1 */
+    FE_MUL(&p->z, &y2, &p->z);        /* <1.51 */
+    if (!other) FE_SQR(&p->zz, &p->z);
+    FE_SQR(&t, &m);                   /* <2.1 */
+    FE_SQR(&xx, &yy);                 /* y^4 <1.1 */
     fe_scale(&xx, &xx, 3);                  /* 8 y^4 <8.8 */
     if (other) {
         fe_add(&u, &xx, &xx);               /* 16 y^4 <17.6 */
-        fe_mul_local(fourth, &u, &zz);      /* <2.3 */
+        FE_MUL(fourth, &u, &zz);      /* <2.3 */
     }
     fe_add(&u, &s, &s);
     fe_sub(&p->x, &t, &u, 3);
     fe_tidy(&p->x);
     fe_sub(&u, &s, &p->x, 2);               /* <3.4 */
-    fe_mul_local(&t, &m, &u);               /* <1.63 */
+    FE_MUL(&t, &m, &u);               /* <1.63 */
     fe_sub(&p->y, &t, &xx, 9);
     fe_tidy(&p->y);
 }
 
-JACOBIAN_LOCAL void jacobian_twice(Jacobian *p)
+/* The one copy that every other caller shares. */
+RESIDUE void jacobian_scale(Jacobian *p, Jacobian *other, Fe *fourth)
+{
+    jacobian_scale_with(p, other, fourth, 0);
+}
+#ifdef CVM_HAVE_ADX_PRODUCT
+#define jacobian_scale_local(p, other, fourth) jacobian_scale_with(p, other, fourth, 1)
+#else
+#define jacobian_scale_local jacobian_scale
+#endif
+
+RESIDUE void jacobian_twice(Jacobian *p)
 {
     jacobian_scale(p, NULL, NULL);
 }

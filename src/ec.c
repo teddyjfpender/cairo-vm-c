@@ -100,6 +100,7 @@ static int same(const Felt *a, const Felt *b)
              (a->limb[2] ^ b->limb[2]) | (a->limb[3] ^ b->limb[3]));
 }
 
+CVM_COLD
 static int powers(Affine out[STEPS], const Affine *q, Jacobian *walk, Fe *prefix)
 {
     int i;
@@ -123,6 +124,7 @@ static int log2_slot(const Fe *a)
     return (int)((low * 0x9e3779b97f4a7c15UL) >> 48);
 }
 
+CVM_COLD
 static int roots(CvmCurveTable *t)
 {
     static const Felt three = {{3, 0, 0, 0}};
@@ -186,6 +188,7 @@ static void comparisons(unsigned char *list, int d, int limit)
     *list = 0;
 }
 
+CVM_COLD
 static int windows(CvmCurveTable *t, const Affine *power,
                    Jacobian *row, Fe *prefix)
 {
@@ -233,6 +236,7 @@ void cvm_curve_table_free(CvmCurveTable *table)
     free(table);
 }
 
+CVM_COLD
 CvmCurveTable *cvm_curve_table_new(void)
 {
     struct {
@@ -266,6 +270,7 @@ CvmCurveTable *cvm_curve_table_new(void)
     return NULL;
 }
 
+CVM_COLD
 CvmBases *cvm_bases_new(size_t count)
 {
     CvmBases *b;
@@ -388,6 +393,7 @@ static int equal_x(const Fe *x, const Fe *y)
 /* Each walk returns 0 as soon as two points share an affine x. The
  * builtin compares them at every bit up to the highest set one, whether
  * or not that bit adds. */
+CVM_APART
 static int affine_walk(Xyzz *p, const Affine *q, const Felt *m, int i, int steps)
 {
     Fe h;
@@ -506,6 +512,7 @@ static int sparse(const Felt *m, int steps)
  * 3A = 2A + A, 5A = 4A + A, 6A = 4A + 2A, 7A = 8A - A.
  * Hence all sixteen slopes share one inversion. Use the still
  * unpublished slots for denominators and numerators. */
+CVM_COLD
 static int extend_triples(Triples *t, const Affine *q, int first, int end)
 {
     static const int left[] = {1, 2, 2, 3};
@@ -707,7 +714,7 @@ static int fresh_walk(Jacobian *p, const Affine *base, const Felt *m, int steps)
             if (!add_double(p, &q, &fourth)) return 0;
         } else {
             if (equal_x(&q.x, &p->x)) return 0;
-            jacobian_scale(&q, p, &fourth);
+            jacobian_scale_local(&q, p, &fourth);
         }
     }
     /* The last bit is set. Only the sum is needed, and the caller
@@ -845,6 +852,14 @@ int cvm_ec_op_fast(Felt out[2], const Felt in[5],
     return cvm_ec_op(out, in);
 }
 
+/* a^(2^n) in place, for n > 0. One loop keeps the value in registers for all
+ * long chains, where a call for each square would store and load it. */
+CVM_APART
+static void squares(Fe *a, int n)
+{
+    do fe_sqr_local(a, a); while (--n);
+}
+
 /* Recover a 16-bit digit. Only slot numbers are cached. Compare
  * the entire reconstructed root even when the initial slot agrees. */
 static int logarithm(const CvmCurveTable *t, Fe *v)
@@ -886,15 +901,15 @@ static int fast_root(Felt *out, const Felt *value, const CvmCurveTable *t,
     fe_in(&x, value);
     /* (ODD-1)/2 = 2^58 + 8. */
     b = x;
-    for (i = 0; i < 3; ++i) fe_sqr_local(&b, &b);
+    squares(&b, 3);
     v = b;
-    for (i = 0; i < 55; ++i) fe_sqr_local(&b, &b);
+    squares(&b, 55);
     fe_mul(&b, &b, &v);
     fe_mul(&y, &x, &b);
     fe_mul(&v, &y, &b);
     power[DIGITS/2-1] = v;
     for (j = DIGITS/2-1; j > 0; --j) {
-        for (i = 0; i < 16; ++i) fe_sqr_local(&v, &v);
+        squares(&v, 16);
         power[j-1] = v;
     }
     for (j = 0; j < DIGITS; j += 2) {

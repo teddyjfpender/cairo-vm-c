@@ -167,12 +167,24 @@ wide:
     return 1;
 }
 
+/* The next three are lent like the two of specialize.h. They ask at run time
+ * whether to mark, so one copy serves the loops with rows and without. */
+#if defined(CVM_LEND) || defined(CVM_BORROW)
+size_t cvm_append_run(Cvm *v, const CvmHints *h, unsigned tag, size_t remain,
+                      size_t halt, unsigned char *marks);
+size_t cvm_calculation_run(Cvm *v, const CvmHints *h, size_t n,
+                           size_t halt, unsigned char *marks);
+int cvm_compare_branch(Cvm *v, const Plan *z, const CvmHint *h, unsigned tag,
+                       unsigned char *marks);
+#endif
+
+#ifndef CVM_BORROW
 /* A straight run has no hints, extensions or control transfers. Its
  * inputs are constants or strictly earlier cells. Check freshness, the
  * entire AP range and the stop once. On a cut, take a valid prefix.
  * A stop in a literal is harmless. */
 CVM_APART
-static size_t append_run(Cvm *v, const CvmHints *h, unsigned tag, size_t remain,
+CVM_LENT size_t cvm_append_run(Cvm *v, const CvmHints *h, unsigned tag, size_t remain,
                          size_t halt, unsigned char *marks)
 {
     const CvmProgram *p = v->program;
@@ -301,7 +313,7 @@ static int witness_product(Felt *out, const Felt *a, unsigned shift)
  * and the positive signed-16 offsets cannot overflow. Any wrapped
  * negative offset exceeds a segment capacity. */
 CVM_APART
-static size_t calculation_run(Cvm *v, const CvmHints *h, size_t n,
+CVM_LENT size_t cvm_calculation_run(Cvm *v, const CvmHints *h, size_t n,
                               size_t halt, unsigned char *marks)
 {
     const CvmProgram *p = v->program;
@@ -429,7 +441,7 @@ static int compare_sum(const Cvm *v, const CvmHint *h, int *take)
  * relative jump. Resolve both from the same bit. Its value is still
  * published for future reads. No write or PC change on a guard miss. */
 CVM_APART
-static int compare_branch(Cvm *v, const Plan *z, const CvmHint *h, unsigned tag,
+CVM_LENT int cvm_compare_branch(Cvm *v, const Plan *z, const CvmHint *h, unsigned tag,
                           unsigned char *marks)
 {
     const Felt *a, *b;
@@ -470,6 +482,8 @@ static int compare_branch(Cvm *v, const Plan *z, const CvmHint *h, unsigned tag,
     v->r.ap += z->insn.ap == 2;
     return 1;
 }
+
+#endif
 
 /* A call whose first instruction is a return. The return runs at once if
  * `both` says that it is in budget and no stop. The result is the number of
@@ -560,7 +574,7 @@ static CvmError run_class(Cvm *v, const CvmHints *h, CvmHost *host,
             i = h->bounds[pc];
             end = h->bounds[pc+1];
             if (op == OP_FUSED && !v->module &&
-                compare_branch(v,z,h->hints+i,h->direct[i],marks)) {
+                cvm_compare_branch(v,z,h->hints+i,h->direct[i],marks)) {
                 if (marks) ++omit;
                 continue;
             }
@@ -912,12 +926,12 @@ equation:
                 if (op >= OP_CALC) {
                     size_t length = 3+(op-OP_CALC);
                     if (length > budget-n) length = budget-n;
-                    i = calculation_run(v,h,length,halt,marks);
+                    i = cvm_calculation_run(v,h,length,halt,marks);
                     /* The hint has run even when no step committed. A
                      * range pointer can require ordinary load deduction. */
                     if (!i && z->kind == CVM_INDIRECT) goto indirect;
                 } else {
-                    i = append_run(v,h,(unsigned)(op-OP_RUN),budget-n,halt,marks);
+                    i = cvm_append_run(v,h,(unsigned)(op-OP_RUN),budget-n,halt,marks);
                 }
                 if (!i) goto equation;
                 if (marks) omit += i;

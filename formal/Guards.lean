@@ -86,7 +86,7 @@ def span (first : Bool) : List Calc → Nat
   | [] => 0
   | i :: rest => if i.allowed first then (span false rest)+1 else 0
 
-/-- Length returned by calculation_run. Neither static test is repeated. -/
+/-- Length returned by cvm_calculation_run. Neither static test is repeated. -/
 def committed (pc halt : Nat) : Nat → List Calc → Nat
   | 0, _ | _, [] => 0
   | n+1, i :: rest =>
