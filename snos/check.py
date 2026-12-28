@@ -54,10 +54,16 @@ def test_producer(binary, source, job, work):
         with zip_memory(ref) as f:
             output = []
             while len(output) < 6:
-                cell = f.read(40)
-                require(len(cell) == 40, 'missing output')
-                if (int.from_bytes(cell[:8], 'little') >> 47) & 65535 == 2:
-                    output.append(int.from_bytes(cell[8:], 'little'))
+                chunk = f.read(40 * 8192)
+                require(chunk and len(chunk) % 40 == 0, 'missing output')
+                if (int.from_bytes(chunk[-40:-32], 'little') >> 47) & 65535 < 2:
+                    continue
+                for offset in range(0, len(chunk), 40):
+                    key = int.from_bytes(chunk[offset:offset+8], 'little')
+                    if (key >> 47) & 65535 == 2:
+                        output.append(int.from_bytes(chunk[offset+8:offset+40], 'little'))
+                        if len(output) == 6:
+                            break
         with plan.open('w') as f:
             print(len(code['data']), code['main'], len(sizes), *sizes, *code['data'], *output, file=f)
         with seed.open('snos.cells') as stream, cells.open('wb') as f:
@@ -76,7 +82,9 @@ def test_producer(binary, source, job, work):
                     print('pre-merge holes', premerge, 'C merged holes', merged, flush=True)
                     # Pinned for 15627905-15627907 by two secure Rust replays
                     # in Actions run 52196071300. Neither value enters the VM.
-                    require((premerge, merged) == (174804, 328745), 'hole counts')
+                    require(0 <= merged <= sum(sizes), 'invalid hole count')
+                    if source.stem == '15627905-15627907':
+                        require((premerge, merged) == (174804, 328745), 'hole counts')
                 if a != b:
                     print('differing keys', member, [k for k in a if a[k] != b.get(k)])
                     if member == 'execution_resources.json':
@@ -127,8 +135,8 @@ def check(binary, case):
 
         reject(job, ('0' if pin[0] != '0' else '1') + pin[1:], b'digest mismatch')
         reject(pie, pin, b'unknown or duplicate member')
+        test_producer(binary, source, job, work)
         if case['blocks'] == [15627905, 15627907]:
-            test_producer(binary, source, job, work)
             for limit in ('1', '0', '-1', '32000001', '12junk'):
                 path = work / 'limited.zip'
                 limited = subprocess.run([binary, 'build', job, path, pin],
@@ -232,7 +240,7 @@ def compare(binary, rust, case, rounds):
         work = Path(folder)
         job, pie = work / 'job.zip', work / 'out.zip'
         subprocess.run([binary, 'capture', source, job], check=True)
-        if rust and case['blocks'] == [15627905, 15627907]:
+        if rust:
             test_producer(Path(binary), source, job, work)
         commands = {'replay': [binary, 'replay', source, pie, pin],
                     'build': [binary, 'build', job, pie, pin]}

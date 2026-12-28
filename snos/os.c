@@ -327,8 +327,19 @@ CvmError snos_members(const SnosRun *r, SnosSink sink, void *ctx) {
         unsigned k = order[i];
         TRY(add(&o,"%s\"%s_builtin\":",i ? "," : "",names[k]));
         if (k == 0) {
-            TRY(add(&o,"{\"pages\":{\"1\":[%zu,%zu]},\"attributes\":{\"gps_fact_topology\":[2,1,0,2]}}",
-                    r->page,r->stats.output_words-r->page));
+            /* Full-output DA pages use consecutive 3,800-felt ranges.
+             * The GPS topology groups the header and those pages. */
+            size_t cursor = r->page, pages = 0;
+            TRY(add(&o,"{\"pages\":{"));
+            while (cursor < r->stats.output_words) {
+                size_t n = r->stats.output_words-cursor;
+                if (n > 3800) n = 3800;
+                TRY(add(&o,"%s\"%zu\":[%zu,%zu]", pages ? "," : "",pages+1,cursor,n));
+                ++pages;
+                cursor += n;
+            }
+            TRY(add(&o,"},\"attributes\":{\"gps_fact_topology\":[%zu,%zu,0,2]}}",
+                    pages+1,pages));
         } else if (k == 1) {
             TRY(add(&o,"["));
             for (size_t j = 2; j < r->seg[3].size; j += 3)
