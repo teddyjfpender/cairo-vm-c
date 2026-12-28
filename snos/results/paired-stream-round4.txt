@@ -1,0 +1,16 @@
+trial=0 mode=prior wall_ms=2039.116 cpu_ms=4031.967 peak_kib=277408 warm_ms=4.517 p95_ms=25.941 open_ms=951.428 emit_ms=79.670 bytes=10399243
+trial=0 mode=current wall_ms=1466.184 cpu_ms=2681.600 peak_kib=275076 warm_ms=4.165 p95_ms=21.894 open_ms=663.921 emit_ms=50.077 bytes=10399243
+trial=0 mode=index wall_ms=1480.186 cpu_ms=2707.142 peak_kib=274224 warm_ms=4.406 p95_ms=24.838 open_ms=694.232 emit_ms=51.491 bytes=10399243
+trial=0 mode=packed wall_ms=1538.788 cpu_ms=2732.106 peak_kib=284960 warm_ms=4.584 p95_ms=30.432 open_ms=683.800 emit_ms=50.536 bytes=10399243
+trial=1 mode=current wall_ms=1355.790 cpu_ms=2438.833 peak_kib=274108 warm_ms=4.297 p95_ms=19.606 open_ms=649.008 emit_ms=40.300 bytes=10399243
+trial=1 mode=index wall_ms=1460.646 cpu_ms=2744.378 peak_kib=270564 warm_ms=4.566 p95_ms=23.071 open_ms=677.524 emit_ms=36.562 bytes=10399243
+trial=1 mode=packed wall_ms=1509.446 cpu_ms=2655.975 peak_kib=263804 warm_ms=4.785 p95_ms=31.491 open_ms=586.809 emit_ms=59.956 bytes=10399243
+trial=1 mode=prior wall_ms=1595.585 cpu_ms=2716.277 peak_kib=274876 warm_ms=5.393 p95_ms=25.559 open_ms=693.915 emit_ms=47.959 bytes=10399243
+trial=2 mode=index wall_ms=1353.326 cpu_ms=2564.187 peak_kib=262740 warm_ms=4.572 p95_ms=21.444 open_ms=619.850 emit_ms=45.833 bytes=10399243
+trial=2 mode=packed wall_ms=1421.598 cpu_ms=2684.454 peak_kib=274776 warm_ms=4.109 p95_ms=22.251 open_ms=659.824 emit_ms=46.341 bytes=10399243
+trial=2 mode=prior wall_ms=1349.083 cpu_ms=2541.248 peak_kib=267504 warm_ms=3.775 p95_ms=21.418 open_ms=593.576 emit_ms=37.725 bytes=10399243
+trial=2 mode=current wall_ms=1507.621 cpu_ms=2809.440 peak_kib=266704 warm_ms=4.247 p95_ms=24.638 open_ms=681.216 emit_ms=42.363 bytes=10399243
+trial=3 mode=packed wall_ms=1404.787 cpu_ms=2782.885 peak_kib=257432 warm_ms=3.941 p95_ms=26.531 open_ms=672.860 emit_ms=37.995 bytes=10399243
+trial=3 mode=prior wall_ms=1322.146 cpu_ms=2450.828 peak_kib=276380 warm_ms=3.985 p95_ms=19.578 open_ms=606.426 emit_ms=55.366 bytes=10399243
+trial=3 mode=current wall_ms=1485.883 cpu_ms=2841.443 peak_kib=278440 warm_ms=3.970 p95_ms=22.025 open_ms=692.662 emit_ms=51.499 bytes=10399243
+trial=3 mode=index wall_ms=1287.788 cpu_ms=2451.748 peak_kib=255888 warm_ms=3.946 p95_ms=19.560 open_ms=568.315 emit_ms=33.269 bytes=10399243

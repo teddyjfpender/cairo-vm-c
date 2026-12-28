@@ -8,7 +8,163 @@ Blockifier, proof path construction, OS hint execution, encoding and I/O.
 Report cold and warm caches separately and verify the resulting proofs
 outside the timer. None of the ratios below include proving.
 
-## Current results for PR 42
+## Final qualification for PR 42
+
+[Operator guide](OPERATIONS.md) · [Reproduction commands](README.md#repeat-measurements) ·
+[Original migration](https://github.com/starknet-innovation/stwo-zig/pull/556)
+
+### Recorded replay against Rust
+
+[Four rounds on a four-vCPU AMD EPYC 7763 runner](https://github.com/teddyjfpender/cairo-vm-c/actions/runs/52293138507/job/161721331875)
+compared `1ca5742` with `3662a7f` and secure Rust cairo-vm 3.2.0.
+The replay and compression C sources are unchanged through `d9efebb`.
+[All 80 samples and 20 medians](results/round4.json) include default
+compression and the sparse builder. Timed full replay reads the same
+ZIP, executes, validates and writes a synchronized ZIP. Compare expanded
+members outside the timer. The Rust baseline uses its stock ZIP writer.
+Each cell below is a separate median across four new processes.
+
+| Recorded mainnet range | Mode | Wall ms | CPU ms | Peak KiB | ZIP bytes | Rust wall / C wall |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| 15627905–15627907 | Rust | 2,082.36 | 2,070 | 232,120 | 5,204,749 | — |
+| | C default | 125.22 | 250 | 54,390 | 7,741,071 | 16.63× |
+| | C parallel | 113.13 | 270 | 55,992 | 6,410,404 | 18.41× |
+| | Prior C parallel | 107.90 | 270 | 55,932 | 6,410,404 | 19.30× |
+| 15630654–15630683 | Rust | 34,648.59 | 34,620 | 2,641,928 | 79,122,115 | — |
+| | C default | 1,546.60 | 4,030 | 590,464 | 117,098,607 | 22.40× |
+| | C parallel | 1,398.19 | 4,175 | 592,348 | 92,570,907 | 24.78× |
+| | Prior C parallel | 1,426.03 | 4,330 | 592,354 | 92,570,907 | 24.30× |
+
+Use `SNOS_IO_THREADS=3 SNOS_DEFLATE=parallel` to reproduce the parallel
+configuration. The 30-block case used 87.9% less process CPU and 77.6%
+less peak RSS than Rust. Its archive was 17% larger. The parallel C
+revision improved wall time by 2.0% on the large job and **regressed
+4.8%** on the small job. Default C improved 5.0% and 1.8% respectively.
+The sparse builder on an already captured job took 110.45 and 1,429.46 ms
+in parallel mode. Its input requires earlier processing. Do not count
+its timing as a fresh-block Rust comparison.
+
+[An earlier run](https://github.com/teddyjfpender/cairo-vm-c/actions/runs/52290842713/job/161713750428)
+at `6b76f8c` on a Xeon Platinum 8370C tested encoding immutable prefixes
+while reading them. [Samples](results/overlap-round4.json) show 14.25×
+and 17.14× against Rust. The parallel mode took 129.68 vs 122.59 ms and
+1,729.45 vs 1,664.20 ms against the prior parallel C. Because overlap
+increased contention there, it is opt-in via `SNOS_REPLAY_OVERLAP=1`.
+The two runners differ. Compare each with its own controls.
+When overlapping, `read_ms` includes much of the compression and
+`validate_ms` may overlap other work. Use process wall and CPU totals.
+
+In a separate Linux experiment, two AB/BA pairs on pre-captured sparse
+jobs with the parallel writer compared `SNOS_HUGEPAGES=0` and `1`.
+Median child minor faults fell from 13,337.5 to 5,407 on three blocks
+and 148,261.5 to 7,941.5 on 30 blocks. Median peak KiB went from
+51,876 to 51,910 and 588,420 to 589,460 respectively. Expanded member
+hashes matched throughout. No timing claim is justified by this sample.
+Transparent huge pages are advisory and disabled by default.
+
+### Recorded proof and live probes
+
+[Proof run at 6b76f8c](https://github.com/teddyjfpender/cairo-vm-c/actions/runs/52290842713/job/161713750860)
+produced the same compact-input digest and byte-identical 2,069,779-byte
+proof from the original three-block Rust PIE, C reconstruction, independent
+C serialization of recorded assignments and a sealed descriptor. The Zig
+and independent Rust verifiers accepted it. Truncation was rejected.
+The proof SHA-256 was
+`8bcc95ab7b341b38abb60d9dafdae0b6f6ba5ff4c50abd140e7c04a2c60488a2`.
+The [short-lived evidence](https://github.com/teddyjfpender/cairo-vm-c/actions/runs/52290842713/artifacts/18050070819)
+omits private inputs. This run predates the final reader and SDK changes.
+[Live checks](https://github.com/teddyjfpender/cairo-vm-c/actions/runs/52290842713/job/161713750812)
+included executing empty block 15627905, checking hashes and authenticating
+the advertised state delta for 20061000. The latter check alone does not
+execute the block. The following native experiments use pinned local
+archives, independently of that probe.
+
+### Parent delivery for block 20061000
+
+[Four trials per mode](results/snapshot-round4.txt) at `d9efebb` used
+a shared Xeon Platinum 8573C with GCC 14.2, `-O3 -DCVM_USE_INT128`
+and four workers. Each subprocess included the RPC batch from local
+storage, all selected proof and class checks, four transactions, 98 reads,
+26 writes and exactly the same 60,590-byte witness. CPU covers startup
+through stdout flush inside the CLI. Wall includes exit. Peak uses Linux
+VmHWM through the flush. The machines and workload differ from the
+Rust comparison. Parent bytes include any sidecar or directory.
+
+| Input to the C CLI | Parent bytes | Full / read | Wall ms | CPU ms | Peak KiB |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Full NDJSON | 47,915,524 | 1× | 672.18 | 1,618.93 | 278,148 |
+| Full with index | 8,479,063 | 5.65× | 356.03 | 524.99 | 97,780 |
+| Full packed | 1,728,552 | 27.72× | 332.36 | 536.85 | 96,962 |
+| Selected NDJSON | 3,882,553 | 12.34× | 129.29 | 207.66 | 66,298 |
+| Selected packed | 377,224 | 127.02× | 137.56 | 142.07 | 67,356 |
+
+The first three use the same parent with 75 classes and 299 accounts.
+The two demand paths touch seven classes and ten accounts with no access
+plan. The full packed file occupies 5,963,982 bytes. The last two rows
+need an externally projected opening, including deletion siblings. Packed
+selection reads less and uses less CPU but was slower than the equivalent
+plain projection. Creation is offline. In this run the full sidecar took
+706 ms, the full bundle 772 ms and the selected bundle 110 ms, each once.
+These costs include verification, exclude external plan discovery and
+projection and must be amortized. A single fresh use can cost more than
+direct import. These are application bytes, not physical disk traffic.
+
+[Four independent SDK trials](results/reuse-round4.txt) transferred
+**102,350 bytes** in 14 callbacks from the selected bundle after reusing
+seven byte-matched images. That is 3.69× fewer bytes than a cold selected
+bundle and 468× fewer than full NDJSON. The latter comparison combines
+projection, compression and a warm cache. Median open and share took
+5.70 ms, then stage took 18.72 ms. This excludes engine and session
+creation, compiling the original images, parsing the block and emitting
+JSON. Changing only the row digest prevented sharing. Independently,
+ten executions against the same open reader touched zero additional
+ranges, with a median of 5.76 ms across four process means. Every call
+executed Blockifier and checked the child root. An OS retry after staging
+is a different operation and can reuse that capture.
+
+### Streaming 100 blocks
+
+[Twenty processes](results/stream-round4.txt) at `d9efebb` alternated
+order over four trials per mode. Each input was 2,109,040 bytes of batch
+requests for heights 20061000–20061099, plus the initial parent. Every
+process verified the entire parent before emitting the first record.
+The indexed mode reads the whole original plus 27,952 index bytes.
+The packed modes read 5,963,982 bytes. The plain modes each wrote
+10,399,243 bytes. One checksummed Zstandard frame per block reduced this
+to **863,451 bytes, 12.04× smaller**. Independent decompression restored
+the exact same output in every run. Receipts, effects, journal and 3,340
+RPC-visible calls were compared with the pinned archive. No L1 messages
+occur in this window.
+
+| Parent and output | Workers | Wall ms | CPU ms | Warm median ms | Warm p95 ms | Peak KiB |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Full, JSON | 1 | 2,585 | 2,535 | 6.27 | 37.57 | 228,676 |
+| Full, JSON | 4 | 1,584 | 2,775 | 4.42 | 29.24 | 279,224 |
+| Indexed, JSON | 4 | 1,359 | 2,578 | 4.56 | 22.25 | 272,208 |
+| Packed, JSON | 4 | 1,725 | 3,015 | 4.72 | 24.57 | 267,060 |
+| Packed, Zstandard | 4 | 1,590 | 2,919 | 4.38 | 24.40 | 264,158 |
+
+All columns are medians. Warm statistics exclude the first import and
+include pipe waits. P95 uses the 95th sorted sample of 99. Process wall
+and CPU include teardown. Excludes archive creation, RPC network, checks
+outside the subprocess, output decompression, disk persistence, OS and
+prover. The small historical blocks average 3.74 transactions each.
+
+A [second paired series](results/paired-stream-round4.txt) rotated four
+four-worker modes on the same requests and compared the emitted bytes to
+a saved reference on each run. Previous C (`3662a7f`) took 1,472 ms.
+Current full, indexed and packed JSON took 1,476, 1,407 and 1,466 ms.
+The indexed run reduced peak KiB from 275,628 to 266,652 and wall by
+4.4%, with essentially flat CPU (2,629 vs 2,636 ms). Plain full input
+did not improve overall. The advantage of compression is predictable byte
+volume. Timings varied with host load.
+
+Reproduce the main tables with `SNOS_SNAPSHOT_ROUNDS=4 make check-snapshot`
+and `SNOS_STREAM_ROUNDS=4 make check-stream` with [ORACLE configured](README.md#prepare-consecutive-blocks).
+See [Patricia measurements](PATRICIA.md) for independent path checks,
+incremental opening costs and empty-block microbenchmarks.
+
+## Previous results at 3662a7f
 
 These tests time two distinct workloads. The first executes real archived
 transactions in C through authenticated witness capture. The second starts
