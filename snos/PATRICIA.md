@@ -65,7 +65,7 @@ run the following commands.
 
 ```sh
 make -j4 build/libcvm.a
-cc -std=c11 -Wall -Wextra -Werror -Iinclude snos/test_patricia.c snos/patricia.c \
+cc -pthread -std=c11 -Wall -Wextra -Werror -Iinclude snos/test_patricia.c snos/patricia.c \
     build/libcvm.a $(pkg-config --cflags --libs json-c) -o build/test_patricia
 build/test_patricia
 build/test_patricia --fixture

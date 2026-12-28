@@ -2,12 +2,11 @@
 
 [Build and test](#build-and-test) · [Mainnet examples](#mainnet-examples) · [C API](#embedding) · [Proof parity](#prove-and-verify) · [Results](BENCHMARKS.md)
 
-SNOS-C runs a supplied Starknet OS program in C and writes a Cairo PIE 1.1.
-It also collects fresh mainnet inputs and executes a narrowly defined system
-transition. **A block number alone cannot yet produce a PIE.** The compiled
-OS needs a trusted hint provider. Nonempty blocks additionally need parent
-openings and class images. The built-in transition check covers storage and
-nonce writes to existing accounts. Class changes require an external verifier.
+SNOS-C prepares authenticated Starknet blocks, runs a supplied Cairo OS
+with native callbacks and writes Cairo PIE 1.1. **A block number alone
+cannot yet produce a PIE.** The [typed provider](DISPATCH.md) covers part
+of the hint set. The complete pinned OS site map and remaining mainnet
+hints are outstanding. Proof parity below uses recorded inputs.
 
 | Input | Output | Where to start |
 | --- | --- | --- |
@@ -15,6 +14,7 @@ nonce writes to existing accounts. Class changes require an external verifier.
 | 0.14.4 Invoke, Declare or DeployAccount V3 | Typed transactions and recomputed hashes | [host_json.h](host_json.h) |
 | Empty 0.14.3 or 0.14.4 block with only the historical hash write | Verified parent paths, computed child commitment and Blockifier capture | [empty.h](empty.h) |
 | One existing account and up to 256 keys | Verified storage values, class hash and nonce from one parent proof | [account.h](account.h) |
+| Nonempty 0.14.4 blocks and a verified parent | Captures and checked child roots with reusable classes | [Prepare consecutive blocks](#prepare-consecutive-blocks) |
 | Verified accounts, storage changes and nonces | Recomputed child commitment, including opened deletion paths | [account.h](account.h) |
 | Versioned transactions and a parent reader | Owned call tree, receipts, hydrated reads and journal | [HOST.md](HOST.md) |
 | Compiled OS, segment budgets, expected boundaries and C hint callbacks | Validated run, member stream or ZIP | [os.h](os.h) |
@@ -28,9 +28,7 @@ Python 3.11 or later for tests. From this directory on Ubuntu 24.04 run
 ```sh
 sudo apt-get install build-essential pkg-config libjson-c-dev libssl-dev libcurl4-openssl-dev libisal-dev libminizip-dev
 make -j3 native
-make -j3 smoke check-sdk
-make -j3 check-input
-make -j3 check-host
+make -j3 check-native
 ```
 
 `native` builds the four commands, `build/libsnos.a`, the C VM and
@@ -72,7 +70,8 @@ build/snos-execute check-execute 15627905 "$work/input.json" "$pin"
 pin=0x2a23315e5583a61e3dff250f59c897f89e31984a2313f5a37cbffe60c1cd4f2
 build/snos-fetch mainnet 20061000 "$work/v3.json" "$pin"
 build/snos-decode 20061000 "$work/v3.json" "$pin"
-build/snos-fetch state 20061000 "$work/state.json" "$pin"
+build/snos-fetch state 20061000 "$work/state.json" "$pin" --proofs "$work/parent.json"
+build/snos-fetch check-state 20061000 "$work/state.json" "$pin" --proofs "$work/parent.json"
 ```
 
 The first example checks the two parent storage proofs, recomputes the child
@@ -80,7 +79,8 @@ state commitment and executes Blockifier on six authenticated parent values.
 The second example validates four transaction hashes. The `state` command
 checks the supplied storage and nonce changes against the parent and child
 roots using parent proofs. It requires a block hash and writes the base
-RPC batch. Its extra account proofs are in memory only. `delta_checked`
+RPC batch. The optional `--proofs` sidecar keeps extra parent openings for
+offline revalidation, including surviving siblings of deleted paths. `delta_checked`
 records this check separately from `blockifier_executed`. Run
 `make check-account-live` to recheck the delta and separately test
 present and absent storage, STRK's class hash and nonce. See [Patricia checks](PATRICIA.md)
@@ -90,6 +90,90 @@ A block hash argument checks the identifier returned by RPC. These commands
 trust header contents, including the state roots. They do not independently
 derive header hashes, verify consensus or authorize a source of classes.
 Compare the header and roots with your trusted chain before accepting them.
+
+## Prepare consecutive blocks
+
+The [chain API](registry.h) executes consecutive nonempty 0.14.4 blocks
+from one authenticated parent and one set of class images. The
+[working client](test_mainnet.c) covers 100 blocks, 374 V3 invokes,
+95 paid reverts and four deployments. It rejects changes to the class trie.
+The harness uses independently pinned historical mainnet data. Python
+projects the archive into the input stream. C computes transaction hashes,
+executes, checks receipts and effects, audits each hydrated read and derives
+each child commitment. No recorded OS memory or trace is an execution input.
+
+From an authorized checkout of
+[cairo-vm-lean at 804f25e](https://github.com/starknet-innovation/cairo-vm-lean/tree/804f25e7be81934143bfda3439a732cf109b9023/tools/oracle/fixtures)
+set the fixture directory and run from `snos/`.
+
+```sh
+export ORACLE=/absolute/path/to/cairo-vm-lean/tools/oracle/fixtures
+make check-archive       # all native and archive checks, offline
+make check-mainnet       # one block, full snapshot then selected openings
+make check-mainnet-live  # refresh that block by RPC, retain the pinned parent
+make check-window        # one and four workers, compare ordered captures
+make check-witness       # include call inputs, accesses and RPC trace comparison
+```
+
+The tests check SHA-256 for all three compressed inputs before use. They
+require access to the archive. The public smoke and host tests use local
+synthetic inputs. See [measurements](BENCHMARKS.md) for what is timed.
+
+For a node with its own storage, use one immutable registry per initial
+parent. Pin the header, historical hash, full CASM including its hints,
+Sierra metering version and pricing. Authenticate the requested account
+and class paths. The class proof cannot authenticate how hints are
+supplied. Release JSON after loading. Keep the engine, original accounts,
+initial parent, bound registry and session alive through the last block.
+
+```c
+#include "registry.h"
+
+/* registry is already bound. Process an ordered array of parsed blocks.
+ * consume() must copy any data it needs beyond the next iteration. */
+const char *prepare_window(SnosRegistry *registry, BfSession *session,
+                           SnosWorkspace *scratch, const SnosInput *blocks, size_t n,
+                           const char *(*consume)(const SnosPrepared *)) {
+    if (!n || !blocks || !consume) return "invalid window";
+    SnosChain *chain = snos_chain_new(registry, blocks);
+    if (!chain) return "check the first parent";
+    snos_chain_set_witness(chain, 1);
+    const char *why = NULL;
+    for (size_t i = 0; i < n; ++i) {
+        SnosPrepared job;
+        SnosReport report;
+        why = snos_chain_prepare(chain, blocks+i, scratch, session, 1, &job, &report);
+        if (why) break;
+        why = consume(&job);
+        if (why) break;
+    }
+    snos_chain_free(chain);
+    return why;
+}
+```
+
+For low memory leave witness capture disabled. When enabled,
+`job.capture.witnesses[i]` owns the VM access log and one calldata span per
+receipt call in the caller's arena. Respect `undone` and `apply`. A reverted
+execution can have successful validation and fee transfer. These are VM
+access records, not a complete Starknet syscall transcript. Check
+[host coverage](HOST.md) before consuming them.
+
+For a single block use `snos_registry_state` and `snos_prepare`. For an
+integrated OS callback use `snos_chain_block` **instead of** preparing that
+height first. It stages the child and advances only after provider finish.
+I/O and proving happen later. A consumer failure after a successful call
+does not rewind the chain. Preserve the finished run until publication or
+restart from a trusted parent. A failed prepare or OS call leaves the chain
+unchanged. Discard every partial view. This API cannot fetch unknown keys
+or missing sibling paths mid-block. Rebuild from a complete opening on a
+fault.
+
+Use [snos_access_plan](access.h) on successful captures to prefetch only
+the class keys, accounts and slots used by a repeat workload. Include any
+needed deletion siblings. It copies keys, never values. Missing reads still
+fail. Free this plan with `snos_access_free`. Never treat it as proof of
+completeness or use a missing key to imply zero.
 
 ## Embedding
 
@@ -207,10 +291,18 @@ Back in this directory, run one of these in the shell with STWO, work and pin se
 
 ```sh
 make prove JOB="$work/job.zip" PINNED_DIGEST="$pin" DEST="$work/offline"
+make prove-memory JOB="$work/job.zip" PINNED_DIGEST="$pin" DEST="$work/sealed"
 make prove-live JOB="$work/job.zip" PINNED_DIGEST="$pin" DEST="$work/live"
 ```
 
-The Python harness stages the PIE, binary proof, CPU report and Rust verdict
+For `prove-memory` and `prove-memory-live` the adapter reads a sealed
+in-memory descriptor. The evidence omits the PIE. To supply another local
+consumer directly, run `build/snos-c handoff "$work/job.zip" "$pin" -- program @PIE@`.
+The placeholder must occur exactly once as an argument after the program.
+The consumer and adapter need access to the parent's /proc file descriptors.
+Keep the consumer synchronous. The descriptor closes once the command exits.
+
+For disk modes the Python harness stages the PIE, binary proof, CPU report and Rust verdict
 in a temporary directory. It checks the exact PIE digest and matches both proof
 hashes to the generated file before moving the bundle to DEST. It never publishes
 a failed verifier run as a successful example.
@@ -247,6 +339,14 @@ fail closed. No general untrusted ZIP or arbitrary-program admission is intended
 
 ## Controlling the working set
 
+Run `build/snos-c inspect "$work/job.zip"` to estimate input cells and VM
+reservation before scheduling. Inspection labels its output unverified.
+For a native plan, `snos_preflight` estimates logical payload and bitmap costs.
+`snos_seal_take(&run, workers, &fd, &released)` consumes the completed run
+and can release private pages during encoding. Close fd after use.
+`snos_seal` leaves the run intact. Both use STORE for small inputs and
+parallel compression above a 96 MiB estimate. Budget for shared memory.
+
 The recorded CLI accepts three optional settings. Invalid settings fail
 before publication. The in-process API takes budgets in the plan instead.
 
@@ -254,7 +354,7 @@ before publication. The in-process API takes budgets in the plan instead.
 | --- | --- | --- |
 | `SNOS_MAX_CELLS` | 1 to 32,000,000, default 32,000,000 | Reject larger segment reservations before creating the VM. This is a cell budget, not an RSS cap. |
 | `SNOS_IO_THREADS` | 2 or 3, default 3 with at least three online CPUs | Use a separate digest worker at 3. Both modes use bounded queues. |
-| `SNOS_DEFLATE` | 0 or 1, default 0 | Level 1 reduced bytes on disk in both tests. Compare on your target CPU and filesystem. |
+| `SNOS_DEFLATE` | 0, 1 or parallel. Disk defaults to 0. Handoff defaults to automatic selection. | Level 1 favors size. Parallel uses bounded independent compression workers. |
 
 For a colocated consumer, `snos_members` avoids archive compression, fsync
 and a later unzip. A sink can receive earlier chunks before an error.

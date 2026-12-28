@@ -7,10 +7,54 @@ The execution needs neither a recorded PIE nor a Rust process.
 Transaction-bearing candidates require **0.14.4**. The host also accepts
 empty 0.14.3 candidates. The integrated empty-block path requires exactly
 one historical block hash write.
-It provides inputs for OS hints. It does not run the OS, build Patricia
-proofs or a PIE, verify a header, or supply fields absent from
-[BfReceipt](../blockifier/blockifier.h), including per-syscall storage
-read values and inner calldata.
+The host supplies inputs for OS hints. A complete OS implementation still
+needs the program's hint map and remaining hint logic. The host never
+authenticates the header itself.
+
+## Choose the capture
+
+The default keeps receipts, call results, ordered effects, hydrated reads
+and the uncompressed and compressed journal. To keep inner calldata and
+ordered VM accesses too, set `SnosHostRequest.keep_witness` for a direct
+call or `SnosState.keep_witness` for `snos_prepare` and `snos_block`.
+For a sequence use `snos_chain_set_witness(chain, 1)` once. Rebuild clients
+against the matching SDK when these experimental SNOS structs change.
+
+The [Blockifier callback](../blockifier/parallel.h) reports the ordered
+attempt only. The host detaches the arrays before the executor reuses
+them. One entry in `capture.witnesses` corresponds to one transaction.
+For a call index k use `witnesses[i].calldata[k]` together with
+`transactions[i].receipt.calls[k]`. The same k indexes the call behind a
+`CvmAccess` record. Storage reads retain the value observed at that point,
+including earlier writes within the block. Never use a rolled-back access
+as a committed write. The host retains these for the OS. The validated
+journal is authoritative for durable changes. A disabled witness has a
+NULL pointer and allocates no witness arrays.
+
+The witness covers C VM access kinds, not every syscall request and
+response. All variable spans in SNOS live in the supplied arena until
+reuse. Allocation failure, invalid call links or a failed session produce
+no result. Use `report.capture_bytes` for arena sizing on successful blocks.
+
+## Consecutive state transitions
+
+Use [registry.h](registry.h) to bind V2 CASM hashes to the initial class
+multiproof. Load in ascending numeric class hash order. Class JSON is
+borrowed for one add operation. Independently pin the complete class,
+including hints and Sierra metering, and reject duplicate JSON keys.
+The registry owns the compiled images and one reusable Pedersen table.
+Its transition callback requires the full hydrated read audit, verifies
+the class of each deployment and checks the derived child state root.
+
+A chain retains immutable parent openings. Updates copy changed leaves
+and keep reachable new Patricia nodes. Only the current snapshot is kept
+in addition to the original. A deployment needs an authenticated absent
+address and a declared V2 class. Class trie changes and replacements fail.
+The [window test](test_mainnet.py) projects account queries and deletion
+siblings before execution. It feeds no RPC trace to the native test. With
+`make check-witness`, [trace_check.py](trace_check.py) compares the
+exposed calls after execution. It cannot compare unreported subtrees or
+per-syscall accesses. For setup and cleanup see the [example](README.md#prepare-consecutive-blocks).
 
 ## Decode a mainnet block
 
@@ -84,8 +128,8 @@ and the write set for the transition verifier below.
 
 ### Verified account reads
 
-[account.h](account.h) opens one existing account and 1 to 256 distinct
-storage keys in ascending order. Use `snos_account_fetch` for a single
+[account.h](account.h) opens one existing account with sorted distinct
+storage keys. The RPC limit is 256 keys. Merged offline proofs allow 1,024. Use `snos_account_fetch` for a single
 parent-hash-pinned RPC call or `snos_account_open` for an already parsed
 getStorageProof result. Both verify the global root, contract path, class
 hash, nonce and storage paths. Each node is hashed once per proof array.
@@ -105,8 +149,9 @@ Never map missing evidence to a successful zero.
 Preload first touches, including accounts and slots read only by failed
 or nested calls. Blockifier can retry speculative reads. Use the ordered
 capture for the OS, and set `SnosState.keep_raw_reads` if the provider
-also needs pre-finalization keys. The account index excludes absent
-contracts, declaration proofs and class changes.
+also needs pre-finalization keys. Use `snos_account_absent` for a deployment.
+Only a valid nonmembership proof authorizes the explicit zero-valued slots.
+Use empty contract leaf and storage proof arrays in this normalized proof.
 
 ### Audit every captured parent read
 
@@ -187,8 +232,9 @@ contains both the class registry and the verified parent, wrap the
 callback to pass only the parent. It checks the parent hash and root,
 rejects duplicate and unchanged writes, verifies the journal's old values,
 applies all changes to common paths and compares the child state root.
-`snos_parent_root` is the lower-level alternative. Both require that
-the classes trie and account class hashes stay unchanged.
+The lower-level `snos_parent_root` also supports `SNOS_DEPLOY` rows.
+Validate the deployed class against the class tree before using this path.
+Use the registry to enforce that check automatically.
 
 A deletion can leave one child under a branch. The new canonical edge then
 depends on the surviving child's structure. Call `snos_deletion_keys`
@@ -198,8 +244,9 @@ failure. When the set grows, refetch that account before constructing the
 parent index. Missing sibling evidence fails the transition. The original
 account can be released after the replacement is verified.
 
-The index retains authenticated proof paths for reuse. The cap is 8,192
-nodes per storage proof, 256 queried keys per account, 65,536 accounts,
+The index retains authenticated proof paths for reuse. A proof can include 8,192
+storage nodes for up to 256 slots or 32,768 for a larger merged opening.
+The total bounds are 65,536 accounts,
 262,144 changes and 524,288 contract path records across changed accounts.
 These are admission ceilings. Size your process budget for all live accounts
 and release them promptly. The trie traversal is bounded by 251 levels.

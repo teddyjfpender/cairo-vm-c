@@ -1,0 +1,32 @@
+classes=75 accounts=299 class_ms=1396.818 setup_ms=2501.952 setup_peak_kib=187208
+blocks=100 workers=1 txs=374 reverts=95 deployments=4 reads=12139 writes=2104 peak_capture_bytes=567568 peak_kib=207984 prepare_ms=2063.453
+calls=3837 visible=3340 accesses=20146 words=30392 undone=1656
+trial=0 serial wall_ms=4741.044 cpu_ms=3591.250 median_ms=14.303 p95_ms=54.509
+classes=75 accounts=299 class_ms=1299.956 setup_ms=3993.686 setup_peak_kib=186764
+blocks=100 workers=4 txs=374 reverts=95 deployments=4 reads=12139 writes=2104 peak_capture_bytes=567568 peak_kib=231748 prepare_ms=4249.224
+calls=3837 visible=3340 accesses=20146 words=30392 undone=1656
+trial=0 parallel wall_ms=8759.337 cpu_ms=7523.077 median_ms=30.404 p95_ms=126.546
+classes=75 accounts=299 class_ms=1357.662 setup_ms=2272.396 setup_peak_kib=187200
+blocks=100 workers=4 txs=374 reverts=95 deployments=4 reads=12139 writes=2104 peak_capture_bytes=567568 peak_kib=232688 prepare_ms=1419.482
+calls=3837 visible=3340 accesses=20146 words=30392 undone=1656
+trial=1 parallel wall_ms=3910.758 cpu_ms=3809.379 median_ms=9.118 p95_ms=42.246
+classes=75 accounts=299 class_ms=1036.606 setup_ms=1962.844 setup_peak_kib=187092
+blocks=100 workers=1 txs=374 reverts=95 deployments=4 reads=12139 writes=2104 peak_capture_bytes=567568 peak_kib=208004 prepare_ms=1997.492
+calls=3837 visible=3340 accesses=20146 words=30392 undone=1656
+trial=1 serial wall_ms=4108.730 cpu_ms=3674.361 median_ms=11.611 p95_ms=65.688
+classes=75 accounts=299 class_ms=1013.277 setup_ms=2043.773 setup_peak_kib=187020
+blocks=100 workers=1 txs=374 reverts=95 deployments=4 reads=12139 writes=2104 peak_capture_bytes=567568 peak_kib=208008 prepare_ms=1295.287
+calls=3837 visible=3340 accesses=20146 words=30392 undone=1656
+trial=2 serial wall_ms=3470.639 cpu_ms=3234.718 median_ms=8.008 p95_ms=35.181
+classes=75 accounts=299 class_ms=893.587 setup_ms=1762.937 setup_peak_kib=187196
+blocks=100 workers=4 txs=374 reverts=95 deployments=4 reads=12139 writes=2104 peak_capture_bytes=567568 peak_kib=231908 prepare_ms=1794.304
+calls=3837 visible=3340 accesses=20146 words=30392 undone=1656
+trial=2 parallel wall_ms=3710.145 cpu_ms=3564.989 median_ms=10.819 p95_ms=59.990
+classes=75 accounts=299 class_ms=3299.011 setup_ms=4558.464 setup_peak_kib=187208
+blocks=100 workers=4 txs=374 reverts=95 deployments=4 reads=12139 writes=2104 peak_capture_bytes=567568 peak_kib=231792 prepare_ms=1347.088
+calls=3837 visible=3340 accesses=20146 words=30392 undone=1656
+trial=3 parallel wall_ms=6048.751 cpu_ms=5875.469 median_ms=8.401 p95_ms=39.335
+classes=75 accounts=299 class_ms=1148.321 setup_ms=2031.283 setup_peak_kib=187180
+blocks=100 workers=1 txs=374 reverts=95 deployments=4 reads=12139 writes=2104 peak_capture_bytes=567568 peak_kib=207952 prepare_ms=1500.890
+calls=3837 visible=3340 accesses=20146 words=30392 undone=1656
+trial=3 serial wall_ms=3693.640 cpu_ms=3564.085 median_ms=10.159 p95_ms=39.087
