@@ -6,6 +6,7 @@
 #include "transition.h"
 #include <json-c/json.h>
 #include <stdlib.h>
+#include <pthread.h>
 #include <string.h>
 
 typedef struct SnosIndex {
@@ -189,6 +190,83 @@ size_t snos_index_share_classes(SnosIndex *dst, const SnosIndex *src) {
         ++shared;
     }
     return shared;
+}
+
+typedef struct {
+    Reader *reader;
+    pthread_mutex_t lock;
+} Import;
+
+/* Serialize user range callbacks and read accounting. Parsing, V2
+ * validation and image construction use independent class workers. */
+static const char *import_class(void *ctx, size_t i, SnosClassSource *out) {
+    Import *job = ctx;
+    Reader *r = job->reader;
+    size_t size = 0;
+    if (pthread_mutex_lock(&job->lock)) return "cannot lock indexed input";
+    unsigned char *bytes = r->error ? NULL : fetch(r,i+1,&size);
+    const char *err = r->error;
+    if (pthread_mutex_unlock(&job->lock)) abort();
+    if (err) return err;
+    err = snos_snapshot_class((const char *)bytes,size,out);
+    free(bytes);
+    return err;
+}
+
+const char *snos_index_snapshot(SnosIndex *r, const SnosInput *input, SnosSnapshot **out,
+                                SnosIndexStats *stats, size_t *failed_line) {
+    if (out) *out = NULL;
+    if (stats) *stats = (SnosIndexStats){0};
+    if (failed_line) *failed_line = 0;
+    if (!r || !input || !out || r->after || input->height != r->height ||
+        order(&r->parent,&input->parent_hash) || order(&r->root,&input->old_root))
+        return "invalid snapshot request or different parent";
+    r->stats = (SnosIndexStats){0};
+    r->error = NULL;
+    SnosSnapshot *s = calloc(1,sizeof *s+r->accounts*sizeof *s->accounts);
+    if (!s) return "indexed snapshot allocation failed";
+    Import job = {.reader=r};
+    size_t failed = SIZE_MAX, line = 0;
+    const char *err = "cannot initialize indexed input";
+    if (pthread_mutex_init(&job.lock,NULL)) goto done;
+    err = snos_registry_load(r->engine,BF_CHAINED_OS,r->classes,r->workers,import_class,&job,
+                             &s->registry,&failed);
+    pthread_mutex_destroy(&job.lock);
+    if (err) {
+        if (failed != SIZE_MAX) line = failed+2;
+        goto done;
+    }
+    r->stats.classes = r->classes;
+    for (size_t i = 0; i < r->accounts; ++i) {
+        line = r->classes+3+i;
+        size_t size;
+        unsigned char *bytes = fetch(r,r->classes+2+i,&size);
+        if (!bytes) { err = r->error; goto done; }
+        struct json_object *j = snos_json_parse((const char *)bytes,size);
+        free(bytes);
+        if (!json_object_is_type(j,json_type_object)) err = "invalid indexed account JSON";
+        else err = snos_snapshot_account(j,input,i ? s->accounts[i-1] : NULL,1,
+                                          r->table,r->workers,s->accounts+i);
+        json_object_put(j);
+        if (err) goto done;
+        ++s->count;
+        if (order(&snos_leaf(s->accounts[i])->address,r->addresses+i)) {
+            err = "indexed snapshot account key mismatch";
+            goto done;
+        }
+        ++r->stats.accounts;
+    }
+    line = 0;
+    s->parent = snos_parent_create(input,s->accounts,s->count);
+    if (!s->parent || !snos_registry_bind_opened(s->registry,input,s->parent,r->opening,
+                                                 r->keys,r->compiled,r->classes))
+        err = "indexed snapshot parent or class mismatch";
+done:
+    if (stats) *stats = r->stats;
+    if (failed_line) *failed_line = line;
+    if (err) snos_snapshot_free(s);
+    else *out = s;
+    return err;
 }
 
 static int read_value(void *ctx, BfSpace space, const Felt *addr, const Felt *key, Felt *out) {

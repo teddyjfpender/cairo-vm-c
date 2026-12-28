@@ -187,6 +187,20 @@ const char *snos_registry_bind(SnosRegistry *r, const SnosInput *input,
     return NULL;
 }
 
+int snos_registry_bind_opened(SnosRegistry *r, const SnosInput *input, SnosParent *parent,
+                              SnosClassIndex *opening, const Felt *keys, const Felt *hashes,
+                              size_t count) {
+    Felt contracts, classes;
+    if (!r || !opening || !keys || !hashes || r->parent || !count || r->count != count ||
+        !snos_parent_matches(parent,input) || !snos_parent_roots(parent,&contracts,&classes) ||
+        cmp(&classes,snos_class_root(opening)) ||
+        memcmp(r->keys,keys,count*sizeof *keys) || memcmp(r->hashes,hashes,count*sizeof *hashes))
+        return 0;
+    r->index = snos_class_index_retain(opening);
+    bind_views(r,parent);
+    return 1;
+}
+
 static SnosImage *find_image(const SnosRegistry *r, const Felt *hash) {
     if (!hash || !r || !r->parent) return NULL;
     size_t lo = 0, hi = r->count;

@@ -19,6 +19,10 @@ void snos_image_drop(SnosImage *image);
 const SnosClassIndex *snos_registry_opening(const SnosRegistry *r);
 const BfClass *snos_registry_code(const SnosRegistry *r, const SnosClassIndex *opening,
                                   const Felt *hash);
+/* Called only with the exact key/hash vectors used to verify opening. */
+int snos_registry_bind_opened(SnosRegistry *r, const SnosInput *input, SnosParent *parent,
+                              SnosClassIndex *opening, const Felt *keys, const Felt *hashes,
+                              size_t count);
 int snos_registry_compiled_at(const SnosRegistry *r, size_t i, Felt *key, Felt *compiled);
 const CvmPedersenTable *snos_registry_table(const SnosRegistry *r);
 #endif

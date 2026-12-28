@@ -10,13 +10,6 @@
 typedef struct json_object Json;
 typedef struct { const char *data; size_t size; } Line;
 
-struct SnosSnapshot {
-    SnosRegistry *registry;
-    SnosParent *parent;
-    size_t count;
-    SnosAccount *accounts[];
-};
-
 SnosRegistry *snos_snapshot_registry(SnosSnapshot *s) {
     return s ? s->registry : NULL;
 }

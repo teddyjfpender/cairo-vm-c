@@ -1,7 +1,7 @@
 #ifndef SNOS_INDEX_H
 #define SNOS_INDEX_H
 
-#include "registry.h"
+#include "snapshot.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -48,6 +48,14 @@ const char *snos_index_run(SnosIndex *reader, BfSession *session, const SnosInpu
  * Misses load normally. Neither reader may be in use during this call.
  * Source may be freed immediately. Returns newly shared image count. */
 size_t snos_index_share_classes(SnosIndex *dst, const SnosIndex *source);
+
+/* Import the complete authenticated parent for a consecutive chain.
+ * Re-reads all classes and accounts, even if previously cached, with
+ * at most workers class rows in flight. Does not buffer the full source.
+ * The returned snapshot is independent of the reader and its backing
+ * store. Keep the engine alive. Release it with snos_snapshot_free. */
+const char *snos_index_snapshot(SnosIndex *reader, const SnosInput *input, SnosSnapshot **out,
+                                SnosIndexStats *stats, size_t *failed_line);
 
 /* Alternate two-phase interface. Stage keeps both authenticated states
  * for OS retries. Input and workspace remain borrowed and immutable until

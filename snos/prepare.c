@@ -23,7 +23,7 @@ static const char usage[] =
     "       --bundle creates a compressed file and prints its directory pin, --packed verifies fetched ranges\n"
     "       snos-prepare --indexed INDEX HEIGHT 0xBLOCK_HASH BATCH.json|mainnet PARENT.ndjson INDEX_SHA256 [WORKERS] [--witness|--plan]\n"
     "       --make-index writes binary index on stdout, --indexed pins the index instead of the full parent\n"
-    "       snos-prepare --stream HEIGHT COUNT PARENT.ndjson SHA256 [WORKERS] [--witness|--plan]\n"
+    "       snos-prepare [--packed|--indexed INDEX] --stream HEIGHT COUNT PARENT SHA256 [WORKERS] [--witness|--plan]\n"
     "       stream COUNT lines of 0xBLOCK_HASH, a space, and a single-line RPC batch on stdin\n"
     "       verify a nonempty SN_MAIN 0.14.4 block using a pinned chained parent snapshot\n"
     "       WORKERS defaults to 1 (max 6), --witness includes ordered calls, accesses and effects\n"
@@ -294,7 +294,7 @@ int main(int argc, char **argv) {
     unsigned count = stream && argc >= 4 ? bounded(argv[3],UINT32_MAX-h) : 1;
     Felt hash;
     unsigned char digest[32];
-    if ((argc != 6 && argc != 7) || (demand && (stream || build)) ||
+    if ((argc != 6 && argc != 7) || (demand && build) ||
         (destination && (build || plan || details)) ||
         ((destination || build) && (stream || !strcmp(argv[3],"mainnet"))) || !workers || h < 10 || !count ||
         (!stream && !parse_hash(argv[2],&hash)) || !pin(argv[5],digest)) {
@@ -312,6 +312,7 @@ int main(int argc, char **argv) {
     int parent_fd = -1;
     unsigned char *created = NULL;
     SnosBundle *bundle = NULL;
+    SnosIndex *reader = NULL;
     SnosInput input = {0};
     CvmEngine *engine = NULL;
     SnosSnapshot *snapshot = NULL;
@@ -385,9 +386,31 @@ int main(int argc, char **argv) {
             if (packed) {
                 why = snos_bundle_open(engine,&input,n,digest,read_at,&parent_fd,workers,&bundle);
                 if (why) goto done;
-            } else if (!index_path) {
+            }
+            if (stream && demand) {
+                SnosIndexStats first = {0};
+                if (!packed) {
+                    why = snos_index_open(engine,&input,(unsigned char *)buf,index_size,digest,
+                                          read_at,&parent_fd,workers,&reader,&first);
+                    if (why) goto done;
+                }
+                why = snos_index_snapshot(packed ? snos_bundle_index(bundle) : reader,
+                                          &input,&snapshot,&ranges,&line);
+                if (why) goto done;
+                ranges.records += packed ? 4 : first.records;
+                size_t transferred = packed ? snos_bundle_bytes(bundle) : first.bytes+ranges.bytes;
+                if (transferred != n) { why = "inconsistent stream parent size"; goto done; }
+                snos_bundle_free(bundle);
+                snos_index_free(reader);
+                bundle = NULL;
+                reader = NULL;
+                close(parent_fd);
+                parent_fd = -1;
+            } else if (!demand) {
                 why = snos_snapshot_open(engine,&input,buf,n,digest,workers,&snapshot,&line);
                 if (why) goto done;
+            }
+            if (snapshot) {
                 free(buf);
                 buf = NULL;
                 chain = snos_chain_new(snos_snapshot_registry(snapshot),&input);
@@ -402,8 +425,9 @@ int main(int argc, char **argv) {
             if (!session || !space.decode || !space.capture) goto done;
         }
         SnosPending single = {0};
-        if (demand) single.input = input;
-        if (packed) {
+        if (demand && !stream) single.input = input;
+        if (chain) why = snos_chain_stage(chain,&input,&space,session,workers,&report);
+        else if (packed) {
             why = snos_index_run(snos_bundle_index(bundle),session,&input,&space,&single.job,&report,&ranges);
             n = snos_bundle_bytes(bundle);
             ranges.records += 4; /* Two directory reads plus header and class proof. */
@@ -411,14 +435,15 @@ int main(int argc, char **argv) {
             why = snos_index_prepare(engine,session,&input,&space,(unsigned char *)buf,index_size,
                                      digest,read_at,&parent_fd,workers,&single.job,&report,&ranges);
             n = ranges.bytes;
-        } else why = snos_chain_stage(chain,&input,&space,session,workers,&report);
+        }
         if (why) goto done;
         double prepared = ms(CLOCK_MONOTONIC);
-        if (!emit(demand ? &single : snos_chain_pending(chain),details,plan))
+        if (!emit(chain ? snos_chain_pending(chain) : &single,details,plan))
             why = "cannot write capture";
         else if (chain && snos_chain_commit(chain,&hash)) why = "cannot acknowledge prepared block";
         if (why) goto done;
         recent[i%10] = hash;
+        if (i) { ranges = (SnosIndexStats){0}; index_size = 0; }
         if (stats && !strcmp(stats,"1"))
             timing(&report,i ? 0 : n,start,cpu,batch,read,opened,prepared,index_size,ranges);
         snos_input_close(&input);

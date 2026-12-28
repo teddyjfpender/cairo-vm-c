@@ -86,7 +86,11 @@ def measure(cmd, stream, parent_bytes, trial, workers):
     require([s['parent_bytes'] for s in stats] == [parent_bytes] + [0]*99,
             'expected one snapshot import')
     warm = [s['elapsed_ms'] for s in stats[1:]]
-    print(f'trial={trial} workers={workers} wall_ms={wall:.3f} cpu_ms={cpu:.3f}',
+    mode = 'packed' if '--packed' in cmd else 'index' if '--indexed' in cmd else 'full'
+    expected = {'packed': 378, 'index': 376, 'full': 0}[mode]
+    require(stats[0]['range_reads'] == expected and all(
+            not s['range_reads'] and not s['index_bytes'] for s in stats[1:]), 'range reuse failed')
+    print(f'trial={trial} mode={mode} workers={workers} wall_ms={wall:.3f} cpu_ms={cpu:.3f}',
           f'input_bytes={len(stream)} output_bytes={len(result.stdout)}',
           f"parent_bytes={parent_bytes} peak_kib={max(s['peak_kib'] for s in stats)}",
           f"first_ms={stats[0]['elapsed_ms']:.3f} warm_median_ms={median(warm):.3f}",
@@ -113,11 +117,22 @@ def run(driver, binary, folder, work):
     base = subprocess.run(single + ['--witness'], capture_output=True)
     require(base.returncode == 0, 'single capture failed')
     cmd = [binary, '--stream', str(HEIGHT), '100', parent, digest]
-    variants = [1, 4]
+    packed = work / 'parent.snp'
+    created = subprocess.run([binary, '--bundle', packed, *single[1:]], capture_output=True)
+    require(created.returncode == 0, 'stream bundle creation failed')
+    bundle = [binary, '--packed', '--stream', str(HEIGHT), '100',
+              packed, created.stdout.strip().decode()]
+    indexed = work / 'parent.sni'
+    sidecar = subprocess.run(single + ['--make-index'], capture_output=True)
+    require(sidecar.returncode == 0, 'stream index creation failed')
+    indexed.write_bytes(sidecar.stdout)
+    ranges = [binary, '--indexed', indexed, '--stream', str(HEIGHT), '100',
+              parent, sha256(sidecar.stdout).hexdigest()]
+    variants = [(cmd, 1, parent), (cmd, 4, parent), (bundle, 4, packed), (ranges, 4, parent)]
     expected = None
     for trial in range(rounds):
-        for workers in variants:
-            data = measure(cmd + [str(workers), '--witness'], stream, parent.stat().st_size,
+        for command, workers, source in variants:
+            data = measure(command + [str(workers), '--witness'], stream, source.stat().st_size,
                            trial, workers)
             if expected is None:
                 validate(modern, data)
@@ -126,6 +141,15 @@ def run(driver, binary, folder, work):
             require(data == expected, 'stream capture changed across workers or trials')
         variants.reverse()
 
+    # The last parent row is not touched in the first block. A chain
+    # authenticates all openings at import, before emitting any capture.
+    with packed.open('r+b') as f:
+        f.seek(-1, 2)
+        byte = f.read(1)[0]
+        f.seek(-1, 2)
+        f.write(bytes([byte ^ 1]))
+    bad = subprocess.run(bundle + ['4', '--witness'], input=stream, capture_output=True)
+    require(bad.returncode == 1 and not bad.stdout, 'bad stream parent accepted')
     # Keep these prefix checks cheap with a projected first-block snapshot.
     plan = subprocess.run(single + ['--plan'], capture_output=True)
     require(plan.returncode == 0, 'could not derive plan')

@@ -3,6 +3,13 @@
 #include "index.h"
 #include "loader.h"
 
+struct SnosSnapshot {
+    SnosRegistry *registry;
+    SnosParent *parent;
+    size_t count;
+    SnosAccount *accounts[];
+};
+
 /* Canonical big-endian integers and felts. Each row starts with a u32
  * length including LF and SHA-256 over exactly those bytes. */
 #define INDEX_TAG "SNOSIDX1"
