@@ -108,6 +108,63 @@ capture for the OS, and set `SnosState.keep_raw_reads` if the provider
 also needs pre-finalization keys. The account index excludes absent
 contracts, declaration proofs and class changes.
 
+### Audit every captured parent read
+
+Use `snos_parent_check_reads` from [snos.h](snos.h) in an embedding
+node's `SnosState.transition` callback to check the complete OS read
+set before checking the child root. This is opt-in. A proof index built
+from the write set can cover every change and still lack a read-only
+account or an unchanged key.
+
+```c
+typedef struct {
+    SnosParent *parent;
+    SnosClassCheck check_class;
+    void *registry;
+    size_t bad_row;
+} NodeState;
+
+static const char *verify_candidate(void *context, const SnosInput *s,
+                                    const SnosCapture *capture)
+{
+    NodeState *node = context;
+    const char *why = snos_parent_check_reads(node->parent, s, capture,
+        node->check_class, node->registry, &node->bad_row);
+    if (why) return why;
+    return snos_parent_check(node->parent, s, capture);
+}
+```
+
+Supply the same pinned parent to the node's read callback. The audit
+checks the parent hash and old root, verifies each storage key, nonce
+and contract class hash against the account openings, rejects duplicate
+leaves and requires both metadata rows for every touched contract.
+A stored zero needs its own verified opening. On error, `bad_row` indexes
+`capture->os_reads` from zero. For missing metadata it identifies a row
+of the affected account. It is `SIZE_MAX` on success or for errors that
+cannot be assigned to a row. Pass NULL in the last argument to omit it.
+
+Blockifier records each touched leaf's **pre-block** value once. A
+write followed by a read still reports the original value. Touches from
+reverted execution survive rollback when the transaction is included.
+Discarded speculative attempts do not enter the ordered capture. Use an
+unmodified, successful capture. A list of supplied values alone cannot
+establish that execution touched no other keys.
+
+A declaration touch causes Blockifier to hydrate the associated compiled
+class hash and omit the declaration flag from `os_reads`. The audit calls
+`check_class(registry, s, class_hash, compiled_hash)` only for
+`BF_COMPILED_HASH`. Return exactly 1 after verifying that mapping against
+the same parent, including proof of any zero. A missing verifier rejects
+those rows. `BF_DECLARED` is invalid in this stream. Authenticate the
+declaration flag separately when serving execution reads.
+
+The audit borrows the capture, needs no raw read copy and accepts 1 to
+32,000,000 rows. Up to 32 rows use a stack index. Larger sets use a
+temporary table of 32-bit row numbers with capacity rounded up to the
+next power of two at least twice the number of rows. No RPC is issued
+by the account checks.
+
 ### Verify the child state
 
 `snos_delta_fetch(input, table, &delta)` opens the write set from a

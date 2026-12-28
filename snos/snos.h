@@ -10,6 +10,22 @@
 int snos_parent_read(void *parent, BfSpace space, const Felt *address,
                      const Felt *key, Felt *value);
 
+/* Verify a BF_COMPILED_HASH leaf with the class registry at the same
+ * authenticated parent. Return exactly 1 on success, including a proven
+ * zero. This callback is never used for contract metadata or storage. */
+typedef int (*SnosClassCheck)(void *context, const SnosInput *input,
+                             const Felt *class_hash, const Felt *compiled_hash);
+
+/* Optional audit of an unmodified snos_host_run capture. Requires the
+ * complete hydrated OS read set, including reads from reverted calls.
+ * Missing verifier rejects any compiled hash. On error, *failed_row is
+ * the zero-based index in os_reads or SIZE_MAX for a non-row error.
+ * Success returns NULL and sets *failed_row to SIZE_MAX. Output optional.
+ * Run snos_parent_check separately to check the child commitment. */
+const char *snos_parent_check_reads(const SnosParent *parent, const SnosInput *input,
+                                   const SnosCapture *capture, SnosClassCheck check_class,
+                                   void *context, size_t *failed_row);
+
 /* Transition callback for storage and nonce updates to existing accounts.
  * Context is the verified SnosParent bound to the input. */
 const char *snos_parent_check(void *parent, const SnosInput *s, const SnosCapture *c);

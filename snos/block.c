@@ -67,16 +67,113 @@ const char *snos_block(const SnosInput *s, const SnosWorkspace *w,
     return err;
 }
 
-int snos_parent_read(void *parent, BfSpace space, const Felt *address,
-                     const Felt *key, Felt *value)
+static int account_read(const SnosAccount *a, BfSpace space, const Felt *key, Felt *value)
 {
-    const SnosAccount *a = snos_parent_get(parent,address);
     const SnosLeaf *leaf = snos_leaf(a);
     if (!leaf || !value) return 0;
     if (space == BF_STORAGE) return snos_storage(a,key,value);
     if (key || (space != BF_NONCE && space != BF_CLASS_HASH)) return 0;
     *value = space == BF_NONCE ? leaf->nonce : leaf->class_hash;
     return 1;
+}
+
+int snos_parent_read(void *parent, BfSpace space, const Felt *address,
+                     const Felt *key, Felt *value)
+{
+    return account_read(snos_parent_get(parent,address),space,key,value);
+}
+
+/* Index borrowed OS rows by (space, address, key). Hashes only select
+ * the initial probe. Every match compares all four limbs of both felts. */
+static size_t read_slot(const SnosRead *rows, const uint32_t *slots, size_t mask,
+                        BfSpace space, const Felt *address, const Felt *key)
+{
+    uint64_t h = (uint64_t)space+1;
+    for (int i = 0; i < 4; ++i) {
+        h = (h ^ address->limb[i]) * UINT64_C(0x9e3779b185ebca87);
+        if (space == BF_STORAGE) h = (h ^ key->limb[i]) * UINT64_C(0xc2b2ae3d27d4eb4f);
+        h ^= h >> 31;
+    }
+    size_t slot = h & mask;
+    while (slots[slot]) {
+        const SnosRead *row = rows + (slots[slot]-1);
+        if (row->space == space && !memcmp(&row->address,address,sizeof *address) &&
+            !memcmp(&row->key,key,sizeof *key)) break;
+        slot = (slot+1) & mask;
+    }
+    return slot;
+}
+
+const char *snos_parent_check_reads(const SnosParent *p, const SnosInput *s,
+                                   const SnosCapture *c, SnosClassCheck check_class,
+                                   void *context, size_t *failed_row)
+{
+    if (failed_row) *failed_row = SIZE_MAX;
+    if (!snos_parent_matches(p,s)) return "missing or unbound read parent";
+    if (!c || !c->os_reads || !c->nos || c->nos > 32000000)
+        return "missing or oversized OS read set";
+    size_t capacity = 1;
+    while (capacity < 2*c->nos) capacity *= 2;
+    uint32_t local[64] = {0};
+    uint32_t *slots = capacity <= 64 ? local : calloc(capacity,sizeof *slots);
+    if (!slots) return "cannot allocate OS read index";
+    const SnosRead *rows = c->os_reads;
+    const SnosAccount *account = NULL;
+    const Felt zero = {{0}};
+    const char *err = NULL;
+    size_t i;
+    for (i = 0; i < c->nos; ++i) {
+        const SnosRead *r = rows+i;
+        if ((unsigned)r->space > BF_COMPILED_HASH ||
+            (r->space != BF_STORAGE && memcmp(&r->key,&zero,sizeof zero))) {
+            err = "invalid OS read shape";
+            goto done;
+        }
+        size_t slot = read_slot(rows,slots,capacity-1,r->space,&r->address,&r->key);
+        if (slots[slot]) {
+            err = "duplicate OS read";
+            goto done;
+        }
+        slots[slot] = (uint32_t)(i+1);
+        if (r->space == BF_COMPILED_HASH) {
+            if (!check_class || !felt_valid(&r->address) || !felt_valid(&r->value) ||
+                check_class(context,s,&r->address,&r->value) != 1) {
+                err = "unverified compiled class hash";
+                goto done;
+            }
+            continue;
+        }
+        Felt value;
+        if (!account || memcmp(&snos_leaf(account)->address,&r->address,sizeof(Felt)))
+            account = snos_parent_get(p,&r->address);
+        const Felt *key = r->space == BF_STORAGE ? &r->key : NULL;
+        if (!account_read(account,r->space,key,&value)) {
+            err = "missing authenticated OS read";
+            goto done;
+        }
+        if (memcmp(&value,&r->value,sizeof value)) {
+            err = "incorrect OS parent value";
+            goto done;
+        }
+    }
+    /* bf_state_os_reads adds both metadata leaves even to contracts only
+     * touched in reverted calls. Visitor order is not sorted by account. */
+    const Felt *last = NULL;
+    for (i = 0; i < c->nos; ++i) {
+        const SnosRead *r = rows+i;
+        if (r->space == BF_COMPILED_HASH || (last && !memcmp(&r->address,last,sizeof *last)))
+            continue;
+        if (!slots[read_slot(rows,slots,capacity-1,BF_NONCE,&r->address,&zero)] ||
+            !slots[read_slot(rows,slots,capacity-1,BF_CLASS_HASH,&r->address,&zero)]) {
+            err = "incomplete OS account metadata";
+            goto done;
+        }
+        last = &r->address;
+    }
+done:
+    if (err && failed_row) *failed_row = i;
+    if (slots != local) free(slots);
+    return err;
 }
 
 const char *snos_parent_check(void *context, const SnosInput *s, const SnosCapture *c)

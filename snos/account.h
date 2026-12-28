@@ -41,6 +41,16 @@ int snos_parent_matches(const SnosParent *parent, const SnosInput *s);
 void snos_parent_free(SnosParent *p);
 void snos_account_free(SnosAccount *account);
 
+/* Verify existing Sierra class commitments at the given parent. Request
+ * only class_hashes in starknet_getStorageProof, with empty contract and
+ * storage lists. Supply 1..SNOS_MAX_KEYS strictly increasing 251-bit keys
+ * and their corresponding nonzero compiled class hashes as canonical
+ * field elements. Returns 1 only if all are present and match. This does
+ * not hash the caller's class artifacts. All arguments are borrowed. */
+int snos_class_open(const struct json_object *proof, const Felt *old_root,
+                    const Felt *parent_hash, const Felt *class_hashes,
+                    const Felt *compiled_hashes, size_t count);
+
 /* Supply 1..256 strictly increasing 251-bit keys. The optional shared
  * Pedersen table is borrowed during the call. The result is independent
  * of all inputs. Proof is the result of starknet_getStorageProof for one

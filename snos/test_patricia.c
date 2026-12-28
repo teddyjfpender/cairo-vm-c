@@ -119,6 +119,94 @@ static struct json_object *at(struct json_object *root, const char *path)
  * -DSNOS_INDEPENDENT_OPENS to benchmark its uncached entry point. */
 #ifdef SNOS_INDEPENDENT_OPENS
 #define snos_account_open_reusing(previous, ...) snos_account_open(__VA_ARGS__)
+#else
+
+/* The 0xacdc leaf is the vector in starkware-libs/sequencer 8834bbc5
+ * crates/starknet_committer/src/hash_function/hash_test.rs. The remaining
+ * digests were computed independently using the Hades round constants
+ * SHA256("Hades" + decimal index) mod p. Class keys share a 245-bit prefix
+ * beginning with one, then diverge and each end in a five-bit edge. */
+static const char class_fixture[] =
+    "{\"classes_proof\":[{\"node_hash\":\"0x1a165f007eaae3fe16ace3f3ef5512224e3bab5cb9b8783"
+    "c06cc25569e82047\",\"node\":{\"child\":\"0x49ed9a06987e7e55770d6c4d7d16b819ad984bf4aed5"
+    "52042847380cc31210d\",\"path\":\"0x6\",\"length\":5}},{\"node_hash\":\"0x162976f74dbf1f2760"
+    "8cb5a226baca780cfe3df650d02bdb85d96e0b2a7b0a4\",\"node\":{\"left\":\"0x1a165f007eaae3fe"
+    "16ace3f3ef5512224e3bab5cb9b8783c06cc25569e82047\",\"right\":\"0x5e575b23d1458d9a98d9f"
+    "707898709f39dec518f5758095c7d98efd8994df8a\"}},{\"node_hash\":\"0x5e575b23d1458d9a98d"
+    "9f707898709f39dec518f5758095c7d98efd8994df8a\",\"node\":{\"child\":\"0x3c48f9a3e0e9bd5a"
+    "61a64f0f6572543457d4c707a733f7ee3e5d6c30f431b62\",\"path\":\"0xb\",\"length\":5}},{\"node"
+    "_hash\":\"0xc96d240f2a5986945310fefd3a35515ff6e26f1aebbca8fe32026788da871f\",\"node\":"
+    "{\"child\":\"0x162976f74dbf1f27608cb5a226baca780cfe3df650d02bdb85d96e0b2a7b0a4\",\"pat"
+    "h\":\"0x10000000000000000000000000000000000000000000000000000000000000\",\"length\":24"
+    "5}}],\"contracts_proof\":{\"nodes\":[],\"contract_leaves_data\":[]},\"contracts_storage_"
+    "proofs\":[],\"global_roots\":{\"block_hash\":\"0x3\",\"contracts_tree_root\":\"0x5\",\"classe"
+    "s_tree_root\":\"0xc96d240f2a5986945310fefd3a35515ff6e26f1aebbca8fe32026788da871f\"}}";
+
+static void check_classes(void)
+{
+    struct json_object *proof = json_tokener_parse(class_fixture);
+    const Felt parent = {{3}}, zero = {{0}};
+    const Felt keys[] = {{{6,0,0,1UL<<58}}, {{43,0,0,1UL<<58}}};
+    /* A compiled hash can occupy the full field, a class key only 251 bits. */
+    const Felt compiled[] = {{{0xacdc}}, {{0,0,0,(1UL<<59)+17}}};
+    Felt old;
+    REQUIRE(felt_parse(&old,"0x721b48563a466ed1d76a068434b19e29dc950c427284d1782dd46e2baee2523"));
+    REQUIRE(snos_class_open(proof,&old,&parent,keys,compiled,2));
+    REQUIRE(!snos_class_open(proof,&old,&parent,keys,compiled,0));
+    REQUIRE(!snos_class_open(proof,&old,&parent,keys,compiled,SNOS_MAX_KEYS+1));
+    REQUIRE(!snos_class_open(proof,&old,&parent,keys,NULL,2));
+    REQUIRE(!snos_class_open(proof,&old,&parent,NULL,compiled,2));
+    REQUIRE(!snos_class_open(proof,&old,&zero,keys,compiled,2));
+    REQUIRE(!snos_class_open(proof,&zero,&parent,keys,compiled,2));
+    REQUIRE(!snos_class_open(proof,&old,&parent,(Felt[]){keys[1],keys[0]},
+                             (Felt[]){compiled[1],compiled[0]},2));
+    Felt bad = compiled[1];
+    ++bad.limb[0];
+    REQUIRE(!snos_class_open(proof,&old,&parent,keys,(Felt[]){compiled[0],bad},2));
+    REQUIRE(!snos_class_open(proof,&old,&parent,keys,(Felt[]){compiled[0],zero},2));
+    REQUIRE(!snos_class_open(proof,&old,&parent,keys,(Felt[]){compiled[0],parent},2));
+    bad = keys[1];
+    ++bad.limb[0]; /* a divergent edge proves no class at the requested key */
+    REQUIRE(!snos_class_open(proof,&old,&parent,(Felt[]){keys[0],bad},compiled,2));
+    bad = keys[1];
+    bad.limb[3] |= 1UL<<59;
+    REQUIRE(!snos_class_open(proof,&old,&parent,(Felt[]){keys[0],bad},compiled,2));
+
+    struct json_object *rows = at(proof,"/classes_proof");
+    REQUIRE(json_object_array_add(rows,json_object_get(at(rows,"/0"))) == 0);
+    REQUIRE(!snos_class_open(proof,&old,&parent,keys,compiled,2));
+    REQUIRE(json_object_array_del_idx(rows,4,1) == 0);
+    REQUIRE(!snos_class_open(proof,&old,&parent,keys,compiled,1)); /* extra right edge */
+    REQUIRE(json_object_array_del_idx(rows,2,1) == 0);
+    REQUIRE(!snos_class_open(proof,&old,&parent,keys,compiled,2)); /* missing right edge */
+    REQUIRE(snos_class_open(proof,&old,&parent,keys,compiled,1));
+    REQUIRE(!snos_class_open(proof,&old,&parent,(Felt[]){keys[0],keys[0]},
+                             (Felt[]){compiled[0],compiled[0]},2));
+    json_object_put(proof);
+
+    static const struct { const char *path, *value; } faults[] = {
+        {"/global_roots/classes_tree_root", "\"0x1\""},
+        {"/global_roots/contracts_tree_root", "\"0x6\""},
+        {"/global_roots/block_hash", "\"0x4\""},
+        {"/classes_proof/0/node/length", "4"},
+        {"/classes_proof/0/node/path", "\"0x26\""},
+        {"/classes_proof/0/node/child", "\"0xacdc\""},
+        {"/classes_proof/1/node/right", "\"0x17\""},
+        {"/classes_proof/2/node_hash", "\"0x1\""},
+        {"/classes_proof/3/node/path", "\"0x0\""},
+        {"/classes_proof", "[]"},
+        {"/contracts_proof/nodes", "[{}]"},
+        {"/contracts_proof/contract_leaves_data", "[{}]"},
+        {"/contracts_storage_proofs", "[[]]"}
+    };
+    for (size_t i = 0; i < sizeof faults / sizeof *faults; ++i) {
+        proof = json_tokener_parse(class_fixture);
+        struct json_object *v = json_tokener_parse(faults[i].value);
+        REQUIRE(v && json_pointer_set(&proof,faults[i].path,v) == 0);
+        REQUIRE(!snos_class_open(proof,&old,&parent,keys,compiled,2));
+        json_object_put(proof);
+    }
+}
 #endif
 
 static void check_reuse(void)
@@ -385,6 +473,10 @@ int main(int argc, char **argv)
         return 0;
     }
     REQUIRE(argc == 1);
+#ifndef SNOS_INDEPENDENT_OPENS
+    check_classes();
+    puts("Sierra compiled class openings and refusal cases passed");
+#endif
     check_alias();
     check_reuse();
     check_boundaries();

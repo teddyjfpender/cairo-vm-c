@@ -1,5 +1,5 @@
-/* Single-key state checks for Starknet's historical hash and alias system
- * contracts. Both use height-251 Patricia tries. No post-state proof is used. */
+/* Starknet height-251 Patricia proofs for contracts, storage and classes.
+ * No post-state proof is used. */
 #include "patricia.h"
 #include "account.h"
 #include <stdlib.h>
@@ -94,8 +94,20 @@ static int edge(Felt *out, Felt child, Felt path, unsigned length)
 
 static int fast_pair(Felt *out, Felt a, Felt b, const CvmPedersenTable *table);
 
+/* Starknet's two-input Poseidon is the first word after permuting
+ * (a,b,2). The state commitment above the two tries uses hash-many. */
+static int poseidon_pair(Felt *out, Felt a, Felt b)
+{
+    Felt s[3] = {a,b,{{2}}};
+    if (!cvm_poseidon(s,s)) return 0;
+    *out = s[0];
+    return 1;
+}
+
+typedef enum { PEDERSEN_TREE, CLASS_TREE } TreeKind;
+
 static int read_node(struct json_object *row, Node *n, const CvmPedersenTable *table,
-                     const PathSet *previous)
+                     const PathSet *previous, TreeKind kind)
 {
     struct json_object *body = member(row, "node");
     if (!field(row, "node_hash", &n->hash) || equal(n->hash, zero) ||
@@ -120,13 +132,15 @@ static int read_node(struct json_object *row, Node *n, const CvmPedersenTable *t
     }
     /* A repeated node hash alone is insufficient. Check the complete
      * decoded body, including branch vs edge, before reusing its digest. */
-    if (previous && previous->n) {
+    if (kind == PEDERSEN_TREE && previous && previous->n) {
         const Node *known = bsearch(n,previous->nodes,previous->n,sizeof *n,compare_node);
         if (known && known->length == n->length && equal(known->first,n->first) &&
             equal(known->second,n->second)) return 1;
     }
     Felt computed;
-    if (!fast_pair(&computed, n->first, n->second, table)) return 0;
+    if (kind == CLASS_TREE) {
+        if (!poseidon_pair(&computed,n->first,n->second)) return 0;
+    } else if (!fast_pair(&computed,n->first,n->second,table)) return 0;
     if (n->length) {
         Felt length = {{n->length}};
         felt_add(&computed,&computed,&length);
@@ -162,7 +176,7 @@ static int update(struct json_object *proof, Felt root, Felt key, Felt old, Felt
         return 0;
     size_t count = json_object_array_length(proof);
     for (size_t i = 0; i < count; ++i) {
-        if (!read_node(json_object_array_get_idx(proof, i), &nodes[i], NULL, NULL))
+        if (!read_node(json_object_array_get_idx(proof, i), &nodes[i], NULL, NULL, PEDERSEN_TREE))
             return 0;
         for (size_t j = 0; j < i; ++j)
             if (equal(nodes[i].hash, nodes[j].hash))
@@ -354,7 +368,8 @@ static int lookup(Node *nodes, size_t count, Felt root, Felt key, Felt *value)
 }
 
 static int openings(struct json_object *array, Felt root, Opened *slots, size_t count,
-                    const CvmPedersenTable *table, PathSet *keep, const PathSet *previous)
+                    const CvmPedersenTable *table, PathSet *keep, const PathSet *previous,
+                    TreeKind kind)
 {
     if (!json_object_is_type(array, json_type_array)) return 0;
     size_t len = json_object_array_length(array);
@@ -363,7 +378,8 @@ static int openings(struct json_object *array, Felt root, Opened *slots, size_t 
     if (!nodes) return 0;
     int ok = 0;
     for (size_t i = 0; i < len; ++i)
-        if (!read_node(json_object_array_get_idx(array, i), nodes+i, table, previous)) goto done;
+        if (!read_node(json_object_array_get_idx(array, i), nodes+i, table, previous, kind))
+            goto done;
     qsort(nodes, len, sizeof *nodes, compare_node);
     for (size_t i = 1; i < len; ++i)
         if (equal(nodes[i-1].hash, nodes[i].hash)) goto done;
@@ -377,6 +393,55 @@ static int openings(struct json_object *array, Felt root, Opened *slots, size_t 
 done:
     free(nodes);
     return ok;
+}
+
+static int empty_array(struct json_object *a)
+{
+    return json_object_is_type(a,json_type_array) && !json_object_array_length(a);
+}
+
+int snos_class_open(const struct json_object *body, const Felt *old_root,
+                    const Felt *parent_hash, const Felt *class_hashes,
+                    const Felt *compiled_hashes, size_t count)
+{
+    if (!body || !old_root || !parent_hash || !class_hashes || !compiled_hashes ||
+        !count || count > SNOS_MAX_KEYS || !felt_valid(old_root) || !felt_valid(parent_hash))
+        return 0;
+    Opened slots[SNOS_MAX_KEYS];
+    for (size_t i = 0; i < count; ++i) {
+        if ((class_hashes[i].limb[3] >> 59) ||
+            (i && compare_key(class_hashes+i-1,class_hashes+i) >= 0) ||
+            !felt_valid(compiled_hashes+i) || equal(compiled_hashes[i],zero))
+            return 0;
+        slots[i].key = class_hashes[i];
+    }
+    struct json_object *proof = (struct json_object *)body;
+    struct json_object *global = member(proof,"global_roots");
+    struct json_object *contracts = member(proof,"contracts_proof");
+    Felt block, accounts, classes, state;
+    if (!empty_array(member(contracts,"nodes")) ||
+        !empty_array(member(contracts,"contract_leaves_data")) ||
+        !empty_array(member(proof,"contracts_storage_proofs")) ||
+        !field(global,"block_hash",&block) || !equal(block,*parent_hash) ||
+        !field(global,"contracts_tree_root",&accounts) ||
+        !field(global,"classes_tree_root",&classes) || equal(classes,zero) ||
+        !state_root(&state,accounts,classes) || !equal(state,*old_root))
+        return 0;
+
+    /* CONTRACT_CLASS_LEAF_V0, starkware-libs/sequencer 8834bbc5,
+     * crates/starknet_committer/src/hash_function/hash.rs. */
+    Felt tag;
+    PathSet paths;
+    if (!felt_parse(&tag,"0x434f4e54524143545f434c4153535f4c4541465f5630") ||
+        !openings(member(proof,"classes_proof"),classes,slots,count,NULL,&paths,NULL,CLASS_TREE))
+        return 0;
+    free(paths.nodes);
+    for (size_t i = 0; i < count; ++i) {
+        Felt leaf;
+        if (equal(slots[i].value,zero) || !poseidon_pair(&leaf,tag,compiled_hashes[i]) ||
+            !equal(slots[i].value,leaf)) return 0;
+    }
+    return 1;
 }
 
 static int fast_pair(Felt *out, Felt a, Felt b, const CvmPedersenTable *table)
@@ -434,7 +499,7 @@ SnosAccount *snos_account_open_reusing(const SnosAccount *previous,
     SnosAccount *a = calloc(1,sizeof *a + count*sizeof *a->slots);
     if (!a) return NULL;
     if (!openings(member(contracts, "nodes"), accounts, &account, 1, table, &a->contracts,
-                  previous ? &previous->contracts : NULL) ||
+                  previous ? &previous->contracts : NULL, PEDERSEN_TREE) ||
         equal(account.value,zero) || !equal(account.value,hash)) {
         snos_account_free(a);
         return NULL;
@@ -449,7 +514,7 @@ SnosAccount *snos_account_open_reusing(const SnosAccount *previous,
     for (size_t i = 0; i < count; ++i) a->slots[i].key = keys[i];
     if (!openings(only(member(proof, "contracts_storage_proofs")),
                   l.storage_root, a->slots, count, table, &a->storage,
-                  same_leaf ? &previous->storage : NULL)) {
+                  same_leaf ? &previous->storage : NULL, PEDERSEN_TREE)) {
         snos_account_free(a);
         return NULL;
     }

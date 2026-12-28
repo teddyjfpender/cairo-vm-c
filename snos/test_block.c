@@ -5,6 +5,142 @@
 #include <stdlib.h>
 #include <string.h>
 
+typedef struct {
+    SnosRead rows[10];
+    size_t count;
+} Reads;
+
+static int collect(void *ctx, BfSpace space, const Felt *a, const Felt *key,
+                   const Felt *before, const Felt *after)
+{
+    Reads *r = ctx;
+    assert(r->count < 10 && !memcmp(before,after,sizeof *before));
+    assert(space != BF_DECLARED);
+    r->rows[r->count++] = (SnosRead){space,*a,key ? *key : (Felt){{0}},*before};
+    return 1;
+}
+
+/* The test registry has one class key, numerically identical to the
+ * alias contract address. No contract leaf should invoke this callback. */
+static int registry(void *ctx, const SnosInput *input, const Felt *hash, const Felt *compiled)
+{
+    const Felt key = {{2}}, expected = {{99}};
+    assert(ctx == input && !memcmp(hash,&key,sizeof key));
+    return !memcmp(compiled,&expected,sizeof expected);
+}
+
+static void reverted_reads(const SnosInput *s, SnosParent *p)
+{
+    const Felt alias = {{2}}, history = {{1}}, zero = {{0}}, old = {{6}}, slot = {{7}};
+    const Felt compiled = {{99}}, temp = {{222}};
+    Felt value;
+    BfState *state = bf_state_create(snos_parent_read,p);
+    assert(state);
+    assert(bf_state_seed(state,BF_DECLARED,&alias,NULL,&history));
+    assert(bf_state_seed(state,BF_COMPILED_HASH,&alias,NULL,&compiled));
+    assert(bf_state_get(state,BF_DECLARED,&alias,NULL,&value));
+    assert(bf_state_begin(state));
+    assert(bf_state_set(state,BF_STORAGE,&alias,&zero,&temp));
+    assert(bf_state_get(state,BF_STORAGE,&history,&old,&value) && value.limb[0]==11);
+    assert(bf_state_rollback(state));
+    assert(bf_state_set(state,BF_STORAGE,&history,&slot,&s->historical_hash));
+    assert(bf_state_get(state,BF_STORAGE,&history,&slot,&value) && value.limb[0]==13);
+    Reads reads = {0};
+    assert(bf_state_os_reads(state,collect,&reads));
+    bf_state_destroy(state);
+    /* The two reverted touches survived. The later committed write and
+     * read of 13 still report the parent value of zero. */
+    assert(reads.count == 8);
+    size_t class_row = SIZE_MAX, read_only = SIZE_MAX, written = SIZE_MAX;
+    for (size_t i = 0; i < reads.count; ++i) {
+        const SnosRead *r = reads.rows+i;
+        if (r->space == BF_COMPILED_HASH) class_row = i;
+        if (r->space == BF_STORAGE && r->address.limb[0] == 2) read_only = i;
+        if (r->space == BF_STORAGE && r->key.limb[0] == 7) written = i;
+    }
+    assert(class_row < reads.count && read_only < reads.count && written < reads.count);
+    assert(reads.rows[written].value.limb[0] == 0);
+    assert(!memcmp(&reads.rows[read_only].value,&s->alias_counter,sizeof(Felt)));
+    SnosCapture c = {.os_reads=reads.rows,.nos=reads.count};
+    SnosInput copy = *s;
+    size_t bad;
+    assert(snos_parent_check_reads(p,&copy,&c,NULL,NULL,&bad) && bad == class_row);
+    assert(!snos_parent_check_reads(p,&copy,&c,registry,&copy,&bad) && bad == SIZE_MAX);
+    reads.rows[read_only].value = temp;
+    assert(snos_parent_check_reads(p,&copy,&c,registry,&copy,&bad) && bad == read_only);
+    reads.rows[read_only].value = s->alias_counter;
+    reads.rows[written].value = s->historical_hash;
+    assert(snos_parent_check_reads(p,&copy,&c,registry,&copy,&bad) && bad == written);
+    reads.rows[written].value = zero;
+    reads.rows[class_row].value.limb[1] = 1;
+    assert(snos_parent_check_reads(p,&copy,&c,registry,&copy,&bad) && bad == class_row);
+    reads.rows[class_row].space = BF_DECLARED;
+    assert(snos_parent_check_reads(p,&copy,&c,registry,&copy,&bad) && bad == class_row);
+}
+
+static void audit(const SnosInput *s, const SnosCapture *c)
+{
+    const Felt history = {{1}}, alias = {{2}}, keys[] = {{{6}},{{7}}}, zero = {{0}};
+    SnosAccount *accounts[] = {
+        snos_account_open(s->before,&s->old_root,&s->parent_hash,&history,keys,2,NULL),
+        snos_account_open(s->alias_proof,&s->old_root,&s->parent_hash,&alias,&zero,1,NULL)
+    };
+    SnosParent *writes = snos_parent_create(s,accounts,1);
+    SnosParent *p = snos_parent_create(s,accounts,2);
+    size_t bad = 0;
+    assert(writes && p);
+    assert(!snos_parent_check(writes,s,c));
+    assert(snos_parent_check_reads(writes,s,c,NULL,NULL,&bad));
+    assert(bad < c->nos && c->os_reads[bad].address.limb[0]==2);
+    assert(!snos_parent_check_reads(p,s,c,NULL,NULL,&bad) && bad == SIZE_MAX);
+    assert(!snos_parent_check_reads(p,s,c,NULL,NULL,NULL));
+    assert(snos_parent_check_reads(NULL,s,c,NULL,NULL,&bad) && bad == SIZE_MAX);
+    SnosInput other = *s;
+    ++other.parent_hash.limb[0];
+    assert(snos_parent_check_reads(p,&other,c,NULL,NULL,&bad) && bad == SIZE_MAX);
+    other = *s;
+    ++other.old_root.limb[0];
+    assert(snos_parent_check_reads(p,&other,c,NULL,NULL,&bad) && bad == SIZE_MAX);
+
+    SnosRead rows[33];
+    memcpy(rows,c->os_reads,6*sizeof *rows);
+    SnosCapture changed = {.os_reads=rows,.nos=6};
+    size_t nonce = SIZE_MAX, slot = SIZE_MAX;
+    for (size_t i = 0; i < 6; ++i) {
+        if (rows[i].space == BF_NONCE) nonce = i;
+        if (rows[i].space == BF_STORAGE) slot = i;
+        ++rows[i].value.limb[3];
+        assert(snos_parent_check_reads(p,s,&changed,registry,NULL,&bad) && bad == i);
+        rows[i] = c->os_reads[i];
+    }
+    assert(slot < 6 && nonce < 6);
+    ++rows[slot].key.limb[1]; /* Unknown key, even if the value is zero. */
+    assert(snos_parent_check_reads(p,s,&changed,NULL,NULL,&bad) && bad == slot);
+    rows[slot] = c->os_reads[slot];
+    ++rows[nonce].key.limb[1];
+    assert(snos_parent_check_reads(p,s,&changed,NULL,NULL,&bad) && bad == nonce);
+    rows[nonce] = c->os_reads[nonce];
+    for (size_t i = 6; i < 33; ++i) rows[i] = rows[0];
+    changed.nos = 33; /* Large-index allocation and duplicate rejection. */
+    assert(snos_parent_check_reads(p,s,&changed,NULL,NULL,&bad) && bad == 6);
+    rows[nonce] = rows[5];
+    changed.nos = 5;
+    assert(snos_parent_check_reads(p,s,&changed,NULL,NULL,&bad) && bad < 5);
+    assert(!memcmp(&rows[bad].address,&c->os_reads[nonce].address,sizeof(Felt)));
+    for (size_t i = 0; i < 6; ++i) rows[i] = c->os_reads[5-i];
+    changed.nos = 6;
+    assert(!snos_parent_check_reads(p,s,&changed,NULL,NULL,&bad));
+    changed.nos = 0;
+    assert(snos_parent_check_reads(p,s,&changed,NULL,NULL,&bad) && bad == SIZE_MAX);
+    changed.nos = SIZE_MAX;
+    assert(snos_parent_check_reads(p,s,&changed,NULL,NULL,&bad) && bad == SIZE_MAX);
+    reverted_reads(s,p);
+    snos_parent_free(writes);
+    snos_parent_free(p);
+    snos_account_free(accounts[0]);
+    snos_account_free(accounts[1]);
+}
+
 static const char *prepare(void *ctx, const SnosInput *s, const SnosDecoded *d,
                            const SnosCapture *c, SnosPlan *p, SnosHints *h)
 {
@@ -12,6 +148,7 @@ static const char *prepare(void *ctx, const SnosInput *s, const SnosDecoded *d,
     assert(!s->count && d->request.count == 0);
     assert(c->nos == 6 && c->nwrites == 1);
     assert(!memcmp(&c->writes[0].after,&s->historical_hash,sizeof(Felt)));
+    audit(s,c);
     ++*(int *)ctx;
     return "stop before OS";
 }
