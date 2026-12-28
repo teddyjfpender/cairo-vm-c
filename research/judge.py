@@ -323,7 +323,8 @@ class Judge:
             budgets = costs.load()
             today = budgets["today"].get(name, {})
             now, base = self.measured(costs)
-            print(f"### Budgets, {name}\n\n{costs.table(now, today)}\n", flush=True)
+            print(f"### Budgets, {name}\n\n{costs.table(now, base, today)}\n", flush=True)
+            print(costs.grown(now, base), flush=True)
             self.store(name, now)
             if not today:
                 print(f"No costs of the start are stored for {name}. The limits that need them did not run.")
@@ -335,7 +336,7 @@ class Judge:
 
     def store(self, name, now):
         """For `costs.py`, which makes the costs of a new start from these lines."""
-        print("measured: " + json.dumps({name: {b: {k: v for k, v in x.items() if k != "answers"} for b, x in now.items()}}),
+        print("measured: " + json.dumps({name: {b: {k: v for k, v in x.items() if k not in ("answers", "functions")} for b, x in now.items()}}),
               flush=True)
 
     def report(self, other):

@@ -73,6 +73,17 @@ def loaded(data):
     return size
 
 
+def functions(files):
+    """{file and function: bytes}. The parts and copies that GCC makes of a function count with it."""
+    size = Counter()
+    for file in files:
+        for line in out(["nm", "-S", file]).splitlines():
+            row = line.split()
+            if len(row) == 4 and row[2] in "tTwW":
+                size[f"{file.stem}: {row[3].split('.')[0]}"] += int(row[1], 16)
+    return size
+
+
 def anatomy(tree, build):
     """Bytes of code, constants and writable data, and what the objects ask of others."""
     files = objects(tree, build)
@@ -85,7 +96,8 @@ def anatomy(tree, build):
     odd = {m[1] for m in FORBIDDEN[cpu].finditer(text)}
     if cpu == "x86_64" and build == "portable":
         odd |= {m[1] for m in NEWER.finditer(text)}
-    return dict(code=size["code"], constants=size["constants"], writable=size["writable"], asks=asked, odd=sorted(odd))
+    return dict(code=size["code"], constants=size["constants"], writable=size["writable"], asks=asked, odd=sorted(odd),
+                functions=functions(files))
 
 
 def program(tree, build):
@@ -279,15 +291,16 @@ def dearer(now, before, limits):
             if n > before[build]["dear"].get(kind, n) * limits["case"]]
 
 
-def table(found, today):
-    lines = ["| Budget | " + " | ".join(f"{b} | at the start" for b in found) + " |",
-             "| --- |" + " ---: | ---: |" * len(found)]
+def table(found, base, today):
+    """The base ran the same inputs a moment ago. The start is what budgets.json has."""
+    lines = ["| Budget | " + " | ".join(f"{b} | base | at the start" for b in found) + " |",
+             "| --- |" + " ---: | ---: | ---: |" * len(found)]
 
     def row(what, get, form="{:,}"):
         cells = []
         for build, x in found.items():
             start = today.get(build)
-            cells += [form.format(get(x)), form.format(get(start)) if start else ""]
+            cells += [form.format(get(x)), form.format(get(base[build])), form.format(get(start)) if start else ""]
         lines.append(f"| {what} | " + " | ".join(cells) + " |")
     row("Tables and constants, bytes", lambda x: x["tables"] * 1024 + x["constants"])
     row("Machine code, bytes", lambda x: x["code"])
@@ -298,6 +311,18 @@ def table(found, today):
         row(f"KiB a worker writes to: {case}", lambda x: x["memory"].get(case, 0))
     for kind in first["dear"]:
         row(f"Instructions for one gas: {kind}", lambda x: x["dear"].get(kind, float("nan")), "{:.3f}")
+    return "\n".join(lines)
+
+
+def grown(found, base, most=30):
+    """The functions whose code grew most, for whoever has to make it smaller."""
+    lines = []
+    for build, x in found.items():
+        now, then = x["functions"], base[build]["functions"]
+        more = {name: now[name] - then[name] for name in now if now[name] > then[name]}
+        if x["code"] > base[build]["code"]:
+            lines.append(f"{build}: {x['code'] - base[build]['code']:+,} bytes of code. " + ", ".join(
+                f"{name} {more[name]:+,} to {now[name]:,}" for name in sorted(more, key=lambda n: -more[n])[:most]))
     return "\n".join(lines)
 
 

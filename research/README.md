@@ -61,6 +61,9 @@ the score. Their rows are part of the receipt that has to stay the same.
 
 The judge takes itself, the definitions, tests, budgets and build flags from the commit you
 started from. It compares the old and the new library in the same run, on the same new inputs.
+Stage 5 prints each cost beside that of the base and of the start, and the functions that grew
+most if the code grew. No input of a dear instruction comes twice while a cache of the worker
+could still hold it.
 
 ## Before you write C
 
