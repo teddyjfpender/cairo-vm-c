@@ -53,8 +53,14 @@ static int offset(Json *v, int *out)
 
 static int reference(Json *v, CvmRef *out)
 {
-    if (!object(v,2) || !offset(get(v,"offset"),&out->offset)) return 0;
-    const char *reg = string(get(v,"register"));
+    if (!object(v,2)) return 0;
+    const char *reg = NULL;
+    json_object_object_foreach(v,key,arg) {
+        if (!strcmp(key,"offset")) {
+            if (!offset(arg,&out->offset)) return 0;
+        } else if (!strcmp(key,"register")) reg = string(arg);
+        else return 0;
+    }
     if (!reg || (strcmp(reg,"AP") && strcmp(reg,"FP"))) return 0;
     out->fp = reg[0] == 'F';
     return 1;
@@ -127,17 +133,23 @@ static int expression(Json *v, CvmExpr *out)
     return !strcmp(rhs,"Deref") && reference(b,&out->b);
 }
 
+/* Hint argument objects have at most twelve fields. Iterate the small
+ * object directly to avoid copying and hashing each lookup key. Match the
+ * complete name, preserving VM operand order regardless of JSON order. */
 static int arguments(Json *arg, const char *names, Json **values, int *count)
 {
     *count = 0;
     while (*names) {
         const char *end = strchr(names,' ');
         size_t length = end ? (size_t)(end-names) : strlen(names);
-        char key[80];
-        if (!length || length >= sizeof key || *count == CVM_HINT_OPERANDS || !arg) return 0;
-        memcpy(key,names,length);
-        key[length] = 0;
-        values[*count] = get(arg,key);
+        if (!length || length >= 80 || *count == CVM_HINT_OPERANDS || !arg) return 0;
+        values[*count] = NULL;
+        json_object_object_foreach(arg,key,value) {
+            if (!strncmp(names,key,length) && !key[length]) {
+                values[*count] = value;
+                break;
+            }
+        }
         if (!values[*count]) return 0;
         ++*count;
         if (!end) break;
@@ -152,7 +164,8 @@ static const char *hint(Json *item, CvmHint *out)
     const char *name = string(item);
     if (!name) {
         name = variant(item,&arg);
-        if (!name || !json_object_is_type(arg,json_type_object)) return "invalid CASM hint tag";
+        if (!name || !json_object_is_type(arg,json_type_object) ||
+            json_object_object_length(arg) > 2*CVM_HINT_OPERANDS) return "invalid CASM hint tag";
     }
     for (size_t i = 0; ; ++i) {
         const CvmHintInfo *info = cvm_hint_info(i);
@@ -232,18 +245,6 @@ CvmClass *snos_load_costed(const CvmEngine *engine, Json *casm, int chained,
     size_t nhints = 0, nentries = 0, nsegments = 0;
     err = "invalid CASM length or hint sites";
     if (!words || words > MAX_WORDS || ngroups > MAX_HINTS) goto done;
-    size_t previous = 0;
-    for (size_t i = 0; i < ngroups; ++i) {
-        Json *group = at(groups,i);
-        size_t pc;
-        if (!json_object_is_type(group,json_type_array) || json_object_array_length(group) != 2 ||
-            !natural(at(group,0),words-1,&pc) || (i && pc <= previous) ||
-            !json_object_is_type(at(group,1),json_type_array)) goto done;
-        previous = pc;
-        size_t n = json_object_array_length(at(group,1));
-        if (!n || n > MAX_HINTS-nhints) goto done;
-        nhints += n;
-    }
 
     static const char *const keys[] = {NULL,"EXTERNAL","CONSTRUCTOR","L1_HANDLER"};
     err = "invalid CASM entry groups";
@@ -265,10 +266,9 @@ CvmClass *snos_load_costed(const CvmEngine *engine, Json *casm, int chained,
     }
     err = "cannot allocate CASM working memory";
     code = malloc(words*sizeof *code);
-    if (nhints) hints = calloc(nhints,sizeof *hints);
     entries = calloc(nentries,sizeof *entries);
     if (nsegments) segments = malloc(nsegments*sizeof *segments);
-    if (!code || (nhints && !hints) || !entries || (nsegments && !segments)) goto done;
+    if (!code || !entries || (nsegments && !segments)) goto done;
     err = "invalid CASM segment length";
     size_t total = 0;
     for (size_t i = 0; i < nsegments; ++i) {
@@ -286,6 +286,37 @@ CvmClass *snos_load_costed(const CvmEngine *engine, Json *casm, int chained,
         for (size_t j = 0; j < json_object_array_length(a); ++j)
             if (!entry(at(a,j),i,words,entries+k++)) goto done;
     }
+
+    BfVmUsage hash, migration;
+    err = "cannot price CASM";
+    if (!bf_casm_resources_for((BfPricing)chained,code,words,entries,nentries,
+                               segments,nsegments,&hash,&migration)) goto done;
+    /* Segment lengths are used only for pricing. Release them before
+     * allocating the typed hints and compiling the immutable VM image. */
+    free(segments);
+    segments = NULL;
+
+    /* Count and lower hint groups back to back while their JSON arrays
+     * are still hot. Keep the exact group order and same-PC site order. */
+    err = "invalid CASM length or hint sites";
+    size_t previous = 0;
+    for (size_t i = 0; i < ngroups; ++i) {
+        Json *group = at(groups,i);
+        size_t pc;
+        if (!json_object_is_type(group,json_type_array) || json_object_array_length(group) != 2 ||
+            !natural(at(group,0),words-1,&pc) || (i && pc <= previous) ||
+            !json_object_is_type(at(group,1),json_type_array)) goto done;
+        previous = pc;
+        size_t n = json_object_array_length(at(group,1));
+        if (!n || n > MAX_HINTS-nhints) goto done;
+        nhints += n;
+    }
+
+    if (nhints) {
+        err = "cannot allocate CASM working memory";
+        hints = calloc(nhints,sizeof *hints);
+        if (!hints) goto done;
+    }
     k = 0;
     for (size_t i = 0; i < ngroups; ++i) {
         Json *group = at(groups,i), *items = at(group,1);
@@ -295,10 +326,6 @@ CvmClass *snos_load_costed(const CvmEngine *engine, Json *casm, int chained,
             if (err) goto done;
         }
     }
-    BfVmUsage hash, migration;
-    err = "cannot price CASM";
-    if (!bf_casm_resources_for((BfPricing)chained,code,words,entries,nentries,
-                               segments,nsegments,&hash,&migration)) goto done;
     CvmClassError wrong;
     if (cvm_class_compile(engine,code,words,hints,nhints,entries,nentries,&image,&wrong)) {
         err = wrong.reason ? wrong.reason : "CASM compilation failed";
