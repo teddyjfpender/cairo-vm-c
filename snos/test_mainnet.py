@@ -9,6 +9,10 @@ import json
 from pathlib import Path
 import subprocess
 import sys
+import os
+import resource
+from statistics import median
+from time import perf_counter_ns
 from tempfile import TemporaryFile
 
 from window_proofs import account_proofs, _path, _rows
@@ -117,9 +121,37 @@ def chain(binary, folder):
     with TemporaryFile('w+b') as f:
         for row in rows(folder, None, window=True):
             f.write(json.dumps(row, separators=(',', ':')).encode()+b'\n')
-        for variant in ('--serial', '--parallel'):
-            f.seek(0)
-            subprocess.run([binary, variant], stdin=f, check=True)
+        rounds = int(os.getenv('ROUNDS', '1'))
+        if not 1 <= rounds <= 100:
+            raise ValueError('ROUNDS must be in [1, 100]')
+        expected = None
+        variants = ['--serial', '--parallel']
+        for trial in range(rounds):
+            for variant in variants:
+                f.seek(0)
+                before = resource.getrusage(resource.RUSAGE_CHILDREN)
+                start = perf_counter_ns()
+                result = subprocess.run([binary, variant], stdin=f, check=True,
+                                        text=True, stdout=subprocess.PIPE)
+                wall = (perf_counter_ns()-start)/1e6
+                after = resource.getrusage(resource.RUSAGE_CHILDREN)
+                cpu = 1e3*(after.ru_utime-before.ru_utime + after.ru_stime-before.ru_stime)
+                lines = result.stdout.splitlines()
+                agreement = [line for line in lines if line.startswith('agreement=')]
+                if len(agreement) != 1 or len(agreement[0]) != 74:
+                    raise ValueError('missing call and state fingerprint')
+                if expected is not None and agreement[0] != expected:
+                    raise ValueError('serial/parallel capture disagreement')
+                expected = agreement[0]
+                samples = [float(line.split('prepare_ms=')[1])
+                           for line in lines if line.startswith('height=')]
+                if len(samples) != 100:
+                    raise ValueError('incomplete mainnet window')
+                print(result.stdout, end='')
+                print(f'trial={trial} {variant[2:]} wall_ms={wall:.3f} cpu_ms={cpu:.3f} '
+                      f'median_ms={median(samples):.3f} p95_ms={sorted(samples)[94]:.3f}',
+                      flush=True)
+            variants.reverse()
 
 
 def run(binary, folder, *args):

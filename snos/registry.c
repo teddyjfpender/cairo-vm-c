@@ -183,12 +183,15 @@ void snos_chain_free(SnosChain *c) {
     free(c);
 }
 
-const char *snos_chain_prepare(SnosChain *c, const SnosInput *input, const SnosWorkspace *space,
-                               BfSession *session, size_t workers, SnosPrepared *out,
-                               SnosReport *report) {
+/* A successful transition stages a private child in next. Even at that
+ * point the OS or its host may fail. Retire the parent only on success. */
+static const char *step(SnosChain *c, const SnosInput *input, const SnosWorkspace *space,
+                        BfSession *session, size_t workers, const SnosProvider *provider,
+                        SnosPrepared *job, SnosRun **run, SnosReport *report) {
     if (report) *report = (SnosReport){0};
-    if (!out) return "missing prepared block";
-    *out = (SnosPrepared){0};
+    if (job) *job = (SnosPrepared){0};
+    if (run) *run = NULL;
+    if (!job && (!run || !provider)) return "missing output or provider";
     if (!c || !input || !input->count || c->height == UINT32_MAX ||
         c->height+1 != input->height) return "expected consecutive nonempty block";
     SnosState state;
@@ -198,19 +201,35 @@ const char *snos_chain_prepare(SnosChain *c, const SnosInput *input, const SnosW
     SnosParent *next = NULL;
     RegistryView view = {c->registry,workers,parent,&next};
     state.context = &view;
-    const char *err = snos_prepare(input,space,&state,out,report);
+    const char *err = job ? snos_prepare(input,space,&state,job,report) :
+                            snos_block(input,space,&state,provider,run,report);
     if (err || !next) {
         snos_parent_free(next);
-        *out = (SnosPrepared){0};
+        if (job) *job = (SnosPrepared){0};
+        if (run && *run) { snos_free(*run); *run = NULL; }
         return err ? err : "no successor state";
     }
-    /* The decoded job is data only. Do not export a borrowed stack
-     * context or leave callbacks pointing at a retired parent. */
-    out->decoded.request.context = NULL;
-    out->decoded.request.read = NULL;
-    out->decoded.request.resolve = NULL;
+    if (job) {
+        /* The decoded job is data only. Do not export a borrowed stack
+         * context or leave callbacks pointing at a retired parent. */
+        job->decoded.request.context = NULL;
+        job->decoded.request.read = NULL;
+        job->decoded.request.resolve = NULL;
+    }
     snos_parent_free(c->current);
     c->current = next;
     c->height = input->height;
     return NULL;
+}
+
+const char *snos_chain_prepare(SnosChain *c, const SnosInput *input, const SnosWorkspace *space,
+                               BfSession *session, size_t workers, SnosPrepared *out,
+                               SnosReport *report) {
+    return step(c,input,space,session,workers,NULL,out,NULL,report);
+}
+
+const char *snos_chain_block(SnosChain *c, const SnosInput *input, const SnosWorkspace *space,
+                             BfSession *session, size_t workers, const SnosProvider *provider,
+                             SnosRun **out, SnosReport *report) {
+    return step(c,input,space,session,workers,provider,NULL,out,report);
 }

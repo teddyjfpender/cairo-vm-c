@@ -4,7 +4,7 @@
 #define _POSIX_C_SOURCE 200809L
 #include "registry.h"
 #include "access.h"
-
+#include <openssl/evp.h>
 #include <curl/curl.h>
 #include <json-c/json.h>
 #include <stdio.h>
@@ -139,11 +139,58 @@ static SnosInput archived(Json *header, uint32_t height) {
     return s;
 }
 
+/* Parity fingerprint of ordered hint inputs. Feed explicit fields, never
+ * pointers, struct padding or arena addresses. Test only, on the same ABI. */
+static void fingerprint(EVP_MD_CTX *ctx, const SnosCapture *c) {
+#define FIELD(x) CHECK(EVP_DigestUpdate(ctx,&(x),sizeof(x)))
+    FIELD(c->count);
+    for (size_t i = 0; i < c->count; ++i) {
+        const BfReceipt *r = &c->transactions[i].receipt;
+        FIELD(r->hash); FIELD(r->status); FIELD(r->bill.fee);
+        FIELD(r->steps); FIELD(r->syscalls); FIELD(r->ncalls);
+        for (size_t j = 0; j < r->ncalls; ++j) {
+            const BfCall *v = r->calls+j;
+            FIELD(v->caller); FIELD(v->contract); FIELD(v->selector); FIELD(v->class_hash);
+            FIELD(v->kind); FIELD(v->gas); FIELD(v->gas_left); FIELD(v->parent);
+            FIELD(v->steps); FIELD(v->count); FIELD(v->phase); FIELD(v->failed);
+            FIELD(v->delegate); FIELD(v->sierra);
+            for (size_t k = 0; k < v->count; ++k) FIELD(v->result[k]);
+        }
+    }
+    FIELD(c->nos);
+    for (size_t i = 0; i < c->nos; ++i) {
+        const SnosRead *r = c->os_reads+i;
+        FIELD(r->space); FIELD(r->address); FIELD(r->key); FIELD(r->value);
+    }
+    FIELD(c->nwrites);
+    for (size_t i = 0; i < c->nwrites; ++i) {
+        const SnosWrite *w = c->writes+i;
+        FIELD(w->space); FIELD(w->address); FIELD(w->key); FIELD(w->before); FIELD(w->after);
+        FIELD(w->compressed_address); FIELD(w->compressed_key);
+    }
+#undef FIELD
+}
+
+static const char stopped[] = "stop after authenticated execution";
+static const char *stop_before_os(void *ctx, const SnosInput *s, const SnosDecoded *d,
+                                  const SnosCapture *c, SnosPlan *p, SnosHints *h) {
+    (void)ctx; (void)p; (void)h;
+    CHECK(c->nwrites && c->count == s->count && d->request.count == s->count);
+    return stopped;
+}
+static const char *unreachable(void *ctx, const SnosRun *r) {
+    (void)ctx; (void)r;
+    CHECK(0);
+    return stopped;
+}
+
 static void consecutive(SnosInput *s, SnosRegistry *r, BfSession *session,
                         SnosWorkspace *w, size_t workers) {
     SnosChain *chain = snos_chain_new(r,s);
     CHECK(chain);
     size_t txs = 0, reads = 0, writes = 0, reverts = 0, deploys = 0, peak_capture = 0;
+    EVP_MD_CTX *digest = EVP_MD_CTX_new();
+    CHECK(digest && EVP_DigestInit_ex(digest,EVP_sha256(),NULL));
     double total = 0;
     Felt past[10];
     for (uint32_t i = 0; i < 100; ++i) {
@@ -153,6 +200,10 @@ static void consecutive(SnosInput *s, SnosRegistry *r, BfSession *session,
         SnosPrepared job;
         SnosReport stats;
         if (i == 0 || i == 10) {
+            SnosRun *run = NULL;
+            SnosProvider stop = {NULL,stop_before_os,unreachable};
+            CHECK(snos_chain_block(chain,&current,w,session,workers,&stop,&run,&stats) == stopped);
+            CHECK(!run);
             SnosInput bad = current;
             bad.new_root.limb[0] ^= 1;
             CHECK(snos_chain_prepare(chain,&bad,w,session,workers,&job,&stats));
@@ -171,6 +222,7 @@ static void consecutive(SnosInput *s, SnosRegistry *r, BfSession *session,
         SnosCapture *c = &job.capture;
         CHECK(c->count == current.count && c->nwrites && c->nos && !c->nraw);
         CHECK(!job.decoded.request.context && !job.decoded.request.read && !job.decoded.request.resolve);
+        fingerprint(digest,c);
         txs += c->count;
         reads += c->nos;
         writes += c->nwrites;
@@ -188,6 +240,12 @@ static void consecutive(SnosInput *s, SnosRegistry *r, BfSession *session,
     printf("blocks=100 workers=%zu txs=%zu reverts=%zu deployments=%zu reads=%zu writes=%zu "
            "peak_capture_bytes=%zu peak_kib=%ld prepare_ms=%.3f\n",
            workers,txs,reverts,deploys,reads,writes,peak_capture,peak_kib(),total);
+    unsigned char hash[32];
+    CHECK(EVP_DigestFinal_ex(digest,hash,NULL));
+    EVP_MD_CTX_free(digest);
+    printf("agreement=");
+    for (size_t i = 0; i < sizeof hash; ++i) printf("%02x",hash[i]);
+    putchar('\n');
     snos_chain_free(chain);
 }
 

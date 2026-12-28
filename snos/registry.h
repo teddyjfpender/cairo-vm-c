@@ -41,5 +41,13 @@ SnosChain *snos_chain_new(SnosRegistry *r, const SnosInput *first);
 const char *snos_chain_prepare(SnosChain *chain, const SnosInput *input,
                                const SnosWorkspace *space, BfSession *session,
                                size_t workers, SnosPrepared *out, SnosReport *report);
+/* Alternative to snos_chain_prepare. Run a supplied OS against that
+ * capture without executing the block twice. The chain advances only
+ * after successful provider finish. Publication is a separate step.
+ * On success the caller owns *out. On failure it is NULL. */
+const char *snos_chain_block(SnosChain *chain, const SnosInput *input,
+                             const SnosWorkspace *space, BfSession *session,
+                             size_t workers, const SnosProvider *provider,
+                             SnosRun **out, SnosReport *report);
 void snos_chain_free(SnosChain *chain);
 #endif
