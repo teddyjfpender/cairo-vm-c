@@ -138,3 +138,22 @@ instruction model and disassembly. It does not prove the compiler, every
 inlining context, the C callers' preconditions, side-channel properties
 or other architectures. Keep the differential tests against the portable
 implementation and independent integer arithmetic.
+
+`make check-ifma` separately compiles [the production SIMD intrinsics](ifma.c).
+[The lane checker](ifma.py) requires a straight-line sequence of lane-wise
+instructions. It models one arbitrary lane, tracks signed intervals through
+each instruction and checks all output digit bounds. For each shift it
+records a floor quotient and describes the remainder by exact subtraction.
+It does the same for high and low halves of the IFMA products. Formal
+collection of terms must leave zero in
+
+```
+(2^52)^5 * output - input_product - cancellation_digits * p
+```
+
+for every five-digit input with normalized base-2^52 digits. Half-product
+substitutions must break this identity. This check covers the square and
+product, including their reduction, in the compiled wrappers. The ordinary
+91-round integer oracle additionally covers packing, state mixing, key
+injection, conversion and all batch widths. `make check-kernels` runs both
+instruction checkers. Neither requires the CPU to execute these instructions.

@@ -69,7 +69,7 @@ jobs:
             sudo apt-get update -qq
             sudo apt-get install -y libz3-4
           fi
-          make check-adx CC=gcc
+          make check-kernels CC=gcc
       - name: Portable GCC and native Clang checks
         run: |
           make -s -j4 CFLAGS="-O3" check

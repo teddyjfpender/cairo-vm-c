@@ -60,13 +60,17 @@ def disassemble(cc, register):
         subprocess.run(cmd, cwd=ROOT, check=True)
         asm = subprocess.check_output(["objdump", "-d", "-M", "intel",
                                        "--no-show-raw-insn", obj], text=True)
+    return decode(asm, NAMES)
+
+
+def decode(asm, names):
     kernels = {}
     name = None
     for line in asm.splitlines():
         label = re.fullmatch(r"[0-9a-f]+ <(\w+)>:", line)
         if label:
             require(name is None, "unterminated function")
-            if label[1] in NAMES:
+            if label[1] in names:
                 name = label[1]
                 require(name not in kernels, "duplicate function")
                 kernels[name] = []
@@ -78,7 +82,7 @@ def disassemble(cc, register):
                 name = None
             else:
                 kernels[name].append(insn)
-    require(name is None and set(kernels) == set(NAMES), "missing function or ret")
+    require(name is None and set(kernels) == set(names), "missing function or ret")
     return kernels
 
 

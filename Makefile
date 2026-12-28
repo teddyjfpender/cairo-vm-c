@@ -576,3 +576,8 @@ check-judge:
 .PHONY: check-adx
 check-adx:
 	python3 -IB formal/adx.py --cc "$(CC)"
+
+.PHONY: check-ifma check-kernels
+check-ifma:
+	python3 -B formal/ifma.py --cc "$(CC)"
+check-kernels: check-adx check-ifma
