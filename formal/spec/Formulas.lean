@@ -1,7 +1,7 @@
 import formal.spec.Reduce
 import formal.spec.Curve
 
-/-! The two point formulas of the EC and Pedersen helpers, as worked examples.
+/-! The point formulas of the EC and Pedersen helpers, as worked examples.
 
 A point is kept as X, Y, Z and ZZ = Z^2 and stands for (X/Z^2, Y/Z^3), so that
 adding needs no inversion. Each formula gets two facts of its own:
@@ -183,6 +183,85 @@ theorem join_words (r : Registers Nat) (f : Registers Fp) (x y : Fp) (h : Holds 
   · next c ok => exact ⟨c, formula join h ok, by simpa using k, join_point f x y at_ ne⟩
   · cases k
 
+/-! ### Mixed addition with both powers of the denominator
+
+Register 2 now holds Z³. Register 3 still holds Z². The addition in
+`src/xyzz.h` forms h once and updates both powers separately. The
+exceptional case h = 0 belongs to the caller's fallback. -/
+
+def xyzz : List Op := gap ++ [
+  .mul 7 5 2, .mul 8 6 6, .sub 7 7 1 4,
+  .mul 9 8 6, .mul 10 0 8, .mul 11 7 7,
+  .mul 3 3 8, .mul 2 2 9,
+  .add 0 10 10, .add 0 0 9, .sub 0 11 0 4, .tidy 0 0,
+  .sub 11 10 0 2, .mul 9 1 9, .mul 11 11 7, .sub 1 11 9 2]
+
+def limits (i : Nat) := if i = 2 then 12 * P / 10 else between i
+
+def preserved : Bool := match check xyzz limits with
+  | some c => (List.range 4).all fun i => c i ≤ limits i
+  | none => false
+
+theorem xyzz_bounds : preserved = true := by decide +kernel
+
+/-- Recover a Jacobian witness without requiring a word holding Z. -/
+def Represents (f : Registers Fp) (p : Point) : Prop :=
+  ∃ z, Stands (set f 2 z) p ∧ f 2 = z * f 3
+
+theorem xyzz_point (f : Registers Fp) (x y : Fp) (h : Represents f (.affine x y))
+    (ne : x ≠ f 4) : Represents (xyzz.foldl field f) (.affine x y + .affine (f 4) (f 5)) := by
+  obtain ⟨z, stands, cube⟩ := h
+  let g := set f 2 z
+  let H := f 4 * f 3 - f 0
+  let X := xyzz.foldl field f
+  let J := join.foldl field g
+  have zz : f 3 = z * z := stands.2.1
+  have result : Stands J (.affine x y + .affine (f 4) (f 5)) := join_point g x y stands ne
+  have ex : X 0 = J 0 := by
+    change (f 5 * f 2 - f 1) * (f 5 * f 2 - f 1) - (f 0 * (H * H) + f 0 * (H * H) + H * H * H) =
+      (f 5 * z * f 3 - f 1) * (f 5 * z * f 3 - f 1) - (f 0 * (H * H) + f 0 * (H * H) + H * H * H)
+    rw [cube, Semiring.mul_assoc (f 5)]
+  have ey : X 1 = J 1 := by
+    change (f 0 * (H * H) - X 0) * (f 5 * f 2 - f 1) - f 1 * (H * H * H) =
+      (f 0 * (H * H) - J 0) * (f 5 * z * f 3 - f 1) - f 1 * (H * H * H)
+    rw [ex, cube, Semiring.mul_assoc (f 5)]
+  have es : X 3 = J 3 := by
+    change f 3 * (H * H) = z * H * (z * H)
+    rw [zz]
+    grind
+  refine ⟨J 2, ?_, ?_⟩
+  · obtain ⟨nz, sq, u, v, eq, hx, hy⟩ := result
+    exact ⟨nz, es.trans sq, u, v, eq, (ex.trans hx).trans (by rw [← es]; rfl),
+      (ey.trans hy).trans (by rw [← es]; rfl)⟩
+  · change f 2 * (H * H * H) = z * H * (f 3 * (H * H))
+    rw [cube]
+    grind
+
+theorem xyzz_words (r : Registers Nat) (f : Registers Fp) (x y : Fp) (h : Holds r f limits)
+    (at_ : Represents f (.affine x y)) (ne : x ≠ f 4) :
+    ∃ c, Holds (xyzz.foldl words r) (xyzz.foldl field f) c ∧ (∀ i, i < 4 → c i ≤ limits i) ∧
+      Represents (xyzz.foldl field f) (.affine x y + .affine (f 4) (f 5)) := by
+  have k := xyzz_bounds
+  unfold preserved at k
+  split at k
+  · next c ok => exact ⟨c, formula xyzz h ok, by simpa using k, xyzz_point f x y at_ ne⟩
+  · cases k
+
+/-- Dividing the stored powers cancels their common residue scale K.
+This is the normalization used by xyzz_inverse in src/ec.c. -/
+theorem xyzz_inverse {z K : Fp} (nz : z ≠ 0) (nk : K ≠ 0) :
+    divide (z * z * K) (z * (z * z) * K) = some (inverse z) := by
+  apply divide_iff.mpr
+  constructor
+  · intro zero
+    rcases no_zero_divisors zero with h | h
+    · rcases no_zero_divisors h with h | h
+      · exact nz h
+      · exact (no_zero_divisors h).elim nz nz
+    · exact nk h
+  · rw [← Semiring.mul_assoc, ← Semiring.mul_assoc, CommSemiring.mul_comm (inverse z) z,
+        mul_inverse nz, Semiring.one_mul]
+
 end Spec.Formulas
 
 #print axioms Spec.Formulas.join_bounds
@@ -191,3 +270,7 @@ end Spec.Formulas
 #print axioms Spec.Formulas.twice_point
 #print axioms Spec.Formulas.join_words
 #print axioms Spec.Formulas.twice_words
+#print axioms Spec.Formulas.xyzz_bounds
+#print axioms Spec.Formulas.xyzz_point
+#print axioms Spec.Formulas.xyzz_words
+#print axioms Spec.Formulas.xyzz_inverse
