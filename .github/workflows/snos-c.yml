@@ -93,7 +93,7 @@ jobs:
         run: |
           make -j2 smoke
           make -j2 check CASES="15627905-15627907 15627902-15627904 15627902-15627907 15630654-15630683"
-          SNOS_IO_THREADS=4 make -j2 check OUT=build/sanitize CFLAGS="-O1 -g -fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer"
+          SNOS_IO_THREADS=3 SNOS_DEFLATE=1 make -j2 check OUT=build/sanitize CFLAGS="-O1 -g -fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer"
       - name: Check reconstructed output against mainnet archive headers
         if: contains(github.event.head_commit.message, '[snos-mainnet]') || inputs.mainnet
         working-directory: snos
@@ -106,7 +106,7 @@ jobs:
           echo "8391e1f1770dc295d9aecb1df6811d16cdcd7d903801f8f88417a7829f70938f  $src" | sha256sum -c -
           build/snos-c capture "$src" "$RUNNER_TEMP/large-job.zip"
           build/snos-c mainnet "$RUNNER_TEMP/large-job.zip" "$RUNNER_TEMP/large-leaf.zip" dcb504175a9bbacafbbef24f384100f3e7ef5cf88b418d1f1bd421111a072adf
-      - name: Compare two and four threads, including file synchronization
+      - name: Compare hash scheduling and compression levels including file synchronization
         if: contains(github.event.head_commit.message, '[snos-io]') || inputs.benchmark
         working-directory: snos
         run: ROUNDS=4 make io-bench CASES="15627905-15627907 15630654-15630683"

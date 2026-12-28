@@ -237,8 +237,8 @@ def compare(binary, rust, case, rounds):
         if rust:
             commands['rust'] = [rust, source, pie]
         else:
-            commands['wide'] = commands['replay']
-            commands['wide-build'] = commands['build']
+            commands['two'] = commands['replay']
+            commands['compact'] = commands['replay']
         if baseline := os.getenv('REFERENCE_CODEC'):
             commands['reference'] = [baseline, 'replay', source, pie, pin]
         data = {k: [] for k in commands}
@@ -248,7 +248,8 @@ def compare(binary, rust, case, rounds):
             for k in order[offset:] + order[:offset]:
                 log = work / 'rss'
                 start = time.monotonic_ns()
-                env = {**os.environ, 'SNOS_IO_THREADS':'4' if k.startswith('wide') else '2'}
+                env = {**os.environ, 'SNOS_IO_THREADS':'2' if k in ('two','reference') else '3',
+                       'SNOS_DEFLATE':'1' if k == 'compact' else '0'}
                 p = subprocess.run(['/usr/bin/time', '-f', '%M', '-o', log, *commands[k]],
                                    capture_output=True, text=True, env=env)
                 wall_ms = (time.monotonic_ns()-start)/1e6

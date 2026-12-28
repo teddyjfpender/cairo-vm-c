@@ -79,12 +79,9 @@ typedef struct {
     size_t n;
     int last;
 } Slot;
-typedef struct Deflater Deflater;
 typedef struct {
     Slot slots[SLOTS];
     size_t used, slot;
-    Deflater *lanes;
-    size_t sent, drained;
     EVP_MD_CTX *hash;
     sem_t hash_ready, hash_free;
     pthread_t hasher;
@@ -99,6 +96,7 @@ typedef struct {
     struct isal_zstream stream;
     unsigned crc, count;
     Byte output[BATCH];
+    Byte *level_buf;
     Pipe pipe;
 } Writer;
 
@@ -106,7 +104,11 @@ static void begin(Writer *w, const char *name) {
     CHECK(zipOpenNewFileInZip2(w->file, name, NULL, NULL, 0, NULL, 0,
                                NULL, Z_DEFLATED, 1, 1) == ZIP_OK, "ZIP member");
     isal_deflate_init(&w->stream);
-    w->stream.level = ISAL_DEF_MIN_LEVEL;
+    if (w->level_buf) {
+        w->stream.level = 1;
+        w->stream.level_buf = w->level_buf;
+        w->stream.level_buf_size = ISAL_DEF_LVL1_DEFAULT;
+    } else w->stream.level = ISAL_DEF_MIN_LEVEL;
     w->crc = w->count = 0;
     w->pipe.used = 0;
 }
@@ -162,80 +164,6 @@ static void start_hash(Pipe *p, EVP_MD_CTX *hash) {
     CHECK(!pthread_create(&p->hasher,NULL,hash_slots,p), "hash worker");
 }
 
-/* Each outstanding slot has a private ISA-L stream. FULL_FLUSH makes a
- * byte-aligned non-final deflate block. Only the last slot sets BFINAL.
- * One producer keeps CRC, byte order, and the MiniZip handle serial. */
-struct Deflater {
-    pthread_t thread;
-    sem_t ready, done;
-    Slot *source;
-    int stop;
-    unsigned size;
-    struct isal_zstream z;
-    Byte data[BATCH+4096];
-};
-
-static void *deflate_worker(void *ctx) {
-    Deflater *d = ctx;
-    for (;;) {
-        acquire(&d->ready);
-        if (d->stop) return NULL;
-        Slot *s = d->source;
-        struct isal_zstream *z = &d->z;
-        isal_deflate_stateless_init(z);
-        z->next_in = s->data;
-        z->avail_in = (unsigned)s->n;
-        z->next_out = d->data;
-        z->avail_out = sizeof d->data;
-        z->end_of_stream = s->last;
-        z->flush = s->last ? NO_FLUSH : FULL_FLUSH;
-        CHECK(isal_deflate_stateless(z) == COMP_OK && !z->avail_in &&
-              z->total_in == s->n && z->total_out && z->total_out <= sizeof d->data,
-              "parallel compression");
-        d->size = z->total_out;
-        CHECK(!sem_post(&d->done),"complete compressed slot");
-    }
-}
-
-static void wide_start(Writer *w) {
-    Pipe *p = &w->pipe;
-    p->context = w;
-    p->lanes = calloc(SLOTS,sizeof *p->lanes);
-    CHECK(p->lanes,"compression slots");
-    for (size_t i = 0; i < SLOTS; ++i) {
-        Deflater *d = p->lanes+i;
-        d->source = p->slots+i;
-        CHECK(!sem_init(&d->ready,0,0) && !sem_init(&d->done,0,0),"compression queue");
-        CHECK(!pthread_create(&d->thread,NULL,deflate_worker,d),"compression worker");
-    }
-}
-
-static void wide_submit(Pipe *p, Slot *s, int last) {
-    Writer *w = p->context;
-    CHECK(s->n && s->n <= (1UL<<30)-w->count, "member bound");
-    w->count += (unsigned)s->n;
-    CHECK(!sem_post(&p->lanes[p->slot].ready),"compress");
-    w->crc = crc32_gzip_refl(w->crc,s->data,s->n);
-    ++p->sent;
-    p->slot = (p->slot+1)%SLOTS;
-    while (p->drained < p->sent && (last || p->sent-p->drained == SLOTS)) {
-        Deflater *d = p->lanes+(p->drained%SLOTS);
-        acquire(&d->done);
-        CHECK(zipWriteInFileInZip(w->file,d->data,d->size) == ZIP_OK,"write compressed slot");
-        ++p->drained;
-    }
-    if (!last) return;
-    for (size_t i = 0; i < SLOTS; ++i) {
-        Deflater *d = p->lanes+i;
-        d->stop = 1;
-        CHECK(!sem_post(&d->ready) && !pthread_join(d->thread,NULL),"join compression worker");
-        CHECK(!sem_destroy(&d->ready) && !sem_destroy(&d->done),"compression cleanup");
-    }
-    free(p->lanes);
-    p->lanes = NULL;
-    CHECK(zipCloseFileInZipRaw(w->file,w->count,w->crc) == ZIP_OK,"finish compressed member");
-}
-
 static void *consume_slots(void *ctx) {
     Pipe *p = ctx;
     for (size_t i = 0;; i = (i+1)%SLOTS) {
@@ -259,7 +187,6 @@ static void submit(Pipe *p, int last) {
     slot->last = last;
     slot->n = p->used;
     p->used = 0;
-    if (p->lanes) { wide_submit(p,slot,last); return; }
     if (!p->consume) {
         compress_slot(p->context, slot);
         return;
@@ -707,7 +634,7 @@ static void encode_direct(Job *j) {
             const CvmValue *x = data+i;
             if (!x->kind) continue;
             if (BATCH-p->used < WIDTH) {
-                CHECK(EVP_DigestUpdate(j->digest, p->slots[p->slot].data, p->used), "memory hash");
+                if (!p->hash) CHECK(EVP_DigestUpdate(j->digest, p->slots[p->slot].data, p->used), "memory hash");
                 submit(p, 0);
             }
             unsigned long row[5];
@@ -730,7 +657,7 @@ static void encode_direct(Job *j) {
             ++j->emitted;
         }
     }
-    CHECK(EVP_DigestUpdate(j->digest, p->slots[p->slot].data, p->used), "memory hash");
+    if (!p->hash) CHECK(EVP_DigestUpdate(j->digest, p->slots[p->slot].data, p->used), "memory hash");
 }
 
 static CvmError emit(void *ctx, const Byte *buf, size_t n) {
@@ -778,8 +705,7 @@ static void publish(Job *j, const char *path, const char *expected, char receipt
         submit(&w->pipe, 1);
     }
     begin(w, j->capture ? "snos.cells" : members[4]);
-    if (j->wide) wide_start(w);
-    else start_pipe(&w->pipe, compress_slot, w);
+    start_pipe(&w->pipe, compress_slot, w);
     Byte result[32];
     CHECK(EVP_DigestInit_ex(j->digest, EVP_sha256(), NULL), "sha init");
 #ifdef SNOS_REFERENCE_CODEC
@@ -787,7 +713,10 @@ static void publish(Job *j, const char *path, const char *expected, char receipt
     ok(cvm_encode_pie(j->vm, emit, j));
 #else
     if (j->capture) ok(cvm_encode_pie(j->vm, emit, j));
-    else encode_direct(j);
+    else {
+        if (j->wide) start_hash(&w->pipe,j->digest);
+        encode_direct(j);
+    }
 #endif
     submit(&w->pipe, 1);
     CHECK(EVP_DigestFinal_ex(j->digest, result, NULL), "sha final");
@@ -830,8 +759,14 @@ int main(int argc, char **argv) {
     Job *j = calloc(1, sizeof *j);
     CHECK(j && (j->digest = EVP_MD_CTX_new()), "allocation");
     const char *threads = getenv("SNOS_IO_THREADS");
-    CHECK(!threads || !strcmp(threads,"2") || !strcmp(threads,"4"), "SNOS_IO_THREADS must be 2 or 4");
-    j->wide = threads && *threads == '4';
+    CHECK(!threads || !strcmp(threads,"2") || !strcmp(threads,"3"), "SNOS_IO_THREADS must be 2 or 3");
+    j->wide = threads ? *threads == '3' : sysconf(_SC_NPROCESSORS_ONLN) >= 3;
+    const char *level = getenv("SNOS_DEFLATE");
+    CHECK(!level || !strcmp(level,"0") || !strcmp(level,"1"), "SNOS_DEFLATE must be 0 or 1");
+    if (level && *level == '1') {
+        j->writer.level_buf = malloc(ISAL_DEF_LVL1_DEFAULT);
+        CHECK(j->writer.level_buf, "compression scratch");
+    }
     j->capture = capture;
     j->sparse = sparse;
     j->check_chain = chain;
@@ -873,6 +808,7 @@ int main(int argc, char **argv) {
     cvm_pedersen_table_free(j->table);
     EVP_MD_CTX_free(j->digest);
     for (int i = 0; i < 4; ++i) free(j->json[i]);
+    free(j->writer.level_buf);
     free(j->marks[1]);
     free(j->marks[2]);
     free(j);
