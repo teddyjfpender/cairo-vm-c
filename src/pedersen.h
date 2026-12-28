@@ -13,12 +13,14 @@ void cvm_pedersen_combine(Felt *out, const CvmPoint *a, const CvmPoint *b);
 /* x^3 + x + beta, the square of y for a point of the curve. */
 void cvm_curve_square(Felt *out, const Felt *x);
 
-/* Retain the contribution of the last left operand in one VM frame.
- * The shift point also includes the high digit of the right operand. */
+/* Retain one operand's contribution in a VM frame. The shift point
+ * also includes the high digit of the other operand. previous predicts
+ * the next side to save, but never authorizes reuse. */
 typedef struct {
     Felt key;
     CvmPoint partial;
-    int high, valid;
+    int high, valid, side;
+    Felt previous;
 } PedersenPrefix;
 int cvm_pedersen_memo(Felt *out, const Felt in[2],
                       const CvmPedersenTable *table, PedersenPrefix *prefix);

@@ -20,7 +20,7 @@ def build(root, cc, host, drivers):
         source = HERE.parent / "public/drive.c" if driver == "public" else HERE / (driver + ".c")
         args = [cc, "-Iinclude", "-Iexamples", "-Itests", "-Isrc", "-O3", "-std=c99", "-pedantic-errors",
                 "-Wall", "-Wextra", "-Werror", source]
-        if driver == "field_calls":
+        if driver in ("field_calls", "pedersen_calls"):
             # This driver includes the internal residue kernels: apply
             # the very same feature switches as the library it measures.
             args.extend(shlex.split((root / "build/.flags").read_text().splitlines()[2]))
@@ -49,7 +49,8 @@ def read_public(root, rows):
 
 
 def read(root, driver, seed):
-    param = {"sha_calls": 16384, "ecdsa_calls": 64, "hash_calls": seed, "primitives": seed, "field_calls": seed}[driver]
+    param = {"sha_calls": 16384, "ecdsa_calls": 64, "hash_calls": seed, "primitives": seed, "field_calls": seed,
+             "pedersen_calls": seed}[driver]
     lines = subprocess.check_output([root / "build" / driver, str(param)], text=True).splitlines()
     if driver == "sha_calls":
         return {f"{r['algorithm']}_{r['blocks']}": (r["ns_per_call"], r["digest"])
@@ -68,7 +69,7 @@ def main():
     parser.add_argument("--baseline-digests", action="store_true",
                         help="also exercise the optional byte APIs in the baseline")
     parser.add_argument("--candidate", type=Path, default=ROOT)
-    parser.add_argument("--drivers", choices=DRIVERS+["field_calls"], nargs="+", default=DRIVERS)
+    parser.add_argument("--drivers", choices=DRIVERS+["field_calls", "pedersen_calls"], nargs="+", default=DRIVERS)
     args = parser.parse_args()
     roots = [args.baseline.resolve(), args.candidate.resolve()]
     flags = [(p / "build/.flags").read_text().splitlines() for p in roots]
