@@ -519,21 +519,6 @@ static CvmError run_class(Cvm *v, const CvmHints *h, CvmHost *host,
             }
             op = z->kind;
         }
-        if (op >= OP_CALC) {
-            size_t length = 3+(op-OP_CALC);
-            if (length > budget-n) length = budget-n;
-            i = calculation_run(v,length,halt,marks);
-            if (i) {
-                if (marks) omit += i;
-#ifdef CVM_KEEP_ROWS
-                else if (rows && i > 1) group_rows(p,rows+n,rows[n],i);
-#endif
-                n += i-1;
-                continue;
-            }
-            /* No arithmetic step ran. Any entry hints already did. */
-            op = z->kind;
-        }
         ap = v->r.ap;
         fp = v->r.fp;
         /* A preceding hint or module has been serviced. Keep append
@@ -572,7 +557,14 @@ static CvmError run_class(Cvm *v, const CvmHints *h, CvmHost *host,
                     i = (d->op0_fp ? fp : ap) + (size_t)d->op0;
                     if (i >= ap || !mem[i].kind) break;
                     src = append_input(p,d,mem,pc,ap,fp);
-                    if (!src || !cvm_result(dst,mem+i,src,d->res)) break;
+                    if (!src) break;
+                    /* Both inputs are assigned. Multiplication must be
+                     * felt by felt, including when one input is zero. */
+                    if (d->res == 2) {
+                        if (mem[i].kind != CVM_FELT || src->kind != CVM_FELT) break;
+                        dst->kind = CVM_FELT;
+                        felt_mul(&dst->as.f,&mem[i].as.f,&src->as.f);
+                    } else if (!cvm_result(dst,mem+i,src,1)) break;
                     pc += 1+(d->source == 1);
                 } else {
                     /* Ordinary append plans write [ap]. OP_SOLVE
@@ -793,6 +785,7 @@ static CvmError run_class(Cvm *v, const CvmHints *h, CvmHost *host,
             }
             break;
         case CVM_INDIRECT:
+indirect:
             if (z->argument) {
                 i = indirect_run(v,z,budget-n,stop,h,rows ? rows+(n-omit) : NULL,marks,touch);
                 if (i) {
@@ -836,10 +829,19 @@ equation:
             }
             break;
         default:
-            /* Hints and modules have already resolved to base kinds.
-             * Leave the ordinary branch and hint paths unchanged. */
+            /* Both kinds of prepared span use the same prefix accounting.
+             * Keep the distinction out of every ordinary instruction. */
             if (op >= OP_RUN) {
-                i = append_run(v,(unsigned)(op-OP_RUN),budget-n,halt,marks);
+                if (op >= OP_CALC) {
+                    size_t length = 3+(op-OP_CALC);
+                    if (length > budget-n) length = budget-n;
+                    i = calculation_run(v,length,halt,marks);
+                    /* The hint has run even when no step committed. A
+                     * range pointer can require ordinary load deduction. */
+                    if (!i && z->kind == CVM_INDIRECT) goto indirect;
+                } else {
+                    i = append_run(v,(unsigned)(op-OP_RUN),budget-n,halt,marks);
+                }
                 if (!i) goto equation;
                 if (marks) omit += i;
 #ifdef CVM_KEEP_ROWS

@@ -830,24 +830,32 @@ CvmError cvm_class_hint(Cvm *v, const CvmHint *h, CvmHost *host)
 {
     const Segment *s;
     const CvmValue *x;
+    const Felt *key;
     CvmAddr a, b;
     CvmError err;
     if (h->kind == CVM_SYSCALL) {
         if (!class_pointer(v,h->args,&a)) return cvm_hint_run(v,h,host);
         err = host->syscall ? host->syscall(host->context,v,a) : CVM_HINT;
     } else if (h->kind == CVM_DICT_INIT || h->kind == CVM_DICT_UPDATE) {
-        s = v->segments+1;
-        if (h->args[1].kind != CVM_DEREF || !class_pointer(v,h->args,&a) ||
-            address(v,h->args[1].a,&b) || b.off >= s->used)
-            return cvm_hint_run(v,h,host);
-        x = s->data+b.off;
+        if (!class_pointer(v,h->args,&a)) return cvm_hint_run(v,h,host);
+        x = NULL;
+        if (h->args[1].kind == CVM_DEREF) {
+            s = v->segments+1;
+            if (address(v,h->args[1].a,&b) || b.off >= s->used || !s->data[b.off].kind)
+                return cvm_hint_run(v,h,host);
+            x = s->data+b.off;
+        }
         if (h->kind == CVM_DICT_INIT) {
-            if (x->kind != CVM_FELT || a.off == ULONG_MAX) return cvm_hint_run(v,h,host);
+            /* A constant key is already validated by the plan. */
+            if (h->args[1].kind == CVM_IMM) key = &h->args[1].imm;
+            else if (x && x->kind == CVM_FELT) key = &x->as.f;
+            else return cvm_hint_run(v,h,host);
+            if (a.off == ULONG_MAX) return cvm_hint_run(v,h,host);
             b = a;
             ++b.off;
-            err = cvm_dict_read(v,a,&x->as.f,b);
+            err = cvm_dict_read(v,a,key,b);
         } else {
-            if (!x->kind) return cvm_hint_run(v,h,host);
+            if (!x) return cvm_hint_run(v,h,host);
             err = cvm_dict_update(v,a,x);
         }
     } else if (h->kind == CVM_DICT_DELTA || h->kind == CVM_DICT_CONTINUE) {

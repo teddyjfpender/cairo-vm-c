@@ -138,19 +138,20 @@ def dictionaries():
         assert get(4, 6*CAP+4) == 5
 
 
-def prepared():
+def prepared(key, constant):
     fresh()
     hint("AllocFelt252Dict", ptr(0))
-    put(1, 8, 47)
-    put(4, 0, 47)
-    put(4, 3, 47)
-    hint("Felt252DictEntryInit", ptr(1), ptr(8), fast=True)
+    operand = imm(key) if constant else ptr(8)
+    put(1, 8, key)
+    put(4, 0, key)
+    put(4, 3, key)
+    hint("Felt252DictEntryInit", ptr(1), operand, fast=True)
     assert get(4, 1) == 0
     hint("Felt252DictEntryUpdate", ptr(1, 3), ptr(2), fast=True)
-    hint("Felt252DictEntryInit", ptr(1, 3), ptr(8), fast=True)
+    hint("Felt252DictEntryInit", ptr(1, 3), operand, fast=True)
     assert get(4, 4) == (5, 0)
-    hint("Felt252DictEntryInit", ptr(1), ptr(8), ok=False, fast=True)
-    hint("Felt252DictEntryInit", ptr(5, 1), ptr(8), ok=False, fast=True)
+    hint("Felt252DictEntryInit", ptr(1), operand, ok=False, fast=True)
+    hint("Felt252DictEntryInit", ptr(5, 1), operand, ok=False, fast=True)
     hint("Felt252DictEntryUpdate", ptr(1, 6), ptr(11), ok=False, fast=True)
     hint("InitSquashData", ptr(1), imm(6), imm(2), ref(9), ref(10))
     hint("ShouldContinueSquashLoop", ref(11), fast=True)
@@ -220,7 +221,9 @@ if __name__ == "__main__":
     assert p and v and not bind(v, 3, 9)  # Segment arena and info.
     try:
         dictionaries()
-        prepared()
+        prepared(47, False)
+        prepared(0, True)
+        prepared(P-1, True)
         squash()
     finally:
         vm.free(v)
