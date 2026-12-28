@@ -919,6 +919,58 @@ static void indirect_meter(void)
     cvm_program_free(p);
 }
 
+/* Alternate target segments so no two reads share a pointer slot.
+ * The mark for a target on the stack can alias the pointer itself.
+ * Nonbuiltin visits must count once, including after the first store. */
+static void indirect_targets(void)
+{
+    static const size_t caps[SEGMENTS] = {4,STACK,8,16*MOST,3,1};
+    static const Felt code[] = {
+        {{0x480280007ffd8000UL,0,0,0}}, {{0x480280007ffe8000UL,0,0,0}},
+        {{0x480280007fff8000UL,0,0,0}}, {{0x480280007ffe8000UL,0,0,0}}
+    };
+    static Side side[2];
+    static Input t;
+    CvmProgram *p;
+    CvmHints *h;
+    size_t i;
+    p = cvm_program(code,4);
+    assert(p);
+    h = cvm_hints(p,NULL,0);
+    assert(h);
+    for (i = 0; i < 4; ++i) assert(h->ops[i] == CVM_INDIRECT && !p->plan[i].argument);
+    for (i = 0; i < 2; ++i) {
+        side[i].vm = cvm_new(p,caps,SEGMENTS,0);
+        assert(side[i].vm && !cvm_bind(side[i].vm,DIGEST,CVM_RANGE128));
+    }
+    t.start.fp = 3;
+    t.start.ap = t.used = 4;
+    t.stack[0] = pointer(1,3);
+    t.stack[1] = pointer(STATE,7);
+    t.stack[2] = pointer(0,2);
+    t.stack[3].kind = CVM_FELT;
+    t.stack[3].as.f.limb[0] = 17;
+    t.state[7] = t.stack[3];
+    every_way(side,&t,h,4);
+    assert(!side->status && side->done == 4);
+    t.stack[0] = pointer(1,0);
+    t.stack[2] = pointer(DIGEST,0);
+    t.written = 1;
+    t.state[7].kind = CVM_EMPTY;
+    t.stack[5] = t.stack[3];
+    t.used = 6;
+    every_way(side,&t,h,4);
+    assert(!side->status && side->done == 4);
+    t.stack[7] = t.stack[5];
+    ++t.stack[7].as.f.limb[0];
+    t.used = 8;
+    every_way(side,&t,h,4);
+    assert(side->status && side->done == 3);
+    for (i = 0; i < 2; ++i) cvm_free(side[i].vm);
+    cvm_hints_free(h);
+    cvm_program_free(p);
+}
+
 /* Mixed single and double words, FP and AP reads and dependencies on
  * earlier outputs. Exercise every budget and stop, including literals.
  * Neither a missing source in the middle nor a failing adjustment may
@@ -1343,6 +1395,7 @@ int main(void)
     prepared_moves();
     prepared_appends();
     indirect_meter();
+    indirect_targets();
     deferred_meter();
     appended_branch();
     call_targets();

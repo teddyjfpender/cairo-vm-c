@@ -191,6 +191,22 @@ theorem select (ap fp : Nat) (i : Fin 2) :
   have : v = 0 ∨ v = 1 := by omega
   rcases this with rfl|rfl <;> rfl
 
+def visit (cell : Bool × Nat) := (true, cell.2 + (!cell.1).toNat)
+
+/-- The pointer slot is inside a nonempty stack slice, and a
+nonbuiltin target beyond the stack is in the same reservation.
+Indexing the marks from the stack origin gives the same byte as
+indexing from the allocation origin. The target and stack marks are
+disjoint. Repeated visits to this byte increase its count only once. -/
+theorem indirect_marks (stack pointer target off total count : Nat) (seen : Bool)
+    (prior : stack + pointer < target) (inside : target + off < total)
+    (room : total < 2^64) (bound : count < total) :
+    let byte := stack + (target - stack) + off
+    let next := visit (seen,count)
+    byte = target + off ∧ stack + pointer < byte ∧ byte < 2^64 ∧
+      next.2 = (if seen then count else count+1) ∧ next.2 ≤ total ∧ visit next = next := by
+  cases seen <;> simp [visit] <;> omega
+
 end CGuards
 
 #print axioms CGuards.frame
@@ -205,3 +221,4 @@ end CGuards
 #print axioms CGuards.calc_prefix
 #print axioms CGuards.calc_marks
 #print axioms CGuards.class_pointer
+#print axioms CGuards.indirect_marks

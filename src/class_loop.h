@@ -794,19 +794,8 @@ indirect:
                     continue;
                 }
             }
-            if (cvm_indirect(v,d)) {
-                if (marks) {
-                    CvmAddr a;
-                    i = (d->op0_fp ? fp : ap)+(size_t)d->op0;
-                    /* cvm_indirect has established both stack coordinates.
-                     * Its pointer input was assigned and cannot change. */
-                    marks[i] = 1;
-                    marks[(d->dst_fp ? fp : ap)+(size_t)d->dst] = 1;
-                    a = mem[i].as.p;
-                    a.off += (size_t)d->op1;
-                    cvm_touch_cell(v,touch,a);
-                    ++omit;
-                }
+            if (cvm_indirect_step(v,d,marks,touch)) {
+                if (marks) ++omit;
                 continue;
             }
             break;

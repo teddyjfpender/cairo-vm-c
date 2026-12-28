@@ -282,6 +282,10 @@ FAULTS["src/legacy.c"] = {
     "the places of error messages are lost": ("c->message_count = message_count;", "c->message_count = 0;"),
 }
 FAULTS["src/specialize.h"] = {
+    "an indirect step forgets a stack target":
+        ("if (a.seg == 1) marks[a.off] = 1;", "if (a.seg == 1) (void)0;"),
+    "an indirect step counts a repeated external target twice":
+        ("touch->count[a.seg] += !*seen;", "++touch->count[a.seg];"),
     "the fast loop judges a signature at the end":
         ("if (v->sign_at_write && t->builtin == CVM_ECDSA) return 0;", ""),
 }
