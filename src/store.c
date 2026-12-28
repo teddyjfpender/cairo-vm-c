@@ -231,23 +231,13 @@ size_t cvm_size(const Cvm *v, long seg)
 static const CvmValue *existing(const Cvm *v, const Segment *s, CvmAddr a,
                                 CvmValue *scratch)
 {
-    const Felt *cell;
     if (a.off >= s->used) return &empty;
     if (!a.seg) {
         if (a.off < v->program->count) return v->program->image + a.off;
         a.off -= v->program->count;
     }
     if (!v->packed) return s->data + a.off;
-    cell = v->packed[a.seg] + a.off;
-    if (!cell->limb[3]) return &empty;
-    if (cell->limb[3] == ULONG_MAX) {
-        *scratch = empty;
-        scratch->kind = CVM_PTR;
-        scratch->as.p = packed_address(cell);
-    } else {
-        scratch->kind = CVM_FELT;
-        scratch->as.f = packed_as_felt(*cell);
-    }
+    *scratch = packed_value(v->packed[a.seg] + a.off);
     return scratch;
 }
 
