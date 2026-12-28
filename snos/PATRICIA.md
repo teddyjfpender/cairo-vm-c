@@ -24,6 +24,21 @@ parent state root, expected child root and historical hash. To check
 data from an untrusted provider, anchor those values independently.
 An RPC provider supplying every value can still describe a different chain.
 
+## Alias counter
+
+`snos_verify_alias` accepts a second, separate parent proof, queried with
+only address `0x2` and storage key `0x0`. It verifies the counter supplied
+by the caller against that slot and then proves membership of contract 2
+under the same parent block hash and state root. A nonzero counter is
+required. The caller obtains the counter from `starknet_getStorageAt` or an
+equivalent source. The function proves its value and leaves the trie
+unchanged. Neither proof by itself authorizes the other.
+
+Both system addresses must have class hash and nonce zero in this profile.
+The [Cairo alias code](https://github.com/starknet-innovation/perseverance/blob/main/protocol/cairo/starknet-os-program/src/cairo/starkware/starknet/core/os/state/aliases.cairo)
+also supports initialization of the counter. This API covers an existing,
+initialized counter only.
+
 ## Verification
 
 1. Bind the returned block hash and the Poseidon commitment to the parent.
@@ -54,15 +69,18 @@ cc -std=c11 -Wall -Wextra -Werror -Iinclude snos/test_patricia.c snos/patricia.c
     build/libcvm.a $(pkg-config --cflags --libs json-c) -o build/test_patricia
 build/test_patricia
 build/test_patricia --fixture
+build/test_patricia --alias-fixture
 ```
 
 The three synthetic fixtures use precomputed roots from a separate
 integer implementation with affine Pedersen arithmetic and the repository
 Poseidon parameters. Their insertion points are the last bit, an interior
 branch and the first bit. The test also alters hashes, roots, paths,
-lengths, leaf data and proof shape. The last command prints one synthetic
+lengths, leaf data and proof shape. The `--fixture` command prints one synthetic
 parent proof for integration tests. Its example height is 17, parent hash
-is `0x3` and the hash written at key 7 is `0xd`.
+is `0x3` and the hash written at key 7 is `0xd`. The `--alias-fixture`
+variant supplies two proofs for a common parent. It includes the same
+historical hash update and an authenticated counter of 179 at address 2.
 
 The [reference Patricia operations](https://github.com/starknet-innovation/stwo-zig/blob/main/tools/starknet-block-collector/patricia.py)
 and [system contract constants](https://github.com/starknet-innovation/perseverance/blob/main/domains/execution/os-host/generate-pie/src/constants.rs)

@@ -50,14 +50,17 @@ def fixture():
     return [dict(id=i, result=value, jsonrpc="2.0") for i, value in enumerate(data)]
 
 
-def empty_input(fixture_exe):
+def empty_input(fixture_exe, aliases=False):
     """Supply actual parent proof paths in an independent JSON-RPC transcript."""
-    source = json.loads(subprocess.check_output([fixture_exe, "--fixture"]))
+    source = json.loads(subprocess.check_output([fixture_exe, "--alias-fixture" if aliases else "--fixture"]))
     assert source["height"] == 17
     batch = fixture()
     child = dict(block_hash="0x4", classes_tree_root="0x5",
                  contracts_tree_root="0x31a32dd8dc7170f7d0888bb6a069257e98f496b17f21afb776d0f468e1fa76c")
-    assert int(source["next"], 16) == int(state_root(int(child["contracts_tree_root"], 16), 5), 16)
+    if aliases:
+        child = source["after"]
+    assert int(source["next"], 16) == int(state_root(
+        int(child["contracts_tree_root"], 16), int(child["classes_tree_root"], 16)), 16)
     data = [item["result"] for item in batch]
     data[1].update(block_number=16, block_hash="0x3", parent_hash="0xf", new_root=source["old"])
     for i in (2, 3):
@@ -72,7 +75,34 @@ def empty_input(fixture_exe):
         data[i].update(block_number=n, block_hash=hex(n+16 if n != 7 else 13),
                        parent_hash=hex(n+15 if n != 8 else 13))
     data[1]["parent_hash"] = data[7]["block_hash"]
+    if aliases:
+        batch.extend([dict(id=16, jsonrpc="2.0", result=source["alias"]),
+                      dict(id=17, jsonrpc="2.0", result=source["value"])])
+        gas = dict(price_in_fri="0x5", price_in_wei="0x2")
+        for i in (2, 3):
+            data[i].update(starknet_version="0.14.4", l1_da_mode="BLOB",
+                           timestamp=1780000000, sequencer_address="0x7",
+                           l1_gas_price=gas, l2_gas_price=gas, l1_data_gas_price=gas)
     return batch
+
+
+def check_execution(exe, fixture_exe, path):
+    batch = empty_input(fixture_exe, aliases=True)
+    for prefix in (batch, batch[::-1]):
+        path.write_text(json.dumps(prefix))
+        result = subprocess.check_output([exe, "check-execute", "17", path, "0x4"])
+        assert json.loads(result)["blockifier_executed"] is True
+    for i, key, value in [(17, None, "0x81"), (16, None, batch[5]["result"]),
+                          (3, "starknet_version", "0.14.3"), (3, "l1_gas_price", {})]:
+        bad = deepcopy(batch)
+        if key is None:
+            bad[i]["result"] = value
+        else:
+            bad[i]["result"][key] = value
+        path.write_text(json.dumps(bad))
+        p = subprocess.run([exe, "check-execute", "17", path], capture_output=True)
+        assert p.returncode == 1 and not p.stdout
+    print("Blockifier checked both proof paths and the full empty-block capture")
 
 
 def check_transition(exe, fixture_exe, path):
@@ -157,5 +187,7 @@ if __name__ == "__main__":
         exe = Path(sys.argv[1]).resolve()
         path = Path(directory) / "batch.json"
         main(exe, path)
-        if len(sys.argv) == 3:
+        if len(sys.argv) == 4:
+            check_execution(Path(sys.argv[3]).resolve(), Path(sys.argv[2]).resolve(), path)
+        if len(sys.argv) >= 3:
             check_transition(exe, Path(sys.argv[2]).resolve(), path)

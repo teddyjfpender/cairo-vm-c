@@ -33,6 +33,7 @@ jobs:
         run: |
           make -j3 check-input
           make -j3 check-host execute
+          python3 test_fresh.py build/snos-fetch build/test_patricia build/snos-execute
       - name: Read and recheck a recent block from SN_MAIN
         if: always() && (contains(github.event.head_commit.message, '[snos-mainnet]') || inputs.mainnet)
         working-directory: snos
@@ -61,8 +62,14 @@ jobs:
         working-directory: snos
         run: |
           rpc=https://mainnet.nodes.starknet.org/rpc/v0_10
-          q=$(jq -nc '[range(20061000;20061064) as $h | {jsonrpc:"2.0",id:$h,method:"starknet_getBlockTransactionCount",params:{block_id:{block_number:$h}}}]')
-          h=$(curl --retry 2 -fsS -H 'Content-Type: application/json' -d "$q" "$rpc" | jq -er '[.[]|select(.result==0)|.id]|min // error("no empty blocks")')
+          for base in 20061064 20062000 20110000 20185000; do
+            q=$(jq -nc --argjson base "$base" '[range($base;$base+80) as $h | {jsonrpc:"2.0",id:$h,method:"starknet_getBlockWithTxHashes",params:{block_id:{block_number:$h}}}]')
+            rows=$(curl --retry 2 -fsS -H 'Content-Type: application/json' -d "$q" "$rpc")
+            echo "$rows" | jq 'group_by(.result.starknet_version) | map([.[0].result.starknet_version, length, (map(.result.transactions | length) | min)])'
+            h=$(echo "$rows" | jq -r '[.[]|.result|select(.starknet_version=="0.14.4" and .transactions==[])|.block_number]|min // empty')
+            if [[ -n "$h" ]]; then break; fi
+          done
+          test -n "$h"
           file="$RUNNER_TEMP/execution.json"
           /usr/bin/time -f 'network wall=%e peak_KiB=%M' build/snos-execute execute "$h" "$file" | tee "$RUNNER_TEMP/empty-result.json"
           pin=$(jq -er .block_hash "$RUNNER_TEMP/empty-result.json")
