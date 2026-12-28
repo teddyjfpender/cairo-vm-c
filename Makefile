@@ -340,7 +340,7 @@ SCARB_OUT = build/scarb/dev/given
 GIVEN = given.casm.json expected.txt play.casm.json play.txt writes.txt
 COMPILED = hello.casm.json account.casm.json account.class
 REFERENCE = CARGO_TARGET_DIR=build/reference cargo run --locked --manifest-path $(STARKNET)/reference/Cargo.toml --
-HAND = build/hand/hand.casm.json build/hand/hand.json tests/legacy/fixtures/security.json build/hand/writes.cases
+HAND = build/hand/hand.casm.json build/hand/hand.json tests/legacy/fixtures/security.json build/hand/named.json build/hand/writes.cases
 .PHONY: starknet-reference check-starknet update-starknet
 starknet-reference: build/libcvm.so
 	cd $(STARKNET) && SCARB_TARGET_DIR="$(CURDIR)/build/scarb" "$(SCARB)" build

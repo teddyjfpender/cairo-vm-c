@@ -36,6 +36,9 @@ REASONS = [
     (r"split_int\(\): Limb 2 is out of range\.", "1 assertion_failed"),
     (r"Value: \d+ is outside of the range \[0, 2\*\*250\)", "1 assertion_failed"),
     (r"Validation failed: Syscall segment end\.", "1 assertion_failed"),
+    # The words are those of the class, and only the caller has them.
+    (r"Transaction execution .* \| Error message: words of the class \| .*An ASSERT_EQ instruction failed: 1 != 2\.", "1 assertion_failed"),
+    (r"The constructor entry point must be named 'constructor'\.", "1 invalid_hint"),
     (r"Cannot replace V1 class hash with V0 class hash: .*", "4 ok"),
 ]
 # Where this library gives no verdict, whatever was written: docs/host.md says why.
@@ -57,13 +60,14 @@ MANY = re.compile(r"case many \S+ \S+ \d+ 1 \d{4}")        # so many events are 
 
 def old_text(contract):
     """The numbers that read_old in writes.c wants."""
-    words, builtins, entries, hints, _ = lower(contract)
+    words, builtins, entries, hints, told = lower(contract)
     lines = [len(words), *map(hex, words), len(hints)]
     for pc, kind, refs in hints:
         lines += [pc, KINDS.index(kind), len(refs), *(x for ref in refs for x in ref)]
     lines.append(len(entries))
     for kind, pc, selector in entries:
         lines += [kind, pc, hex(selector), len(builtins), *builtins]
+    lines += [len(told), *(x for span in told for x in span)]
     return "\n".join(map(str, lines))+"\n"
 
 
@@ -109,7 +113,8 @@ def main():
         classes = class_text(json.loads((where/"hand.casm.json").read_text()))
         classes += old_text(json.loads((where/"hand.json").read_text()))
         cases = (where/"writes.cases").read_text().splitlines()
-    classes += old_text(json.loads((ROOT/"tests/legacy/fixtures/security.json").read_text()))
+        named = old_text(json.loads((where/"named.json").read_text()))
+    classes += old_text(json.loads((ROOT/"tests/legacy/fixtures/security.json").read_text()))+named
     asked, expected = split(stored.read_text())
     if asked != cases:
         sys.exit(f"{stored.name} has the answers to other cases: make update-starknet")

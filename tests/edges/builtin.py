@@ -49,6 +49,9 @@ def builtin_cases(kind):
     for i in after:
         yield from (Case(rule, f"cell {i} is {show(x)}", [put(0, j, 1 + j) for j in range(count)] + [put(0, i, 15), get(0, i)],
                          [(0, Ptr(RANGE)), *((1 + j, y) for j, y in enumerate(base)), (15, x)], builtins=(kind,), check=True) for x in (0, 8, Ptr(1)))
+    for x in (8, 9) if outs else ():
+        yield Case(rule, f"an output of {x} before the inputs", [put(0, count, 15), *(put(0, j, 1 + j) for j in range(count))],
+                   [(0, Ptr(RANGE)), *((1 + j, y) for j, y in enumerate(base)), (15, x)], builtins=(kind,), check=True)
     if kind in ("BITWISE", "PEDERSEN"):
         for x in (Ptr(DATA, 5), 7):
             for y in (8, None):

@@ -1,7 +1,7 @@
 # What the reference answers to tests/edges/cases.py. Made by `make record-edges`.
 # cairo-vm 4.0.0 48f446081a0d89517067597db438c04d1a97b58c77f26d665dca55f63e3635df
 # cairo-lang-casm 2.19.6 6a1076d396740683f58731fa52a6e64bf2cfaa0499bc4501928ff1ea6f9047eb
-# questions b35c8141f1908139550bec8a0e017c74223546a132183ea897e29e69ab6c7abd
+# questions 9a4dc3deb68629e8031b9dcfbad8c779ed14803f9f973aa2392b98de4128c9ee
 [memory TEMPORARY]
 ok 1:7=0 1:8=3:0 1:9=3:2 3:0=7 3:1=8 3:2=3:1 3:4=9
 ok 1:7=0 1:8=3:5 1:9=3:7 3:5=7 3:6=8 3:7=3:6 3:9=9
@@ -10251,6 +10251,8 @@ ok 1:60=14 2:0=12 2:1=10 2:4=14 stops 5
 step 2 fails
 ok 1:60=8 2:0=12 2:1=10 2:2=8 stops 5
 step 2 fails *7
+ok 2:0=12 2:1=10 2:2=8 stops 5
+ok 2:0=12 2:1=10 2:2=9 check fails
 ok 2:0=3:5 2:1=8 2:2=9 stops 5
 ok 2:0=3:5 2:2=9 check fails
 step 2 fails
@@ -10531,6 +10533,8 @@ step 2 fails
 ok 1:60=1 2:0=1 2:1=2 stops 3
 ok 1:60=2 2:0=1 2:1=2 stops 3
 step 2 fails *3
+ok 2:0=1 2:1=2 2:2=8 check fails
+ok 2:0=1 2:1=2 2:2=9 check fails
 ok 2:0=3:5 2:1=8 2:2=9 stops 3
 ok 2:0=3:5 2:2=9 check fails
 step 2 fails
@@ -10943,6 +10947,8 @@ ok sha256 85a685a53e4bb11f
 ok sha256 9930b93be853c632
 ok sha256 c3dd873b9fa4e1b3
 step 3 fails *9
+ok 2:0=1 2:1=2 2:2=3 2:3=8 check fails
+ok 2:0=1 2:1=2 2:2=3 2:3=9 check fails
 [builtin EC_OP]
 ok sha256 bde887d09c76e2df
 step 5 fails
@@ -11166,6 +11172,8 @@ ok sha256 737ac647e3d42ecd
 ok sha256 864fb410192f5cad
 ok sha256 a3fc5c8888b5a224
 step 5 fails *6
+ok sha256 6f2e7dce5eaa4585
+ok sha256 ee1677f96820714a
 [builtin KECCAK]
 ok sha256 9b2d3cca376aac70
 ok sha256 9f9795a93e03a6fe
@@ -11412,6 +11420,8 @@ ok sha256 4a05fcfa7e1c6c9a
 ok sha256 c7b6ac778b1b8c00
 ok sha256 f6620499a6e6d9e0
 step 8 fails *9
+ok 2:0=1 2:1=2 2:2=3 2:3=4 2:4=5 2:5=6 2:6=7 2:7=8 2:8=8 check fails
+ok 2:0=1 2:1=2 2:2=3 2:3=4 2:4=5 2:5=6 2:6=7 2:7=8 2:8=9 check fails
 [builtin OUTPUT]
 ok 2:0=5 stops 1
 ok 2:0=0 stops 1

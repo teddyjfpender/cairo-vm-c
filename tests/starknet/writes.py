@@ -14,7 +14,7 @@ import sys
 from packets import add_new, add_old
 
 PRIME = 2**251 + 17 * 2**192 + 1
-# Contracts: the Cairo 1 class metered by gas and by steps, then the two of Cairo 0.
+# Contracts: the Cairo 1 class metered by gas and by steps, then the three of Cairo 0.
 GAS, STEPS, HAND, SECURITY = 0x100, 0x200, 0x300, 0x400
 MANY = 1_000_000
 RET = 0x208B7FFF7FFF7FFE
@@ -38,7 +38,7 @@ class Entry:
 
     def __init__(self, contract, name, builtins=()):
         self.c, self.name, self.builtins = contract, name, list(builtins)
-        self.code, self.hints, self.fixes, self.top, self.sent = [], {}, [], 0, 0
+        self.code, self.hints, self.fixes, self.top, self.sent, self.words = [], {}, [], 0, 0, []
 
     def op(self, flags, dst, op0, op1, *more):
         self.code += [word(flags, dst, op0, op1), *more]
@@ -186,7 +186,7 @@ class Old(Entry):
 
 class Contract:
     def __init__(self, old):
-        self.old, self.entries = old, []
+        self.old, self.entries, self.constructor = old, [], None
 
     def entry(self, name, builtins=()):
         e = (Old if self.old else New)(self, name, builtins)
@@ -210,10 +210,13 @@ class Contract:
 
     def json(self):
         code, hints, at = self.link()
+        told = [{"name": "error_message", "start_pc": at[e.name]+a, "end_pc": at[e.name]+b, "value": "words of the class",
+                 "flow_tracking_data": None} for e in self.entries for a, b in e.words]
         entries = [{"selector": hex(text(e.name)), "offset": at[e.name],
                     **({} if self.old else {"builtins": e.builtins})} for e in self.entries]
         entries.sort(key=lambda e: int(e["selector"], 16))
-        table = {"EXTERNAL": entries, "L1_HANDLER": [], "CONSTRUCTOR": []}
+        named = [x for x in entries if self.constructor and x["selector"] == hex(text(self.constructor))]
+        table = {"EXTERNAL": [x for x in entries if x not in named], "L1_HANDLER": [], "CONSTRUCTOR": named}
         if not self.old:
             last = {"SystemCall": {"system": {"Deref": {"register": "AP", "offset": -1}}}}
             return {"prime": hex(PRIME), "compiler_version": "2.19.0", "bytecode": [hex(x) for x in code],
@@ -222,7 +225,7 @@ class Contract:
         flow = {"ap_tracking": {"group": 0, "offset": 0}, "reference_ids": {
             f"hand.{name}": i for i, name in enumerate(["syscall_ptr", "output", "bound", "base", "value", "root", "high", "low"])}}
         return {"entry_points_by_type": table, "program": {
-            "attributes": [], "builtins": [], "compiler_version": "0.14.0.1", "data": [hex(x) for x in code],
+            "attributes": told, "builtins": [], "compiler_version": "0.14.0.1", "data": [hex(x) for x in code],
             "hints": {str(pc): [{"accessible_scopes": ["hand"], "flow_tracking_data": flow, "code":
                       name if "\n" in name else
                       f"syscall_handler.{name}(segments=segments, syscall_ptr=ids.syscall_ptr)"}]
@@ -430,6 +433,37 @@ def cairo0(c):
     e.finish()
 
 
+def told(c):
+    """Some code has an error message. Each fails next to it, or in a function that it calls."""
+    for name, first, end in [("at", 0, 1), ("before", -2, 0), ("behind", 1, 2), ("around", -2, 2)]:
+        e = c.entry(f"told_{name}")
+        e.number(1)
+        at = len(e.code)
+        e.words.append((at+first, at+end))
+        e.same(e.top-1, 2)
+        e.finish()
+    for name, first, end in [("call", 0, 1), ("before_call", -2, 0), ("behind_call", 2, 4)]:
+        e = c.entry(f"told_{name}")
+        e.number(1)
+        at = len(e.code)
+        e.words.append((at+first, at+end))
+        e.code += [0x1104800180018000, 4, 0x10780017FFF7FFF, 7, word(0x4806, 0, -1, 1), 1, word(0x4007, 0, -1, 1), 2, RET]
+        e.top += 2
+        e.finish()
+
+
+def named():
+    """A class with a constructor of another name, which no compiler makes."""
+    c = Contract(True)
+    for name in ("other", "echo"):
+        c.entry(name).finish()
+    e = c.entry("fails")
+    e.fail()
+    e.finish()
+    c.constructor = "other"
+    return c.json()
+
+
 def drawn(c, i, dice):
     """Some writes, reads and calls in any order."""
     e = c.entry(f"random{i}")
@@ -462,6 +496,7 @@ def cases(count, seed):
     new, old = Contract(False), Contract(True)
     cairo1(new)
     cairo0(old)
+    told(old)
     fixed = [([GAS, STEPS], [e.name for e in new.entries]), ([HAND], [e.name for e in old.entries])]
     lines = []
 
@@ -513,6 +548,7 @@ def main():
     new, old, lines = cases(count, seed)
     (where/"hand.casm.json").write_text(json.dumps(new))
     (where/"hand.json").write_text(json.dumps(old))
+    (where/"named.json").write_text(json.dumps(named()))
     (where/"writes.cases").write_text("\n".join(lines)+"\n")
 
 

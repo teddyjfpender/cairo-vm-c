@@ -110,11 +110,14 @@ fn print_case(line: &str, world: &World, rules: &VersionedConstants, block: &Blo
     println!("left {gas} {}", context.n_remaining_steps());
     if let Err(error) = result {
         let text = text(error, false, ClassHash(felts[0]), contract, selector);
-        println!("why {}", text.trim_end().lines().last().unwrap());
+        let lines: Vec<&str> = text.trim_end().lines().collect();
+        // Some cases are about the whole text.
+        let from = if line.starts_with("case told_") { 0 } else { lines.len() - 1 };
+        println!("why {}", lines[from..].join(" | "));
     }
 }
 
-/// files: the Cairo 1 class, the two Cairo 0 classes and the cases.
+/// files: the Cairo 1 class, those of Cairo 0 and the cases.
 pub fn print(files: &[String], rules: &VersionedConstants, block: &BlockInfo) {
     println!("# Made by tests/starknet/reference. tests/starknet/README.md explains it.");
     let files: Vec<String> = files.iter().map(|f| std::fs::read_to_string(f).unwrap()).collect();
@@ -123,8 +126,9 @@ pub fn print(files: &[String], rules: &VersionedConstants, block: &BlockInfo) {
         RunnableCompiledClass::V1(CompiledClassV1::try_from_json_string(&files[0], sierra).unwrap())
     };
     let old = |text: &str| RunnableCompiledClass::V0(CompiledClassV0::try_from_json_string(text).unwrap());
-    let world = World(vec![new(1, 7), new(1, 0), old(&files[1]), old(&files[2])]);
-    for line in files[3].lines() {
+    let (cases, classes) = files[1..].split_last().unwrap();
+    let world = World([new(1, 7), new(1, 0)].into_iter().chain(classes.iter().map(|x| old(x))).collect());
+    for line in cases.lines() {
         print_case(line, &world, rules, block);
     }
 }

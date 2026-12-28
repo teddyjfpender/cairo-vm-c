@@ -194,11 +194,17 @@ def add_new(contract, text):
 OLD = {
     "storage_read": ("StorageRead", "c", 1, [[k] for k in KEY]),
     "storage_write": ("StorageWrite", "c c", 0, [[k, 6] for k in KEY]),
-    "replace_class": ("ReplaceClass", "c", 0, [[k] for k in (0, 0x300, 0x500, PRIME - 1)]),
+    "replace_class": ("ReplaceClass", "c", 0, [[k] for k in (0, 0x300, 0x900, PRIME - 1)]),
     "send_message_to_l1": ("SendMessageToL1", "c c c", 0, [[to, 0, 0] for to in TO] + [[1, n, 0] for n in (1, 2**64, PRIME - 1)]),
-    "deploy": ("Deploy", "c c c c c", 3, [[0x300, 1, 0, 0, z] for z in FLAG]),
+    "deploy": ("Deploy", "c c c c c", 3, [[0x300, 1, 0, 0, z] for z in FLAG] + [[0x500, 1, 0, 0, 0]]),
     "library_call": ("LibraryCall", "c c c c", 2, [[to, 0x6563686F, 0, 0] for to in (0x300, 0, *KEY[-2:])]),
     "call_contract": ("CallContract", "c c c c", 2, [[to, 0x6563686F, 0, 0] for to in (0x300, 0x100, *KEY)] + [[0x100, 0x6563686F, 1, 0]]),
+}
+# The whole text of the revert is compared, not only its last line.
+TOLD = {
+    "call_contract": ("CallContract", "c c c c", 2, [[0x500, 0x6563686F, 0, 0], [0x500, 0x6661696C73, 0, 0]]),
+    "delegate_call": ("DelegateCall", "c c c c", 2, [[0x500, 0x6563686F, 0, 0], [0x500, 0x6661696C73, 0, 0]]),
+    "library_call": ("LibraryCall", "c c c c", 2, [[0x500, 0x6563686F, 0, 0], [0x500, 0x6661696C73, 0, 0]]),
 }
 SPANS = {   # the length and a pointer to the calldata
     "send_message_to_l1": ("SendMessageToL1", "c c <", 0, [[1, n, 7] for n in (0, 1, 2, 2**64 - 1, 2**64, PRIME - 1)]),
@@ -208,8 +214,8 @@ SPANS = {   # the length and a pointer to the calldata
 
 def add_old(contract, text):
     calls = add_limits(contract, text)
-    for i, (syscall, (selector, items, answers, data)) in enumerate([*OLD.items(), *SPANS.items()]):
-        name = f"{syscall}_{i}"
+    for i, (syscall, (selector, items, answers, data)) in enumerate([*OLD.items(), *SPANS.items(), *TOLD.items()]):
+        name = f"{'told_' * (i >= len(OLD) + len(SPANS))}{syscall}_{i}"
         e = contract.entry(name)
         packet, at = [e.number(text(selector))], 0
         for item in items.split():
