@@ -3,6 +3,7 @@
  * the host values and writes a fixed test output. It is not the OS. */
 #include "dispatch.h"
 #include "transition.h"
+#include <json-c/json.h>
 #include <string.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -325,6 +326,160 @@ static void commitments(const SnosInput *in, const SnosWorkspace *w)
     snos_account_free(accounts[0]);
 }
 
+/* Synthetic class tree with keys 6 and 7. The left leaf is the 0xacdc
+ * sequencer vector from test_patricia. The remaining constants were
+ * computed independently with the Hades SHA256 round constants and contract
+ * roots of the height-17 fixture. */
+#define LEFT_LEAF "0x49ed9a06987e7e55770d6c4d7d16b819ad984bf4aed552042847380cc31210d"
+#define RIGHT_LEAF "0x2f57789e16766426fe7f33b3ec589957350be6f186a75fe2b3ee0503a421323"
+#define BOTTOM "0x771d6bb917b5f89a9b9d409b7d31abc6ecb27c6cf774869de377466f8c3dfd8"
+#define ROOT "0x721dd2163c72fca0f09a05c78e9220eda4e5e7b16ae73a240a5976555309b86"
+static void class_commitments(const SnosInput *in)
+{
+    static const char proof[] =
+        "{\"classes_proof\":[{\"node_hash\":\"" ROOT "\",\"node\":{\"child\":\"" BOTTOM
+        "\",\"length\":250,\"path\":\"0x3\"}},{\"node_hash\":\"" BOTTOM
+        "\",\"node\":{\"left\":\"" LEFT_LEAF "\",\"right\":\"" RIGHT_LEAF "\"}}],"
+        "\"contracts_proof\":{\"nodes\":[],\"contract_leaves_data\":[]},"
+        "\"contracts_storage_proofs\":[],\"global_roots\":{\"block_hash\":\"0x3\","
+        "\"contracts_tree_root\":\"0x32dae7226b1f57f315576ad0b9f6c50f58c17c9e9ba01c0e1ba59db2bd81447\","
+        "\"classes_tree_root\":\"" ROOT "\"}}";
+    const Felt keys[] = {{{6}},{{7}}}, compiled[] = {{{0xacdc}},{{1}}}, one = {{1}};
+    Felt root, bottom, left, right;
+    CHECK(felt_parse(&root,ROOT) && felt_parse(&bottom,BOTTOM));
+    CHECK(felt_parse(&left,LEFT_LEAF) && felt_parse(&right,RIGHT_LEAF));
+    SnosPending p = {.input={.height=17,.parent_hash={{3}},.block_hash={{4}},.historical_hash={{13}}}};
+    SnosInput *s = &p.input;
+    CHECK(felt_parse(&s->old_root,"0x49556af4c36eb4f90f0ae2357f0707669df9b673062c0711029c5edd69f147"));
+    CHECK(felt_parse(&s->new_root,"0x1be2df6d9f98599050998e8a6162e41cf096d575a59774cccbded5ec03f3482"));
+    struct json_object *classes = json_tokener_parse(proof);
+    struct json_object *contracts = json_tokener_parse(json_object_to_json_string(in->before)), *global;
+    CHECK(classes && contracts && json_object_object_get_ex(contracts,"global_roots",&global));
+    CHECK(!json_object_object_add(global,"classes_tree_root",json_object_new_string(ROOT)));
+    SnosClassIndex *index = snos_class_open_index(classes,&s->old_root,&s->parent_hash,keys,compiled,2);
+    SnosAccount *account = snos_account_open(contracts,&s->old_root,&s->parent_hash,&one,keys+1,1,NULL);
+    CHECK(index && account);
+    json_object_put(classes);
+    json_object_put(contracts);
+    SnosParent *before = snos_parent_create(s,&account,1);
+    SnosChange change = {.address=one,.key={{7}},.after={{13}}};
+    SnosParent *after = snos_parent_advance(before,s,&change,1,NULL,1);
+    CHECK(before && after);
+    p.before = before;
+    p.after = after;
+    p.classes = index;
+    BfBlock block = {.number=17};
+    p.job.decoded.request = (SnosHostRequest){.version="0.14.4",.block=&block,.old_hash=&s->historical_hash};
+
+    /* Each traversal uses two six-cell sponge instances. Cairo supplies
+     * c_in = 2 and checks the binary result against the edge bottom. */
+#define ROW(i,x) {{0x480680017fff8000UL}}, x, {{0x4002800080007fffUL + ((unsigned long)(i)<<32)}}
+#define SPONGE(i) {{0x400280007ffa7fffUL + ((unsigned long)(i)<<32)}}
+#define EDGE_FIELD(src,f) {{0x4802800080008000UL + ((unsigned long)(f)<<32) + ((src)<<16)}}
+#define CHECK_HASH(src,i) \
+    EDGE_FIELD(src,2), SPONGE(i), EDGE_FIELD(src,1), SPONGE(i+1), \
+    {{0x480680017fff8000UL}}, {{2}}, SPONGE(i+2), SPONGE(i+8), \
+    EDGE_FIELD(src,2), SPONGE(i+9)
+    Felt prefix[] = {
+        {{0x040780017fff7fffUL}}, {{32}},
+        ROW(0,keys[0]), ROW(1,left), ROW(2,left),
+        ROW(3,keys[1]), ROW(4,right), ROW(5,right),
+        {{0x482680017ffa8000UL}}, {{6}}, {{0x482680017ffa8000UL}}, {{12}},
+        {{0x482680017ffa8000UL}}, {{18}}, CHECK_HASH(8,0), CHECK_HASH(16,12)
+    };
+#undef ROW
+#undef CHECK_HASH
+#undef EDGE_FIELD
+#undef SPONGE
+#define CLASS_WALK(dst,root_ref,edge_ptr,bin_ptr) \
+    {26,SNOS_ENTER_NODE,{{0}}}, {26,SNOS_LOAD_EDGE,{F(root_ref),F(edge_ptr),F(dst)}}, \
+    {26,SNOS_DESCEND,{I(251),I(0),F(dst+1)}}, {26,SNOS_SPLIT_DESCEND,{F(dst+2),F(dst+3)}}, \
+    {26,SNOS_ENTER_DESCEND,{F(dst+2),F(dst+3)}}, \
+    {26,SNOS_PREPARE_BINARY,{P(dst,2),F(bin_ptr),F(dst+4)}}, \
+    {26,SNOS_ENTER_LEFT,{{0}}}, {26,SNOS_EXIT_SCOPE,{{0}}}, \
+    {26,SNOS_ENTER_RIGHT,{{0}}}, {26,SNOS_EXIT_SCOPE,{{0}}}, \
+    {26,SNOS_EXIT_SCOPE,{{0}}}, {26,SNOS_EXIT_SCOPE,{{0}}}
+    SnosSite hints[] = {
+        {0,SNOS_ADD_SEGMENT,{{0}}}, {0,SNOS_BLOCK_INFO,{F(6)}}, {0,SNOS_CLASS_ROOTS,{F(1),F(2)}},
+        {26,SNOS_BUILD_DESCENT_MAP,{F(0),I(2),I(251),F(1),F(2)}},
+        CLASS_WALK(8,1,-6,38), CLASS_WALK(16,2,39,40),
+        {N(prefix)+48-10,SNOS_CHECK_BLOCK_HASH,{P(-13,5)}}
+    };
+#undef CLASS_WALK
+    Felt program[N(prefix)+N(code)-10+1];
+    memcpy(program,prefix,sizeof prefix);
+    size_t ret = N(code)-5, stop = N(prefix)+ret-10;
+    memcpy(program+N(prefix),code+10,(ret-10)*sizeof *code);
+    program[N(prefix)+1] = s->old_root;
+    program[N(prefix)+4] = s->new_root;
+    program[stop] = (Felt){{0x482680017ffa8000UL}};
+    program[stop+1] = (Felt){{24}};
+    memcpy(program+stop+2,code+ret+1,(N(code)-ret-1)*sizeof *code);
+    size_t cap[] = {N(program),128,13,[9]=24,[15]=4,6,3,3,3};
+    SnosMap map = {.plan={.code=program,.words=N(program),.capacity=cap,.segments=N(cap),
+                          .max_steps=100},.sites=hints,.count=N(hints),.scope_limit=4,
+                   .squash_limit=2,.hint_limit=N(hints)};
+    SnosDispatch *d;
+    CHECK(!snos_dispatch_new(&map,&d));
+    SnosProvider provider = snos_dispatch_provider(d);
+    SnosReport report = {0};
+    SnosRun *r = NULL;
+    CHECK(!snos_dispatch_bind_pending(d,&p));
+    const char *why = snos_run_prepared(s,&p.job,&provider,&r,&report);
+    if (why) fprintf(stderr,"%s at site %zu, pc %lu\n",why,snos_dispatch_progress(d).site,
+                     report.os.registers.pc.off);
+    CHECK(!why && r);
+    felt_at(r,1,14,root); felt_at(r,1,15,root);
+    Felt digest, length = {{250}};
+    felt_sub(&digest,&root,&length);
+    for (int i = 0; i < 2; ++i) {
+        unsigned long base = 12*i;
+        felt_at(r,18+i,0,length); felt_at(r,18+i,1,(Felt){{3}}); felt_at(r,18+i,2,bottom);
+        felt_at(r,9,base,bottom); felt_at(r,9,base+1,(Felt){{3}});
+        felt_at(r,9,base+2,(Felt){{2}}); felt_at(r,9,base+3,digest);
+        felt_at(r,9,base+6,left); felt_at(r,9,base+7,right);
+        felt_at(r,9,base+8,(Felt){{2}}); felt_at(r,9,base+9,bottom);
+    }
+    snos_free(r);
+    r = NULL;
+    ++program[6].limb[0]; /* cannot change class commitments */
+    CHECK(!snos_dispatch_bind_pending(d,&p));
+    CHECK(snos_run_prepared(s,&p.job,&provider,&r,&report) && !r && report.vm == CVM_IDENTITY);
+    ++program[9].limb[0]; /* incorrect but equal old and new values */
+    CHECK(!snos_dispatch_bind_pending(d,&p));
+    CHECK(snos_run_prepared(s,&p.job,&provider,&r,&report) && !r && report.vm == CVM_IDENTITY);
+    --program[6].limb[0]; --program[9].limb[0];
+    ++program[31].limb[0]; /* wrong c_in changes the derived binary hash */
+    CHECK(!snos_dispatch_bind_pending(d,&p));
+    CHECK(snos_run_prepared(s,&p.job,&provider,&r,&report) && !r && report.vm == CVM_ASSERT);
+    CHECK(report.os.registers.pc.off == 35);
+    --program[31].limb[0];
+    ++program[21].limb[0]; /* misaligned binary hash pointer */
+    CHECK(!snos_dispatch_bind_pending(d,&p));
+    CHECK(snos_run_prepared(s,&p.job,&provider,&r,&report) && !r && report.vm == CVM_ADDRESS);
+    --program[21].limb[0];
+    /* The very same contract tree under a different class commitment. */
+    SnosAccount *other = snos_account_open(in->before,&in->old_root,&in->parent_hash,&one,keys+1,1,NULL);
+    SnosParent *other_before = snos_parent_create(in,&other,1);
+    SnosParent *other_after = snos_parent_advance(other_before,in,&change,1,NULL,1);
+    CHECK(other && other_before && other_after);
+    SnosPending mismatch = {.input=*in,.before=other_before,.after=other_after,.classes=index};
+    CHECK(snos_dispatch_bind_pending(d,&mismatch) == CVM_IDENTITY);
+    snos_parent_free(other_after);
+    snos_parent_free(other_before);
+    snos_account_free(other);
+    snos_dispatch_free(d);
+    reject_site(&p,map,hints,SNOS_LOAD_EDGE,(SnosSite)SITE(LOAD_EDGE,F(1),F(-12),F(8)),CVM_ADDRESS);
+    reject_site(&p,map,hints,SNOS_PREPARE_BINARY,
+                (SnosSite)SITE(PREPARE_BINARY,F(1),F(38),F(12)),CVM_IDENTITY);
+    p.classes = NULL;
+    reject_site(&p,map,hints,SNOS_LOAD_EDGE,(SnosSite)SITE(LOAD_EDGE,F(1),F(-6),F(8)),CVM_MISSING);
+    snos_parent_free(after);
+    snos_parent_free(before);
+    snos_account_free(account);
+    snos_class_index_free(index);
+}
+
 int main(int argc, char **argv)
 {
     CHECK(argc == 2);
@@ -366,6 +521,7 @@ int main(int argc, char **argv)
     snos_free(run);
     snos_dispatch_free(d);
     commitments(&in,&w);
+    class_commitments(&in);
     snos_input_close(&in);
     free(w.capture);
     free(w.decode);
