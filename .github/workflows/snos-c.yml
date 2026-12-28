@@ -213,6 +213,15 @@ jobs:
             --proof "$RUNNER_TEMP/producer.proof" --proof-format binary --report-out "$RUNNER_TEMP/producer.json" --verify
           jq -se '.[0].input.sha256 == .[1].input.sha256' "$RUNNER_TEMP/producer.json" "$RUNNER_TEMP/ref.json"
           cmp "$RUNNER_TEMP/producer.proof" "$RUNNER_TEMP/ref.proof"
+      - name: Pass a sealed in-memory PIE through the installed bootloader and compare proofs
+        run: |
+          "$RUNNER_TEMP/snos-build/snos-c" handoff "$RUNNER_TEMP/job.zip" \
+            364a9c3a07da12c832b25f4a77c6949692aebd0accd9d84605bf88980a73b40c -- \
+            zig-out/bin/stwo-cairo-cpu run-and-prove --program @PIE@ --program-type pie \
+            --proof "$RUNNER_TEMP/sealed.proof" --proof-format binary --report-out "$RUNNER_TEMP/sealed.json" --verify
+          jq -se '.[0].input.sha256 == .[1].input.sha256 and .[0].verification.zig' "$RUNNER_TEMP/sealed.json" "$RUNNER_TEMP/ref.json"
+          cmp "$RUNNER_TEMP/sealed.proof" "$RUNNER_TEMP/ref.proof"
+          cp "$RUNNER_TEMP/sealed.json" evidence/sealed.json
       - name: Retain proof and reports
         if: always() && hashFiles('.stwo/evidence/leaf.proof') != ''
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
@@ -222,6 +231,7 @@ jobs:
             .stwo/evidence/leaf.proof
             .stwo/evidence/receipt.json
             .stwo/evidence/report.json
+            .stwo/evidence/sealed.json
             .stwo/evidence/verdict.json
           include-hidden-files: true
           retention-days: 14

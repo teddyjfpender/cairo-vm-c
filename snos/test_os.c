@@ -1,6 +1,9 @@
 /* The test-only producer uses hint assignments derived from a recorded
  * witness. No PIE metadata or expected number of steps enters snos_execute. */
-#define _POSIX_C_SOURCE 200809L
+#define _GNU_SOURCE
+#include <unistd.h>
+#include <fcntl.h>
+#include <errno.h>
 #include "os.h"
 #include <time.h>
 #include <stdio.h>
@@ -86,7 +89,7 @@ static CvmError count_member(void *ctx, const char *name, const unsigned char *d
 }
 
 int main(int argc, char **argv) {
-    ASSERT(argc == 5);
+    ASSERT(argc == 6);
     FILE *f = fopen(argv[1],"rb");
     SnosPlan p = {0};
     ASSERT(f && fscanf(f,"%zu %zu %zu",&p.words,&p.main_pc,&p.segments) == 3);
@@ -135,6 +138,27 @@ int main(int argc, char **argv) {
     fprintf(stderr,"producer members=%zu bytes=%zu count_sink_ms=%.3f sync_fast_ms=%.3f sync_compact_ms=%.3f\n",
             sink.members,sink.bytes,streamed-begin,published-streamed,millis()-published);
     ASSERT(snos_save(r,argv[3]) != CVM_OK);
+    int fd = -1;
+    ASSERT(snos_seal(NULL,0,&fd) == CVM_OPERAND && fd == -1);
+    ASSERT(snos_seal(r,7,&fd) == CVM_OPERAND && fd == -1);
+    double start = millis();
+    ASSERT(!snos_seal(r,0,&fd));
+    double ready = millis();
+    int seals = F_SEAL_SEAL | F_SEAL_WRITE | F_SEAL_GROW | F_SEAL_SHRINK;
+    ASSERT(fcntl(fd,F_GET_SEALS) == seals && (fcntl(fd,F_GETFD) & FD_CLOEXEC));
+    ASSERT(pwrite(fd,"x",1,0) == -1 && errno == EPERM);
+    ASSERT(ftruncate(fd,0) == -1 && errno == EPERM);
+    FILE *copy = fopen(argv[5],"wbx");
+    ASSERT(copy);
+    unsigned char buf[65536];
+    ssize_t n;
+    size_t length = 0;
+    while ((n=read(fd,buf,sizeof buf)) > 0) {
+        ASSERT(fwrite(buf,1,(size_t)n,copy) == (size_t)n);
+        length += (size_t)n;
+    }
+    ASSERT(!n && length && !fclose(copy) && !close(fd));
+    fprintf(stderr,"sealed ms=%.3f bytes=%zu\n",ready-start,length);
     snos_free(r);
     cvm_program_free(compiled);
     cvm_pedersen_table_free(table);

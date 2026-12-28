@@ -56,7 +56,13 @@ typedef CvmError (*SnosSink)(void *, const char *member,
                              const unsigned char *data, size_t size);
 CvmError snos_members(const SnosRun *run, SnosSink sink, void *context);
 /* FAST is the default. COMPACT uses a bounded ISA-L level 1 workspace. */
-typedef enum { SNOS_FAST, SNOS_COMPACT } SnosCompression;
+typedef enum { SNOS_FAST, SNOS_COMPACT, SNOS_PARALLEL } SnosCompression;
+
+/* Linux sealed descriptor, positioned at zero with FD_CLOEXEC. The caller
+ * owns *fd and closes it after its consumer exits. No pathname is created.
+ * Small inputs use STORE, larger ones use bounded parallel compression.
+ * workers=0 selects the default. Explicit worker counts range from 1 to 6. */
+CvmError snos_seal(const SnosRun *run, unsigned workers, int *fd);
 CvmError snos_save_as(const SnosRun *run, const char *destination, SnosCompression mode);
 CvmError snos_save(const SnosRun *run, const char *destination);
 

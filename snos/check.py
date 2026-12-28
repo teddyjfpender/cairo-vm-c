@@ -69,7 +69,10 @@ def test_producer(binary, source, job, work):
         with seed.open('snos.cells') as stream, cells.open('wb') as f:
             shutil.copyfileobj(stream, f)
         compact = work / 'compact.zip'
-        subprocess.run([binary.parent / 'test-os', plan, cells, candidate, compact], check=True)
+        sealed = work / 'sealed.zip'
+        subprocess.run([binary.parent / 'test-os', plan, cells, candidate, compact, sealed], check=True)
+        require(identity(candidate) == identity(sealed), 'sealed member divergence')
+        sealed.unlink()
         require(identity(candidate) == identity(compact), 'different producer members')
         print('producer archives', candidate.stat().st_size, compact.stat().st_size, flush=True)
         compact.unlink()
@@ -140,7 +143,18 @@ def check(binary, case):
         reject(job, ('0' if pin[0] != '0' else '1') + pin[1:], b'digest mismatch')
         reject(pie, pin, b'unknown or duplicate member')
         test_producer(binary, source, job, work)
+        child = [sys.executable, str(Path(__file__).resolve()), 'inspect-sealed', '@PIE@', pin]
+        subprocess.run([binary, 'handoff', job, pin, '--', *child], check=True)
         if case['blocks'] == [15627905, 15627907]:
+            marker = work / 'must-not-launch'
+            refused = subprocess.run([binary, 'handoff', job, '0'*64, '--',
+                                      'cp', '@PIE@', marker], capture_output=True)
+            require(refused.returncode == 1 and b'digest mismatch' in refused.stderr
+                    and not marker.exists(), 'unverified handoff')
+            failed = subprocess.run([binary, 'handoff', job, pin, '--',
+                                     sys.executable, '-c', 'import sys; sys.exit(37)', '@PIE@'],
+                                    capture_output=True)
+            require(failed.returncode == 37, 'consumer status lost')
             for limit in ('1', '0', '-1', '32000001', '12junk'):
                 path = work / 'limited.zip'
                 limited = subprocess.run([binary, 'build', job, path, pin],
@@ -336,6 +350,14 @@ def check_lock():
 
 
 if __name__ == '__main__':
+    if sys.argv[1] == 'inspect-sealed':
+        import fcntl
+        with open(sys.argv[2], 'rb') as f:
+            # Linux UAPI numbers when a Python build omits seal constants.
+            mask = 0x0f  # WRITE, SHRINK, GROW, SEAL
+            require(fcntl.fcntl(f, getattr(fcntl, "F_GET_SEALS", 1034)) == mask, 'missing handoff seals')
+            require(identity(f) == sys.argv[3], 'handoff digest')
+        sys.exit(0)
     if sys.argv[1] in ('prove', 'prove-live'):
         _, mode, binary, job, pin, dest = sys.argv
         prove(Path(binary).resolve(), job, pin, dest, mode == 'prove-live')

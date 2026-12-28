@@ -2,6 +2,7 @@
 #include "os.h"
 #include "runner.h"
 #include "cell.h"
+#include "pack.h"
 #include <errno.h>
 #include "../src/internal.h"
 #include <minizip/zip.h>
@@ -431,9 +432,34 @@ static CvmError compress_bytes(void *ctx, const char *name, const unsigned char 
     return CVM_OK;
 }
 
+static CvmError pack_run(const SnosRun *r, int fd, int store, unsigned workers) {
+    SnosPack *p = snos_pack_start(fd,store,workers);
+    if (!p) return CVM_LIMIT;
+    CvmError e = snos_members(r,snos_pack_bytes,p);
+    CvmError end = snos_pack_end(p);
+    return e ? e : end;
+}
+
+CvmError snos_seal(const SnosRun *r, unsigned workers, int *out) {
+    if (!out) return CVM_OPERAND;
+    *out = -1;
+    if (!r || workers > 6) return CVM_OPERAND;
+    int fd = snos_pack_fd();
+    if (fd < 0) return CVM_LIMIT;
+    /* Even four maximum-size JSON members and all ZIP headers fit when
+     * the memory reservation is below the STORE threshold. */
+    CvmError e = pack_run(r,fd,r->stats.reserved_cells <= (96UL<<20)/40,workers);
+    if (e || !snos_pack_seal(fd)) {
+        close(fd);
+        return e ? e : CVM_LIMIT;
+    }
+    *out = fd;
+    return CVM_OK;
+}
+
 CvmError snos_save_as(const SnosRun *r, const char *dest, SnosCompression mode) {
     if (!r || !dest || !*dest || strlen(dest) > 4096) return CVM_OPERAND;
-    if (mode != SNOS_FAST && mode != SNOS_COMPACT) return CVM_OPERAND;
+    if (mode != SNOS_FAST && mode != SNOS_COMPACT && mode != SNOS_PARALLEL) return CVM_OPERAND;
     /* Early check saves encoding an already-published large job.
      * The final link still enforces no replacement under concurrent writes. */
     struct stat previous;
@@ -443,7 +469,9 @@ CvmError snos_save_as(const SnosRun *r, const char *dest, SnosCompression mode) 
     int fd = mkstemp(tmp);
     if (fd < 0) return CVM_LIMIT;
     CvmError e = CVM_LIMIT;
-    Archive *a = calloc(1,sizeof *a);
+    Archive *a = NULL;
+    if (mode == SNOS_PARALLEL) e = pack_run(r,fd,0,0);
+    else a = calloc(1,sizeof *a);
     if (a && mode == SNOS_COMPACT) {
         a->scratch = malloc(ISAL_DEF_LVL1_DEFAULT);
         if (!a->scratch) { free(a); a = NULL; }

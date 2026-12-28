@@ -20,6 +20,10 @@
 #include <unistd.h>
 #include "encode.h"
 #include "cell.h"
+#include "pack.h"
+#include <spawn.h>
+#include <sys/wait.h>
+extern char **environ;
 
 /* Only the private, single-use job uses the destructive decoder. */
 #include "../src/internal.h"
@@ -233,7 +237,7 @@ typedef struct {
     size_t lengths[4], records, emitted;
     Writer writer;
     EVP_MD_CTX *digest;
-    int capture, sparse, check_chain, wide;
+    int capture, sparse, check_chain, wide, pack;
     const char *recording;
     double header_ms;
 } Job;
@@ -667,31 +671,59 @@ static CvmError emit(void *ctx, const Byte *buf, size_t n) {
     return CVM_OK;
 }
 
+static void write_slot(void *ctx, Slot *slot) {
+    ok(snos_pack_bytes(ctx,members[4],slot->data,slot->n));
+    if (slot->last) ok(snos_pack_bytes(ctx,members[4],NULL,0));
+}
+
 /* The receipt binds the four JSON members and the complete reconstructed
- * memory. A capture may only publish if the VM re-encoded the original. */
-static void publish(Job *j, const char *path, const char *expected, char receipt[65]) {
-    size_t n = strlen(path)+16;
-    char *tmp = malloc(n);
-    CHECK(tmp, "temporary path");
-    snprintf(tmp, n, "%s.tmp.XXXXXX", path);
-    int fd = mkstemp(tmp);
-    CHECK(fd >= 0, "create temporary output");
-    temporary = tmp;
-    /* Linux reopens the existing private inode, never the user pathname. */
-    char proc[64];
-    snprintf(proc, sizeof proc, "/proc/self/fd/%d", fd);
-    Writer *w = &j->writer;
-    w->file = zipOpen64(proc, APPEND_STATUS_CREATE);
-    CHECK(w->file, "ZIP output");
-    for (int i = 0; i < 4; ++i) {
-        begin(w, members[i]);
-        w->pipe.context = w;
-        w->pipe.consume = NULL; /* Small metadata stays synchronous. */
-        append(&w->pipe, j->json[i], j->lengths[i]);
-        submit(&w->pipe, 1);
+ * memory. Only a verified result may be linked or passed to a child. */
+static int publish(Job *j, const char *path, const char *expected, char receipt[65]) {
+    char *tmp = NULL;
+    int fd;
+    if (path) {
+        struct stat before;
+        CHECK(lstat(path,&before) && errno == ENOENT, "cannot publish (destination must be new)");
+        size_t n = strlen(path)+16;
+        tmp = malloc(n);
+        CHECK(tmp, "temporary path");
+        snprintf(tmp, n, "%s.tmp.XXXXXX", path);
+        fd = mkstemp(tmp);
+        CHECK(fd >= 0, "create temporary output");
+        temporary = tmp;
+    } else {
+        fd = snos_pack_fd();
+        CHECK(fd >= 0, "create memory file");
     }
-    begin(w, j->capture ? "snos.cells" : members[4]);
-    start_pipe(&w->pipe, compress_slot, w);
+    Writer *w = &j->writer;
+    SnosPack *pack = NULL;
+    if (j->pack && !j->capture) {
+        size_t estimate = 1024;
+        for (int i = 0; i < 4; ++i) estimate += j->lengths[i];
+        for (size_t i = 0; i < j->count; ++i) estimate += WIDTH*j->sizes[i];
+        int store = j->pack == 2 && estimate <= (96UL<<20);
+        pack = snos_pack_start(fd,store,0);
+        CHECK(pack,"prepare archive");
+        for (int i = 0; i < 4; ++i) {
+            ok(snos_pack_bytes(pack,members[i],j->json[i],j->lengths[i]));
+            ok(snos_pack_bytes(pack,members[i],NULL,0));
+        }
+        start_pipe(&w->pipe,write_slot,pack);
+    } else {
+        char proc[64];
+        snprintf(proc, sizeof proc, "/proc/self/fd/%d", fd);
+        w->file = zipOpen64(proc, APPEND_STATUS_CREATE);
+        CHECK(w->file, "ZIP output");
+        for (int i = 0; i < 4; ++i) {
+            begin(w, members[i]);
+            w->pipe.context = w;
+            w->pipe.consume = NULL;
+            append(&w->pipe, j->json[i], j->lengths[i]);
+            submit(&w->pipe, 1);
+        }
+        begin(w, j->capture ? "snos.cells" : members[4]);
+        start_pipe(&w->pipe, compress_slot, w);
+    }
     Byte result[32];
     CHECK(EVP_DigestInit_ex(j->digest, EVP_sha256(), NULL), "sha init");
 #ifdef SNOS_REFERENCE_CODEC
@@ -712,11 +744,13 @@ static void publish(Job *j, const char *path, const char *expected, char receipt
     hex(result, receipt);
     if (j->sparse) CHECK(j->emitted >= j->records + j->sizes[0] + j->sizes[2], "cell accounting");
     if (!j->capture) CHECK(!strcmp(receipt, expected), "reconstructed PIE digest mismatch");
-    CHECK(zipClose(w->file, NULL) == ZIP_OK, "finish archive");
+    if (pack) ok(snos_pack_end(pack));
+    else CHECK(zipClose(w->file, NULL) == ZIP_OK, "finish archive");
     struct stat st;
     CHECK(!fstat(fd, &st) && st.st_size > 0, "output length");
     CHECK(j->capture || st.st_size <= (256L << 20), "PIE exceeds sidecar input limit");
-    CHECK(!fsync(fd) && !close(fd), "sync archive");
+    if (path) CHECK(!fsync(fd) && !close(fd), "sync archive");
+    else CHECK(snos_pack_seal(fd), "seal handoff");
     fprintf(stderr, "zip_bytes=%ld\n", (long)st.st_size);
     if (j->check_chain) {
         stage = "header binding";
@@ -725,10 +759,34 @@ static void publish(Job *j, const char *path, const char *expected, char receipt
         j->header_ms = (now()-start)*1e3;
         stage = "publication";
     }
+    if (!path) return fd;
     CHECK(link(tmp, path) == 0, "cannot publish (destination must be new)");
     CHECK(unlink(tmp) == 0, "temporary cleanup");
     temporary = NULL;
     free(tmp);
+    return -1;
+}
+
+/* Keep the descriptor in this process. The child and its adapter may
+ * close inherited descriptors. No archive survives this parent process. */
+static int handoff(int fd, char **args) {
+    char path[80];
+    snprintf(path,sizeof path,"/proc/%ld/fd/%d",(long)getpid(),fd);
+    for (size_t i = 1; args[i]; ++i)
+        if (!strcmp(args[i],"@PIE@")) args[i] = path;
+    pid_t pid;
+    int error = posix_spawnp(&pid,args[0],NULL,NULL,args,environ);
+    if (error) {
+        fprintf(stderr,"snos-c: cannot launch consumer: %s\n",strerror(error));
+        close(fd);
+        return 127;
+    }
+    int status = 0;
+    pid_t waited;
+    do waited = waitpid(pid,&status,0); while (waited < 0 && errno == EINTR);
+    close(fd);
+    if (waited != pid) return 1;
+    return WIFEXITED(status) ? WEXITSTATUS(status) : 128+WTERMSIG(status);
 }
 
 int main(int argc, char **argv) {
@@ -736,10 +794,16 @@ int main(int argc, char **argv) {
     int capture = argc == 4 && !strcmp(argv[1], "capture");
     int chain = (argc == 5 && !strcmp(argv[1], "mainnet")) ||
                 (argc == 6 && !strcmp(argv[1], "recorded"));
-    int sparse = chain || (argc == 5 && !strcmp(argv[1], "build"));
+    int direct = argc >= 7 && !strcmp(argv[1],"handoff") && !strcmp(argv[4],"--");
+    if (direct) {
+        int positions = 0;
+        for (int i = 6; i < argc; ++i) positions += !strcmp(argv[i],"@PIE@");
+        CHECK(positions == 1,"expected one @PIE@ argument");
+    }
+    int sparse = direct || chain || (argc == 5 && !strcmp(argv[1], "build"));
     int replay = argc == 5 && !strcmp(argv[1], "replay");
-    CHECK(capture || ((sparse || replay) && strlen(argv[4]) == 64),
-          "capture REFERENCE.zip JOB.zip | build|mainnet JOB.zip PIE.zip DIGEST | recorded JOB.zip PIE.zip DIGEST HEADERS.json | replay SOURCE.zip PIE.zip DIGEST");
+    CHECK(capture || ((sparse || replay) && strlen(argv[direct ? 3 : 4]) == 64),
+          "capture REFERENCE.zip JOB.zip | build|mainnet JOB.zip PIE.zip DIGEST | recorded JOB.zip PIE.zip DIGEST HEADERS.json | replay SOURCE.zip PIE.zip DIGEST | handoff JOB.zip DIGEST -- COMMAND ... @PIE@ ...");
     CHECK(!atexit(cleanup), "cleanup");
     double start = now();
     Job *j = calloc(1, sizeof *j);
@@ -748,7 +812,9 @@ int main(int argc, char **argv) {
     CHECK(!threads || !strcmp(threads,"2") || !strcmp(threads,"3"), "SNOS_IO_THREADS must be 2 or 3");
     j->wide = threads ? *threads == '3' : sysconf(_SC_NPROCESSORS_ONLN) >= 3;
     const char *level = getenv("SNOS_DEFLATE");
-    CHECK(!level || !strcmp(level,"0") || !strcmp(level,"1"), "SNOS_DEFLATE must be 0 or 1");
+    if (level && !strcmp(level,"parallel")) j->pack = 1;
+    else if (!level && direct) j->pack = 2;
+    else CHECK(!level || !strcmp(level,"0") || !strcmp(level,"1"), "SNOS_DEFLATE must be 0, 1 or parallel");
     if (level && *level == '1') {
         j->writer.level_buf = malloc(ISAL_DEF_LVL1_DEFAULT);
         CHECK(j->writer.level_buf, "compression scratch");
@@ -778,7 +844,7 @@ int main(int argc, char **argv) {
     double ran = now();
     char receipt[65];
     stage = "publication";
-    publish(j, argv[3], capture ? NULL : argv[4], receipt);
+    int sealed = publish(j, direct ? NULL : argv[3], capture ? NULL : argv[direct ? 3 : 4], receipt);
     double end = now();
     if (j->sparse) {
         j->derived[2] = j->sizes[2];
@@ -798,6 +864,7 @@ int main(int argc, char **argv) {
     free(j->marks[1]);
     free(j->marks[2]);
     free(j);
+    if (direct) return handoff(sealed, argv+5);
     puts(receipt);
     return 0;
 }

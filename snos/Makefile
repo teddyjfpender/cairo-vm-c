@@ -15,10 +15,10 @@ vm: FORCE
 $(OUT)/snos-fetch: fresh.c fresh.h patricia.c patricia.h vm
 	$(CC) -std=c11 -Wall -Wextra -Werror $(CFLAGS) -DSNOS_FETCH_MAIN -DSNOS_PATRICIA -I../include $$(pkg-config --cflags json-c libcurl) fresh.c patricia.c ../build/libcvm.a $$(pkg-config --libs json-c libcurl) -o "$@"
 
-$(OUT)/snos-c: snos.c headers.c vm
-	$(CC) -pthread -std=c11 -Wall -Wextra -Werror $(CFLAGS) -I$(VM)/include $$(pkg-config --cflags $(PKGS)) $< headers.c $(VM)/build/libcvm.a $$(pkg-config --libs $(PKGS)) -o "$@"
+$(OUT)/snos-c: snos.c headers.c pack.c pack.h cell.h vm
+	$(CC) -pthread -std=c11 -Wall -Wextra -Werror $(CFLAGS) -I$(VM)/include $$(pkg-config --cflags $(PKGS)) $< headers.c pack.c $(VM)/build/libcvm.a $$(pkg-config --libs $(PKGS)) -o "$@"
 
-NATIVE := os fresh patricia host host_json empty block
+NATIVE := os pack fresh patricia host host_json empty block
 OBJS := $(NATIVE:%=$(OUT)/%.o)
 $(OUT)/%.o: %.c $(wildcard *.h ../blockifier/*.h ../include/*.h) vm
 	$(CC) -std=c11 -Wall -Wextra -Werror $(CFLAGS) -I../include -I../blockifier -DSNOS_PATRICIA $$(pkg-config --cflags $(PKGS)) -c $< -o "$@"
@@ -27,7 +27,7 @@ $(OUT)/libsnos.a: $(OBJS)
 	$(AR) rcs "$@" $(OBJS)
 
 $(OUT)/test-os: test_os.c $(OUT)/libsnos.a
-	$(CC) $(CFLAGS) -std=c11 -Wall -Wextra -Werror -I../include $< "$(OUT)/libsnos.a" ../build/libcvm.a -lisal -lminizip -o "$@"
+	$(CC) $(CFLAGS) -std=c11 -Wall -Wextra -Werror -I../include $< "$(OUT)/libsnos.a" ../build/libcvm.a -pthread -lisal -lminizip -o "$@"
 
 check: all $(OUT)/test-os
 	python3 check.py "$(OUT)/snos-c" $(CASES)
@@ -35,8 +35,8 @@ check: all $(OUT)/test-os
 # Prune a private copy of the installed adapter lock to the VM dependency.
 # Reject any new package before compiling the test-only reference.
 .PHONY: benchmark oracle
-$(OUT)/reference: snos.c headers.c vm
-	$(CC) -pthread -std=c11 -Wall -Wextra -Werror -DSNOS_REFERENCE_CODEC $(CFLAGS) -I../include $$(pkg-config --cflags $(PKGS)) $< headers.c ../build/libcvm.a $$(pkg-config --libs $(PKGS)) -o "$@"
+$(OUT)/reference: snos.c headers.c pack.c pack.h cell.h vm
+	$(CC) -pthread -std=c11 -Wall -Wextra -Werror -DSNOS_REFERENCE_CODEC $(CFLAGS) -I../include $$(pkg-config --cflags $(PKGS)) $< headers.c pack.c ../build/libcvm.a $$(pkg-config --libs $(PKGS)) -o "$@"
 
 oracle: vm
 	mkdir -p "$(OUT)/oracle"
