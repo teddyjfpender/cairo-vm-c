@@ -188,15 +188,69 @@ size_t cvm_append(Cvm *v, const CvmInsn *d, size_t n);
 #endif
 
 #ifndef CVM_BORROW
+/* What cvm_equation_with does not do itself: a, b and dst are the cells of the
+ * equation, inside the stack or, for b, the immediate. Apart, because its calls
+ * would make the short sums save registers that they do not need. */
+CVM_APART
+static size_t cvm_equation_rest(Cvm *v, const CvmInsn *d, CvmDivisors *m,
+                                CvmValue *a, CvmValue *b, CvmValue *dst)
+{
+    Segment *s;
+    CvmValue t, *fresh = NULL;
+    s = v->segments+1;
+    /* A known destination may alias either input. Only an empty
+     * destination can receive the arithmetic result directly. */
+    if (a->kind == CVM_FELT && b->kind == CVM_FELT && d->res) {
+        Felt expected;
+        if (dst->kind) {
+            if (dst->kind != CVM_FELT) return 0;
+            cvm_felt_result(&expected,&a->as.f,&b->as.f,d->res);
+            if (!cvm_felt_equal(&expected,&dst->as.f)) return 0;
+        } else {
+            if (v->assigned_only) return 0;
+            cvm_felt_result(&dst->as.f,&a->as.f,&b->as.f,d->res);
+            dst->kind = CVM_FELT;
+            fresh = dst;
+        }
+    } else if (!a->kind) {
+        if (!d->res || !dst->kind || !b->kind || v->assigned_only ||
+            !cvm_inverse(a,dst,b,d->res,m)) return 0;
+        fresh = a;
+    } else if (!b->kind) {
+        if (v->assigned_only || !dst->kind || d->source == 1) return 0;
+        if (!d->res) *b = *dst;
+        else if (!cvm_inverse(b,dst,a,d->res,m)) return 0;
+        fresh = b;
+    } else {
+        if (dst->kind) {
+            if (!cvm_result(&t,a,b,d->res) || !cvm_equal(&t,dst)) return 0;
+        } else {
+            if (v->assigned_only || !cvm_result(dst,a,b,d->res)) return 0;
+            fresh = dst;
+        }
+    }
+    if (fresh && fresh >= s->data+s->used) s->used = (size_t)(fresh-s->data)+1;
+    v->r.pc.off += 1+(d->source == 1);
+    if (d->ap == 2) ++v->r.ap;
+    return 1;
+}
+
 /* Complete or check one direct ASSERT_EQ. There can be at most one
  * unknown for the supported inversions. All three stack addresses are
- * computed before access. An absent alias never receives two writes. */
+ * computed before access. An absent alias never receives two writes.
+ * Sums of two felts below 2^192, most of all equations, end here. */
 CVM_APART
 CVM_LENT size_t cvm_equation_with(Cvm *v, const CvmInsn *d, CvmDivisors *m)
 {
     Segment *s;
-    CvmValue *a, *b, *dst, t;
+    CvmValue *a, *b, *dst;
     size_t i, j, k, ap, fp, width, base[2];
+    CvmWord x[4];
+#ifdef CVM_USE_INT128
+    __uint128_t sum;
+#else
+    CvmWord c;
+#endif
     s = v->segments+1;
     ap = v->r.ap;
     fp = v->r.fp;
@@ -215,7 +269,6 @@ CVM_LENT size_t cvm_equation_with(Cvm *v, const CvmInsn *d, CvmDivisors *m)
     dst = s->data+k;
     if (d->source == 1) {
         b = v->program->image+v->r.pc.off+1;
-        j = 0;
         width = 2;
     } else {
         width = 1;
@@ -223,36 +276,40 @@ CVM_LENT size_t cvm_equation_with(Cvm *v, const CvmInsn *d, CvmDivisors *m)
         if (j >= s->cap) return 0;
         b = s->data+j;
     }
-    /* A known destination may alias either input. Only an empty
-     * destination can receive the arithmetic result directly. */
-    if (a->kind == CVM_FELT && b->kind == CVM_FELT && d->res) {
-        Felt expected;
-        if (dst->kind) {
-            if (dst->kind != CVM_FELT) return 0;
-            cvm_felt_result(&expected,&a->as.f,&b->as.f,d->res);
-            if (!cvm_felt_equal(&expected,&dst->as.f)) return 0;
-        } else {
-            if (v->assigned_only) return 0;
-            cvm_felt_result(&dst->as.f,&a->as.f,&b->as.f,d->res);
-            dst->kind = CVM_FELT;
-            if (k >= s->used) s->used = k+1;
-        }
-    } else if (!a->kind) {
-        if (!d->res || !dst->kind || !b->kind || v->assigned_only ||
-            !cvm_inverse(a,dst,b,d->res,m)) return 0;
-        if (i >= s->used) s->used = i+1;
-    } else if (!b->kind) {
-        if (v->assigned_only || !dst->kind || d->source == 1) return 0;
-        if (!d->res) *b = *dst;
-        else if (!cvm_inverse(b,dst,a,d->res,m)) return 0;
-        if (j >= s->used) s->used = j+1;
+    /* The sum is below 2^193, so it needs no reduction. */
+    if (d->res != 1 || a->kind != CVM_FELT || b->kind != CVM_FELT ||
+        (a->as.f.limb[3] | b->as.f.limb[3])) return cvm_equation_rest(v,d,m,a,b,dst);
+#ifdef CVM_USE_INT128
+    sum = (__uint128_t)a->as.f.limb[0] + b->as.f.limb[0];
+    x[0] = (CvmWord)sum;
+    sum = (__uint128_t)a->as.f.limb[1] + b->as.f.limb[1] + (CvmWord)(sum >> 64);
+    x[1] = (CvmWord)sum;
+    sum = (__uint128_t)a->as.f.limb[2] + b->as.f.limb[2] + (CvmWord)(sum >> 64);
+    x[2] = (CvmWord)sum;
+    x[3] = (CvmWord)(sum >> 64);
+#else
+    x[0] = a->as.f.limb[0] + b->as.f.limb[0];
+    c = x[0] < a->as.f.limb[0];
+    x[1] = a->as.f.limb[1] + c;
+    c = x[1] < c;
+    x[1] += b->as.f.limb[1];
+    c += x[1] < b->as.f.limb[1];
+    x[2] = a->as.f.limb[2] + c;
+    c = x[2] < c;
+    x[2] += b->as.f.limb[2];
+    x[3] = c + (x[2] < b->as.f.limb[2]);
+#endif
+    if (dst->kind) {
+        if (dst->kind != CVM_FELT || ((x[0] ^ dst->as.f.limb[0]) | (x[1] ^ dst->as.f.limb[1]) |
+                                      (x[2] ^ dst->as.f.limb[2]) | (x[3] ^ dst->as.f.limb[3]))) return 0;
     } else {
-        if (dst->kind) {
-            if (!cvm_result(&t,a,b,d->res) || !cvm_equal(&t,dst)) return 0;
-        } else {
-            if (v->assigned_only || !cvm_result(dst,a,b,d->res)) return 0;
-            if (k >= s->used) s->used = k+1;
-        }
+        if (v->assigned_only) return 0;
+        dst->kind = CVM_FELT;
+        dst->as.f.limb[0] = x[0];
+        dst->as.f.limb[1] = x[1];
+        dst->as.f.limb[2] = x[2];
+        dst->as.f.limb[3] = x[3];
+        if (k >= s->used) s->used = k+1;
     }
     v->r.pc.off += width;
     if (d->ap == 2) ++v->r.ap;

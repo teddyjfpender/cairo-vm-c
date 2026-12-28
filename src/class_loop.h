@@ -247,7 +247,8 @@ static CvmError run_class(Cvm *v, const CvmHints *h, CvmHost *host,
                           CvmRegs *rows, unsigned char *marks, size_t *skipped, CvmTouch *touch)
 {
     const CvmProgram *p;
-    const Plan *z;
+    const Plan *plan, *z;
+    const unsigned char *ops;
     const CvmInsn *d;
     Segment *s;
     CvmValue *mem, *x, *dst;
@@ -259,6 +260,10 @@ static CvmError run_class(Cvm *v, const CvmHints *h, CvmHost *host,
     CvmRegs *row;
     size_t omit = 0;
     p = v->program;
+    /* Neither the program nor its table changes during a run. The compiler cannot
+     * know that and would load these two again after each write to a cell. */
+    plan = p->plan;
+    ops = h->ops;
     s = v->segments+1;
     mem = s->data;
     halt = stop && !stop->seg ? stop->off : (size_t)-1;
@@ -278,9 +283,9 @@ static CvmError run_class(Cvm *v, const CvmHints *h, CvmHost *host,
          * copy until a step may actually use it. Guarded steps normally
          * mark the cells directly from their entry AP and FP. */
         if (rows && !marks) rows[n-omit] = v->r;
-        z = p->plan+pc;
+        z = plan+pc;
         d = &z->insn;
-        op = h->ops[pc];
+        op = ops[pc];
         if (op >= OP_HINT) {
             /* cvm_hints tags a PC only for a nonempty hint interval.
              * Keep the last successful hint separate from fallback. */
@@ -356,7 +361,7 @@ static CvmError run_class(Cvm *v, const CvmHints *h, CvmHost *host,
             if (budget-n < limit-ap) limit = ap+(budget-n);
             row = rows && !marks ? rows+n : NULL;
             do {
-                d = &p->plan[pc].insn;
+                d = &plan[pc].insn;
                 if (rows && !marks) {
                     /* The first row is there already. To ask whether this
                      * is the first costs more than to write it again. */
@@ -417,7 +422,7 @@ static CvmError run_class(Cvm *v, const CvmHints *h, CvmHost *host,
                     }
                 }
                 ++ap;
-                op = h->ops[pc];
+                op = ops[pc];
             } while ((op >= OP_AP && op <= OP_ARITH) && ap < limit && pc != halt);
             /* A first-step miss leaves d at this instruction. On a
              * later miss, publish only the successful prefix and resume
@@ -438,7 +443,7 @@ static CvmError run_class(Cvm *v, const CvmHints *h, CvmHost *host,
                 continue;
             ++n;
             if (rows && !marks) rows[n-omit] = v->r;
-            z = p->plan+pc;
+            z = plan+pc;
             d = &z->insn;
             /* A jump may test the last value just appended. The frame
              * was ready on entry, AP stayed within capacity, and the
@@ -547,7 +552,7 @@ tested:
                 /* Tail-recursive returns keep landing on the same
                  * instruction. Compare that address first, before
                  * loading the plan for an unrelated continuation. */
-                if (v->r.pc.off == pc && !v->module && pc != halt && h->ops[pc] == CVM_RET) {
+                if (v->r.pc.off == pc && !v->module && pc != halt && ops[pc] == CVM_RET) {
                     while (!v->r.pc.seg && n+1 < budget && cvm_ret(v)) {
                         ++n;
                         if (v->r.pc.off != pc) break;
@@ -560,7 +565,7 @@ tested:
                  * A malformed frame goes back to ordinary deduction. */
                 while (!v->module && n+1 < budget && !v->r.pc.seg &&
                        v->r.pc.off < p->count && v->r.pc.off != halt &&
-                       h->ops[v->r.pc.off] == CVM_RET) {
+                       ops[v->r.pc.off] == CVM_RET) {
                     fp = v->r.fp;
                     if (rows && !marks) rows[n+1] = v->r;
                     if (!cvm_ret(v)) break;

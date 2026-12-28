@@ -100,7 +100,7 @@ step. That is the same row if the hints leave `ap` and `fp` alone (`early`).
 | `cvm_progression` | `sum` | `sum_append`, `word_sum`, `sum_rows` | No. It runs only without rows, stop and hints |
 | Last loop of `cvm_append`, for any repeated arithmetic | `append`, again and again | `append_exact`, `append_rows` | No. More than one step only without rows, stop and hints |
 | `indirect_run`, stores and loads | `indirect`, `load` | `indirect_rows`, `load_exact`, `load_rows` | No |
-| `cvm_equation_with`, `cvm_append` for one step, `cvm_indirect` | `equation` and the loops above | `equation_exact` | No |
+| `cvm_equation_with`, `cvm_equation_rest`, `cvm_append` for one step, `cvm_indirect` | `equation` and the loops above | `equation_exact` | No |
 | Calls joined with their return, returns that find returns, an adjustment with its jump, in `run_class` | `follows`, `oneAfterAnother` | `chain_rows` | Within bounds: `check-source-grouped` |
 | `cvm_call`, `cvm_ret`, `cvm_jump`, `cvm_branch`, `cvm_advance` | `call`, `ret`, `jump`, `branch`, `advance` | `call_exact` and so on, `one_exact` | No |
 | `compare_branch` | `compareBranch` | `compare_branch_exact`, `compare_branch_run` | No, and `check-spec` has no hints |

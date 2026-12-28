@@ -289,6 +289,19 @@ FAULTS["src/legacy.c"] = {
 FAULTS["src/specialize.h"] = {
     "the fast loop judges a signature at the end":
         ("if (v->sign_at_write && t->builtin == CVM_ECDSA) return 0;", ""),
+    "a short sum forgets the first carry": ("    x[1] = a->as.f.limb[1] + c;", "    x[1] = a->as.f.limb[1];"),
+    "a short sum forgets a carry of the carry": ("    c = x[1] < c;", "    c = 0;"),
+    "a short sum forgets the second carry": ("    c += x[1] < b->as.f.limb[1];", ""),
+    "a short sum forgets the last carry": ("    x[3] = c + (x[2] < b->as.f.limb[2]);", "    x[3] = 0;"),
+    "a short sum is not compared to the end": (" | (x[3] ^ dst->as.f.limb[3])", ""),
+    "a short sum is given to an input that is too long":
+        (" ||\n        (a->as.f.limb[3] | b->as.f.limb[3]))", ")"),
+    "a short sum is believed whatever stands there":
+        ("if (dst->kind != CVM_FELT || (", "if (dst->kind == CVM_FELT && ("),
+    "a short sum is written while a run is only checked":
+        ("        if (v->assigned_only) return 0;\n        dst->kind = CVM_FELT;", "        dst->kind = CVM_FELT;"),
+    "a new cell lies behind the used ones": ("        if (k >= s->used) s->used = k+1;\n    }\n    v->r.pc.off += width;", "    }\n    v->r.pc.off += width;"),
+    "a deduced cell lies behind the used ones": ("    if (fresh && fresh >= s->data+s->used) s->used = (size_t)(fresh-s->data)+1;", ""),
 }
 FAULTS["src/hints.c"] = {
     "a pair that one hint writes is judged at the end":
@@ -479,7 +492,7 @@ for name in ("given", "calls"):
 TESTS["calls"].append("examples/revert_text.c")
 TESTS["legacy"] = ["tests/legacy.c", "examples/revert_text.c"]
 TESTS["syscalls"] = ["tests/syscalls.c", "bench/contracts/window_meter.c", "tests/contract.c", "tests/shown.c", "examples/revert_text.c"]
-for name in ("store", "full", "steps", "proof", "cache"):
+for name in ("store", "full", "steps", "proof", "cache", "paths"):
     TESTS[name] = [f"tests/{name}.c"]
 # A rule that is wrong by one, or that was wrong here once. ../tests/edges/README.md
 LIMITS = {

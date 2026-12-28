@@ -31,3 +31,4 @@ if __name__ == "__main__":
         check("fast_product", tmp, 7, 2, "-DTRACE_PRODUCT")
         check("fast_product", tmp, 7, 2, "-DTRACE_PRODUCT", "-DCVM_USE_INT128")
         check("fast_equality", tmp, 2, 4)
+        check("fast_equality", tmp, 2, 4, "-DCVM_USE_INT128")
