@@ -106,3 +106,22 @@ fixtures:
 check-account-live: vm
 	$(CC) $(CFLAGS) -std=c11 -Wall -Wextra -Werror -I../include -DSNOS_PATRICIA test_account.c fresh.c patricia.c ../build/libcvm.a $$(pkg-config --cflags --libs json-c libcurl) -o "$(OUT)/test-account"
 	"$(OUT)/test-account"
+
+# A relocatable static SDK. pkg-config resolves our three archives by
+# absolute path so a system-wide VM cannot silently replace this build.
+SDK = $(OUT)/sdk
+.PHONY: sdk check-sdk
+sdk: native
+	mkdir -p "$(SDK)/include/snos" "$(SDK)/lib/pkgconfig" "$(SDK)/bin"
+	cp snos.h os.h fresh.h account.h empty.h host.h host_json.h patricia.h "$(SDK)/include/snos/"
+	cp $(BF)/build/cvm/include/cairo-vm-c/* "$(SDK)/include/snos/"
+	cp $(addprefix $(BF)/,parallel.h candidate.h blockifier.h tx.h fee.h bouncer.h state.h) "$(SDK)/include/snos/"
+	cp $(OUT)/libsnos.a $(BF)/build/libblockifier.a $(BF)/build/cvm/lib/libcvm.a "$(SDK)/lib/"
+	cp $(addprefix $(OUT)/,snos-fetch snos-c snos-execute snos-decode) "$(SDK)/bin/"
+	cp snos-c.pc "$(SDK)/lib/pkgconfig/"
+
+check-sdk: sdk
+	cp test_block.c "$(SDK)/client.c"
+	cd "$(SDK)" && export PKG_CONFIG_PATH="$$PWD/lib/pkgconfig:$$PKG_CONFIG_PATH" && \
+	    $(CC) -std=c11 $(CFLAGS) -Wall -Wextra -Werror client.c $$(pkg-config --cflags --libs snos-c) -o client && ./client
+	rm -f "$(SDK)/client.c" "$(SDK)/client"

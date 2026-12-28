@@ -1,0 +1,10 @@
+prefix=${pcfiledir}/../..
+libdir=${prefix}/lib
+includedir=${prefix}/include/snos
+
+Name: snos-c
+Description: Starknet OS C witness and block APIs with Blockifier and Cairo VM
+Version: 0.1.0-dev
+Requires: json-c libcrypto libcurl libisal minizip
+Cflags: -I${includedir} -DSNOS_PATRICIA -pthread
+Libs: ${libdir}/libsnos.a ${libdir}/libblockifier.a ${libdir}/libcvm.a -pthread

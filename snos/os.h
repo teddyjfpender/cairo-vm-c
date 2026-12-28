@@ -1,7 +1,8 @@
 #ifndef SNOS_OS_H
 #define SNOS_OS_H
 
-#include "encode.h"
+#include "cvm.h"
+#include "curve.h"
 #ifdef __cplusplus
 extern "C" {
 #endif

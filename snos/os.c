@@ -1,5 +1,6 @@
 #define _POSIX_C_SOURCE 200809L
 #include "os.h"
+#include "runner.h"
 #include "cell.h"
 #include <errno.h>
 #include "../src/internal.h"

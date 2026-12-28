@@ -96,7 +96,7 @@ jobs:
       - name: Reconstruct mainnet leaves and check independent member digests
         working-directory: snos
         run: |
-          make -j2 smoke
+          make -j2 smoke check-sdk
           make -j2 smoke OUT=build/sanitized-host CFLAGS="-O1 -g -fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer -fPIC"
           make -j2 check CASES="15627905-15627907 15627902-15627904 15627902-15627907 15630654-15630683"
           SNOS_IO_THREADS=3 SNOS_DEFLATE=1 make -j2 check OUT=build/sanitize CFLAGS="-O1 -g -fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer"
