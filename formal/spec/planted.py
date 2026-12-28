@@ -97,8 +97,10 @@ C = [
     ('padding repeats the first row', 'proof.c', 'trace[i] = trace[n];', 'trace[i] = trace[0];', 'proof'),
     ('padding without room for the end step', 'proof.c', 'while (q.steps <= n ||', 'while (q.steps < n ||', 'proof'),
     ('EC_OP in windows without the comparison with the opposite point', 'ec.c', 'if (!seen[b+low]) {', 'if (0) {', 'curve'),
-    ('EC_OP compares only at the bits that add', 'ec.c',
-     'if (equal_x(&q.x, &p->x)) return 0;\n            continue;', 'continue;', 'curve'),
+    ('fresh EC_OP compares only at the bits that add', 'ec.c',
+     'if (equal_x(&q.x, &p->x)) return 0;', '(void)0;', 'curve'),
+    ('sparse EC_OP compares only at the bits that add', 'ec.c',
+     'if (equal_x(&h, &u)) return 0;', '(void)0;', 'curve'),
     ('Blake2s: the last block is not marked', 'blake.c', 've = last ? ~iv[6] : iv[6]', 've = iv[6]', 'blake'),
 ]
 

@@ -230,7 +230,10 @@ def curve(rng, count):
     while len(known) < 3:
         q = times(rng.randrange(1, ORDER), G)
         known += [q] * (len(look_alikes(q)) == 2)
-    inputs = []
+    # At bit zero P and Q have equal x even though that bit is clear.
+    # These distinct non-generator bases visit both fresh walks before
+    # cache admission. Omitting the check would make each sum finite.
+    inputs = [(q, q, m) for q, m in ((times(11, G), 2), (times(13, G), 1 << 30))]
     for _ in range(count):
         q, m = rng.choice([G, G, *known, times(rng.randrange(1, ORDER), G)]), rng.choice([numbers(rng), runs(rng), rng.getrandbits(rng.randrange(1, 60))])
         inputs.append((times(rng.randrange(1, ORDER), G), q, m))
