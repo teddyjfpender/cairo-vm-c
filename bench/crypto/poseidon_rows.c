@@ -1,10 +1,12 @@
 /* Compare identical fresh VM segments in two builds of libcvm.a. Build:
  * cc -O3 -Iinclude bench/crypto/poseidon_rows.c build/libcvm.a -o build/rows
  * ./build/rows
+ * ./build/rows cache
  * Run both builds on the same CPU. Results time reset, writes, completion
  * and reads in CPU nanoseconds per permutation. Reuse only the allocation. */
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 #include <time.h>
 #include "builtin.h"
 
@@ -45,13 +47,14 @@ static unsigned long run(Cvm *v, size_t rows, size_t n)
     return sum;
 }
 
-int main(void)
+int main(int argc, char **argv)
 {
     static const size_t caps[] = {1,0,64*6};
     static const size_t widths[] = {1,7,8,9,16,64};
     static const Felt code = {{0x480080027fff8000UL,0,0,0}};
     CvmProgram *p = cvm_program(&code,1);
     Cvm *v;
+    CvmCache *cache = NULL;
     size_t i, n;
     clock_t start, end;
     unsigned long sum;
@@ -59,6 +62,11 @@ int main(void)
     if (!p) abort();
     v = cvm_new(p,caps,3,0);
     if (!v || cvm_bind(v,2,CVM_POSEIDON)) abort();
+    if (argc == 2 && !strcmp(argv[1],"cache")) {
+        cache = cvm_cache_new(128);
+        if (!cache) abort();
+        cvm_use_cache(v,cache);
+    } else if (argc != 1) return 2;
     for (i = 0; i < sizeof widths/sizeof widths[0]; ++i) {
         n = 8192/widths[i];
         run(v,widths[i],4);
@@ -69,6 +77,8 @@ int main(void)
         printf("%lu rows %.2f ns/row digest %016lx\n",(unsigned long)widths[i],
                (double)(end-start)*1e9/CLOCKS_PER_SEC/(n*widths[i]),sum);
     }
+    cvm_use_cache(v,NULL);
+    cvm_cache_free(cache);
     cvm_free(v);
     cvm_program_free(p);
     return 0;

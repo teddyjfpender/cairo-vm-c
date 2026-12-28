@@ -5,6 +5,7 @@
  *    bench/crypto/field_calls.c build/libcvm.a -o build/field-calls
  */
 #define _POSIX_C_SOURCE 200809L
+#include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -40,22 +41,31 @@ static void report(const char *name, double start, int count, Felt *v,
     printf("%s %.4f %016lx\n", name, elapsed/count, sum);
 }
 
+static Word state = 0x863e0d001181adc0UL;
+
 static Word next_word(void)
 {
-    static Word state = 0x863e0d001181adc0UL;
-
     state ^= state << 13;
     state ^= state >> 7;
     state ^= state << 17;
     return state;
 }
 
-int main(void)
+int main(int argc, char **argv)
 {
-    Felt rhs[256], narrow[256], v[LANES];
+    Felt rhs[256], narrow[256], factor[256], v[LANES];
     Fe b[256];
     double start;
     int i, j, k;
+
+    if (argc > 2) return 2;
+    if (argc == 2) {
+        char *end;
+
+        errno = 0;
+        state ^= strtoul(argv[1], &end, 10);
+        if (errno || end == argv[1] || *end || !state) return 2;
+    }
 
     /* Each result feeds a subsequent call. Keep the other operand in
        a 256-element working set, with distinct seeds for each lane. */
@@ -65,6 +75,10 @@ int main(void)
         rhs[i].limb[0] |= 1;
         narrow[i] = rhs[i];
         narrow[i].limb[2] = narrow[i].limb[3] = 0;
+        factor[i] = narrow[i];
+        factor[i].limb[1] = 0;
+        if (i % 3 == 0) factor[i].limb[0] &= 0xffffffffUL;
+        if (i % 3 == 1) factor[i].limb[0] &= (1UL << 54)-1;
         fe_in(b+i, rhs+i);
     }
 
@@ -100,6 +114,14 @@ int main(void)
         felt_mul(v+k, v+k, narrow+(i & 255));
     }
     report("felt_mul128", start, N, v, LANES, 0);
+
+    memcpy(v, rhs+48, sizeof v);
+    start = now();
+    for (i = 0; i < N; ++i) {
+        k = i & (LANES-1);
+        felt_mul(v+k, v+k, factor+(i & 255));
+    }
+    report("felt_mulword", start, N, v, LANES, 0);
 
     memcpy(v, rhs+48, sizeof v);
     start = now();

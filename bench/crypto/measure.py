@@ -50,13 +50,18 @@ def read_public(root, rows):
 
 def read(root, driver, seed):
     param = {"sha_calls": 16384, "ecdsa_calls": 64, "hash_calls": seed, "primitives": seed, "field_calls": seed,
-             "pedersen_calls": seed, "poseidon_rows": seed}[driver]
-    lines = subprocess.check_output([root / "build" / driver, str(param)], text=True).splitlines()
+             "pedersen_calls": seed, "poseidon_rows": seed, "append_calls": seed}[driver]
+    binary = root / "build" / driver
     if driver == "poseidon_rows":
-        if len(lines) != 6:
-            raise ValueError("incomplete Poseidon row measurements")
-        return {"poseidon_rows_"+n: (float(ns), digest)
-                for n, _, ns, _, _, digest in map(str.split, lines)}
+        result = {}
+        for suffix, args in (("", []), ("_cache", ["cache"])):
+            lines = subprocess.check_output([binary, *args], text=True).splitlines()
+            if len(lines) != 6:
+                raise ValueError("incomplete Poseidon row measurements")
+            for n, _, ns, _, _, digest in map(str.split, lines):
+                result["poseidon_rows"+suffix+"_"+n] = float(ns), digest
+        return result
+    lines = subprocess.check_output([binary, str(param)], text=True).splitlines()
     if driver == "sha_calls":
         return {f"{r['algorithm']}_{r['blocks']}": (r["ns_per_call"], r["digest"])
                 for r in map(json.loads, lines)}
@@ -74,7 +79,7 @@ def main():
     parser.add_argument("--baseline-digests", action="store_true",
                         help="also exercise the optional byte APIs in the baseline")
     parser.add_argument("--candidate", type=Path, default=ROOT)
-    parser.add_argument("--drivers", choices=DRIVERS+["field_calls", "pedersen_calls", "poseidon_rows"], nargs="+", default=DRIVERS)
+    parser.add_argument("--drivers", choices=DRIVERS+["field_calls", "pedersen_calls", "poseidon_rows", "append_calls"], nargs="+", default=DRIVERS)
     args = parser.parse_args()
     roots = [args.baseline.resolve(), args.candidate.resolve()]
     flags = [(p / "build/.flags").read_text().splitlines() for p in roots]
@@ -107,7 +112,7 @@ def main():
         old, new = zip(*pairs)
         ratio = median(a/b for a, b in pairs) if old[0] else None
         print(key, median(old) if old[0] else "-", median(new), ratio, file=sys.stderr)
-    print(json.dumps(dict(flags=flags[0], seed=args.seed, units="ns per API call or program",
+    print(json.dumps(dict(flags=flags[0], seed=args.seed, units="ns per call or program, per row for poseidon_rows, per step for run_",
                           libraries=[sha256((r/"build/libcvm.a").read_bytes()).hexdigest()
                                      for r in roots], samples=rows), sort_keys=True))
 

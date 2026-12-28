@@ -3,6 +3,7 @@
 #include "internal.h"
 #include "pedersen.h"
 #include "poseidon.h"
+#include "poseidon_batch.h"
 
 /* Small result cache with eight adjacent probes. The index is only a prediction.
  * On a hit compare *both full canonical inputs* before returning. */
@@ -236,10 +237,9 @@ int cvm_hash_pair(const Cvm *v, Felt *out, const Felt in[2])
 /* This cache sits below the short per-VM result table. It handles both
  * wraparound there during stop validation and repeated public inputs in
  * later frames. The caller still compares every supplied output. */
-int cvm_cached_poseidon(CvmCache *cache, Felt out[3], const Felt in[3])
+static int locate_poseidon(const CvmCache *cache, const Felt in[3], size_t *slot)
 {
-    Permutation *p;
-    Felt fresh[3];
+    const Permutation *p;
     CvmWord k;
     size_t base, mask, i;
     k = in[0].limb[0] ^ in[1].limb[0]*257UL ^ in[2].limb[0];
@@ -254,17 +254,47 @@ int cvm_cached_poseidon(CvmCache *cache, Felt out[3], const Felt in[3])
         p = cache->permutations+i;
         if (cache->perm_tags[i] == cache->generation &&
             !memcmp(in,p->input,sizeof p->input)) {
-            memcpy(out,p->output,sizeof p->output);
+            *slot = i;
             return 1;
         }
     }
-    /* Advance the replacement cursor only for a valid permutation. */
-    if (!cvm_poseidon(fresh,in)) return 0;
-    i = base + (cache->perm_next[base/PERM_WAYS]++ & mask);
-    p = cache->permutations+i;
+    *slot = base + (cache->perm_next[base/PERM_WAYS] & mask);
+    return 0;
+}
+
+/* Advance the replacement cursor only for a valid permutation. */
+static void insert_poseidon(CvmCache *cache, size_t slot, const Felt in[3],
+                            const Felt out[3])
+{
+    Permutation *p = cache->permutations + slot;
+    ++cache->perm_next[slot/PERM_WAYS];
     memcpy(p->input,in,sizeof p->input);
-    memcpy(p->output,fresh,sizeof p->output);
+    memcpy(p->output,out,sizeof p->output);
+    cache->perm_tags[slot] = cache->generation;
+}
+
+#ifdef CVM_POSEIDON_BATCH
+/* Preflight never changes the cache. On publication, re-probe in row
+ * order so duplicates and collisions see exactly the preceding inserts. */
+int cvm_poseidon_probe(CvmCache *cache, const Felt in[3], const Felt *computed)
+{
+    size_t slot;
+    if (locate_poseidon(cache,in,&slot)) return 1;
+    if (computed) insert_poseidon(cache,slot,in,computed);
+    return 0;
+}
+#endif
+
+int cvm_cached_poseidon(CvmCache *cache, Felt out[3], const Felt in[3])
+{
+    Felt fresh[3];
+    size_t slot;
+    if (locate_poseidon(cache,in,&slot)) {
+        memcpy(out,cache->permutations[slot].output,sizeof fresh);
+        return 1;
+    }
+    if (!cvm_poseidon(fresh,in)) return 0;
+    insert_poseidon(cache,slot,in,fresh);
     memcpy(out,fresh,sizeof fresh);
-    cache->perm_tags[i] = cache->generation;
     return 1;
 }

@@ -248,7 +248,7 @@ CvmError cvm_deduce(const Cvm *v, CvmAddr a, CvmValue *r)
 static __attribute__((noinline)) int settle_eight(const Cvm *v, Segment *s,
                                                   size_t base, int fill)
 {
-    Felt row[24];
+    Felt row[24], input[3];
     const CvmValue *src;
     CvmValue *dst;
     InstanceResult *entry;
@@ -264,6 +264,7 @@ static __attribute__((noinline)) int settle_eight(const Cvm *v, Segment *s,
         if (v->results->kind[slot] == CVM_POSEIDON &&
             !memcmp(row+3*i,v->results->slots[slot].input,3*sizeof(Felt)))
             return 0;
+        if (v->cache && cvm_poseidon_probe(v->cache,row+3*i,NULL)) return 0;
     }
     cvm_poseidon_batch(row);
     for (i = 0; i < 8; ++i) {
@@ -277,9 +278,11 @@ static __attribute__((noinline)) int settle_eight(const Cvm *v, Segment *s,
     for (i = 0; i < 8; ++i) {
         src = s->data + base + 6*i;
         slot = (base/6+i) % CVM_RESULTS;
+        for (j = 0; j < 3; ++j) input[j] = src[j].as.f;
+        if (v->cache) cvm_poseidon_probe(v->cache,input,row+3*i);
         if (v->results->kind[slot] == CVM_NONE) {
             entry = v->results->slots + slot;
-            for (j = 0; j < 3; ++j) entry->input[j] = src[j].as.f;
+            memcpy(entry->input,input,sizeof input);
             memcpy(entry->output,row+3*i,3*sizeof(Felt));
             v->results->kind[slot] = CVM_POSEIDON;
         }
@@ -335,14 +338,14 @@ static CvmError settle(const Cvm *v, long seg, CvmAddr *stop, int fill)
         }
     }
     if (s->builtin == CVM_ARENA) base = 3 + (s->used-3+2)/3*3;
+    while (base < s->used) {
 #ifdef CVM_POSEIDON_BATCH
-    if (s->builtin == CVM_POSEIDON && !v->cache)
-        while (s->used-base >= 45 && s->cap-base >= 48 && settle_eight(v,s,base,fill)) {
+        if (s->builtin == CVM_POSEIDON && s->used-base >= 45 &&
+            s->cap-base >= 48 && settle_eight(v,s,base,fill)) {
             base += 48;
-            if (base >= s->used) break;
+            continue;
         }
 #endif
-    for (; base < s->used; base += l.width) {
         TRY(instance(v,s,base,out,1));
         if (fill) {
             if (s->cap-base < l.width) return FULL(v,seg);
@@ -355,6 +358,7 @@ static CvmError settle(const Cvm *v, long seg, CvmAddr *stop, int fill)
             if (!s->data[base+i].kind) s->data[base+i] = x;
             if (!cvm_equal(s->data+base+i, &x)) return CVM_BUILTIN;
         }
+        base += l.width;
     }
     if (base > s->cap) return FULL(v,seg);
     stop->seg = seg;

@@ -10,6 +10,11 @@
  * Internal precondition: the VM has checked all 24 words. */
 __attribute__((visibility("hidden")))
 void cvm_poseidon_batch(Felt s[24]);
+
+/* A NULL computed result probes without inserting. */
+struct CvmCache;
+__attribute__((visibility("hidden")))
+int cvm_poseidon_probe(struct CvmCache *cache, const Felt in[3], const Felt *computed);
 #endif
 
 #endif

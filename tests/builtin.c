@@ -109,6 +109,52 @@ static void poseidon_rows(CvmProgram *p)
     cvm_free(v);
 }
 
+/* All inputs select the same set. Adjacent equal rows test repeated
+ * inputs within a batch. Across resets a changed middle limb must
+ * invalidate a candidate even when the set index has not changed. */
+static void poseidon_sessions(CvmProgram *p)
+{
+    static const size_t caps[] = {1,0,17*6};
+    Cvm *v;
+    CvmCache *cache;
+    CvmAddr stop;
+    CvmValue x;
+    Felt state[3];
+    size_t n, pass, i, j;
+
+    v = cvm_new(p,caps,3,0);
+    assert(v && !cvm_bind(v,2,CVM_POSEIDON));
+    for (n = 1; n <= 128; n *= 8) {
+        cache = cvm_cache_new(n);
+        assert(cache);
+        cvm_use_cache(v,cache);
+        for (pass = 0; pass < 4; ++pass) {
+            cvm_reset(v);
+            if (pass == 3) cvm_cache_clear(cache);
+            for (i = 0; i < 17; ++i)
+                for (j = 0; j < 3; ++j) {
+                    x = felt(j);
+                    x.as.f.limb[1] = i/2;
+                    x.as.f.limb[2] = pass/2;
+                    assert(!cvm_write(v,at(2,6*i+j),x));
+                }
+            assert(!cvm_complete(v,2,&stop) && stop.off == 17*6);
+            for (i = 0; i < 17; ++i) {
+                for (j = 0; j < 3; ++j) state[j] = cvm_read(v,at(2,6*i+j)).as.f;
+                assert(cvm_poseidon(state,state));
+                for (j = 0; j < 3; ++j) {
+                    x = cvm_read(v,at(2,6*i+j+3));
+                    assert(x.kind == CVM_FELT && !memcmp(&x.as.f,state+j,sizeof(Felt)));
+                }
+            }
+            assert(!cvm_validate(v,2,&stop));
+        }
+        cvm_use_cache(v,NULL);
+        cvm_cache_free(cache);
+    }
+    cvm_free(v);
+}
+
 /* Two consecutive indirect writes. A rejected second value leaves
  * exactly one committed step and no speculative range cell. */
 static void indirect_range(void)
@@ -201,6 +247,7 @@ int main(void)
     indirect_range();
     dense(p);
     poseidon_rows(p);
+    poseidon_sessions(p);
     v = cvm_new(p,caps,11,0);
     assert(v && cvm_bind(v,1,CVM_BITWISE) == CVM_ADDRESS);
     assert(!cvm_bind(v,2,CVM_BITWISE));
