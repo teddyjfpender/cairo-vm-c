@@ -305,6 +305,39 @@ static size_t calculation_run(Cvm *v, size_t n, size_t halt, unsigned char *mark
             at.off += (size_t)d->op1;
             t = v->segments+at.seg;
             if (t->builtin != CVM_RANGE128 || at.off != t->used || at.off >= t->cap) break;
+            /* Three consecutive range witnesses often share a pointer.
+             * The plan proved equal op0 addresses, including AP updates,
+             * and consecutive offsets (CGuards.range_pointer). Check
+             * the hint-free span, fuel and stop before reading the tail
+             * (CGuards.range_three). On any miss, commit just the first
+             * store and recheck the suffix on the next iteration. */
+            if (p->plan[pc].argument >= 3 && n-step >= 3 &&
+                halt-pc >= 3 && t->cap-at.off >= 3) {
+                const CvmInsn *e = &p->plan[pc+1].insn;
+                const CvmInsn *f = &p->plan[pc+2].insn;
+                size_t ap1 = base[0]+(d->ap == 2), ap2 = ap1+(e->ap == 2);
+                size_t u = (e->dst_fp ? base[1] : ap1)+(size_t)e->dst;
+                size_t w = (f->dst_fp ? base[1] : ap2)+(size_t)f->dst;
+                if (u < s->cap && w < s->cap &&
+                    mem[u].kind == CVM_FELT && mem[w].kind == CVM_FELT &&
+                    !(mem[u].as.f.limb[2] | mem[u].as.f.limb[3] |
+                      mem[w].as.f.limb[2] | mem[w].as.f.limb[3])) {
+                    t->data[at.off] = *dst;
+                    t->data[at.off+1] = mem[u];
+                    t->data[at.off+2] = mem[w];
+                    t->used += 3;
+                    if (marks) {
+                        marks[i] = 1;
+                        marks[k] = 1;
+                        marks[u] = 1;
+                        marks[w] = 1;
+                    }
+                    pc += 3;
+                    base[0] = ap2+(f->ap == 2);
+                    step += 2;
+                    continue;
+                }
+            }
             t->data[t->used++] = *dst;
         } else {
             if (a->kind != CVM_FELT) break;

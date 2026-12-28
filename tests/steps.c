@@ -1326,6 +1326,76 @@ static void prepared_arithmetic(void)
     cvm_program_free(p);
 }
 
+/* The three range witnesses use AP-relative op0 slots. Each AP++
+ * changes the encoded displacement while keeping the pointer fixed.
+ * Addresses cross offset zero, and the middle source uses FP. */
+static void range_witnesses(void)
+{
+    static const Felt code[] = {
+        {{0x402480017fff7fffUL,0,0,0}}, {{0,0,0,0}},
+        {{0x48007fff7ffa7ffeUL,0,0,0}}, /* [ap-2] = [[ap-6]-1], ap++ */
+        {{0x480180007ff97ffdUL,0,0,0}}, /* [fp-3] = [[ap-7]],   ap++ */
+        {{0x480080017ff87ffaUL,0,0,0}}, /* [ap-6] = [[ap-8]+1], ap++ */
+        {{0x402780017fff7fffUL,0,0,0}}, {{0,0,0,0}}
+    };
+    static Side side[2];
+    static Input t;
+    size_t caps[SEGMENTS] = {7,STACK,8,16*MOST,0,1};
+    CvmProgram *p;
+    CvmHints *h;
+    CvmHint hint;
+    size_t i, n;
+
+    p = cvm_program(code,7);
+    assert(p && p->plan[2].argument == 3);
+    h = cvm_hints(p,NULL,0);
+    assert(h && h->ops[0] == OP_CALC+2);
+    t.start.fp = t.start.ap = t.used = 6;
+    t.stack[0] = pointer(DIGEST,1);
+    for (i = 2; i < 6; ++i) {
+        t.stack[i].kind = CVM_FELT;
+        t.stack[i].as.f.limb[0] = i;
+    }
+    for (n = 1; n <= 3; ++n) {
+        caps[DIGEST] = n;
+        for (i = 0; i < 2; ++i) {
+            side[i].vm = cvm_new(p,caps,SEGMENTS,0);
+            assert(side[i].vm && !cvm_bind(side[i].vm,DIGEST,CVM_RANGE128));
+        }
+        every_way(side,&t,h,7);
+        if (n == 3) break;
+        assert(side->status == CVM_LIMIT && side->done == 1+n);
+        for (i = 0; i < 2; ++i) cvm_free(side[i].vm);
+    }
+    assert(!side->status && side->done == 5 && side->vm->r.ap == 9);
+    for (i = 0; i < 3; ++i)
+        assert(side->vm->segments[DIGEST].data[i].as.f.limb[0] == 4-i);
+    for (i = 0; i < 3; ++i) {
+        t.stack[4-i].as.f.limb[2] = 1;
+        every_way(side,&t,h,7);
+        assert(side->status && side->done == 1+i);
+        t.stack[4-i].as.f.limb[2] = 0;
+    }
+    t.stack[2].kind = CVM_EMPTY;
+    every_way(side,&t,h,7);
+    assert(side->status == CVM_MISSING && side->done == 3);
+    t.stack[2].kind = CVM_FELT;
+    cvm_hints_free(h);
+    memset(&hint,0,sizeof hint);
+    hint.kind = CVM_SYSCALL;
+    hint.pc = 4;
+    hint.args[0].kind = CVM_DEREF;
+    hint.args[0].a.fp = 1;
+    hint.args[0].a.offset = -6;
+    h = cvm_hints(p,&hint,1);
+    assert(h && h->ops[0] == OP_CALC && h->ops[4] == OP_HINT);
+    every_way(side,&t,h,7);
+    assert(!side->status && side->done == 5 && side->calls == 1 && side->seen[0].done == 3);
+    for (i = 0; i < 2; ++i) cvm_free(side[i].vm);
+    cvm_hints_free(h);
+    cvm_program_free(p);
+}
+
 /* Test both orders of a comparison on a sum, including reduction
  * at the prime, a missing input and a pointer taking the slow path. */
 static void prepared_comparison(void)
@@ -1389,6 +1459,7 @@ int main(void)
     unsigned k;
     calculation_tags();
     prepared_arithmetic();
+    range_witnesses();
     prepared_comparison();
     prepared_depth();
     prepared_period();

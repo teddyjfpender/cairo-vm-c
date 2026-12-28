@@ -397,6 +397,12 @@ FAULTS["src/copy_limit.h"] = {
 FAULTS["src/class_loop.h"] = {
     "prepared arithmetic and appends leave no trace rows after the first":
         ("                else if (rows && i > 1) group_rows(p,rows+n,rows[n],i);\n", ""),
+    "the third range witness crosses the stop":
+        ("halt-pc >= 3 && t->cap-at.off >= 3", "t->cap-at.off >= 3"),
+    "the last range witness loses its stack mark":
+        ("                        marks[w] = 1;", ""),
+    "the third range witness skips the 128-bit bound":
+        ("mem[w].as.f.limb[2] | mem[w].as.f.limb[3]", "0"),
     "a prepared calculation runs over the stop":
         ("step < n && pc != halt", "step < n"),
     "a prepared calculation ignores a failed equality":

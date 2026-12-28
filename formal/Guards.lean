@@ -207,6 +207,31 @@ theorem indirect_marks (stack pointer target off total count : Nat) (seen : Bool
       next.2 = (if seen then count else count+1) ∧ next.2 ≤ total ∧ visit next = next := by
   cases seen <;> simp [visit] <;> omega
 
+/-- The planner only links adjacent indirect instructions when the
+next displacement compensates for any AP increment. FP selection
+contributes zero increments. Thus all three reads use one stack slot. -/
+theorem range_pointer (base : Nat) (x y z : Int) (first second : Bool)
+    (xy : x = y + (first.toNat : Int)) (yz : y = z + (second.toNat : Int)) :
+    (base : Int) + x = (base : Int) + first.toNat + y ∧
+    (base : Int) + x = (base : Int) + first.toNat + second.toNat + z := by
+  omega
+
+/-- Given the planner's consecutive signed displacements and a
+successful first store address, all three stores are within the same
+range segment, before the fuel cut and away from the stop PC. -/
+theorem range_three (pc halt step n used cap off : Nat) (delta : Int)
+    (target : halt < 2^64) (code : pc+3 < 2^64) (small : cap < 2^63)
+    (first : (off : Int) + delta = used)
+    (steps : 3 ≤ n - step) (room : 3 ≤ cap - used)
+    (clear : 3 ≤ (halt + 2^64 - pc) % 2^64) :
+    step+3 ≤ n ∧ used+3 ≤ cap ∧
+    ∀ j : Nat, j < 3 → pc+j ≠ halt ∧ used+j < cap ∧
+      ((off : Int) + (delta + j)) % (2^64) = (used : Int)+j := by
+  have avoid := distance pc halt 3 target code
+  refine ⟨by omega, by omega, ?_⟩
+  intro j inside
+  omega
+
 end CGuards
 
 #print axioms CGuards.frame
@@ -222,3 +247,5 @@ end CGuards
 #print axioms CGuards.calc_marks
 #print axioms CGuards.class_pointer
 #print axioms CGuards.indirect_marks
+#print axioms CGuards.range_pointer
+#print axioms CGuards.range_three
