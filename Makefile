@@ -140,10 +140,11 @@ build/cvm_%.c: bench/words.py build/emit
 	python3 $< $* > build/$*.words
 	build/emit cvm_$* < build/$*.words > $@.tmp && mv $@.tmp $@
 
+build/speed build/real: bench/plain.h
 build/speed: bench/speed.c build/cvm_sum.c build/cvm_fib.c build/cvm_mul.c build/libcvm.a
-	$(CC) $(CPPFLAGS) -Isrc -DCVM_BENCH_AOT $(CFLAGS) $(WARN) $^ -o $@
+	$(CC) $(CPPFLAGS) -Isrc -DCVM_BENCH_AOT $(CFLAGS) $(WARN) $(filter-out %.h,$^) -o $@
 build/real: bench/real.c build/cvm_recur.c build/libcvm.a
-	$(CC) $(CPPFLAGS) -Isrc -DCVM_BENCH_AOT $(CFLAGS) $(WARN) $^ -o $@
+	$(CC) $(CPPFLAGS) -Isrc -DCVM_BENCH_AOT $(CFLAGS) $(WARN) $(filter-out %.h,$^) -o $@
 .PHONY: drivers
 drivers: build/speed build/real
 
