@@ -87,7 +87,7 @@ io-bench: $(OUT)/snos-c
 
 .PHONY: native smoke fixtures
 native: all execute
-smoke: native
+smoke: native check-transport
 	$(CC) $(BF_FLAGS) test_block.c "$(OUT)/libsnos.a" $(BF_LIBS) -lcurl -lisal -lminizip -o "$(OUT)/test-block"
 	"$(OUT)/test-block"
 	$(CC) -std=c11 $(CFLAGS) -Wall -Wextra -Werror -I../include test_patricia.c patricia.c ../build/libcvm.a $$(pkg-config --cflags --libs json-c) -o "$(OUT)/test_patricia"
@@ -125,3 +125,11 @@ check-sdk: sdk
 	cd "$(SDK)" && export PKG_CONFIG_PATH="$$PWD/lib/pkgconfig:$$PKG_CONFIG_PATH" && \
 	    $(CC) -std=c11 $(CFLAGS) -Wall -Wextra -Werror client.c $$(pkg-config --cflags --libs snos-c) -o client && ./client
 	rm -f "$(SDK)/client.c" "$(SDK)/client"
+
+
+.PHONY: check-transport
+check-transport: vm
+	$(CC) -std=c11 $(CFLAGS) -Wall -Wextra -Werror -I../include test_frozen.c ../build/libcvm.a -o "$(OUT)/test-frozen"
+	"$(OUT)/test-frozen"
+	$(CC) -std=c11 $(CFLAGS) -Wall -Wextra -Werror -I../include $$(pkg-config --cflags libisal minizip) test_pack.c pack.c -pthread $$(pkg-config --libs libisal minizip) -o "$(OUT)/test-pack"
+	"$(OUT)/test-pack"

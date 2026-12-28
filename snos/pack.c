@@ -181,7 +181,11 @@ static int feed(SnosPack *p, const Byte *data, size_t n) {
 
 SnosPack *snos_pack_start(int fd, int store, unsigned workers) {
     struct stat st;
-    if (fd < 0 || fstat(fd,&st) || !S_ISREG(st.st_mode) || st.st_size ||
+    /* Linux pwrite on an append descriptor ignores the requested offset.
+     * Header backpatches must not turn into additional payload bytes. */
+    int flags = fcntl(fd,F_GETFL);
+    if (flags < 0 || (flags & O_APPEND) || (flags & O_ACCMODE) == O_RDONLY ||
+        fstat(fd,&st) || !S_ISREG(st.st_mode) || st.st_size ||
         workers > MAX_WORKERS) return NULL;
     SnosPack *p = calloc(1,sizeof *p);
     if (!p) return NULL;
