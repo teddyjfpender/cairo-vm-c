@@ -439,7 +439,7 @@ FAULTS["src/copy_limit.h"] = {
 }
 FAULTS["src/class_loop.h"] = {
     "prepared arithmetic and appends leave no trace rows after the first":
-        ("                else if (rows && i > 1) run_rows(plan,rows+n,i,pc,ap,fp);\n", ""),
+        ("                else if (rows && i > 1) run_rows(plan,rows+n,i-1,pc,ap,fp);\n", ""),
     "a row after an immediate in a prepared run has the PC of a shorter step":
         ("        pc += 1+(d->source & 1);", "        ++pc;"),
     "the rows of a prepared run all have the AP of the first one":

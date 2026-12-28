@@ -40,22 +40,25 @@ static void group_rows(const CvmProgram *p, CvmRegs *rows, CvmRegs r, size_t n)
 }
 
 #ifdef CVM_KEEP_ROWS
-/* The same for a prepared run of n > 1 steps, whose first row is there. All of them are
- * assertions: AP stays or goes up by one, and only an immediate has an odd source. */
+/* The same for the n > 0 steps of a prepared run that follow its first one, whose row is
+ * there. All of them are assertions: AP stays or goes up by one, and only an immediate has
+ * an odd source. The runs are short: the loop costs less as it is than two rows a turn. */
 CVM_HOT
 static void run_rows(const Plan *plan, CvmRegs *at, size_t n, size_t pc, size_t ap, size_t fp)
 {
-    CvmRegs *end = at+n;
-    ++at;
+#ifdef __clang__
+#pragma clang loop unroll(disable)
+#endif
     do {
         const CvmInsn *d = &plan[pc].insn;
+        ++at;
         pc += 1+(d->source & 1);
         ap += d->ap > 1;        /* 0 or 2, see cvm_supported */
         at->pc.seg = 0;
         at->pc.off = pc;
         at->ap = ap;
         at->fp = fp;
-    } while (++at != end);
+    } while (--n);
 }
 #endif
 
@@ -966,7 +969,7 @@ equation:
                 if (!i) goto equation;
                 if (marks) omit += i;
 #ifdef CVM_KEEP_ROWS
-                else if (rows && i > 1) run_rows(plan,rows+n,i,pc,ap,fp);
+                else if (rows && i > 1) run_rows(plan,rows+n,i-1,pc,ap,fp);
 #endif
                 n += i-1;
                 continue;
