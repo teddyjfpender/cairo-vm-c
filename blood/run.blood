@@ -39,44 +39,58 @@ priv fn prepare(code: [Felt]) -> Vec<Plan> {
             if !imm && (d.src != 4 || d.op1 != 32766) { continue }
             let j = i + (if imm { 2 } else { 1 })
             let n: u64 = 1
-            if j < code.len() && plans[j].path == .Batch && eqf(code[i], code[j]) &&
+            if j < code.len() && plans[j].argument != 0 && eqf(code[i], code[j]) &&
                 (!imm || eqf(code[i + 1], code[j + 1])) {
                 n += plans[j].argument
             }
-            plans[i].path = .Batch
+            if n > 1 { plans[i].path = .Batch }
             plans[i].argument = n
         }
     }
     plans
 }
 
-// All guards precede the first write. A zero return retries the original
-// instruction with full deduction, including the original error ordering.
-@inline
-priv fn push_one(mut vm: Machine, d: Insn) -> u64 {
+// Consume a straight run of different append instructions. A completed
+// prefix can be committed independently. The first failed guard is retried
+// by the checked interpreter with its original PC, AP and error ordering.
+// Bases below 2^63 plus a biased 16-bit offset cannot wrap positively.
+// A negative index wraps above 2^63 and fails the index < ap test.
+@overflow(wrap)
+priv fn push_group(mut vm: Machine, remaining: u64, stop_pc: u64, traced: bool) -> u64 {
     let r = vm.regs
-    if r.ap != vm.cells.len() || r.ap == vm.capacity { return 0 }
-    let .Ok(i) = try offset(if d.op0_fp { r.fp } else { r.ap }, d.op0) else { return 0 }
-    if i >= r.ap || empty(vm.cells[i]) { return 0 }
-    let x = vm.cells[i]
-    let y = if d.src == 1 { vm.code[r.pc.off + 1] } else {
-        let .Ok(j) = try offset(if d.src == 2 { r.fp } else { r.ap }, d.op1) else { return 0 }
-        if j >= r.ap || empty(vm.cells[j]) { return 0 }
-        vm.cells[j]
+    if r.ap != vm.cells.len() || r.fp >> 63 != 0 { return 0 }
+    let ap = r.ap
+    let pc = r.pc.off
+    let end = ap + std.num.min(remaining, vm.capacity - ap)
+    while ap < end && pc < vm.plans.len() && pc != stop_pc {
+        if vm.plans[pc].path != .Push { break }
+        let .Ok(d) = vm.plans[pc].decoded else { break }
+        let i = (if d.op0_fp { r.fp } else { ap }) + d.op0 - 32768
+        if i >= ap { break }
+        let x = vm.cells[i]
+        if empty(x) { break }
+        let y = if d.src == 1 { vm.code[pc + 1] } else {
+            let j = (if d.src == 2 { r.fp } else { ap }) + d.op1 - 32768
+            if j >= ap { break }
+            vm.cells[j]
+        }
+        if empty(y) || (d.res != 0 && (is_ptr(x) || is_ptr(y))) { break }
+        let z = if d.res == 0 { y } else if d.res == 1 { addf(x, y) } else { mulf(x, y) }
+        vm.cells.push(z)
+        if traced { vm.rows.push(TraceRow { position: pc, ap, fp: r.fp }) }
+        ap += 1
+        pc += if d.src == 1 { 2 } else { 1 }
     }
-    if d.res != 0 && (is_ptr(x) || is_ptr(y)) { return 0 }
-    let z = if d.res == 0 { y } else if d.res == 1 { addf(x, y) } else { mulf(x, y) }
-    vm.cells.push(z)
-    vm.regs.ap += 1
-    vm.regs.pc.off += if d.src == 1 { 2 } else { 1 }
-    1
+    vm.regs.ap = ap
+    vm.regs.pc.off = pc
+    ap - r.ap
 }
 
 @inline
 priv fn quick(mut vm: Machine, plan: Plan, d: Insn, remaining: u64, stop_pc: u64) -> u64 {
     let r = vm.regs
     match plan.path {
-        .General => 0,
+        .General | .Push => 0,
         .Batch => {
             let width: u64 = if d.src == 1 { 2 } else { 1 }
             let n = std.num.min(plan.argument, remaining)
@@ -87,7 +101,6 @@ priv fn quick(mut vm: Machine, plan: Plan, d: Insn, remaining: u64, stop_pc: u64
             }
             batch(mut vm, d, n)
         },
-        .Push => push_one(mut vm, d),
         .Call => {
             if r.ap != vm.cells.len() || vm.capacity - r.ap < 2 { return 0 }
             vm.cells.push(pointer(stack(r.fp)))
@@ -198,9 +211,11 @@ priv fn drive(mut vm: Machine, budget: u64, fast: bool, stop: Option<Addr>) -> O
                 .Err(e) => return Outcome { done, fault: .Some(e) },
                 .Ok(v) => v,
             }
-            let n = quick(mut vm, plan, d, limit - done, stop_pc)
+            let group = plan.path == .Push
+            let n = if group { push_group(mut vm, limit - done, stop_pc, traced) }
+                    else { quick(mut vm, plan, d, limit - done, stop_pc) }
             if n != 0 {
-                if traced {
+                if traced && !group {
                     if n == 1 { record(mut vm, before) }
                     else { record_span(mut vm, before, n, if d.src == 1 { 2 } else { 1 }) }
                 }
