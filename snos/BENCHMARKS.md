@@ -8,7 +8,160 @@ Blockifier, proof path construction, OS hint execution, encoding and I/O.
 Report cold and warm caches separately and verify the resulting proofs
 outside the timer. None of the ratios below include proving.
 
-## Authenticated block preparation
+## Current results for PR 42
+
+These tests time two distinct workloads. The first executes real archived
+transactions in C through authenticated witness capture. The second starts
+with an existing PIE and measures secure VM replay through durable output.
+The native hint provider still needs the production OS artifact, its
+resolved site map and additional handlers to join the two.
+
+### Cold and warm preparation
+
+[Paired trials](results/window-round3.txt) used the same 100-block private
+projection and the same compiler flags on a shared Xeon Platinum 8573C,
+GCC 14.2, `-O3 -DCVM_USE_INT128`. Old is `d92b3a6` and rebased is
+`3836a4e`, both with full witness capture, one class reader and fresh
+processes. Four pairs alternated version order for each worker count.
+All 16 processes matched the existing witness and RPC trace fingerprints.
+
+| Workers and revision | Median block | p95 block | Prepare 100 | Process wall | Process CPU | Peak KiB |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 prior | 7.63 ms | 37.25 ms | 1,204 ms | 2,754 ms | 2,702 ms | 207,924 |
+| 1 new | 6.00 ms | 32.77 ms | 1,004 ms | 2,393 ms | 2,368 ms | 206,938 |
+| 4 prior | 5.57 ms | 24.54 ms | 819 ms | 2,095 ms | 2,297 ms | 231,670 |
+| 4 new | 3.93 ms | 20.03 ms | 645 ms | 1,867 ms | 2,344 ms | 231,654 |
+
+The previous C implementation re-sorted contract paths during state
+updates. A shared verified index now survives each transition and
+independent contract branches run concurrently. The new four-worker
+median fell 29.4%, p95 fell 18.4%, and prepare time fell 21.2%.
+Whole-process CPU increased 2.1%. The process includes setup and
+additional negative and registry reuse tests on the new binary. Each
+column takes the median of four trials. P95 uses the 95th sorted
+per-block sample. The earlier series below ran under different load.
+
+In the single-worker runs, opening the 75 classes cold, including
+the proof, took 678.22 ms. Sharing the compiled images and binding
+a new class proof took 3.98 ms (170× faster). For a separate job
+with the same authenticated class root, sharing the existing index
+averaged 1.42 µs per new handle (median of four 100-iteration loops).
+These are class costs only. All measurements start with local data.
+The fast rebase requires an authenticated parent, immutable trusted hints,
+the same metering and pricing, and an identical class root.
+
+[Cold loader trials](results/classes-round3.txt) at `3573e59` kept four
+execution workers and varied only the class reader count. Four processes
+per setting ran in alternating order. Class time includes engine creation,
+JSON input, V2 hashing, pricing and compilation. Initial parent authentication
+is included in setup. Parallel readers cost extra memory.
+
+| Class readers | Class time | Setup | Native wall | Native CPU | Peak KiB |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 | 803 ms | 1,125 ms | 2,006 ms | 2,575 ms | 231,912 |
+| 2 | 337 ms | 709 ms | 1,421 ms | 2,378 ms | 247,192 |
+| 4 | 256 ms | 587 ms | 1,371 ms | 2,596 ms | 283,870 |
+
+### Nonempty block CLI
+
+[Four paired trials](results/snapshot-round3.txt) at `3c23b5a` ran
+`snos-prepare` with four workers, `--witness` and `SNOS_STATS=1` on
+block 20061000. All eight JSON results were equal, including 98 hydrated
+reads, 26 writes, receipt fees, nested calls and access logs. Each result
+occupied 60,590 bytes. Both snapshots were prepared in advance. Selecting
+the smaller one requires knowing the access set, including siblings
+needed for deletions. The [fixture test](test_snapshot.py) derives the
+child contracts root with a separate C run for the local RPC projection.
+The accepted child state commitment comes from the pinned archive.
+This is neither a live node test nor an independent child-root oracle.
+
+| Metric | Window-sized snapshot | Selected snapshot | Ratio |
+| --- | ---: | ---: | ---: |
+| Snapshot bytes | 47,915,524 | 3,882,553 | 12.34× |
+| Read snapshot | 31.50 ms | 2.15 ms | 14.69× |
+| Engine, digest, classes and proofs | 746.96 ms | 79.49 ms | 9.40× |
+| Process wall | 810.15 ms | 98.96 ms | 8.19× |
+| CPU through flush | 1,998.66 ms | 185.35 ms | 10.78× |
+| Peak KiB through flush | 268,358 | 65,330 | 4.11× |
+
+The CLI clock includes startup, reads, parsing, authentication, execution,
+emission to a pipe and exit. The CPU clock and VmHWM end after stdout
+flush and before teardown. Plan discovery, projection, initial archive
+construction and JSON comparison are outside the CLI clock. No proof
+or synchronized file write is included. All key and hash pins come from
+the fixture manifest or the application. Private data is omitted from
+the results. `make check-paths` separately rehashed 416,338 node visits
+across 2,488 contract, 17,560 slot and 871 class paths at each worker
+setting. It checked old and new paths, including proved absence.
+
+```sh
+# From snos/ with ORACLE as described in README.md
+ROUNDS=4 make check-witness
+SNOS_CLASS_THREADS=2 ROUNDS=4 make check-witness
+SNOS_CLASS_THREADS=4 ROUNDS=4 make check-witness
+make check-paths
+SNOS_SNAPSHOT_ROUNDS=4 make check-snapshot
+```
+
+### Streaming 100 nonempty blocks through the CLI
+
+[Four alternating pairs](results/stream-round3.txt) at `b15bec9` used
+the same archive, host and compiler as above. [The driver](test_stream.py)
+supplied a 47,915,524-byte authenticated parent and 2,109,040 bytes of
+pinned requests over stdin. Each fresh process imported that parent once
+and wrote 10,399,243 bytes of full JSON witness data to a pipe. All eight
+outputs were byte-identical. The first capture also matched single-block
+mode. The archived state updates, fees, revert status, 1,525 ordered events
+and 3,340 RPC-visible calls matched the serialized output. No messages to
+L1 occur in this window. The projection uses the same child contracts-root
+derivation described above.
+
+| Workers | Wall, all 100 | CPU, all 100 | First block | Warm median | Warm p95 | Peak KiB |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 | 2,775 ms | 2,724 ms | 1,491 ms | 6.97 ms | 40.56 ms | 228,528 |
+| 4 | 1,385 ms | 2,656 ms | 652 ms | 4.24 ms | 20.62 ms | 271,910 |
+
+With four workers the process delivered 72.2 blocks/s including startup,
+2.00× the single-worker rate for this particular mix of 374 transactions.
+The four-worker median process spent 24 ms reading the parent, 618 ms
+importing it and starting the engine, 29 ms reading and parsing batches,
+597 ms preparing and 55 ms emitting and flushing captures. Each column
+is a separate median. Warm rows exclude the first block and include
+stdin and stdout waits. P95 is the 95th of 99 samples. Peak uses VmHWM
+through the final flush. Total wall and CPU include process exit.
+
+Run `SNOS_STREAM_ROUNDS=4 make check-stream` with `ORACLE` set. Seven
+negative cases also require the exact successful prefix and a failing exit
+status. Fixture generation, archive acquisition, reference execution,
+output comparisons, durable storage and OS execution are outside the timer.
+These measurements do not predict throughput for larger or live blocks.
+
+### Secure recorded replay
+
+[GitHub runner](https://github.com/teddyjfpender/cairo-vm-c/actions/runs/52279788945/job/161676953094)
+at `05b883f`, [64 samples and 16 medians](results/round3.json). Each mode
+ran in four fresh processes, rotated within each round. All columns below
+start with identical full ZIP inputs and include file synchronization.
+Prior C uses its default writer. New C shows both default and parallel
+writers. Ratios compare Rust with the new parallel writer. The later
+plain-cell decode change is outside these timings.
+
+| Blocks | Rust VM 3.2 | Prior C | C default | C parallel | Rust / parallel | Peak KiB, Rust / parallel |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 3 | 1,868 ms | 154.2 ms | 148.3 ms | 128.5 ms | 14.54× | 232,200 / 55,900 |
+| 30 | 30,405 ms | 2,160 ms | 2,018 ms | 1,828 ms | 16.63× | 2,642,062 / 592,256 |
+
+On 30 blocks parallel C used 77.6% less peak RSS and 85.4% less CPU
+than Rust. It consumed 4,385 CPU ms compared with 3,910 prior C,
+4,285 default C and 30,085 Rust. The parallel ZIP was 92,570,907 bytes
+compared with 117,098,607 prior C and 79,122,115 Rust. Four compression
+workers use 2 MiB less scratch and buffer storage than before. The
+write path retains exact member contents. `validate_ms` measures time
+after CPU execution, including any remaining worker wait. Early checks
+can overlap the CPU. Do not sum the overlapping timers. The sparse
+builder and the replay oracle do different work.
+
+## Earlier authenticated block preparation
 
 The [100-block client](test_mainnet.c) checks heights 20061000–20061099.
 It reuses 75 V2 classes and 299 parent account openings, four of which prove
@@ -74,14 +227,14 @@ ROUNDS=4 make check-witness
 
 ## Proof verification
 
-[Bootloader and Stwo job](https://github.com/teddyjfpender/cairo-vm-c/actions/runs/52263591092/job/161623165420)
-at `4593049` for 15627905–15627907. The original Rust PIE, recorded
+[Bootloader and Stwo job](https://github.com/teddyjfpender/cairo-vm-c/actions/runs/52279788945/job/161676952748)
+at `05b883f` for 15627905–15627907. The original Rust PIE, recorded
 reconstruction, separate producer with recorded assignments and sealed
 handoff yielded the same compact input hash and byte-identical proofs.
 Zig and the independent Rust verifier accepted the proof. A truncated
-copy failed. SHA-256 was
+copy failed. The 2,069,779-byte proof had SHA-256
 `8bcc95ab7b341b38abb60d9dafdae0b6f6ba5ff4c50abd140e7c04a2c60488a2`.
-[Proof and reports](https://github.com/teddyjfpender/cairo-vm-c/actions/runs/52263591092/artifacts/18038367241)
+[Proof and reports](https://github.com/teddyjfpender/cairo-vm-c/actions/runs/52279788945/artifacts/18043454659)
 expire after 14 days. This does not establish proof parity for the fresh
 100-block execution path or a 30-block proof.
 
@@ -151,8 +304,9 @@ To compare against the prior implementation from the repository root, run
 ```sh
 make -C snos check-input
 git show bb745fd:snos/patricia.c > snos/build/old.c
+git show d92b3a6:snos/test_patricia.c > snos/build/old-test.c
 cc -pthread -std=c11 -O3 -DCVM_USE_INT128 -DSNOS_INDEPENDENT_OPENS -Iinclude -Isnos \
-   snos/test_patricia.c snos/build/old.c build/libcvm.a $(pkg-config --cflags --libs json-c) -o snos/build/old
+   snos/build/old-test.c snos/build/old.c build/libcvm.a $(pkg-config --cflags --libs json-c) -o snos/build/old
 taskset -c 0 snos/build/old --bench
 taskset -c 0 snos/build/test_patricia --bench
 ```
