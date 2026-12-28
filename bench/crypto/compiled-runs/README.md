@@ -1,7 +1,12 @@
 # Prepared class runs and native curve and hash kernels
 
-The target is over 10× the throughput of the optimized Rust executor on
-the same mainnet window. **That target remains unverified.** The
+[Round two](round-two.md) includes the direct Perseverance test, two
+100-block series and a connected 200-block replay. The target of over
+10× was **missed** in all three series.
+
+## First round
+
+The
 [host comparison](https://github.com/teddyjfpender/cairo-vm-c/blob/dbc06afcbce7ee151e10b4ec411ab00ddb7636ae/blockifier/oracle/crossed.md)
 previously measured 4.791× and 4.904× on 100 blocks against Perseverance.
 Those are earlier builds. The new public tests below use signed payloads
