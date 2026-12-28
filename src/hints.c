@@ -543,13 +543,14 @@ static CvmError divide_wide(CvmValue *out, const Felt *in, int n)
     return CVM_OK;
 }
 
-/* A mask says which three or four of the six outputs exist. */
+/* A mask says which three or four of the six outputs exist. No compiler writes
+ * the inputs that give none, and the reference has answers for them. */
 static CvmError invert(CvmValue *out, const Felt *in)
 {
     Felt result[6];
     int i, mask;
     mask = cvm_invmod256(result,in);
-    if (!mask) return CVM_MATH;
+    if (!mask) return CVM_HINT;
     for (i = 0; i < 6; ++i) {
         if (mask & (1 << i)) out[i].as.f = result[i];
         else out[i].kind = CVM_EMPTY;
@@ -602,8 +603,9 @@ static CvmError run(Cvm *v, const CvmHint *h, CvmHost *host)
         if (!cvm_le_addr(&out[0].as.f,x,x+1)) return CVM_HINT;
         break;
     case CVM_SPLIT: case CVM_DIVMOD:
-        if (!cvm_divrem(out[0].as.f.limb,out[1].as.f.limb,
-                        in[0].limb,4,in[1].limb)) return CVM_MATH;
+        /* The reference splits by zero, too, but no compiler writes that. */
+        if (!cvm_divrem(out[0].as.f.limb,out[1].as.f.limb,in[0].limb,4,in[1].limb))
+            return h->kind == CVM_SPLIT ? CVM_HINT : CVM_MATH;
         if (h->kind == CVM_SPLIT && cmp(&out[0].as.f,in+2) > 0) {
             out[0].as.f = in[2];
             felt_mul(&t,in+1,in+2);
