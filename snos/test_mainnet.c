@@ -358,10 +358,13 @@ int main(int argc, char **argv) {
     CvmEngine *engine = NULL;
     CHECK(!cvm_engine_create(CVM_ABI_VERSION,CVM_ENGINE_TABLES,&engine));
     SnosRegistry *registry = snos_registry_new(engine,BF_CHAINED_OS);
-    CHECK(registry);
+    CHECK(registry && !snos_registry_clone(registry));
+    Felt first_key = {{0}};
+    double begin_classes = ms();
     for (int i = 0; i < classes; ++i) {
         Json *j = row();
         Felt h = word(get(j,"hash"));
+        if (!i) first_key = h;
         int gas = json_object_get_int(get(j,"sierra"));
         const char *why = snos_registry_add(registry,&h,get(j,"casm"),gas);
         if (why) fprintf(stderr,"class %d: %s\n",i,why);
@@ -389,8 +392,8 @@ int main(int argc, char **argv) {
             CHECK(accounts[n] && !snos_account_exists(accounts[n]));
             CHECK(!snos_account_open(opening,&s.old_root,&s.parent_hash,&a,keys,m,table));
         } else {
-            accounts[n] = snos_account_open_reusing(n ? accounts[n-1] : NULL,opening,
-                                             &s.old_root,&s.parent_hash,&a,keys,m,table);
+            accounts[n] = snos_account_open_parallel(n ? accounts[n-1] : NULL,opening,
+                                    &s.old_root,&s.parent_hash,&a,keys,m,table,workers ? workers : 1);
             CHECK(snos_account_exists(accounts[n]));
         }
         if (!accounts[n]) fprintf(stderr,"invalid opening %zu, %zu keys\n",n,m);
@@ -403,12 +406,37 @@ int main(int argc, char **argv) {
     SnosState state;
     CHECK(parent && session && snos_registry_state(registry,session,1,&state) == CVM_OPERAND);
     CHECK(snos_registry_bind(registry,&s,parent,NULL));
+    double bind = ms();
     const char *why = snos_registry_bind(registry,&s,parent,proof);
     if (why) fprintf(stderr,"%s\n",why);
     CHECK(!why && snos_registry_bind(registry,&s,parent,proof));
-    json_object_put(proof);
+    double bound = ms();
     printf("classes=%d accounts=%zu class_ms=%.3f setup_ms=%.3f setup_peak_kib=%ld\n",
-           classes,n,loaded-started,ms()-started,peak_kib());
+           classes,n,loaded-started,bound-started,peak_kib());
+
+    /* A shared image grants no access until all classes are opened. Drop
+     * the original owner before executing even the first instruction. */
+    SnosRegistry *subset = snos_registry_new(engine,BF_CHAINED_OS);
+    SnosRegistry *other = snos_registry_new(engine,BF_PUBLIC_OS);
+    CHECK(subset && other && snos_registry_share(other,registry,&first_key));
+    CHECK(snos_registry_share(subset,other,&first_key));
+    CHECK(!snos_registry_share(subset,registry,&first_key));
+    CHECK(snos_registry_share(subset,registry,&first_key));
+    if (classes > 1) CHECK(snos_registry_bind(subset,&s,parent,proof));
+    snos_registry_free(subset);
+    snos_registry_free(other);
+
+    double restart = ms();
+    SnosRegistry *copy = snos_registry_clone(registry);
+    double cloned = ms();
+    CHECK(copy && snos_registry_state(copy,session,1,&state) == CVM_OPERAND);
+    CHECK(snos_registry_bind(copy,&s,parent,NULL));
+    CHECK(!snos_registry_bind(copy,&s,parent,proof));
+    printf("cold_classes_ms=%.3f share_ms=%.3f rebind_ms=%.3f\n",
+           loaded-begin_classes+bound-bind,cloned-restart,ms()-restart);
+    snos_registry_free(registry);
+    registry = copy;
+    json_object_put(proof);
     SnosWorkspace w = {.decode_size=1<<20,.capture_size=32<<20};
     w.decode = malloc(w.decode_size);
     w.capture = malloc(w.capture_size);

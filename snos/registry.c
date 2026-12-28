@@ -1,6 +1,7 @@
 #include "registry.h"
 #include "transition.h"
 #include "load_class.h"
+#include <stdatomic.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -18,16 +19,35 @@ struct SnosChain {
     int keep_witness;
 };
 
+/* Images can outlive their original parent, registry and class proof.
+ * Only bound (immutable) registries can lend an image. */
+typedef struct {
+    atomic_size_t refs;
+    CvmClass *owned;
+    BfClass value;
+} Image;
+
+static void drop(Image *image) {
+    if (atomic_fetch_sub_explicit(&image->refs,1,memory_order_acq_rel) == 1) {
+        cvm_class_destroy(image->owned);
+        free(image);
+    }
+}
+
+typedef struct {
+    atomic_size_t refs;
+    CvmPedersenTable *value;
+} Table;
+
 struct SnosRegistry {
     RegistryView views[BF_MAX_WORKERS];
     const CvmEngine *engine;
     BfPricing pricing;
-    CvmPedersenTable *table;
+    Table *table;
     SnosParent *parent;
     size_t count;
     Felt keys[SNOS_MAX_KEYS], hashes[SNOS_MAX_KEYS];
-    CvmClass *owned[SNOS_MAX_KEYS];
-    BfClass classes[SNOS_MAX_KEYS];
+    Image *images[SNOS_MAX_KEYS];
 };
 
 static int cmp(const Felt *a, const Felt *b) {
@@ -42,34 +62,51 @@ SnosRegistry *snos_registry_new(const CvmEngine *engine, BfPricing pricing) {
     if (r) {
         r->engine = engine;
         r->pricing = pricing;
-        r->table = cvm_pedersen_table_new();
+        r->table = malloc(sizeof *r->table);
+        if (!r->table) { free(r); return NULL; }
+        atomic_init(&r->table->refs,1);
+        r->table->value = cvm_pedersen_table_new();
     }
     return r;
 }
 
 void snos_registry_free(SnosRegistry *r) {
     if (!r) return;
-    for (size_t i = 0; i < r->count; ++i) cvm_class_destroy(r->owned[i]);
-    cvm_pedersen_table_free(r->table);
+    for (size_t i = 0; i < r->count; ++i) drop(r->images[i]);
+    if (atomic_fetch_sub_explicit(&r->table->refs,1,memory_order_acq_rel) == 1) {
+        cvm_pedersen_table_free(r->table->value);
+        free(r->table);
+    }
     free(r);
+}
+
+static int accepts(const SnosRegistry *r, const Felt *hash) {
+    return r && !r->parent && hash && !(hash->limb[3] >> 59) && r->count < SNOS_MAX_KEYS &&
+           (!r->count || cmp(hash,r->keys+r->count-1) > 0);
+}
+
+static void attach(SnosRegistry *r, const Felt *hash, Image *image) {
+    size_t i = r->count++;
+    r->keys[i] = *hash;
+    r->hashes[i] = image->value.compiled_hash;
+    r->images[i] = image;
 }
 
 const char *snos_registry_add(SnosRegistry *r, const Felt *hash,
                               struct json_object *casm, int sierra_gas) {
-    if (!r || !hash || !casm || r->parent || hash->limb[3] >> 59 ||
-        r->count >= SNOS_MAX_KEYS || (sierra_gas != 0 && sierra_gas != 1) ||
-        (r->count && cmp(hash,r->keys+r->count-1) <= 0))
+    if (!accepts(r,hash) || !casm || (sierra_gas != 0 && sierra_gas != 1))
         return "invalid, unsorted or already bound class";
+    Image *image = calloc(1,sizeof *image);
+    if (!image) return "class image allocation failed";
     const char *why = NULL;
-    BfClass image = {0};
-    CvmClass *owned = snos_load_v2(r->engine,casm,r->pricing,&image,&why);
-    if (!owned) return why ? why : "class compilation failed";
-    image.sierra = sierra_gas;
-    size_t i = r->count++;
-    r->keys[i] = *hash;
-    r->hashes[i] = image.compiled_hash;
-    r->owned[i] = owned;
-    r->classes[i] = image;
+    image->owned = snos_load_v2(r->engine,casm,r->pricing,&image->value,&why);
+    if (!image->owned) {
+        free(image);
+        return why ? why : "class compilation failed";
+    }
+    atomic_init(&image->refs,1);
+    image->value.sierra = sierra_gas;
+    attach(r,hash,image);
     return NULL;
 }
 
@@ -85,17 +122,51 @@ const char *snos_registry_bind(SnosRegistry *r, const SnosInput *input,
     return NULL;
 }
 
-static const BfClass *lookup(const SnosRegistry *r, const Felt *hash) {
+static Image *find_image(const SnosRegistry *r, const Felt *hash) {
     if (!hash || !r || !r->parent) return NULL;
     size_t lo = 0, hi = r->count;
     while (lo < hi) {
         size_t mid = lo+(hi-lo)/2;
         int c = cmp(hash,r->keys+mid);
-        if (!c) return r->classes+mid;
+        if (!c) return r->images[mid];
         if (c < 0) hi = mid;
         else lo = mid+1;
     }
     return NULL;
+}
+
+static const BfClass *lookup(const SnosRegistry *r, const Felt *hash) {
+    Image *image = find_image(r,hash);
+    return image ? &image->value : NULL;
+}
+
+const char *snos_registry_share(SnosRegistry *dst, const SnosRegistry *src, const Felt *hash) {
+    if (!accepts(dst,hash) || !src || dst->engine != src->engine || dst->pricing != src->pricing)
+        return "invalid class order or incompatible registry";
+    Image *image = find_image(src,hash);
+    if (!image) return "class not authenticated in source registry";
+    /* Each reference owns a live registry entry. Allocation limits the
+     * reference count to much less than SIZE_MAX. */
+    atomic_fetch_add_explicit(&image->refs,1,memory_order_relaxed);
+    attach(dst,hash,image);
+    return NULL;
+}
+
+SnosRegistry *snos_registry_clone(const SnosRegistry *src) {
+    if (!src || !src->parent) return NULL;
+    SnosRegistry *dst = calloc(1,sizeof *dst);
+    if (!dst) return NULL;
+    dst->engine = src->engine;
+    dst->pricing = src->pricing;
+    dst->table = src->table;
+    atomic_fetch_add_explicit(&dst->table->refs,1,memory_order_relaxed);
+    for (size_t i = 0; i < src->count; ++i) {
+        if (snos_registry_share(dst,src,src->keys+i)) {
+            snos_registry_free(dst);
+            return NULL;
+        }
+    }
+    return dst;
 }
 
 static int resolve(void *ctx, const Felt *hash, BfClass *out) {
@@ -142,11 +213,11 @@ static const char *verify(void *ctx, const SnosInput *input, const SnosCapture *
         }
     }
     if (view->advance) {
-        *view->advance = snos_parent_advance(view->parent,input,rows,n,r->table,view->workers);
+        *view->advance = snos_parent_advance(view->parent,input,rows,n,r->table->value,view->workers);
         if (!*view->advance) err = "cannot authenticate successor state";
     } else {
         Felt root;
-        if (!snos_parent_root_parallel(view->parent,rows,n,r->table,view->workers,&root))
+        if (!snos_parent_root_parallel(view->parent,rows,n,r->table->value,view->workers,&root))
             err = "cannot derive child root";
         else if (cmp(&root,&input->new_root)) err = "incorrect child commitment";
     }

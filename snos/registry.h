@@ -15,6 +15,17 @@ SnosRegistry *snos_registry_new(const CvmEngine *engine, BfPricing pricing);
  * See SNOS_MAX_KEYS for the upper bound on one class proof. */
 const char *snos_registry_add(SnosRegistry *r, const Felt *hash,
                               struct json_object *casm, int sierra_gas);
+/* Reuse authenticated images without retaining the original parent.
+ * share appends one class from a bound source, in the same sorted order
+ * as add. Engine and pricing must match. clone returns a new unbound
+ * registry with all source classes, or NULL. Both preserve pinned hints,
+ * version and metering. Use only if those artifacts remain trusted.
+ * Each destination must pass bind with its own complete class proof.
+ * The source need only outlive this call. Free either registry first.
+ * The engine must outlive all registries and sessions using its images. */
+const char *snos_registry_share(SnosRegistry *dst, const SnosRegistry *src, const Felt *hash);
+SnosRegistry *snos_registry_clone(const SnosRegistry *src);
+
 /* Bind to a verified account index and the classes-only storage proof.
  * The registry borrows parent until freed. The JSON proof may be freed
  * after this call. Binding is irreversible on success. */
