@@ -7,122 +7,27 @@
 #include <assert.h>
 #include <string.h>
 
-typedef struct json_object Json;
-static Json *member(Json *j, const char *name)
-{
-    Json *out = json_object_object_get(j,name);
-    assert(out);
-    return out;
-}
-static Felt field(Json *j, const char *name)
-{
-    Felt value;
-    assert(felt_parse(&value,json_object_get_string(member(j,name))));
-    return value;
-}
-static int compare(Felt a, Felt b)
-{
-    for (int i = 3; i >= 0; --i)
-        if (a.limb[i] != b.limb[i]) return a.limb[i] < b.limb[i] ? -1 : 1;
-    return 0;
-}
-static int order(const void *a, const void *b)
-{
-    const SnosChange *x = a, *y = b;
-    int diff = compare(x->address,y->address);
-    if (diff) return diff;
-    if (x->nonce != y->nonce) return x->nonce-y->nonce;
-    return compare(x->key,y->key);
-}
-
-/* The delta comes from RPC, not Blockifier. This test authenticates the
- * parent and derives the child with no openings from the child. */
 static void transition(const SnosInput *s, const CvmPedersenTable *table)
 {
-    Json *groups = member(s->state_diff,"storage_diffs");
-    Json *nonces = member(s->state_diff,"nonces");
-    SnosAccount *accounts[128];
-    SnosChange changes[1024] = {0};
-    size_t n = 0, count = 0;
-    for (size_t i = 0; i < json_object_array_length(groups); ++i) {
-        Json *g = json_object_array_get_idx(groups,i);
-        Felt address = field(g,"address");
-        Json *entries = member(g,"storage_entries");
-        for (size_t j = 0; j < json_object_array_length(entries); ++j) {
-            Json *e = json_object_array_get_idx(entries,j);
-            assert(n < 1024);
-            changes[n++] = (SnosChange){.address=address,.key=field(e,"key"),.after=field(e,"value")};
-        }
-    }
-    size_t storage = n;
-    for (size_t i = 0; i < json_object_array_length(nonces); ++i) {
-        Json *nonce = json_object_array_get_idx(nonces,i);
-        assert(n < 1024);
-        changes[n++] = (SnosChange){.address=field(nonce,"contract_address"),
-                                    .after=field(nonce,"nonce"),.nonce=1};
-    }
-    fprintf(stderr,"state update: %zu storage, %zu nonces, %zu deployments, %zu declarations\n",
-            storage,n-storage,json_object_array_length(member(s->state_diff,"deployed_contracts")),
-            json_object_array_length(member(s->state_diff,"declared_classes")));
-    qsort(changes,n,sizeof *changes,order);
-    for (size_t i = 0; i < n;) {
-        Felt keys[SNOS_MAX_KEYS] = {0};
-        size_t end = i, len = 0;
-        while (end < n && !compare(changes[end].address,changes[i].address)) {
-            if (!changes[end].nonce) {
-                assert(len < SNOS_MAX_KEYS);
-                keys[len++] = changes[end].key;
-            }
-            ++end;
-        }
-        assert(count < 128);
-        SnosAccount *opened;
-        const char *err = snos_account_fetch(s,&changes[i].address,keys,len ? len : 1,table,&opened);
-        if (err) fprintf(stderr,"account %zu, %zu keys: %s\n",count,len,err);
-        assert(!err && opened);
-        Felt deleted[SNOS_MAX_KEYS], zero = {{0}};
-        size_t removed = 0;
-        for (size_t j = i; j < end; ++j)
-            if (!changes[j].nonce && !compare(changes[j].after,zero))
-                deleted[removed++] = changes[j].key;
-        if (removed) {
-            size_t extra = snos_deletion_keys(opened,deleted,removed,keys);
-            fprintf(stderr,"account %zu, %zu deletes, paths %zu -> %zu\n",count,removed,len,extra);
-            assert(extra >= len);
-            if (extra > len) {
-                snos_account_free(opened);
-                err = snos_account_fetch(s,&changes[i].address,keys,extra,table,&opened);
-                assert(!err && opened);
-            }
-        }
-        accounts[count++] = opened;
-        for (size_t j = i; j < end; ++j) {
-            SnosChange *c = changes+j;
-            if (c->nonce) c->before = snos_leaf(opened)->nonce;
-            else assert(snos_storage(opened,&c->key,&c->before));
-        }
-        for (size_t j = i; j < end; ++j) assert(compare(changes[j].before,changes[j].after));
-        SnosParent *one = snos_parent_create(s,&opened,1);
-        Felt trial;
-        if (!one || !snos_parent_root(one,changes+i,end-i,table,&trial)) {
-            fprintf(stderr,"cannot derive subroot for account %zu at row %zu with %zu keys\n",count-1,i,len);
-            abort();
-        }
-        snos_parent_free(one);
-        i = end;
-    }
-    SnosParent *parent = snos_parent_create(s,accounts,count);
+    SnosDelta *d = NULL;
+    const char *err = snos_delta_fetch(s,table,&d);
+    if (err) fprintf(stderr,"%s\n",err);
+    assert(!err && d && d->count == 10 && d->writes == 26);
+    assert(d->deletions == 1 && d->requests == 11);
     Felt root;
-    assert(parent && snos_parent_root(parent,changes,n,table,&root));
-    assert(!compare(root,s->new_root));
-    printf("Derived child state root at %u from %zu accounts and %zu writes\n",s->height,count,n);
-    changes[0].before.limb[0] ^= 1;
-    assert(!snos_parent_root(parent,changes,n,table,&root));
-    changes[0].before.limb[0] ^= 1;
-    changes[0].after.limb[0] ^= 1;
-    assert(!snos_parent_root(parent,changes,n,table,&root) || compare(root,s->new_root));
-    snos_parent_free(parent);
-    for (size_t i = 0; i < count; ++i) snos_account_free(accounts[i]);
+    assert(snos_parent_root(d->parent,d->changes,d->writes,table,&root));
+    assert(!memcmp(&root,&s->new_root,sizeof root));
+    printf("Derived root at %u from %zu accounts and %zu writes including %zu deletion\n",
+           s->height,d->count,d->writes,d->deletions);
+    SnosChange changed[26];
+    memcpy(changed,d->changes,sizeof changed);
+    changed[0].before.limb[0] ^= 1;
+    assert(!snos_parent_root(d->parent,changed,d->writes,table,&root));
+    changed[0].before.limb[0] ^= 1;
+    changed[0].after.limb[0] ^= 1;
+    assert(!snos_parent_root(d->parent,changed,d->writes,table,&root) ||
+           memcmp(&root,&s->new_root,sizeof root));
+    snos_delta_free(d);
 }
 
 int main(void)

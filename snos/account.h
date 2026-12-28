@@ -55,6 +55,20 @@ const char *snos_account_fetch(const SnosInput *input, const Felt *address,
                                const Felt *keys, size_t count,
                                const CvmPedersenTable *table, SnosAccount **out);
 
+/* Collect and verify the advertised mainnet storage/nonce changes. No
+ * transaction execution is implied. The resulting parent covers write
+ * keys, not arbitrary unmodified reads. Keep this object until all users
+ * have finished. Callers must not mutate or free individual fields. */
+typedef struct {
+    SnosParent *parent;
+    SnosAccount **accounts;
+    SnosChange *changes;
+    size_t count, writes, deletions, requests;
+} SnosDelta;
+const char *snos_delta_fetch(const SnosInput *s, const CvmPedersenTable *table,
+                             SnosDelta **out);
+void snos_delta_free(SnosDelta *d);
+
 #ifdef __cplusplus
 }
 #endif

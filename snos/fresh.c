@@ -435,6 +435,144 @@ const char *snos_account_fetch(const SnosInput *s, const Felt *address, const Fe
     json_object_put(rpc);
     return *out ? NULL : "missing or invalid account multiproof";
 }
+
+/* Keep the RPC delta separate from Blockifier's independently computed
+ * journal. This pass authenticates the advertised changes under the two
+ * supplied headers. It cannot infer any additional contract reads. */
+enum { MAX_ACCOUNTS = 256, MAX_CHANGES = 16384 };
+
+static int order_field(Felt a, Felt b) {
+    for (int i = 3; i >= 0; --i)
+        if (a.limb[i] != b.limb[i]) return a.limb[i] < b.limb[i] ? -1 : 1;
+    return 0;
+}
+
+static int delta_order(const void *a, const void *b) {
+    const SnosChange *x = a, *y = b;
+    int diff = order_field(x->address,y->address);
+    if (diff) return diff;
+    if (x->nonce != y->nonce) return x->nonce-y->nonce;
+    return order_field(x->key,y->key);
+}
+
+void snos_delta_free(SnosDelta *d) {
+    if (!d) return;
+    snos_parent_free(d->parent);
+    for (size_t i = 0; i < d->count; ++i) snos_account_free(d->accounts[i]);
+    free(d->accounts);
+    free(d->changes);
+    free(d);
+}
+
+static const char *delta_rows(Json *diff, SnosDelta *d) {
+    Json *groups = get(diff,"storage_diffs"), *nonces = get(diff,"nonces");
+    if (!diff_shape(diff)) return "malformed state diff";
+    json_object_object_foreach(diff,name,list) {
+        if (!strcmp(name,"storage_diffs") || !strcmp(name,"nonces")) continue;
+        if ((strcmp(name,"deployed_contracts") && strcmp(name,"replaced_classes") &&
+             strcmp(name,"declared_classes") && strcmp(name,"deprecated_declared_classes") &&
+             strcmp(name,"migrated_compiled_classes")) ||
+            !json_object_is_type(list,json_type_array) || json_object_array_length(list))
+            return "unsupported class or extension changes";
+    }
+    size_t ng = json_object_array_length(groups), nn = json_object_array_length(nonces);
+    if (ng > MAX_ACCOUNTS || nn > MAX_ACCOUNTS) return "too many changed accounts";
+    Felt seen[MAX_ACCOUNTS];
+    size_t total = nn;
+    for (size_t i = 0; i < ng; ++i) {
+        Json *group = json_object_array_get_idx(groups,i);
+        size_t len = json_object_array_length(get(group,"storage_entries"));
+        if (!len || len > SNOS_MAX_KEYS || len > MAX_CHANGES-total ||
+            json_object_object_length(group)!=2 ||
+            !number(str(get(group,"address")),seen+i)) return "invalid storage group";
+        for (size_t j = 0; j < i; ++j)
+            if (equal(seen+i,seen+j)) return "duplicate storage group";
+        total += len;
+    }
+    if (!total) return "missing state changes";
+    d->changes = calloc(total,sizeof *d->changes);
+    d->accounts = calloc(MAX_ACCOUNTS,sizeof *d->accounts);
+    if (!d->changes || !d->accounts) return "cannot allocate state delta";
+    for (size_t i = 0; i < ng; ++i) {
+        Json *entries = get(json_object_array_get_idx(groups,i),"storage_entries");
+        for (size_t j = 0; j < json_object_array_length(entries); ++j) {
+            Json *e = json_object_array_get_idx(entries,j);
+            SnosChange *c = d->changes+d->writes++;
+            c->address = seen[i];
+            if (json_object_object_length(e)!=2 || !number(str(get(e,"key")),&c->key) ||
+                !number(str(get(e,"value")),&c->after)) return "invalid storage entry";
+        }
+    }
+    for (size_t i = 0; i < nn; ++i) {
+        Json *nonce = json_object_array_get_idx(nonces,i);
+        SnosChange *c = d->changes+d->writes++;
+        c->nonce = 1;
+        if (!json_object_is_type(nonce,json_type_object) || json_object_object_length(nonce)!=2 ||
+            !number(str(get(nonce,"contract_address")),&c->address) ||
+            !number(str(get(nonce,"nonce")),&c->after)) return "invalid nonce entry";
+    }
+    qsort(d->changes,total,sizeof *d->changes,delta_order);
+    for (size_t i = 1; i < total; ++i)
+        if (!delta_order(d->changes+i-1,d->changes+i)) return "duplicate write";
+    return NULL;
+}
+
+static const char *open_delta(const SnosInput *s, SnosDelta *d, const CvmPedersenTable *table) {
+    const char *err = delta_rows(s->state_diff,d);
+    if (err) return err;
+    for (size_t i = 0; i < d->writes;) {
+        if (d->count == MAX_ACCOUNTS) return "account cap";
+        Felt keys[SNOS_MAX_KEYS] = {0}, deleted[SNOS_MAX_KEYS], zero = {{0}};
+        size_t end = i, len = 0, removed = 0;
+        const Felt *address = &d->changes[i].address;
+        while (end < d->writes && equal(&d->changes[end].address,address)) {
+            const SnosChange *c = d->changes+end++;
+            if (c->nonce) continue;
+            if (len == SNOS_MAX_KEYS) return "key cap";
+            keys[len++] = c->key;
+            if (equal(&c->after,&zero)) deleted[removed++] = c->key;
+        }
+        SnosAccount **a = d->accounts+d->count++;
+        ++d->requests;
+        err = snos_account_fetch(s,address,keys,len ? len : 1,table,a);
+        if (err) return err;
+        if (removed) {
+            d->deletions += removed;
+            size_t extra = snos_deletion_keys(*a,deleted,removed,keys);
+            if (extra < len) return "cannot open deleted slots";
+            if (extra > len) {
+                snos_account_free(*a);
+                *a = NULL;
+                ++d->requests;
+                err = snos_account_fetch(s,address,keys,extra,table,a);
+                if (err) return err;
+            }
+        }
+        for (size_t j = i; j < end; ++j) {
+            SnosChange *c = d->changes+j;
+            if (c->nonce) c->before = snos_leaf(*a)->nonce;
+            else if (!snos_storage(*a,&c->key,&c->before)) return "missing verified opening";
+        }
+        i = end;
+    }
+    d->parent = snos_parent_create(s,d->accounts,d->count);
+    Felt root;
+    if (!d->parent || !snos_parent_root(d->parent,d->changes,d->writes,table,&root))
+        return "cannot apply authenticated changes";
+    return equal(&root,&s->new_root) ? NULL : "derived child root differs from header";
+}
+
+const char *snos_delta_fetch(const SnosInput *s, const CvmPedersenTable *table, SnosDelta **out) {
+    if (!out) return "missing delta output";
+    *out = NULL;
+    if (!s || !s->batch || !s->state_diff) return "missing parsed block";
+    SnosDelta *d = calloc(1,sizeof *d);
+    if (!d) return "cannot allocate delta";
+    const char *err = open_delta(s,d,table);
+    if (err) snos_delta_free(d);
+    else *out = d;
+    return err;
+}
 #endif
 
 const char *snos_input_fetch(uint32_t height, char **bytes, size_t *length) {
@@ -492,7 +630,7 @@ static int publish(const char *path, const char *bytes, size_t size) {
 int main(int argc, char **argv) {
     unsigned long h;
     Felt pin;
-    int empty = 0;
+    int empty = 0, state = 0;
 #ifdef SNOS_EXECUTE
     int execute = argc > 1 && (!strcmp(argv[1], "execute") || !strcmp(argv[1], "check-execute"));
     SnosCapture capture = {0};
@@ -501,10 +639,12 @@ int main(int argc, char **argv) {
     const int execute = 0;
 #endif
 #ifdef SNOS_PATRICIA
+    state = argc > 1 && !strcmp(argv[1],"state");
     empty = argc > 1 && (!strcmp(argv[1], "empty") || !strcmp(argv[1], "check-empty"));
 #endif
     if ((argc != 4 && argc != 5) ||
-        (!empty && !execute && strcmp(argv[1], "mainnet") && strcmp(argv[1], "check")) ||
+        (state && argc != 5) ||
+        (!empty && !state && !execute && strcmp(argv[1], "mainnet") && strcmp(argv[1], "check")) ||
         strspn(argv[2], "0123456789") != strlen(argv[2]) ||
         (h = strtoul(argv[2], NULL, 10)) < 10 || h > UINT32_MAX ||
         (argc == 5 && !number(argv[4], &pin))) {
@@ -515,13 +655,14 @@ int main(int argc, char **argv) {
                         "       snos-fetch check-execute HEIGHT IN.json [0xBLOCK_HASH]\n"
 #endif
 #ifdef SNOS_PATRICIA
+                        "       snos-fetch state HEIGHT OUT.json 0xBLOCK_HASH\n"
                         "       snos-fetch empty HEIGHT OUT.json [0xBLOCK_HASH]\n"
                         "       snos-fetch check-empty HEIGHT IN.json [0xBLOCK_HASH]\n"
 #endif
         );
         return 2;
     }
-    int live = !strcmp(argv[1], "execute") || !strcmp(argv[1], "mainnet") || !strcmp(argv[1], "empty");
+    int live = state || !strcmp(argv[1], "execute") || !strcmp(argv[1], "mainnet") || !strcmp(argv[1], "empty");
     if (live && curl_global_init(CURL_GLOBAL_DEFAULT)) return 1;
     char *body = NULL;
     size_t len = 0;
@@ -532,6 +673,16 @@ int main(int argc, char **argv) {
     if (!err) err = snos_input_parse(&s, (uint32_t)h, argc == 5 ? &pin : NULL, body, len);
 #ifdef SNOS_PATRICIA
     if (!err && empty) err = snos_input_empty(&s);
+    if (!err && state) {
+        CvmPedersenTable *table = cvm_pedersen_table_new();
+        SnosDelta *delta = NULL;
+        err = snos_delta_fetch(&s,table,&delta);
+        if (!err) fprintf(stderr,"Authenticated delta: %zu accounts, %zu writes, "
+                "%zu deletions, %zu proof requests\n",delta->count,delta->writes,
+                delta->deletions,delta->requests);
+        snos_delta_free(delta);
+        cvm_pedersen_table_free(table);
+    }
 #ifdef SNOS_EXECUTE
     if (!err && execute) {
         arena = malloc(65536);
@@ -552,8 +703,8 @@ int main(int argc, char **argv) {
         felt_hex(after, &s.new_root);
         printf("{\"height\":%lu,\"block_hash\":\"%s\",\"old_root\":\"%s\","
                "\"new_root\":\"%s\",\"transactions\":%zu,\"bytes\":%zu,"
-               "\"empty_transition_checked\":%s,\"blockifier_executed\":%s}\n",
-               h, block, before, after, s.count, len, (empty || execute) ? "true" : "false", execute ? "true" : "false");
+               "\"empty_transition_checked\":%s,\"blockifier_executed\":%s,\"delta_checked\":%s}\n",
+               h, block, before, after, s.count, len, (empty || execute) ? "true" : "false", execute ? "true" : "false",state ? "true" : "false");
     } else fprintf(stderr, "snos-fetch: %s\n", err);
     snos_input_close(&s);
     free(body);
