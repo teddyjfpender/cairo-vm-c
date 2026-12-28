@@ -478,14 +478,12 @@ int main(int argc, char **argv) {
                              load(argv[3], &body, &len);
     if (!err) err = snos_input_parse(&s, (uint32_t)h, argc == 5 ? &pin : NULL, body, len);
 #ifdef SNOS_PATRICIA
-    if (!err && (empty || execute)) err = snos_input_empty(&s);
+    if (!err && empty) err = snos_input_empty(&s);
 #ifdef SNOS_EXECUTE
     if (!err && execute) {
         arena = malloc(65536);
         if (!arena) err = "out of memory";
-        else if (!s.alias_proof || !snos_verify_alias(s.alias_proof,&s.old_root,&s.parent_hash,&s.alias_counter))
-            err = "invalid parent alias proof";
-        else err = snos_run_empty(&s,&s.alias_counter,arena,65536,&capture);
+        else err = snos_checked_empty(&s,arena,65536,&capture);
     }
     if (!err && execute)
         fprintf(stderr,"Blockifier: %zu transactions, %zu OS reads, %zu writes, %zu capture bytes\n",

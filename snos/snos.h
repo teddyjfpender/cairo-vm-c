@@ -1,0 +1,55 @@
+#ifndef SNOS_H
+#define SNOS_H
+
+#include "host_json.h"
+#include "os.h"
+
+/* Compose the mainnet parser, Blockifier capture and OS VM in one process.
+ * Inputs and the two malloc arenas must be disjoint. The decoded envelopes
+ * and capture are views into the arenas. Reuse them after this call. */
+typedef struct {
+    void *decode, *capture;
+    size_t decode_size, capture_size;
+} SnosWorkspace;
+
+typedef struct {
+    BfSession *session;
+    BfRead read;
+    BfResolve resolve;
+    size_t workers;
+    void *context;
+    /* Check all openings and derive the child commitment from the parent
+     * and the complete write set. Return NULL only on success. */
+    const char *(*transition)(void *, const SnosInput *, const SnosCapture *);
+} SnosState;
+
+typedef struct {
+    void *context;
+    /* Supply a trusted compiled program, capacities and hint implementation
+     * for exactly this OS version. No program or hint defaults are selected.
+     * The six public boundary words are set by the caller of prepare. */
+    const char *(*prepare)(void *, const SnosInput *, const SnosDecoded *,
+                           const SnosCapture *, SnosPlan *, SnosHints *);
+    /* Reject open scopes or incomplete hint consumption. Called on success
+     * only. Host scratch remains caller-owned, including on failure. */
+    const char *(*finish)(void *, const SnosRun *);
+} SnosProvider;
+
+typedef struct {
+    size_t tx_index, decoded_bytes, capture_bytes;
+    SnosHostStatus host;
+    SnosHostError error;
+    CvmError vm;
+    SnosStats os;
+} SnosReport;
+
+/* input must be an unmodified parse result anchored to a trusted header.
+ * Empty blocks use the system proofs carried by snos_input_fetch_system.
+ * For nonempty blocks the embedding node supplies state and class access.
+ * This library does not yet include a mainnet OS hint provider.
+ * Success transfers *out to caller. Free it using snos_free.
+ * Any error returns a diagnostic and leaves *out NULL. */
+const char *snos_block(const SnosInput *input, const SnosWorkspace *space,
+                       const SnosState *state, const SnosProvider *provider,
+                       SnosRun **out, SnosReport *report);
+#endif

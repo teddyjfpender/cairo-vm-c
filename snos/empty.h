@@ -4,16 +4,11 @@
 #include "fresh.h"
 #include "host.h"
 
-/* Preconditions: the unmodified input has passed snos_input_empty, and
- * an opening against the SAME parent root proves contract 2 has zero
- * class hash, zero nonce and storage[0] == *counter. The caller owns
- * that evidence. This function checks the Blockifier execution against
- * those facts. It does not verify a detached counter on its own.
- *
- * Pass a disjoint malloc arena as for snos_host_run. On success return
- * NULL and an owned capture in the caller's storage. On error return
- * a static diagnostic and an empty capture. Starknet 0.14.3 or 0.14.4, empty only. */
-const char *snos_run_empty(const SnosInput *s, const Felt *counter,
-                           void *arena, size_t size, SnosCapture *result);
-
+/* Use the unmodified parse result of snos_input_fetch_system. Require
+ * both proofs against the same parent root before running Blockifier.
+ * The caller supplies disjoint malloc storage and trusted header anchors.
+ * Success returns NULL and a view into the arena. Failure leaves no view.
+ * Only the single history write in empty 0.14.3 or 0.14.4 blocks is supported. */
+const char *snos_checked_empty(const SnosInput *s, void *arena, size_t size,
+                               SnosCapture *result);
 #endif

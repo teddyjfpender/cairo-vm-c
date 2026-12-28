@@ -6,7 +6,7 @@ VM := ..
 CFLAGS ?= -O3 -DCVM_USE_INT128
 PKGS := json-c libcrypto libcurl libisal minizip
 .PHONY: all check FORCE
-all: $(OUT)/snos-c $(OUT)/snos-fetch
+all: $(OUT)/snos-c $(OUT)/snos-fetch $(OUT)/libsnos.a
 
 vm: FORCE
 	mkdir -p "$(OUT)"
@@ -18,9 +18,13 @@ $(OUT)/snos-fetch: fresh.c fresh.h patricia.c patricia.h vm
 $(OUT)/snos-c: snos.c headers.c vm
 	$(CC) -pthread -std=c11 -Wall -Wextra -Werror $(CFLAGS) -I$(VM)/include $$(pkg-config --cflags $(PKGS)) $< headers.c $(VM)/build/libcvm.a $$(pkg-config --libs $(PKGS)) -o "$@"
 
-$(OUT)/libsnos.a: os.c os.h vm
-	$(CC) $(CFLAGS) -std=c11 -Wall -Wextra -Werror -I../include -c os.c -o "$(OUT)/os.o"
-	$(AR) rcs "$@" "$(OUT)/os.o"
+NATIVE := os fresh patricia host host_json empty block
+OBJS := $(NATIVE:%=$(OUT)/%.o)
+$(OUT)/%.o: %.c $(wildcard *.h ../blockifier/*.h ../include/*.h) vm
+	$(CC) -std=c11 -Wall -Wextra -Werror $(CFLAGS) -I../include -I../blockifier -DSNOS_PATRICIA $$(pkg-config --cflags $(PKGS)) -c $< -o "$@"
+
+$(OUT)/libsnos.a: $(OBJS)
+	$(AR) rcs "$@" $(OBJS)
 
 $(OUT)/test-os: test_os.c $(OUT)/libsnos.a
 	$(CC) $(CFLAGS) -std=c11 -Wall -Wextra -Werror -I../include $< "$(OUT)/libsnos.a" ../build/libcvm.a -lisal -lminizip -o "$@"
@@ -61,7 +65,7 @@ BF_LIBS = $(BF)/build/libblockifier.a $(BF)/build/cvm/lib/libcvm.a -pthread -lcr
 BF_FLAGS = -std=c11 $(CFLAGS) -Wall -Wextra -Werror -I$(BF) -I$(BF)/build/cvm/include/cairo-vm-c -I../include
 
 .PHONY: decoder
-decoder:
+decoder: vm
 	mkdir -p "$(OUT)"
 	$(MAKE) -C $(BF) build/libblockifier.a CFLAGS="$(CFLAGS)"
 	$(CC) $(BF_FLAGS) -DSNOS_HOST_MAIN host_json.c fresh.c $(BF_LIBS) -lcurl -o "$(OUT)/snos-decode"
@@ -78,3 +82,17 @@ execute: decoder
 .PHONY: io-bench
 io-bench: $(OUT)/snos-c
 	SNOS_IO_BENCH=1 python3 check.py "$(OUT)/snos-c" $(CASES)
+
+.PHONY: native smoke fixtures
+native: all execute
+smoke: native
+	$(CC) $(BF_FLAGS) test_block.c "$(OUT)/libsnos.a" $(BF_LIBS) -lcurl -lisal -lminizip -o "$(OUT)/test-block"
+	"$(OUT)/test-block"
+
+PIN := a0edecd5d56af894b039350716bdc2fb9f5996e2
+# Network access is explicit. Never reset an existing checkout.
+fixtures:
+	@test ! -e "$(STWO)" || { echo "STWO already exists, pick another directory"; exit 2; }
+	git clone --filter=blob:none --no-checkout https://github.com/starknet-innovation/stwo-zig "$(STWO)"
+	git -C "$(STWO)" sparse-checkout set vectors/starknet/mainnet tools/stwo-cairo-vm-adapter-rs
+	git -C "$(STWO)" checkout --detach $(PIN)

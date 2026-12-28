@@ -1,5 +1,6 @@
 #include "empty.h"
 #include "host_json.h"
+#include "patricia.h"
 #include <string.h>
 
 enum { LEAVES = 6, ALL = (1U << LEAVES) - 1U };
@@ -68,7 +69,7 @@ static const char *check_capture(const SnosInput *s, const Parent *p, const Snos
     return err ? err : snos_host_check_diff(s, c);
 }
 
-const char *snos_run_empty(const SnosInput *s, const Felt *counter,
+static const char *run_empty(const SnosInput *s, const Felt *counter,
                            void *arena, size_t size, SnosCapture *result)
 {
     if (!result) return "missing empty block output";
@@ -124,4 +125,17 @@ const char *snos_run_empty(const SnosInput *s, const Felt *counter,
     err = check_capture(s, &parent, &staged);
     if (!err) *result = staged;
     return err;
+}
+
+const char *snos_checked_empty(const SnosInput *s, void *arena, size_t size,
+                               SnosCapture *result)
+{
+    if (!result) return "missing empty block output";
+    *result = (SnosCapture){0};
+    const char *err = snos_input_empty(s);
+    if (err) return err;
+    if (!s->alias_proof ||
+        !snos_verify_alias(s->alias_proof,&s->old_root,&s->parent_hash,&s->alias_counter))
+        return "invalid parent alias proof";
+    return run_empty(s,&s->alias_counter,arena,size,result);
 }
