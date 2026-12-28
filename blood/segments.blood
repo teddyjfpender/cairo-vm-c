@@ -2,14 +2,14 @@ namespace cairo
 
 // Only contract calls create extra segments. The plain VM keeps the
 // two-segment model. Kinds 1..4 are CASM builtins, 5 is read only,
-// and 6 is Bitwise.
+// 6 is Bitwise, 7 is SegmentArena, 8 is RangeCheck96, 9 and 10 are AddMod and MulMod.
 priv struct Segment { kind: u64, cells: Vec<Felt> }
 
 priv fn ptr(seg: u64, off: u64) -> Felt { pointer(Addr { seg, off }) }
 
 priv fn segment(mut vm: Machine, kind: u64) -> u64 fails { Fault } {
     let i = vm.active
-    if i >= 256 { fail .Limit }
+    if i >= 4096 { fail .Limit }
     if i == vm.extra.len() { vm.extra.push(Segment { kind, cells: [] }) }
     else {
         vm.extra[i].cells.clear()
@@ -29,10 +29,11 @@ priv fn extrinsic(vm: Machine, p: Addr) -> Felt {
 priv fn store_extra(mut vm: Machine, p: Addr, x: Felt) fails { Fault } {
     let i = p.seg - 2
     if i >= vm.active { fail .Address }
-    if p.off >= 16384 { fail .Limit }
+    if p.off >= 1048576 { fail .Limit }
     let k = vm.extra[i].kind
     if k == 5 { fail .Limit }
-    if k != 0 && is_ptr(x) { fail .Builtin }
+    if k != 0 && k != 7 && k != 9 && k != 10 && is_ptr(x) { fail .Builtin }
+    if k == 8 && ((x.b >> 32) | x.c | x.d) != 0 { fail .Builtin }
     if k == 1 && (x.c | x.d) != 0 { fail .Builtin }
     if (k == 2 && p.off % 3 >= 2) || (k == 3 && p.off % 6 >= 3) ||
         (k == 4 && p.off % 7 >= 5) || (k == 6 && p.off % 5 >= 2) { fail .Builtin }
@@ -56,7 +57,7 @@ priv fn cache_output(mut s: Segment, off: u64, x: Felt) fails { Fault } {
 
 // Resolve a whole builtin instance on the first output read.
 priv fn deduce(mut s: Segment, off: u64, table: PedersenTable, generator: StarkGenerator, mut cache: BuiltinCache) fails { Fault } {
-    if s.kind == 6 && off < 16384 && off % 5 >= 2 {
+    if s.kind == 6 && off < 1048576 && off % 5 >= 2 {
         let i = off - off % 5
         let x = checked_input(s, i)?
         let y = checked_input(s, i + 1)?
@@ -66,7 +67,7 @@ priv fn deduce(mut s: Segment, off: u64, table: PedersenTable, generator: StarkG
         cache_output(mut s, i + 4, Felt { a: x.a | y.a, b: x.b | y.b, c: x.c | y.c, d: x.d | y.d })?
         return
     }
-    if s.kind < 2 || s.kind > 4 || off >= 16384 { return }
+    if s.kind < 2 || s.kind > 4 || off >= 1048576 { return }
     let width: u64 = match s.kind { 2 => 3, 3 => 6, _ => 7 }
     let inputs: u64 = match s.kind { 2 => 2, 3 => 3, _ => 5 }
     let j = off % width

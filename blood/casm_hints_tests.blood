@@ -1,0 +1,153 @@
+namespace cairo
+
+priv fn test_imm(x: u64) -> Expr { Expr { tag: 131072, value: felt(x) } }
+priv fn test_deref(i: u64) -> Expr { Expr { tag: 262144 + 32768 + i, value: felt(0) } }
+priv fn test_dest(i: u64) -> Expr { Expr { tag: 32768 + i, value: felt(0) } }
+
+test "extended arithmetic produces the CASM outputs, including the optional gcd limb" {
+    let vm = Machine.new([felt(0)], 32, start(0, 0))?
+    let h = test_host()
+    let z = felt(0)
+    let call = Call { contract: z, caller: z, name: z, gas: 10000 }
+    let f = Frame { call, entry: Entry { category: 1, name: z, pc: 0, n: 0, kinds: 0 } }
+    let inv = [test_imm(7), test_imm(0), test_imm(13), test_imm(0), test_dest(0),
+               test_dest(1), test_dest(2), test_dest(3), test_dest(4), test_dest(5)]
+    hint_op(mut vm, mut f, mut h, 14, inv)?
+    assert vm.cells[0] == z && empty(vm.cells[1]) && vm.cells[2] == felt(2) && vm.cells[4] == felt(1)
+    vm.reset(start(0, 0))
+    inv[0] = test_imm(24)
+    inv[2] = test_imm(16)
+    hint_op(mut vm, mut f, mut h, 14, inv)?
+    assert vm.cells[0] == felt(2) && vm.cells[1] == z && vm.cells[2] == felt(12) && vm.cells[4] == felt(8)
+    inv[2] = test_imm(0)
+    assert (try hint_op(mut vm, mut f, mut h, 14, inv)) is .Err(.Hint)
+    vm.reset(start(0, 0))
+    let div = [test_imm(15), test_imm(0), test_imm(0), test_imm(1), test_imm(0), test_imm(1),
+               test_dest(0), test_dest(1), test_dest(2), test_dest(3), test_dest(4), test_dest(5)]
+    hint_op(mut vm, mut f, mut h, 11, div)?
+    assert vm.cells[0] == z && vm.cells[1] == z && vm.cells[2] == felt(1) && vm.cells[3] == z
+    assert vm.cells[4] == felt(15) && vm.cells[5] == z
+    vm.reset(start(0, 0))
+    let max = Expr { tag: 131072, value: Felt { a: std.u64.MAX, b: std.u64.MAX } }
+    hint_op(mut vm, mut f, mut h, 13, [max, max, test_dest(0), test_dest(1),
+            test_dest(2), test_dest(3), test_dest(4)])?
+    assert vm.cells[0] == felt(std.u64.MAX) && vm.cells[1] == felt(std.u64.MAX)
+    assert vm.cells[2] == Felt { a: std.u64.MAX - 1, b: std.u64.MAX }
+    assert vm.cells[3] == felt(1) && vm.cells[4] == z
+    assert le_address(ptr(4, 2), ptr(4, 2)) && le_address(ptr(8, 999), z)
+    assert !le_address(z, ptr(1, 0)) && !le_address(ptr(4, 2), ptr(4, 1))
+}
+
+test "dict trackers separate segments, preserve relocatable values and sort access deltas" {
+    let vm = Machine.new([felt(0)], 128, start(0, 0))?
+    let d = DictState {}
+    let arena = segment(mut vm, 7)?
+    let info = segment(mut vm, 0)?
+    let range = segment(mut vm, 1)?
+    hint_store(mut vm, Addr { seg: arena, off: 0 }, ptr(info, 0))?
+    hint_store(mut vm, Addr { seg: arena, off: 1 }, felt(0))?
+    put(mut vm, 0, ptr(arena, 3))
+    dict_hint(mut vm, mut d, 16, [test_deref(0)])?
+    let first = hint_pointer(vm, Addr { seg: info, off: 0 })?
+    put(mut vm, 1, pointer(first))
+    put(mut vm, 2, ptr(first.seg, 3))
+    put(mut vm, 3, ptr(first.seg, 6))
+    put(mut vm, 4, ptr(range, 0))
+    dict_hint(mut vm, mut d, 17, [test_deref(1), test_imm(8)])?
+    assert hint_value(vm, advance_addr(first, 1)?)? == felt(0)
+    hint_store(mut vm, first, felt(8))?
+    dict_hint(mut vm, mut d, 18, [test_deref(2), test_deref(4)])?
+    dict_hint(mut vm, mut d, 17, [test_deref(3), test_imm(8)])?
+    assert read(vm, advance_addr(first, 7)?) == ptr(range, 0)
+    hint_store(mut vm, advance_addr(first, 3)?, felt(4))?
+    hint_store(mut vm, advance_addr(first, 6)?, felt(8))?
+    for i in 0u64..40 {
+        dict_put(mut d, first.seg + 1, felt(i), felt(i))?
+    }
+    let pos = dict_bucket(d, first.seg, felt(8))
+    assert d.entries[d.slots[pos] - 1].value == ptr(range, 0)
+    dict_hint(mut vm, mut d, 19, [test_deref(3), test_dest(5)])?
+    assert vm.cells[5] == felt(0)
+    dict_hint(mut vm, mut d, 20, [test_deref(1), test_imm(9), test_imm(3), test_dest(6), test_dest(7)])?
+    assert vm.cells[6] == felt(0) && vm.cells[7] == felt(4)
+    dict_hint(mut vm, mut d, 21, [test_deref(4)])?
+    assert hint_value(vm, Addr { seg: range, off: 0 })? == felt(1)
+    dict_hint(mut vm, mut d, 22, [test_dest(8)])?
+    assert vm.cells[8] == felt(1)
+    dict_hint(mut vm, mut d, 25, [test_dest(9)])?
+    assert vm.cells[9] == felt(8)
+    dict_hint(mut vm, mut d, 24, [test_dest(10)])?
+    assert vm.cells[10] == felt(1)
+    assert (try dict_hint(mut vm, mut d, 25, [test_dest(11)])) is .Err(.Hint)
+    dict_hint(mut vm, mut d, 23, [test_dest(11)])?
+    assert vm.cells[11] == felt(1)
+    assert (try dict_hint(mut vm, mut d, 23, [test_dest(12)])) is .Err(.Hint)
+}
+
+test "small arcs preserve index order on ties" {
+    let vm = Machine.new([felt(0)], 16, start(0, 0))?
+    let d = DictState {}
+    let range = segment(mut vm, 1)?
+    put(mut vm, 0, ptr(range, 0))
+    assert (try arc_hint(mut vm, mut d, 27, [test_dest(1)])) is .Err(.Hint)
+    arc_hint(mut vm, mut d, 26, [test_deref(0), test_imm(9), test_imm(18)])?
+    assert d.excluded == 3
+    assert vm.extra[0].cells[0] == felt(9) && vm.extra[0].cells[2] == felt(9)
+    arc_hint(mut vm, mut d, 27, [test_dest(1)])?
+    arc_hint(mut vm, mut d, 28, [test_dest(2)])?
+    assert vm.cells[1] == felt(1) && vm.cells[2] == felt(1)
+}
+
+priv fn sample_circuit() -> Machine fails { Fault } {
+    let vm = Machine.new([felt(0)], 32, start(0, 0))?
+    let mod_add = segment(mut vm, 9)?
+    let mod_mul = segment(mut vm, 10)?
+    let values = segment(mut vm, 8)?
+    let offsets = array_segment(mut vm, [felt(0), felt(4), felt(8), felt(8), felt(4), felt(12)])?
+    put(mut vm, 0, ptr(mod_add, 0))
+    put(mut vm, 1, ptr(mod_mul, 0))
+    let writes: Vec<GateWrite> = []
+    write_gate_value(mut vm, mut writes, Addr { seg: mod_mul, off: 0 }, nat_word(13))?
+    hint_store(mut vm, Addr { seg: mod_mul, off: 4 }, ptr(values, 0))?
+    hint_store(mut vm, Addr { seg: mod_mul, off: 5 }, ptr(offsets, 0))?
+    hint_store(mut vm, Addr { seg: mod_add, off: 5 }, ptr(offsets, 3))?
+    write_gate_value(mut vm, mut writes, Addr { seg: values, off: 0 }, nat_word(5))?
+    write_gate_value(mut vm, mut writes, Addr { seg: values, off: 4 }, nat_word(6))?
+    vm
+}
+
+test "blocked AddMod waits for MulMod, and every assigned gate is independently checked" {
+    let vm = sample_circuit()?
+    let args = [test_imm(1), test_deref(0), test_imm(1), test_deref(1)]
+    circuit_hint(mut vm, args)?
+    assert nat_same(require_gate_value(vm, Addr { seg: 4, off: 8 })?, nat_word(4))
+    assert nat_same(require_gate_value(vm, Addr { seg: 4, off: 12 })?, nat_word(10))
+    validate_gates(vm, 2, false)?
+    validate_gates(vm, 3, true)?
+    vm.extra[2].cells[8] = felt(5)
+    assert (try validate_gates(vm, 3, true)) is .Err(.Builtin)
+    vm.extra[2].cells[8] = felt(4)
+    vm.extra[1].cells[6] = felt(2)
+    assert (try validate_gates(vm, 3, true)) is .Err(.Builtin)
+}
+
+test "a conflicting downstream output rolls back all pending circuit writes" {
+    let vm = sample_circuit()?
+    let args = [test_imm(1), test_deref(0), test_imm(1), test_deref(1)]
+    hint_store(mut vm, Addr { seg: 4, off: 12 }, felt(9))?
+    assert (try circuit_hint(mut vm, args)) is .Err(.Conflict)
+    assert vm.extra[2].cells.len() == 13 && vm.extra[2].cells[12] == felt(9)
+    assert empty(vm.extra[2].cells[8]) && empty(vm.extra[2].cells[11])
+    assert (try hint_store(mut vm, Addr { seg: 4, off: 14 }, Felt { a: 0, b: 0x100000000 })) is .Err(.Builtin)
+}
+
+test "circuit four-word packing retains all 384 bits" {
+    let vm = Machine.new([felt(0)], 16, start(0, 0))?
+    let words = segment(mut vm, 8)?
+    let n = WitnessNat {}
+    for i in 0u64..6 { n.d[i] = std.u64.MAX - i }
+    let writes: Vec<GateWrite> = []
+    let pos = Addr { seg: words, off: 0 }
+    write_gate_value(mut vm, mut writes, pos, n)?
+    assert nat_same(require_gate_value(vm, pos)?, n)
+}

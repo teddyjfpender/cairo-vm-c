@@ -27,6 +27,7 @@ priv struct Host {
     nonce: u64 = 0, fees: u64 = 0
     steps: u64 = 0, calls: u64 = 0, syscalls: u64 = 0, draws: u64 = 0
     ranges: u64 = 0, ec: u64 = 0, hashes: u64 = 0, permutations: u64 = 0, bitwise: u64 = 0
+    arenas: u64 = 0, ranges96: u64 = 0, add_mods: u64 = 0, mul_mods: u64 = 0
     roots: Vec<Root>
     prefixes: Vec<CalldataPrefix>
     prefix_hits: u64 = 0
@@ -104,6 +105,7 @@ priv struct Call {
 
 priv struct Frame {
     call: Call, entry: Entry
+    dict: DictState = DictState {}
     cursor: u64 = 0, info: u64 = 0, arena: u64 = 0, next: u64 = 0
 }
 
@@ -127,9 +129,18 @@ priv fn begin_call(mut c: Contract, call: Call, data: [Felt]) -> Frame fails { F
     let n = e.n
     if call.gas < 10000 || data.len() > 4096 { fail .Limit }
     c.vm.reset(Regs { pc: Addr { seg: 0, off: e.pc }, ap: n + 6, fp: n + 6 })
+    let arena = false
     for i in 0..n {
-        let id = segment(mut c.vm, (e.kinds >> (i * 8)) & 255)?
-        c.vm.cells.push(ptr(id, 0))
+        let kind = (e.kinds >> (i * 8)) & 255
+        let id = segment(mut c.vm, kind)?
+        if kind == 7 {
+            if arena { fail .Builtin }
+            arena = true
+            c.vm.extra[i].cells.push(ptr(n + 7, 0))
+            c.vm.extra[i].cells.push(felt(0))
+            c.vm.extra[i].cells.push(felt(0))
+        }
+        c.vm.cells.push(ptr(id, if kind == 7 { 3 } else { 0 }))
     }
     let prices = array_segment(mut c.vm, [felt(4050), felt(583), felt(4085), felt(491), felt(230), felt(604), felt(3334)])?
     let last = c.vm.code.len() - 1
@@ -138,6 +149,7 @@ priv fn begin_call(mut c: Contract, call: Call, data: [Felt]) -> Frame fails { F
     let input = array_segment(mut c.vm, data)?
     let fp = segment(mut c.vm, 5)?
     let ret = segment(mut c.vm, 5)?
+    if arena { let _ = segment(mut c.vm, 0)? }
     c.vm.cells.push(felt(call.gas - 10000))
     c.vm.cells.push(ptr(system, 0))
     c.vm.cells.push(ptr(input, 0))
@@ -169,7 +181,27 @@ priv fn finish_call(vm: Machine, f: Frame, mut h: Host) -> Returned fails { Faul
     if ap < n + 5 || ap != vm.cells.len() || vm.regs.fp != 0 || vm.regs.pc != (Addr { seg: n + 6, off: 0 }) { fail .Assertion }
     for i in 0..n {
         let size = vm.extra[i].cells.len()
-        let width: u64 = match vm.extra[i].kind {
+        let kind = vm.extra[i].kind
+        let end = vm.cells[ap - 5 - n + i]
+        if kind == 7 {
+            if size < 3 || !eqf(end, ptr(i + 2, (size + 2) / 3 * 3)) { fail .Builtin }
+            h.arenas += (size + 2) / 3 - 1
+            continue
+        }
+        if kind == 8 {
+            // Starknet fills holes through the returned stop pointer with
+            // zeroes. Existing words are range-checked at write time.
+            if !is_ptr(end) || end.a != i + 2 || end.b < size || end.b > 1048576 { fail .Builtin }
+            h.ranges96 += end.b
+            continue
+        }
+        if kind == 9 || kind == 10 {
+            if !eqf(end, ptr(i + 2, size)) { fail .Builtin }
+            validate_gates(vm, i + 2, kind == 10)?
+            if kind == 9 { h.add_mods += size / 7 } else { h.mul_mods += size / 7 }
+            continue
+        }
+        let width: u64 = match kind {
             1 => 1, 2 => 3, 3 => 6, 4 => 7, 6 => 5, _ => fail .Builtin,
         }
         if size % width != 0 || !eqf(vm.cells[ap - 5 - n + i], ptr(i + 2, size)) { fail .Builtin }
@@ -262,6 +294,9 @@ priv fn hint_op(mut vm: Machine, mut f: Frame, mut h: Host, kind: u64, a: [Expr]
             let high = subf(addf(q, q), r).c
             assign(mut vm, a[6], felt(if high != 0 { 1 } else { 0 }))?
         },
+        16 | 17 | 18 | 19 | 20 | 21 | 22 | 23 | 24 | 25 => dict_hint(mut vm, mut f.dict, kind, a)?,
+        26 | 27 | 28 => arc_hint(mut vm, mut f.dict, kind, a)?,
+        29 => circuit_hint(mut vm, a)?,
         _ => fail .Unsupported,
     }
 }
