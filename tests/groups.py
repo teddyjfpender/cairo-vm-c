@@ -32,7 +32,7 @@ PLACES = [
      "                i = indirect_run(v,z,budget-n,stop,h,rows ? rows+(n-omit) : NULL,marks,touch);", "i"),
     (CLASS, BLAKE, "class_loop.h", "                i = cvm_blake_run(v,budget-n,stop,h);", "i"),
     (CLASS, CALCULATIONS, "class_loop.h",
-     "                    i = calculation_run(v,length,halt,marks);", "i"),
+     "                    i = calculation_run(v,h,length,halt,marks);", "i"),
     (CLASS, PREPARED, "class_loop.h",
      "                    i = append_run(v,h,(unsigned)(op-OP_RUN),budget-n,halt,marks);", "i"),
     (CLASS, APPENDS, "class_loop.h", "            if (marks) omit += ap-v->r.ap;", "ap-v->r.ap"),

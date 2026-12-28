@@ -333,6 +333,16 @@ void cvm_plain_ops(CvmProgram *p)
     plan_ops(&h,p,0);
 }
 
+/* Match every limb. The calculation loop applies this shift only to
+ * a bounded input, and zero selects ordinary field multiplication. */
+static unsigned char witness_shift(const Felt *x)
+{
+    if (x->limb[0] | x->limb[3]) return 0;
+    if (x->limb[2]) return x->limb[2] == 1 && !x->limb[1] ? 128 : 0;
+    if (x->limb[1] == 1) return 64;
+    return x->limb[1] == 1UL << 59 ? 123 : 0;
+}
+
 /* CASM commonly checks a witness with a sequence of arithmetic
  * equalities and indirect range stores. Count instructions, skipping
  * immediate data. A hint may only appear on the entry instruction.
@@ -347,6 +357,8 @@ static size_t prepare_calculation(CvmHints *h, const CvmProgram *p, size_t start
         if (n && h->ops[pc] >= OP_HINT) break;
         if (z->kind != CVM_INDIRECT &&
             !((z->kind == CVM_APPEND || z->kind == CVM_EQUATION) && z->insn.res)) break;
+        if (z->insn.res == 2 && z->insn.source == 1)
+            h->prepared[pc].code = witness_shift(&p->image[pc+1].as.f);
         pc += 1+(z->insn.source == 1);
     }
     if (n < 3) return start+1;
@@ -401,7 +413,7 @@ static void prepare_runs(CvmHints *h, const CvmProgram *p)
                  * each AP advance in the displacement (CGuards.push_index).
                  * Only a tagged run can read these records. Its successor
                  * starts at next, beyond the last record written here. */
-                CvmPush *push = h->push+pc+n;
+                CvmPrepared *push = h->prepared+pc+n;
                 size_t literals = next-pc-n+(d->source == 1);
                 unsigned kind = op == OP_BUMP ? PUSH_ADJUST | d->op0_fp :
                                 op == OP_CONSTANT ? PUSH_LITERAL | PUSH_FP :
@@ -443,11 +455,11 @@ CvmHints *cvm_plan_hints(const CvmProgram *p, const CvmHint *rows, size_t n)
     void *indices;
     /* cvm_program bounds the product by limiting the number of words
      * to SIZE_MAX / sizeof(CvmValue). Each compact word needs two
-     * extra bytes for the append schedule. Wide plans omit it. Both
+     * extra bytes for prepared spans. Wide plans omit it. Both
      * bounds and opcode tables include one end sentinel. */
     stride = n <= USHRT_MAX ? sizeof *h->compact : sizeof *h->wide;
     bytes = (p->count+1)*(stride+sizeof *h->ops);
-    if (n <= USHRT_MAX) bytes += p->count*sizeof *h->push;
+    if (n <= USHRT_MAX) bytes += p->count*sizeof *h->prepared;
     if (n > (size_t)-1-bytes) return NULL;
     h = calloc(1,sizeof *h);
     if (!h) return NULL;
@@ -462,8 +474,8 @@ CvmHints *cvm_plan_hints(const CvmProgram *p, const CvmHint *rows, size_t n)
     h->ops = (unsigned char *)indices + (p->count+1)*stride;
     h->program = p;
     if (h->compact) {
-        h->push = (CvmPush *)h->ops;
-        h->ops += p->count*sizeof *h->push;
+        h->prepared = (CvmPrepared *)h->ops;
+        h->ops += p->count*sizeof *h->prepared;
     }
     h->direct = h->ops + p->count+1;
     if (n) memcpy(h->hints,rows,n*sizeof *rows);

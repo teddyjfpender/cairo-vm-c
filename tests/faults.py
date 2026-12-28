@@ -290,6 +290,8 @@ FAULTS["src/specialize.h"] = {
         ("if (v->sign_at_write && t->builtin == CVM_ECDSA) return 0;", ""),
 }
 FAULTS["src/hints.c"] = {
+    "a witness shift ignores the low word of its multiplier":
+        ("if (x->limb[0] | x->limb[3]) return 0;", "if (x->limb[3]) return 0;"),
     "a comparison on FP supplies a branch on AP":
         ("z->insn.dst_fp == first->out[0].fp && z->insn.dst == first->out[0].offset",
          "z->insn.dst == first->out[0].offset"),
@@ -402,6 +404,10 @@ FAULTS["src/copy_limit.h"] = {
 FAULTS["src/class_loop.h"] = {
     "prepared arithmetic and appends leave no trace rows after the first":
         ("                else if (rows && i > 1) group_rows(p,rows+n,rows[n],i);\n", ""),
+    "the 123-bit witness shift drops the low carry":
+        ("out->limb[2] = (lo >> 5) + (hi << 59);", "out->limb[2] = hi << 59;"),
+    "the 128-bit witness shift admits a 124-bit factor":
+        ("shift == 128 && !(hi >> 59)", "shift == 128 && !(hi >> 60)"),
     "the third range witness crosses the stop":
         ("halt-pc >= 3 && t->cap-at.off >= 3", "t->cap-at.off >= 3"),
     "the last range witness loses its stack mark":

@@ -1071,9 +1071,9 @@ static void packed_appends(void)
         h = cvm_hints(p,NULL,0);
         assert(h && h->ops[0] == OP_RUN+8*(CVM_RUN_MAX-3)+1);
         for (i = 0; i < CVM_RUN_MAX; ++i) {
-            assert((h->push[i].code >> 3) == (int)i+1);
-            if (copy && i == CVM_RUN_MAX-1) assert(h->push[i].delta == 127);
-            else assert(h->push[i].delta == (i%2 ? 127+i : 126));
+            assert((h->prepared[i].code >> 3) == (int)i+1);
+            if (copy && i == CVM_RUN_MAX-1) assert(h->prepared[i].delta == 127);
+            else assert(h->prepared[i].delta == (i%2 ? 127+i : 126));
         }
         for (i = 0; i < 2; ++i) {
             side[i].vm = cvm_new(p,caps,SEGMENTS,0);
@@ -1380,6 +1380,68 @@ static void prepared_arithmetic(void)
     cvm_program_free(p);
 }
 
+/* Check exact powers and nearby non-powers on both sides of each
+ * runtime bound. A preassigned destination still uses the ordinary
+ * field multiplication check, including on the reduction boundary. */
+static void witness_products(void)
+{
+    static const Felt factors[] = {
+        {{0,1,0,0}}, {{0,1UL<<59,0,0}}, {{0,0,1,0}},
+        {{1,1,0,0}}, {{0,1UL<<59,1,0}}, {{0,0,1,1}},
+        {{0,1UL<<58,0,0}}, {{0,0,2,0}}
+    };
+    static const unsigned shifts[] = {64,123,128,0,0,0,0,0};
+    static const Felt inputs[] = {
+        {{0,0,0,0}}, {{ULONG_MAX,0,0,0}}, {{ULONG_MAX,(1UL<<59)-1,0,0}},
+        {{0,1UL<<59,0,0}}, {{0,(1UL<<59)+18,0,0}},
+        {{ULONG_MAX,ULONG_MAX,0,0}}, {{0,0,1,0}}, {{0,0,0,0x0800000000000011UL}}
+    };
+    enum { COUNT = sizeof factors/sizeof *factors, WORDS = 2+2*COUNT };
+    static const size_t caps[SEGMENTS] = {WORDS,STACK,8,16*MOST,1,1};
+    static Side side[2];
+    static Input t;
+    Felt code[WORDS];
+    CvmProgram *p;
+    CvmHints *h;
+    size_t i, j;
+
+    memset(code,0,sizeof code);
+    code[0].limb[0] = 0x402780017fff7fffUL;
+    for (i = 0; i < COUNT; ++i) {
+        code[2+2*i].limb[0] = 0x484680017ffe8000UL;
+        code[3+2*i] = factors[i];
+    }
+    p = cvm_program(code,WORDS);
+    assert(p);
+    h = cvm_hints(p,NULL,0);
+    assert(h && h->ops[0] == OP_CALC+COUNT-2);
+    for (i = 0; i < COUNT; ++i) assert(h->prepared[2+2*i].code == shifts[i]);
+    for (i = 0; i < 2; ++i) {
+        side[i].vm = cvm_new(p,caps,SEGMENTS,0);
+        assert(side[i].vm);
+    }
+    t.start.ap = t.start.fp = t.used = 2;
+    t.stack[0].kind = t.stack[1].kind = CVM_FELT;
+    for (i = 0; i < sizeof inputs/sizeof *inputs; ++i) {
+        t.stack[0].as.f = inputs[i];
+        every_way(side,&t,h,WORDS);
+        assert(!side->status && side->done == COUNT+1);
+        for (j = 0; j < COUNT; ++j) {
+            Felt expected;
+            felt_mul(&expected,inputs+i,factors+j);
+            assert(!memcmp(expected.limb,side->vm->segments[1].data[2+j].as.f.limb,
+                           sizeof expected.limb));
+        }
+    }
+    t.used = 5;
+    t.stack[4].kind = CVM_FELT;
+    every_way(side,&t,h,WORDS);
+    assert(side->status && side->done == 3);
+    for (i = 0; i < 2; ++i) cvm_free(side[i].vm);
+    cvm_hints_free(h);
+    cvm_program_free(p);
+}
+
 /* The three range witnesses use AP-relative op0 slots. Each AP++
  * changes the encoded displacement while keeping the pointer fixed.
  * Addresses cross offset zero, and the middle source uses FP. */
@@ -1576,6 +1638,7 @@ int main(void)
     calculation_tags();
     prepared_arithmetic();
     range_witnesses();
+    witness_products();
     prepared_comparison();
     hinted_reservation();
     prepared_depth();

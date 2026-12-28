@@ -260,6 +260,23 @@ theorem push_width (pc start prior literals kind : Nat) (immediate : Bool)
       start+(prior+1)+code/8 = pc+1+immediate.toNat := by
   cases immediate <;> simp <;> omega
 
+/-- Multiplication by 2^64 or 2^123 of an unsigned 128-bit input
+fits below 2^251. For 2^128 the upper input word must fit 59 bits.
+For the split shift, the carry and the truncated high product fit
+together in the same word. None of these results needs reduction. -/
+theorem witness_products (lo hi : Nat) (low : lo < 2^64) (high : hi < 2^64) :
+    let x := lo + 2^64*hi
+    let one := (lo * 2^59) % 2^64
+    let two := lo / 32 + (hi * 2^59) % 2^64
+    let three := hi / 32
+    x*2^64 = 2^64*lo + 2^128*hi ∧ x*2^64 < 2^251 ∧
+    two < 2^64 ∧ x*2^123 = 2^64*one + 2^128*two + 2^192*three ∧
+    x*2^123 < 2^251 ∧
+    (hi < 2^59 ↔ x*2^128 < 2^251) ∧
+    x*2^128 = 2^128*lo + 2^192*hi := by
+  dsimp
+  omega
+
 end CGuards
 
 #print axioms CGuards.frame
@@ -279,3 +296,4 @@ end CGuards
 #print axioms CGuards.range_three
 #print axioms CGuards.push_index
 #print axioms CGuards.push_width
+#print axioms CGuards.witness_products
