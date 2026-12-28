@@ -66,6 +66,9 @@ enum {
 };
 
 enum { CVM_RUN_MAX = 2 + (OP_MOVE-OP_RUN)/8 };
+/* All refinements including the longest move fit below the hint tags. */
+typedef char CvmTagLayout[(OP_RUN < OP_MOVE && OP_MOVE+CVM_RUN_MAX-3 < OP_PERIOD &&
+                           OP_FUSED <= 255) ? 1 : -1];
 
 /* Per-hint tags. Zero selects the generic path. Other rows use their
  * simple CvmHintKind, LE for LE_ADDR, or an exact immediate case here. */

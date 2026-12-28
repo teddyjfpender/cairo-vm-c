@@ -352,6 +352,17 @@ static void prepare_runs(CvmHints *h, const CvmProgram *p)
             ++pc;
             continue;
         }
+        /* A short suffix within an existing arithmetic append group
+         * would split one dispatch into two and lose the already
+         * fetched following branch or call. Keep it in that group. */
+        if (n < 6 &&
+            ((pc && h->ops[pc-1] >= OP_AP && h->ops[pc-1] <= OP_ARITH &&
+              p->plan[pc-1].insn.source != 1) ||
+             (pc >= 2 && h->ops[pc-2] >= OP_AP && h->ops[pc-2] <= OP_ARITH &&
+              p->plan[pc-2].insn.source == 1))) {
+            pc = next;
+            continue;
+        }
         for (shift = 0; (1 << shift) < depth; ++shift) {}
         /* In a stack interval the source advances with the destination.
          * AP operands keep their displacement; FP displacements advance. */

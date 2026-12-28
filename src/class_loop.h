@@ -163,8 +163,8 @@ wide:
 
 /* A straight run has no hints, extensions or control transfers. Its
  * inputs are constants or strictly earlier cells. Check freshness, the
- * entire AP range and the stop once. On a cut, leave the first step
- * to ordinary deduction. A stop in a literal is harmless. */
+ * entire AP range and the stop once. On a cut, take a valid prefix.
+ * A stop in a literal is harmless. */
 CVM_APART
 static size_t append_run(Cvm *v, unsigned tag, size_t remain, size_t halt,
                          unsigned char *marks)
@@ -218,8 +218,26 @@ static size_t append_run(Cvm *v, unsigned tag, size_t remain, size_t halt,
         return i;
     }
     n = 3 + (tag >> 3);
-    if (fp < ((size_t)1 << (tag & 7)) || n > s->cap-ap || n > remain ||
-        halt-pc < 2*n) return 0;
+    if (n > remain) n = remain;
+    if (n > s->cap-ap) n = s->cap-ap;
+    if (fp < ((size_t)1 << (tag & 7)) || halt-pc < 2*n) {
+        /* Short frames can still serve deep AP offsets. Check exact
+         * sources only on a missed depth bound or a nearby stop.
+         * No instruction writes before all offsets in the prefix fit.
+         * Word offsets are negative, so a wrap exceeds any stack. */
+        size_t at = pc;
+        for (i = 0; i < n && at != halt; ++i) {
+            d = &p->plan[at].insn;
+            if (d->source == 1) {
+                if (d->res && (d->op0_fp ? fp : ap+i)+(size_t)d->op0 >= ap+i) break;
+                at += 2;
+            } else {
+                if ((d->source == 2 ? fp : ap+i)+(size_t)d->op1 >= ap+i) break;
+                ++at;
+            }
+        }
+        n = i;
+    }
     for (i = 0; i < n; ++i) {
         d = &p->plan[pc].insn;
         if (d->source == 1) {
@@ -345,18 +363,7 @@ static CvmError run_class(Cvm *v, const CvmHints *h, CvmHost *host,
         z = p->plan+pc;
         d = &z->insn;
         op = h->ops[pc];
-        if (op >= OP_RUN) {
-            if (op < OP_HINT) {
-                if (v->module) goto dispatch;
-                i = append_run(v,(unsigned)(op-OP_RUN),budget-n,halt,marks);
-                if (!i) goto equation;
-                if (marks) omit += i;
-#ifdef CVM_KEEP_ROWS
-                else if (rows && i > 1) group_rows(p,rows+n,rows[n],i);
-#endif
-                n += i-1;
-                continue;
-            }
+        if (op >= OP_HINT) {
             /* cvm_hints tags a PC only for a nonempty hint interval.
              * Keep the last successful hint separate from fallback. */
 #ifdef CVM_KEEP_ROWS
@@ -400,7 +407,6 @@ static CvmError run_class(Cvm *v, const CvmHints *h, CvmHost *host,
             /* The direct assertion tag excludes hints. */
             goto equation;
         }
-dispatch:
         if (v->module) {
             if (!z->valid) { err = CVM_INSTRUCTION; break; }
 #ifdef CVM_KEEP_ROWS
@@ -718,6 +724,18 @@ equation:
             }
             break;
         default:
+            /* Hints and modules have already resolved to base kinds.
+             * Leave the ordinary branch and hint paths unchanged. */
+            if (op >= OP_RUN) {
+                i = append_run(v,(unsigned)(op-OP_RUN),budget-n,halt,marks);
+                if (!i) goto equation;
+                if (marks) omit += i;
+#ifdef CVM_KEEP_ROWS
+                else if (rows && i > 1) group_rows(p,rows+n,rows[n],i);
+#endif
+                n += i-1;
+                continue;
+            }
             if (!z->valid) err = CVM_INSTRUCTION;
 #if defined(CVM_BLAKE_WIDTH) && CVM_BLAKE_WIDTH >= 8
 #ifdef CVM_KEEP_ROWS

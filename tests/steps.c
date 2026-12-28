@@ -5,11 +5,12 @@
  * in between can see. */
 #include <assert.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include "internal.h"
 #include "touch.h"
 
-enum { MOST = 20, SEGMENTS = 6, STACK = 2+5*MOST };
+enum { MOST = 20, SEGMENTS = 6, STACK = 8*MOST };
 enum { STATE = 2, MESSAGE, DIGEST, NARROW };
 #define NEVER (-1000L)          /* nothing was full */
 
@@ -1040,7 +1041,7 @@ static void prepared_period(void)
     Felt code[LENGTH];
     CvmProgram *p;
     CvmHints *h;
-    CvmHint hint;
+    CvmHint hint, *many;
     unsigned i;
 
     memset(code,0,sizeof code);
@@ -1072,6 +1073,60 @@ static void prepared_period(void)
     h = cvm_hints(p,&hint,1);
     assert(h && h->ops[0] != OP_PERIOD && h->ops[17] >= OP_HINT);
     every_way(side,&t,h,LENGTH);
+    cvm_hints_free(h);
+    /* A dense hint prefix fills the last unsigned-short index. Both
+     * endpoints of the remaining, unhinted period are still equal. */
+    many = calloc(USHRT_MAX,sizeof *many);
+    assert(many);
+    hint.pc = 0;
+    for (i = 0; i < USHRT_MAX; ++i) many[i] = hint;
+    h = cvm_hints(p,many,USHRT_MAX);
+    free(many);
+    assert(h && h->compact && h->compact[1] == USHRT_MAX && h->ops[1] == OP_PERIOD);
+    t.start.pc.off = 1;
+    every_way(side,&t,h,LENGTH);
+    assert(!side->status && side->done == LENGTH-1);
+    for (i = 0; i < 2; ++i) cvm_free(side[i].vm);
+    cvm_hints_free(h);
+    cvm_program_free(p);
+}
+
+/* The deepest encoded negative displacement on both bases. A small
+ * FP misses the whole-run guard, yet the AP load at entry is valid.
+ * A stop behind entry must not shorten the selected prefix. */
+static void prepared_depth(void)
+{
+    static const size_t caps[SEGMENTS] = {CVM_RUN_MAX+1,STACK,8,16*MOST,1,1};
+    static Side side[2];
+    static Input t;
+    Felt code[CVM_RUN_MAX+1];
+    CvmProgram *p;
+    CvmHints *h;
+    size_t i;
+
+    memset(code,0,sizeof code);
+    for (i = 1; i <= CVM_RUN_MAX; ++i)
+        code[i].limb[0] = i%2 ? 0x48127f807fff8000UL : 0x480a7f807fff8000UL;
+    p = cvm_program(code,CVM_RUN_MAX+1);
+    assert(p);
+    h = cvm_hints(p,NULL,0);
+    assert(h && h->ops[1] == OP_RUN+8*(CVM_RUN_MAX-3)+7);
+    for (i = 0; i < 2; ++i) {
+        side[i].vm = cvm_new(p,caps,SEGMENTS,0);
+        assert(side[i].vm);
+    }
+    t.start.pc.off = 1;
+    t.used = t.start.ap = t.start.fp = 128;
+    for (i = 0; i < t.used; ++i) t.stack[i] = number();
+    every_way(side,&t,h,CVM_RUN_MAX+1);
+    assert(side->status == CVM_OK && side->done == CVM_RUN_MAX);
+    t.start.fp = 2;
+    every_way(side,&t,h,CVM_RUN_MAX+1);
+    assert(side->done == 1);
+    t.start.fp = 128;
+    t.start.ap = STACK-5;
+    every_way(side,&t,h,CVM_RUN_MAX+1);
+    assert(side->done == 5 && side->status == CVM_LIMIT);
     for (i = 0; i < 2; ++i) cvm_free(side[i].vm);
     cvm_hints_free(h);
     cvm_program_free(p);
@@ -1080,6 +1135,7 @@ static void prepared_period(void)
 int main(void)
 {
     unsigned k;
+    prepared_depth();
     prepared_period();
     prepared_moves();
     prepared_appends();
