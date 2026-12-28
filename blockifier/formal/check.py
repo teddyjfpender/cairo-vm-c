@@ -1,13 +1,11 @@
 """Run CBMC against state.c, including its actual hash and linear probe, and against the
 fee policy in the hash cache of tx.c. Every run also says how much memory it took, and
 one above the limit of docs/maintaining.md is a failure."""
-import json
 import os
 from pathlib import Path
-import resource
 import subprocess
 import sys
-from tempfile import TemporaryDirectory, TemporaryFile
+from tempfile import TemporaryDirectory
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
@@ -15,36 +13,17 @@ sys.path.insert(0, str(ROOT / "formal" / "source"))
 import verify_c
 from verify_c import reach, verify
 
-# docs/maintaining.md: a proof should need less than 4 GB.
-PEAK_KB = 4_000_000
-peaks = {}
+# docs/maintaining.md: a proof should need less than 4 GB. The shared runner allows a little more.
+PEAK_MB = 4_000
+shared = verify_c.run
 
 
 def run(label, args):
-    """verify_c.run with the peak memory of this one CBMC process."""
-    command = [os.environ.get("CBMC", "cbmc"), *args, "--json-ui"]
-
-    def bounded():
-        # Without this a formula that got too large takes the whole machine with it.
-        if sys.platform == "linux":
-            resource.setrlimit(resource.RLIMIT_AS, (2048 * PEAK_KB, 2048 * PEAK_KB))
-
-    with TemporaryFile("w+") as answer:
-        process = subprocess.Popen(command, stdout=answer, preexec_fn=bounded)
-        _, status, used = os.wait4(process.pid, 0)
-        process.returncode = os.waitstatus_to_exitcode(status)
-        answer.seek(0)
-        text = answer.read()
-    peak = used.ru_maxrss // (1024 if sys.platform == "darwin" else 1)
-    if process.returncode < 0:
-        raise SystemExit(f"{label}: CBMC was stopped by signal {-process.returncode} at {peak} KB")
-    if peak > PEAK_KB:
-        raise SystemExit(f"{label}: CBMC took {peak} KB, more than {PEAK_KB}")
-    peaks[label] = max(peak, peaks.get(label, 0))
-    try:
-        return process.returncode, json.loads(text)
-    except json.JSONDecodeError:
-        raise SystemExit(f"{label}: CBMC gave no result, exit {process.returncode}\n{text[-1200:]}")
+    """verify_c.run, and a failure above PEAK_MB."""
+    answer = shared(label, args)
+    if verify_c.PEAK[label] > PEAK_MB:
+        raise SystemExit(f"{label}: CBMC took {verify_c.PEAK[label]} MB, more than {PEAK_MB}")
+    return answer
 
 
 verify_c.run = run
@@ -274,9 +253,9 @@ def main():
     frames()
     publication()
     policies()
-    label = max(peaks, key=peaks.get)
-    print(f"Peak memory of one CBMC process: {peaks[label] // 1000} MB in '{label}', "
-          f"limit {PEAK_KB // 1000} MB", flush=True)
+    label = max(verify_c.PEAK, key=verify_c.PEAK.get)
+    print(f"Peak memory of one CBMC process: {verify_c.PEAK[label]} MB in '{label}', "
+          f"limit {PEAK_MB} MB", flush=True)
 
 
 if __name__ == "__main__":
