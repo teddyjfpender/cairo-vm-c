@@ -156,7 +156,11 @@ priv fn calculate(op: u8, x: Felt, y: Felt) -> Felt fails { Fault } {
         if op == 2 { return mulf(x, y) }
         if op == 3 { return subf(x, y) }
         if iszero(y) { fail .Missing }
-        return divf(x, y)
+        if iszero(x) || eqf(y, felt(1)) { return x }
+        if (x.b | x.c | x.d | y.b | y.c | y.d) == 0 && x.a % y.a == 0 { return felt(x.a / y.a) }
+        // Multiplying the ordinary numerator by a Montgomery inverse
+        // leaves the Montgomery domain. Keep divf as the Fermat reference.
+        return reduce_once(mont_product(x, stark_inv(poseidon_in(y))))
     }
     if op == 4 { fail .Missing }
     if op == 2 { fail .Operand }

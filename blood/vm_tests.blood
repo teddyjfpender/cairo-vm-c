@@ -191,3 +191,29 @@ test "mixed widths, pointer and hole fallback, stale destinations and trace cuts
         }
     }
 }
+
+test "VM inversion agrees with field division for all single-bit divisors" {
+    let d = felt(1)
+    let x = PEDERSEN_SHIFT.x
+    for _ in 0u64..252 {
+        let v = calculate(4, x, d)?
+        assert canonical(v) && v == divf(x, d)
+        let large = calculate(4, negf(felt(1)), d)?
+        assert canonical(large) && mulf(large, d) == negf(felt(1))
+        x = addf(mulf(x, x), felt(17))
+        d = addf(d, d)
+    }
+}
+
+test "VM inversion distinguishes exact integer quotients from field quotients" {
+    assert (try calculate(4, felt(0), felt(0))) is .Err(.Missing)
+    assert (try calculate(4, felt(4), felt(0))) is .Err(.Missing)
+    assert (try calculate(4, ptr(2, 0), felt(1))) is .Err(.Missing)
+    assert calculate(4, felt(42), felt(7))? == felt(6)
+    for y in [felt(3), felt(std.u64.MAX), PEDERSEN_SHIFT.x, negf(felt(1))] {
+        for x in [felt(0), felt(1), felt(7), PEDERSEN_X_LOW.y, negf(felt(1))] {
+            let q = calculate(4, x, y)?
+            assert canonical(q) && q == divf(x, y) && mulf(q, y) == x
+        }
+    }
+}
