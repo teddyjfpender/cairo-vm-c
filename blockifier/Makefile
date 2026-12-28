@@ -79,7 +79,9 @@ build/test-profile: oracle/profile.c oracle/work.c test_parallel.c read_class.c 
  build/play.class build/account.class build/libblockifier.a $(HDR)
 	$(CC) $(CPPFLAGS) $(CFLAGS) -std=c11 -Wall -Wextra -Werror $< read_class.c \
 	    $(foreach f,$(PROFILE_WRAP),-Wl,--wrap=$(f)) $(LIBS) -o $@
-profile: build/test-profile
+build/hash-probe.o: oracle/hash_probe.c $(HDR) Makefile build/cvm/.installed
+	$(CC) $(CPPFLAGS) $(CFLAGS) -std=c11 -Wall -Wextra -Werror -pedantic-errors -c $< -o $@
+profile: build/test-profile build/hash-probe.o
 	@set -e; for case in independent heavy shared single; do \
 	    for width in 1 4; do ./$< $$case $$width; done; \
 	done

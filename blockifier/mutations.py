@@ -13,6 +13,15 @@ import sys
 HERE = Path(__file__).resolve().parent
 OUT = HERE / "build/mutations"
 TESTS = ("execute", "invalid", "calls")
+HASHES = [
+    ("skip validation of unsigned signature words", "tx.c",
+     "!bf_tx_valid(t)) break;", "0) break;"),
+    ("forget odd-length padding", "tx.c",
+     "job->words+i+1 : i+1 == job->len ? &one : &zero;", "job->words+i+1 : &zero;"),
+    ("deduplicate by the first word alone", "tx.c",
+     "memcmp(states+3*j,job->state,sizeof job->state)", "memcmp(states+3*j,job->state,sizeof(Felt))"),
+    ("return digests in scheduled order", "tx.c", "10,out+order[i]);", "10,out+i);"),
+]
 PARALLEL = [
     ("the last validation read may change", "state.c",
      "validated && i >= validated", "validated && i+1 >= validated"),
@@ -69,7 +78,8 @@ def main():
     shutil.rmtree(OUT, ignore_errors=True)
     OUT.mkdir()
     missed = []
-    cases = [(case, ("parallel",)) for case in PARALLEL] + [(case, TESTS) for case in MISTAKES]
+    cases = [(case, ("tx",)) for case in HASHES]
+    cases += [(case, ("parallel",)) for case in PARALLEL] + [(case, TESTS) for case in MISTAKES]
     for (title, name, old, new), tests in cases:
         text = (HERE / name).read_text()
         if text.count(old) != 1:

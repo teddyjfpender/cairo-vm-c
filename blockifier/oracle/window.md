@@ -521,3 +521,36 @@ report counts every call, but only returned and panicked calls have
 defined step totals. `without_steps` counts the others. The instrumentation
 has overhead and excludes the typed node adapter around the session.
 Use the uninstrumented paired executables for all speed ratios.
+
+## Timing the transaction hash scheduler in isolation
+
+The optional [hash probe](hash_probe.c) links into a dedicated Linux
+serial window executable. After the real session completes each block,
+it hashes the same transaction inputs twice with independent persistent
+caches, alternating the order each block. It checks *both* results
+against an uncached `bf_tx_hash` for every transaction. The thread CPU
+clocks exclude this check and the diagnostic allocations. The compact
+receipt and state checks of the ordinary window still apply.
+
+From `blockifier/`, with `CAIRO_VM_C` set to the absolute VM checkout
+and `ORACLE` and `FORK` as in the diagnostic above, run
+
+```sh
+export CARGO_TARGET_DIR="$PWD/build/hash-diagnostic"
+export CFLAGS="-O3 -march=native -DCVM_USE_INT128 -DCVM_USE_SIMD -DCVM_USE_MMAP"
+export RUSTFLAGS="-Ctarget-cpu=native"
+make CVM="$CAIRO_VM_C" build/hash-probe.o
+cargo rustc --locked --release --manifest-path rust/Cargo.toml --example window \
+  --config "paths=[\"$CAIRO_VM_C/bindings/rust\"]" -- \
+  -Clink-arg="$PWD/build/hash-probe.o" -Clink-arg=-Wl,--wrap=bf_session_run_capture
+python3 -B oracle/window.py "$ORACLE" "$FORK/fees" \
+  "$CARGO_TARGET_DIR/release/examples/window" --stream-classes \
+  --chained-os --workers 1 --rounds 1 > replay.json 2> hash-times.json
+```
+
+Only use the final stderr record after successful replay. Divide
+`scalar_ns` by `candidate_ns` per fresh process and take the median
+across repetitions. `prepared` counts transactions in eligible windows,
+including scalar tails and cache hits. `width` is the compiled VM lane
+count. A width of one measures two scalar passes. These are isolated
+hash costs. Use a clean, uninstrumented build for whole-block speed.

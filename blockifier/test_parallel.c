@@ -43,6 +43,7 @@ typedef struct {
     unsigned long bad_slot, resolves;
     int bad_class, bad_export, timing;
     Trace *trace;
+    const BfInput *checked;
 } World;
 
 static void append(Trace *t, const void *x, size_t n)
@@ -71,6 +72,11 @@ static void receipt(void *ctx, size_t index, const BfReceipt *r)
     t->fees += r->bill.fee.limb[0];
     t->reverted += r->status == BF_REVERTED;
     if (w->timing) return;
+    if (w->checked) {
+        Felt scalar;
+        CHECK(bf_tx_hash(&scalar,&w->checked[index].tx,&w->block.chain_id));
+        CHECK(same(&scalar,&r->hash));
+    }
     SAVE(index); SAVE(r->status); SAVE(r->phase); SAVE(r->fee_status); SAVE(r->vm_error);
     SAVE(r->hash); SAVE(r->bill); SAVE(r->usage.kind);
     /* The rest of usage is all unsigned longs. Skip padding after kind. */
@@ -276,6 +282,7 @@ static BfParallelStats compare(World *w, BfInput *inputs, size_t n, size_t worke
     BfStatus s;
     memset(&a,0,sizeof a);
     memset(&b,0,sizeof b);
+    w->checked = inputs;
     w->resolves = 0;
     s = run(w,inputs,n,0,&a,NULL,&x);
     if (s != status || x.index != index)
@@ -287,6 +294,7 @@ static BfParallelStats compare(World *w, BfInput *inputs, size_t n, size_t worke
         CHECK(w->resolves == 140);
     w->resolves = 0;
     CHECK(run(w,inputs,n,workers,&b,&stats,&y) == status);
+    w->checked = NULL;
     if (w->session && n == 24 && status == BF_INCLUDED)
         CHECK(w->resolves == 2);
     CHECK(!memcmp(&x,&y,sizeof x));
