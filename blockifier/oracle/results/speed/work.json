@@ -1,0 +1,630 @@
+{
+  "baseline-1": [
+    {
+      "blocks": 100,
+      "cpu_ns": 357593663,
+      "hashes": 374,
+      "hash_cpu_ns": 25825176,
+      "validation": {
+        "calls": 374,
+        "cpu_ns": 82964670,
+        "steps": 346674,
+        "without_steps": 0
+      },
+      "execution": {
+        "calls": 375,
+        "cpu_ns": 224061787,
+        "steps": 3628428,
+        "without_steps": 1
+      },
+      "transfer": {
+        "calls": 374,
+        "cpu_ns": 7035384,
+        "steps": 138754,
+        "without_steps": 0
+      },
+      "other": {
+        "calls": 0,
+        "cpu_ns": 0,
+        "steps": 0,
+        "without_steps": 0
+      },
+      "retries": 0
+    },
+    {
+      "blocks": 100,
+      "cpu_ns": 332560022,
+      "hashes": 374,
+      "hash_cpu_ns": 25475852,
+      "validation": {
+        "calls": 374,
+        "cpu_ns": 81503828,
+        "steps": 346674,
+        "without_steps": 0
+      },
+      "execution": {
+        "calls": 375,
+        "cpu_ns": 199785963,
+        "steps": 3628428,
+        "without_steps": 1
+      },
+      "transfer": {
+        "calls": 374,
+        "cpu_ns": 8166967,
+        "steps": 138754,
+        "without_steps": 0
+      },
+      "other": {
+        "calls": 0,
+        "cpu_ns": 0,
+        "steps": 0,
+        "without_steps": 0
+      },
+      "retries": 0
+    },
+    {
+      "blocks": 100,
+      "cpu_ns": 313502048,
+      "hashes": 374,
+      "hash_cpu_ns": 25501848,
+      "validation": {
+        "calls": 374,
+        "cpu_ns": 78606115,
+        "steps": 346674,
+        "without_steps": 0
+      },
+      "execution": {
+        "calls": 375,
+        "cpu_ns": 186783141,
+        "steps": 3628428,
+        "without_steps": 1
+      },
+      "transfer": {
+        "calls": 374,
+        "cpu_ns": 6600467,
+        "steps": 138754,
+        "without_steps": 0
+      },
+      "other": {
+        "calls": 0,
+        "cpu_ns": 0,
+        "steps": 0,
+        "without_steps": 0
+      },
+      "retries": 0
+    },
+    {
+      "blocks": 100,
+      "cpu_ns": 343639723,
+      "hashes": 374,
+      "hash_cpu_ns": 26310225,
+      "validation": {
+        "calls": 374,
+        "cpu_ns": 89317466,
+        "steps": 346674,
+        "without_steps": 0
+      },
+      "execution": {
+        "calls": 375,
+        "cpu_ns": 199190939,
+        "steps": 3628428,
+        "without_steps": 1
+      },
+      "transfer": {
+        "calls": 374,
+        "cpu_ns": 8486958,
+        "steps": 138754,
+        "without_steps": 0
+      },
+      "other": {
+        "calls": 0,
+        "cpu_ns": 0,
+        "steps": 0,
+        "without_steps": 0
+      },
+      "retries": 0
+    },
+    {
+      "blocks": 100,
+      "cpu_ns": 322625405,
+      "hashes": 374,
+      "hash_cpu_ns": 25320837,
+      "validation": {
+        "calls": 374,
+        "cpu_ns": 82651679,
+        "steps": 346674,
+        "without_steps": 0
+      },
+      "execution": {
+        "calls": 375,
+        "cpu_ns": 189789734,
+        "steps": 3628428,
+        "without_steps": 1
+      },
+      "transfer": {
+        "calls": 374,
+        "cpu_ns": 7012867,
+        "steps": 138754,
+        "without_steps": 0
+      },
+      "other": {
+        "calls": 0,
+        "cpu_ns": 0,
+        "steps": 0,
+        "without_steps": 0
+      },
+      "retries": 0
+    }
+  ],
+  "candidate-1": [
+    {
+      "blocks": 100,
+      "cpu_ns": 292583200,
+      "hashes": 374,
+      "hash_cpu_ns": 24105568,
+      "validation": {
+        "calls": 374,
+        "cpu_ns": 80159928,
+        "steps": 346674,
+        "without_steps": 0
+      },
+      "execution": {
+        "calls": 374,
+        "cpu_ns": 165197719,
+        "steps": 3628428,
+        "without_steps": 0
+      },
+      "transfer": {
+        "calls": 374,
+        "cpu_ns": 6639440,
+        "steps": 138754,
+        "without_steps": 0
+      },
+      "other": {
+        "calls": 0,
+        "cpu_ns": 0,
+        "steps": 0,
+        "without_steps": 0
+      },
+      "retries": 0
+    },
+    {
+      "blocks": 100,
+      "cpu_ns": 291597835,
+      "hashes": 374,
+      "hash_cpu_ns": 23361682,
+      "validation": {
+        "calls": 374,
+        "cpu_ns": 78629716,
+        "steps": 346674,
+        "without_steps": 0
+      },
+      "execution": {
+        "calls": 374,
+        "cpu_ns": 167761016,
+        "steps": 3628428,
+        "without_steps": 0
+      },
+      "transfer": {
+        "calls": 374,
+        "cpu_ns": 6210029,
+        "steps": 138754,
+        "without_steps": 0
+      },
+      "other": {
+        "calls": 0,
+        "cpu_ns": 0,
+        "steps": 0,
+        "without_steps": 0
+      },
+      "retries": 0
+    },
+    {
+      "blocks": 100,
+      "cpu_ns": 285605154,
+      "hashes": 374,
+      "hash_cpu_ns": 26420613,
+      "validation": {
+        "calls": 374,
+        "cpu_ns": 78153836,
+        "steps": 346674,
+        "without_steps": 0
+      },
+      "execution": {
+        "calls": 374,
+        "cpu_ns": 159813072,
+        "steps": 3628428,
+        "without_steps": 0
+      },
+      "transfer": {
+        "calls": 374,
+        "cpu_ns": 6126449,
+        "steps": 138754,
+        "without_steps": 0
+      },
+      "other": {
+        "calls": 0,
+        "cpu_ns": 0,
+        "steps": 0,
+        "without_steps": 0
+      },
+      "retries": 0
+    },
+    {
+      "blocks": 100,
+      "cpu_ns": 284245036,
+      "hashes": 374,
+      "hash_cpu_ns": 22457442,
+      "validation": {
+        "calls": 374,
+        "cpu_ns": 78566430,
+        "steps": 346674,
+        "without_steps": 0
+      },
+      "execution": {
+        "calls": 374,
+        "cpu_ns": 161670646,
+        "steps": 3628428,
+        "without_steps": 0
+      },
+      "transfer": {
+        "calls": 374,
+        "cpu_ns": 6239038,
+        "steps": 138754,
+        "without_steps": 0
+      },
+      "other": {
+        "calls": 0,
+        "cpu_ns": 0,
+        "steps": 0,
+        "without_steps": 0
+      },
+      "retries": 0
+    },
+    {
+      "blocks": 100,
+      "cpu_ns": 311750858,
+      "hashes": 374,
+      "hash_cpu_ns": 24468572,
+      "validation": {
+        "calls": 374,
+        "cpu_ns": 82609698,
+        "steps": 346674,
+        "without_steps": 0
+      },
+      "execution": {
+        "calls": 374,
+        "cpu_ns": 180726108,
+        "steps": 3628428,
+        "without_steps": 0
+      },
+      "transfer": {
+        "calls": 374,
+        "cpu_ns": 6978254,
+        "steps": 138754,
+        "without_steps": 0
+      },
+      "other": {
+        "calls": 0,
+        "cpu_ns": 0,
+        "steps": 0,
+        "without_steps": 0
+      },
+      "retries": 0
+    }
+  ],
+  "baseline-4": [
+    {
+      "blocks": 100,
+      "cpu_ns": 477690941,
+      "hashes": 438,
+      "hash_cpu_ns": 33366795,
+      "validation": {
+        "calls": 434,
+        "cpu_ns": 121342106,
+        "steps": 398189,
+        "without_steps": 0
+      },
+      "execution": {
+        "calls": 434,
+        "cpu_ns": 273402994,
+        "steps": 4387943,
+        "without_steps": 10
+      },
+      "transfer": {
+        "calls": 374,
+        "cpu_ns": 8692289,
+        "steps": 138754,
+        "without_steps": 0
+      },
+      "other": {
+        "calls": 0,
+        "cpu_ns": 0,
+        "steps": 0,
+        "without_steps": 0
+      },
+      "retries": 51
+    },
+    {
+      "blocks": 100,
+      "cpu_ns": 467046408,
+      "hashes": 440,
+      "hash_cpu_ns": 31211398,
+      "validation": {
+        "calls": 436,
+        "cpu_ns": 113928170,
+        "steps": 399812,
+        "without_steps": 0
+      },
+      "execution": {
+        "calls": 437,
+        "cpu_ns": 276146358,
+        "steps": 4415519,
+        "without_steps": 10
+      },
+      "transfer": {
+        "calls": 374,
+        "cpu_ns": 8135776,
+        "steps": 138754,
+        "without_steps": 0
+      },
+      "other": {
+        "calls": 0,
+        "cpu_ns": 0,
+        "steps": 0,
+        "without_steps": 0
+      },
+      "retries": 53
+    },
+    {
+      "blocks": 100,
+      "cpu_ns": 475469576,
+      "hashes": 439,
+      "hash_cpu_ns": 33073240,
+      "validation": {
+        "calls": 435,
+        "cpu_ns": 119264494,
+        "steps": 398338,
+        "without_steps": 1
+      },
+      "execution": {
+        "calls": 431,
+        "cpu_ns": 275239496,
+        "steps": 4389543,
+        "without_steps": 8
+      },
+      "transfer": {
+        "calls": 374,
+        "cpu_ns": 8685662,
+        "steps": 138754,
+        "without_steps": 0
+      },
+      "other": {
+        "calls": 0,
+        "cpu_ns": 0,
+        "steps": 0,
+        "without_steps": 0
+      },
+      "retries": 52
+    },
+    {
+      "blocks": 100,
+      "cpu_ns": 506069819,
+      "hashes": 439,
+      "hash_cpu_ns": 35816787,
+      "validation": {
+        "calls": 435,
+        "cpu_ns": 123643681,
+        "steps": 400809,
+        "without_steps": 0
+      },
+      "execution": {
+        "calls": 435,
+        "cpu_ns": 294049925,
+        "steps": 4423482,
+        "without_steps": 9
+      },
+      "transfer": {
+        "calls": 374,
+        "cpu_ns": 8913795,
+        "steps": 138754,
+        "without_steps": 0
+      },
+      "other": {
+        "calls": 0,
+        "cpu_ns": 0,
+        "steps": 0,
+        "without_steps": 0
+      },
+      "retries": 52
+    },
+    {
+      "blocks": 100,
+      "cpu_ns": 476431975,
+      "hashes": 439,
+      "hash_cpu_ns": 34951497,
+      "validation": {
+        "calls": 435,
+        "cpu_ns": 121090615,
+        "steps": 398717,
+        "without_steps": 0
+      },
+      "execution": {
+        "calls": 435,
+        "cpu_ns": 269910234,
+        "steps": 4412005,
+        "without_steps": 10
+      },
+      "transfer": {
+        "calls": 374,
+        "cpu_ns": 8999090,
+        "steps": 138754,
+        "without_steps": 0
+      },
+      "other": {
+        "calls": 0,
+        "cpu_ns": 0,
+        "steps": 0,
+        "without_steps": 0
+      },
+      "retries": 52
+    }
+  ],
+  "candidate-4": [
+    {
+      "blocks": 100,
+      "cpu_ns": 410059572,
+      "hashes": 378,
+      "hash_cpu_ns": 28257216,
+      "validation": {
+        "calls": 374,
+        "cpu_ns": 100351098,
+        "steps": 346674,
+        "without_steps": 0
+      },
+      "execution": {
+        "calls": 387,
+        "cpu_ns": 234425631,
+        "steps": 3804439,
+        "without_steps": 1
+      },
+      "transfer": {
+        "calls": 374,
+        "cpu_ns": 8376703,
+        "steps": 138754,
+        "without_steps": 0
+      },
+      "other": {
+        "calls": 0,
+        "cpu_ns": 0,
+        "steps": 0,
+        "without_steps": 0
+      },
+      "retries": 17
+    },
+    {
+      "blocks": 100,
+      "cpu_ns": 434502940,
+      "hashes": 378,
+      "hash_cpu_ns": 31152847,
+      "validation": {
+        "calls": 374,
+        "cpu_ns": 111176400,
+        "steps": 346674,
+        "without_steps": 0
+      },
+      "execution": {
+        "calls": 385,
+        "cpu_ns": 240990977,
+        "steps": 3759150,
+        "without_steps": 2
+      },
+      "transfer": {
+        "calls": 374,
+        "cpu_ns": 9045921,
+        "steps": 138754,
+        "without_steps": 0
+      },
+      "other": {
+        "calls": 0,
+        "cpu_ns": 0,
+        "steps": 0,
+        "without_steps": 0
+      },
+      "retries": 15
+    },
+    {
+      "blocks": 100,
+      "cpu_ns": 424193372,
+      "hashes": 378,
+      "hash_cpu_ns": 28284213,
+      "validation": {
+        "calls": 374,
+        "cpu_ns": 101941712,
+        "steps": 346674,
+        "without_steps": 0
+      },
+      "execution": {
+        "calls": 387,
+        "cpu_ns": 243498004,
+        "steps": 3825180,
+        "without_steps": 1
+      },
+      "transfer": {
+        "calls": 374,
+        "cpu_ns": 9143398,
+        "steps": 138754,
+        "without_steps": 0
+      },
+      "other": {
+        "calls": 0,
+        "cpu_ns": 0,
+        "steps": 0,
+        "without_steps": 0
+      },
+      "retries": 17
+    },
+    {
+      "blocks": 100,
+      "cpu_ns": 429278847,
+      "hashes": 378,
+      "hash_cpu_ns": 29094835,
+      "validation": {
+        "calls": 374,
+        "cpu_ns": 103028769,
+        "steps": 346674,
+        "without_steps": 0
+      },
+      "execution": {
+        "calls": 386,
+        "cpu_ns": 246098600,
+        "steps": 3790469,
+        "without_steps": 1
+      },
+      "transfer": {
+        "calls": 374,
+        "cpu_ns": 8911326,
+        "steps": 138754,
+        "without_steps": 0
+      },
+      "other": {
+        "calls": 0,
+        "cpu_ns": 0,
+        "steps": 0,
+        "without_steps": 0
+      },
+      "retries": 16
+    },
+    {
+      "blocks": 100,
+      "cpu_ns": 428715841,
+      "hashes": 377,
+      "hash_cpu_ns": 29485655,
+      "validation": {
+        "calls": 374,
+        "cpu_ns": 101993804,
+        "steps": 346674,
+        "without_steps": 0
+      },
+      "execution": {
+        "calls": 386,
+        "cpu_ns": 245478823,
+        "steps": 3789107,
+        "without_steps": 1
+      },
+      "transfer": {
+        "calls": 374,
+        "cpu_ns": 10194517,
+        "steps": 138754,
+        "without_steps": 0
+      },
+      "other": {
+        "calls": 0,
+        "cpu_ns": 0,
+        "steps": 0,
+        "without_steps": 0
+      },
+      "retries": 15
+    }
+  ]
+}

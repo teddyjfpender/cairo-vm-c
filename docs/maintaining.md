@@ -8,6 +8,7 @@
 | [src](../src) | The library. `cpu.c` has the main loop, `hints.c` the hints, `builtin.c` the builtins, `syscall.c`, `call.c` and `state.c` the contract calls, `rules.c` the checks of what a caller gives |
 | [bindings/rust](../bindings/rust) | The crate. `raw.rs` mirrors the header. Everything else is built on that |
 | [examples](../examples) | Programs to copy from. CI runs all of them |
+| [blockifier](../blockifier) | A transaction executor on top of the library, with its own Makefile and workflow. It may use only what `engine.h` calls stable |
 | [tests](../tests), [fuzz](../fuzz), [formal](../formal) | [How it is checked](checks.md) |
 | [bench](../bench) | [The speed](speed.md) |
 

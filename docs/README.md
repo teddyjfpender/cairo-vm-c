@@ -8,6 +8,7 @@
 | [host.md](host.md) | The C interface: callbacks, statuses, syscalls, receipts, and what zero means |
 | [executor.md](executor.md) | From one call to a whole transaction with a fee, and the text of a revert |
 | [node.md](node.md) | A node that has Blockifier: what goes where, and what must run on the Rust VM |
+| [blockifier](../blockifier/README.md) | A transaction executor in C on top of this library: what it covers, and what it does not |
 | [programs.md](programs.md) | CairoZero programs, traces, Cairo PIEs, proof mode, and the parts of the VM |
 | [proof-mode.md](proof-mode.md) | What a prover needs from a run, what this library has of it, and what comes next |
 

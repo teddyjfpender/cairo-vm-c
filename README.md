@@ -123,6 +123,13 @@ python3 cairo-vm-c/tools/casm_text.py cairo-vm-c/examples/account.casm.json > ac
 | Starknet's text of a revert | The text of some failed Cairo instructions |
 | Linux and macOS, GCC and Clang, C++ hosts | Windows, 32 bits, a package on crates.io |
 
+**[blockifier/](blockifier/README.md)** is a transaction executor in C on top of this library, for Starknet 0.14.4 and a release
+candidate of 0.14.5, chosen by the version of the block:
+account validation, execution, fees, the limits of a block, and the changes and reads of its state, also on several
+threads. It is compared with the public Rust Blockifier on signed transactions and random trees of calls, and it
+repeated 200 mainnet blocks, with an earlier revision 346. **It is not a replacement for a node's Blockifier yet**: no node runs it, most of the
+chain's history was not tried, and some answers still need another executor. [What is missing](blockifier/README.md#scope-of-replacement).
+
 When the library cannot be sure what Starknet does, it says so and gives no verdict. Run that call on
 another VM. [docs/node.md](docs/node.md) explains this for a node with Blockifier.
 

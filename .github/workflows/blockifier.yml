@@ -1,0 +1,98 @@
+# Checks the transaction executor in blockifier/ against the VM of the same commit.
+# It starts for a change of that folder and of what the folder uses of the VM: the
+# stable headers, the Rust binding, the error texts and the test of Cairo 0. A change
+# inside the VM has the VM's own checks. To run this for one, start it by hand.
+name: blockifier
+on:
+  push:
+    branches: [main, "blockifier/**"]
+    paths: &paths
+      - blockifier/**
+      - include/engine.h
+      - include/felt.h
+      - include/curve.h
+      - include/builtin.h
+      - include/hints.h
+      - include/hint.def
+      - bindings/rust/**
+      - examples/revert_text.*
+      - examples/starknet_0_14_4.h
+      - tests/legacy.c
+      - tests/legacy/**
+      - .github/workflows/blockifier.yml
+  pull_request:
+    paths: *paths
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+defaults:
+  run:
+    working-directory: blockifier
+jobs:
+  proofs:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - run: make -C .. proof-tools TOOLS="lean cbmc"
+      - run: make proofs
+  # Strict C89, the public headers only, all tests and the signed run. Then mistakes
+  # are planted, and the tests have to find each.
+  c:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        cc: [gcc, clang]
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - run: make -j4 CC=${{ matrix.cc }} all
+      - run: make CC=${{ matrix.cc }} check
+      - run: make CC=${{ matrix.cc }} mutations
+      - run: make results
+  sanitize:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - run: make sanitize
+  # Workers and callbacks of the parallel executor. A planted race has to be found.
+  race:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - run: sudo sysctl vm.mmap_rnd_bits=28
+      - run: make race
+  rust:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: blockifier/rust
+    env:
+      RUSTFLAGS: -D warnings
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - run: rustup toolchain install 1.97.1 --profile minimal -c rustfmt -c clippy && rustup default 1.97.1
+      - run: cargo fmt --check
+      - run: cargo clippy --locked --all-targets -- -D warnings
+      - run: cargo test --locked
+      - run: cargo test --locked --no-default-features
+  # The same transactions on StarkWare's Blockifier 0.21.0-rc.1 from crates.io.
+  compare:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - run: rustup toolchain install 1.97.1 --profile minimal && rustup default 1.97.1
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: blockifier/build/oracle-public/target
+          key: blockifier-1.97.1-${{ hashFiles('blockifier/oracle/Cargo.lock') }}
+      - run: make compare
+      - run: cargo test --release --locked --manifest-path build/oracle-public/Cargo.toml --bin window_rust

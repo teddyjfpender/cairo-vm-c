@@ -1,0 +1,88 @@
+[
+  {
+    "before": {
+      "evidence": {
+        "first": 20061000,
+        "last": 20061099,
+        "root": "0x79aa40da8f9137d1225175322016328723d5b3dae2b584b9c107c491f45777c",
+        "classes": 75,
+        "SUCCEEDED": 279,
+        "REVERTED": 95,
+        "events": 1525,
+        "workers": 1
+      },
+      "requests": {
+        "state": 2283,
+        "candidate": 0,
+        "parallel": 1,
+        "bouncer": 100
+      },
+      "total": 2384,
+      "sha256": "3705bf181f81b97834a00143a0bb421e1412c4fcbc421e9aa2faae8f6cbca20c"
+    },
+    "after": {
+      "evidence": {
+        "first": 20061000,
+        "last": 20061099,
+        "root": "0x79aa40da8f9137d1225175322016328723d5b3dae2b584b9c107c491f45777c",
+        "classes": 75,
+        "SUCCEEDED": 279,
+        "REVERTED": 95,
+        "events": 1525,
+        "workers": 1
+      },
+      "requests": {
+        "state": 44,
+        "candidate": 0,
+        "parallel": 1,
+        "bouncer": 1
+      },
+      "total": 46,
+      "sha256": "dfafd636fc7e266cd406546e805907cdbdf29c4b2d9c6ca37103fb1b94f7beab"
+    },
+    "reduction": 51.82608695652174
+  },
+  {
+    "before": {
+      "evidence": {
+        "first": 20061000,
+        "last": 20061099,
+        "root": "0x79aa40da8f9137d1225175322016328723d5b3dae2b584b9c107c491f45777c",
+        "classes": 75,
+        "SUCCEEDED": 279,
+        "REVERTED": 95,
+        "events": 1525,
+        "workers": 4
+      },
+      "requests": {
+        "state": 3801,
+        "candidate": 0,
+        "parallel": 4,
+        "bouncer": 100
+      },
+      "total": 3905,
+      "sha256": "3705bf181f81b97834a00143a0bb421e1412c4fcbc421e9aa2faae8f6cbca20c"
+    },
+    "after": {
+      "evidence": {
+        "first": 20061000,
+        "last": 20061099,
+        "root": "0x79aa40da8f9137d1225175322016328723d5b3dae2b584b9c107c491f45777c",
+        "classes": 75,
+        "SUCCEEDED": 279,
+        "REVERTED": 95,
+        "events": 1525,
+        "workers": 4
+      },
+      "requests": {
+        "state": 103,
+        "candidate": 0,
+        "parallel": 4,
+        "bouncer": 1
+      },
+      "total": 108,
+      "sha256": "dfafd636fc7e266cd406546e805907cdbdf29c4b2d9c6ca37103fb1b94f7beab"
+    },
+    "reduction": 36.157407407407405
+  }
+]
