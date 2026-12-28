@@ -1,4 +1,8 @@
-# Block execution on Starknet mainnet
+# Earlier mainnet comparison at 40bcf52
+
+> The [current results](WINDOW.md) cover the entire modern window, including
+> reverts and contract deployments. The narrower comparison below records the
+> earlier 44-block experiment and its build instructions.
 
 Blood executed **100 consecutive historical blocks and 44 complete modern
 blocks**. Each Blood run uses its own transaction executor, Cairo interpreter,

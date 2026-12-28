@@ -6,10 +6,16 @@ and its standard library. The executable contains no C VM or C field bindings.
 The C build is unchanged. Use trusted test programs only. Blood is pre-alpha
 and this implementation has no audit or formal refinement proof.
 
-For the [mainnet execution comparison](MAINNET.md), Blood runs 100
-consecutive historical blocks and 44 of 100 modern blocks. The report
-includes raw per-height timings, commitment checks and the unsupported
-cases. General Blockifier coverage is incomplete.
+[Mainnet results and operating limits](WINDOW.md) cover **200 SN_MAIN
+blocks in two disjoint windows**. Blood executes 1,588 historical transactions
+and 374 modern transactions. The modern driver carries state from one parent
+through 100 consecutive blocks, including 95 paid reverts. The oracle
+independently rebuilds all roots. For supported arithmetic and state
+invariants, see the [formal checks](formal/README.md).
+
+Run `make -C blood verify` for public tests and proof checks. The
+[external JSON adapter](stack/modern/chain.py) and `build/blood-vm chain`
+accept a bounded 0.14.4 Invoke V3 batch with trusted CASM and parent state.
 
 For synthetic signed V3 blocks, see the [Rust, C and Blood stack comparison](STACK.md).
 The restricted Blood Blockifier profile runs the real account and token CASM,
