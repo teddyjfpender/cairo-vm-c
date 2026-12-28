@@ -10,6 +10,7 @@ priv struct Binding { address: Felt, hash: Felt }
 
 priv struct Registry {
     aliases: bool, token: Felt, abi: MainnetAbi, code: Vec<Contract>, meta: Vec<WindowClass>
+    spare: Vec<CallMemory> = [], owner: u64 = 0
 }
 
 priv struct WindowBlock {
@@ -39,26 +40,15 @@ priv fn read_registry(mut r: Reader, fast: bool, chain: bool) -> Registry fails 
     let count = reader_size(mut r, 512)?
     if count == 0 || iszero(token) { fail .Operand }
     let engine = Registry { aliases, token, abi: mainnet_abi(), code: [], meta: [] }
-    let ped = if fast { PedersenTable.new() } else { PedersenTable { points: [] } }
-    let roots = if fast { root_table() } else { empty_roots() }
     for i in 0..count {
         let hash = take_word(mut r)?
         if iszero(hash) || (i > 0 && !less_word(engine.meta[i - 1].hash, hash)) { fail .Conflict }
         let sierra = reader_size(mut r, 1)? == 1
         let c = load_contract(mut r)?
         c.vm.cache = block_cache(fast)
-        if fast {
-            let hash_used = false
-            let curve_used = false
-            for e in c.entries {
-                for j in 0..e.n {
-                    let k = (e.kinds >> (8 * j)) & 255
-                    if k == 2 { hash_used = true }
-                    if k == 4 { curve_used = true }
-                }
-            }
-            if hash_used { c.vm.table = ped.clone() }
-            if curve_used { c.vm.roots = roots.clone() }
+        if fast && i == 0 {
+            c.vm.table = PedersenTable.new()
+            c.vm.roots = root_table()
         }
         engine.code.push(move c)
         engine.meta.push(WindowClass { hash, sierra })
@@ -98,22 +88,46 @@ priv fn binding(s: WindowState, address: Felt) -> Felt fails { Fault } {
     fail .Missing
 }
 
-// Reentry needs an independent VM stack and segments. Allocate a second
-// image only when all prepared copies are live. Reuse it on later calls.
-priv fn resolve_code(mut engine: Registry, hash: Felt) -> u64 fails { Fault } {
-    let source = engine.meta.len()
-    for i in 0..engine.meta.len() {
-        if eqf(engine.meta[i].hash, hash) {
-            if !engine.meta[i].busy { return i }
-            source = i
-        }
+// The class index is immutable after loading. Nested calls borrow the same
+// class and its deterministic arithmetic caches, even during reentry.
+priv fn resolve_code(engine: Registry, hash: Felt) -> u64 fails { Fault } {
+    let lo = 0u64
+    let hi = engine.meta.len()
+    while lo < hi {
+        let mid = (lo + hi) >> 1
+        let candidate = engine.meta[mid].hash
+        if eqf(candidate, hash) { return mid }
+        if less_word(candidate, hash) { lo = mid + 1 } else { hi = mid }
     }
-    if source == engine.meta.len() { fail .Missing }
-    if engine.meta.len() >= 1024 { fail .Limit }
-    let copy = engine.code[source].clone()
-    let desc = engine.meta[source]
-    let id = engine.meta.len()
-    engine.code.push(move copy)
-    engine.meta.push(WindowClass { hash, sierra: desc.sierra })
-    id
+    fail .Missing
+}
+
+// Everything begin_call can mutate except the deterministic caches.
+// The price pointer depends on the entry's builtin count. VM tracing
+// is disabled for these executions. Frames themselves are call-local.
+priv struct CallMemory {
+    regs: Regs, price: Felt, gaps: u64 = 0, active: u64 = 0
+    cells: Vec<Felt> = [], extra: Vec<Segment> = []
+}
+
+priv fn swap_memory(mut vm: Machine, mut frame: CallMemory) {
+    let last = vm.code.len() - 1
+    frame.price = std.mem.replace(mut vm.code[last], frame.price)
+    frame.regs = std.mem.replace(mut vm.regs, frame.regs)
+    frame.gaps = std.mem.replace(mut vm.gaps, frame.gaps)
+    frame.active = std.mem.replace(mut vm.active, frame.active)
+    frame.cells = std.mem.replace(mut vm.cells, std.mem.take(mut frame.cells))
+    frame.extra = std.mem.replace(mut vm.extra, std.mem.take(mut frame.extra))
+}
+
+// A serial worker needs only one copy of the arithmetic tables. Move
+// the vector descriptors to the active image, including when resuming
+// a caller. The backing storage and its immutable contents stay put.
+priv fn activate(mut e: Registry, index: u64) {
+    if index == e.owner || !e.code[index].vm.cache.fast { return }
+    let table = std.mem.replace(mut e.code[e.owner].vm.table, PedersenTable { points: [] })
+    let roots = std.mem.replace(mut e.code[e.owner].vm.roots, empty_roots())
+    e.code[index].vm.table = move table
+    e.code[index].vm.roots = move roots
+    e.owner = index
 }

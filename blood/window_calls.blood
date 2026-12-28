@@ -3,11 +3,17 @@ namespace cairo
 priv fn window_call(mut e: Registry, mut s: WindowState, tx: MainnetTx, hash: Felt,
                     call: Call, data: [Felt], parent_steps: bool) -> Returned fails { Fault } {
     if s.depth >= 300 || s.run.host.calls >= 16384 { fail .Limit }
-    let index = resolve_code(mut e, hash)?
+    let index = resolve_code(e, hash)?
     let steps = parent_steps || !e.meta[index].sierra
     let actual = call.clone()
     if steps { actual.gas = 10000000000 }
     s.depth += 1
+    activate(mut e, index)
+    let nested = e.meta[index].busy
+    if nested {
+        while e.spare.len() < s.depth { e.spare.push(CallMemory { regs: start(0, 0), price: felt(0) }) }
+        swap_memory(mut e.code[index].vm, mut e.spare[s.depth - 1])
+    }
     e.meta[index].busy = true
     let id = s.run.calls.len()
     s.run.calls.push(MainnetCall { contract: call.contract, selector: call.name, result: [] })
@@ -74,7 +80,8 @@ priv fn window_call(mut e: Registry, mut s: WindowState, tx: MainnetTx, hash: Fe
         s.panics.push(PanicFrame { address: call.contract, hash, selector: call.name, words: outcome.words.clone() })
     }
     s.run.calls[id].result = outcome.words.clone()
-    e.meta[index].busy = false
+    if nested { swap_memory(mut e.code[index].vm, mut e.spare[s.depth - 1]) }
+    e.meta[index].busy = nested
     s.depth -= 1
     outcome
 }
@@ -149,7 +156,8 @@ priv fn window_syscall(mut e: Registry, mut s: WindowState, tx: MainnetTx,
         let zero = narrow(scalar(e.code[i].vm, f, 6)?)?
         if zero > 1 { fail .Operand }
         let deployer = if zero == 1 { felt(0) } else { caller }
-        target = contract_address(deployer, selector, hash, args)
+        target = if s.run.host.fast { e.code[i].vm.table.contract_address(deployer, selector, hash, args) }
+                 else { contract_address(deployer, selector, hash, args) }
         if !iszero(binding(s, target)?) { fail .Conflict }
         s.changes.push(Binding { address: target, hash })
         selector = entry_selector("constructor")
@@ -172,6 +180,7 @@ priv fn window_syscall(mut e: Registry, mut s: WindowState, tx: MainnetTx,
     let call = Call { contract: target, caller, name: selector, gas: debit(gas, debit_amount)?,
                       validate: f.call.validate, category: if deploy { 0 } else { 1 } }
     let result = window_call(mut e, mut s, tx, hash, call, args, steps)?
+    activate(mut e, i)
     if result.failed {
         if deploy { fail .Transaction }
         restore(mut s.run.host, saved)

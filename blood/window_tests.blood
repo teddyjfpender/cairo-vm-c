@@ -38,3 +38,24 @@ test "missing alias leaves, invalid old aliases and duplicate nonce openings fai
     let r = Reader { data: [felt(2), felt(3), felt(1), felt(3), felt(2)] }
     assert (try read_nonces(mut r)) is .Err(.Conflict)
 }
+
+test "reentry restores outer price pointer, registers, sparse stack and builtin memory" {
+    let vm = Machine.new([felt(1), felt(0)], 128, start(5, 3))?
+    let memory = CallMemory { regs: start(0, 0), price: felt(0) }
+    vm.seed(4, .Number(felt(99)))?
+    let id = segment(mut vm, 1)?
+    store_extra(mut vm, Addr { seg: id, off: 0 }, felt(97))?
+    vm.code[1] = ptr(4, 0)
+    swap_memory(mut vm, mut memory)
+    assert vm.used() == 0 && vm.active == 0 && vm.gaps == 0
+    vm.reset(start(1, 1))
+    vm.code[1] = ptr(7, 0)
+    vm.seed(0, .Number(felt(1)))?
+    let inner = segment(mut vm, 0)?
+    store_extra(mut vm, Addr { seg: inner, off: 0 }, felt(8))?
+    swap_memory(mut vm, mut memory)
+    assert vm.regs == start(5, 3) && vm.code[1] == ptr(4, 0)
+    assert vm.used() == 5 && vm.gaps == 4 && vm.active == 1
+    assert vm.cells[4] == felt(99) && vm.extra[0].cells[0] == felt(97) && vm.extra[0].kind == 1
+    assert memory.price == ptr(7, 0) && memory.extra[0].cells[0] == felt(8)
+}

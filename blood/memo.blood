@@ -53,7 +53,7 @@ priv fn hint_root(mut h: Host, table: RootTable, x: Felt) -> Felt {
         }
     }
     let y = field_sqrt_with(table, x)
-    if h.roots.len() == 16 { h.roots.clear() }
+    if h.roots.len() == 256 { h.roots.clear() }
     h.roots.push(Root { x, y })
     y
 }
