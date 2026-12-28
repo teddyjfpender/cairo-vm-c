@@ -161,6 +161,60 @@ wide:
     return 1;
 }
 
+/* A straight run has no hints, extensions or control transfers. Its
+ * inputs are constants or strictly earlier cells. Check freshness, the
+ * entire AP range and the stop once. On a cut, leave the first step
+ * to ordinary deduction. A stop in a literal is harmless. */
+CVM_APART
+static size_t append_run(Cvm *v, unsigned tag, size_t remain, size_t halt,
+                         unsigned char *marks)
+{
+    const CvmProgram *p = v->program;
+    const CvmInsn *d;
+    Segment *s = v->segments+1;
+    CvmValue *mem = s->data;
+    size_t i, k, n, pc, ap, fp;
+
+    pc = v->r.pc.off;
+    ap = v->r.ap;
+    fp = v->r.fp;
+    n = 3 + (tag >> 3);
+    if (ap < s->used || ap > s->cap || fp < ((size_t)1 << (tag & 7)) ||
+        !cvm_frame_ready(s,fp) || n > s->cap-ap || n > remain ||
+        halt-pc < 2*n) return 0;
+    for (i = 0; i < n; ++i) {
+        d = &p->plan[pc].insn;
+        if (d->source == 1) {
+            if (d->res) {
+                k = (d->op0_fp ? fp : ap) + (size_t)d->op0;
+                if (!mem[k].kind ||
+                    !append_adjustment(mem+ap,mem+k,&p->image[pc+1].as.f)) break;
+                if (marks) marks[k] = 1;
+            } else {
+                mem[ap] = p->image[pc+1];
+                if (marks) marks[fp-1] = 1;
+            }
+            pc += 2;
+        } else {
+            k = (d->source == 2 ? fp : ap) + (size_t)d->op1;
+            if (!mem[k].kind) break;
+            mem[ap] = mem[k];
+            if (marks) {
+                marks[k] = 1;
+                marks[fp-1] = 1;
+            }
+            ++pc;
+        }
+        ++ap;
+    }
+    if (i) {
+        if (marks) memset(marks+v->r.ap,1,i);
+        s->used = v->r.ap = ap;
+        v->r.pc.off = pc;
+    }
+    return i;
+}
+
 /* A single comparison hint often supplies the predicate for a
  * relative jump. Resolve both from the same bit. Its value is still
  * published for future reads. No write or PC change on a guard miss. */
@@ -253,6 +307,16 @@ static CvmError run_class(Cvm *v, const CvmHints *h, CvmHost *host,
         z = p->plan+pc;
         d = &z->insn;
         op = h->ops[pc];
+        if (op >= OP_RUN && op < OP_HINT && !v->module) {
+            i = append_run(v,(unsigned)(op-OP_RUN),budget-n,halt,marks);
+            if (!i) goto equation;
+            if (marks) omit += i;
+#ifdef CVM_KEEP_ROWS
+            else if (rows && i > 1) group_rows(p,rows+n,rows[n],i);
+#endif
+            n += i-1;
+            continue;
+        }
         if (op >= OP_HINT) {
             /* cvm_hints tags a PC only for a nonempty hint interval.
              * Keep the last successful hint separate from fallback. */

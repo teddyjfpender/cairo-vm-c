@@ -62,8 +62,10 @@ struct CvmProgram {
 enum {
     OP_LEAF = CVM_EQUATION+1, OP_PROLOGUE,
     OP_AP, OP_FP, OP_CONSTANT, OP_BUMP, OP_TEST, OP_SOLVE, OP_ARITH, OP_REPEAT,
-    OP_HINT, OP_FUSED           /* a hint runs first, FUSED is one comparison and its jump */
+    OP_RUN, OP_HINT = 254, OP_FUSED           /* a hint runs first, FUSED is one comparison and its jump */
 };
+
+enum { CVM_RUN_MAX = 2 + (OP_HINT-OP_RUN)/8 };
 
 /* Per-hint tags. Zero selects the generic path. Other rows use their
  * simple CvmHintKind, LE for LE_ADDR, or an exact immediate case here. */

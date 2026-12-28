@@ -310,6 +310,40 @@ void cvm_plain_ops(CvmProgram *p)
     plan_ops(&h,p,0);
 }
 
+/* A marker replaces only the first refinement of a straight run.
+ * The base Plan, all suffix entries and the hint intervals stay intact.
+ * Three low bits encode a power-of-two bound on negative source offsets.
+ * With frame_ready and FP <= used <= AP that single bound suffices for
+ * both registers throughout the run. Source cells may still be holes.
+ * Skipping overlapping entries only forgoes an optimization. */
+CVM_COLD
+static void prepare_runs(CvmHints *h, const CvmProgram *p)
+{
+    size_t pc, next, n;
+    const CvmInsn *d;
+    int op, back, depth, shift;
+    for (pc = 0; pc < p->count;) {
+        depth = 1;
+        next = pc;
+        for (n = 0; n < CVM_RUN_MAX; ++n) {
+            op = h->ops[next];       /* plain sentinel at p->count */
+            if (op < OP_AP || op > OP_BUMP) break;
+            d = &p->plan[next].insn;
+            back = op == OP_CONSTANT ? 1 : op == OP_BUMP ? -d->op0 : -d->op1;
+            if (back < 1 || back > 128) break;
+            if (depth < back) depth = back;
+            next += 1+(d->source == 1);
+        }
+        if (n < 3) {
+            ++pc;
+            continue;
+        }
+        for (shift = 0; (1 << shift) < depth; ++shift) {}
+        h->ops[pc] = (unsigned char)(OP_RUN + 8*(n-3) + shift);
+        pc = next;
+    }
+}
+
 CVM_COLD
 CvmHints *cvm_plan_hints(const CvmProgram *p, const CvmHint *rows, size_t n)
 {
@@ -343,6 +377,7 @@ CvmHints *cvm_plan_hints(const CvmProgram *p, const CvmHint *rows, size_t n)
         else h->compact[i] = (unsigned short)j;
     }
     plan_ops(h,p,n != 0);
+    if (!h->wide) prepare_runs(h,p);
     return h;
 }
 

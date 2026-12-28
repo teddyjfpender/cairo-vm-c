@@ -917,9 +917,78 @@ static void indirect_meter(void)
     cvm_program_free(p);
 }
 
+/* Mixed single and double words, FP and AP reads and dependencies on
+ * earlier outputs. Exercise every budget and stop, including literals.
+ * Neither a missing source in the middle nor a failing adjustment may
+ * publish a later write or mark. */
+static void prepared_appends(void)
+{
+    static const size_t caps[SEGMENTS] = {10,STACK,8,16*MOST,1,1};
+    static Side side[2];
+    static Input t;
+    static const Felt code[] = {
+        {{0x480a7ffc7fff8000UL,0,0,0}}, /* [fp-4] */
+        {{0x48127fff7fff8000UL,0,0,0}}, /* [ap-1] */
+        {{0x480680017fff8000UL,0,0,0}}, {{9,0,0,0}},
+        {{0x480a7ffd7fff8000UL,0,0,0}}, /* [fp-3] */
+        {{0x482480017fff8000UL,0,0,0}}, {{1,0,0,0}},
+        {{0x48127ffe7fff8000UL,0,0,0}}, /* [ap-2] */
+        {{0x480680017fff8000UL,0,0,0}}, {{11,0,0,0}}
+    };
+    CvmProgram *p;
+    CvmHints *h;
+    CvmHint hint;
+    size_t i;
+    p = cvm_program(code,10);
+    assert(p);
+    h = cvm_hints(p,NULL,0);
+    assert(h && h->ops[0] == OP_RUN+8*4+2 && h->ops[1] == OP_AP);
+    for (i = 0; i < 2; ++i) {
+        side[i].vm = cvm_new(p,caps,SEGMENTS,0);
+        assert(side[i].vm);
+    }
+    t.start.ap = t.start.fp = t.used = 4;
+    for (i = 0; i < 4; ++i) t.stack[i] = number();
+    t.strict = 1;
+    every_way(side,&t,h,10);
+    assert(!side->status && side->done == 7 && side->vm->r.ap == 11);
+    t.stack[1].kind = CVM_EMPTY;
+    every_way(side,&t,h,10);
+    assert(side->status == CVM_MISSING && side->done == 3);
+    t.stack[1] = pointer(STATE,ULONG_MAX);
+    every_way(side,&t,h,10);
+    assert(side->status == CVM_ADDRESS && side->done == 4);
+    t.stack[1] = number();
+    t.start.pc.off = 1;
+    every_way(side,&t,h,10);
+    t.start.pc.off = 0;
+    t.start.ap = STACK-4;
+    every_way(side,&t,h,10);
+    t.start.ap = 4;
+    t.start.fp = 3;
+    every_way(side,&t,h,10);
+    t.start.fp = 4;
+    t.stack[4] = number();
+    t.used = 5;
+    every_way(side,&t,h,10);
+    t.used = 4;
+    cvm_hints_free(h);
+    memset(&hint,0,sizeof hint);
+    hint.kind = CVM_LT;
+    hint.args[0].kind = hint.args[1].kind = CVM_IMM;
+    hint.pc = 4;
+    h = cvm_hints(p,&hint,1);
+    assert(h && h->ops[0] == OP_RUN+2 && h->ops[4] >= OP_HINT);
+    every_way(side,&t,h,10);
+    for (i = 0; i < 2; ++i) cvm_free(side[i].vm);
+    cvm_hints_free(h);
+    cvm_program_free(p);
+}
+
 int main(void)
 {
     unsigned k;
+    prepared_appends();
     indirect_meter();
     deferred_meter();
     appended_branch();

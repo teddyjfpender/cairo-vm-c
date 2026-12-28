@@ -6,7 +6,7 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: vm-products-${{ github.ref }}
+  group: vm-runs-${{ github.ref }}
   cancel-in-progress: true
 env:
   CFLAGS: -O3 -march=native -DCVM_USE_INT128 -DCVM_USE_SIMD
@@ -40,7 +40,7 @@ jobs:
           make -j4 all
           make -j4 -C ../control all
           python3 -IB bench/crypto/measure.py ../control --pairs 11 --baseline-digests \
-            --drivers field_calls pedersen_calls poseidon_rows primitives ecdsa_calls public > build/pairs.json
+            --drivers append_calls field_calls pedersen_calls poseidon_rows primitives ecdsa_calls public > build/pairs.json
 
       - name: Validate VM code in the benchmark build
         run: |
@@ -70,6 +70,22 @@ jobs:
           make -s clean
           # All x86 runners compile the IFMA paths, even without execution support.
           make -s -j4 CC=gcc CFLAGS="$CFLAGS -mavx512f -mavx512ifma -mavx512dq" all
+  assurance:
+    if: contains(github.event.head_commit.message, '[verify]')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Exercise VM paths under ASan and UBSan
+        run: |
+          make -s -j4 CFLAGS="$CFLAGS -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer -fno-sanitize-recover=all" check-c
+          make clean
+      - name: Compare with the executable Lean specification
+        run: |
+          make proof-tools TOOLS=lean
+          make -j4 check-spec
   coverage:
     if: contains(github.event.head_commit.message, '[mix]')
     runs-on: ubuntu-24.04
