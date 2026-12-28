@@ -1,6 +1,103 @@
 # Full receipts and execution captures
 
-This comparison starts from cairo-vm-c PR #20 at `a18a79298094332c04abc2bf072bfdff27ac068e`.
+## Compiled execution and owned captures
+
+These results use [d1d445f](https://github.com/teddyjfpender/cairo-vm-c/commit/d1d445fa97f82a9ac5aa770ecb4bcf2352cc0bc0)
+and Perseverance `baafacf8c9a62832d825d9c4b7d08b05399e36e4`.
+The compact baseline and kernel measurements live on the
+[integrated branch](https://github.com/teddyjfpender/cairo-vm-c/blob/perf/compiled-runs-blockifier/bench/crypto/compiled-runs/kernels.md).
+Compare within each timed profile. The compact benchmark does less work.
+
+Each profile ran three fresh traversals of blocks 20,061,000 through
+20,061,099 with 374 transactions, including 95 paid reverts. Execution-only
+always ends at complete native records. Its two series are repeats with
+the same code path. The capture policy affects only the capture rows.
+The clocks exclude class loading, audits, publication, persistence and
+proving. The fork uses chained OS pricing. Measurements used GCC 14.2,
+Rust 1.101.0, native CPU builds, the default allocator and an Intel Xeon
+Platinum 8573C. Serial execution used CPU 5 and four workers used 2,5,6,7.
+
+| Profile | Workers | C ms | Rust ms | Rust / C |
+| --- | ---: | ---: | ---: | ---: |
+| Execution only, borrowed series | 1 | 257.04 | 1279.61 | 4.978× |
+| Capture, borrowed | 1 | 384.13 | 1470.42 | 3.828× |
+| Execution only, borrowed series | 4 | 317.48 | 1323.67 | 4.169× |
+| Capture, borrowed | 4 | 409.78 | 1497.86 | Unscored |
+| Execution only, owned series | 1 | 258.19 | 1320.96 | 5.116× |
+| Capture, owned | 1 | 332.14 | 1345.16 | 4.050× |
+| Execution only, owned series | 4 | 318.75 | 1347.30 | 4.227× |
+| Capture, owned | 4 | 345.83 | 1417.91 | Unscored |
+
+| Serial capture phase | C borrowed ms | C owned ms | Rust borrowed ms | Rust owned ms |
+| --- | ---: | ---: | ---: | ---: |
+| execution witness | 276.470 | 294.804 | 1362.023 | 1308.773 |
+| retain | 73.509 | 0.157 | 73.573 | 0.232 |
+| encode | 35.385 | 37.355 | 34.013 | 36.625 |
+| total | 384.126 | 332.138 | 1470.417 | 1345.156 |
+
+On the signed 128-transaction fixture with 32 paid reverts, each complete
+capture was 732,995 bytes. Across 11 checked rounds after warm-up,
+borrowed execution measured 5.19× and capture measured 4.18× while
+owned execution measured 5.66× and capture measured 5.30×.
+
+Each serial traversal encoded 7,847,678 bytes per engine with equal
+decoded bodies. Hash map iteration can yield different byte order. Each
+four-worker capture had authenticated speculative reads on the Rust
+side. The workload differed, so those clocks are diagnostic only.
+Totals are medians of whole traversals. Individual phase medians need
+not sum to the total. The shared host introduced run-to-run variation.
+
+### Choosing a retention policy
+
+The default retains borrowed records with the current producer's JSON
+round trip. Use `--owned-receipts` when both producers can transfer their
+records. In the adapter, `Retained::retain_owned` takes `OwnedNative` and
+uses the same height, count, excluded-attempt, witness and candidate checks
+as `Retained::retain`. Both keep the identity and application gates.
+The node's existing borrowed handoff remains the default. No change to
+the live Perseverance application or database is implied.
+
+Both measured arms use the same policy. The owned clock includes moving
+the complete records into the capture body and encoding the checksummed
+frame. After both timers stop, the comparer decodes the frame, requires
+equality to the original body and hands the originals back for independent
+C versus Rust comparison. The verification step cannot reconstruct
+omitted fields. Detached publication still requires the shadow result
+and the verified-anchor handshake. An execute-only retry now discards
+speculative access records along with the speculative calls. A forced
+conflict tests success and paid revert. A planted omission must fail.
+
+To repeat on the pinned fork, set `PERSEVERANCE` and `ORACLE` as below.
+Use allowed CPU numbers on your machine and run from this repository.
+
+```bash
+set -eu
+export CFLAGS="-O3 -march=native -DCVM_USE_INT128 -DCVM_USE_SIMD -DCVM_USE_MMAP"
+export RUSTFLAGS="-Ctarget-cpu=native" CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16
+unset MALLOC_ARENA_MAX MALLOC_TRIM_THRESHOLD_ MALLOC_MMAP_THRESHOLD_
+export CAIRO_VM_C="$PWD" CARGO_TARGET_DIR="$PWD/blockifier/build/measured"
+make -j4 all build/meter.so
+make -j4 -C blockifier CVM="$PWD" build/genesis.so mutations
+python3 -B blockifier/oracle/build.py "$PERSEVERANCE" --perseverance --bridge --fees --full
+run_capture() {
+    taskset -c 2,5,6,7 python3 -B blockifier/oracle/full_receipts.py "$CARGO_TARGET_DIR/release" \
+        --chained-os --oracle "$ORACLE" --workers 1 4 --serial-cpu 5 --trials 3 --rounds 11 "$@"
+}
+run_capture --owned-receipts > owned.json
+run_capture > borrowed.json
+```
+
+The [integration workflow](https://github.com/teddyjfpender/cairo-vm-c/actions/runs/52310081949)
+also exercises both policies against the public Rust release on signed inputs.
+The two comparators have different VM versions.
+On that public 128-payment fixture, seven checked rounds measured
+17.26× for borrowed capture (23.333 vs 402.746 ms) and 20.09× for
+owned capture (17.875 vs 359.061 ms). These synthetic numbers do
+not measure Perseverance or mainnet throughput.
+
+## Earlier public comparison
+
+The original comparison starts from cairo-vm-c PR #20 at `a18a79298094332c04abc2bf072bfdff27ac068e`.
 Round two's 4.07× serial result timed compact C receipts against native Rust
 execution info and excluded retention. Leave those samples in their original
 category. Perseverance PR #1185 measures time shares on the same 374 invokes.
