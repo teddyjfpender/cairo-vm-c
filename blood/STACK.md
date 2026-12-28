@@ -1,5 +1,10 @@
 # Signed transaction execution in Rust, C and Blood
 
+See [mainnet execution and the latest signed controls](MAINNET.md) for the
+extended implementation and results against Perseverance and C.
+
+## Earlier signed benchmark at `3758de3`
+
 **Blood won the three-transaction batch. C won both 128-transaction blocks.**
 On the wider block Blood executed 4,505 transactions/s, about 85% of C's
 throughput. All three implementations agreed on each receipt, final balances

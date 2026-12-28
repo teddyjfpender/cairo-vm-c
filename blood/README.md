@@ -6,7 +6,12 @@ and its standard library. The executable contains no C VM or C field bindings.
 The C build is unchanged. Use trusted test programs only. Blood is pre-alpha
 and this implementation has no audit or formal refinement proof.
 
-For signed V3 blocks, see the [Rust, C and Blood stack comparison](STACK.md).
+For the [mainnet execution comparison](MAINNET.md), Blood runs 100
+consecutive historical blocks and 44 of 100 modern blocks. The report
+includes raw per-height timings, commitment checks and the unsupported
+cases. General Blockifier coverage is incomplete.
+
+For synthetic signed V3 blocks, see the [Rust, C and Blood stack comparison](STACK.md).
 The restricted Blood Blockifier profile runs the real account and token CASM,
 including validation, fee transfers and rollback.
 

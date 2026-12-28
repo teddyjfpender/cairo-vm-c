@@ -1,5 +1,8 @@
 # Cairo CPU calls against Perseverance
 
+See [mainnet block execution](MAINNET.md) for the separate comparison
+that includes Blockifier, EC operations and transaction processing.
+
 These are single-core, hint-free CPU calls. The reference is the vendored
 cairo-vm 4.0.0 in Perseverance at
 `baafacf8c9a62832d825d9c4b7d08b05399e36e4`. The [Rust driver](../bench/rust/src/bin/blood_peer.rs)
