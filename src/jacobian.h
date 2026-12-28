@@ -69,7 +69,11 @@ JACOBIAN void jacobian_scale(Jacobian *p, Jacobian *other, Fe *fourth);
 JACOBIAN void join_xyz(Jacobian *p, const Affine *q, const Fe *h);
 
 #ifndef CVM_BORROW
-/* Share one inversion among n > 0 finite points. */
+/* Share one inversion among n > 0 finite points. Tables of points need this, no
+ * loop of a hash or a sum does, so GCC may prefer small code. */
+#if defined(__GNUC__) && !defined(__clang__)
+__attribute__((cold))
+#endif
 CVM_ONE
 JACOBIAN int jacobian_normalize(Affine *out, const Jacobian *p, Fe *prefix, int n)
 {

@@ -234,6 +234,7 @@ static void add_base(Point *sum, int index)
     accumulate(sum, &q, NULL, 1);
 }
 
+CVM_COLD
 int cvm_pedersen(Felt *out, const Felt in[2])
 {
     Point sum;
@@ -488,6 +489,7 @@ static void add_windows(Point *p, const Felt *x, int side,
 #ifdef CVM_USE_INT128
 /* The same sums as add_windows with residue arithmetic. Return 0 on a
    shared x, where the caller starts again with the complete formulas. */
+CVM_ONE
 static int windows(Xyzz *p, const Felt *x, int side,
                    const CvmPedersenTable *table, int finite)
 {
@@ -615,6 +617,7 @@ void cvm_pedersen_part(CvmPoint *p, const Felt *x, int side,
  * track powers of R without converting six coordinates up front. The
  * common R^-9 cancels in the quotient. In portable builds R means one.
  * Infinity, doubling and cancellation use the complete group law. */
+CVM_ONE
 static int combine_x(Felt *out, const Point *a, const Point *b)
 {
     Fe aa, bb, u, v, h, d, hh, x, z;
