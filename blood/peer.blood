@@ -1,0 +1,101 @@
+namespace cairo
+
+// Same timing boundary as bench/rust/src/bin/blood_peer.rs.
+@derive(Copy, Eq)
+priv struct Snapshot { regs: Regs, used: u64, memory: u64, trace: u64 }
+
+@overflow(wrap)
+priv fn trace_digest(vm: Machine) -> u64 fails { Fault } {
+    let h: u64 = 14695981039346656037
+    for row in vm.rows {
+        if row.position >> 63 != 0 { fail .Address }
+        h = (h ^ row.position) * 1099511628211
+        h = (h ^ row.ap) * 1099511628211
+        h = (h ^ row.fp) * 1099511628211
+    }
+    h
+}
+
+priv fn measured_call(mut vm: Machine, frame: [Value], steps: u64) -> Snapshot fails { Fault } {
+    vm.restart(start(frame.len(), frame.len()), frame)?
+    let end = Addr { seg: 0, off: vm.code.len() }
+    let out = vm.run_until(steps, true, end)
+    if out.fault is .Some(e) { fail e }
+    if out.done != steps || vm.regs.pc != end { fail .Assertion }
+    let traced = vm.row_limit != 0
+    if traced && vm.trace_len() != steps { fail .Assertion }
+    Snapshot { regs: vm.registers(), used: vm.used(), memory: digest(vm)?,
+               trace: if traced { trace_digest(vm)? } else { 0 } }
+}
+
+priv fn cold_call(code: Vec<Felt>, frame: [Value], steps: u64, rows: u64) -> Snapshot fails { Fault } {
+    let vm = Machine.new(code.clone(), frame.len() + 2 * steps, start(0, 0))?
+    vm.set_trace(rows)?
+    measured_call(mut vm, frame, steps)?
+}
+
+priv fn cold_calls(code: Vec<Felt>, frame: [Value], steps: u64, rows: u64, calls: u64) -> Snapshot fails { Fault } {
+    let state = cold_call(code, frame, steps, rows)?
+    for _ in 1..calls {
+        if cold_call(code, frame, steps, rows)? != state { fail .Assertion }
+    }
+    state
+}
+
+priv fn warm_calls(mut vm: Machine, frame: [Value], steps: u64, rows: u64, calls: u64) -> Snapshot fails { Fault } {
+    // Time one reservation, every restart and the final stack and trace release.
+    vm.capacity = frame.len() + 2 * steps
+    vm.cells.reserve(vm.capacity)
+    vm.set_trace(rows)?
+    let state = measured_call(mut vm, frame, steps)?
+    let allocations = std.perf.heap_allocs()
+    for _ in 1..calls {
+        if measured_call(mut vm, frame, steps)? != state { fail .Assertion }
+    }
+    if std.perf.heap_allocs() != allocations { fail .Limit }
+    vm.cells = []
+    vm.rows = []
+    vm.capacity = 0
+    vm.row_limit = 0
+    state
+}
+
+priv fn peer(args: [str]) needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { Fault, std.sys.IoError } {
+    if args.len() < 6 { fail .Operand }
+    let code = load_words(args[1])?
+    let calls = decimal(args[2])?
+    let steps = decimal(args[3])?
+    if steps == 0 || steps > 8000000 || calls == 0 { fail .Limit }
+    let rows: u64 = match args[4] { "trace" => steps, "plain" => 0, _ => fail .Operand }
+    let warm = match args[5] { "warm" => true, "cold" => false, _ => fail .Operand }
+    let frame: Vec<Value> = []
+    for i in 6..args.len() {
+        let v = parse_cell(args[i])?
+        if v is .Empty { fail .Operand }
+        frame.push(v)
+    }
+    let show = (std.sys.Env.var("CVM_BENCH_DUMP") ?? "") == "1"
+    if show && calls != 1 { fail .Operand }
+    let (elapsed, state) = if warm {
+        let vm = Machine.new(code.clone(), 0, start(0, 0))?
+        let begin = std.perf.now_ns()
+        let result = warm_calls(mut vm, frame, steps, rows, calls)?
+        (std.perf.now_ns() - begin, result)
+    } else {
+        let begin = std.perf.now_ns()
+        let result = cold_calls(code, frame, steps, rows, calls)?
+        (std.perf.now_ns() - begin, result)
+    }
+    let r = state.regs
+    std.sys.Stdio.write_out("$elapsed $steps ${r.pc.seg} ${r.pc.off} ${r.ap} ${r.fp} ${state.memory} ${state.trace}\n")?
+    if show {
+        let vm = Machine.new(move code, frame.len() + 2 * steps, start(0, 0))?
+        vm.set_trace(rows)?
+        if measured_call(mut vm, frame, steps)? != state { fail .Assertion }
+        dump(vm, true)?
+        for i in 0..vm.trace_len() {
+            let row = vm.trace_at(i)?
+            std.sys.Stdio.write_out("${row.pc.off} ${row.ap} ${row.fp}\n")?
+        }
+    }
+}

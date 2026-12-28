@@ -210,8 +210,10 @@ priv fn drive(mut vm: Machine, budget: u64, fast: bool, stop: Option<Addr>) -> O
             let rc: Result<(), Fault> = try execute(mut vm, d)
             if rc is .Err(e) { return Outcome { done, fault: .Some(e) } }
         } else {
-            let rc: Result<(), Fault> = try checked_step(mut vm)
+            let rc: Result<(), Fault> = try vm.step()
             if rc is .Err(e) { return Outcome { done, fault: .Some(e) } }
+            done += 1
+            continue
         }
         if traced { record(mut vm, before) }
         done += 1
