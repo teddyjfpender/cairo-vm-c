@@ -570,10 +570,6 @@ static int trailing(Word z)
 #endif
 }
 
-#if defined(CVM_USE_INT128) && !defined(CVM_SCALAR_DIVSTEPS)
-#include "div_rows.h"
-#endif
-
 /* One divstep on odd f: if g is odd and delta > 0, replace
    (delta,f,g) by (-delta,g,-f). Next, in all cases, increment delta
    and replace g by (g + (g mod 2)*f)/2. After j steps each matrix
@@ -586,52 +582,12 @@ static int divsteps(int delta, DivDigits *u, DivDigits *v,
     Word f, g, z;
     long a, b, c, d, t, k;
     DivDigits out;
-#if defined(CVM_USE_INT128) && !defined(CVM_SCALAR_DIVSTEPS)
-    const DivRow *p;
-    int row;
-#endif
 
     n = DIV_BITS;
     f = (Word)u->v[0];
     g = (Word)v->v[0];
     a = d = 1;
     b = c = 0;
-#if defined(CVM_USE_INT128) && !defined(CVM_SCALAR_DIVSTEPS)
-    /* Precompute the existing divstep schedule, six bits at a time.
-       These lookups depend on public VM inputs. Multiplying both low
-       operands by an odd unit preserves each parity decision. For odd
-       f, (f*f-1)^2 is zero mod 64, so that unit can be f*(2-f*f).
-       Thus (1,g/f) selects the same matrix. Delta at or below 1-s
-       cannot trigger a swap in s steps. At or above s, it stays
-       positive until the first swap and then stays nonpositive for
-       every remaining decision. Only its table index is clamped.
-
-       Each row's absolute sum is at most 2^s. Composition after j
-       steps therefore costs at most 2^(j+s) <= 2^62 in signed long,
-       including each partial product. The Word operands merely track
-       the low bits, losing exactly s bits of precision per batch. */
-    for (; n > 0; n -= s) {
-        if (n >= 6) {
-            s = 6;
-            row = delta < -5 ? 0 : delta > 6 ? 11 : delta + 5;
-            p = &div_rows6[row][g*f*(2-f*f) & 63];
-        } else {
-            s = 2;              /* 62 = 10*6 + 2 */
-            row = delta < -1 ? 0 : delta > 2 ? 3 : delta + 1;
-            p = &div_rows2[row][g*f & 3];
-        }
-        z = f;
-        f = (p->a*z + p->b*g) >> s;
-        g = (p->c*z + p->d*g) >> s;
-        t = a;
-        k = b;
-        a = p->a*t + p->b*c;
-        b = p->a*k + p->b*d;
-        c = p->c*t + p->d*c;
-        d = p->c*k + p->d*d;
-        delta = p->sign*delta + p->bias;
-    }
-#else
     for (;;) {
         /* Apply all pending halvings, including a zero low digit. */
         s = trailing(g | (1UL << n));
@@ -660,7 +616,6 @@ static int divsteps(int delta, DivDigits *u, DivDigits *v,
         c += k*a;
         d += k*b;
     }
-#endif
 
     div_row(&out, u, v, a, b, 0);
     div_row(v, u, v, c, d, 0);
