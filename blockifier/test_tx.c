@@ -639,6 +639,55 @@ static void batches(void)
     CHECK(!bf_hash_candidates(&cache,got,inputs,2*N,2,64,&id));
 }
 
+/* These three transactions share suffixes and even point their
+ * signatures into calldata. After return the same addresses can name
+ * different words. Cache identity must follow the values. */
+static void shared_inputs(void)
+{
+    BfInput inputs[3], snapshot[3];
+    Felt words[257], before[257], expected[3], got[3], id;
+    BfTx *t;
+    size_t i, pass;
+    memset(inputs,0,sizeof inputs);
+    memset(words,0,sizeof words);
+    id = f("0x534e5f4d41494e");
+    for (i = 0; i < 3; ++i) {
+        t = &inputs[i].tx;
+        t->kind = BF_INVOKE;
+        t->version = 3;
+        t->sender.limb[0] = 99+i;
+        t->calldata = words+i;
+        t->calldata_len = 256-i;
+        t->signature = words+128;
+        t->signature_len = 32;
+    }
+    memcpy(snapshot,inputs,sizeof inputs);
+    for (pass = 0; pass < 2; ++pass) {
+        words[255].limb[1] = 7+pass;
+        memcpy(before,words,sizeof before);
+        for (i = 0; i < 3; ++i)
+            CHECK(bf_tx_hash(expected+i,&inputs[i].tx,&id));
+        CHECK(bf_hash_candidates(&cache,got,inputs,3,1,256,&id) == 3);
+        CHECK(!memcmp(got,expected,sizeof got));
+        CHECK(!memcmp(snapshot,inputs,sizeof inputs));
+        CHECK(!memcmp(before,words,sizeof words));
+    }
+    CHECK(!bf_hash_candidates(&cache,got,inputs,3,1,255,&id));
+    t = &inputs[2].tx;
+    t->calldata = words;
+    t->calldata_len = 257;
+    CHECK(bf_tx_valid(t));
+    got[2] = id;
+    CHECK(bf_hash_candidates(&cache,got,inputs,3,1,8192,&id) == 2);
+    CHECK(!memcmp(got+2,&id,sizeof id));
+    t->calldata_len = 256;
+    t->signature = words+256;
+    t->signature_len = 1;
+    words[256].limb[3] = ULONG_MAX;
+    CHECK(bf_hash_candidates(&cache,got,inputs,3,1,8192,&id) == 2);
+    CHECK(!memcmp(got+2,&id,sizeof id));
+}
+
 int main(void)
 {
     Felt key, direct, account, pair[2];
@@ -670,6 +719,7 @@ int main(void)
     collisions();
     fee_vectors();
     batches();
+    shared_inputs();
     cvm_engine_destroy(engine);
     puts("Blockifier transaction hashes, selectors and addresses passed");
     return 0;

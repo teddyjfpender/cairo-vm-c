@@ -20,6 +20,8 @@ typedef struct {
 } BfSummary;
 
 /* Always enable the bouncer. NULL config uses the upstream defaults.
+ * Keep every input and its referenced arrays alive and immutable,
+ * including from callbacks, until return. Hashes may be prepared ahead.
  * The optional hash is required precisely for block numbers >= 10.
  * index identifies the first failed transaction or count at block close. */
 BfStatus bf_run_candidate(const CvmEngine *engine, const BfHost *host,

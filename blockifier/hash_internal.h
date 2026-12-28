@@ -20,7 +20,9 @@ typedef struct {
     size_t cost_len;
     int have_empty;
 } BfHashCache;
-/* Immutable, bounded candidate windows. No state reads or account checks. */
+/* Immutable, bounded candidate windows. No state reads or account checks.
+ * The destination is private scratch for up to BF_HASH_RUN results, disjoint from
+ * all inputs and the cache. Read only as many results as the return value. */
 enum { BF_HASH_RUN = 16 };
 int bf_candidate_shape(const BfTx *);
 size_t bf_hash_candidates(BfHashCache *, Felt *, const BfInput *, size_t remaining,

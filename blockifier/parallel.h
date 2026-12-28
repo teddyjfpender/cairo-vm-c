@@ -11,8 +11,9 @@ typedef struct { size_t workers, retries; } BfParallelStats;
  * and must be in [1, BF_MAX_WORKERS]. stats may be NULL. One worker uses
  * the serial path. Otherwise callbacks are serialized but may run on
  * different threads. Reads and resolves can be speculative, including
- * beyond the first bad transaction. Pin a deterministic parent and retain
- * all class images and input buffers until this function returns. */
+ * beyond the first bad transaction. Pin a deterministic parent and keep
+ * all class images, inputs and referenced buffers alive and immutable
+ * through return, including during callbacks. */
 BfStatus bf_run_parallel(const CvmEngine *engine, const BfHost *host,
                          const BfBlock *block, const Felt *old_hash,
                          const BfBouncerConfig *config,
