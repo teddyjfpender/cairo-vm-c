@@ -265,6 +265,39 @@ static void separated_windows(const CvmCurveTable *t)
         }
 }
 
+/* A fresh non-generator Q, with runs of set bits alternating with
+ * clear bits. Cross the sparse-walk threshold and each word boundary.
+ * The outputs may overwrite either point or the input scalar. */
+static void common_denominator(const CvmCurveTable *t)
+{
+    static const Word words[] = {~0UL, 0x5555555555555555UL,
+        0xaaaaaaaaaaaaaaaaUL, 0x8000000000000001UL};
+    Felt in[5], want[2], copy[5];
+    int i, j, offset, ok;
+
+    in[0] = in[2] = generator[0];
+    in[1] = in[3] = generator[1];
+    step(in+2);
+    for (i = 0; i < 9; ++i) step(in);
+    for (i = 0; i < 12; ++i) {
+        for (j = 0; j < 4; ++j) in[4].limb[j] = words[(i+j)%4];
+        in[4].limb[3] >>= 5;
+        if (i >= 4) {
+            in[4] = zero;
+            for (j = 0; j < 21+i; ++j)
+                in[4].limb[(j*7)/64] |= 1UL << (j*7%64);
+            in[4].limb[3] |= 1UL << 58;
+        }
+        ok = cvm_ec_op(want, in);
+        for (offset = 0; offset <= 3; ++offset) {
+            memcpy(copy, in, sizeof copy);
+            CHECK(cvm_ec_op_fast(copy+offset, copy, t, NULL) == ok);
+            if (ok) CHECK(equal(want, copy+offset, 2));
+            else CHECK(equal(in, copy, 5));
+        }
+    }
+}
+
 static void walks(const CvmCurveTable *t)
 {
     static const Word low[] = {0,1,2,3,15,16,17,0xffffUL,~0UL};
@@ -455,6 +488,7 @@ int main(void)
     t = cvm_curve_table_new();
     CHECK(t);
     separated_windows(t);
+    common_denominator(t);
     walks(t);
     roots(t);
     cvm_curve_table_free(t);

@@ -45,8 +45,8 @@ jobs:
         run: |
           make -j4 all
           make -j4 -C ../control all
-          python3 -IB bench/crypto/measure.py ../control --pairs 9 --baseline-digests \
-            --drivers primitives ecdsa_calls public > build/pairs.json
+          python3 -IB bench/crypto/measure.py ../control --pairs 11 --baseline-digests \
+            --drivers field_calls primitives ecdsa_calls public > build/pairs.json
           cat build/pairs.json
       - name: Validate VM code in the benchmark build
         run: |
@@ -54,6 +54,25 @@ jobs:
           FIELD_FLAGS="$CFLAGS" python3 -B tests/poseidon.py
           FIELD_FLAGS="$CFLAGS" python3 -B tests/field.py
           python3 -B bench/crypto/ec_oracle.py --seed 1 build/libcvm.so
+  coverage:
+    if: contains(github.event.head_commit.message, '[mix]')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Count signed execution paths in an independent instrumented build
+        run: |
+          git worktree add --detach ../profile "$HOST_REV"
+          export CFLAGS="$CFLAGS --coverage"
+          make -s -C ../profile/blockifier -j4 CVM="$PWD" all
+          (cd ../profile/blockifier && python3 -B signed/run.py --built --rounds 3)
+          gcov -o build src/touch.c src/cpu.c
+          for f in class_loop.h.gcov specialize.h.gcov; do
+            grep -E '^ *[1-9][0-9]*[*]?:' "$f"
+          done
   signed:
     if: github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[signed]')
     runs-on: ubuntu-24.04

@@ -450,9 +450,9 @@ static int window_walk(Jacobian *p, const CvmCurveTable *t, const Felt *m,
     return 1;
 }
 
-/* Sharing a denominator costs three extra products per doubling,
- * but saves two per comparison and five per addition. For sparse m
- * the original walk with distinct denominators does less work. */
+/* A clear bit takes 12 products with shared Z, 11 with distinct Z.
+ * On a set bit fusion takes 16 versus 24. Keep the separate walk
+ * for sparse scalars below roughly one set bit in nine. */
 static int sparse(const Felt *m, int steps)
 {
     int i, ones;
@@ -475,7 +475,7 @@ static int sparse(const Felt *m, int steps)
         ones += (int)((w * 0x0101010101010101UL) >> 56);
 #endif
     }
-    return 5*ones < steps;
+    return 9*ones < steps;
 }
 
 static int sparse_walk(Jacobian *p, const Affine *base, const Felt *m, int steps)
@@ -510,12 +510,55 @@ static int sparse_walk(Jacobian *p, const Affine *base, const Felt *m, int steps
     return 1;
 }
 
-/* Both points start each bit with a common denominator, held in
- * q.z. Thus x agrees exactly when the numerators agree, including
- * on clear bits. On a set bit take the sum, rescaling q as well:
- * h = Xq-Xp, r = Yq-Yp, W = Xq h^2, Z' = Z h.
- * Xsum = r^2 - 2W + h^3, Ysum = r(W-Xsum) - Yq h^3.
- * The next doubling preserves the shared denominator. */
+/* Both points start each bit with the same denominator Z held in q.
+ * On a set bit, compute P+Q and 2Q together. With h=Xq-Xp, u=2Yq,
+ * r=Yq-Yp and m=3Xq^2+Z^4, the slopes are r/(Zh) and m/(Zu).
+ * Give both answers denominator Z' = Z A, where A = h u. Their slope
+ * numerators B = r u and C = m h and the scaled Q = (W,V) then give
+ *   Xsum = B^2 - (Xp+Xq) A^2,   Xdouble = C^2 - 2 W,
+ *   Ysum = B (W-Xsum) - V,      Ydouble = C (W-Xdouble) - V.
+ * No rescaling of Q before doubling. A is nonzero after the x check:
+ * no finite point on the Stark curve has Y = 0. */
+static int add_double(Jacobian *p, Jacobian *q)
+{
+    Fe h, r, u, m, a, b, c, aa, w, v, t;
+
+    fe_sub(&h, &q->x, &p->x, 2);       /* <4 */
+    if (fe_zero(&h)) return 0;
+    fe_sub(&r, &q->y, &p->y, 4);       /* <8 */
+    fe_add(&u, &q->y, &q->y);          /* <8 */
+    fe_sqr(&m, &q->x);                 /* <1.13 */
+    fe_sqr(&t, &q->zz);                /* <1.05 */
+    fe_mul(&a, &h, &u);                /* <2.01 */
+    fe_mul(&b, &r, &u);                /* <3.01 */
+    fe_add(&t, &t, &m);
+    fe_add(&m, &m, &m);
+    fe_add(&m, &m, &t);                /* <4.45 */
+    fe_mul(&c, &m, &h);                /* <1.56 */
+    fe_sqr(&aa, &a);                   /* <1.13 */
+    fe_mul(&q->z, &q->z, &a);          /* <1.13 */
+    fe_mul(&v, &q->y, &a);             /* <1.26 */
+    fe_add(&t, &q->x, &p->x);
+    fe_mul(&w, &q->x, &aa);            /* W = Xq A^2 <1.08 */
+    fe_mul(&t, &t, &aa);               /* <1.15 */
+    fe_mul(&v, &v, &aa);               /* V = Yq A^3 <1.05 */
+    fe_sqr(&q->zz, &q->z);             /* <1.05 */
+    fe_sqr(&p->x, &b);
+    fe_sqr(&q->x, &c);
+    fe_sub(&p->x, &p->x, &t, 2);       /* <3.29 */
+    fe_add(&t, &w, &w);
+    fe_sub(&q->x, &q->x, &t, 3);       /* <4.08 */
+    fe_tidy(&p->x);
+    fe_tidy(&q->x);
+    fe_sub(&t, &w, &p->x, 2);          /* <3.08 */
+    fe_sub(&u, &w, &q->x, 2);          /* <3.08 */
+    fe_mul(&p->y, &b, &t);             /* <1.30 */
+    fe_mul(&q->y, &c, &u);             /* <1.16 */
+    fe_sub(&p->y, &p->y, &v, 2);       /* <3.30 */
+    fe_sub(&q->y, &q->y, &v, 2);       /* <3.16 */
+    return 1;
+}
+
 static int fresh_walk(Jacobian *p, const Affine *base, const Felt *m, int steps)
 {
     Jacobian q;
@@ -523,32 +566,32 @@ static int fresh_walk(Jacobian *p, const Affine *base, const Felt *m, int steps)
     int i;
 
     jacobian(&q, base);
-    for (i = 0; i < steps; ++i) {
-        if (i) jacobian_twice(&q, p);
-        if (!digit(m, i, 1)) {
+    for (i = 0; i + 1 < steps; ++i) {
+        if (digit(m, i, 1)) {
+            if (!add_double(p, &q)) return 0;
+        } else {
             if (equal_x(&q.x, &p->x)) return 0;
-            continue;
+            jacobian_twice(&q, p);
         }
-        fe_sub(&h, &q.x, &p->x, 2);     /* <4 */
-        if (fe_zero(&h)) return 0;
-        fe_sub(&r, &q.y, &p->y, 2);     /* <4 */
-        fe_sqr(&hh, &h);                /* <1.51 */
-        fe_mul(&hhh, &hh, &h);          /* <1.2 */
-        fe_mul(&q.x, &q.x, &hh);        /* W <1.1 */
-        fe_mul(&q.y, &q.y, &hhh);       /* <1.1 */
-        fe_mul(&q.z, &q.z, &h);         /* <1.3 */
-        fe_mul(&q.zz, &q.zz, &hh);      /* <1.1 */
-        fe_sqr(&u, &r);
-        fe_add(&u, &u, &hhh);
-        fe_add(&v, &q.x, &q.x);
-        fe_sub(&p->x, &u, &v, 3);       /* <5.8 */
-        fe_tidy(&p->x);
-        fe_sub(&u, &q.x, &p->x, 2);     /* <3.1 */
-        fe_mul(&u, &u, &r);             /* <1.4 */
-        fe_sub(&p->y, &u, &q.y, 2);     /* <3.4 */
     }
-    /* The caller normalizes from z directly, without reading p->zz. */
-    p->z = q.z;
+    /* The last bit is set. Only the sum is needed, and the caller
+     * normalizes from its z directly without reading p->zz. */
+    fe_sub(&h, &q.x, &p->x, 2);         /* <4 */
+    if (fe_zero(&h)) return 0;
+    fe_sub(&r, &q.y, &p->y, 4);         /* <8 */
+    fe_sqr(&hh, &h);                    /* <1.51 */
+    fe_mul(&hhh, &hh, &h);              /* <1.2 */
+    fe_mul(&q.x, &q.x, &hh);            /* W <1.1 */
+    fe_mul(&q.y, &q.y, &hhh);           /* <1.16 */
+    fe_mul(&p->z, &q.z, &h);            /* <1.3 */
+    fe_sqr(&u, &r);
+    fe_add(&u, &u, &hhh);
+    fe_add(&v, &q.x, &q.x);
+    fe_sub(&p->x, &u, &v, 3);           /* <7.21 */
+    fe_tidy(&p->x);
+    fe_sub(&u, &q.x, &p->x, 2);         /* <3.1 */
+    fe_mul(&u, &u, &r);                 /* <1.78 */
+    fe_sub(&p->y, &u, &q.y, 2);         /* <3.78 */
     return 1;
 }
 
