@@ -105,3 +105,62 @@ test "Pedersen table declines an equal x before changing the accumulator" {
     assert !pedersen_join(mut p, StarkAffine { x, y })
     assert p.x == x && p.y == y && p.z == one && p.zz == one
 }
+
+test "EC_OP checks equal x on zero bits before and after normalization" {
+    let cache = ec_cache()
+    let gx = Felt { a: 0x3d723d8bc943cfca, b: 0xdeacfd9b0d1819e0, c: 0x7beced415a40f0c7, d: 0x01ef15c18599971b }
+    let gy = Felt { a: 0x2873000c36e8dc1f, b: 0xde53ecd11abe43a3, c: 0xb7be4801df46ec62, d: 0x005668060aa49730 }
+    let x3 = Felt { a: 0x6fec5ba847310b20, b: 0x899a0c4ef23dd2f9, c: 0xd8262b0da1351e17, d: 0x0411494b501a98ab }
+    let y3 = Felt { a: 0x53e22dfb802f0686, b: 0xf94f3bf6f301ed35, c: 0x2c26f409549191fc, d: 0x07e1b3ebac08924d }
+    let (x, y) = ec_op_cached(mut cache, gx, gy, gx, gy, felt(0))?
+    assert x == gx && y == gy && cache.bases.is_empty()
+    assert (try ec_op_cached(mut cache, gx, gy, gx, felt(0), felt(0))) is .Err(.Builtin)
+    assert (try ec_op_cached(mut cache, gx, gy, gx, gy, felt(1))) is .Err(.Builtin)
+    assert (try ec_op_cached(mut cache, x3, y3, gx, gy, felt(9))) is .Err(.Builtin)
+    let p = PEDERSEN_SHIFT
+    for m in [felt(65535), felt(65535), negf(felt(1)), p.x] {
+        let (x, y) = ec_op_cached(mut cache, p.x, p.y, gx, gy, m)?
+        let (u, v) = ec_op(p.x, p.y, gx, gy, m)?
+        assert x == u && y == v
+    }
+    assert cache.bases[0].affine == 252
+    assert (try ec_op_cached(mut cache, x3, y3, gx, gy, felt(9))) is .Err(.Builtin)
+    assert (try ec_op_cached(mut cache, gx, gy, gx, negf(gy), felt(2))) is .Err(.Builtin)
+    assert (try ec_op_cached(mut cache, gx, felt(1), gx, gy, felt(1))) is .Err(.Builtin)
+    assert (try ec_op_cached(mut cache, x3, y3, gx, gy, Felt { a: 1, d: PRIME_HI })) is .Err(.Builtin)
+}
+
+test "EC_OP evicts whole chains and keys both signs of the base" {
+    let cache = ec_cache()
+    let p = PEDERSEN_SHIFT
+    let bases = [PEDERSEN_X_LOW, PEDERSEN_Y_LOW, PEDERSEN_X_HIGH, PEDERSEN_Y_HIGH, PEDERSEN_BOTH_LOW]
+    for _ in 0u64..2 {
+        for q in bases {
+            for qy in [q.y, negf(q.y)] {
+                for _ in 0u64..2 {
+                    let m = felt(65535)
+                    let (x, y) = ec_op_cached(mut cache, p.x, p.y, q.x, qy, m)?
+                    let (u, v) = ec_op(p.x, p.y, q.x, qy, m)?
+                    assert x == u && y == v
+                }
+            }
+        }
+        assert cache.bases.len() == 8
+    }
+}
+
+test "Montgomery squares include the carries of unreduced lanes" {
+    let max = negf(felt(1))
+    let all = Felt { a: std.u64.MAX, b: std.u64.MAX, c: std.u64.MAX, d: 0x07ffffffffffffff }
+    for x in [felt(0), felt(1), all, max, PEDERSEN_SHIFT.x, PEDERSEN_X_LOW.y] {
+        let y = x
+        for _ in 0u64..9 {
+            assert stark_mont_square(y) == mont_product(y, y)
+            y = lane_add(y, Felt { a: 1, d: PRIME_HI })
+        }
+        if !iszero(x) {
+            let t = poseidon_in(x)
+            assert poseidon_out(mont_product(stark_inv(t), t)) == felt(1)
+        }
+    }
+}

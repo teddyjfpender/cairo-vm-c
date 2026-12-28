@@ -11,56 +11,39 @@ priv struct StarkAffine { x: Felt, y: Felt }
 
 pub struct PedersenTable { priv points: Vec<StarkAffine> }
 
-priv fn StarkAffine.point(p: StarkAffine) -> StarkPoint { StarkPoint { x: p.x, y: p.y } }
-
-// Normalize the whole row with a single field inversion. The unfilled
-// x coordinates hold prefix products of the Jacobian denominators.
-priv fn pedersen_row(mut table: PedersenTable, mut row: Vec<StarkPoint>, base: StarkPoint, n: u64) {
+// Each base has order greater than 256. The first addition doubles
+// the base, then every further addition has distinct affine x.
+priv fn pedersen_row(mut table: PedersenTable, mut row: Vec<StarkJacobian>, base: StarkAffine, n: u64) {
+    let one = poseidon_in(felt(1))
     row.clear()
-    row.push(base.clone())
-    for i in 1u64..n {
-        let next = pedersen_add(row[i - 1], base)
+    row.push(StarkJacobian { x: base.x, y: base.y, z: one, zz: one })
+    let twice = stark_mont_double(row[0])
+    row.push(move twice)
+    for i in 2u64..n {
+        let p = row[i - 1]
+        let h = lane_sub(mont_product(base.x, p.zz), p.x, 2)
+        let next = stark_mixed(p, base.y, h)
         row.push(move next)
     }
-    let start = table.points.len()
-    let prod = felt(1)
-    for p in row {
-        table.points.push(StarkAffine { x: prod, y: felt(0) })
-        prod = mulf(prod, p.z)
-    }
-    // Every row contains only nonzero multiples of a fixed base.
-    let inv = divf(felt(1), prod)
-    let i = n
-    while i != 0 {
-        i -= 1
-        let iz = mulf(inv, table.points[start + i].x)
-        inv = mulf(inv, row[i].z)
-        let iz2 = stark_square(iz)
-        table.points[start + i] = StarkAffine {
-            x: mulf(row[i].x, iz2), y: mulf(row[i].y, mulf(iz2, iz)),
-        }
-    }
+    stark_normalize(mut row, 0)
+    for p in row { table.points.push(StarkAffine { x: p.x, y: p.y }) }
 }
 
-priv fn pedersen_side(mut table: PedersenTable, mut row: Vec<StarkPoint>, low: StarkPoint, high: StarkPoint) {
-    let p = low
+priv fn pedersen_side(mut table: PedersenTable, mut row: Vec<StarkJacobian>, low: StarkPoint, high: StarkPoint) {
+    let p = StarkAffine { x: poseidon_in(low.x), y: poseidon_in(low.y) }
     for _ in 0u64..31 {
         pedersen_row(mut table, mut row, p, 256)
-        p = table.points[table.points.len() - 1].point()
+        p = table.points[table.points.len() - 1]
     }
-    pedersen_row(mut table, mut row, high, 8)
+    let q = StarkAffine { x: poseidon_in(high.x), y: poseidon_in(high.y) }
+    pedersen_row(mut table, mut row, q, 8)
 }
 
 pub fn PedersenTable.new() -> PedersenTable {
     let table = PedersenTable { points: Vec.with_capacity<StarkAffine>(2 * PEDERSEN_SIDE) }
-    let row = Vec.with_capacity<StarkPoint>(256)
+    let row = Vec.with_capacity<StarkJacobian>(256)
     pedersen_side(mut table, mut row, PEDERSEN_X_LOW, PEDERSEN_X_HIGH)
     pedersen_side(mut table, mut row, PEDERSEN_Y_LOW, PEDERSEN_Y_HIGH)
-    // Use the same Montgomery representation as Poseidon for lookups.
-    for i in 0..table.points.len() {
-        let p = table.points[i]
-        table.points[i] = StarkAffine { x: poseidon_in(p.x), y: poseidon_in(p.y) }
-    }
     table
 }
 
@@ -68,8 +51,7 @@ priv fn pedersen_join(mut p: StarkJacobian, q: StarkAffine) -> bool {
     let h = lane_sub(mont_product(q.x, p.zz), p.x, 2)
     // h < 3.2p. For equal x, retry the complete group law from the start.
     if stark_gap_zero(h) { return false }
-    let r = lane_sub(mont_product(mont_product(q.y, p.z), p.zz), p.y, 4)
-    p = stark_join(p.x, p.y, h, r, p.z)
+    p = stark_mixed(p, q.y, h)
     true
 }
 
@@ -86,6 +68,5 @@ pub fn PedersenTable.hash(table: PedersenTable, x: Felt, y: Felt) -> Felt requir
             return pedersen(x, y)
         }
     }
-    // R cancels between the numerator and denominator of X / Z^2.
-    divf(reduce_once(p.x), reduce_once(p.zz))
+    poseidon_out(mont_product(p.x, stark_inv(p.zz)))
 }

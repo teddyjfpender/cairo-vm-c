@@ -9,44 +9,49 @@ priv fn smaller_root(y: Felt) -> Felt {
     if n.a < y.a { n } else { y }
 }
 
-// Tonelli-Shanks as in src/felt.c. Here p-1 = odd * 2^192 and
-// (odd-1)/2 = 2^58 + 8. Retain every sixteenth squaring of t so the
-// search for the first power equal to one scans at most one interval.
+// Tonelli-Shanks as in src/felt.c, keeping values in Montgomery form.
+// Here p-1 = odd * 2^192 and (odd-1)/2 = 2^58 + 8. Retain every
+// sixteenth squaring of t to keep each search within one interval.
 priv fn stark_sqrt(x: Felt) -> Option<Felt> {
     if iszero(x) { return .Some(x) }
-    let x8 = square_n(x, 3)
-    let b = mulf(square_n(x8, 55), x8)
-    let y = mulf(x, b)
+    let v = poseidon_in(x)
+    let x8 = stark_squares(v, 3)
+    let b = mont_product(stark_squares(x8, 55), x8)
+    let y = mont_product(v, b)
     let saved: [Felt; 12] = [felt(0); 12]
-    saved[0] = mulf(y, b)
-    if eqf(saved[0], felt(1)) { return .Some(smaller_root(y)) }
-    for j in 1u64..12 { saved[j] = square_n(saved[j - 1], 16) }
+    saved[0] = mont_product(y, b)
+    // Every product here is < 1.1p, so the residue 2^256 - 31p
+    // representing one has only one possible encoding in that range.
+    let one = poseidon_in(felt(1))
+    if eqf(saved[0], one) { return .Some(smaller_root(poseidon_out(y))) }
+    for j in 1u64..12 { saved[j] = stark_squares(saved[j - 1], 16) }
     let z: [Felt; 192] = [felt(0); 192]
     let m: u64 = 192
-    while !eqf(saved[0], felt(1)) {
+    while !eqf(saved[0], one) {
         let j = (m - 1) / 16
-        while j > 0 && eqf(saved[j], felt(1)) { j -= 1 }
+        while j > 0 && eqf(saved[j], one) { j -= 1 }
         let t = saved[j]
         let i = j * 16
-        while i < m && !eqf(t, felt(1)) {
-            t = stark_square(t)
+        while i < m && !eqf(t, one) {
+            t = stark_mont_square(t)
             i += 1
         }
         if i == m { return .None }
         if m == 192 {
             // 3 is a quadratic nonresidue. z[k] = (3^odd)^(2^k).
-            let three17 = felt(129140163) // 3^17, since odd = 2^59 + 17
-            z[0] = mulf(square_n(felt(3), 59), three17)
-            for k in 1u64..192 { z[k] = stark_square(z[k - 1]) }
+            let three17 = poseidon_in(felt(129140163)) // 3^17
+            z[0] = mont_product(stark_squares(poseidon_in(felt(3)), 59), three17)
+            for k in 1u64..192 { z[k] = stark_mont_square(z[k - 1]) }
         }
-        y = mulf(y, z[191 - i])
+        y = mont_product(y, z[191 - i])
         for k in 0u64..((i + 15) / 16) {
-            saved[k] = mulf(saved[k], z[192 - i + k * 16])
+            saved[k] = mont_product(saved[k], z[192 - i + k * 16])
         }
         m = i
     }
-    if !eqf(stark_square(y), x) { return .None }
-    .Some(smaller_root(y))
+    let root = poseidon_out(y)
+    if !eqf(stark_square(root), x) { return .None }
+    .Some(smaller_root(root))
 }
 
 // The Cairo FieldSqrt hint takes sqrt(3x) when x is a nonsquare.

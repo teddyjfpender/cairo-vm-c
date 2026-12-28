@@ -1,60 +1,72 @@
 namespace cairo
 
-// Store at most eight chains of 252 Jacobian points per caller. Each
-// chain is keyed by the two canonical coordinates and extended only to
-// the last significant bit required. No EC_OP results are cached.
-priv struct EcChain { x: Felt, y: Felt, powers: Vec<StarkJacobian> }
+// Up to eight chains of 252 Jacobian points per caller. Each is keyed
+// by both canonical coordinates and extended only to the last significant
+// bit requested. No EC_OP results are cached.
+priv struct EcChain {
+    x: Felt
+    y: Felt
+    powers: Vec<StarkJacobian>
+    recent: bool = false
+    uses: u64 = 1
+    affine: u64 = 0
+}
+
 priv struct EcCache { bases: Vec<EcChain>, next: u64 }
 
 priv fn ec_cache() -> EcCache { EcCache { bases: [], next: 0 } }
 
-priv fn stark_jacobian(x: Felt, y: Felt) -> StarkJacobian {
-    let one = poseidon_in(felt(1))
-    StarkJacobian { x: poseidon_in(x), y: poseidon_in(y), z: one, zz: one }
-}
-
 priv fn ec_slot(mut cache: EcCache, x: Felt, y: Felt) -> u64 {
     for i in 0..cache.bases.len() {
-        if eqf(cache.bases[i].x, x) && eqf(cache.bases[i].y, y) { return i }
+        if eqf(cache.bases[i].x, x) && eqf(cache.bases[i].y, y) {
+            cache.bases[i].recent = true
+            if cache.bases[i].uses < 4 { cache.bases[i].uses += 1 }
+            return i
+        }
     }
     let i = cache.bases.len()
     if i < 8 {
         cache.bases.push(EcChain { x, y, powers: Vec.with_capacity<StarkJacobian>(252) })
     } else {
+        // Give recently reused bases a second chance as one-off points
+        // pass through. At most one turn clears all eight marks.
         i = cache.next
+        while cache.bases[i].recent {
+            cache.bases[i].recent = false
+            i = (i + 1) % 8
+        }
         cache.next = (i + 1) % 8
         cache.bases[i].powers.clear()
         cache.bases[i].x = x
         cache.bases[i].y = y
+        cache.bases[i].uses = 1
+        cache.bases[i].affine = 0
     }
     cache.bases[i].powers.push(stark_jacobian(x, y))
     i
-}
-
-// Jacobian doubling from src/jacobian.h without a shared denominator.
-// With the bounds on StarkJacobian, 4yy < 6.04p, s < 1.4p, m < 4.7p.
-priv fn stark_mont_double(p: StarkJacobian) -> StarkJacobian {
-    let yy = stark_mont_square(p.y)
-    let xx = stark_mont_square(p.x)
-    let z4 = stark_mont_square(p.zz)
-    let z = mont_product(lane_add(p.y, p.y), p.z)
-    let twoyy = lane_add(yy, yy)
-    let s = mont_product(p.x, lane_add(twoyy, twoyy))
-    let m = lane_add(lane_add(xx, xx), lane_add(xx, z4))
-    let x = lane_tidy(lane_sub(stark_mont_square(m), lane_add(s, s), 3))
-    let y4 = stark_mont_square(yy)
-    let y4x2 = lane_add(y4, y4)
-    let y4x4 = lane_add(y4x2, y4x2)
-    let y = lane_tidy(lane_sub(mont_product(m, lane_sub(s, x, 2)), lane_add(y4x4, y4x4), 9))
-    StarkJacobian { x, y, z, zz: stark_mont_square(z) }
 }
 
 priv fn ec_op_cached(mut cache: EcCache, px: Felt, py: Felt, qx: Felt, qy: Felt, m: Felt) -> (Felt, Felt) fails { Fault } {
     if !canonical(m) || !stark_on_curve(px, py) || !stark_on_curve(qx, qy) { fail .Builtin }
     if iszero(m) { return (px, py) }
     let slot = ec_slot(mut cache, qx, qy)
+    // Repeated use can amortize converting a chain to affine points.
+    let len = cache.bases[slot].powers.len()
+    let first = cache.bases[slot].affine
+    if cache.bases[slot].uses >= 4 && len - first >= 16 {
+        stark_normalize(mut cache.bases[slot].powers, first)
+        cache.bases[slot].affine = len
+    }
     let p = stark_jacobian(px, py)
-    for i in 0u64..stark_bits(m) {
+    let n = stark_bits(m)
+    let stop = if n < cache.bases[slot].affine { n } else { cache.bases[slot].affine }
+    for i in 0u64..stop {
+        let q = cache.bases[slot].powers[i]
+        let h = lane_sub(mont_product(q.x, p.zz), p.x, 2)
+        if stark_gap_zero(h) { fail .Builtin }
+        if stark_bit(m, i) != 0 { p = stark_mixed(p, q.y, h) }
+    }
+    for i in stop..n {
         if i == cache.bases[slot].powers.len() {
             let next = stark_mont_double(cache.bases[slot].powers[i - 1])
             cache.bases[slot].powers.push(next)
@@ -70,9 +82,8 @@ priv fn ec_op_cached(mut cache: EcCache, px: Felt, py: Felt, qx: Felt, qy: Felt,
             p = stark_join(u, s, h, r, mont_product(p.z, q.z))
         }
     }
-    let z = poseidon_out(p.z)
-    if iszero(z) { fail .Builtin }
-    let iz = divf(felt(1), z)
-    let iz2 = stark_square(iz)
-    (mulf(poseidon_out(p.x), iz2), mulf(poseidon_out(p.y), mulf(iz, iz2)))
+    if stark_gap_zero(p.z) { fail .Builtin }
+    let iz = stark_inv(p.z)
+    let iz2 = stark_mont_square(iz)
+    (poseidon_out(mont_product(p.x, iz2)), poseidon_out(mont_product(p.y, mont_product(iz, iz2))))
 }
