@@ -37,7 +37,11 @@ priv fn store_extra(mut vm: Machine, p: Addr, x: Felt) fails { Fault } {
     if k == 1 && (x.c | x.d) != 0 { fail .Builtin }
     if (k == 2 && p.off % 3 >= 2) || (k == 3 && p.off % 6 >= 3) ||
         (k == 4 && p.off % 7 >= 5) || (k == 6 && p.off % 5 >= 2) { fail .Builtin }
-    while vm.extra[i].cells.len() <= p.off { vm.extra[i].cells.push(hole()) }
+    if p.off >= vm.extra[i].cells.len() {
+        while vm.extra[i].cells.len() < p.off { vm.extra[i].cells.push(hole()) }
+        vm.extra[i].cells.push(x)
+        return
+    }
     let old = vm.extra[i].cells[p.off]
     if !empty(old) && !eqf(old, x) { fail .Conflict }
     vm.extra[i].cells[p.off] = x
@@ -49,7 +53,11 @@ priv fn checked_input(s: Segment, off: u64) -> Felt fails { Fault } {
 }
 
 priv fn cache_output(mut s: Segment, off: u64, x: Felt) fails { Fault } {
-    while s.cells.len() <= off { s.cells.push(hole()) }
+    if off >= s.cells.len() {
+        while s.cells.len() < off { s.cells.push(hole()) }
+        s.cells.push(x)
+        return
+    }
     let old = s.cells[off]
     if !empty(old) && !eqf(old, x) { fail .Conflict }
     s.cells[off] = x

@@ -1,4 +1,4 @@
-"""Linux process-to-exit benchmark of validated, continuous Blood execution.
+"""Unix process-to-exit benchmark of validated, continuous Blood execution.
 
 The image must first pass chain_check.py. A fresh worker reads the whole
 image and writes every receipt to a file on each pass. Check its output
@@ -11,6 +11,7 @@ import os
 from pathlib import Path
 from statistics import median
 import subprocess
+import sys
 import tempfile
 from time import perf_counter_ns
 
@@ -36,11 +37,12 @@ def sample(binary, image, receipt):
         raise ValueError("unexpected number of blocks or transactions")
     if digest(json.dumps(rows, sort_keys=True).encode()) != receipt["outputs_sha256"]:
         raise ValueError("transaction outputs differ from verified replay")
-    return dict(wall_ns=elapsed, peak_rss_kib=usage.ru_maxrss, output_bytes=len(encoded))
+    return dict(wall_ns=elapsed, peak_rss_kib=usage.ru_maxrss // (1024 if sys.platform == "darwin" else 1), output_bytes=len(encoded))
 
 
 def run(args):
-    os.sched_setaffinity(0, {args.cpu})
+    if args.cpu is not None:
+        os.sched_setaffinity(0, {args.cpu})
     verified = json.loads(args.verified.read_bytes())
     if (verified["image_sha256"] != digest(args.image.read_bytes())
             or verified["modes"] != ["ref", "fast"] or not verified["rejected_in_both"]):
@@ -69,11 +71,12 @@ if __name__ == "__main__":
     p.add_argument("verified", type=Path, help="chain_check.py JSON report")
     p.add_argument("--blood", type=Path, default=Path("build/blood-vm"))
     p.add_argument("--baseline", type=Path)
-    p.add_argument("--cpu", type=int, required=True)
+    p.add_argument("--cpu", type=int, help="pin both workers to a Linux CPU")
     p.add_argument("--runs", type=int, default=6)
     p.add_argument("--json", type=Path, required=True)
     args = p.parse_args()
-    if args.runs < 1 or args.cpu not in os.sched_getaffinity(0):
+    if args.runs < 1 or (args.cpu is not None and (
+            not hasattr(os, "sched_getaffinity") or args.cpu not in os.sched_getaffinity(0))):
         p.error("select at least one run and an allowed CPU")
     result = run(args)
     args.json.write_text(json.dumps(result, indent=2) + "\n")

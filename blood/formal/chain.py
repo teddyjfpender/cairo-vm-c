@@ -7,17 +7,17 @@ from journal import equal_felt, exact, expect, shape
 
 def driver(directory):
     src = (directory / "chain.blood").read_text()
-    expect(src, "read_nonces", "for row in rows { if eqf(row.address, address) { fail .Conflict } }",
-           "rows.push(ChainNonce { address, value })")
-    exact(src, "nonce_index", "for j in 0..nonces.len() { if eqf(nonces[j].address, tx.account) {",
-          "if nonces[j].value != tx.previous { fail .Transaction } return j } } fail .Missing")
-    expect(src, "chain_cli", "if height < 10 { fail .Operand }", "if k > 0 {",
+    expect(src, "read_nonces", "if rows.replace(address, value) is .Some(_) { fail .Conflict }")
+    exact(src, "check_nonce", "let .Some(value) = nonces.get_cloned(tx.account) else { fail .Missing }",
+          "if value != tx.previous { fail .Transaction }")
+    expect(src, "replay_chain", "if height < 10 { fail .Operand }", "if k > 0 {",
            "if !block.bindings.is_empty() || !block.items[0].slots.is_empty() { fail .Conflict }",
            "if height == std.u64.MAX || block.items[0].height != height + 1 || "
            "block.items[0].timestamp < timestamp { fail .Transaction }", "height += 1",
-           "let j = nonce_index(nonces, tx)?", "start_next(mut s, block, i)?", "felt(height - 10)",
-           "let bill = window_execute(mut e, mut s, tx)?", "nonces[j].value = s.run.host.nonce",
-           "rows.push(move json)", "if r.pos != r.data.len() { fail .Operand }", "for n in sizes {")
+           "check_nonce(nonces, tx)?", "start_next(mut s, block, i)?", "felt(height - 10)",
+           "let bill = window_execute(mut e, mut s, tx)?", "nonces.insert(tx.account, s.run.host.nonce)",
+           "output.push_bytes(row[..row.len() - 1])", "if !finished(mut r) { fail .Operand }", "output")
+    expect(src, "chain_cli", "let output = replay_chain(", "std.sys.Stdio.write_out(output.view_of())?")
     expect((directory / "registry.blood").read_text(), "read_window", "if i != 0 {", "if !tx.slots.is_empty() ||")
     # Compose with start_next and window_execute in transaction.py.
     defs = """

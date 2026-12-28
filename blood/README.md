@@ -3,8 +3,13 @@
 An independent, experimental interpreter for the **strict v4 base instruction set**.
 It uses [Blood 0.0.25](https://github.com/anomalyco/blood/releases/tag/v0.0.25)
 and its standard library. The executable contains no C VM or C field bindings.
-The C build is unchanged. Use trusted test programs only. Blood is pre-alpha
+Building the C engine alone needs no Blood toolchain. Use trusted test programs only. Blood is pre-alpha
 and this implementation has no audit or formal refinement proof.
+
+For the combined branch see [measurements and reproduction](SCALING.md)
+and [embedding from Rust and C](rust/README.md). Use `make -C blood check-lean`
+to compare both CPU modes with an installed Cairo VM Lean checkout.
+Earlier measurements below use different builds and machines.
 
 [Mainnet results and operating limits](WINDOW.md) cover **200 SN_MAIN
 blocks in two disjoint windows**. Blood executes 1,588 historical transactions

@@ -131,9 +131,12 @@ def settlement(directory):
            "let bill = window_price(", "let paid = window_call(", "if paid.failed { fail .Transaction }")
     if shape(window, "window_execute").count("s.run.host.nonce") != 2:
         raise ValueError("unexpected window nonce access")
+    expect((directory / "registry.blood").read_text(), "read_window", "for i in 0..count {",
+           "previous.push(latest.replace(tx.account, i) ?? i)", "items.push(move tx)")
     expect((directory / "window_cli.blood").read_text(), "start_next",
-           "if eqf(previous.account, tx.account) { if previous.nonce == std.u64.MAX || "
-           "previous.nonce + 1 != tx.previous { fail .Transaction } break }", "s.run.host.nonce = tx.previous")
+           "let j = block.previous[i] if j != i { let previous = block.items[j]",
+           "if previous.nonce == std.u64.MAX || previous.nonce + 1 != tx.previous { fail .Transaction } }",
+           "s.run.host.nonce = tx.previous")
     expect((directory / "window_calls.blood").read_text(), "window_syscall",
            "let saved = mark(s.run.host)", "let previous = s.changes.len()",
            "if result.failed {", "restore(mut s.run.host, saved)", "s.changes.truncate(previous)")

@@ -47,7 +47,11 @@ locked.append('\nname = "signed-blockifier"\nversion = "0.1.0"\ndependencies = [
 PY
 
 export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$work/target}"
-export RUSTFLAGS="${RUSTFLAGS--Ctarget-cpu=x86-64-v3}"
+case "$(uname -m)" in
+    x86_64|amd64) cpu=x86-64-v3 ;;
+    *) cpu=native ;;
+esac
+export RUSTFLAGS="${RUSTFLAGS--Ctarget-cpu=$cpu}"
 cargo build --locked --release -j "${CARGO_BUILD_JOBS:-4}" \
     --manifest-path "$work/Cargo.toml" --bin signed-blockifier
 cp "$CARGO_TARGET_DIR/release/signed-blockifier" build/signed-blockifier

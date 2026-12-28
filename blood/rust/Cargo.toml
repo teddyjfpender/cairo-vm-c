@@ -1,0 +1,16 @@
+[package]
+name = "cairo-vm-blood"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.82"
+license = "Apache-2.0"
+description = "In-process Blood executor for bounded Starknet Invoke V3 replay"
+links = "cairo_blood"
+publish = false
+
+[dependencies]
+getrandom = "0.3"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[workspace]

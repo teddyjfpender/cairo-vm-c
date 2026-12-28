@@ -26,7 +26,7 @@ priv fn window_call(mut e: Registry, mut s: WindowState, tx: MainnetTx, hash: Fe
         s.pc = pc
         s.image = index
         s.hint = 0
-        let i = e.code[index].first[pc]
+        let i = e.code[index].first[pc].to_u64()
         while i < e.code[index].hints.len() && e.code[index].hints[i].pc == pc {
             let hint = e.code[index].hints[i]
             s.hint = hint.kind + 1
@@ -39,16 +39,19 @@ priv fn window_call(mut e: Registry, mut s: WindowState, tx: MainnetTx, hash: Fe
             i += 1
         }
         if s.run.host.steps >= 10000000 { fail .Limit }
-        let before = e.code[index].vm.regs
         let remaining = 10000000 - s.run.host.steps
         if steps {
             if s.charged_steps >= s.step_limit { fail .Limit }
             remaining = std.num.min(remaining, s.step_limit - s.charged_steps)
         }
-        let count = contract_step(mut e.code[index].vm, s.run.host.fast, remaining)?
-        s.run.host.steps += count
+        let result = try contract_span(mut e.code[index], mut s.run.host, mut visits, steps, remaining)
+        let .Ok(count) = result else {
+            if s.pc != e.code[index].vm.regs.pc.off { s.hint = 0 }
+            s.pc = e.code[index].vm.regs.pc.off
+            let .Err(err) = result else { fail .Assertion }
+            fail err
+        }
         if steps {
-            meter_group(e.code[index].vm, mut visits, before, count)?
             s.charged_steps += count
             s.run.meter.steps += count
         }

@@ -1,5 +1,8 @@
 # Blood on two Starknet mainnet windows
 
+The measurements below cover the original Blood branch. See the
+[combined branch results](SCALING.md) for the updated worker and its peers.
+
 [Raw samples](results/window) · [Continuous runner](chain.blood) · [JSON inputs](stack/modern/chain.py) · [Verification](stack/modern/chain_check.py) · [Proof scope](formal/README.md)
 
 **All 100 modern blocks execute from one parent.** Both Blood modes agree
@@ -113,8 +116,8 @@ from these Blood-only numbers.
   100 roots, 1,588 transactions, 3,255 calls, 467 messages and 198,739 steps.
   The 200 heights belong to two distinct protocol windows.
 
-The [Z3 checks](formal/README.md) discharge 118 local obligations with
-satisfiable premises. Thirteen negative controls exercise the proof
+The [Z3 checks](formal/README.md) discharge 119 local obligations with
+satisfiable premises. Fourteen negative controls exercise the proof
 harness. They cover bounded arithmetic, billing, rollback, nonce and
 height progression, selected source correspondences and conditional
 state models. Correctness of the compiler, full Cairo execution, curve
@@ -200,7 +203,7 @@ The Rust execution sources are Perseverance
 uses this repository's Blockifier and VM
 `f6f041365fe43b484ad2c220f157eab00310dad7`. The modern executables are
 `window_rust` and `fees`. Use absolute paths, a CPU allowed by your Linux
-affinity mask, and the pinned Cairo VM Lean oracle archives. These inputs
+affinity mask, and the pinned Cairo VM Lean oracle archives. Omit CPU and --cpu on macOS. These inputs
 and peer builds require separate access. No private inputs are committed.
 
 ```sh

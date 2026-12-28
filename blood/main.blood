@@ -6,29 +6,50 @@ priv fn decimal(s: str) -> u64 fails { Fault } {
     value
 }
 
+// Most instructions fit in one limb. Parse each chunk independently so
+// short words never shift through three empty limbs.
+@inline(always)
+priv fn hex_limb(s: [u8], lo: u64, hi: u64) -> u64 fails { Fault }
+    requires lo <= hi && hi <= s.len() && hi - lo <= 16 {
+    let value = 0u64
+    for i in lo..hi {
+        let digit = std.enc.HEX_VALUES[s[i].to_u64()]
+        if digit > 15 { fail .Operand }
+        value = (value << 4) | digit.to_u64()
+    }
+    value
+}
+
 priv fn word(s: str) -> Felt fails { Fault } {
     if !s.starts_with("0x") || s.len() < 3 || s.len() > 66 { fail .Operand }
-    let x = felt(0)
-    for i in 2..s.len() {
-        let digit = std.enc.HEX_VALUES[s.byte(i).to_u64()]
-        if digit > 15 { fail .Operand }
-        x.d = (x.d << 4) | (x.c >> 60)
-        x.c = (x.c << 4) | (x.b >> 60)
-        x.b = (x.b << 4) | (x.a >> 60)
-        x.a = (x.a << 4) | digit.to_u64()
+    let n = s.len()
+    if n <= 18 { return felt(hex_limb(s, 2, n)?) }
+    let x = felt(hex_limb(s, n - 16, n)?)
+    if n <= 34 {
+        x.b = hex_limb(s, 2, n - 16)?
+    } else {
+        x.b = hex_limb(s, n - 32, n - 16)?
+        if n <= 50 {
+            x.c = hex_limb(s, 2, n - 32)?
+        } else {
+            x.c = hex_limb(s, n - 48, n - 32)?
+            x.d = hex_limb(s, 2, n - 48)?
+            if !canonical(x) { fail .Operand }
+        }
     }
-    if !canonical(x) { fail .Operand }
     x
 }
 
-priv fn load_words(path: str) -> Vec<Felt> needs { std.sys.Fs } fails { Fault } {
+priv fn read_image(path: str) -> Reader needs { std.sys.Fs } fails { Fault } {
     let text: Option<str> = try { std.sys.Fs.read_text(path)? }
     let .Some(source) = text else { fail .Missing }
+    Reader { data: move source }
+}
+
+priv fn load_words(path: str) -> Vec<Felt> needs { std.sys.Fs } fails { Fault } {
+    let r = read_image(path)?
     let code: Vec<Felt> = []
-    for line in source.lines() {
-        let s = line.trim()
-        if !s.is_empty() { code.push(word(s)?) }
-    }
+    while !finished(mut r) { code.push(take_word(mut r)?) }
     code
 }
 

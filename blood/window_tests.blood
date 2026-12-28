@@ -35,7 +35,7 @@ test "missing alias leaves, invalid old aliases and duplicate nonce openings fai
     assert (try allocate_aliases(mut h, [], mut keys)) is .Err(.Assertion)
     set_slot(mut h, felt(2), felt(199), felt(2))?
     assert (try allocate_aliases(mut h, [], mut keys)) is .Err(.Assertion)
-    let r = Reader { data: [felt(2), felt(3), felt(1), felt(3), felt(2)] }
+    let r = Reader { data: "0x2\n0x3\n0x1\n0x3\n0x2" }
     assert (try read_nonces(mut r)) is .Err(.Conflict)
 }
 
@@ -58,4 +58,30 @@ test "reentry restores outer price pointer, registers, sparse stack and builtin 
     assert vm.used() == 5 && vm.gaps == 4 && vm.active == 1
     assert vm.cells[4] == felt(99) && vm.extra[0].cells[0] == felt(97) && vm.extra[0].kind == 1
     assert memory.price == ptr(7, 0) && memory.extra[0].cells[0] == felt(8)
+}
+
+test "nonce openings distinguish high limbs and an absent zero" {
+    let r = Reader { data: "0x2\n0x1\n0x0\n0x10000000000000001\n0x2" }
+    let table = read_nonces(mut r)?
+    assert table.get_cloned(felt(1)) == .Some(0)
+    assert table.get_cloned(Felt { a: 1, b: 1 }) == .Some(2)
+    assert table.get_cloned(felt(2)) == .None
+    let bad = Reader { data: "0x2\n0x1\n0x0\n0x1\n0x1" }
+    assert (try read_window(mut bad)) is .Err(.Conflict)
+}
+
+test "metered spans stop at a hint, a fuel boundary and a jump back to the hint" {
+    // Three pushes, an AllocSegment hint at the third push and jmp rel -1.
+    let r = Reader { data: "0x5\n0x48307ffe7fff8000\n0x48307ffe7fff8000\n0x48307ffe7fff8000\n0x10780017fff7fff\n0x800000000000011000000000000000000000000000000000000000000000000\n0x1\n0x2\n0x0\n0x8000\n0x0\n0x0" }
+    let c = load_contract(mut r)?
+    let h = test_host()
+    let visits = AccessSet { stack: [], extra: [] }
+    c.vm.restart(start(2, 2), [.Number(felt(1)), .Number(felt(2))])?
+    assert contract_span(mut c, mut h, mut visits, true, 1)? == 1
+    assert c.vm.regs.pc.off == 1
+    assert contract_span(mut c, mut h, mut visits, true, 8)? == 1
+    assert c.vm.regs.pc.off == 2
+    assert contract_span(mut c, mut h, mut visits, true, 8)? == 2
+    assert h.steps == 4 && c.vm.regs.pc.off == 2 && c.vm.cells[4] == felt(8)
+    assert hole_count(c.vm, mut visits, 2)? == 0
 }

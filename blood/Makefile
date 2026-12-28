@@ -1,4 +1,5 @@
 # Optional experiment. Nothing in the C build needs a Blood toolchain.
+CFLAGS ?= -O3
 .PHONY: all drivers check stress bench peer check-peer bench-peer
 all:
 	mkdir -p ../build
@@ -75,5 +76,24 @@ verify-mainnet: all
 	cd .. && python3 -B blood/stack/modern/chain_check.py "$(ORACLE)" --image build/chain.words \
 	    --fees "$(PEERS)/fees" --json build/chain.json
 	cd .. && python3 -B blood/stack/modern/window_compare.py "$(ORACLE)" "$(PEERS)" \
-	    --cpu "$(CPU)" --json build/window.json
+	    $(if $(CPU),--cpu "$(CPU)") --json build/window.json
 	cd .. && python3 -B blood/stack/modern/verify_results.py build/chain.json build/window.json
+
+.PHONY: lib check-bindings check-lean cpu-peer
+CAIRO_VM_LEAN ?= $(abspath ../../cairo-vm-lean)
+
+lib:
+	mkdir -p ../build
+	blood build --release --opt 3 --emit staticlib --rt-prefix cairo_blood_rt \
+	    --emit-header ../build/cairo_blood.h -o ../build/libcairo_blood.a
+
+check-bindings:
+	cargo test --locked --release --manifest-path rust/Cargo.toml
+
+check-lean: all drivers
+	cd "$(CAIRO_VM_LEAN)" && lake build CairoVM.Execution.Dispatch CairoVM.Trace.Types
+	CAIRO_VM_LEAN="$(abspath $(CAIRO_VM_LEAN))" python3 -B lean_parity.py
+
+cpu-peer:
+	$(MAKE) -C .. build/libcvm.a
+	$(CC) -std=c89 -I../include $(CFLAGS) ../bench/perseverance/cpu_peer.c ../build/libcvm.a -o ../build/cpu_vm

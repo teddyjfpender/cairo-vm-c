@@ -200,20 +200,42 @@ priv fn contract_step(mut vm: Machine, fast: bool, remaining: u64) -> u64 fails 
             if n != 0 { return n }
         } else if d.opcode == 4 && d.src == 0 {
             if indirect(mut vm, d)? { return 1 }
-        } else if quick(mut vm, plan, d, 1, std.u64.MAX) != 0 { return 1 }
+        } else if plan.path != .General && quick(mut vm, plan, d, 1, std.u64.MAX) != 0 { return 1 }
         if d.opcode == 4 && d.src != 0 && stack_assert(mut vm, d)? { return 1 }
     }
     execute(mut vm, d)?
     1
 }
 
+// The caller has already run every hint at the entry PC. Stay in this
+// class until the next observable boundary, including a branch back to
+// the same hint. Update raw work after each successful group so diagnostics
+// retain the completed prefix even on a fault.
+priv fn contract_span(mut c: Contract, mut h: Host, mut visits: AccessSet, metered: bool,
+                      budget: u64) -> u64 fails { Fault } requires budget > 0 {
+    let remaining = budget
+    let fast = h.fast
+    loop {
+        let before = c.vm.regs
+        let n = contract_step(mut c.vm, fast, remaining)?
+        h.steps += n
+        if metered { meter_group(c.vm, mut visits, before, n)? }
+        remaining -= n
+        let next = c.vm.regs.pc
+        if !fast || remaining == 0 || next.seg != 0 || next.off >= c.first.len() ||
+           c.first[next.off].to_u64() != c.hints.len() { break }
+    }
+    budget - remaining
+}
+
 priv fn invoke(mut classes: Vec<Contract>, index: u64, call: Call, data: [Felt], mut h: Host) -> Returned fails { Fault } {
     h.calls += 1
     let f = begin_call(mut classes[index], call, data)?
+    let visits = AccessSet { stack: [], extra: [] }
     while classes[index].vm.regs.pc.seg == 0 {
         let pc = classes[index].vm.regs.pc.off
         if pc >= classes[index].first.len() || h.steps >= 20000000 { fail .Limit }
-        let i = classes[index].first[pc]
+        let i = classes[index].first[pc].to_u64()
         while i < classes[index].hints.len() && classes[index].hints[i].pc == pc {
             let hint = classes[index].hints[i]
             if hint.kind == 5 {
@@ -225,7 +247,8 @@ priv fn invoke(mut classes: Vec<Contract>, index: u64, call: Call, data: [Felt],
             i += 1
         }
         if h.steps >= 20000000 { fail .Limit }
-        h.steps += contract_step(mut classes[index].vm, h.fast, 20000000 - h.steps)?
+        let budget = 20000000 - h.steps
+        let _ = contract_span(mut classes[index], mut h, mut visits, false, budget)?
     }
     finish_call(classes[index].vm, f, mut h)?
 }

@@ -52,10 +52,10 @@ test "WideMul128 and Uint256DivMod use low then high CASM outputs and reject bad
 test "modern classes wire Bitwise to five cells and forbid the read-only segment kind" {
     let z = felt(0)
     let one = felt(1)
-    let r = Reader { data: [one, z, z, one, one, one, z, one, felt(5)] }
+    let r = Reader { data: "0x1\n0x0\n0x0\n0x1\n0x1\n0x1\n0x0\n0x1\n0x5" }
     assert (try load_contract(mut r)) is .Err(.Builtin)
     r.pos = 0
-    r.data[8] = felt(6)
+    r.data = "0x1\n0x0\n0x0\n0x1\n0x1\n0x1\n0x0\n0x1\n0x6"
     let c = load_contract(mut r)?
     let f = begin_call(mut c, Call { contract: z, caller: z, name: one, gas: 10000 }, [])?
     store_extra(mut c.vm, Addr { seg: 2, off: 0 }, felt(14))?

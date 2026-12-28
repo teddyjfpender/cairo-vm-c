@@ -27,8 +27,8 @@ priv fn circuit_operand(mut r: Reader) -> WitnessNat fails { Fault } {
 }
 
 priv fn circuit_parity(path: str) needs { std.sys.Fs } fails { Fault } {
-    let r = Reader { data: load_words(path)? }
-    while r.pos < r.data.len() {
+    let r = read_image(path)?
+    while !finished(mut r) {
         let p = circuit_operand(mut r)?
         let a = circuit_operand(mut r)?
         let b = circuit_operand(mut r)?

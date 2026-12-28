@@ -13,18 +13,28 @@ priv struct Entry { category: u64, name: Felt, pc: u64, n: u64, kinds: u64 }
 
 priv struct Contract {
     vm: Machine
-    first: Vec<u64>
+    first: Vec<u32>
     hints: Vec<Hint>
     args: Vec<Expr>
     entries: Vec<Entry>
 }
 
-priv struct Reader { data: Vec<Felt>, pos: u64 = 0 }
+// Keep a byte cursor in the original UTF-8 image. A line view lives
+// only until its word has been copied into the destination.
+priv struct Reader { data: str, pos: u64 = 0 }
+
+priv fn finished(mut r: Reader) -> bool {
+    while r.pos < r.data.len() && std.text.is_ascii_space(r.data.byte(r.pos)) { r.pos += 1 }
+    r.pos == r.data.len()
+}
 
 priv fn take_word(mut r: Reader) -> Felt fails { Fault } {
-    if r.pos >= r.data.len() { fail .Missing }
-    r.pos += 1
-    r.data[r.pos - 1]
+    if finished(mut r) { fail .Missing }
+    let start = r.pos
+    let end = std.text.find_byte_in(r.data, start, r.data.len(), 10)
+    r.pos = if end == r.data.len() { end } else { end + 1 }
+    let .Some(line) = std.text.get_view(r.data, start, end) else { fail .Operand }
+    word(line.trim_end_view())?
 }
 
 priv fn reader_size(mut r: Reader, cap: u64) -> u64 fails { Fault } {
@@ -52,7 +62,8 @@ priv fn load_image(mut r: Reader, legacy: bool) -> Contract fails { Fault } {
     vm.capacity = 1048576
     let count = reader_size(mut r, 100000)?
     let hints = Vec.with_capacity<Hint>(count)
-    let first = Vec.filled<u64>(vm.code.len(), count)
+    // Hint counts are capped at 100,000. The sentinel also fits in u32.
+    let first = Vec.filled<u32>(vm.code.len(), count.to_u32())
     let args: Vec<Expr> = []
     for i in 0..count {
         let pc = reader_size(mut r, n - 1)?
@@ -65,7 +76,7 @@ priv fn load_image(mut r: Reader, legacy: bool) -> Contract fails { Fault } {
             1 | 2 | 15 | 26 => 3, 3 | 20 => 5, 4 | 9 | 29 => 4,
             10 => 8, 11 => 12, 13 => 7, 14 => 10, _ => 2,
         } }
-        if first[pc] == count { first[pc] = i }
+        if first[pc].to_u64() == count { first[pc] = i.to_u32() }
         hints.push(Hint { pc, kind, at: args.len() })
         for _ in 0..arity {
             let tag = reader_size(mut r, 655359)?
@@ -101,7 +112,7 @@ priv fn load_image(mut r: Reader, legacy: bool) -> Contract fails { Fault } {
         if plan.path != .Batch && plan.path != .Push { continue }
         let after = j + (if plan.decoded.src == 1 { 2 } else { 1 })
         let span: u64 = 1
-        if after < n && first[after] == count && vm.plans[after].path == .Push {
+        if after < n && first[after].to_u64() == count && vm.plans[after].path == .Push {
             span += vm.plans[after].argument
         }
         vm.plans[j].path = .Push
@@ -153,7 +164,8 @@ priv fn less_word(x: Felt, y: Felt) -> bool {
     x.a < y.a
 }
 
-// The prefix invariant bounds each doubled remainder by the input.
+// Integer division, without field reduction. Both outputs are at most
+// the canonical dividend. Keep common ABI splits in registers.
 priv fn divmod_word(x: Felt, y: Felt) -> (Felt, Felt) fails { Fault } {
     if iszero(y) { fail .Hint }
     if y.c == 1 && (y.a | y.b | y.d) == 0 {
@@ -164,25 +176,20 @@ priv fn divmod_word(x: Felt, y: Felt) -> (Felt, Felt) fails { Fault } {
     // single limb times 2^64. The low limb stays in the remainder.
     if (y.a | y.c | y.d) == 0 {
         let d = y.b
-        let hi: Option<(u64, u64)> = try { std.u64.div_rem_wide(std.u64.Wide { hi: x.d % d, lo: x.c }, d)? }
-        let .Some((b, r)) = hi else { fail .Hint }
-        let lo: Option<(u64, u64)> = try { std.u64.div_rem_wide(std.u64.Wide { hi: r, lo: x.b }, d)? }
-        let .Some((a, r)) = lo else { fail .Hint }
+        if d == 0x100000000 {
+            return (Felt { a: (x.b >> 32) | (x.c << 32), b: (x.c >> 32) | (x.d << 32), c: x.d >> 32 },
+                    Felt { a: x.a, b: x.b & 0xffffffff })
+        }
+        let (b, r) = nat_digit(x.d % d, x.c, d)?
+        let (a, r) = nat_digit(r, x.b, d)?
         return (Felt { a, b, c: x.d / d }, Felt { a: x.a, b: r })
     }
-    let q = felt(0)
-    let rem = felt(0)
-    let limbs = [x.d, x.c, x.b, x.a]
-    for limb in limbs {
-        for bit in 0..64 {
-            rem = addf(rem, rem)
-            rem.a |= (limb >> (63 - bit)) & 1
-            q = addf(q, q)
-            if !less_word(rem, y) {
-                rem = subf(rem, y)
-                q.a |= 1
-            }
-        }
+    if (y.b | y.c | y.d) == 0 {
+        if (x.b | x.c | x.d) == 0 { return (felt(x.a / y.a), felt(x.a % y.a)) }
+        return uint256_divmod(x, y)?
     }
-    (q, rem)
+    // At most four of the twelve digits can be nonzero in either result.
+    let (q, r) = nat_div(nat_halves(x), nat_halves(y))?
+    (Felt { a: q.d[0], b: q.d[1], c: q.d[2], d: q.d[3] },
+     Felt { a: r.d[0], b: r.d[1], c: r.d[2], d: r.d[3] })
 }

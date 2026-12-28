@@ -33,6 +33,7 @@ pub struct Machine {
     priv plans: Vec<Plan>
     priv rows: Vec<TraceRow>
     priv row_limit: u64
+    priv row_count: u64 = 0
     priv gaps: u64 = 0
     priv extra: Vec<Segment>
     priv active: u64 = 0
@@ -59,7 +60,7 @@ pub fn Machine.reset(mut vm: Machine, regs: Regs) {
     vm.cells.clear()
     vm.gaps = 0
     vm.active = 0
-    vm.rows.clear()
+    vm.row_count = 0
     vm.regs = regs
 }
 
@@ -99,7 +100,17 @@ pub fn Machine.read_at(vm: Machine, p: Addr) -> Value {
 
 // Only an absent, checked stack cell gets here. Reserving once and
 // appending avoids eagerly writing to every page of a large stack.
+@inline(always)
 priv fn put(mut vm: Machine, off: u64, x: Felt) {
+    if off == vm.cells.len() {
+        vm.cells.push(x)
+        return
+    }
+    put_sparse(mut vm, off, x)
+}
+
+@inline(never)
+priv fn put_sparse(mut vm: Machine, off: u64, x: Felt) {
     while vm.cells.len() < off {
         vm.cells.push(hole())
         vm.gaps += 1
@@ -149,8 +160,19 @@ priv fn shift(base: Addr, delta: Felt) -> Addr fails { Fault } {
     Addr { seg: base.seg, off: narrow(addf(felt(base.off), delta))? }
 }
 
+@inline(always)
 priv fn calculate(op: u8, x: Felt, y: Felt) -> Felt fails { Fault } {
     if op == 0 { return y }
+    if op == 1 {
+        if (x.d | y.d) >> 63 == 0 { return addf(x, y) }
+        if is_ptr(x) && (y.b | y.c | y.d) == 0 && y.a <= std.u64.MAX - x.b {
+            return ptr(x.a, x.b + y.a)
+        }
+    }
+    calculate_general(op, x, y)?
+}
+
+priv fn calculate_general(op: u8, x: Felt, y: Felt) -> Felt fails { Fault } {
     if !is_ptr(x) && !is_ptr(y) {
         if op == 1 { return addf(x, y) }
         if op == 2 { return mulf(x, y) }
@@ -284,7 +306,7 @@ priv fn checked_step(mut vm: Machine) fails { Fault } {
 
 pub fn Machine.step(mut vm: Machine) fails { Fault } {
     let before = vm.regs
-    if vm.row_limit != 0 && vm.rows.len() == vm.row_limit { fail .Limit }
+    if vm.row_limit != 0 && vm.row_count == vm.row_limit { fail .Limit }
     checked_step(mut vm)?
     if vm.row_limit != 0 { record(mut vm, before) }
 }

@@ -1,0 +1,76 @@
+namespace cairo
+
+// A short destination returns the required size without writing any
+// bytes. Faults return a negative CvmError. Zero is reserved for traps.
+@export("cairo_blood_chain_v1")
+pub fn chain_v1(image: [u8], entropy: [u8], fast: u32, mut dst: [u8]) -> i64 {
+    if fast > 1 { return -2 }
+    let .Ok(text) = try std.text.from_utf8_slice(image) else { return -2 }
+    let mode: ExecutionMode = if fast == 1 { .Fast } else { .Reference }
+    match try replay_chain(move text, mode, entropy) {
+        .Err(e) => -e.code().to_i64(),
+        .Ok(output) => {
+            if output.len() <= dst.len() {
+                let _ = std.slice.copy_bytes(mut dst, output.view_of())
+            }
+            output.len().to_i64()
+        },
+    }
+}
+
+// Packed word layout matches Machine and the C snapshot driver. Tags
+// must be exact so malformed limbs cannot silently turn into pointers.
+priv fn unpack_word(words: [u64], i: u64) -> Felt
+    requires i <= words.len() && words.len() - i >= 4 {
+    Felt { a: words[i], b: words[i + 1], c: words[i + 2], d: words[i + 3] }
+}
+
+priv fn cpu_call(code: [u64], mut stack_words: [u64], mut state: [u64],
+                 mut trace: [u8], fast: u32) fails { Fault } {
+    if fast > 1 || state.len() != 7 || code.len() % 4 != 0 || stack_words.len() % 4 != 0 {
+        fail .Operand
+    }
+    let cap = stack_words.len() / 4
+    let steps = state[4]
+    if cap > 16000000 || steps > 16000000 || code.len() / 4 > 16000000 ||
+       state[5] > cap || (!trace.is_empty() && steps > trace.len() / 24) { fail .Limit }
+    let regs = Regs { pc: Addr { seg: state[0], off: state[1] }, ap: state[2], fp: state[3] }
+    let words = Vec.with_capacity<Felt>(code.len() / 4)
+    for i in 0..code.len() / 4 { words.push(unpack_word(code, 4 * i)) }
+    let vm = Machine.new(move words, cap, regs)?
+    for i in 0..state[5] {
+        let x = unpack_word(stack_words, 4 * i)
+        if eqf(x, hole()) { continue }
+        if is_ptr(x) && x.c == 0 { vm.seed(i, .Pointer(addr(x)))? }
+        else { vm.seed(i, .Number(x))? }
+    }
+    if !trace.is_empty() { vm.set_trace(steps)? }
+    let result = vm.run(steps, fast == 1)
+    // Encoding preflights relocation before any caller storage changes.
+    if !trace.is_empty() { let _ = vm.encode_trace(mut trace)? }
+    for i in 0..vm.used() {
+        let x = vm.cells[i]
+        stack_words[4 * i] = x.a
+        stack_words[4 * i + 1] = x.b
+        stack_words[4 * i + 2] = x.c
+        stack_words[4 * i + 3] = x.d
+    }
+    state[0] = vm.regs.pc.seg
+    state[1] = vm.regs.pc.off
+    state[2] = vm.regs.ap
+    state[3] = vm.regs.fp
+    state[4] = result.done
+    state[5] = vm.used()
+    state[6] = match result.fault { .Some(e) => e.code(), .None => 0 }
+}
+
+// Return 1 for a valid snapshot, including on guest faults. On host
+// rejection return a negative Fault without publishing a partial snapshot.
+@export("cairo_blood_cpu_v1")
+pub fn cpu_v1(code: [u64], mut stack_words: [u64], mut state: [u64],
+              mut trace: [u8], fast: u32) -> i64 {
+    match try cpu_call(code, mut stack_words, mut state, mut trace, fast) {
+        .Err(e) => -e.code().to_i64(),
+        .Ok(_) => 1,
+    }
+}

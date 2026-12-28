@@ -7,7 +7,7 @@ priv struct Snapshot { regs: Regs, used: u64, memory: u64, trace: u64 }
 @overflow(wrap)
 priv fn trace_digest(vm: Machine) -> u64 fails { Fault } {
     let h: u64 = 14695981039346656037
-    for row in vm.rows {
+    for row in vm.rows[..vm.row_count] {
         if row.position >> 63 != 0 { fail .Address }
         h = (h ^ row.position) * 1099511628211
         h = (h ^ row.ap) * 1099511628211
@@ -72,6 +72,7 @@ priv fn warm_calls(mut vm: Machine, frame: [Value], job: Job, calls: u64) -> Sna
     if std.perf.heap_allocs() != allocations { fail .Limit }
     vm.cells = []
     vm.rows = []
+    vm.row_count = 0
     vm.capacity = 0
     vm.row_limit = 0
     state

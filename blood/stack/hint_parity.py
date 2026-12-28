@@ -28,8 +28,12 @@ priv fn parity_input(mut r: Reader, n: u64) -> WitnessNat fails { Fault } {
 }
 
 priv fn arithmetic_parity(path: str) needs { std.sys.Fs } fails { Fault } {
-    let r = Reader { data: load_words(path)? }
-    while r.pos < r.data.len() {
+    let r = read_image(path)?
+    while !finished(mut r) {
+        let dividend = take_word(mut r)?
+        let divisor = take_word(mut r)?
+        let (quotient, remainder) = divmod_word(dividend, divisor)?
+        if quotient != take_word(mut r)? || remainder != take_word(mut r)? { fail .Assertion }
         let x = parity_input(mut r, 6)?
         let y = parity_input(mut r, 3)?
         let (q, rem) = nat_div(x, y)?
@@ -65,6 +69,12 @@ def felt(x):
 
 
 def vector(lib, rng, i):
+    prime = 2**251 + 17 * 2**192 + 1
+    divisors = [1, 2, 2**64 - 1, 2**64, 2**96, 2**128, prime - 1]
+    dividend = prime - 1 if i < len(divisors) else rng.randrange(prime)
+    divisor = (divisors[i] if i < len(divisors) else
+               max(1, rng.getrandbits(rng.randrange(1, 252))))
+    yield from (dividend, divisor, *divmod(dividend, divisor))
     # Both normalized and unnormalized divisors, including leading zero words.
     x = rng.getrandbits(rng.randrange(1, 769))
     y = max(1, rng.getrandbits(rng.randrange(1, 385)))
@@ -126,7 +136,7 @@ def main(count):
                 for x in vector(lib, rng, i):
                     f.write(f"{x:#x}\n")
         subprocess.run([root / "driver", "arithmetic", "inputs"], cwd=root, check=True)
-    print(f"Matched C and Python for {count} divisions, {count} inverses and {count} integer roots.")
+    print(f"Matched Python for {count} felt divisions, C and Python for {count} divisions, {count} inverses and {count} integer roots.")
 
 
 if __name__ == "__main__":

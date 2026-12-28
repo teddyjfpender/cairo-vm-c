@@ -44,7 +44,11 @@ locked.append('\nname = "signed-block"\nversion = "0.1.0"\ndependencies = [\n'
 PY
 
 export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$PWD/build/signed-rust/target}"
-export RUSTFLAGS="${RUSTFLAGS--Ctarget-cpu=x86-64-v3}"
+case "$(uname -m)" in
+    x86_64|amd64) cpu=x86-64-v3 ;;
+    *) cpu=native ;;
+esac
+export RUSTFLAGS="${RUSTFLAGS--Ctarget-cpu=$cpu}"
 cargo build --locked --release -j "${CARGO_BUILD_JOBS:-4}" \
     --manifest-path "$work/Cargo.toml" --bins
 cp "$CARGO_TARGET_DIR/release/sign-block" "$CARGO_TARGET_DIR/release/block-peer" build/

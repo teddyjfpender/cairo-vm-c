@@ -75,7 +75,7 @@ priv fn modern_cli(args: [str]) needs { std.sys.Random, std.sys.Fs, std.sys.Stdi
     let rounds = decimal(args[2])?
     if rounds > 10000 { fail .Limit }
     let fast = args.len() == 3 || mode(args[3])?
-    let r = Reader { data: load_words(args[1])? }
+    let r = read_image(args[1])?
     if !eqf(take_word(mut r)?, felt(0x534e5633)) { fail .Operand }
     let classes: Vec<Contract> = []
     let ids = [felt(0); 3]
@@ -99,7 +99,7 @@ priv fn modern_cli(args: [str]) needs { std.sys.Random, std.sys.Fs, std.sys.Stdi
         if !eqf(tx.account, addresses[0]) { fail .Transaction }
         blocks.push(move tx)
     }
-    if count == 0 || r.pos != r.data.len() { fail .Operand }
+    if count == 0 || !finished(mut r) { fail .Operand }
     let expected: Vec<std.bytes.Bytes> = []
     // Match window_rust.rs by repeating each height against one
     // unchanged snapshot. The stream mode visits every height once

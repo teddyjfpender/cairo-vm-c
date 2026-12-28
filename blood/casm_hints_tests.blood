@@ -155,7 +155,7 @@ test "circuit four-word packing retains all 384 bits" {
 test "Bitwise permits unread outputs but validates each input pair and the rounded stop" {
     let z = felt(0)
     let one = felt(1)
-    let r = Reader { data: [one, z, z, one, one, one, z, one, felt(6)] }
+    let r = Reader { data: "0x1\n0x0\n0x0\n0x1\n0x1\n0x1\n0x0\n0x1\n0x6" }
     let c = load_contract(mut r)?
     let f = begin_call(mut c, Call { contract: z, caller: z, name: one, gas: 10000 }, [])?
     for i in [0u64, 1, 5, 6, 10] {

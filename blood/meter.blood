@@ -5,13 +5,17 @@ namespace cairo
 // contribute zero.
 priv struct AccessSet { stack: Vec<u64>, extra: Vec<Vec<u64>> }
 
+// Growth is infrequent. Keep it out of the three inline touch sites.
+@inline(never)
+priv fn grow_visits(mut bits: Vec<u64>, i: u64) {
+    bits.reserve(i + 1 - bits.len())
+    while bits.len() <= i { bits.push(0) }
+}
+
 @inline(always)
 priv fn touch(mut bits: Vec<u64>, off: u64) {
     let i = off >> 6
-    if bits.len() <= i {
-        bits.reserve(i + 1 - bits.len())
-        while bits.len() <= i { bits.push(0) }
-    }
+    if bits.len() <= i { grow_visits(mut bits, i) }
     bits[i] |= 1 << (off & 63)
 }
 
@@ -34,6 +38,7 @@ priv fn hole_count(vm: Machine, mut visits: AccessSet, args: u64) -> u64 fails {
 
 // A multi-instruction group is always a contiguous sequence of pushes.
 // Reconstruct each pre-step register triple from the group start.
+@inline(always)
 @overflow(wrap)
 priv fn meter_group(vm: Machine, mut visits: AccessSet, before: Regs, count: u64) fails { Fault } {
     let pc = before.pc.off

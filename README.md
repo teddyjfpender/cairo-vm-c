@@ -9,6 +9,11 @@ and errors as on Starknet. You embed it in a C or Rust program and answer its qu
 
 **Experimental and not audited.** Keep the Rust VM as the judge.
 
+The optional [Blood VM and Blockifier](blood/README.md) can run beside
+the existing engines in a [Rust host](blood/rust/README.md). See the
+[comparison with C and Perseverance](blood/SCALING.md) for supported
+workloads, memory use and remaining performance gaps.
+
 ![Times as fast as the Rust VM, for five contract calls](docs/images/speed.svg)
 
 One contract on a shared GitHub machine, and hashes are slower in the portable build:

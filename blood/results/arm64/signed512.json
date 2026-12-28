@@ -1,0 +1,548 @@
+{
+  "machine": "arm64",
+  "system": "Darwin",
+  "cpu": null,
+  "model": "arm",
+  "tools_on_path": {
+    "blood": "blood 0.0.25 (store vintage #e480e909)",
+    "clang": "Apple clang version 21.0.0 (clang-2100.1.1.101)",
+    "cc": "Apple clang version 21.0.0 (clang-2100.1.1.101)"
+  },
+  "c_flags": [
+    "clang",
+    "-pthread -Ibuild/cvm/include/cairo-vm-c -I. -isystem /opt/homebrew/Cellar/openssl@4/4.1.1/include",
+    "-O3 -mcpu=native -DCVM_USE_INT128",
+    "-std=c89 -pedantic-errors -Wall -Wextra -Werror -Wcast-qual"
+  ],
+  "binary_sha256": {
+    "blood-vm": "81067e0f6bc77405814f024f3f50f4cd1c2418d22d630bf6cb1301e7c7922e87",
+    "block-peer": "c45d58613e3093a06ae3cc3d9bb998150040da77a73e812a1a5c8057c14c2377",
+    "libblockifier.a": "72acd0610cd89156790d987a3d9176791f9c0b7cabc2b775377e4499c3edc905",
+    "libcvm.a": "0e7805af3db80d5571ac3dc4af0855ce4f9fbd48a9dc965289d607294a6c7da8"
+  },
+  "chain": "BF_SIGNED_TEST",
+  "protocol": "0.14.4",
+  "transactions_per_batch": 512,
+  "samples": 6,
+  "rounds_per_sample": 3,
+  "native_pair": false,
+  "blood_cpu": "toolchain default",
+  "c_driver": [
+    "clang",
+    "-O3 -mcpu=native -DCVM_USE_INT128"
+  ],
+  "rust_flags": [
+    "rustc 1.96.0 (ac68faa20 2026-05-25)",
+    "-Ctarget-cpu=native"
+  ],
+  "corpus_sha256": "274d2ae5c0d50506cb6ef15ff48166ad4d14c75346a957afb66df258d48cbe4a",
+  "verified": {
+    "ledger": {
+      "nonce": 512,
+      "balances": [
+        999999221514159,
+        288477,
+        778197364
+      ]
+    },
+    "events": 1087,
+    "reverts": 64,
+    "sha256": "7e8b45808c4cbc6f61483681328fb4c8c28da70343de3e0a40b4b331f7116b95"
+  },
+  "summary": {
+    "c": {
+      "batch_ns_p25": 66070250.0,
+      "batch_ns_p50": 66895000.0,
+      "batch_ns_p75": 67339500.0,
+      "tx_per_second": 7653.785783690859,
+      "speedup_over_c": 1.0,
+      "speedup_over_c_ci95": [
+        1.0,
+        1.0
+      ],
+      "speedup_over_rust": 14.202937318061032,
+      "speedup_over_rust_ci95": [
+        14.071549940654485,
+        14.479065036020884
+      ]
+    },
+    "rust": {
+      "batch_ns_p25": 947674718.5,
+      "batch_ns_p50": 950426500.0,
+      "batch_ns_p75": 953270437.0,
+      "tx_per_second": 538.7055179963943,
+      "speedup_over_c": 0.07040901757809817,
+      "speedup_over_c_ci95": [
+        0.06906571795736854,
+        0.07106575324116905
+      ],
+      "speedup_over_rust": 1.0,
+      "speedup_over_rust_ci95": [
+        1.0,
+        1.0
+      ]
+    },
+    "blood": {
+      "batch_ns_p25": 50407187.25,
+      "batch_ns_p50": 50635541.5,
+      "batch_ns_p75": 51065489.75,
+      "tx_per_second": 10111.474763235226,
+      "speedup_over_c": 1.3176663381781708,
+      "speedup_over_c_ci95": [
+        1.2890595085026197,
+        1.3386816654176097
+      ],
+      "speedup_over_rust": 18.762336641433045,
+      "speedup_over_rust_ci95": [
+        18.573691992957787,
+        18.881021622789895
+      ]
+    }
+  },
+  "runs": [
+    {
+      "c": [
+        {
+          "round": 1,
+          "ns": 73363000
+        },
+        {
+          "round": 2,
+          "ns": 66713000
+        },
+        {
+          "round": 3,
+          "ns": 65253000
+        }
+      ],
+      "rust": [
+        {
+          "round": 1,
+          "ns": 957166250
+        },
+        {
+          "round": 2,
+          "ns": 945857333
+        },
+        {
+          "round": 3,
+          "ns": 951173500
+        }
+      ],
+      "blood": [
+        {
+          "round": 1,
+          "ns": 50527917,
+          "steps": 805918,
+          "calls": 2302,
+          "syscalls": 15145,
+          "range_check": 56541,
+          "ec_op": 1536,
+          "pedersen": 4920,
+          "poseidon": 0,
+          "pedersen_hits": 4917,
+          "prefix_hits": 507,
+          "root_hits": 509
+        },
+        {
+          "round": 2,
+          "ns": 50363083,
+          "steps": 805918,
+          "calls": 2302,
+          "syscalls": 15145,
+          "range_check": 56541,
+          "ec_op": 1536,
+          "pedersen": 4920,
+          "poseidon": 0,
+          "pedersen_hits": 4917,
+          "prefix_hits": 507,
+          "root_hits": 509
+        },
+        {
+          "round": 3,
+          "ns": 50221083,
+          "steps": 805918,
+          "calls": 2302,
+          "syscalls": 15145,
+          "range_check": 56541,
+          "ec_op": 1536,
+          "pedersen": 4920,
+          "poseidon": 0,
+          "pedersen_hits": 4917,
+          "prefix_hits": 507,
+          "root_hits": 509
+        }
+      ]
+    },
+    {
+      "blood": [
+        {
+          "round": 1,
+          "ns": 50463375,
+          "steps": 805918,
+          "calls": 2302,
+          "syscalls": 15145,
+          "range_check": 56541,
+          "ec_op": 1536,
+          "pedersen": 4920,
+          "poseidon": 0,
+          "pedersen_hits": 4917,
+          "prefix_hits": 507,
+          "root_hits": 509
+        },
+        {
+          "round": 2,
+          "ns": 50539500,
+          "steps": 805918,
+          "calls": 2302,
+          "syscalls": 15145,
+          "range_check": 56541,
+          "ec_op": 1536,
+          "pedersen": 4920,
+          "poseidon": 0,
+          "pedersen_hits": 4917,
+          "prefix_hits": 507,
+          "root_hits": 509
+        },
+        {
+          "round": 3,
+          "ns": 52775458,
+          "steps": 805918,
+          "calls": 2302,
+          "syscalls": 15145,
+          "range_check": 56541,
+          "ec_op": 1536,
+          "pedersen": 4920,
+          "poseidon": 0,
+          "pedersen_hits": 4917,
+          "prefix_hits": 507,
+          "root_hits": 509
+        }
+      ],
+      "rust": [
+        {
+          "round": 1,
+          "ns": 945800042
+        },
+        {
+          "round": 2,
+          "ns": 953969416
+        },
+        {
+          "round": 3,
+          "ns": 954530667
+        }
+      ],
+      "c": [
+        {
+          "round": 1,
+          "ns": 72629000
+        },
+        {
+          "round": 2,
+          "ns": 67427000
+        },
+        {
+          "round": 3,
+          "ns": 66424000
+        }
+      ]
+    },
+    {
+      "rust": [
+        {
+          "round": 1,
+          "ns": 956060083
+        },
+        {
+          "round": 2,
+          "ns": 959655083
+        },
+        {
+          "round": 3,
+          "ns": 947460667
+        }
+      ],
+      "blood": [
+        {
+          "round": 1,
+          "ns": 51231750,
+          "steps": 805918,
+          "calls": 2302,
+          "syscalls": 15145,
+          "range_check": 56541,
+          "ec_op": 1536,
+          "pedersen": 4920,
+          "poseidon": 0,
+          "pedersen_hits": 4917,
+          "prefix_hits": 507,
+          "root_hits": 509
+        },
+        {
+          "round": 2,
+          "ns": 51801917,
+          "steps": 805918,
+          "calls": 2302,
+          "syscalls": 15145,
+          "range_check": 56541,
+          "ec_op": 1536,
+          "pedersen": 4920,
+          "poseidon": 0,
+          "pedersen_hits": 4917,
+          "prefix_hits": 507,
+          "root_hits": 509
+        },
+        {
+          "round": 3,
+          "ns": 51178833,
+          "steps": 805918,
+          "calls": 2302,
+          "syscalls": 15145,
+          "range_check": 56541,
+          "ec_op": 1536,
+          "pedersen": 4920,
+          "poseidon": 0,
+          "pedersen_hits": 4917,
+          "prefix_hits": 507,
+          "root_hits": 509
+        }
+      ],
+      "c": [
+        {
+          "round": 1,
+          "ns": 72871000
+        },
+        {
+          "round": 2,
+          "ns": 65856000
+        },
+        {
+          "round": 3,
+          "ns": 65421000
+        }
+      ]
+    },
+    {
+      "c": [
+        {
+          "round": 1,
+          "ns": 73216000
+        },
+        {
+          "round": 2,
+          "ns": 67645000
+        },
+        {
+          "round": 3,
+          "ns": 65279000
+        }
+      ],
+      "blood": [
+        {
+          "round": 1,
+          "ns": 50652000,
+          "steps": 805918,
+          "calls": 2302,
+          "syscalls": 15145,
+          "range_check": 56541,
+          "ec_op": 1536,
+          "pedersen": 4920,
+          "poseidon": 0,
+          "pedersen_hits": 4917,
+          "prefix_hits": 507,
+          "root_hits": 509
+        },
+        {
+          "round": 2,
+          "ns": 50244834,
+          "steps": 805918,
+          "calls": 2302,
+          "syscalls": 15145,
+          "range_check": 56541,
+          "ec_op": 1536,
+          "pedersen": 4920,
+          "poseidon": 0,
+          "pedersen_hits": 4917,
+          "prefix_hits": 507,
+          "root_hits": 509
+        },
+        {
+          "round": 3,
+          "ns": 50360375,
+          "steps": 805918,
+          "calls": 2302,
+          "syscalls": 15145,
+          "range_check": 56541,
+          "ec_op": 1536,
+          "pedersen": 4920,
+          "poseidon": 0,
+          "pedersen_hits": 4917,
+          "prefix_hits": 507,
+          "root_hits": 509
+        }
+      ],
+      "rust": [
+        {
+          "round": 1,
+          "ns": 949679500
+        },
+        {
+          "round": 2,
+          "ns": 951567375
+        },
+        {
+          "round": 3,
+          "ns": 947876042
+        }
+      ]
+    },
+    {
+      "blood": [
+        {
+          "round": 1,
+          "ns": 51464417,
+          "steps": 805918,
+          "calls": 2302,
+          "syscalls": 15145,
+          "range_check": 56541,
+          "ec_op": 1536,
+          "pedersen": 4920,
+          "poseidon": 0,
+          "pedersen_hits": 4917,
+          "prefix_hits": 507,
+          "root_hits": 509
+        },
+        {
+          "round": 2,
+          "ns": 50897000,
+          "steps": 805918,
+          "calls": 2302,
+          "syscalls": 15145,
+          "range_check": 56541,
+          "ec_op": 1536,
+          "pedersen": 4920,
+          "poseidon": 0,
+          "pedersen_hits": 4917,
+          "prefix_hits": 507,
+          "root_hits": 509
+        },
+        {
+          "round": 3,
+          "ns": 51176792,
+          "steps": 805918,
+          "calls": 2302,
+          "syscalls": 15145,
+          "range_check": 56541,
+          "ec_op": 1536,
+          "pedersen": 4920,
+          "poseidon": 0,
+          "pedersen_hits": 4917,
+          "prefix_hits": 507,
+          "root_hits": 509
+        }
+      ],
+      "c": [
+        {
+          "round": 1,
+          "ns": 75039000
+        },
+        {
+          "round": 2,
+          "ns": 67077000
+        },
+        {
+          "round": 3,
+          "ns": 66432000
+        }
+      ],
+      "rust": [
+        {
+          "round": 1,
+          "ns": 950472000
+        },
+        {
+          "round": 2,
+          "ns": 946049458
+        },
+        {
+          "round": 3,
+          "ns": 945291792
+        }
+      ]
+    },
+    {
+      "rust": [
+        {
+          "round": 1,
+          "ns": 947488167
+        },
+        {
+          "round": 2,
+          "ns": 947006458
+        },
+        {
+          "round": 3,
+          "ns": 945338959
+        }
+      ],
+      "c": [
+        {
+          "round": 1,
+          "ns": 72524000
+        },
+        {
+          "round": 2,
+          "ns": 65270000
+        },
+        {
+          "round": 3,
+          "ns": 65579000
+        }
+      ],
+      "blood": [
+        {
+          "round": 1,
+          "ns": 50731583,
+          "steps": 805918,
+          "calls": 2302,
+          "syscalls": 15145,
+          "range_check": 56541,
+          "ec_op": 1536,
+          "pedersen": 4920,
+          "poseidon": 0,
+          "pedersen_hits": 4917,
+          "prefix_hits": 507,
+          "root_hits": 509
+        },
+        {
+          "round": 2,
+          "ns": 50810375,
+          "steps": 805918,
+          "calls": 2302,
+          "syscalls": 15145,
+          "range_check": 56541,
+          "ec_op": 1536,
+          "pedersen": 4920,
+          "poseidon": 0,
+          "pedersen_hits": 4917,
+          "prefix_hits": 507,
+          "root_hits": 509
+        },
+        {
+          "round": 3,
+          "ns": 50643167,
+          "steps": 805918,
+          "calls": 2302,
+          "syscalls": 15145,
+          "range_check": 56541,
+          "ec_op": 1536,
+          "pedersen": 4920,
+          "poseidon": 0,
+          "pedersen_hits": 4917,
+          "prefix_hits": 507,
+          "root_hits": 509
+        }
+      ]
+    }
+  ]
+}

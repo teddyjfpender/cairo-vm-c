@@ -206,7 +206,7 @@ priv fn mainnet_call(mut classes: Vec<Contract>, index: u64, call: Call, data: [
     while classes[index].vm.regs.pc.seg == 0 {
         let pc = classes[index].vm.regs.pc.off
         if pc >= classes[index].first.len() || s.host.steps >= 1000000 { fail .Limit }
-        let i = classes[index].first[pc]
+        let i = classes[index].first[pc].to_u64()
         while i < classes[index].hints.len() && classes[index].hints[i].pc == pc {
             let hint = classes[index].hints[i]
             if hint.kind == 5 {
@@ -218,10 +218,8 @@ priv fn mainnet_call(mut classes: Vec<Contract>, index: u64, call: Call, data: [
             i += 1
         }
         if s.host.steps >= 1000000 { fail .Limit }
-        let before = classes[index].vm.regs
-        let count = contract_step(mut classes[index].vm, s.host.fast, 1000000 - s.host.steps)?
-        if !s.paying_fee { meter_group(classes[index].vm, mut visits, before, count)? }
-        s.host.steps += count
+        let budget = 1000000 - s.host.steps
+        let _ = contract_span(mut classes[index], mut s.host, mut visits, !s.paying_fee, budget)?
     }
     let outcome = finish_call(classes[index].vm, f, mut s.host)?
     if outcome.failed { fail .Transaction }

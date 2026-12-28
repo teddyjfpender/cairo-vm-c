@@ -55,7 +55,8 @@ def profile(args, verify=None, records=None):
                  "timing totals disagree with the verified run")
     singles = [r for r in rows if r["transactions"] == 1]
     window.check(len(singles) == 31, "unexpected number of single-transaction blocks")
-    return dict(cpu=sorted(os.sched_getaffinity(0)), platform=platform.platform(),
+    affinity = sorted(os.sched_getaffinity(0)) if hasattr(os, "sched_getaffinity") else None
+    return dict(cpu=affinity, platform=platform.platform(),
                 rounds=args.rounds, warmup=args.warmup, verification=report,
                 all=summarize(rows, args.warmup), singles=summarize(singles, args.warmup), blocks=rows)
 

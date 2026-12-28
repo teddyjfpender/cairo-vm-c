@@ -35,14 +35,10 @@ priv fn window_json(s: WindowState, height: u64, bill: ChargeBill, aliases: [Ali
 
 priv fn start_next(mut s: WindowState, block: WindowBlock, i: u64) fails { Fault } {
     let tx = block.items[i]
-    let j = i
-    while j > 0 {
-        j -= 1
+    let j = block.previous[i]
+    if j != i {
         let previous = block.items[j]
-        if eqf(previous.account, tx.account) {
-            if previous.nonce == std.u64.MAX || previous.nonce + 1 != tx.previous { fail .Transaction }
-            break
-        }
+        if previous.nonce == std.u64.MAX || previous.nonce + 1 != tx.previous { fail .Transaction }
     }
     s.base = s.changes.len()
     s.reverted = false
@@ -84,13 +80,13 @@ priv fn window_cli(args: [str]) needs { std.sys.Random, std.sys.Fs, std.sys.Stdi
     let rounds = decimal(args[2])?
     if rounds == 0 || rounds > 1000 { fail .Limit }
     let fast = args.len() == 3 || mode(args[3])?
-    let r = Reader { data: load_words(args[1])? }
+    let r = read_image(args[1])?
     let e = read_registry(mut r, fast, false)?
     let count = reader_size(mut r, 1024)?
     let blocks: Vec<WindowBlock> = []
     for _ in 0..count { blocks.push(read_window(mut r)?) }
-    if count == 0 || r.pos != r.data.len() { fail .Operand }
-    r.data.clear()
+    if count == 0 || !finished(mut r) { fail .Operand }
+    r.data = ""
     let roots: Vec<Root> = []
     let prefixes: Vec<CalldataPrefix> = []
     for k in 0..count {
@@ -146,8 +142,8 @@ priv fn window_cli(args: [str]) needs { std.sys.Random, std.sys.Fs, std.sys.Stdi
                 if fault { break }
                 begin = std.perf.now_ns()
             }
-            roots = s.run.host.roots.clone()
-            prefixes = s.run.host.prefixes.clone()
+            roots = std.mem.take(mut s.run.host.roots)
+            prefixes = std.mem.take(mut s.run.host.prefixes)
             if fault { break }
             times.push(elapsed + (std.perf.now_ns() - begin))
         }

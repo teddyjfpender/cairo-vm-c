@@ -91,13 +91,17 @@ def charges(directory, calls):
     return "syscalls", defs, cases
 
 
-def step_budget(calls):
+def step_budget(calls, system):
+    expect(system, "contract_span", "let remaining = budget", "let n = contract_step(mut c.vm, fast, remaining)?",
+           "h.steps += n", "if metered { meter_group(c.vm, mut visits, before, n)? }", "remaining -= n",
+           "remaining == 0", "c.first[next.off].to_u64() != c.hints.len()", "budget - remaining")
     fn = shape(calls, "window_call")
     total = int(re.search(r"let remaining = (\d+) - s.run.host.steps", fn)[1])
     expect(calls, "window_call", f"if s.run.host.steps >= {total} {{ fail .Limit }}",
            "if steps { if s.charged_steps >= s.step_limit { fail .Limit } "
            "remaining = std.num.min(remaining, s.step_limit - s.charged_steps) }",
-           "let count = contract_step(", "s.run.host.steps += count", "if steps {", "s.charged_steps += count")
+           "contract_span(mut e.code[index], mut s.run.host, mut visits, steps, remaining)",
+           "if steps {", "s.charged_steps += count")
     defs = f"""
 (declare-const host Int) (assert (<= 0 host {total-1}))
 (declare-const steps Bool)
@@ -108,8 +112,14 @@ def step_budget(calls):
 (define-fun gas () Int (- cap billed))
 (define-fun available () Int (ite (and steps (< gas cpu)) gas cpu))
 (declare-const count Int)
+(declare-const left Int)
+(define-fun spent () Int (- available left))
+(define-fun nextLeft () Int (- left count))
 """
     return "step-budget", defs, [
+        ("span accounts for every completed group", "(and (<= 1 left available) (<= 1 count left))",
+         "(and (<= 0 nextLeft) (< nextLeft left) (= (+ spent count) (- available nextLeft)) "
+         "(<= 1 (+ spent count) available))"),
         ("nonempty budget", "true", f"(<= 1 available {U64-1})"),
         ("group makes progress within CPU cap", "(<= 1 count available)",
          f"(and (< host (+ host count)) (<= (+ host count) {total}))"),
@@ -121,4 +131,4 @@ def step_budget(calls):
 def proofs(directory):
     source = re.sub(r"//[^\n]*", "", (directory / "window_calls.blood").read_text())
     yield charges(directory, source)
-    yield step_budget(source)
+    yield step_budget(source, (directory / "system.blood").read_text())

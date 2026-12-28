@@ -17,16 +17,16 @@ pub fn Machine.encode_trace_with_sizes(vm: Machine, program_words: u64, stack_wo
     let base = program_words + 1
     let room = std.u64.MAX - base
     if stack_words > room { fail .Address }
-    if vm.rows.len() > dst.len() / 24 { fail .Limit }
+    if vm.row_count > dst.len() / 24 { fail .Limit }
 
     // Preflight the entire trace so even a late failure preserves dst.
     // The packed PC can only address a fetched word in segment 0 or 1.
     // The segment sizes above already cover every such word.
-    for row in vm.rows {
+    for row in vm.rows[..vm.row_count] {
         if row.ap > room || row.fp > room { fail .Address }
     }
     let at: u64 = 0
-    for row in vm.rows {
+    for row in vm.rows[..vm.row_count] {
         let pc = if row.position >> 63 == 0 {
             1 + row.position
         } else {
@@ -61,7 +61,7 @@ priv fn reads_zero(base: u64, biased: u16) -> bool {
 // be unaccessed. No bitmap or clear proportional to stack extent needed.
 priv fn plain_size(vm: Machine, fast: bool) -> u64 fails { Fault } {
     let n: u64 = 1
-    while n < vm.rows.len() || vm.gaps > 2 * n {
+    while n < vm.row_count || vm.gaps > 2 * n {
         if n > vm.row_limit / 2 { fail .Limit }
         n *= 2
     }
@@ -69,7 +69,7 @@ priv fn plain_size(vm: Machine, fast: bool) -> u64 fails { Fault } {
     // the answer. Large traces already cover every 16-bit displacement.
     let needs_zero = vm.gaps == 2 * n
     if fast && !needs_zero && 13 * n >= 65535 {
-        for row in vm.rows {
+        for row in vm.rows[..vm.row_count] {
             if row.position >> 63 != 0 { fail .Address }
         }
         return n
@@ -78,7 +78,7 @@ priv fn plain_size(vm: Machine, fast: bool) -> u64 fails { Fault } {
     let hi: u16 = 0
     let zero = false
     let i: u64 = 0
-    while i < vm.rows.len() {
+    while i < vm.row_count {
         let r = vm.rows[i]
         if r.position >= vm.plans.len() { fail .Address }
         let plan = vm.plans[r.position]
@@ -98,7 +98,7 @@ priv fn plain_size(vm: Machine, fast: bool) -> u64 fails { Fault } {
         // Identical direct appends have identical biased offsets. Their
         // AP-based addresses increase, so only the first can access zero.
         if fast && plan.path == .Batch {
-            i += std.num.min(plan.argument, vm.rows.len() - i)
+            i += std.num.min(plan.argument, vm.row_count - i)
         } else { i += 1 }
     }
     let holes = vm.gaps + (if zero { 0 } else { 1 })
@@ -132,8 +132,8 @@ pub fn Machine.run_plain(mut vm: Machine, entry: u64, finish: u64, padding: Padd
     if vm.regs != last { fail .Assertion }
     if padding == .PowerOfTwo {
         let count = plain_size(vm, fast)?
-        while vm.rows.len() < count { record(mut vm, last) }
+        while vm.row_count < count { record(mut vm, last) }
     }
-    PlainRun { steps: vm.rows.len(), end_rows: vm.rows.len() - out.done,
+    PlainRun { steps: vm.row_count, end_rows: vm.row_count - out.done,
                return_base: last.ap, stack_words: vm.cells.len() }
 }

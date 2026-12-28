@@ -1,0 +1,83 @@
+{
+  "cpu": null,
+  "image_sha256": "7f894395e341cf3c6d5da897a2d87ffabf3ade59719f03bd1f85b1c2d2bcee3d",
+  "outputs_sha256": "74f181a817a07471ccad23ac0b033acb951a70a55710fa30efe607371b85f012",
+  "blocks": 100,
+  "transactions": 374,
+  "workers": {
+    "current": {
+      "binary_sha256": "81067e0f6bc77405814f024f3f50f4cd1c2418d22d630bf6cb1301e7c7922e87",
+      "samples": [
+        {
+          "wall_ns": 260302042,
+          "peak_rss_kib": 169904,
+          "output_bytes": 1493635
+        },
+        {
+          "wall_ns": 259662375,
+          "peak_rss_kib": 170512,
+          "output_bytes": 1493635
+        },
+        {
+          "wall_ns": 261421958,
+          "peak_rss_kib": 170512,
+          "output_bytes": 1493635
+        },
+        {
+          "wall_ns": 257718083,
+          "peak_rss_kib": 169904,
+          "output_bytes": 1493635
+        },
+        {
+          "wall_ns": 256782250,
+          "peak_rss_kib": 170512,
+          "output_bytes": 1493635
+        },
+        {
+          "wall_ns": 267773792,
+          "peak_rss_kib": 170512,
+          "output_bytes": 1493635
+        }
+      ],
+      "median_wall_ns": 259982208.5,
+      "median_peak_rss_kib": 170512.0
+    },
+    "baseline": {
+      "binary_sha256": "075837163bd82daa58301b31dac6c2de4f9cbc6abab6013a13c18f443cbd998d",
+      "samples": [
+        {
+          "wall_ns": 337978917,
+          "peak_rss_kib": 341536,
+          "output_bytes": 1493635
+        },
+        {
+          "wall_ns": 330564792,
+          "peak_rss_kib": 341504,
+          "output_bytes": 1493635
+        },
+        {
+          "wall_ns": 331354666,
+          "peak_rss_kib": 341520,
+          "output_bytes": 1493635
+        },
+        {
+          "wall_ns": 334380792,
+          "peak_rss_kib": 341504,
+          "output_bytes": 1493635
+        },
+        {
+          "wall_ns": 329687000,
+          "peak_rss_kib": 341408,
+          "output_bytes": 1493635
+        },
+        {
+          "wall_ns": 331776042,
+          "peak_rss_kib": 341504,
+          "output_bytes": 1493635
+        }
+      ],
+      "median_wall_ns": 331565354.0,
+      "median_peak_rss_kib": 341504.0
+    }
+  }
+}

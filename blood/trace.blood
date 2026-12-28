@@ -8,28 +8,48 @@ priv struct TraceRow { position: u64, ap: u64, fp: u64 }
 // Zero disables logging. Reset retains the allocation and the limit.
 pub fn Machine.set_trace(mut vm: Machine, limit: u64) fails { Fault } {
     if limit > std.u64.MAX / 24 { fail .Limit }
+    vm.row_count = 0
     vm.rows.clear()
     vm.rows.reserve(limit)
     vm.row_limit = limit
 }
 
-pub fn Machine.trace_len(vm: Machine) -> u64 { vm.rows.len() }
+pub fn Machine.trace_len(vm: Machine) -> u64 { vm.row_count }
 
 pub fn Machine.trace_at(vm: Machine, index: u64) -> Regs fails { Fault } {
-    if index >= vm.rows.len() { fail .Missing }
+    if index >= vm.row_count { fail .Missing }
     let row = vm.rows[index]
     let pc = Addr { seg: row.position >> 63, off: row.position & 0x7fffffffffffffff }
     Regs { pc, ap: row.ap, fp: row.fp }
 }
 
+// Retain initialized slots until the next reservation. Only the prefix
+// ending at row_count belongs to this run, even after a fault or reset.
+@inline(always)
+@overflow(wrap)
+priv fn append_row(mut vm: Machine, row: TraceRow) {
+    if vm.row_count < vm.rows.len() { vm.rows[vm.row_count] = row }
+    else { vm.rows.push(row) }
+    vm.row_count += 1
+}
+
 @inline
 priv fn record(mut vm: Machine, r: Regs) {
-    vm.rows.push(TraceRow { position: (r.pc.seg << 63) | r.pc.off, ap: r.ap, fp: r.fp })
+    append_row(mut vm, TraceRow { position: (r.pc.seg << 63) | r.pc.off, ap: r.ap, fp: r.fp })
 }
 
 // Equal pushes have a fixed stride, AP++ and no frame changes.
+@overflow(wrap)
 priv fn record_span(mut vm: Machine, before: Regs, n: u64, width: u64) {
-    for i in 0..n {
+    let reused = std.num.min(vm.rows.len() - vm.row_count, n)
+    if reused != 0 {
+        let rows = vm.rows.slice_mut(vm.row_count, vm.row_count + reused)
+        for i in 0..rows.len() {
+            rows[i] = TraceRow { position: before.pc.off + i * width, ap: before.ap + i, fp: before.fp }
+        }
+    }
+    for i in reused..n {
         vm.rows.push(TraceRow { position: before.pc.off + i * width, ap: before.ap + i, fp: before.fp })
     }
+    vm.row_count += n
 }

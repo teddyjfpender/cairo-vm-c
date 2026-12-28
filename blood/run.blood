@@ -110,7 +110,7 @@ priv fn push_group(mut vm: Machine, remaining: u64, stop_pc: u64, traced: bool) 
             }
         }
         vm.cells.push(z)
-        if traced { vm.rows.push(TraceRow { position: pc, ap, fp: r.fp }) }
+        if traced { append_row(mut vm, TraceRow { position: pc, ap, fp: r.fp }) }
         ap += 1
         pc += if d.src == 1 { 2 } else { 1 }
     }
@@ -119,7 +119,7 @@ priv fn push_group(mut vm: Machine, remaining: u64, stop_pc: u64, traced: bool) 
     ap - r.ap
 }
 
-@inline
+@inline(always)
 priv fn quick(mut vm: Machine, plan: Plan, d: Insn, remaining: u64, stop_pc: u64) -> u64 {
     let r = vm.regs
     match plan.path {
@@ -171,6 +171,17 @@ priv fn quick(mut vm: Machine, plan: Plan, d: Insn, remaining: u64, stop_pc: u64
     }
 }
 
+// The caller proved the entire interval fits in a word and the stack
+// was reserved by Machine.new. Keep the carry guard outside this loop.
+@overflow(wrap)
+priv fn append_words(mut cells: Vec<Felt>, base: u64, increment: u64, n: u64) {
+    let value = base
+    for _ in 0..n {
+        value += increment
+        cells.push(felt(value))
+    }
+}
+
 // At the append frontier there are no existing destinations to conflict
 // with. Two assigned number inputs inductively guarantee number outputs.
 priv fn batch(mut vm: Machine, d: Insn, count: u64) -> u64 {
@@ -188,11 +199,7 @@ priv fn batch(mut vm: Machine, d: Insn, count: u64) -> u64 {
     let delta = n.mul_wide(y.a)
     if imm && d.res == 1 && (x.b | x.c | x.d | y.b | y.c | y.d | delta.hi) == 0 &&
         delta.lo <= std.u64.MAX - x.a {
-        let value = x.a
-        for _ in 0..n {
-            value += y.a
-            vm.cells.push(felt(value))
-        }
+        append_words(mut vm.cells, x.a, y.a, n)
     } else if d.res == 1 {
         for _ in 0..n {
             let z = addf(x, y)
@@ -232,7 +239,7 @@ pub fn Machine.run_until(mut vm: Machine, budget: u64, fast: bool, stop: Addr) -
 priv fn drive(mut vm: Machine, budget: u64, fast: bool, stop: Option<Addr>) -> Outcome {
     let done: u64 = 0
     let traced = vm.row_limit != 0
-    let limit = if traced { std.num.min(budget, vm.row_limit - vm.rows.len()) } else { budget }
+    let limit = if traced { std.num.min(budget, vm.row_limit - vm.row_count) } else { budget }
     let stop_pc = match stop { .Some(p) if p.seg == 0 => p.off, _ => std.u64.MAX }
     while done < limit {
         let before = vm.regs

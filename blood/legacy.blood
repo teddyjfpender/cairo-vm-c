@@ -194,7 +194,7 @@ priv fn legacy_call(mut frames: Vec<Contract>, d: u64, mut s: LegacyState, call:
     while frames[d].vm.regs.pc.seg == 0 {
         let pc = frames[d].vm.regs.pc.off
         if pc >= frames[d].first.len() { fail .Instruction }
-        let i = frames[d].first[pc]
+        let i = frames[d].first[pc].to_u64()
         while i < frames[d].hints.len() && frames[d].hints[i].pc == pc {
             let hint = frames[d].hints[i]
             if hint.kind == 1 {

@@ -147,7 +147,7 @@ if __name__ == "__main__":
     p.add_argument("oracle", type=Path)
     p.add_argument("bin", type=Path, help="folder with fees and window_rust")
     p.add_argument("--blood", type=Path, default=ROOT / "build/blood-vm")
-    p.add_argument("--cpu", type=int, required=True)
+    p.add_argument("--cpu", type=int, help="pin all workers to a Linux CPU")
     p.add_argument("--rounds", type=int, default=1)
     p.add_argument("--warmup", type=int, default=0)
     p.add_argument("--allow-partial", action="store_true", help="allow matching faults in both modes")
@@ -156,9 +156,10 @@ if __name__ == "__main__":
     args = p.parse_args()
     if args.rounds < 1 or args.warmup < 0 or args.rounds + args.warmup > 1000:
         p.error("require 1..1000 rounds including optional warmup")
-    if args.cpu not in os.sched_getaffinity(0):
-        p.error("choose an allowed Linux CPU")
-    os.sched_setaffinity(0, {args.cpu})
+    if args.cpu is not None:
+        if not hasattr(os, "sched_getaffinity") or args.cpu not in os.sched_getaffinity(0):
+            p.error("choose an allowed Linux CPU")
+        os.sched_setaffinity(0, {args.cpu})
     with tempfile.TemporaryDirectory() as tmp:
         report = compare(args, Path(tmp) / "window.words")
     args.json.write_text(json.dumps(report, separators=(",", ":")) + "\n")

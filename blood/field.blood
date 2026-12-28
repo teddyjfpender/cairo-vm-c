@@ -1,7 +1,7 @@
 // Canonical little-endian limbs. The Cairo prime is 1 + PRIME_HI * 2^192.
 namespace cairo
 
-@derive(Copy, Eq, Show)
+@derive(Copy, Eq, Show, Hash)
 pub struct Felt { pub a: u64, pub b: u64 = 0, pub c: u64 = 0, pub d: u64 = 0 }
 
 priv const PRIME_HI: u64 = 0x0800000000000011

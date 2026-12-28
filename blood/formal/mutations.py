@@ -63,6 +63,9 @@ class Controls(unittest.TestCase):
         self.mutation("window_calls.blood", "137120 + 4850", "137120 + 4851", metering,
                       "syscalls.*Deploy.*got sat")
 
+    def test_skipping_a_group(self):
+        self.mutation("system.blood", "remaining -= n", "remaining -= 1", metering, "review contract_span")
+
     def test_wrong_nonce_increment(self):
         self.mutation("settlement.blood", "s.run.host.nonce += 1", "s.run.host.nonce += 2",
                       transaction, "review window_execute")
@@ -72,8 +75,8 @@ class Controls(unittest.TestCase):
                       journal, "review window_price storage walk")
 
     def test_missing_previous_nonce_check(self):
-        self.mutation("chain.blood", "if nonces[j].value != tx.previous { fail .Transaction }", "",
-                      chain, "review nonce_index")
+        self.mutation("chain.blood", "if value != tx.previous { fail .Transaction }", "",
+                      chain, "review check_nonce")
 
     def test_cache_omits_second_input(self):
         self.mutation("memo.blood", " && eqf(y, entry.y)", "", chain, "both operands.*got sat")

@@ -26,7 +26,7 @@ priv fn load_genesis(mut r: Reader) -> Vec<LegacyBlock> fails { Fault } {
         }
         blocks.push(LegacyBlock { txs })
     }
-    if r.pos != r.data.len() { fail .Operand }
+    if !finished(mut r) { fail .Operand }
     blocks
 }
 
@@ -175,7 +175,7 @@ priv fn genesis_cli(args: [str]) needs { std.sys.Fs, std.sys.Stdio } fails { Fau
     let rounds = decimal(args[2])?
     if rounds > 10000 { fail .Limit }
     let fast = args.len() == 3 || mode(args[3])?
-    let reader = Reader { data: load_words(args[1])? }
+    let reader = read_image(args[1])?
     if !eqf(take_word(mut reader)?, felt(0x434149524f30)) { fail .Operand }
     let class_hash = take_word(mut reader)?
     let frames: Vec<Contract> = []

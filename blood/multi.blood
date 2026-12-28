@@ -78,7 +78,7 @@ priv fn multi_cli(args: [str]) needs { std.sys.Random, std.sys.Fs, std.sys.Stdio
     let rounds = decimal(args[2])?
     if rounds == 0 || rounds > 1000 { fail .Limit }
     let fast = args.len() == 3 || mode(args[3])?
-    let r = Reader { data: load_words(args[1])? }
+    let r = read_image(args[1])?
     if !eqf(take_word(mut r)?, felt(0x534e5634)) { fail .Operand }
     let classes: Vec<Contract> = []
     let ids = [felt(0); 5]
@@ -97,7 +97,7 @@ priv fn multi_cli(args: [str]) needs { std.sys.Random, std.sys.Fs, std.sys.Stdio
     let count = reader_size(mut r, 100)?
     let blocks: Vec<MainnetBatch> = []
     for _ in 0..count { blocks.push(mainnet_batch(mut r)?) }
-    if count == 0 || r.pos != r.data.len() { fail .Operand }
+    if count == 0 || !finished(mut r) { fail .Operand }
     let roots: Vec<Root> = []
     let prefixes: Vec<CalldataPrefix> = []
     let abi = mainnet_abi()

@@ -292,3 +292,37 @@ test "CASM stack assertions agree with checked execution including inverse deduc
         }
     }
 }
+
+test "image cursor accepts blank lines, limb edges and EOF without newline" {
+    let r = Reader { data: " \r\n0xA\t\n\n0x10000000000000000\n0x100000000000000000000000000000000\r\n0x1000000000000000000000000000000000000000000000000" }
+    assert take_word(mut r)? == felt(10)
+    assert take_word(mut r)? == Felt { a: 0, b: 1 }
+    assert take_word(mut r)? == Felt { a: 0, c: 1 }
+    assert take_word(mut r)? == Felt { a: 0, d: 1 }
+    assert finished(mut r)
+    assert (try take_word(mut r)) is .Err(.Missing)
+    for text in ["0x", "0xA 0x1", "0x1q0000000000000000", "0x800000000000011000000000000000000000000000000000000000000000001"] {
+        let bad = Reader { data: text.clone() }
+        assert (try take_word(mut bad)) is .Err(.Operand)
+    }
+}
+
+test "a shorter replay exposes no rows from the old suffix" {
+    let op = felt(0x48307ffe7fff8000)
+    let vm = Machine.new(Vec.filled<Felt>(128, op), 140, start(2, 2))?
+    vm.set_trace(128)?
+    for n in [63u64, 3, 127, 1, 0, 128] {
+        vm.restart(start(2, 2), [.Number(felt(2)), .Number(felt(3))])?
+        let first = n / 2
+        assert vm.run(first, true).done == first
+        assert vm.run(n - first, true).done == n - first
+        assert vm.trace_len() == n
+        assert (try vm.trace_at(n)) is .Err(.Missing)
+        let out = Vec.filled<u8>(24 * n + 1, 0xa5)
+        assert vm.encode_trace(mut out)? == 24 * n
+        assert out[24 * n] == 0xa5
+        for i in 0..n {
+            assert vm.trace_at(i)? == Regs { pc: Addr { seg: 0, off: i }, ap: 2 + i, fp: 2 }
+        }
+    }
+}

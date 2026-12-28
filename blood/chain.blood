@@ -2,40 +2,38 @@
 // the initial parent once. Never consume intermediate state updates.
 namespace cairo
 
-@derive(Copy)
-priv struct ChainNonce { address: Felt, value: u64 }
-
-priv fn read_nonces(mut r: Reader) -> Vec<ChainNonce> fails { Fault } {
+// Use the entire canonical felt as key. Distinct senders may have the
+// same low word. A missing opening is different from a zero nonce.
+priv fn read_nonces(mut r: Reader) -> Map<Felt, u64> fails { Fault } {
     let count = reader_size(mut r, 8192)?
-    let rows = Vec.with_capacity<ChainNonce>(count)
+    let rows = Map.with_capacity<Felt, u64>(count)
     for _ in 0..count {
         let address = take_word(mut r)?
         let value = narrow(take_word(mut r)?)?
         if address.d >> 59 != 0 { fail .Address }
-        for row in rows { if eqf(row.address, address) { fail .Conflict } }
-        rows.push(ChainNonce { address, value })
+        if rows.replace(address, value) is .Some(_) { fail .Conflict }
     }
     rows
 }
 
-priv fn nonce_index(nonces: [ChainNonce], tx: MainnetTx) -> u64 fails { Fault } {
-    for j in 0..nonces.len() {
-        if eqf(nonces[j].address, tx.account) {
-            if nonces[j].value != tx.previous { fail .Transaction }
-            return j
-        }
-    }
-    fail .Missing
+priv fn check_nonce(nonces: Map<Felt, u64>, tx: MainnetTx) fails { Fault } {
+    let .Some(value) = nonces.get_cloned(tx.account) else { fail .Missing }
+    if value != tx.previous { fail .Transaction }
 }
 
-priv fn chain_cli(args: [str]) needs { std.sys.Random, std.sys.Fs, std.sys.Stdio } fails { Fault, std.sys.IoError } {
-    if args.len() > 3 { fail .Operand }
-    let fast = args.len() == 2 || mode(args[2])?
-    let r = Reader { data: load_words(args[1])? }
+@derive(Copy, Eq)
+pub enum ExecutionMode { Reference, Fast }
+
+// Pure batch boundary for embedders. Supply 32 fresh random bytes per
+// block, in order. No state or partial output escapes on failure.
+pub fn replay_chain(move image: str, mode: ExecutionMode, entropy: [u8]) -> std.bytes.Bytes fails { Fault } {
+    let fast = mode == .Fast
+    let r = Reader { data: move image }
     let e = read_registry(mut r, fast, true)?
     let nonces = read_nonces(mut r)?
     let count = reader_size(mut r, 1024)?
     if count == 0 { fail .Operand }
+    if entropy.len() < 32 * count { fail .Hint }
     let block = read_window(mut r)?
     let run = mainnet_host(block.items[0], felt(0), felt(0), e.token, fast)?
     let s = WindowState { run: move run, bindings: block.bindings.clone(), changes: [], panics: [] }
@@ -44,9 +42,7 @@ priv fn chain_cli(args: [str]) needs { std.sys.Random, std.sys.Fs, std.sys.Stdio
     if height < 10 { fail .Operand }
     // Stage a bounded answer. A bad tail, missing opening or host fault
     // aborts the entire batch before emitting even the first receipt.
-    let rows: Vec<std.bytes.Bytes> = []
-    let sizes: Vec<u64> = []
-    let size = 0u64
+    let output = std.bytes.Bytes.new()
     for k in 0..count {
         if k > 0 {
             block = read_window(mut r)?
@@ -56,39 +52,39 @@ priv fn chain_cli(args: [str]) needs { std.sys.Random, std.sys.Fs, std.sys.Stdio
             height += 1
             timestamp = block.items[0].timestamp
         }
-        let .Ok(bytes) = try std.sys.Random.bytes(32) else { fail .Hint }
-        for j in 0u64..4 { s.run.host.seed[j] = std.bytes.load_u64_le(bytes, 8 * j) }
+        for j in 0u64..4 { s.run.host.seed[j] = std.bytes.load_u64_le(entropy, 32 * k + 8 * j) }
         s.run.host.draws = 0
         let journal: Vec<Change> = []
         let keys: Vec<AliasKey> = []
         let edits: Vec<AliasEdit> = []
-        sizes.push(block.items.len())
+        output.push_str("[")
         for i in 0..block.items.len() {
             let tx = block.items[i]
-            let j = nonce_index(nonces, tx)?
+            check_nonce(nonces, tx)?
             start_next(mut s, block, i)?
             if i == 0 { set_slot(mut s.run.host, felt(1), felt(height - 10), tx.history)? }
             let bill = window_execute(mut e, mut s, tx)?
-            nonces[j].value = s.run.host.nonce
+            nonces.insert(tx.account, s.run.host.nonce)
             record_alias_inputs(s, tx.account, mut keys, mut journal)
             let last = i + 1 == block.items.len()
             if last { edits = allocate_aliases(mut s.run.host, journal, mut keys)? }
             let json = window_json(s, height, bill, edits, last)
-            size += json.view_of().len()
-            if size > 134217728 { fail .Limit }
-            rows.push(move json)
+            let row = json.view_of()
+            if output.len() + row.len() + 2 > 134217728 { fail .Limit }
+            if i != 0 { output.push_str(",") }
+            output.push_bytes(row[..row.len() - 1])
         }
+        output.push_str("]\n")
     }
-    if r.pos != r.data.len() { fail .Operand }
-    let offset = 0u64
-    for n in sizes {
-        std.sys.Stdio.write_out("[")?
-        for i in 0..n {
-            if i != 0 { std.sys.Stdio.write_out(",")? }
-            let row = rows[offset + i].view_of()
-            std.sys.Stdio.write_out(row[..row.len() - 1])?
-        }
-        std.sys.Stdio.write_out("]\n")?
-        offset += n
-    }
+    if !finished(mut r) { fail .Operand }
+    output
+}
+
+priv fn chain_cli(args: [str]) needs { std.sys.Random, std.sys.Fs, std.sys.Stdio } fails { Fault, std.sys.IoError } {
+    if args.len() > 3 { fail .Operand }
+    let fast = args.len() == 2 || mode(args[2])?
+    let reader = read_image(args[1])?
+    let .Ok(bytes) = try std.sys.Random.bytes(32 * 1024) else { fail .Hint }
+    let output = replay_chain(move reader.data, if fast { .Fast } else { .Reference }, bytes)?
+    std.sys.Stdio.write_out(output.view_of())?
 }

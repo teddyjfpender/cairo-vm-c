@@ -2,6 +2,7 @@
 import argparse
 import json
 import os
+import platform
 from pathlib import Path
 import shutil
 import subprocess
@@ -46,7 +47,8 @@ flate2 = "1"
     env = os.environ.copy()
     target = Path(env.get("CARGO_TARGET_DIR", destination / "target")).resolve()
     env["CARGO_TARGET_DIR"] = str(target)
-    env.setdefault("RUSTFLAGS", "-Ctarget-cpu=x86-64-v3")
+    cpu = "x86-64-v3" if platform.machine().lower() in ("x86_64", "amd64") else "native"
+    env.setdefault("RUSTFLAGS", f"-Ctarget-cpu={cpu}")
     subprocess.run(["cargo", "build", "--release", "--manifest-path", manifest,
                     "-j", env.get("CARGO_BUILD_JOBS", "4"), "--bin", "genesis"],
                    cwd=checkout, env=env, check=True)

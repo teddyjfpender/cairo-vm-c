@@ -32,7 +32,7 @@ priv fn read_inputs(mut r: Reader, table: PedersenTable) -> Inputs fails { Fault
     let deploy_sig = read_sig(mut r)?
     let pay_sig = read_sig(mut r)?
     let revert_sig = read_sig(mut r)?
-    if r.pos != r.data.len() || iszero(account) || iszero(token) || eqf(account, token) { fail .Operand }
+    if !finished(mut r) || iszero(account) || iszero(token) || eqf(account, token) { fail .Operand }
     let transfer = entry_selector("transfer")
     let asset = felt(0x400)
     let to = felt(0x200)
@@ -209,7 +209,7 @@ priv fn load_block(mut r: Reader, t: Inputs) -> Vec<Envelope> fails { Fault } {
         }
         txs.push(Envelope { nonce, signature, data })
     }
-    if r.pos != r.data.len() { fail .Operand }
+    if !finished(mut r) { fail .Operand }
     txs
 }
 

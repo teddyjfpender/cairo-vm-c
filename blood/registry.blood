@@ -14,7 +14,7 @@ priv struct Registry {
 }
 
 priv struct WindowBlock {
-    bindings: Vec<Binding>, items: Vec<MainnetTx>
+    bindings: Map<Felt, Felt>, items: Vec<MainnetTx>, previous: Vec<u64>
 }
 
 priv struct PanicFrame {
@@ -22,7 +22,7 @@ priv struct PanicFrame {
 }
 
 priv struct WindowState {
-    run: MainnetRun, bindings: Vec<Binding>, changes: Vec<Binding>, panics: Vec<PanicFrame>
+    run: MainnetRun, bindings: Map<Felt, Felt>, changes: Vec<Binding>, panics: Vec<PanicFrame>
     // changes before this transaction remain visible and already journaled.
     base: u64 = 0, reverted: bool = false
     sierra: u64 = 0, charged_steps: u64 = 0, step_limit: u64 = 0
@@ -58,17 +58,20 @@ priv fn read_registry(mut r: Reader, fast: bool, chain: bool) -> Registry fails 
 
 priv fn read_window(mut r: Reader) -> WindowBlock fails { Fault } {
     let n = reader_size(mut r, 8192)?
-    let bindings = Vec.with_capacity<Binding>(n)
+    let bindings = Map.with_capacity<Felt, Felt>(n)
     for _ in 0..n {
         let address = take_word(mut r)?
         let hash = take_word(mut r)?
         if address.d >> 59 != 0 { fail .Address }
-        for b in bindings { if eqf(b.address, address) { fail .Conflict } }
-        bindings.push(Binding { address, hash })
+        if bindings.replace(address, hash) is .Some(_) { fail .Conflict }
     }
     let count = reader_size(mut r, 1024)?
     if count == 0 { fail .Operand }
     let items = Vec.with_capacity<MainnetTx>(count)
+    // Build one predecessor link per envelope. The transaction driver
+    // still checks progression against the previous nonce at execution.
+    let latest = Map.with_capacity<Felt, u64>(count)
+    let previous = Vec.with_capacity<u64>(count)
     for i in 0..count {
         let tx = read_invocation(mut r, true)?
         if i != 0 {
@@ -77,15 +80,16 @@ priv fn read_window(mut r: Reader) -> WindowBlock fails { Fault } {
                !eqf(tx.sequencer, b.sequencer) || !eqf(tx.history, b.history) { fail .Conflict }
             for j in 0u64..3 { if tx.prices[j] != b.prices[j] { fail .Conflict } }
         }
+        previous.push(latest.replace(tx.account, i) ?? i)
         items.push(move tx)
     }
-    WindowBlock { bindings, items }
+    WindowBlock { bindings, items, previous }
 }
 
 priv fn binding(s: WindowState, address: Felt) -> Felt fails { Fault } {
     for row in s.changes { if eqf(row.address, address) { return row.hash } }
-    for row in s.bindings { if eqf(row.address, address) { return row.hash } }
-    fail .Missing
+    let .Some(hash) = s.bindings.get_cloned(address) else { fail .Missing }
+    hash
 }
 
 // The class index is immutable after loading. Nested calls borrow the same
