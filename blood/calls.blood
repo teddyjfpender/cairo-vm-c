@@ -130,6 +130,12 @@ priv fn begin_call(mut c: Contract, call: Call, data: [Felt]) -> Frame fails { F
 priv fn copy_span(vm: Machine, a: Felt, b: Felt, mut words: Vec<Felt>, limit: u64) fails { Fault } {
     if !is_ptr(a) || !is_ptr(b) || a.a != b.a || a.b > b.b || b.b - a.b > limit ||
         a.a >= vm.active + 2 { fail .Address }
+    let extent = match a.a {
+        0 => vm.code.len(),
+        1 => vm.cells.len(),
+        _ => vm.extra[a.a - 2].cells.len(),
+    }
+    if b.b > extent { fail .Address }
     for i in a.b..b.b {
         let w = read(vm, Addr { seg: a.a, off: i })
         if empty(w) || is_ptr(w) { fail .Operand }
@@ -140,7 +146,7 @@ priv fn copy_span(vm: Machine, a: Felt, b: Felt, mut words: Vec<Felt>, limit: u6
 priv fn finish_call(vm: Machine, f: Frame, mut h: Host) -> Returned fails { Fault } {
     let n = f.entry.n
     let ap = vm.regs.ap
-    if ap < n + 5 || ap > vm.cells.len() || vm.regs.pc != (Addr { seg: n + 6, off: 0 }) { fail .Assertion }
+    if ap < n + 5 || ap != vm.cells.len() || vm.regs.fp != 0 || vm.regs.pc != (Addr { seg: n + 6, off: 0 }) { fail .Assertion }
     for i in 0..n {
         let size = vm.extra[i].cells.len()
         let width: u64 = match vm.extra[i].kind { 1 => 1, 2 => 3, 3 => 6, _ => 7 }

@@ -25,7 +25,7 @@ priv fn json_list(mut buf: std.bytes.Bytes, xs: [Felt]) {
     buf.push_str("]")
 }
 
-priv fn json_receipts(h: Host, receipts: [Receipt], t: Inputs) needs { std.sys.Stdio } fails { Fault, std.sys.IoError } {
+priv fn json_receipts(h: Host, receipts: [Receipt], t: Inputs) -> std.bytes.Bytes fails { Fault } {
     let buf = std.bytes.Bytes.new()
     for i in 0..receipts.len() {
         let r = receipts[i]
@@ -51,7 +51,7 @@ priv fn json_receipts(h: Host, receipts: [Receipt], t: Inputs) needs { std.sys.S
     let recipient = balance(h, t.recipient)?
     let seq = balance(h, t.sequencer)?
     buf.push_str("{\"nonce\":${h.nonce},\"balances\":[$payer,$recipient,$seq]}\n")
-    std.sys.Stdio.write_out(buf.view_of())?
+    buf
 }
 
 priv fn signed_cli(args: [str]) needs { std.sys.Random, std.sys.Fs, std.sys.Stdio } fails { Fault, std.sys.IoError } {
@@ -65,10 +65,12 @@ priv fn signed_cli(args: [str]) needs { std.sys.Random, std.sys.Fs, std.sys.Stdi
     classes.push(load_contract(mut reader)?)
     classes[1].vm.table = PedersenTable.new()
     let t = read_inputs(mut reader, classes[1].vm.table)?
+    if args[0] == "signed-check" { admission_checks(mut classes, t, fast)? }
     let txs = if args.len() == 5 {
         let corpus = Reader { data: load_words(args[4])? }
         load_block(mut corpus, t)?
     } else { original_block(t) }
+    let expected = std.bytes.Bytes.new()
     for i in 0..(rounds + 1) {
         let h = funded(t, fast)
         let begin = std.perf.now_ns()
@@ -84,8 +86,14 @@ priv fn signed_cli(args: [str]) needs { std.sys.Random, std.sys.Fs, std.sys.Stdi
                 fail e
             },
             .Ok(rs) => {
-                if i == 0 { json_receipts(h, rs, t)? }
+                verify_ledger(h, t, rs)?
+                let recorded = json_receipts(h, rs, t)?
+                if i == 0 {
+                    std.sys.Stdio.write_out(recorded.view_of())?
+                    expected = move recorded
+                }
                 else {
+                    if expected.view_of() != recorded.view_of() { fail .Assertion }
                     std.sys.Stdio.write_out("{\"round\":$i,\"ns\":$ns,\"steps\":${h.steps},\"calls\":${h.calls},\"syscalls\":${h.syscalls},\"ec_op\":${h.ec},\"pedersen\":${h.hashes},\"poseidon\":${h.permutations},\"pedersen_hits\":${classes[1].vm.cache.hits},\"root_hits\":${h.root_hits}}\n")?
                 }
             },

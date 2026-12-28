@@ -196,7 +196,7 @@ priv fn load_block(mut r: Reader, t: Inputs) -> Vec<Envelope> fails { Fault } {
                 let k = 1 + 6 * j
                 if !eqf(data[k], felt(0x400)) || !eqf(data[k + 1], t.transfer) ||
                     !eqf(data[k + 2], felt(3)) || !eqf(data[k + 3], felt(0x200)) ||
-                    !iszero(data[k + 5]) { fail .Unsupported }
+                    (data[k + 4].b | data[k + 4].c | data[k + 4].d) != 0 || !iszero(data[k + 5]) { fail .Unsupported }
             }
         }
         txs.push(Envelope { nonce, signature, data })
