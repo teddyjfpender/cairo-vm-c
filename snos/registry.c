@@ -1,6 +1,5 @@
 #include "registry.h"
 #include "transition.h"
-#include "casm.h"
 #include "load_class.h"
 #include <stdlib.h>
 #include <string.h>
@@ -61,18 +60,14 @@ const char *snos_registry_add(SnosRegistry *r, const Felt *hash,
         r->count >= SNOS_MAX_KEYS || (sierra_gas != 0 && sierra_gas != 1) ||
         (r->count && cmp(hash,r->keys+r->count-1) <= 0))
         return "invalid, unsorted or already bound class";
-    Felt compiled;
-    if (!snos_casm_hash_v2(casm,&compiled)) return "invalid CASM for V2 hashing";
     const char *why = NULL;
     BfClass image = {0};
-    CvmClass *owned = snos_load_costed(r->engine,casm,r->pricing,&image,&why);
+    CvmClass *owned = snos_load_v2(r->engine,casm,r->pricing,&image,&why);
     if (!owned) return why ? why : "class compilation failed";
-    image.image = owned;
     image.sierra = sierra_gas;
-    image.compiled_hash = image.compiled_hash_v2 = compiled;
     size_t i = r->count++;
     r->keys[i] = *hash;
-    r->hashes[i] = compiled;
+    r->hashes[i] = image.compiled_hash;
     r->owned[i] = owned;
     r->classes[i] = image;
     return NULL;

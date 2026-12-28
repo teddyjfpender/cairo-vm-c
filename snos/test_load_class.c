@@ -1,6 +1,7 @@
 /* Exercise the compiled image after dropping the JSON. The tiny echo
  * program uses the calling convention in examples/echo.c. */
 #include "load_class.h"
+#include "casm.h"
 #include "../examples/starknet_0_14_4.h"
 #include <json-c/json.h>
 #include <stdio.h>
@@ -81,6 +82,18 @@ static void pricing(const CvmEngine *engine)
             CHECK(!memcmp(&hash,&dest.hash_resources,sizeof hash));
             CHECK(!memcmp(&migration,&dest.migration_resources,sizeof migration));
             cvm_class_destroy(image);
+            Felt digest, decoded[7], reject = {{42}};
+            CHECK(snos_casm_hash_v2(j,&digest));
+            CHECK(!snos_casm_decode_v2(j,&reject,decoded,6) && reject.limb[0] == 42);
+            CHECK(snos_casm_decode_v2(j,&reject,decoded,7));
+            CHECK(!memcmp(decoded,words,sizeof decoded) && !memcmp(&digest,&reject,sizeof digest));
+            image = snos_load_v2(engine,j,p,&dest,NULL);
+            CHECK(image && dest.image == image && dest.sierra == 1);
+            CHECK(!memcmp(&digest,&dest.compiled_hash,sizeof digest));
+            CHECK(!memcmp(&digest,&dest.compiled_hash_v2,sizeof digest));
+            CHECK(!memcmp(&hash,&dest.hash_resources,sizeof hash));
+            CHECK(!memcmp(&migration,&dest.migration_resources,sizeof migration));
+            cvm_class_destroy(image);
         }
     }
     CHECK(!snos_load_costed(engine,j,2,&(BfClass){0},NULL));
@@ -100,6 +113,8 @@ static void reject(const CvmEngine *engine, const char *path, const char *value)
     CvmClass *image = snos_load_costed(engine,j,BF_CHAINED_OS,&dest,&error);
     if (image) fprintf(stderr,"unexpected acceptance at %s\n",path);
     CHECK(!image && error && !dest.image && dest.sierra == 1 && dest.code_bytes == 112);
+    CHECK(!snos_load_v2(engine,j,BF_CHAINED_OS,&dest,&error) && error &&
+          !dest.image && dest.sierra == 1 && dest.code_bytes == 112);
     json_object_put(j);
     CHECK(*error);
 }

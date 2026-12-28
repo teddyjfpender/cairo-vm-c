@@ -1,6 +1,7 @@
 /* CASM to the VM's public, typed contract interface. Hint names and
  * argument order come from the linked VM, including old refused forms. */
 #include "load_class.h"
+#include "casm.h"
 #include <json-c/json.h>
 #include <stdint.h>
 #include <stdlib.h>
@@ -217,8 +218,8 @@ static int entry(Json *row, int kind, size_t words, CvmEntry *out)
     return 1;
 }
 
-CvmClass *snos_load_costed(const CvmEngine *engine, Json *casm, int chained,
-                           BfClass *dest, const char **why)
+static CvmClass *compile(const CvmEngine *engine, Json *casm, int chained,
+                         BfClass *dest, const char **why, int bind_v2)
 {
     CvmClass *image = NULL;
     Felt *code = NULL;
@@ -276,9 +277,15 @@ CvmClass *snos_load_costed(const CvmEngine *engine, Json *casm, int chained,
         total += segments[i];
     }
     if (nsegments && total != words) goto done;
-    err = "invalid CASM bytecode word";
-    for (size_t i = 0; i < words; ++i)
-        if (!felt_parse(code+i,string(at(raw,i)))) goto done;
+    Felt compiled;
+    if (bind_v2) {
+        err = "invalid CASM for V2 hashing";
+        if (!snos_casm_decode_v2(casm,&compiled,code,words)) goto done;
+    } else {
+        err = "invalid CASM bytecode word";
+        for (size_t i = 0; i < words; ++i)
+            if (!felt_parse(code+i,string(at(raw,i)))) goto done;
+    }
     err = "invalid CASM entry point";
     size_t k = 0;
     for (int i = CVM_EXTERNAL; i <= CVM_L1_HANDLER; ++i) {
@@ -331,6 +338,7 @@ CvmClass *snos_load_costed(const CvmEngine *engine, Json *casm, int chained,
         err = wrong.reason ? wrong.reason : "CASM compilation failed";
         goto done;
     }
+    if (bind_v2) dest->compiled_hash = dest->compiled_hash_v2 = compiled;
     dest->image = image;
     dest->hash_resources = hash;
     dest->migration_resources = migration;
@@ -343,6 +351,18 @@ done:
     free(segments);
     if (why) *why = err;
     return image;
+}
+
+CvmClass *snos_load_costed(const CvmEngine *engine, Json *casm, int chained,
+                           BfClass *dest, const char **why)
+{
+    return compile(engine,casm,chained,dest,why,0);
+}
+
+CvmClass *snos_load_v2(const CvmEngine *engine, Json *casm, int chained,
+                       BfClass *dest, const char **why)
+{
+    return compile(engine,casm,chained,dest,why,1);
 }
 
 CvmClass *snos_load_class(const CvmEngine *engine, Json *casm, const char **why)

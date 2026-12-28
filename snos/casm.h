@@ -2,6 +2,7 @@
 #define SNOS_CASM_H
 
 #include "felt.h"
+#include <stddef.h>
 
 #ifdef __cplusplus
 extern "C" {
@@ -16,6 +17,11 @@ struct json_object;
  * Uses bounded scratch (64 nested arrays, <2^32 bytes per BLAKE2s
  * message). Return 1 on success, 0 on error with *out unchanged. */
 int snos_casm_hash_v2(const struct json_object *casm, Felt *out);
+
+/* As above, also copy the exact words committed by the hash into dst.
+ * Supply separate storage for out and dst. If non-NULL, dst must hold
+ * exactly capacity == bytecode length words. Discard dst on failure. */
+int snos_casm_decode_v2(const struct json_object *casm, Felt *out, Felt *dst, size_t capacity);
 
 #ifdef __cplusplus
 }

@@ -34,6 +34,12 @@ CvmClass *snos_load_class(const CvmEngine *engine, struct json_object *casm,
 CvmClass *snos_load_costed(const CvmEngine *engine, struct json_object *casm,
                            int chained, BfClass *dest, const char **why);
 
+/* For existing classes with V2 commitments. Also set compiled_hash and
+ * compiled_hash_v2 to the V2 hash. Hash, price and compile one shared
+ * decoding of the bytecode. Still requires pinned hints and membership. */
+CvmClass *snos_load_v2(const CvmEngine *engine, struct json_object *casm,
+                       int chained, BfClass *dest, const char **why);
+
 #ifdef __cplusplus
 }
 #endif

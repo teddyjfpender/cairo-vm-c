@@ -124,6 +124,7 @@ static int entries(struct json_object *rows, size_t length, Felt *out)
 typedef struct {
     struct json_object *code;
     size_t length, offset;
+    Felt *decoded;
 } Bytecode;
 
 static int segment(Bytecode *code, struct json_object *shape, unsigned depth, Felt *out)
@@ -161,12 +162,13 @@ static int segment(Bytecode *code, struct json_object *shape, unsigned depth, Fe
         if (!field(json_object_array_get_idx(code->code, code->offset++), &word) ||
             !append(&d, &word))
             return 0;
+        if (code->decoded) code->decoded[code->offset-1] = word;
     }
     finish(&d, out);
     return 1;
 }
 
-int snos_casm_hash_v2(const struct json_object *casm, Felt *out)
+int snos_casm_decode_v2(const struct json_object *casm, Felt *out, Felt *dst, size_t capacity)
 {
     static const char tag[] = "COMPILED_CLASS_V1"; /* V2 retains this domain. */
     static const char *const groups[] = {"EXTERNAL", "L1_HANDLER", "CONSTRUCTOR"};
@@ -177,7 +179,8 @@ int snos_casm_hash_v2(const struct json_object *casm, Felt *out)
         json_object_object_length(table) != 3 || !json_object_is_type(words, json_type_array) ||
         !short_string(tag, sizeof tag - 1, &values[0]))
         return 0;
-    Bytecode code = {words, json_object_array_length(words), 0};
+    Bytecode code = {words, json_object_array_length(words), 0, dst};
+    if (dst && capacity != code.length) return 0;
     for (unsigned i = 0; i < 3; ++i)
         if (!entries(member(table, groups[i]), code.length, &values[i+1]))
             return 0;
@@ -186,4 +189,9 @@ int snos_casm_hash_v2(const struct json_object *casm, Felt *out)
         return 0;
     cvm_blake_felts(out, values, 5);
     return 1;
+}
+
+int snos_casm_hash_v2(const struct json_object *casm, Felt *out)
+{
+    return snos_casm_decode_v2(casm,out,NULL,0);
 }
