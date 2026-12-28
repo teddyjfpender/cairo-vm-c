@@ -1,0 +1,45 @@
+#ifndef SNOS_ACCOUNT_H
+#define SNOS_ACCOUNT_H
+
+#include "fresh.h"
+#include "curve.h"
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+/* One existing account, owned and immutable after successful verification.
+ * The RPC contract, parent hash, old state root and requested storage paths
+ * are bound together. Unknown keys do not read as zero. */
+typedef struct SnosAccount SnosAccount;
+typedef struct { Felt address, class_hash, nonce, storage_root; } SnosLeaf;
+enum { SNOS_MAX_KEYS = 256 };
+const SnosLeaf *snos_leaf(const SnosAccount *account);
+int snos_storage(const SnosAccount *account, const Felt *key, Felt *value);
+/* A read-only index for one immutable parent. Supply accounts in strictly
+ * increasing address order, with a single combined proof per address.
+ * The view borrows each account but copies the pointer list. */
+typedef struct SnosParent SnosParent;
+SnosParent *snos_parent_create(const SnosInput *s, SnosAccount *const *accounts, size_t n);
+const SnosAccount *snos_parent_get(const SnosParent *p, const Felt *address);
+void snos_parent_free(SnosParent *p);
+void snos_account_free(SnosAccount *account);
+
+/* Supply 1..256 strictly increasing 251-bit keys. The optional shared
+ * Pedersen table is borrowed during the call. The result is independent
+ * of all inputs. Proof is the result of starknet_getStorageProof for one
+ * address, one key list, no classes. Reject incomplete or extraneous paths. */
+SnosAccount *snos_account_open(const struct json_object *proof,
+                               const Felt *old_root, const Felt *parent_hash,
+                               const Felt *address, const Felt *keys, size_t count,
+                               const CvmPedersenTable *table);
+/* Same checks, one bounded HTTPS request pinned to input->parent_hash.
+ * Initialize libcurl once before use. Returns NULL on success. */
+const char *snos_account_fetch(const SnosInput *input, const Felt *address,
+                               const Felt *keys, size_t count,
+                               const CvmPedersenTable *table, SnosAccount **out);
+
+#ifdef __cplusplus
+}
+#endif
+#endif

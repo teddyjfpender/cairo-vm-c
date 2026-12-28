@@ -29,6 +29,7 @@ const char *snos_block(const SnosInput *s, const SnosWorkspace *w,
         q->resolve = state->resolve;
         q->context = state->context;
         q->workers = state->workers;
+        q->keep_raw_reads = state->keep_raw_reads;
         report->host = snos_host_run(state->session,q,w->capture,w->capture_size,
                                      &captured,&report->error);
         if (report->host) {
@@ -62,4 +63,16 @@ const char *snos_block(const SnosInput *s, const SnosWorkspace *w,
     if (err) snos_free(run);
     else *out = run;
     return err;
+}
+
+int snos_parent_read(void *parent, BfSpace space, const Felt *address,
+                     const Felt *key, Felt *value)
+{
+    const SnosAccount *a = snos_parent_get(parent,address);
+    const SnosLeaf *leaf = snos_leaf(a);
+    if (!leaf || !value) return 0;
+    if (space == BF_STORAGE) return snos_storage(a,key,value);
+    if (key || (space != BF_NONCE && space != BF_CLASS_HASH)) return 0;
+    *value = space == BF_NONCE ? leaf->nonce : leaf->class_hash;
+    return 1;
 }

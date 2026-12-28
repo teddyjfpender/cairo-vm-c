@@ -4,6 +4,7 @@
 #include "poseidon.h"
 #ifdef SNOS_PATRICIA
 #include "patricia.h"
+#include "account.h"
 #endif
 
 #include <curl/curl.h>
@@ -346,12 +347,7 @@ static int request(char *q, size_t size, uint32_t height, int aliases) {
     return 1;
 }
 
-static const char *fetch(uint32_t height, char **bytes, size_t *length, int aliases) {
-    if (!bytes || !length) return "missing RPC output";
-    *bytes = NULL;
-    *length = 0;
-    char q[8192];
-    if (height < 10 || !request(q, sizeof q, height, aliases)) return "invalid request";
+static const char *post(const char *q, char **bytes, size_t *length) {
     CURL *curl = curl_easy_init();
     struct curl_slist *headers = curl_slist_append(NULL, "Content-Type: application/json");
     Buffer b = {0};
@@ -383,6 +379,63 @@ finish:
     curl_slist_free_all(headers);
     return err;
 }
+
+static const char *fetch(uint32_t height, char **bytes, size_t *length, int aliases) {
+    if (!bytes || !length) return "missing RPC output";
+    *bytes = NULL;
+    *length = 0;
+    char q[8192];
+    if (height < 10 || !request(q, sizeof q, height, aliases)) return "invalid request";
+    return post(q,bytes,length);
+}
+
+#ifdef SNOS_PATRICIA
+const char *snos_account_fetch(const SnosInput *s, const Felt *address, const Felt *keys,
+                               size_t count, const CvmPedersenTable *table, SnosAccount **out) {
+    if (!out) return "missing account output";
+    *out = NULL;
+    if (!s || !s->batch || !address || address->limb[3] >> 59 ||
+        !keys || !count || count > SNOS_MAX_KEYS) return "invalid account query";
+    char addr[FELT_HEX_SIZE], parent[FELT_HEX_SIZE], key[FELT_HEX_SIZE];
+    char q[1024+SNOS_MAX_KEYS*(FELT_HEX_SIZE+3)];
+    felt_hex(addr,address);
+    felt_hex(parent,&s->parent_hash);
+    int n = snprintf(q,sizeof q,
+        "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"starknet_getStorageProof\","
+        "\"params\":{\"block_id\":{\"block_hash\":\"%s\"},\"class_hashes\":[],"
+        "\"contract_addresses\":[\"%s\"],\"contracts_storage_keys\":["
+        "{\"contract_address\":\"%s\",\"storage_keys\":[",parent,addr,addr);
+    if (n < 0 || (size_t)n >= sizeof q) return "invalid account request";
+    size_t used = (size_t)n;
+    for (size_t i = 0; i < count; ++i) {
+        if (keys[i].limb[3] >> 59) return "key exceeds tree height";
+        if (i) {
+            int k = 3;
+            while (k >= 0 && keys[i].limb[k] == keys[i-1].limb[k]) --k;
+            if (k < 0 || keys[i].limb[k] < keys[i-1].limb[k]) return "keys must increase";
+        }
+        felt_hex(key,keys+i);
+        n = snprintf(q+used,sizeof q-used,"%s\"%s\"",i ? "," : "",key);
+        if (n < 0 || (size_t)n >= sizeof q-used) return "key list too long";
+        used += (size_t)n;
+    }
+    if (sizeof q-used < sizeof "]}]}}") return "request too long";
+    memcpy(q+used,"]}]}}",sizeof "]}]}}");
+    char *bytes = NULL;
+    size_t length = 0;
+    const char *err = post(q,&bytes,&length);
+    if (err) return err;
+    Json *rpc = parse(bytes,length), *id = get(rpc,"id"), *error;
+    free(bytes);
+    if (json_object_is_type(id,json_type_int) && json_object_get_int64(id)==1 &&
+        !strcmp(str(get(rpc,"jsonrpc")),"2.0") &&
+        !json_object_object_get_ex(rpc,"error",&error))
+        *out = snos_account_open(get(rpc,"result"),&s->old_root,&s->parent_hash,
+                                 address,keys,count,table);
+    json_object_put(rpc);
+    return *out ? NULL : "missing or invalid account multiproof";
+}
+#endif
 
 const char *snos_input_fetch(uint32_t height, char **bytes, size_t *length) {
     return fetch(height,bytes,length,0);

@@ -3,6 +3,12 @@
 
 #include "host_json.h"
 #include "os.h"
+#include "account.h"
+
+/* BfRead for contract storage, class hashes and nonces. The context is
+ * a SnosParent. Delegate declared and compiled maps to a class registry. */
+int snos_parent_read(void *parent, BfSpace space, const Felt *address,
+                     const Felt *key, Felt *value);
 
 /* Compose the mainnet parser, Blockifier capture and OS VM in one process.
  * Inputs and the two malloc arenas must be disjoint. The decoded envelopes
@@ -17,6 +23,7 @@ typedef struct {
     BfRead read;
     BfResolve resolve;
     size_t workers;
+    int keep_raw_reads;
     void *context;
     /* Check all openings and derive the child commitment from the parent
      * and the complete write set. Return NULL only on success. */

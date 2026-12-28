@@ -101,3 +101,8 @@ fixtures:
 	git clone --filter=blob:none --no-checkout https://github.com/starknet-innovation/stwo-zig "$(STWO)"
 	git -C "$(STWO)" sparse-checkout set vectors/starknet/mainnet tools/stwo-cairo-vm-adapter-rs
 	git -C "$(STWO)" checkout --detach $(PIN)
+
+.PHONY: check-account-live
+check-account-live: vm
+	$(CC) $(CFLAGS) -std=c11 -Wall -Wextra -Werror -I../include -DSNOS_PATRICIA test_account.c fresh.c patricia.c ../build/libcvm.a $$(pkg-config --cflags --libs json-c libcurl) -o "$(OUT)/test-account"
+	"$(OUT)/test-account"

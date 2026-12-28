@@ -1,6 +1,8 @@
 /* Single-key state checks for Starknet's historical hash and alias system
  * contracts. Both use height-251 Patricia tries. No post-state proof is used. */
 #include "patricia.h"
+#include "account.h"
+#include <stdlib.h>
 #include "curve.h"
 #include "engine.h"
 #include <json-c/json.h>
@@ -82,7 +84,9 @@ static int edge(Felt *out, Felt child, Felt path, unsigned length)
     return 1;
 }
 
-static int read_node(struct json_object *row, Node *n)
+static int fast_pair(Felt *out, Felt a, Felt b, const CvmPedersenTable *table);
+
+static int read_node(struct json_object *row, Node *n, const CvmPedersenTable *table)
 {
     struct json_object *body = member(row, "node");
     if (!field(row, "node_hash", &n->hash) || equal(n->hash, zero) ||
@@ -94,7 +98,7 @@ static int read_node(struct json_object *row, Node *n)
         n->length = 0;
         if (!field(body, "left", &n->first) || !field(body, "right", &n->second) ||
             equal(n->first, zero) || equal(n->second, zero) ||
-            !pair(&computed, n->first, n->second))
+            !fast_pair(&computed, n->first, n->second, table))
             return 0;
     } else {
         struct json_object *len = member(body, "length");
@@ -105,8 +109,10 @@ static int read_node(struct json_object *row, Node *n)
         if (!field(body, "child", &n->first) || equal(n->first, zero) ||
             !field(body, "path", &n->second) ||
             !equal(slice(n->second, 0, n->length), n->second) ||
-            !edge(&computed, n->first, n->second, n->length))
+            !fast_pair(&computed, n->first, n->second, table))
             return 0;
+        Felt length = {{n->length}};
+        felt_add(&computed,&computed,&length);
     }
     return equal(computed, n->hash);
 }
@@ -139,7 +145,7 @@ static int update(struct json_object *proof, Felt root, Felt key, Felt old, Felt
         return 0;
     size_t count = json_object_array_length(proof);
     for (size_t i = 0; i < count; ++i) {
-        if (!read_node(json_object_array_get_idx(proof, i), &nodes[i]))
+        if (!read_node(json_object_array_get_idx(proof, i), &nodes[i], NULL))
             return 0;
         for (size_t j = 0; j < i; ++j)
             if (equal(nodes[i].hash, nodes[j].hash))
@@ -274,3 +280,187 @@ int snos_empty_transition(struct json_object *proof, const Felt *old_root, const
            update(p.accounts, p.contracts, one, before, after, &changed_contracts) &&
            state_root(&state, changed_contracts, p.classes) && equal(state, *new_root);
 }
+
+/* Hash each proof record once, then reuse the index across requested keys.
+ * A divergent edge proves absence. A missing node is never absence. */
+typedef struct { Felt key, value; } Opened;
+struct SnosAccount {
+    SnosLeaf leaf;
+    Felt parent, state;
+    size_t count;
+    Opened slots[];
+};
+
+static int compare_key(const Felt *a, const Felt *b)
+{
+    for (int i = 3; i >= 0; --i)
+        if (a->limb[i] != b->limb[i]) return a->limb[i] < b->limb[i] ? -1 : 1;
+    return 0;
+}
+
+static int compare_node(const void *a, const void *b)
+{
+    return compare_key(&((const Node *)a)->hash, &((const Node *)b)->hash);
+}
+
+static int lookup(Node *nodes, size_t count, Felt root, Felt key, Felt *value)
+{
+    Felt cursor = root;
+    unsigned h = TREE_HEIGHT;
+    int was_edge = 0;
+    while (h && !equal(cursor, zero)) {
+        Node target = {.hash = cursor};
+        Node *n = bsearch(&target, nodes, count, sizeof *nodes, compare_node);
+        if (!n || n->length > h || (was_edge && n->length)) return 0;
+        n->used = 1;
+        was_edge = n->length != 0;
+        if (was_edge) {
+            h -= n->length;
+            if (!equal(slice(key, h, n->length), n->second)) {
+                *value = zero;
+                return 1;
+            }
+            cursor = n->first;
+        } else {
+            cursor = bit(key, --h) ? n->second : n->first;
+        }
+    }
+    *value = cursor;
+    return 1;
+}
+
+static int openings(struct json_object *array, Felt root, Opened *slots, size_t count,
+                    const CvmPedersenTable *table)
+{
+    if (!json_object_is_type(array, json_type_array)) return 0;
+    size_t len = json_object_array_length(array);
+    if (len > 8192 || len > count * TREE_HEIGHT) return 0;
+    Node *nodes = calloc(len ? len : 1, sizeof *nodes);
+    if (!nodes) return 0;
+    int ok = 0;
+    for (size_t i = 0; i < len; ++i)
+        if (!read_node(json_object_array_get_idx(array, i), nodes+i, table)) goto done;
+    qsort(nodes, len, sizeof *nodes, compare_node);
+    for (size_t i = 1; i < len; ++i)
+        if (equal(nodes[i-1].hash, nodes[i].hash)) goto done;
+    for (size_t i = 0; i < count; ++i)
+        if (!lookup(nodes, len, root, slots[i].key, &slots[i].value)) goto done;
+    for (size_t i = 0; i < len; ++i)
+        if (!nodes[i].used) goto done;
+    ok = 1;
+done:
+    free(nodes);
+    return ok;
+}
+
+static int fast_pair(Felt *out, Felt a, Felt b, const CvmPedersenTable *table)
+{
+    const Felt in[2] = {a,b};
+    return cvm_pedersen_fast(out, in, table);
+}
+
+SnosAccount *snos_account_open(const struct json_object *body, const Felt *old_root,
+                               const Felt *parent_hash, const Felt *address,
+                               const Felt *keys, size_t count, const CvmPedersenTable *table)
+{
+    if (!body || !old_root || !parent_hash || !address || !keys ||
+        !count || count > SNOS_MAX_KEYS || address->limb[3] >> 59) return NULL;
+    for (size_t i = 0; i < count; ++i)
+        if ((keys[i].limb[3] >> 59) || (i && compare_key(keys+i-1, keys+i) >= 0))
+            return NULL;
+    /* json-c's borrowed member accessors are not const-qualified. */
+    struct json_object *proof = (struct json_object *)body;
+    struct json_object *global = member(proof, "global_roots");
+    struct json_object *contracts = member(proof, "contracts_proof");
+    struct json_object *leaf = only(member(contracts, "contract_leaves_data"));
+    struct json_object *classes = member(proof, "classes_proof");
+    SnosLeaf l = {.address = *address};
+    Felt block, state, accounts, class_root, hash;
+    if (!json_object_is_type(classes, json_type_array) || json_object_array_length(classes) ||
+        !field(global, "block_hash", &block) || !equal(block,*parent_hash) ||
+        !field(global, "contracts_tree_root", &accounts) ||
+        !field(global, "classes_tree_root", &class_root) ||
+        !state_root(&state, accounts, class_root) || !equal(state, *old_root) ||
+        !field(leaf, "class_hash", &l.class_hash) || !field(leaf, "nonce", &l.nonce) ||
+        !field(leaf, "storage_root", &l.storage_root) ||
+        !fast_pair(&hash, l.class_hash, l.storage_root, table) ||
+        !fast_pair(&hash, hash, l.nonce, table) || !fast_pair(&hash, hash, zero, table))
+        return NULL;
+    Opened account = {.key = *address};
+    if (!openings(member(contracts, "nodes"), accounts, &account, 1, table) ||
+        equal(account.value,zero) || !equal(account.value,hash)) return NULL;
+    SnosAccount *a = malloc(sizeof *a + count*sizeof *a->slots);
+    if (!a) return NULL;
+    a->leaf = l;
+    a->state = state;
+    a->parent = block;
+    a->count = count;
+    for (size_t i = 0; i < count; ++i) a->slots[i].key = keys[i];
+    if (!openings(only(member(proof, "contracts_storage_proofs")),
+                  l.storage_root, a->slots, count, table)) {
+        free(a);
+        return NULL;
+    }
+    return a;
+}
+
+const SnosLeaf *snos_leaf(const SnosAccount *a) { return a ? &a->leaf : NULL; }
+
+int snos_storage(const SnosAccount *a, const Felt *key, Felt *value)
+{
+    if (!a || !key || !value) return 0;
+    size_t lo = 0, hi = a->count;
+    while (lo < hi) {
+        size_t mid = lo + (hi-lo)/2;
+        int order = compare_key(key, &a->slots[mid].key);
+        if (!order) {
+            *value = a->slots[mid].value;
+            return 1;
+        }
+        if (order < 0) hi = mid;
+        else lo = mid+1;
+    }
+    return 0;
+}
+
+void snos_account_free(SnosAccount *a) { free(a); }
+
+struct SnosParent {
+    size_t n;
+    const SnosAccount *accounts[];
+};
+
+SnosParent *snos_parent_create(const SnosInput *s, SnosAccount *const *accounts, size_t n)
+{
+    if (!s || !accounts || !n || n > 65536) return NULL;
+    SnosParent *p = malloc(sizeof *p + n*sizeof *p->accounts);
+    if (!p) return NULL;
+    p->n = n;
+    for (size_t i = 0; i < n; ++i) {
+        const SnosAccount *a = accounts[i];
+        if (!a || !equal(a->parent,s->parent_hash) || !equal(a->state,s->old_root) ||
+            (i && compare_key(&accounts[i-1]->leaf.address,&a->leaf.address) >= 0)) {
+            free(p);
+            return NULL;
+        }
+        p->accounts[i] = a;
+    }
+    return p;
+}
+
+const SnosAccount *snos_parent_get(const SnosParent *p, const Felt *address)
+{
+    if (!p || !address) return NULL;
+    size_t lo = 0, hi = p->n;
+    while (lo < hi) {
+        size_t mid = lo + (hi-lo)/2;
+        const SnosAccount *a = p->accounts[mid];
+        int order = compare_key(address,&a->leaf.address);
+        if (!order) return a;
+        if (order < 0) hi = mid;
+        else lo = mid+1;
+    }
+    return NULL;
+}
+
+void snos_parent_free(SnosParent *p) { free(p); }

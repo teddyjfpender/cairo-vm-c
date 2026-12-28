@@ -59,6 +59,10 @@ jobs:
         run: |
           build/snos-fetch mainnet 20061000 "$RUNNER_TEMP/v3.json"
           build/snos-decode 20061000 "$RUNNER_TEMP/v3.json"
+      - name: Authenticate two accounts on the parent of a nonempty mainnet block
+        if: always() && (contains(github.event.head_commit.message, '[snos-mainnet]') || inputs.mainnet)
+        working-directory: snos
+        run: make check-account-live
       - name: Execute mainnet 15627905 with independently authenticated parent openings
         if: contains(github.event.head_commit.message, '[snos-mainnet]') || inputs.mainnet
         working-directory: snos

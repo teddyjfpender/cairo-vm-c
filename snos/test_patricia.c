@@ -7,6 +7,7 @@
  *  - Insert 2^32+1 beside 2^250+17, diverging at the root.
  */
 #include "patricia.h"
+#include "account.h"
 #include <json-c/json.h>
 #include <stdio.h>
 #include <string.h>
@@ -121,6 +122,13 @@ static void check_vector(const char *fixture)
     Felt a, b, historical = {{13}}, parent = {{3}};
     REQUIRE(felt_parse(&a, json_object_get_string(at(root, "/old"))));
     REQUIRE(felt_parse(&b, json_object_get_string(at(root, "/next"))));
+    Felt addr = {{1}}, key = {{h-10}}, out;
+    SnosAccount *account = snos_account_open(proof,&a,&parent,&addr,&key,1,NULL);
+    REQUIRE(account && snos_storage(account,&key,&out) && !memcmp(&out,&(Felt){{0}},sizeof out));
+    snos_account_free(account);
+    REQUIRE(!snos_account_open(proof,&b,&parent,&addr,&key,1,NULL));
+    REQUIRE(!snos_account_open(proof,&a,&parent,&parent,&key,1,NULL));
+    REQUIRE(!snos_account_open(proof,&a,&parent,&addr,(Felt[]){key,key},2,NULL));
     REQUIRE(snos_empty_transition(proof, &a, &b, h, &historical, &parent));
     REQUIRE(!snos_empty_transition(proof, &b, &b, h, &historical, &parent));
     REQUIRE(!snos_empty_transition(proof, &a, &a, h, &historical, &parent));
@@ -132,6 +140,7 @@ static void check_vector(const char *fixture)
     struct json_object *first = json_object_array_get_idx(rows, 0);
     REQUIRE(json_object_array_add(rows, json_object_get(first)) == 0);
     REQUIRE(!snos_empty_transition(proof, &a, &b, h, &historical, &parent));
+    REQUIRE(!snos_account_open(proof,&a,&parent,&addr,&key,1,NULL));
     REQUIRE(json_object_array_del_idx(rows, 0, 2) == 0);
     REQUIRE(!snos_empty_transition(proof, &a, &b, h, &historical, &parent));
     json_object_put(root);

@@ -48,6 +48,26 @@ int main(int argc, char **argv)
         const char *err = snos_block(&s,&w,NULL,&provider,&run,&stats);
         assert(err && !strcmp(err,"stop before OS") && !run && called == 1);
         assert(stats.decoded_bytes && stats.capture_bytes);
+        Felt address = {{1}}, keys[] = {{{6}},{{7}}}, value;
+        SnosAccount *a = snos_account_open(s.before,&s.old_root,&s.parent_hash,
+                                            &address,keys,2,NULL);
+        assert(a);
+        SnosAccount *both[] = {a,a};
+        assert(!snos_parent_create(&s,both,2));
+        SnosParent *parent = snos_parent_create(&s,both,1);
+        assert(parent);
+        for (int i = 0; i < 3; ++i) {
+            assert(snos_parent_read(parent,BF_STORAGE,&address,keys,&value) && value.limb[0]==11);
+            assert(snos_parent_read(parent,BF_STORAGE,&address,keys+1,&value) && !value.limb[0]);
+            assert(snos_parent_read(parent,BF_NONCE,&address,NULL,&value) && !value.limb[0]);
+            assert(!snos_parent_read(parent,BF_STORAGE,&address,&address,&value));
+            assert(!snos_parent_read(parent,BF_COMPILED_HASH,&address,NULL,&value));
+        }
+        snos_parent_free(parent);
+        s.old_root.limb[0] ^= 1;
+        assert(!snos_parent_create(&s,both,1));
+        s.old_root.limb[0] ^= 1;
+        snos_account_free(a);
         s.alias_counter.limb[0] ^= 1;
         err = snos_block(&s,&w,NULL,&provider,&run,&stats);
         assert(err && !run && called == 1 && !stats.capture_bytes);
