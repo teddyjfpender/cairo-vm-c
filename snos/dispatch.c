@@ -3,6 +3,7 @@
 #include "dispatch.h"
 #include "contract_internal.h"
 #include "registry_internal.h"
+#include "snapshot_internal.h"
 #include "../src/internal.h"
 #include "../src/worker.h"
 #include <stdint.h>
@@ -51,6 +52,7 @@ typedef struct {
 typedef struct { const CvmClass *image; long segment; } Loaded;
 typedef struct {
     const SnosRegistry *registry;
+    const SnosIndex *reader;
     Loaded loaded[SNOS_MAX_KEYS];
     size_t count, steps;
     CvmAddr costs, target;
@@ -304,6 +306,13 @@ CvmError snos_dispatch_bind_contracts(SnosDispatch *d, const SnosPending *p,
         return CVM_IDENTITY;
     }
     d->contracts->registry = registry;
+    return CVM_OK;
+}
+
+CvmError snos_dispatch_bind_index(SnosDispatch *d, const SnosIndex *reader)
+{
+    CHECK(snos_dispatch_bind_pending(d,snos_index_pending(reader)));
+    if (d->contracts) d->contracts->reader = reader;
     return CVM_OK;
 }
 
@@ -1181,7 +1190,9 @@ static CvmError load_call(SnosDispatch *d, SnosRun *r, CvmRegs regs,
     size_t tx = d->progress.transactions;
     const BfCall *call = d->capture.transactions[tx].receipt.calls+d->syscall_call;
     const BfCalldata *args = d->capture.witnesses[tx].calldata+d->syscall_call;
-    const BfClass *code = snos_registry_code(c->registry,d->tree->binding.classes,&call->class_hash);
+    const SnosClassIndex *opening = d->tree->binding.classes;
+    const BfClass *code = c->reader ? snos_index_code(c->reader,opening,&call->class_hash)
+                                    : snos_registry_code(c->registry,opening,&call->class_hash);
     if (!code || !matches(v[1],&code->compiled_hash)) return CVM_IDENTITY;
     const CvmClass *image = code->image;
     if (!image || image->legacy || !call->steps || call->gas < 10000 ||
@@ -2052,7 +2063,7 @@ static const char *prepare(void *ctx, const SnosInput *s, const SnosDecoded *dec
     d->bound = d->running = 0;
     reset_tables(d);
     if (d->tree && !consume_binding(d->tree,s,decoded,c)) return "missing or stale pending state";
-    if (d->contracts && !d->contracts->registry) return "missing contract registry";
+    if (d->contracts && !d->contracts->registry && !d->contracts->reader) return "missing contract registry";
     if (!s || !decoded || !c || !plan || !h) return "missing hint inputs";
     const SnosHostRequest *q = &decoded->request;
     if (!q->block || !q->version || strcmp(q->version,"0.14.4") ||

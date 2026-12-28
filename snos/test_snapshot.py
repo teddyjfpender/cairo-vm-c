@@ -366,7 +366,9 @@ def run(driver, binary, folder, work, index_test=None):
                      'indexed_accounts', 'peak_kib')), flush=True)
         bundles.reverse()
     if index_test:
-        checked = subprocess.run([index_test, parent, index, batch, pin], capture_output=True)
+        projected = next(cmd for label, cmd, _ in bundles if label == 'packed-plan')
+        checked = subprocess.run([index_test, parent, index, batch, pin, *projected[5:7]],
+                                 capture_output=True)
         require(checked.returncode == 0, 'indexed reader retry checks failed')
         print(checked.stdout.decode().strip())
     # An altered index must fail even if the archive is still genuine.

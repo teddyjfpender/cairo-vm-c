@@ -114,10 +114,25 @@ const char *snos_registry_stage(const SnosRegistry *r, const Felt *hash,
     *out = NULL;
     if (!accepts(r,hash) || !casm || (sierra_gas != 0 && sierra_gas != 1))
         return "invalid, unsorted or already bound class";
+    return snos_image_new(r->engine,r->pricing,casm,sierra_gas,out);
+}
+
+const BfClass *snos_image_code(const SnosImage *image) {
+    return image ? &image->value : NULL;
+}
+
+SnosImage *snos_image_retain(SnosImage *image) {
+    if (image) atomic_fetch_add_explicit(&image->refs,1,memory_order_relaxed);
+    return image;
+}
+
+const char *snos_image_new(const CvmEngine *engine, BfPricing pricing, struct json_object *casm,
+                           int sierra_gas, SnosImage **out) {
+    *out = NULL;
     SnosImage *image = calloc(1,sizeof *image);
     if (!image) return "class image allocation failed";
     const char *why = NULL;
-    image->owned = snos_load_v2(r->engine,casm,r->pricing,&image->value,&why);
+    image->owned = snos_load_v2(engine,casm,pricing,&image->value,&why);
     if (!image->owned) {
         free(image);
         return why ? why : "class compilation failed";
@@ -206,8 +221,7 @@ const char *snos_registry_share(SnosRegistry *dst, const SnosRegistry *src, cons
     if (!image) return "class not authenticated in source registry";
     /* Each reference owns a live registry entry. Allocation limits the
      * reference count to much less than SIZE_MAX. */
-    atomic_fetch_add_explicit(&image->refs,1,memory_order_relaxed);
-    attach(dst,hash,image);
+    attach(dst,hash,snos_image_retain(image));
     return NULL;
 }
 

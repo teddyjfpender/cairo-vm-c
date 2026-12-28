@@ -4,7 +4,7 @@
 extern "C" {
 #endif
 
-#include "registry.h"
+#include "index.h"
 
 /* References are resolved using the registers immediately before the
  * instruction. INDIRECT follows one stack pointer then adds the field
@@ -161,6 +161,10 @@ CvmError snos_dispatch_bind_pending(SnosDispatch *d, const SnosPending *pending)
  * The caller must pin the full CASM, including the uncommitted hints. */
 CvmError snos_dispatch_bind_contracts(SnosDispatch *d, const SnosPending *pending,
                                        const SnosRegistry *registry);
+/* Bind authenticated state and any loaded classes from a staged range
+ * reader before each snos_index_run_os. No new range reads during OS
+ * execution. Keep reader and pending job alive through the run. */
+CvmError snos_dispatch_bind_index(SnosDispatch *d, const SnosIndex *reader);
 SnosProvider snos_dispatch_provider(SnosDispatch *d);
 SnosProgress snos_dispatch_progress(const SnosDispatch *d);
 void snos_dispatch_free(SnosDispatch *d);

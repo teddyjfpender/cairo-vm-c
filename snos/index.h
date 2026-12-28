@@ -1,7 +1,7 @@
 #ifndef SNOS_INDEX_H
 #define SNOS_INDEX_H
 
-#include "snos.h"
+#include "registry.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -41,6 +41,26 @@ const char *snos_index_open(const CvmEngine *engine, const SnosInput *input,
 const char *snos_index_run(SnosIndex *reader, BfSession *session, const SnosInput *input,
                            const SnosWorkspace *space, SnosPrepared *out, SnosReport *report,
                            SnosIndexStats *stats);
+/* Reuse previously compiled immutable classes across independently
+ * opened parents, including packed sources. Requires the same engine,
+ * class key, compiled hash, raw row length and full row digest (including
+ * hints and pricing). No account, class proof or capture is transferred.
+ * Misses load normally. Neither reader may be in use during this call.
+ * Source may be freed immediately. Returns newly shared image count. */
+size_t snos_index_share_classes(SnosIndex *dst, const SnosIndex *source);
+
+/* Alternate two-phase interface. Stage keeps both authenticated states
+ * for OS retries. Input and workspace remain borrowed and immutable until
+ * discard or free. The reader cannot prepare another job while staged.
+ * OS retries never call Blockifier or the range service. Rebind a typed
+ * dispatcher before each attempt. Success transfers an owned run to the
+ * caller. Discard after delivery. The reader stays on its original parent. */
+const char *snos_index_stage(SnosIndex *reader, BfSession *session, const SnosInput *input,
+                             const SnosWorkspace *space, SnosReport *report, SnosIndexStats *stats);
+const SnosPending *snos_index_pending(const SnosIndex *reader);
+const char *snos_index_run_os(SnosIndex *reader, const SnosProvider *provider,
+                              SnosRun **out, SnosReport *report);
+void snos_index_discard(SnosIndex *reader);
 void snos_index_free(SnosIndex *reader);
 
 /* Prepare one nonempty block with full witness capture. The SHA-256 pin

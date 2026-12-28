@@ -2,7 +2,7 @@
  * ingestion can issue an index. The range reader itself is untrusted. */
 #include "snapshot_internal.h"
 #include "json_internal.h"
-#include "load_class.h"
+#include "registry_internal.h"
 #include "transition.h"
 #include <json-c/json.h>
 #include <stdlib.h>
@@ -21,8 +21,12 @@ typedef struct SnosIndex {
     size_t *offset;
     Felt keys[SNOS_MAX_KEYS], compiled[SNOS_MAX_KEYS];
     Felt *addresses;
-    CvmClass *images[SNOS_MAX_KEYS];
-    BfClass values[SNOS_MAX_KEYS];
+    SnosImage *images[SNOS_MAX_KEYS];
+    SnosClassIndex *opening;
+    SnosParent *before, *after;
+    size_t indexed;
+    SnosPending pending;
+    SnosReport report;
     SnosAccount **opened, *previous;
     CvmPedersenTable *table;
     SnosIndexStats stats;
@@ -126,10 +130,10 @@ static const char *open_index(Reader *r, size_t size, const unsigned char pin[32
     if (!bytes) return r->error;
     struct json_object *proof = snos_json_parse((const char *)bytes,n);
     free(bytes);
-    ok = snos_class_open(proof,&r->input->old_root,&r->input->parent_hash,
-                         r->keys,r->compiled,r->classes);
+    r->opening = snos_class_open_index(proof,&r->input->old_root,&r->input->parent_hash,
+                                       r->keys,r->compiled,r->classes);
     json_object_put(proof);
-    if (!ok) return "indexed class membership mismatch";
+    if (!r->opening) return "indexed class membership mismatch";
     r->table = cvm_pedersen_table_new();
     return r->table ? NULL : "indexed table allocation failed";
 }
@@ -151,23 +155,40 @@ static int resolve(void *ctx, const Felt *hash, BfClass *out) {
         if (r->error) return 0;
         if (order(&src.hash,hash)) r->error = "indexed class key mismatch";
         else {
-            BfClass *v = r->values+k;
-            r->images[k] = snos_load_v2(r->engine,src.casm,BF_CHAINED_OS,v,&r->error);
-            if (!r->images[k] || order(&v->compiled_hash,r->compiled+k))
-                r->error = "indexed V2 class mismatch";
-            else v->sierra = src.sierra_gas;
+            r->error = snos_image_new(r->engine,BF_CHAINED_OS,src.casm,src.sierra_gas,r->images+k);
+            const BfClass *v = snos_image_code(r->images[k]);
+            if (!v || order(&v->compiled_hash,r->compiled+k)) r->error = "indexed V2 class mismatch";
         }
         json_object_put(src.casm);
         if (r->error) {
-            if (r->images[k]) cvm_class_destroy(r->images[k]);
+            snos_image_drop(r->images[k]);
             r->images[k] = NULL;
-            r->values[k] = (BfClass){0};
             return 0;
         }
         ++r->stats.classes;
     }
-    *out = r->values[k];
+    *out = *snos_image_code(r->images[k]);
     return 1;
+}
+
+const BfClass *snos_index_code(const SnosIndex *r, const SnosClassIndex *opening, const Felt *hash) {
+    if (!r || !opening || opening != r->opening || !r->after || !hash) return NULL;
+    size_t k = find(r->keys,r->classes,hash);
+    return k == r->classes ? NULL : snos_image_code(r->images[k]);
+}
+
+size_t snos_index_share_classes(SnosIndex *dst, const SnosIndex *src) {
+    if (!dst || !src || src == dst || src->engine != dst->engine || dst->after) return 0;
+    size_t shared = 0;
+    for (size_t i = 0; i < src->classes; ++i) {
+        if (!src->images[i]) continue;
+        size_t k = find(dst->keys,dst->classes,src->keys+i);
+        if (k == dst->classes || dst->images[k] ||
+            memcmp(row(src,i+1),row(dst,k+1),CLASS_ROW)) continue;
+        dst->images[k] = snos_image_retain(src->images[i]);
+        ++shared;
+    }
+    return shared;
 }
 
 static int read_value(void *ctx, BfSpace space, const Felt *addr, const Felt *key, Felt *out) {
@@ -217,14 +238,22 @@ static int check_class(void *ctx, const SnosInput *input, const Felt *key, const
 static const char *transition(void *ctx, const SnosInput *input, const SnosCapture *capture) {
     Reader *r = ctx;
     if (r->error) return r->error;
-    SnosAccount **used = malloc(r->retained*sizeof *used);
-    if (!used) return "indexed parent allocation failed";
-    size_t n = 0;
-    for (size_t i = 0; i < r->accounts; ++i)
-        if (r->opened[i]) used[n++] = r->opened[i];
-    SnosParent *parent = snos_parent_create(input,used,n);
-    free(used);
-    if (!parent) return "invalid indexed parent";
+    /* Openings are append-only. Reuse the path index across retries
+     * until another address is touched, including by speculation. */
+    if (!r->before || r->indexed != r->retained) {
+        SnosAccount **used = malloc(r->retained*sizeof *used);
+        if (!used) return "indexed parent allocation failed";
+        size_t n = 0;
+        for (size_t i = 0; i < r->accounts; ++i)
+            if (r->opened[i]) used[n++] = r->opened[i];
+        SnosParent *parent = snos_parent_create(input,used,n);
+        free(used);
+        if (!parent) return "invalid indexed parent";
+        snos_parent_free(r->before);
+        r->before = parent;
+        r->indexed = n;
+    }
+    SnosParent *parent = r->before;
     const char *err = snos_parent_check_reads(parent,input,capture,check_class,r,NULL);
     SnosChange *rows = NULL;
     if (err) goto done;
@@ -238,19 +267,21 @@ static const char *transition(void *ctx, const SnosInput *input, const SnosCaptu
         }
     SnosParent *child = snos_parent_advance(parent,input,rows,capture->nwrites,r->table,r->workers);
     if (!child) err = "cannot authenticate indexed successor";
-    snos_parent_free(child);
+    r->after = child;
 done:
     free(rows);
-    snos_parent_free(parent);
     return err;
 }
 
 void snos_index_free(SnosIndex *r) {
     if (!r) return;
+    snos_index_discard(r);
+    snos_parent_free(r->before);
+    snos_class_index_free(r->opening);
     if (r->opened)
         for (size_t i = 0; i < r->accounts; ++i) snos_account_free(r->opened[i]);
     for (size_t i = 0; i < SNOS_MAX_KEYS; ++i)
-        if (r->images[i]) cvm_class_destroy(r->images[i]);
+        snos_image_drop(r->images[i]);
     cvm_pedersen_table_free(r->table);
     free(r->index);
     free(r->offset);
@@ -289,13 +320,36 @@ const char *snos_index_open(const CvmEngine *engine, const SnosInput *input,
     return err;
 }
 
-const char *snos_index_run(SnosIndex *r, BfSession *session, const SnosInput *input,
-                           const SnosWorkspace *space, SnosPrepared *out, SnosReport *report,
-                           SnosIndexStats *stats) {
-    if (out) *out = (SnosPrepared){0};
+void snos_index_discard(SnosIndex *r) {
+    if (!r) return;
+    snos_parent_free(r->after);
+    r->after = NULL;
+    r->pending = (SnosPending){0};
+}
+
+const SnosPending *snos_index_pending(const SnosIndex *r) {
+    return r && r->after ? &r->pending : NULL;
+}
+
+const char *snos_index_run_os(SnosIndex *r, const SnosProvider *provider,
+                              SnosRun **out, SnosReport *report) {
+    SnosReport local;
+    if (!report) report = &local;
+    *report = (SnosReport){0};
+    if (out) *out = NULL;
+    const SnosPending *p = snos_index_pending(r);
+    if (!p || !out || !provider || !provider->prepare || !provider->finish)
+        return "missing pending indexed job, output or OS provider";
+    *report = r->report;
+    return snos_run_prepared(&p->input,&p->job,provider,out,report);
+}
+
+const char *snos_index_stage(SnosIndex *r, BfSession *session, const SnosInput *input,
+                             const SnosWorkspace *space, SnosReport *report, SnosIndexStats *stats) {
     if (report) *report = (SnosReport){0};
     if (stats) *stats = (SnosIndexStats){0};
-    if (!r || !session || !input || !input->count || !space || !out ||
+    if (r && r->after) return "discard the indexed pending job first";
+    if (!r || !session || !input || !input->count || !space ||
         input->height != r->height || order(&r->parent,&input->parent_hash) ||
         order(&r->root,&input->old_root)) return "invalid indexed job or different parent";
     r->stats = (SnosIndexStats){0};
@@ -303,17 +357,38 @@ const char *snos_index_run(SnosIndex *r, BfSession *session, const SnosInput *in
     r->input = input;
     SnosState state = {.session=session,.read=read_value,.resolve=resolve,.workers=r->workers,
                        .context=r,.transition=transition,.keep_witness=1};
-    const char *err = snos_prepare(input,space,&state,out,report);
+    SnosPrepared job;
+    const char *err = snos_prepare(input,space,&state,&job,&r->report);
     r->input = NULL;
-    if (r->error) err = r->error;
-    if (err) *out = (SnosPrepared){0};
-    else {
-        out->decoded.request.context = NULL;
-        out->decoded.request.read = NULL;
-        out->decoded.request.resolve = NULL;
-    }
+    if (report) *report = r->report;
     if (stats) *stats = r->stats;
-    return err;
+    if (r->error) err = r->error;
+    if (err || !r->after) {
+        snos_index_discard(r);
+        return err ? err : "missing indexed successor";
+    }
+    job.decoded.request.context = NULL;
+    job.decoded.request.read = NULL;
+    job.decoded.request.resolve = NULL;
+    r->pending = (SnosPending){.input=*input,.job=job,.before=r->before,.after=r->after,
+                               .classes=r->opening};
+    return NULL;
+}
+
+const char *snos_index_run(SnosIndex *r, BfSession *session, const SnosInput *input,
+                           const SnosWorkspace *space, SnosPrepared *out, SnosReport *report,
+                           SnosIndexStats *stats) {
+    if (!out) {
+        if (report) *report = (SnosReport){0};
+        if (stats) *stats = (SnosIndexStats){0};
+        return "missing indexed output";
+    }
+    *out = (SnosPrepared){0};
+    const char *err = snos_index_stage(r,session,input,space,report,stats);
+    if (err) return err;
+    *out = r->pending.job;
+    snos_index_discard(r);
+    return NULL;
 }
 
 const char *snos_index_prepare(const CvmEngine *engine, BfSession *session,

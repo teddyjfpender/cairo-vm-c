@@ -9,6 +9,10 @@ typedef struct SnosImage SnosImage;
 const char *snos_registry_stage(const SnosRegistry *r, const Felt *hash,
                                 struct json_object *casm, int sierra_gas, SnosImage **out);
 const char *snos_registry_attach(SnosRegistry *r, const Felt *hash, SnosImage *image);
+const char *snos_image_new(const CvmEngine *engine, BfPricing pricing, struct json_object *casm,
+                           int sierra_gas, SnosImage **out);
+const BfClass *snos_image_code(const SnosImage *image);
+SnosImage *snos_image_retain(SnosImage *image);
 void snos_image_drop(SnosImage *image);
 /* Borrow only from a bound registry. Equality of the class root alone
  * does not identify the set of staged classes or their compiled images. */

@@ -2,6 +2,8 @@
  * with the independently pinned archives supplied by test_snapshot.py. */
 #define _POSIX_C_SOURCE 200809L
 #include "snapshot_internal.h"
+#include "bundle.h"
+#include "dispatch.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -64,6 +66,35 @@ static void malformed(CvmEngine *e) {
     snos_index_free(NULL);
 }
 
+static void check_pending(SnosIndex *r, BfSession *session, SnosInput *s, SnosWorkspace *w) {
+    const SnosPending *p = snos_index_pending(r);
+    CHECK(p && p->before && p->after && p->classes && p->job.capture.count == 4);
+    Felt key = p->job.capture.transactions[0].receipt.calls[0].class_hash;
+    CHECK(snos_index_code(r,p->classes,&key) && !snos_index_code(r,NULL,&key));
+    CHECK(snos_index_stage(r,session,s,w,NULL,NULL));
+    /* Exercise the typed provider's exact job and root binding. This
+     * deliberately incomplete program must never return an OS result. */
+    Felt code[] = {{{0}}};
+    size_t caps[16] = {0};
+    SnosSite site = {0,SNOS_STATE_ROOTS,{{SNOS_FP,1,0},{SNOS_FP,2,0}}};
+    SnosMap map = {.plan={.code=code,.words=1,.capacity=caps,.segments=16,.max_steps=1},
+                   .sites=&site,.count=1,.scope_limit=2,.hint_limit=1};
+    SnosDispatch *d;
+    CHECK(!snos_dispatch_new(&map,&d));
+    SnosProvider os = snos_dispatch_provider(d);
+    SnosRun *run;
+    SnosReport report;
+    for (int i = 0; i < 2; ++i) {
+        CHECK(!snos_dispatch_bind_index(d,r));
+        CHECK(snos_index_run_os(r,&os,&run,&report) && !run && report.vm && report.capture_bytes);
+        CHECK(snos_index_run_os(r,&os,&run,&report) && !run && !report.vm);
+    }
+    snos_index_discard(r);
+    CHECK(!snos_index_pending(r) && snos_dispatch_bind_index(d,r));
+    CHECK(snos_index_run_os(r,&os,&run,NULL) && !run);
+    snos_dispatch_free(d);
+}
+
 static void qualify(CvmEngine *e, char **argv) {
     Source src = load(argv[1]), index = load(argv[2]), batch = load(argv[3]);
     Felt hash;
@@ -122,7 +153,48 @@ static void qualify(CvmEngine *e, char **argv) {
         CHECK(out.capture.count == 4 && out.capture.nos == 98 && out.capture.nwrites == 26);
     }
     printf("indexed_reexecutions=10 new_range_reads=0 mean_ms=%.3f\n",(ms()-start)/10);
+    CHECK(!snos_index_stage(r,session,&s,&w,&report,&stats));
+    check_pending(r,session,&s,&w);
+    CHECK(calls == src.calls);
+    /* The smaller projection has its own multiproof and different offsets.
+     * Transfer exact class images only. No proof or storage may cross. */
+    /* Same class hashes and compiled hashes with different row digests
+     * (e.g. changed hint text) must never borrow an existing image. */
+    Source altered = load(argv[2]);
+    for (size_t i = 0; i < 75; ++i) {
+        size_t at = INDEX_HEADER + ROW_BYTES + CLASS_ROW*i + 4;
+        CHECK(at < altered.size);
+        altered.bytes[at] ^= 1;
+    }
+    SnosIndex *miss;
+    CHECK(snos_snapshot_sha(altered.bytes,altered.size,digest));
+    CHECK(!snos_index_open(e,&s,altered.bytes,altered.size,digest,read_at,&src,4,&miss,NULL));
+    free(altered.bytes);
+    CHECK(!snos_index_share_classes(miss,r));
+    CHECK(snos_index_stage(miss,session,&s,&w,&report,&stats) && !snos_index_pending(miss));
+    snos_index_free(miss);
+    Source packed = load(argv[5]);
+    unsigned char directory[32];
+    CHECK(strlen(argv[6]) == 64);
+    for (size_t i = 0; i < 32; ++i) CHECK(sscanf(argv[6]+2*i,"%2hhx",directory+i) == 1);
+    SnosBundle *b;
+    double opened = ms();
+    CHECK(!snos_bundle_open(e,&s,packed.size,directory,read_at,&packed,4,&b));
+    SnosIndex *dst = snos_bundle_index(b);
+    CHECK(packed.calls == 4 && snos_index_share_classes(dst,r) == 7);
+    CHECK(!snos_index_share_classes(dst,r));
+    double open_ms = ms()-opened;
     snos_index_free(r);
+    start = ms();
+    CHECK(!snos_index_stage(dst,session,&s,&w,&report,&stats));
+    double elapsed = ms()-start;
+    CHECK(!stats.classes && stats.accounts == 10 && stats.records == 10 && packed.calls == 14);
+    check_pending(dst,session,&s,&w);
+    CHECK(packed.calls == 14);
+    printf("shared_classes=7 packed_reads=14 packed_bytes=%zu open_share_ms=%.3f stage_ms=%.3f\n",
+           snos_bundle_bytes(b),open_ms,elapsed);
+    snos_bundle_free(b);
+    free(packed.bytes);
     bf_session_destroy(session);
     free(w.decode);
     free(w.capture);
@@ -133,9 +205,9 @@ static void qualify(CvmEngine *e, char **argv) {
 
 int main(int argc, char **argv) {
     CvmEngine *engine;
-    CHECK((argc == 1 || argc == 5) && !cvm_engine_create(CVM_ABI_VERSION,CVM_ENGINE_TABLES,&engine));
+    CHECK((argc == 1 || argc == 7) && !cvm_engine_create(CVM_ABI_VERSION,CVM_ENGINE_TABLES,&engine));
     malformed(engine);
-    if (argc == 5) qualify(engine,argv);
+    if (argc == 7) qualify(engine,argv);
     cvm_engine_destroy(engine);
     return 0;
 }
