@@ -195,10 +195,13 @@ CvmError cvm_blake_step(Cvm *v, const CvmInsn *d, const CvmAddr a[3])
     /* Check all writes before finish, and finish before committing any
      * write. The AP read above also proves that AP + 1 fits. */
     if (v->r.pc.off == ULONG_MAX) return CVM_ADDRESS;
-    if (s) {
+    /* Assigned replay checked presence and equality of all eight words
+     * above. Keep memory physically read-only too, so the SNOS encoder
+     * can visit the frozen assignment concurrently with replay. */
+    if (s && !v->assigned_only) {
         write_words(s->data+dst.off,h);
         if (s->used < dst.off + 8) s->used = dst.off + 8;
-    } else {
+    } else if (!v->assigned_only) {
         value.kind = CVM_FELT;
         value.as.f = zero;
         for (i = 0; i < 8; ++i, ++dst.off) {

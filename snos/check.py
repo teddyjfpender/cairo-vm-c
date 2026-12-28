@@ -162,6 +162,26 @@ def check(binary, case):
                                          capture_output=True)
                 require(limited.returncode == 1 and not path.exists() and not limited.stdout,
                         'cell budget did not fail closed')
+            # Simultaneous verification and serialization must fail closed
+            # even with a matching external pin for an invalid assignment.
+            mutant = work / 'replay-mutant.zip'
+            with ZipFile(pie) as src, ZipFile(mutant, 'w') as out:
+                for name in src.namelist():
+                    data = bytearray(src.read(name))
+                    if name == 'memory.bin':
+                        # Corrupt the first frame pointer after valid loading.
+                        key = ((1 << 63) | (1 << 47)).to_bytes(8, 'little')
+                        pos = next(i for i in range(0, len(data), 40) if data[i:i+8] == key)
+                        data[pos+13] ^= 128
+                    out.writestr(name, data)
+            for mode in ['0', 'parallel']:
+                path = work / 'bad.zip'
+                invalid = subprocess.run([binary, 'replay', mutant, path, identity(mutant)],
+                                         env={**os.environ, 'SNOS_IO_THREADS':'3', 'SNOS_DEFLATE': mode},
+                                         capture_output=True)
+                require(invalid.returncode == 1 and b'frame pointer' in invalid.stderr and
+                        not invalid.stdout and not path.exists() and not list(work.glob('bad.zip.tmp.*')),
+                        'invalid assignment escaped concurrent verification')
             # The source pin never comes from the input being tested.
             duplicate = subprocess.run([binary, 'build', job, pie, pin], capture_output=True)
             require(duplicate.returncode == 1 and b'cannot publish' in duplicate.stderr
@@ -267,6 +287,11 @@ def compare(binary, rust, case, rounds):
         else:
             commands['two'] = commands['replay']
             commands['compact'] = commands['replay']
+        commands['parallel'] = commands['replay']
+        commands['build-parallel'] = commands['build']
+        if prior := os.getenv('PRIOR_REPLAY'):
+            commands['prior'] = [prior, 'replay', source, pie, pin]
+            commands['prior-build'] = [prior, 'build', job, pie, pin]
         if baseline := os.getenv('REFERENCE_CODEC'):
             commands['reference'] = [baseline, 'replay', source, pie, pin]
         data = {k: [] for k in commands}
@@ -277,13 +302,16 @@ def compare(binary, rust, case, rounds):
                 log = work / 'rss'
                 start = time.monotonic_ns()
                 env = {**os.environ, 'SNOS_IO_THREADS':'2' if k in ('two','reference') else '3',
-                       'SNOS_DEFLATE':'1' if k == 'compact' else '0'}
-                p = subprocess.run(['/usr/bin/time', '-f', '%M', '-o', log, *commands[k]],
+                       'SNOS_DEFLATE': 'parallel' if k.endswith('parallel') else
+                                       '1' if k == 'compact' else '0'}
+                p = subprocess.run(['/usr/bin/time', '-f', '%M %U %S', '-o', log, *commands[k]],
                                    capture_output=True, text=True, env=env)
                 wall_ms = (time.monotonic_ns()-start)/1e6
                 require(p.returncode == 0, p.stderr[-1800:])
                 metrics = {name: float(value) for name, value in re.findall(r'(\w+_ms)=([\d.]+)', p.stderr)}
-                metrics.update(wall_ms=wall_ms, rss_kib=int(log.read_text()), bytes=pie.stat().st_size)
+                peak, user, system = log.read_text().split()
+                metrics.update(wall_ms=wall_ms, rss_kib=int(peak), bytes=pie.stat().st_size,
+                               process_ms=round((float(user)+float(system))*1000))
                 if k == 'rust':
                     # Secure replay checks compatibility inside the VM. Hash memory
                     # separately because the serializer can reorder JSON maps.

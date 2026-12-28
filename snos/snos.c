@@ -239,7 +239,7 @@ typedef struct {
     EVP_MD_CTX *digest;
     int capture, sparse, check_chain, wide, pack;
     const char *recording;
-    double header_ms;
+    double header_ms, cpu_ms, validate_ms;
 } Job;
 
 static json_object *field(json_object *o, const char *key) {
@@ -480,6 +480,18 @@ static void install_cells(void *ctx, Slot *s) {
             x.kind = CVM_FELT;
             for (size_t i = 0; i < 4; ++i) x.as.f.limb[i] = word(p+8+8*i);
         }
+        /* Sorted input into a new plain segment cannot overwrite a cell.
+         * Keep program aliases, builtin rules, large felts and all
+         * out-of-bounds errors on the general VM write path. */
+        if (a.seg > 0 && (size_t)a.seg < j->count) {
+            Segment *seg = j->vm->segments+a.seg;
+            if (!seg->builtin && a.off >= seg->used && a.off < seg->cap &&
+                (x.kind == CVM_PTR || !(high >> 59))) {
+                seg->data[a.off] = x;
+                seg->used = a.off+1;
+                continue;
+            }
+        }
         ok(cvm_write_ref(j->vm, a, &x));
     }
 }
@@ -549,9 +561,15 @@ static void touch(Job *j, CvmAddr a, int derive) {
 /* Inputs win over destinations on alias. Only omit a cell when its first
  * access fixes its value from operands that remain available at this step. */
 static void classify(Job *j, CvmRegs r) {
-    CvmValue ins = cvm_read(j->vm, r.pc);
     CvmInsn d;
-    CHECK(ins.kind == CVM_FELT && cvm_decode(&d, ins.as.f.limb[0], ins.as.f.limb[1]), "decode");
+    if (!r.pc.seg && r.pc.off < j->program->count) {
+        const Plan *plan = j->program->plan+r.pc.off;
+        CHECK(plan->valid, "decode");
+        d = plan->insn;
+    } else {
+        CvmValue ins = cvm_read(j->vm, r.pc);
+        CHECK(ins.kind == CVM_FELT && cvm_decode(&d, ins.as.f.limb[0], ins.as.f.limb[1]), "decode");
+    }
     CvmAddr a[3];
     ok(cvm_operands_at(j->vm, &r, &d, a));
     touch(j, r.pc, 0);
@@ -584,6 +602,7 @@ static void pointer(Job *j, size_t offset, long seg, size_t expected) {
 }
 
 static void execute(Job *j) {
+    double start = now();
     CvmAddr stop = {14,0};
     for (int i = 0; i < FRAME; ++i) pointer(j, i, i+2, 0);
     cvm_start(j->vm, (CvmRegs){{0,j->entry}, FRAME, FRAME});
@@ -602,6 +621,18 @@ static void execute(Job *j) {
     CvmRegs r = cvm_regs(j->vm);
     CHECK(r.pc.seg == 14 && !r.pc.off && !r.fp && r.ap == j->sizes[1], "final state");
     if (j->capture) CHECK(j->derived[2] == j->sizes[2], "output not fully derivable");
+    j->cpu_ms = (now()-start)*1e3;
+}
+
+/* When replaying a complete PIE, assigned_run (including its fallback)
+ * cannot install cells, even for extended opcodes. Only that worker reads
+ * registers or touches builtin caches. Sparse reconstruction and capture
+ * finish all writes before handing memory to this pair of readers. */
+static void *verify(void *arg) {
+    Job *j = arg;
+    if (!j->sparse && !j->capture) execute(j);
+    double start = now();
+    CvmRegs r = cvm_regs(j->vm);
     for (int i = 0; i < 11; ++i) {
         CvmAddr end;
         ok(cvm_validate(j->vm, i+2, &end));
@@ -620,6 +651,8 @@ static void execute(Job *j) {
             fputc('\n', stderr);
         }
     }
+    j->validate_ms = (now()-start)*1e3;
+    return NULL;
 }
 
 /* Serialize directly into the compression queue. Capture deliberately
@@ -695,6 +728,10 @@ static int publish(Job *j, const char *path, const char *expected, char receipt[
         fd = snos_pack_fd();
         CHECK(fd >= 0, "create memory file");
     }
+    pthread_t checker;
+    int overlap = j->wide && !j->capture;
+    if (overlap) CHECK(!pthread_create(&checker,NULL,verify,j), "verification thread");
+    else verify(j);
     Writer *w = &j->writer;
     SnosPack *pack = NULL;
     if (j->pack && !j->capture) {
@@ -737,6 +774,8 @@ static int publish(Job *j, const char *path, const char *expected, char receipt[
     }
 #endif
     submit(&w->pipe, 1);
+    /* No digest, publication or consumer before the validation barrier. */
+    if (overlap) CHECK(!pthread_join(checker,NULL), "verification join");
     CHECK(EVP_DigestFinal_ex(j->digest, result, NULL), "sha final");
     if (!j->sparse) CHECK(!memcmp(j->digests[4], result, 32), "source memory mismatch");
     else memcpy(j->digests[4], result, 32);
@@ -840,7 +879,7 @@ int main(int argc, char **argv) {
     CHECK(!close(fd), "close input");
     double loaded = now();
     stage = "execution";
-    execute(j);
+    if (j->sparse || j->capture) execute(j);
     double ran = now();
     char receipt[65];
     stage = "publication";
@@ -851,10 +890,10 @@ int main(int argc, char **argv) {
         j->derived[1] = j->emitted - j->records - j->sizes[0] - j->derived[2];
     }
     fprintf(stderr, "mode=%s steps=%zu cells_in=%zu cells_out=%zu derived_stack=%zu "
-            "derived_output=%zu metadata_ms=%.3f read_ms=%.3f execute_validate_ms=%.3f "
-            "encode_publish_ms=%.3f headers_ms=%.3f total_ms=%.3f\n",
+            "derived_output=%zu metadata_ms=%.3f read_ms=%.3f cpu_ms=%.3f validate_ms=%.3f "
+            "verify_publish_ms=%.3f headers_ms=%.3f total_ms=%.3f\n",
             argv[1], j->steps, j->records, j->emitted, j->derived[1], j->derived[2],
-            (ready-start)*1e3, (loaded-ready)*1e3, (ran-loaded)*1e3, (end-ran)*1e3-j->header_ms, j->header_ms, (end-start)*1e3);
+            (ready-start)*1e3, (loaded-ready)*1e3, j->cpu_ms, j->validate_ms, (end-ran)*1e3-j->header_ms, j->header_ms, (end-start)*1e3);
     cvm_free(j->vm);
     cvm_program_free(j->program);
     cvm_pedersen_table_free(j->table);

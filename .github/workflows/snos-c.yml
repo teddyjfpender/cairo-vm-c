@@ -123,10 +123,20 @@ jobs:
         if: contains(github.event.head_commit.message, '[snos-io]') || inputs.benchmark
         working-directory: snos
         run: ROUNDS=4 make io-bench CASES="15627905-15627907 15630654-15630683"
+      - name: Fetch the previous SNOS implementation for paired timings
+        if: contains(github.event.head_commit.message, '[snos-bench]') || inputs.benchmark
+        uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10
+        with:
+          ref: bb745fdb94056d404b0285566fbe3992e36968ac
+          path: .prior
+          persist-credentials: false
       - name: Compare secure Rust replay and C replay
         if: always() && (contains(github.event.head_commit.message, '[snos-bench]') || inputs.benchmark)
         working-directory: snos
-        run: ROUNDS=4 make -j3 benchmark CASES="15627905-15627907 15630654-15630683"
+        run: |
+          lscpu | grep -E 'Model name|CPU\(s\)'
+          make -j3 -C ../.prior/snos build/snos-c
+          PRIOR_REPLAY="$PWD/../.prior/snos/build/snos-c" ROUNDS=4 make -j3 benchmark CASES="15627905-15627907 15630654-15630683"
   prove:
     defaults:
       run:
