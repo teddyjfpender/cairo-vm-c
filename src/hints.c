@@ -321,14 +321,18 @@ static void prepare_runs(CvmHints *h, const CvmProgram *p)
 {
     size_t pc, next, n;
     const CvmInsn *d;
-    int op, back, depth, shift;
+    int op, back, depth, shift, interval;
     for (pc = 0; pc < p->count;) {
         depth = 1;
+        interval = h->ops[pc] == OP_AP || h->ops[pc] == OP_FP;
         next = pc;
         for (n = 0; n < CVM_RUN_MAX; ++n) {
             op = h->ops[next];       /* plain sentinel at p->count */
             if (op < OP_AP || op > OP_BUMP) break;
             d = &p->plan[next].insn;
+            if (interval && (op != h->ops[pc] ||
+                (int)d->op1 != (int)p->plan[pc].insn.op1+(op == OP_FP ? (int)n : 0)))
+                interval = 0;
             back = op == OP_CONSTANT ? 1 : op == OP_BUMP ? -d->op0 : -d->op1;
             if (back < 1 || back > 128) break;
             if (depth < back) depth = back;
@@ -339,7 +343,10 @@ static void prepare_runs(CvmHints *h, const CvmProgram *p)
             continue;
         }
         for (shift = 0; (1 << shift) < depth; ++shift) {}
-        h->ops[pc] = (unsigned char)(OP_RUN + 8*(n-3) + shift);
+        /* In a stack interval the source advances with the destination.
+         * AP operands keep their displacement; FP displacements advance. */
+        h->ops[pc] = interval ? (unsigned char)(OP_MOVE+n-3) :
+                     (unsigned char)(OP_RUN + 8*(n-3) + shift);
         pc = next;
     }
 }

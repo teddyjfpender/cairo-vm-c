@@ -178,9 +178,37 @@ static size_t append_run(Cvm *v, unsigned tag, size_t remain, size_t halt,
     pc = v->r.pc.off;
     ap = v->r.ap;
     fp = v->r.fp;
+    if (ap < s->used || ap >= s->cap || !cvm_frame_ready(s,fp)) return 0;
+    if (tag >= OP_MOVE-OP_RUN) {
+        size_t distance;
+        n = tag-(OP_MOVE-OP_RUN)+3;
+        if (n > remain) n = remain;
+        if (n > s->cap-ap) n = s->cap-ap;
+        if (n > halt-pc) n = halt-pc;
+        d = &p->plan[pc].insn;
+        k = (d->source == 2 ? fp : ap) + (size_t)d->op1;
+        if (k >= ap) return 0;
+        distance = ap-k;
+        /* A tail may read an earlier write. First copy the assigned,
+         * disjoint seed, stopping at the first hole. A full seed makes
+         * the rest periodic by write-once memory and the fixed gap. */
+        for (i = 0; i < n && i < distance; ++i)
+            if (!mem[k+i].kind) break;
+        if (!i) return 0;
+        memcpy(mem+ap,mem+k,i*sizeof *mem);
+        if (i == distance)
+            for (; i < n; ++i) mem[ap+i] = mem[k+i];
+        if (marks) {
+            marks[fp-1] = 1;
+            memset(marks+k,1,i);
+            memset(marks+ap,1,i);
+        }
+        s->used = v->r.ap = ap+i;
+        v->r.pc.off = pc+i;
+        return i;
+    }
     n = 3 + (tag >> 3);
-    if (ap < s->used || ap > s->cap || fp < ((size_t)1 << (tag & 7)) ||
-        !cvm_frame_ready(s,fp) || n > s->cap-ap || n > remain ||
+    if (fp < ((size_t)1 << (tag & 7)) || n > s->cap-ap || n > remain ||
         halt-pc < 2*n) return 0;
     for (i = 0; i < n; ++i) {
         d = &p->plan[pc].insn;
@@ -307,17 +335,18 @@ static CvmError run_class(Cvm *v, const CvmHints *h, CvmHost *host,
         z = p->plan+pc;
         d = &z->insn;
         op = h->ops[pc];
-        if (op >= OP_RUN && op < OP_HINT && !v->module) {
-            i = append_run(v,(unsigned)(op-OP_RUN),budget-n,halt,marks);
-            if (!i) goto equation;
-            if (marks) omit += i;
+        if (op >= OP_RUN) {
+            if (op < OP_HINT) {
+                if (v->module) goto dispatch;
+                i = append_run(v,(unsigned)(op-OP_RUN),budget-n,halt,marks);
+                if (!i) goto equation;
+                if (marks) omit += i;
 #ifdef CVM_KEEP_ROWS
-            else if (rows && i > 1) group_rows(p,rows+n,rows[n],i);
+                else if (rows && i > 1) group_rows(p,rows+n,rows[n],i);
 #endif
-            n += i-1;
-            continue;
-        }
-        if (op >= OP_HINT) {
+                n += i-1;
+                continue;
+            }
             /* cvm_hints tags a PC only for a nonempty hint interval.
              * Keep the last successful hint separate from fallback. */
 #ifdef CVM_KEEP_ROWS
@@ -361,6 +390,7 @@ static CvmError run_class(Cvm *v, const CvmHints *h, CvmHost *host,
             /* The direct assertion tag excludes hints. */
             goto equation;
         }
+dispatch:
         if (v->module) {
             if (!z->valid) { err = CVM_INSTRUCTION; break; }
 #ifdef CVM_KEEP_ROWS

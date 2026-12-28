@@ -60,7 +60,9 @@ static void measure(int mixed, unsigned long seed)
     unsigned long sum;
     clock_t begin, end;
     for (i = n = 0; i < N; ++i) {
-        if (mixed && i%5 == 3) {
+        if (mixed == 2) {
+            words[n++].limb[0] = 0x48127ff07fff8000UL;
+        } else if (mixed && i%5 == 3) {
             words[n++].limb[0] = 0x482480017fff8000UL;
             words[n++].limb[0] = 1+i;
         } else if (mixed && i%5 == 1) {
@@ -93,7 +95,7 @@ static void measure(int mixed, unsigned long seed)
             sum = 31*sum + trial(v,h,mode,i+seed);
         end = clock();
         if (end <= begin) abort();
-        printf("run_%s_%s %.5f %lu\n", mixed ? "mixed" : "copies",
+        printf("run_%s_%s %.5f %lu\n", mixed == 2 ? "interval" : mixed ? "mixed" : "copies",
                mode ? "meter" : "plain", 1e9*(end-begin)/(CLOCKS_PER_SEC*(double)N*RUNS),sum);
     }
     cvm_free(ref);
@@ -107,5 +109,6 @@ int main(int argc, char **argv)
     unsigned long seed = argc > 1 ? strtoul(argv[1],NULL,0) : 1;
     measure(0,seed);
     measure(1,seed);
+    measure(2,seed);
     return 0;
 }

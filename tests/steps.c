@@ -985,9 +985,54 @@ static void prepared_appends(void)
     cvm_program_free(p);
 }
 
+/* Bulk moves must read a hole before writing anything beyond it. In
+ * the AP case a short seed feeds the rest of the same run. In the FP
+ * case the entire source is disjoint even when AP skips locals. */
+static void prepared_moves(void)
+{
+    static const size_t caps[SEGMENTS] = {MOST,STACK,8,16*MOST,1,1};
+    static Side side[2];
+    static Input t;
+    Felt code[MOST];
+    CvmProgram *p;
+    CvmHints *h;
+    unsigned mode, i;
+    for (mode = 0; mode < 2; ++mode) {
+        memset(code,0,sizeof code);
+        memset(&t,0,sizeof t);
+        for (i = 0; i < MOST; ++i) {
+            code[i].limb[0] = mode ? 0x480a7fff7fff8000UL-((CvmWord)(MOST-1-i) << 32)
+                                   : 0x48127ffd7fff8000UL;
+            t.stack[i] = i%3 ? number() : pointer(STATE,i);
+        }
+        t.used = t.start.fp = t.start.ap = MOST;
+        p = cvm_program(code,MOST);
+        assert(p);
+        h = cvm_hints(p,NULL,0);
+        assert(h && h->ops[0] == OP_MOVE+MOST-3);
+        for (i = 0; i < 2; ++i) {
+            side[i].vm = cvm_new(p,caps,SEGMENTS,0);
+            assert(side[i].vm);
+        }
+        every_way(side,&t,h,MOST);
+        assert(!side->status && side->done == MOST);
+        t.stack[MOST-2].kind = CVM_EMPTY;
+        every_way(side,&t,h,MOST);
+        assert(side->status == CVM_MISSING && side->done == (mode ? MOST-2 : 1));
+        t.stack[MOST-2] = number();
+        t.start.ap = mode ? STACK-7 : MOST;
+        t.start.fp = mode ? MOST : 0;
+        every_way(side,&t,h,MOST);
+        for (i = 0; i < 2; ++i) cvm_free(side[i].vm);
+        cvm_hints_free(h);
+        cvm_program_free(p);
+    }
+}
+
 int main(void)
 {
     unsigned k;
+    prepared_moves();
     prepared_appends();
     indirect_meter();
     deferred_meter();

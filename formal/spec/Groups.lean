@@ -351,6 +351,56 @@ theorem group_exact {c : Config} {p : Program} (good : p.Good c) {x y : Locals} 
   | some z => rw [e] at h; cases h; exact append_exact good inv e
   | none => rw [e] at h; exact solve_exact good inv h
 
+/-! ### Prepared stack runs
+
+The byte at a run entry certifies a length and, for mixed runs, an
+upper bound on backward displacements. These lemmas separate bounds
+from content. An in-range cell can still be empty. Only the prefix
+whose inputs really resolved is covered by `prepared_exact`. -/
+
+theorem prepared_bounds {fp used ap cap depth back i n pc here halt : Nat}
+    (frame : fp ≤ used) (fresh : used ≤ ap) (enough : ap + n ≤ cap)
+    (deep : depth ≤ fp) (pos : 0 < back) (bounded : back ≤ depth)
+    (inside : i < n) (width : pc ≤ here ∧ here ≤ pc + 2*i)
+    (stop : halt < pc ∨ pc + 2*n ≤ halt) :
+    back ≤ fp ∧ fp - back < ap + i ∧ back ≤ ap + i ∧
+    ap + i - back < ap + i ∧ ap + i < cap ∧ here ≠ halt := by
+  omega
+
+/-- The disjoint seed can be copied in bulk. After that, every source
+    is precisely a destination that has already committed. -/
+theorem move_interval {src ap n i : Nat} (earlier : src < ap) (inside : i < n) :
+    src + min n (ap - src) ≤ ap ∧
+    (i < ap - src → src + i < ap) ∧
+    (ap - src ≤ i → i - (ap - src) < i ∧ src + i = ap + (i - (ap - src))) := by
+  omega
+
+def prepared (p : Program) : Nat → Locals → Option Locals
+  | 0, x => some x
+  | n+1, x => (append p x).bind (prepared p n)
+
+def cpuPrefix (c : Config) : Nat → State → Option State
+  | 0, s => some s
+  | n+1, s => (step c s).toOption.bind (cpuPrefix c n)
+
+/-- At any successful cut in an unhinted append sequence, publishing
+    the local state gives exactly the memory and registers of CPU steps.
+    The C decoder, tag selection and meter marks are tested separately. -/
+theorem prepared_exact {c : Config} {p : Program} (good : p.Good c)
+    {n : Nat} {x y : Locals} (inv : AppendInv p x) (h : prepared p n x = some y) :
+    AppendInv p y ∧ cpuPrefix c n (look 1 x) = some (look 1 y) := by
+  induction n generalizing x with
+  | zero =>
+    change some x = some y at h
+    cases h
+    exact ⟨inv, rfl⟩
+  | succ n ih =>
+    simp only [prepared, Option.bind_eq_some_iff] at h
+    obtain ⟨z, hz, tail⟩ := h
+    obtain ⟨valid, cpu⟩ := append_exact good inv hz
+    rw [cpuPrefix, cpu]
+    exact ih valid tail
+
 /-! ### Loads through a pointer
 
 [dst] = [[p] + i] for a row of i. The other segment does not change. A cell of
@@ -980,6 +1030,9 @@ end Spec.Groups
 #print axioms Spec.Groups.equation_exact
 #print axioms Spec.Groups.solve_exact
 #print axioms Spec.Groups.group_exact
+#print axioms Spec.Groups.prepared_bounds
+#print axioms Spec.Groups.move_interval
+#print axioms Spec.Groups.prepared_exact
 #print axioms Spec.Groups.load_exact
 #print axioms Spec.Groups.copy_append
 #print axioms Spec.Groups.word_sum
