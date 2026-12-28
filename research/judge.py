@@ -331,7 +331,7 @@ class Judge:
             other = costs.other_answers(now, base)
             if self.change:
                 self.report(other)
-            self.refuse(costs.over(now, budgets["limits"], today) +
+            self.refuse(costs.over(now, budgets["limits"], today, budgets["code_most"].get(name, {})) +
                         ([] if self.change else other + costs.dearer(now, base, budgets["limits"])))
 
     def store(self, name, now):

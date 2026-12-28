@@ -249,8 +249,9 @@ def compiler(cc):
 
 # ---- Stage 5 --------------------------------------------------------------------------
 
-def over(found, limits, today):
-    """Every budget that does not hold, as (what is over, what to do)."""
+def over(found, limits, today, code_most):
+    """Every budget that does not hold, as (what is over, what to do). `code_most` has the
+    machine code in bytes that a build may take, where that is agreed and not a factor."""
     bad = []
     for build, x in found.items():
         start = today.get(build)
@@ -271,7 +272,11 @@ def over(found, limits, today):
                         "portable build runs on every CPU. Leave the choice to the build flags"))
         if not start:
             continue
-        for what, now, then, factor in (("machine code, bytes", x["code"], start["code"], limits["code"]),
+        if build in code_most and x["code"] > code_most[build]:
+            bad.append((f"{build}: machine code, bytes: {x['code']:,}, the limit is {code_most[build]:,}",
+                        "do less of it, or give it up"))
+        for what, now, then, factor in (("machine code, bytes", 0 if build in code_most else x["code"], start["code"],
+                                         limits["code"]),
                                         ("time to make the tables, against a fixed computation", x["ratio"],
                                          start["ratio"], limits["creation"]),
                                         ("instructions to make the tables", x["create"], start["create"], limits["creation"])):

@@ -38,6 +38,9 @@ each part is from them, and which call to look at. Choose a part that is large.
 | 5 | `budgets` | More memory, tables, code or outside help than [the limits](budgets.json), a dearer worst case, or another receipt than before in a counted run |
 | 6 | `score` | No gain on the mix, any kind of call that needs over 2% more instructions than the base or 5% more than at the start, or a call that needs less than 30% of before |
 
+The machine code of a build may grow to 1.25 times that of the start. `code_most` in budgets.json has an
+agreed number of bytes instead for the two tuned x86-64 builds, whose field products are written in place.
+
 **The score** is the number of instructions of the mix in the tuned build, where the code at the
 start is 100. The goal is 50. The parts stand beside it.
 
