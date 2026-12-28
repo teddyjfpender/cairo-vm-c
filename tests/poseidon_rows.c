@@ -132,6 +132,9 @@ static void check_rows(CvmProgram *p, size_t slots, size_t rows, enum Condition 
     result = fill ? cvm_complete(v,2,&stop) : cvm_validate(v,2,&stop);
     assert(result == error);
     misses = rows - (mode == WARM || mode == LOCAL);
+#ifdef CVM_IFMA_RUNTIME
+    if (cvm_poseidon_width() != 8) misses = 0;
+#endif
     assert(batches == (unsigned)(misses >= 3 && mode != SHORT &&
                                  mode != POINTER && mode != HOLE));
     if (!error) assert(stop.seg == 2 && stop.off == rows*6);
@@ -227,7 +230,8 @@ int main(void)
 #ifdef SCALAR_LANES
     puts("Poseidon dispatcher: scalar lanes, ordered failures and cache snapshots passed");
 #else
-    puts("Poseidon dispatcher: native IFMA, ordered failures and cache snapshots passed");
+    printf("Poseidon dispatcher: width %lu, ordered failures and cache snapshots passed\n",
+           (unsigned long)cvm_poseidon_width());
 #endif
     return 0;
 }

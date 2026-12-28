@@ -314,7 +314,11 @@ static CvmError settle(const Cvm *v, long seg, CvmAddr *stop, int fill)
     CvmValue x;
     Felt out[8];
 #ifdef CVM_POSEIDON_BATCH
+#ifdef CVM_IFMA_RUNTIME
+    int batch = cvm_poseidon_width() == 8 ? 0 : -1;
+#else
     int batch = 0;
+#endif
 #endif
     if (seg < 2 || (size_t)seg >= v->count) return CVM_ADDRESS;
     s = v->segments+seg;

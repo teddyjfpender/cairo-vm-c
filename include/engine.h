@@ -78,7 +78,7 @@ int cvm_poseidon(Felt out[3], const Felt in[3]);
 int cvm_poseidon_many(Felt *states, size_t count);
 
 /* Number of rows processed by a single call to the native kernel,
-   or one if this library was compiled with scalar permutations only. */
+   or one if this build or CPU requires scalar permutations. */
 size_t cvm_poseidon_width(void);
 
 void cvm_keccak_f(unsigned long lanes[25]);
