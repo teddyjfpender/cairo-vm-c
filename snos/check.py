@@ -230,10 +230,15 @@ def compare(binary, rust, case, rounds):
         work = Path(folder)
         job, pie = work / 'job.zip', work / 'out.zip'
         subprocess.run([binary, 'capture', source, job], check=True)
-        if case['blocks'] == [15627905, 15627907]:
+        if rust and case['blocks'] == [15627905, 15627907]:
             test_producer(Path(binary), source, job, work)
-        commands = {'rust': [rust, source, pie], 'replay': [binary, 'replay', source, pie, pin],
+        commands = {'replay': [binary, 'replay', source, pie, pin],
                     'build': [binary, 'build', job, pie, pin]}
+        if rust:
+            commands['rust'] = [rust, source, pie]
+        else:
+            commands['wide'] = commands['replay']
+            commands['wide-build'] = commands['build']
         if baseline := os.getenv('REFERENCE_CODEC'):
             commands['reference'] = [baseline, 'replay', source, pie, pin]
         data = {k: [] for k in commands}
@@ -243,8 +248,9 @@ def compare(binary, rust, case, rounds):
             for k in order[offset:] + order[:offset]:
                 log = work / 'rss'
                 start = time.monotonic_ns()
+                env = {**os.environ, 'SNOS_IO_THREADS':'4' if k.startswith('wide') else '2'}
                 p = subprocess.run(['/usr/bin/time', '-f', '%M', '-o', log, *commands[k]],
-                                   capture_output=True, text=True)
+                                   capture_output=True, text=True, env=env)
                 wall_ms = (time.monotonic_ns()-start)/1e6
                 require(p.returncode == 0, p.stderr[-1800:])
                 metrics = {name: float(value) for name, value in re.findall(r'(\w+_ms)=([\d.]+)', p.stderr)}
@@ -329,7 +335,7 @@ if __name__ == '__main__':
         key = Path(case['file']).stem
         if case['initial_root'] and key in wanted:
             binary = Path(sys.argv[1]).resolve()
-            if rust:
+            if rust or os.getenv('SNOS_IO_BENCH'):
                 compare(binary, rust, case, int(os.getenv('ROUNDS', '3')))
             else:
                 check(binary, case)

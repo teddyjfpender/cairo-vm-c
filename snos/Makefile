@@ -74,3 +74,7 @@ check-host: decoder
 .PHONY: execute
 execute: decoder
 	$(CC) $(BF_FLAGS) -DSNOS_FETCH_MAIN -DSNOS_PATRICIA -DSNOS_EXECUTE fresh.c patricia.c host.c host_json.c empty.c $(BF_LIBS) -lcurl -o "$(OUT)/snos-execute"
+
+.PHONY: io-bench
+io-bench: $(OUT)/snos-c
+	SNOS_IO_BENCH=1 python3 check.py "$(OUT)/snos-c" $(CASES)
