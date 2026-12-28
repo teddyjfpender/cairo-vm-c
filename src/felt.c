@@ -115,6 +115,8 @@ static void mul_word(Felt *r, Word a, Word b)
 #error "CVM_USE_INT128 requires compiler support for 128-bit arithmetic"
 #endif
 
+#include "product_adx.h"
+
 /* Optional GCC/Clang backend. Unsigned products fill up to 128 bits.
    Signed reduction coefficients start below 2^64 in magnitude. Each
    fold increases that bound by less than 2^10, leaving ample room. */
@@ -122,10 +124,18 @@ typedef __uint128_t Wide;
 
 static long product(Felt *r, const Felt *a, const Felt *b)
 {
-    Word x[8], carry;
+    Word x[8];
     __int128_t t[8];
+    int i;
+#ifdef CVM_HAVE_ADX_PRODUCT
+    if (a == b)
+        cvm_square_words(x, a);
+    else
+        cvm_mul_words(x, a, b);
+#else
+    Word carry;
     Wide v;
-    int i, j;
+    int j;
 
     x[0] = x[1] = x[2] = x[3] = 0;
     for (i = 0; i < 4; ++i) {
@@ -137,6 +147,7 @@ static long product(Felt *r, const Felt *a, const Felt *b)
         }
         x[i+4] = carry;
     }
+#endif
     /* B = 2^64. Fold B^4 = -544 B^3 - 32 modulo p. */
     for (i = 0; i < 8; ++i)
         t[i] = x[i];

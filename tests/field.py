@@ -71,6 +71,31 @@ def check_product_bounds():
     assert max(-(lo[8] >> 11), hi[8] >> 11) < 1 << 36
 
 
+def check_product_words(lib):
+    if not hasattr(lib, "test_product_words"):
+        return
+    rng = Random(0xAD0128)
+    words = c.c_ulong * 8
+    mul = lib.test_product_words
+    mul.argtypes = [c.POINTER(c.c_ulong), c.POINTER(Felt), c.POINTER(Felt)]
+    mul.restype = None
+
+    def product(a, b):
+        result = words()
+        mul(result, a, b)
+        return sum(word << (64*i) for i, word in enumerate(result))
+
+    edges = [0, 1, WORD//2, WORD-2, WORD-1]
+    edges += [n-1 for n in (WORD**2, WORD**3, WORD**4)] + [P-1, P, P+1]
+    pairs = [(x, y) for x in edges for y in edges]
+    pairs += [(rng.getrandbits(256), rng.getrandbits(256)) for _ in range(4096)]
+    for x, y in pairs:
+        a, b = Felt(x), Felt(y)
+        assert product(a, b) == x*y
+        assert product(a, a) == x*x
+    print(f"ADX: {len(pairs)} raw products and squares matched all eight limbs")
+
+
 def check_divsteps(lib):
     """Replay the signed GCD one bit at a time, without matrix batching."""
     bits = lib.test_div_bits()
@@ -278,4 +303,6 @@ if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as scratch:
         check(library(scratch, "felt"))
     with tempfile.TemporaryDirectory() as scratch:
-        check_divsteps(library(scratch, "../tests/divsteps"))
+        lib = library(scratch, "../tests/divsteps", "../tests/field_words")
+        check_divsteps(lib)
+        check_product_words(lib)
