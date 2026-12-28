@@ -164,3 +164,26 @@ test "Montgomery squares include the carries of unreduced lanes" {
         }
     }
 }
+
+test "precomputed square roots match Tonelli-Shanks for both Cairo hints" {
+    let table = root_table()
+    assert table_root(table, felt(0), true) is .Found(_)
+    assert table_root(table, felt(3), false) is .Nonsquare
+    assert field_sqrt_with(table, felt(3)) == felt(3)
+    assert field_sqrt_with(empty_roots(), felt(3)) == felt(3)
+    let x = negf(felt(1))
+    for _ in 0u64..256 {
+        // Check the table result directly so a fallback cannot hide an error.
+        let result = table_root(table, x, true)
+        assert result is .Found(_)
+        if result is .Found(y) { assert y == field_sqrt(x) }
+        x = addf(stark_square(x), PEDERSEN_SHIFT.x)
+    }
+    let seed: [u64; 4] = [1, 2, 3, 4]
+    for i in 0u64..16 {
+        let (x, y) = random_ec_point_with(table, seed, i)?
+        let (u, v) = random_ec_point(seed, i)?
+        assert x == u && y == v
+    }
+    assert (try random_ec_point_with(table, [0, 0, 0, 0], 0)) is .Err(.Hint)
+}

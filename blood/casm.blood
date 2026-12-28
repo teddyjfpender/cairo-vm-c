@@ -143,6 +143,16 @@ priv fn divmod_word(x: Felt, y: Felt) -> (Felt, Felt) fails { Fault } {
         return (Felt { a: x.c, b: x.d }, Felt { a: x.a, b: x.b })
     }
     if less_word(x, y) { return (felt(0), x) }
+    // LinearSplit in Cairo's felt range proofs often divides by a
+    // single limb times 2^64. The low limb stays in the remainder.
+    if (y.a | y.c | y.d) == 0 {
+        let d = y.b
+        let hi: Option<(u64, u64)> = try { std.u64.div_rem_wide(std.u64.Wide { hi: x.d % d, lo: x.c }, d)? }
+        let .Some((b, r)) = hi else { fail .Hint }
+        let lo: Option<(u64, u64)> = try { std.u64.div_rem_wide(std.u64.Wide { hi: r, lo: x.b }, d)? }
+        let .Some((a, r)) = lo else { fail .Hint }
+        return (Felt { a, b, c: x.d / d }, Felt { a: x.a, b: r })
+    }
     let q = felt(0)
     let rem = felt(0)
     let limbs = [x.d, x.c, x.b, x.a]

@@ -26,7 +26,7 @@ priv struct Host {
     sender: Felt, chain: Felt, signature: Signature, hash: Felt, class_hash: Felt
     nonce: u64 = 0, fees: u64 = 0
     steps: u64 = 0, calls: u64 = 0, syscalls: u64 = 0, draws: u64 = 0
-    ec: u64 = 0, hashes: u64 = 0, permutations: u64 = 0
+    ranges: u64 = 0, ec: u64 = 0, hashes: u64 = 0, permutations: u64 = 0
     roots: Vec<Root>
     root_hits: u64 = 0
     seed: [u64; 4] = [0; 4]
@@ -154,6 +154,7 @@ priv fn finish_call(vm: Machine, f: Frame, mut h: Host) -> Returned fails { Faul
         for w in vm.extra[i].cells {
             if empty(w) { fail .Builtin }
         }
+        if width == 1 { h.ranges += size }
         if width == 7 { h.ec += size / width }
         if width == 3 { h.hashes += size / width }
         if width == 6 { h.permutations += size / width }
@@ -196,13 +197,13 @@ priv fn hint_op(mut vm: Machine, mut f: Frame, mut h: Host, kind: u64, a: [Expr]
         },
         6 => {
             // Per-block OS seed, unique draw index across calls and rollbacks.
-            let (x, y) = random_ec_point(h.seed, h.draws)?
+            let (x, y) = random_ec_point_with(vm.roots, h.seed, h.draws)?
             h.draws += 1
             assign(mut vm, a[0], x)?
             assign(mut vm, a[1], y)?
         },
         7 => {
-            let x = hint_root(mut h, number(vm, a[0])?)
+            let x = hint_root(mut h, vm.roots, number(vm, a[0])?)
             assign(mut vm, a[1], x)?
         },
         8 => {

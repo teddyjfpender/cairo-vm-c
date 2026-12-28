@@ -37,6 +37,7 @@ pub struct Machine {
     priv extra: Vec<Segment>
     priv active: u64 = 0
     priv table: PedersenTable
+    priv roots: RootTable
     priv cache: BuiltinCache
 }
 
@@ -48,7 +49,7 @@ pub fn Machine.new(move code: Vec<Felt>, capacity: u64, regs: Regs) -> Machine f
     }
     let plans = prepare(code)
     let cells = Vec.with_capacity<Felt>(capacity)
-    Machine { code, cells, capacity, regs, plans, rows: [], row_limit: 0, extra: [], table: PedersenTable { points: [] }, cache: block_cache(false) }
+    Machine { code, cells, capacity, regs, plans, rows: [], row_limit: 0, extra: [], table: PedersenTable { points: [] }, cache: block_cache(false), roots: empty_roots() }
 }
 
 // Keep the immutable image, decode plans and stack allocation. Shortening

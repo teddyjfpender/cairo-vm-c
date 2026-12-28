@@ -64,6 +64,7 @@ priv fn signed_cli(args: [str]) needs { std.sys.Random, std.sys.Fs, std.sys.Stdi
     classes.push(load_contract(mut reader)?)
     classes.push(load_contract(mut reader)?)
     classes[1].vm.table = PedersenTable.new()
+    if fast { classes[0].vm.roots = root_table() }
     let t = read_inputs(mut reader, classes[1].vm.table)?
     if args[0] == "signed-check" { admission_checks(mut classes, t, fast)? }
     let txs = if args.len() == 5 {
@@ -94,7 +95,7 @@ priv fn signed_cli(args: [str]) needs { std.sys.Random, std.sys.Fs, std.sys.Stdi
                 }
                 else {
                     if expected.view_of() != recorded.view_of() { fail .Assertion }
-                    std.sys.Stdio.write_out("{\"round\":$i,\"ns\":$ns,\"steps\":${h.steps},\"calls\":${h.calls},\"syscalls\":${h.syscalls},\"ec_op\":${h.ec},\"pedersen\":${h.hashes},\"poseidon\":${h.permutations},\"pedersen_hits\":${classes[1].vm.cache.hits},\"root_hits\":${h.root_hits}}\n")?
+                    std.sys.Stdio.write_out("{\"round\":$i,\"ns\":$ns,\"steps\":${h.steps},\"calls\":${h.calls},\"syscalls\":${h.syscalls},\"range_check\":${h.ranges},\"ec_op\":${h.ec},\"pedersen\":${h.hashes},\"poseidon\":${h.permutations},\"pedersen_hits\":${classes[1].vm.cache.hits},\"root_hits\":${h.root_hits}}\n")?
                 }
             },
         }

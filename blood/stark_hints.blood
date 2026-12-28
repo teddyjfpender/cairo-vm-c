@@ -96,6 +96,10 @@ priv fn draw_x(input: [u8]) -> Felt {
 // as four little-endian limbs and a zero-based point index. Fixed seeds
 // are for reproducible offline fixtures only.
 priv fn random_ec_point(seed: [u64; 4], index: u64) -> (Felt, Felt) fails { Fault } {
+    random_ec_point_with(empty_roots(), seed, index)?
+}
+
+priv fn random_ec_point_with(table: RootTable, seed: [u64; 4], index: u64) -> (Felt, Felt) fails { Fault } {
     if (seed[0] | seed[1] | seed[2] | seed[3]) == 0 { fail .Hint }
     let input: [u8; 128] = [0; 128]
     let pos = draw_word(mut input, 0, seed[0], seed[1])
@@ -105,7 +109,7 @@ priv fn random_ec_point(seed: [u64; 4], index: u64) -> (Felt, Felt) fails { Faul
     loop {
         let end = draw_word(mut input, pos, attempt, 0)
         let x = draw_x(input[..end])
-        if stark_sqrt(stark_rhs(x)) is .Some(y) { return (x, y) }
+        if stark_sqrt_with(table, stark_rhs(x)) is .Some(y) { return (x, y) }
         if attempt == std.u64.MAX { fail .Hint }
         attempt += 1
     }

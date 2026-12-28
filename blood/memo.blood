@@ -37,7 +37,7 @@ priv fn hash_pair(mut cache: BuiltinCache, table: PedersenTable, x: Felt, y: Fel
 // Repeated public keys often use the same deterministic field root.
 priv struct Root { x: Felt, y: Felt }
 
-priv fn hint_root(mut h: Host, x: Felt) -> Felt {
+priv fn hint_root(mut h: Host, table: RootTable, x: Felt) -> Felt {
     if !h.fast { return field_sqrt(x) }
     for root in h.roots {
         if eqf(root.x, x) {
@@ -45,7 +45,7 @@ priv fn hint_root(mut h: Host, x: Felt) -> Felt {
             return root.y
         }
     }
-    let y = field_sqrt(x)
+    let y = field_sqrt_with(table, x)
     if h.roots.len() == 16 { h.roots.clear() }
     h.roots.push(Root { x, y })
     y
