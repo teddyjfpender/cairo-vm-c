@@ -2,6 +2,7 @@
  * execution, receipt, read and transition checks. No pointer serialization. */
 #define _POSIX_C_SOURCE 200809L
 #include "snapshot.h"
+#include "index.h"
 #include "access.h"
 #include <curl/curl.h>
 #include <errno.h>
@@ -15,6 +16,9 @@
 
 static const char usage[] =
     "usage: snos-prepare HEIGHT 0xBLOCK_HASH BATCH.json|mainnet PARENT.ndjson SHA256 [WORKERS] [--witness|--plan]\n"
+    "       snos-prepare HEIGHT 0xBLOCK_HASH BATCH.json PARENT.ndjson SHA256 [WORKERS] --make-index\n"
+    "       snos-prepare --indexed INDEX HEIGHT 0xBLOCK_HASH BATCH.json|mainnet PARENT.ndjson INDEX_SHA256 [WORKERS] [--witness|--plan]\n"
+    "       --make-index writes binary index on stdout, --indexed pins the index instead of the full parent\n"
     "       snos-prepare --stream HEIGHT COUNT PARENT.ndjson SHA256 [WORKERS] [--witness|--plan]\n"
     "       stream COUNT lines of 0xBLOCK_HASH, a space, and a single-line RPC batch on stdin\n"
     "       verify a nonempty SN_MAIN 0.14.4 block using a pinned chained parent snapshot\n"
@@ -80,6 +84,19 @@ static int load(const char *path, size_t max, char **bytes, size_t *size) {
         }
     }
     return !close(fd) && ok;
+}
+
+static int read_at(void *ctx, size_t offset, unsigned char *dst, size_t length) {
+    int fd = *(int *)ctx;
+    while (length) {
+        ssize_t n = pread(fd,dst,length,(off_t)offset);
+        if (n < 0 && errno == EINTR) continue;
+        if (n <= 0) return 0;
+        offset += (size_t)n;
+        dst += n;
+        length -= (size_t)n;
+    }
+    return 1;
 }
 
 static void word(Felt f) {
@@ -237,27 +254,37 @@ static const char *record(char *row, unsigned h, Felt *hash, SnosInput *input) {
 }
 
 static void timing(const SnosReport *r, size_t bytes, double start, double cpu, double batch,
-                   double read, double opened, double prepared) {
+                   double read, double opened, double prepared, size_t index_size, SnosIndexStats stats) {
     double end = ms(CLOCK_MONOTONIC);
     fprintf(stderr,"{\"batch_ms\":%.3f,\"parent_read_ms\":%.3f,\"open_ms\":%.3f,"
             "\"prepare_ms\":%.3f,\"emit_ms\":%.3f,\"elapsed_ms\":%.3f,\"cpu_ms\":%.3f,"
-            "\"parent_bytes\":%zu,\"decode_bytes\":%zu,\"capture_bytes\":%zu,\"peak_kib\":%ld}\n",
+            "\"parent_bytes\":%zu,\"decode_bytes\":%zu,\"capture_bytes\":%zu,\"peak_kib\":%ld,"
+            "\"index_bytes\":%zu,\"range_reads\":%zu,\"indexed_classes\":%zu,\"indexed_accounts\":%zu}\n",
             batch-start,read-batch,opened-read,prepared-opened,end-prepared,end-start,
-            ms(CLOCK_PROCESS_CPUTIME_ID)-cpu,bytes,r->decoded_bytes,r->capture_bytes,peak_kib());
+            ms(CLOCK_PROCESS_CPUTIME_ID)-cpu,bytes,r->decoded_bytes,r->capture_bytes,peak_kib(),
+            index_size,stats.records,stats.classes,stats.accounts);
 }
 
 int main(int argc, char **argv) {
     if (argc == 2 && !strcmp(argv[1],"--help")) { fputs(usage,stdout); return 0; }
+    const char *index_path = NULL;
+    if (argc >= 3 && !strcmp(argv[1],"--indexed")) {
+        index_path = argv[2];
+        argc -= 2;
+        argv += 2;
+    }
+    int build = argc > 1 && !strcmp(argv[argc-1],"--make-index");
     int details = argc > 1 && !strcmp(argv[argc-1],"--witness");
     int plan = argc > 1 && !strcmp(argv[argc-1],"--plan");
-    argc -= details || plan;
+    argc -= details || plan || build;
     unsigned workers = argc == 7 ? bounded(argv[6],6) : 1;
     int stream = argc >= 2 && !strcmp(argv[1],"--stream");
     unsigned h = argc >= 3 ? bounded(argv[1+stream],UINT32_MAX-1) : 0;
     unsigned count = stream && argc >= 4 ? bounded(argv[3],UINT32_MAX-h) : 1;
     Felt hash;
     unsigned char digest[32];
-    if ((argc != 6 && argc != 7) || !workers || h < 10 || !count ||
+    if ((argc != 6 && argc != 7) || (index_path && (stream || build)) ||
+        (build && (stream || !strcmp(argv[3],"mainnet"))) || !workers || h < 10 || !count ||
         (!stream && !parse_hash(argv[2],&hash)) || !pin(argv[5],digest)) {
         fputs(usage,stderr);
         return 2;
@@ -268,7 +295,10 @@ int main(int argc, char **argv) {
     int network = !stream && !strcmp(argv[3],"mainnet");
     if (network && curl_global_init(CURL_GLOBAL_DEFAULT)) return 1;
     char *buf = NULL, *row = NULL;
-    size_t n = 0, line = 0;
+    size_t n = 0, line = 0, index_size = 0;
+    SnosIndexStats ranges = {0};
+    int parent_fd = -1;
+    unsigned char *created = NULL;
     SnosInput input = {0};
     CvmEngine *engine = NULL;
     SnosSnapshot *snapshot = NULL;
@@ -307,33 +337,60 @@ int main(int argc, char **argv) {
         }
         double batch = ms(CLOCK_MONOTONIC), read = batch, opened = batch;
         if (!i) {
-            why = "cannot read pinned parent";
-            if (!load(argv[4],1UL<<30,&buf,&n)) goto done;
+            if (index_path) {
+                why = "cannot read parent index";
+                if (!load(index_path,SNOS_INDEX_MAX,&buf,&index_size)) goto done;
+                why = "cannot open indexed parent";
+                parent_fd = open(argv[4],O_RDONLY|O_NONBLOCK|O_CLOEXEC);
+                struct stat st;
+                if (parent_fd < 0 || fstat(parent_fd,&st) || !S_ISREG(st.st_mode) ||
+                    st.st_size <= 0 || (uintmax_t)st.st_size > (1UL<<30)) goto done;
+            } else {
+                why = "cannot read pinned parent";
+                if (!load(argv[4],1UL<<30,&buf,&n)) goto done;
+            }
             read = ms(CLOCK_MONOTONIC);
             why = "engine initialization failed";
             if (cvm_engine_create(CVM_ABI_VERSION,CVM_ENGINE_TABLES,&engine)) goto done;
-            why = snos_snapshot_open(engine,&input,buf,n,digest,workers,&snapshot,&line);
-            if (why) goto done;
-            free(buf);
-            buf = NULL;
+            if (build) {
+                why = snos_index_build(engine,&input,buf,n,digest,workers,&created,&index_size,&line);
+                if (why) goto done;
+                if (fwrite(created,1,index_size,stdout) != index_size || fflush(stdout) || ferror(stdout))
+                    why = "cannot write index";
+                goto done;
+            }
+            if (!index_path) {
+                why = snos_snapshot_open(engine,&input,buf,n,digest,workers,&snapshot,&line);
+                if (why) goto done;
+                free(buf);
+                buf = NULL;
+                chain = snos_chain_new(snos_snapshot_registry(snapshot),&input);
+                if (!chain) { why = "cannot allocate chain"; goto done; }
+                snos_chain_set_witness(chain,1);
+            }
             opened = ms(CLOCK_MONOTONIC);
-            why = "cannot allocate chain session or workspace";
-            chain = snos_chain_new(snos_snapshot_registry(snapshot),&input);
+            why = "cannot allocate session or workspace";
             session = bf_session_create(engine);
             space.decode = malloc(space.decode_size);
             space.capture = malloc(space.capture_size);
-            if (!chain || !session || !space.decode || !space.capture) goto done;
-            snos_chain_set_witness(chain,1);
+            if (!session || !space.decode || !space.capture) goto done;
         }
-        why = snos_chain_stage(chain,&input,&space,session,workers,&report);
+        SnosPending single = {0};
+        if (index_path) {
+            single.input = input;
+            why = snos_index_prepare(engine,session,&input,&space,(unsigned char *)buf,index_size,
+                                     digest,read_at,&parent_fd,workers,&single.job,&report,&ranges);
+            n = ranges.bytes;
+        } else why = snos_chain_stage(chain,&input,&space,session,workers,&report);
         if (why) goto done;
         double prepared = ms(CLOCK_MONOTONIC);
-        if (!emit(snos_chain_pending(chain),details,plan)) why = "cannot write capture";
-        else if (snos_chain_commit(chain,&hash)) why = "cannot acknowledge prepared block";
+        if (!emit(index_path ? &single : snos_chain_pending(chain),details,plan))
+            why = "cannot write capture";
+        else if (chain && snos_chain_commit(chain,&hash)) why = "cannot acknowledge prepared block";
         if (why) goto done;
         recent[i%10] = hash;
         if (stats && !strcmp(stats,"1"))
-            timing(&report,i ? 0 : n,start,cpu,batch,read,opened,prepared);
+            timing(&report,i ? 0 : n,start,cpu,batch,read,opened,prepared,index_size,ranges);
         snos_input_close(&input);
     }
 done:
@@ -353,6 +410,8 @@ done:
     snos_input_close(&input);
     free(buf);
     free(row);
+    free(created);
+    if (parent_fd >= 0) close(parent_fd);
     if (network) curl_global_cleanup();
     return why != NULL;
 }

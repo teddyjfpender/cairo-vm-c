@@ -195,7 +195,7 @@ def check_witness(report, block, diff):
     require(sorted(writes) == sorted(journal), 'journal differs from pinned state update')
 
 
-def run(driver, binary, folder, work):
+def run(driver, binary, folder, work, index_test=None):
     rounds = int(os.getenv('SNOS_SNAPSHOT_ROUNDS', '1'))
     require(1 <= rounds <= 100, 'SNOS_SNAPSHOT_ROUNDS must be in [1, 100]')
     parent, batch = work / 'parent.ndjson', work / 'batch.json'
@@ -271,6 +271,51 @@ def run(driver, binary, folder, work):
                         'summary and witness results disagree')
             require(details == reference, 'full and reduced witnesses differ')
         variants.reverse()
+    # Independently authenticate the index at issuance. The original
+    # archive is unchanged. No precomputed access list is supplied.
+    index = work / 'parent.sni'
+    start = perf_counter_ns()
+    created = subprocess.run([binary, str(HEIGHT), pin, batch, parent, digest, '4', '--make-index'],
+                             capture_output=True)
+    require(created.returncode == 0 and created.stdout.startswith(b'SNOSIDX1') and
+            created.stdout[16:48] == bytes.fromhex(digest), 'index generation failed')
+    index.write_bytes(created.stdout)
+    key = sha256(created.stdout).hexdigest()
+    print(f'index_bytes={len(created.stdout)} index_build_ms={(perf_counter_ns()-start)/1e6:.3f}')
+    cmd = [binary, '--indexed', index, str(HEIGHT), pin, batch, parent, key, '4', '--witness']
+    for i in range(rounds):
+        start = perf_counter_ns()
+        result = subprocess.run(cmd, capture_output=True, env=dict(os.environ, SNOS_STATS='1'))
+        wall = (perf_counter_ns()-start)/1e6
+        require(result.returncode == 0 and json.loads(result.stdout) == reference,
+                'indexed and full witnesses differ')
+        stats = json.loads(result.stderr)
+        require(stats['index_bytes'] == len(created.stdout) and
+                0 < stats['parent_bytes'] < full_bytes and
+                0 < stats['indexed_classes'] < CLASSES and 0 < stats['indexed_accounts'] < ACCOUNTS,
+                'index did not select a subset')
+        print(f'snapshot=indexed trial={i} wall_ms={wall:.3f}',
+              *(f'{k}={float(stats[k])}' for k in
+                ('cpu_ms', 'parent_bytes', 'index_bytes', 'range_reads', 'indexed_classes',
+                 'indexed_accounts', 'peak_kib')), flush=True)
+    if index_test:
+        checked = subprocess.run([index_test, parent, index, batch, pin], capture_output=True)
+        require(checked.returncode == 0, 'indexed reader retry checks failed')
+        print(checked.stdout.decode().strip())
+    # An altered index must fail even if the archive is still genuine.
+    altered = bytearray(created.stdout)
+    altered[-1] ^= 1
+    index.write_bytes(altered)
+    bad = subprocess.run(cmd, capture_output=True)
+    require(bad.returncode == 1 and not bad.stdout and b'index digest' in bad.stderr,
+            'index pin was not checked')
+    # A re-pinned false compiled hash still cannot pass class membership.
+    altered = bytearray(created.stdout)
+    altered[48+36+99] ^= 1
+    index.write_bytes(altered)
+    bad = subprocess.run([*cmd[:7], sha256(altered).hexdigest(), *cmd[8:]], capture_output=True)
+    require(bad.returncode == 1 and not bad.stdout and b'class membership' in bad.stderr,
+            'invalid class hash was not rejected')
     prepare(1, expected=('1' if digest[0] == '0' else '0') + digest[1:],
             reject='incorrect snapshot digest was not rejected cleanly')
     prepare(1, block_hash=block['parent_hash'], reject='wrong block pin was not rejected cleanly')
@@ -292,12 +337,12 @@ def run(driver, binary, folder, work):
 
 
 if __name__ == '__main__':
-    if len(sys.argv) != 4:
+    if len(sys.argv) not in (4, 5):
         sys.exit('usage: test_snapshot.py TEST_MAINNET SNOS_PREPARE FIXTURES')
     os.umask(0o077)
     try:
         with TemporaryDirectory() as directory:
-            run(sys.argv[1], sys.argv[2], Path(sys.argv[3]), Path(directory))
+            run(sys.argv[1], sys.argv[2], Path(sys.argv[3]), Path(directory), *sys.argv[4:])
     except Failure as error:
         sys.exit(str(error))
     except Exception as error:

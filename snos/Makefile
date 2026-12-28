@@ -18,7 +18,7 @@ $(OUT)/snos-fetch: fresh.c fresh.h patricia.c patricia.h vm
 $(OUT)/snos-c: snos.c headers.c pack.c pack.h cell.h verify.h vm
 	$(CC) -pthread -std=c11 -Wall -Wextra -Werror $(CFLAGS) -I$(VM)/include $$(pkg-config --cflags $(PKGS)) $< headers.c pack.c $(VM)/build/libcvm.a $$(pkg-config --libs $(PKGS)) -o "$@"
 
-NATIVE := os dispatch pack casm load_class registry loader snapshot access fresh patricia host host_json empty block
+NATIVE := os dispatch pack casm load_class registry loader snapshot index access fresh patricia host host_json empty block
 OBJS := $(NATIVE:%=$(OUT)/%.o)
 $(OUT)/%.o: %.c $(wildcard *.h ../blockifier/*.h ../include/*.h) vm
 	$(CC) -pthread -std=c11 -Wall -Wextra -Werror $(CFLAGS) -I../include -I../blockifier -DSNOS_PATRICIA $$(pkg-config --cflags $(PKGS)) -c $< -o "$@"
@@ -98,9 +98,12 @@ check-stream: $(OUT)/test-mainnet $(OUT)/snos-prepare
 	@test -n "$(ORACLE)" || { echo 'Supply ORACLE=/path/to/tools/oracle/fixtures'; exit 2; }
 	python3 -B test_stream.py "$<" "$(OUT)/snos-prepare" "$(ORACLE)"
 
-check-snapshot: $(OUT)/test-mainnet $(OUT)/snos-prepare
+$(OUT)/test-index: test_index.c $(OUT)/libsnos.a decoder
+	$(CC) $(BF_FLAGS) $< "$(OUT)/libsnos.a" $(BF_LIBS) -lcurl -lisal -lminizip -o "$@"
+
+check-snapshot: $(OUT)/test-mainnet $(OUT)/snos-prepare $(OUT)/test-index
 	@test -n "$(ORACLE)" || { echo 'Supply ORACLE=/path/to/tools/oracle/fixtures'; exit 2; }
-	python3 -B test_snapshot.py "$<" "$(OUT)/snos-prepare" "$(ORACLE)"
+	python3 -B test_snapshot.py "$<" "$(OUT)/snos-prepare" "$(ORACLE)" "$(OUT)/test-index"
 smoke: native check-transport check-classes $(OUT)/test_patricia
 	$(CC) $(BF_FLAGS) test_block.c "$(OUT)/libsnos.a" $(BF_LIBS) -lcurl -lisal -lminizip -o "$(OUT)/test-block"
 	"$(OUT)/test-block"
@@ -130,7 +133,7 @@ SDK = $(OUT)/sdk
 .PHONY: sdk check-sdk
 sdk: native
 	mkdir -p "$(SDK)/include/snos" "$(SDK)/lib/pkgconfig" "$(SDK)/bin"
-	cp snos_sdk.h snos.h os.h dispatch.h casm.h load_class.h registry.h loader.h snapshot.h access.h fresh.h account.h empty.h host.h host_json.h patricia.h "$(SDK)/include/snos/"
+	cp snos_sdk.h snos.h os.h dispatch.h casm.h load_class.h registry.h loader.h snapshot.h index.h access.h fresh.h account.h empty.h host.h host_json.h patricia.h "$(SDK)/include/snos/"
 	cp $(BF)/build/cvm/include/cairo-vm-c/* "$(SDK)/include/snos/"
 	cp $(addprefix $(BF)/,parallel.h candidate.h blockifier.h tx.h fee.h bouncer.h state.h) "$(SDK)/include/snos/"
 	cp $(OUT)/libsnos.a $(BF)/build/libblockifier.a $(BF)/build/cvm/lib/libcvm.a "$(SDK)/lib/"
@@ -159,7 +162,8 @@ check-transport: vm
 	"$(OUT)/test-pack"
 
 .PHONY: check-classes check-mainnet check-mainnet-live check-window check-witness
-check-classes: native
+check-classes: native $(OUT)/test-index
+	"$(OUT)/test-index"
 	$(CC) $(BF_FLAGS) test_load_class.c "$(OUT)/libsnos.a" $(BF_LIBS) -o "$(OUT)/test-load-class"
 	"$(OUT)/test-load-class" ../examples/hello.casm.json ../examples/account.casm.json
 	$(CC) $(BF_FLAGS) test_loader.c "$(OUT)/libsnos.a" $(BF_LIBS) -lcurl -lisal -lminizip -o "$(OUT)/test-loader"
