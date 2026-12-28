@@ -1,6 +1,11 @@
 # Prepared class runs and native curve and hash kernels
 
-[Final results](dispatch.md) include the direct Perseverance comparison,
+The [integrated measurements](https://github.com/teddyjfpender/cairo-vm-c/tree/perf/compiled-runs-blockifier/bench/crypto/compiled-runs)
+cover the prepared-copy fix, batched Pedersen and the V3 hash scheduler.
+The [full receipt comparison](https://github.com/teddyjfpender/cairo-vm-c/blob/perf/compiled-runs-full-receipts/blockifier/oracle/full_receipts.md)
+separates native execution from retention and encoding.
+
+[Earlier dispatch results](dispatch.md) include the direct Perseverance comparison,
 two 100-block series and a connected 200-block replay. The measured VM
 passes all 52 local instruction budgets. Execution remains below the
 10× target. [Earlier measurements](round-two.md) preserve the intermediate
