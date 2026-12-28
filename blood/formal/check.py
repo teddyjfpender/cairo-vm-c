@@ -7,6 +7,7 @@ from pathlib import Path
 import shutil
 import subprocess
 
+import chain
 import fees
 import journal
 import metering
@@ -62,7 +63,7 @@ def main():
     parser.add_argument("--emit", type=Path, help="also write standalone SMT-LIB queries")
     args = parser.parse_args()
     count = 0
-    for suite in (fees, journal, transaction, metering):
+    for suite in (fees, journal, transaction, metering, chain):
         for name, declarations, cases in suite.proofs(HERE.parent):
             count += verify(name, declarations, cases, args.emit)
     print(f"{count} obligations discharged")

@@ -8,6 +8,7 @@ import tempfile
 import unittest
 
 from check import HERE, verify
+import chain
 import fees
 import journal
 import metering
@@ -69,6 +70,13 @@ class Controls(unittest.TestCase):
     def test_double_charge_on_repeated_write(self):
         self.mutation("settlement.blood", "if touched[w.index] { continue }", "",
                       journal, "review window_price storage walk")
+
+    def test_missing_previous_nonce_check(self):
+        self.mutation("chain.blood", "if nonces[j].value != tx.previous { fail .Transaction }", "",
+                      chain, "review nonce_index")
+
+    def test_cache_omits_second_input(self):
+        self.mutation("memo.blood", " && eqf(y, entry.y)", "", chain, "both operands.*got sat")
 
     def test_rejected_inconsistent_premises(self):
         with self.assertRaisesRegex(ValueError, "precondition.*got unsat"):

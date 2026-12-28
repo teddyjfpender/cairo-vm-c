@@ -31,6 +31,7 @@ source copies to exercise both counterexample detection and source checks.
 | [journal.py](journal.py) | Checks normalized bodies of the five storage primitives, the first-touch walk and alias assignment. Extracts table sizes and the limb comparisons in `eqf`. | Probe sequence, collision handling, undo induction, event truncation, net storage counts, alias freshness and reuse. |
 | [transaction.py](transaction.py) | Translates the account class predicates and tip threshold. Reads limits from `read_invocation`. Checks selected action sequences in the transaction drivers and exact bodies of numeric helpers. | Account compatibility with [constants.h](../../blockifier/constants.h), fee coverage, nonce progression, paid revert, value conservation, narrowing and gas budgets. |
 | [metering.py](metering.py) | Extracts syscall cost coefficients and checks selected gas forwarding and grouped execution actions. | Nine syscall charges against the C schedule, forwarded gas conservation and step limits. |
+| [chain.py](chain.py) | Checks the chain driver and frame swap actions. Translates the direct cache hit predicate. | Nonce isolation, height and delayed-key bounds, nested frame ownership and cache collision handling. |
 
 ## Reading the results
 
@@ -86,6 +87,16 @@ both the model and the source whenever the control flow changes.
   faulted window. Grouped stepping assumes a successful group consumes
   between one and the offered number of instructions. Returned gas must be
   no greater than the amount forwarded.
+* **Continuous chain.** The nonce table starts with unique addresses.
+  The model composes one successful transaction at a time with the
+  settlement contract. Header hashes and initial openings are trusted
+  inputs here. The delayed-key check covers height arithmetic only.
+  Nested frames assume serial, properly nested calls, exclusive ownership
+  of swapped vectors and a successful return. Each deeper swap preserves
+  earlier saved frames. The cache allows arbitrary bucket collisions and
+  assumes one valid entry per occupied bucket, exact prior results and
+  deterministic hashing. It checks reuse independently of the hash
+  algorithm.
 
 The trusted base includes the Python translations, the correspondence
 between the hand-written models and Blood, Z3, the compiler and runtime, and
