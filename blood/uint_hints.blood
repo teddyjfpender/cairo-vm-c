@@ -79,3 +79,32 @@ priv fn uint256_divmod(x: Felt, y: Felt) -> (Felt, Felt) fails { Fault } {
     }
     (Felt { a: q[0], b: q[1], c: q[2], d: q[3] }, rem)
 }
+
+// Read the integer two bits at a time. If a prefix is q^2+r, the next
+// remainder is 4r+digit, minus 4q+1 when the next root bit is set.
+priv fn integer_sqrt(x: Felt) -> (Felt, Felt) {
+    let q = felt(0)
+    let r = felt(0)
+    let limbs = [x.a, x.b, x.c, x.d]
+    let pairs = (stark_bits(x) + 1) / 2
+    for i in 0..pairs {
+        let j = pairs - i - 1
+        let bits = (limbs[j >> 5] >> (2 * (j & 31))) & 3
+        r = Felt { a: (r.a << 2) | bits, b: (r.b << 2) | (r.a >> 62), c: (r.c << 2) | (r.b >> 62) }
+        let trial = Felt { a: (q.a << 2) | 1, b: (q.b << 2) | (q.a >> 62), c: q.b >> 62 }
+        q = Felt { a: q.a << 1, b: (q.b << 1) | (q.a >> 63) }
+        if !less_word(r, trial) {
+            r = subf(r, trial)
+            q.a |= 1
+        }
+    }
+    (q, r)
+}
+
+// Cairo orders all relocatables before integers, then compares segment
+// and offset lexicographically within the relocatable class.
+priv fn le_address(x: Felt, y: Felt) -> bool {
+    if is_ptr(x) != is_ptr(y) { return is_ptr(x) }
+    if is_ptr(x) { return x.a < y.a || (x.a == y.a && x.b <= y.b) }
+    !less_word(y, x)
+}

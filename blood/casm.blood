@@ -46,7 +46,10 @@ priv fn load_image(mut r: Reader, legacy: bool) -> Contract fails { Fault } {
         code.push(felt(0x208b7fff7fff7ffe))
         code.push(felt(0)) // Bound to the entry's price segment at call time.
     }
-    let vm = Machine.new(move code, 65536, start(0, 0))?
+    // Keep a small per-class stack. Vec grows on demand up to the execution
+    // limit, so a registry of many large classes pays only for live calls.
+    let vm = Machine.new(move code, 512, start(0, 0))?
+    vm.capacity = 1048576
     let count = reader_size(mut r, 100000)?
     let hints = Vec.with_capacity<Hint>(count)
     let first = Vec.filled<u64>(vm.code.len(), count)
@@ -54,11 +57,13 @@ priv fn load_image(mut r: Reader, legacy: bool) -> Contract fails { Fault } {
     for i in 0..count {
         let pc = reader_size(mut r, n - 1)?
         if i != 0 && hints[i - 1].pc > pc { fail .Instruction }
-        let kind = reader_size(mut r, if legacy { 9 } else { 10 })?
+        let kind = reader_size(mut r, if legacy { 9 } else { 29 })?
         let arity: u64 = if legacy {
             match kind { 0 | 9 => 0, 4 => 3, 5 | 6 => 2, _ => 1 }
         } else { match kind {
-            0 | 5 => 1, 1 | 2 => 3, 3 => 5, 4 | 9 => 4, 10 => 8, _ => 2,
+            0 | 5 | 16 | 21 | 22 | 23 | 24 | 25 | 27 | 28 => 1,
+            1 | 2 | 15 | 26 => 3, 3 | 20 => 5, 4 | 9 | 29 => 4,
+            10 => 8, 11 => 12, 13 => 7, 14 => 10, _ => 2,
         } }
         if first[pc] == count { first[pc] = i }
         hints.push(Hint { pc, kind, at: args.len() })
@@ -81,7 +86,7 @@ priv fn load_image(mut r: Reader, legacy: bool) -> Contract fails { Fault } {
         let width = reader_size(mut r, 8)?
         let kinds: u64 = 0
         for i in 0..width {
-            let b = reader_size(mut r, 6)?
+            let b = reader_size(mut r, 10)?
             if b == 0 || b == 5 { fail .Builtin }
             kinds |= b << (i * 8)
         }

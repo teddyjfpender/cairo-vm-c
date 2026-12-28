@@ -6,6 +6,7 @@ priv struct MainnetTx {
     height: u64, timestamp: u64, sequencer: Felt
     prices: [u64; 3], limits: [u64; 3], caps: [u64; 3], tip: u64
     account: Felt, nonce: u64, signature: Signature, data: Vec<Felt>
+    signatures: Vec<Felt> = []
     previous: u64, slots: Vec<Slot>, history: Felt
 }
 
@@ -21,26 +22,35 @@ priv struct MainnetRun {
 }
 
 priv fn mainnet_tx(mut r: Reader) -> MainnetTx fails { Fault } {
+    read_invocation(mut r, false)?
+}
+
+priv fn read_invocation(mut r: Reader, dynamic: bool) -> MainnetTx fails { Fault } {
     let height = narrow(take_word(mut r)?)?
     let timestamp = narrow(take_word(mut r)?)?
     let sequencer = take_word(mut r)?
     let prices = [0u64; 3]
     let limits = [0u64; 3]
     let caps = [0u64; 3]
-    for i in 0u64..3 { prices[i] = reader_size(mut r, 0xffffffffffff)? }
+    for i in 0u64..3 { prices[i] = reader_size(mut r, 0x7fffffffffffffff)? }
     let account = take_word(mut r)?
     let nonce = narrow(take_word(mut r)?)?
-    let tip = reader_size(mut r, 0xffffffff)?
+    let tip = reader_size(mut r, 0x7fffffffffffffff)?
     for i in 0u64..3 {
         limits[i] = reader_size(mut r, 0xffffffff)?
-        caps[i] = reader_size(mut r, 0xffffffffffff)?
+        caps[i] = reader_size(mut r, 0x7fffffffffffffff)?
     }
-    let signature = read_sig(mut r)?
+    let signatures: Vec<Felt> = []
+    let signature = if dynamic {
+        let len = reader_size(mut r, 4096)?
+        for _ in 0..len { signatures.push(take_word(mut r)?) }
+        Signature { r: felt(0), s: felt(0) }
+    } else { read_sig(mut r)? }
     let n = reader_size(mut r, 4096)?
     let data = Vec.with_capacity<Felt>(n)
     for _ in 0..n { data.push(take_word(mut r)?) }
     let previous = narrow(take_word(mut r)?)?
-    let count = reader_size(mut r, 2048)?
+    let count = reader_size(mut r, 4096)?
     let slots = Vec.with_capacity<Slot>(count)
     for _ in 0..count {
         let contract = take_word(mut r)?
@@ -50,7 +60,7 @@ priv fn mainnet_tx(mut r: Reader) -> MainnetTx fails { Fault } {
     }
     let history = take_word(mut r)?
     MainnetTx { height, timestamp, sequencer, prices, limits, caps, tip, account, nonce,
-                signature, data, previous, slots, history }
+                signature, signatures, data, previous, slots, history }
 }
 
 priv fn mainnet_host(tx: MainnetTx, account_hash: Felt, target: Felt, token: Felt, fast: bool) -> MainnetRun fails { Fault } {

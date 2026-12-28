@@ -19,9 +19,35 @@ HINTS = {
     "WideMul128": ["lhs", "rhs", "low", "high"],
     "Uint256DivMod": ["dividend0", "dividend1", "divisor0", "divisor1",
                       "quotient0", "quotient1", "remainder0", "remainder1"],
+    "Uint512DivModByUint256": [
+        "dividend0", "dividend1", "dividend2", "dividend3", "divisor0", "divisor1",
+        "quotient0", "quotient1", "quotient2", "quotient3", "remainder0", "remainder1",
+    ],
+    "SquareRoot": ["value", "dst"],
+    "Uint256SquareRoot": ["value_low", "value_high", "sqrt0", "sqrt1",
+                          "remainder_low", "remainder_high", "sqrt_mul_2_minus_remainder_ge_u128"],
+    "U256InvModN": ["b0", "b1", "n0", "n1", "g0_or_no_inv", "g1_option",
+                    "s_or_r0", "s_or_r1", "t_or_k0", "t_or_k1"],
+    "TestLessThanOrEqualAddress": ["lhs", "rhs", "dst"],
+    "AllocFelt252Dict": ["segment_arena_ptr"],
+    "Felt252DictEntryInit": ["dict_ptr", "key"],
+    "Felt252DictEntryUpdate": ["dict_ptr", "value"],
+    "GetSegmentArenaIndex": ["dict_end_ptr", "dict_index"],
+    "InitSquashData": ["dict_accesses", "ptr_diff", "n_accesses", "big_keys", "first_key"],
+    "GetCurrentAccessIndex": ["range_check_ptr"],
+    "ShouldSkipSquashLoop": ["should_skip_loop"],
+    "GetCurrentAccessDelta": ["index_delta_minus1"],
+    "ShouldContinueSquashLoop": ["should_continue"],
+    "GetNextDictKey": ["next_key"],
+    "AssertLeFindSmallArcs": ["range_check_ptr", "a", "b"],
+    "AssertLeIsFirstArcExcluded": ["skip_exclude_a_flag"],
+    "AssertLeIsSecondArcExcluded": ["skip_exclude_b_minus_a"],
+    "EvalCircuit": ["n_add_mods", "add_mod_builtin", "n_mul_mods", "mul_mod_builtin"],
 }
+HINT_IDS = {k: i for i, k in enumerate(HINTS)}
 # Segment kind 5 is reserved for read-only arrays.
-BUILTINS = {"range_check": 1, "pedersen": 2, "poseidon": 3, "ec_op": 4, "bitwise": 6}
+BUILTINS = {"range_check": 1, "pedersen": 2, "poseidon": 3, "ec_op": 4, "bitwise": 6,
+            "segment_arena": 7, "range_check96": 8, "add_mod": 9, "mul_mod": 10}
 
 
 def ref(obj):
@@ -70,7 +96,7 @@ def class_words(cls):
             if set(args) != set(HINTS[kind]):
                 raise ValueError(hint)
             yield pc
-            yield list(HINTS).index(kind)
+            yield HINT_IDS[kind]
             for key in HINTS[kind]:
                 yield from operand(args[key])
     entries = cls["entry_points_by_type"]

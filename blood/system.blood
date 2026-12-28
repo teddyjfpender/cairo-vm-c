@@ -52,9 +52,9 @@ priv fn emit_event(vm: Machine, f: Frame, mut h: Host) fails { Fault } {
     let keys: Vec<Felt> = []
     let data: Vec<Felt> = []
     copy_span(vm, packet(vm, f, 2)?, packet(vm, f, 3)?, mut keys, 8)?
-    copy_span(vm, packet(vm, f, 4)?, packet(vm, f, 5)?, mut data, 16)?
+    copy_span(vm, packet(vm, f, 4)?, packet(vm, f, 5)?, mut data, 32)?
     let ev = Event { contract: f.call.contract, nk: keys.len(), nd: data.len(),
-                     keys: [felt(0); 8], data: [felt(0); 16] }
+                     keys: [felt(0); 8], data: [felt(0); 32] }
     for i in 0..keys.len() { ev.keys[i] = keys[i] }
     for i in 0..data.len() { ev.data[i] = data[i] }
     if h.events.len() >= 50000 { fail .Limit }

@@ -1,7 +1,6 @@
 namespace cairo
 
-// Limited offline Starknet 0.14.4 profile. Only the pinned two contracts
-// are installed. Reads search live keys only, independent of block length.
+// Reads search live keys only, independent of block length.
 priv struct Slot { contract: Felt, key: Felt, value: Felt }
 
 @derive(Copy)
@@ -11,7 +10,7 @@ priv struct Event {
     contract: Felt
     nk: u64, nd: u64
     keys: [Felt; 8]
-    data: [Felt; 16]
+    data: [Felt; 32]
 }
 
 @derive(Copy)
@@ -21,7 +20,7 @@ priv struct Mark { writes: u64, slots: u64, events: u64, nonce: u64, class_hash:
 
 priv struct Host {
     storage: Vec<Slot>
-    index: [u16; 4096] = [0; 4096]
+    index: [u16; 8192] = [0; 8192]
     writes: Vec<Change>
     events: Vec<Event>
     sender: Felt, chain: Felt, signature: Signature, hash: Felt, class_hash: Felt
@@ -62,14 +61,14 @@ priv fn restore(mut h: Host, m: Mark) {
     h.fees = m.fees
 }
 
-// At most 2,048 live slots in 4,096 buckets. The bucket number
+// At most 4,096 live slots in 8,192 buckets. The bucket number
 // is only a prediction. Check both full felts before accepting a hit.
 priv fn slot_bucket(h: Host, contract: Felt, key: Felt) -> u64 {
-    let j = (contract.a ^ key.a ^ key.b ^ key.c ^ key.d) & 4095
+    let j = (contract.a ^ key.a ^ key.b ^ key.c ^ key.d) & 8191
     while h.index[j] != 0 {
         let i = h.index[j].to_u64() - 1
         if eqf(h.storage[i].contract, contract) && eqf(h.storage[i].key, key) { break }
-        j = (j + 1) & 4095
+        j = (j + 1) & 8191
     }
     j
 }
@@ -86,7 +85,7 @@ priv fn set_slot(mut h: Host, contract: Felt, key: Felt, value: Felt) fails { Fa
         return
     }
     if iszero(value) { return }
-    if h.storage.len() >= 2048 { fail .Limit }
+    if h.storage.len() >= 4096 { fail .Limit }
     h.writes.push(Change { index: h.storage.len(), old: felt(0) })
     h.storage.push(Slot { contract, key, value })
     h.index[j] = h.storage.len().to_u16()
@@ -198,10 +197,11 @@ priv fn hint_op(mut vm: Machine, mut f: Frame, mut h: Host, kind: u64, a: [Expr]
             let id = segment(mut vm, 0)?
             assign(mut vm, a[0], ptr(id, 0))?
         },
-        1 | 2 => {
-            let x = number(vm, a[0])?
-            let y = number(vm, a[1])?
-            let yes = less_word(x, y) || (kind == 2 && eqf(x, y))
+        1 | 2 | 15 => {
+            let x = eval_expr(vm, a[0])?
+            let y = eval_expr(vm, a[1])?
+            if kind == 1 && (is_ptr(x) || is_ptr(y)) { fail .Hint }
+            let yes = if kind == 1 { less_word(x, y) } else { le_address(x, y) }
             assign(mut vm, a[2], felt(if yes { 1 } else { 0 }))?
         },
         3 | 4 => {
@@ -248,6 +248,19 @@ priv fn hint_op(mut vm: Machine, mut f: Frame, mut h: Host, kind: u64, a: [Expr]
             let (q, r) = uint256_divmod(x, y)?
             output_u256(mut vm, a[4], a[5], q)?
             output_u256(mut vm, a[6], a[7], r)?
+        },
+        11 | 14 => wide_hint(mut vm, kind, a)?,
+        12 => {
+            let (q, _) = integer_sqrt(number(vm, a[0])?)
+            assign(mut vm, a[1], q)?
+        },
+        13 => {
+            let (q, r) = integer_sqrt(hint_u256(vm, a[0], a[1])?)
+            assign(mut vm, a[2], felt(q.a))?
+            assign(mut vm, a[3], felt(q.b))?
+            output_u256(mut vm, a[4], a[5], r)?
+            let high = subf(addf(q, q), r).c
+            assign(mut vm, a[6], felt(if high != 0 { 1 } else { 0 }))?
         },
         _ => fail .Unsupported,
     }
