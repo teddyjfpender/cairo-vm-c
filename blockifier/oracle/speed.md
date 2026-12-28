@@ -2,9 +2,10 @@
 
 **Which code this is about.** The executor at `7b42d2b` on the VM at `5b2aa72`,
 both in the history of this repository. Later changes of the executor were
-measured in [the comparison of four builds](crossed.md). The code in this
-folder now has not been timed against Rust again: that is
-[issue 40](https://github.com/teddyjfpender/cairo-vm-c/issues/40).
+measured in [the comparison of four builds](crossed.md), and the code in this
+folder now in [the final pair](final-pair.md), on other machines. That report also found
+that the allocator settings used here make the public Rust Blockifier 1.4 to 1.7 times
+slower and leave C as it is. For Perseverance this has not been tested.
 The archive of blocks and Perseverance are not public, so the tables can be
 recomputed from the stored samples by anybody, but not measured again.
 

@@ -66,6 +66,8 @@ check: all $(TESTS)
 	$(PYTHON) oracle/test_acceptance.py
 	$(PYTHON) oracle/test_mixed.py
 	$(PYTHON) oracle/test_four.py
+	$(PYTHON) oracle/test_patricia.py
+	$(PYTHON) oracle/test_span.py
 	$(PYTHON) legacy/test_messages.py
 	$(PYTHON) poseidon_keys.py --check
 	@set -e; for t in $(TESTS); do echo "$$t"; ./$$t; done
@@ -79,6 +81,7 @@ results:
 	$(PYTHON) oracle/four.py $(SPEED)/crossed.json --crossed || test $$? = 1
 	$(PYTHON) oracle/four.py $(SPEED)/confirmation.json --final-only || test $$? = 1
 	$(PYTHON) oracle/four.py $(SPEED)/dispatch.json --final-only --trials 1 || test $$? = 1
+	$(PYTHON) oracle/final_pair.py $(SPEED)/final-pair.json
 # A separate Linux diagnostic. The ordinary binaries have no counters or
 # extra clock reads. The smoke test checks work and outputs, never time.
 PROFILE_WRAP = bf_cached_hash bf_invoke cvm_worker_call bf_session_run_capture \

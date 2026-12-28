@@ -264,15 +264,17 @@ The standalone binding and C executor have no such Rust dependency.
 | Charging | [Fee checks and gas estimates](fee.md), Sierra gas and CairoSteps counters, DA, reverted work and a Cairo fee transfer |
 | Capacity | [Eight admission dimensions, class hashing and migrations](bouncer.md) with standalone and marginal checks, and [a reference that counts every set again](test_admission.c) |
 | Real contracts | [Offline signed deployment and payments](signed/README.md), signature and nonce rejection, failed multicall rollback and an ERC20 view |
-| Comparisons | [Published Blockifier, in CI](oracle/README.md#the-published-crates), [Rust oracle](oracle/README.md), [full candidate comparison](oracle/full/README.md) and [measurements](oracle/speed.md) |
+| Comparisons | [Published Blockifier, in CI](oracle/README.md#the-published-crates), [Rust oracle](oracle/README.md), [full candidate comparison](oracle/full/README.md), [measurements](oracle/speed.md) and [the final pair](oracle/final-pair.md) |
 
-**Real blocks.** The replay needs an archive of blocks that is not in this repository, so CI does not run
-it. This is what was run by hand on 27 December 2026:
+**Real blocks.** CI does not replay them. [Two windows](oracle/window.md#windows-from-public-data) can be
+fetched from a public node and replayed by anybody; the other rows need an archive that is not public.
+This is what was run by hand on 27 and 28 December 2026:
 
 | Blocks | Executor and VM | Equal to the chain |
 | --- | --- | --- |
 | 0–99, Cairo 0, 1,588 transactions | this folder on VM `5b2aa72` | Receipts, calls, messages, state changes, all state roots and block hashes |
 | 20,061,000–20,061,099, 374 transactions, 1 and 4 workers | this folder on VM `5b2aa72` | Receipts with the texts of 95 reverts, state changes, commitments and block hashes. The state roots were taken from the archive, not computed |
+| 20,061,000–20,061,199 (624 transactions) and 20,209,221–20,209,320 (300), 1 and 4 workers | [the final pair](oracle/final-pair.md): this folder on the VM at `fbaf824` and `c9d07a8` | Receipts with the texts of 139 reverts, state changes, commitments, block hashes and all state roots, computed; also against the public Rust Blockifier |
 | [0–145](legacy/README.md#mainnet-continuation-through-block-145) and [20,061,000–20,061,199](oracle/window.md#one-parent-for-200-blocks) | an earlier revision, `7b42d2b`, on VM `5b2aa72` | The same, with all state roots, also against the Rust executors |
 
 Nothing between these two ranges was replayed, so no real block of the many protocol versions between them.
