@@ -83,6 +83,8 @@ jobs:
           ref: a0edecd5d56af894b039350716bdc2fb9f5996e2
           path: .stwo
           persist-credentials: false
+      - name: Supply the pinned toolchain manifest at the path read by setup-zig
+        run: ln -s .stwo/toolchain.json "$GITHUB_WORKSPACE/toolchain.json"
       - uses: ./.stwo/.github/actions/setup-zig
         with:
           version: 0.15.2
