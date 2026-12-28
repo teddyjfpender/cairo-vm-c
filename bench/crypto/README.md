@@ -1,7 +1,10 @@
 # Stark curve and hash experiments
 
-**[Round three against main](round3/README.md)** has the current results,
-limitations and reproduction commands. [Round two](round2/README.md)
+**[Prepared runs and server crypto](compiled-runs/README.md)** compares
+this branch with VM #36 on a pinned Blockifier host. It includes a public
+Rust comparison, remaining performance gaps and reproduction commands.
+
+[Round three against main](round3/README.md) contains the preceding results. [Round two](round2/README.md)
 used the earlier host branch. The rest of this page records the first
 round at [3083bae](https://github.com/teddyjfpender/cairo-vm-c/commit/3083bae9604820985fba8875b3506196662e803e).
 Run its commands from that checkout.
