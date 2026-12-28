@@ -265,7 +265,9 @@ static CvmError check(const Cvm *v, CvmAddr a, const CvmValue *x, Segment **fres
 CVM_COLD
 int cvm_room(const Cvm *v)
 {
-    return v->grow && v->grow(v->grow_context,*v->full);
+    if (!v->grow || !v->grow(v->grow_context,*v->full)) return 0;
+    *v->full = CVM_FULL_NOTHING;        /* a later CVM_LIMIT must not name this one */
+    return 1;
 }
 
 CvmError cvm_check(const Cvm *v, CvmAddr a, const CvmValue *x)
