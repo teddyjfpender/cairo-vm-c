@@ -18,7 +18,7 @@ $(OUT)/snos-fetch: fresh.c fresh.h patricia.c patricia.h vm
 $(OUT)/snos-c: snos.c headers.c pack.c pack.h cell.h verify.h vm
 	$(CC) -pthread -std=c11 -Wall -Wextra -Werror $(CFLAGS) -I$(VM)/include $$(pkg-config --cflags $(PKGS)) $< headers.c pack.c $(VM)/build/libcvm.a $$(pkg-config --libs $(PKGS)) -o "$@"
 
-NATIVE := os dispatch pack casm load_class registry loader snapshot index bundle access fresh patricia host host_json empty block
+NATIVE := os dispatch pack casm load_class registry loader snapshot index bundle output access fresh patricia host host_json empty block
 OBJS := $(NATIVE:%=$(OUT)/%.o)
 $(OUT)/%.o: %.c $(wildcard *.h ../blockifier/*.h ../include/*.h) vm
 	$(CC) -pthread -std=c11 -Wall -Wextra -Werror $(CFLAGS) -I../include -I../blockifier -DSNOS_PATRICIA $$(pkg-config --cflags $(PKGS)) -c $< -o "$@"
@@ -134,7 +134,7 @@ check-account-live: vm
 # absolute path so a system-wide VM cannot silently replace this build.
 SDK = $(OUT)/sdk
 SNOS_HEADERS := snos_sdk.h snos.h os.h dispatch.h casm.h load_class.h registry.h loader.h \
-                snapshot.h index.h bundle.h access.h fresh.h account.h empty.h host.h host_json.h patricia.h
+                snapshot.h index.h bundle.h output.h access.h fresh.h account.h empty.h host.h host_json.h patricia.h
 VM_HEADERS := builtin.h curve.h cvm.h decode.h engine.h felt.h hint.def hints.h starknet_0_14_4.h
 BF_HEADERS := parallel.h candidate.h blockifier.h tx.h fee.h bouncer.h state.h
 SDK_TOOLS := snos-fetch snos-c snos-execute snos-decode snos-prepare
@@ -171,6 +171,8 @@ check-transport: vm
 
 .PHONY: check-classes check-mainnet check-mainnet-live check-window check-witness
 check-classes: native $(OUT)/test-index
+	$(CC) $(BF_FLAGS) test_output.c "$(OUT)/libsnos.a" $(BF_LIBS) -lzstd -o "$(OUT)/test-output"
+	"$(OUT)/test-output"
 	"$(OUT)/test-index"
 	$(CC) $(BF_FLAGS) test_load_class.c "$(OUT)/libsnos.a" $(BF_LIBS) -o "$(OUT)/test-load-class"
 	"$(OUT)/test-load-class" ../examples/hello.casm.json ../examples/account.casm.json

@@ -81,23 +81,32 @@ def measure(cmd, stream, parent_bytes, trial, workers):
     wall = (perf_counter_ns() - start) / 1e6
     after = getrusage(RUSAGE_CHILDREN)
     cpu = 1e3 * (after.ru_utime + after.ru_stime - before.ru_utime - before.ru_stime)
-    require(result.returncode == 0 and result.stdout.endswith(b'\n'), 'stream failed')
+    require(result.returncode == 0, 'stream failed')
+    compressed = '--witness-zstd' in cmd
+    data = result.stdout
+    if compressed:
+        decoded = subprocess.run(['zstd', '-dc'], input=data, capture_output=True)
+        require(decoded.returncode == 0, 'compressed capture is invalid')
+        data = decoded.stdout
+    require(data.endswith(b'\n'), 'incomplete stream')
     stats = [json.loads(line) for line in result.stderr.splitlines()]
     require([s['parent_bytes'] for s in stats] == [parent_bytes] + [0]*99,
             'expected one snapshot import')
+    require(sum(s['json_bytes'] for s in stats) == len(data) and
+            sum(s['written_bytes'] for s in stats) == len(result.stdout), 'wrong byte counts')
     warm = [s['elapsed_ms'] for s in stats[1:]]
     mode = 'packed' if '--packed' in cmd else 'index' if '--indexed' in cmd else 'full'
     expected = {'packed': 378, 'index': 376, 'full': 0}[mode]
     require(stats[0]['range_reads'] == expected and all(
             not s['range_reads'] and not s['index_bytes'] for s in stats[1:]), 'range reuse failed')
-    print(f'trial={trial} mode={mode} workers={workers} wall_ms={wall:.3f} cpu_ms={cpu:.3f}',
+    print(f'trial={trial} mode={mode} compressed={int(compressed)} workers={workers} wall_ms={wall:.3f} cpu_ms={cpu:.3f}',
           f'input_bytes={len(stream)} output_bytes={len(result.stdout)}',
           f"parent_bytes={parent_bytes} peak_kib={max(s['peak_kib'] for s in stats)}",
           f"first_ms={stats[0]['elapsed_ms']:.3f} warm_median_ms={median(warm):.3f}",
           f'warm_p95_ms={sorted(warm)[94]:.3f}',
           *(f'{k}={sum(s[k] for s in stats):.3f}' for k in
             ('batch_ms', 'parent_read_ms', 'open_ms', 'prepare_ms', 'emit_ms')), flush=True)
-    return result.stdout
+    return data
 
 
 def run(driver, binary, folder, work):
@@ -128,11 +137,13 @@ def run(driver, binary, folder, work):
     indexed.write_bytes(sidecar.stdout)
     ranges = [binary, '--indexed', indexed, '--stream', str(HEIGHT), '100',
               parent, sha256(sidecar.stdout).hexdigest()]
-    variants = [(cmd, 1, parent), (cmd, 4, parent), (bundle, 4, packed), (ranges, 4, parent)]
+    variants = [(cmd, 1, parent, '--witness'), (cmd, 4, parent, '--witness'),
+                (bundle, 4, packed, '--witness'), (ranges, 4, parent, '--witness'),
+                (bundle, 4, packed, '--witness-zstd')]
     expected = None
     for trial in range(rounds):
-        for command, workers, source in variants:
-            data = measure(command + [str(workers), '--witness'], stream, source.stat().st_size,
+        for command, workers, source, output in variants:
+            data = measure(command + [str(workers), output], stream, source.stat().st_size,
                            trial, workers)
             if expected is None:
                 validate(modern, data)

@@ -22,5 +22,8 @@ int main() {
     snos_snapshot_free(nullptr);
     snos_chain_free(nullptr);
     snos_access_free(nullptr);
+    snos_output_free(nullptr);
+    snos_index_free(nullptr);
+    snos_bundle_free(nullptr);
     return 0;
 }

@@ -4,7 +4,7 @@
 #include "snapshot.h"
 #include "index.h"
 #include "bundle.h"
-#include "access.h"
+#include "output.h"
 #include <curl/curl.h>
 #include <errno.h>
 #include <fcntl.h>
@@ -16,17 +16,18 @@
 #include <time.h>
 
 static const char usage[] =
-    "usage: snos-prepare HEIGHT 0xBLOCK_HASH BATCH.json|mainnet PARENT.ndjson SHA256 [WORKERS] [--witness|--plan]\n"
+    "usage: snos-prepare HEIGHT 0xBLOCK_HASH BATCH.json|mainnet PARENT.ndjson SHA256 [WORKERS] [--witness|--witness-zstd|--plan]\n"
     "       snos-prepare HEIGHT 0xBLOCK_HASH BATCH.json PARENT.ndjson SHA256 [WORKERS] --make-index\n"
     "       snos-prepare --bundle DEST HEIGHT 0xBLOCK_HASH BATCH.json PARENT.ndjson SHA256 [WORKERS]\n"
-    "       snos-prepare --packed HEIGHT 0xBLOCK_HASH BATCH.json|mainnet BUNDLE DIRECTORY_SHA256 [WORKERS] [--witness|--plan]\n"
+    "       snos-prepare --packed HEIGHT 0xBLOCK_HASH BATCH.json|mainnet BUNDLE DIRECTORY_SHA256 [WORKERS] [--witness|--witness-zstd|--plan]\n"
     "       --bundle creates a compressed file and prints its directory pin, --packed verifies fetched ranges\n"
-    "       snos-prepare --indexed INDEX HEIGHT 0xBLOCK_HASH BATCH.json|mainnet PARENT.ndjson INDEX_SHA256 [WORKERS] [--witness|--plan]\n"
+    "       snos-prepare --indexed INDEX HEIGHT 0xBLOCK_HASH BATCH.json|mainnet PARENT.ndjson INDEX_SHA256 [WORKERS] [--witness|--witness-zstd|--plan]\n"
     "       --make-index writes binary index on stdout, --indexed pins the index instead of the full parent\n"
-    "       snos-prepare [--packed|--indexed INDEX] --stream HEIGHT COUNT PARENT SHA256 [WORKERS] [--witness|--plan]\n"
+    "       snos-prepare [--packed|--indexed INDEX] --stream HEIGHT COUNT PARENT SHA256 [WORKERS] [--witness|--witness-zstd|--plan]\n"
     "       stream COUNT lines of 0xBLOCK_HASH, a space, and a single-line RPC batch on stdin\n"
     "       verify a nonempty SN_MAIN 0.14.4 block using a pinned chained parent snapshot\n"
     "       WORKERS defaults to 1 (max 6), --witness includes ordered calls, accesses and effects\n"
+    "       --witness-zstd emits one checksummed Zstandard frame per witness line\n"
     "       --plan emits prefetch keys and deletion candidates for this block\n"
     "       SNOS_STATS=1 writes stage timings and peak resident KiB to stderr\n"
     "       emits checked JSON, not an OS PIE. Trust the RPC headers and pin class artifacts independently.\n";
@@ -103,139 +104,8 @@ static int read_at(void *ctx, size_t offset, unsigned char *dst, size_t length) 
     return 1;
 }
 
-static void word(Felt f) {
-    char s[FELT_HEX_SIZE];
-    felt_hex(s,&f);
-    printf("\"%s\"",s);
-}
-
-static void words(const Felt *a, size_t n) {
-    putchar('[');
-    for (size_t i = 0; i < n; ++i) {
-        if (i) putchar(',');
-        word(a[i]);
-    }
-    putchar(']');
-}
-
-static void transaction(const BfReceipt *r, const BfWitness *w) {
-    printf("{\"hash\":"); word(r->hash);
-    printf(",\"fee\":"); word(r->bill.fee);
-    printf(",\"reverted\":%s,\"steps\":%zu,\"syscalls\":%zu,\"calls\":[",
-           r->status == BF_REVERTED ? "true" : "false",r->steps,r->syscalls);
-    for (size_t i = 0; i < r->ncalls; ++i) {
-        const BfCall *v = r->calls+i;
-        printf("%s{\"parent\":",i ? "," : "");
-        if (v->parent == BF_ROOT) printf("null"); else printf("%zu",v->parent);
-        printf(",\"phase\":%d,\"kind\":%lu,\"gas\":\"%lu\",\"gas_left\":\"%lu\","
-               "\"failed\":%d,\"delegate\":%d,\"sierra\":%d,\"steps\":%zu,\"caller\":",
-               v->phase,v->kind,v->gas,v->gas_left,v->failed,v->delegate,v->sierra,v->steps);
-        word(v->caller);
-        printf(",\"contract\":"); word(v->contract);
-        printf(",\"selector\":"); word(v->selector);
-        printf(",\"class_hash\":"); word(v->class_hash);
-        printf(",\"calldata\":"); words(w->calldata[i].args,w->calldata[i].count);
-        printf(",\"result\":"); words(v->result,v->count);
-        putchar('}');
-    }
-    printf("],\"accesses\":[");
-    for (size_t i = 0; i < w->naccesses; ++i) {
-        const CvmAccess *v = w->accesses+i;
-        printf("%s{\"call\":%zu,\"kind\":%lu,\"undone\":%d,\"apply\":%d,\"contract\":",
-               i ? "," : "",v->call,v->kind,v->undone,v->apply);
-        word(v->contract);
-        printf(",\"key\":"); word(v->key);
-        printf(",\"value\":"); word(v->value);
-        putchar('}');
-    }
-    printf("],\"events\":[");
-    for (size_t i = 0; i < r->nevents; ++i) {
-        const BfEvent *e = r->events+i;
-        printf("%s{\"call\":%zu,\"contract\":",i ? "," : "",e->call);
-        word(e->contract);
-        printf(",\"keys\":"); words(e->keys,e->nkeys);
-        printf(",\"data\":"); words(e->data,e->ndata);
-        putchar('}');
-    }
-    printf("],\"messages\":[");
-    for (size_t i = 0; i < r->nmessages; ++i) {
-        const BfMessage *m = r->messages+i;
-        printf("%s{\"call\":%zu,\"from\":",i ? "," : "",m->call); word(m->from);
-        printf(",\"to\":"); word(m->to);
-        printf(",\"payload\":"); words(m->payload,m->count);
-        putchar('}');
-    }
-    printf("]}");
-}
-
-static void prefetch(const SnosAccessPlan *p) {
-    printf(",\"plan\":{\"classes\":");
-    words(p->classes,p->nclasses);
-    printf(",\"accounts\":[");
-    for (size_t i = 0; i < p->count; ++i) {
-        const SnosAccess *a = p->accounts+i;
-        if (i) putchar(',');
-        putchar('[');
-        word(a->address);
-        putchar(',');
-        words(a->keys,a->count);
-        putchar(',');
-        words(a->deletions,a->ndeleted);
-        putchar(']');
-    }
-    printf("]}");
-}
-
-static int emit(const SnosPending *p, int details, int plan) {
-    const SnosCapture *c = &p->job.capture;
-    size_t calls = 0, accesses = 0;
-    if (!c->witnesses) return 0;
-    for (size_t i = 0; i < c->count; ++i) {
-        if (c->witnesses[i].ncalls != c->transactions[i].receipt.ncalls) return 0;
-        calls += c->witnesses[i].ncalls;
-        accesses += c->witnesses[i].naccesses;
-    }
-    SnosAccessPlan *keys = NULL;
-    if (plan && snos_access_plan(c,&keys)) return 0;
-    printf("{\"format\":\"snos-capture-v1\",\"height\":%u,\"block_hash\":",p->input.height);
-    word(p->input.block_hash);
-    printf(",\"parent_hash\":"); word(p->input.parent_hash);
-    printf(",\"old_root\":"); word(p->input.old_root);
-    printf(",\"new_root\":"); word(p->input.new_root);
-    printf(",\"transactions\":%zu,\"calls\":%zu,\"accesses\":%zu,\"reads\":%zu,\"writes\":%zu",
-           c->count,calls,accesses,c->nos,c->nwrites);
-    if (keys) { prefetch(keys); snos_access_free(keys); }
-    if (details) {
-        printf(",\"receipts\":[");
-        for (size_t i = 0; i < c->count; ++i) {
-            if (i) putchar(',');
-            transaction(&c->transactions[i].receipt,c->witnesses+i);
-        }
-        printf("],\"os_reads\":[");
-        for (size_t i = 0; i < c->nos; ++i) {
-            const SnosRead *r = c->os_reads+i;
-            printf("%s{\"space\":%d,\"address\":",i ? "," : "",r->space);
-            word(r->address);
-            printf(",\"key\":"); word(r->key);
-            printf(",\"value\":"); word(r->value);
-            putchar('}');
-        }
-        printf("],\"journal\":[");
-        for (size_t i = 0; i < c->nwrites; ++i) {
-            const SnosWrite *w = c->writes+i;
-            printf("%s{\"space\":%d,\"address\":",i ? "," : "",w->space);
-            word(w->address);
-            printf(",\"key\":"); word(w->key);
-            printf(",\"before\":"); word(w->before);
-            printf(",\"after\":"); word(w->after);
-            printf(",\"compressed_address\":"); word(w->compressed_address);
-            printf(",\"compressed_key\":"); word(w->compressed_key);
-            putchar('}');
-        }
-        putchar(']');
-    }
-    puts(",\"verified\":true,\"pie\":false}");
-    return !fflush(stdout) && !ferror(stdout);
+static int write_stdout(void *ctx, const unsigned char *data, size_t n) {
+    return fwrite(data,1,n,ctx) == n;
 }
 
 static int parse_hash(const char *s, Felt *hash) {
@@ -258,15 +128,17 @@ static const char *record(char *row, unsigned h, Felt *hash, SnosInput *input) {
 }
 
 static void timing(const SnosReport *r, size_t bytes, double start, double cpu, double batch,
-                   double read, double opened, double prepared, size_t index_size, SnosIndexStats stats) {
+                   double read, double opened, double prepared, size_t index_size, SnosIndexStats stats,
+                   SnosOutputStats written) {
     double end = ms(CLOCK_MONOTONIC);
     fprintf(stderr,"{\"batch_ms\":%.3f,\"parent_read_ms\":%.3f,\"open_ms\":%.3f,"
             "\"prepare_ms\":%.3f,\"emit_ms\":%.3f,\"elapsed_ms\":%.3f,\"cpu_ms\":%.3f,"
             "\"parent_bytes\":%zu,\"decode_bytes\":%zu,\"capture_bytes\":%zu,\"peak_kib\":%ld,"
+            "\"json_bytes\":%zu,\"written_bytes\":%zu,"
             "\"index_bytes\":%zu,\"range_reads\":%zu,\"indexed_classes\":%zu,\"indexed_accounts\":%zu}\n",
             batch-start,read-batch,opened-read,prepared-opened,end-prepared,end-start,
             ms(CLOCK_PROCESS_CPUTIME_ID)-cpu,bytes,r->decoded_bytes,r->capture_bytes,peak_kib(),
-            index_size,stats.records,stats.classes,stats.accounts);
+            written.json_bytes,written.written_bytes,index_size,stats.records,stats.classes,stats.accounts);
 }
 
 int main(int argc, char **argv) {
@@ -285,7 +157,8 @@ int main(int argc, char **argv) {
     }
     int demand = packed || index_path;
     int build = argc > 1 && !strcmp(argv[argc-1],"--make-index");
-    int details = argc > 1 && !strcmp(argv[argc-1],"--witness");
+    int zstd = argc > 1 && !strcmp(argv[argc-1],"--witness-zstd");
+    int details = zstd || (argc > 1 && !strcmp(argv[argc-1],"--witness"));
     int plan = argc > 1 && !strcmp(argv[argc-1],"--plan");
     argc -= details || plan || build;
     unsigned workers = argc == 7 ? bounded(argv[6],6) : 1;
@@ -319,6 +192,8 @@ int main(int argc, char **argv) {
     SnosChain *chain = NULL;
     BfSession *session = NULL;
     SnosReport report = {0};
+    SnosOutput *sink = NULL;
+    SnosOutputStats written = {0};
     SnosWorkspace space = {.decode_size=8UL<<20,.capture_size=64UL<<20};
     Felt recent[10];
     const char *why = "cannot allocate stream reader";
@@ -418,6 +293,10 @@ int main(int argc, char **argv) {
                 snos_chain_set_witness(chain,1);
             }
             opened = ms(CLOCK_MONOTONIC);
+            SnosFormat format = zstd ? SNOS_WITNESS_ZSTD : details ? SNOS_WITNESS_JSON :
+                                plan ? SNOS_PLAN_JSON : SNOS_SUMMARY_JSON;
+            sink = snos_output_new(format,write_stdout,stdout);
+            if (!sink) { why = "cannot allocate output encoder"; goto done; }
             why = "cannot allocate session or workspace";
             session = bf_session_create(engine);
             space.decode = malloc(space.decode_size);
@@ -438,14 +317,14 @@ int main(int argc, char **argv) {
         }
         if (why) goto done;
         double prepared = ms(CLOCK_MONOTONIC);
-        if (!emit(chain ? snos_chain_pending(chain) : &single,details,plan))
-            why = "cannot write capture";
-        else if (chain && snos_chain_commit(chain,&hash)) why = "cannot acknowledge prepared block";
+        why = snos_output_write(sink,chain ? snos_chain_pending(chain) : &single,&written);
+        if (!why && (fflush(stdout) || ferror(stdout))) why = "cannot flush capture";
+        if (!why && chain && snos_chain_commit(chain,&hash)) why = "cannot acknowledge prepared block";
         if (why) goto done;
         recent[i%10] = hash;
         if (i) { ranges = (SnosIndexStats){0}; index_size = 0; }
         if (stats && !strcmp(stats,"1"))
-            timing(&report,i ? 0 : n,start,cpu,batch,read,opened,prepared,index_size,ranges);
+            timing(&report,i ? 0 : n,start,cpu,batch,read,opened,prepared,index_size,ranges,written);
         snos_input_close(&input);
     }
 done:

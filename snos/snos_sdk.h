@@ -5,6 +5,7 @@
 #include "snapshot.h"
 #include "index.h"
 #include "bundle.h"
+#include "output.h"
 #include "loader.h"
 #include "dispatch.h"
 #include "access.h"
