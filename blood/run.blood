@@ -15,7 +15,21 @@ priv struct Plan {
 // The image is immutable. No prediction depends on a particular stack.
 priv fn prepare(code: [Felt]) -> Vec<Plan> {
     let plans = Vec.with_capacity<Plan>(code.len())
-    for word in code {
+    for i in 0..code.len() {
+        // Neighbouring arithmetic often reuses an encoding with stride
+        // one or two. Only copy the decode result, before PC-dependent
+        // classification and before suffix lengths have been assigned.
+        let word = code[i]
+        if i > 0 && eqf(word, code[i - 1]) {
+            let same = plans[i - 1]
+            plans.push(same)
+            continue
+        }
+        if i > 1 && eqf(word, code[i - 2]) {
+            let same = plans[i - 2]
+            plans.push(same)
+            continue
+        }
         match try decode(word) {
             .Ok(d) => plans.push(Plan { decoded: d }),
             .Err(e) => plans.push(Plan { decoded: Insn {}, path: .Invalid, fault: e }),
@@ -60,6 +74,7 @@ priv fn prepare(code: [Felt]) -> Vec<Plan> {
 // Bases below 2^63 plus a biased 16-bit offset cannot wrap positively.
 // A negative index wraps above 2^63 and fails the index < ap test.
 @overflow(wrap)
+@inline(always)
 priv fn push_group(mut vm: Machine, remaining: u64, stop_pc: u64, traced: bool) -> u64 {
     let r = vm.regs
     if r.ap != vm.cells.len() || r.fp >> 63 != 0 { return 0 }
@@ -72,14 +87,20 @@ priv fn push_group(mut vm: Machine, remaining: u64, stop_pc: u64, traced: bool) 
         let i = (if d.op0_fp { r.fp } else { ap }) + d.op0.to_u64() - 32768
         if i >= ap { break }
         let x = vm.cells[i]
-        if empty(x) { break }
         let y = if d.src == 1 { vm.code[pc + 1] } else {
             let j = (if d.src == 2 { r.fp } else { ap }) + d.op1.to_u64() - 32768
             if j >= ap { break }
             vm.cells[j]
         }
-        if empty(y) || (d.res != 0 && (is_ptr(x) || is_ptr(y))) { break }
-        let z = if d.res == 0 { y } else if d.res == 1 { addf(x, y) } else { mulf(x, y) }
+        let z = if d.res == 0 {
+            if empty(x) || empty(y) { break }
+            y
+        } else {
+            // Both internal tags have the high bit set. No canonical
+            // number does. Delegate pointer arithmetic and deduction.
+            if (x.d | y.d) >> 63 != 0 { break }
+            if d.res == 1 { addf(x, y) } else { mulf(x, y) }
+        }
         vm.cells.push(z)
         if traced { vm.rows.push(TraceRow { position: pc, ap, fp: r.fp }) }
         ap += 1

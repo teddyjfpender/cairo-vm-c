@@ -39,7 +39,14 @@ pub fn addf(x: Felt, y: Felt) -> Felt {
     let (a, carry) = std.u64.add_carry(x.a, y.a, 0)
     let (b, carry) = std.u64.add_carry(x.b, y.b, carry)
     let (c, carry) = std.u64.add_carry(x.c, y.c, carry)
-    reduce_once(Felt { a, b, c, d: x.d + y.d + carry })
+    let d = x.d + y.d + carry
+    // p = PRIME_HI * 2^192 + 1. When a is nonzero it both
+    // resolves the high-limb tie and absorbs the whole low borrow.
+    if a != 0 {
+        let k: u64 = if d >= PRIME_HI { 1 } else { 0 }
+        return Felt { a: a - k, b, c, d: d - k * PRIME_HI }
+    }
+    reduce_once(Felt { a, b, c, d })
 }
 
 // Inputs strictly between -p and p, represented modulo 2^256.

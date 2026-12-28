@@ -69,3 +69,10 @@ test "full product agrees with repeated doubling" (seed: u64, mut random: std.Ta
     assert subf(addf(x, y), y) == x
     if !iszero(y) { assert divf(acc, y) == x }
 }
+
+test "addition with borrow through an empty low limb at the high tie" {
+    let x = Felt { a: std.u64.MAX, d: PRIME_HI - 1 }
+    assert addf(x, Felt { a: 1, d: 1 }) == felt(std.u64.MAX)
+    assert addf(x, Felt { a: 2, d: 1 }) == Felt { a: 0, b: 1 }
+    assert addf(Felt { a: 0, d: PRIME_HI }, felt(0)) == Felt { a: 0, d: PRIME_HI }
+}
