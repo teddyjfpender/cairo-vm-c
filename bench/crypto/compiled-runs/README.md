@@ -1,6 +1,6 @@
 # Prepared class runs and native curve and hash kernels
 
-The [integrated measurements](https://github.com/teddyjfpender/cairo-vm-c/tree/perf/compiled-runs-blockifier/bench/crypto/compiled-runs)
+The [integrated measurements](kernels.md)
 cover the prepared-copy fix, batched Pedersen and the V3 hash scheduler.
 The [full receipt comparison](https://github.com/teddyjfpender/cairo-vm-c/blob/perf/compiled-runs-full-receipts/blockifier/oracle/full_receipts.md)
 separates native execution from retention and encoding.
