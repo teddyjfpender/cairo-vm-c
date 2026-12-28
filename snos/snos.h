@@ -10,6 +10,10 @@
 int snos_parent_read(void *parent, BfSpace space, const Felt *address,
                      const Felt *key, Felt *value);
 
+/* Transition callback for storage and nonce updates to existing accounts.
+ * Context is the verified SnosParent bound to the input. */
+const char *snos_parent_check(void *parent, const SnosInput *s, const SnosCapture *c);
+
 /* Compose the mainnet parser, Blockifier capture and OS VM in one process.
  * Inputs and the two malloc arenas must be disjoint. The decoded envelopes
  * and capture are views into the arenas. Reuse them after this call. */

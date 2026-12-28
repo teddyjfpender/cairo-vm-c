@@ -63,6 +63,13 @@ int main(int argc, char **argv)
             assert(!snos_parent_read(parent,BF_STORAGE,&address,&address,&value));
             assert(!snos_parent_read(parent,BF_COMPILED_HASH,&address,NULL,&value));
         }
+        SnosWrite write = {.address=address,.space=BF_STORAGE,.key=keys[1],.after=s.historical_hash};
+        SnosCapture capture = {.writes=&write,.nwrites=1};
+        assert(!snos_parent_check(parent,&s,&capture));
+        write.after.limb[0] ^= 1;
+        assert(snos_parent_check(parent,&s,&capture));
+        write.space = BF_DECLARED;
+        assert(snos_parent_check(parent,&s,&capture));
         snos_parent_free(parent);
         s.old_root.limb[0] ^= 1;
         assert(!snos_parent_create(&s,both,1));

@@ -1,4 +1,6 @@
 #include "snos.h"
+#include <stdlib.h>
+#include <string.h>
 #include "empty.h"
 #include "patricia.h"
 
@@ -75,4 +77,27 @@ int snos_parent_read(void *parent, BfSpace space, const Felt *address,
     if (key || (space != BF_NONCE && space != BF_CLASS_HASH)) return 0;
     *value = space == BF_NONCE ? leaf->nonce : leaf->class_hash;
     return 1;
+}
+
+const char *snos_parent_check(void *context, const SnosInput *s, const SnosCapture *c)
+{
+    SnosParent *p = context;
+    if (!s || !p || !c || !c->writes || !c->nwrites || c->nwrites > 262144 ||
+        !snos_parent_matches(p,s)) return "missing or unbound parent transition";
+    SnosChange *rows = calloc(c->nwrites,sizeof *rows);
+    if (!rows) return "cannot allocate storage changes";
+    const char *err = "unsupported parent transition";
+    for (size_t i = 0; i < c->nwrites; ++i) {
+        const SnosWrite *r = c->writes+i;
+        if (r->space != BF_STORAGE && r->space != BF_NONCE) goto done;
+        rows[i] = (SnosChange){r->address,r->space == BF_STORAGE ? r->key : (Felt){{0}},
+                              r->before,r->after,r->space == BF_NONCE};
+    }
+    Felt root;
+    if (!snos_parent_root(p,rows,c->nwrites,NULL,&root)) err = "cannot derive child root";
+    else if (memcmp(&root,&s->new_root,sizeof root)) err = "incorrect child commitment";
+    else err = NULL;
+done:
+    free(rows);
+    return err;
 }

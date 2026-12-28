@@ -125,6 +125,17 @@ static void check_vector(const char *fixture)
     Felt addr = {{1}}, key = {{h-10}}, out;
     SnosAccount *account = snos_account_open(proof,&a,&parent,&addr,&key,1,NULL);
     REQUIRE(account && snos_storage(account,&key,&out) && !memcmp(&out,&(Felt){{0}},sizeof out));
+    SnosInput input = {.parent_hash=parent,.old_root=a};
+    SnosParent *index = snos_parent_create(&input,&account,1);
+    SnosChange change = {.address=addr,.key=key,.after=historical};
+    Felt derived;
+    REQUIRE(index && snos_parent_root(index,&change,1,NULL,&derived));
+    REQUIRE(!memcmp(&derived,&b,sizeof b));
+    REQUIRE(!snos_parent_root(index,(SnosChange[]){change,change},2,NULL,&derived));
+    change.before = historical;
+    REQUIRE(!snos_parent_root(index,&change,1,NULL,&derived));
+    REQUIRE(!memcmp(&derived,&b,sizeof b));
+    snos_parent_free(index);
     snos_account_free(account);
     REQUIRE(!snos_account_open(proof,&b,&parent,&addr,&key,1,NULL));
     REQUIRE(!snos_account_open(proof,&a,&parent,&parent,&key,1,NULL));

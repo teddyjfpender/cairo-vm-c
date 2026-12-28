@@ -22,6 +22,15 @@ int snos_storage(const SnosAccount *account, const Felt *key, Felt *value);
 typedef struct SnosParent SnosParent;
 SnosParent *snos_parent_create(const SnosInput *s, SnosAccount *const *accounts, size_t n);
 const SnosAccount *snos_parent_get(const SnosParent *p, const Felt *address);
+/* Compute an updated state commitment from authenticated existing accounts.
+ * Use one row per changed key. Nonce rows use key 0 and nonce=1. Class
+ * commitments and class hashes are unchanged. A deletion that would merge
+ * an unopened sibling fails. Include a key in that subtree when fetching.
+ * Failure leaves root untouched. */
+typedef struct { Felt address, key, before, after; int nonce; } SnosChange;
+int snos_parent_root(const SnosParent *parent, const SnosChange *rows, size_t n,
+                     const CvmPedersenTable *table, Felt *root);
+int snos_parent_matches(const SnosParent *parent, const SnosInput *s);
 void snos_parent_free(SnosParent *p);
 void snos_account_free(SnosAccount *account);
 
