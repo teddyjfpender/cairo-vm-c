@@ -855,7 +855,7 @@ int cvm_ec_op_fast(Felt out[2], const Felt in[5],
 
 /* a^(2^n) in place, for n > 0. One loop keeps the value in registers for all
  * long chains, where a call for each square would store and load it. */
-CVM_APART
+CVM_ONE CVM_APART
 static void squares(Fe *a, int n)
 {
     do fe_sqr_local(a, a); while (--n);

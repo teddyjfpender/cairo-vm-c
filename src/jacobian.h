@@ -22,10 +22,17 @@
  * line takes about 400 bytes. So only that loop and the digit loop of
  * Pedersen have them, and the rest shares one copy of each formula,
  * which calls: `local` says which of the two a formula is for. */
-#ifdef CVM_HAVE_ADX_PRODUCT
+#ifdef __GNUC__
 #define JACOBIAN_LOCAL RESIDUE __inline__ __attribute__((always_inline))
 #else
 #define JACOBIAN_LOCAL RESIDUE
+#endif
+/* GCC makes a copy of a function for each constant argument. A few tests saved are
+ * not worth that for these, which are little else than products. */
+#if defined(__GNUC__) && !defined(__clang__)
+#define CVM_ONE __attribute__((noinline,noclone))
+#else
+#define CVM_ONE
 #endif
 #define FE_MUL(r,a,b) (local ? fe_mul_local(r,a,b) : fe_mul(r,a,b))
 #define FE_SQR(r,a) (local ? fe_sqr_local(r,a) : fe_sqr(r,a))
@@ -63,6 +70,7 @@ JACOBIAN void join_xyz(Jacobian *p, const Affine *q, const Fe *h);
 
 #ifndef CVM_BORROW
 /* Share one inversion among n > 0 finite points. */
+CVM_ONE
 JACOBIAN int jacobian_normalize(Affine *out, const Jacobian *p, Fe *prefix, int n)
 {
     Fe all, iz, t;
@@ -132,6 +140,7 @@ JACOBIAN_LOCAL void jacobian_scale_with(Jacobian *p, Jacobian *other, Fe *fourth
 }
 
 /* The one copy that every other caller shares. */
+CVM_ONE
 JACOBIAN void jacobian_scale(Jacobian *p, Jacobian *other, Fe *fourth)
 {
     jacobian_scale_with(p, other, fourth, 0);
@@ -151,6 +160,7 @@ RESIDUE void jacobian_twice(Jacobian *p)
 #ifndef CVM_BORROW
 /* Update x,y,z for distinct x, with h = xq zz - xp <3.2. The caller
  * must refresh zz after any additional scaling of z. */
+CVM_ONE
 JACOBIAN void join_xyz(Jacobian *p, const Affine *q, const Fe *h)
 {
     Fe r, hh, hhh, v, t;

@@ -47,6 +47,7 @@ JACOBIAN_LOCAL int xyzz_add_with(Xyzz *p, const Affine *q, Fe *save, int local)
  * products in line where ADX has them. */
 JACOBIAN int xyzz_add(Xyzz *p, const Affine *q, Fe *save);
 #ifndef CVM_BORROW
+CVM_ONE
 JACOBIAN int xyzz_add(Xyzz *p, const Affine *q, Fe *save)
 {
     return xyzz_add_with(p, q, save, 0);

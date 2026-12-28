@@ -1037,6 +1037,7 @@ static void complete_term(Point *out, const Point *base, const Felt *k)
 
 /* EC_OP's per-bit rejection policy does not apply to ECDSA. A walk that
    meets a shared x starts again with the complete formulas. */
+CVM_ONE
 static void term(Point *out, const Point *base, const Felt *n, const Felt *w,
                  const Affine (*rows)[CVM_SIGN_MULTIPLES])
 {
