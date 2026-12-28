@@ -373,7 +373,7 @@ static void bad_requests(void)
     CvmRequest good;
     CvmReceipt out;
     CvmClass *theirs;
-    size_t i;
+    size_t i, k;
     open_world(&w,NULL);
     open_world(&v,NULL);
     write_script();
@@ -424,8 +424,10 @@ static void bad_requests(void)
     for (i = 0; i < CVM_SYS_COUNT; ++i) {
         CvmWord saved = prices[i].base;
         prices[i].base = 0;
-        assert(refused(&w,CVM_WHY_RULES));
-        assert(!strcmp(w.r.failure.field,"rules.syscalls[].base"));
+        for (k = 0; k < 2; ++k) {       /* a refused table is not remembered as a good one */
+            assert(refused(&w,CVM_WHY_RULES));
+            assert(!strcmp(w.r.failure.field,"rules.syscalls[].base"));
+        }
         prices[i].base = saved;
     }
     assert(run(&w,0,num(LEAF)) == CVM_RETURNED);
@@ -444,7 +446,7 @@ static void bad_requests(void)
         case 7: prices[CVM_SYS_STORAGE_READ].item = 1; break;
         case 8: mine.entry = 1UL << 32; break;
         }
-        assert(refused(&w,CVM_WHY_RULES));
+        for (k = 0; k < 2; ++k) assert(refused(&w,CVM_WHY_RULES));
     }
     w.call = good;
     assert(run(&w,0,num(LEAF)) == CVM_RETURNED);

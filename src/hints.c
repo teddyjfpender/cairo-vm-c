@@ -1,4 +1,3 @@
-#include <limits.h>
 #include <stdlib.h>
 #include <string.h>
 #include "internal.h"
@@ -186,8 +185,7 @@ void cvm_hints_free(CvmHints *h)
 {
     if (!h) return;
     free(h->hints);
-    free(h->wide);
-    free(h->compact);
+    free(h->bounds);
     free(h);
 }
 
@@ -261,9 +259,9 @@ static void plan_ops(CvmHints *h, const CvmProgram *p, int has_hints)
      * operand, so immediates below are inside the immutable image. */
     for (i = 0; i < p->count; ++i) {
         const Plan *z = p->plan+i;
-        if (has_hints && CVM_BOUND(h,i) != CVM_BOUND(h,i+1)) {
-            j = h->direct[CVM_BOUND(h,i)];
-            h->ops[i] = z->kind == CVM_BRANCH && CVM_BOUND(h,i+1)-CVM_BOUND(h,i) == 1 &&
+        if (has_hints && h->bounds[i] != h->bounds[i+1]) {
+            j = h->direct[h->bounds[i]];
+            h->ops[i] = z->kind == CVM_BRANCH && h->bounds[i+1]-h->bounds[i] == 1 &&
                 (j == CVM_LT || j == CVM_LE || j == Q_LT128) ? OP_FUSED : OP_HINT;
         }
         /* dst = [ap] + op1, ap++ is also a one-cell append when AP is
@@ -275,7 +273,7 @@ static void plan_ops(CvmHints *h, const CvmProgram *p, int has_hints)
          * can use this frame directly. Consult the target's interval
          * even for forward calls whose tag is not available yet. */
         else if (z->kind == CVM_CALL && z->argument < p->count &&
-                 (!has_hints || CVM_BOUND(h,z->argument) == CVM_BOUND(h,z->argument+1))) {
+                 (!has_hints || h->bounds[z->argument] == h->bounds[z->argument+1])) {
             h->ops[i] = p->plan[z->argument].kind == CVM_RET ? OP_LEAF : CVM_CALL;
         }
         else if (z->kind != CVM_APPEND) h->ops[i] = z->kind;
@@ -284,7 +282,7 @@ static void plan_ops(CvmHints *h, const CvmProgram *p, int has_hints)
          * An immediate with a hint conservatively disables this shortcut. */
         else if (!z->insn.res && z->argument >= 4 &&
                  (z->insn.source != 4 || z->insn.op1 == -1) &&
-                 (!has_hints || CVM_BOUND(h,i) == CVM_BOUND(h,i+z->argument*(1+(z->insn.source == 1)))))
+                 (!has_hints || h->bounds[i] == h->bounds[i+z->argument*(1+(z->insn.source == 1))]))
             h->ops[i] = OP_REPEAT;
         else if (!z->insn.res) h->ops[i] = z->insn.source == 1 ? OP_CONSTANT :
                 z->insn.source == 2 ? OP_FP : OP_AP;
@@ -312,33 +310,28 @@ CVM_COLD
 CvmHints *cvm_plan_hints(const CvmProgram *p, const CvmHint *rows, size_t n)
 {
     CvmHints *h;
-    size_t i, j, bytes, stride;
-    void *indices;
+    size_t i, j, bytes;
     /* cvm_program bounds the product by limiting the number of words
      * to SIZE_MAX / sizeof(CvmValue). Add one tag per hint after the
      * bounds and opcode tables, which each include an end sentinel. */
-    stride = n <= CVM_COMPACT_MOST ? sizeof *h->compact : sizeof *h->wide;
-    bytes = (p->count+1)*(stride+sizeof *h->ops);
-    if (n > (size_t)-1-bytes) return NULL;
+    bytes = (p->count+1)*(sizeof *h->bounds+sizeof *h->ops);
+    if (n > CVM_HINTS_MOST || n > (size_t)-1-bytes) return NULL;
     h = calloc(1,sizeof *h);
     if (!h) return NULL;
-    indices = malloc(bytes+n);
-    if (n <= CVM_COMPACT_MOST) h->compact = indices;
-    else h->wide = indices;
+    h->bounds = malloc(bytes+n);
     h->hints = n ? malloc(n*sizeof *rows) : NULL;
-    if (!indices || (n && !h->hints)) {
+    if (!h->bounds || (n && !h->hints)) {
         cvm_hints_free(h);
         return NULL;
     }
-    h->ops = (unsigned char *)indices + (p->count+1)*stride;
+    h->ops = (unsigned char *)(h->bounds + p->count+1);
     h->program = p;
     h->direct = h->ops + p->count+1;
     if (n) memcpy(h->hints,rows,n*sizeof *rows);
     for (i = 0; i < n; ++i) h->direct[i] = prepare_direct(h->hints+i);
     for (i = j = 0; i <= p->count; ++i) {
         while (j < n && rows[j].pc < i) ++j;
-        if (h->wide) h->wide[i] = j;
-        else h->compact[i] = CVM_COMPACT(j);
+        h->bounds[i] = (unsigned)j;
     }
     plan_ops(h,p,n != 0);
     return h;

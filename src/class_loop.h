@@ -287,8 +287,8 @@ static CvmError run_class(Cvm *v, const CvmHints *h, CvmHost *host,
 #ifdef CVM_KEEP_ROWS
             if (marks && op == OP_FUSED) rows[n-omit] = v->r;
 #endif
-            i = h->compact[pc];
-            end = h->compact[pc+1];
+            i = h->bounds[pc];
+            end = h->bounds[pc+1];
             if (op == OP_FUSED && !v->module &&
                 compare_branch(v,z,h->hints+i,h->direct[i])) {
                 if (marks) {

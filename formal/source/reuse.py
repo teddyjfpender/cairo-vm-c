@@ -3,9 +3,8 @@ machine.c and width.c, show that their situations occur, and plant faults."""
 from verify_c import ROOT, everything, plant, reach, verify
 
 CHECKS = ["--bounds-check", "--pointer-check", "--signed-overflow-check", "--unwinding-assertions"]
-# The limit at which the table of hints changes its form, and an index that wraps behind it.
-SMALL = ["-DCVM_COMPACT_MOST=2", "-DCVM_COMPACT(j)=((unsigned short)((j)%3))"]
-FEW = {f"{n} hints": [*SMALL, f"-DHINTS={n}"] for n in range(5)}
+# Up to four hints are allowed here, and five are refused. The last case shows the cover points.
+FEW = {f"{n} hints": ["-DCVM_HINTS_MOST=4", f"-DHINTS={n}"] for n in (5, 0, 1, 2, 3, 4)}
 # Each number of builtins that a class can take, after each other one and in a new machine.
 # The class before is longer or shorter by turns.
 LAID = {f"{now} builtins, a {'longer' if last > words else 'shorter'} class before":
@@ -17,7 +16,7 @@ PROOFS = {
     "laid": ("machine.c", [], 18, {"follow": 7}, 2, LAID),
     "wiped": ("machine.c", MEMORY, 18, {"wiped": 6, "cleared": 1}, 2, {"any state": []}),
     "unmarked": ("machine.c", MEMORY, 18, {"unmarked": 3}, 1, {"any marks": []}),
-    "exact": ("width.c", [], 2, {"exact": 2}, 1, {"65,535 hints": []}),
+    "exact": ("width.c", [], 2, {"exact": 2}, 1, {"the real limit": []}),
     "intervals": ("width.c", ["hints", "felt"], 8, {"intervals": 8, "calloc": 2, "malloc": 2}, 2, FEW),
 }
 FAULTS = {
@@ -41,15 +40,14 @@ FAULTS = {
         ("src/touch.c", "    memset(stack,0,s->used);\n", "")]),
     "a whole segment is counted": ("unmarked", "any marks", [
         ("src/touch.c", "if (!t->whole[i]) holes +=", "holes +=")]),
-    "one hint too many for the short table": ("intervals", "3 hints", [
-        ("src/hints.c", "stride = n <= CVM_COMPACT_MOST ?", "stride = n <= CVM_COMPACT_MOST+1 ?"),
-        ("src/hints.c", "if (n <= CVM_COMPACT_MOST) h->compact", "if (n <= CVM_COMPACT_MOST+1) h->compact")]),
+    "one hint too many is accepted": ("intervals", "5 hints", [
+        ("src/hints.c", "n > CVM_HINTS_MOST ||", "n > CVM_HINTS_MOST+1 ||")]),
     "an index too far": ("intervals", "4 hints", [
         ("src/hints.c", "while (j < n && rows[j].pc < i) ++j;", "while (j < n && rows[j].pc <= i) ++j;")]),
     "a call runs over the hint of its target": ("intervals", "2 hints", [
-        ("src/hints.c", "(!has_hints || CVM_BOUND(h,z->argument) == CVM_BOUND(h,z->argument+1))", "1")]),
-    "a limit that two bytes cannot hold": ("exact", "65,535 hints", [
-        ("src/internal.h", "#define CVM_COMPACT_MOST USHRT_MAX", "#define CVM_COMPACT_MOST 65536UL")]),
+        ("src/hints.c", "(!has_hints || h->bounds[z->argument] == h->bounds[z->argument+1])", "1")]),
+    "a limit that four bytes cannot hold": ("exact", "the real limit", [
+        ("src/internal.h", "#define CVM_HINTS_MOST UINT_MAX", "#define CVM_HINTS_MOST (UINT_MAX+1UL)")]),
 }
 
 

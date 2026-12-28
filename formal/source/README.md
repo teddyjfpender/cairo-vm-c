@@ -193,15 +193,15 @@ and compares each receipt with that of a new worker.
 
 ## The table of hints
 
-The table that says which hints belong to a word has two bytes for each word, or four when a class
-has more than 65,535 hints. [width.c](width.c), in the same target:
+The table that says which hints belong to a word has four bytes for each word, so a table with more
+than 4,294,967,295 hints is refused. [width.c](width.c), in the same target:
 
 | Proof | Quantification and observation |
 | --- | --- |
-| `exact` | Every number up to 65,535 fits into the short form, and 65,536 does not. |
-| `intervals` | `cvm_hints` for any table of 0 to 4 hints, with the change of form moved to 2 hints and the short numbers made to wrap there. Every word gets its own hints, in both forms, and a call is only joined with a return that has none. |
+| `exact` | Every number up to the limit fits into its entry. |
+| `intervals` | `cvm_plan_hints` for any table of 0 to 5 hints, with the limit moved to 4. Five are refused. Else every word gets its own hints, and a call is only joined with a return that has none. |
 
-`tests/steps.c` does the same with tables of 65,536 hints behind drawn programs, and compares them
+`tests/steps.c` puts 65,536 hints, more than two bytes can count, behind drawn programs, and compares them
 with single steps. [The driver](reuse.py) plants 14 faults for these five proofs.
 
 ## Steps that run together
@@ -221,8 +221,8 @@ an append, an append and a jump that raises AP, and returns that find returns.
 That a later turn does the same as the first is read off the loop and not proven. That chains of
 any length, in any program, are single steps is a theorem about the definitions,
 [chain_rows](../spec/Class.lean), and no statement about the C code. Hints, products, quotients
-and BLAKE2s do not occur here, which is checked. [The driver](grouped.py) plants seven faults:
-guards for the stop and the budget that are missing, and marks that are forgotten.
+and BLAKE2s do not occur here, which is checked. [The driver](grouped.py) plants eight faults:
+guards for the stop, the budget and the frame that are missing, and marks that are forgotten.
 
 ## Dictionaries, calls and hints
 

@@ -313,8 +313,7 @@ static void every_way(Side side[2], const Input *t, const CvmHints *h, size_t n)
     }
 }
 
-/* A class with more than 65,535 hints has a table of another form and another loop. Put
- * so many at the last word of p, behind those given. The first of them reads a missing
+/* A class may have more hints than two bytes can count. Put 65,536 at the last word of p, behind those given. The first of them reads a missing
  * cell, so no other runs. A table with only that one has to give the same run. */
 static CvmHints *long_table(const CvmProgram *p, const CvmHint *hints, size_t n, size_t more)
 {
@@ -331,7 +330,7 @@ static CvmHints *long_table(const CvmProgram *p, const CvmHint *hints, size_t n,
         rows[i].args[0].a.offset = 32767;
     }
     h = cvm_hints(p,rows,n+more);
-    assert(h && (h->wide != NULL) == (n+more > 65535));
+    assert(h && h->bounds[p->count] == n+more);
     free(rows);
     return h;
 }
@@ -853,6 +852,20 @@ static void tested_adjustment(void)
     assert(h && h->ops[2] == OP_TEST && h->ops[4] == CVM_BRANCH);
     every_way(side,&t,h,6);
     assert(!side->status && side->done == 5 && side->vm->r.ap == 5);
+    /* The jump also reads [fp-1]. Alone it fails if that is empty or outside of the stack. */
+    t.start.pc.off = 2;
+    t.used = t.start.ap = 3;
+    t.stack[0].as.f = t.stack[2].as.f = two;
+    t.stack[2].kind = CVM_FELT;
+    t.stack[1].kind = CVM_EMPTY;
+    every_way(side,&t,h,6);
+    assert(side->status == CVM_MISSING && side->done == 1);
+    t.start.fp = 0;
+    every_way(side,&t,h,6);
+    assert(side->status && side->done == 1);
+    t.start.fp = 2;
+    memset(&t.stack[0].as.f,0,sizeof(Felt));
+    t.stack[1].kind = CVM_FELT;
     /* Enter at the adjustment. Nothing else reads its input. */
     t.start.pc.off = 2;
     t.used = t.start.ap = 3;

@@ -71,23 +71,20 @@ enum { Q_LT128 = CVM_HINT_COUNT, Q_DIV64, Q_DIV128 };
 
 struct CvmHints {
     const CvmProgram *program;
-    /* Intervals index the hint rows, not the program words.
-     * Exactly one of these owns the allocation, including the end
-     * sentinel and the trailing per-word and per-hint tags. */
-    unsigned short *compact;
+    /* The hints of word i are the rows from bounds[i] to bounds[i+1].
+     * This owns the allocation, including the end sentinel and the
+     * trailing per-word and per-hint tags. */
+    unsigned *bounds;
     CvmHint *hints;
     unsigned char *ops;
     unsigned char *direct;
-    size_t *wide;
 };
 
-/* Up to this many hints their indices fit into two bytes. formal/source/width.c puts a
- * small number here, and an index that wraps behind it, to see both sides of the limit. */
-#ifndef CVM_COMPACT_MOST
-#define CVM_COMPACT_MOST USHRT_MAX
-#define CVM_COMPACT(j) ((unsigned short)(j))
+/* A longer table is refused, so an index always fits into its four bytes, and all classes
+ * run through the same loop. formal/source/width.c puts a small number here. */
+#ifndef CVM_HINTS_MOST
+#define CVM_HINTS_MOST UINT_MAX
 #endif
-#define CVM_BOUND(h,i) ((h)->wide ? (h)->wide[i] : (size_t)(h)->compact[i])
 
 struct CvmModule {
     const Felt *image;

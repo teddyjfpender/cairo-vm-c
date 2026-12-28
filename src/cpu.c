@@ -255,7 +255,7 @@ static CvmError drive(Cvm *v, size_t budget, const CvmAddr *stop,
     while (completed < budget && (!stop || !SAME(*stop, v->r.pc))) {
         if (h && !v->r.pc.seg && v->r.pc.off < v->program->count) {
             pc = v->r.pc.off;
-            for (i = CVM_BOUND(h,pc); i < CVM_BOUND(h,pc+1); ++i) {
+            for (i = h->bounds[pc]; i < h->bounds[pc+1]; ++i) {
                 /* Expose the prefix to callbacks. Keep the budget and
                  * trace index independent of caller-owned storage. */
                 if (h->hints[i].kind == CVM_SYSCALL) *done = completed;
@@ -338,9 +338,6 @@ CvmError cvm_run_hinted(Cvm *v, const CvmHints *h, CvmHost *host,
 {
     *done = 0;
     if (!h || h->program != v->program) return CVM_IDENTITY;
-    /* Select the table format once per run. The general loop already
-     * handles full-width indices, including the exact traced prefix. */
-    if (h->wide) return drive(v,budget,stop,trace,done,fast,h,host);
     if (fast && !trace && !v->assigned_only && host)
         return class_run(v,h,host,budget,stop,done);
     if (fast && !v->assigned_only && host)

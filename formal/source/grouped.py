@@ -30,6 +30,9 @@ FAULTS = {
         (LOOP, "    if (marks) marks[ap] = marks[ap+1] = 1;\n    if (!both)", "    if (marks) marks[ap] = 1;\n    if (!both)")]),
     "a return after a return runs over the stop": ("returns, rows", [
         (LOOP, "v->r.pc.off < p->count && v->r.pc.off != halt &&", "v->r.pc.off < p->count &&")]),
+    "a paired adjustment runs without its frame": ("adjustment and jump, plain", [
+        (LOOP, "            if (ap < s->used || ap >= s->cap || !cvm_frame_ready(s,fp)) goto equation;\ntested:",
+         "            if (ap < s->used || ap >= s->cap) goto equation;\ntested:")]),
     "a paired adjustment runs over the branch stop": ("adjustment and jump, plain", [
         (LOOP, "if (n+1 < budget && pc != halt) {", "if (n+1 < budget) {")]),
     "a paired adjustment runs over the budget": ("adjustment and jump, rows", [

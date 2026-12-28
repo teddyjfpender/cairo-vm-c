@@ -137,7 +137,7 @@ void grouped(void)
     static unsigned char whole[2];
     static CvmHost host;
     static CvmHints table;
-    static unsigned short none[WORDS+1];
+    static unsigned none[WORDS+1];
     static unsigned char tags[WORDS+1];
     CvmHints *h = &table;
     CvmAddr stop;
@@ -161,7 +161,7 @@ void grouped(void)
     cvm_prepare(&program);
     cvm_plain_ops(&program);
     table.program = &program;
-    table.compact = none;
+    table.bounds = none;
     table.ops = tags;
     CHECK(tags[0] == (PROGRAM == 0 ? OP_LEAF : PROGRAM == 1 ? OP_TEST : PROGRAM == 2 ? OP_CONSTANT :
                       PROGRAM == 3 ? OP_BUMP : CVM_RET) && (PROGRAM != 2 || tags[2] == OP_TEST),

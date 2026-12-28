@@ -52,7 +52,6 @@ CvmError cvm_observe_hinted(Cvm *v, const CvmHints *h, CvmHost *host,
     (void)cvm_control;          /* only the traced loop of cpu.c needs it */
     *done = 0;
     TRY(keeps(v,h,host,rows));
-    if (h->wide) return cvm_run_hinted(v,h,host,budget,stop,rows,done,1);
     return run_class(v,h,host,budget,stop,done,rows,NULL,NULL,NULL);
 }
 
@@ -64,8 +63,6 @@ CvmError cvm_meter_hinted(Cvm *v, const CvmHints *h, CvmHost *host,
     unsigned char *marks;
     *done = *skipped = 0;
     TRY(keeps(v,h,host,rows));
-    /* Full-width plans use all rows, so none is skipped. */
-    if (h->wide) return cvm_run_hinted(v,h,host,budget,stop,rows,done,1);
     marks = touch->seen+cvm_cells_before(v,v->segments+1);
     return run_class(v,h,host,budget,stop,done,rows,marks,skipped,touch);
 }

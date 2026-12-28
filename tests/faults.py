@@ -41,6 +41,7 @@ FAULTS = {
         "zero is accepted in the rules": ("!x || x > fields[i].most", "x > fields[i].most"),
         "zero is accepted as a price": ("(price && price <= NARROW)", "price <= NARROW"),
         "a builtin price of any size is accepted": ("(price && price <= NARROW)", "price"),
+        "refused rules are remembered as good": ("    if (!bad) {\n", "    if (r && r->syscalls) {\n"),
         "unknown flags of a class are accepted":
             ("return code->shown & ~(CVM_SHOW_VERSION_1 | CVM_SHOW_TWO_BOUNDS) ?", "return 0 ?"),
         "an address of zero is accepted": ("if (cvm_zero(&r->contract) || ", "if ("),
@@ -292,10 +293,10 @@ FAULTS["src/specialize.h"] = {
 FAULTS["src/hints.c"] = {
     "a pair that one hint writes is judged at the end":
         ("if (v->sign_at_write) for (i = 0; i < n; ++i) TRY(cvm_signed(v,at[i],out+i));", ""),
-    "a wide table of hints begins an instruction early":
-        ("        if (h->wide) h->wide[i] = j;", "        if (h->wide) h->wide[i] = j+(j < n && rows[j].pc == i+1);"),
+    "a long table of hints begins an instruction early":
+        ("        h->bounds[i] = (unsigned)j;", "        h->bounds[i] = (unsigned)j+(n > 65535 && j < n && rows[j].pc == i+1);"),
     "the hint behind 65,535 others is lost":
-        ("        if (h->wide) h->wide[i] = j;", "        if (h->wide) h->wide[i] = (unsigned short)j;"),
+        ("        h->bounds[i] = (unsigned)j;", "        h->bounds[i] = (unsigned short)j;"),
     "a hint has no room behind an array": ("TRY_ROOM(v,cvm_check(v,at[i],out+i));", "TRY(cvm_check(v,at[i],out+i));"),
     "a circuit has no room behind an array": ("TRY_ROOM(v,cvm_eval_circuit(", "TRY(cvm_eval_circuit("),
 }
@@ -402,6 +403,9 @@ FAULTS["src/class_loop.h"] = {
         ("n+1 < budget && z->argument != halt", "n+1 < budget"),
     "a short call steps past the budget":
         ("n+1 < budget && z->argument != halt", "z->argument != halt"),
+    "a paired adjustment runs without its frame":
+        ("            if (ap < s->used || ap >= s->cap || !cvm_frame_ready(s,fp)) goto equation;\ntested:",
+         "            if (ap < s->used || ap >= s->cap) goto equation;\ntested:"),
     "a paired adjustment runs over the branch stop":
         ("if (n+1 < budget && pc != halt) {", "if (n+1 < budget) {"),
     "a paired adjustment runs over the budget":
@@ -475,6 +479,7 @@ GENERATED = ["cvm_pair.c", "cvm_block.c", "cvm_mixed.c"]
 TESTS["aot"] = ["tests/aot.c", *(f"tests/{name}" for name in GENERATED)]
 for name in ("starknet", "play", "writes"):
     TESTS[name] = [f"tests/{name}.c", "examples/read_class.c", "examples/revert_text.c"]
+TESTS["engine"] = ["tests/engine.c", "tests/contract.c", "tests/shown.c", "examples/revert_text.c"]
 
 
 def compile_c(out, args, root):
