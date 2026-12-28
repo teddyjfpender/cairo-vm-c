@@ -189,11 +189,11 @@ def answers(batch):
 def run(exe, data, hashes, images, values, classes, ask):
     """Execute the blocks and ask for what they miss. Return early when that is a class."""
     from patricia import check
-    import window
+    from wire import receive
 
-    wire = [[h, "0x0" if version is None else "0x1", version is not None and version >= [1, 7, 0],
+    rows = [[h, "0x0" if version is None else "0x1", version is not None and version >= [1, 7, 0],
              raw, version] for h, (raw, version) in images.items()]
-    init = dict(classes=wire, workers=1, rounds=1, chained=False, discover=True,
+    init = dict(classes=rows, workers=1, rounds=1, chained=False, discover=True,
                 reads=[[*k, v] for k, v in values.items()])
     asked = 0
     with subprocess.Popen([exe], text=True, stdin=subprocess.PIPE, stdout=subprocess.PIPE) as proc:
@@ -206,7 +206,7 @@ def run(exe, data, hashes, images, values, classes, ask):
                 payload.update(delayed=hashes[str(n - 10)],
                                transactions=[t["transaction"] for t in block["transactions"]])
                 print(json.dumps(payload), file=proc.stdin, flush=True)
-                while "missing" in (output := window.receive(proc, n, "discovery")):
+                while "missing" in (output := receive(proc, n, "discovery")):
                     missing = output["missing"]
                     classes |= {h for kind, h, _ in missing if kind == "C"}
                     missing = [k for k in missing if k[0] != "C"]

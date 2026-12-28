@@ -21,6 +21,7 @@ import native
 import window_roots
 import commitments
 import patricia
+from wire import receive
 
 FIRST, LAST = 20061000, 20061099
 
@@ -74,23 +75,6 @@ def compare(height, data, output, tree):
     check(root == block["new_root"] == update["new_root"], (height, "state root", root))
     commitments.verify(block, output["receipts"], changes, root, lambda x, y: tree.compute("pair", x, y))
     return counts
-
-
-def receive(proc, height, stage):
-    line = proc.stdout.readline()
-    if not line:
-        # A killed executor and a wrong receipt are distinct failures. Never
-        # advance the parent on EOF, even when the worker exited cleanly.
-        try:
-            code = proc.wait(timeout=2)
-        except subprocess.TimeoutExpired:
-            raise ValueError((height, stage, "executor closed its output")) from None
-        cause = f"signal {-code}" if code < 0 else f"exit {code}"
-        raise ValueError((height, stage, cause))
-    try:
-        return json.loads(line)
-    except json.JSONDecodeError as error:
-        raise ValueError((height, stage, "malformed executor output")) from error
 
 
 def replay(args, table, capture=None):
