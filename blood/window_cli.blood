@@ -1,6 +1,6 @@
 namespace cairo
 
-priv fn window_json(s: WindowState, height: u64, bill: ChargeBill) -> std.bytes.Bytes {
+priv fn window_json(s: WindowState, height: u64, bill: ChargeBill, aliases: [AliasEdit], include: bool) -> std.bytes.Bytes {
     let b = mainnet_fields(s.run, height, bill)
     let flag = if s.reverted { "true" } else { "false" }
     b.push_str(",\"reverted\":$flag,\"deployed\":[")
@@ -21,6 +21,13 @@ priv fn window_json(s: WindowState, height: u64, bill: ChargeBill) -> std.bytes.
         b.push_str(",")
         json_list(mut b, frame.words)
         b.push_str("]")
+    }
+    if include {
+        b.push_str("],\"aliases\":[")
+        for i in 0..aliases.len() {
+            if i != 0 { b.push_str(",") }
+            json_list(mut b, [aliases[i].key, aliases[i].value])
+        }
     }
     b.push_str("]}\n")
     b
@@ -92,6 +99,9 @@ priv fn window_cli(args: [str]) needs { std.sys.Random, std.sys.Fs, std.sys.Stdi
         for round in 0..rounds {
             let run = mainnet_host(block.items[0], felt(0), felt(0), e.token, fast)?
             let s = WindowState { run: move run, bindings: block.bindings.clone(), changes: [], panics: [] }
+            let journal: Vec<Change> = []
+            let keys: Vec<AliasKey> = []
+            let edits: Vec<AliasEdit> = []
             let elapsed = 0u64
             let begin = std.perf.now_ns()
             let .Ok(bytes) = try std.sys.Random.bytes(32) else { fail .Hint }
@@ -102,6 +112,13 @@ priv fn window_cli(args: [str]) needs { std.sys.Random, std.sys.Fs, std.sys.Stdi
             for i in 0..block.items.len() {
                 if i != 0 { start_next(mut s, block, i)? }
                 let result = try window_execute(mut e, mut s, block.items[i])
+                let last = i + 1 == block.items.len() && e.aliases
+                if result is .Ok(_) && e.aliases {
+                    keys.push(AliasKey { owner: block.items[i].account, key: felt(0) })
+                    for j in s.base..s.changes.len() { keys.push(AliasKey { owner: s.changes[j].address, key: felt(0) }) }
+                    for w in s.run.host.writes { journal.push(w) }
+                    if last { edits = allocate_aliases(mut s.run.host, journal, mut keys)? }
+                }
                 elapsed += std.perf.now_ns() - begin
                 match result {
                     .Err(err) => {
@@ -115,7 +132,7 @@ priv fn window_cli(args: [str]) needs { std.sys.Random, std.sys.Fs, std.sys.Stdi
                         fault = true
                     },
                     .Ok(bill) => {
-                        let json = window_json(s, height, bill)
+                        let json = window_json(s, height, bill, edits, last)
                         if round == 0 {
                             std.sys.Stdio.write_out(json.view_of())?
                             expected.push(move json)

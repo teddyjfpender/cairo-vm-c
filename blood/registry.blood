@@ -9,7 +9,7 @@ priv struct WindowClass { hash: Felt, sierra: bool, busy: bool = false }
 priv struct Binding { address: Felt, hash: Felt }
 
 priv struct Registry {
-    token: Felt, abi: MainnetAbi, code: Vec<Contract>, meta: Vec<WindowClass>
+    aliases: bool, token: Felt, abi: MainnetAbi, code: Vec<Contract>, meta: Vec<WindowClass>
 }
 
 priv struct WindowBlock {
@@ -31,11 +31,13 @@ priv struct WindowState {
 }
 
 priv fn read_registry(mut r: Reader, fast: bool) -> Registry fails { Fault } {
-    if !eqf(take_word(mut r)?, felt(0x534e5635)) { fail .Operand }
+    let magic = take_word(mut r)?
+    let aliases = eqf(magic, felt(0x534e5636))
+    if !aliases && !eqf(magic, felt(0x534e5635)) { fail .Operand }
     let token = take_word(mut r)?
     let count = reader_size(mut r, 512)?
     if count == 0 || iszero(token) { fail .Operand }
-    let engine = Registry { token, abi: mainnet_abi(), code: [], meta: [] }
+    let engine = Registry { aliases, token, abi: mainnet_abi(), code: [], meta: [] }
     let ped = if fast { PedersenTable.new() } else { PedersenTable { points: [] } }
     let roots = if fast { root_table() } else { empty_roots() }
     for i in 0..count {

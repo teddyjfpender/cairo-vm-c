@@ -1,0 +1,91 @@
+namespace cairo
+
+// Compression aliases use numerical address order. Each owner's keys
+// precede its address. A key shared across contracts gets one alias.
+@derive(Copy)
+priv struct AliasKey { owner: Felt, key: Felt }
+
+priv fn alias_less(a: AliasKey, b: AliasKey) -> bool {
+    if eqf(a.owner, b.owner) { return less_word(a.key, b.key) }
+    less_word(a.owner, b.owner)
+}
+
+// Heap sort bounds work even for reverse-sorted input.
+priv fn sink_key(mut keys: Vec<AliasKey>, root: u64, end: u64) {
+    let i = root
+    let value = keys[i]
+    while i * 2 + 1 < end {
+        let j = i * 2 + 1
+        if j + 1 < end && alias_less(keys[j], keys[j + 1]) { j += 1 }
+        if !alias_less(value, keys[j]) { break }
+        keys[i] = keys[j]
+        i = j
+    }
+    keys[i] = value
+}
+
+priv fn sort_keys(mut keys: Vec<AliasKey>) {
+    let n = keys.len()
+    for j in 0..(n / 2) { sink_key(mut keys, n / 2 - 1 - j, n) }
+    while n > 1 {
+        n -= 1
+        let old = keys[n]
+        keys[n] = keys[0]
+        keys[0] = old
+        sink_key(mut keys, 0, n)
+    }
+}
+
+@derive(Copy)
+priv struct AliasEdit { key: Felt, value: Felt }
+
+priv fn alias_slot(h: Host, key: Felt) -> u64 fails { Fault } {
+    let i = h.index[slot_bucket(h, felt(2), key)]
+    if i == 0 { fail .Missing }
+    i.to_u64() - 1
+}
+
+priv fn assign_alias(mut h: Host, key: Felt, next: Felt, mut edits: Vec<AliasEdit>) -> Felt fails { Fault } {
+    if less_word(key, felt(128)) { return next }
+    let slot = alias_slot(h, key)?
+    let value = h.storage[slot].value
+    if iszero(value) {
+        h.storage[slot].value = next
+        edits.push(AliasEdit { key, value: next })
+        let after = addf(next, felt(1))
+        if after.d >> 59 != 0 { fail .Limit }
+        return after
+    }
+    if less_word(value, felt(128)) || !less_word(value, next) { fail .Assertion }
+    next
+}
+
+// A missing opening invalidates the whole private candidate.
+priv fn allocate_aliases(mut h: Host, journal: [Change], mut keys: Vec<AliasKey>) -> Vec<AliasEdit> fails { Fault } {
+    let seen = Vec.filled<bool>(h.storage.len(), false)
+    for w in journal {
+        if seen[w.index] { continue }
+        seen[w.index] = true
+        let slot = h.storage[w.index]
+        if less_word(slot.contract, felt(16)) || eqf(w.old, slot.value) { continue }
+        keys.push(AliasKey { owner: slot.contract, key: slot.key })
+    }
+    sort_keys(mut keys)
+    let counter = alias_slot(h, felt(0))?
+    let initial = h.storage[counter].value
+    let next = if iszero(initial) { felt(128) } else { initial }
+    if next.d >> 59 != 0 || less_word(next, felt(128)) { fail .Operand }
+    let edits: Vec<AliasEdit> = []
+    for i in 0..keys.len() {
+        let row = keys[i]
+        next = assign_alias(mut h, row.key, next, mut edits)?
+        if i + 1 == keys.len() || !eqf(row.owner, keys[i + 1].owner) {
+            next = assign_alias(mut h, row.owner, next, mut edits)?
+        }
+    }
+    if !eqf(next, initial) {
+        h.storage[counter].value = next
+        edits.push(AliasEdit { key: felt(0), value: next })
+    }
+    edits
+}

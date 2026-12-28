@@ -9,7 +9,8 @@ from pathlib import Path
 
 from prepare import GAS, HEIGHTS, PRIME, STRK, class_words, load, same
 
-MAGIC = 0x534e5635
+MAGIC = 0x534e5636
+ISOLATED_MAGIC = 0x534e5635
 
 
 def envelope(block, tx, nonce, slots, history):
@@ -64,8 +65,29 @@ def apply(diff, bindings, nonces, slots):
             slots[row["address"], entry["key"]] = entry["value"]
 
 
+def block_words(block, txs, state, history):
+    bindings, nonces, slots = state
+    words = [len(bindings)]
+    for address, class_hash in sorted(bindings.items()):
+        words.extend((int(address, 16), int(class_hash, 16)))
+    words.append(len(txs))
+    previous = nonces.copy()
+    for i, tx in enumerate(txs):
+        sender = tx["sender_address"]
+        nonce = previous[sender]
+        words.extend(envelope(block, tx, nonce, {} if i else slots, history))
+        previous[sender] = hex(int(nonce, 16) + 1)
+    return words
+
+
 def snapshots(archive, anchor, heights, tx_index=None):
     bindings, nonces, slots = initial_state(anchor)
+    if tx_index is None:
+        # Opened at the same parent as the account data. The paired
+        # verifier authenticates these against the initial Patricia root.
+        for key, value in archive["aliases.json"]["aliases"].items():
+            slots["0x2", key] = value
+        slots["0x2", "0x0"] = archive["history.json"]["alias_counter"]
     parent, root = anchor["parent"], anchor["root"]
     history = {int(k): h for k, h in archive["history.json"]["hashes"].items()}
     for height in HEIGHTS:
@@ -77,27 +99,23 @@ def snapshots(archive, anchor, heights, tx_index=None):
         txs = [row["transaction"] for row in block["transactions"]]
         same(block["transaction_count"], len(txs), "transaction count")
         if height in heights:
-            if tx_index is not None:
-                if len(heights) != 1 or not 0 <= tx_index < len(txs):
-                    raise ValueError("isolation needs one height and a valid transaction index")
-                for row in record["traces"][:tx_index]:
-                    apply(row["trace_root"]["state_diff"], bindings, nonces, slots)
-                txs = [txs[tx_index]]
-            words = [len(bindings)]
-            for address, class_hash in sorted(bindings.items()):
+            state = bindings, nonces, slots
+            for class_hash in bindings.values():
                 if class_hash != "0x0" and class_hash not in anchor["classes"]:
                     raise ValueError("missing deployed class " + class_hash)
-                words.extend((int(address, 16), int(class_hash, 16)))
-            words.append(len(txs))
-            previous = nonces.copy()
-            for i, tx in enumerate(txs):
-                sender = tx["sender_address"]
-                nonce = previous[sender]
-                words.extend(envelope(block, tx, nonce, {} if i else slots, history[height - 10]))
-                previous[sender] = hex(int(nonce, 16) + 1)
-            yield height, words
-            if tx_index is not None:
-                return
+            if tx_index is None:
+                yield height, block_words(block, txs, state, history[height - 10])
+            else:
+                if tx_index != "all" and (len(heights) != 1 or not 0 <= tx_index < len(txs)):
+                    raise ValueError("isolation needs one height and a valid transaction index")
+                state = bindings.copy(), nonces.copy(), slots.copy()
+                for i, tx in enumerate(txs):
+                    if i == tx_index or tx_index == "all":
+                        yield height, block_words(block, [tx], state, history[height - 10])
+                        if i == tx_index:
+                            return
+                    if i + 1 < len(txs):
+                        apply(record["traces"][i]["trace_root"]["state_diff"], *state)
 
         # The block under test is complete before we advance the parent.
         parent, root = block["block_hash"], block["new_root"]
@@ -110,6 +128,11 @@ def write(directory, path, heights=HEIGHTS, tx_index=None):
     archive, anchor = load(directory, "modern"), load(directory, "execution")
     batches = list(snapshots(archive, anchor, heights, tx_index))
     same([n for n, _ in batches], list(heights), "ordered heights")
+    write_batches(path, anchor, batches, tx_index is not None)
+    return archive, anchor
+
+
+def write_batches(path, anchor, batches, isolated=False):
     classes = anchor["classes"]
     with path.open("w") as output:
         def emit(words):
@@ -117,14 +140,13 @@ def write(directory, path, heights=HEIGHTS, tx_index=None):
                 if type(n) is not int or not 0 <= n < PRIME:
                     raise ValueError("noncanonical image word")
                 output.write(f"{n:#x}\n")
-        emit([MAGIC, int(STRK, 16), len(classes)])
+        emit([ISOLATED_MAGIC if isolated else MAGIC, int(STRK, 16), len(classes)])
         for key, row in sorted(classes.items(), key=lambda kv: int(kv[0], 16)):
             emit([int(key, 16), int(row["version"] >= [1, 7, 0])])
             emit(class_words(row["class"]))
         emit([len(batches)])
         for _, words in batches:
             emit(words)
-    return archive, anchor
 
 
 def selection(parser):
