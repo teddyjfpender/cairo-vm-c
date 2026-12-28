@@ -1,0 +1,461 @@
+/* Fresh SN_MAIN input collection for the block executor and OS hint host. */
+#define _POSIX_C_SOURCE 200809L
+#include "fresh.h"
+#include "poseidon.h"
+#ifdef SNOS_PATRICIA
+#include "patricia.h"
+#endif
+
+#include <curl/curl.h>
+#include <json-c/json.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+typedef struct json_object Json;
+enum { CHAIN, PARENT, HEADER, RECEIPTS, UPDATE, BEFORE, AFTER, HISTORY, CALLS = HISTORY + 9 };
+
+static Json *get(Json *obj, const char *key) {
+    if (!json_object_is_type(obj, json_type_object)) return NULL;
+    return json_object_object_get(obj, key);
+}
+
+static const char *str(Json *value) {
+    if (!json_object_is_type(value, json_type_string)) return "";
+    const char *s = json_object_get_string(value);
+    return s && strlen(s) == (size_t)json_object_get_string_len(value) ? s : "";
+}
+
+static int number(const char *s, Felt *out) {
+    return !strncmp(s, "0x", 2) && strlen(s) <= 66 && felt_parse(out, s);
+}
+
+static int equal(const Felt *a, const Felt *b) {
+    return !memcmp(a->limb, b->limb, sizeof a->limb);
+}
+
+static int matches(Json *value, const Felt *want) {
+    Felt actual;
+    return number(str(value), &actual) && equal(&actual, want);
+}
+
+/* A duplicate field can silently disappear during parsing. Count colons
+ * outside strings on the wire and compare to the number of fields left.
+ * Disallow NUL (including escaped NUL) and bound work before DOM allocation. */
+static int scan(const char *p, size_t n, size_t *fields) {
+    size_t tokens = 0;
+    int quoted = 0;
+    *fields = 0;
+    for (size_t i = 0; i < n; ++i) {
+        if (!p[i]) return 0;
+        if (quoted && p[i] == '\\') {
+            if (++i >= n || !p[i] || (n-i >= 5 && !memcmp(p+i, "u0000", 5))) return 0;
+        } else if (p[i] == '"') {
+            quoted = !quoted;
+        } else if (!quoted) {
+            if (p[i] == ':') ++*fields;
+            if (strchr(":,[{", p[i]) && ++tokens > 524288) return 0;
+        }
+    }
+    return !quoted;
+}
+
+static size_t count_fields(Json *v) {
+    size_t total = 0;
+    if (json_object_is_type(v, json_type_object)) {
+        json_object_object_foreach(v, key, child) {
+            (void)key;
+            total += 1 + count_fields(child);
+        }
+    } else if (json_object_is_type(v, json_type_array)) {
+        size_t n = json_object_array_length(v);
+        for (size_t i = 0; i < n; ++i)
+            total += count_fields(json_object_array_get_idx(v, i));
+    }
+    return total;
+}
+
+static Json *parse(const char *p, size_t n) {
+    size_t fields;
+    if (!p || !n || n > SNOS_INPUT_MAX || !scan(p, n, &fields)) return NULL;
+    struct json_tokener *tok = json_tokener_new_ex(64);
+    if (!tok) return NULL;
+    json_tokener_set_flags(tok, JSON_TOKENER_STRICT | JSON_TOKENER_VALIDATE_UTF8);
+    Json *batch = json_tokener_parse_ex(tok, p, (int)n);
+    int ok = json_tokener_get_error(tok) == json_tokener_success &&
+             json_tokener_get_parse_end(tok) == n && count_fields(batch) == fields;
+    json_tokener_free(tok);
+    if (!ok) { json_object_put(batch); return NULL; }
+    return batch;
+}
+
+static int unpack(Json *batch, Json **v) {
+    if (!json_object_is_type(batch, json_type_array) ||
+        json_object_array_length(batch) != CALLS) return 0;
+    for (size_t i = 0; i < CALLS; ++i) {
+        Json *item = json_object_array_get_idx(batch, i), *error;
+        Json *id = get(item, "id");
+        if (!json_object_is_type(id, json_type_int) ||
+            strcmp(str(get(item, "jsonrpc")), "2.0") ||
+            json_object_object_get_ex(item, "error", &error)) return 0;
+        int64_t k = json_object_get_int64(id);
+        if (k < 0 || k >= CALLS || v[k] || !(v[k] = get(item, "result"))) return 0;
+    }
+    return !strcmp(str(v[CHAIN]), "0x534e5f4d41494e");
+}
+
+static int accepted(Json *b, uint32_t height) {
+    Json *n = get(b, "block_number");
+    const char *s = str(get(b, "status"));
+    return json_object_is_type(n, json_type_int) && json_object_get_int64(n) == height &&
+           (!strcmp(s, "ACCEPTED_ON_L1") || !strcmp(s, "ACCEPTED_ON_L2"));
+}
+
+/* Modern SN_MAIN uses Poseidon hash_many([STARKNET_STATE_V0, contracts,
+ * classes]). Absorb two words at a time, with a final one for padding. */
+static int roots(Json *proof, const Felt *block_hash, const Felt *root) {
+    Json *g = get(proof, "global_roots");
+    Felt state[3] = {0}, classes, one = {{1,0,0,0}};
+    if (!matches(get(g, "block_hash"), block_hash) ||
+        !number(str(get(g, "contracts_tree_root")), state+1) ||
+        !number(str(get(g, "classes_tree_root")), &classes) ||
+        !felt_parse(state, "0x535441524b4e45545f53544154455f5630") ||
+        !cvm_poseidon(state, state)) return 0;
+    felt_add(state, state, &classes);
+    felt_add(state+1, state+1, &one);
+    return cvm_poseidon(state, state) && equal(state, root);
+}
+
+static int compare_felts(const void *a, const void *b) {
+    const Felt *x = a, *y = b;
+    return memcmp(x->limb, y->limb, sizeof x->limb);
+}
+
+static int transaction_order(Json *hashes, Json *pairs) {
+    if (!json_object_is_type(hashes, json_type_array) ||
+        !json_object_is_type(pairs, json_type_array)) return 0;
+    size_t n = json_object_array_length(pairs);
+    if (n != json_object_array_length(hashes) || n > 65536) return 0;
+    if (!n) return 1;
+    Felt *ids = malloc(n * sizeof *ids);
+    if (!ids) return 0;
+    int ok = 0;
+    for (size_t i = 0; i < n; ++i) {
+        Json *pair = json_object_array_get_idx(pairs, i);
+        Json *tx = get(pair, "transaction"), *receipt = get(pair, "receipt"), *h;
+        const char *type = str(get(tx, "type"));
+        const char *status = str(get(receipt, "execution_status"));
+        if (!*type || strcmp(type, str(get(receipt, "type"))) ||
+            (strcmp(status, "SUCCEEDED") && strcmp(status, "REVERTED")) ||
+            !number(str(json_object_array_get_idx(hashes, i)), ids+i) ||
+            !matches(get(receipt, "transaction_hash"), ids+i) ||
+            (json_object_object_get_ex(tx, "transaction_hash", &h) &&
+             !matches(h, ids+i))) goto done;
+    }
+    qsort(ids, n, sizeof *ids, compare_felts);
+    for (size_t i = 1; i < n; ++i)
+        if (equal(ids+i-1, ids+i)) goto done;
+    ok = 1;
+done:
+    free(ids);
+    return ok;
+}
+
+static int diff_shape(Json *diff) {
+    static const char *const arrays[] = {
+        "storage_diffs", "deprecated_declared_classes", "declared_classes",
+        "deployed_contracts", "replaced_classes", "nonces"
+    };
+    for (size_t i = 0; i < sizeof arrays / sizeof *arrays; ++i)
+        if (!json_object_is_type(get(diff, arrays[i]), json_type_array)) return 0;
+    Json *changes = get(diff, "storage_diffs");
+    Felt f;
+    for (size_t i = 0; i < json_object_array_length(changes); ++i) {
+        Json *c = json_object_array_get_idx(changes, i);
+        Json *entries = get(c, "storage_entries");
+        if (!number(str(get(c, "address")), &f) ||
+            !json_object_is_type(entries, json_type_array)) return 0;
+        for (size_t j = 0; j < json_object_array_length(entries); ++j) {
+            Json *entry = json_object_array_get_idx(entries, j);
+            if (!number(str(get(entry, "key")), &f) ||
+                !number(str(get(entry, "value")), &f)) return 0;
+        }
+    }
+    return 1;
+}
+
+static const char *validate(SnosInput *s, const Felt *pin) {
+    Json *v[CALLS] = {0};
+    if (!unpack(s->batch, v)) return "expected sixteen distinct SN_MAIN RPC results";
+    s->parent = v[PARENT];
+    s->block = v[RECEIPTS];
+    s->transactions = get(s->block, "transactions");
+    s->state_diff = get(v[UPDATE], "state_diff");
+    s->before = v[BEFORE];
+    s->after = v[AFTER];
+    if (!accepted(s->parent, s->height-1) ||
+        !number(str(get(s->parent, "block_hash")), &s->parent_hash) ||
+        !number(str(get(s->parent, "new_root")), &s->old_root))
+        return "invalid parent block";
+    if (!accepted(s->block, s->height) || !accepted(v[HEADER], s->height) ||
+        !number(str(get(s->block, "block_hash")), &s->block_hash) ||
+        (pin && !equal(&s->block_hash, pin)) ||
+        !number(str(get(s->block, "new_root")), &s->new_root) ||
+        !matches(get(s->block, "parent_hash"), &s->parent_hash) ||
+        !matches(get(v[HEADER], "parent_hash"), &s->parent_hash) ||
+        !matches(get(v[HEADER], "block_hash"), &s->block_hash) ||
+        !matches(get(v[HEADER], "new_root"), &s->new_root))
+        return "block number, acceptance, parent link or block hash mismatch";
+    if (!matches(get(v[UPDATE], "block_hash"), &s->block_hash) ||
+        !matches(get(v[UPDATE], "old_root"), &s->old_root) ||
+        !matches(get(v[UPDATE], "new_root"), &s->new_root) ||
+        !diff_shape(s->state_diff)) return "invalid state update";
+    if (!roots(s->before, &s->parent_hash, &s->old_root) ||
+        !roots(s->after, &s->block_hash, &s->new_root))
+        return "global roots fail block binding or Poseidon state commitment";
+    if (!transaction_order(get(v[HEADER], "transactions"), s->transactions))
+        return "transaction hashes and receipts disagree";
+    s->count = json_object_array_length(s->transactions);
+    Felt history;
+    if (!number(str(get(s->parent, "parent_hash")), &history)) return "missing ancestor";
+    for (unsigned i = HISTORY; i < CALLS; ++i) {
+        if (!accepted(v[i], s->height - 2 - (i-HISTORY)) ||
+            !matches(get(v[i], "block_hash"), &history) ||
+            (i+1 < CALLS && !number(str(get(v[i], "parent_hash")), &history)))
+            return "block hash history mismatch";
+    }
+    s->historical_hash = history;
+    return NULL;
+}
+
+#ifdef SNOS_PATRICIA
+const char *snos_input_empty(const SnosInput *s) {
+    if (!s || !s->batch || s->height < 10 || s->count)
+        return "expected a parsed block with zero transactions";
+    /* Reject additional state changes, including extension fields. */
+    Json *diff = s->state_diff;
+    json_object_object_foreach(diff, name, changes) {
+        if (!strcmp(name, "storage_diffs")) continue;
+        if (!json_object_is_type(changes, json_type_array) || json_object_array_length(changes))
+            return "unexpected state changes in empty block";
+    }
+    Json *writes = get(diff, "storage_diffs");
+    if (json_object_array_length(writes) != 1) return "expected one changed contract";
+    Json *contract = json_object_array_get_idx(writes, 0);
+    Json *entries = get(contract, "storage_entries");
+    Felt system = {{1,0,0,0}}, key = {{s->height-10,0,0,0}};
+    if (json_object_object_length(contract) != 2 ||
+        !matches(get(contract, "address"), &system) ||
+        json_object_array_length(entries) != 1) return "expected one system storage write";
+    Json *write = json_object_array_get_idx(entries, 0);
+    if (json_object_object_length(write) != 2 ||
+        !matches(get(write, "key"), &key) ||
+        !matches(get(write, "value"), &s->historical_hash))
+        return "buffered block hash differs from ancestor";
+    if (!snos_empty_transition(s->before, &s->old_root, &s->new_root,
+                               s->height, &s->historical_hash, &s->parent_hash))
+        return "could not derive child root from parent Patricia proof";
+    return NULL;
+}
+#endif
+
+void snos_input_close(SnosInput *input) {
+    if (input) {
+        json_object_put(input->batch);
+        memset(input, 0, sizeof *input);
+    }
+}
+
+const char *snos_input_parse(SnosInput *out, uint32_t height, const Felt *hash,
+                             const char *bytes, size_t length) {
+    if (!out) return "missing output";
+    memset(out, 0, sizeof *out);
+    if (height < 10) return "height must be at least ten";
+    SnosInput tmp = { .height = height, .batch = parse(bytes, length) };
+    if (!tmp.batch) return "invalid, ambiguous or oversized RPC JSON";
+    const char *error = validate(&tmp, hash);
+    if (error) snos_input_close(&tmp);
+    else *out = tmp;
+    return error;
+}
+
+typedef struct { char *data; size_t size, capacity; } Buffer;
+
+static size_t receive(char *p, size_t size, size_t count, void *ctx) {
+    Buffer *b = ctx;
+    if (!size || count > (SNOS_INPUT_MAX - b->size) / size) return 0;
+    size_t n = size * count;
+    if (!n) return 0;
+    if (n + b->size > b->capacity) {
+        size_t cap = b->capacity ? b->capacity : 65536;
+        while (cap < b->size + n) cap *= 2;
+        char *r = realloc(b->data, cap);
+        if (!r) return 0;
+        b->data = r;
+        b->capacity = cap;
+    }
+    memcpy(b->data + b->size, p, n);
+    b->size += n;
+    return n;
+}
+
+static int request(char *q, size_t size, uint32_t height) {
+    static const char *const methods[CALLS] = {
+        "chainId", "getBlockWithTxHashes", "getBlockWithTxHashes",
+        "getBlockWithReceipts", "getStateUpdate", "getStorageProof", "getStorageProof"
+    };
+    char prior[192];
+    int written = snprintf(prior, sizeof prior,
+        ",\"class_hashes\":[],\"contract_addresses\":[\"0x1\"],"
+        "\"contracts_storage_keys\":[{\"contract_address\":\"0x1\","
+        "\"storage_keys\":[\"0x%lx\"]}]", (unsigned long)height - 10);
+    if (written < 0 || (size_t)written >= sizeof prior) return 0;
+    const char *probe = ",\"class_hashes\":[],\"contract_addresses\":[\"0x1\"],"
+                        "\"contracts_storage_keys\":[]";
+    size_t used = 0;
+    for (unsigned i = 0; i < CALLS; ++i) {
+        char params[256] = "[]";
+        if (i != CHAIN) {
+            unsigned long h = i >= HISTORY ? height - 2 - (i-HISTORY) :
+                              height - (i == PARENT || i == BEFORE);
+            int len = snprintf(params, sizeof params, "{\"block_id\":{\"block_number\":%lu}%s}",
+                               h, i == BEFORE ? prior : i == AFTER ? probe : "");
+            if (len < 0 || (size_t)len >= sizeof params) return 0;
+        }
+        int len = snprintf(q + used, size-used,
+            "%c{\"jsonrpc\":\"2.0\",\"id\":%u,\"method\":\"starknet_%s\",\"params\":%s}%s",
+            i ? ',' : '[', i, methods[i >= HISTORY ? HEADER : i], params, i == CALLS-1 ? "]" : "");
+        if (len < 0 || (size_t)len >= size-used) return 0;
+        used += (size_t)len;
+    }
+    return 1;
+}
+
+const char *snos_input_fetch(uint32_t height, char **bytes, size_t *length) {
+    if (!bytes || !length) return "missing RPC output";
+    *bytes = NULL;
+    *length = 0;
+    char q[4096];
+    if (height < 10 || !request(q, sizeof q, height)) return "invalid request";
+    CURL *curl = curl_easy_init();
+    struct curl_slist *headers = curl_slist_append(NULL, "Content-Type: application/json");
+    Buffer b = {0};
+    long status = 0;
+    const char *err = "SN_MAIN request setup failed";
+    if (!curl || !headers ||
+        curl_easy_setopt(curl, CURLOPT_URL, "https://mainnet.nodes.starknet.org/rpc/v0_10") ||
+        curl_easy_setopt(curl, CURLOPT_POSTFIELDS, q) ||
+        curl_easy_setopt(curl, CURLOPT_HTTPHEADER, headers) ||
+        curl_easy_setopt(curl, CURLOPT_ACCEPT_ENCODING, "") ||
+        curl_easy_setopt(curl, CURLOPT_NOSIGNAL, 1L) ||
+        curl_easy_setopt(curl, CURLOPT_TIMEOUT, 90L) ||
+        curl_easy_setopt(curl, CURLOPT_CONNECTTIMEOUT, 10L) ||
+        curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, receive) ||
+        curl_easy_setopt(curl, CURLOPT_WRITEDATA, &b)) goto finish;
+    CURLcode result = curl_easy_perform(curl);
+    if (result != CURLE_OK) { err = curl_easy_strerror(result); goto finish; }
+    if (curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &status) || status != 200 || !b.size) {
+        err = "SN_MAIN HTTP response failed or empty";
+        goto finish;
+    }
+    *bytes = b.data;
+    *length = b.size;
+    b.data = NULL;
+    err = NULL;
+finish:
+    free(b.data);
+    if (curl) curl_easy_cleanup(curl);
+    curl_slist_free_all(headers);
+    return err;
+}
+
+#ifdef SNOS_FETCH_MAIN
+#include <unistd.h>
+
+static const char *load(const char *path, char **bytes, size_t *size) {
+    FILE *fp = fopen(path, "rb");
+    if (!fp) return "cannot open input";
+    Buffer b = {0};
+    char buf[65536];
+    size_t n;
+    while ((n = fread(buf, 1, sizeof buf, fp)) != 0)
+        if (receive(buf, 1, n, &b) != n) break;
+    int ok = !n && !ferror(fp) && feof(fp);
+    fclose(fp);
+    if (!ok) { free(b.data); return "input read failed or too large"; }
+    *bytes = b.data;
+    *size = b.size;
+    return NULL;
+}
+
+/* Publish a private, complete recording in a trusted directory, never replace. */
+static int publish(const char *path, const char *bytes, size_t size) {
+    char *tmp = malloc(strlen(path) + sizeof ".XXXXXX");
+    if (!tmp) return 0;
+    strcpy(tmp, path);
+    strcat(tmp, ".XXXXXX");
+    int ok = 0, fd = mkstemp(tmp);
+    if (fd >= 0) {
+        FILE *fp = fdopen(fd, "wb");
+        if (fp) {
+            ok = fwrite(bytes, 1, size, fp) == size && !fflush(fp) && !fsync(fd);
+            if (fclose(fp)) ok = 0;
+            if (ok) ok = !link(tmp, path);
+        } else {
+            close(fd);
+        }
+        unlink(tmp);
+    }
+    free(tmp);
+    return ok;
+}
+
+int main(int argc, char **argv) {
+    unsigned long h;
+    Felt pin;
+    int empty = 0;
+#ifdef SNOS_PATRICIA
+    empty = argc > 1 && (!strcmp(argv[1], "empty") || !strcmp(argv[1], "check-empty"));
+#endif
+    if ((argc != 4 && argc != 5) ||
+        (!empty && strcmp(argv[1], "mainnet") && strcmp(argv[1], "check")) ||
+        strspn(argv[2], "0123456789") != strlen(argv[2]) ||
+        (h = strtoul(argv[2], NULL, 10)) < 10 || h > UINT32_MAX ||
+        (argc == 5 && !number(argv[4], &pin))) {
+        fprintf(stderr, "usage: snos-fetch mainnet HEIGHT OUT.json [0xBLOCK_HASH]\n"
+                        "       snos-fetch check HEIGHT IN.json [0xBLOCK_HASH]\n"
+#ifdef SNOS_PATRICIA
+                        "       snos-fetch empty HEIGHT OUT.json [0xBLOCK_HASH]\n"
+                        "       snos-fetch check-empty HEIGHT IN.json [0xBLOCK_HASH]\n"
+#endif
+        );
+        return 2;
+    }
+    int live = !strcmp(argv[1], "mainnet") || !strcmp(argv[1], "empty");
+    if (live && curl_global_init(CURL_GLOBAL_DEFAULT)) return 1;
+    char *body = NULL;
+    size_t len = 0;
+    SnosInput s = {0};
+    const char *err = live ? snos_input_fetch((uint32_t)h, &body, &len) :
+                             load(argv[3], &body, &len);
+    if (!err) err = snos_input_parse(&s, (uint32_t)h, argc == 5 ? &pin : NULL, body, len);
+#ifdef SNOS_PATRICIA
+    if (!err && empty) err = snos_input_empty(&s);
+#endif
+    if (!err && live && !publish(argv[3], body, len)) err = "cannot publish new RPC batch";
+    if (!err) {
+        char block[FELT_HEX_SIZE], before[FELT_HEX_SIZE], after[FELT_HEX_SIZE];
+        felt_hex(block, &s.block_hash);
+        felt_hex(before, &s.old_root);
+        felt_hex(after, &s.new_root);
+        printf("{\"height\":%lu,\"block_hash\":\"%s\",\"old_root\":\"%s\","
+               "\"new_root\":\"%s\",\"transactions\":%zu,\"bytes\":%zu,"
+               "\"empty_transition_checked\":%s}\n",
+               h, block, before, after, s.count, len, empty ? "true" : "false");
+    } else fprintf(stderr, "snos-fetch: %s\n", err);
+    snos_input_close(&s);
+    free(body);
+    if (live) curl_global_cleanup();
+    return err ? 1 : 0;
+}
+#endif

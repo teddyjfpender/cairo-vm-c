@@ -6,11 +6,16 @@ VM := ..
 CFLAGS ?= -O3 -DCVM_USE_INT128
 PKGS := json-c libcrypto libcurl libisal minizip
 .PHONY: all check FORCE
-all: $(OUT)/snos-c
+all: $(OUT)/snos-c $(OUT)/snos-fetch
 
-$(OUT)/snos-c: snos.c headers.c FORCE
+vm: FORCE
 	mkdir -p "$(OUT)"
 	$(MAKE) -C "$(VM)" build/libcvm.a CFLAGS="$(CFLAGS)"
+
+$(OUT)/snos-fetch: fresh.c fresh.h patricia.c patricia.h vm
+	$(CC) -std=c11 -Wall -Wextra -Werror $(CFLAGS) -DSNOS_FETCH_MAIN -DSNOS_PATRICIA -I../include $(pkg-config --cflags json-c libcurl) fresh.c patricia.c ../build/libcvm.a $(pkg-config --libs json-c libcurl) -o "$@"
+
+$(OUT)/snos-c: snos.c headers.c vm
 	$(CC) -pthread -std=c11 -Wall -Wextra -Werror $(CFLAGS) -I$(VM)/include $$(pkg-config --cflags $(PKGS)) $< headers.c $(VM)/build/libcvm.a $$(pkg-config --libs $(PKGS)) -o "$@"
 
 check: all
@@ -34,3 +39,13 @@ prove prove-live: all
 	@test -n "$(JOB)" -a -n "$(PINNED_DIGEST)" -a -n "$(DEST)" || \
 	    { echo 'Supply JOB=... PINNED_DIGEST=... DEST=...'; exit 2; }
 	python3 check.py $@ "$(OUT)/snos-c" "$(JOB)" "$(PINNED_DIGEST)" "$(DEST)"
+
+.PHONY: vm check-input check-host
+check-input: $(OUT)/snos-fetch
+	python3 test_fresh.py "$(OUT)/snos-fetch"
+
+BF := ../blockifier
+check-host:
+	$(MAKE) -C $(BF) build/play.class build/account.class CFLAGS="$(CFLAGS)"
+	$(CC) -std=c11 $(CFLAGS) -Wall -Wextra -Werror -I$(BF) -I$(BF)/build/cvm/include/cairo-vm-c host.c test_host.c $(BF)/read_class.c $(BF)/build/libblockifier.a $(BF)/build/cvm/lib/libcvm.a -pthread -lcrypto -o $(BF)/build/test-snos
+	cd $(BF) && ./build/test-snos
