@@ -30,8 +30,9 @@ typedef struct {
 typedef struct {
     CvmInsn insn;
     unsigned char valid, kind;
-    /* APPEND and grouped INDIRECT store spans, jumps store targets. */
-    size_t argument;
+    /* APPEND and grouped INDIRECT store spans, jumps store targets, ADVANCE its constant.
+     * cvm_prepare leaves a step PLAIN if it needs more than these four bytes. */
+    unsigned argument;
 } Plan;
 
 enum { CVM_PLAIN, CVM_APPEND, CVM_CALL, CVM_RET, CVM_JUMP, CVM_BRANCH,

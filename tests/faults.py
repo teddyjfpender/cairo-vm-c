@@ -524,6 +524,10 @@ FAULTS["src/class_loop.h"] = {
     "a row has the registers from before a system call":
         ("                if (rows && !marks && h->hints[i].kind == CVM_SYSCALL)\n                    rows[n-omit] = v->r;\n", ""),
 }
+FAULTS["src/plan.c"] = {
+    "a plan drops the high half of a constant": (" && p->image[i+1].as.f.limb[0] <= UINT_MAX", ""),
+    "a plan drops the high half of a target": (" || to.limb[0] > UINT_MAX", ""),
+}
 FAULTS["src/cpu.c"] = {
     "a group has one row": ("                    if (n > 1) group_rows(v->program,trace+completed,old,n);\n", ""),
     "equal appends run over the stop address": ("stop && !stop->seg ? stop->off : (size_t)-1,", "(size_t)-1,"),

@@ -1628,6 +1628,42 @@ static void hinted_reservation(void)
     cvm_program_free(p);
 }
 
+/* A plan keeps four bytes of a constant or a target. A larger one is not
+ * planned, and the step must still move AP or PC by all of it. */
+static void wide_argument(void)
+{
+    static const size_t caps[SEGMENTS] = {2,STACK,8,16*MOST,1,1};
+    static const CvmWord by[] = {UINT_MAX, (CvmWord)UINT_MAX+1, (CvmWord)UINT_MAX+4};
+    static Side side[2];
+    static Input t;
+    Felt code[2] = {{{0,0,0,0}},{{0,0,0,0}}};
+    CvmProgram *p;
+    CvmHints *h;
+    size_t i, k;
+    int jump;
+    t.start.ap = t.start.fp = t.used = 2;
+    t.stack[1].kind = CVM_FELT;
+    for (jump = 0; jump < 2; ++jump) for (k = 0; k < 3; ++k) {
+        code[0].limb[0] = jump ? 0x010780017fff7fffUL : 0x040780017fff7fffUL;
+        code[1].limb[0] = by[k];
+        p = cvm_program(code,2);
+        assert(p && p->plan[0].kind == (k ? CVM_PLAIN : jump ? CVM_JUMP : CVM_ADVANCE));
+        h = cvm_hints(p,NULL,0);
+        assert(h);
+        for (i = 0; i < 2; ++i) {
+            side[i].vm = cvm_new(p,caps,SEGMENTS,0);
+            assert(side[i].vm);
+        }
+        every_way(side,&t,h,1);
+        assert(side->done == 1);        /* there is no code at the end of the move */
+        assert(side->vm->r.ap == (jump ? 2 : 2+by[k]));
+        assert(side->vm->r.pc.off == (jump ? by[k] : 2));
+        for (i = 0; i < 2; ++i) cvm_free(side[i].vm);
+        cvm_hints_free(h);
+        cvm_program_free(p);
+    }
+}
+
 /* Test both orders of a comparison on a sum, including reduction
  * at the prime, a missing input and a pointer taking the slow path. */
 static void prepared_comparison(void)
@@ -1713,6 +1749,7 @@ int main(void)
     witness_products();
     prepared_comparison();
     hinted_reservation();
+    wide_argument();
     prepared_depth();
     prepared_period();
     prepared_moves();

@@ -79,7 +79,7 @@ void intervals(void)
         plan[i].valid = 1;
         plan[i].kind = (unsigned char)(kind == 0 ? CVM_CALL : kind == 1 ? CVM_RET :
                                        kind == 2 ? CVM_BRANCH : CVM_PLAIN);
-        plan[i].argument = nondet_size();
+        plan[i].argument = (unsigned)nondet_size();
     }
     for (i = 0; i < HINTS; ++i) {
         rows[i].kind = nondet_bool() ? CVM_LT : CVM_SYSCALL;
