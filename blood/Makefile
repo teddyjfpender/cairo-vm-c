@@ -56,3 +56,24 @@ bench-stack: stack-peers
 formal:
 	python3 -B formal/check.py
 	python3 -B formal/mutations.py -v
+
+# Public checks use only this checkout, Python, Blood, C and Z3.
+.PHONY: verify verify-mainnet
+verify: stress formal
+	cd .. && python3 -B blood/stack/modern/chain_tests.py
+	cd .. && python3 -B blood/stack/modern/window_tests.py
+	cd .. && python3 -B blood/stack/modern/result_tests.py
+	cd .. && python3 -B blood/stack/hint_parity.py
+	cd .. && python3 -B blood/stack/circuit_parity.py
+
+# Supply absolute paths for ORACLE (pinned inputs) and PEERS (executables).
+# Run after building blockifier, the genesis peer and the paired oracle.
+verify-mainnet: all
+	test -d "$(ORACLE)/fixtures" && test -x "$(PEERS)/fees" && test -x "$(PEERS)/window_rust"
+	cd .. && python3 -B blood/stack/genesis/compare.py "$(ORACLE)/fixtures/genesis.json.gz" --rust --check-only
+	cd .. && python3 -B blood/stack/modern/chain.py "$(ORACLE)/fixtures" build/chain.words
+	cd .. && python3 -B blood/stack/modern/chain_check.py "$(ORACLE)" --image build/chain.words \
+	    --fees "$(PEERS)/fees" --json build/chain.json
+	cd .. && python3 -B blood/stack/modern/window_compare.py "$(ORACLE)" "$(PEERS)" \
+	    --cpu "$(CPU)" --json build/window.json
+	cd .. && python3 -B blood/stack/modern/verify_results.py build/chain.json build/window.json
