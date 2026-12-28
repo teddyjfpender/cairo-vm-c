@@ -98,11 +98,22 @@ def problem(path, made):
     return ""
 
 
+def listed():
+    """What Git knows, or would take: not what a build left behind. The judge tests an export
+    without a repository of its own. It lies in a folder that the repository around it ignores,
+    so Git finds nothing there. An empty repository asks the same question of such a tree."""
+    def git(*args):
+        return subprocess.run(["git", *args], cwd=ROOT, capture_output=True, text=True, check=True).stdout.split()
+    ask = ["ls-files", "-co", "--exclude-standard", "tests", "tools", "formal"]
+    if (ROOT / ".git").exists():
+        return git(*ask)
+    with TemporaryDirectory() as empty:
+        git("init", "-q", "--bare", empty)
+        return git(f"--git-dir={empty}", f"--work-tree={ROOT}", *ask)
+
+
 def main():
-    # What Git knows, or would take: not what a build left behind.
-    listed = subprocess.run(["git", "ls-files", "-co", "--exclude-standard", "tests", "tools", "formal"],
-                            cwd=ROOT, capture_output=True, text=True, check=True).stdout.split()
-    files = [ROOT / name for name in listed if (ROOT / name).exists()]
+    files = [ROOT / name for name in listed() if (ROOT / name).exists()]
     assert len(files) > 200, "too few files: is this a checkout?"
     names = {path.name for path in files if path.suffix == ".c" and "formal" in path.parts}
     assert set(DEFINED) | set(KERNELS) <= names, f"no longer there: {(set(DEFINED) | set(KERNELS)) - names}"
