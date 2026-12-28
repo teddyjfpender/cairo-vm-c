@@ -266,17 +266,7 @@ RESIDUE void fe_sqr(Fe *r, const Fe *a)
 
 RESIDUE void fe_add(Fe *r, const Fe *a, const Fe *b)
 {
-    Word x, y, z, c;
-
-    /* As in felt_add, the low three limbs carry one bit each. Delay
-     * stores to keep a single carry chain even when a source aliases r. */
-    x = cvm_add_word(a->limb[0], b->limb[0], 0, &c);
-    y = cvm_add_word(a->limb[1], b->limb[1], c, &c);
-    z = cvm_add_word(a->limb[2], b->limb[2], c, &c);
-    r->limb[3] = a->limb[3] + b->limb[3] + c;
-    r->limb[0] = x;
-    r->limb[1] = y;
-    r->limb[2] = z;
+    cvm_add4(r->limb, r->limb+1, r->limb+2, r->limb+3, a->limb, b->limb);
 }
 
 /* Only for multiplication by 4 or 8 with a product below 2^256.
@@ -300,12 +290,8 @@ RESIDUE void fe_scale(Fe *r, const Fe *a, unsigned n)
 RESIDUE void fe_sub(Fe *r, const Fe *a, const Fe *b, Word k)
 {
     Word t0, t1, t2, t3;
-    Word c;
 
-    t0 = cvm_sub_word(a->limb[0], b->limb[0], 0, &c);
-    t1 = cvm_sub_word(a->limb[1], b->limb[1], c, &c);
-    t2 = cvm_sub_word(a->limb[2], b->limb[2], c, &c);
-    t3 = a->limb[3] - b->limb[3] - c;
+    cvm_sub4(&t0, &t1, &t2, &t3, a->limb, b->limb);
     /* k*p has just two nonzero limbs. Middle limbs change only
      * when the addition of k wraps at the bottom. Inputs are already
      * in temporaries, so either source may alias the destination. */

@@ -55,10 +55,7 @@ void felt_add(Felt *r, const Felt *a, const Felt *b)
 {
     Word x, y, z, h, c, borrow;
 
-    x = cvm_add_word(a->limb[0], b->limb[0], 0, &c);
-    y = cvm_add_word(a->limb[1], b->limb[1], c, &c);
-    z = cvm_add_word(a->limb[2], b->limb[2], c, &c);
-    h = a->limb[3] + b->limb[3] + c;
+    cvm_add4(&x, &y, &z, &h, a->limb, b->limb);
     /* p is (HIGH,0,0,1). A nonzero low limb settles a high
        tie and can absorb the entire low correction without a
        borrow. Preserve the full chain when that limb is zero. */
@@ -81,10 +78,7 @@ void felt_sub(Felt *r, const Felt *a, const Felt *b)
 {
     Word x, y, z, h, c, borrow;
 
-    x = cvm_sub_word(a->limb[0], b->limb[0], 0, &borrow);
-    y = cvm_sub_word(a->limb[1], b->limb[1], borrow, &borrow);
-    z = cvm_sub_word(a->limb[2], b->limb[2], borrow, &borrow);
-    h = a->limb[3] - b->limb[3] - borrow;
+    cvm_sub4(&x, &y, &z, &h, a->limb, b->limb);
     /* Bit 255 records a borrow for inputs in [0,p]. */
     borrow = h >> 63;
     r->limb[0] = cvm_add_word(x, borrow, 0, &c);
@@ -267,6 +261,59 @@ static long product(Felt *r, const Felt *a, const Felt *b)
 
 #endif
 
+#ifdef CVM_USE_INT128
+/* Two RC128 operands need only four word products. For B = 2^64,
+   the two carries added to the last column are at most B-2 and
+   B-1. Even with (B-1)^2 that column fits in Wide. Only five bits
+   of the answer can lie above bit 250. Read both inputs first. */
+static long mul_pair(Felt *r, const Felt *a, const Felt *b)
+{
+    Wide lo, u, v, top;
+
+    lo = (Wide)a->limb[0]*b->limb[0];
+    u = (Wide)a->limb[1]*b->limb[0] + (lo >> 64);
+    v = (Wide)a->limb[0]*b->limb[1] + (Word)u;
+    top = (Wide)a->limb[1]*b->limb[1] + (u >> 64) + (v >> 64);
+    r->limb[0] = (Word)lo;
+    r->limb[1] = (Word)v;
+    r->limb[2] = (Word)top;
+    r->limb[3] = (Word)(top >> 64) & 0x07ffffffffffffffUL;
+    return (long)(top >> 123);
+}
+
+/* One full field operand and one word. If b < 2^54 then
+   b*p/2^251 <= (2^54-1)*(1+17/2^59+1/2^251) < 2^54.
+   For wider factors fold the single excess word first, as in product.
+   A carry below HIGH gives |544*carry| < 2^69. */
+static long mul_factor(Felt *r, const Felt *a, Word b)
+{
+    Wide v;
+    __int128_t t;
+    Word carry;
+    int i;
+
+    carry = 0;
+    for (i = 0; i < 4; ++i) {
+        v = (Wide)a->limb[i]*b + carry;
+        r->limb[i] = (Word)v;
+        carry = (Word)(v >> 64);
+    }
+    if (b < (1UL << 54) || !carry) {
+        carry = (carry << 5) | (r->limb[3] >> 59);
+        r->limb[3] &= 0x07ffffffffffffffUL;
+        return (long)carry;
+    }
+    t = (__int128_t)r->limb[0] - 32*(__int128_t)carry;
+    r->limb[0] = (Word)t;
+    t = (t >> 64) + r->limb[1];
+    r->limb[1] = (Word)t;
+    t = (t >> 64) + r->limb[2];
+    r->limb[2] = (Word)t;
+    t = (t >> 64) + r->limb[3] - 544*(__int128_t)carry;
+    r->limb[3] = (Word)t & 0x07ffffffffffffffUL;
+    return (long)(t >> 59);
+}
+#else
 /* b fits 32 bits. Propagate one carry through eight small products.
    The top overflow and the five high bits of limb 3 are the quotient
    by 2^251, handled by the same final correction as a full product. */
@@ -293,27 +340,19 @@ static long mul_short(Felt *r, const Felt *a, Word b)
 {
     Word carry;
     int i;
-#ifdef CVM_USE_INT128
-    Wide t;
-#else
     Felt t;
-#endif
 
     carry = 0;
     for (i = 0; i < 3; ++i) {
-#ifdef CVM_USE_INT128
-        t = (Wide)a->limb[i] * b + carry;
-        r->limb[i] = (Word)t;
-        carry = (Word)(t >> 64);
-#else
         mul_word(&t, a->limb[i], b);
         r->limb[i] = t.limb[0] + carry;
         carry = t.limb[1] + (r->limb[i] < carry);
-#endif
     }
     r->limb[3] = carry & 0x07ffffffffffffffUL;
     return (long)(carry >> 59);
 }
+
+#endif
 
 void felt_mul(Felt *r, const Felt *a, const Felt *b)
 {
@@ -341,9 +380,15 @@ void felt_mul(Felt *r, const Felt *a, const Felt *b)
         return;
     }
 #endif
-    if (high_a && high_b)
-        q = product(r, a, b);
-    else if (!high_a && !high_b) {
+    if (high_a && high_b) {
+#ifdef CVM_USE_INT128
+        if (!(a->limb[2] | a->limb[3] | b->limb[2] | b->limb[3])) {
+            q = mul_pair(r, a, b);
+            if (!q) return;
+        } else
+#endif
+            q = product(r, a, b);
+    } else if (!high_a && !high_b) {
         mul_word(r, a->limb[0], b->limb[0]);
         return;
     } else {
@@ -353,17 +398,21 @@ void felt_mul(Felt *r, const Felt *a, const Felt *b)
             *r = factor ? *x : zero;
             return;
         }
+#ifdef CVM_USE_INT128
+        q = mul_factor(r, x, factor);
+#else
         if (factor <= MASK)
             q = mul_small(r, x, factor);
         else if (!x->limb[3])
             q = mul_short(r, x, factor);
         else
             q = product(r, a, b);
+#endif
         if (!q)
             return;
     }
-    /* The folded value is r + q*2^251. Since |q| < 2^47, subtracting
-       q*(17*2^192+1) leaves a residue strictly between -p and 2p. */
+    /* The folded value is r + q*2^251. With |q| < 2^54 the correction
+       |q|*(17*2^192+1) is below p, so one final adjustment suffices. */
     r->limb[3] -= (Word)(17 * q);
     if (q < 0)
         inc(r, (Word)-q);

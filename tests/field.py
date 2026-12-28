@@ -247,9 +247,24 @@ def check(lib):
                     for n in (x+d, P-x+d) if 0 <= n < P})
     products = [(x, y) for x in edges for y in edges]
     products += [(rng.randrange(P), rng.randrange(P)) for _ in range(3000)]
+    # Two RC128 operands, including the smallest product above 2^251
+    # for each divisor. Both signs of the one-word fold and the first
+    # word above its shortcut are checked with all three destinations.
+    cap = 1 << 128
+    narrow = [WORD, WORD+1, cap//32, cap//2, cap-2, cap-1]
+    for y in narrow:
+        split = (1 << 251)//y
+        for x in [*narrow, split-1, split, split+1]:
+            if 0 <= x < cap:
+                products.extend([(x, y)]*3)
+    products += [(rng.randrange(cap), rng.randrange(cap)) for _ in range(2048)]
+    for y in [*(1 << k for k in (32, 53, 54, 55, 58, 63)), WORD-1]:
+        for b in (y-1, y, y+1):
+            for x in (WORD**3-1, WORD**3, P-1, P-2, rng.randrange(P)):
+                products.extend([(x, b), (b, x)]*3)
     for i, (x, y) in enumerate(products):
         a, b = Felt(x), Felt(y)
-        dest = a if i % 2 else b
+        dest = (a, b, Felt(42))[i % 3]
         lib.felt_mul(dest, a, b)
         assert int(dest) == x*y % P, (x, y)
     print(f"felt: {len(pairs)} pairs, {len(squares)} squares, "
