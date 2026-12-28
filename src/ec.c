@@ -167,6 +167,7 @@ static int roots(CvmCurveTable *t)
  * declines to the reference. Test each magnitude once and leave
  * d itself to the join. At most 1 + 7*2 candidates and a zero
  * terminator fit. A short last byte ends at the highest set bit. */
+CVM_COLD
 static void comparisons(unsigned char *list, int d, int limit)
 {
     unsigned char seen[256] = {0};

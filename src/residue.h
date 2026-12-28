@@ -63,6 +63,21 @@ RESIDUE void fe_mul_c(Fe *r, const Fe *a, const Fe *b)
     REDUCE(r);
 }
 
+/* Keep the four mulx/adc results in integer registers through the
+ * stores. Packing to one vector here can serialize the next multiply,
+ * which reads the same limbs individually. All inputs are consumed
+ * before the first store, including when r aliases an input. */
+RESIDUE void fe_store(Fe *r, Word x0, Word x1, Word x2, Word x3)
+{
+    volatile Word *d;
+
+    d = r->limb;
+    d[0] = x0;
+    d[1] = x1;
+    d[2] = x2;
+    d[3] = x3;
+}
+
 #if defined(__x86_64__) && defined(__ADX__) && defined(__BMI2__) && \
     defined(__GNUC__) && defined(__OPTIMIZE__) && !defined(CVM_NO_ASM)
 /* After the first row, add a word times b to four words at offset i.
@@ -124,21 +139,6 @@ RESIDUE void fe_mul_c(Fe *r, const Fe *a, const Fe *b)
         : "+&r"(t0), "+&r"(t1), "+&r"(t2), "+&r"(t3), \
           "+&r"(t4), "+&r"(t5), "+&r"(t6), "+&r"(t7), \
           "=&r"(l), "=&r"(h) : "d"(HIGH) : "cc")
-
-/* Keep the four mulx/adc results in integer registers through the
- * stores. Packing to one vector here can serialize the next multiply,
- * which reads the same limbs individually. All inputs are consumed
- * before the first store, including when r aliases an input. */
-RESIDUE void fe_store(Fe *r, Word x0, Word x1, Word x2, Word x3)
-{
-    volatile Word *d;
-
-    d = r->limb;
-    d[0] = x0;
-    d[1] = x1;
-    d[2] = x2;
-    d[3] = x3;
-}
 
 RESIDUE __attribute__((noinline)) void fe_mul(Fe *r, const Fe *a, const Fe *b)
 {
@@ -279,6 +279,21 @@ RESIDUE void fe_add(Fe *r, const Fe *a, const Fe *b)
     r->limb[2] = z;
 }
 
+/* Only for multiplication by 4 or 8 with a product below 2^256.
+ * The input and output may coincide. Each pair of shifted pieces is
+ * disjoint, so no carry chain or intermediate reduction is needed. */
+RESIDUE void fe_scale(Fe *r, const Fe *a, unsigned n)
+{
+    Word x0, x1, x2, x3;
+
+    x0 = a->limb[0]; x1 = a->limb[1];
+    x2 = a->limb[2]; x3 = a->limb[3];
+    r->limb[0] = x0 << n;
+    r->limb[1] = (x1 << n) | (x0 >> (64-n));
+    r->limb[2] = (x2 << n) | (x1 >> (64-n));
+    r->limb[3] = (x3 << n) | (x2 >> (64-n));
+}
+
 /* Keep the borrow and carry in separate chains. The intermediate
  * difference wraps at 2^256, and adding k*p restores the same value
  * within the range required by each caller. */
@@ -383,6 +398,12 @@ RESIDUE_DATA const Fe fe_one = {{1, 0, 0, 0}};
 #define fe_sub(r,a,b,k) felt_sub(r,a,b)
 #define fe_tidy(a) ((void)(a))
 #define fe_unique(a) ((void)(a))
+RESIDUE void fe_scale(Fe *r, const Fe *a, unsigned n)
+{
+    felt_add(r,a,a);
+    felt_add(r,r,r);
+    if (n == 3) felt_add(r,r,r);
+}
 #define fe_zero(a) (!((a)->limb[0] | (a)->limb[1] | (a)->limb[2] | (a)->limb[3]))
 #define fe_in(r,a) (*(r) = *(a))
 #define fe_out(r,a) (*(r) = *(a))

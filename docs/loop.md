@@ -82,8 +82,10 @@ digests together. An incomplete or reordered stream fails the digest gate.
    compares the final registers, exact count, every segment and the host
    evidence. `--observe-class` checks the register rows of
    the grouped loop itself, including the interior steps of append and
-   indirect runs. It runs the copy of the loop that also marks touched
-   cells for hole counting (`src/touch.c`, from the same source file).
+   indirect runs. It runs the copy of the loop that keeps rows
+   (`src/touch.c`, from the same source file). A third copy there marks
+   the touched cells for hole counting, which one loop for both would
+   ask about at every step.
    `--trace-fast` asks `cvm_run_hinted` for the same rows. With a host, as
    here, that is now the same loop, so it checks the way in and no second
    dispatcher. The captured rows come from single steps. The
@@ -185,6 +187,12 @@ lake env python3 -IB "$dir/tests/live_plans.py" \
   --fixtures "$oracle/fixtures" --artifacts "$src/target/release" \
   --openzeppelin "$dir/build/erc20.casm.json" --account "$dir/build/account.casm.json"
 ```
+
+**Not run for today's plans.** The expected bytes in the reader, the two digests in the adapter and the counts below
+belong to an earlier table of operations. Since then fused comparisons, solved appends, calls that return at once
+and adjustments with their jump have got tags of their own, and the numbers behind them moved. Whoever has the
+model has to renew all three before this check can pass. `make check` only compiles the inspector. What checks
+today's tags is `tests/steps.c`, `make check-source-reuse` and `make check-source-grouped`.
 
 [The test-only inspector](../tests/plan.c) reads both the ordinary plan
 and its hint-aware operation byte. It repacks every accepted instruction

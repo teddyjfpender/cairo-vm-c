@@ -3,7 +3,7 @@
  * of a step can be worked out later from its registers. */
 #include <string.h>
 #define CVM_KEEP_ROWS
-#include "class_loop.h"
+#define CVM_BORROW
 #include "touch.h"
 
 #ifndef CVM_OWN_BLOCKS
@@ -20,32 +20,51 @@ static size_t cvm_cells_before(const Cvm *v, const Segment *s)
 }
 #endif
 
-/* Both ways to keep rows share one copy of the loop: it is large. */
-static CvmError kept_rows(Cvm *v, const CvmHints *h, CvmHost *host, size_t budget,
-                          const CvmAddr *stop, CvmRegs *rows, size_t *done,
-                          CvmTouch *touch, size_t *skipped)
+/* indirect_run has bounded a committed interval in one nonbuiltin
+ * segment beyond the stack. Count only the bytes not already marked. */
+static void mark_interval(const Cvm *v, CvmTouch *t, CvmAddr a, size_t n)
 {
-    *done = 0;
-    if (!h || h->program != v->program) return CVM_IDENTITY;
-    if (!rows || !host || v->assigned_only) return CVM_HINT;
-    return run_class(v,h,host,budget,stop,done,rows,
-                     touch ? touch->seen+cvm_cells_before(v,v->segments+1) : NULL,skipped,touch);
+    unsigned char *seen = t->seen+cvm_cells_before(v,v->segments+a.seg)+a.off;
+    size_t fresh = 0, i;
+    for (i = 0; i < n; ++i) {
+        fresh += !seen[i];
+        seen[i] = 1;
+    }
+    t->count[a.seg] += fresh;
 }
 
+#include "class_loop.h"
+
+/* What both ways to keep rows ask for before the first step. */
+static CvmError keeps(const Cvm *v, const CvmHints *h, const CvmHost *host, const CvmRegs *rows)
+{
+    if (!h || h->program != v->program) return CVM_IDENTITY;
+    return !rows || !host || v->assigned_only ? CVM_HINT : CVM_OK;
+}
+
+/* A loop for each way. In one loop for both, every step of a trace would ask
+ * whether to mark its cells, and every marked step whether to store a row. */
+CVM_APART
 CvmError cvm_observe_hinted(Cvm *v, const CvmHints *h, CvmHost *host,
                             size_t budget, const CvmAddr *stop, CvmRegs *rows,
                             size_t *done)
 {
     (void)cvm_control;          /* only the traced loop of cpu.c needs it */
-    return kept_rows(v,h,host,budget,stop,rows,done,NULL,NULL);
+    *done = 0;
+    TRY(keeps(v,h,host,rows));
+    return run_class(v,h,host,budget,stop,done,rows,NULL,NULL,NULL);
 }
 
+CVM_APART
 CvmError cvm_meter_hinted(Cvm *v, const CvmHints *h, CvmHost *host,
                           size_t budget, const CvmAddr *stop, CvmRegs *rows,
                           size_t *done, CvmTouch *touch, size_t *skipped)
 {
-    *skipped = 0;
-    return kept_rows(v,h,host,budget,stop,rows,done,touch,skipped);
+    unsigned char *marks;
+    *done = *skipped = 0;
+    TRY(keeps(v,h,host,rows));
+    marks = touch->seen+cvm_cells_before(v,v->segments+1);
+    return run_class(v,h,host,budget,stop,done,rows,marks,skipped,touch);
 }
 
 /* Segment zero is touched as a whole and builtin segments do not count. */

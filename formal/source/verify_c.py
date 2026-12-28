@@ -1,15 +1,43 @@
 """Require the intended CBMC assertions as well as a successful solver exit."""
+from concurrent.futures import ThreadPoolExecutor
 import json
 import os
+from pathlib import Path
+import resource
+import shutil
 import subprocess
 import sys
+import threading
+from tempfile import TemporaryDirectory
+
+ROOT = Path(__file__).resolve().parents[2]
+# No solver may take more than this, so that three at a time fit into the 16 GB of a
+# hosted runner. A proof that outgrows it fails by its name instead of ending the job.
+MOST_GB = float(os.environ.get("SOURCE_GB", "5"))
+LONGEST = float(os.environ.get("SOURCE_SECONDS", "0")) or None   # of one solver, if you are in a hurry
+PEAK = {}                               # label: largest memory of its solver in MB
 
 
 def run(label, args):
     command = [os.environ.get("CBMC", "cbmc"), *args, "--json-ui"]
-    done = subprocess.run(command, stdout=subprocess.PIPE, text=True)
+    process = subprocess.Popen(command, stdout=subprocess.PIPE, text=True)
+    if hasattr(resource, "prlimit"):
+        most = int(MOST_GB*2**30)
+        resource.prlimit(process.pid, resource.RLIMIT_AS, (most, most))
+    late = threading.Timer(LONGEST or 0, process.kill)
+    if LONGEST:
+        late.start()
+    text = process.stdout.read()
+    late.cancel()
+    process.stdout.close()
+    _, status, used = os.wait4(process.pid, 0)
+    process.returncode = os.waitstatus_to_exitcode(status)
+    # Linux counts in KB, macOS in bytes.
+    PEAK[label] = used.ru_maxrss // (2**20 if sys.platform == "darwin" else 2**10)
+    done = subprocess.CompletedProcess(command, process.returncode, text)
     if done.returncode < 0:
-        raise SystemExit(f"{label}: CBMC was stopped by signal {-done.returncode}, often for lack of memory")
+        raise SystemExit(f"{label}: CBMC was stopped by signal {-done.returncode}, "
+                         "often for lack of memory")
     try:
         return done.returncode, json.loads(done.stdout)
     except json.JSONDecodeError:
@@ -43,8 +71,8 @@ def check(label, counts, args):
 
 
 def verify(label, counts, args):
-    print("%s: %d properties passed, including %d assertions" % (label, *check(label, counts, args)),
-          flush=True)
+    print("%s: %d properties passed, including %d assertions, %d MB" %
+          (label, *check(label, counts, args), PEAK[label]), flush=True)
 
 
 def reach(label, goals, args):
@@ -54,6 +82,44 @@ def reach(label, goals, args):
     if code or counts != [(goals, goals)]:
         raise SystemExit(f"{label}: expected {goals} reachable cover points, got {counts}, CBMC exit {code}")
     print(f"{label}: reached all {goals} cover points", flush=True)
+
+
+def plant(what, edits, harness, command, wanted):
+    """The proof must fail in a copy of the files with this fault, in one of the assertions
+    whose names begin with wanted. edits: file, old, new. command: from the root to the arguments."""
+    with TemporaryDirectory() as directory:
+        here = Path(directory)
+        for part in ("include", "src"):
+            shutil.copytree(ROOT/part, here/part)
+        (here/"formal/source").mkdir(parents=True)
+        for name in harness:
+            shutil.copy(ROOT/"formal/source"/name, here/"formal/source")
+        for file, old, new in edits:
+            text = (here/file).read_text()
+            if text.count(old) != 1:
+                raise SystemExit(f"{file} has changed, plant again: {what}")
+            (here/file).write_text(text.replace(old, new))
+        code, rows = run(what, command(here))
+    failed = [p["property"] for row in rows for p in row.get("result", []) if p["status"] == "FAILURE"]
+    if code != 10 or not any(x.startswith(wanted) for x in failed):
+        raise SystemExit(f"{wanted} not rejected, CBMC exit {code}, {failed[:5]}: {what}")
+    print(f"rejected: {what}, {PEAK[what]} MB", flush=True)
+
+
+def everything(name, tasks):
+    """Run (function, arguments) with SOURCE_JOBS at a time, and report every problem."""
+    problems = []
+    with ThreadPoolExecutor(int(os.environ.get("SOURCE_JOBS", "1"))) as pool:
+        for task in [pool.submit(f, *args) for f, *args in tasks]:
+            try:
+                task.result()
+            except SystemExit as problem:
+                print(problem, flush=True)
+                problems.append(problem)
+    if problems:
+        raise SystemExit(f"{name}: {len(problems)} problems")
+    label = max(PEAK, key=PEAK.get)
+    print(f"{name}: largest solver {PEAK[label]} MB, {label}", flush=True)
 
 
 if __name__ == "__main__":

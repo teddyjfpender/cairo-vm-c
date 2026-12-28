@@ -2006,6 +2006,1611 @@ Cairo traceback (most recent call last):
 Unknown location (pc=0:242)
 
 Unauthorized syscall get_class_hash_at in execution mode Validate.
+run storage_least 0x100 1 645920 1000000
+script 20 0x1 0x2 0x1 0x3 0x2 0x2 0x9 0x1 0x2 0x2 0x2 0x102 0x2 0x3 0x0 0x2 0x4 0x0 0x1 0x2
+outcome returned
+call 0 parent none kind 1 library 0 by_steps 0
+class 0xc1a55
+contract 0x100
+caller 0x77
+selector 0x21c4a0db2b08b026c4e31bf76d5dd9b92aa54c0978df57474355786073775e8
+arguments 21
+failed 0
+gas 645920 442740
+result 5 0x4 0x102 0x0 0x9 0x102
+read 4 0x102 0x0 0x9 0x102
+slots 3 0x2 0x3 0x4
+read_classes 0
+contracts 0
+read_blocks 0
+blocks 0
+syscall StorageRead 4 0
+syscall StorageWrite 4 0
+builtin range_check 76
+storage 0x100 0x4 0x0
+left 203180 1000000
+run storage_short 0x100 1 645919 1000000
+script 20 0x1 0x2 0x1 0x3 0x2 0x2 0x9 0x1 0x2 0x2 0x2 0x102 0x2 0x3 0x0 0x2 0x4 0x0 0x1 0x2
+outcome panicked
+call 0 parent none kind 1 library 0 by_steps 0
+class 0xc1a55
+contract 0x100
+caller 0x77
+selector 0x21c4a0db2b08b026c4e31bf76d5dd9b92aa54c0978df57474355786073775e8
+arguments 21
+failed 1
+gas 645919 437860
+result 1 0x4f7574206f6620676173
+read 4 0x102 0x0 0x9 0x102
+slots 3 0x2 0x3 0x4
+read_classes 0
+contracts 0
+read_blocks 0
+blocks 0
+syscall StorageRead 4 0
+syscall StorageWrite 4 0
+builtin range_check 71
+left 208059 1000000
+text 649
+Transaction execution has failed:
+0: Error in the called contract (contract address: 0x0000000000000000000000000000000000000000000000000000000000000100, class hash: 0x00000000000000000000000000000000000000000000000000000000000c1a55, selector: 0x021c4a0db2b08b026c4e31bf76d5dd9b92aa54c0978df57474355786073775e8):
+Execution failed. Failure reason:
+Error in contract (contract address: 0x0000000000000000000000000000000000000000000000000000000000000100, class hash: 0x00000000000000000000000000000000000000000000000000000000000c1a55, selector: 0x021c4a0db2b08b026c4e31bf76d5dd9b92aa54c0978df57474355786073775e8):
+0x4f7574206f6620676173 ('Out of gas').
+
+run storage_least 0x400 1 1000000000 938
+script 20 0x1 0x2 0x1 0x3 0x2 0x2 0x9 0x1 0x2 0x2 0x2 0x102 0x2 0x3 0x0 0x2 0x4 0x0 0x1 0x2
+outcome returned
+call 0 parent none kind 1 library 0 by_steps 1
+class 0xc1a56
+contract 0x400
+caller 0x77
+selector 0x21c4a0db2b08b026c4e31bf76d5dd9b92aa54c0978df57474355786073775e8
+arguments 21
+failed 0
+gas 10000000000 0
+result 5 0x4 0x402 0x0 0x9 0x102
+read 4 0x402 0x0 0x9 0x102
+slots 3 0x2 0x3 0x4
+read_classes 0
+contracts 0
+read_blocks 0
+blocks 0
+syscall StorageRead 4 0
+syscall StorageWrite 4 0
+builtin range_check 76
+steps 938 756
+storage 0x400 0x2 0x102
+storage 0x400 0x4 0x0
+left 0
+run storage_short 0x400 1 1000000000 937
+script 20 0x1 0x2 0x1 0x3 0x2 0x2 0x9 0x1 0x2 0x2 0x2 0x102 0x2 0x3 0x0 0x2 0x4 0x0 0x1 0x2
+outcome ended
+left 0
+text 408
+Transaction execution has failed:
+0: Error in the called contract (contract address: 0x0000000000000000000000000000000000000000000000000000000000000400, class hash: 0x00000000000000000000000000000000000000000000000000000000000c1a56, selector: 0x021c4a0db2b08b026c4e31bf76d5dd9b92aa54c0978df57474355786073775e8):
+Error at pc=0:101:
+Could not reach the end of the program. RunResources has no remaining steps.
+
+run messages_least 0x100 1 448590 1000000
+script 12 0x4 0x1 0x0 0x5 0x200 0x3 0x4 0x2 0x3 0x4 0x3 0x1
+outcome returned
+call 0 parent none kind 1 library 0 by_steps 0
+class 0xc1a55
+contract 0x100
+caller 0x77
+selector 0x21c4a0db2b08b026c4e31bf76d5dd9b92aa54c0978df57474355786073775e8
+arguments 13
+failed 0
+gas 448590 243840
+result 4 0x3 0x1 0x1 0x0
+message 0 0x1
+payload 0
+message 2 0x3
+payload 1 0x100
+read 0
+slots 0
+read_classes 0
+contracts 0
+read_blocks 0
+blocks 0
+syscall CallContract 1 0
+syscall SendMessageToL1 2 1
+builtin range_check 49
+call 1 parent 0 kind 1 library 0 by_steps 0
+class 0xc1a55
+contract 0x200
+caller 0x100
+selector 0x21c4a0db2b08b026c4e31bf76d5dd9b92aa54c0978df57474355786073775e8
+arguments 4
+failed 0
+gas 279500 46020
+result 1 0x0
+message 1 0x2
+payload 3 0x100 0x101 0x102
+read 0
+slots 0
+read_classes 0
+contracts 0
+read_blocks 0
+blocks 0
+syscall SendMessageToL1 1 3
+builtin range_check 17
+left 204750 1000000
+run messages_short 0x100 1 448589 1000000
+script 12 0x4 0x1 0x0 0x5 0x200 0x3 0x4 0x2 0x3 0x4 0x3 0x1
+outcome panicked
+call 0 parent none kind 1 library 0 by_steps 0
+class 0xc1a55
+contract 0x100
+caller 0x77
+selector 0x21c4a0db2b08b026c4e31bf76d5dd9b92aa54c0978df57474355786073775e8
+arguments 13
+failed 1
+gas 448589 240530
+result 1 0x4f7574206f6620676173
+read 0
+slots 0
+read_classes 0
+contracts 0
+read_blocks 0
+blocks 0
+syscall CallContract 1 0
+syscall SendMessageToL1 2 1
+builtin range_check 45
+call 1 parent 0 kind 1 library 0 by_steps 0
+class 0xc1a55
+contract 0x200
+caller 0x100
+selector 0x21c4a0db2b08b026c4e31bf76d5dd9b92aa54c0978df57474355786073775e8
+arguments 4
+failed 0
+gas 279499 46020
+result 1 0x0
+read 0
+slots 0
+read_classes 0
+contracts 0
+read_blocks 0
+blocks 0
+syscall SendMessageToL1 1 3
+builtin range_check 17
+left 208059 1000000
+text 649
+Transaction execution has failed:
+0: Error in the called contract (contract address: 0x0000000000000000000000000000000000000000000000000000000000000100, class hash: 0x00000000000000000000000000000000000000000000000000000000000c1a55, selector: 0x021c4a0db2b08b026c4e31bf76d5dd9b92aa54c0978df57474355786073775e8):
+Execution failed. Failure reason:
+Error in contract (contract address: 0x0000000000000000000000000000000000000000000000000000000000000100, class hash: 0x00000000000000000000000000000000000000000000000000000000000c1a55, selector: 0x021c4a0db2b08b026c4e31bf76d5dd9b92aa54c0978df57474355786073775e8):
+0x4f7574206f6620676173 ('Out of gas').
+
+run messages_least 0x400 1 1000000000 1024
+script 12 0x4 0x1 0x0 0x5 0x200 0x3 0x4 0x2 0x3 0x4 0x3 0x1
+outcome returned
+call 0 parent none kind 1 library 0 by_steps 1
+class 0xc1a56
+contract 0x400
+caller 0x77
+selector 0x21c4a0db2b08b026c4e31bf76d5dd9b92aa54c0978df57474355786073775e8
+arguments 13
+failed 0
+gas 10000000000 0
+result 4 0x3 0x1 0x1 0x0
+message 0 0x1
+payload 0
+message 2 0x3
+payload 1 0x100
+read 0
+slots 0
+read_classes 0
+contracts 0
+read_blocks 0
+blocks 0
+syscall CallContract 1 0
+syscall SendMessageToL1 2 1
+builtin range_check 49
+steps 737 329
+call 1 parent 0 kind 1 library 0 by_steps 1
+class 0xc1a55
+contract 0x200
+caller 0x400
+selector 0x21c4a0db2b08b026c4e31bf76d5dd9b92aa54c0978df57474355786073775e8
+arguments 4
+failed 0
+gas 10000000000 0
+result 1 0x0
+message 1 0x2
+payload 3 0x100 0x101 0x102
+read 0
+slots 0
+read_classes 0
+contracts 0
+read_blocks 0
+blocks 0
+syscall SendMessageToL1 1 3
+builtin range_check 17
+steps 287 166
+left 0
+run messages_short 0x400 1 1000000000 1023
+script 12 0x4 0x1 0x0 0x5 0x200 0x3 0x4 0x2 0x3 0x4 0x3 0x1
+outcome ended
+left 0
+text 408
+Transaction execution has failed:
+0: Error in the called contract (contract address: 0x0000000000000000000000000000000000000000000000000000000000000400, class hash: 0x00000000000000000000000000000000000000000000000000000000000c1a56, selector: 0x021c4a0db2b08b026c4e31bf76d5dd9b92aa54c0978df57474355786073775e8):
+Error at pc=0:101:
+Could not reach the end of the program. RunResources has no remaining steps.
+
+run undone_least 0x100 1 1091900 1000000
+script 36 0x2 0x2 0x7 0x3 0x1 0x2 0x4 0xe7 0x2 0x5 0x200 0xd 0x2 0x2 0x7 0x3 0x1 0x2 0x4 0xe7 0x2 0x1 0x2 0x0 0x1 0x1 0x2 0x2 0x2 0x7 0x3 0x1 0x2 0x4 0xe7 0x2
+outcome returned
+call 0 parent none kind 1 library 0 by_steps 0
+class 0xc1a55
+contract 0x100
+caller 0x77
+selector 0x21c4a0db2b08b026c4e31bf76d5dd9b92aa54c0978df57474355786073775e8
+arguments 37
+failed 0
+gas 1091900 891860
+result 7 0x6 0x0 0x3 0x1 0x616e64206d6f7265 0x454e545259504f494e545f4641494c4544 0x7
+event 0
+keys 1 0x100
+data 2 0x100 0x101
+event 1
+keys 1 0x100
+data 2 0x100 0x101
+message 0 0xe7
+payload 2 0x100 0x101
+message 1 0xe7
+payload 2 0x100 0x101
+read 1 0x7
+slots 1 0x2
+read_classes 0
+contracts 0
+read_blocks 0
+blocks 0
+syscall CallContract 1 0
+syscall EmitEvent 2 0
+syscall SendMessageToL1 2 4
+syscall StorageRead 1 0
+syscall StorageWrite 2 0
+builtin range_check 137
+call 1 parent 0 kind 1 library 0 by_steps 0
+class 0xc1a55
+contract 0x200
+caller 0x100
+selector 0x21c4a0db2b08b026c4e31bf76d5dd9b92aa54c0978df57474355786073775e8
+arguments 14
+failed 1
+gas 760980 396550
+result 2 0x1 0x616e64206d6f7265
+read 1 0x7
+slots 1 0x2
+read_classes 0
+contracts 0
+read_blocks 0
+blocks 0
+syscall EmitEvent 1 0
+syscall SendMessageToL1 1 2
+syscall StorageRead 1 0
+syscall StorageWrite 1 0
+builtin range_check 53
+storage 0x100 0x2 0x7
+left 200040 1000000
+run undone_short 0x100 1 1091899 1000000
+script 36 0x2 0x2 0x7 0x3 0x1 0x2 0x4 0xe7 0x2 0x5 0x200 0xd 0x2 0x2 0x7 0x3 0x1 0x2 0x4 0xe7 0x2 0x1 0x2 0x0 0x1 0x1 0x2 0x2 0x2 0x7 0x3 0x1 0x2 0x4 0xe7 0x2
+outcome panicked
+call 0 parent none kind 1 library 0 by_steps 0
+class 0xc1a55
+contract 0x100
+caller 0x77
+selector 0x21c4a0db2b08b026c4e31bf76d5dd9b92aa54c0978df57474355786073775e8
+arguments 37
+failed 1
+gas 1091899 883840
+result 1 0x4f7574206f6620676173
+read 1 0x7
+slots 1 0x2
+read_classes 0
+contracts 0
+read_blocks 0
+blocks 0
+syscall CallContract 1 0
+syscall EmitEvent 2 0
+syscall SendMessageToL1 2 4
+syscall StorageRead 1 0
+syscall StorageWrite 2 0
+builtin range_check 130
+call 1 parent 0 kind 1 library 0 by_steps 0
+class 0xc1a55
+contract 0x200
+caller 0x100
+selector 0x21c4a0db2b08b026c4e31bf76d5dd9b92aa54c0978df57474355786073775e8
+arguments 14
+failed 1
+gas 760979 396550
+result 2 0x1 0x616e64206d6f7265
+read 1 0x7
+slots 1 0x2
+read_classes 0
+contracts 0
+read_blocks 0
+blocks 0
+syscall EmitEvent 1 0
+syscall SendMessageToL1 1 2
+syscall StorageRead 1 0
+syscall StorageWrite 1 0
+builtin range_check 53
+left 208059 1000000
+text 649
+Transaction execution has failed:
+0: Error in the called contract (contract address: 0x0000000000000000000000000000000000000000000000000000000000000100, class hash: 0x00000000000000000000000000000000000000000000000000000000000c1a55, selector: 0x021c4a0db2b08b026c4e31bf76d5dd9b92aa54c0978df57474355786073775e8):
+Execution failed. Failure reason:
+Error in contract (contract address: 0x0000000000000000000000000000000000000000000000000000000000000100, class hash: 0x00000000000000000000000000000000000000000000000000000000000c1a55, selector: 0x021c4a0db2b08b026c4e31bf76d5dd9b92aa54c0978df57474355786073775e8):
+0x4f7574206f6620676173 ('Out of gas').
+
+run undone_least 0x400 1 1000000000 2658
+script 36 0x2 0x2 0x7 0x3 0x1 0x2 0x4 0xe7 0x2 0x5 0x200 0xd 0x2 0x2 0x7 0x3 0x1 0x2 0x4 0xe7 0x2 0x1 0x2 0x0 0x1 0x1 0x2 0x2 0x2 0x7 0x3 0x1 0x2 0x4 0xe7 0x2
+outcome returned
+call 0 parent none kind 1 library 0 by_steps 1
+class 0xc1a56
+contract 0x400
+caller 0x77
+selector 0x21c4a0db2b08b026c4e31bf76d5dd9b92aa54c0978df57474355786073775e8
+arguments 37
+failed 0
+gas 10000000000 0
+result 7 0x6 0x0 0x3 0x1 0x616e64206d6f7265 0x454e545259504f494e545f4641494c4544 0x7
+event 0
+keys 1 0x100
+data 2 0x100 0x101
+event 1
+keys 1 0x100
+data 2 0x100 0x101
+message 0 0xe7
+payload 2 0x100 0x101
+message 1 0xe7
+payload 2 0x100 0x101
+read 1 0x7
+slots 1 0x2
+read_classes 0
+contracts 0
+read_blocks 0
+blocks 0
+syscall CallContract 1 0
+syscall EmitEvent 2 0
+syscall SendMessageToL1 2 4
+syscall StorageRead 1 0
+syscall StorageWrite 2 0
+builtin range_check 137
+steps 1951 741
+call 1 parent 0 kind 1 library 0 by_steps 1
+class 0xc1a55
+contract 0x200
+caller 0x400
+selector 0x21c4a0db2b08b026c4e31bf76d5dd9b92aa54c0978df57474355786073775e8
+arguments 14
+failed 1
+gas 10000000000 0
+result 2 0x1 0x616e64206d6f7265
+read 1 0x7
+slots 1 0x2
+read_classes 0
+contracts 0
+read_blocks 0
+blocks 0
+syscall EmitEvent 1 0
+syscall SendMessageToL1 1 2
+syscall StorageRead 1 0
+syscall StorageWrite 1 0
+builtin range_check 53
+steps 707 414
+storage 0x400 0x2 0x7
+left 0
+run undone_short 0x400 1 1000000000 2657
+script 36 0x2 0x2 0x7 0x3 0x1 0x2 0x4 0xe7 0x2 0x5 0x200 0xd 0x2 0x2 0x7 0x3 0x1 0x2 0x4 0xe7 0x2 0x1 0x2 0x0 0x1 0x1 0x2 0x2 0x2 0x7 0x3 0x1 0x2 0x4 0xe7 0x2
+outcome ended
+left 0
+text 408
+Transaction execution has failed:
+0: Error in the called contract (contract address: 0x0000000000000000000000000000000000000000000000000000000000000400, class hash: 0x00000000000000000000000000000000000000000000000000000000000c1a56, selector: 0x021c4a0db2b08b026c4e31bf76d5dd9b92aa54c0978df57474355786073775e8):
+Error at pc=0:101:
+Could not reach the end of the program. RunResources has no remaining steps.
+
+run library_least 0x100 1 588630 1000000
+script 15 0x6 0xc1a55 0xa 0xe 0x2 0x2 0x7 0x3 0x1 0x2 0x4 0xe7 0x2 0x1 0x2
+outcome returned
+call 0 parent none kind 1 library 0 by_steps 0
+class 0xc1a55
+contract 0x100
+caller 0x77
+selector 0x21c4a0db2b08b026c4e31bf76d5dd9b92aa54c0978df57474355786073775e8
+arguments 16
+failed 0
+gas 588630 388590
+result 7 0x6 0x1 0x3 0x2 0x77 0x100 0x7
+read 1 0x7
+slots 1 0x2
+read_classes 0
+contracts 0
+read_blocks 0
+blocks 0
+syscall LibraryCall 1 0
+syscall StorageRead 1 0
+builtin range_check 55
+call 1 parent 0 kind 1 library 1 by_steps 0
+class 0xc1a55
+contract 0x100
+caller 0x77
+selector 0x21c4a0db2b08b026c4e31bf76d5dd9b92aa54c0978df57474355786073775e8
+arguments 11
+failed 0
+gas 425420 182820
+result 3 0x2 0x77 0x100
+event 0
+keys 1 0x100
+data 2 0x100 0x101
+message 0 0xe7
+payload 2 0x100 0x101
+read 0
+slots 1 0x2
+read_classes 0
+contracts 0
+read_blocks 0
+blocks 0
+syscall EmitEvent 1 0
+syscall GetExecutionInfo 2 0
+syscall SendMessageToL1 1 2
+syscall StorageWrite 1 0
+builtin range_check 48
+storage 0x100 0x2 0x7
+left 200040 1000000
+run library_short 0x100 1 588629 1000000
+script 15 0x6 0xc1a55 0xa 0xe 0x2 0x2 0x7 0x3 0x1 0x2 0x4 0xe7 0x2 0x1 0x2
+outcome panicked
+call 0 parent none kind 1 library 0 by_steps 0
+class 0xc1a55
+contract 0x100
+caller 0x77
+selector 0x21c4a0db2b08b026c4e31bf76d5dd9b92aa54c0978df57474355786073775e8
+arguments 16
+failed 1
+gas 588629 380570
+result 1 0x4f7574206f6620676173
+read 1 0x7
+slots 1 0x2
+read_classes 0
+contracts 0
+read_blocks 0
+blocks 0
+syscall LibraryCall 1 0
+syscall StorageRead 1 0
+builtin range_check 48
+call 1 parent 0 kind 1 library 1 by_steps 0
+class 0xc1a55
+contract 0x100
+caller 0x77
+selector 0x21c4a0db2b08b026c4e31bf76d5dd9b92aa54c0978df57474355786073775e8
+arguments 11
+failed 0
+gas 425419 182820
+result 3 0x2 0x77 0x100
+read 0
+slots 1 0x2
+read_classes 0
+contracts 0
+read_blocks 0
+blocks 0
+syscall EmitEvent 1 0
+syscall GetExecutionInfo 2 0
+syscall SendMessageToL1 1 2
+syscall StorageWrite 1 0
+builtin range_check 48
+left 208059 1000000
+text 649
+Transaction execution has failed:
+0: Error in the called contract (contract address: 0x0000000000000000000000000000000000000000000000000000000000000100, class hash: 0x00000000000000000000000000000000000000000000000000000000000c1a55, selector: 0x021c4a0db2b08b026c4e31bf76d5dd9b92aa54c0978df57474355786073775e8):
+Execution failed. Failure reason:
+Error in contract (contract address: 0x0000000000000000000000000000000000000000000000000000000000000100, class hash: 0x00000000000000000000000000000000000000000000000000000000000c1a55, selector: 0x021c4a0db2b08b026c4e31bf76d5dd9b92aa54c0978df57474355786073775e8):
+0x4f7574206f6620676173 ('Out of gas').
+
+run library_least 0x400 1 1000000000 1558
+script 15 0x6 0xc1a55 0xa 0xe 0x2 0x2 0x7 0x3 0x1 0x2 0x4 0xe7 0x2 0x1 0x2
+outcome returned
+call 0 parent none kind 1 library 0 by_steps 1
+class 0xc1a56
+contract 0x400
+caller 0x77
+selector 0x21c4a0db2b08b026c4e31bf76d5dd9b92aa54c0978df57474355786073775e8
+arguments 16
+failed 0
+gas 10000000000 0
+result 7 0x6 0x1 0x3 0x2 0x77 0x400 0x7
+read 1 0x7
+slots 1 0x2
+read_classes 0
+contracts 0
+read_blocks 0
+blocks 0
+syscall LibraryCall 1 0
+syscall StorageRead 1 0
+builtin range_check 55
+steps 868 249
+call 1 parent 0 kind 1 library 1 by_steps 1
+class 0xc1a55
+contract 0x400
+caller 0x77
+selector 0x21c4a0db2b08b026c4e31bf76d5dd9b92aa54c0978df57474355786073775e8
+arguments 11
+failed 0
+gas 10000000000 0
+result 3 0x2 0x77 0x400
+event 0
+keys 1 0x100
+data 2 0x100 0x101
+message 0 0xe7
+payload 2 0x100 0x101
+read 0
+slots 1 0x2
+read_classes 0
+contracts 0
+read_blocks 0
+blocks 0
+syscall EmitEvent 1 0
+syscall GetExecutionInfo 2 0
+syscall SendMessageToL1 1 2
+syscall StorageWrite 1 0
+builtin range_check 48
+steps 690 414
+storage 0x400 0x2 0x7
+left 0
+run library_short 0x400 1 1000000000 1557
+script 15 0x6 0xc1a55 0xa 0xe 0x2 0x2 0x7 0x3 0x1 0x2 0x4 0xe7 0x2 0x1 0x2
+outcome ended
+left 0
+text 408
+Transaction execution has failed:
+0: Error in the called contract (contract address: 0x0000000000000000000000000000000000000000000000000000000000000400, class hash: 0x00000000000000000000000000000000000000000000000000000000000c1a56, selector: 0x021c4a0db2b08b026c4e31bf76d5dd9b92aa54c0978df57474355786073775e8):
+Error at pc=0:101:
+Could not reach the end of the program. RunResources has no remaining steps.
+
+run deploy_least 0x100 1 1090370 1000000
+script 34 0x7 0xc1a55 0x5 0x0 0xa 0xe 0x2 0x2 0x7 0x3 0x1 0x2 0x4 0xe7 0x2 0x7 0xc1a55 0x6 0x1 0x0 0x7 0xc1a56 0x6 0x0 0x9 0x2 0x2 0x7 0x3 0x1 0x2 0x4 0xe7 0x2
+outcome returned
+call 0 parent none kind 1 library 0 by_steps 0
+class 0xc1a55
+contract 0x100
+caller 0x77
+selector 0x21c4a0db2b08b026c4e31bf76d5dd9b92aa54c0978df57474355786073775e8
+arguments 35
+failed 0
+gas 1090370 885620
+result 4 0x3 0x30b4a2489e61c602f87885924e8b4e315f5a70110582b5bc12ee65ba106cb90 0x3b32c9afcc7840128aeda4b9637288ecdb30958d9af876161f1f47911915ef1 0x1cfc842a06d8c634d8e1a53ac57c4a80f1a06b43d116d2ba8633dd5dfb6babe
+read 0
+slots 0
+read_classes 0
+contracts 0
+read_blocks 0
+blocks 0
+syscall Deploy 3 22
+builtin range_check 90
+call 1 parent 0 kind 2 library 0 by_steps 0
+class 0xc1a55
+contract 0x30b4a2489e61c602f87885924e8b4e315f5a70110582b5bc12ee65ba106cb90
+caller 0x100
+selector 0x28ffe4ff0f226a9107253e17a904099aa4f63a02a5621de0576e5aa71bc5194
+arguments 11
+failed 0
+gas 784280 176810
+result 0
+event 0
+keys 1 0x100
+data 2 0x100 0x101
+message 0 0xe7
+payload 2 0x100 0x101
+read 0
+slots 1 0x2
+read_classes 0
+contracts 0
+read_blocks 0
+blocks 0
+syscall EmitEvent 1 0
+syscall GetExecutionInfo 2 0
+syscall SendMessageToL1 1 2
+syscall StorageWrite 1 0
+builtin range_check 45
+call 2 parent 0 kind 2 library 0 by_steps 0
+class 0xc1a55
+contract 0x3b32c9afcc7840128aeda4b9637288ecdb30958d9af876161f1f47911915ef1
+caller 0x100
+selector 0x28ffe4ff0f226a9107253e17a904099aa4f63a02a5621de0576e5aa71bc5194
+arguments 1
+failed 0
+gas 442880 8750
+result 0
+read 0
+slots 0
+read_classes 0
+contracts 0
+read_blocks 0
+blocks 0
+builtin range_check 3
+call 3 parent 0 kind 2 library 0 by_steps 1
+class 0xc1a56
+contract 0x1cfc842a06d8c634d8e1a53ac57c4a80f1a06b43d116d2ba8633dd5dfb6babe
+caller 0x100
+selector 0x28ffe4ff0f226a9107253e17a904099aa4f63a02a5621de0576e5aa71bc5194
+arguments 10
+failed 0
+gas 10000000000 0
+result 0
+event 1
+keys 1 0x100
+data 2 0x100 0x101
+message 1 0xe7
+payload 2 0x100 0x101
+read 0
+slots 1 0x2
+read_classes 0
+contracts 0
+read_blocks 0
+blocks 0
+syscall EmitEvent 1 0
+syscall SendMessageToL1 1 2
+syscall StorageWrite 1 0
+builtin range_check 41
+steps 566 330
+storage 0x1cfc842a06d8c634d8e1a53ac57c4a80f1a06b43d116d2ba8633dd5dfb6babe 0x2 0x7
+storage 0x30b4a2489e61c602f87885924e8b4e315f5a70110582b5bc12ee65ba106cb90 0x2 0x7
+class_of 0x1cfc842a06d8c634d8e1a53ac57c4a80f1a06b43d116d2ba8633dd5dfb6babe 0xc1a56
+class_of 0x30b4a2489e61c602f87885924e8b4e315f5a70110582b5bc12ee65ba106cb90 0xc1a55
+class_of 0x3b32c9afcc7840128aeda4b9637288ecdb30958d9af876161f1f47911915ef1 0xc1a55
+left 204750 999434
+run deploy_short 0x100 1 1090369 1000000
+script 34 0x7 0xc1a55 0x5 0x0 0xa 0xe 0x2 0x2 0x7 0x3 0x1 0x2 0x4 0xe7 0x2 0x7 0xc1a55 0x6 0x1 0x0 0x7 0xc1a56 0x6 0x0 0x9 0x2 0x2 0x7 0x3 0x1 0x2 0x4 0xe7 0x2
+outcome panicked
+call 0 parent none kind 1 library 0 by_steps 0
+class 0xc1a55
+contract 0x100
+caller 0x77
+selector 0x21c4a0db2b08b026c4e31bf76d5dd9b92aa54c0978df57474355786073775e8
+arguments 35
+failed 1
+gas 1090369 882310
+result 1 0x4f7574206f6620676173
+read 0
+slots 0
+read_classes 0
+contracts 0
+read_blocks 0
+blocks 0
+syscall Deploy 3 22
+builtin range_check 86
+call 1 parent 0 kind 2 library 0 by_steps 0
+class 0xc1a55
+contract 0x30b4a2489e61c602f87885924e8b4e315f5a70110582b5bc12ee65ba106cb90
+caller 0x100
+selector 0x28ffe4ff0f226a9107253e17a904099aa4f63a02a5621de0576e5aa71bc5194
+arguments 11
+failed 0
+gas 784279 176810
+result 0
+read 0
+slots 1 0x2
+read_classes 0
+contracts 0
+read_blocks 0
+blocks 0
+syscall EmitEvent 1 0
+syscall GetExecutionInfo 2 0
+syscall SendMessageToL1 1 2
+syscall StorageWrite 1 0
+builtin range_check 45
+call 2 parent 0 kind 2 library 0 by_steps 0
+class 0xc1a55
+contract 0x3b32c9afcc7840128aeda4b9637288ecdb30958d9af876161f1f47911915ef1
+caller 0x100
+selector 0x28ffe4ff0f226a9107253e17a904099aa4f63a02a5621de0576e5aa71bc5194
+arguments 1
+failed 0
+gas 442879 8750
+result 0
+read 0
+slots 0
+read_classes 0
+contracts 0
+read_blocks 0
+blocks 0
+builtin range_check 3
+call 3 parent 0 kind 2 library 0 by_steps 1
+class 0xc1a56
+contract 0x1cfc842a06d8c634d8e1a53ac57c4a80f1a06b43d116d2ba8633dd5dfb6babe
+caller 0x100
+selector 0x28ffe4ff0f226a9107253e17a904099aa4f63a02a5621de0576e5aa71bc5194
+arguments 10
+failed 0
+gas 10000000000 0
+result 0
+read 0
+slots 1 0x2
+read_classes 0
+contracts 0
+read_blocks 0
+blocks 0
+syscall EmitEvent 1 0
+syscall SendMessageToL1 1 2
+syscall StorageWrite 1 0
+builtin range_check 41
+steps 566 330
+left 208059 999434
+text 649
+Transaction execution has failed:
+0: Error in the called contract (contract address: 0x0000000000000000000000000000000000000000000000000000000000000100, class hash: 0x00000000000000000000000000000000000000000000000000000000000c1a55, selector: 0x021c4a0db2b08b026c4e31bf76d5dd9b92aa54c0978df57474355786073775e8):
+Execution failed. Failure reason:
+Error in contract (contract address: 0x0000000000000000000000000000000000000000000000000000000000000100, class hash: 0x00000000000000000000000000000000000000000000000000000000000c1a55, selector: 0x021c4a0db2b08b026c4e31bf76d5dd9b92aa54c0978df57474355786073775e8):
+0x4f7574206f6620676173 ('Out of gas').
+
+run deploy_least 0x400 1 1000000000 2701
+script 34 0x7 0xc1a55 0x5 0x0 0xa 0xe 0x2 0x2 0x7 0x3 0x1 0x2 0x4 0xe7 0x2 0x7 0xc1a55 0x6 0x1 0x0 0x7 0xc1a56 0x6 0x0 0x9 0x2 0x2 0x7 0x3 0x1 0x2 0x4 0xe7 0x2
+outcome returned
+call 0 parent none kind 1 library 0 by_steps 1
+class 0xc1a56
+contract 0x400
+caller 0x77
+selector 0x21c4a0db2b08b026c4e31bf76d5dd9b92aa54c0978df57474355786073775e8
+arguments 35
+failed 0
+gas 10000000000 0
+result 4 0x3 0x76cea0bbe404db54d10463858e3576322f69da748630fec2cdc5a7eb16991c1 0x3b32c9afcc7840128aeda4b9637288ecdb30958d9af876161f1f47911915ef1 0x2aedb0fa88f66630b5a8ce51e6cecd7ca31ffaa254fe3d5ef79dbbb2c1e7f7b
+read 0
+slots 0
+read_classes 0
+contracts 0
+read_blocks 0
+blocks 0
+syscall Deploy 3 22
+builtin range_check 90
+steps 1425 336
+call 1 parent 0 kind 2 library 0 by_steps 1
+class 0xc1a55
+contract 0x76cea0bbe404db54d10463858e3576322f69da748630fec2cdc5a7eb16991c1
+caller 0x400
+selector 0x28ffe4ff0f226a9107253e17a904099aa4f63a02a5621de0576e5aa71bc5194
+arguments 11
+failed 0
+gas 10000000000 0
+result 0
+event 0
+keys 1 0x100
+data 2 0x100 0x101
+message 0 0xe7
+payload 2 0x100 0x101
+read 0
+slots 1 0x2
+read_classes 0
+contracts 0
+read_blocks 0
+blocks 0
+syscall EmitEvent 1 0
+syscall GetExecutionInfo 2 0
+syscall SendMessageToL1 1 2
+syscall StorageWrite 1 0
+builtin range_check 45
+steps 632 414
+call 2 parent 0 kind 2 library 0 by_steps 1
+class 0xc1a55
+contract 0x3b32c9afcc7840128aeda4b9637288ecdb30958d9af876161f1f47911915ef1
+caller 0x400
+selector 0x28ffe4ff0f226a9107253e17a904099aa4f63a02a5621de0576e5aa71bc5194
+arguments 1
+failed 0
+gas 10000000000 0
+result 0
+read 0
+slots 0
+read_classes 0
+contracts 0
+read_blocks 0
+blocks 0
+builtin range_check 3
+steps 78 84
+call 3 parent 0 kind 2 library 0 by_steps 1
+class 0xc1a56
+contract 0x2aedb0fa88f66630b5a8ce51e6cecd7ca31ffaa254fe3d5ef79dbbb2c1e7f7b
+caller 0x400
+selector 0x28ffe4ff0f226a9107253e17a904099aa4f63a02a5621de0576e5aa71bc5194
+arguments 10
+failed 0
+gas 10000000000 0
+result 0
+event 1
+keys 1 0x100
+data 2 0x100 0x101
+message 1 0xe7
+payload 2 0x100 0x101
+read 0
+slots 1 0x2
+read_classes 0
+contracts 0
+read_blocks 0
+blocks 0
+syscall EmitEvent 1 0
+syscall SendMessageToL1 1 2
+syscall StorageWrite 1 0
+builtin range_check 41
+steps 566 330
+storage 0x2aedb0fa88f66630b5a8ce51e6cecd7ca31ffaa254fe3d5ef79dbbb2c1e7f7b 0x2 0x7
+storage 0x76cea0bbe404db54d10463858e3576322f69da748630fec2cdc5a7eb16991c1 0x2 0x7
+class_of 0x2aedb0fa88f66630b5a8ce51e6cecd7ca31ffaa254fe3d5ef79dbbb2c1e7f7b 0xc1a56
+class_of 0x3b32c9afcc7840128aeda4b9637288ecdb30958d9af876161f1f47911915ef1 0xc1a55
+class_of 0x76cea0bbe404db54d10463858e3576322f69da748630fec2cdc5a7eb16991c1 0xc1a55
+left 0
+run deploy_short 0x400 1 1000000000 2700
+script 34 0x7 0xc1a55 0x5 0x0 0xa 0xe 0x2 0x2 0x7 0x3 0x1 0x2 0x4 0xe7 0x2 0x7 0xc1a55 0x6 0x1 0x0 0x7 0xc1a56 0x6 0x0 0x9 0x2 0x2 0x7 0x3 0x1 0x2 0x4 0xe7 0x2
+outcome ended
+left 0
+text 408
+Transaction execution has failed:
+0: Error in the called contract (contract address: 0x0000000000000000000000000000000000000000000000000000000000000400, class hash: 0x00000000000000000000000000000000000000000000000000000000000c1a56, selector: 0x021c4a0db2b08b026c4e31bf76d5dd9b92aa54c0978df57474355786073775e8):
+Error at pc=0:101:
+Could not reach the end of the program. RunResources has no remaining steps.
+
+run classes_least 0x100 1 459180 1000000
+script 16 0x9 0x100 0x9 0x999 0x8 0xc1a56 0x9 0x100 0x5 0x100 0x1 0xe 0x8 0xc1a55 0x9 0x100
+outcome returned
+call 0 parent none kind 1 library 0 by_steps 0
+class 0xc1a55
+contract 0x100
+caller 0x77
+selector 0x21c4a0db2b08b026c4e31bf76d5dd9b92aa54c0978df57474355786073775e8
+arguments 17
+failed 0
+gas 459180 263850
+result 10 0x9 0xc1a55 0x0 0xc1a56 0x1 0x3 0x2 0x100 0x100 0xc1a55
+read 0
+slots 0
+read_classes 4 0xc1a55 0x0 0xc1a56 0xc1a55
+contracts 2 0x100 0x999
+read_blocks 0
+blocks 0
+syscall CallContract 1 0
+syscall GetClassHashAt 4 0
+syscall ReplaceClass 2 0
+builtin range_check 80
+call 1 parent 0 kind 1 library 0 by_steps 1
+class 0xc1a56
+contract 0x100
+caller 0x100
+selector 0x21c4a0db2b08b026c4e31bf76d5dd9b92aa54c0978df57474355786073775e8
+arguments 2
+failed 0
+gas 10000000000 0
+result 3 0x2 0x100 0x100
+read 0
+slots 0
+read_classes 0
+contracts 0
+read_blocks 0
+blocks 0
+syscall GetExecutionInfo 2 0
+builtin range_check 10
+steps 202 168
+left 195330 999798
+run classes_short 0x100 1 459179 1000000
+script 16 0x9 0x100 0x9 0x999 0x8 0xc1a56 0x9 0x100 0x5 0x100 0x1 0xe 0x8 0xc1a55 0x9 0x100
+outcome panicked
+call 0 parent none kind 1 library 0 by_steps 0
+class 0xc1a55
+contract 0x100
+caller 0x77
+selector 0x21c4a0db2b08b026c4e31bf76d5dd9b92aa54c0978df57474355786073775e8
+arguments 17
+failed 1
+gas 459179 251120
+result 1 0x4f7574206f6620676173
+read 0
+slots 0
+read_classes 4 0xc1a55 0x0 0xc1a56 0xc1a55
+contracts 2 0x100 0x999
+read_blocks 0
+blocks 0
+syscall CallContract 1 0
+syscall GetClassHashAt 4 0
+syscall ReplaceClass 2 0
+builtin range_check 70
+call 1 parent 0 kind 1 library 0 by_steps 1
+class 0xc1a56
+contract 0x100
+caller 0x100
+selector 0x21c4a0db2b08b026c4e31bf76d5dd9b92aa54c0978df57474355786073775e8
+arguments 2
+failed 0
+gas 10000000000 0
+result 3 0x2 0x100 0x100
+read 0
+slots 0
+read_classes 0
+contracts 0
+read_blocks 0
+blocks 0
+syscall GetExecutionInfo 2 0
+builtin range_check 10
+steps 202 168
+left 208059 999798
+text 649
+Transaction execution has failed:
+0: Error in the called contract (contract address: 0x0000000000000000000000000000000000000000000000000000000000000100, class hash: 0x00000000000000000000000000000000000000000000000000000000000c1a55, selector: 0x021c4a0db2b08b026c4e31bf76d5dd9b92aa54c0978df57474355786073775e8):
+Execution failed. Failure reason:
+Error in contract (contract address: 0x0000000000000000000000000000000000000000000000000000000000000100, class hash: 0x00000000000000000000000000000000000000000000000000000000000c1a55, selector: 0x021c4a0db2b08b026c4e31bf76d5dd9b92aa54c0978df57474355786073775e8):
+0x4f7574206f6620676173 ('Out of gas').
+
+run classes_least 0x400 1 1000000000 1205
+script 16 0x9 0x100 0x9 0x999 0x8 0xc1a56 0x9 0x100 0x5 0x100 0x1 0xe 0x8 0xc1a55 0x9 0x100
+outcome returned
+call 0 parent none kind 1 library 0 by_steps 1
+class 0xc1a56
+contract 0x400
+caller 0x77
+selector 0x21c4a0db2b08b026c4e31bf76d5dd9b92aa54c0978df57474355786073775e8
+arguments 17
+failed 0
+gas 10000000000 0
+result 10 0x9 0xc1a55 0x0 0xc1a55 0x1 0x3 0x2 0x400 0x100 0xc1a55
+read 0
+slots 0
+read_classes 4 0xc1a55 0x0 0xc1a55 0xc1a55
+contracts 2 0x100 0x999
+read_blocks 0
+blocks 0
+syscall CallContract 1 0
+syscall GetClassHashAt 4 0
+syscall ReplaceClass 2 0
+builtin range_check 80
+steps 1003 669
+call 1 parent 0 kind 1 library 0 by_steps 1
+class 0xc1a55
+contract 0x100
+caller 0x400
+selector 0x21c4a0db2b08b026c4e31bf76d5dd9b92aa54c0978df57474355786073775e8
+arguments 2
+failed 0
+gas 10000000000 0
+result 3 0x2 0x400 0x100
+read 0
+slots 0
+read_classes 0
+contracts 0
+read_blocks 0
+blocks 0
+syscall GetExecutionInfo 2 0
+builtin range_check 10
+steps 202 168
+class_of 0x400 0xc1a55
+left 0
+run classes_short 0x400 1 1000000000 1204
+script 16 0x9 0x100 0x9 0x999 0x8 0xc1a56 0x9 0x100 0x5 0x100 0x1 0xe 0x8 0xc1a55 0x9 0x100
+outcome ended
+left 0
+text 408
+Transaction execution has failed:
+0: Error in the called contract (contract address: 0x0000000000000000000000000000000000000000000000000000000000000400, class hash: 0x00000000000000000000000000000000000000000000000000000000000c1a56, selector: 0x021c4a0db2b08b026c4e31bf76d5dd9b92aa54c0978df57474355786073775e8):
+Error at pc=0:101:
+Could not reach the end of the program. RunResources has no remaining steps.
+
+run keccak_least 0x100 1 1120218 1000000
+script 8 0xa 0x11 0xa 0x33 0xa 0x0 0xa 0x5
+outcome returned
+call 0 parent none kind 1 library 0 by_steps 0
+class 0xc1a55
+contract 0x100
+caller 0x77
+selector 0x21c4a0db2b08b026c4e31bf76d5dd9b92aa54c0978df57474355786073775e8
+arguments 9
+failed 0
+gas 1120218 921748
+result 8 0x7 0xc536aad2cafb1e6a0d3a1480f69320b7 0x29fb32debef4678b81f46146b11c7c3 0x55fc80fadd3012b1179047eaf68202b7 0xa95a50451acbdebd073680d11ea54397 0x0 0x0 0x496e76616c696420696e707574206c656e677468
+read 0
+slots 0
+read_classes 0
+contracts 0
+read_blocks 0
+blocks 0
+syscall Keccak 4 0
+builtin range_check 195
+left 198470 1000000
+run keccak_short 0x100 1 1120217 1000000
+script 8 0xa 0x11 0xa 0x33 0xa 0x0 0xa 0x5
+outcome panicked
+call 0 parent none kind 1 library 0 by_steps 0
+class 0xc1a55
+contract 0x100
+caller 0x77
+selector 0x21c4a0db2b08b026c4e31bf76d5dd9b92aa54c0978df57474355786073775e8
+arguments 9
+failed 1
+gas 1120217 912158
+result 1 0x4f7574206f6620676173
+read 0
+slots 0
+read_classes 0
+contracts 0
+read_blocks 0
+blocks 0
+syscall Keccak 4 0
+builtin range_check 187
+left 208059 1000000
+text 649
+Transaction execution has failed:
+0: Error in the called contract (contract address: 0x0000000000000000000000000000000000000000000000000000000000000100, class hash: 0x00000000000000000000000000000000000000000000000000000000000c1a55, selector: 0x021c4a0db2b08b026c4e31bf76d5dd9b92aa54c0978df57474355786073775e8):
+Execution failed. Failure reason:
+Error in contract (contract address: 0x0000000000000000000000000000000000000000000000000000000000000100, class hash: 0x00000000000000000000000000000000000000000000000000000000000c1a55, selector: 0x021c4a0db2b08b026c4e31bf76d5dd9b92aa54c0978df57474355786073775e8):
+0x4f7574206f6620676173 ('Out of gas').
+
+run keccak_least 0x400 1 1000000000 2035
+script 8 0xa 0x11 0xa 0x33 0xa 0x0 0xa 0x5
+outcome returned
+call 0 parent none kind 1 library 0 by_steps 1
+class 0xc1a56
+contract 0x400
+caller 0x77
+selector 0x21c4a0db2b08b026c4e31bf76d5dd9b92aa54c0978df57474355786073775e8
+arguments 9
+failed 0
+gas 10000000000 0
+result 8 0x7 0xc536aad2cafb1e6a0d3a1480f69320b7 0x29fb32debef4678b81f46146b11c7c3 0x55fc80fadd3012b1179047eaf68202b7 0xa95a50451acbdebd073680d11ea54397 0x0 0x0 0x496e76616c696420696e707574206c656e677468
+read 0
+slots 0
+read_classes 0
+contracts 0
+read_blocks 0
+blocks 0
+syscall Keccak 4 0
+builtin range_check 195
+steps 2035 415
+left 0
+run keccak_short 0x400 1 1000000000 2034
+script 8 0xa 0x11 0xa 0x33 0xa 0x0 0xa 0x5
+outcome ended
+left 0
+text 408
+Transaction execution has failed:
+0: Error in the called contract (contract address: 0x0000000000000000000000000000000000000000000000000000000000000400, class hash: 0x00000000000000000000000000000000000000000000000000000000000c1a56, selector: 0x021c4a0db2b08b026c4e31bf76d5dd9b92aa54c0978df57474355786073775e8):
+Error at pc=0:101:
+Could not reach the end of the program. RunResources has no remaining steps.
+
+run sha256_least 0x100 1 7689735 1000000
+script 4 0xb 0x3 0xb 0xc8
+outcome returned
+call 0 parent none kind 1 library 0 by_steps 0
+class 0xc1a55
+contract 0x100
+caller 0x77
+selector 0x21c4a0db2b08b026c4e31bf76d5dd9b92aa54c0978df57474355786073775e8
+arguments 5
+failed 0
+gas 7689735 7508535
+result 19 0x12 0x8 0xae4b3280 0xe56e2faf 0x83f414a6 0xe3dabe9d 0x5fbe1897 0x6544c05f 0xed121acc 0xb85b53fc 0x8 0x1901da1c 0x9f699b48 0xf6b2636e 0x65cbf73a 0xbf99d044 0x1ef67f5c 0x540a42f7 0x51dec6f
+read 0
+slots 0
+read_classes 0
+contracts 0
+read_blocks 0
+blocks 0
+syscall Sha256ProcessBlock 5 0
+builtin range_check 3571
+left 181200 1000000
+run sha256_short 0x100 1 7689734 1000000
+script 4 0xb 0x3 0xb 0xc8
+outcome panicked
+call 0 parent none kind 1 library 0 by_steps 0
+class 0xc1a55
+contract 0x100
+caller 0x77
+selector 0x21c4a0db2b08b026c4e31bf76d5dd9b92aa54c0978df57474355786073775e8
+arguments 5
+failed 1
+gas 7689734 7481675
+result 1 0x4f7574206f6620676173
+read 0
+slots 0
+read_classes 0
+contracts 0
+read_blocks 0
+blocks 0
+syscall Sha256ProcessBlock 5 0
+builtin range_check 3552
+left 208059 1000000
+text 649
+Transaction execution has failed:
+0: Error in the called contract (contract address: 0x0000000000000000000000000000000000000000000000000000000000000100, class hash: 0x00000000000000000000000000000000000000000000000000000000000c1a55, selector: 0x021c4a0db2b08b026c4e31bf76d5dd9b92aa54c0978df57474355786073775e8):
+Execution failed. Failure reason:
+Error in contract (contract address: 0x0000000000000000000000000000000000000000000000000000000000000100, class hash: 0x00000000000000000000000000000000000000000000000000000000000c1a55, selector: 0x021c4a0db2b08b026c4e31bf76d5dd9b92aa54c0978df57474355786073775e8):
+0x4f7574206f6620676173 ('Out of gas').
+
+run sha256_least 0x400 1 1000000000 27153
+script 4 0xb 0x3 0xb 0xc8
+outcome returned
+call 0 parent none kind 1 library 0 by_steps 1
+class 0xc1a56
+contract 0x400
+caller 0x77
+selector 0x21c4a0db2b08b026c4e31bf76d5dd9b92aa54c0978df57474355786073775e8
+arguments 5
+failed 0
+gas 10000000000 0
+result 19 0x12 0x8 0xae4b3280 0xe56e2faf 0x83f414a6 0xe3dabe9d 0x5fbe1897 0x6544c05f 0xed121acc 0xb85b53fc 0x8 0x1901da1c 0x9f699b48 0xf6b2636e 0x65cbf73a 0xbf99d044 0x1ef67f5c 0x540a42f7 0x51dec6f
+read 0
+slots 0
+read_classes 0
+contracts 0
+read_blocks 0
+blocks 0
+syscall Sha256ProcessBlock 5 0
+builtin range_check 3571
+steps 27153 14099
+left 0
+run sha256_short 0x400 1 1000000000 27152
+script 4 0xb 0x3 0xb 0xc8
+outcome ended
+left 0
+text 408
+Transaction execution has failed:
+0: Error in the called contract (contract address: 0x0000000000000000000000000000000000000000000000000000000000000400, class hash: 0x00000000000000000000000000000000000000000000000000000000000c1a56, selector: 0x021c4a0db2b08b026c4e31bf76d5dd9b92aa54c0978df57474355786073775e8):
+Error at pc=0:101:
+Could not reach the end of the program. RunResources has no remaining steps.
+
+run block_hash_least 0x100 1 308490 1000000
+script 8 0xd 0x0 0xd 0x4c8 0xd 0x4c9 0xd 0x4c8
+outcome returned
+call 0 parent none kind 1 library 0 by_steps 0
+class 0xc1a55
+contract 0x100
+caller 0x77
+selector 0x21c4a0db2b08b026c4e31bf76d5dd9b92aa54c0978df57474355786073775e8
+arguments 9
+failed 0
+gas 308490 105310
+result 5 0x4 0x1388 0x1850 0x426c6f636b206e756d626572206f7574206f662072616e6765 0x1850
+read 0
+slots 0
+read_classes 0
+contracts 0
+read_blocks 3 0x1388 0x1850 0x1850
+blocks 2 0x0 0x4c8
+syscall GetBlockHash 4 0
+builtin range_check 38
+left 203180 1000000
+run block_hash_short 0x100 1 308489 1000000
+script 8 0xd 0x0 0xd 0x4c8 0xd 0x4c9 0xd 0x4c8
+outcome panicked
+call 0 parent none kind 1 library 0 by_steps 0
+class 0xc1a55
+contract 0x100
+caller 0x77
+selector 0x21c4a0db2b08b026c4e31bf76d5dd9b92aa54c0978df57474355786073775e8
+arguments 9
+failed 1
+gas 308489 100430
+result 1 0x4f7574206f6620676173
+read 0
+slots 0
+read_classes 0
+contracts 0
+read_blocks 3 0x1388 0x1850 0x1850
+blocks 2 0x0 0x4c8
+syscall GetBlockHash 4 0
+builtin range_check 33
+left 208059 1000000
+text 649
+Transaction execution has failed:
+0: Error in the called contract (contract address: 0x0000000000000000000000000000000000000000000000000000000000000100, class hash: 0x00000000000000000000000000000000000000000000000000000000000c1a55, selector: 0x021c4a0db2b08b026c4e31bf76d5dd9b92aa54c0978df57474355786073775e8):
+Execution failed. Failure reason:
+Error in contract (contract address: 0x0000000000000000000000000000000000000000000000000000000000000100, class hash: 0x00000000000000000000000000000000000000000000000000000000000c1a55, selector: 0x021c4a0db2b08b026c4e31bf76d5dd9b92aa54c0978df57474355786073775e8):
+0x4f7574206f6620676173 ('Out of gas').
+
+run block_hash_least 0x400 1 1000000000 554
+script 8 0xd 0x0 0xd 0x4c8 0xd 0x4c9 0xd 0x4c8
+outcome returned
+call 0 parent none kind 1 library 0 by_steps 1
+class 0xc1a56
+contract 0x400
+caller 0x77
+selector 0x21c4a0db2b08b026c4e31bf76d5dd9b92aa54c0978df57474355786073775e8
+arguments 9
+failed 0
+gas 10000000000 0
+result 5 0x4 0x1388 0x1850 0x426c6f636b206e756d626572206f7574206f662072616e6765 0x1850
+read 0
+slots 0
+read_classes 0
+contracts 0
+read_blocks 3 0x1388 0x1850 0x1850
+blocks 2 0x0 0x4c8
+syscall GetBlockHash 4 0
+builtin range_check 38
+steps 554 411
+left 0
+run block_hash_short 0x400 1 1000000000 553
+script 8 0xd 0x0 0xd 0x4c8 0xd 0x4c9 0xd 0x4c8
+outcome ended
+left 0
+text 408
+Transaction execution has failed:
+0: Error in the called contract (contract address: 0x0000000000000000000000000000000000000000000000000000000000000400, class hash: 0x00000000000000000000000000000000000000000000000000000000000c1a56, selector: 0x021c4a0db2b08b026c4e31bf76d5dd9b92aa54c0978df57474355786073775e8):
+Error at pc=0:101:
+Could not reach the end of the program. RunResources has no remaining steps.
+
+run meta_least 0x100 1 1129300 1000000
+script 18 0xf 0x200 0xa 0xe 0x2 0x2 0x7 0x3 0x1 0x2 0x4 0xe7 0x2 0xf 0x200 0x2 0x0 0x4
+outcome returned
+call 0 parent none kind 1 library 0 by_steps 0
+class 0xc1a55
+contract 0x100
+caller 0x77
+selector 0x21c4a0db2b08b026c4e31bf76d5dd9b92aa54c0978df57474355786073775e8
+arguments 19
+failed 0
+gas 1129300 935540
+result 11 0xa 0x1 0x3 0x2 0x0 0x200 0x0 0x3 0x4 0x616e64206d6f7265 0x454e545259504f494e545f4641494c4544
+read 0
+slots 0
+read_classes 0
+contracts 0
+read_blocks 0
+blocks 0
+syscall MetaTxV0 2 14
+builtin range_check 72
+call 1 parent 0 kind 1 library 0 by_steps 0
+class 0xc1a55
+contract 0x200
+caller 0x0
+selector 0x15d40a3d6ca2ac30f4031e42be28da9b056fef9bb7357ac5e85627ee876e5ad
+arguments 11
+failed 0
+gas 826640 182820
+result 3 0x2 0x0 0x200
+event 0
+keys 1 0x100
+data 2 0x100 0x101
+message 0 0xe7
+payload 2 0x100 0x101
+read 0
+slots 1 0x2
+read_classes 0
+contracts 0
+read_blocks 0
+blocks 0
+syscall EmitEvent 1 0
+syscall GetExecutionInfo 2 0
+syscall SendMessageToL1 1 2
+syscall StorageWrite 1 0
+builtin range_check 48
+call 2 parent 0 kind 1 library 0 by_steps 0
+class 0xc1a55
+contract 0x200
+caller 0x0
+selector 0x15d40a3d6ca2ac30f4031e42be28da9b056fef9bb7357ac5e85627ee876e5ad
+arguments 3
+failed 1
+gas 436590 224620
+result 2 0x4 0x616e64206d6f7265
+read 0
+slots 0
+read_classes 0
+contracts 0
+read_blocks 0
+blocks 0
+builtin range_check 7
+storage 0x200 0x2 0x7
+left 193760 1000000
+run meta_short 0x100 1 1129299 1000000
+script 18 0xf 0x200 0xa 0xe 0x2 0x2 0x7 0x3 0x1 0x2 0x4 0xe7 0x2 0xf 0x200 0x2 0x0 0x4
+outcome panicked
+call 0 parent none kind 1 library 0 by_steps 0
+class 0xc1a55
+contract 0x100
+caller 0x77
+selector 0x21c4a0db2b08b026c4e31bf76d5dd9b92aa54c0978df57474355786073775e8
+arguments 19
+failed 1
+gas 1129299 921240
+result 1 0x4f7574206f6620676173
+read 0
+slots 0
+read_classes 0
+contracts 0
+read_blocks 0
+blocks 0
+syscall MetaTxV0 2 14
+builtin range_check 61
+call 1 parent 0 kind 1 library 0 by_steps 0
+class 0xc1a55
+contract 0x200
+caller 0x0
+selector 0x15d40a3d6ca2ac30f4031e42be28da9b056fef9bb7357ac5e85627ee876e5ad
+arguments 11
+failed 0
+gas 826639 182820
+result 3 0x2 0x0 0x200
+read 0
+slots 1 0x2
+read_classes 0
+contracts 0
+read_blocks 0
+blocks 0
+syscall EmitEvent 1 0
+syscall GetExecutionInfo 2 0
+syscall SendMessageToL1 1 2
+syscall StorageWrite 1 0
+builtin range_check 48
+call 2 parent 0 kind 1 library 0 by_steps 0
+class 0xc1a55
+contract 0x200
+caller 0x0
+selector 0x15d40a3d6ca2ac30f4031e42be28da9b056fef9bb7357ac5e85627ee876e5ad
+arguments 3
+failed 1
+gas 436589 224620
+result 2 0x4 0x616e64206d6f7265
+read 0
+slots 0
+read_classes 0
+contracts 0
+read_blocks 0
+blocks 0
+builtin range_check 7
+left 208059 1000000
+text 649
+Transaction execution has failed:
+0: Error in the called contract (contract address: 0x0000000000000000000000000000000000000000000000000000000000000100, class hash: 0x00000000000000000000000000000000000000000000000000000000000c1a55, selector: 0x021c4a0db2b08b026c4e31bf76d5dd9b92aa54c0978df57474355786073775e8):
+Execution failed. Failure reason:
+Error in contract (contract address: 0x0000000000000000000000000000000000000000000000000000000000000100, class hash: 0x00000000000000000000000000000000000000000000000000000000000c1a55, selector: 0x021c4a0db2b08b026c4e31bf76d5dd9b92aa54c0978df57474355786073775e8):
+0x4f7574206f6620676173 ('Out of gas').
+
+run meta_least 0x400 1 1000000000 1980
+script 18 0xf 0x200 0xa 0xe 0x2 0x2 0x7 0x3 0x1 0x2 0x4 0xe7 0x2 0xf 0x200 0x2 0x0 0x4
+outcome returned
+call 0 parent none kind 1 library 0 by_steps 1
+class 0xc1a56
+contract 0x400
+caller 0x77
+selector 0x21c4a0db2b08b026c4e31bf76d5dd9b92aa54c0978df57474355786073775e8
+arguments 19
+failed 0
+gas 10000000000 0
+result 11 0xa 0x1 0x3 0x2 0x0 0x200 0x0 0x3 0x4 0x616e64206d6f7265 0x454e545259504f494e545f4641494c4544
+read 0
+slots 0
+read_classes 0
+contracts 0
+read_blocks 0
+blocks 0
+syscall MetaTxV0 2 14
+builtin range_check 72
+steps 1157 246
+call 1 parent 0 kind 1 library 0 by_steps 1
+class 0xc1a55
+contract 0x200
+caller 0x0
+selector 0x15d40a3d6ca2ac30f4031e42be28da9b056fef9bb7357ac5e85627ee876e5ad
+arguments 11
+failed 0
+gas 10000000000 0
+result 3 0x2 0x0 0x200
+event 0
+keys 1 0x100
+data 2 0x100 0x101
+message 0 0xe7
+payload 2 0x100 0x101
+read 0
+slots 1 0x2
+read_classes 0
+contracts 0
+read_blocks 0
+blocks 0
+syscall EmitEvent 1 0
+syscall GetExecutionInfo 2 0
+syscall SendMessageToL1 1 2
+syscall StorageWrite 1 0
+builtin range_check 48
+steps 690 414
+call 2 parent 0 kind 1 library 0 by_steps 1
+class 0xc1a55
+contract 0x200
+caller 0x0
+selector 0x15d40a3d6ca2ac30f4031e42be28da9b056fef9bb7357ac5e85627ee876e5ad
+arguments 3
+failed 1
+gas 10000000000 0
+result 2 0x4 0x616e64206d6f7265
+read 0
+slots 0
+read_classes 0
+contracts 0
+read_blocks 0
+blocks 0
+builtin range_check 7
+steps 133 84
+storage 0x200 0x2 0x7
+left 0
+run meta_short 0x400 1 1000000000 1979
+script 18 0xf 0x200 0xa 0xe 0x2 0x2 0x7 0x3 0x1 0x2 0x4 0xe7 0x2 0xf 0x200 0x2 0x0 0x4
+outcome ended
+left 0
+text 408
+Transaction execution has failed:
+0: Error in the called contract (contract address: 0x0000000000000000000000000000000000000000000000000000000000000400, class hash: 0x00000000000000000000000000000000000000000000000000000000000c1a56, selector: 0x021c4a0db2b08b026c4e31bf76d5dd9b92aa54c0978df57474355786073775e8):
+Error at pc=0:101:
+Could not reach the end of the program. RunResources has no remaining steps.
+
+run dictionary_least 0x100 1 506810 1000000
+script 2 0x12 0x28
+outcome returned
+call 0 parent none kind 1 library 0 by_steps 0
+class 0xc1a55
+contract 0x100
+caller 0x77
+selector 0x21c4a0db2b08b026c4e31bf76d5dd9b92aa54c0978df57474355786073775e8
+arguments 3
+failed 0
+gas 506810 298920
+result 2 0x1 0x1
+read 0
+slots 0
+read_classes 0
+contracts 0
+read_blocks 0
+blocks 0
+builtin range_check 177
+left 207890 1000000
+run dictionary_short 0x100 1 506809 1000000
+script 2 0x12 0x28
+outcome panicked
+call 0 parent none kind 1 library 0 by_steps 0
+class 0xc1a55
+contract 0x100
+caller 0x77
+selector 0x21c4a0db2b08b026c4e31bf76d5dd9b92aa54c0978df57474355786073775e8
+arguments 3
+failed 1
+gas 506809 298750
+result 1 0x4f7574206f6620676173
+read 0
+slots 0
+read_classes 0
+contracts 0
+read_blocks 0
+blocks 0
+builtin range_check 175
+left 208059 1000000
+text 649
+Transaction execution has failed:
+0: Error in the called contract (contract address: 0x0000000000000000000000000000000000000000000000000000000000000100, class hash: 0x00000000000000000000000000000000000000000000000000000000000c1a55, selector: 0x021c4a0db2b08b026c4e31bf76d5dd9b92aa54c0978df57474355786073775e8):
+Execution failed. Failure reason:
+Error in contract (contract address: 0x0000000000000000000000000000000000000000000000000000000000000100, class hash: 0x00000000000000000000000000000000000000000000000000000000000c1a55, selector: 0x021c4a0db2b08b026c4e31bf76d5dd9b92aa54c0978df57474355786073775e8):
+0x4f7574206f6620676173 ('Out of gas').
+
+run dictionary_least 0x400 1 1000000000 2142
+script 2 0x12 0x28
+outcome returned
+call 0 parent none kind 1 library 0 by_steps 1
+class 0xc1a56
+contract 0x400
+caller 0x77
+selector 0x21c4a0db2b08b026c4e31bf76d5dd9b92aa54c0978df57474355786073775e8
+arguments 3
+failed 0
+gas 10000000000 0
+result 2 0x1 0x1
+read 0
+slots 0
+read_classes 0
+contracts 0
+read_blocks 0
+blocks 0
+builtin range_check 177
+steps 2142 167
+left 0
+run dictionary_short 0x400 1 1000000000 2141
+script 2 0x12 0x28
+outcome ended
+left 0
+text 408
+Transaction execution has failed:
+0: Error in the called contract (contract address: 0x0000000000000000000000000000000000000000000000000000000000000400, class hash: 0x00000000000000000000000000000000000000000000000000000000000c1a56, selector: 0x021c4a0db2b08b026c4e31bf76d5dd9b92aa54c0978df57474355786073775e8):
+Error at pc=0:101:
+Could not reach the end of the program. RunResources has no remaining steps.
+
+run builtins_least 0x100 1 400154 1000000
+script 5 0x14 0x7 0x8 0x9 0xa
+outcome returned
+call 0 parent none kind 1 library 0 by_steps 0
+class 0xc1a55
+contract 0x100
+caller 0x77
+selector 0x21c4a0db2b08b026c4e31bf76d5dd9b92aa54c0978df57474355786073775e8
+arguments 6
+failed 0
+gas 400154 196974
+result 5 0x4 0x1cf546a41b242c3a6187133eb6096f5ed65bc379788ca451a3f0968d2c7c536 0x3ae1c627347090f5b25598b56ad87189441fc541e0ac74a99b0413fac543565 0x67cae059 0x123456788
+read 0
+slots 0
+read_classes 0
+contracts 0
+read_blocks 0
+blocks 0
+builtin range_check 66
+builtin pedersen 7
+builtin bitwise 10
+builtin poseidon 8
+builtin blake 9
+left 203180 1000000
+run builtins_short 0x100 1 400153 1000000
+script 5 0x14 0x7 0x8 0x9 0xa
+outcome panicked
+call 0 parent none kind 1 library 0 by_steps 0
+class 0xc1a55
+contract 0x100
+caller 0x77
+selector 0x21c4a0db2b08b026c4e31bf76d5dd9b92aa54c0978df57474355786073775e8
+arguments 6
+failed 1
+gas 400153 192094
+result 1 0x4f7574206f6620676173
+read 0
+slots 0
+read_classes 0
+contracts 0
+read_blocks 0
+blocks 0
+builtin range_check 61
+builtin pedersen 7
+builtin bitwise 10
+builtin poseidon 8
+builtin blake 9
+left 208059 1000000
+text 649
+Transaction execution has failed:
+0: Error in the called contract (contract address: 0x0000000000000000000000000000000000000000000000000000000000000100, class hash: 0x00000000000000000000000000000000000000000000000000000000000c1a55, selector: 0x021c4a0db2b08b026c4e31bf76d5dd9b92aa54c0978df57474355786073775e8):
+Execution failed. Failure reason:
+Error in contract (contract address: 0x0000000000000000000000000000000000000000000000000000000000000100, class hash: 0x00000000000000000000000000000000000000000000000000000000000c1a55, selector: 0x021c4a0db2b08b026c4e31bf76d5dd9b92aa54c0978df57474355786073775e8):
+0x4f7574206f6620676173 ('Out of gas').
+
+run builtins_least 0x400 1 1000000000 1237
+script 5 0x14 0x7 0x8 0x9 0xa
+outcome returned
+call 0 parent none kind 1 library 0 by_steps 1
+class 0xc1a56
+contract 0x400
+caller 0x77
+selector 0x21c4a0db2b08b026c4e31bf76d5dd9b92aa54c0978df57474355786073775e8
+arguments 6
+failed 0
+gas 10000000000 0
+result 5 0x4 0x1cf546a41b242c3a6187133eb6096f5ed65bc379788ca451a3f0968d2c7c536 0x3ae1c627347090f5b25598b56ad87189441fc541e0ac74a99b0413fac543565 0x67cae059 0x123456788
+read 0
+slots 0
+read_classes 0
+contracts 0
+read_blocks 0
+blocks 0
+builtin range_check 66
+builtin pedersen 7
+builtin bitwise 10
+builtin poseidon 8
+builtin blake 9
+steps 1237 154
+left 0
+run builtins_short 0x400 1 1000000000 1236
+script 5 0x14 0x7 0x8 0x9 0xa
+outcome ended
+left 0
+text 408
+Transaction execution has failed:
+0: Error in the called contract (contract address: 0x0000000000000000000000000000000000000000000000000000000000000400, class hash: 0x00000000000000000000000000000000000000000000000000000000000c1a56, selector: 0x021c4a0db2b08b026c4e31bf76d5dd9b92aa54c0978df57474355786073775e8):
+Error at pc=0:101:
+Could not reach the end of the program. RunResources has no remaining steps.
+
 run random_0 0x400 1 1000000000 1170
 script 248 0x5 0x300 0x99 0x5 0x300 0xa 0x2 0x4 0x1 0x12 0x1 0x7 0xc1a55 0xf923d 0x0 0x0 0xa 0x22 0x5 0x400 0x82 0x5 0x300 0x16 0x7 0xc1a55 0xfca8a 0x0 0xc 0x12 0x5 0xc 0x5e 0x3 0x1 0x0 0xd 0x4c9 0x3 0x0 0x0 0x7 0xc1a56 0xbdcb3 0x0 0x0 0x12 0x5 0x6 0xc1a56 0x16 0x2 0x0 0x1 0x5 0x200 0x6 0x2 0x2 0x0 0xe 0xa 0x22 0x1 0x4 0x7 0xc1a55 0x8120 0x1 0x0 0x2 0x1 0x1 0x6 0xc1a55 0x25 0x5 0x300 0xd 0xb 0x2d 0xb 0x32 0x4 0x47 0x1 0x3 0x1 0x0 0x2 0x1 0x2 0x7 0xc1a55 0xf6ebe 0x0 0x0 0x5 0x300 0xd 0x2 0x3 0x2 0x4 0x48 0x2 0x3 0x0 0x1 0x1 0x2 0xb 0x87 0x5 0x300 0x23 0x5 0x300 0x2 0xc 0x81 0x5 0x100 0x1b 0x2 0x0 0x1 0xf 0x300 0x12 0x2 0x3 0x1 0xb 0x16 0x3 0x0 0x1 0xf 0x300 0x4 0xa 0x5 0xb 0x44 0x4 0x40 0x0 0x2 0x3 0x0 0x9 0x200 0x3 0x1 0x2 0x5 0x300 0x2b 0x3 0x0 0x0 0x5 0x300 0x25 0x5 0x200 0x1d 0x7 0xc1a55 0xaf754 0x1 0xd 0x3 0x1 0x1 0xb 0x37 0x2 0x4 0x1 0x2 0x2 0x2 0xd 0x4c8 0x5 0x300 0x8 0x4 0x1a 0x2 0x8 0xc1a56 0x2 0x0 0x2 0x7 0xc1a55 0x7e37d 0x0 0x0 0x5 0x400 0x3 0x3 0x2 0x3 0x7 0xc1a56 0xc492f 0x0 0x20 0x5 0x200 0x1d 0xd 0x4c8 0x5 0x400 0x3 0x3 0x2 0x0 0x6 0xc1a55 0x5 0xd 0x7 0x2 0x3 0x0 0x5 0x300 0xa 0x9 0x300 0x2 0x4 0x0 0x0 0x42 0x2 0x3 0x0 0x2 0x4 0x0
 outcome ended

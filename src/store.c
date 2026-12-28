@@ -24,16 +24,24 @@ const char *cvm_error(CvmError code)
 void cvm_program_free(CvmProgram *p)
 {
     if (!p) return;
+    free(p->plain_ops);
     free(p->plan);
     free(p->image);
     free(p);
 }
 
-CvmProgram *cvm_program(const Felt *code, size_t n)
+/* Construct the final immutable image directly. Never read code[words].
+ * Plan suffixes are computed only after the optional return is installed. */
+CVM_COLD
+static CvmProgram *program_image(const Felt *code, size_t words, int footer)
 {
+    static const Felt ret = {{0x208b7fff7fff7ffeUL,0,0,0}};
     CvmProgram *p;
-    size_t i;
-    if (!code || n == 0 || n > (size_t)-1 / sizeof(CvmValue)) return NULL;
+    const Felt *word;
+    size_t n, i;
+    if (!code || !words || words > (size_t)-1 / sizeof(CvmValue) - (size_t)footer)
+        return NULL;
+    n = words + (size_t)footer;
     p = calloc(1, sizeof *p);
     if (!p) return NULL;
     p->image = calloc(n, sizeof *p->image);
@@ -44,30 +52,50 @@ CvmProgram *cvm_program(const Felt *code, size_t n)
     }
     p->count = n;
     for (i = 0; i < n; ++i) {
-        if (!felt_valid(&code[i])) {
+        word = i == words ? &ret : code+i;
+        if (!felt_valid(word)) {
             cvm_program_free(p);
             return NULL;
         }
         p->image[i].kind = CVM_FELT;
-        p->image[i].as.f = code[i];
+        p->image[i].as.f = *word;
         /* A word can be data or an instruction. Delay faults until fetch. */
-        p->plan[i].valid = !(code[i].limb[2] | code[i].limb[3]) &&
-            cvm_decode(&p->plan[i].insn, code[i].limb[0], code[i].limb[1]);
+        p->plan[i].valid = !(word->limb[2] | word->limb[3]) &&
+            cvm_decode(&p->plan[i].insn, word->limb[0], word->limb[1]);
     }
     cvm_prepare(p);
     return p;
+}
+
+CVM_COLD
+CvmProgram *cvm_program(const Felt *code, size_t n)
+{
+    CvmProgram *p = program_image(code,n,0);
+    /* One tag per word lets ordinary traced programs reuse the class
+     * row builder. No duplicate allocation for contract images with
+     * a synthetic return. A failed optional allocation falls back. */
+    if (p) {
+        p->plain_ops = malloc(n+1);
+        if (p->plain_ops) cvm_plain_ops(p);
+    }
+    return p;
+}
+
+CvmProgram *cvm_class_program(const Felt *code, size_t words)
+{
+    return program_image(code,words,1);
 }
 
 /* Keep the owning pointer outside Segment, whose rows borrow slices.
  * C89 permits converting between a struct and its first member. */
 typedef struct {
     Cvm vm;
-    InstanceResult slots[CVM_RESULTS];
     PairMemo pairs;
     CvmValue *cells;
     size_t total;
     int mapped;
     long full;
+    ResultMemo results;
 } Storage;
 
 void cvm_free(Cvm *v)
@@ -152,10 +180,13 @@ Cvm *cvm_new(const CvmProgram *p, const size_t *caps, size_t n, unsigned ext)
     Cvm *v;
     if (!p || !caps || n < 2 || n > (size_t)-1 / sizeof(Segment) ||
         ext > 7 || caps[0] < p->count || !reservation(p,caps,n,&total)) return NULL;
-    space = calloc(1, sizeof *space);
+    space = malloc(sizeof *space);
     if (!space) return NULL;
+    /* Empty tags guard the result slots. Leave their payload pages
+     * unwritten until a successful deduction first fills each slot. */
+    memset(space,0,offsetof(Storage,results)+offsetof(ResultMemo,slots));
     v = &space->vm;
-    v->results = space->slots;
+    v->results = &space->results;
     v->pairs = &space->pairs;
     v->full = &space->full;
     v->segments = calloc(n, sizeof *v->segments);
@@ -262,6 +293,14 @@ static CvmError check(const Cvm *v, CvmAddr a, const CvmValue *x, Segment **fres
     return CVM_OK;
 }
 
+CVM_COLD
+int cvm_room(const Cvm *v)
+{
+    if (!v->grow || !v->grow(v->grow_context,*v->full)) return 0;
+    *v->full = CVM_FULL_NOTHING;        /* a later CVM_LIMIT must not name this one */
+    return 1;
+}
+
 CvmError cvm_check(const Cvm *v, CvmAddr a, const CvmValue *x)
 {
     return check(v,a,x,NULL);
@@ -336,6 +375,7 @@ CvmError cvm_write(Cvm *v, CvmAddr a, CvmValue x)
     return cvm_write_ref(v,a,&x);
 }
 
+CVM_APART
 static void reset(Cvm *v, size_t first_plain, size_t plain_cells)
 {
     size_t i, initial;
@@ -353,7 +393,7 @@ static void reset(Cvm *v, size_t first_plain, size_t plain_cells)
     v->signed_count = 0;
     v->pairs->valid = 0;
     v->pairs->prefix.valid = 0;
-    for (i = 0; i < CVM_RESULTS; ++i) v->results[i].kind = CVM_NONE;
+    memset(v->results->kind,0,sizeof v->results->kind);
     for (i = 0; i < v->count; ++i) {
         s = v->segments+i;
         /* Only an embedding machine changes its layout between calls.
@@ -386,6 +426,7 @@ void cvm_clear(Cvm *v, size_t first_plain, size_t plain_cells)
     reset(v,first_plain,plain_cells);
 }
 
+CVM_COLD
 CvmError cvm_attach(Cvm *v, const CvmModule *m)
 {
     size_t i;

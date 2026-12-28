@@ -15,6 +15,7 @@ void cvm_engine_destroy(CvmEngine *e)
     free(e);
 }
 
+CVM_COLD
 CvmError cvm_engine_create(CvmWord version, CvmWord flags, CvmEngine **out)
 {
     CvmEngine *e;
@@ -91,6 +92,7 @@ static CvmError refuse(CvmClassError *wrong, const char *what, size_t index,
     return error;
 }
 
+CVM_COLD
 static CvmError check_entry(const CvmEntry *entries, size_t i, size_t words,
                             CvmClassError *wrong)
 {
@@ -122,6 +124,7 @@ static CvmError check_entry(const CvmEntry *entries, size_t i, size_t words,
     return refuse(wrong,"entry",i,e->pc,reason,error);
 }
 
+CVM_COLD
 CvmError cvm_class_compile(const CvmEngine *e, const Felt *code, size_t words,
                            const CvmHint *hints, size_t hint_count,
                            const CvmEntry *entries, size_t count,
@@ -129,7 +132,6 @@ CvmError cvm_class_compile(const CvmEngine *e, const Felt *code, size_t words,
 {
     CvmClassError unused;
     CvmClass *c;
-    Felt *image;
     const char *reason;
     size_t i;
     if (!wrong) wrong = &unused;
@@ -155,15 +157,12 @@ CvmError cvm_class_compile(const CvmEngine *e, const Felt *code, size_t words,
     if (!c) return CVM_LIMIT;
     c->engine = e;
     c->count = count;
-    image = calloc(words+1,sizeof *image);
-    if (!image) { cvm_class_destroy(c); return CVM_LIMIT; }
-    memcpy(image,code,words*sizeof *image);
-    image[words].limb[0] = 0x208b7fff7fff7ffeUL;
-    c->program = cvm_program(image,words+1);
-    free(image);
+    c->program = cvm_class_program(code,words);
+    /* Bounds, shape and ordering were checked against the shorter,
+     * original code above. The appended RET cannot acquire a hint. */
     c->entries = malloc(count*sizeof *entries);
     if (!c->program || !c->entries ||
-        !(c->hints = cvm_hints(c->program,hints,hint_count))) {
+        !(c->hints = cvm_plan_hints(c->program,hints,hint_count))) {
         cvm_class_destroy(c);
         return CVM_LIMIT;
     }
@@ -210,16 +209,17 @@ void cvm_worker_destroy(CvmWorker *w)
     free(w);
 }
 
-/* Builtin segments come first, whatever class runs, so any of them fits. */
+/* Builtin segments come first, whatever class runs, so any of them fits. Behind
+ * the program is one cell and room for what a class writes there, see grow in call.c. */
 static size_t reserve_caps(CvmWorker *w, size_t count)
 {
     size_t i, wide, total;
     const CvmLimits *l;
     l = &w->limits;
     wide = l->builtin_cells > l->cells ? l->builtin_cells : l->cells;
-    w->caps[0] = count+1;
+    w->caps[0] = count+1+l->cells;
     w->caps[1] = l->stack;
-    total = 3+l->stack;
+    total = 5+l->cells+l->stack;
     for (i = 2; i < l->segments; ++i) {
         w->caps[i] = i < CVM_CONTRACT_BUILTINS+2 ? wide : l->cells;
         total += 2+w->caps[i];
@@ -294,6 +294,7 @@ const CvmLimits cvm_large_limits = {
 };
 
 /* Fill in the defaults. The name of a limit that is out of range, or NULL. */
+CVM_COLD
 static const char *choose(CvmLimits *l)
 {
     size_t i, x;
@@ -315,6 +316,7 @@ const char *cvm_limits_fault(const CvmLimits *limits)
     return choose(&mine);
 }
 
+CVM_COLD
 CvmError cvm_worker_create(const CvmEngine *e, const CvmLimits *limits, CvmWorker **out)
 {
     static const CvmLimits zeros;
@@ -360,45 +362,52 @@ CvmError cvm_worker_create(const CvmEngine *e, const CvmLimits *limits, CvmWorke
         cvm_worker_destroy(w);
         return CVM_LIMIT;
     }
+    /* A repeated storage selector or address can be useful even when
+     * the entire pair is new. Reserve at most 17 KiB per large worker.
+     * Smaller reservations and allocation failure retain prefix reuse. */
+    if (e->pedersen && l->cache_pairs >= 1024)
+        (void)cvm_cache_components(w->cache,64);
     w->machine_bytes = reserve_caps(w,0)*(sizeof(CvmValue)+1)+w->row_count*sizeof(CvmRegs)+
         cvm_dict_bytes(l->dict_keys,l->dict_accesses)+cvm_circuit_bytes(l->gates);
     *out = w;
     return CVM_OK;
 }
 
+/* The hash of n felts: fold them from zero with Pedersen and then take n. */
+static int hash_list(const CvmPedersenTable *table, const Felt *x, size_t n, Felt *out)
+{
+    static const Felt zero = {{0,0,0,0}};
+    Felt pair[2];
+    size_t i;
+    pair[0] = zero;
+    for (i = 0; i <= n; ++i) {
+        pair[1] = zero;
+        if (i < n) pair[1] = x[i];
+        else pair[1].limb[0] = n;
+        if (!cvm_pedersen_fast(pair,pair,table)) return 0;
+    }
+    *out = pair[0];
+    return 1;
+}
+
 /* Pedersen hash of the prefix, deployer, salt, class and hash of the
- * arguments, modulo 2^251 - 256. A hash of n felts folds them from zero and
- * then takes n. */
+ * arguments, modulo 2^251 - 256. */
 int cvm_deploy_with_table(const CvmPedersenTable *table, const CvmDeploy *d, Felt *contract)
 {
     static const Felt bound = {{0xffffffffffffff00UL,~0UL,~0UL,0x07ffffffffffffffUL}};
-    static const Felt zero = {{0,0,0,0}};
-    Felt pair[2], parts[6];
-    size_t i, k;
+    Felt parts[5], hash;
+    size_t k;
     if (!d || !contract || (d->count && !d->args) ||
         d->count > (size_t)-1/sizeof *d->args) return CVM_HOST_FAIL;
-    pair[0] = zero;
-    for (i = 0; i <= d->count; ++i) {
-        pair[1] = zero;
-        if (i < d->count) pair[1] = d->args[i];
-        else pair[1].limb[0] = d->count;
-        if (!cvm_pedersen_fast(pair,pair,table)) return CVM_HOST_FAIL;
-    }
-    parts[4] = pair[0];
     cvm_text(parts,"STARKNET_CONTRACT_ADDRESS");
     parts[1] = d->deployer;
     parts[2] = d->salt;
     parts[3] = d->class_hash;
-    parts[5] = zero;
-    parts[5].limb[0] = 5;
-    pair[0] = zero;
-    for (i = 0; i < 6; ++i) {
-        pair[1] = parts[i];
-        if (!cvm_pedersen_fast(pair,pair,table)) return CVM_HOST_FAIL;
-    }
-    for (k = 3; k && pair[0].limb[k] == bound.limb[k]; --k) ;
-    if (pair[0].limb[k] >= bound.limb[k]) felt_sub(pair,pair,&bound);
-    *contract = pair[0];
+    if (!hash_list(table,d->args,d->count,parts+4) || !hash_list(table,parts,5,&hash))
+        return CVM_HOST_FAIL;
+    for (k = 3; k && hash.limb[k] == bound.limb[k]; --k) ;
+    if (hash.limb[k] >= bound.limb[k]) felt_sub(&hash,&hash,&bound);
+    *contract = hash;
     return CVM_HOST_OK;
 }
 

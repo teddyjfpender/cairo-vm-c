@@ -153,7 +153,8 @@ typedef enum {
     CVM_LEGACY_KECCAK_INPUT_6,   /* inputs, high6, low6 */
     CVM_LEGACY_KECCAK_INPUT_9,   /* inputs, high9, low9 */
     CVM_LEGACY_KECCAK_INPUT_12,  /* inputs, high12, low12 */
-    CVM_LEGACY_KECCAK_INPUT_15   /* inputs, high15, low15 */
+    CVM_LEGACY_KECCAK_INPUT_15,  /* inputs, high15, low15 */
+    CVM_LEGACY_SIGNED_DIVREM     /* value, div, bound, first of r and biased_q */
 } CvmLegacyKind;
 
 typedef struct {
@@ -453,7 +454,7 @@ typedef enum {
     CVM_WHY_SEED,               /* random point needed, but seed is zero */
     CVM_WHY_RETURN,             /* the program ended in an unknown shape, asked
                                  *   with more gas than it got, or wrote behind
-                                 *   its calldata or another array it was given */
+                                 *   the prices or its execution info */
     CVM_WHY_PRICE,              /* the program read a price that is not there */
     CVM_WHY_NO_BLOCK,           /* a contract asked and request.block is NULL, or
                                  *   its number is zero and it asked for a hash */
@@ -616,7 +617,8 @@ typedef enum {
     CVM_FAULT_DEPLOY,           /* deploy_from_zero is not 0 or 1 */
     CVM_FAULT_PARITY,           /* the parity of y is not 0 or 1 */
     CVM_FAULT_GAS,              /* the gas has more than 64 bits */
-    CVM_FAULT_BLOCK             /* the block number has more than 64 bits */
+    CVM_FAULT_BLOCK,            /* the block number has more than 64 bits */
+    CVM_FAULT_L1                /* the receiver of a message is no L1 address */
 } CvmFaultKind;
 typedef struct {
     CvmFaultKind kind;
@@ -670,7 +672,9 @@ typedef struct {
     size_t builtin_cells;       /* cells of each builtin segment [32768] */
     size_t dict_keys, dict_accesses;    /* [4096], [16384] */
     size_t gates;               /* of one arithmetic circuit [4096] */
-    size_t cache_pairs;         /* Pedersen results kept, a power of 2 [4096] */
+    size_t cache_pairs;         /* Pedersen results kept, a power of 2 [4096].
+                                 * Table workers at 1024 or more may also keep
+                                 * 64 contributions per input position. */
     CvmWord flags;
 } CvmLimits;
 

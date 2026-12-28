@@ -31,6 +31,7 @@ if __name__ == "__main__":
     for tag in ("CVM_LT", "CVM_LE", "Q_LT128"):
         print(f"comparison tag {tag}", flush=True)
         check("fused_jump", 6, 5, 5, ["-DPREDICATE="+tag], "compare_branch.c")
+    check("appended_jump", 6, 6, 3, ["src/decode.c"], "append_branch.c")
     check("tagged", 14, 2, 2)
     check("product_bound", 34, 1, 1, FIELD)
     check("slot_guard", 14, 2, 2)

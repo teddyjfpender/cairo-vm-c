@@ -30,6 +30,7 @@ static int names(const char *layout, int modular)
     return -1;
 }
 
+CVM_COLD
 CvmError cvm_prepare_runner(CvmRunner *out, const CvmConfig *cfg)
 {
     CvmRunner q;
@@ -98,6 +99,7 @@ static CvmValue stack_word(const CvmRunner *q, size_t i)
     return x;
 }
 
+CVM_COLD
 CvmError cvm_initialize(Cvm *v, const CvmRunner *q)
 {
     CvmAddr a;
@@ -127,6 +129,7 @@ CvmError cvm_initialize(Cvm *v, const CvmRunner *q)
 }
 
 /* settle is where missing outputs are written, or NULL to leave them. */
+CVM_COLD
 static CvmError end(const Cvm *v, Cvm *settle, const CvmRunner *q, size_t *return_base)
 {
     CvmAddr a, stops[CVM_DECLARATIONS];

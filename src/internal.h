@@ -41,6 +41,7 @@ struct CvmProgram {
     size_t count;
     CvmValue *image;
     Plan *plan;
+    unsigned char *plain_ops;
 };
 
 /* For the few small functions that the loop for classes runs in every step. A
@@ -49,7 +50,9 @@ struct CvmProgram {
 #ifdef __GNUC__
 #define CVM_HOT __attribute__((always_inline)) __inline__
 #define CVM_APART __attribute__((noinline))
-/* Loads a class or explains a failure. Small code matters there, not speed. */
+/* Prepares or ends a whole run, happens at most a few times in one, or explains a failure.
+ * Small code matters there, not speed. Never for what each call of a contract does: GCC
+ * takes every path that leads to such a function for a rare one and makes it slow too. */
 #define CVM_COLD __attribute__((cold,noinline))
 #else
 #define CVM_HOT
@@ -59,7 +62,8 @@ struct CvmProgram {
 
 /* Refinements of Plan.kind used only with this exact hint table. */
 enum {
-    OP_AP = CVM_EQUATION+1, OP_FP, OP_CONSTANT, OP_BUMP, OP_SOLVE, OP_ARITH, OP_REPEAT,
+    OP_LEAF = CVM_EQUATION+1, OP_TEST,
+    OP_AP, OP_FP, OP_CONSTANT, OP_BUMP, OP_SOLVE, OP_ARITH, OP_REPEAT,
     OP_HINT, OP_FUSED           /* a hint runs first, FUSED is one comparison and its jump */
 };
 
@@ -69,11 +73,20 @@ enum { Q_LT128 = CVM_HINT_COUNT, Q_DIV64, Q_DIV128 };
 
 struct CvmHints {
     const CvmProgram *program;
-    size_t *bounds;
+    /* The hints of word i are the rows from bounds[i] to bounds[i+1].
+     * This owns the allocation, including the end sentinel and the
+     * trailing per-word and per-hint tags. */
+    unsigned *bounds;
     CvmHint *hints;
     unsigned char *ops;
     unsigned char *direct;
 };
+
+/* A longer table is refused, so an index always fits into its four bytes, and all classes
+ * run through the same loop. formal/source/width.c puts a small number here. */
+#ifndef CVM_HINTS_MOST
+#define CVM_HINTS_MOST UINT_MAX
+#endif
 
 struct CvmModule {
     const Felt *image;
@@ -93,11 +106,16 @@ typedef struct { CvmAddr addr; size_t used; } CvmUndo;
 
 /* One small, direct-mapped cache per active VM. Entries only hold
  * results of pure multi-output builtins from the current run. */
-#define CVM_RESULTS 8
+#define CVM_RESULTS 16
 typedef struct {
-    CvmBuiltin kind;
     Felt input[8], output[8];
 } InstanceResult;
+
+/* Clear the contiguous tags on reset without touching the data pages. */
+typedef struct {
+    CvmBuiltin kind[CVM_RESULTS];
+    InstanceResult slots[CVM_RESULTS];
+} ResultMemo;
 
 /* Keep the first 32 Pedersen instances across deduction and validation.
  * One validity bit per entry, scoped to this VM run. The index selects a
@@ -125,7 +143,7 @@ struct Cvm {
     const CvmCurveTable *curve;
     CvmBases *bases;
     const CvmModule *module;
-    InstanceResult *results;
+    ResultMemo *results;
     PairMemo *pairs;
     /* Per-run Cairo 1 hint scope. Zero denotes absent in both fields. */
     int excluded_arc;
@@ -150,6 +168,10 @@ struct Cvm {
     /* What was full at the last CVM_LIMIT: the segment, or one of the names
      * below. A pointer, because checks see a const machine. */
     long *full;
+    /* Asked when a write lies behind the end of a segment: did that grow now?
+     * NULL: never. Within what cvm_new reserved for the segment only, so once. */
+    int (*grow)(void *context, long seg);
+    void *grow_context;
 };
 
 enum { CVM_FULL_SEGMENTS = -1, CVM_FULL_KEYS = -2, CVM_FULL_ACCESSES = -3, CVM_FULL_GATES = -4,
@@ -196,6 +218,7 @@ CvmError cvm_squash_more(Cvm *v, CvmAddr dst, int more);
 CvmError cvm_squash_delta(Cvm *v, CvmAddr dst);
 CvmError cvm_squash_next(Cvm *v, CvmAddr dst);
 /* Only for rows checked by the CASM or Cairo 0 class compiler. */
+void cvm_plain_ops(CvmProgram *p);
 CvmHints *cvm_plan_hints(const CvmProgram *p, const CvmHint *rows, size_t n);
 CvmError cvm_legacy_hint(Cvm *v, const CvmHint *h, CvmHost *host);
 /* cvm_hint for a row that cvm_hints has checked. */
@@ -206,12 +229,17 @@ const char *cvm_hint_name(CvmHintKind kind);
 const char *cvm_hints_refused(const CvmHint *hints, size_t n, size_t words, size_t *index);
 CvmError cvm_hint_arcs(Cvm *v, CvmAddr at0, const Felt *a, const Felt *b);
 CvmError cvm_hint_commit(Cvm *v, const CvmAddr *at, const CvmValue *out, int n);
+int cvm_cached_field_sqrt(CvmCache *cache, Felt *out, const Felt *in,
+                          const CvmCurveTable *table);
 int cvm_cached_poseidon(CvmCache *cache, Felt out[3], const Felt in[3]);
 int cvm_hash_pair(const Cvm *v, Felt *out, const Felt in[2]);
 CvmError cvm_validate_value(CvmBuiltin kind, const CvmValue *x);
 CvmError cvm_signed(const Cvm *v, CvmAddr a, const CvmValue *x);
 /* Cells of one instance. */
 size_t cvm_builtin_width(CvmBuiltin kind);
+/* The Cairo 1 loader owns the single synthetic return. Bare programs and
+ * Cairo 0 classes keep the exact caller-supplied length. */
+CvmProgram *cvm_class_program(const Felt *code, size_t words);
 void cvm_prepare(CvmProgram *p);
 int cvm_divrem_legacy(CvmWord *q, CvmWord *r, const CvmWord *a, int words,
                       const CvmWord *b, int width);
@@ -222,6 +250,17 @@ int cvm_divrem(CvmWord *q, CvmWord *r, const CvmWord *a, int n, const CvmWord *b
 void cvm_wide(Felt *lo, Felt *hi, const Felt *a, const Felt *b);
 int cvm_equal(const CvmValue *x, const CvmValue *y);
 CvmError cvm_check(const Cvm *v, CvmAddr a, const CvmValue *x);
+/* Did the segment grow that was full at the last CVM_LIMIT? Then the write can be done
+ * again. The writes themselves do not ask: every one of them would pay for it. execute
+ * in call.c does so for instructions. A hint must not be done twice, so it asks where
+ * it writes, but only if that can be behind an array that the call was given: not in
+ * the stack, nor in a dictionary. */
+int cvm_room(const Cvm *v);
+#define TRY_ROOM(v,write) do { \
+    CvmError e_; \
+    do e_ = (write); while (e_ == CVM_LIMIT && cvm_room(v)); \
+    if (e_) return e_; \
+} while (0)
 /* Like cvm_write, for a stable source outside VM segment storage. */
 CvmError cvm_write_ref(Cvm *v, CvmAddr a, const CvmValue *x);
 CvmError cvm_write_gate(Cvm *v, CvmAddr a, const CvmValue *x,
@@ -231,4 +270,5 @@ void cvm_put(Cvm *v, CvmAddr a, CvmValue x);
 CvmError cvm_operands_at(const Cvm *v, const CvmRegs *before,
                          const CvmInsn *d, CvmAddr out[3]);
 CvmError cvm_execute(Cvm *v, const CvmInsn *d);
+int cvm_open_instruction(const Cvm *v);
 #endif

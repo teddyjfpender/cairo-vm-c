@@ -36,6 +36,66 @@ static int says(const Cvm *v, CvmError e, long what)
     return e == CVM_LIMIT && full == what;
 }
 
+/* Reuse a dictionary key after writes, rotation, same-slot aliases
+ * and a complete reset. A cached node always belongs to one tracker. */
+static void dictionary_keys(const CvmProgram *p)
+{
+    static const size_t caps[] = {1,32,12,12,12,12};
+    Cvm *v = cvm_new(p,caps,6,0);
+    CvmHost host;
+    CvmValue x, got;
+    Felt key = {{7,0,0,0}}, other = {{7,0,1,0}}, k;
+    size_t i, pass;
+    assert(v && !cvm_dict_reserve(v,8,1));
+    memset(&host,0,sizeof host);
+    for (pass = 0; pass < 2; ++pass) {
+        if (pass) cvm_reset(v);
+        host.next_segment = 4;
+        assert(!cvm_write(v,at(2,0),pointer(3)));
+        assert(!cvm_write(v,at(2,1),number(0)));
+        assert(!cvm_dict_new(v,&host,at(2,3)));
+        assert(!cvm_write(v,at(2,3),pointer(3)));
+        assert(!cvm_write(v,at(2,4),number(1)));
+        assert(!cvm_dict_new(v,&host,at(2,6)));
+        /* The key of the last pass is unknown again, also in a tree that
+         * is no longer empty. */
+        x = number(3);
+        k = key;
+        k.limb[0] = 11;
+        assert(!cvm_dict_write(v,at(4,8),&k,&x));
+        assert(!cvm_dict_read(v,at(4,0),&key,at(1,5)));
+        got = cvm_read(v,at(1,5));
+        assert(got.kind == CVM_FELT && !got.as.f.limb[0]);
+        x = number(4+pass);
+        assert(!cvm_dict_write(v,at(4,0),&key,&x));
+        assert(!cvm_dict_read(v,at(4,0),&key,at(1,0)));
+        got = cvm_read(v,at(1,0));
+        assert(got.kind == CVM_FELT && got.as.f.limb[0] == 4+pass);
+        x = number(8);
+        for (i = 0; i < 3; ++i) {
+            k = key;
+            k.limb[0] = 8+i;
+            assert(!cvm_dict_write(v,at(4,2+i),&k,&x));
+        }
+        assert(!cvm_dict_write(v,at(4,6),&key,&x));
+        assert(!cvm_dict_read(v,at(4,0),&key,at(1,1)));
+        got = cvm_read(v,at(1,1));
+        assert(got.kind == CVM_FELT && got.as.f.limb[0] == 8);
+        x = number(13);
+        assert(!cvm_dict_write(v,at(5,0),&key,&x));
+        assert(!cvm_dict_read(v,at(5,0),&key,at(1,2)));
+        got = cvm_read(v,at(1,2));
+        assert(got.kind == CVM_FELT && got.as.f.limb[0] == 13);
+        assert(!cvm_dict_read(v,at(5,0),&other,at(1,3)));
+        got = cvm_read(v,at(1,3));
+        assert(got.kind == CVM_FELT && !got.as.f.limb[0]);
+        assert(!cvm_dict_read(v,at(4,0),&key,at(1,4)));
+        got = cvm_read(v,at(1,4));
+        assert(got.kind == CVM_FELT && got.as.f.limb[0] == 8);
+    }
+    cvm_free(v);
+}
+
 int main(void)
 {
     static const size_t caps[SEGMENTS] = {2,8,2,9,9,9};
@@ -49,6 +109,7 @@ int main(void)
     Cvm *v;
     p = cvm_program(&code,1);
     assert(p);
+    dictionary_keys(p);
     v = cvm_new(p,caps,SEGMENTS,0);
     assert(v && !cvm_dict_reserve(v,1,1) && !cvm_circuit_reserve(v,3));
     memset(&host,0,sizeof host);

@@ -145,8 +145,8 @@ REFUSED = [
           [("src/store.c", "    if (a.off >= s->used) return &empty;", "    if (a.off >= s->used && a.off < s->cap) return &empty;")],
           "the C VM failed"),
     Plant("fuzz", "a hint proposes the other square root",
-          [("src/hints.c", "        if (!cvm_field_sqrt_fast(&out[0].as.f,in,v->curve)) return CVM_MATH;\n",
-            "        if (!cvm_field_sqrt_fast(&out[0].as.f,in,v->curve)) return CVM_MATH;\n        memset(&t,0,sizeof t);\n"
+          [("src/hints.c", "        if (!cvm_cached_field_sqrt(v->cache,&out[0].as.f,in,v->curve)) return CVM_MATH;\n",
+            "        if (!cvm_cached_field_sqrt(v->cache,&out[0].as.f,in,v->curve)) return CVM_MATH;\n        memset(&t,0,sizeof t);\n"
             "        felt_sub(&out[1].as.f,&t,&out[0].as.f);\n        out[0].as.f = out[1].as.f;\n")],
           "the two VMs differ"),
     # Stage 5

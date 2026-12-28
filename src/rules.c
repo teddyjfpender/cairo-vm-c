@@ -49,6 +49,7 @@ static CvmWord price_at(const CvmRules *r, size_t i)
     return *(const CvmWord *)(const void *)((const char *)&r->builtins+i*sizeof(CvmWord));
 }
 
+CVM_COLD
 const char *cvm_rules_fault(const CvmRules *r, size_t *sys)
 {
     const CvmPrice *p;
@@ -73,6 +74,31 @@ const char *cvm_rules_fault(const CvmRules *r, size_t *sys)
     }
     *sys = CVM_SYS_COUNT;
     return NULL;
+}
+
+/* A block normally reuses one schedule for thousands of calls. Tables
+ * are caller-owned and may change in place, so pointer identity proves
+ * nothing. Compare every scalar before reading the exact-length price
+ * array. An invalid scalar still gets the usual first fault, even when
+ * no price array may be read. The layout assertion above covers the
+ * scalar tail and a miss always goes through the complete validator. */
+const char *cvm_worker_rules_fault(CvmWorker *w, const CvmRules *r, size_t *sys)
+{
+    const size_t at = offsetof(CvmRules,syscall_prepaid);
+    const char *bad;
+    if (w->checked.syscalls && r && r->syscalls && r->syscall_count == CVM_SYS_COUNT &&
+        !memcmp((const char *)r+at,(const char *)&w->checked+at,sizeof *r-at) &&
+        !memcmp(r->syscalls,w->prices,sizeof w->prices)) {
+        *sys = CVM_SYS_COUNT;
+        return NULL;
+    }
+    bad = cvm_rules_fault(r,sys);
+    if (!bad) {
+        w->checked = *r;
+        memcpy(w->prices,r->syscalls,sizeof w->prices);
+        w->checked.syscalls = w->prices;
+    }
+    return bad;
 }
 
 const char *cvm_code_fault(const CvmCode *code, const CvmEngine *e)
@@ -164,6 +190,7 @@ static int hint_doubtful(const Frame *f, const CvmHints *h)
     return 0;
 }
 
+CVM_COLD
 int cvm_price_missed(const Frame *f, const CvmHints *h)
 {
     const Cvm *v;

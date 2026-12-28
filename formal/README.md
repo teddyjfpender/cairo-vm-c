@@ -31,15 +31,18 @@ the check says nothing.
 | Claim | Tool | Bounds | Public | Run, time in CI | Not proven |
 | --- | --- | --- | --- | --- | --- |
 | The rules behind the shortcuts hold: undoing nested calls, dictionary order, the division hint, the product columns, the bounds guards of the main loop. [50 named theorems](audit.py) | Lean | Any size | Yes | `make check-formal-lean`, 40 s with the next row | That the C code follows these rules. The match is made by reading |
-| [Definitions](spec/README.md) of a Cairo step, the field, Pedersen, EC_OP and Blake2s, written from public documents. A block of steps, delayed reduction, windows, another EC_OP walk and shared inversion give the same results under stated conditions. So do the shortcuts of the class loop, [trace rows and the end of a proof run](spec/README.md#traces) included. [115 named theorems](audit.py) | Lean | Any size. The curve's addition is assumed to be associative | Yes | `make check-formal-lean` | That the C code follows them |
+| [Definitions](spec/README.md) of a Cairo step, the field, Pedersen, EC_OP and Blake2s, written from public documents. A block of steps, delayed reduction, windows, another EC_OP walk and shared inversion give the same results under stated conditions. So do the shortcuts of the class loop, [trace rows and the end of a proof run](spec/README.md#traces) included. [116 named theorems](audit.py) | Lean | Any size. The curve's addition is assumed to be associative | Yes | `make check-formal-lean` | That the C code follows them |
 | The C library gives the results of these definitions, errors included, through all of its loops, with and without rows | Lean, compiled | Samples: 5,000 random programs, 2,500 made of groups of steps, 250 proof runs, about 830 EC_OP calls, most of them at or next to a refusal | Yes | `make check-spec`, 1 min | Samples are not proof. QM31, hints, builtins that fill cells |
 | Seven [models](Models.md) keep their rules, and the C code gives the same result on recorded paths. Two of them are guardrails for speed-ups: joined steps, and remembered or postponed work | Quint | Tests, 1,000 random paths of 24 steps each | Yes | `make check-quint`, 80 s | Samples are not proof |
 | No path in the models breaks the rules | Apalache | 3 to 8 steps in small worlds | Yes | `make verify-quint`, 4 min | Longer paths, the C code |
 | [`cvm_repeat`](../src/repeat.c) copies exactly the right cells and stops | VeriFast, Lean | Any length | Yes | `make check-source-copy`, 14 s | The guards before it have bounds: 6 steps, 6 free cells, checked with CBMC |
 | A failed call [restores storage and outputs](Calls.md), and entry and syscall gas is charged to the unit | VeriFast, CBMC | Any number of writes. With CBMC, 3 writes to 2 slots | Yes | `make check-source-calls`, 3 s | Storage lookup, parsing of syscalls, recursion, the gas used inside the child |
 | What the caller [gives](source/given.c) reaches the contract unchanged: every price at its place, every cell of block, transaction and call. A missing price never ends in a verdict | CBMC | Any prices and fields. Lists of 0 to 2 entries. A failed read: any one instruction, 2 stack cells | Yes | `SOURCE_JOBS=3 make check-source-given`, 14 min | Longer lists, a hint that reads a missing price (tested) |
-| A [remembered](source/cache.c) Pedersen, Poseidon or EC_OP result is that of the whole input, for any formula that finds its place | CBMC | 3 calls, a cache of 1 or 2 places, and 2 calls for 2 places without the store of halves or of permutations. 2 segments with 2 rows | Yes | `make check-source-cache`, `SOURCE_JOBS=3`, 80 s | Larger caches, Keccak, the tables for recurring bases (compared on samples) |
-| Dictionary [witnesses](Dict.md): the fast sort of small keys, and the bookkeeping of one entry and of the reads and writes of the first compilers | VeriFast, CBMC | Sort of byte keys: any length. The rest: 2 to 4 rows, 1 key in the tree | Yes | `make check-source-dict`, 11 s | The general sort and the tree beyond that size, allocation |
+| A [remembered](source/cache.c) Pedersen, Poseidon or EC_OP result is that of the whole input, for any formula that finds its place | CBMC | Any number of calls and clears. Caches of 1 and 8 places, 1 and 4 for halves, all 64 for square roots. 2 segments with 2 rows | Yes | `SOURCE_JOBS=3 make check-source-cache`, 8 min | More places at once, Keccak, the tables for recurring bases (compared on samples) |
+| [Nothing of a call](source/machine.c) is left in the worker for the next one, whichever class it was and however it ended | CBMC | Any state. Classes with 0 to 9 builtins, limits of 255 to 258 cells, programs of 1,024 and 4,096 words | Yes | `SOURCE_JOBS=3 make check-source-reuse`, 5 min | That no cell behind the used length is written (tested), storage and classes of the caller |
+| Every word gets [its own hints](source/width.c), and a table that is too long is refused | CBMC | The limit: exact. The table: 0 to 5 hints, with the limit moved to 4 | Yes | `make check-source-reuse` | Longer tables (65,536 hints are tested) |
+| Steps that [run together](source/grouped.c), such as a call and its return, are the same steps one at a time, and none runs over the stop or the budget | CBMC, Lean | One turn of the loop in 5 small programs, 4 stack cells with any content. The Lean rule: any size | Yes | `SOURCE_JOBS=3 make check-source-grouped`, 9 min | Other programs (sampled by `make check-spec`), hints in between |
+| Dictionary [witnesses](Dict.md): the fast sort of small keys, and the bookkeeping of one entry and of the reads and writes of the first compilers | VeriFast, CBMC | Sort of byte keys: any length. The rest: 2 to 4 rows, 1 key in the tree. Keys that are remembered: any number of reads, writes and resets, 2 dictionaries with up to 3 keys | Yes | `SOURCE_JOBS=3 make check-source-dict`, 90 s | The general sort and the tree beyond that size, allocation |
 | The division [hint](Hints.md) proposes the right numbers, and only an operand that was checked in advance takes the fast path | CBMC, Lean | Any one-word division, any number divided by 2^64, 2^123 or 2^128. One 13-word program | Yes | `make check-source-hints`, 40 s | Other divisors, other hints, the main loop around the hint |
 | Reads, writes, moves of temporary memory and export do what the memory rules say, errors included | CBMC | Reads and writes: 1 cell per segment, any address and value. Moves: 4 + 4 cells with 11 choices each | Yes | `make check-source-memory`, 5 min | Larger memories, allocation |
 | Multiplying one word by two words is exact, in both builds | CBMC, Z3, Lean | Any value | Yes | `make check-source-product`, 1 min | The full 4 by 4 limb product, the compiler's carry instructions |
@@ -47,8 +50,8 @@ the check says nothing.
 
 `make check-formal` runs the first row, the second and the models, `make check-source` the C source
 checks one after another, `make check-assurance` all public rows and the ordinary
-tests. One solver process of `check-source-given` used 4 GB in CI, no other more than
-1.1 GB. Apalache runs beside it with a heap of 1.5 GB.
+tests. One solver process of `check-source-given` used 4 GB in CI, the old three-call proof of
+the permutations 1.7 GB, no other more than 1.1 GB. None may take more than 5 GB. Apalache runs beside it with a heap of 1.5 GB.
 
 The last row needs `cairo-vm-lean`, a Lean model of the Cairo VM that is not public.
 Set `CAIRO_VM_LEAN` to its checkout. The same goes for `make check-lean`, which
@@ -86,7 +89,7 @@ failed for the intended reason.
 | A dropped carry in the portable multiplication | Z3 |
 | An archive with another checksum | `make proof-tools` |
 
-`make check-spec-planted` plants 44 more, such as a block that runs over an exit, a
+`make check-spec-planted` plants 46 more, such as a block that runs over an exit, a
 wrong row inside a group, wrong padding, a skipped reduction and an EC_OP walk with too few comparisons. It fails if one is
 not refused by the theorem or the comparison that is meant for it.
 

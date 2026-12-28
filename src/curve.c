@@ -2,6 +2,7 @@
    (X,Y,Z) represents (X/Z^2,Y/Z^3). Z=0 denotes infinity. */
 #include <stdlib.h>
 #include <string.h>
+#include "internal.h"
 #include "curve.h"
 #include "pedersen.h"
 #include "curve_constants.h"
@@ -371,28 +372,14 @@ static int prepare_row(Entry *row, int count, Point *base, int advance)
     return 1;
 }
 
-CvmPedersenTable *cvm_pedersen_table_new(void)
+/* For canonical inputs the upper four-bit scalars are in 0..8.
+   Fold both into the shift point, once. */
+CVM_COLD
+static void shift_points(CvmPedersenTable *table)
 {
-    CvmPedersenTable *table;
     Point base, p, q, r;
     int j, i;
 
-    table = malloc(sizeof *table);
-    if (!table)
-        return NULL;
-    table->prepared = 0;
-    for (j = 0; j < 2; ++j) {
-        load(&base, bases[2*j + 1]);
-        for (i = 0; i < FULL_ROWS; ++i)
-            if (!prepare_row(table->low[j] + i*ROW_LEN, ROW_LEN, &base, 1))
-                goto failed;
-        if (!prepare_row(table->low[j] + FULL_ROWS*ROW_LEN,
-                         TAIL_LEN, &base, 0))
-            goto failed;
-    }
-
-    /* For canonical inputs the upper four-bit scalars are in 0..8.
-       Fold both into the shift point, once. */
     load(&base, bases[0]);
     load(&q, bases[2]);
     load(&r, bases[4]);
@@ -409,6 +396,28 @@ CvmPedersenTable *cvm_pedersen_table_new(void)
         }
         accumulate(&base, &q, NULL, 1);
     }
+}
+
+CvmPedersenTable *cvm_pedersen_table_new(void)
+{
+    CvmPedersenTable *table;
+    Point base;
+    int j, i;
+
+    table = malloc(sizeof *table);
+    if (!table)
+        return NULL;
+    table->prepared = 0;
+    for (j = 0; j < 2; ++j) {
+        load(&base, bases[2*j + 1]);
+        for (i = 0; i < FULL_ROWS; ++i)
+            if (!prepare_row(table->low[j] + i*ROW_LEN, ROW_LEN, &base, 1))
+                goto failed;
+        if (!prepare_row(table->low[j] + FULL_ROWS*ROW_LEN,
+                         TAIL_LEN, &base, 0))
+            goto failed;
+    }
+    shift_points(table);
     return table;
 failed:
     free(table);
@@ -569,10 +578,49 @@ void cvm_pedersen_part(CvmPoint *p, const Felt *x, int side,
     add_windows(p, x, side, table);
 }
 
+#ifdef CVM_USE_INT128
+/* The same common-denominator sum as accumulate, but a hash consumes
+ * only X/Z^2. Leave infinity, doubling and cancellation to that complete
+ * addition below. Inputs have ordinary coordinates, as in the cache. */
+static int combine_x(Felt *out, const Point *a, const Point *b)
+{
+    Jacobian p, q;
+    Fe u, v, h, d, hh, hhh, x, z;
+
+    if (!to_residues(&p,a) || !to_residues(&q,b)) return 0;
+    fe_mul(&u,&p.x,&q.zz);              /* <1.1 */
+    fe_mul(&v,&q.x,&p.zz);              /* <1.1 */
+    fe_sub(&h,&v,&u,2);                 /* <3.1 */
+    if (fe_zero(&h)) return 0;
+    fe_mul(&p.y,&p.y,&q.zz);
+    fe_mul(&p.y,&p.y,&q.z);             /* <1.1 */
+    fe_mul(&q.y,&q.y,&p.zz);
+    fe_mul(&q.y,&q.y,&p.z);             /* <1.1 */
+    fe_sub(&d,&q.y,&p.y,2);             /* <3.1 */
+    fe_sqr(&hh,&h);                     /* <1.31 */
+    fe_mul(&hhh,&hh,&h);                /* <1.13 */
+    fe_mul(&v,&u,&hh);                  /* <1.1 */
+    fe_add(&v,&v,&v);
+    fe_add(&v,&v,&hhh);                 /* <3.33 */
+    fe_sqr(&x,&d);
+    fe_sub(&x,&x,&v,4);                 /* <5.31 */
+    fe_tidy(&x);
+    fe_mul(&z,&p.zz,&q.zz);
+    fe_mul(&z,&z,&hh);                  /* <1.1 */
+    /* Both residues have the same radix, so it cancels in the ratio. */
+    fe_unique(&x);
+    fe_unique(&z);
+    return felt_div(out,&x,&z);
+}
+#endif
+
 void cvm_pedersen_combine(Felt *out, const CvmPoint *a, const CvmPoint *b)
 {
     Point p;
 
+#ifdef CVM_USE_INT128
+    if (combine_x(out,a,b)) return;
+#endif
     p = *a;
     accumulate(&p, b, NULL, 1);
     if (!affine(&p, out, NULL))
@@ -582,6 +630,7 @@ void cvm_pedersen_combine(Felt *out, const CvmPoint *a, const CvmPoint *b)
 /* A class may have a public, fixed storage selector. Precompute its
    contribution with each possible high digit of the right operand.
    A different selector always takes the general path. */
+CVM_COLD
 CvmPedersenTable *cvm_pedersen_table_for_prefix(const Felt *left)
 {
     CvmPedersenTable *table;

@@ -462,6 +462,85 @@ static Results evaluate(CvmEngine *engine, CvmLegacyHint *h, size_t n, CvmStatus
 #define VALUE(x,y) do { Felt want_; want_ = (y); \
     CHECK((x).kind == CVM_FELT && !memcmp(&(x).as.f,&want_,sizeof want_)); } while (0)
 
+/* Exercise the exact adjacent output layout of the Cairo 0 signed
+ * division hint. A quotient may be -bound or +bound, as in the Rust VM that
+ * Starknet runs. A refused one leaves both cells empty. */
+static void signed_hints(CvmEngine *engine)
+{
+    static const Felt div = {{0,(1UL<<59)+17,0,0}};
+    static const Felt bound = {{0,1UL<<63,0,0}};
+    static const Felt half = {{0,0,1UL<<63,(1UL<<58)+8}};
+    static const Felt biased_max = {{0,0,1,0}}, below_max = {{~0UL,~0UL,0,0}};
+    static const int rows[][4] = {
+        {-7,3,2,0}, {-6,3,0,1}, {-1,3,2,2}, {0,3,0,3},
+        {1,3,1,3}, {6,3,0,5}, {8,3,2,5}, {9,3,0,6}, {10,3,1,6}, {11,3,2,6},
+        {-8,3,1,0}, {-9,3,0,0}
+    };
+    CvmLegacyHint h;
+    Results got;
+    Felt one, r, saved[3];
+    size_t i;
+
+    memcpy(saved,args,sizeof saved);
+    h = op(CVM_LEGACY_SIGNED_DIVREM);
+    h.refs[0] = input(0);
+    h.refs[1] = input(1);
+    h.refs[2] = input(2);
+    h.refs[3].kind = CVM_DOUBLE;
+    h.refs[3].a.fp = 1;
+    args[2] = word(3);
+    for (i = 0; i < N(rows); ++i) {
+        args[0] = word((unsigned)abs(rows[i][0]));
+        if (rows[i][0] < 0) felt_neg(args,args);
+        args[1] = word((unsigned)rows[i][1]);
+        got = EVAL(h);
+        VALUE(got.span[0],word((unsigned)rows[i][2]));
+        VALUE(got.span[1],word((unsigned)rows[i][3]));
+    }
+    for (i = 0; i < 2; ++i) {           /* 12 and -10: one behind either end */
+        args[0] = word(i ? 10 : 12);
+        if (i) felt_neg(args,args);
+        got = evaluate(engine,&h,1,CVM_ENDED,__LINE__);
+        CHECK(got.span[0].kind == CVM_EMPTY && got.span[1].kind == CVM_EMPTY);
+    }
+    /* A bound of zero leaves the quotient zero. */
+    args[2] = word(0);
+    args[0] = word(2);
+    got = EVAL(h);
+    VALUE(got.span[0],word(2));
+    VALUE(got.span[1],word(0));
+    args[0] = word(3);
+    REJECT(h);
+    /* floor(p/2) = max_div * max_bound. The next felt is its
+     * negative. This separates both end points of the quotient range. */
+    one = word(1);
+    args[1] = div;
+    args[2] = bound;
+    args[0] = half;
+    got = EVAL(h);
+    VALUE(got.span[0],word(0));
+    VALUE(got.span[1],biased_max);
+    felt_neg(args,&half);
+    got = EVAL(h);
+    VALUE(got.span[0],word(0));
+    VALUE(got.span[1],word(0));
+    felt_sub(args,&half,&one);
+    felt_sub(&r,&div,&one);
+    got = EVAL(h);
+    VALUE(got.span[0],r);
+    VALUE(got.span[1],below_max);
+    args[0] = word(1);
+    ++args[2].limb[0];
+    got = evaluate(engine,&h,1,CVM_ENDED,__LINE__);
+    CHECK(got.span[0].kind == CVM_EMPTY);
+    args[2] = bound;
+    ++args[1].limb[0];
+    REJECT(h);
+    args[1] = word(0);
+    REJECT(h);
+    memcpy(args,saved,sizeof saved);
+}
+
 static void dialects(CvmEngine *engine)
 {
     static const Felt bound = {{0,0,1,0}};
@@ -592,7 +671,7 @@ static void dialects(CvmEngine *engine)
     args[2] = word(5);
     got = EVAL(h);
     VALUE(got.span[0],word(4));
-    args[2] = word(4);
+    args[2] = word(3);
     REJECT(h);
     args[1] = word(0);
     REJECT(h);
@@ -978,7 +1057,7 @@ static void corners(CvmEngine *engine)
     static const Felt constructor = {{0x0576e5aa71bc5194UL,0xaa4f63a02a5621deUL,
                                       0x107253e17a904099UL,0x028ffe4ff0f226a9UL}};
     static const CvmLegacyKind bounded[] = {CVM_LEGACY_NN, CVM_LEGACY_IS_NN, CVM_LEGACY_IS_NN_OUT,
-        CVM_LEGACY_DIVREM, CVM_LEGACY_POSITIVE, CVM_LEGACY_ASSERT_LE_08};
+        CVM_LEGACY_DIVREM, CVM_LEGACY_SIGNED_DIVREM, CVM_LEGACY_POSITIVE, CVM_LEGACY_ASSERT_LE_08};
     static const Felt most = {{0,(1UL<<59)+17,0,0}};    /* (p-1)/2^128 */
     Felt code[] = {
         {{0x040780017fff7fffUL,0,0,0}}, {{3,0,0,0}},    /* ap += 3 */
@@ -1254,6 +1333,7 @@ int main(void)
         erc20();
         refusals(engine);
         shapes(engine);
+        signed_hints(engine);
         dialects(engine);
         hash_hints(engine);
         wide_hints(engine);

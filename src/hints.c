@@ -140,6 +140,7 @@ static int bad_operand(const CvmExpr *e)
     return 1;
 }
 
+CVM_COLD
 const char *cvm_hint_refused(const CvmHint *h)
 {
     const CvmHintInfo *row;
@@ -163,6 +164,7 @@ const char *cvm_hint_refused(const CvmHint *h)
 }
 
 /* The one place that says what a table of hints must be. */
+CVM_COLD
 const char *cvm_hints_refused(const CvmHint *hints, size_t n, size_t words, size_t *index)
 {
     const char *reason;
@@ -248,6 +250,63 @@ CvmHints *cvm_hints(const CvmProgram *p, const CvmHint *rows, size_t n)
     return cvm_plan_hints(p,rows,n);
 }
 
+CVM_COLD
+static void plan_ops(CvmHints *h, const CvmProgram *p, int has_hints)
+{
+    size_t i, j;
+    /* Never hide a hint behind a shortcut, even on invalid words.
+     * APPEND plans already prove the instruction width and dummy
+     * operand, so immediates below are inside the immutable image. */
+    for (i = 0; i < p->count; ++i) {
+        const Plan *z = p->plan+i;
+        if (has_hints && h->bounds[i] != h->bounds[i+1]) {
+            j = h->direct[h->bounds[i]];
+            h->ops[i] = z->kind == CVM_BRANCH && h->bounds[i+1]-h->bounds[i] == 1 &&
+                (j == CVM_LT || j == CVM_LE || j == Q_LT128) ? OP_FUSED : OP_HINT;
+        }
+        /* dst = [ap] + op1, ap++ is also a one-cell append when AP is
+         * fresh and both inputs are assigned. An equation has a different
+         * syntactic destination from the [ap] of ordinary append plans. */
+        else if (z->kind == CVM_EQUATION && z->insn.ap == 2 && z->insn.res == 1 &&
+                 !z->insn.op0_fp && !z->insn.op0) h->ops[i] = OP_SOLVE;
+        /* A call creates [fp-2] and [fp-1]. Its first instruction
+         * can use this frame directly. Consult the target's interval
+         * even for forward calls whose tag is not available yet. */
+        else if (z->kind == CVM_CALL && z->argument < p->count &&
+                 (!has_hints || h->bounds[z->argument] == h->bounds[z->argument+1])) {
+            h->ops[i] = p->plan[z->argument].kind == CVM_RET ? OP_LEAF : CVM_CALL;
+        }
+        else if (z->kind != CVM_APPEND) h->ops[i] = z->kind;
+        /* The plan counts identical instructions and immediate data.
+         * Only use the snapshot if the whole run is free of hints.
+         * An immediate with a hint conservatively disables this shortcut. */
+        else if (!z->insn.res && z->argument >= 4 &&
+                 (z->insn.source != 4 || z->insn.op1 == -1) &&
+                 (!has_hints || h->bounds[i] == h->bounds[i+z->argument*(1+(z->insn.source == 1))]))
+            h->ops[i] = OP_REPEAT;
+        else if (!z->insn.res) h->ops[i] = z->insn.source == 1 ? OP_CONSTANT :
+                z->insn.source == 2 ? OP_FP : OP_AP;
+        else if (z->insn.res == 1 && z->insn.source == 1 &&
+                 word_adjustment(&p->image[i+1].as.f)) h->ops[i] = OP_BUMP;
+        else h->ops[i] = OP_ARITH;
+        /* The immediate occupies i-1. The jump keeps its own tag, for
+         * an entry there, a stop, and the end of the budget. */
+        if (h->ops[i] == CVM_BRANCH && i >= 2 && h->ops[i-2] == OP_BUMP &&
+            !z->insn.dst_fp && z->insn.dst == -1 && !z->insn.ap)
+            h->ops[i-2] = OP_TEST;
+    }
+    h->ops[i] = CVM_PLAIN;
+}
+
+void cvm_plain_ops(CvmProgram *p)
+{
+    CvmHints h;
+    memset(&h,0,sizeof h);
+    h.ops = p->plain_ops;
+    plan_ops(&h,p,0);
+}
+
+CVM_COLD
 CvmHints *cvm_plan_hints(const CvmProgram *p, const CvmHint *rows, size_t n)
 {
     CvmHints *h;
@@ -256,7 +315,7 @@ CvmHints *cvm_plan_hints(const CvmProgram *p, const CvmHint *rows, size_t n)
      * to SIZE_MAX / sizeof(CvmValue). Add one tag per hint after the
      * bounds and opcode tables, which each include an end sentinel. */
     bytes = (p->count+1)*(sizeof *h->bounds+sizeof *h->ops);
-    if (n > (size_t)-1-bytes) return NULL;
+    if (n > CVM_HINTS_MOST || n > (size_t)-1-bytes) return NULL;
     h = calloc(1,sizeof *h);
     if (!h) return NULL;
     h->bounds = malloc(bytes+n);
@@ -272,38 +331,9 @@ CvmHints *cvm_plan_hints(const CvmProgram *p, const CvmHint *rows, size_t n)
     for (i = 0; i < n; ++i) h->direct[i] = prepare_direct(h->hints+i);
     for (i = j = 0; i <= p->count; ++i) {
         while (j < n && rows[j].pc < i) ++j;
-        h->bounds[i] = j;
+        h->bounds[i] = (unsigned)j;
     }
-    /* Never hide a hint behind a shortcut, even on invalid words.
-     * APPEND plans already prove the instruction width and dummy
-     * operand, so immediates below are inside the immutable image. */
-    for (i = 0; i < p->count; ++i) {
-        const Plan *z = p->plan+i;
-        if (h->bounds[i] != h->bounds[i+1]) {
-            j = h->direct[h->bounds[i]];
-            h->ops[i] = z->kind == CVM_BRANCH && h->bounds[i+1]-h->bounds[i] == 1 &&
-                (j == CVM_LT || j == CVM_LE || j == Q_LT128) ? OP_FUSED : OP_HINT;
-        }
-        /* dst = [ap] + op1, ap++ is also a one-cell append when AP is
-         * fresh and both inputs are assigned. An equation has a different
-         * syntactic destination from the [ap] of ordinary append plans. */
-        else if (z->kind == CVM_EQUATION && z->insn.ap == 2 && z->insn.res == 1 &&
-                 !z->insn.op0_fp && !z->insn.op0) h->ops[i] = OP_SOLVE;
-        else if (z->kind != CVM_APPEND) h->ops[i] = z->kind;
-        /* The plan counts identical instructions and immediate data.
-         * Only use the snapshot if the whole run is free of hints.
-         * An immediate with a hint conservatively disables this shortcut. */
-        else if (!z->insn.res && z->argument >= 4 &&
-                 (z->insn.source != 4 || z->insn.op1 == -1) &&
-                 h->bounds[i] == h->bounds[i+z->argument*(1+(z->insn.source == 1))])
-            h->ops[i] = OP_REPEAT;
-        else if (!z->insn.res) h->ops[i] = z->insn.source == 1 ? OP_CONSTANT :
-                z->insn.source == 2 ? OP_FP : OP_AP;
-        else if (z->insn.res == 1 && z->insn.source == 1 &&
-                 word_adjustment(&p->image[i+1].as.f)) h->ops[i] = OP_BUMP;
-        else h->ops[i] = OP_ARITH;
-    }
-    h->ops[i] = CVM_PLAIN;
+    plan_ops(h,p,n != 0);
     return h;
 }
 
@@ -385,7 +415,7 @@ CvmError cvm_hint_commit(Cvm *v, const CvmAddr *at, const CvmValue *out, int n)
 {
     int i, j;
     for (i = 0; i < n; ++i) {
-        TRY(cvm_check(v,at[i],out+i));
+        TRY_ROOM(v,cvm_check(v,at[i],out+i));
         for (j = 0; j < i; ++j)
             if (SAME(at[i],at[j]) && !cvm_equal(out+i,out+j)) return CVM_CONFLICT;
     }
@@ -475,6 +505,7 @@ CvmError cvm_hint_points(Cvm *v, const Felt *xy, size_t count)
     return CVM_OK;
 }
 
+CVM_COLD
 static CvmError point_witness(Cvm *v, const CvmHint *h)
 {
     const Felt *xy;
@@ -512,13 +543,14 @@ static CvmError divide_wide(CvmValue *out, const Felt *in, int n)
     return CVM_OK;
 }
 
-/* A mask says which three or four of the six outputs exist. */
+/* A mask says which three or four of the six outputs exist. No compiler writes
+ * the inputs that give none, and the reference has answers for them. */
 static CvmError invert(CvmValue *out, const Felt *in)
 {
     Felt result[6];
     int i, mask;
     mask = cvm_invmod256(result,in);
-    if (!mask) return CVM_MATH;
+    if (!mask) return CVM_HINT;
     for (i = 0; i < 6; ++i) {
         if (mask & (1 << i)) out[i].as.f = result[i];
         else out[i].kind = CVM_EMPTY;
@@ -527,6 +559,7 @@ static CvmError invert(CvmValue *out, const Felt *in)
 }
 
 /* The Rust VM fails if the span does not end or holds anything but felts. */
+CVM_COLD
 static CvmError check_print(const Cvm *v, CvmAddr at, CvmAddr end)
 {
     CvmValue x;
@@ -570,8 +603,9 @@ static CvmError run(Cvm *v, const CvmHint *h, CvmHost *host)
         if (!cvm_le_addr(&out[0].as.f,x,x+1)) return CVM_HINT;
         break;
     case CVM_SPLIT: case CVM_DIVMOD:
-        if (!cvm_divrem(out[0].as.f.limb,out[1].as.f.limb,
-                        in[0].limb,4,in[1].limb)) return CVM_MATH;
+        /* The reference splits by zero, too, but no compiler writes that. */
+        if (!cvm_divrem(out[0].as.f.limb,out[1].as.f.limb,in[0].limb,4,in[1].limb))
+            return h->kind == CVM_SPLIT ? CVM_HINT : CVM_MATH;
         if (h->kind == CVM_SPLIT && cmp(&out[0].as.f,in+2) > 0) {
             out[0].as.f = in[2];
             felt_mul(&t,in+1,in+2);
@@ -600,7 +634,7 @@ static CvmError run(Cvm *v, const CvmHint *h, CvmHost *host)
         for (i = 0; i < 5; ++i) out[i].as.f = roots[i];
         break;
     case CVM_FIELD_SQRT:
-        if (!cvm_field_sqrt_fast(&out[0].as.f,in,v->curve)) return CVM_MATH;
+        if (!cvm_cached_field_sqrt(v->cache,&out[0].as.f,in,v->curve)) return CVM_MATH;
         break;
     case CVM_POINT: return point_witness(v,h);
     case CVM_SYSCALL:
@@ -612,7 +646,9 @@ static CvmError run(Cvm *v, const CvmHint *h, CvmHost *host)
         break;
     case CVM_CIRCUIT:
         if (!FITS_WORD(in[0]) || !FITS_WORD(in[2])) return CVM_HINT;
-        return cvm_eval_circuit(v,x[1].as.p,in[0].limb[0],x[3].as.p,in[2].limb[0]);
+        /* It takes back all that it wrote if it fails. */
+        TRY_ROOM(v,cvm_eval_circuit(v,x[1].as.p,in[0].limb[0],x[3].as.p,in[2].limb[0]));
+        return CVM_OK;
     case CVM_DICT_ALLOC: return cvm_dict_new(v,host,x[0].as.p);
     case CVM_DICT_INIT:
         p = x[0].as.p;

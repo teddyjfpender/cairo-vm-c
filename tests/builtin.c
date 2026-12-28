@@ -1,3 +1,4 @@
+#include <string.h>
 #include <assert.h>
 #include "builtin.h"
 
@@ -97,6 +98,37 @@ static void indirect_range(void)
     cvm_program_free(p);
 }
 
+/* Compare lazy single-cell results to the full instance, including
+ * both high limbs and a bit just outside the 251-bit input range. */
+static void bitwise_cells(const CvmProgram *p)
+{
+    static const size_t cap[] = {1,4,10};
+    Cvm *v = cvm_new(p,cap,3,0);
+    CvmValue left = felt(6), right = felt(11), got, full;
+    CvmAddr stop;
+    size_t i;
+    assert(v && !cvm_bind(v,2,CVM_BITWISE));
+    left.as.f.limb[1] = left.as.f.limb[2] = ~0UL;
+    left.as.f.limb[3] = 1UL << 58;
+    right.as.f.limb[2] = 19;
+    right.as.f.limb[3] = (1UL << 58) | 1;
+    assert(!cvm_write(v,at(2,0),left));
+    assert(cvm_deduce(v,at(2,2),&got) == CVM_MISSING);
+    assert(!cvm_write(v,at(2,1),right));
+    assert(!cvm_complete(v,2,&stop) && stop.off == 5);
+    for (i = 2; i < 5; ++i) {
+        full = cvm_read(v,at(2,i));
+        assert(!cvm_deduce(v,at(2,i),&got));
+        assert(got.kind == CVM_FELT && !memcmp(&got.as.f,&full.as.f,sizeof(Felt)));
+    }
+    left.as.f.limb[3] = 1UL << 59;
+    assert(!cvm_write(v,at(2,5),left));
+    assert(!cvm_write(v,at(2,6),right));
+    for (i = 7; i < 10; ++i)
+        assert(cvm_deduce(v,at(2,i),&got) == CVM_BUILTIN);
+    cvm_free(v);
+}
+
 int main(void)
 {
     CvmProgram *p;
@@ -111,6 +143,7 @@ int main(void)
     Felt code = {{0x480080027fff8000UL,0,0,0}};
     p = cvm_program(&code,1);
     assert(p);
+    bitwise_cells(p);
     indirect_range();
     dense(p);
     v = cvm_new(p,caps,11,0);
@@ -219,7 +252,8 @@ int main(void)
         assert(!cvm_write(v,at((long)seg,0),x));
         assert(!cvm_write(v,at((long)seg,1),felt(1)));
         assert(cvm_deduce(v,at((long)seg,2),&y) == CVM_MISSING);
-        assert(cvm_validate(v,(long)seg,&stop) != CVM_OK);
+        /* The Rust VM says so: tests/edges, "and no output is read". */
+        assert(cvm_validate(v,(long)seg,&stop) == CVM_OK);
     }
     cvm_free(v);
     v = cvm_new(p,caps,11,0);

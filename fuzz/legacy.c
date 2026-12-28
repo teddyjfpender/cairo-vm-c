@@ -11,7 +11,7 @@ extern size_t guard_used[8];    /* guard.c: cells of the first segments of the l
 #define WORDS 600
 #define HINTS 200
 #define ARGS 16
-#define KINDS (CVM_LEGACY_KECCAK_INPUT_15+1)
+#define KINDS (CVM_LEGACY_SIGNED_DIVREM+1)
 #define N(x) (sizeof(x)/sizeof *(x))
 
 typedef struct {
