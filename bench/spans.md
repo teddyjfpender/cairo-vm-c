@@ -62,7 +62,7 @@ syscalls or builtin-heavy workloads here.
 ## Results on one shared Linux host
 
 The [raw CPU and elapsed times](results/spans.json) compare `43b6b28` with
-`1b0e70d`. GCC 14.2 built both in strict C89 mode at `-O3`. Each of 15
+`959591f`. GCC 14.2 built both in strict C89 mode at `-O3`. Each of 15
 paired samples rotated the order of the three executables on logical
 CPU 1 of an AMD EPYC 9V74. Each measurement ran 2,000 jobs. The numbers
 below are medians of process CPU nanoseconds per instruction or trace
