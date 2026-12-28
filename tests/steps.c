@@ -1035,6 +1035,14 @@ static void arithmetic_spans(void)
             t.stack[2].kind = CVM_FELT;
             t.stack[2].as.f.limb[0] = ULONG_MAX-7;
             every_way(side,&t,h,n);
+            if (!k) {
+                /* If the optional tag allocation fails, the older driver
+                 * must still obey the same budget, stop and trace rules. */
+                unsigned char *tags = p->plain_ops;
+                p->plain_ops = NULL;
+                every_way(side,&t,h,n);
+                p->plain_ops = tags;
+            }
             t.stack[2] = pointer(STATE,ULONG_MAX-7);
             every_way(side,&t,h,n);
             t.stack[2].kind = CVM_EMPTY;
