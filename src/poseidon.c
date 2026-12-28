@@ -61,24 +61,30 @@ static void mix(Fe s[3])
  * See partial_mix and partial_bound in tools/lean_residue.lean. */
 static void partial(Fe s[3], const Fe *k)
 {
-    Fe u, v, t, twice, z, x, y;
+    Fe u, v, t, twice, z, x, y, keyed, square;
     int i;
 
     fe_add(&u, &s[0], &s[1]);          /* <4 */
     fe_sub(&v, &s[0], &s[1], 2);       /* <4 */
+    fe_add(&z, &s[2], k++);
     for (i = 0; i < 82; ++i) {
-        /* u < 4p, v < 8p, s[2] < 8p. */
+        /* z already includes its key. Prepare the next key while
+         * squaring and double the multiplicand before the product.
+         * Only one subtraction separates the product from the next
+         * square. The doubled cube is below 3p by double_cube. */
+        fe_sqr(&square, &z);
+        fe_add(&twice, &z, &z);         /* <18 */
         fe_add(&t, &u, &v);
-        fe_add(&v, &u, &u);            /* <8 */
-        cube_keyed(&s[2], k++);         /* <2 */
-        fe_add(&t, &t, &s[2]);         /* <14 */
-        fe_add(&twice, &s[2], &s[2]);
-        fe_sub(&z, &u, &twice, 4);     /* <8 */
-        fe_add(&u, &t, &t);            /* <28 */
+        fe_add(&t, &t, &t);             /* <24 */
+        fe_add(&v, &u, &u);             /* <8 */
+        fe_add(&keyed, &u, k++);        /* <5 */
+        fe_mul(&x, &square, &twice);    /* <3 */
+        fe_sub(&z, &keyed, &x, 4);      /* <9 */
+        fe_add(&u, &t, &x);             /* <27 */
         fe_tidy(&u);
-        store(&s[2], &z);
     }
-    cube_keyed(&s[2], k);
+    fe_sqr(&square, &z);
+    fe_mul(&s[2], &square, &z);
     fe_add(&y, &v, &s[2]);
     fe_add(&x, &u, &u);
     fe_add(&x, &x, &y);

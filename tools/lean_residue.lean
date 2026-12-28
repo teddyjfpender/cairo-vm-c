@@ -170,6 +170,26 @@ theorem partial_bound {x y u v w k : Nat}
   unfold W feltModulus at *
   omega
 
+/-- The last multiply of the scalar inner loop consumes twice the
+    keyed input. The resulting doubled cube remains below 3p. -/
+theorem double_cube {x sq out m n : Nat} (hx : x < 9*feltModulus)
+    (hs : W*sq = x*x + feltModulus*m) (hm : m < W)
+    (ho : W*out = sq*(2*x) + feltModulus*n) (hn : n < W) :
+    2*x < W ∧ sq < W ∧ out < 3*feltModulus := by
+  have bound := Nat.mul_le_mul hx.le hx.le
+  have second := Nat.mul_le_mul_left sq (show 2*x ≤ 18*feltModulus by omega)
+  rw [Nat.mul_comm sq (18*feltModulus)] at second
+  unfold W feltModulus at *
+  omega
+
+theorem double_mix {u v w2 k : Nat} (hu : u < 4*feltModulus)
+    (hv : v < 8*feltModulus) (hw : w2 < 3*feltModulus)
+    (hk : k < feltModulus) :
+    2*(u+v)+w2 < W ∧ 2*u < 8*feltModulus ∧
+    w2 ≤ u+k+4*feltModulus ∧ u+k+4*feltModulus-w2 < 9*feltModulus := by
+  unfold W feltModulus at *
+  omega
+
 /-- The portable addition computes the same bit as the native carry. -/
 theorem add_word {a b c : Nat} (ha : a < R) (hb : b < R) (hc : c ≤ 1) :
     let x := (a+b)%R
