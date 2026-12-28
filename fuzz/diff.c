@@ -167,6 +167,13 @@ static void compare_loops(const Run *checked, Run *r, size_t budget)
 
 typedef struct { CvmError error; size_t stop; int pointer; } Check;
 
+/* The modulo builtins take pointers. The Rust VM also lets a bitwise or Pedersen
+ * instance with a pointer stand, and says itself whether the segment is valid. */
+static int takes_pointers(CvmBuiltin b)
+{
+    return b == CVM_ADD_MOD || b == CVM_MUL_MOD || b == CVM_BITWISE || b == CVM_PEDERSEN;
+}
+
 /* The final check of each builtin segment. */
 static void check_builtins(const Cvm *v, Check *out)
 {
@@ -177,9 +184,7 @@ static void check_builtins(const Cvm *v, Check *out)
         a.off = 0;
         out[i].error = cvm_validate(v,(long)i+2,&a);
         out[i].stop = a.off;
-        /* These builtins relate numbers. The modulo builtins take pointers. */
-        out[i].pointer = program.builtins[i] != CVM_ADD_MOD && program.builtins[i] != CVM_MUL_MOD &&
-                         has_pointer(v,(long)i+2);
+        out[i].pointer = !takes_pointers(program.builtins[i]) && has_pointer(v,(long)i+2);
         PROMISE(out[i].error || !out[i].pointer,"a pointer is no input of a builtin");
     }
 }
