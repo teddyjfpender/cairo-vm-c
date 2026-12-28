@@ -43,7 +43,9 @@ SPEC = {
                                    'partial_mix partial_bound double_cube double_mix'),
     'spec/Formulas': ('Spec.Formulas', 'join_bounds twice_bounds join_point twice_point join_words twice_words xyzz_bounds xyzz_point xyzz_words xyzz_inverse '
                                        'clear_bounds set_bounds shared_words shared_fourth clear_point set_point shared_collision '
-                                       'signed_digit signed_limb correction_schedule'),
+                                       'signed_digit signed_limb correction_schedule '
+                                       'group_bounds group_words prefixes_nonzero inverse_step reverse_inverses '
+                                       'normalize_eq normalize_divide xyzz_quotient xyzz_many'),
     'spec/Blake': ('Spec.Blake', 'mix_comm half_any_order rows_rounds lanes_rounds iv_exact sigma_permutes'),
     'spec/Block': ('Spec.Block', 'run_split mixed_eq Sound.either Sound.only Sound.one Sound.andThen loop_sound traced_run loop_eq'),
     'spec/Trace': ('Spec.Trace', 'stale early execute_same chain_log loop_rows loop_inside Inside.either Inside.andThen '
