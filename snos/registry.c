@@ -115,15 +115,32 @@ const char *snos_registry_add(SnosRegistry *r, const Felt *hash,
     return NULL;
 }
 
+static void bind_views(SnosRegistry *r, SnosParent *parent) {
+    for (size_t i = 0; i < BF_MAX_WORKERS; ++i)
+        r->views[i] = (RegistryView){r,i+1,parent,NULL};
+    r->parent = parent;
+}
+
+SnosRegistry *snos_registry_rebase(const SnosRegistry *src, const SnosInput *input,
+                                   SnosParent *parent) {
+    Felt contracts, classes;
+    if (!src || !src->parent || !snos_parent_matches(parent,input) ||
+        !snos_parent_roots(parent,&contracts,&classes) ||
+        cmp(&classes,snos_class_root(src->index))) return NULL;
+    SnosRegistry *r = snos_registry_clone(src);
+    if (!r) return NULL;
+    r->index = snos_class_index_retain(src->index);
+    bind_views(r,parent);
+    return r;
+}
+
 const char *snos_registry_bind(SnosRegistry *r, const SnosInput *input,
                                SnosParent *parent, const struct json_object *proof) {
     if (!r || r->parent || !r->count || !snos_parent_matches(parent,input))
         return "missing or mismatched registry parent";
     r->index = snos_class_open_index(proof,&input->old_root,&input->parent_hash,r->keys,r->hashes,r->count);
     if (!r->index) return "class opening mismatch";
-    for (size_t i = 0; i < BF_MAX_WORKERS; ++i)
-        r->views[i] = (RegistryView){r,i+1,parent,NULL};
-    r->parent = parent;
+    bind_views(r,parent);
     return NULL;
 }
 

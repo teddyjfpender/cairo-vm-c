@@ -102,6 +102,8 @@ SnosClassIndex *snos_class_open_index(const struct json_object *proof, const Fel
                                      const Felt *parent_hash, const Felt *class_hashes,
                                      const Felt *compiled_hashes, size_t count);
 const Felt *snos_class_root(const SnosClassIndex *index);
+/* Share a live immutable proof. Release each reference once. */
+SnosClassIndex *snos_class_index_retain(SnosClassIndex *index);
 void snos_class_index_free(SnosClassIndex *index);
 
 /* Supply 1..SNOS_MAX_OPEN_KEYS strictly increasing 251-bit keys. The optional

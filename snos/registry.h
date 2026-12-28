@@ -26,6 +26,14 @@ const char *snos_registry_add(SnosRegistry *r, const Felt *hash,
 const char *snos_registry_share(SnosRegistry *dst, const SnosRegistry *src, const Felt *hash);
 SnosRegistry *snos_registry_clone(const SnosRegistry *src);
 
+/* If the new authenticated parent has exactly the same class root,
+ * share the existing class set, index and immutable execution images.
+ * No class JSON or second opening is needed. The returned registry is
+ * bound and borrows the new parent. NULL on any mismatch. When the root
+ * changes, use clone plus bind with a new proof instead. */
+SnosRegistry *snos_registry_rebase(const SnosRegistry *src, const SnosInput *input,
+                                   SnosParent *parent);
+
 /* Bind to a verified account index and the classes-only storage proof.
  * The registry borrows parent until freed. The JSON proof may be freed
  * after this call. Binding is irreversible on success. */

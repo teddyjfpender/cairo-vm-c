@@ -486,6 +486,7 @@ static int empty_array(struct json_object *a)
 }
 
 struct SnosClassIndex {
+    atomic_size_t refs;
     Felt root;
     PathSet paths;
 };
@@ -533,8 +534,11 @@ static int open_classes(const struct json_object *body, const Felt *old_root,
             return 0;
         }
     }
-    if (keep) *keep = (SnosClassIndex){classes,paths};
-    else free(paths.nodes);
+    if (keep) {
+        atomic_init(&keep->refs,1);
+        keep->root = classes;
+        keep->paths = paths;
+    } else free(paths.nodes);
     return 1;
 }
 
@@ -568,9 +572,15 @@ int snos_class_preimage(const SnosClassIndex *index, const Felt *hash, SnosPreim
     return index && preimage(&index->paths,hash,out);
 }
 
+SnosClassIndex *snos_class_index_retain(SnosClassIndex *index)
+{
+    if (index) atomic_fetch_add_explicit(&index->refs,1,memory_order_relaxed);
+    return index;
+}
+
 void snos_class_index_free(SnosClassIndex *index)
 {
-    if (!index) return;
+    if (!index || atomic_fetch_sub_explicit(&index->refs,1,memory_order_acq_rel) != 1) return;
     free(index->paths.nodes);
     free(index);
 }
@@ -875,7 +885,8 @@ void snos_parent_free(SnosParent *p)
 
 int snos_parent_matches(const SnosParent *p, const SnosInput *s)
 {
-    return p && s && equal(p->state,s->old_root) && equal(p->parent,s->parent_hash);
+    return p && s && (!p->height || p->height == s->height) &&
+           equal(p->state,s->old_root) && equal(p->parent,s->parent_hash);
 }
 
 /* An advanced trie uses two indexes: the immutable original opening,
@@ -1411,7 +1422,7 @@ SnosParent *snos_parent_advance(const SnosParent *p, const SnosInput *s,
                                const SnosChange *rows, size_t count,
                                const CvmPedersenTable *table, size_t workers)
 {
-    if (!snos_parent_matches(p,s) || (p->height && s->height != p->height) ||
+    if (!snos_parent_matches(p,s) ||
         s->height == UINT32_MAX || !felt_valid(&s->block_hash) || equal(s->block_hash,zero) ||
         !felt_valid(&s->new_root) || equal(s->block_hash,s->parent_hash)) return NULL;
     if (s->block) {

@@ -523,8 +523,28 @@ int main(int argc, char **argv) {
     CHECK(!snos_registry_bind(copy,&s,parent,proof));
     printf("cold_classes_ms=%.3f share_ms=%.3f rebind_ms=%.3f\n",
            loaded-begin_classes+bound-bind,cloned-restart,ms()-restart);
+    SnosInput wrong = s;
+    ++wrong.height;
+    CHECK(!snos_registry_rebase(copy,&wrong,parent));
+    wrong = s;
+    wrong.old_root.limb[2] ^= 1;
+    CHECK(!snos_registry_rebase(copy,&wrong,parent));
+    wrong = s;
+    wrong.parent_hash.limb[3] ^= 1;
+    CHECK(!snos_registry_rebase(copy,&wrong,parent));
+    SnosRegistry *rebased = NULL;
+    /* Include freeing the previous handle on every iteration. */
+    restart = ms();
+    for (int i = 0; i < 100; ++i) {
+        snos_registry_free(rebased);
+        rebased = snos_registry_rebase(copy,&s,parent);
+        CHECK(rebased);
+    }
+    printf("same_root_rebase_us=%.3f\n",(ms()-restart)*10);
+    CHECK(snos_registry_bind(rebased,&s,parent,proof));
+    snos_registry_free(copy);
     snos_registry_free(registry);
-    registry = copy;
+    registry = rebased;
     json_object_put(proof);
     SnosWorkspace w = {.decode_size=1<<20,.capture_size=32<<20};
     w.decode = malloc(w.decode_size);
