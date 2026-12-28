@@ -64,7 +64,7 @@ build/edges: tests/edges.c build/libcvm.a
 	$(CC) $(CPPFLAGS) -Isrc $(CFLAGS) $(WARN) $^ -o $@
 # Ask the reference about the limits of each rule again, and store what it says.
 .PHONY: record-edges
-record-edges:
+record-edges: build/edges
 	CARGO_TARGET_DIR=build/edges-reference cargo build --locked --manifest-path tests/edges/reference/Cargo.toml
 	python3 -B tests/edges.py --record build/edges-reference/debug/edges
 # tests/live_plans.py loads this file, but needs a model that is not public. It has to compile.
