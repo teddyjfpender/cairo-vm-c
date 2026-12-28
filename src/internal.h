@@ -55,13 +55,10 @@ struct CvmProgram {
  * Small code matters there, not speed. Never for what each call of a contract does: GCC
  * takes every path that leads to such a function for a rare one and makes it slow too. */
 #define CVM_COLD __attribute__((cold,noinline))
-/* A long loop that only cold code calls. Otherwise GCC makes that small as well. */
-#define CVM_LOOP __attribute__((hot,noinline))
 #else
 #define CVM_HOT
 #define CVM_APART
 #define CVM_COLD
-#define CVM_LOOP
 #endif
 
 /* Refinements of Plan.kind used only with this exact hint table. */

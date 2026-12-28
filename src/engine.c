@@ -220,21 +220,20 @@ void cvm_worker_destroy(CvmWorker *w)
 
 /* Builtin segments come first, whatever class runs, so any of them fits. Behind
  * the program is one cell and room for what a class writes there, see grow in call.c. */
-CVM_LOOP
+CVM_COLD
 static size_t reserve_caps(CvmWorker *w, size_t count)
 {
-    size_t i, wide, total;
-    const CvmLimits *l;
-    l = &w->limits;
+    const CvmLimits *l = &w->limits;
+    size_t cells = l->cells, segments = l->segments, *caps = w->caps, i, wide;
     wide = l->builtin_cells > l->cells ? l->builtin_cells : l->cells;
-    w->caps[0] = count+1+l->cells;
-    w->caps[1] = l->stack;
-    total = 5+l->cells+l->stack;
-    for (i = 2; i < l->segments; ++i) {
-        w->caps[i] = i < CVM_CONTRACT_BUILTINS+2 ? wide : l->cells;
-        total += 2+w->caps[i];
-    }
-    return total;
+    caps[0] = count+1+cells;
+    caps[1] = l->stack;
+    /* `ranges` asks for more segments than these. */
+    for (i = 2; i < CVM_CONTRACT_BUILTINS+2; ++i) caps[i] = wide;
+    for (; i < segments; ++i) caps[i] = cells;
+    /* Each segment may take two cells more, see reservation in store.c. */
+    return 5+cells+l->stack + CVM_CONTRACT_BUILTINS*(2+wide)+
+        (segments-CVM_CONTRACT_BUILTINS-2)*(2+cells);
 }
 
 CVM_COLD
