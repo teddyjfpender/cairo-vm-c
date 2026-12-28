@@ -1,0 +1,28 @@
+[package]
+name = "blockifier-c"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.82"
+description = "The Starknet 0.14.4 transaction executor in C on cairo-vm-c"
+license = "Apache-2.0"
+# It compiles the C files of the folder above, and cairo-vm-c is a path.
+publish = false
+links = "blockifier"
+
+[features]
+default = ["casm"]
+# Compile a class from its CASM JSON, with the costs of its hash.
+casm = ["dep:serde_json", "cairo-vm-c/casm"]
+
+[dependencies]
+cairo-vm-c = { path = "../../bindings/rust", default-features = false }
+serde_json = { version = "1.0.140", features = ["arbitrary_precision"], optional = true }
+
+[build-dependencies]
+cc = "1.2"
+
+[[example]]
+name = "window"
+required-features = ["casm"]
+
+[workspace]

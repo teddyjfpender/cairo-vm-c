@@ -1,0 +1,271 @@
+{
+  "host": "x86_64",
+  "cpu": 6,
+  "rounds": 5,
+  "batches": 2,
+  "account_sha256": "ffae66eaf0f65eb414cd62c414a0df92fb215a337b1f49b0ca12972436ffa82a",
+  "token_sha256": "9ec95c08900d33b8bf15ced26904209d0d20d970032268e915b703e87cd7d3c1",
+  "oracle_sha256": "389563870798bd0d6a963315015e2664aa1a5568fe03f7e81a8936f339872806",
+  "driver_sha256": "1574618f010667cfdda72bd8bcb5be0abd3e03a85cca68fccd52cf626db5ac92",
+  "c_sha256": "8088c885b3864f8c6df780f6c4b4ba15797727bdcafbfcc532e4c5becb0a2ffc",
+  "vm_sha256": "6cc2ff4e4b5226745a395f5300b5bd177f26b875a59f68c6d3afc38a94652fe6",
+  "checked_class_cost": false,
+  "undeployed": false,
+  "cases": [
+    {
+      "count": 1,
+      "paid_reverts": 0,
+      "leaves": {
+        "diff": 11,
+        "compressed": 11,
+        "os_reads": 23
+      },
+      "weights": {
+        "l1_gas": 0,
+        "message_segment_length": 0,
+        "n_events": 1,
+        "state_diff_size": 10,
+        "sierra_gas": 47056454,
+        "n_txs": 1,
+        "proving_gas": 44842057,
+        "receipt_l2_gas": 1563730
+      },
+      "trace_sha256": "649e31d4911993368ae39ea7b5e57f8b2a03129fcdb252af25945d40f215e101",
+      "samples_ns": {
+        "rust": [
+          3894707,
+          1221217,
+          2657939,
+          756939,
+          742665,
+          2346856,
+          759489,
+          863495,
+          2347901,
+          961455
+        ],
+        "c": [
+          1484165,
+          3125783,
+          856148,
+          786309,
+          2337753,
+          6321326,
+          452969,
+          405660,
+          6764221,
+          3180814
+        ]
+      },
+      "median_ns": {
+        "rust": 1091336.0,
+        "c": 1910959.0
+      },
+      "speedup": 0.571093362023989
+    },
+    {
+      "count": 4,
+      "paid_reverts": 1,
+      "leaves": {
+        "diff": 11,
+        "compressed": 11,
+        "os_reads": 23
+      },
+      "weights": {
+        "l1_gas": 0,
+        "message_segment_length": 0,
+        "n_events": 3,
+        "state_diff_size": 10,
+        "sierra_gas": 49910257,
+        "n_txs": 4,
+        "proving_gas": 48084276,
+        "receipt_l2_gas": 4689270
+      },
+      "trace_sha256": "299b5484b4296ac0583b8df48e837b278badd71115e174ece732d28e02b45d20",
+      "samples_ns": {
+        "rust": [
+          5150865,
+          8859960,
+          11330042,
+          19267857,
+          14954858,
+          5034549,
+          9278765,
+          4634408,
+          5915646,
+          3962591
+        ],
+        "c": [
+          2043461,
+          591088,
+          636832,
+          695000,
+          1307066,
+          2195184,
+          2383736,
+          3247473,
+          2249632,
+          18850113
+        ]
+      },
+      "median_ns": {
+        "rust": 7387803.0,
+        "c": 2119322.5
+      },
+      "speedup": 3.485926752535303
+    },
+    {
+      "count": 32,
+      "paid_reverts": 8,
+      "leaves": {
+        "diff": 11,
+        "compressed": 11,
+        "os_reads": 23
+      },
+      "weights": {
+        "l1_gas": 0,
+        "message_segment_length": 0,
+        "n_events": 24,
+        "state_diff_size": 10,
+        "sierra_gas": 77843554,
+        "n_txs": 32,
+        "proving_gas": 79647787,
+        "receipt_l2_gas": 34700160
+      },
+      "trace_sha256": "474b638c4feaf7101d9959e752dbec581a267d34ed50ab16a3e9075e346ef9a6",
+      "samples_ns": {
+        "rust": [
+          95831036,
+          153527007,
+          124613662,
+          114676110,
+          99774226,
+          53413996,
+          51107371,
+          49825803,
+          47169924,
+          51686256
+        ],
+        "c": [
+          6574671,
+          4621365,
+          3392781,
+          5781762,
+          5664490,
+          9306854,
+          3084666,
+          4416082,
+          7149848,
+          3365417
+        ]
+      },
+      "median_ns": {
+        "rust": 74622516.0,
+        "c": 5142927.5
+      },
+      "speedup": 14.509735165428639
+    },
+    {
+      "count": 128,
+      "paid_reverts": 32,
+      "leaves": {
+        "diff": 11,
+        "compressed": 11,
+        "os_reads": 23
+      },
+      "weights": {
+        "l1_gas": 0,
+        "message_segment_length": 0,
+        "n_events": 96,
+        "state_diff_size": 10,
+        "sierra_gas": 173614858,
+        "n_txs": 128,
+        "proving_gas": 187865539,
+        "receipt_l2_gas": 137594640
+      },
+      "trace_sha256": "782ee88c1ae0e6c50bb021d5c2c4f1fb3c45b108bb58297c331ff9a1f7ae76ec",
+      "samples_ns": {
+        "rust": [
+          197823922,
+          209399424,
+          197787435,
+          206097666,
+          209418627,
+          175889727,
+          177655715,
+          181252254,
+          242050667,
+          294719016
+        ],
+        "c": [
+          12894542,
+          17768288,
+          17826994,
+          13985625,
+          19522685,
+          18736062,
+          13409890,
+          19039732,
+          17660307,
+          17595960
+        ]
+      },
+      "median_ns": {
+        "rust": 201960794.0,
+        "c": 17714297.5
+      },
+      "speedup": 11.401004979170075
+    },
+    {
+      "count": 600,
+      "paid_reverts": 150,
+      "leaves": {
+        "diff": 11,
+        "compressed": 11,
+        "os_reads": 23
+      },
+      "weights": {
+        "l1_gas": 0,
+        "message_segment_length": 0,
+        "n_events": 450,
+        "state_diff_size": 10,
+        "sierra_gas": 644490436,
+        "n_txs": 600,
+        "proving_gas": 719936153,
+        "receipt_l2_gas": 643492500
+      },
+      "trace_sha256": "35c67b116ee9bc0a3d1270fb428f5f3e013bffac78195497b92931174e629b52",
+      "samples_ns": {
+        "rust": [
+          1000836695,
+          1568008578,
+          670346160,
+          501522038,
+          511706694,
+          400199745,
+          649622380,
+          683583095,
+          407624117,
+          398798220
+        ],
+        "c": [
+          42034606,
+          37061970,
+          34532405,
+          36069587,
+          36799843,
+          35761934,
+          34296777,
+          45569522,
+          35851682,
+          37267476
+        ]
+      },
+      "median_ns": {
+        "rust": 580664537.0,
+        "c": 36434715.0
+      },
+      "speedup": 15.937123070675865
+    }
+  ]
+}
