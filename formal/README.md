@@ -135,7 +135,8 @@ refutes the possibility of one using a relaxation to real arithmetic.
 Only then is zero available to the next check, since the actual flag is
 an integer bit. The remaining constraints must be satisfiable before
 refuting a mismatched output. Three mutations must admit mismatches
-with integer variables.
+with integer variables. These countermodels need not correspond to real
+limb inputs because the product variables are independent.
 
 This is a solver check of these compiled kernels, conditional on the
 instruction model and disassembly. It does not prove the compiler, every
@@ -145,7 +146,9 @@ implementation and independent integer arithmetic.
 
 `make check-ifma` separately compiles [the production SIMD intrinsics](ifma.c).
 [The lane checker](ifma.py) requires a straight-line sequence of lane-wise
-instructions. It models one arbitrary lane, tracks signed intervals through
+instructions. The private witness arguments point to 64-byte aligned
+arrays of five vector digits. Public callers need only ordinary felt
+alignment. It models one arbitrary lane, tracks signed intervals through
 each instruction and checks all output digit bounds. For each shift it
 records a floor quotient and describes the remainder by exact subtraction.
 It does the same for high and low halves of the IFMA products. Formal

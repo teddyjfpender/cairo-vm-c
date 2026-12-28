@@ -158,7 +158,7 @@ def main():
     args = ap.parse_args()
     with tempfile.TemporaryDirectory() as tmp:
         obj = Path(tmp) / "ifma.o"
-        cmd = shlex.split(args.cc) + ["-O3", "-march=x86-64", "-mavx512f", "-mavx512dq",
+        cmd = shlex.split(args.cc) + ["-O3", "-march=x86-64", "-mavx512f",
                                       "-mavx512ifma", "-DCVM_USE_INT128", "-DCVM_USE_SIMD",
                                       "-Isrc", "-Iinclude", "-c", "formal/ifma.c", "-o", str(obj)]
         subprocess.run(cmd, cwd=ROOT, check=True)
