@@ -430,6 +430,13 @@ static void consecutive(SnosInput *s, SnosRegistry *r, BfSession *session,
                 audit_paths(&paths,pending);
                 audit_ms = ms()-start;
             }
+            if (!i && getenv("SNOS_TEST_CHILD_ROOT")) {
+                Felt contracts, classes;
+                char hex[FELT_HEX_SIZE];
+                CHECK(snos_parent_roots(pending->after,&contracts,&classes));
+                felt_hex(hex,&contracts);
+                printf("child_contracts=%s\n",hex);
+            }
             job = pending->job;
             CHECK(!snos_chain_commit(chain,&current.block_hash));
             CHECK(!snos_chain_pending(chain) && snos_chain_commit(chain,&current.block_hash));

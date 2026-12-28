@@ -1,0 +1,272 @@
+"""Optional private fixture test for the native snos-prepare CLI.
+
+Run python3 -B test_snapshot.py build/test-mainnet build/snos-prepare FIXTURES.
+This is a local projection of a digest-pinned archive, not a live RPC fetch
+or an independent oracle for the post-state. The native witness driver
+derives the child contracts root. The projected history supplies acceptance
+labels and the proof probes contain only the global roots used by fresh.c.
+No traces, replay output or post-state data enter the parent snapshot.
+SNOS_SNAPSHOT_ROUNDS=4 measures four full/reduced pairs in alternating
+order. Timings cover the entire CLI subprocess, excluding fixture creation,
+plan discovery, JSON comparison and the separate witness driver.
+"""
+from hashlib import sha256
+import json
+import os
+from pathlib import Path
+import re
+from statistics import median
+import subprocess
+import sys
+from tempfile import TemporaryDirectory, TemporaryFile
+from time import perf_counter_ns
+
+from test_mainnet import load, rows
+
+
+HEIGHT = 20061000
+CLASSES, ACCOUNTS = 75, 299
+
+
+class Failure(Exception):
+    """Only fixed diagnostics may reach stdout or stderr."""
+
+
+def require(condition, message):
+    if not condition:
+        raise Failure(message)
+
+
+def encode(row):
+    return json.dumps(row, separators=(',', ':'), allow_nan=False).encode() + b'\n'
+
+
+def snapshot_lines(folder, archive):
+    stream = rows(folder, None, window=True)
+    first = next(stream)
+    require(first['count'] == CLASSES, 'unexpected class count')
+    archive.write(encode(first))
+    yield encode(dict(format='snos-parent-v1', classes=CLASSES, accounts=ACCOUNTS,
+                      pricing='chained'))
+    for _ in range(CLASSES + 1):  # Class artifacts, then their shared opening.
+        line = encode(next(stream))
+        archive.write(line)
+        yield line
+    absent = 0
+    for _ in range(ACCOUNTS):
+        account = next(stream)
+        absent += bool(account.get('absent'))
+        line = encode(account)
+        archive.write(line)
+        yield line
+    end = next(stream)
+    require(end == {'end': True} and absent == 4, 'unexpected account coverage')
+    archive.write(encode(end))
+    for row in stream:
+        archive.write(encode(row))
+
+
+def planned_lines(folder, plan):
+    stream = rows(folder, plan, window=False)
+    classes = next(stream)['count']
+    accounts = len(plan['accounts'])
+    require(classes == len(plan['classes']) and 0 < classes < CLASSES and
+            0 < accounts < ACCOUNTS, 'unexpected plan coverage')
+    yield encode(dict(format='snos-parent-v1', classes=classes, accounts=accounts,
+                      pricing='chained'))
+    count = 0
+    for row in stream:
+        require('end' not in row and 'absent' not in row, 'unexpected planned record')
+        count += 1
+        yield encode(row)
+    require(count == classes + 1 + accounts, 'incorrect planned record count')
+
+
+def write_snapshot(path, lines):
+    digest = sha256()
+    with path.open('wb') as output:
+        for line in lines:
+            digest.update(line)
+            output.write(line)
+    return digest.hexdigest()
+
+
+def child_root(driver, archive):
+    archive.seek(0)
+    result = subprocess.run([driver, '--serial', '--witness'], stdin=archive,
+                            env=dict(os.environ, SNOS_TEST_CHILD_ROOT='1'), capture_output=True)
+    require(result.returncode == 0, 'native witness driver failed')
+    roots = re.findall(rb'^child_contracts=(0x[0-9a-fA-F]{1,64})$', result.stdout, re.M)
+    require(len(roots) == 1, 'missing or ambiguous child contracts root')
+    return roots[0].decode('ascii')
+
+
+def rpc_batch(folder, snapshot, child):
+    modern = load(folder, 'modern')
+    history = modern['history.json']
+    first = modern[f'{HEIGHT}.json']
+    block, update = first['block'], first['update']
+    with snapshot.open('rb') as f:
+        for _ in range(CLASSES + 1):
+            next(f)
+        before = json.loads(next(f))['global_roots']
+    require(before['block_hash'] == block['parent_hash'] and
+            update['old_root'] == history['root'], 'archive parent mismatch')
+    require(not any(update['state_diff'].get(k) for k in
+                    ('declared_classes', 'deprecated_declared_classes',
+                     'migrated_compiled_classes', 'replaced_classes')), 'unexpected class update')
+    after = dict(before, contracts_tree_root=child, block_hash=block['block_hash'])
+    ancestors = []
+    for height in range(HEIGHT-1, HEIGHT-11, -1):
+        row = dict(status=block['status'], block_number=height,
+                   block_hash=history['hashes'][str(height)])
+        if height > HEIGHT-10:
+            row['parent_hash'] = history['hashes'][str(height-1)]
+        ancestors.append(row)
+    ancestors[0]['new_root'] = history['root']
+    results = ['0x534e5f4d41494e', ancestors[0], first['hashes'], block, update,
+               dict(global_roots=before), dict(global_roots=after), *ancestors[1:]]
+    return [dict(jsonrpc='2.0', id=i, result=v) for i, v in enumerate(results)]
+
+
+def broken_rows(source, duplicate):
+    for i, line in enumerate(source):
+        if duplicate and i == 1:
+            # A permissive last-key-wins decoder would see the original hash.
+            require(line.startswith(b'{"hash":'), 'unexpected class row encoding')
+            line = b'{"hash":"0x0",' + line[1:]
+        elif not duplicate and i == CLASSES + 2:
+            row = json.loads(line)
+            row['proof']['contracts_proof']['nodes'][0]['node_hash'] = '0x1'
+            line = encode(row)
+        yield line
+
+
+def check_witness(report, block, diff):
+    receipts = report['receipts']
+    require(len(receipts) == report['transactions'] and
+            len(report['os_reads']) == report['reads'] and
+            len(report['journal']) == report['writes'] and
+            sum(len(r['calls']) for r in receipts) == report['calls'] and
+            sum(len(r['accesses']) for r in receipts) == report['accesses'],
+            'witness lengths disagree with capture counts')
+    for receipt, pair in zip(receipts, block['transactions']):
+        source = pair['receipt']
+        require(int(receipt['hash'], 16) == int(source['transaction_hash'], 16) and
+                int(receipt['fee'], 16) == int(source['actual_fee']['amount'], 16) and
+                receipt['reverted'] is (source['execution_status'] == 'REVERTED'),
+                'receipt mismatch')
+        for i, call in enumerate(receipt['calls']):
+            require(call['parent'] is None or 0 <= call['parent'] < i, 'bad call parent')
+        for access in receipt['accesses']:
+            require(0 <= access['call'] < len(receipt['calls']) and
+                    not (access['undone'] and access['apply']), 'bad access ownership or rollback')
+
+    # BfSpace tags for storage and nonces. Compare sorted lists so a repeated
+    # journal entry cannot silently replace another write.
+    writes = [(0, int(group['address'], 16), int(row['key'], 16), int(row['value'], 16))
+              for group in diff['storage_diffs'] for row in group['storage_entries']]
+    writes += [(1, int(row['contract_address'], 16), 0, int(row['nonce'], 16))
+               for row in diff['nonces']]
+    journal = [(row['space'], int(row['address'], 16), int(row['key'], 16), int(row['after'], 16))
+               for row in report['journal']]
+    require(sorted(writes) == sorted(journal), 'journal differs from pinned state update')
+
+
+def run(driver, binary, folder, work):
+    rounds = int(os.getenv('SNOS_SNAPSHOT_ROUNDS', '1'))
+    require(1 <= rounds <= 100, 'SNOS_SNAPSHOT_ROUNDS must be in [1, 100]')
+    parent, batch = work / 'parent.ndjson', work / 'batch.json'
+    with TemporaryFile('w+b', dir=work) as archive:
+        digest = write_snapshot(parent, snapshot_lines(folder, archive))
+        child = child_root(driver, archive)
+    rpc = rpc_batch(folder, parent, child)
+    block = rpc[3]['result']
+    pin = block['block_hash']
+    batch.write_bytes(encode(rpc))
+
+    def prepare(workers, *, mode=None, block_hash=pin, snapshot=parent, expected=digest,
+                reject=None, times=None):
+        cmd = [binary, str(HEIGHT), block_hash, batch, snapshot, expected, str(workers)]
+        if mode:
+            cmd.append(mode)
+        begin = perf_counter_ns()
+        result = subprocess.run(cmd, capture_output=True)
+        elapsed = (perf_counter_ns() - begin) / 1e6
+        if times is not None:
+            times.append(elapsed)
+        if reject:
+            require(result.returncode == 1 and not result.stdout.strip(), reject)
+            return
+        require(result.returncode == 0, 'snapshot preparation failed')
+        report = json.loads(result.stdout)
+        require(report['format'] == 'snos-capture-v1' and report['verified'] is True and
+                report['pie'] is False, 'wrong verification status')
+        update = rpc[4]['result']
+        require(all(int(report[k], 16) == int(block[k], 16)
+                    for k in ('block_hash', 'parent_hash', 'new_root')) and
+                int(report['old_root'], 16) == int(update['old_root'], 16), 'block binding mismatch')
+        fields = ('height', 'transactions', 'reads', 'writes', 'calls', 'accesses')
+        counts = tuple(report[k] for k in fields)
+        require(all(type(n) is int and n > 0 for n in counts) and
+                counts[:4] == (HEIGHT, 4, 98, 26), 'unexpected execution counts')
+        if mode == '--witness':
+            check_witness(report, block, update['state_diff'])
+        return report
+
+    summary = prepare(1)
+    require(summary == prepare(4), 'worker results disagree')
+    discovery = prepare(4, mode='--plan')
+    plan = discovery.pop('plan')
+    require(discovery == summary, 'plan and summary results disagree')
+    reduced = work / 'planned.ndjson'
+    reduced_digest = write_snapshot(reduced, planned_lines(folder, plan))
+    full_bytes, reduced_bytes = parent.stat().st_size, reduced.stat().st_size
+    require(0 < reduced_bytes < full_bytes, 'plan did not reduce input size')
+    # Both modes run as fresh processes. Alternate AB and BA to avoid
+    # consistently favoring one mode on a warm filesystem.
+    full_ms, reduced_ms = [], []
+    variants = [(parent, digest, full_ms), (reduced, reduced_digest, reduced_ms)]
+    reference = None
+    for _ in range(rounds):
+        for path, sha, samples in variants:
+            details = prepare(4, mode='--witness', snapshot=path, expected=sha, times=samples)
+            if reference is None:
+                reference = details
+                require({k: v for k, v in details.items()
+                         if k not in ('receipts', 'os_reads', 'journal')} == summary,
+                        'summary and witness results disagree')
+            require(details == reference, 'full and reduced witnesses differ')
+        variants.reverse()
+    prepare(1, expected=('1' if digest[0] == '0' else '0') + digest[1:],
+            reject='incorrect snapshot digest was not rejected cleanly')
+    prepare(1, block_hash=block['parent_hash'], reject='wrong block pin was not rejected cleanly')
+    for duplicate in (False, True):
+        broken = work / 'changed.ndjson'
+        with parent.open('rb') as source:
+            changed = write_snapshot(broken, broken_rows(source, duplicate))
+        require(changed != digest, 'snapshot mutation was ineffective')
+        prepare(1, snapshot=broken, expected=changed,
+                reject=('duplicate field' if duplicate else 'bad proof') + ' was not rejected cleanly')
+    fee = block['transactions'][0]['receipt']['actual_fee']
+    fee['amount'] = hex(int(fee['amount'], 16) + 1)
+    batch.write_bytes(encode(rpc))
+    prepare(1, reject='wrong receipt fee was not rejected cleanly')
+    print(f'full_bytes={full_bytes} reduced_bytes={reduced_bytes}')
+    for full, small in zip(full_ms, reduced_ms):
+        print(f'full_ms={full:.3f} reduced_ms={small:.3f}')
+    print(f'median_full_ms={median(full_ms):.3f} median_reduced_ms={median(reduced_ms):.3f}')
+
+
+if __name__ == '__main__':
+    if len(sys.argv) != 4:
+        sys.exit('usage: test_snapshot.py TEST_MAINNET SNOS_PREPARE FIXTURES')
+    os.umask(0o077)
+    try:
+        with TemporaryDirectory() as directory:
+            run(sys.argv[1], sys.argv[2], Path(sys.argv[3]), Path(directory))
+    except Failure as error:
+        sys.exit(str(error))
+    except Exception as error:
+        # Fixture and subprocess errors can include private values.
+        sys.exit(f'snapshot fixture test failed ({type(error).__name__})')

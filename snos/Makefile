@@ -18,7 +18,7 @@ $(OUT)/snos-fetch: fresh.c fresh.h patricia.c patricia.h vm
 $(OUT)/snos-c: snos.c headers.c pack.c pack.h cell.h verify.h vm
 	$(CC) -pthread -std=c11 -Wall -Wextra -Werror $(CFLAGS) -I$(VM)/include $$(pkg-config --cflags $(PKGS)) $< headers.c pack.c $(VM)/build/libcvm.a $$(pkg-config --libs $(PKGS)) -o "$@"
 
-NATIVE := os dispatch pack casm load_class registry loader access fresh patricia host host_json empty block
+NATIVE := os dispatch pack casm load_class registry loader snapshot access fresh patricia host host_json empty block
 OBJS := $(NATIVE:%=$(OUT)/%.o)
 $(OUT)/%.o: %.c $(wildcard *.h ../blockifier/*.h ../include/*.h) vm
 	$(CC) -pthread -std=c11 -Wall -Wextra -Werror $(CFLAGS) -I../include -I../blockifier -DSNOS_PATRICIA $$(pkg-config --cflags $(PKGS)) -c $< -o "$@"
@@ -88,7 +88,15 @@ io-bench: $(OUT)/snos-c
 	SNOS_IO_BENCH=1 python3 check.py "$(OUT)/snos-c" $(CASES)
 
 .PHONY: native smoke fixtures
-native: all execute
+native: all execute $(OUT)/snos-prepare
+
+$(OUT)/snos-prepare: prepare.c $(OUT)/libsnos.a decoder
+	$(CC) $(BF_FLAGS) $< "$(OUT)/libsnos.a" $(BF_LIBS) -lcurl -lisal -lminizip -o "$@"
+
+.PHONY: check-snapshot
+check-snapshot: $(OUT)/test-mainnet $(OUT)/snos-prepare
+	@test -n "$(ORACLE)" || { echo 'Supply ORACLE=/path/to/tools/oracle/fixtures'; exit 2; }
+	python3 -B test_snapshot.py "$<" "$(OUT)/snos-prepare" "$(ORACLE)"
 smoke: native check-transport check-classes $(OUT)/test_patricia
 	$(CC) $(BF_FLAGS) test_block.c "$(OUT)/libsnos.a" $(BF_LIBS) -lcurl -lisal -lminizip -o "$(OUT)/test-block"
 	"$(OUT)/test-block"
@@ -118,11 +126,11 @@ SDK = $(OUT)/sdk
 .PHONY: sdk check-sdk
 sdk: native
 	mkdir -p "$(SDK)/include/snos" "$(SDK)/lib/pkgconfig" "$(SDK)/bin"
-	cp snos.h os.h dispatch.h casm.h load_class.h registry.h loader.h access.h fresh.h account.h empty.h host.h host_json.h patricia.h "$(SDK)/include/snos/"
+	cp snos.h os.h dispatch.h casm.h load_class.h registry.h loader.h snapshot.h access.h fresh.h account.h empty.h host.h host_json.h patricia.h "$(SDK)/include/snos/"
 	cp $(BF)/build/cvm/include/cairo-vm-c/* "$(SDK)/include/snos/"
 	cp $(addprefix $(BF)/,parallel.h candidate.h blockifier.h tx.h fee.h bouncer.h state.h) "$(SDK)/include/snos/"
 	cp $(OUT)/libsnos.a $(BF)/build/libblockifier.a $(BF)/build/cvm/lib/libcvm.a "$(SDK)/lib/"
-	cp $(addprefix $(OUT)/,snos-fetch snos-c snos-execute snos-decode) "$(SDK)/bin/"
+	cp $(addprefix $(OUT)/,snos-fetch snos-c snos-execute snos-decode snos-prepare) "$(SDK)/bin/"
 	cp snos-c.pc "$(SDK)/lib/pkgconfig/"
 
 check-sdk: sdk
@@ -149,6 +157,9 @@ check-classes: native
 	"$(OUT)/test-load-class" ../examples/hello.casm.json ../examples/account.casm.json
 	$(CC) $(BF_FLAGS) test_loader.c "$(OUT)/libsnos.a" $(BF_LIBS) -lcurl -lisal -lminizip -o "$(OUT)/test-loader"
 	"$(OUT)/test-loader"
+	$(CC) $(BF_FLAGS) test_snapshot.c "$(OUT)/libsnos.a" $(BF_LIBS) -lcurl -lisal -lminizip -o "$(OUT)/test-snapshot"
+	"$(OUT)/test-snapshot"
+	"$(OUT)/snos-prepare" --help
 	$(CC) $(BF_FLAGS) test_casm.c "$(OUT)/libsnos.a" $(BF_LIBS) -o "$(OUT)/test-casm"
 	python3 -B test_casm.py "$(OUT)/test-casm"
 
@@ -167,7 +178,7 @@ check-mainnet check-mainnet-live check-window check-witness: $(OUT)/test-mainnet
 # the pinned local mainnet fixture directory. Neither target uses RPC.
 .PHONY: check-native check-archive
 check-native: smoke check-sdk check-input check-host
-check-archive: check-native check-mainnet check-window check-witness
+check-archive: check-native check-mainnet check-window check-witness check-snapshot
 
 .PHONY: check-paths
 check-paths: export SNOS_CHECK_PATHS = 1
