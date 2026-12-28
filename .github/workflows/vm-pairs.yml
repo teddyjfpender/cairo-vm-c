@@ -6,7 +6,7 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: vm-chunks-${{ github.ref }}
+  group: vm-legacy-${{ github.ref }}
   cancel-in-progress: true
 env:
   CFLAGS: -O3 -march=native -DCVM_USE_INT128 -DCVM_USE_SIMD
@@ -112,6 +112,34 @@ jobs:
             for i in 1 2 3 4; do
               (cd "$side" && ./build/test-legacy) || rc=1
             done
+          done
+          if grep -qw avx512f /proc/cpuinfo; then
+            make clean
+            make -s -j4 CFLAGS="$CFLAGS -O1 -g -mprefer-vector-width=512 -fsanitize=address,undefined -fno-omit-frame-pointer -fno-sanitize-recover=all" build/test-legacy
+            for i in 1 2 3 4; do ./build/test-legacy; done
+          fi
+          exit "$rc"
+  instructions:
+    if: contains(github.event.head_commit.message, '[instructions]')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Compare both revisions with the unchanged public instruction limits
+        run: |
+          unset CFLAGS
+          if ! command -v valgrind; then
+            sudo apt-get update
+            sudo apt-get install -y --no-install-recommends valgrind
+          fi
+          valgrind --version
+          git worktree add --detach ../control "$VM_REV"
+          rc=0
+          for side in ../control .; do
+            make -j4 -s -C "$side" check-speed || rc=1
           done
           exit "$rc"
   coverage:

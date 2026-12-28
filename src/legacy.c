@@ -556,12 +556,17 @@ static CvmError random_point(Frame *f, CvmAddr p, CvmAddr m, CvmAddr q, CvmAddr 
         0x510e527fUL, 0x9b05688cUL, 0x1f83d9abUL, 0x5be0cd19UL
     };
     CvmWord seed[8], block[16], digest[8], high;
+    volatile CvmWord *init;
     Cvm *v;
     CvmAddr at;
     Felt x, y, shift;
     size_t i, j;
     v = f->vm;
-    memcpy(seed,initial,sizeof seed);
+    /* Keep the two SHA initializations word-sized. Like the 64-byte
+     * Pedersen key in builtin.c, an ASan-instrumented AVX-512 stack
+     * slot need not be aligned for a full-vector store. */
+    init = seed;
+    for (i = 0; i < 8; ++i) init[i] = initial[i];
     for (i = 0; i < 5; ++i) {
         at = i < 2 ? p : i == 2 ? m : q;
         if (i == 1 || i == 4) ++at.off;
@@ -583,7 +588,8 @@ static CvmError random_point(Frame *f, CvmAddr p, CvmAddr m, CvmAddr q, CvmAddr 
     block[15] = 41*8;
     for (i = 0; i < 100; ++i) {
         block[7] = ((seed[7] << 8) & 0xffffffffUL) | i;
-        memcpy(digest,initial,sizeof digest);
+        init = digest;
+        for (j = 0; j < 8; ++j) init[j] = initial[j];
         cvm_sha256_block(digest,block);
         for (j = 0; j < 4; ++j)
             x.limb[3-j] = (digest[2*j] << 32) | digest[2*j+1];
