@@ -443,11 +443,12 @@ static void prepare_runs(CvmHints *h, const CvmProgram *p)
     }
 }
 
-CVM_COLD
-CvmHints *cvm_plan_hints(const CvmProgram *p, const CvmHint *rows, size_t n)
+/* Room for a table of n hints: one allocation holds all but the hints. Cut
+ * off from filling it, so that a proof can fill typed arrays instead. */
+static CvmHints *table_room(const CvmProgram *p, size_t n)
 {
     CvmHints *h;
-    size_t i, j, bytes;
+    size_t bytes;
     /* cvm_program bounds the product by limiting the number of words
      * to SIZE_MAX / sizeof(CvmValue). Each word takes seven bytes here,
      * two of them for prepared spans. Add one tag per hint after the
@@ -457,15 +458,22 @@ CvmHints *cvm_plan_hints(const CvmProgram *p, const CvmHint *rows, size_t n)
     h = calloc(1,sizeof *h);
     if (!h) return NULL;
     h->bounds = malloc(bytes+n);
-    h->hints = n ? malloc(n*sizeof *rows) : NULL;
+    h->hints = n ? malloc(n*sizeof *h->hints) : NULL;
     if (!h->bounds || (n && !h->hints)) {
         cvm_hints_free(h);
         return NULL;
     }
     h->prepared = (CvmPrepared *)(h->bounds + p->count+1);
     h->ops = (unsigned char *)(h->prepared + p->count);
-    h->program = p;
     h->direct = h->ops + p->count+1;
+    h->program = p;
+    return h;
+}
+
+static void fill_table(CvmHints *h, const CvmHint *rows, size_t n)
+{
+    const CvmProgram *p = h->program;
+    size_t i, j;
     if (n) memcpy(h->hints,rows,n*sizeof *rows);
     for (i = 0; i < n; ++i) h->direct[i] = prepare_direct(h->hints+i);
     for (i = j = 0; i <= p->count; ++i) {
@@ -474,6 +482,13 @@ CvmHints *cvm_plan_hints(const CvmProgram *p, const CvmHint *rows, size_t n)
     }
     plan_ops(h,p,n != 0);
     prepare_runs(h,p);
+}
+
+CVM_COLD
+CvmHints *cvm_plan_hints(const CvmProgram *p, const CvmHint *rows, size_t n)
+{
+    CvmHints *h = table_room(p,n);
+    if (h) fill_table(h,rows,n);
     return h;
 }
 

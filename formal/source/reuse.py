@@ -5,11 +5,14 @@ from verify_c import ROOT, everything, plant, reach, verify
 CHECKS = ["--bounds-check", "--pointer-check", "--signed-overflow-check", "--unwinding-assertions"]
 # Up to four hints are allowed here, and five are refused. The last case shows the cover points.
 FEW = {f"{n} hints": ["-DCVM_HINTS_MOST=4", f"-DHINTS={n}"] for n in (5, 0, 1, 2, 3, 4)}
+FILLED = {case: flags for case, flags in FEW.items() if case != "5 hints"}
 # Each number of builtins that a class can take, after each other one and in a new machine.
 # The class before is longer or shorter by turns.
 LAID = {f"{now} builtins, a {'longer' if last > words else 'shorter'} class before":
             [f"-DNOW={now}", f"-DBEFORE_WORDS={last}", f"-DNOW_WORDS={words}"]
         for now in range(10) for last, words in [((1024, 4096), (4096, 1024))[now % 2]]}
+# A table for three words: the loops over them, and the one over the bits of a distance.
+LOOPS = "cleared.0:5,prepare_calculation.0:5,prepare_runs.0:5,prepare_runs.1:8,prepare_runs.2:5"
 MEMORY = ["temporary", "dict", "touch"]
 # The proof: harness, sources, unwinding, assertions in each function, cover points, cases.
 PROOFS = {
@@ -17,7 +20,8 @@ PROOFS = {
     "wiped": ("machine.c", MEMORY, 18, {"wiped": 6, "cleared": 1}, 2, {"any state": []}),
     "unmarked": ("machine.c", MEMORY, 18, {"unmarked": 3}, 1, {"any marks": []}),
     "exact": ("width.c", [], 2, {"exact": 2}, 1, {"the real limit": []}),
-    "intervals": ("width.c", ["hints", "felt"], 8, {"intervals": 8, "calloc": 2, "malloc": 2}, 2, FEW),
+    "room": ("width.c", [], 8, {"room": 5, "calloc": 2, "malloc": 2}, 1, FEW),
+    "intervals": ("width.c", ["felt"], 8, {"intervals": 7}, 2, FILLED),
 }
 FAULTS = {
     "a class with other builtins gets the old segments": ("laid", "3 builtins, a longer class before", [
@@ -40,8 +44,10 @@ FAULTS = {
         ("src/touch.c", "    memset(stack,0,s->used);\n", "")]),
     "a whole segment is counted": ("unmarked", "any marks", [
         ("src/touch.c", "if (!t->whole[i]) holes +=", "holes +=")]),
-    "one hint too many is accepted": ("intervals", "5 hints", [
+    "one hint too many is accepted": ("room", "5 hints", [
         ("src/hints.c", "n > CVM_HINTS_MOST ||", "n > CVM_HINTS_MOST+1 ||")]),
+    "the tags of the hints begin one early": ("room", "4 hints", [
+        ("src/hints.c", "h->direct = h->ops + p->count+1;", "h->direct = h->ops + p->count;")]),
     "an index too far": ("intervals", "4 hints", [
         ("src/hints.c", "while (j < n && rows[j].pc < i) ++j;", "while (j < n && rows[j].pc <= i) ++j;")]),
     "a call runs over the hint of its target": ("intervals", "2 hints", [
@@ -54,7 +60,7 @@ FAULTS = {
 def command(name, case, root=ROOT):
     harness, sources, unwind, _, _, cases = PROOFS[name]
     return ["--64", "-DCVM_PORTABLE_CARRY", f"-I{root}/include", f"-I{root}/src", f"{root}/formal/source/{harness}",
-            *(f"{root}/src/{s}.c" for s in sources), "--function", name, "--unwind", str(unwind), "--unwindset", "cleared.0:5", *CHECKS,
+            *(f"{root}/src/{s}.c" for s in sources), "--function", name, "--unwind", str(unwind), "--unwindset", LOOPS, *CHECKS,
             # It takes most of the time of `laid`, which adds up lengths and follows no new pointer.
             *([] if name == "laid" else ["--pointer-overflow-check"]),
             *cases[case], "--slice-formula", "--drop-unused-functions", "--sat-solver", "cadical", "--verbosity", "6"]

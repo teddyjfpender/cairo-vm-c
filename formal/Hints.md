@@ -95,9 +95,12 @@ to the production implementation. The checks compose at these interfaces.
 
 The [second driver](source/fast_hint.py) checks the [specialized helpers](source/fast_hint.c)
 in [cpu.c](../src/cpu.c) and [specialize.h](../src/specialize.h). The harness
-uses the same Lean-generated words and calls `cvm_decode`, `cvm_prepare` and `cvm_hints`.
-It asserts that the plan selects the expected instruction kinds and the
-two-write span at PC 4. CBMC checks unwinding at 15 and the driver
+uses the same Lean-generated words and calls `cvm_decode`, `cvm_prepare` and the
+function of [hints.c](../src/hints.c) that fills the table of hints. The parts of that table
+are separate arrays here. That the one allocation of `cvm_plan_hints` has room for each of them,
+without overlap, is the proof `room` in [width.c](source/width.c).
+It asserts that the plan selects the expected instruction kinds, the prepared span that
+begins at the hint, and the two-write span at PC 4. CBMC checks unwinding at 15 and the driver
 separately requires 16 reachable cover points across four runs.
 
 - `fast_ranges` starts just after proposal injection. It checks PC 0's

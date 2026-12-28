@@ -52,7 +52,7 @@ void fused_jump(void)
     __CPROVER_assume(z.insn.dst_fp == h.out[0].fp && z.insn.dst == h.out[0].offset);
     __CPROVER_assume(fast.r.pc.seg == 0 && fast.r.pc.off <= ULONG_MAX/sizeof(CvmValue)-2);
     start = fast.r;
-    ok = compare_branch(&fast,&z,&h,tag,marks);
+    ok = cvm_compare_branch(&fast,&z,&h,tag,marks);
     COVER(ok && fast.r.pc.off == z.argument && z.argument != plain.r.pc.off+2);
     COVER(ok && fast.r.pc.off != z.argument);
     COVER(ok && z.insn.dst_fp && z.insn.ap == 2);
