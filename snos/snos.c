@@ -1001,6 +1001,9 @@ int main(int argc, char **argv) {
           "SNOS_CHECK_THREADS must be 1 to 4");
     long cores = sysconf(_SC_NPROCESSORS_ONLN);
     j->check_workers = checks ? checks[0]-'0' : !j->wide ? 1 : cores >= 8 ? 3 : cores >= 4 ? 2 : 1;
+    const char *pipeline = getenv("SNOS_REPLAY_OVERLAP");
+    CHECK(!pipeline || !strcmp(pipeline,"0") || !strcmp(pipeline,"1"),
+          "SNOS_REPLAY_OVERLAP must be 0 or 1");
     const char *level = getenv("SNOS_DEFLATE");
     if (level && !strcmp(level,"parallel")) j->pack = 1;
     else if (!level && direct) j->pack = 2;
@@ -1042,7 +1045,9 @@ int main(int argc, char **argv) {
     double ready = now();
     stage = "memory";
 #ifndef SNOS_REFERENCE_CODEC
-    if (replay && j->wide) {
+    /* Limited-core hosts can spend more time contending for CPU than
+     * they save in overlap. Select the extra FIFO only when requested. */
+    if (replay && j->wide && pipeline && *pipeline == '1') {
         stage = "replay";
         j->incoming = calloc(1,sizeof *j->incoming);
         CHECK(j->incoming,"input queue");

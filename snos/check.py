@@ -133,13 +133,14 @@ def check_replay(binary, source, work, pin):
     may never escape the temporary file, even under the source's own pin.
     """
     for level in ('0', 'parallel'):
-        for threads in ('2', '3'):
+        for threads, overlap in [('2', '0'), ('3', '0'), ('3', '1')]:
             out = work / 'replayed.zip'
             result = subprocess.run([binary, 'replay', source, out, pin],
-                                    env={**os.environ, 'SNOS_IO_THREADS': threads,
+                                    env={**os.environ, 'SNOS_IO_THREADS': threads, 'SNOS_REPLAY_OVERLAP': overlap,
                                          'SNOS_DEFLATE': level}, capture_output=True)
             require(result.returncode == 0 and result.stdout.strip() == pin.encode() and
-                    identity(out) == pin, ('replay', threads, level, result.stderr[-500:]))
+                    identity(out) == pin and b'pipelined='+overlap.encode() in result.stderr,
+                    ('replay', threads, level, overlap, result.stderr[-500:]))
             out.unlink()
     # Drop the very first program cell. The VM still has it in the code
     # image, so the CPU can finish but an independent re-encoding differs.
@@ -162,7 +163,8 @@ def check_replay(binary, source, work, pin):
                                 (source, '0'*64, b'digest mismatch')]:
         out = work / 'bad.zip'
         result = subprocess.run([binary, 'replay', file, out, token], capture_output=True,
-                                env={**os.environ, 'SNOS_IO_THREADS':'3', 'SNOS_DEFLATE':'parallel'})
+                                env={**os.environ, 'SNOS_IO_THREADS':'3', 'SNOS_DEFLATE':'parallel',
+                                     'SNOS_REPLAY_OVERLAP':'1'})
         require(result.returncode == 1 and reason in result.stderr and not result.stdout and
                 not out.exists() and not list(work.glob('bad.zip.tmp.*')), result.stderr[-500:])
 
@@ -372,6 +374,8 @@ def compare(binary, rust, case, rounds):
             commands['rust'] = [rust, source, pie]
         else:
             commands['two'] = commands['replay']
+            commands['overlap'] = commands['replay']
+            commands['overlap-parallel'] = commands['replay']
             commands['compact'] = commands['replay']
         commands['parallel'] = commands['replay']
         commands['build-parallel'] = commands['build']
@@ -389,7 +393,8 @@ def compare(binary, rust, case, rounds):
             for k in order[offset:] + order[:offset]:
                 log = work / 'rss'
                 start = time.monotonic_ns()
-                env = {**os.environ, 'SNOS_IO_THREADS':'2' if k in ('two','reference') else '3',
+                env = {**os.environ, 'SNOS_REPLAY_OVERLAP':'1' if k.startswith('overlap') else '0',
+                       'SNOS_IO_THREADS':'2' if k in ('two','reference') else '3',
                        'SNOS_DEFLATE': 'parallel' if k.endswith('parallel') else
                                        '1' if k == 'compact' else '0'}
                 p = subprocess.run(['/usr/bin/time', '-f', '%M %U %S', '-o', log, *commands[k]],
