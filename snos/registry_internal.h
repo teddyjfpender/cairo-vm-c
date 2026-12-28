@@ -1,0 +1,13 @@
+#ifndef SNOS_REGISTRY_INTERNAL_H
+#define SNOS_REGISTRY_INTERNAL_H
+#include "registry.h"
+
+/* Parallel compilation borrows the same *unchanging* registry. The
+ * coordinator alone calls attach after joining all compiler threads.
+ * Each successful stage owns an image. Attach consumes it on success. */
+typedef struct SnosImage SnosImage;
+const char *snos_registry_stage(const SnosRegistry *r, const Felt *hash,
+                                struct json_object *casm, int sierra_gas, SnosImage **out);
+const char *snos_registry_attach(SnosRegistry *r, const Felt *hash, SnosImage *image);
+void snos_image_drop(SnosImage *image);
+#endif

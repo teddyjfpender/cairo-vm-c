@@ -1,4 +1,4 @@
-#include "registry.h"
+#include "registry_internal.h"
 #include "transition.h"
 #include "load_class.h"
 #include <stdatomic.h>
@@ -24,13 +24,14 @@ struct SnosChain {
 
 /* Images can outlive their original parent, registry and class proof.
  * Only bound (immutable) registries can lend an image. */
-typedef struct {
+struct SnosImage {
     atomic_size_t refs;
     CvmClass *owned;
     BfClass value;
-} Image;
+};
 
-static void drop(Image *image) {
+void snos_image_drop(SnosImage *image) {
+    if (!image) return;
     if (atomic_fetch_sub_explicit(&image->refs,1,memory_order_acq_rel) == 1) {
         cvm_class_destroy(image->owned);
         free(image);
@@ -51,7 +52,7 @@ struct SnosRegistry {
     SnosParent *parent;
     size_t count;
     Felt keys[SNOS_MAX_KEYS], hashes[SNOS_MAX_KEYS];
-    Image *images[SNOS_MAX_KEYS];
+    SnosImage *images[SNOS_MAX_KEYS];
 };
 
 static int cmp(const Felt *a, const Felt *b) {
@@ -76,7 +77,7 @@ SnosRegistry *snos_registry_new(const CvmEngine *engine, BfPricing pricing) {
 
 void snos_registry_free(SnosRegistry *r) {
     if (!r) return;
-    for (size_t i = 0; i < r->count; ++i) drop(r->images[i]);
+    for (size_t i = 0; i < r->count; ++i) snos_image_drop(r->images[i]);
     snos_class_index_free(r->index);
     if (atomic_fetch_sub_explicit(&r->table->refs,1,memory_order_acq_rel) == 1) {
         cvm_pedersen_table_free(r->table->value);
@@ -90,18 +91,19 @@ static int accepts(const SnosRegistry *r, const Felt *hash) {
            (!r->count || cmp(hash,r->keys+r->count-1) > 0);
 }
 
-static void attach(SnosRegistry *r, const Felt *hash, Image *image) {
+static void attach(SnosRegistry *r, const Felt *hash, SnosImage *image) {
     size_t i = r->count++;
     r->keys[i] = *hash;
     r->hashes[i] = image->value.compiled_hash;
     r->images[i] = image;
 }
 
-const char *snos_registry_add(SnosRegistry *r, const Felt *hash,
-                              struct json_object *casm, int sierra_gas) {
+const char *snos_registry_stage(const SnosRegistry *r, const Felt *hash,
+                                struct json_object *casm, int sierra_gas, SnosImage **out) {
+    *out = NULL;
     if (!accepts(r,hash) || !casm || (sierra_gas != 0 && sierra_gas != 1))
         return "invalid, unsorted or already bound class";
-    Image *image = calloc(1,sizeof *image);
+    SnosImage *image = calloc(1,sizeof *image);
     if (!image) return "class image allocation failed";
     const char *why = NULL;
     image->owned = snos_load_v2(r->engine,casm,r->pricing,&image->value,&why);
@@ -111,6 +113,21 @@ const char *snos_registry_add(SnosRegistry *r, const Felt *hash,
     }
     atomic_init(&image->refs,1);
     image->value.sierra = sierra_gas;
+    *out = image;
+    return NULL;
+}
+
+const char *snos_registry_attach(SnosRegistry *r, const Felt *hash, SnosImage *image) {
+    if (!image || !accepts(r,hash)) return "invalid or unsorted class";
+    attach(r,hash,image);
+    return NULL;
+}
+
+const char *snos_registry_add(SnosRegistry *r, const Felt *hash,
+                              struct json_object *casm, int sierra_gas) {
+    SnosImage *image;
+    const char *err = snos_registry_stage(r,hash,casm,sierra_gas,&image);
+    if (err) return err;
     attach(r,hash,image);
     return NULL;
 }
@@ -144,7 +161,7 @@ const char *snos_registry_bind(SnosRegistry *r, const SnosInput *input,
     return NULL;
 }
 
-static Image *find_image(const SnosRegistry *r, const Felt *hash) {
+static SnosImage *find_image(const SnosRegistry *r, const Felt *hash) {
     if (!hash || !r || !r->parent) return NULL;
     size_t lo = 0, hi = r->count;
     while (lo < hi) {
@@ -158,14 +175,14 @@ static Image *find_image(const SnosRegistry *r, const Felt *hash) {
 }
 
 static const BfClass *lookup(const SnosRegistry *r, const Felt *hash) {
-    Image *image = find_image(r,hash);
+    SnosImage *image = find_image(r,hash);
     return image ? &image->value : NULL;
 }
 
 const char *snos_registry_share(SnosRegistry *dst, const SnosRegistry *src, const Felt *hash) {
     if (!accepts(dst,hash) || !src || dst->engine != src->engine || dst->pricing != src->pricing)
         return "invalid class order or incompatible registry";
-    Image *image = find_image(src,hash);
+    SnosImage *image = find_image(src,hash);
     if (!image) return "class not authenticated in source registry";
     /* Each reference owns a live registry entry. Allocation limits the
      * reference count to much less than SIZE_MAX. */

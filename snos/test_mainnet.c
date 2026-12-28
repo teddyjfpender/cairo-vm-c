@@ -2,7 +2,9 @@
  * With --live, replace the archived block by the full SN_MAIN RPC batch
  * while keeping the independently verified class and account openings. */
 #define _POSIX_C_SOURCE 200809L
-#include "registry.h"
+#include "loader.h"
+#include <errno.h>
+#include <unistd.h>
 #include "access.h"
 #include <openssl/evp.h>
 #include <curl/curl.h>
@@ -26,21 +28,92 @@ static Felt word(Json *j) {
 }
 static int equal(Felt a, Felt b) { return !memcmp(&a,&b,sizeof a); }
 
-static Json *row(void) {
-    char *text = NULL;
-    size_t cap = 0;
-    ssize_t n = getline(&text,&cap,stdin);
-    if (n < 0 && feof(stdin)) { free(text); return NULL; }
-    CHECK(n > 0 && n <= SNOS_INPUT_MAX);
+static Json *parse_row(const char *text, size_t n) {
+    CHECK(n && n <= SNOS_INPUT_MAX);
     struct json_tokener *t = json_tokener_new_ex(128);
     CHECK(t);
     json_tokener_set_flags(t,JSON_TOKENER_STRICT | JSON_TOKENER_VALIDATE_UTF8);
     Json *r = json_tokener_parse_ex(t,text,(int)n);
     CHECK(json_object_is_type(r,json_type_object) && json_tokener_get_parse_end(t) == (size_t)n);
     json_tokener_free(t);
+    return r;
+}
+static Json *row(void) {
+    char *text = NULL;
+    size_t cap = 0;
+    ssize_t n = getline(&text,&cap,stdin);
+    if (n < 0 && feof(stdin)) { free(text); return NULL; }
+    CHECK(n > 0 && n <= SNOS_INPUT_MAX);
+    Json *r = parse_row(text,(size_t)n);
     free(text);
     return r;
 }
+
+/* The pinned archive adapter writes a seekable TemporaryFile. Only
+ * retain byte offsets, not an array of all source texts or parse trees. */
+typedef struct { off_t offset[SNOS_MAX_KEYS+1]; Felt first; } Sources;
+
+static const char *read_class(void *ctx, size_t index, SnosClassSource *out) {
+    Sources *s = ctx;
+    off_t start = s->offset[index];
+    size_t size = (size_t)(s->offset[index+1]-start);
+    char *buf = malloc(size);
+    if (!buf) return "class text allocation";
+    for (size_t i = 0; i < size;) {
+        ssize_t got = pread(STDIN_FILENO,buf+i,size-i,start+(off_t)i);
+        if (got < 0 && errno == EINTR) continue;
+        if (got <= 0) { free(buf); return "short class record"; }
+        i += (size_t)got;
+    }
+    Json *j = parse_row(buf,size);
+    free(buf);
+    out->hash = word(get(j,"hash"));
+    if (!index) s->first = out->hash;
+    out->sierra_gas = json_object_get_int(get(j,"sierra"));
+    out->casm = json_object_get(get(j,"casm"));
+    json_object_put(j);
+    return NULL;
+}
+
+static SnosRegistry *load_classes(const CvmEngine *engine, int classes,
+                                  size_t workers, Felt *first_key) {
+    SnosRegistry *r = NULL;
+    Sources src = {0};
+    src.offset[0] = ftello(stdin);
+    if (workers > 1) {
+        CHECK(src.offset[0] >= 0);
+        char *line = NULL;
+        size_t cap = 0;
+        for (int i = 0; i < classes; ++i) {
+            ssize_t n = getline(&line,&cap,stdin);
+            CHECK(n > 0 && n <= SNOS_INPUT_MAX);
+            src.offset[i+1] = src.offset[i]+n;
+        }
+        free(line);
+        size_t bad;
+        const char *err = snos_registry_load(engine,BF_CHAINED_OS,(size_t)classes,workers,
+                                              read_class,&src,&r,&bad);
+        if (err) fprintf(stderr,"class %zu: %s\n",bad,err);
+        CHECK(!err && r && bad == SIZE_MAX);
+        *first_key = src.first;
+    } else {
+        r = snos_registry_new(engine,BF_CHAINED_OS);
+        CHECK(r);
+        for (int i = 0; i < classes; ++i) {
+            Json *j = row();
+            Felt h = word(get(j,"hash"));
+            if (!i) *first_key = h;
+            int gas = json_object_get_int(get(j,"sierra"));
+            const char *why = snos_registry_add(r,&h,get(j,"casm"),gas);
+            if (why) fprintf(stderr,"class %d: %s\n",i,why);
+            CHECK(!why && snos_registry_add(r,&h,get(j,"casm"),gas));
+            json_object_put(j);
+        }
+    }
+    CHECK(!snos_registry_clone(r));
+    return r;
+}
+
 static double ms(void) {
     struct timespec t;
     CHECK(!clock_gettime(CLOCK_MONOTONIC,&t));
@@ -446,21 +519,12 @@ int main(int argc, char **argv) {
     double started = ms();
     CvmEngine *engine = NULL;
     CHECK(!cvm_engine_create(CVM_ABI_VERSION,CVM_ENGINE_TABLES,&engine));
-    SnosRegistry *registry = snos_registry_new(engine,BF_CHAINED_OS);
-    CHECK(registry && !snos_registry_clone(registry));
     Felt first_key = {{0}};
     double begin_classes = ms();
-    for (int i = 0; i < classes; ++i) {
-        Json *j = row();
-        Felt h = word(get(j,"hash"));
-        if (!i) first_key = h;
-        int gas = json_object_get_int(get(j,"sierra"));
-        const char *why = snos_registry_add(registry,&h,get(j,"casm"),gas);
-        if (why) fprintf(stderr,"class %d: %s\n",i,why);
-        CHECK(!why);
-        CHECK(snos_registry_add(registry,&h,get(j,"casm"),gas));
-        json_object_put(j);
-    }
+    const char *parallel = getenv("SNOS_CLASS_THREADS");
+    CHECK(!parallel || (parallel[0] >= '1' && parallel[0] <= '6' && !parallel[1]));
+    size_t loaders = parallel ? (size_t)(parallel[0]-'0') : 1;
+    SnosRegistry *registry = load_classes(engine,classes,loaders,&first_key);
     double loaded = ms();
     Json *proof = row();
     CvmPedersenTable *table = cvm_pedersen_table_new();
@@ -500,8 +564,8 @@ int main(int argc, char **argv) {
     if (why) fprintf(stderr,"%s\n",why);
     CHECK(!why && snos_registry_bind(registry,&s,parent,proof));
     double bound = ms();
-    printf("classes=%d accounts=%zu class_ms=%.3f setup_ms=%.3f setup_peak_kib=%ld\n",
-           classes,n,loaded-started,bound-started,peak_kib());
+    printf("classes=%d accounts=%zu class_ms=%.3f setup_ms=%.3f setup_peak_kib=%ld loaders=%zu\n",
+           classes,n,loaded-started,bound-started,peak_kib(),loaders);
 
     /* A shared image grants no access until all classes are opened. Drop
      * the original owner before executing even the first instruction. */
