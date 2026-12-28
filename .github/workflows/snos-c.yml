@@ -44,6 +44,18 @@ jobs:
           if jq -e '.transactions == 0' "$RUNNER_TEMP/input.json"; then
             build/snos-fetch check-empty "$h" "$RUNNER_TEMP/batch.json"
           fi
+      - name: Authenticate the historical system write from its parent proof
+        if: always() && (contains(github.event.head_commit.message, '[snos-mainnet]') || inputs.mainnet)
+        working-directory: snos
+        run: |
+          build/snos-fetch empty 15627905 "$RUNNER_TEMP/empty.json"
+          build/snos-fetch check-empty 15627905 "$RUNNER_TEMP/empty.json"
+      - name: Recompute transaction hashes for a fixed 0.14.4 block
+        if: always() && (contains(github.event.head_commit.message, '[snos-mainnet]') || inputs.mainnet)
+        working-directory: snos
+        run: |
+          build/snos-fetch mainnet 20061000 "$RUNNER_TEMP/v3.json"
+          build/snos-decode 20061000 "$RUNNER_TEMP/v3.json"
   reconstruct:
     if: "!contains(github.event.head_commit.message, '[inputs-only]')"
     runs-on: ubuntu-24.04
@@ -67,6 +79,14 @@ jobs:
       - name: Reconstruct mainnet leaves and check independent member digests
         working-directory: snos
         run: |
+          python3 - <<'PY'
+          import os, json, zipfile
+          with zipfile.ZipFile(os.environ["STWO"]+"/vectors/starknet/mainnet/pies/leaves/15627905-15627907.zip") as z:
+              m = json.loads(z.read('metadata.json'))
+              print(m['extra_segments'][:3], m['builtin_segments'], m['program']['builtins'])
+              a = json.loads(z.read('additional_data.json'))
+              print({k:v if k != 'pedersen_builtin' else v[:2] for k,v in a.items()})
+          PY
           make -j2 check CASES="15627905-15627907 15627902-15627904 15627902-15627907 15630654-15630683"
           make -j2 check OUT=build/sanitize CFLAGS="-O1 -g -fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer"
       - name: Check reconstructed output against mainnet archive headers

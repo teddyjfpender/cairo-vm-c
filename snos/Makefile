@@ -47,7 +47,16 @@ check-input: $(OUT)/snos-fetch
 	python3 test_fresh.py "$(OUT)/snos-fetch" "$(OUT)/test_patricia"
 
 BF := ../blockifier
-check-host:
-	$(MAKE) -C $(BF) build/play.class build/account.class build/libblockifier.a CFLAGS="$(CFLAGS)"
-	$(CC) -std=c11 $(CFLAGS) -Wall -Wextra -Werror -I$(BF) -I$(BF)/build/cvm/include/cairo-vm-c host.c test_host.c $(BF)/read_class.c $(BF)/build/libblockifier.a $(BF)/build/cvm/lib/libcvm.a -pthread -lcrypto -o $(BF)/build/test-snos
+BF_LIBS = $(BF)/build/libblockifier.a $(BF)/build/cvm/lib/libcvm.a -pthread -lcrypto -ljson-c
+BF_FLAGS = -std=c11 $(CFLAGS) -Wall -Wextra -Werror -I$(BF) -I$(BF)/build/cvm/include/cairo-vm-c -I../include
+
+.PHONY: decoder
+decoder:
+	mkdir -p "$(OUT)"
+	$(MAKE) -C $(BF) build/libblockifier.a CFLAGS="$(CFLAGS)"
+	$(CC) $(BF_FLAGS) -DSNOS_HOST_MAIN host_json.c fresh.c $(BF_LIBS) -lcurl -o "$(OUT)/snos-decode"
+
+check-host: decoder
+	$(MAKE) -C $(BF) build/play.class build/account.class CFLAGS="$(CFLAGS)"
+	$(CC) $(BF_FLAGS) host.c host_json.c test_host.c $(BF)/read_class.c $(BF_LIBS) -o $(BF)/build/test-snos
 	cd $(BF) && ./build/test-snos

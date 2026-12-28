@@ -3,7 +3,8 @@
 #define main bf_fixture_main
 #include "../blockifier/test_parallel.c"
 #undef main
-#include "host.h"
+#include "host_json.h"
+#include <json-c/json.h>
 
 enum { N = 12, CAP = 1024 * 1024 };
 static SnosExpected expected[N];
@@ -54,6 +55,123 @@ static void check_empty(const SnosCapture *v)
     CHECK(!v->count && !v->nraw && !v->nos && !v->nwrites && !v->bytes);
 }
 
+/* Synthetic receipts here exercise the decoder and effect comparisons.
+ * The independent execution comparison below uses the actual CASM fixtures. */
+static void test_decode(void *arena)
+{
+    static const char block_json[] =
+        "{\"starknet_version\":\"0.14.4\",\"block_number\":100,\"timestamp\":123,"
+        "\"sequencer_address\":\"0x190\",\"l1_da_mode\":\"BLOB\","
+        "\"l1_gas_price\":{\"price_in_fri\":\"0xa\",\"price_in_wei\":\"0xb\"},"
+        "\"l2_gas_price\":{\"price_in_fri\":\"0xc\",\"price_in_wei\":\"0xd\"},"
+        "\"l1_data_gas_price\":{\"price_in_fri\":\"0xe\",\"price_in_wei\":\"0xf\"}}";
+    static const char pair_json[] =
+        "[{\"transaction\":{\"version\":\"0x3\",\"type\":\"INVOKE\","
+        "\"signature\":[\"0x4\"],\"calldata\":[\"0x5\"],\"sender_address\":\"0x10\","
+        "\"nonce\":\"0x1\",\"tip\":\"0x2\",\"nonce_data_availability_mode\":\"L1\","
+        "\"fee_data_availability_mode\":\"L1\",\"account_deployment_data\":[],"
+        "\"paymaster_data\":[],\"resource_bounds\":{"
+        "\"l1_gas\":{\"max_amount\":\"0x1\",\"max_price_per_unit\":\"0x4\"},"
+        "\"l2_gas\":{\"max_amount\":\"0x2\",\"max_price_per_unit\":\"0x5\"},"
+        "\"l1_data_gas\":{\"max_amount\":\"0x3\",\"max_price_per_unit\":\"0x6\"}}},"
+        "\"receipt\":{\"type\":\"INVOKE\",\"execution_status\":\"SUCCEEDED\","
+        "\"actual_fee\":{\"amount\":\"0x11\",\"unit\":\"FRI\"},"
+        "\"execution_resources\":{\"l1_gas\":1,\"l2_gas\":2,\"l1_data_gas\":3},"
+        "\"events\":[{\"from_address\":\"0x10\",\"keys\":[],\"data\":[\"0x5\"]}],"
+        "\"messages_sent\":[{\"from_address\":\"0x10\",\"to_address\":\"0x20\","
+        "\"payload\":[\"0x4\"]}]}}]";
+    SnosInput s = {.block = json_tokener_parse(block_json),
+                   .transactions = json_tokener_parse(pair_json), .count = 1,
+                   .height = 100, .historical_hash = number(90)};
+    CHECK(s.block && s.transactions);
+    json_object *pair = json_object_array_get_idx(s.transactions, 0);
+    json_object *receipt_json = json_object_object_get(pair, "receipt");
+    json_object *tx = json_object_object_get(pair, "transaction");
+    Felt id, hash, zero = number(0), sig = number(4), arg = number(5);
+    BfTx t = {
+        .version = 3, .sender = number(16), .nonce = number(1), .tip = 2,
+        .bounds = {1, 2, 3}, .max_prices = {number(4), number(5), number(6)},
+        .signature = &sig, .signature_len = 1, .calldata = &arg, .calldata_len = 1
+    };
+    CHECK(felt_parse(&id, "0x534e5f4d41494e"));
+    SnosDecoded d;
+    size_t index;
+    char hex[FELT_HEX_SIZE];
+    const char *names[] = {"INVOKE", "DECLARE", "DEPLOY_ACCOUNT"};
+    for (size_t n = 0; n < 3; ++n) {
+        t.kind = n == 0 ? BF_INVOKE : n == 1 ? BF_DECLARE : BF_DEPLOY_ACCOUNT;
+        json_object_object_add(tx, "type", json_object_new_string(names[n]));
+        json_object_object_add(receipt_json, "type", json_object_new_string(names[n]));
+        if (n == 1) {
+            t.class_hash = number(9);
+            t.compiled_class_hash = number(10);
+            t.calldata = NULL;
+            t.calldata_len = 0;
+            json_object_object_del(tx, "calldata");
+            json_object_object_add(tx, "class_hash", json_object_new_string("0x9"));
+            json_object_object_add(tx, "compiled_class_hash", json_object_new_string("0xa"));
+        }
+        if (n == 2) {
+            t.compiled_class_hash = zero;
+            t.salt = number(7);
+            t.calldata = &arg;
+            t.calldata_len = 1;
+            CHECK(bf_contract_address(&t.sender, &zero, &t.salt, &t.class_hash, &arg, 1));
+            felt_hex(hex, &t.sender);
+            json_object_object_del(tx, "sender_address");
+            json_object_object_del(tx, "account_deployment_data");
+            json_object_object_del(tx, "compiled_class_hash");
+            json_object_object_add(tx, "contract_address_salt", json_object_new_string("0x7"));
+            json_object_object_add(tx, "constructor_calldata", json_tokener_parse("[\"0x5\"]"));
+            json_object_object_add(receipt_json, "contract_address", json_object_new_string(hex));
+        }
+        CHECK(bf_tx_hash(&hash, &t, &id));
+        felt_hex(hex, &hash);
+        json_object_object_add(receipt_json, "transaction_hash", json_object_new_string(hex));
+        CHECK(!snos_host_decode(&s, arena, CAP, &d, &index));
+        CHECK(index == 1 && d.request.count == 1 && d.request.block->blob);
+        CHECK(d.request.block->strk_prices.data.limb[0] == 14);
+        CHECK(d.request.block->eth_prices.l2.limb[0] == 13);
+        CHECK(same(&d.request.inputs[0].tx.sender, &t.sender));
+        CHECK(same(&d.request.inputs[0].tx.signature[0], &sig));
+        CHECK(same(&d.request.expected[0].hash, &hash));
+        CHECK(snos_host_decode(&s, arena, d.bytes - 1, &d, &index));
+        CHECK(!d.bytes && !d.request.inputs);
+        json_object_object_add(receipt_json, "transaction_hash", json_object_new_string("0x0"));
+        CHECK(snos_host_decode(&s, arena, CAP, &d, &index) && !index);
+        json_object_object_add(receipt_json, "transaction_hash", json_object_new_string(hex));
+        if (n == 0) {
+            BfEvent event = {.contract = number(16), .data = &arg, .ndata = 1};
+            BfMessage msg = {.from = number(16), .to = number(32), .payload = &sig, .count = 1};
+            SnosExecution item = {.receipt = {.hash = hash, .status = BF_INCLUDED,
+                .bill = {.fee = number(17), .gas = {1, 2, 3}}, .events = &event, .nevents = 1,
+                .messages = &msg, .nmessages = 1}};
+            SnosCapture view = {.transactions = &item, .count = 1};
+            CHECK(!snos_host_check_receipts(&s, &view, NULL));
+            event.ndata = 0;
+            CHECK(snos_host_check_receipts(&s, &view, NULL));
+            event.ndata = 1;
+            msg.to = number(31);
+            CHECK(snos_host_check_receipts(&s, &view, NULL));
+            msg.to = number(32);
+            item.receipt.bill.gas.data++;
+            CHECK(snos_host_check_receipts(&s, &view, NULL));
+        }
+    }
+    json_object_object_add(tx, "proof_facts", json_tokener_parse("[\"0x1\"]"));
+    CHECK(snos_host_decode(&s, arena, CAP, &d, NULL));
+    json_object_object_del(tx, "proof_facts");
+    json_object_object_add(tx, "tip", json_object_new_string("0x10000000000000000"));
+    CHECK(snos_host_decode(&s, arena, CAP, &d, NULL));
+    json_object_object_add(tx, "tip", json_object_new_string("0x2"));
+    CHECK(!snos_host_decode(&s, arena, CAP, &d, NULL));
+    json_object_put(s.transactions);
+    json_object_put(s.block);
+    CHECK(same(&d.request.inputs[0].tx.calldata[0], &arg));
+    CHECK(same(d.request.old_hash, &s.historical_hash));
+    puts("Checked V3 decode, receipt effects, changed hashes, limits and detached lifetimes");
+}
+
 int main(void)
 {
     World w;
@@ -65,6 +183,8 @@ int main(void)
     SnosHostError err;
     void *arena = malloc(CAP);
 
+    CHECK(arena);
+    test_decode(arena);
     setup(&w);
     w.session = bf_session_create(w.engine);
     CHECK(arena && w.session);
