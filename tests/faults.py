@@ -244,6 +244,9 @@ FAULTS["src/specialize.h"] = {
         ("if (v->sign_at_write && t->builtin == CVM_ECDSA) return 0;", ""),
 }
 FAULTS["src/hints.c"] = {
+    "a periodic append bypasses an intervening hint":
+        ("h->compact[pc] == h->compact[pc+p->plan[pc].argument]",
+         "h->compact[pc] <= h->compact[pc+p->plan[pc].argument]"),
     "a pair that one hint writes is judged at the end":
         ("if (v->sign_at_write) for (i = 0; i < n; ++i) TRY(cvm_signed(v,at[i],out+i));", ""),
 }
@@ -346,7 +349,11 @@ FAULTS["src/class_loop.h"] = {
     "a successful arithmetic append forgets its input":
         ("marks[i] = 1;\n                        if (d->source != 1)", "if (d->source != 1)"),
     "a committed copy range is one slot short":
-        ("memset(marks+ap,1,i);", "memset(marks+ap,1,i-1);"),
+        ("                    memset(marks+ap,1,i);", "                    memset(marks+ap,1,i-1);"),
+    "a repeated period loses its committed tail":
+        ("memcpy(mem+ap+i,mem+ap,chunk*sizeof *mem);", "memset(mem+ap+i,0,chunk*sizeof *mem);"),
+    "a prepared append forgets its last destination mark":
+        ("memset(marks+v->r.ap,1,i);", "memset(marks+v->r.ap,1,i-1);"),
     "copies that run together leave no registers behind":
         ("                    rows[n+j].ap += j;", "                    ;"),
     "copies that run together count as one":

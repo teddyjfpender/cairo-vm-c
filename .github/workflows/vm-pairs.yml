@@ -6,7 +6,7 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: vm-compare-${{ github.ref }}
+  group: vm-pairs-${{ github.ref }}
   cancel-in-progress: true
 env:
   CFLAGS: -O3 -march=native -DCVM_USE_INT128 -DCVM_USE_SIMD
@@ -67,7 +67,17 @@ jobs:
         run: |
           make -s -j4 CFLAGS="-O3" check
           make -s clean
-          make -s -j4 CC=clang CFLAGS="$CFLAGS" check-c
+          target=-march=native
+          # Some Clang versions infer incompatible AVX10 feature widths
+          # on AVX-512 hosts. Select only advertised features in that case.
+          if ! clang -Werror "$target" -x c -c /dev/null -o /dev/null; then
+            target=-march=x86-64
+            for feature in bmi2 adx avx2 avx512f avx512dq avx512ifma; do
+              if grep -qw "$feature" /proc/cpuinfo; then target="$target -m$feature"; fi
+            done
+          fi
+          echo "Clang target $target"
+          make -s -j4 CC=clang CFLAGS="-O3 -DCVM_USE_INT128 -DCVM_USE_SIMD $target" check-c
           make -s clean
           # All x86 runners compile the IFMA paths, even without execution support.
           make -s -j4 CC=gcc CFLAGS="$CFLAGS -mavx512f -mavx512ifma -mavx512dq" all
@@ -84,7 +94,17 @@ jobs:
           lscpu
           make -s -j4 sanitize SANBUILD="-DCVM_USE_INT128 -DCVM_USE_SIMD -march=native"
           make clean
-          make -s -j4 CC=clang sanitize SANBUILD="-DCVM_USE_INT128 -DCVM_USE_SIMD -march=native"
+          target=-march=native
+          # Some Clang versions infer incompatible AVX10 feature widths
+          # on AVX-512 hosts. Select only advertised features in that case.
+          if ! clang -Werror "$target" -x c -c /dev/null -o /dev/null; then
+            target=-march=x86-64
+            for feature in bmi2 adx avx2 avx512f avx512dq avx512ifma; do
+              if grep -qw "$feature" /proc/cpuinfo; then target="$target -m$feature"; fi
+            done
+          fi
+          echo "Clang target $target"
+          make -s -j4 CC=clang sanitize SANBUILD="-DCVM_USE_INT128 -DCVM_USE_SIMD $target"
           make clean
       - name: Compare with the executable Lean specification
         if: always()
@@ -92,6 +112,16 @@ jobs:
           make clean
           make proof-tools TOOLS=lean
           make -j4 check-spec
+  faults:
+    if: contains(github.event.head_commit.message, '[faults]')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Require independent rejection of planted mistakes
+        run: make -s -j4 check-faults
   experiment:
     if: contains(github.event.head_commit.message, '[experiment]')
     runs-on: ubuntu-24.04
