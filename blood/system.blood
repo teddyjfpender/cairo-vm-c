@@ -57,7 +57,7 @@ priv fn emit_event(vm: Machine, f: Frame, mut h: Host) fails { Fault } {
                      keys: [felt(0); 8], data: [felt(0); 16] }
     for i in 0..keys.len() { ev.keys[i] = keys[i] }
     for i in 0..data.len() { ev.data[i] = data[i] }
-    if h.events.len() >= 3000 { fail .Limit }
+    if h.events.len() >= 50000 { fail .Limit }
     h.events.push(ev)
 }
 
@@ -82,12 +82,12 @@ priv fn syscall(mut classes: Vec<Contract>, index: u64, mut f: Frame, mut h: Hos
         let key = scalar(classes[index].vm, f, 3)?
         if key.d >= 0x800000000000000 { fail .Operand }
         if eqf(op, short_string("StorageRead")) {
-            let v = lookup(h.writes, f.call.contract, key)
+            let v = lookup(h.storage, f.call.contract, key)
             respond(mut classes[index].vm, mut f, 4, debit(gas, 14070)?, false, [v])?
         } else {
-            if h.writes.len() >= 8192 { fail .Limit }
+            if h.writes.len() >= 200000 { fail .Limit }
             let value = scalar(classes[index].vm, f, 4)?
-            h.writes.push(Slot { contract: f.call.contract, key, value })
+            set_slot(mut h, f.call.contract, key, value)?
             respond(mut classes[index].vm, mut f, 5, debit(gas, 49970)?, false, [])?
         }
     } else if eqf(op, short_string("EmitEvent")) {
@@ -125,7 +125,7 @@ priv fn invoke(mut classes: Vec<Contract>, index: u64, call: Call, data: [Felt],
     let f = begin_call(mut classes[index], call, data)?
     while classes[index].vm.regs.pc.seg == 0 {
         let pc = classes[index].vm.regs.pc.off
-        if pc >= classes[index].first.len() || h.steps >= 1000000 { fail .Limit }
+        if pc >= classes[index].first.len() || h.steps >= 20000000 { fail .Limit }
         let i = classes[index].first[pc]
         while i < classes[index].hints.len() && classes[index].hints[i].pc == pc {
             let hint = classes[index].hints[i]

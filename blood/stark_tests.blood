@@ -80,6 +80,14 @@ test "fixed-base Pedersen matches the complete group law across byte boundaries"
         let other = Felt { a: 0, d: (8 - i) << 56 }
         assert table.hash(hi, other) == pedersen(hi, other)
     }
+    // Visit every nonzero byte in every low row of both tables.
+    for i in 1u64..256 {
+        let a = i * 0x0101010101010101
+        let b = (256 - i) * 0x0101010101010101
+        let x = Felt { a, b: a, c: a, d: a >> 8 }
+        let y = Felt { a: b, b, c: b, d: (b >> 8) | 0x0700000000000000 }
+        assert table.hash(x, y) == pedersen(x, y)
+    }
     let x = PEDERSEN_SHIFT.x
     for _ in 0u64..16 {
         let y = mulf(x, x)
@@ -93,7 +101,7 @@ test "Pedersen table declines an equal x before changing the accumulator" {
     let x = poseidon_in(PEDERSEN_SHIFT.x)
     let y = poseidon_in(PEDERSEN_SHIFT.y)
     let one = poseidon_in(felt(1))
-    let p = PedersenAcc { x, y, z: one, zz: one }
+    let p = StarkJacobian { x, y, z: one, zz: one }
     assert !pedersen_join(mut p, StarkAffine { x, y })
     assert p.x == x && p.y == y && p.z == one && p.zz == one
 }

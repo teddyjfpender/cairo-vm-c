@@ -37,6 +37,7 @@ pub struct Machine {
     priv extra: Vec<Segment>
     priv active: u64 = 0
     priv table: PedersenTable
+    priv cache: BuiltinCache
 }
 
 pub fn Machine.new(move code: Vec<Felt>, capacity: u64, regs: Regs) -> Machine fails { Fault } {
@@ -47,7 +48,7 @@ pub fn Machine.new(move code: Vec<Felt>, capacity: u64, regs: Regs) -> Machine f
     }
     let plans = prepare(code)
     let cells = Vec.with_capacity<Felt>(capacity)
-    Machine { code, cells, capacity, regs, plans, rows: [], row_limit: 0, extra: [], table: PedersenTable { points: [] } }
+    Machine { code, cells, capacity, regs, plans, rows: [], row_limit: 0, extra: [], table: PedersenTable { points: [] }, cache: block_cache(false) }
 }
 
 // Keep the immutable image, decode plans and stack allocation. Shortening
@@ -221,7 +222,7 @@ priv fn execute(mut vm: Machine, d: Insn) fails { Fault } {
     let b = Addr { seg: base.seg, off: offset(base.off, d.op1.to_u64())? }
     let y = read(vm, b)
     if empty(y) && b.seg >= 2 && b.seg - 2 < vm.active {
-        deduce(mut vm.extra[b.seg - 2], b.off, vm.table)?
+        deduce(mut vm.extra[b.seg - 2], b.off, vm.table, mut vm.cache)?
         y = read(vm, b)
     }
     let dst = read(vm, dest)

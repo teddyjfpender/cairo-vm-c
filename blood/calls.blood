@@ -1,11 +1,11 @@
 namespace cairo
 
 // Limited offline Starknet 0.14.4 profile. Only the pinned two contracts
-// are installed. All storage reads see the latest unrolled journal entry.
-@derive(Copy)
+// are installed. Reads search live keys only, independent of block length.
 priv struct Slot { contract: Felt, key: Felt, value: Felt }
 
-@derive(Copy)
+priv struct Change { index: u64, old: Felt }
+
 priv struct Event {
     contract: Felt
     nk: u64, nd: u64
@@ -17,35 +17,61 @@ priv struct Event {
 priv struct Signature { r: Felt, s: Felt }
 
 @derive(Copy)
-priv struct Mark { writes: u64, events: u64, nonce: u64, class_hash: Felt, fees: u64 }
+priv struct Mark { writes: u64, slots: u64, events: u64, nonce: u64, class_hash: Felt, fees: u64 }
 
 priv struct Host {
-    writes: Vec<Slot>
+    storage: Vec<Slot>
+    writes: Vec<Change>
     events: Vec<Event>
     sender: Felt, chain: Felt, signature: Signature, hash: Felt, class_hash: Felt
     nonce: u64 = 0, fees: u64 = 0
     steps: u64 = 0, calls: u64 = 0, syscalls: u64 = 0, draws: u64 = 0
     ec: u64 = 0, hashes: u64 = 0, permutations: u64 = 0
+    roots: Vec<Root>
+    root_hits: u64 = 0
+    seed: [u64; 4] = [0; 4]
     fast: bool = true
 }
 
 priv fn mark(h: Host) -> Mark {
-    Mark { writes: h.writes.len(), events: h.events.len(), nonce: h.nonce, class_hash: h.class_hash, fees: h.fees }
+    Mark { writes: h.writes.len(), slots: h.storage.len(), events: h.events.len(), nonce: h.nonce, class_hash: h.class_hash, fees: h.fees }
 }
 
 priv fn restore(mut h: Host, m: Mark) {
+    let i = h.writes.len()
+    while i > m.writes {
+        i -= 1
+        let j = h.writes[i].index
+        h.storage[j].value = h.writes[i].old
+    }
     h.writes.truncate(m.writes)
+    h.storage.truncate(m.slots)
     h.events.truncate(m.events)
     h.nonce = m.nonce
     h.class_hash = m.class_hash
     h.fees = m.fees
 }
 
-priv fn lookup(writes: [Slot], contract: Felt, key: Felt) -> Felt {
-    let i = writes.len()
-    while i > 0 {
-        i -= 1
-        if eqf(writes[i].contract, contract) && eqf(writes[i].key, key) { return writes[i].value }
+priv fn set_slot(mut h: Host, contract: Felt, key: Felt, value: Felt) fails { Fault } {
+    for i in 0..h.storage.len() {
+        if eqf(h.storage[i].contract, contract) && eqf(h.storage[i].key, key) {
+            let old = h.storage[i].value
+            if !eqf(old, value) {
+                h.writes.push(Change { index: i, old })
+                h.storage[i].value = value
+            }
+            return
+        }
+    }
+    if iszero(value) { return }
+    if h.storage.len() >= 1024 { fail .Limit }
+    h.writes.push(Change { index: h.storage.len(), old: felt(0) })
+    h.storage.push(Slot { contract, key, value })
+}
+
+priv fn lookup(slots: [Slot], contract: Felt, key: Felt) -> Felt {
+    for s in slots {
+        if eqf(s.contract, contract) && eqf(s.key, key) { return s.value }
     }
     felt(0)
 }
@@ -163,14 +189,14 @@ priv fn hint_op(mut vm: Machine, mut f: Frame, mut h: Host, kind: u64, a: [Expr]
             assign(mut vm, a[out + 1], r)?
         },
         6 => {
-            // Reproducible offline blinding stream, never for live sequencing.
-            let (x, y) = random_ec_point([1, 0, 0, 0], h.draws)?
+            // Per-block OS seed, unique draw index across calls and rollbacks.
+            let (x, y) = random_ec_point(h.seed, h.draws)?
             h.draws += 1
             assign(mut vm, a[0], x)?
             assign(mut vm, a[1], y)?
         },
         7 => {
-            let x = field_sqrt(number(vm, a[0])?)
+            let x = hint_root(mut h, number(vm, a[0])?)
             assign(mut vm, a[1], x)?
         },
         8 => {

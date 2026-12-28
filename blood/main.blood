@@ -169,7 +169,7 @@ priv fn digest(cells: [Felt]) -> u64 fails { Fault } {
     h
 }
 
-priv fn cli(args: [str]) needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { Fault, std.sys.IoError } {
+priv fn cli(args: [str]) needs { std.sys.Random, std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { Fault, std.sys.IoError } {
     if args.len() < 2 { fail .Operand }
     if args[0] == "run" || args[0] == "trace" { return run_file(args)? }
     if args[0] == "witness" { return witness(args)? }
@@ -190,13 +190,13 @@ priv fn cli(args: [str]) needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } fails 
     if std.sys.Env.var("CVM_BENCH_DUMP").is_some() { dump(vm, true)? }
 }
 
-pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
+pub fn main() -> u8 needs { std.sys.Random, std.sys.Env, std.sys.Fs, std.sys.Stdio } {
     let ok: Option<()> = try { cli(std.os.args())? }
     if ok.is_some() { return 0 }
     std.sys.Stdio.eprintln("Could not run program. Check the input file, arguments and capacity.")
     std.sys.Stdio.eprintln("blood-vm run|trace FILE STEPS CAP AP FP fast|ref [0xHEX|SEG:OFF|_ ...]")
     std.sys.Stdio.eprintln("blood-vm witness FILE LIMIT CAP proof|padded fast|ref")
-    std.sys.Stdio.eprintln("blood-vm signed IMAGE ROUNDS [fast|ref]")
+    std.sys.Stdio.eprintln("blood-vm signed IMAGE ROUNDS [fast|ref [CORPUS]]")
     std.sys.Stdio.eprintln("blood-vm peer FILE CALLS STEPS plain|trace|proof|padded warm|cold [0xHEX|SEG:OFF ...]")
     std.sys.Stdio.eprintln("blood-vm sum|fib|mul|recur STEPS [fast|ref]")
     2

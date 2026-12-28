@@ -50,14 +50,14 @@ priv fn read_inputs(mut r: Reader, table: PedersenTable) -> Inputs fails { Fault
 priv fn funded(t: Inputs, fast: bool) -> Host {
     let writes: Vec<Slot> = []
     writes.push(Slot { contract: felt(0x400), key: t.payer, value: felt(1000000000000000) })
-    Host { writes, events: [], sender: t.sender, chain: t.chain, signature: t.signatures[0],
+    Host { roots: [], storage: writes, writes: [], events: [], sender: t.sender, chain: t.chain, signature: t.signatures[0],
            hash: felt(0), class_hash: felt(0), fast }
 }
 
 priv fn balance(h: Host, key: Felt) -> u64 fails { Fault } {
     let asset = felt(0x400)
-    if !iszero(lookup(h.writes, asset, addf(key, felt(1)))) { fail .Unsupported }
-    narrow(lookup(h.writes, asset, key))?
+    if !iszero(lookup(h.storage, asset, addf(key, felt(1)))) { fail .Unsupported }
+    narrow(lookup(h.storage, asset, key))?
 }
 
 // Count net changes exactly once, even when the token overwrites a
@@ -69,14 +69,15 @@ priv fn measure_usage(h: Host, start: Mark, t: Inputs, calldata: u64, sierra: u6
         u.event_data += h.events[i].nd
     }
     for i in start.writes..h.writes.len() {
-        let w = h.writes[i]
+        let index = h.writes[i].index
+        let w = h.storage[index]
         if eqf(w.contract, felt(0x400)) && eqf(w.key, t.payer) { continue }
-        let latest = true
-        for j in i + 1..h.writes.len() {
-            if eqf(w.contract, h.writes[j].contract) && eqf(w.key, h.writes[j].key) { latest = false }
+        let first = true
+        for j in start.writes..i {
+            if h.writes[j].index == index { first = false }
         }
-        if !latest { continue }
-        let old = lookup(h.writes[..start.writes], w.contract, w.key)
+        if !first { continue }
+        let old = h.writes[i].old
         if !eqf(old, w.value) {
             u.storage_updates += 1
             if iszero(old) { u.allocated += 1 }
@@ -157,10 +158,68 @@ priv fn transact(mut classes: Vec<Contract>, mut h: Host, t: Inputs, prefix: Inv
     }
 }
 
-priv fn signed_batch(mut classes: Vec<Contract>, mut h: Host, t: Inputs) -> [Receipt; 3] fails { Fault } {
+priv struct Envelope { nonce: u64, signature: Signature, data: Vec<Felt> }
+
+priv fn envelope(nonce: u64, signature: Signature, calldata: [Felt]) -> Envelope {
+    let data = Vec.with_capacity<Felt>(calldata.len())
+    for w in calldata { data.push(w) }
+    Envelope { nonce, signature, data }
+}
+
+priv fn original_block(t: Inputs) -> Vec<Envelope> {
+    let txs: Vec<Envelope> = []
+    txs.push(envelope(0, t.signatures[0], [t.owner]))
+    txs.push(envelope(1, t.signatures[1], t.pay))
+    txs.push(envelope(2, t.signatures[2], t.multi))
+    txs
+}
+
+// Accept only the V3 resource and call shapes covered by the fee profile.
+// The file supplies signed inputs, never a transaction hash or receipt.
+priv fn load_block(mut r: Reader, t: Inputs) -> Vec<Envelope> fails { Fault } {
+    let count = narrow(take_word(mut r)?)?
+    if count < 3 || count > 10000 { fail .Limit }
+    let txs = Vec.with_capacity<Envelope>(count)
+    for i in 0..count {
+        let nonce = narrow(take_word(mut r)?)?
+        let signature = read_sig(mut r)?
+        let n = narrow(take_word(mut r)?)?
+        if n == 0 || n > 25 { fail .Limit }
+        let data = Vec.with_capacity<Felt>(n)
+        for _ in 0..n { data.push(take_word(mut r)?) }
+        if i == 0 {
+            if n != 1 || !eqf(data[0], t.owner) { fail .Unsupported }
+        } else {
+            let calls = narrow(data[0])?
+            if calls == 0 || calls > 4 || n != 1 + 6 * calls { fail .Unsupported }
+            for j in 0..calls {
+                let k = 1 + 6 * j
+                if !eqf(data[k], felt(0x400)) || !eqf(data[k + 1], t.transfer) ||
+                    !eqf(data[k + 2], felt(3)) || !eqf(data[k + 3], felt(0x200)) ||
+                    !iszero(data[k + 5]) { fail .Unsupported }
+            }
+        }
+        txs.push(Envelope { nonce, signature, data })
+    }
+    if r.pos != r.data.len() { fail .Operand }
+    txs
+}
+
+priv fn signed_batch(mut classes: Vec<Contract>, mut h: Host, t: Inputs,
+                     txs: [Envelope]) -> Vec<Receipt> fails { Fault } {
     let prefix = invoke_prefix(h.chain, h.sender)
-    let a = transact(mut classes, mut h, t, prefix, true, 0, t.signatures[0], [t.owner])?
-    let b = transact(mut classes, mut h, t, prefix, false, 1, t.signatures[1], t.pay)?
-    let c = transact(mut classes, mut h, t, prefix, false, 2, t.signatures[2], t.multi)?
-    [a, b, c]
+    for i in 0..classes.len() { classes[i].vm.cache = block_cache(h.fast) }
+    let receipts = Vec.with_capacity<Receipt>(txs.len())
+    let base = mark(h)
+    for i in 0..txs.len() {
+        let tx = txs[i]
+        match try transact(mut classes, mut h, t, prefix, i == 0, tx.nonce, tx.signature, tx.data) {
+            .Ok(r) => receipts.push(r),
+            .Err(e) => {
+                restore(mut h, base)
+                fail e
+            },
+        }
+    }
+    receipts
 }

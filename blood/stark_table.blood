@@ -64,33 +64,19 @@ pub fn PedersenTable.new() -> PedersenTable {
     table
 }
 
-// Mixed addition from src/jacobian.h. Coordinates are scaled by R = 2^256.
-// The invariants are x,z < 2p, y < 4p, zz = z^2 < 1.2p. A Montgomery
-// product of values below ap and bp is below (1 + ab/31.9)p.
-priv struct PedersenAcc { x: Felt, y: Felt, z: Felt, zz: Felt }
-
-priv fn pedersen_join(mut p: PedersenAcc, q: StarkAffine) -> bool {
+priv fn pedersen_join(mut p: StarkJacobian, q: StarkAffine) -> bool {
     let h = lane_sub(mont_product(q.x, p.zz), p.x, 2)
     // h < 3.2p. For equal x, retry the complete group law from the start.
-    if (h.b | h.c) == 0 && h.a <= 3 && h.d == h.a * PRIME_HI { return false }
+    if stark_gap_zero(h) { return false }
     let r = lane_sub(mont_product(mont_product(q.y, p.z), p.zz), p.y, 4)
-    let hh = mont_product(h, h)
-    let hhh = mont_product(h, hh)
-    let v = mont_product(p.x, hh)
-    p.z = mont_product(p.z, h)
-    p.zz = mont_product(p.z, p.z)
-    let t = lane_add(lane_add(v, v), hhh)
-    p.x = lane_tidy(lane_sub(mont_product(r, r), t, 5))
-    let y = mont_product(lane_sub(v, p.x, 2), r)
-    p.y = lane_sub(y, mont_product(p.y, hhh), 2)
+    p = stark_join(p.x, p.y, h, r, p.z)
     true
 }
 
 pub fn PedersenTable.hash(table: PedersenTable, x: Felt, y: Felt) -> Felt requires canonical(x) && canonical(y) {
     let xl: [u64; 4] = [x.a, x.b, x.c, x.d]
     let yl: [u64; 4] = [y.a, y.b, y.c, y.d]
-    let one = poseidon_in(felt(1))
-    let p = PedersenAcc { x: poseidon_in(PEDERSEN_SHIFT.x), y: poseidon_in(PEDERSEN_SHIFT.y), z: one, zz: one }
+    let p = stark_jacobian(PEDERSEN_SHIFT.x, PEDERSEN_SHIFT.y)
     for i in 0u64..32 {
         let shift = (i & 7) * 8
         let a = (xl[i >> 3] >> shift) & 255

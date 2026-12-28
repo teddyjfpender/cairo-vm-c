@@ -1,0 +1,52 @@
+namespace cairo
+
+// Scratch belongs to one block and one class. Never memoize signatures,
+// transaction results, random draws, or any state-dependent decisions.
+priv struct HashEntry { x: Felt, y: Felt, value: Felt }
+
+priv struct BuiltinCache {
+    fast: bool
+    bases: EcCache
+    pairs: Vec<HashEntry>
+    next: u64 = 0
+    hits: u64 = 0
+}
+
+priv fn block_cache(fast: bool) -> BuiltinCache {
+    BuiltinCache { fast, bases: ec_cache(), pairs: [] }
+}
+
+priv fn hash_pair(mut cache: BuiltinCache, table: PedersenTable, x: Felt, y: Felt) -> Felt {
+    if !cache.fast || table.points.is_empty() { return pedersen(x, y) }
+    for entry in cache.pairs {
+        if eqf(x, entry.x) && eqf(y, entry.y) {
+            cache.hits += 1
+            return entry.value
+        }
+    }
+    let value = table.hash(x, y)
+    let entry = HashEntry { x, y, value }
+    if cache.pairs.len() < 16 { cache.pairs.push(entry) }
+    else {
+        cache.pairs[cache.next] = entry
+        cache.next = (cache.next + 1) % 16
+    }
+    value
+}
+
+// Repeated public keys often use the same deterministic field root.
+priv struct Root { x: Felt, y: Felt }
+
+priv fn hint_root(mut h: Host, x: Felt) -> Felt {
+    if !h.fast { return field_sqrt(x) }
+    for root in h.roots {
+        if eqf(root.x, x) {
+            h.root_hits += 1
+            return root.y
+        }
+    }
+    let y = field_sqrt(x)
+    if h.roots.len() == 16 { h.roots.clear() }
+    h.roots.push(Root { x, y })
+    y
+}

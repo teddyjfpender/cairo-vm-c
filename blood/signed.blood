@@ -54,8 +54,8 @@ priv fn json_receipts(h: Host, receipts: [Receipt], t: Inputs) needs { std.sys.S
     std.sys.Stdio.write_out(buf.view_of())?
 }
 
-priv fn signed_cli(args: [str]) needs { std.sys.Fs, std.sys.Stdio } fails { Fault, std.sys.IoError } {
-    if args.len() < 3 || args.len() > 4 { fail .Operand }
+priv fn signed_cli(args: [str]) needs { std.sys.Random, std.sys.Fs, std.sys.Stdio } fails { Fault, std.sys.IoError } {
+    if args.len() < 3 || args.len() > 5 { fail .Operand }
     let rounds = decimal(args[2])?
     if rounds > 10000 { fail .Limit }
     let fast = args.len() == 3 || mode(args[3])?
@@ -65,10 +65,16 @@ priv fn signed_cli(args: [str]) needs { std.sys.Fs, std.sys.Stdio } fails { Faul
     classes.push(load_contract(mut reader)?)
     classes[1].vm.table = PedersenTable.new()
     let t = read_inputs(mut reader, classes[1].vm.table)?
+    let txs = if args.len() == 5 {
+        let corpus = Reader { data: load_words(args[4])? }
+        load_block(mut corpus, t)?
+    } else { original_block(t) }
     for i in 0..(rounds + 1) {
         let h = funded(t, fast)
         let begin = std.perf.now_ns()
-        let result = try signed_batch(mut classes, mut h, t)
+        let .Ok(bytes) = try std.sys.Random.bytes(32) else { fail .Hint }
+        for j in 0u64..4 { h.seed[j] = std.bytes.load_u64_le(bytes, 8 * j) }
+        let result = try signed_batch(mut classes, mut h, t, txs)
         let ns = std.perf.now_ns() - begin
         match result {
             .Err(e) => {
@@ -80,7 +86,7 @@ priv fn signed_cli(args: [str]) needs { std.sys.Fs, std.sys.Stdio } fails { Faul
             .Ok(rs) => {
                 if i == 0 { json_receipts(h, rs, t)? }
                 else {
-                    std.sys.Stdio.write_out("{\"round\":$i,\"ns\":$ns,\"steps\":${h.steps},\"calls\":${h.calls},\"syscalls\":${h.syscalls},\"ec_op\":${h.ec},\"pedersen\":${h.hashes},\"poseidon\":${h.permutations}}\n")?
+                    std.sys.Stdio.write_out("{\"round\":$i,\"ns\":$ns,\"steps\":${h.steps},\"calls\":${h.calls},\"syscalls\":${h.syscalls},\"ec_op\":${h.ec},\"pedersen\":${h.hashes},\"poseidon\":${h.permutations},\"pedersen_hits\":${classes[1].vm.cache.hits},\"root_hits\":${h.root_hits}}\n")?
                 }
             },
         }
