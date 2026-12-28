@@ -72,6 +72,75 @@ def combine(p, q, m):
     return p
 
 
+def check_pedersen_many(lib, points, table, prefix=None):
+    """Compare each lane with independent affine addition, including tails."""
+    many = lib.cvm_pedersen_many
+    many.argtypes = [c.POINTER(Felt), c.POINTER(Felt), c.c_size_t, c.c_void_p]
+    many.restype = c.c_int
+    split = 1 << 248
+    rng = Random(0x216)
+
+    @lru_cache(None)
+    def oracle(x, y):
+        p = points[0]
+        for q, m in zip(points[1:], (x % split, x // split, y % split, y // split)):
+            p = combine(p, q, m)
+        return p[0] if p else 0
+
+    def start(words):
+        return c.cast(c.byref(words, c.sizeof(Felt)), c.POINTER(Felt))
+
+    def verify(rows, selected):
+        n = len(rows)
+        flat = [word for pair in rows for word in pair]
+        expected = [oracle(*pair) for pair in rows]
+        inputs = (Felt * (2*n+2))(*map(Felt, [42] + flat + [43]))
+        output = (Felt * (n+2))(*map(Felt, [44] + [P-1]*n + [45]))
+        before = bytes(inputs)
+        assert many(start(output), start(inputs), n, selected) == 1
+        assert bytes(inputs) == before
+        assert list(map(int, output)) == [44] + expected + [45]
+        # Compaction writes exactly n words, even when a later chunk reads
+        # pairs from within this same allocation.
+        assert many(start(inputs), start(inputs), n, selected) == 1
+        assert list(map(int, inputs)) == [42] + expected + flat[n:] + [43]
+
+    if prefix is None:
+        rows = [(0, 0), (P-1, P-1), (split-1, split), (split, split-1),
+                (P-1, 0), (0, P-1), (1, 1), (0, 0)]
+        rows += [(rng.randrange(P), rng.randrange(P)) for _ in range(33-len(rows))]
+        high = [(x*split, y*split) for x in range(9) for y in range(9)]
+        verify(high, table)
+    else:
+        # Interleave prepared hits with misses that differ in only a low
+        # or high limb. Every right-side high digit occurs on a hit.
+        rows = [(prefix, i*split) for i in range(9)]
+        rows += [((prefix, prefix ^ 1, prefix ^ (1 << 249))[i%3],
+                  rng.randrange(P)) for i in range(24)]
+    for selected in ((table, None) if prefix is None else (table,)):
+        for width in (*range(1, 18), 31, 32, 33):
+            verify(rows[:width], selected)
+        flat = [word for pair in rows for word in pair]
+        src = (Felt * 66)(*map(Felt, flat))
+        dst = (Felt * 33)(*map(Felt, range(33)))
+        initial = bytes(dst)
+        assert many(None, None, 0, selected) == 1
+        assert not many(None, src, 1, selected)
+        assert not many(dst, None, 1, selected)
+        overflow = c.c_size_t(-1).value // (2*c.sizeof(Felt)) + 1
+        assert not many(dst, src, overflow, selected)
+        assert bytes(dst) == initial
+        # A bad last word must leave even the first two complete chunks
+        # untouched. Exercise each left and right slot, disjoint and aliased.
+        for i, word in enumerate(flat):
+            src[i] = Felt(P if i % 2 else 2**256-1)
+            before = bytes(src)
+            assert not many(dst, src, 33, selected)
+            assert bytes(dst) == initial and bytes(src) == before
+            assert not many(src, src, 33, selected) and bytes(src) == before
+            src[i] = Felt(word)
+
+
 def check(lib, points, cases, ec):
     rng = Random(0x218)
     pedersen, ec_op = lib.cvm_pedersen, lib.cvm_ec_op
@@ -127,6 +196,7 @@ def check(lib, points, cases, ec):
     table = lib.cvm_pedersen_table_new()
     assert table
     try:
+        check_pedersen_many(lib, points, table)
         for x, y, expected in cases:
             pair = (Felt*2)(Felt(x), Felt(y))
             dest = Felt()
@@ -188,6 +258,7 @@ def check(lib, points, cases, ec):
     assert table
     original.limb[0] ^= 1  # the table must own a copy of the key
     try:
+        check_pedersen_many(lib, points, table, first)
         for left in [first, first ^ 1, first ^ (1 << 249)]:
             for high in range(9):
                 right = (high << 248) | rng.randrange(1 << (64 if high == 8 else 248))
@@ -232,6 +303,7 @@ def check(lib, points, cases, ec):
     for _ in range(24):
         m = rng.randrange(P)
         check_ec(preset, g, m, combine(preset, g, m))
+    print("curve: Pedersen batches, 20 widths, 3 table modes, high pairs and atomic refusals passed")
     print(f"curve: {len(cases)} Pedersen, 81 high pairs, 112 carry cases, 256 window sweeps, 248 sparse components and 44 EC_OP cases passed")
 
 
