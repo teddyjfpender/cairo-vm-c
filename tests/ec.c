@@ -210,6 +210,14 @@ static void scalar_products(void)
         scalar_mul(&got, &a, &got);
         CHECK(equal(&want, &got, 1));
         CHECK(cmp(&got, &order) < 0);
+#ifdef CVM_USE_INT128
+        if (!equal(&b, &zero, 1)) {
+            scalar_inverse(&got, &b);
+            CHECK(cmp(&got, &order) < 0);
+            scalar_reference(&want, &got, &b);
+            CHECK(equal(&want, &one, 1));
+        }
+#endif
     }
     seed = saved;
 }

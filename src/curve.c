@@ -753,6 +753,7 @@ static const Felt generator[2] = {
       0xb7be4801df46ec62UL, 0x005668060aa49730UL}}
 };
 
+#ifndef CVM_USE_INT128
 static void halve(Felt *x)
 {
     int i;
@@ -785,10 +786,16 @@ static void scalar_sub(Felt *a, const Felt *b)
         felt_sub(a, &order, a);
     }
 }
+#endif
 
 static int inverse(Felt *w, const Felt *s)
 {
-    Felt u, v, x, y, half_order, check;
+    Felt check;
+#ifdef CVM_USE_INT128
+    if (is_one(s)) *w = one;
+    else scalar_inverse(w, s);
+#else
+    Felt u, v, x, y, half_order;
     int d;
 
     u = *s;
@@ -813,6 +820,7 @@ static int inverse(Felt *w, const Felt *s)
         }
     }
     *w = is_one(&u) ? x : y;
+#endif
     scalar_mul(&check, w, s);
     return is_one(&check);
 }

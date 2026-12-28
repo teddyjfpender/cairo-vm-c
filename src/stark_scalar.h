@@ -3,6 +3,7 @@
 
 /* Group-order arithmetic only for public Stark signature verification.
  * The scalar modulus differs from the Cairo coordinate field. */
+#include <stddef.h>
 #include "felt.h"
 #include "borrow.h"
 
@@ -30,6 +31,7 @@ typedef unsigned long ScalarWide;
 #define SCALAR_BITS 32
 #define SCALAR_MASK 0xffffffffUL
 #endif
+#define SCALAR_CANCEL 0xbb6b3c4ce8bde631UL
 #define SCALAR_DIGITS (256 / SCALAR_BITS)
 
 static unsigned long scalar_digit(const Felt *x, int i)
@@ -69,7 +71,7 @@ static void scalar_mont(Felt *out, const Felt *a, const Felt *b)
             c = (unsigned long)(w >> SCALAR_BITS);
         }
         high = c;
-        m = (t[0]*0xbb6b3c4ce8bde631UL) & SCALAR_MASK;
+        m = (t[0]*SCALAR_CANCEL) & SCALAR_MASK;
         w = (ScalarWide)m*n[0] + t[0];
         c = (unsigned long)(w >> SCALAR_BITS);
         for (j = 1; j < SCALAR_DIGITS; ++j) {
@@ -106,6 +108,77 @@ static void scalar_mul(Felt *out, const Felt *a, const Felt *b)
     scalar_mont(out, &t, &rr);
 }
 
+#ifdef CVM_USE_INT128
+#include "divsteps.h"
+
+/* Compute (a*x + b*y + k*n)/B, B=2^62, n=order. For the GCD
+ * rows (mod=NULL), k=0 and division is exact. For coefficient
+ * rows, SCALAR_CANCEL = -1/n mod B determines 0 <= k < B.
+ * Since |a|+|b| <= B, x,y in (-n,n) give a result in (-n,2n).
+ * Subtract n once if the top digit reaches n's top digit. Even
+ * if the value was slightly below n it remains in (-n,n).
+ * Deferred borrows leave each digit in (-B,B), so accumulators
+ * stay below 2 B^2 + 2 B in magnitude, fitting signed 128 bits.
+ * Stores trail reads by one digit to allow z == y. */
+static void scalar_row(DivDigits *z, const DivDigits *x, const DivDigits *y,
+                       long a, long b, const DivDigits *mod)
+{
+    DivAcc t;
+    long k;
+    int i;
+
+    t = (DivAcc)x->v[0]*a + (DivAcc)y->v[0]*b;
+    k = 0;
+    if (mod) {
+        k = (long)((unsigned long)t*SCALAR_CANCEL & DIV_MASK);
+        t += (DivAcc)k*mod->v[0];
+    }
+    for (i = 1; i <= DIV_TOP; ++i) {
+        t = DIV_CARRY(t) + (DivAcc)x->v[i]*a + (DivAcc)y->v[i]*b;
+        if (mod) t += (DivAcc)k*mod->v[i];
+        z->v[i-1] = (long)((unsigned long)t & DIV_MASK);
+    }
+    z->v[DIV_TOP] = (long)DIV_CARRY(t);
+    if (mod && z->v[DIV_TOP] >= mod->v[DIV_TOP])
+        for (i = 0; i <= DIV_TOP; ++i)
+            z->v[i] -= mod->v[i];
+}
+
+/* Nonzero public s < order. Each batch maintains s*x = u and
+ * s*y = v (mod order). For v = 0, u = +/-1. */
+static void scalar_inverse(Felt *w, const Felt *s)
+{
+    DivDigits mod, u, v, x, y, out;
+    DivMatrix m;
+    unsigned long nonzero;
+    int i, delta;
+
+    div_expand(&mod, &order);
+    u = mod;
+    div_expand(&v, s);
+    for (i = 0; i <= DIV_TOP; ++i) x.v[i] = y.v[i] = 0;
+    y.v[0] = 1;
+    delta = 1;
+    do {
+        delta = div_matrix(delta, &m, &u, &v);
+        scalar_row(&out, &u, &v, m.a, m.b, NULL);
+        scalar_row(&v, &u, &v, m.c, m.d, NULL);
+        u = out;
+        scalar_row(&out, &x, &y, m.a, m.b, &mod);
+        scalar_row(&y, &x, &y, m.c, m.d, &mod);
+        x = out;
+        nonzero = 0;
+        for (i = 0; i <= DIV_TOP; ++i) nonzero |= (unsigned long)v.v[i];
+    } while (nonzero);
+    div_pack(w, &x);
+    if (w->limb[3] >> 63)
+        cvm_add4(w->limb, w->limb+1, w->limb+2, w->limb+3, w->limb, order.limb);
+    if (u.v[DIV_TOP] < 0)
+        cvm_sub4(w->limb, w->limb+1, w->limb+2, w->limb+3, order.limb, w->limb);
+}
+#endif
+
+#undef SCALAR_CANCEL
 #undef SCALAR_BITS
 #undef SCALAR_MASK
 #undef SCALAR_DIGITS
