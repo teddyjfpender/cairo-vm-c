@@ -76,6 +76,7 @@ static CvmError ready(const Cvm *v, const CvmConfig *cfg)
 /* Run to the first arrival at __end__ and check how the program left. Then
  * execute the end loop once. n is the number of rows before that step. With
  * complete, missing builtin outputs are written. */
+CVM_COLD
 static CvmError to_end(Cvm *v, const CvmConfig *cfg, size_t limit, CvmRegs *trace,
                        int fast, int complete, CvmRunner *q, size_t *n, size_t *base)
 {
@@ -153,6 +154,7 @@ static size_t reserved(CvmBuiltin kind, size_t used)
     return n*width;
 }
 
+CVM_COLD
 CvmError cvm_proof_unpadded(Cvm *v, const CvmConfig *cfg, size_t limit,
                             CvmRegs *trace, CvmUnpadded *out, int fast)
 {
@@ -194,6 +196,7 @@ static CvmAddr *cells_of(CvmAddr *to, long seg, size_t from, size_t end)
     return to;
 }
 
+CVM_COLD
 CvmError cvm_proof_public(const CvmUnpadded *run, CvmAddr *cells, size_t room,
                           size_t *count)
 {

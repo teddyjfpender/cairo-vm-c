@@ -42,9 +42,10 @@ The hint needs the range-check builtin. The divisor is positive and at
 most floor(p / 2^128), and the bound is at most 2^127. Interpret the
 input in the centered interval of the field. Division rounds toward
 negative infinity. For example, -7 divided by 3 yields quotient -3 and
-remainder 2. At bound 3 the two cells contain 2 and 0. The remainder
-is written before the quotient check. When the quotient is outside
-`[-bound, bound)`, the hint fails without writing the biased quotient.
+remainder 2. At bound 3 the two cells contain 2 and 0. The quotient
+may be anything in `[-bound, bound]`, both ends included, as in the VM
+that Starknet runs. For any other the hint fails and writes neither cell.
+It is the assertion that Cairo's `signed_div_rem` makes afterwards that refuses `+bound`.
 The typed tests cover both ends of this interval in checked and fast
 execution. The Blockifier loader handles this historical source text.
 
@@ -80,7 +81,8 @@ Additional exact hint strings come from the Apache-2.0 licensed
 [cairo-vm 4.0.0 hint catalogue](https://docs.rs/crate/cairo-vm/4.0.0/source/src/hint_processor/builtin_hint_processor/hint_code.rs).
 The comparison handlers distinguish the Cairo 0.6 assertion, the Cairo 0.8
 assertion that also writes `small_inputs`, and the newer arc decomposition.
-`split_int` uses Cairo VM 4.0.0's strict remainder bound. `memset` and `memcpy`
+Versions of the Rust VM differ about a `split_int` remainder that equals its bound, and
+about 2^250 itself in `assert_250_bit` and the square root. There is no verdict then. `memset` and `memcpy`
 share a field-valued counter, with separate counters and excluded arcs for
 nested scopes. The loader also recognizes split-at-64 and split-at-128 forms,
 sign tests, exponent and scalar bits, bit length, and Poseidon length tests.

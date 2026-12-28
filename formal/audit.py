@@ -57,7 +57,7 @@ SPEC = {
                                    'copy_append word_sum sum_append jump_exact branch_exact advance_exact ret_exact call_exact '
                                    'compare_branch_exact compare_branch_run'),
     'spec/Class': ('Spec.Class', 'append_rows indirect_rows group_rows load_rows copy_rows copy_slots sum_rows '
-                                 'single_rows one_exact least_rows class_rows class_inside class_rows_eq plan_good grouped_eq'),
+                                 'single_rows one_exact chain_rows least_rows class_rows class_inside class_rows_eq plan_good grouped_eq'),
     'spec/Finish': ('Spec.Finish', 'end_step padded_run unpadded_prefix padded_get double_least places_later step_later '
                                    'cells_final padding_holes apart in_range proof_rows'),
     'spec/Known': ('Spec.Known', ''),

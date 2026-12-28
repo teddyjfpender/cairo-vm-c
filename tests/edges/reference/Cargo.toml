@@ -1,0 +1,26 @@
+# Answers the questions of ../cases.py with the stock Rust VM from crates.io. ../README.md.
+[package]
+name = "edges"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+# As in fuzz/peer, whose hints of Cairo 1 this program shares.
+[dependencies]
+cairo-vm = "=4.0.0"
+cairo-lang-casm = { version = "=2.19.6", default-features = false, features = ["std"] }
+cairo-lang-utils = { version = "=2.19.6", default-features = false, features = ["std"] }
+num-bigint = "0.4.6"
+num-integer = "0.1.46"
+num-traits = "0.2.19"
+serde_json = "1.0.140"
+starknet-types-core = "=0.2.4"
+
+# Quick to compile, and with the arithmetic of a released node.
+[profile.dev]
+debug = false
+debug-assertions = false
+opt-level = 1
+overflow-checks = false
+
+[workspace]

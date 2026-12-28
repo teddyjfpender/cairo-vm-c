@@ -1,4 +1,5 @@
 #include "internal.h"
+#define CVM_LEND
 #include "quick.h"
 
 typedef CvmWord Word;
@@ -223,6 +224,17 @@ CvmError cvm_execute(Cvm *v, const CvmInsn *d)
     return CVM_OK;
 }
 
+/* After CVM_INSTRUCTION: is it one that only the newer versions of the Rust VM refuse? */
+int cvm_open_instruction(const Cvm *v)
+{
+    Value x;
+    CvmInsn d;
+    x = cvm_read(v, v->r.pc);
+    return x.kind == CVM_FELT && !x.as.f.limb[2] && !x.as.f.limb[3] &&
+           cvm_decode(&d, x.as.f.limb[0], x.as.f.limb[1]) &&
+           (d.source != 1 || d.op1 == 1);       /* all refuse another immediate */
+}
+
 CvmError cvm_step(Cvm *v)
 {
     Value x;
@@ -254,7 +266,7 @@ static CvmError drive(Cvm *v, size_t budget, const CvmAddr *stop,
     while (completed < budget && (!stop || !SAME(*stop, v->r.pc))) {
         if (h && !v->r.pc.seg && v->r.pc.off < v->program->count) {
             pc = v->r.pc.off;
-            for (i = CVM_BOUND(h,pc); i < CVM_BOUND(h,pc+1); ++i) {
+            for (i = h->bounds[pc]; i < h->bounds[pc+1]; ++i) {
                 /* Expose the prefix to callbacks. Keep the budget and
                  * trace index independent of caller-owned storage. */
                 if (h->hints[i].kind == CVM_SYSCALL) *done = completed;
@@ -337,9 +349,6 @@ CvmError cvm_run_hinted(Cvm *v, const CvmHints *h, CvmHost *host,
 {
     *done = 0;
     if (!h || h->program != v->program) return CVM_IDENTITY;
-    /* Select the table format once per run. The general loop already
-     * handles full-width indices, including the exact traced prefix. */
-    if (h->wide) return drive(v,budget,stop,trace,done,fast,h,host);
     if (fast && !trace && !v->assigned_only && host)
         return class_run(v,h,host,budget,stop,done);
     if (fast && !v->assigned_only && host)

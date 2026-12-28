@@ -549,6 +549,7 @@ constants! {
     CVM_FAULT_PARITY: CvmFaultKind = 15,
     CVM_FAULT_GAS: CvmFaultKind = 16,
     CVM_FAULT_BLOCK: CvmFaultKind = 17,
+    CVM_FAULT_L1: CvmFaultKind = 18,
     CVM_NOT_COUNTED: u64 = u64::MAX,
     CVM_WORKER_TRACE: u64 = 1,
     CVM_WORKER_CHECKED: u64 = 2,

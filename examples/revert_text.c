@@ -431,6 +431,11 @@ static void put_argument(Text *t, const CvmFault *d, const Felt *x)
     case CVM_FAULT_KEY:
         put(t,"Out of range [0x0, 0x800000000000000000000000000000000000000000000000000000000000000).");
         return;
+    case CVM_FAULT_L1:
+        put(t,"Out of range ");
+        put_decimal(t,*x);
+        put(t,".");
+        return;
     case CVM_FAULT_DEPLOY:
         info = "The deploy_from_zero field in the deploy system call must be 0 or 1.";
         break;
@@ -450,7 +455,6 @@ static void put_argument(Text *t, const CvmFault *d, const Felt *x)
 static void put_reason(Text *t, const CvmFailure *f, const CvmRules *rules,
                        const CvmFault *fault)
 {
-    static const Felt send_message = {{0x73616765546f4c31UL, 0x53656e644d6573UL, 0, 0}};
     switch (f->reason) {
     case CVM_WHY_VM:
         if (!fault) break;
@@ -488,15 +492,8 @@ static void put_reason(Text *t, const CvmFailure *f, const CvmRules *rules,
         put_event(t,f,rules);
         return;
     case CVM_WHY_ARGUMENT:
-        if (fault) {
-            put_argument(t,fault,&f->value);
-            return;
-        }
-        if (!same(&f->syscall,&send_message) || f->cell != 2 ||
-            !(f->value.limb[3] || (f->value.limb[2] >> 32))) break;
-        put(t,"Out of range ");
-        put_decimal(t,f->value);
-        put(t,".");
+        if (!fault) break;
+        put_argument(t,fault,&f->value);
         return;
     default: break;
     }

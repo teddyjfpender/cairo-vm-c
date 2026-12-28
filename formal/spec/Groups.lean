@@ -16,7 +16,7 @@ of `Shortcuts` and those below then deliver the rows of single steps, by
 | `copy` | OP_REPEAT, `cvm_repeat` in `cvm_append` |
 | `sum` | `cvm_progression` in `cvm_append`. Only a run without rows, stop and hints takes it |
 | `indirect`, `load` | `indirect_run`, both directions |
-| `equation` | `cvm_equation_with`, `cvm_append` on a cell that has its value, `cvm_indirect` except for builtins |
+| `equation` | `cvm_equation_with`, `cvm_equation_rest`, `cvm_append` on a cell that has its value, `cvm_indirect` except for builtins |
 | `call`, `ret`, `jump`, `branch`, `advance` | `cvm_call`, `cvm_ret`, `cvm_jump`, `cvm_branch`, `cvm_advance` |
 | `compareBranch` | `compare_branch`, a comparison hint joined with the jump behind it |
 

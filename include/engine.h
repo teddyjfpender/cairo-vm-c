@@ -634,7 +634,8 @@ typedef enum {
     CVM_FAULT_DEPLOY,           /* deploy_from_zero is not 0 or 1 */
     CVM_FAULT_PARITY,           /* the parity of y is not 0 or 1 */
     CVM_FAULT_GAS,              /* the gas has more than 64 bits */
-    CVM_FAULT_BLOCK             /* the block number has more than 64 bits */
+    CVM_FAULT_BLOCK,            /* the block number has more than 64 bits */
+    CVM_FAULT_L1                /* the receiver of a message is no L1 address */
 } CvmFaultKind;
 typedef struct {
     CvmFaultKind kind;
@@ -690,7 +691,7 @@ typedef struct {
     size_t gates;               /* of one arithmetic circuit [4096] */
     size_t cache_pairs;         /* Pedersen results kept, a power of 2 [4096].
                                  * Table workers at 1024 or more may also keep
-                                 * 128 contributions per input position. */
+                                 * 64 contributions per input position. */
     CvmWord flags;
 } CvmLimits;
 

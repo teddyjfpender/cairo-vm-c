@@ -1,6 +1,7 @@
 #include "internal.h"
 #include "runner.h"
 
+CVM_COLD
 CvmError cvm_ranges(const Cvm *v, const size_t *sizes, CvmRange *out, size_t count)
 {
     CvmWord base, width;

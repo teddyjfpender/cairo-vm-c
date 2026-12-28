@@ -28,7 +28,7 @@ length codes, including those produced from a witness span. -/
 theorem resolved (op kind : Nat) (tag : op ≤ 255) (base : kind ≤ 8) :
     let d := resolveTag op kind
     d < 245 ∧ (236 ≤ d ↔ (236 ≤ op ∧ op < 245) ∨ (246 ≤ op ∧ op < 255)) ∧
-    (11 ≤ d ∧ d ≤ 17 ↔ 11 ≤ op ∧ op ≤ 17) := by
+    (11 ≤ d ∧ d ≤ 16 ↔ 11 ≤ op ∧ op ≤ 16) := by
   unfold resolveTag
   split
   · split <;> omega

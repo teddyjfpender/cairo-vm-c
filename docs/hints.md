@@ -33,6 +33,11 @@ The nightly job `compilers` turns red when a new Cairo release has a hint withou
 3. **One test** in [tests/kinds.py](../tests/kinds.py): a line in `HINTS`, written from the definition in Cairo, and a `check` with the results
    computed in Python. Wrong types and missing or taken cells are derived from that line, on every loop. A kind without a check is an error.
 
+4. **Its limits from the Rust VM**: `make check` now says that [rules.txt](../tests/edges/rules.txt) has no row for the hint. Add one, then
+   `make record-edges`, which needs Cargo, asks the Rust VM about the operands that follow from the row in `hint.def`. A hint that keeps
+   something from one call to the next needs questions of its own in [cases.py](../tests/edges/cases.py). For Cairo 0 all this is the
+   same with a row in `OLD`. If a limit in your handler is one too low or too high, this finds it.
+
 Then run `make check`. Two comparisons with the Rust VM remind you of the rest:
 
 - `python3 fuzz/run.py --kinds` prints how often each hint ran on both VMs and fails at zero. Teach `fuzz/program.c` to use the new hint and

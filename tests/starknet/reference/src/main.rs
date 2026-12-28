@@ -520,7 +520,7 @@ fn main() {
         sequencer_address: address(0x5e9u64),
         ..Default::default()
     };
-    // reference writes HAND.CASM.JSON HAND.JSON SECURITY.JSON CASES
+    // reference writes HAND.CASM.JSON HAND.JSON SECURITY.JSON NAMED.JSON CASES
     let files: Vec<String> = std::env::args().skip(1).collect();
     if files.first().is_some_and(|x| x == "writes") {
         let rules = VersionedConstants::get(&StarknetVersion::V0_14_4).unwrap();

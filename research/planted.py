@@ -33,7 +33,8 @@ DIFFER = "the definition and the C library differ"
 HASH = "int cvm_hash_pair(const Cvm *v, Felt *out, const Felt in[2])\n{\n    CvmCache *cache;"
 TWICE = "#define CVM_PEDERSEN_BITS 11"
 BUSY = "    w->busy = 1;\n    w->request = r;"
-ROUNDS = "    for (i = 0; i < 91; ++i) {\n"
+ROUNDS = "    for (i = 0; i < 82; ++i) {\n"               # the partial rounds of Poseidon but the last
+MIDDLE = "    partial(s, k + 12);\n"
 SKIP = ROUNDS + "%s        if (i == 4) i = 44;\n%s"           # Poseidon with half of its rounds
 CLEAR = "    cvm_clear(f->vm,e->count+2,w->limits.cells);\n"
 # Useless loops in every call: one that a change may take out again, and one too many.
@@ -100,7 +101,7 @@ REFUSED = [
                                                 "        if (i == FULL_ROWS)\n            d &= TAIL_LEN-1;\n        else d += carry;")],
           DIFFER),
     Plant("oracle", "EC_OP does not refuse equal x where the bit is clear",
-          [("src/ec.c", "            if (equal_x(&q.x, &p->x)) return 0;\n            continue;", "            continue;"),
+          [("src/ec.c", "            if (equal_x(&q.x, &p->x)) return 0;\n            jacobian_scale", "            jacobian_scale"),
            ("src/ec.c", "            if (equal_x(&h, &u)) return 0;\n            continue;", "            continue;"),
            ("src/ec.c", "            if (equal_x(&h, &p->x)) return 0;\n        } else {", "        } else {")], "EC_OP: " + DIFFER),
     Plant("oracle", "Blake2s: the last block is not marked", [("src/blake.c", "ve = last ? ~iv[6] : iv[6]", "ve = last ? iv[6] : iv[6]")],
@@ -171,8 +172,8 @@ REFUSED = [
           [("src/cache.c", HASH, 'static Felt kept[3] __attribute__((section("tables")));\nvoid *cvm_kept(void);\n'
             "void *cvm_kept(void) { return kept; }\n" + HASH)], "static data can be written to"),
     Plant("budgets", "the code asks Valgrind",
-          [("src/poseidon.c", ROUNDS, "    {\n        volatile long double x = 1;\n        x += 1e-18L;\n"
-            "        if (x == 1) { for (i = 0; i < 3; ++i) out[i] = in[i]; return 1; }\n    }\n" + ROUNDS)],
+          [("src/poseidon.c", MIDDLE, "    {\n        volatile long double x = 1;\n        x += 1e-18L;\n"
+            "        if (x == 1) { for (i = 0; i < 3; ++i) out[i] = in[i]; return 1; }\n    }\n" + MIDDLE)],
           "the code has the instructions f"),
     Plant("budgets", "every signature is good, without a look",
           [("src/call.c", BUSY, "    if (r->count == 4) {\n        out->gas_left = r->gas;\n"

@@ -50,7 +50,9 @@ struct CvmProgram {
 #ifdef __GNUC__
 #define CVM_HOT __attribute__((always_inline)) __inline__
 #define CVM_APART __attribute__((noinline))
-/* Loads a class or explains a failure. Small code matters there, not speed. */
+/* Prepares or ends a whole run, happens at most a few times in one, or explains a failure.
+ * Small code matters there, not speed. Never for what each call of a contract does: GCC
+ * takes every path that leads to such a function for a rare one and makes it slow too. */
 #define CVM_COLD __attribute__((cold,noinline))
 #else
 #define CVM_HOT
@@ -60,10 +62,10 @@ struct CvmProgram {
 
 /* Refinements of Plan.kind used only with this exact hint table. */
 enum {
-    OP_LEAF = CVM_EQUATION+1, OP_PROLOGUE,
-    OP_AP, OP_FP, OP_CONSTANT, OP_BUMP, OP_TEST, OP_SOLVE, OP_ARITH, OP_REPEAT,
+    OP_LEAF = CVM_EQUATION+1, OP_TEST,
+    OP_AP, OP_FP, OP_CONSTANT, OP_BUMP, OP_SOLVE, OP_ARITH, OP_REPEAT,
     OP_RUN, OP_MOVE = 211, OP_PERIOD = 235, OP_CALC,
-    /* All tags from OP_HINT upwards run the hint first. */
+    /* All tags from OP_HINT upwards run the hint first. OP_FUSED is one comparison and its jump. */
     OP_HINT = 245, OP_WITNESS, OP_FUSED = 255
 };
 
@@ -92,18 +94,21 @@ typedef char CvmPreparedLayout[sizeof(CvmPrepared) == 2 && CVM_RUN_MAX < 32 ? 1 
 
 struct CvmHints {
     const CvmProgram *program;
-    /* Intervals index the hint rows, not the program words.
-     * Exactly one of these owns the allocation, including the end
-     * sentinel, optional append records and trailing operation tags. */
-    unsigned short *compact;
+    /* The hints of word i are the rows from bounds[i] to bounds[i+1].
+     * This owns the allocation, including the end sentinel, the records
+     * of prepared spans and the trailing per-word and per-hint tags. */
+    unsigned *bounds;
     CvmHint *hints;
     unsigned char *ops;
     unsigned char *direct;
-    size_t *wide;
     CvmPrepared *prepared;
 };
 
-#define CVM_BOUND(h,i) ((h)->wide ? (h)->wide[i] : (size_t)(h)->compact[i])
+/* A longer table is refused, so an index always fits into its four bytes, and all classes
+ * run through the same loop. formal/source/width.c puts a small number here. */
+#ifndef CVM_HINTS_MOST
+#define CVM_HINTS_MOST UINT_MAX
+#endif
 
 struct CvmModule {
     const Felt *image;
@@ -289,4 +294,5 @@ void cvm_put(Cvm *v, CvmAddr a, CvmValue x);
 CvmError cvm_operands_at(const Cvm *v, const CvmRegs *before,
                          const CvmInsn *d, CvmAddr out[3]);
 CvmError cvm_execute(Cvm *v, const CvmInsn *d);
+int cvm_open_instruction(const Cvm *v);
 #endif

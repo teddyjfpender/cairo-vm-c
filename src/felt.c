@@ -816,13 +816,12 @@ void felt_hex(char dest[FELT_HEX_SIZE], const Felt *a)
     start = i == 3 ? 14 : 15;
     while (start && !(v.limb[i] >> (4*start)))
         --start;
-    x = v.limb[i];
-    for (j = start; j >= 0; --j)
-        *dest++ = digits[(x >> (4*j)) & 15];
-    while (i) {
-        x = v.limb[--i];
-        for (j = 15; j >= 0; --j)
+    for (;; start = 15) {
+        x = v.limb[i];
+        for (j = start; j >= 0; --j)
             *dest++ = digits[(x >> (4*j)) & 15];
+        if (!i--)
+            break;
     }
     *dest = '\0';
 }

@@ -34,6 +34,8 @@ typedef struct {
 } Input;
 
 static CvmWord seed = 7693;
+/* The table of hints for single steps, if it is not the one of the joined steps. */
+static const CvmHints *alone;
 static unsigned long runs, steps, ends[CVM_IDENTITY+1], joined;
 
 static unsigned pick(unsigned n)
@@ -243,6 +245,7 @@ static void run_at_once(Side *s, const CvmHints *h, int way, size_t budget, cons
 static void run_singly(Side *s, const CvmHints *h, int way, size_t budget, const CvmAddr *stop)
 {
     CvmHost *host = way == OLD || way == OLD_TRACED ? NULL : &s->host;
+    if (alone) h = alone;
     for (; !s->status && s->base < budget; ++s->base) {
         s->rows[s->base] = cvm_regs(s->vm);
         if (stop && SAME(*stop,s->rows[s->base].pc)) break;
@@ -272,6 +275,8 @@ static void metered(Side *a, Side *b, const Input *t, const CvmHints *h,
     fast.count = count[0];
     slow.count = count[1];
     begin(a,t);
+    /* The rows of the run before would hide that one is counted and not written. */
+    for (i = 0; i < budget; ++i) a->rows[i].pc.seg = SEGMENTS;
     guard(a->rows,budget,0);
     a->status = cvm_meter_hinted(a->vm,h,&a->host,budget,stop,a->rows,&a->done,&fast,&skipped);
     guard(a->rows,budget,1);
@@ -309,11 +314,45 @@ static void every_way(Side side[2], const Input *t, const CvmHints *h, size_t n)
     }
 }
 
+/* A class may have more hints than two bytes can count. Put 65,536 at the last word of p, behind those given. The first of them reads a missing
+ * cell, so no other runs. A table with only that one has to give the same run. */
+static CvmHints *long_table(const CvmProgram *p, const CvmHint *hints, size_t n, size_t more)
+{
+    CvmHint *rows;
+    CvmHints *h;
+    size_t i;
+    rows = calloc(n+more,sizeof *rows);
+    assert(rows);
+    memcpy(rows,hints,n*sizeof *rows);
+    for (i = n; i < n+more; ++i) {
+        rows[i].pc = p->count-1;
+        rows[i].kind = CVM_LT;
+        rows[i].args[0].kind = CVM_DEREF;
+        rows[i].args[0].a.offset = 32767;
+    }
+    h = cvm_hints(p,rows,n+more);
+    assert(h && h->bounds[p->count] == n+more);
+    free(rows);
+    return h;
+}
+
+static void with_long_table(Side side[2], const Input *t, const CvmHint *hints, size_t hint_count)
+{
+    const CvmProgram *p = side->vm->program;
+    CvmHints *h = long_table(p,hints,hint_count,65536);
+    CvmHints *few = long_table(p,hints,hint_count,1);
+    alone = few;
+    every_way(side,t,h,p->count);
+    alone = NULL;
+    cvm_hints_free(few);
+    cvm_hints_free(h);
+}
+
 static void trial(unsigned k)
 {
     static Side side[2];
     static Input t;
-    Felt code[MOST];
+    Felt code[MOST+1];
     CvmHint hints[2];
     CvmProgram *p;
     CvmHints *h;
@@ -321,7 +360,9 @@ static void trial(unsigned k)
     unsigned n, extensions;
     n = 1+pick(MOST);
     program(code,n);
-    p = cvm_program(code,n);
+    memset(code+n,0,sizeof *code);
+    /* Another word for the hints of a long table. */
+    p = cvm_program(code,n+(k%100 == 37));
     assert(p);
     memset(hints,0,sizeof hints);
     hint_count = k%4 ? pick(3) : 0;
@@ -348,6 +389,7 @@ static void trial(unsigned k)
     }
     input(&t,n,k & 1,!pick(8));
     every_way(side,&t,h,n);
+    if (k%100 == 37) with_long_table(side,&t,hints,hint_count);
     for (i = 0; i < 2; ++i) cvm_free(side[i].vm);
     cvm_hints_free(h);
     cvm_program_free(p);
@@ -372,7 +414,7 @@ static CvmValue wide(void)
  * before. Between them are assertions about the frame, that two cells are equal
  * or that one is a sum or product, which may also fill an empty one. The stack
  * may have gaps, be written ahead of ap, or fill up. */
-static void copies(void)
+static void copies(unsigned k)
 {
     static Side side[2];
     static Input t;
@@ -423,7 +465,7 @@ static void copies(void)
         hints[i].kind = CVM_SYSCALL;
         hints[i].args[0].kind = CVM_ADD_IMM;
     }
-    p = cvm_program(code,n);
+    p = cvm_program(code,n+(k%100 == 37));
     assert(p);
     h = cvm_hints(p,hints,hint_count);
     assert(h);
@@ -434,6 +476,7 @@ static void copies(void)
         assert(side[i].vm);
     }
     every_way(side,&t,h,n);
+    if (k%100 == 37) with_long_table(side,&t,hints,hint_count);
     for (i = 0; i < 2; ++i) cvm_free(side[i].vm);
     cvm_hints_free(h);
     cvm_program_free(p);
@@ -746,7 +789,7 @@ static void call_targets(void)
     p = cvm_program(code,10);
     assert(p);
     h = cvm_hints(p,NULL,0);
-    assert(h && h->ops[0] == OP_LEAF && h->ops[2] == OP_PROLOGUE);
+    assert(h && h->ops[0] == OP_LEAF && h->ops[2] == CVM_CALL);
     for (i = 0; i < 2; ++i) {
         side[i].vm = cvm_new(p,caps,SEGMENTS,0);
         assert(side[i].vm);
@@ -810,6 +853,29 @@ static void tested_adjustment(void)
     assert(h && h->ops[2] == OP_TEST && h->ops[4] == CVM_BRANCH);
     every_way(side,&t,h,6);
     assert(!side->status && side->done == 5 && side->vm->r.ap == 5);
+    /* The jump also reads [fp-1]. Alone it fails if that is empty or outside of the stack. */
+    t.start.pc.off = 2;
+    t.used = t.start.ap = 3;
+    t.stack[0].as.f = t.stack[2].as.f = two;
+    t.stack[2].kind = CVM_FELT;
+    t.stack[1].kind = CVM_EMPTY;
+    every_way(side,&t,h,6);
+    assert(side->status == CVM_MISSING && side->done == 1);
+    t.start.fp = 0;
+    every_way(side,&t,h,6);
+    assert(side->status && side->done == 1);
+    t.start.fp = 2;
+    memset(&t.stack[0].as.f,0,sizeof(Felt));
+    t.stack[1].kind = CVM_FELT;
+    /* Enter at the adjustment. Nothing else reads its input. */
+    t.start.pc.off = 2;
+    t.used = t.start.ap = 3;
+    t.stack[2] = t.stack[1];
+    t.stack[2].as.f.limb[0] = 1;
+    every_way(side,&t,h,6);
+    assert(!side->status && side->done == 2);
+    t.start.pc.off = 0;
+    t.used = t.start.ap = 2;
     cvm_hints_free(h);
     memset(&hint,0,sizeof hint);
     hint.kind = CVM_LT;
@@ -1181,15 +1247,15 @@ static void prepared_period(void)
     assert(h && h->ops[0] != OP_PERIOD && h->ops[17] >= OP_HINT);
     every_way(side,&t,h,LENGTH);
     cvm_hints_free(h);
-    /* A dense hint prefix fills the last unsigned-short index. Both
+    /* More hints than two bytes can count stand before the period. Both
      * endpoints of the remaining, unhinted period are still equal. */
-    many = calloc(USHRT_MAX,sizeof *many);
+    many = calloc(USHRT_MAX+1U,sizeof *many);
     assert(many);
     hint.pc = 0;
-    for (i = 0; i < USHRT_MAX; ++i) many[i] = hint;
-    h = cvm_hints(p,many,USHRT_MAX);
+    for (i = 0; i <= USHRT_MAX; ++i) many[i] = hint;
+    h = cvm_hints(p,many,USHRT_MAX+1U);
     free(many);
-    assert(h && h->compact && h->compact[1] == USHRT_MAX && h->ops[1] == OP_PERIOD);
+    assert(h && h->bounds[1] == USHRT_MAX+1U && h->ops[1] == OP_PERIOD);
     t.start.pc.off = 1;
     every_way(side,&t,h,LENGTH);
     assert(!side->status && side->done == LENGTH-1);
@@ -1260,7 +1326,7 @@ static void calculation_tags(void)
     Felt code[CVM_CALC_MAX+1];
     size_t i, n, taken, hinted;
 
-    assert(OP_AP == 11 && OP_ARITH == 17 && CVM_EQUATION == 8);
+    assert(OP_AP == 11 && OP_ARITH == 16 && CVM_EQUATION == 8);
     assert(OP_CALC == 236 && OP_HINT == 245 && OP_WITNESS == 246 &&
            OP_FUSED == 255 && CVM_CALC_MAX == 11);
     memset(code,0,sizeof code);
@@ -1664,7 +1730,7 @@ int main(void)
     again();
     together();
     for (k = 0; k < 1500; ++k) trial(k);
-    for (k = 0; k < 1000; ++k) copies();
+    for (k = 0; k < 1000; ++k) copies(k);
     printf("%lu runs and %lu steps, BLAKE2s %s, end like single steps:",runs,steps,
            joined ? "several at once" : "each alone in this build");
     for (k = 0; k <= CVM_IDENTITY; ++k)

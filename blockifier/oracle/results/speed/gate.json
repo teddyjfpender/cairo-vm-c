@@ -1,0 +1,1065 @@
+{
+  "machine": "x86_64",
+  "cpus": [
+    2,
+    5,
+    6,
+    7
+  ],
+  "trials": 3,
+  "target": 10.0,
+  "sha256": {
+    "public": {
+      "window_rust": "92acae7c8a359c0ebb48721aa96f2f9727f16d0276bd56d928cb86355e0392a7",
+      "fees": "c2270194756aca216846ac7e8b40adb58b9f31c66c549e3d771b02693cca62f6",
+      "bridge": "4e39f7ecaf815c27a7b3f441400956fabe3764ea4124b87168957e6eec6da1c6"
+    },
+    "perseverance": {
+      "window_rust": "c0e648124b830cdbcd887bd6d681f16eaac049a13cd268646164250ac96ad4c8",
+      "fees": "672ea3d5645743a2a2e9521a4cbaaef92b0dc17bc777c6c7921335ab3b7274a2",
+      "bridge": "2fd267b61ac324b89be8fb895f14795ca27bdc14eb452aa1e382950246557682"
+    }
+  },
+  "summary": {
+    "public-1": {
+      "c_ms": 455.725336,
+      "rust_ms": 10241.839831,
+      "speedup": 22.473711733683377,
+      "above_target": true
+    },
+    "public-4": {
+      "c_ms": 356.779227,
+      "rust_ms": 8543.069967,
+      "speedup": 23.944975829548508,
+      "above_target": true
+    },
+    "perseverance-1": {
+      "c_ms": 394.121581,
+      "rust_ms": 1833.27507,
+      "speedup": 4.651547031117791,
+      "above_target": false
+    },
+    "perseverance-4": {
+      "c_ms": 462.798738,
+      "rust_ms": 2131.315982,
+      "speedup": 4.6052761319327535,
+      "above_target": false
+    },
+    "public-signed": {
+      "c_ms": 24.552466,
+      "rust_ms": 609.462076,
+      "speedup": 24.8228457377764,
+      "above_target": true
+    },
+    "perseverance-signed": {
+      "c_ms": 23.132369,
+      "rust_ms": 84.291451,
+      "speedup": 3.643874563820074,
+      "above_target": false
+    }
+  },
+  "observations": {
+    "public-1": [
+      {
+        "first": 20061000,
+        "last": 20061099,
+        "classes": 75,
+        "SUCCEEDED": 279,
+        "events": 1525,
+        "REVERTED": 95,
+        "root": "0x79aa40da8f9137d1225175322016328723d5b3dae2b584b9c107c491f45777c",
+        "workers": 1,
+        "chained_os": false,
+        "rust_workers": 1,
+        "migration_checked": true,
+        "rust_ns": [
+          10241839831
+        ],
+        "rust_ms": 10241.839831,
+        "speedup": 22.473711733683377,
+        "last_round_retries": 0,
+        "candidate_ns": [
+          455725336
+        ],
+        "median_ms": 455.725336
+      },
+      {
+        "first": 20061000,
+        "last": 20061099,
+        "classes": 75,
+        "SUCCEEDED": 279,
+        "events": 1525,
+        "REVERTED": 95,
+        "root": "0x79aa40da8f9137d1225175322016328723d5b3dae2b584b9c107c491f45777c",
+        "workers": 1,
+        "chained_os": false,
+        "rust_workers": 1,
+        "migration_checked": true,
+        "rust_ns": [
+          11250485009
+        ],
+        "rust_ms": 11250.485009,
+        "speedup": 20.558191633746105,
+        "last_round_retries": 0,
+        "candidate_ns": [
+          547250712
+        ],
+        "median_ms": 547.250712
+      },
+      {
+        "first": 20061000,
+        "last": 20061099,
+        "classes": 75,
+        "SUCCEEDED": 279,
+        "events": 1525,
+        "REVERTED": 95,
+        "root": "0x79aa40da8f9137d1225175322016328723d5b3dae2b584b9c107c491f45777c",
+        "workers": 1,
+        "chained_os": false,
+        "rust_workers": 1,
+        "migration_checked": true,
+        "rust_ns": [
+          10012018606
+        ],
+        "rust_ms": 10012.018606,
+        "speedup": 24.948402928786553,
+        "last_round_retries": 0,
+        "candidate_ns": [
+          401308999
+        ],
+        "median_ms": 401.308999
+      }
+    ],
+    "public-4": [
+      {
+        "first": 20061000,
+        "last": 20061099,
+        "classes": 75,
+        "SUCCEEDED": 279,
+        "events": 1525,
+        "REVERTED": 95,
+        "root": "0x79aa40da8f9137d1225175322016328723d5b3dae2b584b9c107c491f45777c",
+        "workers": 4,
+        "chained_os": false,
+        "rust_workers": 4,
+        "migration_checked": false,
+        "rust_ns": [
+          8903435772
+        ],
+        "rust_ms": 8903.435772,
+        "additional_rust_reads": {
+          "20061009": [
+            [
+              2,
+              0,
+              0,
+              0
+            ]
+          ],
+          "20061038": [
+            [
+              4,
+              0,
+              0,
+              0
+            ]
+          ],
+          "20061042": [
+            [
+              2,
+              0,
+              0,
+              0
+            ]
+          ],
+          "20061052": [
+            [
+              5,
+              1,
+              1,
+              1
+            ]
+          ],
+          "20061074": [
+            [
+              11,
+              0,
+              0,
+              0
+            ]
+          ],
+          "20061079": [
+            [
+              6,
+              0,
+              0,
+              0
+            ]
+          ],
+          "20061086": [
+            [
+              6,
+              0,
+              0,
+              0
+            ]
+          ],
+          "20061088": [
+            [
+              8,
+              0,
+              0,
+              0
+            ]
+          ],
+          "20061089": [
+            [
+              3,
+              0,
+              0,
+              0
+            ]
+          ],
+          "20061095": [
+            [
+              2,
+              0,
+              0,
+              0
+            ]
+          ],
+          "20061097": [
+            [
+              2,
+              0,
+              0,
+              0
+            ]
+          ],
+          "20061098": [
+            [
+              25,
+              0,
+              0,
+              0
+            ]
+          ],
+          "20061099": [
+            [
+              7,
+              0,
+              0,
+              0
+            ]
+          ]
+        },
+        "speedup": 24.955028483202582,
+        "last_round_retries": 16,
+        "candidate_ns": [
+          356779227
+        ],
+        "median_ms": 356.779227
+      },
+      {
+        "first": 20061000,
+        "last": 20061099,
+        "classes": 75,
+        "SUCCEEDED": 279,
+        "events": 1525,
+        "REVERTED": 95,
+        "root": "0x79aa40da8f9137d1225175322016328723d5b3dae2b584b9c107c491f45777c",
+        "workers": 4,
+        "chained_os": false,
+        "rust_workers": 4,
+        "migration_checked": false,
+        "rust_ns": [
+          8543069967
+        ],
+        "rust_ms": 8543.069967,
+        "additional_rust_reads": {
+          "20061009": [
+            [
+              2,
+              0,
+              0,
+              0
+            ]
+          ],
+          "20061038": [
+            [
+              4,
+              0,
+              0,
+              0
+            ]
+          ],
+          "20061042": [
+            [
+              2,
+              0,
+              0,
+              0
+            ]
+          ],
+          "20061052": [
+            [
+              8,
+              1,
+              1,
+              1
+            ]
+          ],
+          "20061074": [
+            [
+              13,
+              0,
+              0,
+              0
+            ]
+          ],
+          "20061079": [
+            [
+              3,
+              0,
+              0,
+              0
+            ]
+          ],
+          "20061086": [
+            [
+              3,
+              0,
+              0,
+              0
+            ]
+          ],
+          "20061088": [
+            [
+              8,
+              0,
+              0,
+              0
+            ]
+          ],
+          "20061089": [
+            [
+              3,
+              0,
+              0,
+              0
+            ]
+          ],
+          "20061095": [
+            [
+              5,
+              0,
+              0,
+              0
+            ]
+          ],
+          "20061097": [
+            [
+              2,
+              0,
+              0,
+              0
+            ]
+          ],
+          "20061098": [
+            [
+              25,
+              0,
+              0,
+              0
+            ]
+          ],
+          "20061099": [
+            [
+              7,
+              0,
+              0,
+              0
+            ]
+          ]
+        },
+        "speedup": 23.14079551070402,
+        "last_round_retries": 16,
+        "candidate_ns": [
+          369177886
+        ],
+        "median_ms": 369.177886
+      },
+      {
+        "first": 20061000,
+        "last": 20061099,
+        "classes": 75,
+        "SUCCEEDED": 279,
+        "events": 1525,
+        "REVERTED": 95,
+        "root": "0x79aa40da8f9137d1225175322016328723d5b3dae2b584b9c107c491f45777c",
+        "workers": 4,
+        "chained_os": false,
+        "rust_workers": 4,
+        "migration_checked": false,
+        "rust_ns": [
+          8528181517
+        ],
+        "rust_ms": 8528.181517,
+        "additional_rust_reads": {
+          "20061009": [
+            [
+              2,
+              0,
+              0,
+              0
+            ]
+          ],
+          "20061038": [
+            [
+              4,
+              0,
+              0,
+              0
+            ]
+          ],
+          "20061042": [
+            [
+              2,
+              0,
+              0,
+              0
+            ]
+          ],
+          "20061052": [
+            [
+              8,
+              1,
+              1,
+              1
+            ]
+          ],
+          "20061067": [
+            [
+              2,
+              0,
+              0,
+              0
+            ]
+          ],
+          "20061074": [
+            [
+              8,
+              0,
+              0,
+              0
+            ]
+          ],
+          "20061079": [
+            [
+              6,
+              0,
+              0,
+              0
+            ]
+          ],
+          "20061086": [
+            [
+              6,
+              0,
+              0,
+              0
+            ]
+          ],
+          "20061088": [
+            [
+              8,
+              0,
+              0,
+              0
+            ]
+          ],
+          "20061089": [
+            [
+              3,
+              0,
+              0,
+              0
+            ]
+          ],
+          "20061095": [
+            [
+              2,
+              0,
+              0,
+              0
+            ]
+          ],
+          "20061097": [
+            [
+              2,
+              0,
+              0,
+              0
+            ]
+          ],
+          "20061098": [
+            [
+              28,
+              0,
+              0,
+              0
+            ]
+          ],
+          "20061099": [
+            [
+              8,
+              0,
+              0,
+              0
+            ]
+          ]
+        },
+        "speedup": 25.427355082903578,
+        "last_round_retries": 19,
+        "candidate_ns": [
+          335393968
+        ],
+        "median_ms": 335.393968
+      }
+    ],
+    "perseverance-1": [
+      {
+        "first": 20061000,
+        "last": 20061099,
+        "classes": 75,
+        "SUCCEEDED": 279,
+        "events": 1525,
+        "REVERTED": 95,
+        "root": "0x79aa40da8f9137d1225175322016328723d5b3dae2b584b9c107c491f45777c",
+        "workers": 1,
+        "chained_os": true,
+        "rust_workers": 1,
+        "migration_checked": true,
+        "rust_ns": [
+          1833275070
+        ],
+        "rust_ms": 1833.27507,
+        "speedup": 4.651547031117791,
+        "last_round_retries": 0,
+        "candidate_ns": [
+          394121581
+        ],
+        "median_ms": 394.121581
+      },
+      {
+        "first": 20061000,
+        "last": 20061099,
+        "classes": 75,
+        "SUCCEEDED": 279,
+        "events": 1525,
+        "REVERTED": 95,
+        "root": "0x79aa40da8f9137d1225175322016328723d5b3dae2b584b9c107c491f45777c",
+        "workers": 1,
+        "chained_os": true,
+        "rust_workers": 1,
+        "migration_checked": true,
+        "rust_ns": [
+          1739350703
+        ],
+        "rust_ms": 1739.350703,
+        "speedup": 4.519532328072926,
+        "last_round_retries": 0,
+        "candidate_ns": [
+          384851922
+        ],
+        "median_ms": 384.851922
+      },
+      {
+        "first": 20061000,
+        "last": 20061099,
+        "classes": 75,
+        "SUCCEEDED": 279,
+        "events": 1525,
+        "REVERTED": 95,
+        "root": "0x79aa40da8f9137d1225175322016328723d5b3dae2b584b9c107c491f45777c",
+        "workers": 1,
+        "chained_os": true,
+        "rust_workers": 1,
+        "migration_checked": true,
+        "rust_ns": [
+          1924636640
+        ],
+        "rust_ms": 1924.63664,
+        "speedup": 4.823601970960529,
+        "last_round_retries": 0,
+        "candidate_ns": [
+          399004033
+        ],
+        "median_ms": 399.004033
+      }
+    ],
+    "perseverance-4": [
+      {
+        "first": 20061000,
+        "last": 20061099,
+        "classes": 75,
+        "SUCCEEDED": 279,
+        "events": 1525,
+        "REVERTED": 95,
+        "root": "0x79aa40da8f9137d1225175322016328723d5b3dae2b584b9c107c491f45777c",
+        "workers": 4,
+        "chained_os": true,
+        "rust_workers": 4,
+        "migration_checked": false,
+        "rust_ns": [
+          1768226634
+        ],
+        "rust_ms": 1768.226634,
+        "additional_rust_reads": {
+          "20061009": [
+            [
+              2,
+              0,
+              0,
+              0
+            ]
+          ],
+          "20061038": [
+            [
+              4,
+              0,
+              0,
+              0
+            ]
+          ],
+          "20061042": [
+            [
+              2,
+              0,
+              0,
+              0
+            ]
+          ],
+          "20061052": [
+            [
+              5,
+              1,
+              1,
+              1
+            ]
+          ],
+          "20061074": [
+            [
+              19,
+              0,
+              0,
+              0
+            ]
+          ],
+          "20061079": [
+            [
+              6,
+              0,
+              0,
+              0
+            ]
+          ],
+          "20061086": [
+            [
+              6,
+              0,
+              0,
+              0
+            ]
+          ],
+          "20061088": [
+            [
+              5,
+              0,
+              0,
+              0
+            ]
+          ],
+          "20061089": [
+            [
+              1,
+              0,
+              0,
+              0
+            ]
+          ],
+          "20061095": [
+            [
+              3,
+              0,
+              0,
+              0
+            ]
+          ],
+          "20061097": [
+            [
+              2,
+              0,
+              0,
+              0
+            ]
+          ],
+          "20061098": [
+            [
+              9,
+              0,
+              0,
+              0
+            ]
+          ]
+        },
+        "speedup": 5.479053287768698,
+        "last_round_retries": 15,
+        "candidate_ns": [
+          322724847
+        ],
+        "median_ms": 322.724847
+      },
+      {
+        "first": 20061000,
+        "last": 20061099,
+        "classes": 75,
+        "SUCCEEDED": 279,
+        "events": 1525,
+        "REVERTED": 95,
+        "root": "0x79aa40da8f9137d1225175322016328723d5b3dae2b584b9c107c491f45777c",
+        "workers": 4,
+        "chained_os": true,
+        "rust_workers": 4,
+        "migration_checked": false,
+        "rust_ns": [
+          2228313911
+        ],
+        "rust_ms": 2228.313911,
+        "additional_rust_reads": {
+          "20061009": [
+            [
+              2,
+              0,
+              0,
+              0
+            ]
+          ],
+          "20061038": [
+            [
+              4,
+              0,
+              0,
+              0
+            ]
+          ],
+          "20061042": [
+            [
+              2,
+              0,
+              0,
+              0
+            ]
+          ],
+          "20061052": [
+            [
+              5,
+              1,
+              1,
+              1
+            ]
+          ],
+          "20061074": [
+            [
+              5,
+              0,
+              0,
+              0
+            ]
+          ],
+          "20061079": [
+            [
+              6,
+              0,
+              0,
+              0
+            ]
+          ],
+          "20061086": [
+            [
+              6,
+              0,
+              0,
+              0
+            ]
+          ],
+          "20061088": [
+            [
+              5,
+              0,
+              0,
+              0
+            ]
+          ],
+          "20061089": [
+            [
+              3,
+              0,
+              0,
+              0
+            ]
+          ],
+          "20061095": [
+            [
+              5,
+              0,
+              0,
+              0
+            ]
+          ],
+          "20061097": [
+            [
+              2,
+              0,
+              0,
+              0
+            ]
+          ],
+          "20061098": [
+            [
+              9,
+              0,
+              0,
+              0
+            ]
+          ],
+          "20061099": [
+            [
+              8,
+              0,
+              0,
+              0
+            ]
+          ]
+        },
+        "speedup": 4.8148660055334895,
+        "last_round_retries": 15,
+        "candidate_ns": [
+          462798738
+        ],
+        "median_ms": 462.798738
+      },
+      {
+        "first": 20061000,
+        "last": 20061099,
+        "classes": 75,
+        "SUCCEEDED": 279,
+        "events": 1525,
+        "REVERTED": 95,
+        "root": "0x79aa40da8f9137d1225175322016328723d5b3dae2b584b9c107c491f45777c",
+        "workers": 4,
+        "chained_os": true,
+        "rust_workers": 4,
+        "migration_checked": false,
+        "rust_ns": [
+          2131315982
+        ],
+        "rust_ms": 2131.315982,
+        "additional_rust_reads": {
+          "20061009": [
+            [
+              2,
+              0,
+              0,
+              0
+            ]
+          ],
+          "20061038": [
+            [
+              4,
+              0,
+              0,
+              0
+            ]
+          ],
+          "20061042": [
+            [
+              2,
+              0,
+              0,
+              0
+            ]
+          ],
+          "20061052": [
+            [
+              5,
+              1,
+              1,
+              1
+            ]
+          ],
+          "20061074": [
+            [
+              19,
+              0,
+              0,
+              0
+            ]
+          ],
+          "20061079": [
+            [
+              6,
+              0,
+              0,
+              0
+            ]
+          ],
+          "20061086": [
+            [
+              6,
+              0,
+              0,
+              0
+            ]
+          ],
+          "20061088": [
+            [
+              8,
+              0,
+              0,
+              0
+            ]
+          ],
+          "20061089": [
+            [
+              1,
+              0,
+              0,
+              0
+            ]
+          ],
+          "20061095": [
+            [
+              5,
+              0,
+              0,
+              0
+            ]
+          ],
+          "20061097": [
+            [
+              2,
+              0,
+              0,
+              0
+            ]
+          ],
+          "20061098": [
+            [
+              9,
+              0,
+              0,
+              0
+            ]
+          ],
+          "20061099": [
+            [
+              8,
+              0,
+              0,
+              0
+            ]
+          ]
+        },
+        "speedup": 4.565645549655752,
+        "last_round_retries": 16,
+        "candidate_ns": [
+          466815910
+        ],
+        "median_ms": 466.81591
+      }
+    ],
+    "public-signed": {
+      "host": "x86_64",
+      "cpu": 2,
+      "rounds": 7,
+      "rust_class_steps": false,
+      "chained_os": false,
+      "bridge_sha256": "4e39f7ecaf815c27a7b3f441400956fabe3764ea4124b87168957e6eec6da1c6",
+      "account_sha256": "a7bac920252744606161019a2f63294bbeb31cd1ea236c3a20cc96ade78f2c9c",
+      "token_sha256": "9ec95c08900d33b8bf15ced26904209d0d20d970032268e915b703e87cd7d3c1",
+      "cases": [
+        {
+          "count": 128,
+          "paid_reverts": 32,
+          "samples_ns": {
+            "c": [
+              21526222,
+              37286428,
+              22862910,
+              26349486,
+              23308266,
+              32599478,
+              24552466
+            ],
+            "rust": [
+              569747561,
+              704127688,
+              609462076,
+              592478613,
+              729736089,
+              620364448,
+              477461244
+            ]
+          },
+          "median_ns": {
+            "c": 24552466,
+            "rust": 609462076
+          },
+          "speedup": 24.8228457377764
+        }
+      ]
+    },
+    "perseverance-signed": {
+      "host": "x86_64",
+      "cpu": 2,
+      "rounds": 7,
+      "rust_class_steps": false,
+      "chained_os": true,
+      "bridge_sha256": "2fd267b61ac324b89be8fb895f14795ca27bdc14eb452aa1e382950246557682",
+      "account_sha256": "a7bac920252744606161019a2f63294bbeb31cd1ea236c3a20cc96ade78f2c9c",
+      "token_sha256": "9ec95c08900d33b8bf15ced26904209d0d20d970032268e915b703e87cd7d3c1",
+      "cases": [
+        {
+          "count": 128,
+          "paid_reverts": 32,
+          "samples_ns": {
+            "c": [
+              27229826,
+              27908962,
+              23047233,
+              26595374,
+              22131745,
+              23132369,
+              22443496
+            ],
+            "rust": [
+              94155303,
+              124341226,
+              85213651,
+              83636963,
+              84291451,
+              80404708,
+              78783263
+            ]
+          },
+          "median_ns": {
+            "c": 23132369,
+            "rust": 84291451
+          },
+          "speedup": 3.643874563820074
+        }
+      ]
+    }
+  }
+}

@@ -354,7 +354,8 @@ int main(void)
         assert(!cvm_write(v,at((long)seg,0),x));
         assert(!cvm_write(v,at((long)seg,1),felt(1)));
         assert(cvm_deduce(v,at((long)seg,2),&y) == CVM_MISSING);
-        assert(cvm_validate(v,(long)seg,&stop) != CVM_OK);
+        /* The Rust VM says so: tests/edges, "and no output is read". */
+        assert(cvm_validate(v,(long)seg,&stop) == CVM_OK);
     }
     cvm_free(v);
     v = cvm_new(p,caps,11,0);

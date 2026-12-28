@@ -3,6 +3,7 @@
  * of a step can be worked out later from its registers. */
 #include <string.h>
 #define CVM_KEEP_ROWS
+#define CVM_BORROW
 #include "touch.h"
 
 #ifndef CVM_OWN_BLOCKS
@@ -34,39 +35,36 @@ static void mark_interval(const Cvm *v, CvmTouch *t, CvmAddr a, size_t n)
 
 #include "class_loop.h"
 
-/* Specialize the class loop once for a full trace and once for
- * direct stack metering. Keeping the mode constant lets the compiler
- * drop the unused row stores and the per-step mode branches. */
-CVM_HOT
-static CvmError kept_rows(Cvm *v, const CvmHints *h, CvmHost *host, size_t budget,
-                          const CvmAddr *stop, CvmRegs *rows, size_t *done,
-                          CvmTouch *touch, size_t *skipped)
+/* What both ways to keep rows ask for before the first step. */
+static CvmError keeps(const Cvm *v, const CvmHints *h, const CvmHost *host, const CvmRegs *rows)
 {
-    *done = 0;
     if (!h || h->program != v->program) return CVM_IDENTITY;
-    if (!rows || !host || v->assigned_only) return CVM_HINT;
-    /* Full-width plans use all rows. cvm_meter_hinted has already
-     * initialized the number of omitted rows to zero. */
-    if (h->wide) return cvm_run_hinted(v,h,host,budget,stop,rows,done,1);
-    return run_class(v,h,host,budget,stop,done,rows,
-                     touch ? touch->seen+cvm_cells_before(v,v->segments+1) : NULL,skipped,touch);
+    return !rows || !host || v->assigned_only ? CVM_HINT : CVM_OK;
 }
 
+/* A loop for each way. In one loop for both, every step of a trace would ask
+ * whether to mark its cells, and every marked step whether to store a row. */
+CVM_APART
 CvmError cvm_observe_hinted(Cvm *v, const CvmHints *h, CvmHost *host,
                             size_t budget, const CvmAddr *stop, CvmRegs *rows,
                             size_t *done)
 {
     (void)cvm_control;          /* only the traced loop of cpu.c needs it */
-    return kept_rows(v,h,host,budget,stop,rows,done,NULL,NULL);
+    *done = 0;
+    TRY(keeps(v,h,host,rows));
+    return run_class(v,h,host,budget,stop,done,rows,NULL,NULL,NULL);
 }
 
+CVM_APART
 CvmError cvm_meter_hinted(Cvm *v, const CvmHints *h, CvmHost *host,
                           size_t budget, const CvmAddr *stop, CvmRegs *rows,
                           size_t *done, CvmTouch *touch, size_t *skipped)
 {
-    *skipped = 0;
-    if (!touch) return cvm_observe_hinted(v,h,host,budget,stop,rows,done);
-    return kept_rows(v,h,host,budget,stop,rows,done,touch,skipped);
+    unsigned char *marks;
+    *done = *skipped = 0;
+    TRY(keeps(v,h,host,rows));
+    marks = touch->seen+cvm_cells_before(v,v->segments+1);
+    return run_class(v,h,host,budget,stop,done,rows,marks,skipped,touch);
 }
 
 /* Segment zero is touched as a whole and builtin segments do not count. */

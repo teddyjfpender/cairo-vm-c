@@ -282,8 +282,8 @@ static void class_image(void)
     assert(!cvm_class_program(code,1));
 }
 
-/* Run the final hint from the second word on either side of the
- * compact limit. Truncating an endpoint would skip the comparison. */
+/* Run the final hint from the second word on either side of
+ * 65,535. An index of two bytes would skip the comparison. */
 static void hint_width(void)
 {
     static const Felt code[2] = {{{0,0,0,0}},{{0x208b7fff7fff7ffeUL,0,0,0}}};
@@ -312,7 +312,7 @@ static void hint_width(void)
         rows[n-1].pc = 1;
         rows[n-1].args[1].imm.limb[0] = 1;
         h = cvm_hints(p,rows,n);
-        assert(h && CVM_BOUND(h,1) == n-1 && CVM_BOUND(h,2) == n);
+        assert(h && h->bounds[1] == n-1 && h->bounds[2] == n);
         assert(h->ops[1] == OP_HINT && h->ops[2] == CVM_PLAIN);
         for (mode = 0; mode < 3; ++mode) {
             v = cvm_new(p,caps,2,0);

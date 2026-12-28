@@ -77,6 +77,7 @@ void cvm_syscall_names(Felt names[CVM_SYS_WITH_LEGACY])
 int cvm_syscall_items(size_t sys) { return strpbrk(table[sys].layout,"Sk") != NULL; }
 
 /* The request is wrong in this cell. x is the value at fault, if there is one. */
+CVM_COLD
 static CvmError malformed(Frame *f, size_t cell, const CvmValue *x)
 {
     CvmFailure *failure;
@@ -152,6 +153,7 @@ static CvmError add_span(Frame *f, Answer *a, const Felt *data, size_t n,
     return CVM_OK;
 }
 
+CVM_COLD
 static CvmError fail(Frame *f, Answer *a, const char *why)
 {
     a->failed = 1;
@@ -451,6 +453,7 @@ static CvmError deploy(Frame *f, const Request *r, Answer *a)
     return nested(f,&t,a);
 }
 
+CVM_COLD
 static CvmError meta_tx(Frame *f, const Request *r, Answer *a)
 {
     const CvmCallbacks *host;
@@ -777,7 +780,10 @@ static CvmError act(Frame *f, const Request *r, CvmWord item, CvmUsage *usage, A
     case CVM_SYS_GET_BLOCK_HASH: return block_hash(f,x->limb[0],a);
     case CVM_SYS_SEND_MESSAGE_TO_L1:
         if (w->request->rules->any_l1_address == CVM_FORBIDDEN &&
-            (x->limb[3] || x->limb[2] >> 32)) return malformed(f,2,r->x);
+            (x->limb[3] || x->limb[2] >> 32)) {
+            if (w->status == CVM_RETURNED) w->fault.kind = CVM_FAULT_L1;
+            return malformed(f,f->image->legacy ? 1 : 2,r->x);
+        }
         return cvm_add_message(w,f->call,x,r->data[0],r->count[0]);
     case CVM_SYS_KECCAK: return keccak(f,r,item,usage,a);
     case CVM_SYS_SHA256_PROCESS_BLOCK: return sha(f,r,0,a);

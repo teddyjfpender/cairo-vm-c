@@ -404,7 +404,9 @@ static CvmError evaluate(Circuit *c, CvmAddr add_base, CvmWord adds,
 
     TRY(read_value(c, mul_base, &c->modulus, &known));
     if (!known) return CVM_MISSING;
-    if (is_zero(&c->modulus) || is_one(&c->modulus)) return CVM_MATH;
+    /* No compiler writes these, nor a gate without inputs below. The reference
+     * goes on, so the contract has not failed: the library has no answer. */
+    if (is_zero(&c->modulus) || is_one(&c->modulus)) return CVM_HINT;
     TRY(pointer(c, mul_base, 4, &c->values));
     TRY(pointer(c, mul_base, 5, &c->offsets[1]));
     if (adds) TRY(pointer(c, add_base, 5, &c->offsets[0]));
@@ -422,7 +424,7 @@ static CvmError evaluate(Circuit *c, CvmAddr add_base, CvmWord adds,
         if (status == NULLIFIED && first_failure == muls) first_failure = j;
         ++j;
     }
-    if (i < adds) return CVM_MISSING;
+    if (i < adds) return CVM_HINT;
     TRY(headers(c, add_base, 0, adds));
     return headers(c, mul_base, 1, first_failure);
 }

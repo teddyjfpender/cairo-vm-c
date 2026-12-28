@@ -1,0 +1,101 @@
+# Where this library decides by a comparison or a range, and who says what is right.
+# tests/edges.py reads this: each hint, builtin, instruction and syscall has to stand here,
+# each function and each file of src/ too, and "now" has to be true.
+#
+# rules | function | what it decides | before | now
+#
+# before, now: who said what is right at these limits, before answers.txt came and now.
+#   hand      a person or a model of ours, so a wrong rule could prove itself right
+#   rust      the Rust VM, but only outside of make check: fuzz/run.py diff, make check-rust
+#   stored    the Rust VM, stored as a digest or a file
+#   edges     the Rust VM at the limits: answers.txt
+#   starknet  Starknet's blockifier: ../starknet/{expected,play,writes}.txt
+#   nobody    no other implementation can be asked, for the reason given
+
+# ---- Hints of Cairo 1 ----
+new ALLOC, ALLOC_CONST | hints.c allocate | a new segment, the place inside a known one, a size below 2^64 | rust | edges
+new LT, LE | hints.c run | the order of two felts | rust | edges
+new LE_ADDR | extra.c cvm_le_addr | the order of two pointers, also of other segments, and of felts | rust | edges
+new SPLIT, DIVMOD | hints.c run | the divisor is not 0, the first factor is at most its bound | rust | edges
+new WIDE, DIV256, DIV512 | hints.c divide_wide | operands below 2^128, a divisor that is not 0 | rust | edges
+new SQRT | extra.c cvm_isqrt | the largest root, which is below 2^126 | rust | edges
+new SQRT256 | extra.c cvm_isqrt256 | operands below 2^128, the largest root, its remainder in halves | rust | edges
+new FIELD_SQRT | extra.c cvm_field_sqrt | square or not, the smaller root | rust | edges
+new ARCS, ARC_FIRST, ARC_SECOND | hints.c cvm_hint_arcs | which arc is the longest, a not over b | rust | edges
+new U256_INV | circuit.c cvm_invmod256 | invertible or not, operands below 2^128, modulus 0 and 1 | rust | edges
+new CIRCUIT | circuit.c evaluate | which gate is ready, which value has no inverse, modulus 0 and 1, words below 2^96 | rust | edges
+new DICT_ALLOC, DICT_INIT, DICT_READ, DICT_WRITE, DICT_UPDATE | dict.c owner | which dictionary a pointer means, the value that was there | rust | edges
+new DICT_INDEX | dict.c cvm_dict_index | the number of a dictionary | rust | edges
+new DICT_SQUASH, DICT_ACCESS, DICT_SKIP, DICT_DELTA, DICT_CONTINUE, DICT_NEXT | dict.c cvm_dict_squash | accesses divisible by 3, keys at 2^128, the order of keys and accesses, the last of each | rust | edges
+new OLD_NO_INDICES, OLD_ALL_ACCESSES, OLD_ALL_KEYS, OLD_THIRD_ARC, OLD_LT_INPUT | hints.c run | nothing: they only assert what holds | rust | edges
+new PRINT | hints.c check_print | a range of one segment that is filled | rust | edges
+new SYSCALL | syscall.c cvm_answer_syscall | see the syscalls below | starknet | starknet
+new POINT | hints.c point_witness | the caller gives a point of the curve, the reference draws one | nobody | nobody
+
+# ---- Hints of Cairo 0 ----
+old ALLOC, ARC_FIRST, ARC_SECOND, ARC_LAST | legacy.c lower | they are hints of Cairo 1 | hand | edges
+old NOT_ZERO, NOT_EQUAL, IS_ZERO, NN, IS_NN, IS_NN_OUT, ASSERT_LE, ASSERT_LE_08, ASSERT_LT, IS_LE | legacy.c cvm_legacy_hint | zero, equal, below 2^128 as a difference, pointers of two segments | hand | edges
+old IS_250, IS_SMALL, POSITIVE, SPLIT, SQRT | legacy.c over | below 2^250, 2^251-256, the bound of range checks; 2^250 itself is open | hand | edges
+old DIVREM | legacy.c cvm_legacy_hint | a divisor from 1 to p // 2^128 | hand | edges
+old SIGNED_DIVREM | legacy.c signed_divrem | a quotient from -bound to bound, a bound up to 2^127, a divisor from 1 | hand | edges
+old SPLIT_INT | legacy.c over | a base that is not 0, a remainder below the bound; the bound itself is open | hand | edges
+old SPLIT_64, SPLIT_128, SPLIT_FELT, BITS, GE_10, GE_2, PARITY, POW_BIT | legacy.c cvm_legacy_hint | below 2^64, 2^128, 10, 2, odd | hand | edges
+old ARCS | legacy.c cvm_legacy_hint | which arc is the longest, a not over b | hand | edges
+old CARRY, CARRY_LOW, CARRY_128 | legacy.c carry | a sum of 2^128 and more | hand | edges
+old SUB_256 | legacy.c subtract_256 | a difference below zero | hand | edges
+old SQRT_256, SQRT_256_FELT | legacy.c sqrt_256 | the largest root, a root of 2^128 | hand | edges
+old NN_256, NN_384 | legacy.c cvm_legacy_hint | the sign of wide numbers | hand | edges
+old DIV_256, DIV_256_EXPANDED, DIV_384, DIV_768 | legacy.c divide_wide | a divisor that is not 0, a quotient over its words | hand | edges
+old ENTER, EXIT, MEMCPY, CONTINUE | legacy.c enter | scopes that are open, a count from 1 to p-1 | hand | edges
+old ECDSA | legacy.c signature | which pair a signature belongs to, a second one for it | hand | edges
+old POINT | legacy.c random_point | the first number of a chain of hashes that is on the curve | hand | edges
+old BLAKE_LE, BLAKE_BE, BLAKE_SMALL, SHA_WORD | legacy.c hash_words | words below 2^32 | hand | edges
+old KECCAK_WRITE, KECCAK_WORD, KECCAK_PARTIAL, KECCAK_BYTES, KECCAK_OUTPUT, KECCAK_INPUT_3, KECCAK_INPUT_6, KECCAK_INPUT_9, KECCAK_INPUT_12, KECCAK_INPUT_15 | legacy.c split_bytes | how many bytes are left, 8 or 136 of them | hand | edges
+old SYSCALL | syscall.c cvm_legacy_syscall | see the syscalls below | hand | starknet
+
+# ---- Builtins ----
+builtin OUTPUT | builtin.c settle | cells without a hole | rust | edges
+builtin RANGE128, RANGE96 | builtin.c cvm_validate_value | a felt below 2^128, 2^96 | rust | edges
+builtin BITWISE, PEDERSEN, POSEIDON, EC_OP, KECCAK | builtin.c instance | inputs that are there, below 2^251 and 2^200, points on the curve, equal x | rust | edges
+builtin ECDSA | builtin.c cvm_signed | r, s and the key in their ranges, a pair with its signature | rust | edges
+builtin ADD_MOD, MUL_MOD | modulo.c cvm_mod_check | n from 1, words below 2^96, the multiple of p, the chain of instances | rust | edges
+builtin ARENA | builtin.c cvm_bind | the reference has only its hints: new DICT_ALLOC and the like | nobody | nobody
+builtin NONE | store.c cvm_write | a plain segment has no rule | nobody | nobody
+
+# ---- Instructions and memory ----
+cpu FLAGS | decode.c cvm_supported | which flags, offsets and extensions are an instruction | rust | edges
+cpu JUMPS | cpu.c update | where pc, ap and fp may go, 2^64 | rust | edges
+cpu POINTERS | cpu.c calculate | sums and differences of pointers, 2^64 | rust | edges
+cpu QM31 | qm31.c cvm_qm | coordinates below 2^31-1, a divisor that is not 0 | rust | edges
+cpu BLAKE | opcode.c cvm_blake_step | words and counter below 2^32, output cells that are free or equal | rust | edges
+memory EXPORT | relocate.c cvm_relocate_pointer | the address of each segment and cell | stored | stored
+memory TEMPORARY | temporary.c cvm_temp_finish | rules without a circle, cells that meet are equal | hand | edges
+memory HOLES | touch.c cvm_touch_holes | cells that nobody read, which cost steps | starknet | starknet
+proof PADDING | proof.c enough | instances up to a power of two, rows of the end loop | rust | rust
+proof LAYOUT | runner.c names | which builtins a layout has | rust | rust
+
+# ---- Calls ----
+syscall CallContract, LibraryCall, Deploy, MetaTxV0, ReplaceClass, GetClassHashAt | syscall.c parse | addresses and hashes below 2^251, deploy_from_zero 0 or 1, spans | hand | starknet
+syscall StorageRead, StorageWrite | syscall.c parse | domain 0, a key below 2^251 | hand | starknet
+syscall EmitEvent | syscall.c within | 50 keys, 300 felts, 3000 events | hand | starknet
+syscall SendMessageToL1 | syscall.c act | a receiver below 2^160 | hand | starknet
+syscall GetBlockHash | syscall.c block_hash | a number below 2^64, ten blocks behind this one | starknet | starknet
+syscall Keccak | syscall.c keccak | words below 2^64, a multiple of 17 | hand | starknet
+syscall Sha256ProcessBlock, Sha512ProcessBlock | syscall.c sha | words below 2^32, 2^64 | hand | starknet
+syscall Secp256k1New, Secp256k1GetPointFromX, Secp256k1GetXy, Secp256k1Add, Secp256k1Mul | syscall.c wide | halves below 2^128, coordinates below the prime, a parity 0 or 1 | hand | starknet
+syscall Secp256r1New, Secp256r1GetPointFromX, Secp256r1GetXy, Secp256r1Add, Secp256r1Mul | syscall.c wide | the same | hand | starknet
+syscall GetExecutionInfo | info.c cvm_info_write | which fields each version and class is shown | starknet | starknet
+limit GAS | syscall.c select_syscall | gas below 2^64, enough for the price of a syscall and its items | hand | starknet
+limit STEPS | call.c last_step | the last step that a call may take | hand | starknet
+limit DEPTH | syscall.c deepest | 50 calls inside each other | hand | starknet
+limit END | call.c finish | how a call may return, what lies behind its arrays | starknet | starknet
+limit RULES | rules.c cvm_worker_rules_fault | what a caller may leave out: our own interface | nobody | nobody
+limit STATE | state.c cvm_answer | what a callback may answer: our own interface | nobody | nobody
+
+# ---- Files without a rule of their own ----
+# They calculate, store or repeat what stands above. The checks that compare them with it:
+# encode.c, plan.c, repeat.c, cache.c, natural.c, residue.h, felt.c, curve.c, ec.c, jacobian.h, keccak.c,
+# keccak_schedule.h, poseidon.c, poseidon_keys.h, pedersen.h, blake.c, blake3.c, blake_batch.h, sha2.c, sha3.c,
+# signature.h, curve_constants.h, dict_bins.h, assigned.h, borrow.h, gas.h, hint_word.h, info.h, internal.h,
+# journal.h, quick.h, slot.h, specialize.h, touch.h, worker.h, class_loop.h, copy_limit.h, engine.c,
+# divsteps.h, xyzz.h, product_adx.h, stark_scalar.h, poseidon_batch.h, poseidon_ifma.h

@@ -57,6 +57,15 @@ static void dictionary_keys(const CvmProgram *p)
         assert(!cvm_write(v,at(2,3),pointer(3)));
         assert(!cvm_write(v,at(2,4),number(1)));
         assert(!cvm_dict_new(v,&host,at(2,6)));
+        /* The key of the last pass is unknown again, also in a tree that
+         * is no longer empty. */
+        x = number(3);
+        k = key;
+        k.limb[0] = 11;
+        assert(!cvm_dict_write(v,at(4,8),&k,&x));
+        assert(!cvm_dict_read(v,at(4,0),&key,at(1,5)));
+        got = cvm_read(v,at(1,5));
+        assert(got.kind == CVM_FELT && !got.as.f.limb[0]);
         x = number(4+pass);
         assert(!cvm_dict_write(v,at(4,0),&key,&x));
         assert(!cvm_dict_read(v,at(4,0),&key,at(1,0)));

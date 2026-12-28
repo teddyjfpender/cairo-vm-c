@@ -60,10 +60,22 @@ build/play: tests/play.c $(COPIED) $(COPIED:.c=.h) examples/starknet_0_14_4.h bu
 	$(CC) $(CPPFLAGS) -Iexamples $(CFLAGS) $(WARN) $< $(COPIED) build/libcvm.a -o $@
 build/writes: tests/writes.c $(COPIED) $(COPIED:.c=.h) examples/starknet_0_14_4.h build/libcvm.a
 	$(CC) $(CPPFLAGS) -Iexamples $(CFLAGS) $(WARN) $< $(COPIED) build/libcvm.a -o $@
-check-c: $(TESTS)
+build/edges: tests/edges.c build/libcvm.a
+	$(CC) $(CPPFLAGS) -Isrc $(CFLAGS) $(WARN) $^ -o $@
+# Ask the reference about the limits of each rule again, and store what it says.
+.PHONY: record-edges
+record-edges: build/edges
+	CARGO_TARGET_DIR=build/edges-reference cargo build --locked --manifest-path tests/edges/reference/Cargo.toml
+	python3 -B tests/edges.py --record build/edges-reference/debug/edges
+# tests/live_plans.py loads this file, but needs a model that is not public. It has to compile.
+build/plan-inspector.o: tests/plan.c $(HDR) build/.flags | build
+	$(CC) $(CPPFLAGS) -Isrc $(CFLAGS) $(WARN) -fPIC -c $< -o $@
+check-c: $(TESTS) build/plan-inspector.o
 	@set -e; for t in $(TESTS); do echo "$$t"; ./$$t; done
 check: export FIELD_FLAGS = $(CFLAGS)
-check: all check-c cli build/starknet build/play build/writes
+check: all check-c cli build/starknet build/play build/writes build/edges
+	python3 -B tests/edges.py
+	CC="$(CC)" python3 -B tests/compiles.py
 	python3 -B tests/report.py
 	python3 -B tests/links.py
 	CC="$(CC)" python3 -B tests/host_doc.py
@@ -218,7 +230,7 @@ check-stack: build/test-calls
 	ulimit -s 512 && ./build/test-calls
 # Plant faults in what the caller gives: some test must notice each.
 .PHONY: check-faults
-check-faults: build/cvm_pair.c build/cvm_block.c build/cvm_mixed.c
+check-faults: build/libcvm.so build/cvm_pair.c build/cvm_block.c build/cvm_mixed.c
 	CC="$(CC)" python3 -B tests/faults.py
 check-heap: build/test-heap build/test-engine-heap
 	./build/test-engine-heap
@@ -328,7 +340,7 @@ SCARB_OUT = build/scarb/dev/given
 GIVEN = given.casm.json expected.txt play.casm.json play.txt writes.txt
 COMPILED = hello.casm.json account.casm.json account.class
 REFERENCE = CARGO_TARGET_DIR=build/reference cargo run --locked --manifest-path $(STARKNET)/reference/Cargo.toml --
-HAND = build/hand/hand.casm.json build/hand/hand.json tests/legacy/fixtures/security.json build/hand/writes.cases
+HAND = build/hand/hand.casm.json build/hand/hand.json tests/legacy/fixtures/security.json build/hand/named.json build/hand/writes.cases
 .PHONY: starknet-reference check-starknet update-starknet
 starknet-reference: build/libcvm.so
 	cd $(STARKNET) && SCARB_TARGET_DIR="$(CURDIR)/build/scarb" "$(SCARB)" build
@@ -442,7 +454,7 @@ VERIFY_C = python3 -B formal/source/verify_c.py
 VERIFY_HEAP = python3 -B formal/source/verify_heap.py
 .PHONY: check-assurance check-source check-source-copy check-source-calls \
         check-source-memory check-source-dict check-source-hints check-source-product \
-        check-source-given check-source-cache
+        check-source-given check-source-cache check-source-reuse check-source-grouped
 # Everything that a public checkout can check.
 check-assurance: check check-heap check-bindings check-formal
 	$(MAKE) verify-quint
@@ -450,7 +462,8 @@ check-assurance: check check-heap check-bindings check-formal
 # Run serially to keep the symbolic engines within the available RAM.
 check-source:
 	$(MAKE) -j1 check-source-copy check-source-calls check-source-dict check-source-hints \
-		check-source-product check-source-cache check-source-given check-source-memory
+		check-source-product check-source-cache check-source-reuse check-source-grouped \
+		check-source-given check-source-memory
 check-source-copy:
 	$(NEED) lean verifast cbmc
 	CC="$(CC)" CPPFLAGS="$(CPPFLAGS)" CFLAGS="$(CFLAGS)" WARN="$(WARN)" \
@@ -482,6 +495,12 @@ check-source-given:
 check-source-cache:
 	$(NEED) cbmc
 	python3 -B formal/source/cache.py
+check-source-reuse:
+	$(NEED) cbmc
+	python3 -B formal/source/reuse.py
+check-source-grouped:
+	$(NEED) cbmc
+	python3 -B formal/source/grouped.py
 check-source-dict:
 	$(NEED) verifast cbmc
 	$(VERIFY_HEAP) dict

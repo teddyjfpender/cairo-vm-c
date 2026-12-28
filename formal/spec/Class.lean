@@ -224,6 +224,29 @@ theorem one_exact (good : p.Good c) (s t : State) (h : one p s = some t) : step 
   · exact jump_exact good h
   · exact equation_exact good h
 
+/-! ### Instructions that follow each other at once
+
+A call and the return that it leads to, returns that land on returns, and an
+adjustment with the jump behind it. C takes them without a return to the head of
+its loop, and only if the next one has no hint, is no exit and has a step left. -/
+
+def follows (p : Program) (stop : Option (Nat × Nat)) (s : State) : Bool :=
+  s.pcSegment = 0 && !p.hinted s.pc && stop ≠ some (0, s.pc)
+
+def oneAfterAnother (p : Program) (stop : Option (Nat × Nat)) : RowBlock :=
+  Trace.loop some (one p) (follows p stop) id row
+
+/-- ANY CHAIN OF SINGLE FORMS IS THAT OF THE PLAIN RUN, rows included. Every pair
+of `run_class` is a chain that ends earlier, which `Block.mixed_eq` allows. -/
+theorem chain_rows (good : p.Good c) (quiet : Quiet p hints) : Exact c stop hints (oneAfterAnother p stop) := by
+  refine loop_rows (look := id) (inv := fun _ => True) row (fun _ _ h => by cases h; exact ⟨trivial, rfl⟩)
+    (fun s t _ h => ⟨trivial, as_exec (one_exact good s t h)⟩) ?_ (fun _ _ => rfl) (fun _ _ => rfl)
+  intro s _ h
+  simp only [follows, Bool.and_eq_true, Bool.not_eq_true', decide_eq_true_eq] at h
+  obtain ⟨⟨seg, hint⟩, halt⟩ := h
+  exact ⟨by simp only [machine, id, seg, decide_eq_false_iff_not]; exact fun e => halt e.symm,
+    quiet s seg hint⟩
+
 /-! ### All of them -/
 
 /-- After a group C goes on with the next instruction at once, if there is no
@@ -243,17 +266,17 @@ theorem least_inside {b : RowBlock} (h : Inside b) (k : Nat) : Inside (atLeast k
   exact h n s o (Option.filter_eq_some_iff.mp e).1
 
 /-- What C does with an instruction that is no append: a row of loads or stores
-through one pointer, or one instruction. It comes here from the head of the loop
-and also straight after a group of appends. -/
+through one pointer, or single instructions one after another. It comes here from
+the head of the loop and also straight after a group of appends. -/
 def others (p : Program) (stop : Option (Nat × Nat)) : RowBlock :=
-  either (loadRows p stop) (either (indirectRows p stop) (single (one p)))
+  either (loadRows p stop) (either (indirectRows p stop) (oneAfterAnother p stop))
 
 def classBlock (p : Program) (stop : Option (Nat × Nat)) : RowBlock :=
   either (atLeast 4 (copyRows p stop)) (either (andThen (groupRows p stop) (others p stop) (next p stop)) (others p stop))
 
 theorem class_rows (good : p.Good c) (quiet : Quiet p hints) : Exact c stop hints (classBlock p stop) := by
   have rest : Exact c stop hints (others p stop) :=
-    (load_rows good quiet).either ((indirect_rows good quiet).either (single_rows (one_exact good)))
+    (load_rows good quiet).either ((indirect_rows good quiet).either (chain_rows good quiet))
   refine (least_rows (copy_rows good quiet) 4).either (((group_rows good quiet).andThen rest _ ?_).either rest)
   intro s h
   simp only [next, Bool.and_eq_true, Bool.not_eq_true', decide_eq_true_eq] at h
@@ -366,6 +389,7 @@ end Spec.Class
 #print axioms Spec.Class.sum_rows
 #print axioms Spec.Class.single_rows
 #print axioms Spec.Class.one_exact
+#print axioms Spec.Class.chain_rows
 #print axioms Spec.Class.least_rows
 #print axioms Spec.Class.class_rows
 #print axioms Spec.Class.class_inside

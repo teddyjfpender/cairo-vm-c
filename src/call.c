@@ -296,8 +296,8 @@ static CvmError finish_step(Frame *f, const CvmHints *h, CvmRegs *rows)
 {
     size_t i, k, end;
     f->cut = 0;
-    end = CVM_BOUND(h,f->vm->r.pc.off+1);
-    for (i = CVM_BOUND(h,f->vm->r.pc.off); h->hints[i].kind != CVM_SYSCALL; ++i) {}
+    end = h->bounds[f->vm->r.pc.off+1];
+    for (i = h->bounds[f->vm->r.pc.off]; h->hints[i].kind != CVM_SYSCALL; ++i) {}
     for (k = i+1; k < end; ++k)
         if (h->hints[k].kind == CVM_SYSCALL) return cvm_stop(f->w,CVM_WHY_HINT,CVM_HINT);
     while (++i < end) TRY(cvm_hint_run(f->vm,h->hints+i,&f->host));
@@ -498,6 +498,9 @@ static CvmError execute(Frame *f, const CvmHints *h, CvmAddr stop, int count_hol
             info_missed(f)) return cvm_stop(w,CVM_WHY_RETURN,err);
         if (w->status == CVM_RETURNED && f->sys < 0 && !f->vm->hint_failed)
             *diagnose = err;
+        /* Versions of the Rust VM differ about an instruction that no compiler writes. */
+        if (err == CVM_INSTRUCTION && !f->vm->hint_failed && cvm_open_instruction(f->vm))
+            return cvm_stop(w,CVM_WHY_HINT,err);
         /* A value that a builtin refuses is a fault of the contract. */
         return cvm_stop(w,err <= CVM_MATH || err == CVM_BUILTIN ? CVM_WHY_VM : CVM_WHY_HINT,err);
     }
@@ -643,6 +646,7 @@ static CvmError show_witness(Frame *f, CvmError err)
 }
 
 /* A call that fails before its first step has one word to say. */
+CVM_COLD
 static CvmError fail_early(CvmWorker *w, CvmCall *c, const char *why)
 {
     Felt *word;
@@ -879,6 +883,7 @@ CvmError cvm_invoke(CvmWorker *w, const Frame *parent, const Target *t, size_t *
 
 /* ---- One request ------------------------------------------------------- */
 
+CVM_APART
 static void add(CvmResources *sum, Counts *into, const CvmResources *more)
 {
     size_t i;
@@ -926,6 +931,7 @@ static void sum_up(CvmWorker *w, CvmReceipt *out)
     }
 }
 
+CVM_COLD
 static CvmStatus refused(CvmReceipt *out, CvmReason why, const char *field)
 {
     out->failure.reason = why;

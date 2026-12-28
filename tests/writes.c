@@ -9,7 +9,7 @@
 #include "revert_text.h"
 #include "starknet_0_14_4.h"
 
-#define CLASSES 4
+#define CLASSES 5
 #define CHECK(x) do if (!(x)) { \
     fprintf(stderr,"%s:%d: %s, %s\n",__FILE__,__LINE__,#x,name); exit(1); \
 } while (0)
@@ -51,11 +51,12 @@ static void print(const Felt *x)
 static CvmClass *read_old(const CvmEngine *e)
 {
     CvmLegacyHint *hints;
+    CvmLegacyMessage *told;
     CvmEntry *entries;
     CvmClass *c;
     CvmExpr *x;
     Felt *code;
-    size_t i, k, words, n, m;
+    size_t i, k, words, n, m, t;
     words = read_word();
     code = calloc(words,sizeof *code);
     CHECK(code);
@@ -80,7 +81,15 @@ static CvmClass *read_old(const CvmEngine *e)
         entries[i].count = read_word();
         for (k = 0; k < entries[i].count; ++k) entries[i].builtins[k] = (CvmBuiltin)read_word();
     }
-    CHECK(!cvm_legacy_compile(e,code,words,hints,n,entries,m,NULL,0,&c,NULL));
+    t = read_word();
+    told = calloc(t+1,sizeof *told);
+    CHECK(told);
+    for (i = 0; i < t; ++i) {
+        told[i].start = read_word();
+        told[i].end = read_word();
+    }
+    CHECK(!cvm_legacy_compile(e,code,words,hints,n,entries,m,told,t,&c,NULL));
+    free(told);
     free(entries);
     free(hints);
     free(code);
@@ -117,6 +126,22 @@ static int class_code(void *context, const Felt *hash, CvmCode *code)
     return CVM_HOST_OK;
 }
 
+static int block_hash(void *context, CvmWord number, Felt *hash)
+{
+    (void)context;
+    (void)number;
+    *hash = small(0);
+    return CVM_HOST_OK;
+}
+
+/* No call names a point of a curve, except the one at infinity. */
+static int secp(void *context, const CvmSecp *q, CvmSecpPoint *out)
+{
+    (void)context;
+    (void)out;
+    return q->op == CVM_SECP_NEW || q->op == CVM_SECP_FROM_X ? CVM_HOST_NONE : CVM_HOST_CANNOT;
+}
+
 /* ---- One call -------------------------------------------------------------- */
 
 static void print_call(const CvmCall *c)
@@ -140,14 +165,15 @@ static void print_call(const CvmCall *c)
 
 static void one_case(CvmWorker *w, CvmWord flags)
 {
-    static char text[4000];
+    static char text[40000];
+    const char *why;
     static const Felt signature[3] = {{{71,0,0,0}}, {{72,0,0,0}}, {{73,0,0,0}}};
     CvmCallbacks host;
     CvmBlockInfo block;
     CvmTxInfo tx;
     CvmRequest q;
     CvmReceipt r;
-    Felt args[8];
+    static Felt args[400];
     size_t i, n;
     memset(&host,0,sizeof host);
     memset(&block,0,sizeof block);
@@ -162,6 +188,9 @@ static void one_case(CvmWorker *w, CvmWord flags)
     host.storage = storage;
     host.class_hash = class_hash;
     host.class_code = class_code;
+    host.block_hash = block_hash;
+    host.deploy_address = cvm_deploy_address;
+    host.secp = secp;
     block.number = 1234;
     tx.version = small(1);
     tx.chain_id = small(1);
@@ -193,8 +222,12 @@ static void one_case(CvmWorker *w, CvmWord flags)
     if (r.status != CVM_ENDED) return;
     n = revert_text(text,sizeof text,w,&q,&r,1);
     while (n && text[n-1] == '\n') text[--n] = 0;
-    printf("why %d %s %s\n",r.failure.reason,cvm_error(r.failure.error),
-           n ? strrchr(text,'\n')+1 : "");
+    printf("why %d %s ",r.failure.reason,cvm_error(r.failure.error));
+    /* Some cases are about the whole text. */
+    for (why = strncmp(name,"told_",5) || !n ? n ? strrchr(text,'\n')+1 : "" : text; *why; ++why)
+        if (*why == '\n') printf(" | ");
+        else putchar(*why);
+    printf("\n");
 }
 
 /* The first argument is one of the ways to run: fast, checked, traced, fast with
@@ -215,6 +248,7 @@ int main(int argc, char **argv)
     memset(&l,0,sizeof l);
     l.steps = 1UL << 20;
     l.flags = way == 1 ? CVM_WORKER_CHECKED : way == 2 ? CVM_WORKER_TRACE : 0;
+    l.bytes = 1UL << 36;        /* address space for calls 50 deep */
     if (way == 4) l.cells = 65536;
     CHECK(!cvm_worker_create(e,&l,&w));
     /* One worker for all: nothing of a call may show in the next one. */
