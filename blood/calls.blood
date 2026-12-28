@@ -4,6 +4,7 @@ namespace cairo
 // are installed. Reads search live keys only, independent of block length.
 priv struct Slot { contract: Felt, key: Felt, value: Felt }
 
+@derive(Copy)
 priv struct Change { index: u64, old: Felt }
 
 priv struct Event {
@@ -16,7 +17,6 @@ priv struct Event {
 @derive(Copy)
 priv struct Signature { r: Felt, s: Felt }
 
-@derive(Copy)
 priv struct Mark { writes: u64, slots: u64, events: u64, nonce: u64, class_hash: Felt, fees: u64 }
 
 priv struct Host {
@@ -78,7 +78,6 @@ priv fn lookup(slots: [Slot], contract: Felt, key: Felt) -> Felt {
     felt(0)
 }
 
-@derive(Copy)
 priv struct Call {
     contract: Felt, caller: Felt, name: Felt, gas: u64
     validate: bool = false, category: u64 = 1
@@ -126,7 +125,7 @@ priv fn begin_call(mut c: Contract, call: Call, data: [Felt]) -> Frame fails { F
     c.vm.cells.push(ptr(input, data.len()))
     c.vm.cells.push(ptr(fp, 0))
     c.vm.cells.push(ptr(ret, 0))
-    Frame { call, entry: e }
+    Frame { call: call.clone(), entry: e }
 }
 
 priv fn copy_span(vm: Machine, a: Felt, b: Felt, mut words: Vec<Felt>, limit: u64) fails { Fault } {

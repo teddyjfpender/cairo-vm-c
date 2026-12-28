@@ -32,3 +32,19 @@ check-peer: all peer
 
 bench-peer: all peer
 	python3 -B perseverance.py $(BENCH)
+
+# The optional stack benchmark builds upstream Rust and C only as peers.
+.PHONY: stack-peers check-stack bench-stack
+stack-peers: all
+	$(MAKE) -C ../blockifier all
+	./stack/rust/build.sh
+	./stack/rust/build-block.sh
+	../build/sign-block 128 > ../build/signed128.words
+
+check-stack: stack-peers
+	python3 -B stack/compare.py --check-only
+	python3 -B stack/compare.py --check-only --corpus ../build/signed128.words
+
+bench-stack: stack-peers
+	python3 -B stack/compare.py $(BENCH)
+	python3 -B stack/compare.py --corpus ../build/signed128.words $(BENCH)

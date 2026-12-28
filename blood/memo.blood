@@ -35,6 +35,7 @@ priv fn hash_pair(mut cache: BuiltinCache, table: PedersenTable, x: Felt, y: Fel
 }
 
 // Repeated public keys often use the same deterministic field root.
+@derive(Copy)
 priv struct Root { x: Felt, y: Felt }
 
 priv fn hint_root(mut h: Host, table: RootTable, x: Felt) -> Felt {

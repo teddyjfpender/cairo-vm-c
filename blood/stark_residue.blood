@@ -10,47 +10,6 @@ priv fn stark_jacobian(x: Felt, y: Felt) -> StarkJacobian {
     StarkJacobian { x: poseidon_in(x), y: poseidon_in(y), z: one, zz: one }
 }
 
-// Six cross products occupy words 1..6. Double their sum before
-// adding the four diagonal squares, then reuse the sparse reduction.
-@inline(always)
-@overflow(wrap)
-priv fn stark_mont_square(x: Felt) -> Felt {
-    let ab = x.a.mul_wide(x.b)
-    let ac = x.a.mul_wide(x.c)
-    let ad = x.a.mul_wide(x.d)
-    let bc = x.b.mul_wide(x.c)
-    let bd = x.b.mul_wide(x.d)
-    let cd = x.c.mul_wide(x.d)
-    let (v2, k) = std.u64.add_carry(ab.hi, ac.lo, 0)
-    let (v3, k) = std.u64.add_carry(ac.hi, ad.lo, k)
-    let v4 = ad.hi + k
-    let (v3, k) = std.u64.add_carry(v3, bc.lo, 0)
-    let (v4, k) = std.u64.add_carry(v4, bd.lo, k)
-    let v5 = bd.hi + k
-    let (v4, k) = std.u64.add_carry(v4, bc.hi, 0)
-    let (v5, k) = std.u64.add_carry(v5, cd.lo, k)
-    let v6 = cd.hi + k
-
-    let (v1, k) = std.u64.add_carry(ab.lo, ab.lo, 0)
-    let (v2, k) = std.u64.add_carry(v2, v2, k)
-    let (v3, k) = std.u64.add_carry(v3, v3, k)
-    let (v4, k) = std.u64.add_carry(v4, v4, k)
-    let (v5, k) = std.u64.add_carry(v5, v5, k)
-    let (v6, v7) = std.u64.add_carry(v6, v6, k)
-
-    let aa = x.a.mul_wide(x.a)
-    let bb = x.b.mul_wide(x.b)
-    let cc = x.c.mul_wide(x.c)
-    let dd = x.d.mul_wide(x.d)
-    let (b, k) = std.u64.add_carry(v1, aa.hi, 0)
-    let (c, k) = std.u64.add_carry(v2, bb.lo, k)
-    let (d, k) = std.u64.add_carry(v3, bb.hi, k)
-    let (e, k) = std.u64.add_carry(v4, cc.lo, k)
-    let (f, k) = std.u64.add_carry(v5, cc.hi, k)
-    let (g, k) = std.u64.add_carry(v6, dd.lo, k)
-    mont_reduce(Felt { a: aa.lo, b, c, d }, Felt { a: e, b: f, c: g, d: dd.hi + v7 + k })
-}
-
 // h < 3.2p, so only 0, p, 2p and 3p can represent zero.
 @inline(always)
 priv fn stark_gap_zero(h: Felt) -> bool {

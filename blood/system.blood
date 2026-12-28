@@ -139,6 +139,7 @@ priv fn indirect(mut vm: Machine, d: Insn) -> bool fails { Fault } {
     true
 }
 
+@inline(always)
 priv fn contract_step(mut vm: Machine, fast: bool, remaining: u64) -> u64 fails { Fault } {
     let plan = vm.plans[vm.regs.pc.off]
     if plan.path == .Invalid { fail plan.fault }

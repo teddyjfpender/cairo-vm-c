@@ -8,7 +8,6 @@ priv struct Inputs {
     pay: [Felt; 7], multi: [Felt; 13]
 }
 
-@derive(Copy)
 priv struct Receipt {
     hash: Felt, reverted: bool, bill: ChargeBill
     first: u64, end: u64
