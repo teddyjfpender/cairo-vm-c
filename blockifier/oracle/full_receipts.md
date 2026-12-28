@@ -47,6 +47,20 @@ side. The workload differed, so those clocks are diagnostic only.
 Totals are medians of whole traversals. Individual phase medians need
 not sum to the total. The shared host introduced run-to-run variation.
 
+The serial C retention phase went from 73.509 ms to 0.157 ms. The
+ratio using the raw medians is 468.74× for retention alone. The complete
+C workload fell by 13.53% from 384.126 to 332.138 ms. Moving ownership
+does not eliminate encoding and checksumming.
+
+As a separate publication test, both policies wrote all 100 captures
+through the verified-anchor handshake to fresh private directories.
+The Rust decoder accepted all 200 frames. Each pair matched in every
+typed field, including the ordered call trees and access logs.
+Comparing JSON arrays directly would reject valid differences in the
+iteration order of `HashSet` fields such as `accessed_storage_keys`.
+Arbitrary arrays must retain their order. The matching check uses
+Blockifier's native types, without sorting transactions or reads.
+
 ### Choosing a retention policy
 
 The default retains borrowed records with the current producer's JSON
