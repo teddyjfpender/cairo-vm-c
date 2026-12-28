@@ -1,0 +1,32 @@
+namespace cairo
+
+test "Pedersen waves preserve variable lengths, duplicate inputs and colliding cache keys" {
+    let vm = Machine.new([felt(0)], 16, start(0, 0))?
+    vm.table = PedersenTable.new()
+    vm.cache = block_cache(true)
+    let block = LegacyBlock { txs: [] }
+    for i in 0u64..26 {
+        let args: Vec<Felt> = []
+        for j in 0..(i % 6) { args.push(felt(1024 * (i % 3) + j)) }
+        block.txs.push(LegacyTx { deploy: i % 2 == 0, first: felt(33), second: negf(felt(42)), args })
+    }
+    let chain = short_string("SN_MAIN")
+    let work = v0_digests(block, chain, vm.table)
+    for i in 0..block.txs.len() {
+        let expected = scalar_digest(mut vm, chain, block.txs[i])
+        assert expected.hash == work[i].hash
+        assert expected.address == work[i].address
+        assert expected.selector == work[i].selector
+    }
+}
+
+test "invalid legacy input cannot stage unknown class or absent sender" {
+    let h = fresh_legacy(felt(2), true)
+    let frames: Vec<Contract> = []
+    let digest = V0Digest { address: felt(9), selector: felt(3), hash: felt(1) }
+    let tx = LegacyTx { deploy: true, first: felt(5), second: felt(4), args: [] }
+    assert (try legacy_tx(mut frames, mut h, tx, digest)) is .Err(.Unsupported)
+    tx.deploy = false
+    assert (try legacy_tx(mut frames, mut h, tx, digest)) is .Err(.Unsupported)
+    assert h.deployed.is_empty() && h.calls.is_empty()
+}

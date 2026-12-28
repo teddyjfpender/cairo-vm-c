@@ -44,22 +44,31 @@ priv fn legacy_chain(mut vm: Machine, fields: [Felt]) -> Felt {
     hash_pair(mut vm.cache, vm.table, h, felt(fields.len()))
 }
 
-priv fn legacy_tx(mut frames: Vec<Contract>, mut s: LegacyState, tx: LegacyTx) -> LegacyReceipt fails { Fault } {
-    let args_hash = legacy_chain(mut frames[0].vm, tx.args)
+priv fn scalar_digest(mut vm: Machine, chain: Felt, tx: LegacyTx) -> V0Digest {
+    let args_hash = legacy_chain(mut vm, tx.args)
     let sender = tx.first
     let name = tx.second
     let prefix = short_string("invoke")
     if tx.deploy {
-        if !eqf(tx.second, s.host.class_hash) { fail .Unsupported }
         prefix = short_string("deploy")
         name = entry_selector("constructor")
-        sender = reduce_address(legacy_chain(mut frames[0].vm, [
+        sender = reduce_address(legacy_chain(mut vm, [
             short_string("STARKNET_CONTRACT_ADDRESS"), felt(0), tx.first, tx.second, args_hash,
         ]))
+    }
+    let hash = legacy_chain(mut vm, [prefix, sender, name, args_hash, chain])
+    V0Digest { address: sender, selector: name, hash }
+}
+
+priv fn legacy_tx(mut frames: Vec<Contract>, mut s: LegacyState, tx: LegacyTx, digest: V0Digest) -> LegacyReceipt fails { Fault } {
+    let sender = digest.address
+    let name = digest.selector
+    let hash = digest.hash
+    if tx.deploy {
+        if !eqf(tx.second, s.host.class_hash) { fail .Unsupported }
         if installed(s, sender) { fail .Conflict }
         s.deployed.push(sender)
     } else if !installed(s, sender) { fail .Unsupported }
-    let hash = legacy_chain(mut frames[0].vm, [prefix, sender, name, args_hash, s.host.chain])
     s.host.hash = hash
     s.host.sender = sender
     s.tx_steps = 0
@@ -77,8 +86,11 @@ priv fn legacy_block(mut frames: Vec<Contract>, mut s: LegacyState, block: Legac
     let before = mark(s.host)
     let deployed = s.deployed.len()
     let receipts = Vec.with_capacity<LegacyReceipt>(block.txs.len())
-    for tx in block.txs {
-        match try legacy_tx(mut frames, mut s, tx) {
+    let hashes: Vec<V0Digest> = if s.host.fast { v0_digests(block, s.host.chain, frames[0].vm.table) } else { [] }
+    for i in 0..block.txs.len() {
+        let tx = block.txs[i]
+        let digest = if s.host.fast { hashes[i] } else { scalar_digest(mut frames[0].vm, s.host.chain, tx) }
+        match try legacy_tx(mut frames, mut s, tx, digest) {
             .Ok(r) => { receipts.push(r) },
             .Err(e) => {
                 restore(mut s.host, before)
