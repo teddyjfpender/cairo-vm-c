@@ -2,6 +2,8 @@
  * the synthetic height-17 smoke fixture. This tiny Cairo program asserts
  * the host values and writes a fixed test output. It is not the OS. */
 #include "dispatch.h"
+#include "registry_internal.h"
+#include "../examples/starknet_0_14_4.h"
 #include "transition.h"
 #include <json-c/json.h>
 #include <string.h>
@@ -480,6 +482,209 @@ static void class_commitments(const SnosInput *in)
     snos_class_index_free(index);
 }
 
+/* Independent V2 vector using blockifier/oracle/casm_hash.py. The class
+ * tree is the single 251-bit edge to key 6. Its value is Poseidon of
+ * CONTRACT_CLASS_LEAF_V0 and COMPILED. State roots use the unchanged
+ * contract fixtures from class_commitments above. */
+#define COMPILED "0x55f0b4d04df3003a25fc9f814114d696c87f59119038a8abbdec46caa6c7618"
+#define CODE_LEAF "0x664f61faaa7aa784d22acbaf575757ca1054c61bf68682411aac7b4971e48c1"
+#define CODE_ROOT "0x527c94172176ff56f2ba63ef3696b3e382afb56519469d9aca19a38379f360"
+static const char dynamic_casm[] =
+    "{\"prime\":\"0x800000000000011000000000000000000000000000000000000000000000001\","
+    "\"entry_points_by_type\":{\"EXTERNAL\":[{\"selector\":\"0xe\",\"offset\":0,\"builtins\":[]}],"
+    "\"CONSTRUCTOR\":[],\"L1_HANDLER\":[]},\"bytecode\":["
+    /* Store GetBlockHash, 80000 and calldata[0] at syscall_ptr. */
+    "\"0x480680017fff8000\",\"0x476574426c6f636b48617368\",\"0x400280007ffb7fff\","
+    "\"0x480680017fff8000\",\"0x13880\",\"0x400280017ffb7fff\","
+    "\"0x480280007ffc8000\",\"0x400280027ffb7fff\","
+    /* Return gas, end pointer, success, and span of the returned hash. */
+    "\"0x480280037ffb8000\",\"0x482680017ffb8000\",\"0x6\",\"0x480280047ffb8000\","
+    "\"0x482680017ffb8000\",\"0x5\",\"0x482680017ffb8000\",\"0x6\",\"0x208b7fff7fff7ffe\"],"
+    "\"hints\":[[8,[{\"SystemCall\":{\"system\":{\"Deref\":{\"register\":\"FP\",\"offset\":-5}}}}]],"
+    "[11,[{\"TestLessThan\":{\"lhs\":{\"Immediate\":\"0x1\"},\"rhs\":{\"Immediate\":\"0x0\"},"
+    "\"dst\":{\"register\":\"AP\",\"offset\":0}}}]]]}";
+
+static SnosRun *contract_run(SnosPending *p, SnosRegistry *reg, SnosDispatch *d, CvmError expected)
+{
+    SnosProvider provider = snos_dispatch_provider(d);
+    SnosReport report = {0};
+    SnosRun *run = NULL;
+    CHECK(!snos_dispatch_bind_contracts(d,p,reg));
+    const char *why = snos_run_prepared(&p->input,&p->job,&provider,&run,&report);
+    if (report.vm != expected || (!expected && why))
+        fprintf(stderr,"site=%zu pc=%ld:%lu got %s expected %s\n",snos_dispatch_progress(d).site,
+                report.os.registers.pc.seg,report.os.registers.pc.off,
+                why ? why : "ok",cvm_error(expected));
+    CHECK(report.vm == expected && !!why == !!expected && !!run == !expected);
+    return run;
+}
+
+static int historical_hash(void *context, CvmWord number, Felt *out)
+{
+    const SnosInput *s = context;
+    CHECK(number == s->height-10);
+    *out = s->historical_hash;
+    return CVM_HOST_OK;
+}
+
+/* Cross-check our static expectations on Blockifier's ordinary contract
+ * worker. It executes the same compiled class with its own syscall host
+ * and without the OS stack, segment layout or hint provider. */
+static void check_worker(SnosPending *p, SnosRegistry *reg, const CvmEngine *engine,
+                         const BfCall *call, const BfCalldata *args)
+{
+    const BfClass *image = snos_registry_code(reg,p->classes,&call->class_hash);
+    CHECK(image && image->sierra);
+    CvmCallbacks callbacks = {.context=&p->input,.block_hash=historical_hash};
+    CvmBlockInfo block = {.number=p->input.height};
+    CvmRequest request = {.rules=&starknet_0_14_4,.host=&callbacks,.mode=CVM_EXECUTE,
+        .code={.image=image->image,.metering=CVM_BY_GAS},.gas=call->gas,.block=&block,
+        .kind=call->kind,.contract=call->contract,.selector=call->selector,.caller=call->caller,
+        .class_hash=call->class_hash,.args=args->args,.count=args->count};
+    CvmWorker *worker;
+    CHECK(!cvm_worker_create(engine,NULL,&worker));
+    CvmReceipt rc;
+    CHECK(cvm_worker_call(worker,&request,&rc) == CVM_RETURNED);
+    CHECK(rc.calls == 1 && rc.total.steps == call->steps && rc.gas_left == call->gas_left &&
+          rc.result_count == call->count && !memcmp(rc.result,call->result,sizeof(Felt)) &&
+          rc.access_count == 1 && rc.accesses->kind == CVM_ACCESS_BLOCK_HASH &&
+          !memcmp(&rc.accesses->value,&p->input.historical_hash,sizeof(Felt)));
+    cvm_worker_destroy(worker);
+}
+
+static void dynamic_class(const SnosInput *in)
+{
+    static const char proof[] =
+        "{\"classes_proof\":[{\"node_hash\":\"" CODE_ROOT "\",\"node\":{\"child\":\"" CODE_LEAF
+        "\",\"length\":251,\"path\":\"0x6\"}}],"
+        "\"contracts_proof\":{\"nodes\":[],\"contract_leaves_data\":[]},"
+        "\"contracts_storage_proofs\":[],\"global_roots\":{\"block_hash\":\"0x3\","
+        "\"contracts_tree_root\":\"0x32dae7226b1f57f315576ad0b9f6c50f58c17c9e9ba01c0e1ba59db2bd81447\","
+        "\"classes_tree_root\":\"" CODE_ROOT "\"}}";
+    SnosPending p = {.input={.height=17,.parent_hash={{3}},.block_hash={{4}},
+                             .historical_hash={{13}},.count=1}};
+    SnosInput *s = &p.input;
+    CHECK(felt_parse(&s->old_root,"0xb011bc059488d89d38fda55aaca8016d6f5c8440652336d55818e74437760e"));
+    CHECK(felt_parse(&s->new_root,"0x33df32e74f479b74387d68e55f0053d4f867a2dc4fcd53db8144be221873f23"));
+    struct json_object *classes = json_tokener_parse(proof), *casm = json_tokener_parse(dynamic_casm);
+    struct json_object *contracts = json_tokener_parse(json_object_to_json_string(in->before)), *global;
+    CHECK(casm && classes && contracts && json_object_object_get_ex(contracts,"global_roots",&global));
+    CHECK(!json_object_object_add(global,"classes_tree_root",json_object_new_string(CODE_ROOT)));
+    Felt one = {{1}}, arg = {{7}}, hash = {{6}}, compiled;
+    CHECK(felt_parse(&compiled,COMPILED));
+    SnosAccount *account = snos_account_open(contracts,&s->old_root,&s->parent_hash,&one,&arg,1,NULL);
+    CHECK(account);
+    SnosParent *before = snos_parent_create(s,&account,1);
+    SnosChange change = {.address=one,.key=arg,.after={{13}}};
+    SnosParent *after = snos_parent_advance(before,s,&change,1,NULL,1);
+    CHECK(before && after);
+    CvmEngine *engine;
+    CHECK(!cvm_engine_create(CVM_ABI_VERSION,0,&engine));
+    SnosRegistry *reg = snos_registry_new(engine,BF_CHAINED_OS);
+    CHECK(reg && !snos_registry_add(reg,&hash,casm,1));
+    CHECK(!snos_registry_bind(reg,s,before,classes));
+    SnosClassIndex *other = snos_class_open_index(classes,&s->old_root,&s->parent_hash,&hash,&compiled,1);
+    CHECK(other);
+    json_object_put(contracts);
+    json_object_put(casm);
+    json_object_put(classes);
+    p.before = before;
+    p.after = after;
+    p.classes = snos_registry_opening(reg);
+
+    BfBlock block = {.number=17};
+    BfInput tx = {.tx={.version=3,.kind=BF_INVOKE,.calldata=&compiled,.calldata_len=1}};
+    SnosExpected want = {.hash={{77}}};
+    p.job.decoded.request = (SnosHostRequest){.version="0.14.4",.block=&block,.old_hash=&s->historical_hash,
+                                              .inputs=&tx,.expected=&want,.count=1};
+    BfCalldata args = {&arg,1};
+    CvmAccess access = {.kind=CVM_ACCESS_BLOCK_HASH,.key=arg,.value={{13}}};
+    BfWitness witness = {&args,1,&access,1};
+    Felt result = {{13}};
+    BfCall call = {.parent=BF_ROOT,.caller={{11}},.contract={{12}},.class_hash=hash,.selector={{14}},
+                   .gas=100000,.gas_left=79190,.sierra=1,.phase=BF_EXECUTE,.kind=CVM_EXTERNAL,
+                   .result=&result,.count=1,.steps=12};
+    check_worker(&p,reg,engine,&call,&args);
+    SnosExecution execution = {.receipt={.hash={{77}},.calls=&call,.ncalls=1,.syscalls=1}};
+    p.job.capture = (SnosCapture){.transactions=&execution,.count=1,.witnesses=&witness};
+
+    Felt prefix[] = {
+        {{0x040780017fff7fffUL}}, {{8}}, /* ap += 8 */
+        {{0x480680017fff8000UL}}, {{90000}}, /* gas after initial budget */
+        {{0x480a80007fff8000UL}}, {{0x480a80037fff8000UL}}, /* syscall and calldata */
+        {{0x4826800180038000UL}}, {{1}}, /* calldata_end */
+        {{0x1088800580018000UL}} /* call abs [fp+5] */
+    };
+    Felt program[N(prefix)+N(code)-10];
+    memcpy(program,prefix,sizeof prefix);
+    memcpy(program+N(prefix),code+10,(N(code)-10)*sizeof *code);
+    program[N(prefix)+1] = s->old_root;
+    program[N(prefix)+4] = s->new_root;
+    SnosSite hints[] = {
+        {0,SNOS_ADD_SEGMENT,{{0}}}, {0,SNOS_LOAD_NEXT_TX,{F(7)}},
+        {0,SNOS_TX_CALLDATA,{F(1),F(2)}}, {0,SNOS_CHECK_TX_HASH,{I(77)}}, {0,SNOS_START_TX,{{0}}},
+        {0,SNOS_CHECK_CALL,{I(0),I(11),I(12),I(6),I(14)}},
+        {0,SNOS_CALL_INPUT,{I(0),F(3),F(4)}}, {0,SNOS_BLOCK_INFO,{F(6)}},
+        {0,SNOS_SET_SYSCALL_PTR,{I(0),F(0)}}, {8,SNOS_LOAD_CALL_CODE,{I(0),P(1,0),F(5)}},
+        ZERO(FINISH_CALL_CODE), SITE(CHECK_SYSCALL_END,{SNOS_AP,-4,0}), ZERO(END_TX),
+        {N(prefix)+48-10,SNOS_CHECK_BLOCK_HASH,{P(-13,5)}}
+    };
+    size_t cap[] = {N(program),128,13,[15]=4,6,1,1,3,7,19};
+    SnosMap map = {.plan={.code=program,.words=N(program),.capacity=cap,.segments=N(cap),
+                          .max_steps=100},.sites=hints,.count=N(hints),.scope_limit=1,
+                   .hint_limit=N(hints)+2};
+    SnosDispatch *d = NULL;
+    ++hints[10].pc;
+    CHECK(snos_dispatch_new(&map,&d) == CVM_HINT && !d);
+    --hints[10].pc;
+    CHECK(!snos_dispatch_new(&map,&d));
+    SnosProvider provider = snos_dispatch_provider(d);
+    SnosRun *run = NULL;
+    SnosReport report = {0};
+    CHECK(!snos_dispatch_bind_pending(d,&p));
+    CHECK(snos_run_prepared(s,&p.job,&provider,&run,&report) && !run);
+    CHECK(!snos_dispatch_bind_contracts(d,&p,reg));
+    p.classes = other;
+    CHECK(snos_dispatch_bind_contracts(d,&p,reg) == CVM_IDENTITY);
+    p.classes = snos_registry_opening(reg);
+    CHECK(snos_run_prepared(s,&p.job,&provider,&run,&report) && !run);
+    run = contract_run(&p,reg,d,CVM_OK);
+    CHECK(snos_dispatch_progress(d).executed == N(hints)+2);
+    felt_at(run,16,3,(Felt){{79190}});
+    felt_at(run,16,5,result);
+    felt_at(run,20,6,(Felt){{3334}});
+    felt_at(run,21,17,(Felt){{0x208b7fff7fff7ffeUL}});
+    CvmValue costs = snos_read(run,(CvmAddr){21,18});
+    CHECK(costs.kind == CVM_PTR && costs.as.p.seg == 20 && !costs.as.p.off);
+    snos_free(run);
+    run = NULL;
+    CHECK(snos_run_prepared(s,&p.job,&provider,&run,&report) && !run);
+    ++compiled.limb[2]; contract_run(&p,reg,d,CVM_IDENTITY); --compiled.limb[2];
+    ++access.value.limb[2]; contract_run(&p,reg,d,CVM_IDENTITY); --access.value.limb[2];
+    ++call.gas; contract_run(&p,reg,d,CVM_IDENTITY); --call.gas;
+    ++call.gas_left; contract_run(&p,reg,d,CVM_IDENTITY); --call.gas_left;
+    ++call.failed; contract_run(&p,reg,d,CVM_IDENTITY); --call.failed;
+    ++call.steps; contract_run(&p,reg,d,CVM_IDENTITY); --call.steps;
+    ++result.limb[1]; contract_run(&p,reg,d,CVM_IDENTITY); --result.limb[1];
+    ++call.kind; contract_run(&p,reg,d,CVM_MISSING); --call.kind;
+    --cap[21]; contract_run(&p,reg,d,CVM_LIMIT); ++cap[21];
+    program[8].limb[0] = 0x1088800080018000UL; /* jump to syscall segment */
+    contract_run(&p,reg,d,CVM_HINT);
+    program[8] = prefix[8];
+    snos_free(contract_run(&p,reg,d,CVM_OK));
+    snos_dispatch_free(d);
+    --map.hint_limit;
+    CHECK(!snos_dispatch_new(&map,&d));
+    contract_run(&p,reg,d,CVM_LIMIT);
+    snos_dispatch_free(d);
+    snos_class_index_free(other);
+    snos_registry_free(reg);
+    cvm_engine_destroy(engine);
+    snos_parent_free(after);
+    snos_parent_free(before);
+    snos_account_free(account);
+}
+
 int main(int argc, char **argv)
 {
     CHECK(argc == 2);
@@ -522,6 +727,7 @@ int main(int argc, char **argv)
     snos_dispatch_free(d);
     commitments(&in,&w);
     class_commitments(&in);
+    dynamic_class(&in);
     snos_input_close(&in);
     free(w.capture);
     free(w.decode);

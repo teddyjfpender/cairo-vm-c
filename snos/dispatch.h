@@ -120,6 +120,8 @@ typedef enum {
     SNOS_SPLIT_DESCEND,              /* -> length, word */
     SNOS_ENTER_DESCEND,              /* length, word */
     SNOS_SYSTEM_CALL,                /* syscall_ptr, strict Cairo 1 packet accounting */
+    SNOS_LOAD_CALL_CODE,             /* checked index, compiled hash -> call abs target */
+    SNOS_FINISH_CALL_CODE,           /* first site at call PC + 1 */
     SNOS_OP_END
 } SnosOp;
 enum { SNOS_MAX_REFS = 6 };
@@ -154,6 +156,11 @@ CvmError snos_dispatch_new(const SnosMap *map, SnosDispatch **out);
  * even on failure. Leave the staged job and its snapshots alive and
  * unchanged for the entire run. A failed bind cancels any previous one. */
 CvmError snos_dispatch_bind_pending(SnosDispatch *d, const SnosPending *pending);
+/* For maps executing Cairo 1 contracts. Also binds pending state.
+ * registry must own the pending class opening and outlive the run.
+ * The caller must pin the full CASM, including the uncommitted hints. */
+CvmError snos_dispatch_bind_contracts(SnosDispatch *d, const SnosPending *pending,
+                                       const SnosRegistry *registry);
 SnosProvider snos_dispatch_provider(SnosDispatch *d);
 SnosProgress snos_dispatch_progress(const SnosDispatch *d);
 void snos_dispatch_free(SnosDispatch *d);

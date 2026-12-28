@@ -85,6 +85,9 @@ CvmError snos_seal(const SnosRun *run, unsigned workers, int *fd);
  * complete private VM pages while building the archive. Optional released
  * reports bytes successfully advised away, not peak RSS savings. */
 CvmError snos_seal_take(SnosRun **run, unsigned workers, int *fd, size_t *released);
+/* Use a private directory on a filesystem supporting hard links and
+ * directory fsync. On success file and directory are synchronized.
+ * A late error can leave a complete destination. Verify before retry. */
 CvmError snos_save_as(const SnosRun *run, const char *destination, SnosCompression mode);
 CvmError snos_save(const SnosRun *run, const char *destination);
 

@@ -1,6 +1,10 @@
 /* Typed subset of the Cairo 0 and Starknet OS hint processors. No Python
  * execution, source-string heuristics, per-step parsing or heap growth. */
 #include "dispatch.h"
+#include "contract_internal.h"
+#include "registry_internal.h"
+#include "../src/internal.h"
+#include "../src/worker.h"
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
@@ -44,6 +48,18 @@ typedef struct {
     Branch root, branch[];
 } Traversal;
 
+typedef struct { const CvmClass *image; long segment; } Loaded;
+typedef struct {
+    const SnosRegistry *registry;
+    Loaded loaded[SNOS_MAX_KEYS];
+    size_t count, steps;
+    CvmAddr costs, target;
+    CvmRegs caller;
+    const CvmClass *active;
+    const CvmEntry *entry;
+    int returned;
+} Contracts;
+
 struct SnosDispatch {
     SnosMap map;
     SnosSite *sites;
@@ -70,6 +86,7 @@ struct SnosDispatch {
     size_t syscall_call, child, events, messages, packets, opened;
     int strict_syscalls;
     Traversal *tree;
+    Contracts *contracts;
     int bound, running, checked_block, checked_tx, loaded, started;
 };
 
@@ -118,7 +135,8 @@ static const char *const roles[SNOS_OP_END] = {
     [SNOS_ENTER_LEFT] = "", [SNOS_ENTER_RIGHT] = "", [SNOS_ENTER_NEW_NODE] = "w",
     [SNOS_ENTER_BIT_0] = "r", [SNOS_ENTER_BIT_1] = "r", [SNOS_DESCEND] = "rrw",
     [SNOS_SPLIT_DESCEND] = "ww", [SNOS_ENTER_DESCEND] = "rr",
-    [SNOS_SYSTEM_CALL] = "r"
+    [SNOS_SYSTEM_CALL] = "r",
+    [SNOS_LOAD_CALL_CODE] = "rrw", [SNOS_FINISH_CALL_CODE] = ""
 };
 
 static int valid_site(const SnosSite *s)
@@ -157,6 +175,7 @@ void snos_dispatch_free(SnosDispatch *d)
     free(d->keys);
     free(d->storage);
     free(d->tree);
+    free(d->contracts);
     free(d);
 }
 
@@ -172,20 +191,29 @@ CvmError snos_dispatch_new(const SnosMap *m, SnosDispatch **out)
         m->scope_limit > 65536 || m->key_limit > 32000000 ||
         m->read_limit > 32000000 || m->squash_limit > 32000000)
         return CVM_LIMIT;
-    int storage = 0, tree = 0;
+    int storage = 0, tree = 0, contracts = 0, strict = 0;
     for (size_t i = 0; i < m->count; ++i) {
         if (m->sites[i].pc >= m->plan.words ||
             (i && m->sites[i-1].pc > m->sites[i].pc) || !valid_site(m->sites+i))
             return CVM_HINT;
         if (m->sites[i].kind >= SNOS_WRITE_OLD_BLOCK &&
             m->sites[i].kind <= SNOS_UPDATE_ALIAS_COUNTER) storage = 1;
-        if (m->sites[i].kind >= SNOS_STATE_ROOTS && m->sites[i].kind <= SNOS_ENTER_DESCEND) tree = 1;
+        SnosOp op = m->sites[i].kind;
+        if (op >= SNOS_STATE_ROOTS && op <= SNOS_ENTER_DESCEND) tree = 1;
+        if (op == SNOS_SYSTEM_CALL) strict = 1;
+        if (op == SNOS_LOAD_CALL_CODE) {
+            if (i+1 == m->count || m->sites[i+1].pc != m->sites[i].pc+1 ||
+                m->sites[i+1].kind != SNOS_FINISH_CALL_CODE) return CVM_HINT;
+            tree = contracts = strict = 1;
+        }
+        if (op == SNOS_FINISH_CALL_CODE && (!i || m->sites[i-1].kind != SNOS_LOAD_CALL_CODE))
+            return CVM_HINT;
     }
     SnosDispatch *d = calloc(1, sizeof *d);
     if (!d) return CVM_LIMIT;
     d->map = *m;
-    for (size_t i = 0; i < m->count; ++i)
-        if (m->sites[i].kind == SNOS_SYSTEM_CALL) d->strict_syscalls = 1;
+    d->strict_syscalls = strict;
+    if (contracts) d->contracts = calloc(1,sizeof *d->contracts);
     if (tree) {
         size_t depth = m->scope_limit < TREE_HEIGHT+1 ? m->scope_limit : TREE_HEIGHT+1;
         d->tree = calloc(1,sizeof *d->tree + depth*sizeof(Branch));
@@ -210,7 +238,7 @@ CvmError snos_dispatch_new(const SnosMap *m, SnosDispatch **out)
     size_t rows = m->squash_limit > m->read_limit ? m->squash_limit : m->read_limit;
     if (rows) d->order = malloc(rows*sizeof *d->order);
     if (m->squash_limit) d->keys = malloc(m->squash_limit*sizeof *d->keys);
-    if (!d->sites || !d->start || !d->scopes || !d->trackers || !d->slots || !d->heads ||
+    if ((contracts && !d->contracts) || !d->sites || !d->start || !d->scopes || !d->trackers || !d->slots || !d->heads ||
         (m->key_limit && !d->entries) || (rows && !d->order) ||
         (m->squash_limit && !d->keys) || (storage && !d->storage) || (tree && !d->tree)) {
         snos_dispatch_free(d);
@@ -253,6 +281,7 @@ CvmError snos_dispatch_bind_pending(SnosDispatch *d, const SnosPending *p)
     if (!d || !d->tree) return CVM_OPERAND;
     d->bound = d->running = 0;
     memset(d->tree,0,sizeof *d->tree);
+    if (d->contracts) memset(d->contracts,0,sizeof *d->contracts);
     if (!p || !p->before || !p->after || (p->input.count && !p->classes))
         return CVM_OPERAND;
     Binding b = {.pending=p,.parent={p->before,p->after},.classes=p->classes,
@@ -263,6 +292,18 @@ CvmError snos_dispatch_bind_pending(SnosDispatch *d, const SnosPending *p)
         !snos_parent_roots(p->after,b.contracts+1,&after) || cmp(&b.class_root,&after) ||
         (b.classes && cmp(snos_class_root(b.classes),&b.class_root))) return CVM_IDENTITY;
     d->tree->binding = b;
+    return CVM_OK;
+}
+
+CvmError snos_dispatch_bind_contracts(SnosDispatch *d, const SnosPending *p,
+                                       const SnosRegistry *registry)
+{
+    CHECK(snos_dispatch_bind_pending(d,p));
+    if (!d->contracts || !p->classes || p->classes != snos_registry_opening(registry)) {
+        d->tree->binding.pending = NULL;
+        return CVM_IDENTITY;
+    }
+    d->contracts->registry = registry;
     return CVM_OK;
 }
 
@@ -1066,6 +1107,177 @@ static CvmError system_call(SnosDispatch *d, SnosRun *r, const BfWitness *w,
     return response(d,r,p,gas,0,writing ? NULL : &row->value);
 }
 
+/* A registry image is immutable. Copy the bytecode and its canonical
+ * extra RET once per VM, then append the shared 0.14.4 builtin costs
+ * pointer. The class opening commits to code, not to untrusted hints. */
+static CvmError load_image(SnosDispatch *d, SnosRun *r, const CvmClass *image, long *seg)
+{
+    Contracts *c = d->contracts;
+    for (size_t i = 0; i < c->count; ++i)
+        if (c->loaded[i].image == image) {
+            *seg = c->loaded[i].segment;
+            return CVM_OK;
+        }
+    if (c->count == SNOS_MAX_KEYS) return CVM_LIMIT;
+    if (!c->costs.seg) {
+        static const CvmWord prices[] = {4050,583,4085,491,230,604,3334};
+        size_t n = sizeof prices/sizeof *prices;
+        CHECK(segment(d,n,&c->costs));
+        for (size_t i = 0; i < n; ++i)
+            CHECK(snos_assign(r,(CvmAddr){c->costs.seg,i},number(prices[i])));
+    }
+    CvmAddr base;
+    const CvmProgram *p = image->program;
+    CHECK(segment(d,p->count+1,&base));
+    for (size_t i = 0; i < p->count; ++i)
+        CHECK(snos_assign(r,(CvmAddr){base.seg,i},p->image[i]));
+    CHECK(put_pointer(r,(CvmAddr){base.seg,p->count},c->costs));
+    *seg = base.seg;
+    c->loaded[c->count++] = (Loaded){image,*seg};
+    return CVM_OK;
+}
+
+static int is_pointer(CvmValue v, CvmAddr p)
+{
+    return v.kind == CVM_PTR && SAME(v.as.p,p);
+}
+
+/* Match every selected builtin to the corresponding OS segment.
+ * The OS owns the start offsets. Return pointers cannot retreat or
+ * split an instance. SegmentArena has a different ABI and is refused. */
+static CvmError selected_builtins(SnosDispatch *d, SnosRun *r, CvmWord end)
+{
+    static const CvmBuiltin kinds[] = {
+        CVM_PEDERSEN,CVM_RANGE128,CVM_ECDSA,CVM_BITWISE,CVM_EC_OP,
+        CVM_KECCAK,CVM_POSEIDON,CVM_RANGE96,CVM_ADD_MOD,CVM_MUL_MOD
+    };
+    static const size_t widths[] = {3,1,2,5,7,16,6,1,7,7};
+    const Contracts *c = d->contracts;
+    const CvmEntry *e = c->entry;
+    if (c->caller.ap < 13+4+e->count || (end && end < c->caller.ap+2+5+e->count))
+        return CVM_ADDRESS;
+    for (size_t i = 0; i < e->count; ++i) {
+        CvmValue a = snos_read(r,(CvmAddr){1,c->caller.ap-4-e->count+i});
+        if (a.kind != CVM_PTR || a.as.p.seg < 3 || a.as.p.seg > 12 ||
+            kinds[a.as.p.seg-3] != e->builtins[i] ||
+            a.as.p.off > d->map.plan.capacity[a.as.p.seg] ||
+            a.as.p.off % widths[a.as.p.seg-3]) return CVM_BUILTIN;
+        if (end) {
+            CvmValue b = snos_read(r,(CvmAddr){1,end-5-e->count+i});
+            if (b.kind != CVM_PTR || b.as.p.seg != a.as.p.seg || b.as.p.off < a.as.p.off ||
+                b.as.p.off > d->map.plan.capacity[a.as.p.seg] ||
+                b.as.p.off % widths[a.as.p.seg-3]) return CVM_BUILTIN;
+        }
+    }
+    return CVM_OK;
+}
+
+static CvmError load_call(SnosDispatch *d, SnosRun *r, CvmRegs regs,
+                          const CvmValue *v, CvmAddr dst)
+{
+    Contracts *c = d->contracts;
+    if (!d->syscall.seg || c->active || c->returned || d->syscall.off ||
+        !same(v[0],number(d->syscall_call))) return CVM_HINT;
+    size_t tx = d->progress.transactions;
+    const BfCall *call = d->capture.transactions[tx].receipt.calls+d->syscall_call;
+    const BfCalldata *args = d->capture.witnesses[tx].calldata+d->syscall_call;
+    const BfClass *code = snos_registry_code(c->registry,d->tree->binding.classes,&call->class_hash);
+    if (!code || !matches(v[1],&code->compiled_hash)) return CVM_IDENTITY;
+    const CvmClass *image = code->image;
+    if (!image || image->legacy || !call->steps || call->gas < 10000 ||
+        (call->sierra && !code->sierra)) return CVM_HINT;
+    const CvmEntry *entry = NULL;
+    for (size_t i = 0; i < image->count; ++i) {
+        const CvmEntry *e = image->entries+i;
+        if (e->kind == call->kind && !cmp(&e->selector,&call->selector)) {
+            if (entry) return CVM_IDENTITY;
+            entry = e;
+        }
+    }
+    if (!entry) return CVM_MISSING;
+    c->caller = regs;
+    c->entry = entry;
+    CHECK(selected_builtins(d,r,0));
+    CvmAddr p = {1,regs.ap-4};
+    if (!same(take_cell(r,&p),number(call->gas-10000)) ||
+        !is_pointer(take_cell(r,&p),d->syscall)) return CVM_IDENTITY;
+    Words calldata;
+    if (snos_read(r,p).kind != CVM_PTR) return CVM_ADDRESS;
+    CHECK(take_words(d,r,&p,&calldata));
+    if (!equal_words(r,calldata,args->args,args->count)) return CVM_IDENTITY;
+    CHECK(load_image(d,r,image,&c->target.seg));
+    c->target.off = entry->pc;
+    CHECK(put_pointer(r,dst,c->target));
+    c->active = image;
+    c->steps = 0;
+    return snos_contract_mode(r,1);
+}
+
+static CvmError finish_call(SnosDispatch *d, SnosRun *r, CvmRegs regs)
+{
+    Contracts *c = d->contracts;
+    if (!c->active || !c->steps || regs.pc.off != c->caller.pc.off+1 ||
+        regs.fp != c->caller.fp || regs.ap < 5) return CVM_HINT;
+    const BfReceipt *rc = &d->capture.transactions[d->progress.transactions].receipt;
+    const BfCall *call = rc->calls+d->syscall_call;
+    if (c->steps != call->steps) return CVM_IDENTITY;
+    CHECK(selected_builtins(d,r,regs.ap));
+    CvmAddr p = {1,regs.ap-5};
+    CvmWord gas;
+    CHECK(word(take_cell(r,&p),&gas));
+    if (gas > call->gas || (call->sierra && gas != call->gas_left) ||
+        !is_pointer(take_cell(r,&p),d->syscall) ||
+        !same(take_cell(r,&p),number(!!call->failed))) return CVM_IDENTITY;
+    Words result;
+    if (snos_read(r,p).kind != CVM_PTR) return CVM_ADDRESS;
+    CHECK(take_words(d,r,&p,&result));
+    if (!equal_words(r,result,call->result,call->count)) return CVM_IDENTITY;
+    c->active = NULL;
+    c->returned = 1;
+    return snos_contract_mode(r,0);
+}
+
+typedef struct { SnosDispatch *dispatch; SnosRun *run; } Callback;
+
+static CvmError contract_syscall(void *context, Cvm *vm, CvmAddr at)
+{
+    (void)vm;
+    Callback *cb = context;
+    SnosDispatch *d = cb->dispatch;
+    size_t i = d->progress.transactions;
+    if (!SAME(at,d->syscall)) return CVM_IDENTITY;
+    return system_call(d,cb->run,d->capture.witnesses+i,&d->capture.transactions[i].receipt,0);
+}
+
+static CvmError contract_step(SnosDispatch *d, SnosRun *r, CvmRegs regs)
+{
+    Contracts *c = d->contracts;
+    if (!c || !c->active || regs.pc.seg != c->target.seg ||
+        regs.pc.off >= c->active->program->count) return CVM_HINT;
+    if (!c->steps) {
+        CvmAddr saved = {1,c->caller.ap}, fp = {1,c->caller.fp}, ret = {0,c->caller.pc.off+1};
+        if (!SAME(regs.pc,c->target) || regs.ap != saved.off+2 || regs.fp != regs.ap ||
+            !is_pointer(take_cell(r,&saved),fp) || !is_pointer(take_cell(r,&saved),ret))
+            return CVM_IDENTITY;
+    }
+    ++c->steps;
+    const CvmHints *hints = c->active->hints;
+    size_t end = hints->bounds[regs.pc.off+1];
+    for (size_t i = hints->bounds[regs.pc.off]; i < end; ++i) {
+        if (d->progress.executed >= d->map.hint_limit) return CVM_LIMIT;
+        ++d->progress.executed;
+        Callback cb = {d,r};
+        CvmHost host = {FIRST_SEGMENT+d->progress.segments,contract_syscall,&cb};
+        CHECK(snos_contract_hint(r,hints->hints+i,&host));
+        if (hints->hints[i].kind == CVM_ALLOC) {
+            if (host.next_segment != FIRST_SEGMENT+d->progress.segments+1 ||
+                host.next_segment > d->map.plan.segments) return CVM_LIMIT;
+            ++d->progress.segments;
+        }
+    }
+    return CVM_OK;
+}
+
 /* Ordered, transaction-local VM witness. Never search for a later
  * matching row. A mismatch must stop this execution at its first site. */
 static CvmError witness_hint(SnosDispatch *d, SnosRun *r, SnosOp op,
@@ -1082,6 +1294,8 @@ static CvmError witness_hint(SnosDispatch *d, SnosRun *r, SnosOp op,
         if (!d->syscall.seg || v[0].kind != CVM_PTR ||
             v[0].as.p.seg != d->syscall.seg || v[0].as.p.off != d->syscall.off)
             return CVM_IDENTITY;
+        if (d->contracts && (op != SNOS_CHECK_SYSCALL_END || !d->contracts->returned))
+            return CVM_HINT;
         if (op != SNOS_CHECK_SYSCALL_END)
             return system_call(d,r,w,rc,op == SNOS_STORAGE_SYSCALL);
         if (d->strict_syscalls && next_child(d,rc) != BF_ROOT) return CVM_HINT;
@@ -1100,6 +1314,7 @@ static CvmError witness_hint(SnosDispatch *d, SnosRun *r, SnosOp op,
         return CVM_OK;
     }
     if (op == SNOS_NEXT_ACCESS) {
+        if (d->strict_syscalls) return CVM_HINT;
         if (d->accesses >= w->naccesses) return CVM_HINT;
         const CvmAccess *x = w->accesses+d->accesses;
         if (x->call >= d->calls || x->kind > CVM_ACCESS_BLOCK_HASH ||
@@ -1124,6 +1339,7 @@ static CvmError witness_hint(SnosDispatch *d, SnosRun *r, SnosOp op,
             (size_t)v[1].as.p.seg >= FIRST_SEGMENT+d->progress.segments ||
             v[1].as.p.off) return CVM_ADDRESS;
         if (d->strict_syscalls && k != d->opened) return CVM_IDENTITY;
+        if (d->contracts) d->contracts->returned = 0;
         ++d->opened;
         d->child = k+1;
         d->syscall_call = k;
@@ -1645,6 +1861,8 @@ static CvmError invoke(SnosDispatch *d, SnosRun *r, const SnosSite *site, CvmReg
             }
         }
     }
+    if (op == SNOS_LOAD_CALL_CODE) return load_call(d,r,regs,v,a[2]);
+    if (op == SNOS_FINISH_CALL_CODE) return finish_call(d,r,regs);
     if (op >= SNOS_STATE_ROOTS && op <= SNOS_ENTER_DESCEND) return traversal_hint(d,r,op,v,a);
     if (op == SNOS_STATE_ENTRY) return state_entry(d,r,v,a[2],NULL);
     if (op >= SNOS_DEFAULT_DICT_NEW && op <= SNOS_DICT_UPDATE_PTR)
@@ -1800,7 +2018,13 @@ static CvmError step(void *ctx, SnosRun *r, CvmRegs regs)
 {
     SnosDispatch *d = ctx;
     if (!d || !r || !d->running) return CVM_HINT;
-    if (regs.pc.seg || regs.pc.off >= d->map.plan.words) {
+    if (regs.pc.seg) {
+        CvmError error = contract_step(d,r,regs);
+        if (error) d->running = 0;
+        return error;
+    }
+    if (regs.pc.off >= d->map.plan.words ||
+        (d->contracts && d->contracts->active && regs.pc.off != d->contracts->caller.pc.off+1)) {
         d->running = 0;
         return CVM_HINT;
     }
@@ -1828,6 +2052,7 @@ static const char *prepare(void *ctx, const SnosInput *s, const SnosDecoded *dec
     d->bound = d->running = 0;
     reset_tables(d);
     if (d->tree && !consume_binding(d->tree,s,decoded,c)) return "missing or stale pending state";
+    if (d->contracts && !d->contracts->registry) return "missing contract registry";
     if (!s || !decoded || !c || !plan || !h) return "missing hint inputs";
     const SnosHostRequest *q = &decoded->request;
     if (!q->block || !q->version || strcmp(q->version,"0.14.4") ||

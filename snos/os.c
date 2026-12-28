@@ -1,8 +1,10 @@
 #define _POSIX_C_SOURCE 200809L
 #include "os.h"
+#include "contract_internal.h"
 #include "runner.h"
 #include "cell.h"
 #include "pack.h"
+#include "publish_internal.h"
 #include <errno.h>
 #include "../src/internal.h"
 #include <minizip/zip.h>
@@ -35,7 +37,7 @@ struct SnosRun {
     CvmRunner layout;
     size_t entry, page;
     unsigned char *seen;
-    int writable, indexing;
+    int writable, indexing, contract;
     uint16_t *spans;
     Extent seg[];
 };
@@ -88,6 +90,31 @@ CvmError snos_assign(SnosRun *r, CvmAddr a, CvmValue x) {
     if (x.kind == CVM_PTR && ((size_t)x.as.p.seg >= r->vm->count ||
         x.as.p.off > r->vm->segments[x.as.p.seg].cap)) return CVM_ADDRESS;
     return cvm_write_ref(r->vm, a, &x);
+}
+
+CvmError snos_contract_mode(SnosRun *r, int active) {
+    if (!r || !r->writable || r->contract == active || r->vm->r.pc.seg)
+        return CVM_HINT;
+    r->contract = active;
+    return CVM_OK;
+}
+
+/* Class hints were validated at compilation. Use a register view with
+ * a class-relative PC for the VM's typed operand resolver. Only stateless
+ * hints may use this view. Writes go to the original write-once segments. */
+CvmError snos_contract_hint(SnosRun *r, const CvmHint *h, CvmHost *host) {
+    if (!r || !r->writable || !r->contract || !h || !host ||
+        r->vm->r.pc.seg < 16 || r->vm->r.pc.off != h->pc) return CVM_HINT;
+    switch (h->kind) {
+    case CVM_ALLOC: case CVM_LT: case CVM_LE: case CVM_LE_ADDR:
+    case CVM_SPLIT: case CVM_DIVMOD: case CVM_WIDE: case CVM_DIV256:
+    case CVM_DIV512: case CVM_SQRT: case CVM_SQRT256: case CVM_FIELD_SQRT:
+    case CVM_U256_INV: case CVM_SYSCALL: break;
+    default: return CVM_HINT;
+    }
+    Cvm view = *r->vm;
+    view.r.pc.seg = 0;
+    return cvm_hint_run(&view,h,host);
 }
 
 static CvmError access_cell(SnosRun *r, CvmAddr a) {
@@ -185,7 +212,7 @@ static CvmError execute(SnosRun *r, const SnosPlan *p, const SnosHints *h) {
         if (h && h->step) {
             CvmRegs before = r->vm->r;
             unsigned span = HOOK | 1;
-            if (r->spans && !before.pc.seg && before.pc.off < p->words)
+            if (r->spans && !r->contract && !before.pc.seg && before.pc.off < p->words)
                 span = r->spans[before.pc.off];
             if (span & HOOK) TRY(h->step(h->context, r, before));
             if (left > (span & ~HOOK)) left = span & ~HOOK;
@@ -196,6 +223,7 @@ static CvmError execute(SnosRun *r, const SnosPlan *p, const SnosHints *h) {
         if (!done) return CVM_INSTRUCTION;
         for (size_t i = 0; i < done; ++i) TRY(observe(r, rows[i]));
     }
+    if (r->contract) return CVM_HINT;
     r->writable = 0;
     free(r->spans);
     r->spans = NULL;
@@ -605,8 +633,8 @@ CvmError snos_save_as(const SnosRun *r, const char *dest, SnosCompression mode) 
     if (!e && (fstat(fd,&st) || st.st_size <= 0 || st.st_size > (256L<<20) || fsync(fd)))
         e = CVM_LIMIT;
     if (close(fd)) e = CVM_LIMIT;
-    if (!e && link(tmp,dest)) e = CVM_LIMIT;
-    unlink(tmp);
+    if (e) unlink(tmp);
+    else if (!snos_publish_synced(tmp,dest)) e = CVM_LIMIT;
     return e;
 }
 
