@@ -326,6 +326,139 @@ theorem shared_fourth (f : Registers Fp) (h : f 3 = f 2 * f 2 * (f 2 * f 2))
     grind
   · rfl
 
+/-- Coordinates scaled by Z² and Z³ for each finite point. -/
+def Scaled (X Y Z : Fp) : Point → Prop
+  | .affine x y => X = x * (Z * Z) ∧ Y = y * (Z * (Z * Z))
+  | .infinity => False
+
+def Shared (f : Registers Fp) (q p : Point) : Prop :=
+  f 2 ≠ 0 ∧ f 3 = f 2 * f 2 * (f 2 * f 2) ∧
+  Scaled (f 0) (f 1) (f 2) q ∧ Scaled (f 4) (f 5) (f 2) p
+
+/-- The clear branch doubles Q and leaves the affine accumulator fixed. -/
+theorem clear_point (f : Registers Fp) (x y u v : Fp)
+    (h : Shared f (.affine x y) (.affine u v)) (ne : y ≠ 0) :
+    Shared (clearBit.foldl field f) (.affine x y + .affine x y) (.affine u v) := by
+  obtain ⟨nz, fourth, ⟨hx, hy⟩, ⟨hu, hv⟩⟩ := h
+  let t := set f 3 (f 2 * f 2)
+  let g := clearBit.foldl field f
+  let j := twice.foldl field t
+  have hj : Stands j (.affine x y + .affine x y) :=
+    twice_point t x y ⟨nz, rfl, x, y, rfl, hx, hy⟩ ne
+  obtain ⟨nj, sq, a, b, eq, ex, ey⟩ := hj
+  have gx : g 0 = j 0 := by
+    let s := f 0 * (f 1 * f 1 + f 1 * f 1 + (f 1 * f 1 + f 1 * f 1))
+    let m := f 0 * f 0 + f 0 * f 0 + f 0 * f 0
+    change (m + f 3) * (m + f 3) - (s + s) =
+      (m + f 2 * f 2 * (f 2 * f 2)) * (m + f 2 * f 2 * (f 2 * f 2)) - (s + s)
+    rw [fourth]
+  have gy : g 1 = j 1 := by
+    let s := f 0 * (f 1 * f 1 + f 1 * f 1 + (f 1 * f 1 + f 1 * f 1))
+    let m := f 0 * f 0 + f 0 * f 0 + f 0 * f 0
+    let t := f 1 * f 1 * (f 1 * f 1)
+    let w := t + t + (t + t) + (t + t + (t + t))
+    change (m + f 3) * (s - g 0) - w = (m + f 2 * f 2 * (f 2 * f 2)) * (s - j 0) - w
+    rw [fourth, gx]
+  rw [eq]
+  refine ⟨nj, shared_fourth f fourth _ (.inl rfl), ⟨?_, ?_⟩, ⟨?_, ?_⟩⟩
+  · rw [sq] at ex
+    exact gx.trans ex
+  · rw [sq] at ey
+    exact gy.trans ey
+  · change (let y := f 1 * f 1; let z := (f 1 + f 1) * f 2
+            f 4 * (y + y + (y + y)) = u * (z * z))
+    rw [hu]
+    grind
+  · change (let y := f 1 * f 1; let z := (f 1 + f 1) * f 2
+            f 5 * ((y + y + (y + y)) * (f 1 + f 1)) = v * (z * (z * z)))
+    rw [hv]
+    grind
+
+private theorem scaled_chord (x y u v m z b w t s : Fp)
+    (sl : v - y = m * (u - x)) (hb : b = m * z)
+    (hw : w = u * (z * z)) (ht : t = (x + u) * (z * z))
+    (hs : s = v * (z * (z * z))) :
+    Scaled (b * b - t) (b * (w - (b * b - t)) - s) z (chord x y u m) := by
+  unfold chord Scaled
+  rw [hb, hw, ht, hs]
+  have hv : v = m * (u - x) + y := by grind
+  rw [hv]
+  constructor <;> grind
+
+/-- The set branch computes Q+Q and P+Q in one common scale. As
+    in the VM, the x collision must have been excluded first. -/
+theorem set_point (f : Registers Fp) (x y u v : Fp)
+    (h : Shared f (.affine x y) (.affine u v)) (ne : y ≠ 0) (diff : u ≠ x) :
+    Shared (setBit.foldl field f) (.affine x y + .affine x y) (.affine u v + .affine x y) := by
+  obtain ⟨nz, fourth, ⟨hx, hy⟩, ⟨hu, hv⟩⟩ := h
+  let d := f 0 - f 4
+  let a := d * (f 1 + f 1)
+  let b := (f 1 - f 5) * (f 1 + f 1)
+  let c := (f 0 * f 0 + f 0 * f 0 + (f 3 + f 0 * f 0)) * d
+  let w := f 0 * (a * a)
+  let s := f 1 * a * (a * a)
+  let t := (f 0 + f 4) * (a * a)
+  let z := f 2 * a
+  let l := (y - v) * inverse (x - u)
+  let m := (3*x*x + 1) * inverse (2*y)
+  have two : (2 : Fp) ≠ 0 := by decide
+  have dy : 2 * y ≠ 0 := fun e => (no_zero_divisors e).elim two ne
+  have dx : x - u ≠ 0 := fun e => diff (AddCommGroup.sub_eq_zero_iff.mp e).symm
+  have sl : y - v = l * (x - u) := cancel (mul_inverse dx)
+  have sm : 3 * x * x + 1 = m * (2 * y) := cancel (mul_inverse dy)
+  have hd : d = (x - u) * (f 2 * f 2) := by unfold d; rw [hx, hu]; grind
+  have h2 : f 1 + f 1 = 2 * y * (f 2 * (f 2 * f 2)) := by rw [hy]; grind
+  have nonzero : z ≠ 0 := by
+    unfold z a
+    rw [hd, h2]
+    intro e
+    rcases no_zero_divisors e with e | e
+    · exact nz e
+    have n2 : f 2 * f 2 ≠ 0 := fun k => (no_zero_divisors k).elim nz nz
+    have n3 : f 2 * (f 2 * f 2) ≠ 0 := fun k => (no_zero_divisors k).elim nz n2
+    exact (no_zero_divisors e).elim (fun k => (no_zero_divisors k).elim dx n2)
+      (fun k => (no_zero_divisors k).elim dy n3)
+  have hb : b = l * z := by
+    have r : f 1 - f 5 = (y - v) * (f 2 * (f 2 * f 2)) := by rw [hy, hv]; grind
+    unfold b z a
+    rw [r, sl, hd]
+    grind
+  have hc : c = m * z := by
+    have slope : f 0 * f 0 + f 0 * f 0 + (f 3 + f 0 * f 0) =
+        (3*x*x+1) * (f 2 * f 2 * (f 2 * f 2)) := by rw [hx, fourth]; grind
+    unfold c z a
+    rw [slope, sm, h2]
+    grind
+  have hw : w = x * (z * z) := by unfold w z; rw [hx]; grind
+  have hs : s = y * (z * (z * z)) := by unfold s z; rw [hy]; grind
+  have ht : t = (u + x) * (z * z) := by unfold t z; rw [hx, hu]; grind
+  have twiceW : w + w = (x + x) * (z * z) := by rw [hw]; grind
+  have sum : y + y ≠ 0 := fun e => dy (by rw [← e]; grind)
+  refine ⟨nonzero, shared_fourth f fourth _ (.inr rfl), ?_, ?_⟩
+  · have eq : Point.affine x y + .affine x y = chord x y x m :=
+      (if_pos rfl).trans (if_neg sum)
+    rw [eq]
+    exact scaled_chord x y x y m z c w (w + w) s (by grind) hc hw twiceW hs
+  · have eq : Point.affine u v + .affine x y = chord u v x l := if_neg diff
+    rw [eq]
+    exact scaled_chord u v x y l z b w t s sl hb hw ht hs
+
+/-- The precondition on set bits is exactly the affine same-x check,
+    including the clear-bit case in which no sum is requested. -/
+theorem shared_collision (f : Registers Fp) (x y u v : Fp)
+    (h : Shared f (.affine x y) (.affine u v)) :
+    f 0 - f 4 = 0 ↔ u = x := by
+  obtain ⟨nz, _, ⟨hx, _⟩, ⟨hu, _⟩⟩ := h
+  rw [hx, hu]
+  constructor
+  · intro e
+    have prod : (x - u) * (f 2 * f 2) = 0 := by grind
+    rcases no_zero_divisors prod with a | b
+    · exact (AddCommGroup.sub_eq_zero_iff.mp a).symm
+    · exact False.elim ((no_zero_divisors b).elim nz nz)
+  · rintro rfl
+    grind
+
 end Spec.Formulas
 
 #print axioms Spec.Formulas.join_bounds
@@ -342,3 +475,6 @@ end Spec.Formulas
 #print axioms Spec.Formulas.set_bounds
 #print axioms Spec.Formulas.shared_words
 #print axioms Spec.Formulas.shared_fourth
+#print axioms Spec.Formulas.clear_point
+#print axioms Spec.Formulas.set_point
+#print axioms Spec.Formulas.shared_collision
