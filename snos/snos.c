@@ -20,8 +20,9 @@
 #include <unistd.h>
 #include "encode.h"
 
-/* Private at the pinned VM revision. Reuse its operand addressing rules. */
-extern CvmError cvm_operands_at(const Cvm *, const CvmRegs *, const CvmInsn *, CvmAddr [3]);
+/* Only the private, single-use job uses the destructive decoder. */
+#include "../src/internal.h"
+_Static_assert(sizeof(unsigned long) == 8 && sizeof(Felt) == 32, "LP64");
 
 enum { WIDTH = 40, CHUNK = 4096, FRAME = 13, MAX_SEG = 65536, MAX_META = 32 << 20 };
 typedef unsigned char Byte;
@@ -55,8 +56,11 @@ static double now(void) {
     return t.tv_sec + t.tv_nsec * 1e-9;
 }
 static unsigned long word(const Byte *p) {
-    unsigned long v = 0;
-    for (int i = 7; i >= 0; --i) v = (v << 8) | p[i];
+    unsigned long v;
+    memcpy(&v, p, 8);
+#if __BYTE_ORDER__ == __ORDER_BIG_ENDIAN__
+    v = __builtin_bswap64(v);
+#endif
     return v;
 }
 static void hash(const void *data, size_t n, Byte out[32]) {
@@ -307,10 +311,10 @@ static void prepare(Job *j) {
     }
     if (j->capture) {
         for (int i = 1; i <= 2; ++i) {
-            j->marks[i] = calloc(j->sizes[i], 1);
+            j->marks[i] = calloc((j->sizes[i]+3)/4, 1);
             CHECK(j->marks[i], "first access bitmap");
         }
-        memset(j->marks[1], 1, FRAME);
+        for (size_t i = 0; i < FRAME; ++i) j->marks[1][i/4] |= (Byte)(1u << (2*(i%4)));
     }
 }
 
@@ -396,7 +400,45 @@ static void read_exact(Reader *r, Byte *buf, size_t n, int last) {
     r->crc = crc32_gzip_refl(r->crc, buf, n);
 }
 
+/* In contrast to cvm_load_pie, any malformed cell aborts this private
+ * staging job. There is no caller-visible VM to roll back. The producer
+ * checks ordering across slots before queuing each one. */
+#define TAG (1UL<<63)
+#define OFFSET_MASK ((1UL<<47)-1)
+static CvmAddr unpack(unsigned long x) {
+    return (CvmAddr){ (long)((x>>47)&65535), x & OFFSET_MASK };
+}
+
 static void install_cells(void *ctx, Slot *s) {
+    Job *j = ctx;
+    unsigned long prev = TAG-1;
+    for (size_t k = 0; k < s->n; k += WIDTH) {
+        const Byte *p = s->data+k;
+        unsigned long key = word(p);
+        CHECK(key > prev, "cell order");
+        prev = key;
+        CvmAddr a = unpack(key);
+        CHECK(!j->sparse || (a.seg && a.seg != 2), "source contains program or output");
+        CvmValue x = {0};
+        unsigned long high = word(p+32);
+        if (high & TAG) {
+            unsigned long low = word(p+8);
+            CHECK(high == TAG && !(low & TAG) && !word(p+16) && !word(p+24),
+                  "noncanonical pointer");
+            x.kind = CVM_PTR;
+            x.as.p = unpack(low);
+            CHECK((size_t)x.as.p.seg < j->count && x.as.p.off <= j->sizes[x.as.p.seg],
+                  "pointer outside reservation");
+        } else {
+            x.kind = CVM_FELT;
+            for (size_t i = 0; i < 4; ++i) x.as.f.limb[i] = word(p+8+8*i);
+        }
+        ok(cvm_write_ref(j->vm, a, &x));
+    }
+}
+
+#ifdef SNOS_REFERENCE_CODEC
+static void reference_load(void *ctx, Slot *s) {
     Job *j = ctx;
     if (j->sparse) {
         for (size_t k = 0; k < s->n; k += WIDTH) {
@@ -407,6 +449,7 @@ static void install_cells(void *ctx, Slot *s) {
     ok(cvm_load_pie(j->vm, s->data, s->n));
 }
 
+#endif
 static void load_cells(Job *j, Reader *r) {
     Pipe *p = &j->writer.pipe;
     _Static_assert(WIDTH*CHUNK <= BATCH, "queue slot");
@@ -422,7 +465,12 @@ static void load_cells(Job *j, Reader *r) {
     isal_inflate_init(&r->state);
     CHECK(EVP_DigestInit_ex(j->digest, EVP_sha256(), NULL), "sha init");
     j->records = length/WIDTH;
+#ifdef SNOS_REFERENCE_CODEC
+    (void)install_cells;
+    start_pipe(p, reference_load, j);
+#else
     start_pipe(p, install_cells, j);
+#endif
     while (length) {
         Byte *buf = p->slots[p->slot].data;
         size_t n = length > WIDTH*CHUNK ? WIDTH*CHUNK : length;
@@ -442,9 +490,10 @@ static void load_cells(Job *j, Reader *r) {
 static void touch(Job *j, CvmAddr a, int derive) {
     if (a.seg != 1 && a.seg != 2) return;
     CHECK(a.off < j->sizes[a.seg], "operand bounds");
-    Byte *state = j->marks[a.seg]+a.off;
-    if (!*state) {
-        *state = derive ? 2 : 1;
+    Byte *state = j->marks[a.seg]+a.off/4;
+    unsigned shift = 2*(a.off%4);
+    if (!(*state & (3u<<shift))) {
+        *state |= (Byte)((derive ? 2u : 1u)<<shift);
         j->derived[a.seg] += derive;
     }
 }
@@ -525,6 +574,49 @@ static void execute(Job *j) {
     }
 }
 
+/* Serialize directly into the compression queue. Capture deliberately
+ * keeps the VM encoder for an independent reconstruction check. In this
+ * profile segment zero has no writable suffix. */
+static void encode_direct(Job *j) {
+    Pipe *p = &j->writer.pipe;
+    const Cvm *vm = j->vm;
+    CHECK(!vm->temp_count && vm->count == j->count &&
+          vm->program->count == vm->segments[0].used, "unexpected segment profile");
+    for (size_t seg = 0; seg < vm->count; ++seg) {
+        const Segment *s = vm->segments+seg;
+        const CvmValue *data = seg ? s->data : vm->program->image;
+        CHECK(s->used <= j->sizes[seg], "segment overrun");
+        unsigned long base = TAG | ((unsigned long)seg << 47);
+        for (size_t i = 0; i < s->used; ++i) {
+            const CvmValue *x = data+i;
+            if (!x->kind) continue;
+            if (BATCH-p->used < WIDTH) {
+                CHECK(EVP_DigestUpdate(j->digest, p->slots[p->slot].data, p->used), "memory hash");
+                submit(p, 0);
+            }
+            unsigned long row[5];
+            row[0] = base | i;
+            if (x->kind == CVM_PTR) {
+                CvmAddr ptr = x->as.p;
+                CHECK((size_t)ptr.seg < vm->count && ptr.off <= OFFSET_MASK, "invalid pointer");
+                row[1] = ((unsigned long)ptr.seg<<47) | ptr.off;
+                row[2] = row[3] = 0;
+                row[4] = TAG;
+            } else {
+                CHECK(x->kind == CVM_FELT, "invalid cell");
+                memcpy(row+1, x->as.f.limb, 32);
+            }
+#if __BYTE_ORDER__ == __ORDER_BIG_ENDIAN__
+            for (int k = 0; k < 5; ++k) row[k] = __builtin_bswap64(row[k]);
+#endif
+            memcpy(p->slots[p->slot].data+p->used, row, WIDTH);
+            p->used += WIDTH;
+            ++j->emitted;
+        }
+    }
+    CHECK(EVP_DigestUpdate(j->digest, p->slots[p->slot].data, p->used), "memory hash");
+}
+
 static CvmError emit(void *ctx, const Byte *buf, size_t n) {
     Job *j = ctx;
     Byte kept[7680];
@@ -533,7 +625,7 @@ static CvmError emit(void *ctx, const Byte *buf, size_t n) {
         size_t at = 0;
         for (size_t k = 0; k < n; k += WIDTH) {
             unsigned long key = word(buf+k), seg = (key>>47)&65535, off = key&((1UL<<47)-1);
-            if (!seg || seg == 2 || (seg == 1 && j->marks[1][off] == 2)) continue;
+            if (!seg || seg == 2 || (seg == 1 && ((j->marks[1][off/4] >> (2*(off%4))) & 3) == 2)) continue;
             if (at + WIDTH > sizeof kept) return CVM_LIMIT;
             memcpy(kept+at, buf+k, WIDTH);
             at += WIDTH;
@@ -573,7 +665,13 @@ static void publish(Job *j, const char *path, const char *expected, char receipt
     start_pipe(&w->pipe, compress_slot, w);
     Byte result[32];
     CHECK(EVP_DigestInit_ex(j->digest, EVP_sha256(), NULL), "sha init");
+#ifdef SNOS_REFERENCE_CODEC
+    (void)encode_direct;
     ok(cvm_encode_pie(j->vm, emit, j));
+#else
+    if (j->capture) ok(cvm_encode_pie(j->vm, emit, j));
+    else encode_direct(j);
+#endif
     submit(&w->pipe, 1);
     CHECK(EVP_DigestFinal_ex(j->digest, result, NULL), "sha final");
     if (!j->sparse) CHECK(!memcmp(j->digests[4], result, 32), "source memory mismatch");

@@ -118,12 +118,20 @@ def check(binary, case):
                 require(not dest.exists() and not list(work.glob('bound.zip.tmp.*')), 'bad publication')
             for mutation, reason in [('frame', b'frame pointer'), ('step', b'final state'),
                                      ('order', b'cross-chunk'), ('tail', b'cell length'),
-                                     ('output', b'contains program or output')]:
+                                     ('output', b'contains program or output'),
+                                     ('tag', b'pointer'), ('intra', b'cell order'),
+                                     ('offset', b'pointer outside reservation')]:
                 with ZipFile(job) as src, ZipFile(work / 'mutant.zip', 'w') as out:
                     for name in src.namelist():
                         data = bytearray(src.read(name))
                         if name == 'snos.cells':
-                            if mutation == 'frame':
+                            if mutation == 'tag':
+                                data[16] = 1
+                            elif mutation == 'intra':
+                                data[40:80] = data[:40]
+                            elif mutation == 'offset':
+                                data[13] |= 1
+                            elif mutation == 'frame':
                                 data[13] ^= 128  # initial output pointer now targets segment 3
                             elif mutation == 'order':
                                 k = 4096*40
