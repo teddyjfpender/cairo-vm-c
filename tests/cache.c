@@ -2,6 +2,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include "ec.h"
+#include "extra.h"
 #include "internal.h"
 #include "poseidon.h"
 #include "curve_constants.h"
@@ -92,6 +93,35 @@ static void permutations(CvmProgram *program)
     cvm_cache_free(cache);
 }
 
+/* All inputs select the same slot. Check the direct implementation on
+ * every limb, including in-place hits, cold misses and a refused input. */
+static void hint_roots(void)
+{
+    CvmCache *cache = cvm_cache_new(1);
+    CvmCurveTable *table = cvm_curve_table_new();
+    Felt in, out, expected;
+    int i, j;
+    assert(cache && table);
+    for (i = 0; i < 18; ++i) {
+        memset(&in,0,sizeof in);
+        in.limb[i%4] = 64UL*(unsigned long)i;
+        assert(cvm_field_sqrt(&expected,&in));
+        for (j = 0; j < 3; ++j) {
+            out = in;
+            assert(cvm_cached_field_sqrt(cache,&out,&out,table));
+            assert(!memcmp(&out,&expected,sizeof out));
+            if (j == 1) cvm_cache_clear(cache);
+        }
+        out = in;
+        out.limb[3] |= 1UL << 60;
+        assert(!cvm_cached_field_sqrt(cache,&out,&out,table));
+        assert(cvm_cached_field_sqrt(cache,&out,&in,table));
+        assert(!memcmp(&out,&expected,sizeof out));
+    }
+    cvm_curve_table_free(table);
+    cvm_cache_free(cache);
+}
+
 /* Two calls with every pair of 64 inputs, with two places, and perhaps cleared in between.
  * The numbers differ in one word, or are outside the field, where the hash refuses. */
 static void remembered(void)
@@ -120,6 +150,38 @@ static void remembered(void)
         }
     }
     cvm_cache_free(cache);
+}
+
+/* Nine keys differing only in a middle limb map to one eight-way set.
+ * Run past the byte cursor's wrap, clear mid-set, and use the same
+ * input and output buffer on both misses and hits. */
+static void permutation_collisions(void)
+{
+    Felt in[9][3], want[9][3], state[3];
+    CvmCache *cache;
+    size_t n;
+    int i, j, k;
+
+    memset(in,0,sizeof in);
+    for (i = 0; i < 9; ++i) {
+        in[i][0].limb[0] = 13; /* last set at full capacity */
+        in[i][1].limb[1] = i;
+        assert(cvm_poseidon(want[i],in[i]));
+    }
+    for (n = 4; n <= 256; n *= 4) {
+        cache = cvm_cache_new(n);
+        assert(cache);
+        for (i = 0; i < 270; ++i) {
+            if (i == 259) cvm_cache_clear(cache);
+            j = i%9;
+            for (k = 0; k < 2; ++k) {
+                memcpy(state,in[j],sizeof state);
+                assert(cvm_cached_poseidon(cache,state,state));
+                assert(!memcmp(state,want[j],sizeof state));
+            }
+        }
+        cvm_cache_free(cache);
+    }
 }
 
 /* A place that nobody wrote has whatever the heap held before. Make that an
@@ -201,6 +263,33 @@ static void local_results(CvmProgram *program)
     compute(v,2,32,pair);
     assert(cvm_validate(v,2,&stop) == CVM_MISSING);
     cvm_free(v);
+}
+
+/* Independently exercise the complete group law used when a cached
+ * input is zero or two contributions have the same affine x. */
+static void components(CvmPedersenTable *table)
+{
+    CvmPoint p, q, infinity;
+    Felt x, want, t;
+    static const Felt one = {{1,0,0,0}}, two = {{2,0,0,0}}, zero = {{0,0,0,0}};
+
+    cvm_pedersen_part(&p,&one,1,table);
+    cvm_pedersen_part(&q,&two,1,table);
+    cvm_pedersen_part(&infinity,&zero,1,table);
+    felt_mul(&t,&q.z,&q.z);
+    assert(felt_div(&want,&q.x,&t));
+    cvm_pedersen_combine(&x,&p,&p);
+    assert(!memcmp(&x,&want,sizeof x));
+    cvm_pedersen_combine(&x,&infinity,&q);
+    assert(!memcmp(&x,&want,sizeof x));
+    cvm_pedersen_combine(&x,&q,&infinity);
+    assert(!memcmp(&x,&want,sizeof x));
+    q = p;
+    felt_neg(&q.y,&p.y);
+    cvm_pedersen_combine(&x,&p,&q);
+    assert(!memcmp(&x,&zero,sizeof x));
+    cvm_pedersen_combine(&x,&infinity,&infinity);
+    assert(!memcmp(&x,&zero,sizeof x));
 }
 
 /* The first row chooses the cached high digit. Cover every signed
@@ -302,6 +391,8 @@ int main(void)
     permutations(p);
     unwritten();
     remembered();
+    hint_roots();
+    permutation_collisions();
     rejected_probe(CVM_PEDERSEN);
     rejected_probe(CVM_EC_OP);
     v = cvm_new(p,caps,3,0);
@@ -326,6 +417,7 @@ int main(void)
     assert(table);
     /* A one-entry pair cache forces misses under the same selector.
      * Exercise prefix reuse before installing the component tables. */
+    components(table);
     prefixes(v,table);
     cvm_cache_clear(cache);
     assert(cvm_cache_components(cache,0) && cvm_cache_components(cache,3));

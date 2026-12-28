@@ -32,7 +32,7 @@ static const char *lower(const CvmLegacyHint *h, CvmHint *row)
         0,1,1,2,1,1,1,2,2,3,4,2,3,0,0,0,4,3,0,0,1,1,4,
         2,3,2,2,2,1,4,3,3,3,2,1,1,1,2,
         3,3,3,2,2,1,1,4,4,4,4,
-        3,3,2,3,2,2,1,3,4,3,3,3,3,3
+        3,3,2,3,2,2,1,3,4,3,3,3,3,3,4
     };
     size_t i;
     const CvmExpr *r;
@@ -155,8 +155,12 @@ CvmError cvm_legacy_compile(const CvmEngine *engine, const Felt *code, size_t wo
     return CVM_OK;
 }
 
+/* Keep one copy of the address, integer and comparison helpers shared
+ * by dozens of cases in the Cairo 0 hint dispatcher. */
+
 /* Dereference the pointer, if any, only after checking its cell. Negative
  * offsets wrap to an out-of-range stack index, rejected by the memory API. */
+CVM_APART
 static CvmError resolve(const Cvm *v, const CvmExpr *r, CvmAddr *at)
 {
     CvmValue p;
@@ -175,6 +179,7 @@ static CvmError resolve(const Cvm *v, const CvmExpr *r, CvmAddr *at)
     return CVM_OK;
 }
 
+CVM_APART
 static CvmError integer(const Cvm *v, CvmAddr at, Felt *x)
 {
     CvmValue a;
@@ -244,6 +249,7 @@ static CvmError enter(Frame *f, const Felt *n)
     return CVM_OK;
 }
 
+CVM_COLD
 static CvmError signature(Frame *f, CvmAddr at, CvmAddr r, CvmAddr s)
 {
     CvmValue x;
@@ -284,6 +290,7 @@ static CvmError signature(Frame *f, CvmAddr at, CvmAddr r, CvmAddr s)
 
 static int u128(const Felt *a) { return !(a->limb[2] | a->limb[3]); }
 
+CVM_APART
 static int less(const Felt *a, const Felt *b)
 {
     int i;
@@ -322,9 +329,47 @@ static CvmError advance(CvmAddr *at, CvmWord count)
     return CVM_OK;
 }
 
+/* signed_div_rem uses the centered field representative and Python
+ * floor division. Starknet accepts a quotient from -bound to +bound, both
+ * included, and writes neither cell for any other. So the biased quotient
+ * goes from 0 to 2*bound, which is at most 2^128. */
+CVM_COLD
+static CvmError signed_divrem(Cvm *v, const CvmExpr *refs, const Felt *x, CvmAddr b)
+{
+    static const Felt one = {{1,0,0,0}};
+    static const Felt max_div = {{0,(1UL<<59)+17,0,0}};
+    static const Felt max_bound = {{0,1UL<<63,0,0}};
+    CvmAddr at;
+    Felt div, bound, magnitude, q, r;
+    int negative;
+
+    TRY(integer(v,b,&div));
+    if (cvm_zero(&div) || less(&max_div,&div)) return CVM_ASSERT;
+    TRY(resolve(v,refs+2,&at));
+    TRY(integer(v,at,&bound));
+    if (less(&max_bound,&bound)) return CVM_ASSERT;
+    felt_neg(&magnitude,x);
+    negative = less(&magnitude,x);
+    if (!negative) magnitude = *x;
+    if (!cvm_divrem(q.limb,r.limb,magnitude.limb,4,div.limb)) return CVM_ASSERT;
+    if (negative && !cvm_zero(&r)) {
+        felt_add(&q,&q,&one);
+        felt_sub(&r,&div,&r);
+    }
+    /* q is the magnitude of the floor quotient. */
+    if (less(&bound,&q)) return CVM_ASSERT;
+    if (negative) felt_sub(&q,&bound,&q);
+    else felt_add(&q,&q,&bound);
+    TRY(resolve(v,refs+3,&at));
+    TRY(put(v,at,&r));
+    TRY(advance(&at,1));
+    return put(v,at,&q);
+}
+
 /* The two Blake2s layouts mask out four 32-bit words per felt. Keccak
  * keeps the entire quotient after division by 2^64, even for inputs
  * larger than a Uint128. Read both operands before writing to the span. */
+CVM_COLD
 static CvmError hash_words(Cvm *v, CvmLegacyKind kind, CvmAddr at, CvmAddr low, CvmAddr high)
 {
     Felt in[2];
@@ -364,6 +409,7 @@ static void split_bytes(Felt *high, Felt *low, const Felt *x, unsigned bytes)
 
 /* Rust's uint256_add loads both structures even for add_low. Read before
  * publishing either carry so an output cannot supply a missing input. */
+CVM_COLD
 static CvmError carry(Cvm *v, CvmLegacyKind kind, CvmAddr a, CvmAddr b,
                       CvmAddr low, CvmAddr high)
 {
@@ -392,6 +438,7 @@ static CvmError carry(Cvm *v, CvmLegacyKind kind, CvmAddr a, CvmAddr b,
 /* Pack sum(cell[i] * 2^(128*i)), without assuming prior range checks.
  * Even a full felt plus the previous carry fits 252 bits. The last
  * two words hold the excess over the nominal width, usually zero. */
+CVM_COLD
 static CvmError pack(const Cvm *v, CvmAddr at, int count, int expanded, CvmWord *out)
 {
     CvmWord lo, hi, extra;
@@ -417,6 +464,7 @@ static CvmError pack(const Cvm *v, CvmAddr at, int count, int expanded, CvmWord 
 /* Uint384 and Uint768 truncate each output to exactly 128 bits.
  * Uint256 masks only its low limb. Its high limb is a felt, with value
  * at most p-1 + floor((p-1)/2^128), so it needs at most one reduction. */
+CVM_COLD
 static CvmError unpack(Cvm *v, CvmAddr at, int count, const CvmWord *in)
 {
     static const Felt one = {{1,0,0,0}};
@@ -440,6 +488,7 @@ static CvmError unpack(Cvm *v, CvmAddr at, int count, const CvmWord *in)
     return CVM_OK;
 }
 
+CVM_COLD
 static CvmError divide_wide(Cvm *v, CvmLegacyKind kind, CvmAddr a,
                             CvmAddr div, CvmAddr quotient, CvmAddr remainder)
 {
@@ -456,6 +505,7 @@ static CvmError divide_wide(Cvm *v, CvmLegacyKind kind, CvmAddr a,
 
 /* Match uint256_sub including the Rust fallback for an oversized subtrahend.
  * On underflow Rust first reduces b, then wraps at 256 bits if necessary. */
+CVM_COLD
 static CvmError subtract_256(Cvm *v, CvmAddr a, CvmAddr b, CvmAddr res)
 {
     CvmWord x[6], y[6], z[6], borrow;
@@ -473,6 +523,7 @@ static CvmError subtract_256(Cvm *v, CvmAddr a, CvmAddr b, CvmAddr res)
     return unpack(v,res,2,z);
 }
 
+CVM_COLD
 static CvmError sqrt_256(Cvm *v, CvmAddr n, CvmAddr root, int as_felt)
 {
     Felt in[2], out[5];
@@ -494,6 +545,7 @@ static CvmError sqrt_256(Cvm *v, CvmAddr n, CvmAddr root, int as_felt)
 /* Cairo 0 RandomEcPoint is deterministic in the five input words. The
  * standard hint hashes their 32-byte big-endian encodings, then hashes
  * seed[1..] followed by a ten-byte little-endian trial number. */
+CVM_COLD
 static CvmError random_point(Frame *f, CvmAddr p, CvmAddr m, CvmAddr q, CvmAddr s)
 {
     static const CvmWord initial[] = {
@@ -549,6 +601,9 @@ static CvmError random_point(Frame *f, CvmAddr p, CvmAddr m, CvmAddr q, CvmAddr 
     return CVM_ASSERT;
 }
 
+/* Only Cairo 0 rows without a native hint lowering reach this large
+ * dispatcher. Keep its switch out of the ordinary Cairo 1 hot path. */
+CVM_COLD
 CvmError cvm_legacy_hint(Cvm *v, const CvmHint *h, CvmHost *host)
 {
     static const Felt one = {{1,0,0,0}};
@@ -662,6 +717,7 @@ CvmError cvm_legacy_hint(Cvm *v, const CvmHint *h, CvmHost *host)
     TRY(integer(v,a,&x));
     /* These know the bound of a range check from the builtin. */
     if ((kind == CVM_LEGACY_NN || kind == CVM_LEGACY_IS_NN || kind == CVM_LEGACY_IS_NN_OUT ||
+         kind == CVM_LEGACY_SIGNED_DIVREM ||
          kind == CVM_LEGACY_DIVREM || kind == CVM_LEGACY_POSITIVE) && !has_range_check(f))
         return CVM_BUILTIN;
     switch (kind) {
@@ -760,6 +816,7 @@ CvmError cvm_legacy_hint(Cvm *v, const CvmHint *h, CvmHost *host)
         x.limb[2] = x.limb[3] = 0;
         TRY(put(v,b,&y));
         return put(v,c,&x);
+    case CVM_LEGACY_SIGNED_DIVREM: return signed_divrem(v,h->args,&x,b);
     case CVM_LEGACY_DIVREM:
         TRY(integer(v,b,&y));
         if (y.limb[3] || y.limb[2] || y.limb[1] > (1UL<<59)+17 ||

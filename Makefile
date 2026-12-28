@@ -60,7 +60,10 @@ build/play: tests/play.c $(COPIED) $(COPIED:.c=.h) examples/starknet_0_14_4.h bu
 	$(CC) $(CPPFLAGS) -Iexamples $(CFLAGS) $(WARN) $< $(COPIED) build/libcvm.a -o $@
 build/writes: tests/writes.c $(COPIED) $(COPIED:.c=.h) examples/starknet_0_14_4.h build/libcvm.a
 	$(CC) $(CPPFLAGS) -Iexamples $(CFLAGS) $(WARN) $< $(COPIED) build/libcvm.a -o $@
-check-c: $(TESTS)
+# tests/live_plans.py loads this file, but needs a model that is not public. It has to compile.
+build/plan-inspector.o: tests/plan.c $(HDR) build/.flags | build
+	$(CC) $(CPPFLAGS) -Isrc $(CFLAGS) $(WARN) -fPIC -c $< -o $@
+check-c: $(TESTS) build/plan-inspector.o
 	@set -e; for t in $(TESTS); do echo "$$t"; ./$$t; done
 check: export FIELD_FLAGS = $(CFLAGS)
 check: all check-c cli build/starknet build/play build/writes
@@ -442,7 +445,7 @@ VERIFY_C = python3 -B formal/source/verify_c.py
 VERIFY_HEAP = python3 -B formal/source/verify_heap.py
 .PHONY: check-assurance check-source check-source-copy check-source-calls \
         check-source-memory check-source-dict check-source-hints check-source-product \
-        check-source-given check-source-cache
+        check-source-given check-source-cache check-source-reuse check-source-grouped
 # Everything that a public checkout can check.
 check-assurance: check check-heap check-bindings check-formal
 	$(MAKE) verify-quint
@@ -450,7 +453,8 @@ check-assurance: check check-heap check-bindings check-formal
 # Run serially to keep the symbolic engines within the available RAM.
 check-source:
 	$(MAKE) -j1 check-source-copy check-source-calls check-source-dict check-source-hints \
-		check-source-product check-source-cache check-source-given check-source-memory
+		check-source-product check-source-cache check-source-reuse check-source-grouped \
+		check-source-given check-source-memory
 check-source-copy:
 	$(NEED) lean verifast cbmc
 	CC="$(CC)" CPPFLAGS="$(CPPFLAGS)" CFLAGS="$(CFLAGS)" WARN="$(WARN)" \
@@ -482,6 +486,12 @@ check-source-given:
 check-source-cache:
 	$(NEED) cbmc
 	python3 -B formal/source/cache.py
+check-source-reuse:
+	$(NEED) cbmc
+	python3 -B formal/source/reuse.py
+check-source-grouped:
+	$(NEED) cbmc
+	python3 -B formal/source/grouped.py
 check-source-dict:
 	$(NEED) verifast cbmc
 	$(VERIFY_HEAP) dict

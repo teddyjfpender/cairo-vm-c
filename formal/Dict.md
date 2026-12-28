@@ -41,7 +41,17 @@ The byte path uses 256 stack counters and the two preallocated workspaces. It ov
 | `check_entry` | One initialization and update, the CASM key and new-value writes, and a subsequent initialization. The starting tracker is empty or contains that same key. Keys and values are symbolic canonical felts |
 | `check_old_hints` | One `Felt252DictWrite` and one `Felt252DictRead`, the hints of the compilers before 1.0.0-rc0. The tree is empty or holds one key, with or without room for another. Any keys, any old value, a felt or a pointer as the new value, and result cells that are free or taken. An unknown key reads as zero and stays unknown |
 
-The source checks do not prove the entire VM wrapper, allocation, arbitrary AVL rotations, general heapsort, the equivalence of the two proof languages, or compiled CASM ownership checking. The source-language token discipline remains a separate theorem. In particular a raw update hint alone does not enforce linear ownership. The CBMC driver uses the portable carry configuration and runs with unsigned and signed overflow, pointer, bounds and unwinding checks. The checked scopes insert at the root or right below it, so no rotation runs.
+Lookup keeps the last keys that it found. These checks begin with any memory of that kind, as long as each place names a node of the dictionary that it belongs to. Each operation gives what the tree says and keeps that rule. So they hold after any number of operations on trees of that size. There are two dictionaries: one with one key, one with up to two.
+
+| Function | Checked executions |
+| --- | --- |
+| `check_remembered` | A lookup of any key in either dictionary, whatever is remembered. The same key in the other one is not found by mistake |
+| `check_remembered_write` | A write of any key into the larger dictionary, new or known, with or without room, also one that turns the tree. Then a lookup of any key in either |
+| `check_remembered_reset` | A reset forgets all of it, also when a new dictionary takes the same nodes |
+
+[The driver](source/dict.py) plants five faults in this memory that have to be rejected.
+
+The source checks do not prove the entire VM wrapper, allocation, arbitrary AVL rotations, general heapsort, the equivalence of the two proof languages, or compiled CASM ownership checking. The source-language token discipline remains a separate theorem. In particular a raw update hint alone does not enforce linear ownership. The CBMC driver uses the portable carry configuration and runs with unsigned and signed overflow, pointer, bounds and unwinding checks. Only `check_remembered_write` turns a tree, one of three keys. The others insert at the root or right below it.
 
 Two mutation controls were run on separate scratch copies. Removing the counter increment in `dict_slot` broke its VeriFast postcondition. Returning the raw index difference instead of the difference minus one in what is now `cvm_squash_delta` produced a CBMC counterexample to the output assertion in `check_cursor`.
 

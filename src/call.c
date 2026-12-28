@@ -974,7 +974,7 @@ CvmStatus cvm_worker_call(CvmWorker *w, const CvmRequest *r, CvmReceipt *out)
     if (w->busy) return refused(out,CVM_WHY_BUSY,NULL);
     w->call_count = 0;
     w->fault.kind = CVM_FAULT_NONE;
-    field = cvm_rules_fault(r->rules,&i);
+    field = cvm_worker_rules_fault(w,r->rules,&i);
     if (field) {
         if (i < CVM_SYS_COUNT) out->failure.syscall = w->engine->names[i];
         return refused(out,CVM_WHY_RULES,field);

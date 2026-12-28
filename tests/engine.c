@@ -373,7 +373,7 @@ static void bad_requests(void)
     CvmRequest good;
     CvmReceipt out;
     CvmClass *theirs;
-    size_t i;
+    size_t i, k;
     open_world(&w,NULL);
     open_world(&v,NULL);
     write_script();
@@ -413,7 +413,24 @@ static void bad_requests(void)
     w.classes[0] = theirs;
     w.call.rules = NULL;
     assert(refused(&w,CVM_WHY_RULES));
+    /* Same request and table addresses across valid and invalid edits.
+     * A cache hit must imply exact equality, down to the last row. */
+    mine = starknet_0_14_4;
+    memcpy(prices,mine.syscalls,sizeof prices);
+    mine.syscalls = prices;
     w.call.rules = &mine;
+    assert(run(&w,0,num(LEAF)) == CVM_RETURNED);
+    assert(run(&w,0,num(LEAF)) == CVM_RETURNED);
+    for (i = 0; i < CVM_SYS_COUNT; ++i) {
+        CvmWord saved = prices[i].base;
+        prices[i].base = 0;
+        for (k = 0; k < 2; ++k) {       /* a refused table is not remembered as a good one */
+            assert(refused(&w,CVM_WHY_RULES));
+            assert(!strcmp(w.r.failure.field,"rules.syscalls[].base"));
+        }
+        prices[i].base = saved;
+    }
+    assert(run(&w,0,num(LEAF)) == CVM_RETURNED);
     for (i = 0; i < 9; ++i) {
         mine = starknet_0_14_4;
         memcpy(prices,mine.syscalls,sizeof prices);
@@ -429,7 +446,7 @@ static void bad_requests(void)
         case 7: prices[CVM_SYS_STORAGE_READ].item = 1; break;
         case 8: mine.entry = 1UL << 32; break;
         }
-        assert(refused(&w,CVM_WHY_RULES));
+        for (k = 0; k < 2; ++k) assert(refused(&w,CVM_WHY_RULES));
     }
     w.call = good;
     assert(run(&w,0,num(LEAF)) == CVM_RETURNED);
@@ -444,6 +461,159 @@ static void bad_requests(void)
                    "Use another worker inside a callback."));
     close_world(&w);
     close_world(&v);
+}
+
+/* ---- One worker, many classes -------------------------------------------- */
+
+/* Four classes. Two have the same length, one is long, two take builtins. Each has an
+ * entry point for every way in which a call can end. */
+enum { CLASSES = 4, RETURNS = 1, PANICS, BREAKS, REPEATS, CALLS_BREAKS, CALLS_PANICS, ENDS = CALLS_PANICS };
+
+static void open_entry(int i, int end)
+{
+    CvmEntry *e;
+    entry(&script,CVM_EXTERNAL,num((CvmWord)end));
+    e = script.entries+script.entry_count-1;
+    if (i < 2) return;
+    e->count = i == 2 ? 2 : 3;
+    e->builtins[0] = i == 2 ? CVM_RANGE128 : CVM_PEDERSEN;
+    e->builtins[1] = i == 2 ? CVM_BITWISE : CVM_RANGE128;
+    e->builtins[2] = CVM_EC_OP;
+}
+
+static void close_entry(int flag, int from, CvmWord a, CvmWord b)
+{
+    size_t k;
+    for (k = 0; k < script.entries[script.entry_count-1].count; ++k) hand(&script,0);
+    leave(&script,flag,from,a,b);
+}
+
+static void one_of_four(int i)
+{
+    static const CvmWord fill[CLASSES] = {3,3,1500,40};
+    size_t at;
+    CvmWord k;
+    int end;
+    memset(&script,0,sizeof script);
+    for (end = RETURNS; end <= ENDS; ++end) {
+        open_entry(i,end);
+        ask(&script,"StorageWrite");
+        word(&script,0); word(&script,(CvmWord)i); word(&script,(CvmWord)(10*i+end));
+        answer(&script,5,0);
+        push(&script,num((CvmWord)i+500));
+        /* A gap that nobody touches is a hole. */
+        op(&script,0x040780017fff7fffUL);
+        op(&script,(CvmWord)(i+1));
+        push(&script,num(1));
+        switch (end) {
+        case BREAKS: push(&script,num(7)); op(&script,0x400680017fff7fffUL); op(&script,8); break;
+        case REPEATS: op(&script,0x010780017fff7fffUL); op(&script,0); break;
+        case CALLS_BREAKS: case CALLS_PANICS:
+            ask(&script,"CallContract");
+            word(&script,(CvmWord)(1+(i+1)%CLASSES));
+            word(&script,end == CALLS_BREAKS ? BREAKS : PANICS);
+            args(&script,0,8);
+            at = answer(&script,6,2);
+            close_entry(0,SPAN,at+2,0);
+            continue;
+        }
+        close_entry(end == PANICS,ARGS,(CvmWord)i,(CvmWord)(i+3));
+    }
+    /* Classes 0 and 1 differ in their constants only. */
+    for (k = 0; k < fill[i]; ++k) op(&script,0x208b7fff7fff7ffeUL);
+}
+
+static CvmWord mix(CvmWord h, CvmWord x)
+{
+    h = (h ^ x)*0x9e3779b97f4a7c15UL;
+    return h ^ h >> 29;
+}
+
+static CvmWord mix_felt(CvmWord h, const Felt *x)
+{
+    return mix(mix(mix(mix(h,x->limb[0]),x->limb[1]),x->limb[2]),x->limb[3]);
+}
+
+static CvmWord mix_resources(CvmWord h, const CvmResources *r)
+{
+    size_t i;
+    h = mix(mix(mix(h,r->steps),r->holes),r->blakes);
+    for (i = 0; i < r->builtin_count; ++i) h = mix(h,r->builtins[i]);
+    for (i = 0; i < r->syscall_count; ++i) h = mix(mix(h,r->syscalls[i].count),r->syscalls[i].items);
+    return h;
+}
+
+/* Everything that a receipt says, as one number. */
+static CvmWord all_of(const World *w)
+{
+    const CvmReceipt *r = &w->r;
+    const CvmCall *c;
+    size_t i, k;
+    CvmWord h = 1;
+    h = mix(mix(mix(h,r->status),r->failure.reason),r->failure.error);
+    h = mix(mix(mix(h,r->failure.call),r->failure.pc),r->failure.depth);
+    h = mix(mix(mix(h,r->failure.gas_left),r->failure.steps),r->gas_used);
+    h = mix_felt(mix_felt(h,&r->failure.class_hash),&r->failure.contract);
+    for (i = 0; i < r->result_count; ++i) h = mix_felt(h,r->result+i);
+    for (i = 0; i < r->access_count; ++i) {
+        h = mix(mix(mix(h,r->accesses[i].kind),(CvmWord)r->accesses[i].undone),(CvmWord)r->accesses[i].apply);
+        h = mix_felt(mix_felt(mix_felt(h,&r->accesses[i].contract),&r->accesses[i].key),&r->accesses[i].value);
+    }
+    for (i = 0; i < r->calls; ++i) {
+        c = cvm_call_at(w->worker,i);
+        h = mix(mix(mix(mix(h,c->status),(CvmWord)c->undone),c->gas_used),c->pc);
+        for (k = 0; k < c->frame_count; ++k) h = mix(h,c->frames[k]);
+        for (k = 0; k < c->result_count; ++k) h = mix_felt(h,c->result+k);
+        h = mix_resources(h,&c->own);
+    }
+    return r->status == CVM_RETURNED || r->status == CVM_PANICKED ?
+        mix_resources(mix_resources(h,&r->total),&r->by_steps) : h;
+}
+
+static size_t lengths[CLASSES];
+
+static void four(World *w)
+{
+    static const CvmLimits limits = {0,4000,8,512,16,4,4,4,24,512,64,300,8,8,8,8,0};
+    int i;
+    open_world(w,&limits);
+    w->call.flags = CVM_COUNT_HOLES;
+    for (i = 0; i < CLASSES; ++i) {
+        one_of_four(i);
+        place(w,i,&script);
+        lengths[i] = script.n;
+    }
+    w->metering[1] = CVM_BY_STEPS;
+}
+
+/* Every way to end in every class, followed by every other, in one worker. A receipt has
+ * to be that of a worker that was made for this call. The class that ran is gone before
+ * the next call, and a new one takes its place, perhaps at the same address. */
+static void many_classes(void)
+{
+    static World w, fresh;
+    CvmWord want[CLASSES*ENDS];
+    int i, k, m, which, seen[CVM_BAD_REQUEST+1] = {0};
+    for (i = 0; i < CLASSES*ENDS; ++i) {
+        four(&fresh);
+        ++seen[run(&fresh,i/ENDS,num((CvmWord)(1+i%ENDS)))];
+        want[i] = all_of(&fresh);
+        for (k = 0; k < i; ++k) assert(want[k] != want[i]);
+        close_world(&fresh);
+    }
+    assert(seen[CVM_RETURNED] == 2*CLASSES && seen[CVM_PANICKED] == CLASSES);
+    assert(seen[CVM_ENDED] == 2*CLASSES && seen[CVM_UNSUPPORTED] == CLASSES);
+    four(&w);
+    assert(lengths[0] == lengths[1] && lengths[0] != lengths[2]);
+    for (i = 0; i < CLASSES*ENDS; ++i) for (k = 0; k < CLASSES*ENDS; ++k) for (m = 0; m < 2; ++m) {
+        which = m ? k : i;
+        run(&w,which/ENDS,num((CvmWord)(1+which%ENDS)));
+        assert(all_of(&w) == want[which]);
+        cvm_class_destroy(w.classes[which/ENDS]);
+        one_of_four(which/ENDS);
+        place(&w,which/ENDS,&script);
+    }
+    close_world(&w);
 }
 
 /* Worked out in Python from the Pedersen points and the documented formula.
@@ -569,9 +739,10 @@ int main(void)
     assert(!lifecycle() && !family());
     bad_inputs();
     bad_requests();
+    many_classes();
     addresses();
     hashes();
-    puts("engine: life cycle, bad classes, limits, rules and requests, addresses");
+    puts("engine: life cycle, bad classes, limits, rules and requests, classes in turn, addresses");
 #endif
     return 0;
 }

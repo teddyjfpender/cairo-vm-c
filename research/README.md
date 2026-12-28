@@ -23,7 +23,7 @@ each part is from them, and which call to look at. Choose a part that is large.
 2. **Predict.** Add your own file there: the idea, the part it moves, and by how much.
 3. **Change `src/`** and nothing else. New C files are built without further work.
 4. **Look** with `make check-c check-spec` and `make mix`. That takes about two minutes.
-5. **Judge** with `make judge`. It takes about 40 minutes on four cores and stops at the first failure.
+5. **Judge** with `make judge`. It takes about an hour on four cores and stops at the first failure.
    `ONLY=oracle` runs one step, `SEED=...` repeats the inputs, and each refusal prints both.
 6. **Write** the result and the reason into your log entry.
 

@@ -22,6 +22,9 @@ typedef struct {
 
 struct CvmDictScope {
     Tracker *trackers;
+    /* Nodes have stable addresses through AVL rotations. A slot only
+     * predicts the answer, with the owning tracker and full key checked. */
+    struct { Tracker *owner; Node *node; } recent[32];
     Node *nodes;
     Access *active, *pending;
     size_t count, used, key_cap;
@@ -50,6 +53,7 @@ void cvm_dict_clear(Cvm *v)
 
     d = v->dict;
     if (!d) return;
+    if (d->used) memset(d->recent,0,sizeof d->recent);
     memset(d->trackers, 0, v->count * sizeof *d->trackers);
     d->count = d->used = 0;
     d->pos = d->length = 0;
@@ -97,14 +101,27 @@ static int compare(const Felt *a, const Felt *b)
     return 0;
 }
 
-static Node *lookup(Node *n, const Felt *key)
+static Node *lookup(CvmDictScope *d, Tracker *t, const Felt *key)
 {
+    Node *n;
+    size_t i;
     int c;
 
+    if (!t->root) return NULL;
+    i = key->limb[0] & 31;
+    if (d->recent[i].owner == t) {
+        n = d->recent[i].node;
+        if (!compare(key,&n->key)) return n;
+    }
+    n = t->root;
     while (n) {
         c = compare(key, &n->key);
         if (!c) break;
         n = c < 0 ? n->left : n->right;
+    }
+    if (n) {
+        d->recent[i].node = n;
+        d->recent[i].owner = t;
     }
     return n;
 }
@@ -244,7 +261,7 @@ CvmError cvm_dict_read(Cvm *v, CvmAddr dict, const Felt *key, CvmAddr dst)
     Node *n;
 
     TRY(owner(v, dict, &t));
-    n = lookup(t->root, key);
+    n = lookup(v->dict,t,key);
     return cvm_write_ref(v, dst, n ? &n->value : &missing);
 }
 
@@ -257,7 +274,7 @@ static CvmError set(Cvm *v, Tracker *t, const Felt *key, const CvmValue *value,
     Node *n;
 
     d = v->dict;
-    n = lookup(t->root, key);
+    n = lookup(v->dict,t,key);
     if (!n && d->used == d->key_cap) return FULL(v,CVM_FULL_KEYS);
     if (old) TRY(cvm_write_ref(v, *old, n ? &n->value : &missing));
     if (!n) {

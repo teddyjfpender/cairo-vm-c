@@ -153,7 +153,8 @@ typedef enum {
     CVM_LEGACY_KECCAK_INPUT_6,   /* inputs, high6, low6 */
     CVM_LEGACY_KECCAK_INPUT_9,   /* inputs, high9, low9 */
     CVM_LEGACY_KECCAK_INPUT_12,  /* inputs, high12, low12 */
-    CVM_LEGACY_KECCAK_INPUT_15   /* inputs, high15, low15 */
+    CVM_LEGACY_KECCAK_INPUT_15,  /* inputs, high15, low15 */
+    CVM_LEGACY_SIGNED_DIVREM     /* value, div, bound, first of r and biased_q */
 } CvmLegacyKind;
 
 typedef struct {
@@ -670,7 +671,9 @@ typedef struct {
     size_t builtin_cells;       /* cells of each builtin segment [32768] */
     size_t dict_keys, dict_accesses;    /* [4096], [16384] */
     size_t gates;               /* of one arithmetic circuit [4096] */
-    size_t cache_pairs;         /* Pedersen results kept, a power of 2 [4096] */
+    size_t cache_pairs;         /* Pedersen results kept, a power of 2 [4096].
+                                 * Table workers at 1024 or more may also keep
+                                 * 64 contributions per input position. */
     CvmWord flags;
 } CvmLimits;
 

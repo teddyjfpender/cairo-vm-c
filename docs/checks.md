@@ -14,10 +14,12 @@ CI runs all but those that need the private model.
 | Do classes of every compiler load and run? | `make check`, `tests/compilers.py` | Classes of eight compilers, and the names of all hints in the source of 19 versions |
 | Do Cairo 0 classes run, and are unknown hints refused? | `make check`, `tests/legacy.c`, `tests/legacy.py` | [Starknet's own test classes](../tests/legacy/README.md), all 18 old syscalls, Python integers for the wide divisions. The answers are written down by hand: no other VM is asked |
 | Is a forgotten value ever judged? | `tests/given.c`, `make check-source-given` | Each field set to zero. [Proven](../formal/README.md#the-map) for all prices |
-| Is a remembered hash that of another input? | `make check-source-cache`, `make check-spec` | [Proven](../formal/source/README.md#what-is-remembered) for small caches, compared with inputs that look alike |
+| Is a remembered hash that of another input? | `make check-source-cache`, `make check-spec` | [Proven](../formal/source/README.md#what-is-remembered) for any number of calls and small caches, compared with inputs that look alike |
 | Would a test notice a mistake? | `make check-faults` | Faults planted in the code that takes what a caller gives, that hands a machine to the next call, that runs steps together, and that makes a run for a prover: some test must fail for each |
 | Is the vector build the same VM? | The job `vector` in CI, `tests/steps.c` | `make check` with AVX2, ADX and SHA instructions. BLAKE2s steps and copies that run together against single ones, for every stop |
 | Do steps run together also while registers are recorded? | `make check`, `tests/groups.py` | A counter behind each place in a copy of the sources that takes several steps at once. The rows themselves are compared by `tests/steps.c` and `tests/aot.c` |
+| Is anything of one call left for the next? | `make check`, `tests/engine.c`, `make check-source-reuse` | Four classes with six ends each, errors and panics among them, in every order of two in one worker. [Proven](../formal/source/README.md#one-worker-for-many-classes) for any state, with the limits given there |
+| Do hints stay at their words when there are more than 65,535? | `make check`, `tests/steps.c`, `make check-source-reuse` | Drawn programs with 65,536 more hints against single steps. [Proven](../formal/source/README.md#the-table-of-hints) for small tables |
 | Do shortcuts keep the rules? | The [proofs](../formal/README.md) | Lean, Quint, VeriFast, CBMC, with their limits |
 | Does Rust see what C means? | `make check-bindings` | The C compiler compares each offset and number. The answers of Starknet have to come out of the safe interface too |
 | May threads share a class, and do handles free what they should? | The job `rust` in CI | ThreadSanitizer and AddressSanitizer in the C code, called from Rust |
@@ -46,7 +48,7 @@ python3 -B bench/compare.py --engine ref fast aot --steps 500004 --samples 11 --
 | Test | What it checks |
 | --- | --- |
 | `make check` | Integer and affine models, generated constants, negative inputs, prefixes, fast fallback, builtins, hints, ABI, exports and rollback |
-| [`make check-formal`](../formal/README.md) | Audit 165 theorems, check seven Quint models and replay their paths on the C code |
+| [`make check-formal`](../formal/README.md) | Audit 166 theorems, check seven Quint models and replay their paths on the C code |
 | [`make verify-quint`, `make check-source`](../formal/README.md) | Search the models with Apalache, and prove properties of the C files with VeriFast, CBMC and Z3 |
 | [tools/lean_fast.lean](../tools/lean_fast.lean) | Proves the stack address guard, no-carry addition prefix, bounded short product, high-column folds and final signed reduction in their mathematical models |
 | [tests/lean_axioms.py](../tests/lean_axioms.py) | Asks Lean for the dependencies of the listed historical and strict v4 theorems in their separate environments and fails on missing results or axioms beyond `propext`, `Classical.choice` and `Quot.sound` |

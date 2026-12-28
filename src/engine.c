@@ -131,7 +131,6 @@ CvmError cvm_class_compile(const CvmEngine *e, const Felt *code, size_t words,
 {
     CvmClassError unused;
     CvmClass *c;
-    Felt *image;
     const char *reason;
     size_t i;
     if (!wrong) wrong = &unused;
@@ -157,15 +156,12 @@ CvmError cvm_class_compile(const CvmEngine *e, const Felt *code, size_t words,
     if (!c) return CVM_LIMIT;
     c->engine = e;
     c->count = count;
-    image = calloc(words+1,sizeof *image);
-    if (!image) { cvm_class_destroy(c); return CVM_LIMIT; }
-    memcpy(image,code,words*sizeof *image);
-    image[words].limb[0] = 0x208b7fff7fff7ffeUL;
-    c->program = cvm_program(image,words+1);
-    free(image);
+    c->program = cvm_class_program(code,words);
+    /* Bounds, shape and ordering were checked against the shorter,
+     * original code above. The appended RET cannot acquire a hint. */
     c->entries = malloc(count*sizeof *entries);
     if (!c->program || !c->entries ||
-        !(c->hints = cvm_hints(c->program,hints,hint_count))) {
+        !(c->hints = cvm_plan_hints(c->program,hints,hint_count))) {
         cvm_class_destroy(c);
         return CVM_LIMIT;
     }
@@ -365,6 +361,11 @@ CvmError cvm_worker_create(const CvmEngine *e, const CvmLimits *limits, CvmWorke
         cvm_worker_destroy(w);
         return CVM_LIMIT;
     }
+    /* A repeated storage selector or address can be useful even when
+     * the entire pair is new. Reserve at most 17 KiB per large worker.
+     * Smaller reservations and allocation failure retain prefix reuse. */
+    if (e->pedersen && l->cache_pairs >= 1024)
+        (void)cvm_cache_components(w->cache,64);
     w->machine_bytes = reserve_caps(w,0)*(sizeof(CvmValue)+1)+w->row_count*sizeof(CvmRegs)+
         cvm_dict_bytes(l->dict_keys,l->dict_accesses)+cvm_circuit_bytes(l->gates);
     *out = w;

@@ -41,6 +41,7 @@ FAULTS = {
         "zero is accepted in the rules": ("!x || x > fields[i].most", "x > fields[i].most"),
         "zero is accepted as a price": ("(price && price <= NARROW)", "price <= NARROW"),
         "a builtin price of any size is accepted": ("(price && price <= NARROW)", "price"),
+        "refused rules are remembered as good": ("    if (!bad) {\n", "    if (r && r->syscalls) {\n"),
         "unknown flags of a class are accepted":
             ("return code->shown & ~(CVM_SHOW_VERSION_1 | CVM_SHOW_TWO_BOUNDS) ?", "return 0 ?"),
         "an address of zero is accepted": ("if (cvm_zero(&r->contract) || ", "if ("),
@@ -268,6 +269,16 @@ FAULTS["src/legacy.c"] = {
     "a hint without its range check builtin runs":
         ("kind == CVM_LEGACY_DIVREM || kind == CVM_LEGACY_POSITIVE) && !has_range_check(f))",
          "0) && !has_range_check(f))"),
+    "signed division truncates toward zero":
+        ("if (negative && !cvm_zero(&r))", "if (0 && negative && !cvm_zero(&r))"),
+    "signed division refuses minus bound":
+        ("if (less(&bound,&q)) return CVM_ASSERT;", "if (negative ? !less(&q,&bound) : less(&bound,&q)) return CVM_ASSERT;"),
+    "signed division refuses plus bound":
+        ("if (less(&bound,&q)) return CVM_ASSERT;", "if (negative ? less(&bound,&q) : !less(&q,&bound)) return CVM_ASSERT;"),
+    "signed division accepts any quotient": ("if (less(&bound,&q)) return CVM_ASSERT;", ""),
+    "signed division writes the remainder of a refused quotient":
+        ("    if (less(&bound,&q)) return CVM_ASSERT;",
+         "    TRY(resolve(v,refs+3,&at));\n    TRY(put(v,at,&r));\n    if (less(&bound,&q)) return CVM_ASSERT;"),
     "a quotient of any size is accepted":
         ("if (y.limb[3] || y.limb[2] || y.limb[1] > (1UL<<59)+17 ||\n            (y.limb[1] == (1UL<<59)+17 && y.limb[0]) ||",
          "if ("),
@@ -278,10 +289,27 @@ FAULTS["src/legacy.c"] = {
 FAULTS["src/specialize.h"] = {
     "the fast loop judges a signature at the end":
         ("if (v->sign_at_write && t->builtin == CVM_ECDSA) return 0;", ""),
+    "a short sum forgets the first carry": ("    x[1] = a->as.f.limb[1] + c;", "    x[1] = a->as.f.limb[1];"),
+    "a short sum forgets a carry of the carry": ("    c = x[1] < c;", "    c = 0;"),
+    "a short sum forgets the second carry": ("    c += x[1] < b->as.f.limb[1];", ""),
+    "a short sum forgets the last carry": ("    x[3] = c + (x[2] < b->as.f.limb[2]);", "    x[3] = 0;"),
+    "a short sum is not compared to the end": (" | (x[3] ^ dst->as.f.limb[3])", ""),
+    "a short sum is given to an input that is too long":
+        (" ||\n        (a->as.f.limb[3] | b->as.f.limb[3]))", ")"),
+    "a short sum is believed whatever stands there":
+        ("if (dst->kind != CVM_FELT || (", "if (dst->kind == CVM_FELT && ("),
+    "a short sum is written while a run is only checked":
+        ("        if (v->assigned_only) return 0;\n        dst->kind = CVM_FELT;", "        dst->kind = CVM_FELT;"),
+    "a new cell lies behind the used ones": ("        if (k >= s->used) s->used = k+1;\n    }\n    v->r.pc.off += width;", "    }\n    v->r.pc.off += width;"),
+    "a deduced cell lies behind the used ones": ("    if (fresh && fresh >= s->data+s->used) s->used = (size_t)(fresh-s->data)+1;", ""),
 }
 FAULTS["src/hints.c"] = {
     "a pair that one hint writes is judged at the end":
         ("if (v->sign_at_write) for (i = 0; i < n; ++i) TRY(cvm_signed(v,at[i],out+i));", ""),
+    "a long table of hints begins an instruction early":
+        ("        h->bounds[i] = (unsigned)j;", "        h->bounds[i] = (unsigned)j+(n > 65535 && j < n && rows[j].pc == i+1);"),
+    "the hint behind 65,535 others is lost":
+        ("        h->bounds[i] = (unsigned)j;", "        h->bounds[i] = (unsigned short)j;"),
     "a hint has no room behind an array": ("TRY_ROOM(v,cvm_check(v,at[i],out+i));", "TRY(cvm_check(v,at[i],out+i));"),
     "a circuit has no room behind an array": ("TRY_ROOM(v,cvm_eval_circuit(", "TRY(cvm_eval_circuit("),
 }
@@ -297,6 +325,12 @@ FAULTS["src/dict.c"] = {
         ("TRY_ROOM(v, cvm_write(v, dst, number(a->index)));", "TRY(cvm_write(v, dst, number(a->index)));"),
     "a dictionary without a segment names no limit":
         ("return FULL(v,CVM_FULL_SEGMENTS);", "return CVM_LIMIT;"),
+    "a remembered key is that of another dictionary":
+        ("if (d->recent[i].owner == t) {", "if (d->recent[i].owner) {"),
+    "a remembered key is one with the same low word":
+        ("        if (!compare(key,&n->key)) return n;\n", "        return n;\n"),
+    "a reset leaves the remembered keys":
+        ("    if (d->used) memset(d->recent,0,sizeof d->recent);\n", ""),
 }
 FAULTS["src/circuit.c"] = {
     "a circuit with too many gates names no limit":
@@ -378,6 +412,26 @@ FAULTS["src/copy_limit.h"] = {
     "constants that are copied together stop too late": ("        distance /= 2;", ""),
 }
 FAULTS["src/class_loop.h"] = {
+    "a short call steps past its target stop":
+        ("n+1 < budget && z->argument != halt", "n+1 < budget"),
+    "a short call steps past the budget":
+        ("n+1 < budget && z->argument != halt", "z->argument != halt"),
+    "a paired adjustment runs without its frame":
+        ("            if (ap < s->used || ap >= s->cap || !cvm_frame_ready(s,fp)) goto equation;\ntested:",
+         "            if (ap < s->used || ap >= s->cap) goto equation;\ntested:"),
+    "a paired adjustment runs over the branch stop":
+        ("if (n+1 < budget && pc != halt) {", "if (n+1 < budget) {"),
+    "a paired adjustment runs over the budget":
+        ("if (n+1 < budget && pc != halt) {", "if (pc != halt) {"),
+    "a paired adjustment reports the previous PC for its second row":
+        ("} else if (rows) rows[n] = v->r;", "} else if (rows) { rows[n] = v->r; rows[n].pc.off -= 2; }"),
+    "a paired adjustment forgets its input":
+        ("marks[ap] = marks[i] = 1;", "marks[ap] = 1;"),
+    "a paired adjustment forgets a step that is no hole":
+        ("                    marks[fp-1] = 1;\n                    ++omit;\n                } else if (rows) rows[n]",
+         "                    marks[fp-1] = 1;\n                } else if (rows) rows[n]"),
+    "a short call forgets its frame":
+        ("    if (marks) marks[ap] = marks[ap+1] = 1;\n    if (!both)", "    if (marks) marks[ap] = 1;\n    if (!both)"),
     "a comparison branch forgets its predicate":
         ("marks[r->fp-1] = 1;\n                    marks[(d->dst_fp ? r->fp : r->ap)+(size_t)d->dst] = 1;",
          "marks[r->fp-1] = 1;"),
@@ -396,6 +450,12 @@ FAULTS["src/class_loop.h"] = {
     "generated code leaves no registers behind":
         ("                if (rows) group_rows(p,rows+(n-omit),rows[n-omit],i);\n#endif\n                n +=",
          "#endif\n                n +="),
+    "appends that run together write one row again and again": ("                    ++row;\n", ""),
+    "a row of an append has the AP of the first one":
+        ("                    row->ap = ap;\n", "                    row->ap = v->r.ap;\n"),
+    "a row of an append has the PC of the first one":
+        ("                    row->pc.off = pc;\n", "                    row->pc.off = v->r.pc.off;\n"),
+    "a row of an append has no FP": ("                    row->fp = fp;\n", "                    row->fp = 0;\n"),
     "a group has a wrong row inside": ("        if (z->insn.ap == 2) ++r.ap;", "        if (z->insn.ap == 2) r.ap += 2;"),
     "a group forgets the length of a constant": ("r.pc.off += 1+(z->insn.source == 1);", "++r.pc.off;"),
     "a group forgets the jump of AP": ("        else if (z->kind == CVM_ADVANCE) r.ap += z->argument;\n", ""),
@@ -403,8 +463,11 @@ FAULTS["src/class_loop.h"] = {
         ("        *rows++ = r;\n        if (!--n) return;", "        if (!--n) return;\n        *rows++ = r;"),
     "a group has a row after its last step":
         ("        if (!--n) return;", "        if (!--n) { *rows = r; return; }"),
+    "a deferred instruction keeps the AP from before a preceding append":
+        ("        if (marks) rows[n-omit] = v->r;\n#endif\n        err = cvm_execute(v,d);",
+         "        if (marks) { rows[n-omit] = v->r; --rows[n-omit].ap; }\n#endif\n        err = cvm_execute(v,d);"),
     "a row has the registers from before a system call":
-        ("                if (rows && h->hints[i].kind == CVM_SYSCALL)\n                    rows[n-omit] = v->r;\n", ""),
+        ("                if (rows && !marks && h->hints[i].kind == CVM_SYSCALL)\n                    rows[n-omit] = v->r;\n", ""),
 }
 FAULTS["src/cpu.c"] = {
     "a group has one row": ("                    if (n > 1) group_rows(v->program,trace+completed,old,n);\n", ""),
@@ -416,19 +479,20 @@ FAULTS["src/cpu.c"] = {
 FAULTS["src/cache.c"] = {
     "a permutation is found by two of its inputs":
         ("!memcmp(in,p->input,sizeof p->input)", "!memcmp(in,p->input,2*sizeof *p->input)"),
-    "a permutation is found where nobody wrote one": ("cache->perm_tags[i] == cache->generation && ", ""),
+    "a permutation is found where nobody wrote one": ("cache->perm_tags[i] == cache->generation &&", ""),
 }
 TESTS = {name: [f"tests/{name}.c", "tests/contract.c", "tests/shown.c"] for name in ("given", "calls")}
 TESTS["calls"].append("examples/revert_text.c")
 TESTS["legacy"] = ["tests/legacy.c", "examples/revert_text.c"]
 TESTS["syscalls"] = ["tests/syscalls.c", "bench/contracts/window_meter.c", "tests/contract.c", "tests/shown.c", "examples/revert_text.c"]
-for name in ("store", "full", "steps", "proof", "cache"):
+for name in ("store", "full", "steps", "proof", "cache", "paths"):
     TESTS[name] = [f"tests/{name}.c"]
 # make writes the generated code. It is compiled with the planted headers.
 GENERATED = ["cvm_pair.c", "cvm_block.c", "cvm_mixed.c"]
 TESTS["aot"] = ["tests/aot.c", *(f"tests/{name}" for name in GENERATED)]
 for name in ("starknet", "play", "writes"):
     TESTS[name] = [f"tests/{name}.c", "examples/read_class.c", "examples/revert_text.c"]
+TESTS["engine"] = ["tests/engine.c", "tests/contract.c", "tests/shown.c", "examples/revert_text.c"]
 
 
 def compile_c(out, args, root):

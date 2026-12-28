@@ -41,6 +41,7 @@ struct CvmProgram {
     size_t count;
     CvmValue *image;
     Plan *plan;
+    unsigned char *plain_ops;
 };
 
 /* For the few small functions that the loop for classes runs in every step. A
@@ -59,7 +60,8 @@ struct CvmProgram {
 
 /* Refinements of Plan.kind used only with this exact hint table. */
 enum {
-    OP_AP = CVM_EQUATION+1, OP_FP, OP_CONSTANT, OP_BUMP, OP_SOLVE, OP_ARITH, OP_REPEAT,
+    OP_LEAF = CVM_EQUATION+1, OP_TEST,
+    OP_AP, OP_FP, OP_CONSTANT, OP_BUMP, OP_SOLVE, OP_ARITH, OP_REPEAT,
     OP_HINT, OP_FUSED           /* a hint runs first, FUSED is one comparison and its jump */
 };
 
@@ -69,11 +71,20 @@ enum { Q_LT128 = CVM_HINT_COUNT, Q_DIV64, Q_DIV128 };
 
 struct CvmHints {
     const CvmProgram *program;
-    size_t *bounds;
+    /* The hints of word i are the rows from bounds[i] to bounds[i+1].
+     * This owns the allocation, including the end sentinel and the
+     * trailing per-word and per-hint tags. */
+    unsigned *bounds;
     CvmHint *hints;
     unsigned char *ops;
     unsigned char *direct;
 };
+
+/* A longer table is refused, so an index always fits into its four bytes, and all classes
+ * run through the same loop. formal/source/width.c puts a small number here. */
+#ifndef CVM_HINTS_MOST
+#define CVM_HINTS_MOST UINT_MAX
+#endif
 
 struct CvmModule {
     const Felt *image;
@@ -93,11 +104,16 @@ typedef struct { CvmAddr addr; size_t used; } CvmUndo;
 
 /* One small, direct-mapped cache per active VM. Entries only hold
  * results of pure multi-output builtins from the current run. */
-#define CVM_RESULTS 8
+#define CVM_RESULTS 16
 typedef struct {
-    CvmBuiltin kind;
     Felt input[8], output[8];
 } InstanceResult;
+
+/* Clear the contiguous tags on reset without touching the data pages. */
+typedef struct {
+    CvmBuiltin kind[CVM_RESULTS];
+    InstanceResult slots[CVM_RESULTS];
+} ResultMemo;
 
 /* Keep the first 32 Pedersen instances across deduction and validation.
  * One validity bit per entry, scoped to this VM run. The index selects a
@@ -125,7 +141,7 @@ struct Cvm {
     const CvmCurveTable *curve;
     CvmBases *bases;
     const CvmModule *module;
-    InstanceResult *results;
+    ResultMemo *results;
     PairMemo *pairs;
     /* Per-run Cairo 1 hint scope. Zero denotes absent in both fields. */
     int excluded_arc;
@@ -200,6 +216,7 @@ CvmError cvm_squash_more(Cvm *v, CvmAddr dst, int more);
 CvmError cvm_squash_delta(Cvm *v, CvmAddr dst);
 CvmError cvm_squash_next(Cvm *v, CvmAddr dst);
 /* Only for rows checked by the CASM or Cairo 0 class compiler. */
+void cvm_plain_ops(CvmProgram *p);
 CvmHints *cvm_plan_hints(const CvmProgram *p, const CvmHint *rows, size_t n);
 CvmError cvm_legacy_hint(Cvm *v, const CvmHint *h, CvmHost *host);
 /* cvm_hint for a row that cvm_hints has checked. */
@@ -210,12 +227,17 @@ const char *cvm_hint_name(CvmHintKind kind);
 const char *cvm_hints_refused(const CvmHint *hints, size_t n, size_t words, size_t *index);
 CvmError cvm_hint_arcs(Cvm *v, CvmAddr at0, const Felt *a, const Felt *b);
 CvmError cvm_hint_commit(Cvm *v, const CvmAddr *at, const CvmValue *out, int n);
+int cvm_cached_field_sqrt(CvmCache *cache, Felt *out, const Felt *in,
+                          const CvmCurveTable *table);
 int cvm_cached_poseidon(CvmCache *cache, Felt out[3], const Felt in[3]);
 int cvm_hash_pair(const Cvm *v, Felt *out, const Felt in[2]);
 CvmError cvm_validate_value(CvmBuiltin kind, const CvmValue *x);
 CvmError cvm_signed(const Cvm *v, CvmAddr a, const CvmValue *x);
 /* Cells of one instance. */
 size_t cvm_builtin_width(CvmBuiltin kind);
+/* The Cairo 1 loader owns the single synthetic return. Bare programs and
+ * Cairo 0 classes keep the exact caller-supplied length. */
+CvmProgram *cvm_class_program(const Felt *code, size_t words);
 void cvm_prepare(CvmProgram *p);
 int cvm_divrem_legacy(CvmWord *q, CvmWord *r, const CvmWord *a, int words,
                       const CvmWord *b, int width);

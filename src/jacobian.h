@@ -22,35 +22,33 @@ RESIDUE void jacobian(Jacobian *p, const Affine *a)
  * by p. The new x and y of both points are below 2. */
 RESIDUE void jacobian_twice(Jacobian *p, Jacobian *other)
 {
-    Fe yy, s, m, t, u, y2;
+    Fe yy, s, m, t, u, y2, xx, zz;
 
+    /* Schedule the three independent squares before their consumers. */
     fe_sqr(&yy, &p->y);                 /* <1.51 */
+    fe_sqr(&xx, &p->x);                 /* <1.2 */
+    fe_sqr(&zz, &p->zz);                /* <1.1 */
     fe_add(&y2, &p->y, &p->y);          /* <8 */
-    fe_add(&s, &yy, &yy);
-    fe_add(&s, &s, &s);                 /* 4 y^2 <6.04 */
+    fe_scale(&s, &yy, 2);               /* 4 y^2 <6.04 */
     if (other) {
         fe_mul(&other->x, &other->x, &s); /* <1.4 */
         fe_mul(&t, &s, &y2);              /* 8 y^3 <2.52 */
         fe_mul(&other->y, &other->y, &t); /* <1.4 */
     }
     fe_mul(&s, &p->x, &s);              /* s = 4 x y^2 <1.4 */
-    fe_sqr(&t, &p->x);                  /* <1.2 */
-    fe_add(&m, &t, &t);
-    fe_add(&m, &m, &t);
-    fe_sqr(&t, &p->zz);                 /* <1.1 */
-    fe_add(&m, &m, &t);                 /* m = 3 x^2 + z^4 <4.7 */
+    fe_add(&m, &xx, &xx);
+    fe_add(&m, &m, &xx);
+    fe_add(&m, &m, &zz);                /* m = 3 x^2 + z^4 <4.7 */
     fe_mul(&p->z, &y2, &p->z);          /* <1.51 */
     fe_sqr(&p->zz, &p->z);
     fe_sqr(&t, &m);                     /* <1.7 */
+    fe_sqr(&xx, &yy);                  /* y^4 <1.1 */
     fe_add(&u, &s, &s);
     fe_sub(&p->x, &t, &u, 3);
     fe_tidy(&p->x);
     fe_sub(&u, &s, &p->x, 2);           /* <3.4 */
     fe_mul(&t, &m, &u);                 /* <1.51 */
-    fe_sqr(&u, &yy);                    /* <1.1 */
-    fe_add(&u, &u, &u);
-    fe_add(&u, &u, &u);
-    fe_add(&u, &u, &u);                 /* 8 y^4 <8.8 */
+    fe_scale(&u, &xx, 3);               /* 8 y^4 <8.8 */
     fe_sub(&p->y, &t, &u, 9);
     fe_tidy(&p->y);
 }

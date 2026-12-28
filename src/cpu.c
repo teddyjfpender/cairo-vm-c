@@ -1,4 +1,5 @@
 #include "internal.h"
+#define CVM_LEND
 #include "quick.h"
 
 typedef CvmWord Word;
@@ -308,14 +309,23 @@ CvmError cvm_run(Cvm *v, size_t budget, const CvmAddr *stop,
 {
     if (fast && v->assigned_only && !v->module)
         return assigned_run(v,budget,stop,trace,done);
+    if (fast && trace && !v->module && !v->assigned_only && v->program->plain_ops) {
+        CvmHints h;
+        CvmHost host;
+        /* No OP_HINT/OP_FUSED exists in this immutable table. Keep the
+         * checked interpreter independent and all module calls on drive. */
+        memset(&h,0,sizeof h);
+        memset(&host,0,sizeof host);
+        h.program = v->program;
+        h.ops = v->program->plain_ops;
+        return cvm_observe_hinted(v,&h,&host,budget,stop,trace,done);
+    }
     return drive(v,budget,stop,trace,done,fast,NULL,NULL);
 }
 
-/* The loop of a class without rows, in a function of its own. Together with the
- * other loop Clang keeps fewer of its values in registers. GCC decides itself. */
-#ifdef __clang__
-__attribute__((noinline))
-#endif
+/* Keep the untraced loop separate from the general driver and its
+ * format checks so register allocation is local to this dispatch. */
+CVM_APART
 static CvmError class_run(Cvm *v, const CvmHints *h, CvmHost *host, size_t budget,
                           const CvmAddr *stop, size_t *done)
 {

@@ -94,6 +94,10 @@ struct CvmWorker {
     CvmCall *calls;
     Counts *counts;             /* one per call, then total and by_steps */
     size_t call_count;
+
+    /* Owned snapshot of the last successfully validated rules. */
+    CvmRules checked;
+    CvmPrice prices[CVM_SYS_COUNT];
 };
 
 /* One running call. */
@@ -143,6 +147,7 @@ Machine *cvm_machine(CvmWorker *w, const CvmProgram *p, size_t depth);
 /* What keeps a request from running: the name of a field, or NULL. If a price
  * is at fault, *sys is its syscall, else CVM_SYS_COUNT. */
 const char *cvm_rules_fault(const CvmRules *r, size_t *sys);
+const char *cvm_worker_rules_fault(CvmWorker *w, const CvmRules *r, size_t *sys);
 const char *cvm_request_fault(const CvmRequest *r, const CvmEngine *e);
 const char *cvm_code_fault(const CvmCode *code, const CvmEngine *e);
 /* Fill the price segment. A price that the rules lack stays an empty cell. */

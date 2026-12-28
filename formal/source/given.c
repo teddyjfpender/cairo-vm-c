@@ -126,7 +126,7 @@ void verdict(void)
     static Frame f;
     static Segment s[4];
     static CvmValue word, tail, stack[2], cells[CVM_PRICES], packet;
-    static size_t bounds[2];
+    static unsigned bounds[2];
     static unsigned char whole[4];
     static long full;
     CvmValue at_pc;
