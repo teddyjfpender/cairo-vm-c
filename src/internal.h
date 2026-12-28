@@ -51,7 +51,8 @@ struct CvmProgram {
 #define CVM_HOT __attribute__((always_inline)) __inline__
 #define CVM_APART __attribute__((noinline))
 /* Prepares or ends a whole run, happens at most a few times in one, or explains a failure.
- * Small code matters there, not speed. */
+ * Small code matters there, not speed. Never for what each call of a contract does: GCC
+ * takes every path that leads to such a function for a rare one and makes it slow too. */
 #define CVM_COLD __attribute__((cold,noinline))
 #else
 #define CVM_HOT

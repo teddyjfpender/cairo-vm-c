@@ -64,7 +64,6 @@ size_t cvm_dict_bytes(size_t keys, size_t accesses)
     return keys*sizeof(Node)+2*accesses*sizeof(Access);
 }
 
-CVM_COLD
 CvmError cvm_dict_reserve(Cvm *v, size_t keys, size_t accesses)
 {
     CvmDictScope *d;

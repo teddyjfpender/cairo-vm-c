@@ -215,7 +215,6 @@ size_t cvm_circuit_bytes(size_t gates)
     return gates*CELLS_PER_GATE*sizeof(CvmUndo);
 }
 
-CVM_COLD
 CvmError cvm_circuit_reserve(Cvm *v, size_t gates)
 {
     if (!v || v->undo) return CVM_HINT;

@@ -253,7 +253,6 @@ CvmCurveTable *cvm_curve_table_new(void)
     return NULL;
 }
 
-CVM_COLD
 CvmBases *cvm_bases_new(size_t count)
 {
     CvmBases *b;

@@ -42,7 +42,6 @@ int cvm_engine_pedersen(const CvmEngine *engine, Felt *out, const Felt in[2])
     return engine && out && in && cvm_pedersen_fast(out,in,engine->pedersen);
 }
 
-CVM_COLD
 void cvm_class_destroy(CvmClass *c)
 {
     if (!c) return;
@@ -188,7 +187,6 @@ static void free_machine(Machine *m)
     free(m);
 }
 
-CVM_COLD
 void cvm_worker_destroy(CvmWorker *w)
 {
     size_t i;
@@ -229,7 +227,6 @@ static size_t reserve_caps(CvmWorker *w, size_t count)
     return total;
 }
 
-CVM_COLD
 Machine *cvm_machine(CvmWorker *w, const CvmProgram *p, size_t depth)
 {
     const CvmLimits *l;

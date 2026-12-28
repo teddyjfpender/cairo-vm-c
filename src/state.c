@@ -80,7 +80,7 @@ static size_t home(const CvmWorker *w, const Felt *a, const Felt *k)
  * move. Every undo record still addresses the original bucket, including
  * unassigned rows from a rolled-back child. No host callbacks run here.
  * The answer is the free slot for one more row, a and k. */
-CVM_COLD
+CVM_APART
 static size_t expand(CvmWorker *w, const Felt *a, const Felt *k)
 {
     const Felt *address, *key;

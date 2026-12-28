@@ -20,7 +20,6 @@ Segment *cvm_temp_segment(const Cvm *v, long seg)
     return i < v->temp_count ? v->temps->rows+i : NULL;
 }
 
-CVM_COLD
 void cvm_temp_release(Cvm *v)
 {
     Temps *t;
