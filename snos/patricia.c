@@ -373,7 +373,9 @@ static int openings(struct json_object *array, Felt root, Opened *slots, size_t 
 {
     if (!json_object_is_type(array, json_type_array)) return 0;
     size_t len = json_object_array_length(array);
-    if (len > 8192 || len > count * TREE_HEIGHT) return 0;
+    /* Retain the single-response limit for ordinary RPC openings. */
+    if (len > (count > SNOS_MAX_KEYS ? 32768u : 8192u) || len > count * TREE_HEIGHT)
+        return 0;
     Node *nodes = calloc(len ? len : 1, sizeof *nodes);
     if (!nodes) return 0;
     int ok = 0;
@@ -463,7 +465,7 @@ SnosAccount *snos_account_open_reusing(const SnosAccount *previous,
                                const Felt *keys, size_t count, const CvmPedersenTable *table)
 {
     if (!body || !old_root || !parent_hash || !address || !keys ||
-        !count || count > SNOS_MAX_KEYS || address->limb[3] >> 59) return NULL;
+        !count || count > SNOS_MAX_OPEN_KEYS || address->limb[3] >> 59) return NULL;
     for (size_t i = 0; i < count; ++i)
         if ((keys[i].limb[3] >> 59) || (i && compare_key(keys+i-1, keys+i) >= 0))
             return NULL;
@@ -729,17 +731,23 @@ static int update_leaf(const SnosAccount *a, const SnosChange *rows, size_t n,
         nonce = last->after;
     }
     if (n > a->count) return 0;
-    Opened updates[SNOS_MAX_KEYS];
+    Opened local[SNOS_MAX_KEYS];
+    Opened *updates = n <= SNOS_MAX_KEYS ? local : malloc(n*sizeof *updates);
+    if (!updates) return 0;
+    int ok = 0;
     for (size_t i = 0; i < n; ++i) {
         Felt before;
         if (rows[i].nonce || !snos_storage(a,&rows[i].key,&before) ||
-            !equal(rows[i].before,before)) return 0;
+            !equal(rows[i].before,before)) goto done;
         updates[i] = (Opened){rows[i].key,rows[i].after};
     }
     Part tree = {.child=a->leaf.storage_root,.sealed=1};
-    return apply_paths(&a->storage,&tree,TREE_HEIGHT,updates,n,table) &&
-           digest(&storage,tree,table) && fast_pair(&hash,a->leaf.class_hash,storage,table) &&
-           fast_pair(&hash,hash,nonce,table) && fast_pair(out,hash,zero,table);
+    ok = apply_paths(&a->storage,&tree,TREE_HEIGHT,updates,n,table) &&
+         digest(&storage,tree,table) && fast_pair(&hash,a->leaf.class_hash,storage,table) &&
+         fast_pair(&hash,hash,nonce,table) && fast_pair(out,hash,zero,table);
+done:
+    if (updates != local) free(updates);
+    return ok;
 }
 
 int snos_parent_root(const SnosParent *p, const SnosChange *changes, size_t n,
@@ -822,7 +830,7 @@ static int order_felts(const void *a, const void *b) { return compare_key(a,b); 
 size_t snos_deletion_keys(const SnosAccount *a, const Felt *deletions, size_t n,
                           Felt keys[SNOS_MAX_KEYS])
 {
-    if (!a || !keys || n > a->count || (n && !deletions)) return 0;
+    if (!a || !keys || a->count > SNOS_MAX_KEYS || n > a->count || (n && !deletions)) return 0;
     size_t count = a->count;
     for (size_t i = 0; i < count; ++i) keys[i] = a->slots[i].key;
     for (size_t i = 0; i < n; ++i) {

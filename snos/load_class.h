@@ -1,0 +1,25 @@
+#ifndef SNOS_LOAD_CLASS_H
+#define SNOS_LOAD_CLASS_H
+#include "blockifier.h"
+
+struct json_object;
+
+/* Compile an authenticated Cairo 1 CASM object. The caller must pin the
+ * exact class, including its hint map. This loader does not verify hashes
+ * or bind a class to a state root. JSON is borrowed during the call only.
+ * Destroy each returned image with cvm_class_destroy before its engine.
+ * On failure return NULL and optionally set *why to a static diagnostic. */
+CvmClass *snos_load_class(const CvmEngine *engine, struct json_object *casm,
+                          const char **why);
+
+/* As above, plus Blockifier admission costs. Pass BF_PUBLIC_OS or
+ * BF_CHAINED_OS. Cache by engine, authenticated class and pricing profile.
+ * On success writes dest->image and both resource estimates. Sets
+ * code_bytes=0 for existing classes. DECLARE additionally requires the
+ * authenticated Sierra and ABI lengths, unavailable from CASM alone.
+ * Caller supplies compiled hashes, migration flag and Sierra metering.
+ * The return value and dest->image refer to the same owned image.
+ * Failure leaves dest unchanged. */
+CvmClass *snos_load_costed(const CvmEngine *engine, struct json_object *casm,
+                           int chained, BfClass *dest, const char **why);
+#endif

@@ -30,6 +30,9 @@ const char *snos_parent_check_reads(const SnosParent *parent, const SnosInput *i
  * Context is the verified SnosParent bound to the input. */
 const char *snos_parent_check(void *parent, const SnosInput *s, const SnosCapture *c);
 
+const char *snos_parent_check_with_table(const SnosParent *parent, const SnosInput *s,
+                                         const SnosCapture *c, const CvmPedersenTable *table);
+
 /* Compose the mainnet parser, Blockifier capture and OS VM in one process.
  * Inputs and the two malloc arenas must be disjoint. The decoded envelopes
  * and capture are views into the arenas. Reuse them after this call. */
@@ -69,6 +72,14 @@ typedef struct {
     CvmError vm;
     SnosStats os;
 } SnosReport;
+
+/* Execute and validate the block without a hint provider. On success
+ * these views borrow the two workspace arenas until overwritten. All
+ * transaction, receipt, effect and transition checks match snos_block.
+ * This is the input to OS hint generation, not a PIE or proof. */
+typedef struct { SnosDecoded decoded; SnosCapture capture; } SnosPrepared;
+const char *snos_prepare(const SnosInput *input, const SnosWorkspace *space,
+                         const SnosState *state, SnosPrepared *out, SnosReport *report);
 
 /* input must be an unmodified parse result anchored to a trusted header.
  * Empty blocks use the system proofs carried by snos_input_fetch_system.

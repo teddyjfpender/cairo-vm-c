@@ -18,7 +18,7 @@ $(OUT)/snos-fetch: fresh.c fresh.h patricia.c patricia.h vm
 $(OUT)/snos-c: snos.c headers.c pack.c pack.h cell.h vm
 	$(CC) -pthread -std=c11 -Wall -Wextra -Werror $(CFLAGS) -I$(VM)/include $$(pkg-config --cflags $(PKGS)) $< headers.c pack.c $(VM)/build/libcvm.a $$(pkg-config --libs $(PKGS)) -o "$@"
 
-NATIVE := os dispatch pack fresh patricia host host_json empty block
+NATIVE := os dispatch pack casm load_class registry fresh patricia host host_json empty block
 OBJS := $(NATIVE:%=$(OUT)/%.o)
 $(OUT)/%.o: %.c $(wildcard *.h ../blockifier/*.h ../include/*.h) vm
 	$(CC) -std=c11 -Wall -Wextra -Werror $(CFLAGS) -I../include -I../blockifier -DSNOS_PATRICIA $$(pkg-config --cflags $(PKGS)) -c $< -o "$@"
@@ -87,7 +87,7 @@ io-bench: $(OUT)/snos-c
 
 .PHONY: native smoke fixtures
 native: all execute
-smoke: native check-transport
+smoke: native check-transport check-classes
 	$(CC) $(BF_FLAGS) test_block.c "$(OUT)/libsnos.a" $(BF_LIBS) -lcurl -lisal -lminizip -o "$(OUT)/test-block"
 	"$(OUT)/test-block"
 	$(CC) -std=c11 $(CFLAGS) -Wall -Wextra -Werror -I../include test_patricia.c patricia.c ../build/libcvm.a $$(pkg-config --cflags --libs json-c) -o "$(OUT)/test_patricia"
@@ -117,7 +117,7 @@ SDK = $(OUT)/sdk
 .PHONY: sdk check-sdk
 sdk: native
 	mkdir -p "$(SDK)/include/snos" "$(SDK)/lib/pkgconfig" "$(SDK)/bin"
-	cp snos.h os.h dispatch.h fresh.h account.h empty.h host.h host_json.h patricia.h "$(SDK)/include/snos/"
+	cp snos.h os.h dispatch.h casm.h load_class.h registry.h fresh.h account.h empty.h host.h host_json.h patricia.h "$(SDK)/include/snos/"
 	cp $(BF)/build/cvm/include/cairo-vm-c/* "$(SDK)/include/snos/"
 	cp $(addprefix $(BF)/,parallel.h candidate.h blockifier.h tx.h fee.h bouncer.h state.h) "$(SDK)/include/snos/"
 	cp $(OUT)/libsnos.a $(BF)/build/libblockifier.a $(BF)/build/cvm/lib/libcvm.a "$(SDK)/lib/"
@@ -139,3 +139,16 @@ check-transport: vm
 	"$(OUT)/test-frozen"
 	$(CC) -std=c11 $(CFLAGS) -Wall -Wextra -Werror -I../include $$(pkg-config --cflags libisal minizip) test_pack.c pack.c -pthread $$(pkg-config --libs libisal minizip) -o "$(OUT)/test-pack"
 	"$(OUT)/test-pack"
+
+.PHONY: check-classes check-mainnet check-mainnet-live
+check-classes: native
+	$(CC) $(BF_FLAGS) test_load_class.c "$(OUT)/libsnos.a" $(BF_LIBS) -o "$(OUT)/test-load-class"
+	"$(OUT)/test-load-class" ../examples/hello.casm.json ../examples/account.casm.json
+	$(CC) $(BF_FLAGS) test_casm.c "$(OUT)/libsnos.a" $(BF_LIBS) -o "$(OUT)/test-casm"
+	python3 -B test_casm.py "$(OUT)/test-casm"
+
+# Trusted, independently pinned parent inputs. No Rust toolchain required.
+check-mainnet check-mainnet-live: native
+	@test -n "$(ORACLE)" || { echo 'Supply ORACLE=/path/to/tools/oracle/fixtures'; exit 2; }
+	$(CC) $(BF_FLAGS) test_mainnet.c "$(OUT)/libsnos.a" $(BF_LIBS) -lcurl -lisal -lminizip -o "$(OUT)/test-mainnet"
+	python3 -B test_mainnet.py "$(OUT)/test-mainnet" "$(ORACLE)" $(if $(filter check-mainnet-live,$@),--live,)

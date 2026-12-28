@@ -2,6 +2,7 @@
  * witness. No PIE metadata or expected number of steps enters snos_execute. */
 #define _GNU_SOURCE
 #include <unistd.h>
+#include <minizip/unzip.h>
 #include <fcntl.h>
 #include <errno.h>
 #include "os.h"
@@ -125,6 +126,40 @@ static CvmError count_member(void *ctx, const char *name, const unsigned char *d
     return CVM_OK;
 }
 
+/* A ZIP implementation may choose different DEFLATE encodings of the
+ * same payload. Require identical names, order, lengths, all expanded
+ * bytes and valid CRCs even when compressed byte counts differ. */
+static void compare_members(int fd, const char *path) {
+    char proc[64];
+    snprintf(proc,sizeof proc,"/proc/self/fd/%d",fd);
+    unzFile a = unzOpen64(proc), b = unzOpen64(path);
+    ASSERT(a && b && !unzGoToFirstFile(a) && !unzGoToFirstFile(b));
+    for (int i = 0; i < 5; ++i) {
+        unz_file_info64 left, right;
+        char x[64] = {0}, y[64] = {0};
+        ASSERT(!unzGetCurrentFileInfo64(a,&left,x,sizeof x,NULL,0,NULL,0));
+        ASSERT(!unzGetCurrentFileInfo64(b,&right,y,sizeof y,NULL,0,NULL,0));
+        ASSERT(left.size_filename < sizeof x && left.size_filename == right.size_filename &&
+               !memcmp(x,y,sizeof x) && left.uncompressed_size == right.uncompressed_size &&
+               left.compression_method == right.compression_method && left.crc == right.crc);
+        ASSERT(!unzOpenCurrentFile(a) && !unzOpenCurrentFile(b));
+        unsigned char u[65536], v[65536];
+        size_t total = 0;
+        for (;;) {
+            int n = unzReadCurrentFile(a,u,sizeof u);
+            ASSERT(n >= 0 && n == unzReadCurrentFile(b,v,sizeof v));
+            if (!n) break;
+            ASSERT(!memcmp(u,v,(size_t)n));
+            total += (size_t)n;
+        }
+        ASSERT(total == left.uncompressed_size && !unzCloseCurrentFile(a) &&
+               !unzCloseCurrentFile(b));
+        int next = i == 4 ? UNZ_END_OF_LIST_OF_FILE : UNZ_OK;
+        ASSERT(unzGoToNextFile(a) == next && unzGoToNextFile(b) == next);
+    }
+    ASSERT(!unzClose(a) && !unzClose(b));
+}
+
 int main(int argc, char **argv) {
     int timing = argc == 4 && !strcmp(argv[3],"--timing");
     ASSERT(argc == 6 || timing);
@@ -242,13 +277,8 @@ int main(int argc, char **argv) {
     ASSERT(!snos_seal_take(&r,0,&fd,&released) && !r && fd >= 0);
     fprintf(stderr,"consumed ms=%.3f discarded_mapping_bytes=%zu\n",millis()-start,released);
     ASSERT(fcntl(fd,F_GET_SEALS) == seals);
-    copy = fopen(argv[5],"rb");
-    ASSERT(copy);
-    unsigned char check[65536];
-    while ((n=read(fd,buf,sizeof buf)) > 0) {
-        ASSERT(fread(check,1,(size_t)n,copy) == (size_t)n && !memcmp(check,buf,(size_t)n));
-    }
-    ASSERT(!n && fgetc(copy)==EOF && feof(copy) && !fclose(copy) && !close(fd));
+    compare_members(fd,argv[5]);
+    ASSERT(!close(fd));
     cvm_program_free(compiled);
     cvm_pedersen_table_free(table);
     p.compiled = NULL;

@@ -33,8 +33,8 @@ typedef struct {
     int pending, stop, last;
     size_t in, out;
     struct isal_zstream stream;
-    Byte scratch[ISAL_DEF_LVL1_DEFAULT];
-    Byte input[CHUNK], output[CHUNK+4096];
+    _Alignas(64) Byte scratch[ISAL_DEF_LVL1_DEFAULT];
+    _Alignas(64) Byte input[CHUNK], output[CHUNK+4096];
 } Worker;
 
 struct SnosPack {
@@ -196,8 +196,9 @@ SnosPack *snos_pack_start(int fd, int store, unsigned workers) {
         long cpus = sysconf(_SC_NPROCESSORS_ONLN);
         workers = cpus < 3 ? 1 : cpus <= 5 ? (unsigned)cpus-1 : 4;
     }
-    p->workers = calloc(workers,sizeof(Worker));
+    p->workers = aligned_alloc(_Alignof(Worker),workers*sizeof(Worker));
     if (!p->workers) { free(p); return NULL; }
+    memset(p->workers,0,workers*sizeof(Worker));
     for (; p->count < workers; ++p->count) {
         Worker *w = p->workers+p->count;
         if (pthread_mutex_init(&w->lock,NULL)) break;

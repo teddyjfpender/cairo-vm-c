@@ -13,7 +13,9 @@ extern "C" {
  * are bound together. Unknown keys do not read as zero. */
 typedef struct SnosAccount SnosAccount;
 typedef struct { Felt address, class_hash, nonce, storage_root; } SnosLeaf;
-enum { SNOS_MAX_KEYS = 256 };
+/* A single RPC request and deletion probe remain limited to 256 keys.
+ * Offline openings can merge multiple responses from the same parent. */
+enum { SNOS_MAX_KEYS = 256, SNOS_MAX_OPEN_KEYS = 1024 };
 const SnosLeaf *snos_leaf(const SnosAccount *account);
 int snos_storage(const SnosAccount *account, const Felt *key, Felt *value);
 /* A read-only index for one immutable parent. Supply accounts in strictly
@@ -51,7 +53,7 @@ int snos_class_open(const struct json_object *proof, const Felt *old_root,
                     const Felt *parent_hash, const Felt *class_hashes,
                     const Felt *compiled_hashes, size_t count);
 
-/* Supply 1..256 strictly increasing 251-bit keys. The optional shared
+/* Supply 1..SNOS_MAX_OPEN_KEYS strictly increasing 251-bit keys. The optional shared
  * Pedersen table is borrowed during the call. The result is independent
  * of all inputs. Proof is the result of starknet_getStorageProof for one
  * address, one key list, no classes. Reject incomplete or extraneous paths. */
@@ -68,7 +70,8 @@ SnosAccount *snos_account_open_reusing(const SnosAccount *previous,
                                const Felt *old_root, const Felt *parent_hash,
                                const Felt *address, const Felt *keys, size_t count,
                                const CvmPedersenTable *table);
-/* Same checks, one bounded HTTPS request pinned to input->parent_hash.
+/* Same checks, at most SNOS_MAX_KEYS in one bounded HTTPS request pinned
+ * to input->parent_hash.
  * Initialize libcurl once before use. Returns NULL on success. */
 const char *snos_account_fetch(const SnosInput *input, const Felt *address,
                                const Felt *keys, size_t count,

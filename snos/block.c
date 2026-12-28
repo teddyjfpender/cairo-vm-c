@@ -4,19 +4,16 @@
 #include "empty.h"
 #include "patricia.h"
 
-const char *snos_block(const SnosInput *s, const SnosWorkspace *w,
-                       const SnosState *state, const SnosProvider *provider,
-                       SnosRun **out, SnosReport *report)
+const char *snos_prepare(const SnosInput *s, const SnosWorkspace *w,
+                         const SnosState *state, SnosPrepared *out, SnosReport *report)
 {
     SnosReport local = {0};
     if (!report) report = &local;
     *report = (SnosReport){0};
     if (!out) return "missing output";
-    *out = NULL;
+    *out = (SnosPrepared){0};
     if (!s || !s->batch || !w || !w->decode || !w->capture || w->decode == w->capture)
         return "missing block or workspace";
-    if (!provider || !provider->prepare || !provider->finish)
-        return "missing OS program and hint provider";
     SnosDecoded decoded;
     SnosCapture captured;
     const char *err = snos_host_decode(s,w->decode,w->decode_size,&decoded,&report->tx_index);
@@ -47,9 +44,27 @@ const char *snos_block(const SnosInput *s, const SnosWorkspace *w,
     if (err) return err;
     report->capture_bytes = captured.bytes;
 
+    *out = (SnosPrepared){decoded,captured};
+    return NULL;
+}
+
+const char *snos_block(const SnosInput *s, const SnosWorkspace *w,
+                       const SnosState *state, const SnosProvider *provider,
+                       SnosRun **out, SnosReport *report)
+{
+    SnosReport local = {0};
+    if (!report) report = &local;
+    *report = (SnosReport){0};
+    if (!out) return "missing output";
+    *out = NULL;
+    if (!provider || !provider->prepare || !provider->finish)
+        return "missing OS program and hint provider";
+    SnosPrepared job;
+    const char *err = snos_prepare(s,w,state,&job,report);
+    if (err) return err;
     SnosPlan p = {0};
     SnosHints h = {0};
-    err = provider->prepare(provider->context,s,&decoded,&captured,&p,&h);
+    err = provider->prepare(provider->context,s,&job.decoded,&job.capture,&p,&h);
     if (err) return err;
     if (!h.seed && !h.step) return "missing OS hints";
     p.expected[0] = s->old_root;
@@ -176,9 +191,9 @@ done:
     return err;
 }
 
-const char *snos_parent_check(void *context, const SnosInput *s, const SnosCapture *c)
+const char *snos_parent_check_with_table(const SnosParent *p, const SnosInput *s,
+                                         const SnosCapture *c, const CvmPedersenTable *table)
 {
-    SnosParent *p = context;
     if (!s || !p || !c || !c->writes || !c->nwrites || c->nwrites > 262144 ||
         !snos_parent_matches(p,s)) return "missing or unbound parent transition";
     SnosChange *rows = calloc(c->nwrites,sizeof *rows);
@@ -191,10 +206,15 @@ const char *snos_parent_check(void *context, const SnosInput *s, const SnosCaptu
                               r->before,r->after,r->space == BF_NONCE};
     }
     Felt root;
-    if (!snos_parent_root(p,rows,c->nwrites,NULL,&root)) err = "cannot derive child root";
+    if (!snos_parent_root(p,rows,c->nwrites,table,&root)) err = "cannot derive child root";
     else if (memcmp(&root,&s->new_root,sizeof root)) err = "incorrect child commitment";
     else err = NULL;
 done:
     free(rows);
     return err;
+}
+
+const char *snos_parent_check(void *context, const SnosInput *s, const SnosCapture *c)
+{
+    return snos_parent_check_with_table(context,s,c,NULL);
 }

@@ -1,0 +1,167 @@
+/* SHA-256 pinned archive test only. One JSON line per class or account.
+ * With --live, replace the archived block by the full SN_MAIN RPC batch
+ * while keeping the independently verified class and account openings. */
+#define _POSIX_C_SOURCE 200809L
+#include "registry.h"
+#include <curl/curl.h>
+#include <json-c/json.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <time.h>
+
+#define CHECK(x) do { if (!(x)) { fprintf(stderr,"test_mainnet:%d: %s\n",__LINE__,#x); exit(1); } } while (0)
+typedef struct json_object Json;
+static Json *get(Json *obj, const char *key) {
+    Json *v = json_object_object_get(obj,key);
+    CHECK(v);
+    return v;
+}
+static Felt word(Json *j) {
+    Felt f;
+    CHECK(json_object_is_type(j,json_type_string) && felt_parse(&f,json_object_get_string(j)));
+    return f;
+}
+static int equal(Felt a, Felt b) { return !memcmp(&a,&b,sizeof a); }
+
+static Json *row(void) {
+    char *text = NULL;
+    size_t cap = 0;
+    ssize_t n = getline(&text,&cap,stdin);
+    if (n < 0 && feof(stdin)) { free(text); return NULL; }
+    CHECK(n > 0 && n <= SNOS_INPUT_MAX);
+    struct json_tokener *t = json_tokener_new_ex(128);
+    CHECK(t);
+    json_tokener_set_flags(t,JSON_TOKENER_STRICT | JSON_TOKENER_VALIDATE_UTF8);
+    Json *r = json_tokener_parse_ex(t,text,(int)n);
+    CHECK(json_object_is_type(r,json_type_object) && json_tokener_get_parse_end(t) == (size_t)n);
+    json_tokener_free(t);
+    free(text);
+    return r;
+}
+static double ms(void) {
+    struct timespec t;
+    CHECK(!clock_gettime(CLOCK_MONOTONIC,&t));
+    return 1e3*t.tv_sec+1e-6*t.tv_nsec;
+}
+
+static void execute(SnosInput *s, SnosRegistry *registry, BfSession *session,
+                    SnosWorkspace *w, size_t workers) {
+    SnosPrepared job;
+    SnosReport stats;
+    SnosState state;
+    CHECK(!snos_registry_state(registry,session,workers,&state));
+    state.keep_raw_reads = 1;
+    const size_t rounds = 5;
+    for (size_t i = 0; i < rounds; ++i) {
+        double start = ms();
+        const char *why = snos_prepare(s,w,&state,&job,&stats);
+        double end = ms();
+        if (why) fprintf(stderr,"%s at tx=%zu host=%d engine=%d\n",why,
+                         stats.tx_index,stats.host,stats.error.execution);
+        CHECK(!why);
+        SnosCapture *c = &job.capture;
+        CHECK(c->count == 4 && c->nwrites == 26 && c->nos && c->nraw);
+        printf("height=%u workers=%zu sample=%zu txs=%zu raw=%zu reads=%zu writes=%zu "
+               "decode_bytes=%zu capture_bytes=%zu prepare_ms=%.3f\n",
+               s->height,workers,i,c->count,c->nraw,c->nos,c->nwrites,
+               stats.decoded_bytes,stats.capture_bytes,end-start);
+    }
+    /* A valid journal and complete parent still cannot certify a changed root. */
+    SnosInput bad = *s;
+    bad.new_root.limb[0] ^= 1;
+    CHECK(snos_prepare(&bad,w,&state,&job,&stats));
+    CHECK(!job.capture.transactions && !job.decoded.request.block);
+}
+
+int main(int argc, char **argv) {
+    int live = argc == 2 && !strcmp(argv[1],"--live");
+    CHECK(argc == 1 || live);
+    Json *header = row(), *b = get(header,"block"), *u = get(header,"update");
+    CHECK(json_object_get_int(get(header,"count")) == 75);
+    Felt pin;
+    CHECK(felt_parse(&pin,"0x2a23315e5583a61e3dff250f59c897f89e31984a2313f5a37cbffe60c1cd4f2"));
+    /* Only this test can import the digest-pinned header and history
+     * directly. All production network input must use snos_input_parse. */
+    SnosInput s = {.height=20061000,.batch=header,.block=b,.count=4,
+        .transactions=get(b,"transactions"),.state_diff=get(u,"state_diff"),
+        .historical_hash=word(get(header,"historical_hash")),.block_hash=word(get(b,"block_hash")),
+        .parent_hash=word(get(b,"parent_hash")),.old_root=word(get(u,"old_root")),
+        .new_root=word(get(b,"new_root"))};
+    CHECK(equal(pin,s.block_hash) && equal(pin,word(get(u,"block_hash"))) &&
+          equal(s.new_root,word(get(u,"new_root"))));
+    if (live) {
+        CHECK(!curl_global_init(CURL_GLOBAL_DEFAULT));
+        char *data = NULL;
+        size_t len = 0;
+        CHECK(!snos_input_fetch(s.height,&data,&len));
+        SnosInput fresh;
+        CHECK(!snos_input_parse(&fresh,s.height,&pin,data,len));
+        CHECK(equal(s.old_root,fresh.old_root) && equal(s.new_root,fresh.new_root) &&
+              equal(s.historical_hash,fresh.historical_hash) && equal(s.parent_hash,fresh.parent_hash));
+        free(data);
+        json_object_put(header);
+        s = fresh;
+    }
+
+    CvmEngine *engine = NULL;
+    CHECK(!cvm_engine_create(CVM_ABI_VERSION,CVM_ENGINE_TABLES,&engine));
+    SnosRegistry *registry = snos_registry_new(engine,BF_CHAINED_OS);
+    CHECK(registry);
+    for (int i = 0; i < 75; ++i) {
+        Json *j = row();
+        Felt h = word(get(j,"hash"));
+        int gas = json_object_get_int(get(j,"sierra"));
+        const char *why = snos_registry_add(registry,&h,get(j,"casm"),gas);
+        if (why) fprintf(stderr,"class %d: %s\n",i,why);
+        CHECK(!why);
+        CHECK(snos_registry_add(registry,&h,get(j,"casm"),gas));
+        json_object_put(j);
+    }
+    Json *proof = row();
+    CvmPedersenTable *table = cvm_pedersen_table_new();
+    CHECK(table);
+    SnosAccount *accounts[512];
+    size_t n = 0;
+    Json *j;
+    while ((j = row())) {
+        Json *slots = get(j,"keys");
+        size_t m = json_object_array_length(slots);
+        Felt a = word(get(j,"address")), keys[SNOS_MAX_OPEN_KEYS];
+        CHECK(n < 512 && m && m <= SNOS_MAX_OPEN_KEYS);
+        for (size_t i = 0; i < m; ++i) keys[i] = word(json_object_array_get_idx(slots,i));
+        accounts[n] = snos_account_open_reusing(n ? accounts[n-1] : NULL,get(j,"proof"),
+                                         &s.old_root,&s.parent_hash,&a,keys,m,table);
+        if (!accounts[n]) fprintf(stderr,"invalid opening %zu, %zu keys\n",n,m);
+        CHECK(accounts[n]);
+        ++n;
+        json_object_put(j);
+    }
+    SnosParent *parent = snos_parent_create(&s,accounts,n);
+    BfSession *session = bf_session_create(engine);
+    SnosState state;
+    CHECK(parent && session && snos_registry_state(registry,session,1,&state) == CVM_OPERAND);
+    CHECK(snos_registry_bind(registry,&s,parent,NULL));
+    const char *why = snos_registry_bind(registry,&s,parent,proof);
+    if (why) fprintf(stderr,"%s\n",why);
+    CHECK(!why && snos_registry_bind(registry,&s,parent,proof));
+    json_object_put(proof);
+    printf("verified 75 Sierra class commitments and %zu parent accounts\n",n);
+    SnosWorkspace w = {.decode_size=1<<20,.capture_size=32<<20};
+    w.decode = malloc(w.decode_size);
+    w.capture = malloc(w.capture_size);
+    CHECK(w.decode && w.capture);
+    execute(&s,registry,session,&w,1);
+    execute(&s,registry,session,&w,4);
+    free(w.capture);
+    free(w.decode);
+    bf_session_destroy(session);
+    snos_registry_free(registry);
+    cvm_engine_destroy(engine);
+    snos_parent_free(parent);
+    while (n) snos_account_free(accounts[--n]);
+    cvm_pedersen_table_free(table);
+    snos_input_close(&s);
+    if (live) curl_global_cleanup();
+    return 0;
+}

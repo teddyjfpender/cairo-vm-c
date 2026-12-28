@@ -207,6 +207,41 @@ static void check_classes(void)
         json_object_put(proof);
     }
 }
+
+/* A single compressed edge can open many absent keys. Exercise the
+ * offline cap, including a journal larger than one RPC response. */
+static void check_large_opening(void)
+{
+    struct json_object *root = json_tokener_parse(vectors[0]);
+    struct json_object *proof = at(root,"/proof");
+    const Felt addr = {{1}}, zero = {{0}};
+    Felt keys[SNOS_MAX_OPEN_KEYS], probe[SNOS_MAX_KEYS] = {{{99}}}, value;
+    SnosInput s = {.parent_hash={{3}}};
+    REQUIRE(felt_parse(&s.old_root,json_object_get_string(at(root,"/old"))));
+    for (size_t i = 0; i < SNOS_MAX_OPEN_KEYS; ++i) keys[i] = (Felt){{i}};
+    REQUIRE(!snos_account_open(proof,&s.old_root,&s.parent_hash,&addr,keys,
+                               SNOS_MAX_OPEN_KEYS+1,NULL));
+    SnosAccount *a = snos_account_open(proof,&s.old_root,&s.parent_hash,&addr,keys,
+                                        SNOS_MAX_OPEN_KEYS,NULL);
+    REQUIRE(a && snos_storage(a,keys+SNOS_MAX_OPEN_KEYS-1,&value));
+    REQUIRE(!memcmp(&value,&zero,sizeof value));
+    REQUIRE(!snos_deletion_keys(a,keys+6,1,probe) && probe[0].limb[0] == 99);
+    SnosParent *p = snos_parent_create(&s,&a,1);
+    REQUIRE(p);
+    enum { N = SNOS_MAX_KEYS+1 };
+    SnosChange rows[N];
+    for (size_t i = 0; i < N; ++i)
+        rows[i] = (SnosChange){.address=addr,.key=keys[i],.before={{i == 6 ? 11 : 0}},
+                               .after={{i+1}}};
+    Felt result;
+    REQUIRE(snos_parent_root(p,rows,N,NULL,&result));
+    rows[N-1].before = addr;
+    REQUIRE(!snos_parent_root(p,rows,N,NULL,&value));
+    REQUIRE(!memcmp(&value,&zero,sizeof value));
+    snos_parent_free(p);
+    snos_account_free(a);
+    json_object_put(root);
+}
 #endif
 
 static void check_reuse(void)
@@ -475,6 +510,7 @@ int main(int argc, char **argv)
     REQUIRE(argc == 1);
 #ifndef SNOS_INDEPENDENT_OPENS
     check_classes();
+    check_large_opening();
     puts("Sierra compiled class openings and refusal cases passed");
 #endif
     check_alias();
