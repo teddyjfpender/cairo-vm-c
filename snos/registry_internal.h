@@ -10,4 +10,5 @@ const char *snos_registry_stage(const SnosRegistry *r, const Felt *hash,
                                 struct json_object *casm, int sierra_gas, SnosImage **out);
 const char *snos_registry_attach(SnosRegistry *r, const Felt *hash, SnosImage *image);
 void snos_image_drop(SnosImage *image);
+const CvmPedersenTable *snos_registry_table(const SnosRegistry *r);
 #endif

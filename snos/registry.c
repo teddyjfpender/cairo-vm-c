@@ -55,6 +55,10 @@ struct SnosRegistry {
     SnosImage *images[SNOS_MAX_KEYS];
 };
 
+const CvmPedersenTable *snos_registry_table(const SnosRegistry *r) {
+    return r ? r->table->value : NULL;
+}
+
 static int cmp(const Felt *a, const Felt *b) {
     for (int i = 3; i >= 0; --i)
         if (a->limb[i] != b->limb[i]) return a->limb[i] < b->limb[i] ? -1 : 1;

@@ -1,6 +1,7 @@
 /* Fresh SN_MAIN input collection for the block executor and OS hint host. */
 #define _POSIX_C_SOURCE 200809L
 #include "fresh.h"
+#include "json_internal.h"
 #include "poseidon.h"
 #ifdef SNOS_PATRICIA
 #include "patricia.h"
@@ -76,7 +77,7 @@ static size_t count_fields(Json *v) {
     return total;
 }
 
-static Json *parse(const char *p, size_t n) {
+Json *snos_json_parse(const char *p, size_t n) {
     size_t fields;
     if (!p || !n || n > SNOS_INPUT_MAX || !scan(p, n, &fields)) return NULL;
     struct json_tokener *tok = json_tokener_new_ex(64);
@@ -276,7 +277,7 @@ const char *snos_input_parse(SnosInput *out, uint32_t height, const Felt *hash,
     if (!out) return "missing output";
     memset(out, 0, sizeof *out);
     if (height < 10) return "height must be at least ten";
-    SnosInput tmp = { .height = height, .batch = parse(bytes, length) };
+    SnosInput tmp = { .height = height, .batch = snos_json_parse(bytes, length) };
     if (!tmp.batch) return "invalid, ambiguous or oversized RPC JSON";
     const char *error = validate(&tmp, hash);
     if (error) snos_input_close(&tmp);
@@ -447,7 +448,7 @@ const char *snos_account_fetch(const SnosInput *s, const Felt *address, const Fe
     size_t length = 0;
     err = post(q,&bytes,&length);
     if (err) return err;
-    Json *rpc = parse(bytes,length), *id = get(rpc,"id"), *error;
+    Json *rpc = snos_json_parse(bytes,length), *id = get(rpc,"id"), *error;
     free(bytes);
     if (json_object_is_type(id,json_type_int) && json_object_get_int64(id)==1 &&
         !strcmp(str(get(rpc,"jsonrpc")),"2.0") &&
@@ -590,7 +591,7 @@ static const char *proof_batch(const SnosInput *s, SnosDelta *d, Probe *probes,
     }
     ++d->batches;
     d->requests += n;
-    *out = parse(bytes,length);
+    *out = snos_json_parse(bytes,length);
     free(bytes);
     return NULL;
 }
@@ -766,7 +767,7 @@ const char *snos_delta_capture(const SnosInput *s, const CvmPedersenTable *table
     if (!err) {
         /* Apply the same aggregate depth, field and token limits as replay,
          * even when every individual response was below the limits. */
-        Json *doc = receive("]}",1,2,&b) == 2 ? parse(b.data,b.size) : NULL;
+        Json *doc = receive("]}",1,2,&b) == 2 ? snos_json_parse(b.data,b.size) : NULL;
         if (!doc) err = "parent proof recording exceeds replay budget";
         json_object_put(doc);
     }
@@ -782,7 +783,7 @@ const char *snos_delta_replay(const SnosInput *s, const CvmPedersenTable *table,
     if (!out) return "missing delta output";
     *out = NULL;
     if (!s || !s->batch) return "missing parsed block";
-    Json *doc = parse(bytes,length);
+    Json *doc = snos_json_parse(bytes,length);
     Json *height = get(doc,"height"), *width = get(doc,"batch_limit"), *batches = get(doc,"batches");
     const char *err = "invalid or mismatched parent proof recording";
     if (json_object_is_type(doc,json_type_object) && json_object_object_length(doc) == 8 &&
