@@ -101,6 +101,25 @@ def check_partial(lib):
     print(f"poseidon: {count} partial-round boundary states passed")
 
 
+def check_eight(lib):
+    """Each IFMA lane must match an independent uncompressed permutation."""
+    fn = lib.check_eight
+    fn.argtypes = [c.POINTER(Felt)]
+    group = Felt * 24
+    if not fn(group()):
+        return
+    rng = Random(0x83)
+    edges = [0, 1, 2**52-1, 2**64, 2**192-1, 2**251, P-2, P-1]
+    for batch in range(64):
+        rows = [tuple(edges[(i+j+batch) % 8] if batch < 8 else rng.randrange(P)
+                      for j in range(3)) for i in range(8)]
+        s = group(*(Felt(x) for row in rows for x in row))
+        assert fn(s)
+        for i in range(8):
+            assert tuple(map(int, s[3*i:3*i+3])) == reference(rows[i]), (batch, i)
+    print("poseidon: 512 IFMA states passed")
+
+
 def check(lib, vectors):
     fn = lib.cvm_poseidon
     fn.argtypes = [c.POINTER(Felt)] * 2
@@ -134,4 +153,6 @@ if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as scratch:
         check(library(scratch, "felt", "poseidon"), list(lean_vectors(args.lean)))
     with tempfile.TemporaryDirectory() as scratch:
-        check_partial(library(scratch, "felt", "../tests/poseidon_partial"))
+        lib = library(scratch, "felt", "../tests/poseidon_partial")
+        check_partial(lib)
+        check_eight(lib)

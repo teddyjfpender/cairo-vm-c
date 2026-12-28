@@ -29,7 +29,9 @@ def sample(path, rounds):
     for width in (1, 4):
         result = run(["./build/test-profile", "heavy", str(width)], cwd=path,
                      capture_output=True, text=True, check=True)
-        profile = json.loads(result.stderr)
+        profile, work = map(json.loads, result.stderr.splitlines())
+        if profile["rounds"] != work["blocks"] or not work["cpu_ns"]:
+            raise ValueError("incomplete phase profile")
         if (profile["workers"], profile["profile"], profile["serial_fallback_txs"]) != (width, "heavy", 0):
             raise ValueError("unexpected worker configuration")
         samples[f"profile_{width}"] = [profile["warm_sum_ns"] / profile["rounds"]]

@@ -126,3 +126,8 @@ int cvm_poseidon(Felt out[3], const Felt in[3])
         fe_out(&out[i], &s[i]);
     return 1;
 }
+
+#include "poseidon_batch.h"
+#ifdef CVM_POSEIDON_BATCH
+#include "poseidon_ifma.h"
+#endif

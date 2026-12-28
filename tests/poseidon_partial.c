@@ -20,3 +20,15 @@ void check_partial(Felt s[3])
     partial(s, round_keys + 12);
 #endif
 }
+
+/* Indirection is test-only. The VM keeps this entry point private. */
+int check_eight(Felt s[24])
+{
+#ifdef CVM_POSEIDON_BATCH
+    cvm_poseidon_batch(s);
+    return 1;
+#else
+    (void)s;
+    return 0;
+#endif
+}

@@ -1,6 +1,7 @@
 #include <string.h>
 #include "internal.h"
 #include "poseidon.h"
+#include "poseidon_batch.h"
 #include "keccak.h"
 #include "modulo.h"
 
@@ -239,6 +240,63 @@ CvmError cvm_deduce(const Cvm *v, CvmAddr a, CvmValue *r)
     return CVM_OK;
 }
 
+#ifdef CVM_POSEIDON_BATCH
+/* A final scan may see a long run of independent, already written rows.
+ * Use only complete inputs and preserve both caches. On an invalid input,
+ * cached result or output mismatch, leave the segment untouched and let
+ * instance() produce its usual ordered result, including partial fills. */
+static __attribute__((noinline)) int settle_eight(const Cvm *v, Segment *s,
+                                                  size_t base, int fill)
+{
+    Felt row[24];
+    const CvmValue *src;
+    CvmValue *dst;
+    InstanceResult *entry;
+    size_t i, j, slot;
+
+    for (i = 0; i < 8; ++i) {
+        src = s->data + base + 6*i;
+        for (j = 0; j < 3; ++j) {
+            if (src[j].kind != CVM_FELT || !felt_valid(&src[j].as.f)) return 0;
+            row[3*i+j] = src[j].as.f;
+        }
+        slot = (base/6+i) % CVM_RESULTS;
+        if (v->results->kind[slot] == CVM_POSEIDON &&
+            !memcmp(row+3*i,v->results->slots[slot].input,3*sizeof(Felt)))
+            return 0;
+    }
+    cvm_poseidon_batch(row);
+    for (i = 0; i < 8; ++i) {
+        src = s->data + base + 6*i + 3;
+        for (j = 0; j < 3 && base+6*i+3+j < s->used; ++j) {
+            if (!src[j].kind) continue;
+            if (src[j].kind != CVM_FELT ||
+                memcmp(&src[j].as.f,row+3*i+j,sizeof(Felt))) return 0;
+        }
+    }
+    for (i = 0; i < 8; ++i) {
+        src = s->data + base + 6*i;
+        slot = (base/6+i) % CVM_RESULTS;
+        if (v->results->kind[slot] == CVM_NONE) {
+            entry = v->results->slots + slot;
+            for (j = 0; j < 3; ++j) entry->input[j] = src[j].as.f;
+            memcpy(entry->output,row+3*i,3*sizeof(Felt));
+            v->results->kind[slot] = CVM_POSEIDON;
+        }
+        if (fill) {
+            dst = s->data + base + 6*i + 3;
+            for (j = 0; j < 3; ++j) {
+                if (base+6*i+3+j < s->used && dst[j].kind) continue;
+                dst[j].kind = CVM_FELT;
+                dst[j].as.f = row[3*i+j];
+            }
+        }
+    }
+    if (fill && s->used < base+48) s->used = base+48;
+    return 1;
+}
+#endif
+
 /* fill also writes the outputs that are missing. They are computed here anyway.
  * Without it nothing is written, which is what cvm_validate promises. */
 static CvmError settle(const Cvm *v, long seg, CvmAddr *stop, int fill)
@@ -277,6 +335,13 @@ static CvmError settle(const Cvm *v, long seg, CvmAddr *stop, int fill)
         }
     }
     if (s->builtin == CVM_ARENA) base = 3 + (s->used-3+2)/3*3;
+#ifdef CVM_POSEIDON_BATCH
+    if (s->builtin == CVM_POSEIDON && !v->cache)
+        while (s->used-base >= 45 && s->cap-base >= 48 && settle_eight(v,s,base,fill)) {
+            base += 48;
+            if (base >= s->used) break;
+        }
+#endif
     for (; base < s->used; base += l.width) {
         TRY(instance(v,s,base,out,1));
         if (fill) {

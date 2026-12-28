@@ -50,8 +50,13 @@ def read_public(root, rows):
 
 def read(root, driver, seed):
     param = {"sha_calls": 16384, "ecdsa_calls": 64, "hash_calls": seed, "primitives": seed, "field_calls": seed,
-             "pedersen_calls": seed}[driver]
+             "pedersen_calls": seed, "poseidon_rows": seed}[driver]
     lines = subprocess.check_output([root / "build" / driver, str(param)], text=True).splitlines()
+    if driver == "poseidon_rows":
+        if len(lines) != 6:
+            raise ValueError("incomplete Poseidon row measurements")
+        return {"poseidon_rows_"+n: (float(ns), digest)
+                for n, _, ns, _, _, digest in map(str.split, lines)}
     if driver == "sha_calls":
         return {f"{r['algorithm']}_{r['blocks']}": (r["ns_per_call"], r["digest"])
                 for r in map(json.loads, lines)}
@@ -69,7 +74,7 @@ def main():
     parser.add_argument("--baseline-digests", action="store_true",
                         help="also exercise the optional byte APIs in the baseline")
     parser.add_argument("--candidate", type=Path, default=ROOT)
-    parser.add_argument("--drivers", choices=DRIVERS+["field_calls", "pedersen_calls"], nargs="+", default=DRIVERS)
+    parser.add_argument("--drivers", choices=DRIVERS+["field_calls", "pedersen_calls", "poseidon_rows"], nargs="+", default=DRIVERS)
     args = parser.parse_args()
     roots = [args.baseline.resolve(), args.candidate.resolve()]
     flags = [(p / "build/.flags").read_text().splitlines() for p in roots]

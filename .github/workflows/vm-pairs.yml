@@ -6,10 +6,10 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: vm-compare-${{ github.ref }}
+  group: vm-kernels-${{ github.ref }}
   cancel-in-progress: true
 env:
-  CFLAGS: -O3 -march=native -DCVM_USE_INT128
+  CFLAGS: -O3 -march=native -DCVM_USE_INT128 -DCVM_USE_SIMD
   HOST_REV: dbc06afcbce7ee151e10b4ec411ab00ddb7636ae
   VM_REV: 1def5eb55258f6f757caa9e7ab2a8bcaff862f14
 jobs:
@@ -40,7 +40,7 @@ jobs:
           make -j4 all
           make -j4 -C ../control all
           python3 -IB bench/crypto/measure.py ../control --pairs 11 --baseline-digests \
-            --drivers field_calls pedersen_calls primitives ecdsa_calls public > build/pairs.json
+            --drivers field_calls pedersen_calls poseidon_rows primitives ecdsa_calls public > build/pairs.json
 
       - name: Validate VM code in the benchmark build
         run: |
@@ -66,7 +66,7 @@ jobs:
         run: |
           make -s -j4 CFLAGS="-O3" check
           make -s clean
-          make -s -j4 CC=clang CFLAGS="$CFLAGS -DCVM_USE_SIMD" check-c
+          make -s -j4 CC=clang CFLAGS="$CFLAGS" check-c
   coverage:
     if: contains(github.event.head_commit.message, '[mix]')
     runs-on: ubuntu-24.04
