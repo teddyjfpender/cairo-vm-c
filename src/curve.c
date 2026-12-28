@@ -7,6 +7,7 @@
 #include "curve_constants.h"
 #include "jacobian.h"
 #include "signature.h"
+#include "stark_scalar.h"
 
 typedef CvmPoint Point;
 
@@ -733,64 +734,12 @@ int cvm_pedersen_fast(Felt *out, const Felt in[2], const CvmPedersenTable *table
 }
 
 /* Public signature checks. Parameters from CairoVM.Builtin.Ecdsa. */
-static const Felt order = {{
-    0x1e66a241adc64d2fUL, 0xb781126dcae7b232UL,
-    0xffffffffffffffffUL, 0x0800000000000010UL
-}};
 static const Felt generator[2] = {
     {{0x3d723d8bc943cfcaUL, 0xdeacfd9b0d1819e0UL,
       0x7beced415a40f0c7UL, 0x01ef15c18599971bUL}},
     {{0x2873000c36e8dc1fUL, 0xde53ecd11abe43a3UL,
       0xb7be4801df46ec62UL, 0x005668060aa49730UL}}
 };
-
-static int cmp(const Felt *a, const Felt *b)
-{
-    int i;
-
-    for (i = 3; i >= 0; --i)
-        if (a->limb[i] != b->limb[i])
-            return a->limb[i] < b->limb[i] ? -1 : 1;
-    return 0;
-}
-
-/* Scalars use group order, which differs from the Cairo field modulus.
-   Every operand here is below order. A sum before reduction fits 253 bits. */
-static void scalar_add(Felt *a, const Felt *b)
-{
-    unsigned long c, d, s;
-    int i;
-
-    c = 0;
-    for (i = 0; i < 4; ++i) {
-        s = a->limb[i] + b->limb[i];
-        d = (s < a->limb[i]) | (s + c < s);
-        a->limb[i] = s + c;
-        c = d;
-    }
-    if (cmp(a, &order) >= 0) {
-        /* The unreduced sum can exceed the field modulus. */
-        c = 0;
-        for (i = 0; i < 4; ++i) {
-            s = a->limb[i] - order.limb[i];
-            d = (a->limb[i] < order.limb[i]) | (s < c);
-            a->limb[i] = s - c;
-            c = d;
-        }
-    }
-}
-
-static void scalar_mul(Felt *res, const Felt *a, const Felt *b)
-{
-    int i;
-
-    *res = zero;
-    for (i = 251; i >= 0; --i) {
-        scalar_add(res, res);
-        if (bit(b, i))
-            scalar_add(res, a);
-    }
-}
 
 static void halve(Felt *x)
 {

@@ -8,6 +8,7 @@
 #include "extra.h"
 #include "../src/residue.h"
 #include "../src/curve_constants.h"
+#include "../src/stark_scalar.h"
 
 #define CHECK(c) do { if (!(c)) { \
     printf("ec: line %d failed: %s\n", __LINE__, #c); exit(1); } } while (0)
@@ -81,6 +82,84 @@ static void step(Felt p[2])
 static int bit(const Felt *m, int i)
 {
     return (int)((m->limb[i/64] >> (i%64)) & 1);
+}
+
+/* Independent binary addition and multiplication, formerly the verifier's
+ * implementation. Keep public verification scalars separate from felts. */
+static void scalar_add(Felt *a, const Felt *b)
+{
+    unsigned long c, d, s;
+    int i;
+
+    c = 0;
+    for (i = 0; i < 4; ++i) {
+        s = a->limb[i] + b->limb[i];
+        d = (s < a->limb[i]) | (s + c < s);
+        a->limb[i] = s + c;
+        c = d;
+    }
+    if (cmp(a, &order) >= 0) {
+        /* The unreduced sum can exceed the field modulus. */
+        c = 0;
+        for (i = 0; i < 4; ++i) {
+            s = a->limb[i] - order.limb[i];
+            d = (a->limb[i] < order.limb[i]) | (s < c);
+            a->limb[i] = s - c;
+            c = d;
+        }
+    }
+}
+
+static void scalar_reference(Felt *res, const Felt *a, const Felt *b)
+{
+    int i;
+
+    *res = zero;
+    for (i = 251; i >= 0; --i) {
+        scalar_add(res, res);
+        if (bit(b, i))
+            scalar_add(res, a);
+    }
+}
+
+static void scalar_products(void)
+{
+    Felt edge[8], a, b, want, got;
+    Word saved;
+    int i, j;
+
+    saved = seed;
+    edge[0] = zero;
+    edge[1] = one;
+    felt_sub(edge+2, &order, &one);
+    felt_sub(edge+3, edge+2, &one);
+    for (i = 0; i < 4; ++i) {
+        edge[4+i] = zero;
+        edge[4+i].limb[i] = i == 3 ? 1UL << 59 : ~0UL;
+    }
+    for (i = 0; i < 8192; ++i) {
+        if (i < 64) {
+            a = edge[i%8];
+            b = edge[i/8];
+        } else if (i < 512) {
+            a = b = zero;
+            j = i%251;
+            a.limb[j/64] = 1UL << (j%64);
+            felt_sub(&b, &order, &a);
+        } else {
+            do { a = felt(); } while (cmp(&a, &order) >= 0);
+            do { b = felt(); } while (cmp(&b, &order) >= 0);
+        }
+        scalar_reference(&want, &a, &b);
+        got = a;
+        scalar_mul(&got, &got, &b);
+        CHECK(equal(&want, &got, 1));
+        got = b;
+        scalar_mul(&got, &a, &got);
+        CHECK(equal(&want, &got, 1));
+        CHECK(cmp(&got, &order) < 0);
+    }
+    seed = saved;
 }
 
 /* P = sign*2^i Q - (m mod 2^i) Q meets 2^i Q at step i. */
@@ -546,6 +625,7 @@ int main(void)
     raw_kernel();
 #endif
     kernel();
+    scalar_products();
     t = cvm_curve_table_new();
     CHECK(t);
     separated_windows(t);
