@@ -31,37 +31,55 @@ static void carry8(Fe8 *a)
 /* Both inputs have five normalized digits. Each IFMA adds one half of
  * a 52x52 product to the corresponding column. A column receives at
  * most nine product halves and four reduction halves, each < B, and a
- * small carry. All intermediates therefore fit easily in 64 bits. */
-static void product8(Fe8 *r, const Fe8 *a, const Fe8 *b)
+ * small carry. Leave the resulting columns below 14B. A caller that
+ * needs normalized digits for another product must call carry8. */
+static __inline__ __attribute__((always_inline))
+void product8(Fe8 *r, const Fe8 *a, const Fe8 *b)
 {
-    V8 t[10], m, carry, zero;
+    V8 t[10], h[10], m, carry, zero;
     int i;
 
     zero = _mm512_setzero_si512();
-    for (i = 0; i < 10; ++i) t[i] = zero;
+    /* Separate accumulators shorten the two IFMA dependency chains. */
+    for (i = 0; i < 10; ++i) t[i] = h[i] = zero;
 #define MAC8(i,j) \
     t[i+j] = LO8(t[i+j], a->d[i], b->d[j]); \
-    t[i+j+1] = HI8(t[i+j+1], a->d[i], b->d[j])
+    h[i+j+1] = HI8(h[i+j+1], a->d[i], b->d[j])
 #define ROW8(i) MAC8(i,0); MAC8(i,1); MAC8(i,2); MAC8(i,3); MAC8(i,4)
-    ROW8(0); ROW8(1); ROW8(2); ROW8(3); ROW8(4);
+    if (a == b) {
+        /* The ten distinct cross products appear twice in the square.
+         * Double those columns, then add the five diagonal products. */
+        MAC8(0,1); MAC8(0,2); MAC8(0,3); MAC8(0,4);
+        MAC8(1,2); MAC8(1,3); MAC8(1,4);
+        MAC8(2,3); MAC8(2,4); MAC8(3,4);
+        for (i = 1; i < 9; ++i) {
+            t[i] = ADD8(t[i], t[i]);
+            h[i] = ADD8(h[i], h[i]);
+        }
+        MAC8(0,0); MAC8(1,1); MAC8(2,2); MAC8(3,3); MAC8(4,4);
+    } else {
+        ROW8(0); ROW8(1); ROW8(2); ROW8(3); ROW8(4);
+    }
 #undef ROW8
 #undef MAC8
+    for (i = 1; i < 10; ++i) t[i] = ADD8(t[i], h[i]);
 
-    /* p mod B = 1. The low 52 bits of -t[i] cancel this column.
-     * The carry from t[i] + (-t[i] mod B) is ceil(t[i]/B).
-     * IFMA ignores upper bits in both multiplicands. */
+    /* For T = t[i] plus the incoming carry, m = -T. Since p mod B
+     * is 1, m mod B cancels this column. IFMA reads just those low
+     * bits. Keep the next carry negated, floor(m/B) = -ceil(T/B),
+     * until the last cancellation. All signed shifts are exact. */
+    carry = zero;
 #define CANCEL8(i) \
-    m = SUB8(zero, t[i]); \
-    carry = _mm512_srli_epi64(ADD8(t[i], SPLAT(P8_MASK)), 52); \
-    t[i+1] = ADD8(t[i+1], carry); \
+    m = SUB8(carry, t[i]); \
+    carry = _mm512_srai_epi64(m, 52); \
     t[i+3] = LO8(t[i+3], m, SPLAT(P8_H3)); \
     t[i+4] = HI8(t[i+4], m, SPLAT(P8_H3)); \
     t[i+4] = LO8(t[i+4], m, SPLAT(P8_H4)); \
     t[i+5] = HI8(t[i+5], m, SPLAT(P8_H4))
     CANCEL8(0); CANCEL8(1); CANCEL8(2); CANCEL8(3); CANCEL8(4);
 #undef CANCEL8
+    t[5] = SUB8(t[5], carry);
     for (i = 0; i < 5; ++i) r->d[i] = t[i+5];
-    carry8(r);
 }
 
 /* Replace a by a - (floor(a / 2^251) - 1)*p. For 0 <= a < 28p
@@ -84,7 +102,8 @@ static void tidy8(Fe8 *a)
  * represent k*R, unpacking to five digits at the same time. The
  * unreduced key is <16p, the mixed input <8p, so the keyed input
  * is <24p. Since R > 511p, the square is <2.13p and cube <2p. */
-static void cube8(Fe8 *a, const Fe *key)
+static __inline__ __attribute__((always_inline))
+void cube8(Fe8 *a, const Fe *key)
 {
     Fe8 square;
     const Word *k;
@@ -97,6 +116,9 @@ static void cube8(Fe8 *a, const Fe *key)
     a->d[4] = ADD8(a->d[4], SPLAT(k[3] >> 12));
     carry8(a);
     product8(&square, a, a);
+    carry8(&square);
+    /* Mixing is linear, so postpone the second carry pass until the
+     * following tidy, keyed cube or final conversion. */
     product8(a, &square, a);
 }
 
@@ -113,9 +135,7 @@ static void full8(Fe8 s[3], const Fe *key)
     int i, j;
 
     for (i = 0; i < 4; ++i) {
-        cube8(s, key++);
-        cube8(s+1, key++);
-        cube8(s+2, key++);
+        for (j = 0; j < 3; ++j) cube8(s+j, key++);
         for (j = 0; j < 5; ++j) {
             x = s[0].d[j]; y = s[1].d[j]; z = s[2].d[j];
             xy = ADD8(x, y);
@@ -131,9 +151,10 @@ static void full8(Fe8 s[3], const Fe *key)
     }
 }
 
-/* Same coordinates and bounds as partial(). With each normalized
- * cube digit below B and each tidied digit below 2B in magnitude,
- * even the loose linear combinations have magnitude below 32B. */
+/* Same coordinates and bounds as partial(). Each loose cube digit
+ * is below 14B and each tidied digit below 2B in magnitude. Even
+ * the full round's 3*x+y+z stays below 70B, and the partial rounds
+ * have |u| < 4B and |v| < 8B per digit before mixing. */
 static void partial8(Fe8 s[3], const Fe *key)
 {
     Fe8 u, v;
@@ -193,6 +214,7 @@ void cvm_poseidon_batch(Felt state[24])
         }
         for (i = 0; i < 5; ++i) s[j].d[i] = _mm512_loadu_si512(digit[i]);
         product8(s+j, s+j, &factor);
+        carry8(s+j);
     }
     full8(s, scaled_keys);
     partial8(s, scaled_keys + 12);
@@ -202,6 +224,7 @@ void cvm_poseidon_batch(Felt state[24])
     for (j = 0; j < 3; ++j) {
         carry8(s+j);
         product8(s+j, s+j, &factor);
+        carry8(s+j);
         for (i = 0; i < 5; ++i) _mm512_storeu_si512(digit[i], s[j].d[i]);
         for (lane = 0; lane < 8; ++lane) {
             x = state[3*lane+j].limb;

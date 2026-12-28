@@ -46,8 +46,9 @@ int check_eight(Felt s[24])
 
 #ifdef CVM_POSEIDON_BATCH
 /* Raw base-2^52 digits, digit-major with one limb of each lane.
- * Exercise the in-place form used at the end of every cube. */
-void check_products8(Word out[40], const Word a[40], const Word b[40])
+ * Exercise aliasing for both square and product. Return the loose
+ * columns consumed by mixing and the digits required for IFMA. */
+void check_products8(Word out[80], const Word a[40], const Word b[40])
 {
     Fe8 x, y;
     int i;
@@ -55,7 +56,10 @@ void check_products8(Word out[40], const Word a[40], const Word b[40])
         x.d[i] = _mm512_loadu_si512(a+8*i);
         y.d[i] = _mm512_loadu_si512(b+8*i);
     }
-    product8(&x,&x,&y);
+    if (a == b) product8(&x,&x,&x);
+    else product8(&x,&x,&y);
     for (i = 0; i < 5; ++i) _mm512_storeu_si512(out+8*i,x.d[i]);
+    carry8(&x);
+    for (i = 0; i < 5; ++i) _mm512_storeu_si512(out+40+8*i,x.d[i]);
 }
 #endif

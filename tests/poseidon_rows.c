@@ -54,7 +54,7 @@ static void same_cache(const CvmCache *a, const CvmCache *b)
 
 enum Condition { COLD, REPEATED, WARM, LOCAL, SHORT, HOLE, POINTER, WRONG };
 
-static void check_rows(CvmProgram *p, size_t slots, enum Condition mode,
+static void check_rows(CvmProgram *p, size_t slots, size_t rows, enum Condition mode,
                        size_t bad, size_t word, int fill)
 {
     size_t caps[3] = {1,0,54};
@@ -64,10 +64,9 @@ static void check_rows(CvmProgram *p, size_t slots, enum Condition mode,
     CvmValue x, wrong;
     Felt input[9][3], output[9][3], expected[3];
     CvmError result, error;
-    size_t i, j, rows, reached, filled, used;
+    size_t i, j, reached, filled, used, misses;
 
-    rows = mode == WARM || mode == LOCAL ? 9 : 8;
-    caps[2] = mode == SHORT ? 45 : 6*rows;
+    caps[2] = mode == SHORT ? 6*rows-3 : 6*rows;
     v = cvm_new(p,caps,3,0);
     cache = cvm_cache_new(slots);
     reference = cvm_cache_new(slots);
@@ -131,7 +130,9 @@ static void check_rows(CvmProgram *p, size_t slots, enum Condition mode,
     batches = 0;
     result = fill ? cvm_complete(v,2,&stop) : cvm_validate(v,2,&stop);
     assert(result == error);
-    assert(batches == (unsigned)(mode != SHORT && mode != POINTER && mode != HOLE));
+    misses = rows - (mode == WARM || mode == LOCAL);
+    assert(batches == (unsigned)(misses >= 4 && mode != SHORT &&
+                                 mode != POINTER && mode != HOLE));
     if (!error) assert(stop.seg == 2 && stop.off == rows*6);
     /* Completion extends a whole row before checking its outputs.
      * Even a failing last output leaves that extension in place. */
@@ -143,6 +144,8 @@ static void check_rows(CvmProgram *p, size_t slots, enum Condition mode,
         assert(!memcmp(expected,output[i],sizeof expected));
     }
     same_cache(cache,reference);
+    for (i = rows; i < CVM_RESULTS; ++i)
+        assert(v->results->kind[i] == CVM_NONE);
     for (i = 0; i < rows; ++i) {
         assert(v->results->kind[i] == (i < reached ? CVM_POSEIDON : CVM_NONE));
         if (i < reached) {
@@ -170,22 +173,27 @@ int main(void)
     static const Felt code = {{0x480080027fff8000UL,0,0,0}};
     static const size_t sizes[] = {1,8,128};
     CvmProgram *p = cvm_program(&code,1);
-    size_t n, bad, word;
+    size_t n, rows, bad, word;
     int fill;
 
     assert(p);
     for (n = 0; n < sizeof sizes / sizeof sizes[0]; ++n)
         for (fill = 0; fill < 2; ++fill) {
-            check_rows(p,sizes[n],COLD,0,0,fill);
-            check_rows(p,sizes[n],REPEATED,0,0,fill);
-            check_rows(p,sizes[n],WARM,0,0,fill);
-            check_rows(p,sizes[n],LOCAL,0,0,fill);
-            check_rows(p,sizes[n],SHORT,0,0,fill);
-            for (bad = 0; bad < 8; ++bad) {
-                check_rows(p,sizes[n],HOLE,bad,0,fill);
-                check_rows(p,sizes[n],POINTER,bad,0,fill);
-                for (word = 0; word < 3; ++word)
-                    check_rows(p,sizes[n],WRONG,bad,word,fill);
+            /* Three misses stay scalar, four through seven use only
+             * the real prefix of a batch. Include cache hits before
+             * each tail and use exact capacities to catch overreads. */
+            for (rows = 3; rows <= 8; ++rows) {
+                check_rows(p,sizes[n],rows,COLD,0,0,fill);
+                check_rows(p,sizes[n],rows,REPEATED,0,0,fill);
+                check_rows(p,sizes[n],rows+1,WARM,0,0,fill);
+                check_rows(p,sizes[n],rows+1,LOCAL,0,0,fill);
+                check_rows(p,sizes[n],rows,SHORT,0,0,fill);
+                for (bad = 0; bad < rows; ++bad) {
+                    check_rows(p,sizes[n],rows,HOLE,bad,0,fill);
+                    check_rows(p,sizes[n],rows,POINTER,bad,0,fill);
+                    for (word = 0; word < 3; ++word)
+                        check_rows(p,sizes[n],rows,WRONG,bad,word,fill);
+                }
             }
         }
     cvm_program_free(p);

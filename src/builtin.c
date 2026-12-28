@@ -245,8 +245,9 @@ CvmError cvm_deduce(const Cvm *v, CvmAddr a, CvmValue *r)
  * Use only complete inputs and preserve both caches. On an invalid input,
  * cached result or output mismatch, leave the segment untouched and let
  * instance() produce its usual ordered result, including partial fills. */
-static __attribute__((noinline)) int settle_eight(const Cvm *v, Segment *s,
-                                                  size_t base, int fill)
+static __attribute__((noinline)) int settle_batch(const Cvm *v, Segment *s,
+                                                  size_t base, size_t rows,
+                                                  int fill)
 {
     Felt row[24], input[3];
     const CvmValue *src;
@@ -254,7 +255,7 @@ static __attribute__((noinline)) int settle_eight(const Cvm *v, Segment *s,
     InstanceResult *entry;
     size_t i, j, slot;
 
-    for (i = 0; i < 8; ++i) {
+    for (i = 0; i < rows; ++i) {
         src = s->data + base + 6*i;
         for (j = 0; j < 3; ++j) {
             if (src[j].kind != CVM_FELT || !felt_valid(&src[j].as.f)) return 0;
@@ -266,16 +267,19 @@ static __attribute__((noinline)) int settle_eight(const Cvm *v, Segment *s,
             return 0;
         if (v->cache && cvm_poseidon_probe(v->cache,row+3*i,NULL)) return 0;
     }
+    /* Padding is private to the kernel. Never inspect segment cells
+     * or touch a cache entry for a lane beyond the last real row. */
+    if (rows < 8) memset(row+3*rows,0,(8-rows)*3*sizeof(Felt));
     cvm_poseidon_batch(row);
-    for (i = 0; i < 8; ++i) {
+    for (i = 0; i < rows; ++i) {
         src = s->data + base + 6*i + 3;
         for (j = 0; j < 3 && base+6*i+3+j < s->used; ++j) {
             if (!src[j].kind) continue;
             if (src[j].kind != CVM_FELT ||
-                memcmp(&src[j].as.f,row+3*i+j,sizeof(Felt))) return 0;
+                memcmp(&src[j].as.f,row+3*i+j,sizeof(Felt))) return -1;
         }
     }
-    for (i = 0; i < 8; ++i) {
+    for (i = 0; i < rows; ++i) {
         src = s->data + base + 6*i;
         slot = (base/6+i) % CVM_RESULTS;
         for (j = 0; j < 3; ++j) input[j] = src[j].as.f;
@@ -295,7 +299,7 @@ static __attribute__((noinline)) int settle_eight(const Cvm *v, Segment *s,
             }
         }
     }
-    if (fill && s->used < base+48) s->used = base+48;
+    if (fill && s->used < base+6*rows) s->used = base+6*rows;
     return 1;
 }
 #endif
@@ -309,6 +313,9 @@ static CvmError settle(const Cvm *v, long seg, CvmAddr *stop, int fill)
     size_t base, i;
     CvmValue x;
     Felt out[8];
+#ifdef CVM_POSEIDON_BATCH
+    int batch = 0;
+#endif
     if (seg < 2 || (size_t)seg >= v->count) return CVM_ADDRESS;
     s = v->segments+seg;
     l = layouts[s->builtin];
@@ -340,10 +347,20 @@ static CvmError settle(const Cvm *v, long seg, CvmAddr *stop, int fill)
     if (s->builtin == CVM_ARENA) base = 3 + (s->used-3+2)/3*3;
     while (base < s->used) {
 #ifdef CVM_POSEIDON_BATCH
-        if (s->builtin == CVM_POSEIDON && s->used-base >= 45 &&
-            s->cap-base >= 48 && settle_eight(v,s,base,fill)) {
-            base += 48;
-            continue;
+        /* Count complete input triples, including a final row whose
+         * outputs have not been written. Below four rows prefer scalar.
+         * After a mismatch (-1), finish in order up to the first error
+         * without recomputing overlapping batches. A cache hit (0)
+         * requires only one scalar row before we can try again. */
+        if (s->builtin == CVM_POSEIDON && batch >= 0 && s->used-base >= 21) {
+            size_t rows = s->used-base >= 45 ? 8 : (s->used-base+3)/6;
+            if (s->cap-base >= 6*rows) {
+                batch = settle_batch(v,s,base,rows,fill);
+                if (batch > 0) {
+                    base += 6*rows;
+                    continue;
+                }
+            }
         }
 #endif
         TRY(instance(v,s,base,out,1));

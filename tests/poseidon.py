@@ -180,14 +180,18 @@ def check_products8(lib):
         a = edges if batch < 8 else [rng.randrange(24*P) for _ in range(8)]
         b = edges[batch:]+edges[:batch] if batch < 8 else [
             rng.randrange(24*P) for _ in range(8)]
-        out = words()
-        fn(out, digits(a), digits(b))
-        for lane, (x, y) in enumerate(zip(a, b)):
-            t = x*y
-            want = (t + (t*neg_inv % radix)*P) // radix
-            assert all(d <= mask for d in out[lane::8]), (batch, lane)
-            got = sum(d << (52*j) for j, d in enumerate(out[lane::8]))
-            assert got == want, (batch, lane)
+        out = (c.c_ulong * 80)()
+        lhs = digits(a)
+        for rhs, values in ((digits(b), b), (lhs, a)):
+            fn(out, lhs, rhs)
+            for lane, (x, y) in enumerate(zip(a, values)):
+                t = x*y
+                want = (t + (t*neg_inv % radix)*P) // radix
+                for columns, limit in ((out[lane:40:8], 14 << 52),
+                                       (out[40+lane::8], 1 << 52)):
+                    assert all(d < limit for d in columns), (batch, lane)
+                    got = sum(d << (52*j) for j, d in enumerate(columns))
+                    assert got == want, (batch, lane)
 
 
 def check_eight(lib, label="native IFMA"):
@@ -207,7 +211,7 @@ def check_eight(lib, label="native IFMA"):
         assert fn(s)
         for i in range(8):
             assert tuple(map(int, s[3*i:3*i+3])) == reference(rows[i]), (batch, i)
-    print(f"poseidon: {label}, 512 products and 512 complete states passed")
+    print(f"poseidon: {label}, 512 products, 512 squares and 512 complete states passed")
     return True
 
 

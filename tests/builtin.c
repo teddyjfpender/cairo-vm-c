@@ -61,7 +61,7 @@ static void dense(CvmProgram *p)
 static void poseidon_rows(CvmProgram *p)
 {
     static const size_t caps[] = {1,0,25*6};
-    static const size_t counts[] = {7,8,9,16,17,25};
+    static const size_t counts[] = {1,2,3,4,5,6,7,8,9,11,12,13,14,15,16,17,25};
     Cvm *v;
     CvmAddr stop;
     CvmValue x;
