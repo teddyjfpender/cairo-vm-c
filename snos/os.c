@@ -1,5 +1,7 @@
 #define _POSIX_C_SOURCE 200809L
 #include "os.h"
+#include "cell.h"
+#include <errno.h>
 #include "../src/internal.h"
 #include <minizip/zip.h>
 #include <isa-l/igzip_lib.h>
@@ -310,9 +312,26 @@ static CvmError metadata(Output *o, const SnosRun *r) {
     return finish(o);
 }
 
-static CvmError memory(void *arg, const unsigned char *bytes, size_t size) {
-    Output *o = arg;
-    return o->sink(o->ctx,o->name,bytes,size);
+/* Reuse the metadata buffer, without building a complete memory.bin.
+ * The program image has no writable suffix in this profile. */
+static CvmError memory(Output *o, const Cvm *vm) {
+    if (vm->temp_count || vm->program->count != vm->segments[0].used)
+        return CVM_ADDRESS;
+    for (size_t seg = 0; seg < vm->count; ++seg) {
+        const Segment *s = vm->segments+seg;
+        const CvmValue *data = seg ? s->data : vm->program->image;
+        CvmWord base = (1UL<<63) | (seg<<47);
+        for (size_t i = 0; i < s->used; ++i) {
+            if (data[i].kind == CVM_EMPTY) continue;
+            if (sizeof o->buf - o->used < 40) {
+                TRY(o->sink(o->ctx,o->name,o->buf,o->used));
+                o->used = 0;
+            }
+            TRY(snos_put_cell(o->buf+o->used,base | i,data+i,vm->count));
+            o->used += 40;
+        }
+    }
+    return finish(o);
 }
 
 CvmError snos_members(const SnosRun *r, SnosSink sink, void *ctx) {
@@ -359,14 +378,14 @@ CvmError snos_members(const SnosRun *r, SnosSink sink, void *ctx) {
     TRY(add(&o,"}}"));
     TRY(finish(&o));
     o.name = "memory.bin";
-    TRY(cvm_encode_pie(r->vm,memory,&o));
-    return finish(&o);
+    return memory(&o,r->vm);
 }
 
 typedef struct {
     zipFile file;
     struct isal_zstream z;
     unsigned char buffer[256<<10];
+    unsigned char *scratch;
     unsigned crc, size;
     int opened;
 } Archive;
@@ -379,6 +398,11 @@ static CvmError compress_bytes(void *ctx, const char *name, const unsigned char 
         a->opened = 1;
         a->crc = a->size = 0;
         isal_deflate_init(&a->z);
+        if (a->scratch) {
+            a->z.level = 1;
+            a->z.level_buf = a->scratch;
+            a->z.level_buf_size = ISAL_DEF_LVL1_DEFAULT;
+        }
     }
     if (n > (1UL<<30)-a->size) return CVM_LIMIT;
     if (n) a->crc = crc32_gzip_refl(a->crc,data,n);
@@ -406,14 +430,23 @@ static CvmError compress_bytes(void *ctx, const char *name, const unsigned char 
     return CVM_OK;
 }
 
-CvmError snos_save(const SnosRun *r, const char *dest) {
+CvmError snos_save_as(const SnosRun *r, const char *dest, SnosCompression mode) {
     if (!r || !dest || !*dest || strlen(dest) > 4096) return CVM_OPERAND;
+    if (mode != SNOS_FAST && mode != SNOS_COMPACT) return CVM_OPERAND;
+    /* Early check saves encoding an already-published large job.
+     * The final link still enforces no replacement under concurrent writes. */
+    struct stat previous;
+    if (!lstat(dest,&previous) || errno != ENOENT) return CVM_LIMIT;
     char tmp[4128], proc[64];
     snprintf(tmp,sizeof tmp,"%s.tmp.XXXXXX",dest);
     int fd = mkstemp(tmp);
     if (fd < 0) return CVM_LIMIT;
     CvmError e = CVM_LIMIT;
     Archive *a = calloc(1,sizeof *a);
+    if (a && mode == SNOS_COMPACT) {
+        a->scratch = malloc(ISAL_DEF_LVL1_DEFAULT);
+        if (!a->scratch) { free(a); a = NULL; }
+    }
     if (a) {
         snprintf(proc,sizeof proc,"/proc/self/fd/%d",fd);
         a->file = zipOpen64(proc,APPEND_STATUS_CREATE);
@@ -421,6 +454,7 @@ CvmError snos_save(const SnosRun *r, const char *dest) {
             e = snos_members(r,compress_bytes,a);
             if (zipClose(a->file,NULL) != ZIP_OK) e = CVM_LIMIT;
         }
+        free(a->scratch);
         free(a);
     }
     struct stat st;
@@ -430,4 +464,8 @@ CvmError snos_save(const SnosRun *r, const char *dest) {
     if (!e && link(tmp,dest)) e = CVM_LIMIT;
     unlink(tmp);
     return e;
+}
+
+CvmError snos_save(const SnosRun *r, const char *dest) {
+    return snos_save_as(r,dest,SNOS_FAST);
 }

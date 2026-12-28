@@ -54,6 +54,9 @@ void snos_free(SnosRun *run);
 typedef CvmError (*SnosSink)(void *, const char *member,
                              const unsigned char *data, size_t size);
 CvmError snos_members(const SnosRun *run, SnosSink sink, void *context);
+/* FAST is the default. COMPACT uses a bounded ISA-L level 1 workspace. */
+typedef enum { SNOS_FAST, SNOS_COMPACT } SnosCompression;
+CvmError snos_save_as(const SnosRun *run, const char *destination, SnosCompression mode);
 CvmError snos_save(const SnosRun *run, const char *destination);
 
 #ifdef __cplusplus

@@ -19,6 +19,7 @@
 #include <time.h>
 #include <unistd.h>
 #include "encode.h"
+#include "cell.h"
 
 /* Only the private, single-use job uses the destructive decoder. */
 #include "../src/internal.h"
@@ -637,22 +638,7 @@ static void encode_direct(Job *j) {
                 if (!p->hash) CHECK(EVP_DigestUpdate(j->digest, p->slots[p->slot].data, p->used), "memory hash");
                 submit(p, 0);
             }
-            unsigned long row[5];
-            row[0] = base | i;
-            if (x->kind == CVM_PTR) {
-                CvmAddr ptr = x->as.p;
-                CHECK((size_t)ptr.seg < vm->count && ptr.off <= OFFSET_MASK, "invalid pointer");
-                row[1] = ((unsigned long)ptr.seg<<47) | ptr.off;
-                row[2] = row[3] = 0;
-                row[4] = TAG;
-            } else {
-                CHECK(x->kind == CVM_FELT, "invalid cell");
-                memcpy(row+1, x->as.f.limb, 32);
-            }
-#if __BYTE_ORDER__ == __ORDER_BIG_ENDIAN__
-            for (int k = 0; k < 5; ++k) row[k] = __builtin_bswap64(row[k]);
-#endif
-            memcpy(p->slots[p->slot].data+p->used, row, WIDTH);
+            ok(snos_put_cell(p->slots[p->slot].data+p->used,base | i,x,vm->count));
             p->used += WIDTH;
             ++j->emitted;
         }

@@ -1,6 +1,8 @@
 /* The test-only producer uses hint assignments derived from a recorded
  * witness. No PIE metadata or expected number of steps enters snos_execute. */
+#define _POSIX_C_SOURCE 200809L
 #include "os.h"
+#include <time.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -62,8 +64,29 @@ static CvmError fail_sink(void *ctx, const char *name, const unsigned char *p, s
     return CVM_CONFLICT;
 }
 
+static double millis(void) {
+    struct timespec t;
+    ASSERT(!clock_gettime(CLOCK_MONOTONIC,&t));
+    return t.tv_sec*1000.0 + t.tv_nsec/1e6;
+}
+
+typedef struct { size_t bytes, members; } SinkStats;
+static CvmError count_member(void *ctx, const char *name, const unsigned char *data, size_t n) {
+    SinkStats *s = ctx;
+    ASSERT(name && s->members < 5);
+    if (!n) {
+        ASSERT(!data);
+        ++s->members;
+    } else {
+        ASSERT(data);
+        if (s->members == 4) ASSERT(!strcmp(name,"memory.bin") && n%40 == 0);
+        s->bytes += n;
+    }
+    return CVM_OK;
+}
+
 int main(int argc, char **argv) {
-    ASSERT(argc == 4);
+    ASSERT(argc == 5);
     FILE *f = fopen(argv[1],"rb");
     SnosPlan p = {0};
     ASSERT(f && fscanf(f,"%zu %zu %zu",&p.words,&p.main_pc,&p.segments) == 3);
@@ -101,7 +124,16 @@ int main(int argc, char **argv) {
             stats.registers.pc.seg,stats.registers.pc.off);
     ASSERT(!e && r && stats.steps == src.steps);
     ASSERT(snos_members(r,fail_sink,NULL) == CVM_CONFLICT);
+    SinkStats sink = {0};
+    double begin = millis();
+    ASSERT(!snos_members(r,count_member,&sink) && sink.members == 5);
+    double streamed = millis();
     ASSERT(snos_save(r,argv[3]) == CVM_OK);
+    double published = millis();
+    ASSERT(snos_save_as(r,argv[4],(SnosCompression)33) == CVM_OPERAND);
+    ASSERT(!snos_save_as(r,argv[4],SNOS_COMPACT));
+    fprintf(stderr,"producer members=%zu bytes=%zu count_sink_ms=%.3f sync_fast_ms=%.3f sync_compact_ms=%.3f\n",
+            sink.members,sink.bytes,streamed-begin,published-streamed,millis()-published);
     ASSERT(snos_save(r,argv[3]) != CVM_OK);
     snos_free(r);
     cvm_program_free(compiled);

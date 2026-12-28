@@ -68,7 +68,11 @@ def test_producer(binary, source, job, work):
             print(len(code['data']), code['main'], len(sizes), *sizes, *code['data'], *output, file=f)
         with seed.open('snos.cells') as stream, cells.open('wb') as f:
             shutil.copyfileobj(stream, f)
-        subprocess.run([binary.parent / 'test-os', plan, cells, candidate], check=True)
+        compact = work / 'compact.zip'
+        subprocess.run([binary.parent / 'test-os', plan, cells, candidate, compact], check=True)
+        require(identity(candidate) == identity(compact), 'different producer members')
+        print('producer archives', candidate.stat().st_size, compact.stat().st_size, flush=True)
+        compact.unlink()
         with ZipFile(candidate) as got:
             with zip_memory(ref) as a, zip_memory(got) as b:
                 require(digest(a) == digest(b), 'producer memory')
