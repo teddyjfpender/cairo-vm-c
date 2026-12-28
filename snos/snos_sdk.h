@@ -4,6 +4,7 @@
  * Blockifier headers to give those declarations C linkage as well. */
 #include "snapshot.h"
 #include "index.h"
+#include "bundle.h"
 #include "loader.h"
 #include "dispatch.h"
 #include "access.h"
