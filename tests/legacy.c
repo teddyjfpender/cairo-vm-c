@@ -671,7 +671,7 @@ static void dialects(CvmEngine *engine)
     args[2] = word(5);
     got = EVAL(h);
     VALUE(got.span[0],word(4));
-    args[2] = word(4);
+    args[2] = word(3);
     REJECT(h);
     args[1] = word(0);
     REJECT(h);

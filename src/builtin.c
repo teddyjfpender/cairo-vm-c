@@ -14,6 +14,7 @@ void cvm_use_table(Cvm *v, const CvmPedersenTable *table)
     v->table = table;
 }
 
+CVM_COLD
 CvmError cvm_bind(Cvm *v, long seg, CvmBuiltin kind)
 {
     Segment *s;
@@ -37,6 +38,7 @@ CvmError cvm_bind(Cvm *v, long seg, CvmBuiltin kind)
     return CVM_OK;
 }
 
+CVM_COLD
 CvmError cvm_signatures(Cvm *v, long seg, const CvmSignature *s, size_t n)
 {
     if (seg < 2 || (size_t)seg >= v->count) return CVM_ADDRESS;
@@ -143,7 +145,7 @@ static CvmError instance(const Cvm *v, const Segment *s, size_t base,
         if (!cell->kind) return CVM_MISSING;
         if (cell->kind != CVM_FELT) {
             /* These two deduction contracts report no candidate for
-             * a non-felt input. A final instance still fails validation. */
+             * a non-felt input. See unanswered(). */
             if (s->builtin == CVM_BITWISE || s->builtin == CVM_PEDERSEN)
                 return CVM_MISSING;
             return CVM_BUILTIN;
@@ -239,11 +241,20 @@ CvmError cvm_deduce(const Cvm *v, CvmAddr a, CvmValue *r)
     return CVM_OK;
 }
 
+/* The Rust VM lets an instance of these two stand when an input is a pointer,
+ * whatever its outputs are. It only fails when a program reads one. */
+static int unanswered(const Segment *s, size_t base)
+{
+    return (s->builtin == CVM_BITWISE || s->builtin == CVM_PEDERSEN) &&
+           s->used-base > 1 && s->data[base].kind && s->data[base+1].kind;
+}
+
 /* fill also writes the outputs that are missing. They are computed here anyway.
  * Without it nothing is written, which is what cvm_validate promises. */
 static CvmError settle(const Cvm *v, long seg, CvmAddr *stop, int fill)
 {
     Segment *s;
+    CvmError e;
     Layout l;
     size_t base, i;
     CvmValue x;
@@ -278,7 +289,9 @@ static CvmError settle(const Cvm *v, long seg, CvmAddr *stop, int fill)
     }
     if (s->builtin == CVM_ARENA) base = 3 + (s->used-3+2)/3*3;
     for (; base < s->used; base += l.width) {
-        TRY(instance(v,s,base,out,1));
+        e = instance(v,s,base,out,1);
+        if (e == CVM_MISSING && !fill && unanswered(s,base)) continue;
+        if (e) return e;
         if (fill) {
             if (s->cap-base < l.width) return FULL(v,seg);
             if (s->used-base < l.width) s->used = base+l.width;
@@ -312,6 +325,7 @@ size_t cvm_builtin_width(CvmBuiltin kind)
     return layouts[kind].width;
 }
 
+CVM_COLD
 CvmError cvm_validate_final(const Cvm *v, long seg, size_t capacity, CvmAddr *stop)
 {
     CvmAddr end;

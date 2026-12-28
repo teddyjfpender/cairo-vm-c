@@ -103,6 +103,8 @@ static int congruent(int mul, const CvmWord p[6], const CvmWord a[6],
     return cvm_divrem_n(NULL, y, c, 6, p, 6) && equal(x, y);
 }
 
+/* One gate given as felts. A run has its gates in memory, see cvm_mod_segment. */
+CVM_COLD
 int cvm_mod_check(int mul, const Felt p[4], const Felt a[4],
                   const Felt b[4], const Felt c[4])
 {

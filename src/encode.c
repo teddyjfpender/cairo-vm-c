@@ -1,3 +1,4 @@
+#include <string.h>
 #include "encode.h"
 #include "internal.h"
 
@@ -21,13 +22,23 @@ static CvmError flush(Buffer *b)
     return e;
 }
 
+/* On most machines a word has its bytes in the order of the file already. */
+#if defined(__BYTE_ORDER__) && __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__
+#define SAME_ORDER
+#endif
+
 static void emit(Buffer *b, CvmWord x)
 {
+#ifdef SAME_ORDER
+    memcpy(b->data+b->n,&x,sizeof x);
+    b->n += sizeof x;
+#else
     int i;
     for (i = 0; i < 8; ++i) {
         b->data[b->n++] = (unsigned char)x;
         x >>= 8;
     }
+#endif
 }
 
 static CvmError cell(void *ctx, CvmWord key, const Felt *f)
@@ -86,9 +97,13 @@ CvmError cvm_encode_trace(const CvmRange *r, size_t count, const CvmRegs *trace,
 static CvmWord load_word(const unsigned char *p)
 {
     CvmWord x;
+#ifdef SAME_ORDER
+    memcpy(&x,p,sizeof x);
+#else
     int i;
     x = 0;
     for (i = 7; i >= 0; --i) x = (x << 8) | p[i];
+#endif
     return x;
 }
 
@@ -99,6 +114,7 @@ static int pie_address(CvmAddr a, CvmWord *out)
     return 1;
 }
 
+CVM_COLD
 CvmError cvm_encode_pie(const Cvm *v, CvmBytes sink, void *ctx)
 {
     Buffer b;
@@ -138,6 +154,7 @@ static CvmAddr unpack(CvmWord x)
     return a;
 }
 
+CVM_COLD
 static CvmError pie_record(const unsigned char *data, CvmAddr *a, CvmValue *x)
 {
     CvmWord low, hi;
@@ -162,6 +179,7 @@ static CvmError pie_record(const unsigned char *data, CvmAddr *a, CvmValue *x)
 /* Preflight the complete sorted stream. Unique addresses mean validating
  * against the initial state suffices for every write. The caller keeps the
  * bytes immutable across both passes. */
+CVM_COLD
 CvmError cvm_load_pie(Cvm *v, const unsigned char *data, size_t n)
 {
     CvmWord prev, key;

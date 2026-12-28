@@ -259,6 +259,9 @@ static void packet_error(const World *w)
     case CVM_FAULT_BLOCK:
         expected = "Invalid syscall input: 0x10000000000000000; Block number must fit within 64 bits.";
         break;
+    case CVM_FAULT_L1:
+        expected = "Out of range 3618502788666131106986593281521497120414687020801267626233049500247285301248.";
+        break;
     default: assert(0); return;
     }
     n = strlen(expected);

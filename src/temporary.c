@@ -48,6 +48,7 @@ void cvm_temp_reset(Cvm *v)
     }
 }
 
+CVM_COLD
 CvmError cvm_temp_reserve(Cvm *v, const size_t *caps, size_t n)
 {
     size_t i, total;
@@ -95,6 +96,7 @@ static CvmError resolve(const Cvm *v, CvmAddr *a)
 
 /* Mark the current chain with -1, unvisited with 0. Real destinations
  * have positive segment numbers. Path compression bounds work by O(n). */
+CVM_COLD
 static CvmError flatten(Cvm *v, const CvmAddr *dst, size_t n)
 {
     size_t i, j, k;

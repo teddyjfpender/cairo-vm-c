@@ -6,7 +6,7 @@ use blockifier::{
     execution::{
         call_info::{CairoPrimitiveName, CallInfo, OpcodeName},
         contract_class::{CompiledClassV1, RunnableCompiledClass, TrackedResource},
-        entry_point::CallType,
+        entry_point::{CallEntryPoint, CallType, EntryPointExecutionContext},
     },
     state::{
         cached_state::CachedState,
@@ -317,22 +317,59 @@ fn print_calls(
     }
 }
 
+/// The outermost call, what it needs to run, and the gas that it has.
+fn prepare(
+    run: &Run, world: &World, rules: &VersionedConstants, block: &BlockInfo,
+) -> (CallEntryPoint, CachedState<World>, EntryPointExecutionContext, u64) {
+    let gas = if run.contract == OLD { rules.infinite_gas_for_vm_mode() } else { run.gas };
+    let data = [vec![felt(run.script.len() as u64)], run.script.clone()].concat();
+    let mut context = context(&new(false, A, false), run.validate, rules, block, gas);
+    context.cap_remaining_steps(run.steps);
+    let call = call(EntryPointType::External, entry(run), data, run.contract, 0x77, gas);
+    (call, CachedState::new(world.clone()), context, gas)
+}
+
+fn entry(run: &Run) -> &'static str {
+    if run.validate { "__validate__" } else { "play" }
+}
+
+/// The least gas, or the fewest steps, with which some of the chosen runs return, and one less.
+fn tight(world: &World, rules: &VersionedConstants, block: &BlockInfo) -> Vec<Run> {
+    let names = [
+        "storage", "messages", "undone", "library", "deploy", "classes", "keccak", "sha256", "block_hash", "meta",
+        "dictionary", "builtins",
+    ];
+    let mut runs = vec![];
+    for run in chosen().into_iter().filter(|r| names.contains(&r.name.as_str())) {
+        let by_steps = run.contract == OLD;
+        let with = |n: u64, end: &str| Run {
+            name: format!("{}_{end}", run.name),
+            contract: run.contract,
+            validate: false,
+            gas: if by_steps { GAS } else { n },
+            steps: if by_steps { n as usize } else { STEPS },
+            script: run.script.clone(),
+        };
+        let returns = |n: u64| {
+            let (call, mut state, mut context, mut left) = prepare(&with(n, ""), world, rules, block);
+            call.execute(&mut state, &mut context, &mut left).is_ok_and(|info| !info.execution.failed)
+        };
+        let (mut short, mut enough) = (0, if by_steps { STEPS as u64 } else { GAS });
+        while enough - short > 1 {
+            let n = (short + enough) / 2;
+            *(if returns(n) { &mut enough } else { &mut short }) = n;
+        }
+        runs.extend([with(enough, "least"), with(short, "short")]);
+    }
+    runs
+}
+
 fn print_run(run: &Run, world: &World, rules: &VersionedConstants, block: &BlockInfo) {
     println!("run {} {:#x} {} {} {}", run.name, run.contract, 1 + u8::from(run.validate), run.gas, run.steps);
     print_felts("script", &run.script);
     let by_steps = run.contract == OLD;
-    let gas = if by_steps { rules.infinite_gas_for_vm_mode() } else { run.gas };
-    let entry = if run.validate { "__validate__" } else { "play" };
-    let data = [vec![felt(run.script.len() as u64)], run.script.clone()].concat();
-    let tx = new(false, A, false);
-    let start = || {
-        let mut context = context(&tx, run.validate, rules, block, gas);
-        context.cap_remaining_steps(run.steps);
-        (CachedState::new(world.clone()), context, gas)
-    };
-    let call = || call(EntryPointType::External, entry, data.clone(), run.contract, 0x77, gas);
-    let (mut state, mut context, mut left) = start();
-    let result = call().execute(&mut state, &mut context, &mut left);
+    let (call, mut state, mut context, mut left) = prepare(run, world, rules, block);
+    let result = call.execute(&mut state, &mut context, &mut left);
     // What the host of the C VM has to answer about curves: each point of the result,
     // a flag and four halves.
     if let (16 | 17, Ok(info)) = (run.script[0].to_bytes_be()[31], &result) {
@@ -363,8 +400,9 @@ fn print_run(run: &Run, world: &World, rules: &VersionedConstants, block: &Block
         Err(_) => println!("outcome ended"),
     }
     // As a transaction runs it: what is left for the fee, and the text.
-    let (mut state, mut context, mut left) = start();
-    let result = call().non_reverting_execute(&mut state, &mut context, &mut left);
+    let (call, mut state, mut context, mut left) = prepare(run, world, rules, block);
+    let gas = left;
+    let result = call.non_reverting_execute(&mut state, &mut context, &mut left);
     if by_steps {
         println!("left {}", context.n_remaining_steps());
     } else {
@@ -373,7 +411,7 @@ fn print_run(run: &Run, world: &World, rules: &VersionedConstants, block: &Block
     }
     if let Err(error) = result {
         let class = ClassHash(felt(if by_steps { BY_STEPS } else { BY_GAS }));
-        let text = text(error, run.validate, class, run.contract, selector_from_name(entry));
+        let text = text(error, run.validate, class, run.contract, selector_from_name(entry(run)));
         println!("text {}\n{text}", text.len());
     }
 }
@@ -414,7 +452,7 @@ pub fn print(class: &str, count: u64, seed: u64, rules: &VersionedConstants, blo
     let runs = if count == 0 {
         large(rules)
     } else {
-        chosen().into_iter().chain(random(count, seed)).collect()
+        chosen().into_iter().chain(tight(&world, rules, block)).chain(random(count, seed)).collect()
     };
     for run in &runs {
         print_run(run, &world, rules, block);

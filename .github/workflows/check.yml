@@ -55,6 +55,8 @@ jobs:
       - run: rustup toolchain install 1.97.1 --profile minimal && rustup default 1.97.1
       - run: make -j4 all
       - run: make check-proof-rust
+      # The Rust VM still says at every limit what tests/edges has stored.
+      - run: make record-edges && git diff --exit-code tests/edges
   # What the crate promises about threads and memory, and on which compiler.
   rust:
     runs-on: ubuntu-24.04

@@ -208,6 +208,7 @@ static CvmError bit(Cvm *v, CvmAddr at, int yes)
 
 /* Extra space belongs to the depth machine, grows only on demand, and is
  * charged to limits.bytes. No heap allocation in a warmed call. */
+CVM_COLD
 static void *grow(Frame *f, void *data, size_t *cap, size_t width, size_t need)
 {
     CvmWorker *w;
@@ -297,6 +298,14 @@ static int less(const Felt *a, const Felt *b)
     for (i = 3; i >= 0; --i)
         if (a->limb[i] != b->limb[i]) return a->limb[i] < b->limb[i];
     return 0;
+}
+
+/* For three hints with x at or over their limit. Versions of the Rust VM differ about
+ * the limit itself, so there is no verdict. */
+static const Felt two_250 = {{0,0,0,1UL<<58}};
+static CvmError over(const Felt *x, const Felt *limit)
+{
+    return less(limit,x) ? CVM_ASSERT : CVM_HINT;
 }
 
 static int has_range_check(const Frame *f)
@@ -786,8 +795,8 @@ CvmError cvm_legacy_hint(Cvm *v, const CvmHint *h, CvmHost *host)
         TRY(resolve(v,h->args+3,&d));
         r = cvm_read(v,d);
         if (r.kind != CVM_PTR) return CVM_OPERAND;
-        if (!cvm_divrem(NULL,rem.limb,x.limb,4,y.limb) || !less(&rem,&q))
-            return CVM_ASSERT;
+        if (!cvm_divrem(NULL,rem.limb,x.limb,4,y.limb)) return CVM_ASSERT;
+        if (!less(&rem,&q)) return over(&rem,&q);
         return put(v,r.as.p,&rem);
     case CVM_LEGACY_IS_250: return bit(v,b,!(x.limb[3] >> 58));
     case CVM_LEGACY_IS_SMALL:
@@ -795,7 +804,8 @@ CvmError cvm_legacy_hint(Cvm *v, const CvmHint *h, CvmHost *host)
                    x.limb[2] != ULONG_MAX || x.limb[1] != ULONG_MAX ||
                    x.limb[0] < ULONG_MAX-255));
     case CVM_LEGACY_SQRT:
-        if (x.limb[3] >> 58 || !cvm_isqrt(&y,&x)) return CVM_ASSERT;
+        if (x.limb[3] >> 58) return over(&x,&two_250);
+        if (!cvm_isqrt(&y,&x)) return CVM_ASSERT;
         return put(v,b,&y);
     case CVM_LEGACY_SPLIT_64:
         TRY(resolve(v,h->args+2,&c));
@@ -808,7 +818,7 @@ CvmError cvm_legacy_hint(Cvm *v, const CvmHint *h, CvmHost *host)
         return put(v,c,&x);
     case CVM_LEGACY_SPLIT_FELT: case CVM_LEGACY_SPLIT_128:
     case CVM_LEGACY_SPLIT:
-        if (kind == CVM_LEGACY_SPLIT && x.limb[3] >> 58) return CVM_ASSERT;
+        if (kind == CVM_LEGACY_SPLIT && x.limb[3] >> 58) return over(&x,&two_250);
         TRY(resolve(v,h->args+2,&c));
         memset(&y,0,sizeof y);
         y.limb[0] = x.limb[2];

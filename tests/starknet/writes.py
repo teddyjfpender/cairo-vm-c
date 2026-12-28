@@ -3,20 +3,26 @@
     writes.py DIR [COUNT SEED]
 
 It writes hand.casm.json and hand.json, a Cairo 1 and a Cairo 0 class, and writes.cases,
-the calls of them and of the public ../legacy/fixtures/security.json. COUNT more calls
-are drawn. The reference answers all of them, and ../writes.py compares."""
+the calls of them and of the public ../legacy/fixtures/security.json. packets.py adds
+syscalls with arguments at their limits. COUNT more calls are drawn. The reference answers all of them, and ../writes.py compares."""
 import json
+from math import isqrt
 from pathlib import Path
 from random import Random
 import sys
 
+from packets import add_new, add_old
+
 PRIME = 2**251 + 17 * 2**192 + 1
-# Contracts: the Cairo 1 class metered by gas and by steps, then the two of Cairo 0.
+# Contracts: the Cairo 1 class metered by gas and by steps, then the three of Cairo 0.
 GAS, STEPS, HAND, SECURITY = 0x100, 0x200, 0x300, 0x400
 MANY = 1_000_000
 RET = 0x208B7FFF7FFF7FFE
+HINTS = json.loads((Path(__file__).parents[1]/"legacy/hints.json").read_text())
+CONSTANTS = json.loads((Path(__file__).parents[1]/"legacy/constants.json").read_text())
 SPLIT_INT = ("memory[ids.output] = res = (int(ids.value) % PRIME) % ids.base\n"
              "assert res < ids.bound, f'split_int(): Limb {res} is out of range.'")
+SPLIT, SQRT = (next(text for text, (kind, *_) in HINTS.items() if kind == name) for name in ("SPLIT", "SQRT"))
 
 
 def text(s):
@@ -32,7 +38,7 @@ class Entry:
 
     def __init__(self, contract, name, builtins=()):
         self.c, self.name, self.builtins = contract, name, list(builtins)
-        self.code, self.hints, self.fixes, self.top, self.sent = [], {}, [], 0, 0
+        self.code, self.hints, self.fixes, self.top, self.sent, self.words = [], {}, [], 0, 0, []
 
     def op(self, flags, dst, op0, op1, *more):
         self.code += [word(flags, dst, op0, op1), *more]
@@ -159,6 +165,17 @@ class Old(Entry):
         self.hints[len(self.code)] = SPLIT_INT
         self.number(0)
 
+    def limit(self, hint, outputs):
+        """A hint with arguments of the call, and what it has to write next to ap."""
+        self.load(-3, 0)
+        self.load(-3, 1)
+        self.load(-3, 2)
+        self.add(self.system, self.sent)
+        self.hints[len(self.code)] = hint
+        for i in range(outputs):
+            self.load(-3, 1+i)
+        self.number(0)
+
     def finish(self, start=None, size=0, moved=0):
         n = self.number(size)
         self.add(self.system, self.sent+moved)
@@ -169,7 +186,7 @@ class Old(Entry):
 
 class Contract:
     def __init__(self, old):
-        self.old, self.entries = old, []
+        self.old, self.entries, self.constructor = old, [], None
 
     def entry(self, name, builtins=()):
         e = (Old if self.old else New)(self, name, builtins)
@@ -193,26 +210,29 @@ class Contract:
 
     def json(self):
         code, hints, at = self.link()
+        told = [{"name": "error_message", "start_pc": at[e.name]+a, "end_pc": at[e.name]+b, "value": "words of the class",
+                 "flow_tracking_data": None} for e in self.entries for a, b in e.words]
         entries = [{"selector": hex(text(e.name)), "offset": at[e.name],
                     **({} if self.old else {"builtins": e.builtins})} for e in self.entries]
         entries.sort(key=lambda e: int(e["selector"], 16))
-        table = {"EXTERNAL": entries, "L1_HANDLER": [], "CONSTRUCTOR": []}
+        named = [x for x in entries if self.constructor and x["selector"] == hex(text(self.constructor))]
+        table = {"EXTERNAL": [x for x in entries if x not in named], "L1_HANDLER": [], "CONSTRUCTOR": named}
         if not self.old:
             last = {"SystemCall": {"system": {"Deref": {"register": "AP", "offset": -1}}}}
             return {"prime": hex(PRIME), "compiler_version": "2.19.0", "bytecode": [hex(x) for x in code],
                     "bytecode_segment_lengths": len(code), "hints": [[pc, [name or last]] for pc, name in hints.items()],
                     "entry_points_by_type": table}
         flow = {"ap_tracking": {"group": 0, "offset": 0}, "reference_ids": {
-            f"hand.{name}": i for i, name in enumerate(["syscall_ptr", "output", "bound", "base", "value"])}}
+            f"hand.{name}": i for i, name in enumerate(["syscall_ptr", "output", "bound", "base", "value", "root", "high", "low"])}}
         return {"entry_points_by_type": table, "program": {
-            "attributes": [], "builtins": [], "compiler_version": "0.14.0.1", "data": [hex(x) for x in code],
+            "attributes": told, "builtins": [], "compiler_version": "0.14.0.1", "data": [hex(x) for x in code],
             "hints": {str(pc): [{"accessible_scopes": ["hand"], "flow_tracking_data": flow, "code":
-                      name if name == SPLIT_INT else
+                      name if "\n" in name else
                       f"syscall_handler.{name}(segments=segments, syscall_ptr=ids.syscall_ptr)"}]
                       for pc, name in hints.items()},
-            "identifiers": {}, "main_scope": "hand", "prime": hex(PRIME), "reference_manager": {"references": [
-                {"ap_tracking_data": flow["ap_tracking"], "pc": 0, "value": f"[cast(ap + (-{i}), felt{stars})]"}
-                for i, stars in [(1, "**"), (1, "**"), (2, "*"), (3, "*"), (4, "*")]]}}}
+            "identifiers": {name: {"type": "const", "value": int(n)} for name, n in CONSTANTS["SPLIT"].items()}, "main_scope": "hand", "prime": hex(PRIME), "reference_manager": {"references": [
+                {"ap_tracking_data": flow["ap_tracking"], "pc": 0, "value": f"[cast(ap + ({i}), felt{stars})]"}
+                for i, stars in [(-1, "**"), (-1, "**"), (-2, "*"), (-3, "*"), (-4, "*"), (0, "*"), (0, "*"), (1, "*")]]}}}
 
 
 def back(e):
@@ -338,6 +358,10 @@ def both(c):
     e = c.entry("frame")
     e.store(-2, 0, e.number(7))
     e.finish()
+    # An instruction that no compiler writes: nothing but ap++.
+    e = c.entry("odd_instruction")
+    e.op(0x080B, -1, -1, -3)
+    e.finish()
     # Not locked, for comparison: the stack, and what no array holds.
     e = c.entry("stack")
     e.op(0x4006, 9, -1, 1, 7)
@@ -395,9 +419,49 @@ def cairo0(c):
         e.split_int(at)
         e.same(e.load(at, 0), 2)
         e.finish()
+    # Limits of three hints. The first hint writes to the syscalls.
+    for name, hint, outputs in [("split_int", SPLIT_INT, 0), ("sqrt", SQRT, 1), ("split_250", SPLIT, 2)]:
+        e = c.entry(f"{name}_limit")
+        e.limit(hint, outputs)
+        e.sent += not outputs
+        e.finish()
+    # Nothing is returned, and it is said to be where nothing is.
+    e = c.entry("empty_result")
+    e.finish(e.add(e.system, 1000))
     e = c.entry("syscall_unread")
     e.store(e.system, 0, e.number(7))
     e.finish()
+
+
+def told(c):
+    """Some code has an error message. Each fails next to it, or in a function that it calls."""
+    for name, first, end in [("at", 0, 1), ("before", -2, 0), ("behind", 1, 2), ("around", -2, 2)]:
+        e = c.entry(f"told_{name}")
+        e.number(1)
+        at = len(e.code)
+        e.words.append((at+first, at+end))
+        e.same(e.top-1, 2)
+        e.finish()
+    for name, first, end in [("call", 0, 1), ("before_call", -2, 0), ("behind_call", 2, 4)]:
+        e = c.entry(f"told_{name}")
+        e.number(1)
+        at = len(e.code)
+        e.words.append((at+first, at+end))
+        e.code += [0x1104800180018000, 4, 0x10780017FFF7FFF, 7, word(0x4806, 0, -1, 1), 1, word(0x4007, 0, -1, 1), 2, RET]
+        e.top += 2
+        e.finish()
+
+
+def named():
+    """A class with a constructor of another name, which no compiler makes."""
+    c = Contract(True)
+    for name in ("other", "echo"):
+        c.entry(name).finish()
+    e = c.entry("fails")
+    e.fail()
+    e.finish()
+    c.constructor = "other"
+    return c.json()
 
 
 def drawn(c, i, dice):
@@ -432,6 +496,7 @@ def cases(count, seed):
     new, old = Contract(False), Contract(True)
     cairo1(new)
     cairo0(old)
+    told(old)
     fixed = [([GAS, STEPS], [e.name for e in new.entries]), ([HAND], [e.name for e in old.entries])]
     lines = []
 
@@ -457,6 +522,17 @@ def cases(count, seed):
             continue
         for steps in [MANY, 4, 8, 12, 15, 20, 23, 25, 26, 40, 51, 52]:
             case(name, SECURITY, int(e["selector"], 16), arguments.get(name, []), steps)
+    for value in (2**250-1, 2**250, 2**250+1):
+        at = "equal" if value == 2**250 else "near"
+        case(f"sqrt_{at}", HAND, text("sqrt_limit"), [value, isqrt(value), 0])
+        case(f"split_250_{at}", HAND, text("split_250_limit"), [value, value >> 128, value % 2**128])
+    for bound in (1, 2, 3):
+        case(f"split_int_{'equal' if bound == 12 % 5 else 'near'}", HAND, text("split_int_limit"), [12, 5, bound])
+    for c, contracts, add in [(new, [GAS, STEPS], add_new), (old, [HAND], add_old)]:
+        calls = add(c, text)
+        for contract in contracts:
+            for name, args in calls:
+                case(name, contract, text(name), args)
     for i in range(count):
         for c, contracts in [(new, [GAS, STEPS]), (old, [HAND])]:
             drawn(c, i, dice)
@@ -472,6 +548,7 @@ def main():
     new, old, lines = cases(count, seed)
     (where/"hand.casm.json").write_text(json.dumps(new))
     (where/"hand.json").write_text(json.dumps(old))
+    (where/"named.json").write_text(json.dumps(named()))
     (where/"writes.cases").write_text("\n".join(lines)+"\n")
 
 
