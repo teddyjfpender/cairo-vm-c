@@ -130,8 +130,12 @@ kernels, let `T` be the full product, `R = 2^256` and `p` the Cairo prime.
 The four cancellation digits consumed by MULX give `0 <= q < R`. The
 checker requires `R * output = T + q * p` for `T < R * (R - p)`. The latter
 condition rules out overflow of the full sum and must be met by callers.
-The odd modulus makes the cancellation multiple unique. Each check must
-first admit a consistent execution. Three mutations must admit mismatches.
+The odd modulus makes the cancellation multiple unique. For each carry bit discarded by the machine, the checker
+refutes the possibility of one using a relaxation to real arithmetic.
+Only then is zero available to the next check, since the actual flag is
+an integer bit. The remaining constraints must be satisfiable before
+refuting a mismatched output. Three mutations must admit mismatches
+with integer variables.
 
 This is a solver check of these compiled kernels, conditional on the
 instruction model and disassembly. It does not prove the compiler, every
