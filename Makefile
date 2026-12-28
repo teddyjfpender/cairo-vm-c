@@ -60,13 +60,22 @@ build/play: tests/play.c $(COPIED) $(COPIED:.c=.h) examples/starknet_0_14_4.h bu
 	$(CC) $(CPPFLAGS) -Iexamples $(CFLAGS) $(WARN) $< $(COPIED) build/libcvm.a -o $@
 build/writes: tests/writes.c $(COPIED) $(COPIED:.c=.h) examples/starknet_0_14_4.h build/libcvm.a
 	$(CC) $(CPPFLAGS) -Iexamples $(CFLAGS) $(WARN) $< $(COPIED) build/libcvm.a -o $@
+build/edges: tests/edges.c build/libcvm.a
+	$(CC) $(CPPFLAGS) -Isrc $(CFLAGS) $(WARN) $^ -o $@
+# Ask the reference about the limits of each rule again, and store what it says.
+.PHONY: record-edges
+record-edges:
+	CARGO_TARGET_DIR=build/edges-reference cargo build --locked --manifest-path tests/edges/reference/Cargo.toml
+	python3 -B tests/edges.py --record build/edges-reference/debug/edges
 # tests/live_plans.py loads this file, but needs a model that is not public. It has to compile.
 build/plan-inspector.o: tests/plan.c $(HDR) build/.flags | build
 	$(CC) $(CPPFLAGS) -Isrc $(CFLAGS) $(WARN) -fPIC -c $< -o $@
 check-c: $(TESTS) build/plan-inspector.o
 	@set -e; for t in $(TESTS); do echo "$$t"; ./$$t; done
 check: export FIELD_FLAGS = $(CFLAGS)
-check: all check-c cli build/starknet build/play build/writes
+check: all check-c cli build/starknet build/play build/writes build/edges
+	python3 -B tests/edges.py
+	CC="$(CC)" python3 -B tests/compiles.py
 	python3 -B tests/report.py
 	python3 -B tests/links.py
 	CC="$(CC)" python3 -B tests/host_doc.py
@@ -221,7 +230,7 @@ check-stack: build/test-calls
 	ulimit -s 512 && ./build/test-calls
 # Plant faults in what the caller gives: some test must notice each.
 .PHONY: check-faults
-check-faults: build/cvm_pair.c build/cvm_block.c build/cvm_mixed.c
+check-faults: build/libcvm.so build/cvm_pair.c build/cvm_block.c build/cvm_mixed.c
 	CC="$(CC)" python3 -B tests/faults.py
 check-heap: build/test-heap build/test-engine-heap
 	./build/test-engine-heap
