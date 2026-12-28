@@ -8,7 +8,7 @@
 extern "C" {
 #endif
 
-/* One existing account, owned and immutable after successful verification.
+/* An authenticated account or proven absent address, owned and immutable.
  * The RPC contract, parent hash, old state root and requested storage paths
  * are bound together. Unknown keys do not read as zero. */
 typedef struct SnosAccount SnosAccount;
@@ -17,10 +17,12 @@ typedef struct { Felt address, class_hash, nonce, storage_root; } SnosLeaf;
  * Offline openings can merge multiple responses from the same parent. */
 enum { SNOS_MAX_KEYS = 256, SNOS_MAX_OPEN_KEYS = 1024 };
 const SnosLeaf *snos_leaf(const SnosAccount *account);
+int snos_account_exists(const SnosAccount *account);
 int snos_storage(const SnosAccount *account, const Felt *key, Felt *value);
-/* A read-only index for one immutable parent. Supply accounts in strictly
- * increasing address order, with a single combined proof per address.
- * The view borrows each account but copies the pointer list. */
+/* Build the initial index from verified openings in strictly increasing
+ * address order, with one combined proof per address. This initial view
+ * borrows each account but copies the pointer list. Accounts returned by
+ * snos_parent_get are borrowed until the parent is freed. */
 typedef struct SnosParent SnosParent;
 SnosParent *snos_parent_create(const SnosInput *s, SnosAccount *const *accounts, size_t n);
 const SnosAccount *snos_parent_get(const SnosParent *p, const Felt *address);
@@ -31,11 +33,14 @@ const SnosAccount *snos_parent_get(const SnosParent *p, const Felt *address);
 size_t snos_deletion_keys(const SnosAccount *a, const Felt *deletions, size_t n,
                           Felt keys[SNOS_MAX_KEYS]);
 
-/* Compute an updated state commitment from authenticated existing accounts.
- * Use one row per changed key. Nonce rows use key 0 and nonce=1. Class
- * commitments and class hashes are unchanged. A deletion that would merge
- * an unopened sibling fails. Include a key in that subtree when fetching.
+/* Use one row per changed key. The nonce field selects storage (0), nonce
+ * (1) or a deployment (SNOS_DEPLOY). Nonce and deployment rows use key 0.
+ * A deployment requires authenticated absence, before=0 and a nonzero
+ * class hash in after. The registry must check membership of that class.
+ * The class trie is unchanged. A deletion that would merge an unopened
+ * sibling fails. Include a key in that subtree when fetching.
  * Failure leaves root untouched. */
+enum { SNOS_DEPLOY = 2 };
 typedef struct { Felt address, key, before, after; int nonce; } SnosChange;
 int snos_parent_root(const SnosParent *parent, const SnosChange *rows, size_t n,
                      const CvmPedersenTable *table, Felt *root);
@@ -44,6 +49,14 @@ int snos_parent_root(const SnosParent *parent, const SnosChange *rows, size_t n,
  * contracts tree is always merged serially after all workers finish. */
 int snos_parent_root_parallel(const SnosParent *parent, const SnosChange *rows, size_t n,
                               const CvmPedersenTable *table, size_t workers, Felt *root);
+/* Verify the parent identity and new root against the supplied block.
+ * Returns a new, independent snapshot bound to input->block_hash, or
+ * NULL without modifying parent. The caller authenticates the header,
+ * class membership and execution journal. Read keys remain unchanged.
+ * Release with snos_parent_free, independently of the original openings. */
+SnosParent *snos_parent_advance(const SnosParent *parent, const SnosInput *input,
+                               const SnosChange *rows, size_t count,
+                               const CvmPedersenTable *table, size_t workers);
 int snos_parent_matches(const SnosParent *parent, const SnosInput *s);
 void snos_parent_free(SnosParent *p);
 void snos_account_free(SnosAccount *account);
@@ -58,7 +71,7 @@ int snos_class_open(const struct json_object *proof, const Felt *old_root,
                     const Felt *parent_hash, const Felt *class_hashes,
                     const Felt *compiled_hashes, size_t count);
 
-/* Supply 1..SNOS_MAX_OPEN_KEYS strictly increasing 251-bit keys. The optional shared
+/* Supply 1..SNOS_MAX_OPEN_KEYS strictly increasing 251-bit keys. The optional
  * Pedersen table is borrowed during the call. The result is independent
  * of all inputs. Proof is the result of starknet_getStorageProof for one
  * address, one key list, no classes. Reject incomplete or extraneous paths. */
@@ -66,6 +79,12 @@ SnosAccount *snos_account_open(const struct json_object *proof,
                                const Felt *old_root, const Felt *parent_hash,
                                const Felt *address, const Felt *keys, size_t count,
                                const CvmPedersenTable *table);
+/* Authenticate nonmembership of the address. Only the requested storage
+ * keys may be read as zero before deployment. */
+SnosAccount *snos_account_absent(const struct json_object *proof,
+                                 const Felt *old_root, const Felt *parent_hash,
+                                 const Felt *address, const Felt *keys, size_t count,
+                                 const CvmPedersenTable *table);
 /* Same checks with one optional immutable opening from this parent.
  * Reuse the digest only for an exactly matching, previously verified
  * node. Proof parsing, path traversal, key and leaf checks still run.

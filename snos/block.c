@@ -1,4 +1,4 @@
-#include "snos.h"
+#include "transition.h"
 #include <stdlib.h>
 #include <string.h>
 #include "empty.h"
@@ -191,26 +191,36 @@ done:
     return err;
 }
 
-const char *snos_parent_check_parallel(const SnosParent *p, const SnosInput *s,
-                                         const SnosCapture *c, const CvmPedersenTable *table,
-                                         size_t workers)
+SnosChange *snos_changes(const SnosCapture *c, int deployments)
 {
-    if (!s || !p || !c || !c->writes || !c->nwrites || c->nwrites > 262144 ||
-        !snos_parent_matches(p,s)) return "missing or unbound parent transition";
-    SnosChange *rows = calloc(c->nwrites,sizeof *rows);
-    if (!rows) return "cannot allocate storage changes";
-    const char *err = "unsupported parent transition";
+    if (!c || !c->writes || !c->nwrites || c->nwrites > 262144) return NULL;
+    SnosChange *rows = malloc(c->nwrites*sizeof *rows);
+    if (!rows) return NULL;
     for (size_t i = 0; i < c->nwrites; ++i) {
         const SnosWrite *r = c->writes+i;
-        if (r->space != BF_STORAGE && r->space != BF_NONCE) goto done;
-        rows[i] = (SnosChange){r->address,r->space == BF_STORAGE ? r->key : (Felt){{0}},
-                              r->before,r->after,r->space == BF_NONCE};
+        int kind;
+        if (r->space == BF_NONCE) kind = 1;
+        else if (r->space == BF_STORAGE) kind = 0;
+        else if (deployments && r->space == BF_CLASS_HASH) kind = SNOS_DEPLOY;
+        else { free(rows); return NULL; }
+        rows[i] = (SnosChange){r->address,r->key,r->before,r->after,kind};
     }
+    return rows;
+}
+
+const char *snos_parent_check_parallel(const SnosParent *p, const SnosInput *s,
+                                       const SnosCapture *c, const CvmPedersenTable *table,
+                                       size_t workers)
+{
+    if (!snos_parent_matches(p,s)) return "missing or unbound parent transition";
+    SnosChange *rows = snos_changes(c,0);
+    if (!rows) return "invalid or unsupported storage changes";
+    const char *err;
     Felt root;
-    if (!snos_parent_root_parallel(p,rows,c->nwrites,table,workers,&root)) err = "cannot derive child root";
+    if (!snos_parent_root_parallel(p,rows,c->nwrites,table,workers,&root))
+        err = "cannot derive child root";
     else if (memcmp(&root,&s->new_root,sizeof root)) err = "incorrect child commitment";
     else err = NULL;
-done:
     free(rows);
     return err;
 }

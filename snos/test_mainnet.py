@@ -59,7 +59,7 @@ def deletion_sibling(nodes, root, key, slots):
     return None
 
 
-def rows(folder, plan):
+def rows(folder, plan, window=False):
     seed, modern, proof = (load(folder, k) for k in DIGESTS)
     snapshot = modern['20061000.json']
     history = modern['history.json']
@@ -78,7 +78,7 @@ def rows(folder, plan):
         yield dict(hash=h, sierra=int(row['version'] >= [1, 7, 0]), casm=row['class'])
     yield classes(proof, selected)
     requests = {a: (keys, gone) for a, keys, gone in plan['accounts']} if plan else {}
-    for row in account_proofs(seed, modern, proof):
+    for row in account_proofs(seed, modern, proof, include_absent=window):
         address = row['address']
         if plan:
             if address not in requests:
@@ -100,6 +100,26 @@ def rows(folder, plan):
         yield row
     if requests:
         raise ValueError('missing account openings')
+    if window:
+        yield dict(end=True)
+        hashes = dict(history['hashes'])
+        hashes['20061000'] = snapshot['block']['block_hash']
+        for i in range(20061001, 20061100):
+            item = modern[f'{i}.json']
+            block = item['block']
+            if block['parent_hash'] != hashes[str(i-1)]:
+                raise ValueError('wrong parent')
+            yield dict(block=block, update=item['update'], historical_hash=hashes[str(i-10)])
+            hashes[str(i)] = block['block_hash']
+
+
+def chain(binary, folder):
+    with TemporaryFile('w+b') as f:
+        for row in rows(folder, None, window=True):
+            f.write(json.dumps(row, separators=(',', ':')).encode()+b'\n')
+        for variant in ('--serial', '--parallel'):
+            f.seek(0)
+            subprocess.run([binary, variant], stdin=f, check=True)
 
 
 def run(binary, folder, *args):
@@ -126,4 +146,7 @@ def run(binary, folder, *args):
 
 
 if __name__ == '__main__':
-    run(sys.argv[1], Path(sys.argv[2]), *sys.argv[3:])
+    if sys.argv[3:] == ['--window']:
+        chain(sys.argv[1], Path(sys.argv[2]))
+    else:
+        run(sys.argv[1], Path(sys.argv[2]), *sys.argv[3:])

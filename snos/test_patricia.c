@@ -208,6 +208,69 @@ static void check_classes(void)
     }
 }
 
+/* The same authenticated edge opens 1 and proves nonmembership for 3.
+ * Advance twice more after releasing all initial accounts and JSON. */
+static void check_snapshots(void)
+{
+    struct json_object *root = json_tokener_parse(vectors[0]);
+    struct json_object *proof = at(root,"/proof");
+    const Felt addr = {{1}}, deploy = {{3}}, keys[] = {{{6}},{{7}}}, zero = {{0}};
+    SnosInput s = {.height=17,.parent_hash={{3}},.block_hash={{4}}};
+    REQUIRE(felt_parse(&s.old_root,json_object_get_string(at(root,"/old"))));
+    SnosAccount *a = snos_account_open(proof,&s.old_root,&s.parent_hash,&addr,keys,2,NULL);
+    REQUIRE(snos_account_exists(a));
+    REQUIRE(!snos_account_absent(proof,&s.old_root,&s.parent_hash,&deploy,keys,2,NULL));
+    json_object_object_add(at(proof,"/contracts_proof"),"contract_leaves_data",json_object_new_array());
+    json_object_object_add(proof,"contracts_storage_proofs",json_object_new_array());
+    REQUIRE(!snos_account_absent(proof,&s.old_root,&s.parent_hash,&addr,keys,2,NULL));
+    SnosAccount *b = snos_account_absent(proof,&s.old_root,&s.parent_hash,&deploy,keys,2,NULL);
+    REQUIRE(b && !snos_account_exists(b));
+    Felt value;
+    REQUIRE(snos_storage(b,keys,&value) && !memcmp(&value,&zero,sizeof value));
+    REQUIRE(!snos_storage(b,&zero,&value));
+    json_object_array_del_idx(at(proof,"/contracts_proof/nodes"),0,1);
+    REQUIRE(!snos_account_absent(proof,&s.old_root,&s.parent_hash,&deploy,keys,2,NULL));
+    json_object_put(root);
+    SnosParent *p = snos_parent_create(&s,(SnosAccount *[]){a,b},2);
+    SnosChange rows[] = {
+        {.address=deploy,.key=keys[0],.after={{8}}},
+        {.address=deploy,.after={{19}},.nonce=SNOS_DEPLOY},
+        {.address=addr,.key=keys[1],.after={{13}}}
+    };
+    REQUIRE(p && !snos_parent_root(p,rows,1,NULL,&value));
+    REQUIRE(!snos_parent_root(p,(SnosChange[]){{.address=addr,.after={{19}},
+                                               .nonce=SNOS_DEPLOY}},1,NULL,&value));
+    REQUIRE(!snos_parent_advance(p,&s,rows,3,NULL,2));
+    REQUIRE(snos_parent_root(p,rows,3,NULL,&s.new_root));
+    SnosParent *next = snos_parent_advance(p,&s,rows,3,NULL,2);
+    REQUIRE(next && !snos_parent_matches(next,&s));
+    REQUIRE(!snos_account_exists(b) && snos_storage(a,keys+1,&value) && value.limb[0] == 0);
+    REQUIRE(!snos_parent_root(next,rows+1,1,NULL,&value));
+    snos_parent_free(p);
+    snos_account_free(a);
+    snos_account_free(b);
+    const SnosAccount *opened = snos_parent_get(next,&deploy);
+    REQUIRE(snos_account_exists(opened) && snos_leaf(opened)->class_hash.limb[0] == 19);
+    REQUIRE(snos_storage(opened,keys,&value) && value.limb[0] == 8);
+    REQUIRE(!snos_storage(opened,&zero,&value));
+    Felt original = s.new_root;
+    for (size_t i = 0; i < 2; ++i) {
+        s.parent_hash = s.block_hash;
+        ++s.block_hash.limb[0];
+        s.old_root = s.new_root;
+        ++s.height;
+        SnosChange edit = {.address=deploy,.key=keys[0],.before={{i ? 0 : 8}},.after={{i ? 8 : 0}}};
+        REQUIRE(snos_parent_matches(next,&s));
+        REQUIRE(snos_parent_root(next,&edit,1,NULL,&s.new_root));
+        p = snos_parent_advance(next,&s,&edit,1,NULL,1);
+        REQUIRE(p);
+        snos_parent_free(next);
+        next = p;
+    }
+    REQUIRE(!memcmp(&original,&s.new_root,sizeof original));
+    snos_parent_free(next);
+}
+
 /* A single compressed edge can open many absent keys. Exercise the
  * offline cap, including a journal larger than one RPC response. */
 static void check_large_opening(void)
@@ -541,6 +604,7 @@ int main(int argc, char **argv)
 #ifndef SNOS_INDEPENDENT_OPENS
     check_classes();
     check_large_opening();
+    check_snapshots();
     puts("Sierra compiled class openings and refusal cases passed");
 #endif
     check_alias();

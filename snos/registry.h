@@ -3,7 +3,7 @@
 
 #include "snos.h"
 
-/* Immutable Sierra V2 classes of one parent, for Invoke-only execution.
+/* Existing Sierra classes with V2 commitments, for Invoke-only execution.
  * Use the same engine as the session. The caller independently pins the
  * full CASM (including hints), Sierra version and pricing profile. Only
  * the V2 compiled hash and class membership are checked by the proof.
@@ -21,9 +21,25 @@ const char *snos_registry_add(SnosRegistry *r, const Felt *hash,
 const char *snos_registry_bind(SnosRegistry *r, const SnosInput *input,
                                SnosParent *parent, const struct json_object *proof);
 /* Return a state reader that checks every hydrated read and the complete
- * storage/nonce transition. The session and registry must outlive use.
+ * storage, nonce and deployment transition. The session and registry must outlive use.
  * A distinct session per worker pool allows sharing a bound registry. */
 CvmError snos_registry_state(SnosRegistry *r, BfSession *session,
                              size_t workers, SnosState *out);
 void snos_registry_free(SnosRegistry *r);
+
+/* A single-writer chain borrows the bound registry, its initial parent
+ * and engine. Prepare consecutive nonempty inputs only. The initial proof
+ * must cover all future accesses, including deletion siblings and proven
+ * absent deployment addresses. Restrict to unchanged classes and V2
+ * commitments. Do not concurrently use the same chain or session. */
+typedef struct SnosChain SnosChain;
+SnosChain *snos_chain_new(SnosRegistry *r, const SnosInput *first);
+/* Verify and execute the next block, advancing only on success. On any
+ * failure retry with a corrected input/workspace. Results borrow the
+ * arenas as in snos_prepare. The decoded request has no reader callbacks.
+ * Raw reads are omitted. All hydrated reads and writes are retained. */
+const char *snos_chain_prepare(SnosChain *chain, const SnosInput *input,
+                               const SnosWorkspace *space, BfSession *session,
+                               size_t workers, SnosPrepared *out, SnosReport *report);
+void snos_chain_free(SnosChain *chain);
 #endif

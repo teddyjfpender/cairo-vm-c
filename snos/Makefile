@@ -140,7 +140,7 @@ check-transport: vm
 	$(CC) -std=c11 $(CFLAGS) -Wall -Wextra -Werror -I../include $$(pkg-config --cflags libisal minizip) test_pack.c pack.c -pthread $$(pkg-config --libs libisal minizip) -o "$(OUT)/test-pack"
 	"$(OUT)/test-pack"
 
-.PHONY: check-classes check-mainnet check-mainnet-live
+.PHONY: check-classes check-mainnet check-mainnet-live check-window
 check-classes: native
 	$(CC) $(BF_FLAGS) test_load_class.c "$(OUT)/libsnos.a" $(BF_LIBS) -o "$(OUT)/test-load-class"
 	"$(OUT)/test-load-class" ../examples/hello.casm.json ../examples/account.casm.json
@@ -148,7 +148,11 @@ check-classes: native
 	python3 -B test_casm.py "$(OUT)/test-casm"
 
 # Trusted, independently pinned parent inputs. No Rust toolchain required.
-check-mainnet check-mainnet-live: native
+$(OUT)/test-mainnet: test_mainnet.c native
+	$(CC) $(BF_FLAGS) $< "$(OUT)/libsnos.a" $(BF_LIBS) -lcurl -lisal -lminizip -o "$@"
+
+check-window: ARG = --window
+check-mainnet-live: ARG = --live
+check-mainnet check-mainnet-live check-window: $(OUT)/test-mainnet
 	@test -n "$(ORACLE)" || { echo 'Supply ORACLE=/path/to/tools/oracle/fixtures'; exit 2; }
-	$(CC) $(BF_FLAGS) test_mainnet.c "$(OUT)/libsnos.a" $(BF_LIBS) -lcurl -lisal -lminizip -o "$(OUT)/test-mainnet"
-	python3 -B test_mainnet.py "$(OUT)/test-mainnet" "$(ORACLE)" $(if $(filter check-mainnet-live,$@),--live,)
+	python3 -B test_mainnet.py "$<" "$(ORACLE)" $(ARG)

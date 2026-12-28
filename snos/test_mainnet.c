@@ -124,23 +124,87 @@ static void execute(SnosInput *s, SnosRegistry *registry, BfSession *session,
     CHECK(!job.capture.transactions && !job.decoded.request.block);
 }
 
+static SnosInput archived(Json *header, uint32_t height) {
+    Json *b = get(header,"block"), *u = get(header,"update");
+    SnosInput s = {.height=height,.batch=header,.block=b,
+        .transactions=get(b,"transactions"),.state_diff=get(u,"state_diff"),
+        .historical_hash=word(get(header,"historical_hash")),.block_hash=word(get(b,"block_hash")),
+        .parent_hash=word(get(b,"parent_hash")),.old_root=word(get(u,"old_root")),
+        .new_root=word(get(b,"new_root"))};
+    s.count = json_object_array_length(s.transactions);
+    CHECK(json_object_get_int64(get(b,"block_number")) == height &&
+          json_object_get_int64(get(b,"transaction_count")) == (int64_t)s.count &&
+          equal(s.block_hash,word(get(u,"block_hash"))) &&
+          equal(s.new_root,word(get(u,"new_root"))));
+    return s;
+}
+
+static void consecutive(SnosInput *s, SnosRegistry *r, BfSession *session,
+                        SnosWorkspace *w, size_t workers) {
+    SnosChain *chain = snos_chain_new(r,s);
+    CHECK(chain);
+    size_t txs = 0, reads = 0, writes = 0, reverts = 0, deploys = 0, peak_capture = 0;
+    double total = 0;
+    Felt past[10];
+    for (uint32_t i = 0; i < 100; ++i) {
+        SnosInput current = i ? archived(row(),s->height+i) : *s;
+        if (i >= 10) CHECK(equal(current.historical_hash,past[i%10]));
+        past[i%10] = current.block_hash;
+        SnosPrepared job;
+        SnosReport stats;
+        if (i == 0 || i == 10) {
+            SnosInput bad = current;
+            bad.new_root.limb[0] ^= 1;
+            CHECK(snos_chain_prepare(chain,&bad,w,session,workers,&job,&stats));
+            CHECK(!job.capture.transactions && !job.decoded.request.block);
+            bad = current;
+            bad.parent_hash.limb[1] ^= 1;
+            CHECK(snos_chain_prepare(chain,&bad,w,session,workers,&job,&stats));
+        }
+        double begin = ms();
+        const char *why = snos_chain_prepare(chain,&current,w,session,workers,&job,&stats);
+        double elapsed = ms()-begin;
+        if (why) fprintf(stderr,"block=%u %s tx=%zu host=%d engine=%d\n",current.height,
+                         why,stats.tx_index,stats.host,stats.error.execution);
+        CHECK(!why);
+        total += elapsed;
+        SnosCapture *c = &job.capture;
+        CHECK(c->count == current.count && c->nwrites && c->nos && !c->nraw);
+        CHECK(!job.decoded.request.context && !job.decoded.request.read && !job.decoded.request.resolve);
+        txs += c->count;
+        reads += c->nos;
+        writes += c->nwrites;
+        for (size_t j = 0; j < c->count; ++j)
+            reverts += c->transactions[j].receipt.status == BF_REVERTED;
+        for (size_t j = 0; j < c->nwrites; ++j) deploys += c->writes[j].space == BF_CLASS_HASH;
+        if (stats.capture_bytes > peak_capture) peak_capture = stats.capture_bytes;
+        printf("height=%u workers=%zu txs=%zu reads=%zu writes=%zu capture_bytes=%zu prepare_ms=%.3f\n",
+               current.height,workers,c->count,c->nos,c->nwrites,stats.capture_bytes,elapsed);
+        if (!i) CHECK(snos_chain_prepare(chain,&current,w,session,workers,&job,&stats));
+        if (i) snos_input_close(&current);
+    }
+    CHECK(!row() && txs == 374 && reverts == 95 && reads == 12139 &&
+          writes == 2104 && deploys == 4);
+    printf("blocks=100 workers=%zu txs=%zu reverts=%zu deployments=%zu reads=%zu writes=%zu "
+           "peak_capture_bytes=%zu peak_kib=%ld prepare_ms=%.3f\n",
+           workers,txs,reverts,deploys,reads,writes,peak_capture,peak_kib(),total);
+    snos_chain_free(chain);
+}
+
 int main(int argc, char **argv) {
     int live = argc == 2 && !strcmp(argv[1],"--live");
-    CHECK(argc == 1 || live);
-    Json *header = row(), *b = get(header,"block"), *u = get(header,"update");
+    size_t workers = argc == 2 && !strcmp(argv[1],"--serial") ? 1 :
+                     argc == 2 && !strcmp(argv[1],"--parallel") ? 4 : 0;
+    CHECK(argc == 1 || live || workers);
+    Json *header = row();
     int classes = json_object_get_int(get(header,"count"));
     CHECK(classes > 0 && classes <= 75);
     Felt pin;
     CHECK(felt_parse(&pin,"0x2a23315e5583a61e3dff250f59c897f89e31984a2313f5a37cbffe60c1cd4f2"));
     /* Only this test can import the digest-pinned header and history
      * directly. All production network input must use snos_input_parse. */
-    SnosInput s = {.height=20061000,.batch=header,.block=b,.count=4,
-        .transactions=get(b,"transactions"),.state_diff=get(u,"state_diff"),
-        .historical_hash=word(get(header,"historical_hash")),.block_hash=word(get(b,"block_hash")),
-        .parent_hash=word(get(b,"parent_hash")),.old_root=word(get(u,"old_root")),
-        .new_root=word(get(b,"new_root"))};
-    CHECK(equal(pin,s.block_hash) && equal(pin,word(get(u,"block_hash"))) &&
-          equal(s.new_root,word(get(u,"new_root"))));
+    SnosInput s = archived(header,20061000);
+    CHECK(s.count == 4 && equal(pin,s.block_hash));
     if (live) {
         CHECK(!curl_global_init(CURL_GLOBAL_DEFAULT));
         char *data = NULL;
@@ -178,13 +242,22 @@ int main(int argc, char **argv) {
     size_t n = 0;
     Json *j;
     while ((j = row())) {
+        if (workers && json_object_object_get(j,"end")) { json_object_put(j); break; }
         Json *slots = get(j,"keys");
         size_t m = json_object_array_length(slots);
         Felt a = word(get(j,"address")), keys[SNOS_MAX_OPEN_KEYS];
         CHECK(n < 512 && m && m <= SNOS_MAX_OPEN_KEYS);
         for (size_t i = 0; i < m; ++i) keys[i] = word(json_object_array_get_idx(slots,i));
-        accounts[n] = snos_account_open_reusing(n ? accounts[n-1] : NULL,get(j,"proof"),
-                                         &s.old_root,&s.parent_hash,&a,keys,m,table);
+        Json *opening = get(j,"proof");
+        if (json_object_object_get(j,"absent")) {
+            accounts[n] = snos_account_absent(opening,&s.old_root,&s.parent_hash,&a,keys,m,table);
+            CHECK(accounts[n] && !snos_account_exists(accounts[n]));
+            CHECK(!snos_account_open(opening,&s.old_root,&s.parent_hash,&a,keys,m,table));
+        } else {
+            accounts[n] = snos_account_open_reusing(n ? accounts[n-1] : NULL,opening,
+                                             &s.old_root,&s.parent_hash,&a,keys,m,table);
+            CHECK(snos_account_exists(accounts[n]));
+        }
         if (!accounts[n]) fprintf(stderr,"invalid opening %zu, %zu keys\n",n,m);
         CHECK(accounts[n]);
         ++n;
@@ -205,8 +278,11 @@ int main(int argc, char **argv) {
     w.decode = malloc(w.decode_size);
     w.capture = malloc(w.capture_size);
     CHECK(w.decode && w.capture);
-    execute(&s,registry,session,&w,1);
-    execute(&s,registry,session,&w,4);
+    if (workers) consecutive(&s,registry,session,&w,workers);
+    else {
+        execute(&s,registry,session,&w,1);
+        execute(&s,registry,session,&w,4);
+    }
     free(w.capture);
     free(w.decode);
     bf_session_destroy(session);

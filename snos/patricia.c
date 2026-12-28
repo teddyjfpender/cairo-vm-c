@@ -19,7 +19,11 @@ typedef struct {
     unsigned side;
     int used;
 } Node;
-typedef struct { Node *nodes; size_t n; } PathSet;
+typedef struct PathSet {
+    Node *nodes;
+    size_t n;
+    const struct PathSet *base;
+} PathSet;
 static int compare_node(const void *a, const void *b);
 
 static const Felt zero = {{0}}, one = {{1}};
@@ -323,6 +327,8 @@ int snos_empty_transition(struct json_object *proof, const Felt *old_root, const
  * A divergent edge proves absence. A missing node is never absence. */
 typedef struct { Felt key, value; } Opened;
 struct SnosAccount {
+    atomic_size_t refs;
+    struct SnosAccount *origin;
     SnosLeaf leaf;
     PathSet contracts, storage;
     Felt contracts_root, class_root;
@@ -341,6 +347,17 @@ static int compare_key(const Felt *a, const Felt *b)
 static int compare_node(const void *a, const void *b)
 {
     return compare_key(&((const Node *)a)->hash, &((const Node *)b)->hash);
+}
+
+static const Node *find_node(const PathSet *set, Felt hash)
+{
+    Node key = {.hash=hash};
+    for (; set; set = set->base) {
+        if (!set->n) continue;
+        const Node *n = bsearch(&key,set->nodes,set->n,sizeof(Node),compare_node);
+        if (n) return n;
+    }
+    return NULL;
 }
 
 static int lookup(Node *nodes, size_t count, Felt root, Felt key, Felt *value)
@@ -391,7 +408,7 @@ static int openings(struct json_object *array, Felt root, Opened *slots, size_t 
         if (!lookup(nodes, len, root, slots[i].key, &slots[i].value)) goto done;
     for (size_t i = 0; i < len; ++i)
         if (!nodes[i].used) goto done;
-    *keep = (PathSet){nodes,len};
+    *keep = (PathSet){.nodes=nodes,.n=len};
     nodes = NULL;
     ok = 1;
 done:
@@ -454,6 +471,52 @@ static int fast_pair(Felt *out, Felt a, Felt b, const CvmPedersenTable *table)
     return cvm_pedersen_fast(out, in, table);
 }
 
+int snos_account_exists(const SnosAccount *a)
+{
+    return a && !equal(a->leaf_hash,zero);
+}
+
+/* Non-membership uses a divergent edge or the empty root. Never infer it
+ * from a failed opening or untrusted zero-valued account metadata. */
+SnosAccount *snos_account_absent(const struct json_object *body, const Felt *old_root,
+                                 const Felt *parent_hash, const Felt *address,
+                                 const Felt *keys, size_t count, const CvmPedersenTable *table)
+{
+    if (!body || !old_root || !parent_hash || !address || !keys || !count ||
+        count > SNOS_MAX_OPEN_KEYS || address->limb[3] >> 59) return NULL;
+    for (size_t i = 0; i < count; ++i)
+        if ((keys[i].limb[3] >> 59) || (i && compare_key(keys+i-1,keys+i) >= 0))
+            return NULL;
+    struct json_object *proof = (struct json_object *)body;
+    struct json_object *global = member(proof,"global_roots");
+    struct json_object *contracts = member(proof,"contracts_proof");
+    Felt block, state, accounts, classes;
+    if (!empty_array(member(proof,"classes_proof")) ||
+        !empty_array(member(proof,"contracts_storage_proofs")) ||
+        !empty_array(member(contracts,"contract_leaves_data")) ||
+        !field(global,"block_hash",&block) || !equal(block,*parent_hash) ||
+        !field(global,"contracts_tree_root",&accounts) ||
+        !field(global,"classes_tree_root",&classes) ||
+        !state_root(&state,accounts,classes) || !equal(state,*old_root)) return NULL;
+    SnosAccount *a = calloc(1,sizeof *a + count*sizeof *a->slots);
+    if (!a) return NULL;
+    atomic_init(&a->refs,1);
+    Opened account = {.key=*address};
+    if (!openings(member(contracts,"nodes"),accounts,&account,1,table,&a->contracts,
+                  NULL,PEDERSEN_TREE) || !equal(account.value,zero)) {
+        snos_account_free(a);
+        return NULL;
+    }
+    a->contracts_root = accounts;
+    a->class_root = classes;
+    a->leaf.address = *address;
+    a->state = state;
+    a->parent = block;
+    a->count = count;
+    for (size_t i = 0; i < count; ++i) a->slots[i].key = keys[i];
+    return a;
+}
+
 SnosAccount *snos_account_open(const struct json_object *body, const Felt *old_root,
                                const Felt *parent_hash, const Felt *address,
                                const Felt *keys, size_t count, const CvmPedersenTable *table)
@@ -502,6 +565,7 @@ SnosAccount *snos_account_open_reusing(const SnosAccount *previous,
     Opened account = {.key = *address};
     SnosAccount *a = calloc(1,sizeof *a + count*sizeof *a->slots);
     if (!a) return NULL;
+    atomic_init(&a->refs,1);
     if (!openings(member(contracts, "nodes"), accounts, &account, 1, table, &a->contracts,
                   previous ? &previous->contracts : NULL, PEDERSEN_TREE) ||
         equal(account.value,zero) || !equal(account.value,hash)) {
@@ -527,75 +591,185 @@ SnosAccount *snos_account_open_reusing(const SnosAccount *previous,
 
 const SnosLeaf *snos_leaf(const SnosAccount *a) { return a ? &a->leaf : NULL; }
 
-int snos_storage(const SnosAccount *a, const Felt *key, Felt *value)
+static size_t slot_index(const SnosAccount *a, const Felt *key)
 {
-    if (!a || !key || !value) return 0;
     size_t lo = 0, hi = a->count;
     while (lo < hi) {
         size_t mid = lo + (hi-lo)/2;
         int order = compare_key(key, &a->slots[mid].key);
-        if (!order) {
-            *value = a->slots[mid].value;
-            return 1;
-        }
+        if (!order) return mid;
         if (order < 0) hi = mid;
         else lo = mid+1;
     }
-    return 0;
+    return a->count;
+}
+
+int snos_storage(const SnosAccount *a, const Felt *key, Felt *value)
+{
+    if (!a || !key || !value) return 0;
+    size_t i = slot_index(a,key);
+    if (i == a->count) return 0;
+    *value = a->slots[i].value;
+    return 1;
 }
 
 void snos_account_free(SnosAccount *a)
 {
-    if (!a) return;
-    free(a->contracts.nodes);
+    if (!a || atomic_fetch_sub(&a->refs,1) != 1) return;
+    if (a->origin) snos_account_free(a->origin);
+    else free(a->contracts.nodes);
     free(a->storage.nodes);
     free(a);
 }
 
+static SnosAccount *retain(SnosAccount *a)
+{
+    atomic_fetch_add_explicit(&a->refs,1,memory_order_relaxed);
+    return a;
+}
+
 struct SnosParent {
     size_t n;
-    const SnosAccount *accounts[];
+    int owned;
+    uint32_t height;
+    Felt parent, state, contracts_root, class_root;
+    PathSet patch;
+    SnosAccount *accounts[];
 };
 
 SnosParent *snos_parent_create(const SnosInput *s, SnosAccount *const *accounts, size_t n)
 {
     if (!s || !accounts || !n || n > 65536) return NULL;
-    SnosParent *p = malloc(sizeof *p + n*sizeof *p->accounts);
+    SnosParent *p = calloc(1,sizeof *p + n*sizeof *p->accounts);
     if (!p) return NULL;
     p->n = n;
     for (size_t i = 0; i < n; ++i) {
-        const SnosAccount *a = accounts[i];
-        if (!a || !equal(a->parent,s->parent_hash) || !equal(a->state,s->old_root) ||
+        SnosAccount *a = accounts[i];
+        if (!a || a->origin || !equal(a->parent,s->parent_hash) || !equal(a->state,s->old_root) ||
+            !equal(a->contracts_root,accounts[0]->contracts_root) ||
+            !equal(a->class_root,accounts[0]->class_root) ||
             (i && compare_key(&accounts[i-1]->leaf.address,&a->leaf.address) >= 0)) {
             free(p);
             return NULL;
         }
         p->accounts[i] = a;
     }
+    p->height = s->height;
+    p->parent = s->parent_hash;
+    p->state = s->old_root;
+    p->contracts_root = accounts[0]->contracts_root;
+    p->class_root = accounts[0]->class_root;
     return p;
 }
 
-const SnosAccount *snos_parent_get(const SnosParent *p, const Felt *address)
+static size_t parent_index(const SnosParent *p, const Felt *address)
 {
-    if (!p || !address) return NULL;
     size_t lo = 0, hi = p->n;
     while (lo < hi) {
         size_t mid = lo + (hi-lo)/2;
         const SnosAccount *a = p->accounts[mid];
         int order = compare_key(address,&a->leaf.address);
-        if (!order) return a;
+        if (!order) return mid;
         if (order < 0) hi = mid;
         else lo = mid+1;
     }
-    return NULL;
+    return p->n;
 }
 
-void snos_parent_free(SnosParent *p) { free(p); }
+const SnosAccount *snos_parent_get(const SnosParent *p, const Felt *address)
+{
+    if (!p || !address) return NULL;
+    size_t i = parent_index(p,address);
+    return i < p->n ? p->accounts[i] : NULL;
+}
+
+void snos_parent_free(SnosParent *p)
+{
+    if (!p) return;
+    if (p->owned)
+        for (size_t i = 0; i < p->n; ++i) snos_account_free(p->accounts[i]);
+    free(p->patch.nodes);
+    free(p);
+}
 
 int snos_parent_matches(const SnosParent *p, const SnosInput *s)
 {
-    return p && s && equal(p->accounts[0]->state,s->old_root) &&
-           equal(p->accounts[0]->parent,s->parent_hash);
+    return p && s && equal(p->state,s->old_root) && equal(p->parent,s->parent_hash);
+}
+
+/* An advanced trie uses two indexes: the immutable original opening,
+ * plus only the newly computed records reachable from the current root.
+ * No copy of the original node array or chain of older snapshots. */
+typedef struct {
+    Node *nodes;
+    size_t n, cap;
+} Patch;
+
+static int remember(Patch *patch, Felt hash, Felt first, Felt second, unsigned length)
+{
+    if (!patch) return 1;
+    if (equal(hash,zero)) return 0;
+    if (patch->n == patch->cap) {
+        if (patch->cap >= 524288) return 0;
+        size_t cap = patch->cap ? 2*patch->cap : 32;
+        Node *more = realloc(patch->nodes,cap*sizeof *more);
+        if (!more) return 0;
+        patch->nodes = more;
+        patch->cap = cap;
+    }
+    patch->nodes[patch->n++] = (Node){.hash=hash,.first=first,.second=second,.length=length};
+    return 1;
+}
+
+static void mark_reachable(PathSet *set, Felt hash, unsigned height)
+{
+    if (!height || !set->n) return;
+    Node key = {.hash=hash};
+    Node *n = bsearch(&key,set->nodes,set->n,sizeof(Node),compare_node);
+    /* A digest can be referenced at different heights. Revisit it if
+     * this path has more levels remaining than an earlier walk. */
+    if (!n || (unsigned)n->used >= height) return;
+    n->used = (int)height;
+    if (!n->length) {
+        mark_reachable(set,n->first,height-1);
+        mark_reachable(set,n->second,height-1);
+    } else if (n->length < height) mark_reachable(set,n->first,height-n->length);
+}
+
+/* Merge just the two patch generations. Identical subtrees at different
+ * positions can share a node, so retiring each visited hash is unsafe. */
+static int finish_patch(PathSet *dst, const PathSet *old, Patch *patch, Felt root)
+{
+    size_t n = patch->n + (old ? old->n : 0);
+    if (!n || equal(root,zero)) return 1;
+    Node *merged = malloc(n*sizeof *merged);
+    if (!merged) return 0;
+    if (patch->n) qsort(patch->nodes,patch->n,sizeof(Node),compare_node);
+    size_t i = 0, j = 0, used = 0;
+    while (i < patch->n || (old && j < old->n)) {
+        const Node *next;
+        if (i == patch->n || (old && j < old->n &&
+            compare_node(old->nodes+j,patch->nodes+i) < 0)) next = old->nodes+j++;
+        else next = patch->nodes+i++;
+        if (used && equal(next->hash,merged[used-1].hash)) {
+            const Node *prev = merged+used-1;
+            if (prev->length != next->length || !equal(prev->first,next->first) ||
+                !equal(prev->second,next->second)) {
+                free(merged);
+                return 0;
+            }
+            continue;
+        }
+        merged[used] = *next;
+        merged[used++].used = 0;
+    }
+    dst->nodes = merged;
+    dst->n = used;
+    mark_reachable(dst,root,TREE_HEIGHT);
+    dst->n = 0;
+    for (i = 0; i < used; ++i)
+        if (merged[i].used) merged[dst->n++] = merged[i];
+    return dst->n <= 524288;
 }
 
 /* A pending edge is kept as (child,path,length) until it meets a branch.
@@ -611,8 +785,7 @@ typedef struct {
 static int expand(const PathSet *set, Part *p, unsigned height)
 {
     if (!height || !p->sealed || equal(p->child,zero)) return 1;
-    Node key = {.hash = p->child};
-    const Node *n = bsearch(&key,set->nodes,set->n,sizeof(Node),compare_node);
+    const Node *n = find_node(set,p->child);
     if (!n || n->length > height) return 0;
     if (n->length) {
         p->child = n->first;
@@ -623,7 +796,7 @@ static int expand(const PathSet *set, Part *p, unsigned height)
     return 1;
 }
 
-static int digest(Felt *out, Part p, const CvmPedersenTable *table)
+static int digest(Felt *out, Part p, const CvmPedersenTable *table, Patch *patch)
 {
     if (!p.length) {
         *out = p.child;
@@ -632,11 +805,12 @@ static int digest(Felt *out, Part p, const CvmPedersenTable *table)
     if (!fast_pair(out,p.child,p.path,table)) return 0;
     Felt length = {{p.length}};
     felt_add(out,out,&length);
-    return 1;
+    return remember(patch,*out,p.child,p.path,p.length);
 }
 
 static int apply_paths(const PathSet *set, Part *tree, unsigned h,
-                       const Opened *updates, size_t n, const CvmPedersenTable *table)
+                       const Opened *updates, size_t n, const CvmPedersenTable *table,
+                       Patch *patch)
 {
     if (!n) return 1;
     if (!h) {
@@ -662,7 +836,7 @@ static int apply_paths(const PathSet *set, Part *tree, unsigned h,
             tree->path = slice(tree->path,0,tree->length);
             tree->sealed = !tree->length;
         }
-        if (!apply_paths(set,tree,h-skip,updates,n,table)) return 0;
+        if (!apply_paths(set,tree,h-skip,updates,n,table,patch)) return 0;
         if (equal(tree->child,zero)) return 1;
         if (!expand(set,tree,h-skip) || tree->length > h-skip) return 0;
         Felt prefix = slice(updates[0].key,h-skip,skip);
@@ -685,8 +859,7 @@ static int apply_paths(const PathSet *set, Part *tree, unsigned h,
             children[dir].path.limb[pos/64] &= ~(1UL<<(pos%64));
             children[dir].sealed = !pos;
         } else {
-            Node key = {.hash = tree->child};
-            const Node *b = bsearch(&key,set->nodes,set->n,sizeof(Node),compare_node);
+            const Node *b = find_node(set,tree->child);
             if (!b || b->length) return 0;
             children[0] = (Part){.child=b->first,.sealed=1};
             children[1] = (Part){.child=b->second,.sealed=1};
@@ -694,13 +867,13 @@ static int apply_paths(const PathSet *set, Part *tree, unsigned h,
     }
     size_t split = 0;
     while (split < n && !bit(updates[split].key,h-1)) ++split;
-    if (!apply_paths(set,children,h-1,updates,split,table) ||
-        !apply_paths(set,children+1,h-1,updates+split,n-split,table)) return 0;
+    if (!apply_paths(set,children,h-1,updates,split,table,patch) ||
+        !apply_paths(set,children+1,h-1,updates+split,n-split,table,patch)) return 0;
     int left = !equal(children[0].child,zero), right = !equal(children[1].child,zero);
     if (left && right) {
         Felt a, b, result;
-        if (!digest(&a,children[0],table) || !digest(&b,children[1],table) ||
-            !fast_pair(&result,a,b,table)) return 0;
+        if (!digest(&a,children[0],table,patch) || !digest(&b,children[1],table,patch) ||
+            !fast_pair(&result,a,b,table) || !remember(patch,result,a,b,0)) return 0;
         *tree = (Part){.child=result};
     } else if (left || right) {
         *tree = children[right];
@@ -723,11 +896,31 @@ static int compare_change(const void *a, const void *b)
     return compare_key(&x->key,&y->key);
 }
 
-static int update_leaf(const SnosAccount *a, const SnosChange *rows, size_t n,
-                       const CvmPedersenTable *table, Felt *out)
+static SnosAccount *copy_leaf(SnosAccount *a)
 {
-    Felt hash, storage, nonce = a->leaf.nonce;
-    if (rows[n-1].nonce) {
+    SnosAccount *next = calloc(1,sizeof *next + a->count*sizeof *next->slots);
+    if (!next) return NULL;
+    atomic_init(&next->refs,1);
+    next->origin = retain(a->origin ? a->origin : a);
+    next->contracts = next->origin->contracts;
+    next->storage.base = &next->origin->storage;
+    next->leaf = a->leaf;
+    next->count = a->count;
+    memcpy(next->slots,a->slots,a->count*sizeof *next->slots);
+    return next;
+}
+
+static int update_leaf(const SnosAccount *a, const SnosChange *rows, size_t n,
+                       const CvmPedersenTable *table, Felt *out, SnosAccount *next)
+{
+    Felt hash, storage, nonce = a->leaf.nonce, class_hash = a->leaf.class_hash;
+    if (rows[n-1].nonce == SNOS_DEPLOY) {
+        const SnosChange *deploy = &rows[--n];
+        if (snos_account_exists(a) || !equal(deploy->key,zero) || !equal(deploy->before,zero) ||
+            equal(deploy->after,zero) || (deploy->after.limb[3] >> 59)) return 0;
+        class_hash = deploy->after;
+    } else if (!snos_account_exists(a)) return 0;
+    if (n && rows[n-1].nonce == 1) {
         const SnosChange *last = &rows[--n];
         if (!equal(last->before,nonce) || !equal(last->key,zero)) return 0;
         nonce = last->after;
@@ -737,17 +930,27 @@ static int update_leaf(const SnosAccount *a, const SnosChange *rows, size_t n,
     Opened *updates = n <= SNOS_MAX_KEYS ? local : malloc(n*sizeof *updates);
     if (!updates) return 0;
     int ok = 0;
+    Patch fresh = {0}, *patch = next ? &fresh : NULL;
     for (size_t i = 0; i < n; ++i) {
-        Felt before;
-        if (rows[i].nonce || !snos_storage(a,&rows[i].key,&before) ||
-            !equal(rows[i].before,before)) goto done;
+        size_t slot = slot_index(a,&rows[i].key);
+        if (rows[i].nonce || slot == a->count ||
+            !equal(rows[i].before,a->slots[slot].value)) goto done;
+        if (next) next->slots[slot].value = rows[i].after;
         updates[i] = (Opened){rows[i].key,rows[i].after};
     }
     Part tree = {.child=a->leaf.storage_root,.sealed=1};
-    ok = apply_paths(&a->storage,&tree,TREE_HEIGHT,updates,n,table) &&
-         digest(&storage,tree,table) && fast_pair(&hash,a->leaf.class_hash,storage,table) &&
-         fast_pair(&hash,hash,nonce,table) && fast_pair(out,hash,zero,table);
+    ok = apply_paths(&a->storage,&tree,TREE_HEIGHT,updates,n,table,patch) &&
+         digest(&storage,tree,table,patch) && fast_pair(&hash,class_hash,storage,table) &&
+         fast_pair(&hash,hash,nonce,table) && fast_pair(out,hash,zero,table) && !equal(*out,zero);
+    if (ok && next) {
+        next->leaf.class_hash = class_hash;
+        next->leaf.storage_root = storage;
+        next->leaf.nonce = nonce;
+        next->leaf_hash = *out;
+        ok = finish_patch(&next->storage,a->origin ? &a->storage : NULL,patch,storage);
+    }
 done:
+    free(fresh.nodes);
     if (updates != local) free(updates);
     return ok;
 }
@@ -760,6 +963,7 @@ typedef struct {
     const SnosChange *rows;
     size_t n;
     Felt *value;
+    SnosAccount *next;
 } LeafJob;
 
 typedef struct {
@@ -783,7 +987,7 @@ static void *leaf_worker(void *arg)
         size_t i = atomic_fetch_add_explicit(&q->next,1,memory_order_relaxed);
         if (i >= q->count) break;
         const LeafJob *j = q->jobs+i;
-        if (!update_leaf(j->account,j->rows,j->n,q->table,j->value)) {
+        if (!update_leaf(j->account,j->rows,j->n,q->table,j->value,j->next)) {
             atomic_store(&q->failed,1);
             break;
         }
@@ -816,16 +1020,16 @@ static int update_leaves(LeafJob *jobs, size_t count, const CvmPedersenTable *ta
     return !atomic_load(&queue.failed);
 }
 
-int snos_parent_root_parallel(const SnosParent *p, const SnosChange *changes, size_t n,
-                              const CvmPedersenTable *table, size_t workers, Felt *out)
+static int derive_root(const SnosParent *p, const SnosChange *changes, size_t n,
+                       const CvmPedersenTable *table, size_t workers, Felt *out, SnosParent *child)
 {
     if (!p || !out || !changes || !n || n > 262144 || !workers || workers > 64) return 0;
-    const SnosAccount *base = p->accounts[0];
     const SnosChange *rows = changes;
     SnosChange *sorted = NULL;
     Opened single, *leaves = NULL;
     LeafJob *jobs = NULL;
     PathSet set = {0};
+    Patch fresh = {0}, *patch = child ? &fresh : NULL;
     int ok = 0;
     /* RPC deltas already arrive sorted. Preserve caller order for journals
      * from other sources and pay for sorting only if necessary. */
@@ -841,7 +1045,7 @@ int snos_parent_root_parallel(const SnosParent *p, const SnosChange *changes, si
     size_t addresses = 1;
     for (size_t i = 0; i < n; ++i) {
         const SnosChange *r = rows+i;
-        if ((r->nonce != 0 && r->nonce != 1) || !felt_valid(&r->after) ||
+        if ((unsigned)r->nonce > SNOS_DEPLOY || !felt_valid(&r->after) ||
             equal(r->before,r->after) || (i && !compare_change(r-1,r))) goto done;
         if (i && !equal(r[-1].address,r->address)) ++addresses;
     }
@@ -857,11 +1061,16 @@ int snos_parent_root_parallel(const SnosParent *p, const SnosChange *changes, si
     for (size_t i = 0; i < n;) {
         size_t end = i+1;
         while (end < n && equal(rows[end].address,rows[i].address)) ++end;
-        const SnosAccount *a = snos_parent_get(p,&rows[i].address);
-        if (!a || count == p->n || !equal(a->contracts_root,base->contracts_root) ||
-            !equal(a->class_root,base->class_root)) goto done;
-        if (jobs) jobs[count] = (LeafJob){a,rows+i,end-i,&leaves[count].value};
-        else if (!update_leaf(a,rows+i,end-i,table,&leaves[count].value)) goto done;
+        size_t index = parent_index(p,&rows[i].address);
+        if (index == p->n || count == addresses) goto done;
+        SnosAccount *a = p->accounts[index], *next = NULL;
+        if (child) {
+            next = copy_leaf(a);
+            if (!next) goto done;
+            child->accounts[index] = next;
+        }
+        if (jobs) jobs[count] = (LeafJob){a,rows+i,end-i,&leaves[count].value,next};
+        else if (!update_leaf(a,rows+i,end-i,table,&leaves[count].value,next)) goto done;
         leaves[count++].key = rows[i].address;
         if (addresses == 1) {
             paths = &a->contracts;
@@ -878,20 +1087,29 @@ int snos_parent_root_parallel(const SnosParent *p, const SnosChange *changes, si
             if (!more) goto done;
             set.nodes = more;
         }
-        memcpy(set.nodes + set.n,a->contracts.nodes,a->contracts.n*sizeof(Node));
+        if (a->contracts.n)
+            memcpy(set.nodes + set.n,a->contracts.nodes,a->contracts.n*sizeof(Node));
         set.n = need;
         i = end;
     }
     if (jobs && !update_leaves(jobs,count,table,workers)) goto done;
     if (set.n) qsort(set.nodes,set.n,sizeof(Node),compare_node);
-    Part tree = {.child=base->contracts_root,.sealed=1};
+    PathSet current = p->patch;
+    current.base = paths;
+    Part tree = {.child=p->contracts_root,.sealed=1};
     Felt contracts, state;
-    if (apply_paths(paths,&tree,TREE_HEIGHT,leaves,count,table) &&
-        digest(&contracts,tree,table) && state_root(&state,contracts,base->class_root)) {
+    if (apply_paths(&current,&tree,TREE_HEIGHT,leaves,count,table,patch) &&
+        digest(&contracts,tree,table,patch) && state_root(&state,contracts,p->class_root)) {
+        if (child) {
+            if (!equal(state,child->state) ||
+                !finish_patch(&child->patch,&p->patch,patch,contracts)) goto done;
+            child->contracts_root = contracts;
+        }
         *out = state;
         ok = 1;
     }
 done:
+    free(fresh.nodes);
     free(jobs);
     free(set.nodes);
     if (leaves != &single) free(leaves);
@@ -899,10 +1117,70 @@ done:
     return ok;
 }
 
+int snos_parent_root_parallel(const SnosParent *p, const SnosChange *changes, size_t n,
+                              const CvmPedersenTable *table, size_t workers, Felt *out)
+{
+    return derive_root(p,changes,n,table,workers,out,NULL);
+}
+
 int snos_parent_root(const SnosParent *p, const SnosChange *changes, size_t n,
                      const CvmPedersenTable *table, Felt *out)
 {
     return snos_parent_root_parallel(p,changes,n,table,1,out);
+}
+
+SnosParent *snos_parent_advance(const SnosParent *p, const SnosInput *s,
+                               const SnosChange *rows, size_t count,
+                               const CvmPedersenTable *table, size_t workers)
+{
+    if (!snos_parent_matches(p,s) || (p->height && s->height != p->height) ||
+        s->height == UINT32_MAX || !felt_valid(&s->block_hash) || equal(s->block_hash,zero) ||
+        !felt_valid(&s->new_root) || equal(s->block_hash,s->parent_hash)) return NULL;
+    if (s->block) {
+        Felt hash, parent, root;
+        struct json_object *number = member(s->block,"block_number");
+        if (!json_object_is_type(number,json_type_int) ||
+            json_object_get_int64(number) != s->height ||
+            !field(s->block,"block_hash",&hash) || !equal(hash,s->block_hash) ||
+            !field(s->block,"parent_hash",&parent) || !equal(parent,s->parent_hash) ||
+            !field(s->block,"new_root",&root) || !equal(root,s->new_root)) return NULL;
+    }
+    if (s->state_diff) {
+        static const char *const unsupported[] = {"declared_classes","deprecated_declared_classes",
+            "migrated_compiled_classes","replaced_classes"};
+        if (!json_object_is_type(s->state_diff,json_type_object)) return NULL;
+        for (size_t i = 0; i < sizeof unsupported / sizeof *unsupported; ++i) {
+            struct json_object *v;
+            if (json_object_object_get_ex(s->state_diff,unsupported[i],&v) && !empty_array(v))
+                return NULL;
+        }
+    }
+    SnosParent *child = calloc(1,sizeof *child + p->n*sizeof *child->accounts);
+    if (!child) return NULL;
+    child->n = p->n;
+    child->owned = 1;
+    child->height = s->height ? s->height+1 : 0;
+    child->parent = s->block_hash;
+    child->state = s->new_root;
+    child->class_root = p->class_root;
+    Felt derived;
+    if (!derive_root(p,rows,count,table,workers,&derived,child)) {
+        snos_parent_free(child);
+        return NULL;
+    }
+    /* Only the pointer index is copied for unchanged accounts. The caller
+     * may now release the source parent, all original accounts and JSON. */
+    for (size_t i = 0; i < p->n; ++i) {
+        SnosAccount *a = child->accounts[i];
+        if (!a) child->accounts[i] = retain(p->accounts[i]);
+        else {
+            a->parent = child->parent;
+            a->state = child->state;
+            a->contracts_root = child->contracts_root;
+            a->class_root = child->class_root;
+        }
+    }
+    return child;
 }
 
 static int order_felts(const void *a, const void *b) { return compare_key(a,b); }
@@ -918,9 +1196,7 @@ size_t snos_deletion_keys(const SnosAccount *a, const Felt *deletions, size_t n,
         if (!snos_storage(a,&key,&value) || equal(value,zero)) return 0;
         unsigned h = TREE_HEIGHT, probe = TREE_HEIGHT;
         while (h) {
-            Node target = {.hash=cursor};
-            const Node *node = bsearch(&target,a->storage.nodes,a->storage.n,
-                                       sizeof(Node),compare_node);
+            const Node *node = find_node(&a->storage,cursor);
             if (!node || node->length > h) return 0;
             if (node->length) {
                 h -= node->length;
@@ -929,12 +1205,11 @@ size_t snos_deletion_keys(const SnosAccount *a, const Felt *deletions, size_t n,
             }
             unsigned dir = bit(key,--h);
             cursor = dir ? node->second : node->first;
-            target.hash = dir ? node->first : node->second;
+            Felt sibling = dir ? node->first : node->second;
             /* Walk from the root down. Only the deepest sealed sibling
              * can need opening. Any higher sealed sibling still has that
              * intact subtree on its other side after all deletions. */
-            if (h && !bsearch(&target,a->storage.nodes,a->storage.n,
-                               sizeof(Node),compare_node)) probe = h;
+            if (h && !find_node(&a->storage,sibling)) probe = h;
         }
         if (probe == TREE_HEIGHT) continue;
         key.limb[probe/64] ^= 1UL<<(probe%64);

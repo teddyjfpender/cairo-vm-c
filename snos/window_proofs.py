@@ -31,12 +31,51 @@ def _rows(selected):
     return [dict(node_hash=h, node=n) for h, n in selected.items()]
 
 
-def account_proofs(seed, modern, proof):
+def _deletion_edges(nodes, root, deleted, slots, selected):
+    """Open the surviving edge when a complete sibling subtree can disappear.
+
+    Two deleted keys may be each other's closest sibling. Walk up from
+    both leaves until a fork with a surviving side is found. The pinned
+    archive deduplicates nodes across accounts, so its original request
+    for this address may omit an edge already supplied by another proof.
+    """
+    def visit(cursor, height, keys):
+        if not keys or not int(cursor, 16):
+            return False
+        if not height:
+            return True
+        length, left, right = nodes[cursor]
+        if length:
+            height -= length
+            if height < 0:
+                raise ValueError("invalid deletion edge")
+            matching = [k for k in keys if (k >> height) & ((1 << length)-1) == int(right, 16)]
+            return visit(left, height, matching)
+        height -= 1
+        gone_left = visit(left, height, [k for k in keys if not (k >> height) & 1])
+        gone_right = visit(right, height, [k for k in keys if (k >> height) & 1])
+        survivor = right if gone_left else left
+        if height and gone_left != gone_right and survivor not in selected:
+            length, _, path = nodes[survivor]
+            if not 0 < length <= height:
+                raise ValueError("missing survivor path in archive")
+            # Diverge immediately at the edge, requesting only that node.
+            prefix = ((keys[0] >> (height+1)) << 1) | int(gone_left)
+            opposite = 1 ^ (int(path, 16) >> (length-1))
+            probe = (prefix << height) | (opposite << (height-1))
+            _path(nodes, root, probe, selected)
+            slots.add(probe)
+        return gone_left and gone_right
+
+    visit(root, 251, sorted(deleted))
+
+
+def account_proofs(seed, modern, proof, *, include_absent=False):
     """Yield an exact, sorted opening for each existing parent account.
 
     Union the archive's requests, including deletion siblings and the system
     addresses. Check coverage against initial reads and the first block's
-    writes without using any execution traces. Absent contracts are excluded.
+    writes without using any execution traces. Absence requires a divergent edge or empty root.
     """
     height = seed["height"] + 1
     first = modern[f"{height}.json"]
@@ -50,6 +89,17 @@ def account_proofs(seed, modern, proof):
     for batch in proof["queries"]:
         for address, slots in batch:
             keys[address].update(int(k, 16) for k in slots)
+
+    # The full window needs deletion openings for later blocks as well.
+    deleted = {}
+    if include_absent:
+        for name, snapshot in modern.items():
+            if not name.removesuffix(".json").isdigit():
+                continue
+            for group in snapshot["update"]["state_diff"]["storage_diffs"]:
+                for entry in group["storage_entries"]:
+                    if not int(entry["value"], 16):
+                        deleted.setdefault(group["address"], set()).add(int(entry["key"], 16))
 
     expected = {a: {} for a in accounts}
     for kind, address, key, value in seed["reads"]:
@@ -82,6 +132,11 @@ def account_proofs(seed, modern, proof):
             if (address in written or any(int(x, 16) for x in accounts[address])
                     or any(int(x, 16) for x in expected[address].values())):
                 raise ValueError(f"absent account required at {address}")
+            if include_absent:
+                rpc = dict(global_roots=roots, classes_proof=[], contracts_storage_proofs=[],
+                           contracts_proof=dict(nodes=_rows(nodes), contract_leaves_data=[]))
+                yield dict(address=address, keys=[hex(k) for k in sorted(keys[address])],
+                           proof=rpc, absent=True)
             continue
         slots = sorted(keys[address])
         if not slots or expected[address].keys() - keys[address]:
@@ -90,6 +145,9 @@ def account_proofs(seed, modern, proof):
             value = _path(proof["nodes"], root, key, storage)
             if key in expected[address] and value != expected[address][key]:
                 raise ValueError(f"storage read mismatch at {address} {key:#x}")
+        if address in deleted:
+            _deletion_edges(proof["nodes"], root, deleted[address], keys[address], storage)
+            slots = sorted(keys[address])
         data = dict(class_hash=class_hash, storage_root=root, nonce=nonce)
         rpc = dict(global_roots=roots, classes_proof=[],
                    contracts_proof=dict(nodes=_rows(nodes), contract_leaves_data=[data]),

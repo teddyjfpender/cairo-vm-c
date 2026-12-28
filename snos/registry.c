@@ -1,4 +1,5 @@
 #include "registry.h"
+#include "transition.h"
 #include "casm.h"
 #include "load_class.h"
 #include <stdlib.h>
@@ -7,7 +8,15 @@
 typedef struct {
     SnosRegistry *registry;
     size_t workers;
+    SnosParent *parent;
+    SnosParent **advance;
 } RegistryView;
+
+struct SnosChain {
+    SnosRegistry *registry;
+    SnosParent *current;
+    uint32_t height;
+};
 
 struct SnosRegistry {
     RegistryView views[BF_MAX_WORKERS];
@@ -31,8 +40,6 @@ SnosRegistry *snos_registry_new(const CvmEngine *engine, BfPricing pricing) {
     if (!engine || (pricing != BF_CHAINED_OS && pricing != BF_PUBLIC_OS)) return NULL;
     SnosRegistry *r = calloc(1,sizeof *r);
     if (r) {
-        for (size_t i = 0; i < BF_MAX_WORKERS; ++i)
-            r->views[i] = (RegistryView){r,i+1};
         r->engine = engine;
         r->pricing = pricing;
         r->table = cvm_pedersen_table_new();
@@ -76,6 +83,8 @@ const char *snos_registry_bind(SnosRegistry *r, const SnosInput *input,
         return "missing or mismatched registry parent";
     if (!snos_class_open(proof,&input->old_root,&input->parent_hash,r->keys,r->hashes,r->count))
         return "class opening mismatch";
+    for (size_t i = 0; i < BF_MAX_WORKERS; ++i)
+        r->views[i] = (RegistryView){r,i+1,parent,NULL};
     r->parent = parent;
     return NULL;
 }
@@ -102,10 +111,11 @@ static int resolve(void *ctx, const Felt *hash, BfClass *out) {
 
 static int parent_read(void *ctx, BfSpace space, const Felt *address,
                        const Felt *key, Felt *out) {
-    const SnosRegistry *r = ((RegistryView *)ctx)->registry;
+    const RegistryView *view = ctx;
+    const SnosRegistry *r = view->registry;
     if (!r || !r->parent || !out || !address) return 0;
     if (space != BF_COMPILED_HASH && space != BF_DECLARED)
-        return snos_parent_read(r->parent,space,address,key,out);
+        return snos_parent_read(view->parent,space,address,key,out);
     const BfClass *image = lookup(r,address);
     if (!image || key) return 0;
     *out = space == BF_DECLARED ? (Felt){{1}} : image->compiled_hash;
@@ -114,9 +124,9 @@ static int parent_read(void *ctx, BfSpace space, const Felt *address,
 
 static int class_check(void *ctx, const SnosInput *input,
                        const Felt *hash, const Felt *expected) {
-    const SnosRegistry *r = ctx;
-    const BfClass *image = lookup(r,hash);
-    return image && snos_parent_matches(r->parent,input) &&
+    const RegistryView *view = ctx;
+    const BfClass *image = lookup(view->registry,hash);
+    return image && snos_parent_matches(view->parent,input) &&
            !cmp(&image->compiled_hash,expected);
 }
 
@@ -124,8 +134,29 @@ static const char *verify(void *ctx, const SnosInput *input, const SnosCapture *
     const RegistryView *view = ctx;
     if (!view) return "missing registry";
     SnosRegistry *r = view->registry;
-    const char *err = snos_parent_check_reads(r->parent,input,capture,class_check,r,NULL);
-    return err ? err : snos_parent_check_parallel(r->parent,input,capture,r->table,view->workers);
+    const char *err = snos_parent_check_reads(view->parent,input,capture,class_check,ctx,NULL);
+    if (err) return err;
+    SnosChange *rows = snos_changes(capture,1);
+    if (!rows) return "invalid or unsupported registry transition";
+    size_t n = capture->nwrites;
+    for (size_t i = 0; i < n; ++i) {
+        if (rows[i].nonce == SNOS_DEPLOY && !lookup(r,&rows[i].after)) {
+            err = "deployment class is not authenticated";
+            goto done;
+        }
+    }
+    if (view->advance) {
+        *view->advance = snos_parent_advance(view->parent,input,rows,n,r->table,view->workers);
+        if (!*view->advance) err = "cannot authenticate successor state";
+    } else {
+        Felt root;
+        if (!snos_parent_root_parallel(view->parent,rows,n,r->table,view->workers,&root))
+            err = "cannot derive child root";
+        else if (cmp(&root,&input->new_root)) err = "incorrect child commitment";
+    }
+done:
+    free(rows);
+    return err;
 }
 
 CvmError snos_registry_state(SnosRegistry *r, BfSession *session,
@@ -137,4 +168,49 @@ CvmError snos_registry_state(SnosRegistry *r, BfSession *session,
     *out = (SnosState){.session=session,.read=parent_read,.resolve=resolve,
         .workers=workers,.context=r->views+(workers-1),.transition=verify};
     return CVM_OK;
+}
+
+SnosChain *snos_chain_new(SnosRegistry *r, const SnosInput *first) {
+    if (!r || !snos_parent_matches(r->parent,first) || first->height < 10) return NULL;
+    SnosChain *c = malloc(sizeof *c);
+    if (c) *c = (SnosChain){r,NULL,first->height-1};
+    return c;
+}
+
+void snos_chain_free(SnosChain *c) {
+    if (!c) return;
+    snos_parent_free(c->current);
+    free(c);
+}
+
+const char *snos_chain_prepare(SnosChain *c, const SnosInput *input, const SnosWorkspace *space,
+                               BfSession *session, size_t workers, SnosPrepared *out,
+                               SnosReport *report) {
+    if (report) *report = (SnosReport){0};
+    if (!out) return "missing prepared block";
+    *out = (SnosPrepared){0};
+    if (!c || !input || !input->count || c->height == UINT32_MAX ||
+        c->height+1 != input->height) return "expected consecutive nonempty block";
+    SnosState state;
+    if (snos_registry_state(c->registry,session,workers,&state)) return "invalid chain session";
+    SnosParent *parent = c->current ? c->current : c->registry->parent;
+    if (!snos_parent_matches(parent,input)) return "wrong chain parent";
+    SnosParent *next = NULL;
+    RegistryView view = {c->registry,workers,parent,&next};
+    state.context = &view;
+    const char *err = snos_prepare(input,space,&state,out,report);
+    if (err || !next) {
+        snos_parent_free(next);
+        *out = (SnosPrepared){0};
+        return err ? err : "no successor state";
+    }
+    /* The decoded job is data only. Do not export a borrowed stack
+     * context or leave callbacks pointing at a retired parent. */
+    out->decoded.request.context = NULL;
+    out->decoded.request.read = NULL;
+    out->decoded.request.resolve = NULL;
+    snos_parent_free(c->current);
+    c->current = next;
+    c->height = input->height;
+    return NULL;
 }
