@@ -322,6 +322,8 @@ static size_t cvm_equation(Cvm *v, const CvmInsn *d)
 }
 
 #ifndef CVM_BORROW
+#include "felt_sum.h"
+
 /* A repeated addition of an invariant field word to the preceding
  * result. The caller has already proved all destinations fresh and
  * bounded. Publish the maximal word-sized prefix, never a wrapped sum.
@@ -397,7 +399,8 @@ CVM_LENT size_t cvm_append(Cvm *v, const CvmInsn *d, size_t n)
         d->source == 4 && d->op1 == -2 && a->kind == CVM_FELT && b->kind == CVM_FELT) {
         for (i = 0; i < n; ++i, ++dst) {
             dst->kind = CVM_FELT;
-            cvm_felt_result(&dst->as.f,&dst[-1].as.f,&dst[-2].as.f,d->res);
+            if (d->res == 1) cvm_felt_sum(&dst->as.f,&dst[-1].as.f,&dst[-2].as.f);
+            else felt_mul(&dst->as.f,&dst[-1].as.f,&dst[-2].as.f);
         }
         v->r.ap = s->used = ap+n;
         v->r.pc.off += n;
