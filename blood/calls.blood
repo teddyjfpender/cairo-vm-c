@@ -27,7 +27,7 @@ priv struct Host {
     sender: Felt, chain: Felt, signature: Signature, hash: Felt, class_hash: Felt
     nonce: u64 = 0, fees: u64 = 0
     steps: u64 = 0, calls: u64 = 0, syscalls: u64 = 0, draws: u64 = 0
-    ranges: u64 = 0, ec: u64 = 0, hashes: u64 = 0, permutations: u64 = 0
+    ranges: u64 = 0, ec: u64 = 0, hashes: u64 = 0, permutations: u64 = 0, bitwise: u64 = 0
     roots: Vec<Root>
     prefixes: Vec<CalldataPrefix>
     prefix_hits: u64 = 0
@@ -170,7 +170,9 @@ priv fn finish_call(vm: Machine, f: Frame, mut h: Host) -> Returned fails { Faul
     if ap < n + 5 || ap != vm.cells.len() || vm.regs.fp != 0 || vm.regs.pc != (Addr { seg: n + 6, off: 0 }) { fail .Assertion }
     for i in 0..n {
         let size = vm.extra[i].cells.len()
-        let width: u64 = match vm.extra[i].kind { 1 => 1, 2 => 3, 3 => 6, _ => 7 }
+        let width: u64 = match vm.extra[i].kind {
+            1 => 1, 2 => 3, 3 => 6, 4 => 7, 6 => 5, _ => fail .Builtin,
+        }
         if size % width != 0 || !eqf(vm.cells[ap - 5 - n + i], ptr(i + 2, size)) { fail .Builtin }
         for w in vm.extra[i].cells {
             if empty(w) { fail .Builtin }
@@ -179,6 +181,7 @@ priv fn finish_call(vm: Machine, f: Frame, mut h: Host) -> Returned fails { Faul
         if width == 7 { h.ec += size / width }
         if width == 3 { h.hashes += size / width }
         if width == 6 { h.permutations += size / width }
+        if width == 5 { h.bitwise += size / width }
     }
     let gas = narrow(vm.cells[ap - 5])?
     let flag = narrow(vm.cells[ap - 3])?
@@ -233,6 +236,18 @@ priv fn hint_op(mut vm: Machine, mut f: Frame, mut h: Host, kind: u64, a: [Expr]
             if size > 16384 - f.next { fail .Limit }
             assign(mut vm, a[1], ptr(f.arena, f.next))?
             f.next += size
+        },
+        9 => {
+            let x = hint_u128(vm, a[0])?
+            let y = hint_u128(vm, a[1])?
+            output_u256(mut vm, a[2], a[3], wide_mul128(x, y))?
+        },
+        10 => {
+            let x = hint_u256(vm, a[0], a[1])?
+            let y = hint_u256(vm, a[2], a[3])?
+            let (q, r) = uint256_divmod(x, y)?
+            output_u256(mut vm, a[4], a[5], q)?
+            output_u256(mut vm, a[6], a[7], r)?
         },
         _ => fail .Unsupported,
     }

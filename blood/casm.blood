@@ -54,11 +54,11 @@ priv fn load_image(mut r: Reader, legacy: bool) -> Contract fails { Fault } {
     for i in 0..count {
         let pc = reader_size(mut r, n - 1)?
         if i != 0 && hints[i - 1].pc > pc { fail .Instruction }
-        let kind = reader_size(mut r, if legacy { 9 } else { 8 })?
+        let kind = reader_size(mut r, if legacy { 9 } else { 10 })?
         let arity: u64 = if legacy {
             match kind { 0 | 9 => 0, 4 => 3, 5 | 6 => 2, _ => 1 }
         } else { match kind {
-            0 | 5 => 1, 1 | 2 => 3, 3 => 5, 4 => 4, _ => 2,
+            0 | 5 => 1, 1 | 2 => 3, 3 => 5, 4 | 9 => 4, 10 => 8, _ => 2,
         } }
         if first[pc] == count { first[pc] = i }
         hints.push(Hint { pc, kind, at: args.len() })
@@ -81,8 +81,8 @@ priv fn load_image(mut r: Reader, legacy: bool) -> Contract fails { Fault } {
         let width = reader_size(mut r, 8)?
         let kinds: u64 = 0
         for i in 0..width {
-            let b = reader_size(mut r, 4)?
-            if b == 0 { fail .Builtin }
+            let b = reader_size(mut r, 6)?
+            if b == 0 || b == 5 { fail .Builtin }
             kinds |= b << (i * 8)
         }
         entries.push(Entry { category, name, pc, n: width, kinds })
