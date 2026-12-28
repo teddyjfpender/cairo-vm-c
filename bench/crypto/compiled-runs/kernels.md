@@ -153,7 +153,9 @@ exclude the integrated scheduler. CPU-specific performance varies.
 * All 52 instruction limits passed under the existing 2% cross-compiler
   allowance. Stored counts were unchanged. Local portable Memcheck runs
   before the last copy edit reported zero errors and zero outstanding
-  allocations for calls, EC, Poseidon, Pedersen and steps. See the
+  allocations for calls, EC, Poseidon, Pedersen and steps. After the copy
+  edit, portable Memcheck reran 656,704 cases covering 1,798,726 steps
+  with zero errors and zero bytes outstanding. See the
   [VM workflow](https://github.com/teddyjfpender/cairo-vm-c/actions/runs/52309807345)
   and [host workflow](https://github.com/teddyjfpender/cairo-vm-c/actions/runs/52309854837)
   for the code revisions.
