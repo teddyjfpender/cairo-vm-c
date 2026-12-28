@@ -8,19 +8,27 @@ use serde_json::{json, Value};
 use std::{
     collections::HashMap,
     io::{self, BufRead},
+    sync::Mutex,
     time::Instant,
 };
 
 struct Snapshot<'a> {
     state: HashMap<Key, Felt>,
     classes: &'a HashMap<Felt, (Class<'a>, Resources, Felt, bool)>,
+    // Only while oracle/span.py looks for the keys of a new window.
+    missing: Option<Mutex<Vec<Key>>>,
 }
 
 impl<'a> Parent<'a> for Snapshot<'a> {
     fn read(&self, key: Key) -> Option<Felt> {
         // A speculative path may ask for a leaf it will never reach
         // after a conflicting write. Only ordered misses abort replay.
-        self.state.get(&key).copied()
+        let found = self.state.get(&key).copied();
+        if let (None, Some(missing)) = (found, &self.missing) {
+            missing.lock().unwrap().push(key);
+            return Some(Felt::default());
+        }
+        found
     }
 
     fn resolve(&self, hash: Felt) -> Option<Resolved<'a>> {
@@ -56,6 +64,16 @@ fn key(v: &Value) -> Key {
         "N" => Key::Nonce(a),
         _ => panic!("unsupported key"),
     }
+}
+
+fn unkey(key: &Key) -> [String; 3] {
+    let (tag, a, k) = match *key {
+        Key::Storage(a, k) => ("S", a, k),
+        Key::ClassHash(a) => ("H", a, Felt::default()),
+        Key::Nonce(a) => ("N", a, Felt::default()),
+        Key::CompiledHash(h) | Key::Declared(h) => ("C", h, Felt::default()),
+    };
+    [tag.into(), a.to_string(), k.to_string()]
 }
 
 fn block(v: &Value) -> Block {
@@ -141,13 +159,15 @@ fn main() {
             add_class(&lines.next().expect("missing class"));
         }
     }
+    let missing = (init["discover"] == true).then(Default::default);
     drop(init);
     let mut snapshot = Snapshot {
         state,
         classes: &classes,
+        missing,
     };
     let config = Config::default();
-    for row in lines {
+    while let Some(row) = lines.next() {
         let b = block(&row);
         let old = Some(felt(&row["delayed"]));
         let txs = row["transactions"].as_array().unwrap();
@@ -188,6 +208,26 @@ fn main() {
                 }
             })
             .collect();
+        // Run with zeros for unknown values, ask for these, and repeat until none is new.
+        while let Some(missing) = &snapshot.missing {
+            let _ = session.run(&snapshot, &b, old, &config, &inputs, workers);
+            let mut keys = std::mem::take(&mut *missing.lock().unwrap());
+            if keys.is_empty() {
+                break;
+            }
+            // A zero in place of a class hash leads to questions about a class 0.
+            let class = |k: &Key| matches!(k, Key::CompiledHash(_) | Key::Declared(_));
+            if !keys.iter().all(class) {
+                keys.retain(|k| !class(k));
+            }
+            keys.sort_by_key(unkey);
+            keys.dedup();
+            let rows: Vec<_> = keys.iter().map(unkey).collect();
+            println!("{}", json!({ "missing": rows }));
+            for row in lines.next().unwrap()["reads"].as_array().unwrap() {
+                snapshot.state.insert(key(row), felt(&row[3]));
+            }
+        }
         let mut times = Vec::new();
         let mut last = None;
         for _ in 0..rounds {

@@ -12,6 +12,15 @@ BLOCK_146 = {
 }
 
 
+def spaced(value):
+    """Named tuples as compilers before 0.10 wrote them, "(a : felt)". Nodes drop the space."""
+    if isinstance(value, dict):
+        return {k: v.replace(": ", " : ").replace("  :", " :")
+                if k in ("cairo_type", "value") and isinstance(v, str) else spaced(v)
+                for k, v in value.items()}
+    return [spaced(v) for v in value] if isinstance(value, list) else value
+
+
 def hinted(program, abi, keccak=None):
     if keccak is None:
         from commitments import starknet_keccak as keccak
@@ -31,6 +40,9 @@ def hinted(program, abi, keccak=None):
                 attr.pop("accessible_scopes", None)
             if attr.get("flow_tracking_data") is None:
                 attr.pop("flow_tracking_data", None)
+    if "compiler_version" not in clean:
+        for part in ("identifiers", "reference_manager"):
+            clean[part] = spaced(clean[part])
     text = json.dumps(dict(program=clean, abi=abi), sort_keys=True, allow_nan=False)
     return keccak(text)
 

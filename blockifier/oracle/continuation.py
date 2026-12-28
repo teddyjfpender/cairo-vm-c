@@ -131,7 +131,8 @@ def include(tree, parent, query, proof):
     for nodes in proof["contracts_storage_proofs"]:
         add_nodes(tree.nodes, nodes)
     for a, row in zip(query[3], contracts["contract_leaves_data"], strict=True):
-        leaf = tuple(felt(row[k]) for k in ("class_hash", "storage_root", "nonce"))
+        # No row for a contract that does not exist. The read below proves that.
+        leaf = tuple(felt(row[k]) if row else 0 for k in ("class_hash", "storage_root", "nonce"))
         if (tree.nodes.read(tree.contracts, "contracts", felt(a)) != tree.leaf(*leaf)
                 or tree.accounts.setdefault(a, leaf) != leaf):
             raise ValueError(f"unverified contract leaf {a}")

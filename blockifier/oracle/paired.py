@@ -88,7 +88,7 @@ def measure(args):
                              workers=args.workers, rounds=1, pair=False,
                              check_migration=False, chained_os=args.chained_os,
                              capture_dir=None, stream_classes=args.stream_classes,
-                             connected=args.connected)
+                             connected=args.connected, span=args.span)
     table = window.native.new_table()
     window.check(table, "Pedersen table")
     try:
@@ -98,7 +98,8 @@ def measure(args):
     # The archive verifier owns a cyclic cache of Patricia nodes. Drop
     # it before building either timed executor's class set.
     gc.collect()
-    window.check(len(capture) == (201 if args.connected else 101), "incomplete window")
+    window.check(len(capture) == evidence["last"] - evidence["first"] + 2 and
+                 (args.span or len(capture) == (201 if args.connected else 101)), "incomplete window")
     paths = dict(baseline=args.baseline, candidate=args.candidate)
     binaries = {k: sha256(p.read_bytes()).hexdigest() for k, p in paths.items()}
     pairs = []
@@ -132,6 +133,8 @@ def main():
     parser.add_argument("--connected", type=Path, nargs=4,
                         metavar=("CONTINUATION", "MIXED", "FOLLOWUP", "PROOFS"),
                         help="replay 200 heights with mixed-class runners")
+    parser.add_argument("--span", type=Path, nargs=2, metavar=("MANIFEST", "DIRECTORY"),
+                        help="a window that span.py has fetched, in place of the archive")
     parser.add_argument("--interleave", action="store_true",
                         help="alternate by block within each pair, keeping both engines resident")
     parser.add_argument("--rust-baseline", action="store_true",

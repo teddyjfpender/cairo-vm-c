@@ -4,10 +4,42 @@
 (20,061,000–20,061,099). It requires a trusted CVM-216 oracle checkout
 with the original Python state verifier and the execution, modern and
 openings archives. That checkout belongs to `cairo-vm-lean`, which is not public, so
-these commands document what was run and only its owners can repeat them. Use [the genesis driver](../failure.md#genesis-replay)
-for Cairo 0 blocks 0–99 and its [optional continuation through 145](../legacy/README.md#mainnet-continuation-through-block-145).
+these commands document what was run and only its owners can repeat them.
+[Windows from public data](#windows-from-public-data) can be repeated by anybody. Where
+`$ORACLE` has no `state.py`, [patricia.py](patricia.py) of this folder verifies the
+openings and computes the roots: then only the archive is needed. Use
+[the genesis driver](../failure.md#genesis-replay) for Cairo 0 blocks 0–99 and its [optional continuation through 145](../legacy/README.md#mainnet-continuation-through-block-145).
 The [expanded replay](speed.md) covers 146 early and 200 modern heights.
 The heights between those ranges remain untested.
+
+## Windows from public data
+
+[span.py](span.py) takes a run of blocks of version 0.14.4 that has only Invoke V3
+transactions, no message to L1 and no new or replaced class. A manifest pins it: the hash
+of each block and of the ten before, the parent's root, a digest of each class image, the
+keys of all reads, older block hashes that a contract asked for, and the nodes beside
+deleted leaves. It has no contract code and no values. `fetch` gets these from the public
+node of [rpc.py](rpc.py). The replay uses no network: each value is opened below the
+parent's root, each class is hashed again, and each block must give the receipts, roots,
+commitments and hash of its header.
+
+```sh
+make -j4 all build/meter.so build/frame.so      # in the root of the repository
+make -C blockifier -j4 all
+python3 -B blockifier/oracle/build.py --public  # fees and window_rust
+cargo build --release --locked --manifest-path blockifier/rust/Cargo.toml --example window
+bin=blockifier/build/oracle-public/target/release
+window=blockifier/oracle/windows/20209221.json
+python3 -B blockifier/oracle/span.py fetch "$window" build/blocks
+python3 -B blockifier/oracle/window.py - "$bin/fees" blockifier/rust/target/release/examples/window \
+    --stream-classes --workers 4 --span "$window" build/blocks
+python3 -B blockifier/oracle/window.py - "$bin/fees" "$bin/window_rust" --pair --stream-classes \
+    --workers 4 --rust-workers 4 --audit-reads --span "$window" build/blocks
+```
+
+`span.py discover` makes the manifest of a new window. It runs the C executor with zeros
+for unknown values, asks the node for what was missing, and repeats until nothing is.
+What the node answers there only chooses the keys.
 
 ## Reducing peak memory during class loading
 

@@ -20,6 +20,7 @@ from frames import check, read_archive
 import native
 import window_roots
 import commitments
+import patricia
 
 FIRST, LAST = 20061000, 20061099
 
@@ -93,15 +94,25 @@ def receive(proc, height, stage):
 
 
 def replay(args, table, capture=None):
-    path = args.oracle / "fixtures"
-    seed = read_archive(path, "execution")
-    modern = read_archive(path, "modern")
-    window = SimpleNamespace(anchor=seed, modern=modern, table=table)
-    verifier = window_roots.Roots(args.oracle, path, window)
-    tree = verifier.tree
     first, last = FIRST, LAST
     legacy = []
     expected = (279, 95, 1525)
+    window = verifier = None
+    if getattr(args, "span", None):
+        import span
+
+        manifest = span.load(args.span[0])
+        first, last, expected = manifest["first"], manifest["last"], tuple(manifest["counts"])
+        tree, seed, modern, legacy = span.prepare(args.span[1], manifest, table)
+    else:
+        path = args.oracle / "fixtures"
+        seed = read_archive(path, "execution")
+        modern = read_archive(path, "modern")
+        window = SimpleNamespace(anchor=seed, modern=modern, table=table)
+        # The updater of the archive's own checkout, or the one of this folder.
+        verifier = (window_roots.Roots(args.oracle, path, window)
+                    if (args.oracle / "state.py").exists() else patricia.Roots(path, window))
+        tree = verifier.tree
     if getattr(args, "connected", None):
         import connected
 
@@ -137,7 +148,7 @@ def replay(args, table, capture=None):
     compiled = dict(zip(raw, hashes, strict=True))
     tree.check_classes(compiled)
     reads = list(seed["reads"])
-    if first == FIRST:
+    if verifier and first == FIRST:
         reads += [["S", "0x2", hex(k), hex(v)] for k, v in verifier.aliases.items()]
         reads.append(["S", "0x2", "0x0", hex(verifier.counter)])
     for a, (cls, _, nonce) in tree.accounts.items():
@@ -299,6 +310,8 @@ def main():
     extra.add_argument("--connected", type=Path, nargs=4,
                        metavar=("CONTINUATION", "MIXED", "FOLLOWUP", "PROOFS"),
                        help="replay 200 blocks from one parent with a mixed-class runner")
+    extra.add_argument("--span", type=Path, nargs=2, metavar=("MANIFEST", "DIRECTORY"),
+                       help="a window that span.py has fetched; the archive is not used")
     p.add_argument("--capture-dir", type=Path,
                    help="persist and reopen checked SNOS manifests in a new directory, with --pair --rounds 1")
     p.add_argument("--audit-reads", action="store_true",
