@@ -3,7 +3,7 @@
 Print an instrumented version of blockifier/call.c with --source. In a
 disposable checkout of the same revision, redirect that output to a
 temporary file, then replace blockifier/call.c with it. Rebuild the paired
-worker there and run paired_mainnet.py --rounds 1 --warmup 0 --cpu N,
+worker there and run paired_mainnet.py --rounds 1 --warmup 0,
 redirecting its stderr to a file. Use this script on that log to rebuild
 window_counters.json. Never time a diagnostic binary as a performance peer.
 
@@ -22,7 +22,8 @@ from prepare import HEIGHTS, ROOT, load, same, unique
 
 FIXTURE = Path(__file__).with_name("window_counters.json")
 METRICS = ("steps", "ec_op", "syscalls", "holes")
-FIELDS = ("height", "transactions", "calls", *METRICS, "raw_holes")
+WORK = ("calls", *METRICS, "raw_holes")
+FIELDS = ("height", "transactions", *WORK)
 LINE = re.compile(r"HEIGHT (\d+) FRAME ([457]) (\d+): steps=(\d+) holes=(\d+) gas=\d+ gas_used=(\d+)"
                   r"(?: failed=([01]))?(?: sierra=([01]))?,"
                   r" builtins((?: \d+=\d+)*), syscalls((?: \d+=\d+)*)")
@@ -128,6 +129,38 @@ def fixture():
     return {d["height"]: d for d in data}
 
 
+def transactions(path=None, archive=None):
+    """Keep work in transaction order, including failed execution phases."""
+    raw = json.loads(FIXTURE.read_bytes(), object_pairs_hook=unique)
+    same(raw["work_fields"], list(WORK), "C transaction fields")
+    records = {}
+    for height, rows in zip(HEIGHTS, raw["transactions"], strict=True):
+        records[height] = [dict(zip(WORK, row, strict=True)) for row in rows]
+        if any(type(n) is not int or n < 0 for row in rows for n in row):
+            raise ValueError(f"invalid work at height {height}")
+    same(sum(map(len, records.values())), 374, "C transaction count")
+    same(aggregate(records), fixture(), "C block totals")
+    if path is not None:
+        same(parse(path, archive), records, "C log vs transaction fixture")
+    return records
+
+
+def check_transaction(row, records, height, index):
+    for key in METRICS:
+        same(row[key], records[height][index][key], f"C {key} at {height} tx {index}")
+
+
+def encode(records):
+    totals = aggregate(records)
+    blocks = [[row[k] for k in FIELDS] for row in totals.values()]
+    transactions = [[[row[k] for k in WORK] for row in rows] for rows in records.values()]
+
+    def group(rows):
+        return "[\n    " + ",\n    ".join(map(json.dumps, rows)) + "\n  ]"
+    return ('{\n  "fields": ' + json.dumps(FIELDS) + ',\n  "blocks": ' + group(blocks) +
+            ',\n  "work_fields": ' + json.dumps(WORK) + ',\n  "transactions": ' + group(transactions) + '\n}')
+
+
 def check(rows, counters, height):
     actual = dict(transactions=len(rows), **total(rows))
     expect = {key: counters[height][key] for key in actual}
@@ -144,7 +177,4 @@ if __name__ == "__main__":
     if args.source:
         print(source(), end="")
     else:
-        data = aggregate(parse(args.c_log, load(args.fixtures, "modern") if args.fixtures else None))
-        lines = [json.dumps([row[k] for k in FIELDS]) for row in data.values()]
-        print('{\n  "fields": ' + json.dumps(FIELDS) + ',\n  "blocks": [\n    ' +
-              ",\n    ".join(lines) + "\n  ]\n}")
+        print(encode(parse(args.c_log, load(args.fixtures, "modern") if args.fixtures else None)))

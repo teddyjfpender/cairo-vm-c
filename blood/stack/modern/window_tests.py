@@ -124,5 +124,18 @@ class Outputs(TestCase):
             check.panic_word("0x00")
 
 
+class WorkTests(TestCase):
+    def test_offsetting_step_errors_do_not_cancel(self):
+        records = counters.transactions()
+        height = next(h for h, rows in records.items() if len(rows) >= 2)
+        rows = deepcopy(records[height])
+        rows[0]["steps"] += 1
+        rows[1]["steps"] -= 1
+        counters.check(rows, counters.fixture(), height)
+        for i in (0, 1):
+            with self.assertRaisesRegex(ValueError, "C steps"):
+                counters.check_transaction(rows[i], records, height, i)
+
+
 if __name__ == "__main__":
     main()

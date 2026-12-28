@@ -105,9 +105,9 @@ from these Blood-only numbers.
   reason comparison. They omit the reverted call-result list.
 - A separate diagnostic C worker supplies the [work counters](stack/modern/window_counters.json).
   The Blood modes agree on 4,113,856 VM steps, 1,332 EC_OPs, 28,468 syscalls
-  and 636,785 charged holes. The recorded run checked every transaction.
-  Without the optional C log, the verifier checks persisted per-height
-  totals. See [counter capture](stack/modern/window_counters.py) for the
+  and 636,785 charged holes. The verifier checks each transaction and
+  block against the persisted counts. Offsetting errors within a block
+  fail the check. See [counter capture](stack/modern/window_counters.py) for the
   instrumentation and treatment of reverted work.
 - The [historical replay](results/window/genesis.json) checks a separate
   100 roots, 1,588 transactions, 3,255 calls, 467 messages and 198,739 steps.
@@ -221,9 +221,11 @@ python3 -B blood/stack/modern/verify_results.py build/chain.json build/full-warm
 
 For the process comparison, build the first continuous revision in a
 separate worktree with identical flags and pass its executable as
-`--baseline` to `chain_bench.py`. For individual transaction work checks,
-pass `--c-log` to both verifiers. The published runs used the diagnostic
-log with metering inferred from gas use. The current instrumentation also
-records the metering flag directly. The separate [diagnostic](stack/modern/window_check.py)
+`--baseline` to `chain_bench.py`. To cross-check a new C capture against the
+persisted transaction counts, pass `--c-log` to both verifiers. The
+timed runs used a separate diagnostic log with metering inferred from
+gas use. Rebuilding the diagnostic to record metering and failure status
+directly produced identical counts for all 374 transactions.
+The separate [diagnostic](stack/modern/window_check.py)
 can isolate a transaction or replay all 374 individually. Those isolated
 inputs use preceding state updates and do not enter the published timings.

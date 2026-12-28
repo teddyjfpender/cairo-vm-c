@@ -278,9 +278,7 @@ def check(args, heights, image):
             magic = int(stream.readline(), 16)
         same(magic, MAGIC if native else ISOLATED_MAGIC, "full block / isolated image mode")
     measured = counters.fixture()
-    traces = counters.parse(args.c_log, archive) if args.c_log else None
-    if traces is not None:
-        same(counters.aggregate(traces), measured, "C log vs fixture")
+    traces = counters.transactions(args.c_log, archive)
     parent = parent_state(archive, anchor)
     last = HEIGHTS.start
     errors, counts = [], Counter()
@@ -296,10 +294,7 @@ def check(args, heights, image):
             want = expected(record, first + i, history[h - 10] if i == 0 else None)
             try:
                 verify(row, want, last=native and i + 1 == size)
-                if traces is not None:
-                    actual = {k: row[k] for k in COUNTERS}
-                    source = {k: traces[h][first + i][k] for k in COUNTERS}
-                    same(actual, source, "C work")
+                counters.check_transaction(row, traces, h, first + i)
             except ValueError as e:
                 errors.append(dict(height=h, tx=first + i, difference=str(e)))
                 counts["diff " + str(e).split("=", 1)[0][:30]] += 1
@@ -347,7 +342,7 @@ if __name__ == "__main__":
     p.add_argument("--image", type=Path, help="reuse prebuilt input for the exact selected heights")
     p.add_argument("--details", action="store_true")
     p.add_argument("--json", type=Path)
-    p.add_argument("--c-log", type=Path, help="also check individual transaction counters from C")
+    p.add_argument("--c-log", type=Path, help="cross-check the persisted work against a C diagnostic log")
     p.add_argument("--all-isolated", action="store_true", help="test each transaction independently")
     selection(p)
     args = p.parse_args()

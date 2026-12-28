@@ -66,8 +66,6 @@ def execute(binary, path, mode):
 
 def validate(archive, anchor, tree, outputs, log):
     measured = counters.fixture()
-    if log is not None:
-        same(counters.aggregate(log), measured, "diagnostic C work vs persisted counters")
     parent = parent_state(archive, anchor)
     history = {int(h): v for h, v in archive["history.json"]["hashes"].items()}
     total = Counter()
@@ -83,9 +81,7 @@ def validate(archive, anchor, tree, outputs, log):
             try:
                 want = expected(record, i, history[height - 10] if i == 0 else None)
                 verify(row, want, last=i + 1 == len(rows))
-                if log is not None:
-                    for key in counters.METRICS:
-                        same(row[key], log[height][i][key], "C " + key)
+                counters.check_transaction(row, log, height, i)
             except ValueError as exc:
                 raise ValueError(f"block {height}, transaction {i}: {exc}") from exc
         counters.check(rows, measured, height)
@@ -183,7 +179,7 @@ def check(args, directory):
     archive, anchor = load(path, "modern"), load(path, "execution")
     image, private = canonical_image(args.image, archive, anchor, directory)
     fees = args.fees or args.oracle / "target/release/fees"
-    log = counters.parse(args.c_log, archive) if args.c_log else None
+    log = counters.transactions(args.c_log, archive)
     table = window.native.new_table()
     window.check(table, "Pedersen table")
     try:
@@ -201,7 +197,7 @@ def check(args, directory):
     rejected = reject_mutations(args.blood, image, archive, anchor, directory)
     report.update(modes=MODES, rejected_in_both=rejected,
                   archive_sha256=dict(DIGESTS, openings=window.window_roots.OPENINGS),
-                  image_sha256=sha256(image).hexdigest(), per_transaction_counters=log is not None)
+                  image_sha256=sha256(image).hexdigest(), per_transaction_counters=True)
     return report
 
 
@@ -211,7 +207,7 @@ if __name__ == "__main__":
     p.add_argument("--image", required=True, type=Path, help="existing complete chain.py image")
     p.add_argument("--blood", type=Path, default=ROOT / "build/blood-vm")
     p.add_argument("--fees", type=Path, help="Perseverance fees binary, default ORACLE/target/release/fees")
-    p.add_argument("--c-log", type=Path, help="also check individual transactions against the C diagnostic")
+    p.add_argument("--c-log", type=Path, help="cross-check the persisted work against a C diagnostic log")
     p.add_argument("--json", type=Path)
     args = p.parse_args()
     with TemporaryDirectory() as tmp:

@@ -16,6 +16,7 @@ REJECTIONS = ("initial-nonce", "binding-injection", "storage-injection", "repeat
 
 
 def validate(chain, run):
+    same(chain["per_transaction_counters"], True, "transaction work checks")
     same(chain["modes"], ["ref", "fast"], "independent chain modes")
     same(sorted(chain["rejected_in_both"]), sorted(REJECTIONS), "rejected batches")
     same(run["faults"], {}, "partial execution")

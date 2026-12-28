@@ -53,9 +53,7 @@ def compare(args, image):
     parent = parent_state(archive, anchor)
     history = history_of(archive)
     measured = counters.fixture()
-    traces = counters.parse(args.c_log, archive) if args.c_log else None
-    if traces is not None:
-        same(counters.aggregate(traces), measured, "C log vs fixture")
+    traces = counters.transactions(args.c_log, archive)
     reference, faults = {}, {}
     capture, elapsed, updates = {}, {}, {}
     with worker(args.blood, image, 1, "ref") as run:
@@ -70,9 +68,7 @@ def compare(args, image):
             for i, row in enumerate(rows):
                 try:
                     verify(row, expected(record, i, history[h - 10] if i == 0 else None), last=i + 1 == size)
-                    if traces is not None:
-                        for k in counters.METRICS:
-                            same(row[k], traces[h][i][k], "C " + k)
+                    counters.check_transaction(row, traces, h, i)
                 except ValueError as err:
                     raise ValueError(f"Blood reference at {h}, transaction {i}: {err}") from err
             if fault is None:
@@ -155,7 +151,7 @@ if __name__ == "__main__":
     p.add_argument("--rounds", type=int, default=1)
     p.add_argument("--warmup", type=int, default=0)
     p.add_argument("--allow-partial", action="store_true", help="allow matching faults in both modes")
-    p.add_argument("--c-log", type=Path, help="also require per-transaction C work counts")
+    p.add_argument("--c-log", type=Path, help="cross-check the persisted work against a C diagnostic log")
     p.add_argument("--json", type=Path, required=True)
     args = p.parse_args()
     if args.rounds < 1 or args.warmup < 0 or args.rounds + args.warmup > 1000:
