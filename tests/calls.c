@@ -359,15 +359,17 @@ static void builtin_refuses(void)
     close_world(&w);
 }
 
-/* A class writes behind an array that it was given. No limit helps, so none is
- * named. A cell that lies there already, or an array of its own, is no such thing. */
+/* A class writes behind an array that it was given. In Cairo 1 Starknet refuses that
+ * only for the program, and when the class is done. The next call sees nothing of it.
+ * tests/writes.py compares many more with Starknet. */
 static void sealed(void)
 {
     static Script s;
     static Felt many[64];
     static const CvmWord writes[] = {
         0x400380007ffd7ffcUL,           /* [[fp-3]] = [fp-4]: behind the calldata */
-        0x400380037ffd7ffcUL            /* and further on */
+        0x400380037ffd7ffcUL,           /* and further on */
+        0x4003802f7ffd7ffcUL            /* the last of 64 cells, if 16 are used */
     };
     World w;
     CvmLimits l;
@@ -386,29 +388,57 @@ static void sealed(void)
             op(&s,writes[i]);
             leave(&s,0,ARGS,0,0);
         }
-        entry(&s,CVM_EXTERNAL,num(++i));        /* behind the program */
-        op(&s,0x1104800180018000UL); op(&s,2);  /* call rel 2 */
-        op(&s,0x4001f5307fff7ffcUL);            /* [[ap-1]+30000] = [fp-4] */
+        entry(&s,CVM_EXTERNAL,num(++i));        /* the first cell that never fits */
+        op(&s,0x400380307ffd7ffcUL);
+        leave(&s,0,ARGS,0,0);
+        entry(&s,CVM_EXTERNAL,num(++i));        /* read what nobody wrote */
+        op(&s,0x480280007ffd8000UL);            /* [ap] = [[fp-3]], ap++ */
         leave(&s,0,ARGS,0,0);
         entry(&s,CVM_EXTERNAL,num(++i));        /* behind the answer of a call */
-        r = call(&s,"CallContract",1,RETURN);
+        r = call(&s,"CallContract",1,last+4);
         load_from(&s,r+3);
         op(&s,0x400180007fff7ffcUL);            /* [[ap-1]] = [fp-4] */
         leave(&s,0,ARGS,0,0);
-        entry(&s,CVM_EXTERNAL,num(RETURN));
+        entry(&s,CVM_EXTERNAL,num(last+4));
         leave(&s,0,ARGS,0,0);
+        for (i = last+5; i <= last+6; ++i) {    /* behind the program, with range_check96 */
+            entry(&s,CVM_EXTERNAL,num(i));
+            s.entries[i-1].count = 1;
+            s.entries[i-1].builtins[0] = CVM_RANGE96;
+            op(&s,0x1104800180018000UL); op(&s,4);      /* a call gives the address behind it */
+            op(&s,0x010780017fff7fffUL); op(&s,4);
+            op(&s,0x480a7fff7fff8000UL);
+            op(&s,0x208b7fff7fff7ffeUL);
+            op(&s,0x400180327fff7ffcUL);                /* [[ap-1]+50] = [fp-4] */
+            if (i == last+6) op(&s,0x480a7ff97fff8000UL);       /* only this one returns the pointer */
+            leave(&s,0,ARGS,0,0);
+        }
         place(&w,0,&s);
-        if (way == 2) {                 /* the calldata fills all cells of its segment */
-            w.call.args = many;
-            w.call.count = 64;
-        }
-        for (i = 1; i <= last+2; ++i) {
+        w.call.args = many;
+        w.call.count = 16;
+        for (i = 1; i <= last+3; ++i) {
             run(&w,0,num(i));
-            assert(is(&w,CVM_UNSUPPORTED,CVM_WHY_RETURN));
-            assert(!w.r.failure.field && w.r.failure.error == CVM_OK);
-            assert(w.r.failure.pc >= s.entries[i-1].pc && !w.r.failure.call);
+            if (i == last+1 && way == 2) {      /* a larger limit helps */
+                assert(is(&w,CVM_UNSUPPORTED,CVM_WHY_LIMIT));
+                assert(!strcmp(w.r.failure.field,"limits.cells"));
+            } else if (i == last+2) {
+                assert(is(&w,CVM_ENDED,CVM_WHY_VM) && w.r.failure.error == CVM_MISSING);
+            } else assert(w.r.status == CVM_RETURNED && !w.r.result_count);
+            run(&w,0,num(last+2));              /* nothing is left of any of them */
+            assert(is(&w,CVM_ENDED,CVM_WHY_VM) && w.r.failure.error == CVM_MISSING);
         }
-        assert(run(&w,0,num(RETURN)) == CVM_RETURNED);
+        if (way == 2) {                 /* the calldata fills all cells of its segment */
+            w.call.count = 64;
+            run(&w,0,num(1));
+            assert(is(&w,CVM_UNSUPPORTED,CVM_WHY_LIMIT));
+            assert(!strcmp(w.r.failure.field,"limits.cells"));
+        }
+        assert(run(&w,0,num(last+4)) == CVM_RETURNED);
+        w.call.count = 0;
+        run(&w,0,num(last+5));
+        assert(is(&w,CVM_UNSUPPORTED,CVM_WHY_RETURN));
+        run(&w,0,num(last+6));
+        assert(is(&w,CVM_ENDED,CVM_WHY_VM) && w.r.failure.error == CVM_ADDRESS);
         close_world(&w);
     }
 }

@@ -91,6 +91,7 @@ static CvmError refuse(CvmClassError *wrong, const char *what, size_t index,
     return error;
 }
 
+CVM_COLD
 static CvmError check_entry(const CvmEntry *entries, size_t i, size_t words,
                             CvmClassError *wrong)
 {
@@ -122,6 +123,7 @@ static CvmError check_entry(const CvmEntry *entries, size_t i, size_t words,
     return refuse(wrong,"entry",i,e->pc,reason,error);
 }
 
+CVM_COLD
 CvmError cvm_class_compile(const CvmEngine *e, const Felt *code, size_t words,
                            const CvmHint *hints, size_t hint_count,
                            const CvmEntry *entries, size_t count,
@@ -210,16 +212,17 @@ void cvm_worker_destroy(CvmWorker *w)
     free(w);
 }
 
-/* Builtin segments come first, whatever class runs, so any of them fits. */
+/* Builtin segments come first, whatever class runs, so any of them fits. Behind
+ * the program is one cell and room for what a class writes there, see grow in call.c. */
 static size_t reserve_caps(CvmWorker *w, size_t count)
 {
     size_t i, wide, total;
     const CvmLimits *l;
     l = &w->limits;
     wide = l->builtin_cells > l->cells ? l->builtin_cells : l->cells;
-    w->caps[0] = count+1;
+    w->caps[0] = count+1+l->cells;
     w->caps[1] = l->stack;
-    total = 3+l->stack;
+    total = 5+l->cells+l->stack;
     for (i = 2; i < l->segments; ++i) {
         w->caps[i] = i < CVM_CONTRACT_BUILTINS+2 ? wide : l->cells;
         total += 2+w->caps[i];
@@ -294,6 +297,7 @@ const CvmLimits cvm_large_limits = {
 };
 
 /* Fill in the defaults. The name of a limit that is out of range, or NULL. */
+CVM_COLD
 static const char *choose(CvmLimits *l)
 {
     size_t i, x;
@@ -315,6 +319,7 @@ const char *cvm_limits_fault(const CvmLimits *limits)
     return choose(&mine);
 }
 
+CVM_COLD
 CvmError cvm_worker_create(const CvmEngine *e, const CvmLimits *limits, CvmWorker **out)
 {
     static const CvmLimits zeros;

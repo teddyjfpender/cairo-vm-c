@@ -35,7 +35,19 @@ storage values and keys, classes and block hashes that it read; then the state d
 `StateMaps` from the receipt as [docs/node.md](../../docs/node.md) says, so it tests that page too. The host answers curve questions with the points that
 `blockifier` found, and compares the questions.
 
-`make check-starknet` also runs 2,000 other random trees, or `TREES=` with `SEED=` of your own, and ten large calls: eight use up all the gas or steps
+## Writes behind an array
+
+[writes.py](writes.py) assembles two classes that no compiler makes, one of Cairo 1 and one of Cairo 0. They write behind their calldata, their program,
+the result of a call and the segment of the return address: next to the end, with a gap, further than there is room for, twice, with another failure or a call after it.
+They read it back, run it as code and send it in a syscall. `writes.txt` has what Starknet says about each, by gas and by steps, also with
+too few steps, then about 100 drawn mixtures, and about the five entry points of the public
+[security contract](../legacy/fixtures/security.json) that do such a thing. `python3 -B tests/writes.py`, a part of `make check`, wants the same
+status, result, gas, steps, holes and reason on every loop, from one worker for all. A few cases have no verdict here. The list is in
+[tests/writes.py](../writes.py), and [docs/host.md](../../docs/host.md#how-far-the-limits-reach) has the reasons.
+
+## Large and random calls
+
+`make check-starknet` also runs 2,000 other random trees, as many drawn writes, or `TREES=` with `SEED=` of your own, and ten large calls: eight use up all the gas or steps
 that Starknet gives to a transaction, two fill long arrays and dictionaries. These need `cvm_large_limits` and 4 GB of memory.
 
 ## Making the files again

@@ -25,6 +25,7 @@ static int rank(CvmBuiltin b)
 }
 
 /* Most common hints compile to the same instructions as in Cairo 1. */
+CVM_COLD
 static const char *lower(const CvmLegacyHint *h, CvmHint *row)
 {
     static const unsigned char arity[] = {
@@ -183,12 +184,14 @@ static CvmError integer(const Cvm *v, CvmAddr at, Felt *x)
     return CVM_OK;
 }
 
+CVM_APART
 static CvmError put(Cvm *v, CvmAddr at, const Felt *x)
 {
     CvmValue a;
     a.kind = CVM_FELT;
     a.as.f = *x;
-    return cvm_write(v,at,a);
+    TRY_ROOM(v,cvm_write(v,at,a));
+    return CVM_OK;
 }
 
 static CvmError bit(Cvm *v, CvmAddr at, int yes)

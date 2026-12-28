@@ -219,7 +219,7 @@ CvmError cvm_dict_new(Cvm *v, CvmHost *host, CvmAddr arena)
     base.kind = CVM_PTR;
     base.as.p.seg = (long)seg;
     base.as.p.off = 0;
-    TRY(cvm_write(v, dst, base));
+    TRY_ROOM(v, cvm_write(v, dst, base));
     d->trackers[seg].ordinal = ++d->count;
     ++host->next_segment;
     return CVM_OK;
@@ -432,7 +432,9 @@ CvmError cvm_squash_access(Cvm *v, CvmAddr dst)
     int same;
 
     a = cursor(v->dict, &same);
-    return a ? cvm_write(v, dst, number(a->index)) : CVM_HINT;
+    if (!a) return CVM_HINT;
+    TRY_ROOM(v, cvm_write(v, dst, number(a->index)));
+    return CVM_OK;
 }
 
 /* Write whether the current key has another access, or whether it has none. */

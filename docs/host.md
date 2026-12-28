@@ -130,8 +130,23 @@ Keep a worker with the defaults for each thread. After `CVM_WHY_LIMIT`, run the 
 destroy that one afterwards: it reserves about 5 GB of address space for each depth, and what a call touches stays in memory, up to some gigabytes. If you
 want no such calls in this process, go to your other VM at once.
 
-No limit helps a class that writes behind an array it was given: its calldata, its own code, or an answer of a syscall that Starknet locks. Compilers make no
-such Cairo 1 class. It gets `CVM_WHY_RETURN` and no field. A Cairo 0 class ends there with `CVM_WHY_VM` and the error `CVM_ADDRESS`.
+**Writing behind an array.** A class can write behind the end of an array that it was given. Starknet lets it go on, and looks only when it is done:
+
+| Array | At the end |
+| --- | --- |
+| The program | The transaction ends: `CVM_WHY_VM` with the error `CVM_ADDRESS`. Starknet looks at this first |
+| Cairo 0: calldata, signature, transaction info, the result of a call | The same, but Starknet looks at this last. If the class does something else wrong, that is the reason |
+| Cairo 1: calldata, the result of a call | Nothing. The call goes through, and cells that nobody touched there are holes |
+| The segment of the return address | Nothing |
+
+So the steps, and the fee that is made from them, are those of the whole run. A write through the frame pointer of the caller fails at once, as it is no pointer
+in Starknet. Each array may grow to `limits.cells`, the program by as many. Beyond that the call gets `CVM_WHY_LIMIT`.
+
+Four things differ, and compilers make none of them. The execution info of a Cairo 1 class is eight segments in Starknet and one here, because every
+account reads it and seven more segments would cost each of them. A write behind it, or a comparison in it that fails, gets `CVM_WHY_RETURN` and no verdict. A *read*
+behind one of its parts finds the next part here, and fails in Starknet. A write behind the builtin prices gets `CVM_WHY_PRICE`.
+A syscall of a Cairo 0 class whose array begins in the code and ends in what the class wrote behind it gets `CVM_WHY_RETURN`.
+After a write behind a SHA state the next state lies behind that cell, while Starknet writes it to where the last state ended.
 
 ```text
 status = cvm_worker_call(worker, &request, &receipt);

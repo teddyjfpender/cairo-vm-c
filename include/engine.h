@@ -453,7 +453,7 @@ typedef enum {
     CVM_WHY_SEED,               /* random point needed, but seed is zero */
     CVM_WHY_RETURN,             /* the program ended in an unknown shape, asked
                                  *   with more gas than it got, or wrote behind
-                                 *   its calldata or another array it was given */
+                                 *   the prices or its execution info */
     CVM_WHY_PRICE,              /* the program read a price that is not there */
     CVM_WHY_NO_BLOCK,           /* a contract asked and request.block is NULL, or
                                  *   its number is zero and it asked for a hash */

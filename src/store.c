@@ -262,6 +262,14 @@ static CvmError check(const Cvm *v, CvmAddr a, const CvmValue *x, Segment **fres
     return CVM_OK;
 }
 
+CVM_COLD
+int cvm_room(const Cvm *v)
+{
+    if (!v->grow || !v->grow(v->grow_context,*v->full)) return 0;
+    *v->full = CVM_FULL_NOTHING;        /* a later CVM_LIMIT must not name this one */
+    return 1;
+}
+
 CvmError cvm_check(const Cvm *v, CvmAddr a, const CvmValue *x)
 {
     return check(v,a,x,NULL);
@@ -336,6 +344,7 @@ CvmError cvm_write(Cvm *v, CvmAddr a, CvmValue x)
     return cvm_write_ref(v,a,&x);
 }
 
+CVM_APART
 static void reset(Cvm *v, size_t first_plain, size_t plain_cells)
 {
     size_t i, initial;
