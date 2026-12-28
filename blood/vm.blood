@@ -34,6 +34,8 @@ pub struct Machine {
     priv rows: Vec<TraceRow>
     priv row_limit: u64
     priv gaps: u64 = 0
+    priv extra: Vec<Segment>
+    priv active: u64 = 0
 }
 
 pub fn Machine.new(move code: Vec<Felt>, capacity: u64, regs: Regs) -> Machine fails { Fault } {
@@ -44,7 +46,7 @@ pub fn Machine.new(move code: Vec<Felt>, capacity: u64, regs: Regs) -> Machine f
     }
     let plans = prepare(code)
     let cells = Vec.with_capacity<Felt>(capacity)
-    Machine { code, cells, capacity, regs, plans, rows: [], row_limit: 0 }
+    Machine { code, cells, capacity, regs, plans, rows: [], row_limit: 0, extra: [] }
 }
 
 // Keep the immutable image, decode plans and stack allocation. Shortening
@@ -53,6 +55,7 @@ pub fn Machine.new(move code: Vec<Felt>, capacity: u64, regs: Regs) -> Machine f
 pub fn Machine.reset(mut vm: Machine, regs: Regs) {
     vm.cells.clear()
     vm.gaps = 0
+    vm.active = 0
     vm.rows.clear()
     vm.regs = regs
 }
@@ -80,6 +83,7 @@ pub fn Machine.used(vm: Machine) -> u64 { vm.cells.len() }
 priv fn read(vm: Machine, p: Addr) -> Felt {
     if p.seg == 0 && p.off < vm.code.len() { return vm.code[p.off] }
     if p.seg == 1 && p.off < vm.cells.len() { return vm.cells[p.off] }
+    if p.seg >= 2 { return extrinsic(vm, p) }
     hole()
 }
 
@@ -215,6 +219,10 @@ priv fn execute(mut vm: Machine, d: Insn) fails { Fault } {
     }
     let b = Addr { seg: base.seg, off: offset(base.off, d.op1.to_u64())? }
     let y = read(vm, b)
+    if empty(y) && b.seg >= 2 && b.seg - 2 < vm.active {
+        deduce(mut vm.extra[b.seg - 2], b.off)?
+        y = read(vm, b)
+    }
     let dst = read(vm, dest)
     let need_x = empty(x)
     let need_y = empty(y)
@@ -244,7 +252,7 @@ priv fn execute(mut vm: Machine, d: Insn) fails { Fault } {
     }
     if need_x { check_slot(vm, a)? }
     if need_y {
-        check_slot(vm, b)?
+        if b.seg < 2 { check_slot(vm, b)? }
         if a == b && !eqf(x, y) { fail .Conflict }
     }
     if need_dst {
@@ -252,8 +260,9 @@ priv fn execute(mut vm: Machine, d: Insn) fails { Fault } {
         if (dest == a && !eqf(x, dst)) || (dest == b && !eqf(y, dst)) { fail .Conflict }
     }
     let next = advance(r, d, x, y, dst, result)?
+    if need_y && b.seg >= 2 { store_extra(mut vm, b, y)? }
     if need_x { put(mut vm, a.off, x) }
-    if need_y { put(mut vm, b.off, y) }
+    if need_y && b.seg == 1 { put(mut vm, b.off, y) }
     if need_dst { put(mut vm, dest.off, dst) }
     vm.regs = next
 }

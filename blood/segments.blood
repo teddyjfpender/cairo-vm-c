@@ -1,0 +1,78 @@
+namespace cairo
+
+// Only contract calls create extra segments. The plain VM keeps the
+// two-segment model. Kinds 1..4 are CASM builtins, 5 is read only.
+priv struct Segment { kind: u64, cells: Vec<Felt> }
+
+priv fn ptr(seg: u64, off: u64) -> Felt { pointer(Addr { seg, off }) }
+
+priv fn segment(mut vm: Machine, kind: u64) -> u64 fails { Fault } {
+    let i = vm.active
+    if i >= 256 { fail .Limit }
+    if i == vm.extra.len() { vm.extra.push(Segment { kind, cells: [] }) }
+    else {
+        vm.extra[i].cells.clear()
+        vm.extra[i].kind = kind
+    }
+    vm.active += 1
+    i + 2
+}
+
+priv fn extrinsic(vm: Machine, p: Addr) -> Felt {
+    let i = p.seg - 2
+    if i >= vm.active || p.off >= vm.extra[i].cells.len() { return hole() }
+    vm.extra[i].cells[p.off]
+}
+
+priv fn store_extra(mut vm: Machine, p: Addr, x: Felt) fails { Fault } {
+    let i = p.seg - 2
+    if i >= vm.active { fail .Address }
+    if p.off >= 16384 { fail .Limit }
+    let k = vm.extra[i].kind
+    if k == 5 { fail .Limit }
+    if k != 0 && is_ptr(x) { fail .Builtin }
+    if k == 1 && (x.c | x.d) != 0 { fail .Builtin }
+    if (k == 2 && p.off % 3 >= 2) || (k == 3 && p.off % 6 >= 3) ||
+        (k == 4 && p.off % 7 >= 5) { fail .Builtin }
+    while vm.extra[i].cells.len() <= p.off { vm.extra[i].cells.push(hole()) }
+    let old = vm.extra[i].cells[p.off]
+    if !empty(old) && !eqf(old, x) { fail .Conflict }
+    vm.extra[i].cells[p.off] = x
+}
+
+priv fn checked_input(s: Segment, off: u64) -> Felt fails { Fault } {
+    if off >= s.cells.len() || empty(s.cells[off]) || is_ptr(s.cells[off]) { fail .Builtin }
+    s.cells[off]
+}
+
+priv fn cache_output(mut s: Segment, off: u64, x: Felt) fails { Fault } {
+    while s.cells.len() <= off { s.cells.push(hole()) }
+    let old = s.cells[off]
+    if !empty(old) && !eqf(old, x) { fail .Conflict }
+    s.cells[off] = x
+}
+
+// Resolve a whole builtin instance on the first output read.
+priv fn deduce(mut s: Segment, off: u64) fails { Fault } {
+    if s.kind < 2 || s.kind > 4 || off >= 16384 { return }
+    let width: u64 = match s.kind { 2 => 3, 3 => 6, _ => 7 }
+    let inputs: u64 = match s.kind { 2 => 2, 3 => 3, _ => 5 }
+    let j = off % width
+    if j < inputs { return }
+    let base = off - j
+    let x = checked_input(s, base)?
+    let y = checked_input(s, base + 1)?
+    if s.kind == 2 {
+        let z = pedersen(x, y)
+        cache_output(mut s, base + 2, z)?
+    } else if s.kind == 3 {
+        let (a, b, c) = poseidon(x, y, checked_input(s, base + 2)?)
+        cache_output(mut s, base + 3, a)?
+        cache_output(mut s, base + 4, b)?
+        cache_output(mut s, base + 5, c)?
+    } else {
+        let (a, b) = ec_op(x, y, checked_input(s, base + 2)?, checked_input(s, base + 3)?, checked_input(s, base + 4)?)?
+        cache_output(mut s, base + 5, a)?
+        cache_output(mut s, base + 6, b)?
+    }
+}
