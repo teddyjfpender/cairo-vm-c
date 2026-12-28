@@ -172,6 +172,9 @@ struct Cvm {
      * NULL: never. Within what cvm_new reserved for the segment only, so once. */
     int (*grow)(void *context, long seg);
     void *grow_context;
+    /* Non-NULL only in the private checked CPU of a CvmCompact.
+     * Segment.data is then NULL and packed[i] holds its mutable cells. */
+    Felt **packed;
 };
 
 enum { CVM_FULL_SEGMENTS = -1, CVM_FULL_KEYS = -2, CVM_FULL_ACCESSES = -3, CVM_FULL_GATES = -4,
