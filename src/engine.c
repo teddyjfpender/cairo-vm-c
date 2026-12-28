@@ -41,6 +41,12 @@ int cvm_engine_pedersen(const CvmEngine *engine, Felt *out, const Felt in[2])
     return engine && out && in && cvm_pedersen_fast(out,in,engine->pedersen);
 }
 
+int cvm_engine_pedersen_many(const CvmEngine *engine, Felt *out,
+                             const Felt *pairs, size_t count)
+{
+    return engine && cvm_pedersen_many(out,pairs,count,engine->pedersen);
+}
+
 void cvm_class_destroy(CvmClass *c)
 {
     if (!c) return;

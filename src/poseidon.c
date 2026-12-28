@@ -172,18 +172,20 @@ int cvm_poseidon_many(Felt *states, size_t count)
     for (i = 0; i < 3 * count; ++i)
         if (!felt_valid(states + i)) return 0;
 #ifdef CVM_POSEIDON_BATCH
-    while (count >= 8 && active_width() == 8) {
-        cvm_poseidon_batch(states);
-        states += 24;
-        count -= 8;
-    }
-    if (count >= 3 && active_width() == 8) {
-        Felt rows[24];
-        for (i = 0; i < 3 * count; ++i) rows[i] = states[i];
-        for (; i < 24; ++i) rows[i] = states[0];
-        cvm_poseidon_batch(rows);
-        for (i = 0; i < 3 * count; ++i) states[i] = rows[i];
-        return 1;
+    if (active_width() == 8) {
+        while (count >= 8) {
+            cvm_poseidon_batch(states);
+            states += 24;
+            count -= 8;
+        }
+        if (count >= 3) {
+            Felt rows[24];
+            for (i = 0; i < 3 * count; ++i) rows[i] = states[i];
+            for (; i < 24; ++i) rows[i] = states[0];
+            cvm_poseidon_batch(rows);
+            for (i = 0; i < 3 * count; ++i) states[i] = rows[i];
+            return 1;
+        }
     }
 #endif
     for (i = 0; i < 3 * count; i += 3)

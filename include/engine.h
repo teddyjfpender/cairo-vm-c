@@ -63,6 +63,11 @@ void cvm_engine_destroy(CvmEngine *engine);
  * when present. The output may alias either input. Null pointers or
  * noncanonical inputs return 0 without writing. Variable time. */
 int cvm_engine_pedersen(const CvmEngine *engine, Felt *out, const Felt in[2]);
+/* Hash count independent contiguous pairs to count outputs. Arrays must
+ * be disjoint or out == pairs. Requires a live engine. A zero count succeeds.
+ * Any noncanonical word rejects the entire batch before writing. */
+int cvm_engine_pedersen_many(const CvmEngine *engine, Felt *out,
+                             const Felt *pairs, size_t count);
 /* Public permutations used by transaction hashes and selectors. Inputs are
  * three canonical field elements for Poseidon, or 25 complete 64-bit lanes
  * in x+5*y order for Keccak-f[1600]. Pass valid arrays. Poseidon accepts

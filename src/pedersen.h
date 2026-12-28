@@ -24,4 +24,10 @@ typedef struct {
 } PedersenPrefix;
 int cvm_pedersen_memo(Felt *out, const Felt in[2],
                       const CvmPedersenTable *table, PedersenPrefix *prefix);
+#ifdef CVM_USE_INT128
+#define CVM_PED_GROUP 16
+__attribute__((visibility("hidden")))
+int cvm_pedersen_group(Felt *out, const Felt *in, size_t n,
+                       const CvmPedersenTable *table, PedersenPrefix *prefix);
+#endif
 #endif

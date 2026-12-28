@@ -30,8 +30,8 @@ the check says nothing.
 
 | Claim | Tool | Bounds | Public | Run, time in CI | Not proven |
 | --- | --- | --- | --- | --- | --- |
-| The rules behind the shortcuts hold: undoing nested calls, dictionary order, the division hint, the product columns, the bounds guards of the main loop. [50 named theorems](audit.py) | Lean | Any size | Yes | `make check-formal-lean`, 40 s with the next row | That the C code follows these rules. The match is made by reading |
-| [Definitions](spec/README.md) of a Cairo step, the field, Pedersen, EC_OP and Blake2s, written from public documents. A block of steps, delayed reduction, windows, another EC_OP walk and shared inversion give the same results under stated conditions. So do the shortcuts of the class loop, [trace rows and the end of a proof run](spec/README.md#traces) included. [115 named theorems](audit.py) | Lean | Any size. The curve's addition is assumed to be associative | Yes | `make check-formal-lean` | That the C code follows them |
+| The rules behind the shortcuts hold: undoing nested calls, dictionary order, the division hint, the product columns, the bounds guards of the main loop. [Named theorems in PUBLIC](audit.py) | Lean | Any size | Yes | `make check-formal-lean`, 40 s with the next row | That the C code follows these rules. The match is made by reading |
+| [Definitions](spec/README.md) of a Cairo step, the field, Pedersen, EC_OP and Blake2s, written from public documents. A block of steps, delayed reduction, windows, another EC_OP walk and shared inversion give the same results under stated conditions. So do the shortcuts of the class loop, [trace rows and the end of a proof run](spec/README.md#traces) included. [Named theorems in SPEC](audit.py) | Lean | Any size. The curve's addition is assumed to be associative | Yes | `make check-formal-lean` | That the C code follows them |
 | The C library gives the results of these definitions, errors included, through all of its loops, with and without rows | Lean, compiled | Samples: 5,000 random programs, 2,500 made of groups of steps, 250 proof runs, about 830 EC_OP calls, most of them at or next to a refusal | Yes | `make check-spec`, 1 min | Samples are not proof. QM31, hints, builtins that fill cells |
 | Seven [models](Models.md) keep their rules, and the C code gives the same result on recorded paths. Two of them are guardrails for speed-ups: joined steps, and remembered or postponed work | Quint | Tests, 1,000 random paths of 24 steps each | Yes | `make check-quint`, 80 s | Samples are not proof |
 | No path in the models breaks the rules | Apalache | 3 to 8 steps in small worlds | Yes | `make verify-quint`, 4 min | Longer paths, the C code |
@@ -135,7 +135,8 @@ refutes the possibility of one using a relaxation to real arithmetic.
 Only then is zero available to the next check, since the actual flag is
 an integer bit. The remaining constraints must be satisfiable before
 refuting a mismatched output. Three mutations must admit mismatches
-with integer variables.
+with integer variables. These countermodels need not correspond to real
+limb inputs because the product variables are independent.
 
 This is a solver check of these compiled kernels, conditional on the
 instruction model and disassembly. It does not prove the compiler, every
@@ -145,7 +146,9 @@ implementation and independent integer arithmetic.
 
 `make check-ifma` separately compiles [the production SIMD intrinsics](ifma.c).
 [The lane checker](ifma.py) requires a straight-line sequence of lane-wise
-instructions. It models one arbitrary lane, tracks signed intervals through
+instructions. The private witness arguments point to 64-byte aligned
+arrays of five vector digits. Public callers need only ordinary felt
+alignment. It models one arbitrary lane, tracks signed intervals through
 each instruction and checks all output digit bounds. For each shift it
 records a floor quotient and describes the remainder by exact subtraction.
 It does the same for high and low halves of the IFMA products. Formal

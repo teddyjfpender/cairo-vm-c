@@ -77,15 +77,18 @@ typedef char CvmTagLayout[(OP_RUN < OP_MOVE && OP_MOVE+CVM_RUN_MAX-3 < OP_PERIOD
  * simple CvmHintKind, LE for LE_ADDR, or an exact immediate case here. */
 enum { Q_LT128 = CVM_HINT_COUNT, Q_DIV64, Q_DIV128 };
 
-/* Mixed append runs have one record per instruction, in execution
- * order. The high five bits count all literal words through this step.
- * The low bits select the stack base, a literal copy or an adjustment.
- * delta is relative to the entry AP or FP, biased by 128. */
+/* Disjoint tagged spans share a scratch-free schedule. An arithmetic
+ * span stores the shift for each immediate product at its own PC.
+ * A mixed append span uses one record per instruction in execution
+ * order, starting at the first PC. The high five bits of code count
+ * literal words through this step. Low bits select the stack base,
+ * a literal copy or an adjustment. delta is relative to the entry AP
+ * or FP, biased by 128. Other entries are never read. */
 typedef struct {
     unsigned char delta, code;
-} CvmPush;
+} CvmPrepared;
 enum { PUSH_FP = 1, PUSH_LITERAL = 2, PUSH_ADJUST = 4 };
-typedef char CvmPushLayout[sizeof(CvmPush) == 2 && CVM_RUN_MAX < 32 ? 1 : -1];
+typedef char CvmPreparedLayout[sizeof(CvmPrepared) == 2 && CVM_RUN_MAX < 32 ? 1 : -1];
 
 struct CvmHints {
     const CvmProgram *program;
@@ -97,7 +100,7 @@ struct CvmHints {
     unsigned char *ops;
     unsigned char *direct;
     size_t *wide;
-    CvmPush *push;
+    CvmPrepared *prepared;
 };
 
 #define CVM_BOUND(h,i) ((h)->wide ? (h)->wide[i] : (size_t)(h)->compact[i])

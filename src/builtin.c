@@ -240,6 +240,65 @@ CvmError cvm_deduce(const Cvm *v, CvmAddr a, CvmValue *r)
     return CVM_OK;
 }
 
+#ifdef CVM_USE_INT128
+/* A cold table-backed segment can share a final inversion. Never bypass
+ * the worker cache, overwrite a previous memo or insert a repeated row.
+ * Keep prefix changes private until every supplied output agrees. Any
+ * miss here resumes the ordinary path at the first uncommitted row. */
+static __attribute__((noinline)) size_t settle_pairs(const Cvm *v, Segment *s,
+                                                      size_t base, int fill)
+{
+    Felt in[2*CVM_PED_GROUP], out[CVM_PED_GROUP];
+    PairMemo *m = v->pairs;
+    PedersenPrefix prefix;
+    CvmValue *cell;
+    size_t n, i, j, index;
+
+    n = (s->used-base+1)/3;
+    if (n > CVM_PED_GROUP) n = CVM_PED_GROUP;
+    if (n < 2 || n > (s->cap-base)/3) return 0;
+    for (i = 0; i < n; ++i) {
+        cell = s->data+base+3*i;
+        if (cell[0].kind != CVM_FELT || cell[1].kind != CVM_FELT) return 0;
+        in[2*i] = cell[0].as.f;
+        in[2*i+1] = cell[1].as.f;
+        index = base/3+i;
+        if (index >= CVM_PAIRS) continue;
+        if (m->valid & (1UL << index)) return 0;
+        for (j = 0; j < base/3; ++j)
+            if ((m->valid & (1UL << j)) &&
+                !memcmp(m->slots[j].input,in+2*i,2*sizeof(Felt))) return 0;
+        for (j = 0; j < i; ++j)
+            if (!memcmp(in+2*j,in+2*i,2*sizeof(Felt))) return 0;
+    }
+    if (m->prefix.valid) prefix = m->prefix;
+    else memset(&prefix,0,sizeof prefix);
+    if (!cvm_pedersen_group(out,in,n,v->table,&prefix)) return 0;
+    for (i = 0; i < n && base+3*i+2 < s->used; ++i) {
+        cell = s->data+base+3*i+2;
+        if (cell->kind && (cell->kind != CVM_FELT ||
+            memcmp(&cell->as.f,out+i,sizeof(Felt)))) return 0;
+    }
+    m->prefix = prefix;
+    for (i = 0; i < n; ++i) {
+        index = base/3+i;
+        if (index < CVM_PAIRS) {
+            m->slots[index].input[0] = in[2*i];
+            m->slots[index].input[1] = in[2*i+1];
+            m->slots[index].output = out[i];
+            m->valid |= 1UL << index;
+        }
+        cell = s->data+base+3*i+2;
+        if (fill && (base+3*i+2 >= s->used || !cell->kind)) {
+            cell->kind = CVM_FELT;
+            cell->as.f = out[i];
+        }
+    }
+    if (fill && s->used < base+3*n) s->used = base+3*n;
+    return 3*n;
+}
+#endif
+
 #ifdef CVM_POSEIDON_BATCH
 /* A final scan may see a long run of independent, already written rows.
  * Use only complete inputs and preserve both caches. On an invalid input,
@@ -349,6 +408,13 @@ static CvmError settle(const Cvm *v, long seg, CvmAddr *stop, int fill)
         }
     }
     if (s->builtin == CVM_ARENA) base = 3 + (s->used-3+2)/3*3;
+#ifdef CVM_USE_INT128
+    if (s->builtin == CVM_PEDERSEN && v->table && !v->cache) {
+        size_t consumed;
+        while (base < s->used && s->used-base >= 5 && (consumed = settle_pairs(v,s,base,fill)) != 0)
+            base += consumed;
+    }
+#endif
     while (base < s->used) {
 #ifdef CVM_POSEIDON_BATCH
         /* Count complete input triples, including a final row whose

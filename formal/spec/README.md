@@ -64,11 +64,22 @@ Lean's own logic. The ones to know:
 | `Reduce.reduce_unique` | clears the bits in another order and gets another word |
 | `Reduce.out_eq`, `zero_iff` | hands out P for 0, or tests a number that is not reduced against 0 only |
 | `Formulas.join_words`, `twice_words` | uses a formula that is not the addition or doubling of points, or whose bounds do not hold again after it |
+| `Formulas.shared_words`, `shared_fourth`, `clear_point`, `set_point`, `shared_collision` | changes the affine points or their same-x check when the dense EC_OP walk shares Z and carries Z⁴ between bits |
+| `Formulas.signed_digit`, `signed_limb` | chooses the wrong Pedersen magnitude or sign for a table point's y coordinate |
+| `Formulas.correction_schedule` | changes the order of inverse-table factors for a FieldSqrt power, or indexes outside the table |
+| `Formulas.group_bounds`, `group_words`, `prefixes_nonzero`, `reverse_inverses`, `normalize_divide`, `xyzz_many` | exceeds the residue bounds in a group of finite points, produces a zero prefix product, or returns the wrong affine x from a shared inversion |
 | `Group.windows`, `digits_exact`, `digits_small` | loses a carry of signed digits or reads the wrong table entry |
 | `Group.walk_some`, `other_walk`, `window_check`, `Curve.ecOp_iff` | accepts an EC_OP input that the builtin refuses, because its own walk never met the equal x |
 | `Curve.pedersen_windows` | groups the parts of the hash in a way that changes the sum |
 | `Blake.half_any_order`, `rows_rounds`, `lanes_rounds` | mixes in an order that matters, or shuffles rows wrongly |
 | `Field.divide_iff`, `share_eq`, `share_zero`, `divideAll_eq` | proposes a wrong quotient, or lets one zero spoil the other divisions |
+
+The [Pedersen group model](Formulas.lean) takes any nonempty list of
+finite points with independent denominators. It saves prefix products
+of Z² and uses one inversion of the final product. The reverse pass
+preserves the input order of the affine x coordinates. The model
+assumes a successful inversion. It does not cover pointer validity,
+API limits or the scalar fallback.
 
 That P is prime is proven, not assumed.
 

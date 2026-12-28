@@ -539,6 +539,19 @@ static void hashes(void)
         assert(same(&out,hex("0x49ee3eba8c1600700ee1b87eb599f16716b0b1022947733551fde4050ca6804")));
         two[0] = hex("0x3d937c035c878245caf64531a5756109c53068da139362728feb561405371cb");
         two[1] = hex("0x208a0a10250e382e1e4bbe2880906c2791bf6275695e02fbbc6aeff9cd8b31a");
+        {
+            Felt batch[6], expected[3];
+            size_t j;
+            for (j = 0; j < 3; ++j) {
+                batch[2*j] = j ? two[0] : num(0);
+                batch[2*j+1] = j ? two[1] : num(0);
+                assert(cvm_engine_pedersen(e,expected+j,batch+2*j));
+            }
+            assert(cvm_engine_pedersen_many(e,NULL,NULL,0));
+            assert(!cvm_engine_pedersen_many(NULL,batch,batch,3));
+            assert(cvm_engine_pedersen_many(e,batch,batch,3));
+            assert(!memcmp(batch,expected,sizeof expected));
+        }
         assert(cvm_engine_pedersen(e,two,two));             /* in place */
         assert(same(two,hex("0x30e480bed5fe53fa909cc0f8c4d99b8f9f2c016be4c41e13a4848797979c662")));
         out = num(5);

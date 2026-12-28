@@ -459,6 +459,194 @@ theorem shared_collision (f : Registers Fp) (x y u v : Fp)
   · rintro rfl
     grind
 
+/-! ### Signed Pedersen table selections and FieldSqrt scheduling -/
+
+/-- A full window uses a negative digit exactly above the positive tie.
+    The final carry may make the input equal to the radix. -/
+theorem signed_digit (d radix : Int) (hd : 0 ≤ d) (hr : d ≤ radix) (size : radix ≤ 16384) :
+    let c : Int := if d > radix / 2 then 1 else 0
+    let n := d + c * (radix - 2*d)
+    2*d ≤ 32768 ∧ -16384 ≤ radix - 2*d ∧ radix - 2*d ≤ 16384 ∧ 0 ≤ n ∧ n ≤ radix / 2 ∧
+      (if c = 1 then -n else n) + c*radix = d := by
+  dsimp only
+  split <;> simp <;> omega
+
+/-- The mask in windows() selects the corresponding limb of y or 2p-y. -/
+theorem signed_limb (y neg c : BitVec 64) (bit : c = 0 ∨ c = 1) :
+    y ^^^ ((0 - c) &&& (y ^^^ neg)) = if c = 1 then neg else y := by
+  rcases bit with rfl | rfl
+  · change y ^^^ (0#64 &&& (y ^^^ neg)) = y
+    rw [BitVec.zero_and, BitVec.xor_zero]
+  · change y ^^^ ((0#64 - 1#64) &&& (y ^^^ neg)) = neg
+    rw [BitVec.zero_sub, BitVec.neg_one_eq_allOnes, BitVec.allOnes_and,
+        ← BitVec.xor_assoc, BitVec.xor_self, BitVec.zero_xor]
+
+/-- The two loops following a digit lookup in fast_root. Each tuple
+    names a destination power, a byte of the recovered exponent and
+    an inverse-table row. A zero byte omits its product in both orders. -/
+def corrections : List (Nat × Nat × Nat) :=
+  (List.range 12).flatMap fun j =>
+    let targets := (List.range 12).drop (j+1)
+    targets.map (fun i => (i, 2*j, 22 - 2*i + 2*j)) ++
+    targets.map (fun i => (i, 2*j+1, 23 - 2*i + 2*j))
+
+/-- For each power the exact sequence of factors equals the old one
+    applied immediately before its lookup. All indices stay in range. -/
+theorem correction_schedule :
+    (corrections.all fun (i, k, row) => i < 12 && k < 2*i && row < 22) = true ∧
+    ((List.range 12).all fun i =>
+      (corrections.filter fun op => op.1 == i) ==
+      (List.range (2*i)).map fun k => (i, k, 22 - 2*i + k)) = true := by
+  decide +kernel
+
+/-! ### One inversion for the x coordinates of independent Pedersen points
+
+A row is (X, ZZ). The first ZZ initializes the product. Each later row
+keeps the product *before* its own ZZ, so the last product to unwind
+belongs to the last row. The first row consumes the remaining inverse.
+The schedules model `cvm_pedersen_group` in src/curve.c. The field proof
+assumes a successful inversion and finite XYZZ inputs. -/
+
+/-- Multiplication sites use registers X, ZZ, prefix, acc, t. The first
+    prefix is a ZZ and the initial inverse is canonical. On the following
+    rows both fit the bounds checked here, independently of group size. -/
+def groupLimit : Registers Nat
+  | 0 => 2 * P
+  | 1 | 2 => 12 * P / 10
+  | 3 => 105 * P / 100
+  | _ => 1
+
+def fitsGroup (ops : List Op) (dst limit : Nat) : Bool :=
+  match check ops groupLimit with
+  | some c => c 3 ≤ groupLimit 3 && c dst ≤ limit
+  | none => false
+
+theorem group_bounds :
+    fitsGroup [.mul 2 2 1] 2 (105 * P / 100) = true ∧
+    fitsGroup [.mul 4 2 3, .mul 3 3 1, .mul 4 4 0] 4 (113 * P / 100) = true ∧
+    fitsGroup [.mul 4 3 0] 4 (113 * P / 100) = true := by decide +kernel
+
+theorem group_words (r : Registers Nat) (f : Registers Fp)
+    (h : Holds r f groupLimit) (ops : List Op) (dst limit : Nat)
+    (fits : fitsGroup ops dst limit = true) :
+    ∃ c, Holds (ops.foldl words r) (ops.foldl field f) c ∧ c 3 ≤ groupLimit 3 ∧ c dst ≤ limit := by
+  unfold fitsGroup at fits
+  split at fits
+  · next c ok => exact ⟨c, formula ops h ok, by simpa using fits⟩
+  · cases fits
+
+def prefixes (before : Fp) : List (Fp × Fp) → Fp × List (Fp × Fp × Fp)
+  | [] => (before, [])
+  | q :: rest =>
+    let p := prefixes (before * q.2) rest
+    (p.1, (before, q) :: p.2)
+
+/-- The total is invertible exactly when every denominator is nonzero. -/
+theorem prefixes_nonzero (rest : List (Fp × Fp)) (before : Fp) :
+    (prefixes before rest).1 ≠ 0 ↔ before ≠ 0 ∧ ∀ q ∈ rest, q.2 ≠ 0 := by
+  induction rest generalizing before with
+  | nil => simp [prefixes]
+  | cons q rest ih =>
+    change (prefixes (before * q.2) rest).1 ≠ 0 ↔ _
+    rw [ih, List.forall_mem_cons]
+    constructor
+    · rintro ⟨hp, hr⟩
+      refine ⟨?_, ?_, hr⟩
+      · intro e; exact hp (by rw [e, Semiring.zero_mul])
+      · intro e; exact hp (by rw [e, Semiring.mul_zero])
+    · rintro ⟨hb, hq, hr⟩
+      exact ⟨fun e => (no_zero_divisors e).elim hb hq, hr⟩
+
+def normalizeRow (row : Fp × Fp × Fp) (state : Fp × List Fp) : Fp × List Fp :=
+  let (before, x, zz) := row
+  let (acc, done) := state
+  let izz := before * acc
+  (acc * zz, izz * x :: done)
+
+/-- The right fold visits the saved rows in reverse order. Its initial
+    accumulator is the only inversion in the algorithm. -/
+def reversePass (p : Fp × List (Fp × Fp × Fp)) : Fp × List Fp :=
+  p.2.foldr normalizeRow (inverse p.1, [])
+
+theorem inverse_step (before zz : Fp) (hb : before ≠ 0) (hz : zz ≠ 0) :
+    let acc := inverse (before * zz)
+    before * acc = inverse zz ∧ acc * zz = inverse before := by
+  have b := mul_inverse hb
+  have z := mul_inverse hz
+  rw [inverse_mul]
+  constructor <;> grind
+
+theorem reverse_inverses (rest : List (Fp × Fp)) (before : Fp)
+    (ok : (prefixes before rest).1 ≠ 0) :
+    reversePass (prefixes before rest) =
+      (inverse before, rest.map fun q => inverse q.2 * q.1) := by
+  induction rest generalizing before with
+  | nil => rfl
+  | cons q rest ih =>
+    obtain ⟨hb, all⟩ := (prefixes_nonzero _ _).mp ok
+    obtain ⟨iz, prev⟩ := inverse_step before q.2 hb (all q (List.mem_cons_self ..))
+    change normalizeRow (before, q) (reversePass (prefixes (before * q.2) rest)) = _
+    rw [ih (before * q.2) ok]
+    simp only [normalizeRow, prev, iz, List.map_cons]
+
+def normalizeX (first : Fp × Fp) (rest : List (Fp × Fp)) : List Fp :=
+  let (acc, done) := reversePass (prefixes first.2 rest)
+  acc * first.1 :: done
+
+theorem normalize_eq (first : Fp × Fp) (rest : List (Fp × Fp))
+    (ok : (prefixes first.2 rest).1 ≠ 0) :
+    normalizeX first rest = (first :: rest).map fun q => inverse q.2 * q.1 := by
+  unfold normalizeX
+  rw [reverse_inverses _ _ ok]
+  rfl
+
+/-- A nonempty group with an invertible product gives exactly the
+    independent quotients, including the one-row case. -/
+theorem normalize_divide (first : Fp × Fp) (rest : List (Fp × Fp))
+    (ok : (prefixes first.2 rest).1 ≠ 0) :
+    (normalizeX first rest).map some = (first :: rest).map (fun q => divide q.1 q.2) := by
+  rw [normalize_eq _ _ ok, List.map_map]
+  have nz : ∀ q ∈ first :: rest, q.2 ≠ 0 := by
+    rw [List.forall_mem_cons]
+    exact (prefixes_nonzero _ _).mp ok
+  apply List.map_congr_left
+  intro q hq
+  change some (inverse q.2 * q.1) = divide q.1 q.2
+  rw [divide, if_neg (nz q hq), CommSemiring.mul_comm]
+
+/-- A finite XYZZ point has nonzero ZZ and its quotient is the affine x. -/
+theorem xyzz_quotient (f : Registers Fp) (x y : Fp) (h : Represents f (.affine x y)) :
+    f 3 ≠ 0 ∧ inverse (f 3) * f 0 = x := by
+  obtain ⟨z, ⟨nz, sq, u, v, eq, hx, _⟩, _⟩ := h
+  obtain ⟨rfl, rfl⟩ := Point.affine.inj eq
+  have den : f 3 ≠ 0 := by
+    change f 3 = z * z at sq
+    rw [sq]
+    exact fun e => (no_zero_divisors e).elim nz nz
+  refine ⟨den, ?_⟩
+  change f 0 = x * f 3 at hx
+  rw [CommSemiring.mul_comm, hx, Semiring.mul_assoc, mul_inverse den, Semiring.mul_one]
+
+/-- Tag the model inputs with their affine points. Only X and ZZ are
+    read by normalization. No relationship between the rows is needed. -/
+def xRow (q : Registers Fp × Fp × Fp) := (q.1 0, q.1 3)
+
+theorem xyzz_many (first : Registers Fp × Fp × Fp) (rest : List (Registers Fp × Fp × Fp))
+    (finite : ∀ q ∈ first :: rest, Represents q.1 (.affine q.2.1 q.2.2)) :
+    (prefixes (xRow first).2 (rest.map xRow)).1 ≠ 0 ∧
+    normalizeX (xRow first) (rest.map xRow) = (first :: rest).map (fun q => q.2.1) := by
+  have ok : (prefixes (xRow first).2 (rest.map xRow)).1 ≠ 0 := by
+    apply (prefixes_nonzero _ _).mpr
+    refine ⟨(xyzz_quotient _ _ _ (finite first (List.mem_cons_self ..))).1, ?_⟩
+    intro r hr
+    obtain ⟨q, hq, rfl⟩ := List.mem_map.mp hr
+    exact (xyzz_quotient _ _ _ (finite q (List.mem_cons_of_mem _ hq))).1
+  refine ⟨ok, ?_⟩
+  rw [normalize_eq _ _ ok, ← List.map_cons, List.map_map]
+  apply List.map_congr_left
+  intro q hq
+  exact (xyzz_quotient _ _ _ (finite q hq)).2
+
 end Spec.Formulas
 
 #print axioms Spec.Formulas.join_bounds
@@ -478,3 +666,15 @@ end Spec.Formulas
 #print axioms Spec.Formulas.clear_point
 #print axioms Spec.Formulas.set_point
 #print axioms Spec.Formulas.shared_collision
+#print axioms Spec.Formulas.signed_digit
+#print axioms Spec.Formulas.signed_limb
+#print axioms Spec.Formulas.correction_schedule
+#print axioms Spec.Formulas.group_bounds
+#print axioms Spec.Formulas.group_words
+#print axioms Spec.Formulas.prefixes_nonzero
+#print axioms Spec.Formulas.inverse_step
+#print axioms Spec.Formulas.reverse_inverses
+#print axioms Spec.Formulas.normalize_eq
+#print axioms Spec.Formulas.normalize_divide
+#print axioms Spec.Formulas.xyzz_quotient
+#print axioms Spec.Formulas.xyzz_many

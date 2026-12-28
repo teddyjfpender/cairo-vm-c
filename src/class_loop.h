@@ -174,7 +174,7 @@ static size_t append_run(Cvm *v, const CvmHints *h, unsigned tag, size_t remain,
     Segment *s = v->segments+1;
     CvmValue *mem = s->data;
     size_t i, k, n, pc, ap, fp, base[2];
-    const CvmPush *push;
+    const CvmPrepared *push;
     unsigned only_adjustments = PUSH_ADJUST;
 
     pc = v->r.pc.off;
@@ -222,7 +222,7 @@ static size_t append_run(Cvm *v, const CvmHints *h, unsigned tag, size_t remain,
     n = 3 + (tag >> 3);
     if (n > remain) n = remain;
     if (n > s->cap-ap) n = s->cap-ap;
-    push = h->push+pc;
+    push = h->prepared+pc;
     base[0] = ap;
     base[1] = fp;
     if (fp < ((size_t)1 << (tag & 7)) || halt-pc < 2*n) {
@@ -263,12 +263,40 @@ static size_t append_run(Cvm *v, const CvmHints *h, unsigned tag, size_t remain,
     return i;
 }
 
+/* Checked integer products by powers of two used to reconstruct
+ * witnesses. Return zero before writing if bit 251 could be set.
+ * CGuards.witness_products proves the limb identities and bounds. */
+static int witness_product(Felt *out, const Felt *a, unsigned shift)
+{
+    CvmWord lo = a->limb[0], hi = a->limb[1];
+    if (a->limb[2] | a->limb[3]) return 0;
+    /* A zero witness needs no shift or multiplier dispatch. The
+     * caller already checked both operands and the fresh output. */
+    if (!(lo | hi)) { *out = *a; return 1; }
+    if (shift == 64) {
+        out->limb[1] = lo;
+        out->limb[2] = hi;
+        out->limb[3] = 0;
+    } else if (shift == 123) {
+        out->limb[1] = lo << 59;
+        out->limb[2] = (lo >> 5) + (hi << 59);
+        out->limb[3] = hi >> 5;
+    } else if (shift == 128 && !(hi >> 59)) {
+        out->limb[1] = 0;
+        out->limb[2] = lo;
+        out->limb[3] = hi;
+    } else return 0;
+    out->limb[0] = 0;
+    return 1;
+}
+
 /* The entry hints have committed, so return the exact successful
  * prefix. With a low starting AP, the bounded number of increments
  * and the positive signed-16 offsets cannot overflow. Any wrapped
  * negative offset exceeds a segment capacity. */
 CVM_APART
-static size_t calculation_run(Cvm *v, size_t n, size_t halt, unsigned char *marks)
+static size_t calculation_run(Cvm *v, const CvmHints *h, size_t n,
+                              size_t halt, unsigned char *marks)
 {
     const CvmProgram *p = v->program;
     Segment *s = v->segments+1;
@@ -347,7 +375,9 @@ static size_t calculation_run(Cvm *v, size_t n, size_t halt, unsigned char *mark
                 cvm_felt_result(&result,&a->as.f,&b->as.f,d->res);
                 if (!cvm_felt_equal(&result,&dst->as.f)) break;
             } else {
-                cvm_felt_result(&dst->as.f,&a->as.f,&b->as.f,d->res);
+                if (d->res != 2 || d->source != 1 ||
+                    !witness_product(&dst->as.f,&a->as.f,h->prepared[pc].code))
+                    cvm_felt_result(&dst->as.f,&a->as.f,&b->as.f,d->res);
                 dst->kind = CVM_FELT;
                 if (k >= s->used) s->used = k+1;
             }
@@ -855,7 +885,7 @@ equation:
                 if (op >= OP_CALC) {
                     size_t length = 3+(op-OP_CALC);
                     if (length > budget-n) length = budget-n;
-                    i = calculation_run(v,length,halt,marks);
+                    i = calculation_run(v,h,length,halt,marks);
                     /* The hint has run even when no step committed. A
                      * range pointer can require ordinary load deduction. */
                     if (!i && z->kind == CVM_INDIRECT) goto indirect;
