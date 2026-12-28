@@ -1,7 +1,13 @@
 /* Trusted local Starknet OS jobs, Cairo PIE 1.1 on LP64.
  * The capture pass discards cells implied by their first instruction.
  * The build pass knows no trace, complete stack, or OS output cells. */
+#if defined(__linux__) && !defined(CVM_NO_MMAP) && !defined(_DEFAULT_SOURCE)
+#define _DEFAULT_SOURCE 1
+#endif
 #define _POSIX_C_SOURCE 200809L
+#if defined(__linux__) && !defined(CVM_NO_MMAP)
+#include <sys/mman.h>
+#endif
 #include <minizip/unzip.h>
 #include <fcntl.h>
 #include <errno.h>
@@ -243,7 +249,7 @@ typedef struct {
     SnosChecks checks;
     int fd;
     EVP_MD_CTX *digest;
-    int capture, sparse, check_chain, wide, pack, inspect;
+    int capture, sparse, check_chain, wide, pack, inspect, hugepages;
     size_t reserved, check_workers;
     const char *recording, *invalid;
     double header_ms, cpu_ms, validate_ms;
@@ -284,7 +290,29 @@ static Felt decimal(char **cursor) {
     return x;
 }
 
-static void prepare(Job *j) {
+/* Linux transparent huge pages are a best-effort hint. Restrict them
+ * to recorded jobs declaring at least one input row per three mutable
+ * cells, before CPU reconstruction. This density check is a heuristic,
+ * not a memory budget. Plan for the full reservation even on sparse jobs.
+ * Never advise the program image, padding, or adjacent allocations. */
+static void advise_dense_segments(Job *j, size_t rows) {
+#ifdef MADV_HUGEPAGE
+    const uintptr_t align = 2UL << 20;
+    if (3*rows < j->reserved - j->sizes[0]) return;
+    for (size_t i = 1; i < j->count; ++i) {
+        const Segment *s = j->vm->segments+i;
+        if (!s->data || s->cap < align/sizeof *s->data) continue;
+        uintptr_t start = ((uintptr_t)s->data + align-1) & ~(align-1);
+        uintptr_t end = (uintptr_t)(s->data + s->cap) & ~(align-1);
+        if (end > start) (void)madvise((void *)start, end-start, MADV_HUGEPAGE);
+    }
+#else
+    (void)j;
+    (void)rows;
+#endif
+}
+
+static void prepare(Job *j, size_t bytes) {
     static const char prefix[] = "{\"program\":{\"data\":[";
     static const char prime[] = "\"prime\":3618502788666131213697322783095070105623107215331596699973092056135872020481}";
     char *meta = (char *)j->json[1];
@@ -352,6 +380,12 @@ static void prepare(Job *j) {
     fprintf(stderr, "reserved_cells=%zu cell_bytes=%zu\n", total, total*sizeof(CvmValue));
     CHECK(j->sizes[0] == n && j->entry < n && j->steps && j->sizes[1] >= FRAME+11 &&
           j->sizes[2] >= 10 && !j->sizes[5] && !j->sizes[13] && !j->sizes[14], "profile");
+    /* Strict address order allows at most one record per reserved cell.
+     * Sparse jobs additionally exclude the program and output segments.
+     * Check both limits before allocating the VM or opening any output. */
+    CHECK(bytes && bytes % WIDTH == 0, "cell length");
+    size_t omitted = j->sparse ? j->sizes[0] + j->sizes[2] : 0;
+    CHECK(bytes/WIDTH <= total - omitted, "invalid record count");
     j->reserved = total;
     if (j->inspect) {
         free(code);
@@ -362,6 +396,11 @@ static void prepare(Job *j) {
     CHECK(j->program, "program");
     j->vm = cvm_new(j->program, j->sizes, j->count, CVM_BLAKE | CVM_BLAKE_FINAL | CVM_QM31);
     CHECK(j->vm, "VM allocation");
+    if (j->hugepages) {
+        size_t rows = bytes/WIDTH;
+        if (!j->sparse) rows = rows > n ? rows-n : 0;
+        advise_dense_segments(j, rows);
+    }
     for (int i = 0; i < 11; ++i) ok(cvm_bind(j->vm, i+2, kinds[i]));
     /* One immutable window table per dense job, no witness cache. */
     if (j->sizes[3] >= 3*1024) {
@@ -544,7 +583,6 @@ static void load_cells(Job *j, Reader *r) {
     _Static_assert(WIDTH*CHUNK <= BATCH, "queue slot");
     unsigned long prev = (1UL << 63) - 1;
     size_t length = r->memory.uncompressed_size;
-    CHECK(length && !(length % WIDTH), "cell length");
     int method;
     CHECK(unzGoToFilePos64(r->file, &r->position) == UNZ_OK &&
           unzOpenCurrentFile2(r->file, &method, NULL, 1) == UNZ_OK &&
@@ -923,7 +961,8 @@ int main(int argc, char **argv) {
              "  mainnet JOB.zip PIE.zip DIGEST           also query live header boundaries\n"
              "  recorded JOB.zip PIE.zip DIGEST HEADERS  check saved header boundaries\n"
              "  handoff[-live] JOB.zip DIGEST -- CMD ... @PIE@ ...\n"
-             "DIGEST must independently pin all five expanded members. Output paths must be new.");
+             "DIGEST must independently pin all five expanded members (64 lowercase hex digits).\n"
+             "Output paths must be new.");
         return 0;
     }
     int inspect = argc == 3 && !strcmp(argv[1],"inspect");
@@ -939,8 +978,13 @@ int main(int argc, char **argv) {
     }
     int sparse = direct || chain || (argc == 5 && !strcmp(argv[1], "build"));
     int replay = argc == 5 && !strcmp(argv[1], "replay");
-    CHECK(inspect || capture || ((sparse || replay) && strlen(argv[direct ? 3 : 4]) == 64),
+    CHECK(inspect || capture || sparse || replay,
           "capture REFERENCE.zip JOB.zip | build|mainnet JOB.zip PIE.zip DIGEST | recorded JOB.zip PIE.zip DIGEST HEADERS.json | replay SOURCE.zip PIE.zip DIGEST | handoff[-live] JOB.zip DIGEST -- COMMAND ... @PIE@ ...");
+    if (sparse || replay) {
+        const char *pin = argv[direct ? 3 : 4];
+        CHECK(strlen(pin) == 64 && strspn(pin,"0123456789abcdef") == 64,
+              "invalid digest (expected 64 lowercase hex digits)");
+    }
     CHECK(!atexit(cleanup), "cleanup");
     double start = now();
     Job *j = calloc(1, sizeof *j);
@@ -948,6 +992,10 @@ int main(int argc, char **argv) {
     const char *threads = getenv("SNOS_IO_THREADS");
     CHECK(!threads || !strcmp(threads,"2") || !strcmp(threads,"3"), "SNOS_IO_THREADS must be 2 or 3");
     j->wide = threads ? *threads == '3' : sysconf(_SC_NPROCESSORS_ONLN) >= 3;
+    const char *hugepages = getenv("SNOS_HUGEPAGES");
+    CHECK(!hugepages || !strcmp(hugepages,"0") || !strcmp(hugepages,"1"),
+          "SNOS_HUGEPAGES must be 0 or 1");
+    j->hugepages = hugepages && *hugepages == '1';
     const char *checks = getenv("SNOS_CHECK_THREADS");
     CHECK(!checks || (checks[0] >= '1' && checks[0] <= '0'+SNOS_CHECK_LIMIT && !checks[1]),
           "SNOS_CHECK_THREADS must be 1 to 4");
@@ -975,10 +1023,9 @@ int main(int argc, char **argv) {
     Reader *reader = calloc(1, sizeof *reader);
     CHECK(reader, "reader allocation");
     read_job(j, reader, input);
-    prepare(j);
+    size_t bytes = reader->memory.uncompressed_size;
+    prepare(j, bytes);
     if (inspect) {
-        size_t bytes = reader->memory.uncompressed_size;
-        CHECK(bytes % WIDTH == 0 && bytes/WIDTH <= j->reserved, "invalid record count");
         CHECK(unzClose(reader->file) == UNZ_OK && !close(fd), "close input");
         printf("{\"kind\":\"%s\",\"verified\":false,\"steps\":%zu,\"segments\":%zu,"
                "\"program_words\":%zu,\"input_records\":%zu,\"reserved_cells\":%zu,"

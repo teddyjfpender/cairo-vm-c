@@ -113,6 +113,19 @@ def zip_memory(z):
     return z.open('memory.bin')
 
 
+def central_entry(source, member):
+    """Locate a directory entry without relying on member order or ZIP comments."""
+    raw = bytearray(source.read_bytes())
+    with ZipFile(source) as archive:
+        pos = archive.start_dir
+        for info in archive.infolist():
+            require(raw[pos:pos+4] == b'PK\x01\x02', 'central directory')
+            if info.filename == member:
+                return raw, pos
+            pos += 46 + sum(int.from_bytes(raw[pos+k:pos+k+2], 'little') for k in (28, 30, 32))
+    raise AssertionError(member)
+
+
 def check_replay(binary, source, work, pin):
     """A fully assigned PIE has two independent representations.
     Encoding the VM from immutable prefixes must agree with the staged
@@ -141,15 +154,8 @@ def check_replay(binary, source, work, pin):
     # A CRC failure occurs after the last slot, when earlier prefixes
     # have already reached the private archive. Mutate the directory.
     corrupt = work / 'corrupt-input.zip'
-    raw = bytearray(source.read_bytes())
-    with ZipFile(source) as archive:
-        pos = archive.start_dir
-        for info in archive.infolist():
-            require(raw[pos:pos+4] == b'PK\x01\x02', 'central directory')
-            if info.filename == 'memory.bin':
-                raw[pos+16] ^= 1
-                break
-            pos += 46 + sum(int.from_bytes(raw[pos+k:pos+k+2], 'little') for k in (28, 30, 32))
+    raw, pos = central_entry(source, 'memory.bin')
+    raw[pos+16] ^= 1
     corrupt.write_bytes(raw)
     for file, token, reason in [(missing, identity(missing), b'source memory mismatch'),
                                 (corrupt, pin, b'memory'),
@@ -202,6 +208,22 @@ def check(binary, case):
         subprocess.run([binary, 'handoff', job, pin, '--', *child], check=True)
         if case['blocks'] == [15627905, 15627907]:
             check_replay(binary, source, work, pin)
+            # Invalid pins must fail before opening the input.
+            for token in ('g'*64, 'A'*64, pin[:-1]):
+                reject(work / 'absent.zip', token, b'invalid digest')
+            # Advice may be unavailable or ignored. The same receipt and
+            # member bytes are required in every case.
+            for pages in ('0', '1', '2'):
+                dst = work / 'page-test.zip'
+                p = subprocess.run([binary, 'build', job, dst, pin], capture_output=True,
+                                   env={**os.environ, 'SNOS_HUGEPAGES': pages})
+                if pages == '2':
+                    require(p.returncode == 1 and b'SNOS_HUGEPAGES' in p.stderr and
+                            not p.stdout and not dst.exists(), p.stderr)
+                else:
+                    require(p.returncode == 0 and p.stdout.strip() == pin.encode() and
+                            identity(dst) == pin, p.stderr)
+                    dst.unlink()
             marker = work / 'must-not-launch'
             refused = subprocess.run([binary, 'handoff', job, '0'*64, '--',
                                       'cp', '@PIE@', marker], capture_output=True)
@@ -246,12 +268,19 @@ def check(binary, case):
             # Corrupt the ZIP CRC in the central directory. A local header
             # mismatch is also grounds for refusing to open memory.
             broken = work / 'crc.zip'
-            raw = bytearray(job.read_bytes())
-            pos = raw.rfind(b'PK\x01\x02')
-            require(pos > 0 and raw[pos+46:pos+56] == b'snos.cells', 'directory drift')
+            raw, pos = central_entry(job, 'snos.cells')
             raw[pos+16] ^= 1
             broken.write_bytes(raw)
             reject(broken, pin, b'memory')
+            # Sparse jobs cannot carry program or output cells. A declared
+            # record per reserved cell must fail even at metadata preflight.
+            raw[pos+16] ^= 1
+            raw[pos+24:pos+28] = report['memory_bin_bound'].to_bytes(4, 'little')
+            broken.write_bytes(raw)
+            reject(broken, pin, b'invalid record count')
+            over = subprocess.run([binary, 'inspect', broken], capture_output=True)
+            require(over.returncode == 1 and b'invalid record count' in over.stderr and
+                    not over.stdout, over.stderr)
             # Synthetic interior headers. The boundary values come from
             # the pinned OS output. Exercise out-of-order JSON-RPC replies.
             block = 15627904
