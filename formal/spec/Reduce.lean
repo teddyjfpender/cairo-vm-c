@@ -278,7 +278,7 @@ theorem double_cube {x : Nat} (hx : x < 9*P) :
     2*x < R ∧ reduce (x*x) < R ∧ reduce (reduce (x*x) * (2*x)) < 3*P := by
   obtain ⟨m, hm, hs⟩ := reduce_exact (x*x)
   obtain ⟨n, hn, ho⟩ := reduce_exact (reduce (x*x) * (2*x))
-  have bound := Nat.mul_le_mul hx.le hx.le
+  have bound := Nat.mul_le_mul (Nat.le_of_lt hx) (Nat.le_of_lt hx)
   have second := Nat.mul_le_mul_left (reduce (x*x)) (show 2*x ≤ 18*P by omega)
   unfold R P at *
   omega
