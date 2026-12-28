@@ -1,0 +1,2869 @@
+# Made by tests/starknet/reference. tests/starknet/README.md explains it.
+case echo 0x100 0x6563686f 1000000 2 5 6
+call 0x100 returned gas 10000
+result 2 0x5 0x6
+left 999990000 1000000
+case fails 0x100 0x6661696c73 1000000 2 5 6
+left 1000000000 1000000
+why An ASSERT_EQ instruction failed: 1 != 2.
+case args_end 0x100 0x617267735f656e64 1000000 2 5 6
+call 0x100 returned gas 10000
+result 0
+left 999990000 1000000
+case args_gap 0x100 0x617267735f676170 1000000 2 5 6
+call 0x100 returned gas 10000
+result 0
+left 999990000 1000000
+case args_far 0x100 0x617267735f666172 1000000 2 5 6
+call 0x100 returned gas 10000
+result 0
+left 999990000 1000000
+case args_back 0x100 0x617267735f6261636b 1000000 2 5 6
+call 0x100 returned gas 10000
+result 0
+left 999990000 1000000
+case args_peek 0x100 0x617267735f7065656b 1000000 2 5 6
+left 1000000000 1000000
+why Couldn't compute operand op1. Unknown value for memory cell 4:2
+case args_twice 0x100 0x617267735f7477696365 1000000 2 5 6
+left 1000000000 1000000
+why An ASSERT_EQ instruction failed: 8 != 7.
+case args_hole 0x100 0x617267735f686f6c65 1000000 2 5 6
+left 1000000000 1000000
+why Couldn't compute operand op1. Unknown value for memory cell 4:5
+case args_fail 0x100 0x617267735f6661696c 1000000 2 5 6
+left 1000000000 1000000
+why An ASSERT_EQ instruction failed: 1 != 2.
+case args_pointer 0x100 0x617267735f706f696e746572 1000000 2 5 6
+call 0x100 returned gas 10000
+result 0
+left 999990000 1000000
+case args_call 0x100 0x617267735f63616c6c 1000000 2 5 6
+call 0x100 returned gas 91360
+result 0
+call 0x300 returned gas 0 steps 6 holes 0
+result 2 0x5 0x6
+left 999908640 999994
+case args_call_fails 0x100 0x617267735f63616c6c5f6661696c73 1000000 2 5 6
+left 999908640 999998
+why An ASSERT_EQ instruction failed: 1 != 2.
+case args_shape 0x100 0x617267735f7368617065 1000000 2 5 6
+call 0x100 returned gas 10000
+result 0
+left 999990000 1000000
+case program_end 0x100 0x70726f6772616d5f656e64 1000000 2 5 6
+left 1000000000 1000000
+why Out of bounds access to program segment
+case program_gap 0x100 0x70726f6772616d5f676170 1000000 2 5 6
+left 1000000000 1000000
+why Out of bounds access to program segment
+case program_far 0x100 0x70726f6772616d5f666172 1000000 2 5 6
+left 1000000000 1000000
+why Out of bounds access to program segment
+case program_back 0x100 0x70726f6772616d5f6261636b 1000000 2 5 6
+left 1000000000 1000000
+why Out of bounds access to program segment
+case program_peek 0x100 0x70726f6772616d5f7065656b 1000000 2 5 6
+left 1000000000 1000000
+why Couldn't compute operand op1. Unknown value for memory cell 0:5194
+case program_twice 0x100 0x70726f6772616d5f7477696365 1000000 2 5 6
+left 1000000000 1000000
+why An ASSERT_EQ instruction failed: 8 != 7.
+case program_hole 0x100 0x70726f6772616d5f686f6c65 1000000 2 5 6
+left 1000000000 1000000
+why Couldn't compute operand op1. Unknown value for memory cell 0:5197
+case program_fail 0x100 0x70726f6772616d5f6661696c 1000000 2 5 6
+left 1000000000 1000000
+why An ASSERT_EQ instruction failed: 1 != 2.
+case program_pointer 0x100 0x70726f6772616d5f706f696e746572 1000000 2 5 6
+left 1000000000 1000000
+why Out of bounds access to program segment
+case program_call 0x100 0x70726f6772616d5f63616c6c 1000000 2 5 6
+left 999908640 999994
+why Out of bounds access to program segment
+case program_call_fails 0x100 0x70726f6772616d5f63616c6c5f6661696c73 1000000 2 5 6
+left 999908640 999998
+why An ASSERT_EQ instruction failed: 1 != 2.
+case program_shape 0x100 0x70726f6772616d5f7368617065 1000000 2 5 6
+left 1000000000 1000000
+why Out of bounds access to program segment
+case end_end 0x100 0x656e645f656e64 1000000 2 5 6
+call 0x100 returned gas 10000
+result 0
+left 999990000 1000000
+case end_gap 0x100 0x656e645f676170 1000000 2 5 6
+call 0x100 returned gas 10000
+result 0
+left 999990000 1000000
+case end_far 0x100 0x656e645f666172 1000000 2 5 6
+call 0x100 returned gas 10000
+result 0
+left 999990000 1000000
+case end_back 0x100 0x656e645f6261636b 1000000 2 5 6
+call 0x100 returned gas 10000
+result 0
+left 999990000 1000000
+case end_peek 0x100 0x656e645f7065656b 1000000 2 5 6
+left 1000000000 1000000
+why Couldn't compute operand op1. Unknown value for memory cell 5:0
+case end_twice 0x100 0x656e645f7477696365 1000000 2 5 6
+left 1000000000 1000000
+why An ASSERT_EQ instruction failed: 8 != 7.
+case end_hole 0x100 0x656e645f686f6c65 1000000 2 5 6
+left 1000000000 1000000
+why Couldn't compute operand op1. Unknown value for memory cell 5:3
+case end_fail 0x100 0x656e645f6661696c 1000000 2 5 6
+left 1000000000 1000000
+why An ASSERT_EQ instruction failed: 1 != 2.
+case end_pointer 0x100 0x656e645f706f696e746572 1000000 2 5 6
+call 0x100 returned gas 10000
+result 0
+left 999990000 1000000
+case end_call 0x100 0x656e645f63616c6c 1000000 2 5 6
+call 0x100 returned gas 91360
+result 0
+call 0x300 returned gas 0 steps 6 holes 0
+result 2 0x5 0x6
+left 999908640 999994
+case end_call_fails 0x100 0x656e645f63616c6c5f6661696c73 1000000 2 5 6
+left 999908640 999998
+why An ASSERT_EQ instruction failed: 1 != 2.
+case end_shape 0x100 0x656e645f7368617065 1000000 2 5 6
+call 0x100 returned gas 10000
+result 0
+left 999990000 1000000
+case result_end 0x100 0x726573756c745f656e64 1000000 2 5 6
+call 0x100 returned gas 101360
+result 0
+call 0x100 returned gas 10000
+result 2 0x5 0x6
+left 999898640 1000000
+case result_gap 0x100 0x726573756c745f676170 1000000 2 5 6
+call 0x100 returned gas 101360
+result 0
+call 0x100 returned gas 10000
+result 2 0x5 0x6
+left 999898640 1000000
+case result_far 0x100 0x726573756c745f666172 1000000 2 5 6
+call 0x100 returned gas 101360
+result 0
+call 0x100 returned gas 10000
+result 2 0x5 0x6
+left 999898640 1000000
+case result_back 0x100 0x726573756c745f6261636b 1000000 2 5 6
+call 0x100 returned gas 101360
+result 0
+call 0x100 returned gas 10000
+result 2 0x5 0x6
+left 999898640 1000000
+case result_peek 0x100 0x726573756c745f7065656b 1000000 2 5 6
+left 999908640 1000000
+why Couldn't compute operand op1. Unknown value for memory cell 6:2
+case result_twice 0x100 0x726573756c745f7477696365 1000000 2 5 6
+left 999908640 1000000
+why An ASSERT_EQ instruction failed: 8 != 7.
+case result_hole 0x100 0x726573756c745f686f6c65 1000000 2 5 6
+left 999908640 1000000
+why Couldn't compute operand op1. Unknown value for memory cell 6:5
+case result_fail 0x100 0x726573756c745f6661696c 1000000 2 5 6
+left 999908640 1000000
+why An ASSERT_EQ instruction failed: 1 != 2.
+case result_pointer 0x100 0x726573756c745f706f696e746572 1000000 2 5 6
+call 0x100 returned gas 101360
+result 0
+call 0x100 returned gas 10000
+result 2 0x5 0x6
+left 999898640 1000000
+case result_call 0x100 0x726573756c745f63616c6c 1000000 2 5 6
+call 0x100 returned gas 182720
+result 0
+call 0x100 returned gas 10000
+result 2 0x5 0x6
+call 0x300 returned gas 0 steps 6 holes 0
+result 2 0x5 0x6
+left 999817280 999994
+case result_call_fails 0x100 0x726573756c745f63616c6c5f6661696c73 1000000 2 5 6
+left 999817280 999998
+why An ASSERT_EQ instruction failed: 1 != 2.
+case result_shape 0x100 0x726573756c745f7368617065 1000000 2 5 6
+call 0x100 returned gas 101360
+result 0
+call 0x100 returned gas 10000
+result 2 0x5 0x6
+left 999898640 1000000
+case args_send 0x100 0x617267735f73656e64 1000000 2 5 6
+call 0x100 returned gas 101360
+result 3 0x5 0x6 0x7
+call 0x100 returned gas 10000
+result 3 0x5 0x6 0x7
+left 999898640 1000000
+case args_return 0x100 0x617267735f72657475726e 1000000 2 5 6
+call 0x100 returned gas 10000
+result 3 0x5 0x6 0x7
+left 999990000 1000000
+case program_send 0x100 0x70726f6772616d5f73656e64 1000000 2 5 6
+left 999908640 1000000
+why Out of bounds access to program segment
+case program_send_hole 0x100 0x70726f6772616d5f73656e645f686f6c65 1000000 2 5 6
+left 1000000000 1000000
+why Unknown memory cell at address 0:5195
+case program_send_over 0x100 0x70726f6772616d5f73656e645f6f766572 1000000 2 5 6
+left 1000000000 1000000
+why Expected integer at address 0:5193
+case program_run 0x100 0x70726f6772616d5f72756e 1000000 2 5 6
+left 1000000000 1000000
+why Out of bounds access to program segment
+case program_run_bad 0x100 0x70726f6772616d5f72756e5f626164 1000000 2 5 6
+left 1000000000 1000000
+why Blake2s opcode invalid flags 0
+case program_and_args 0x100 0x70726f6772616d5f616e645f61726773 1000000 2 5 6
+left 1000000000 1000000
+why Out of bounds access to program segment
+case new_args_end 0x100 0x6e65775f617267735f656e64 1000000 2 5 6
+call 0x100 returned gas 101360
+result 0
+call 0x100 returned gas 10000
+result 0
+left 999898640 1000000
+case new_program_end 0x100 0x6e65775f70726f6772616d5f656e64 1000000 2 5 6
+left 999908640 1000000
+why Out of bounds access to program segment
+case new_args_fail 0x100 0x6e65775f617267735f6661696c 1000000 2 5 6
+left 999908640 1000000
+why An ASSERT_EQ instruction failed: 1 != 2.
+case old_args_end 0x100 0x6f6c645f617267735f656e64 1000000 2 5 6
+left 999908640 999991
+why Validation failed: Read-only segments.
+case old_program_end 0x100 0x6f6c645f70726f6772616d5f656e64 1000000 2 5 6
+left 999908640 999987
+why Out of bounds access to program segment
+case old_args_fail 0x100 0x6f6c645f617267735f6661696c 1000000 2 5 6
+left 999908640 999995
+why An ASSERT_EQ instruction failed: 1 != 2.
+case frame 0x100 0x6672616d65 1000000 2 5 6
+left 1000000000 1000000
+why Memory addresses must be relocatable
+case stack 0x100 0x737461636b 1000000 2 5 6
+call 0x100 returned gas 10000
+result 0
+left 999990000 1000000
+case args_arcs 0x100 0x617267735f61726373 1000000 2 5 6
+call 0x100 returned gas 10000
+result 0
+left 999990000 1000000
+case program_arcs 0x100 0x70726f6772616d5f61726373 1000000 2 5 6
+left 1000000000 1000000
+why Out of bounds access to program segment
+case result_arcs 0x100 0x726573756c745f61726373 1000000 2 5 6
+call 0x100 returned gas 101360
+result 0
+call 0x100 returned gas 10000
+result 2 0x5 0x6
+left 999898640 1000000
+case failure_end 0x100 0x6661696c7572655f656e64 1000000 2 5 6
+call 0x100 returned gas 91360
+result 0
+call 0x100 panicked gas 0
+result 1 0x454e545259504f494e545f4e4f545f464f554e44
+left 999908640 1000000
+case info_end 0x100 0x696e666f5f656e64 1000000 2 5 6
+call 0x100 returned gas 11240
+result 0
+left 999988760 1000000
+case info_inside 0x100 0x696e666f5f696e73696465 1000000 2 5 6
+call 0x100 returned gas 11240
+result 0
+left 999988760 1000000
+case prices_end 0x100 0x7072696365735f656e64 1000000 2 5 6
+call 0x100 returned gas 10000
+result 0
+left 999990000 1000000
+case range_end 0x100 0x72616e67655f656e64 1000000 2 5 6
+call 0x100 returned gas 10000
+result 0
+left 999990000 1000000
+case range_gap 0x100 0x72616e67655f676170 1000000 2 5 6
+left 1000000000 1000000
+why Missing memory cells for range_check_builtin
+case range_unread 0x100 0x72616e67655f756e72656164 1000000 2 5 6
+call 0x100 returned gas 10000
+result 0
+left 999990000 1000000
+case range_program 0x100 0x72616e67655f70726f6772616d 1000000 2 5 6
+left 1000000000 1000000
+why Out of bounds access to program segment
+case range96_end 0x100 0x72616e676539365f656e64 1000000 2 5 6
+call 0x100 returned gas 10000
+result 0
+left 999990000 1000000
+case range96_gap 0x100 0x72616e676539365f676170 1000000 2 5 6
+call 0x100 returned gas 10000
+result 0
+left 999990000 1000000
+case range96_unread 0x100 0x72616e676539365f756e72656164 1000000 2 5 6
+call 0x100 returned gas 10000
+result 0
+left 999990000 1000000
+case range96_program 0x100 0x72616e676539365f70726f6772616d 1000000 2 5 6
+left 1000000000 1000000
+why Out of bounds access to program segment
+case args_back 0x100 0x617267735f6261636b 6 2 5 6
+call 0x100 returned gas 10000
+result 0
+left 999990000 6
+case args_back 0x100 0x617267735f6261636b 7 2 5 6
+call 0x100 returned gas 10000
+result 0
+left 999990000 7
+case args_back 0x100 0x617267735f6261636b 8 2 5 6
+call 0x100 returned gas 10000
+result 0
+left 999990000 8
+case args_back 0x100 0x617267735f6261636b 9 2 5 6
+call 0x100 returned gas 10000
+result 0
+left 999990000 9
+case args_back 0x100 0x617267735f6261636b 10 2 5 6
+call 0x100 returned gas 10000
+result 0
+left 999990000 10
+case args_back 0x100 0x617267735f6261636b 11 2 5 6
+call 0x100 returned gas 10000
+result 0
+left 999990000 11
+case args_back 0x100 0x617267735f6261636b 12 2 5 6
+call 0x100 returned gas 10000
+result 0
+left 999990000 12
+case args_back 0x100 0x617267735f6261636b 14 2 5 6
+call 0x100 returned gas 10000
+result 0
+left 999990000 14
+case args_back 0x100 0x617267735f6261636b 16 2 5 6
+call 0x100 returned gas 10000
+result 0
+left 999990000 16
+case args_back 0x100 0x617267735f6261636b 18 2 5 6
+call 0x100 returned gas 10000
+result 0
+left 999990000 18
+case args_back 0x100 0x617267735f6261636b 20 2 5 6
+call 0x100 returned gas 10000
+result 0
+left 999990000 20
+case args_back 0x100 0x617267735f6261636b 25 2 5 6
+call 0x100 returned gas 10000
+result 0
+left 999990000 25
+case args_back 0x100 0x617267735f6261636b 30 2 5 6
+call 0x100 returned gas 10000
+result 0
+left 999990000 30
+case args_back 0x100 0x617267735f6261636b 35 2 5 6
+call 0x100 returned gas 10000
+result 0
+left 999990000 35
+case args_back 0x100 0x617267735f6261636b 40 2 5 6
+call 0x100 returned gas 10000
+result 0
+left 999990000 40
+case args_back 0x100 0x617267735f6261636b 45 2 5 6
+call 0x100 returned gas 10000
+result 0
+left 999990000 45
+case program_back 0x100 0x70726f6772616d5f6261636b 6 2 5 6
+left 1000000000 6
+why Out of bounds access to program segment
+case program_back 0x100 0x70726f6772616d5f6261636b 7 2 5 6
+left 1000000000 7
+why Out of bounds access to program segment
+case program_back 0x100 0x70726f6772616d5f6261636b 8 2 5 6
+left 1000000000 8
+why Out of bounds access to program segment
+case program_back 0x100 0x70726f6772616d5f6261636b 9 2 5 6
+left 1000000000 9
+why Out of bounds access to program segment
+case program_back 0x100 0x70726f6772616d5f6261636b 10 2 5 6
+left 1000000000 10
+why Out of bounds access to program segment
+case program_back 0x100 0x70726f6772616d5f6261636b 11 2 5 6
+left 1000000000 11
+why Out of bounds access to program segment
+case program_back 0x100 0x70726f6772616d5f6261636b 12 2 5 6
+left 1000000000 12
+why Out of bounds access to program segment
+case program_back 0x100 0x70726f6772616d5f6261636b 14 2 5 6
+left 1000000000 14
+why Out of bounds access to program segment
+case program_back 0x100 0x70726f6772616d5f6261636b 16 2 5 6
+left 1000000000 16
+why Out of bounds access to program segment
+case program_back 0x100 0x70726f6772616d5f6261636b 18 2 5 6
+left 1000000000 18
+why Out of bounds access to program segment
+case program_back 0x100 0x70726f6772616d5f6261636b 20 2 5 6
+left 1000000000 20
+why Out of bounds access to program segment
+case program_back 0x100 0x70726f6772616d5f6261636b 25 2 5 6
+left 1000000000 25
+why Out of bounds access to program segment
+case program_back 0x100 0x70726f6772616d5f6261636b 30 2 5 6
+left 1000000000 30
+why Out of bounds access to program segment
+case program_back 0x100 0x70726f6772616d5f6261636b 35 2 5 6
+left 1000000000 35
+why Out of bounds access to program segment
+case program_back 0x100 0x70726f6772616d5f6261636b 40 2 5 6
+left 1000000000 40
+why Out of bounds access to program segment
+case program_back 0x100 0x70726f6772616d5f6261636b 45 2 5 6
+left 1000000000 45
+why Out of bounds access to program segment
+case end_back 0x100 0x656e645f6261636b 6 2 5 6
+call 0x100 returned gas 10000
+result 0
+left 999990000 6
+case end_back 0x100 0x656e645f6261636b 7 2 5 6
+call 0x100 returned gas 10000
+result 0
+left 999990000 7
+case end_back 0x100 0x656e645f6261636b 8 2 5 6
+call 0x100 returned gas 10000
+result 0
+left 999990000 8
+case end_back 0x100 0x656e645f6261636b 9 2 5 6
+call 0x100 returned gas 10000
+result 0
+left 999990000 9
+case end_back 0x100 0x656e645f6261636b 10 2 5 6
+call 0x100 returned gas 10000
+result 0
+left 999990000 10
+case end_back 0x100 0x656e645f6261636b 11 2 5 6
+call 0x100 returned gas 10000
+result 0
+left 999990000 11
+case end_back 0x100 0x656e645f6261636b 12 2 5 6
+call 0x100 returned gas 10000
+result 0
+left 999990000 12
+case end_back 0x100 0x656e645f6261636b 14 2 5 6
+call 0x100 returned gas 10000
+result 0
+left 999990000 14
+case end_back 0x100 0x656e645f6261636b 16 2 5 6
+call 0x100 returned gas 10000
+result 0
+left 999990000 16
+case end_back 0x100 0x656e645f6261636b 18 2 5 6
+call 0x100 returned gas 10000
+result 0
+left 999990000 18
+case end_back 0x100 0x656e645f6261636b 20 2 5 6
+call 0x100 returned gas 10000
+result 0
+left 999990000 20
+case end_back 0x100 0x656e645f6261636b 25 2 5 6
+call 0x100 returned gas 10000
+result 0
+left 999990000 25
+case end_back 0x100 0x656e645f6261636b 30 2 5 6
+call 0x100 returned gas 10000
+result 0
+left 999990000 30
+case end_back 0x100 0x656e645f6261636b 35 2 5 6
+call 0x100 returned gas 10000
+result 0
+left 999990000 35
+case end_back 0x100 0x656e645f6261636b 40 2 5 6
+call 0x100 returned gas 10000
+result 0
+left 999990000 40
+case end_back 0x100 0x656e645f6261636b 45 2 5 6
+call 0x100 returned gas 10000
+result 0
+left 999990000 45
+case result_back 0x100 0x726573756c745f6261636b 6 2 5 6
+call 0x100 returned gas 101360
+result 0
+call 0x100 returned gas 10000
+result 2 0x5 0x6
+left 999898640 6
+case result_back 0x100 0x726573756c745f6261636b 7 2 5 6
+call 0x100 returned gas 101360
+result 0
+call 0x100 returned gas 10000
+result 2 0x5 0x6
+left 999898640 7
+case result_back 0x100 0x726573756c745f6261636b 8 2 5 6
+call 0x100 returned gas 101360
+result 0
+call 0x100 returned gas 10000
+result 2 0x5 0x6
+left 999898640 8
+case result_back 0x100 0x726573756c745f6261636b 9 2 5 6
+call 0x100 returned gas 101360
+result 0
+call 0x100 returned gas 10000
+result 2 0x5 0x6
+left 999898640 9
+case result_back 0x100 0x726573756c745f6261636b 10 2 5 6
+call 0x100 returned gas 101360
+result 0
+call 0x100 returned gas 10000
+result 2 0x5 0x6
+left 999898640 10
+case result_back 0x100 0x726573756c745f6261636b 11 2 5 6
+call 0x100 returned gas 101360
+result 0
+call 0x100 returned gas 10000
+result 2 0x5 0x6
+left 999898640 11
+case result_back 0x100 0x726573756c745f6261636b 12 2 5 6
+call 0x100 returned gas 101360
+result 0
+call 0x100 returned gas 10000
+result 2 0x5 0x6
+left 999898640 12
+case result_back 0x100 0x726573756c745f6261636b 14 2 5 6
+call 0x100 returned gas 101360
+result 0
+call 0x100 returned gas 10000
+result 2 0x5 0x6
+left 999898640 14
+case result_back 0x100 0x726573756c745f6261636b 16 2 5 6
+call 0x100 returned gas 101360
+result 0
+call 0x100 returned gas 10000
+result 2 0x5 0x6
+left 999898640 16
+case result_back 0x100 0x726573756c745f6261636b 18 2 5 6
+call 0x100 returned gas 101360
+result 0
+call 0x100 returned gas 10000
+result 2 0x5 0x6
+left 999898640 18
+case result_back 0x100 0x726573756c745f6261636b 20 2 5 6
+call 0x100 returned gas 101360
+result 0
+call 0x100 returned gas 10000
+result 2 0x5 0x6
+left 999898640 20
+case result_back 0x100 0x726573756c745f6261636b 25 2 5 6
+call 0x100 returned gas 101360
+result 0
+call 0x100 returned gas 10000
+result 2 0x5 0x6
+left 999898640 25
+case result_back 0x100 0x726573756c745f6261636b 30 2 5 6
+call 0x100 returned gas 101360
+result 0
+call 0x100 returned gas 10000
+result 2 0x5 0x6
+left 999898640 30
+case result_back 0x100 0x726573756c745f6261636b 35 2 5 6
+call 0x100 returned gas 101360
+result 0
+call 0x100 returned gas 10000
+result 2 0x5 0x6
+left 999898640 35
+case result_back 0x100 0x726573756c745f6261636b 40 2 5 6
+call 0x100 returned gas 101360
+result 0
+call 0x100 returned gas 10000
+result 2 0x5 0x6
+left 999898640 40
+case result_back 0x100 0x726573756c745f6261636b 45 2 5 6
+call 0x100 returned gas 101360
+result 0
+call 0x100 returned gas 10000
+result 2 0x5 0x6
+left 999898640 45
+case args_end 0x100 0x617267735f656e64 1000000 0
+call 0x100 returned gas 10000
+result 0
+left 999990000 1000000
+case args_gap 0x100 0x617267735f676170 1000000 0
+call 0x100 returned gas 10000
+result 0
+left 999990000 1000000
+case echo 0x200 0x6563686f 1000000 2 5 6
+call 0x200 returned gas 0 steps 7 holes 0
+result 2 0x5 0x6
+left 0 999993
+case fails 0x200 0x6661696c73 1000000 2 5 6
+left 0 999999
+why An ASSERT_EQ instruction failed: 1 != 2.
+case args_end 0x200 0x617267735f656e64 1000000 2 5 6
+call 0x200 returned gas 0 steps 9 holes 0
+result 0
+left 0 999991
+case args_gap 0x200 0x617267735f676170 1000000 2 5 6
+call 0x200 returned gas 0 steps 9 holes 5
+result 0
+left 0 999991
+case args_far 0x200 0x617267735f666172 1000000 2 5 6
+call 0x200 returned gas 0 steps 10 holes 30000
+result 0
+left 0 999990
+case args_back 0x200 0x617267735f6261636b 1000000 2 5 6
+call 0x200 returned gas 0 steps 15 holes 0
+result 0
+left 0 999985
+case args_peek 0x200 0x617267735f7065656b 1000000 2 5 6
+left 0 1000000
+why Couldn't compute operand op1. Unknown value for memory cell 4:2
+case args_twice 0x200 0x617267735f7477696365 1000000 2 5 6
+left 0 999995
+why An ASSERT_EQ instruction failed: 8 != 7.
+case args_hole 0x200 0x617267735f686f6c65 1000000 2 5 6
+left 0 999998
+why Couldn't compute operand op1. Unknown value for memory cell 4:5
+case args_fail 0x200 0x617267735f6661696c 1000000 2 5 6
+left 0 999997
+why An ASSERT_EQ instruction failed: 1 != 2.
+case args_pointer 0x200 0x617267735f706f696e746572 1000000 2 5 6
+call 0x200 returned gas 0 steps 8 holes 0
+result 0
+left 0 999992
+case args_call 0x200 0x617267735f63616c6c 1000000 2 5 6
+call 0x200 returned gas 0 steps 23 holes 1
+result 0
+call 0x300 returned gas 0 steps 6 holes 0
+result 2 0x5 0x6
+left 0 999971
+case args_call_fails 0x200 0x617267735f63616c6c5f6661696c73 1000000 2 5 6
+left 0 999986
+why An ASSERT_EQ instruction failed: 1 != 2.
+case args_shape 0x200 0x617267735f7368617065 1000000 2 5 6
+call 0x200 returned gas 0 steps 9 holes 0
+result 0
+left 0 999991
+case program_end 0x200 0x70726f6772616d5f656e64 1000000 2 5 6
+left 0 999986
+why Out of bounds access to program segment
+case program_gap 0x200 0x70726f6772616d5f676170 1000000 2 5 6
+left 0 999986
+why Out of bounds access to program segment
+case program_far 0x200 0x70726f6772616d5f666172 1000000 2 5 6
+left 0 999985
+why Out of bounds access to program segment
+case program_back 0x200 0x70726f6772616d5f6261636b 1000000 2 5 6
+left 0 999980
+why Out of bounds access to program segment
+case program_peek 0x200 0x70726f6772616d5f7065656b 1000000 2 5 6
+left 0 999995
+why Couldn't compute operand op1. Unknown value for memory cell 0:5194
+case program_twice 0x200 0x70726f6772616d5f7477696365 1000000 2 5 6
+left 0 999990
+why An ASSERT_EQ instruction failed: 8 != 7.
+case program_hole 0x200 0x70726f6772616d5f686f6c65 1000000 2 5 6
+left 0 999993
+why Couldn't compute operand op1. Unknown value for memory cell 0:5197
+case program_fail 0x200 0x70726f6772616d5f6661696c 1000000 2 5 6
+left 0 999992
+why An ASSERT_EQ instruction failed: 1 != 2.
+case program_pointer 0x200 0x70726f6772616d5f706f696e746572 1000000 2 5 6
+left 0 999987
+why Out of bounds access to program segment
+case program_call 0x200 0x70726f6772616d5f63616c6c 1000000 2 5 6
+left 0 999966
+why Out of bounds access to program segment
+case program_call_fails 0x200 0x70726f6772616d5f63616c6c5f6661696c73 1000000 2 5 6
+left 0 999981
+why An ASSERT_EQ instruction failed: 1 != 2.
+case program_shape 0x200 0x70726f6772616d5f7368617065 1000000 2 5 6
+left 0 999986
+why Out of bounds access to program segment
+case end_end 0x200 0x656e645f656e64 1000000 2 5 6
+call 0x200 returned gas 0 steps 9 holes 0
+result 0
+left 0 999991
+case end_gap 0x200 0x656e645f676170 1000000 2 5 6
+call 0x200 returned gas 0 steps 9 holes 5
+result 0
+left 0 999991
+case end_far 0x200 0x656e645f666172 1000000 2 5 6
+call 0x200 returned gas 0 steps 10 holes 30000
+result 0
+left 0 999990
+case end_back 0x200 0x656e645f6261636b 1000000 2 5 6
+call 0x200 returned gas 0 steps 15 holes 0
+result 0
+left 0 999985
+case end_peek 0x200 0x656e645f7065656b 1000000 2 5 6
+left 0 1000000
+why Couldn't compute operand op1. Unknown value for memory cell 5:0
+case end_twice 0x200 0x656e645f7477696365 1000000 2 5 6
+left 0 999995
+why An ASSERT_EQ instruction failed: 8 != 7.
+case end_hole 0x200 0x656e645f686f6c65 1000000 2 5 6
+left 0 999998
+why Couldn't compute operand op1. Unknown value for memory cell 5:3
+case end_fail 0x200 0x656e645f6661696c 1000000 2 5 6
+left 0 999997
+why An ASSERT_EQ instruction failed: 1 != 2.
+case end_pointer 0x200 0x656e645f706f696e746572 1000000 2 5 6
+call 0x200 returned gas 0 steps 8 holes 0
+result 0
+left 0 999992
+case end_call 0x200 0x656e645f63616c6c 1000000 2 5 6
+call 0x200 returned gas 0 steps 23 holes 1
+result 0
+call 0x300 returned gas 0 steps 6 holes 0
+result 2 0x5 0x6
+left 0 999971
+case end_call_fails 0x200 0x656e645f63616c6c5f6661696c73 1000000 2 5 6
+left 0 999986
+why An ASSERT_EQ instruction failed: 1 != 2.
+case end_shape 0x200 0x656e645f7368617065 1000000 2 5 6
+call 0x200 returned gas 0 steps 9 holes 0
+result 0
+left 0 999991
+case result_end 0x200 0x726573756c745f656e64 1000000 2 5 6
+call 0x200 returned gas 0 steps 23 holes 1
+result 0
+call 0x100 returned gas 0 steps 7 holes 0
+result 2 0x5 0x6
+left 0 999970
+case result_gap 0x200 0x726573756c745f676170 1000000 2 5 6
+call 0x200 returned gas 0 steps 23 holes 6
+result 0
+call 0x100 returned gas 0 steps 7 holes 0
+result 2 0x5 0x6
+left 0 999970
+case result_far 0x200 0x726573756c745f666172 1000000 2 5 6
+call 0x200 returned gas 0 steps 24 holes 30001
+result 0
+call 0x100 returned gas 0 steps 7 holes 0
+result 2 0x5 0x6
+left 0 999969
+case result_back 0x200 0x726573756c745f6261636b 1000000 2 5 6
+call 0x200 returned gas 0 steps 29 holes 1
+result 0
+call 0x100 returned gas 0 steps 7 holes 0
+result 2 0x5 0x6
+left 0 999964
+case result_peek 0x200 0x726573756c745f7065656b 1000000 2 5 6
+left 0 999980
+why Couldn't compute operand op1. Unknown value for memory cell 6:2
+case result_twice 0x200 0x726573756c745f7477696365 1000000 2 5 6
+left 0 999975
+why An ASSERT_EQ instruction failed: 8 != 7.
+case result_hole 0x200 0x726573756c745f686f6c65 1000000 2 5 6
+left 0 999978
+why Couldn't compute operand op1. Unknown value for memory cell 6:5
+case result_fail 0x200 0x726573756c745f6661696c 1000000 2 5 6
+left 0 999977
+why An ASSERT_EQ instruction failed: 1 != 2.
+case result_pointer 0x200 0x726573756c745f706f696e746572 1000000 2 5 6
+call 0x200 returned gas 0 steps 22 holes 1
+result 0
+call 0x100 returned gas 0 steps 7 holes 0
+result 2 0x5 0x6
+left 0 999971
+case result_call 0x200 0x726573756c745f63616c6c 1000000 2 5 6
+call 0x200 returned gas 0 steps 37 holes 2
+result 0
+call 0x100 returned gas 0 steps 7 holes 0
+result 2 0x5 0x6
+call 0x300 returned gas 0 steps 6 holes 0
+result 2 0x5 0x6
+left 0 999950
+case result_call_fails 0x200 0x726573756c745f63616c6c5f6661696c73 1000000 2 5 6
+left 0 999965
+why An ASSERT_EQ instruction failed: 1 != 2.
+case result_shape 0x200 0x726573756c745f7368617065 1000000 2 5 6
+call 0x200 returned gas 0 steps 23 holes 1
+result 0
+call 0x100 returned gas 0 steps 7 holes 0
+result 2 0x5 0x6
+left 0 999970
+case args_send 0x200 0x617267735f73656e64 1000000 2 5 6
+call 0x200 returned gas 0 steps 24 holes 1
+result 3 0x5 0x6 0x7
+call 0x100 returned gas 0 steps 7 holes 0
+result 3 0x5 0x6 0x7
+left 0 999969
+case args_return 0x200 0x617267735f72657475726e 1000000 2 5 6
+call 0x200 returned gas 0 steps 10 holes 0
+result 3 0x5 0x6 0x7
+left 0 999990
+case program_send 0x200 0x70726f6772616d5f73656e64 1000000 2 5 6
+left 0 999961
+why Out of bounds access to program segment
+case program_send_hole 0x200 0x70726f6772616d5f73656e645f686f6c65 1000000 2 5 6
+left 0 999981
+why Unknown memory cell at address 0:5195
+case program_send_over 0x200 0x70726f6772616d5f73656e645f6f766572 1000000 2 5 6
+left 0 999979
+why Expected integer at address 0:5193
+case program_run 0x200 0x70726f6772616d5f72756e 1000000 2 5 6
+left 0 999983
+why Out of bounds access to program segment
+case program_run_bad 0x200 0x70726f6772616d5f72756e5f626164 1000000 2 5 6
+left 0 999991
+why Blake2s opcode invalid flags 0
+case program_and_args 0x200 0x70726f6772616d5f616e645f61726773 1000000 2 5 6
+left 0 999984
+why Out of bounds access to program segment
+case new_args_end 0x200 0x6e65775f617267735f656e64 1000000 2 5 6
+call 0x200 returned gas 0 steps 21 holes 1
+result 0
+call 0x100 returned gas 0 steps 9 holes 0
+result 0
+left 0 999970
+case new_program_end 0x200 0x6e65775f70726f6772616d5f656e64 1000000 2 5 6
+left 0 999976
+why Out of bounds access to program segment
+case new_args_fail 0x200 0x6e65775f617267735f6661696c 1000000 2 5 6
+left 0 999987
+why An ASSERT_EQ instruction failed: 1 != 2.
+case old_args_end 0x200 0x6f6c645f617267735f656e64 1000000 2 5 6
+left 0 999981
+why Validation failed: Read-only segments.
+case old_program_end 0x200 0x6f6c645f70726f6772616d5f656e64 1000000 2 5 6
+left 0 999977
+why Out of bounds access to program segment
+case old_args_fail 0x200 0x6f6c645f617267735f6661696c 1000000 2 5 6
+left 0 999985
+why An ASSERT_EQ instruction failed: 1 != 2.
+case frame 0x200 0x6672616d65 1000000 2 5 6
+left 0 999999
+why Memory addresses must be relocatable
+case stack 0x200 0x737461636b 1000000 2 5 6
+call 0x200 returned gas 0 steps 8 holes 3
+result 0
+left 0 999992
+case args_arcs 0x200 0x617267735f61726373 1000000 2 5 6
+call 0x200 returned gas 0 steps 10 holes 3
+result 0
+left 0 999990
+case program_arcs 0x200 0x70726f6772616d5f61726373 1000000 2 5 6
+left 0 999985
+why Out of bounds access to program segment
+case result_arcs 0x200 0x726573756c745f61726373 1000000 2 5 6
+call 0x200 returned gas 0 steps 24 holes 4
+result 0
+call 0x100 returned gas 0 steps 7 holes 0
+result 2 0x5 0x6
+left 0 999969
+case failure_end 0x200 0x6661696c7572655f656e64 1000000 2 5 6
+call 0x200 returned gas 0 steps 23 holes 5
+result 0
+call 0x100 panicked gas 0 steps 0 holes 0
+result 1 0x454e545259504f494e545f4e4f545f464f554e44
+left 0 999977
+case info_end 0x200 0x696e666f5f656e64 1000000 2 5 6
+call 0x200 returned gas 0 steps 16 holes 16
+result 0
+left 0 999984
+case info_inside 0x200 0x696e666f5f696e73696465 1000000 2 5 6
+call 0x200 returned gas 0 steps 17 holes 1
+result 0
+left 0 999983
+case prices_end 0x200 0x7072696365735f656e64 1000000 2 5 6
+call 0x200 returned gas 0 steps 15 holes 0
+result 0
+left 0 999985
+case range_end 0x200 0x72616e67655f656e64 1000000 2 5 6
+call 0x200 returned gas 0 steps 10 holes 0 range_check 1
+result 0
+left 0 999990
+case range_gap 0x200 0x72616e67655f676170 1000000 2 5 6
+left 0 999990
+why Missing memory cells for range_check_builtin
+case range_unread 0x200 0x72616e67655f756e72656164 1000000 2 5 6
+call 0x200 returned gas 0 steps 10 holes 0 range_check 1
+result 0
+left 0 999990
+case range_program 0x200 0x72616e67655f70726f6772616d 1000000 2 5 6
+left 0 999983
+why Out of bounds access to program segment
+case range96_end 0x200 0x72616e676539365f656e64 1000000 2 5 6
+call 0x200 returned gas 0 steps 10 holes 0 range_check96 1
+result 0
+left 0 999990
+case range96_gap 0x200 0x72616e676539365f676170 1000000 2 5 6
+call 0x200 returned gas 0 steps 10 holes 0 range_check96 3
+result 0
+left 0 999990
+case range96_unread 0x200 0x72616e676539365f756e72656164 1000000 2 5 6
+call 0x200 returned gas 0 steps 10 holes 0
+result 0
+left 0 999990
+case range96_program 0x200 0x72616e676539365f70726f6772616d 1000000 2 5 6
+left 0 999983
+why Out of bounds access to program segment
+case args_back 0x200 0x617267735f6261636b 6 2 5 6
+left 0 0
+why Could not reach the end of the program. RunResources has no remaining steps.
+case args_back 0x200 0x617267735f6261636b 7 2 5 6
+left 0 0
+why Could not reach the end of the program. RunResources has no remaining steps.
+case args_back 0x200 0x617267735f6261636b 8 2 5 6
+left 0 0
+why Could not reach the end of the program. RunResources has no remaining steps.
+case args_back 0x200 0x617267735f6261636b 9 2 5 6
+left 0 0
+why Could not reach the end of the program. RunResources has no remaining steps.
+case args_back 0x200 0x617267735f6261636b 10 2 5 6
+left 0 0
+why Could not reach the end of the program. RunResources has no remaining steps.
+case args_back 0x200 0x617267735f6261636b 11 2 5 6
+left 0 0
+why Could not reach the end of the program. RunResources has no remaining steps.
+case args_back 0x200 0x617267735f6261636b 12 2 5 6
+left 0 0
+why Could not reach the end of the program. RunResources has no remaining steps.
+case args_back 0x200 0x617267735f6261636b 14 2 5 6
+left 0 0
+why Could not reach the end of the program. RunResources has no remaining steps.
+case args_back 0x200 0x617267735f6261636b 16 2 5 6
+call 0x200 returned gas 0 steps 15 holes 0
+result 0
+left 0 1
+case args_back 0x200 0x617267735f6261636b 18 2 5 6
+call 0x200 returned gas 0 steps 15 holes 0
+result 0
+left 0 3
+case args_back 0x200 0x617267735f6261636b 20 2 5 6
+call 0x200 returned gas 0 steps 15 holes 0
+result 0
+left 0 5
+case args_back 0x200 0x617267735f6261636b 25 2 5 6
+call 0x200 returned gas 0 steps 15 holes 0
+result 0
+left 0 10
+case args_back 0x200 0x617267735f6261636b 30 2 5 6
+call 0x200 returned gas 0 steps 15 holes 0
+result 0
+left 0 15
+case args_back 0x200 0x617267735f6261636b 35 2 5 6
+call 0x200 returned gas 0 steps 15 holes 0
+result 0
+left 0 20
+case args_back 0x200 0x617267735f6261636b 40 2 5 6
+call 0x200 returned gas 0 steps 15 holes 0
+result 0
+left 0 25
+case args_back 0x200 0x617267735f6261636b 45 2 5 6
+call 0x200 returned gas 0 steps 15 holes 0
+result 0
+left 0 30
+case program_back 0x200 0x70726f6772616d5f6261636b 6 2 5 6
+left 0 0
+why Could not reach the end of the program. RunResources has no remaining steps.
+case program_back 0x200 0x70726f6772616d5f6261636b 7 2 5 6
+left 0 0
+why Could not reach the end of the program. RunResources has no remaining steps.
+case program_back 0x200 0x70726f6772616d5f6261636b 8 2 5 6
+left 0 0
+why Could not reach the end of the program. RunResources has no remaining steps.
+case program_back 0x200 0x70726f6772616d5f6261636b 9 2 5 6
+left 0 0
+why Could not reach the end of the program. RunResources has no remaining steps.
+case program_back 0x200 0x70726f6772616d5f6261636b 10 2 5 6
+left 0 0
+why Could not reach the end of the program. RunResources has no remaining steps.
+case program_back 0x200 0x70726f6772616d5f6261636b 11 2 5 6
+left 0 0
+why Could not reach the end of the program. RunResources has no remaining steps.
+case program_back 0x200 0x70726f6772616d5f6261636b 12 2 5 6
+left 0 0
+why Could not reach the end of the program. RunResources has no remaining steps.
+case program_back 0x200 0x70726f6772616d5f6261636b 14 2 5 6
+left 0 0
+why Could not reach the end of the program. RunResources has no remaining steps.
+case program_back 0x200 0x70726f6772616d5f6261636b 16 2 5 6
+left 0 0
+why Could not reach the end of the program. RunResources has no remaining steps.
+case program_back 0x200 0x70726f6772616d5f6261636b 18 2 5 6
+left 0 0
+why Could not reach the end of the program. RunResources has no remaining steps.
+case program_back 0x200 0x70726f6772616d5f6261636b 20 2 5 6
+left 0 0
+why Out of bounds access to program segment
+case program_back 0x200 0x70726f6772616d5f6261636b 25 2 5 6
+left 0 5
+why Out of bounds access to program segment
+case program_back 0x200 0x70726f6772616d5f6261636b 30 2 5 6
+left 0 10
+why Out of bounds access to program segment
+case program_back 0x200 0x70726f6772616d5f6261636b 35 2 5 6
+left 0 15
+why Out of bounds access to program segment
+case program_back 0x200 0x70726f6772616d5f6261636b 40 2 5 6
+left 0 20
+why Out of bounds access to program segment
+case program_back 0x200 0x70726f6772616d5f6261636b 45 2 5 6
+left 0 25
+why Out of bounds access to program segment
+case end_back 0x200 0x656e645f6261636b 6 2 5 6
+left 0 0
+why Could not reach the end of the program. RunResources has no remaining steps.
+case end_back 0x200 0x656e645f6261636b 7 2 5 6
+left 0 0
+why Could not reach the end of the program. RunResources has no remaining steps.
+case end_back 0x200 0x656e645f6261636b 8 2 5 6
+left 0 0
+why Could not reach the end of the program. RunResources has no remaining steps.
+case end_back 0x200 0x656e645f6261636b 9 2 5 6
+left 0 0
+why Could not reach the end of the program. RunResources has no remaining steps.
+case end_back 0x200 0x656e645f6261636b 10 2 5 6
+left 0 0
+why Could not reach the end of the program. RunResources has no remaining steps.
+case end_back 0x200 0x656e645f6261636b 11 2 5 6
+left 0 0
+why Could not reach the end of the program. RunResources has no remaining steps.
+case end_back 0x200 0x656e645f6261636b 12 2 5 6
+left 0 0
+why Could not reach the end of the program. RunResources has no remaining steps.
+case end_back 0x200 0x656e645f6261636b 14 2 5 6
+left 0 0
+why Could not reach the end of the program. RunResources has no remaining steps.
+case end_back 0x200 0x656e645f6261636b 16 2 5 6
+call 0x200 returned gas 0 steps 15 holes 0
+result 0
+left 0 1
+case end_back 0x200 0x656e645f6261636b 18 2 5 6
+call 0x200 returned gas 0 steps 15 holes 0
+result 0
+left 0 3
+case end_back 0x200 0x656e645f6261636b 20 2 5 6
+call 0x200 returned gas 0 steps 15 holes 0
+result 0
+left 0 5
+case end_back 0x200 0x656e645f6261636b 25 2 5 6
+call 0x200 returned gas 0 steps 15 holes 0
+result 0
+left 0 10
+case end_back 0x200 0x656e645f6261636b 30 2 5 6
+call 0x200 returned gas 0 steps 15 holes 0
+result 0
+left 0 15
+case end_back 0x200 0x656e645f6261636b 35 2 5 6
+call 0x200 returned gas 0 steps 15 holes 0
+result 0
+left 0 20
+case end_back 0x200 0x656e645f6261636b 40 2 5 6
+call 0x200 returned gas 0 steps 15 holes 0
+result 0
+left 0 25
+case end_back 0x200 0x656e645f6261636b 45 2 5 6
+call 0x200 returned gas 0 steps 15 holes 0
+result 0
+left 0 30
+case result_back 0x200 0x726573756c745f6261636b 6 2 5 6
+left 0 0
+why Could not reach the end of the program. RunResources has no remaining steps.
+case result_back 0x200 0x726573756c745f6261636b 7 2 5 6
+left 0 0
+why Could not reach the end of the program. RunResources has no remaining steps.
+case result_back 0x200 0x726573756c745f6261636b 8 2 5 6
+left 0 0
+why Could not reach the end of the program. RunResources has no remaining steps.
+case result_back 0x200 0x726573756c745f6261636b 9 2 5 6
+left 0 0
+why Could not reach the end of the program. RunResources has no remaining steps.
+case result_back 0x200 0x726573756c745f6261636b 10 2 5 6
+left 0 0
+why Could not reach the end of the program. RunResources has no remaining steps.
+case result_back 0x200 0x726573756c745f6261636b 11 2 5 6
+left 0 0
+why Could not reach the end of the program. RunResources has no remaining steps.
+case result_back 0x200 0x726573756c745f6261636b 12 2 5 6
+left 0 0
+why Could not reach the end of the program. RunResources has no remaining steps.
+case result_back 0x200 0x726573756c745f6261636b 14 2 5 6
+left 0 0
+why Could not reach the end of the program. RunResources has no remaining steps.
+case result_back 0x200 0x726573756c745f6261636b 16 2 5 6
+left 0 0
+why Could not reach the end of the program. RunResources has no remaining steps.
+case result_back 0x200 0x726573756c745f6261636b 18 2 5 6
+left 0 0
+why Could not reach the end of the program. RunResources has no remaining steps.
+case result_back 0x200 0x726573756c745f6261636b 20 2 5 6
+left 0 0
+why Could not reach the end of the program. RunResources has no remaining steps.
+case result_back 0x200 0x726573756c745f6261636b 25 2 5 6
+left 0 0
+why Could not reach the end of the program. RunResources has no remaining steps.
+case result_back 0x200 0x726573756c745f6261636b 30 2 5 6
+left 0 0
+why Could not reach the end of the program. RunResources has no remaining steps.
+case result_back 0x200 0x726573756c745f6261636b 35 2 5 6
+left 0 0
+why Could not reach the end of the program. RunResources has no remaining steps.
+case result_back 0x200 0x726573756c745f6261636b 40 2 5 6
+call 0x200 returned gas 0 steps 29 holes 1
+result 0
+call 0x100 returned gas 0 steps 7 holes 0
+result 2 0x5 0x6
+left 0 4
+case result_back 0x200 0x726573756c745f6261636b 45 2 5 6
+call 0x200 returned gas 0 steps 29 holes 1
+result 0
+call 0x100 returned gas 0 steps 7 holes 0
+result 2 0x5 0x6
+left 0 9
+case args_end 0x200 0x617267735f656e64 1000000 0
+call 0x200 returned gas 0 steps 9 holes 0
+result 0
+left 0 999991
+case args_gap 0x200 0x617267735f676170 1000000 0
+call 0x200 returned gas 0 steps 9 holes 5
+result 0
+left 0 999991
+case echo 0x300 0x6563686f 1000000 2 5 6
+call 0x300 returned gas 0 steps 6 holes 0
+result 2 0x5 0x6
+left 0 999994
+case fails 0x300 0x6661696c73 1000000 2 5 6
+left 0 999998
+why An ASSERT_EQ instruction failed: 1 != 2.
+case args_end 0x300 0x617267735f656e64 1000000 2 5 6
+left 0 999991
+why Validation failed: Read-only segments.
+case args_gap 0x300 0x617267735f676170 1000000 2 5 6
+left 0 999991
+why Validation failed: Read-only segments.
+case args_far 0x300 0x617267735f666172 1000000 2 5 6
+left 0 999990
+why Validation failed: Read-only segments.
+case args_back 0x300 0x617267735f6261636b 1000000 2 5 6
+left 0 999985
+why Validation failed: Read-only segments.
+case args_peek 0x300 0x617267735f7065656b 1000000 2 5 6
+left 0 999998
+why Couldn't compute operand op1. Unknown value for memory cell 3:2
+case args_twice 0x300 0x617267735f7477696365 1000000 2 5 6
+left 0 999993
+why An ASSERT_EQ instruction failed: 8 != 7.
+case args_hole 0x300 0x617267735f686f6c65 1000000 2 5 6
+left 0 999996
+why Couldn't compute operand op1. Unknown value for memory cell 3:5
+case args_fail 0x300 0x617267735f6661696c 1000000 2 5 6
+left 0 999995
+why An ASSERT_EQ instruction failed: 1 != 2.
+case args_pointer 0x300 0x617267735f706f696e746572 1000000 2 5 6
+left 0 999992
+why Validation failed: Read-only segments.
+case args_call 0x300 0x617267735f63616c6c 1000000 2 5 6
+left 0 999971
+why Validation failed: Read-only segments.
+case args_call_fails 0x300 0x617267735f63616c6c5f6661696c73 1000000 2 5 6
+left 0 999984
+why An ASSERT_EQ instruction failed: 1 != 2.
+case args_shape 0x300 0x617267735f7368617065 1000000 2 5 6
+left 0 999991
+why Validation failed: Syscall segment size.
+case program_end 0x300 0x70726f6772616d5f656e64 1000000 2 5 6
+left 0 999987
+why Out of bounds access to program segment
+case program_gap 0x300 0x70726f6772616d5f676170 1000000 2 5 6
+left 0 999987
+why Out of bounds access to program segment
+case program_far 0x300 0x70726f6772616d5f666172 1000000 2 5 6
+left 0 999986
+why Out of bounds access to program segment
+case program_back 0x300 0x70726f6772616d5f6261636b 1000000 2 5 6
+left 0 999981
+why Out of bounds access to program segment
+case program_peek 0x300 0x70726f6772616d5f7065656b 1000000 2 5 6
+left 0 999994
+why Couldn't compute operand op1. Unknown value for memory cell 0:5241
+case program_twice 0x300 0x70726f6772616d5f7477696365 1000000 2 5 6
+left 0 999989
+why An ASSERT_EQ instruction failed: 8 != 7.
+case program_hole 0x300 0x70726f6772616d5f686f6c65 1000000 2 5 6
+left 0 999992
+why Couldn't compute operand op1. Unknown value for memory cell 0:5244
+case program_fail 0x300 0x70726f6772616d5f6661696c 1000000 2 5 6
+left 0 999991
+why An ASSERT_EQ instruction failed: 1 != 2.
+case program_pointer 0x300 0x70726f6772616d5f706f696e746572 1000000 2 5 6
+left 0 999988
+why Out of bounds access to program segment
+case program_call 0x300 0x70726f6772616d5f63616c6c 1000000 2 5 6
+left 0 999967
+why Out of bounds access to program segment
+case program_call_fails 0x300 0x70726f6772616d5f63616c6c5f6661696c73 1000000 2 5 6
+left 0 999980
+why An ASSERT_EQ instruction failed: 1 != 2.
+case program_shape 0x300 0x70726f6772616d5f7368617065 1000000 2 5 6
+left 0 999987
+why Out of bounds access to program segment
+case end_end 0x300 0x656e645f656e64 1000000 2 5 6
+call 0x300 returned gas 0 steps 8 holes 0
+result 0
+left 0 999992
+case end_gap 0x300 0x656e645f676170 1000000 2 5 6
+call 0x300 returned gas 0 steps 8 holes 5
+result 0
+left 0 999992
+case end_far 0x300 0x656e645f666172 1000000 2 5 6
+call 0x300 returned gas 0 steps 9 holes 30000
+result 0
+left 0 999991
+case end_back 0x300 0x656e645f6261636b 1000000 2 5 6
+call 0x300 returned gas 0 steps 14 holes 0
+result 0
+left 0 999986
+case end_peek 0x300 0x656e645f7065656b 1000000 2 5 6
+left 0 999999
+why Couldn't compute operand op1. Unknown value for memory cell 5:0
+case end_twice 0x300 0x656e645f7477696365 1000000 2 5 6
+left 0 999994
+why An ASSERT_EQ instruction failed: 8 != 7.
+case end_hole 0x300 0x656e645f686f6c65 1000000 2 5 6
+left 0 999997
+why Couldn't compute operand op1. Unknown value for memory cell 5:3
+case end_fail 0x300 0x656e645f6661696c 1000000 2 5 6
+left 0 999996
+why An ASSERT_EQ instruction failed: 1 != 2.
+case end_pointer 0x300 0x656e645f706f696e746572 1000000 2 5 6
+call 0x300 returned gas 0 steps 7 holes 0
+result 0
+left 0 999993
+case end_call 0x300 0x656e645f63616c6c 1000000 2 5 6
+call 0x300 returned gas 0 steps 22 holes 0
+result 0
+call 0x300 returned gas 0 steps 6 holes 0
+result 2 0x5 0x6
+left 0 999972
+case end_call_fails 0x300 0x656e645f63616c6c5f6661696c73 1000000 2 5 6
+left 0 999985
+why An ASSERT_EQ instruction failed: 1 != 2.
+case end_shape 0x300 0x656e645f7368617065 1000000 2 5 6
+left 0 999992
+why Validation failed: Syscall segment size.
+case result_end 0x300 0x726573756c745f656e64 1000000 2 5 6
+left 0 999971
+why Validation failed: Read-only segments.
+case result_gap 0x300 0x726573756c745f676170 1000000 2 5 6
+left 0 999971
+why Validation failed: Read-only segments.
+case result_far 0x300 0x726573756c745f666172 1000000 2 5 6
+left 0 999970
+why Validation failed: Read-only segments.
+case result_back 0x300 0x726573756c745f6261636b 1000000 2 5 6
+left 0 999965
+why Validation failed: Read-only segments.
+case result_peek 0x300 0x726573756c745f7065656b 1000000 2 5 6
+left 0 999978
+why Couldn't compute operand op1. Unknown value for memory cell 6:2
+case result_twice 0x300 0x726573756c745f7477696365 1000000 2 5 6
+left 0 999973
+why An ASSERT_EQ instruction failed: 8 != 7.
+case result_hole 0x300 0x726573756c745f686f6c65 1000000 2 5 6
+left 0 999976
+why Couldn't compute operand op1. Unknown value for memory cell 6:5
+case result_fail 0x300 0x726573756c745f6661696c 1000000 2 5 6
+left 0 999975
+why An ASSERT_EQ instruction failed: 1 != 2.
+case result_pointer 0x300 0x726573756c745f706f696e746572 1000000 2 5 6
+left 0 999972
+why Validation failed: Read-only segments.
+case result_call 0x300 0x726573756c745f63616c6c 1000000 2 5 6
+left 0 999951
+why Validation failed: Read-only segments.
+case result_call_fails 0x300 0x726573756c745f63616c6c5f6661696c73 1000000 2 5 6
+left 0 999964
+why An ASSERT_EQ instruction failed: 1 != 2.
+case result_shape 0x300 0x726573756c745f7368617065 1000000 2 5 6
+left 0 999971
+why Validation failed: Syscall segment size.
+case args_send 0x300 0x617267735f73656e64 1000000 2 5 6
+left 0 999970
+why Validation failed: Read-only segments.
+case args_return 0x300 0x617267735f72657475726e 1000000 2 5 6
+left 0 999991
+why Validation failed: Read-only segments.
+case program_send 0x300 0x70726f6772616d5f73656e64 1000000 2 5 6
+left 0 999963
+why Out of bounds access to program segment
+case program_send_hole 0x300 0x70726f6772616d5f73656e645f686f6c65 1000000 2 5 6
+left 0 999981
+why Unknown memory cell at address 0:5242
+case program_send_over 0x300 0x70726f6772616d5f73656e645f6f766572 1000000 2 5 6
+left 0 999963
+why Out of bounds access to program segment
+case program_run 0x300 0x70726f6772616d5f72756e 1000000 2 5 6
+left 0 999984
+why Out of bounds access to program segment
+case program_run_bad 0x300 0x70726f6772616d5f72756e5f626164 1000000 2 5 6
+left 0 999990
+why Blake2s opcode invalid flags 0
+case program_and_args 0x300 0x70726f6772616d5f616e645f61726773 1000000 2 5 6
+left 0 999984
+why Out of bounds access to program segment
+case new_args_end 0x300 0x6e65775f617267735f656e64 1000000 2 5 6
+call 0x300 returned gas 0 steps 20 holes 0
+result 0
+call 0x100 returned gas 0 steps 9 holes 0
+result 0
+left 0 999971
+case new_program_end 0x300 0x6e65775f70726f6772616d5f656e64 1000000 2 5 6
+left 0 999975
+why Out of bounds access to program segment
+case new_args_fail 0x300 0x6e65775f617267735f6661696c 1000000 2 5 6
+left 0 999986
+why An ASSERT_EQ instruction failed: 1 != 2.
+case old_args_end 0x300 0x6f6c645f617267735f656e64 1000000 2 5 6
+left 0 999980
+why Validation failed: Read-only segments.
+case old_program_end 0x300 0x6f6c645f70726f6772616d5f656e64 1000000 2 5 6
+left 0 999976
+why Out of bounds access to program segment
+case old_args_fail 0x300 0x6f6c645f617267735f6661696c 1000000 2 5 6
+left 0 999984
+why An ASSERT_EQ instruction failed: 1 != 2.
+case frame 0x300 0x6672616d65 1000000 2 5 6
+left 0 999998
+why Memory addresses must be relocatable
+case stack 0x300 0x737461636b 1000000 2 5 6
+call 0x300 returned gas 0 steps 7 holes 5
+result 0
+left 0 999993
+case implicit 0x300 0x696d706c69636974 1000000 2 5 6
+call 0x300 returned gas 0 steps 8 holes 0
+result 0
+left 0 999992
+case implicit_gap 0x300 0x696d706c696369745f676170 1000000 2 5 6
+call 0x300 returned gas 0 steps 8 holes 3
+result 0
+left 0 999992
+case args_split 0x300 0x617267735f73706c6974 1000000 2 5 6
+left 0 999986
+why Validation failed: Read-only segments.
+case program_split 0x300 0x70726f6772616d5f73706c6974 1000000 2 5 6
+left 0 999982
+why Out of bounds access to program segment
+case syscall_unread 0x300 0x73797363616c6c5f756e72656164 1000000 2 5 6
+left 0 999992
+why Validation failed: Syscall segment size.
+case args_back 0x300 0x617267735f6261636b 6 2 5 6
+left 0 0
+why Could not reach the end of the program. RunResources has no remaining steps.
+case args_back 0x300 0x617267735f6261636b 7 2 5 6
+left 0 0
+why Could not reach the end of the program. RunResources has no remaining steps.
+case args_back 0x300 0x617267735f6261636b 8 2 5 6
+left 0 0
+why Could not reach the end of the program. RunResources has no remaining steps.
+case args_back 0x300 0x617267735f6261636b 9 2 5 6
+left 0 0
+why Could not reach the end of the program. RunResources has no remaining steps.
+case args_back 0x300 0x617267735f6261636b 10 2 5 6
+left 0 0
+why Could not reach the end of the program. RunResources has no remaining steps.
+case args_back 0x300 0x617267735f6261636b 11 2 5 6
+left 0 0
+why Could not reach the end of the program. RunResources has no remaining steps.
+case args_back 0x300 0x617267735f6261636b 12 2 5 6
+left 0 0
+why Could not reach the end of the program. RunResources has no remaining steps.
+case args_back 0x300 0x617267735f6261636b 14 2 5 6
+left 0 0
+why Could not reach the end of the program. RunResources has no remaining steps.
+case args_back 0x300 0x617267735f6261636b 16 2 5 6
+left 0 1
+why Validation failed: Read-only segments.
+case args_back 0x300 0x617267735f6261636b 18 2 5 6
+left 0 3
+why Validation failed: Read-only segments.
+case args_back 0x300 0x617267735f6261636b 20 2 5 6
+left 0 5
+why Validation failed: Read-only segments.
+case args_back 0x300 0x617267735f6261636b 25 2 5 6
+left 0 10
+why Validation failed: Read-only segments.
+case args_back 0x300 0x617267735f6261636b 30 2 5 6
+left 0 15
+why Validation failed: Read-only segments.
+case args_back 0x300 0x617267735f6261636b 35 2 5 6
+left 0 20
+why Validation failed: Read-only segments.
+case args_back 0x300 0x617267735f6261636b 40 2 5 6
+left 0 25
+why Validation failed: Read-only segments.
+case args_back 0x300 0x617267735f6261636b 45 2 5 6
+left 0 30
+why Validation failed: Read-only segments.
+case program_back 0x300 0x70726f6772616d5f6261636b 6 2 5 6
+left 0 0
+why Could not reach the end of the program. RunResources has no remaining steps.
+case program_back 0x300 0x70726f6772616d5f6261636b 7 2 5 6
+left 0 0
+why Could not reach the end of the program. RunResources has no remaining steps.
+case program_back 0x300 0x70726f6772616d5f6261636b 8 2 5 6
+left 0 0
+why Could not reach the end of the program. RunResources has no remaining steps.
+case program_back 0x300 0x70726f6772616d5f6261636b 9 2 5 6
+left 0 0
+why Could not reach the end of the program. RunResources has no remaining steps.
+case program_back 0x300 0x70726f6772616d5f6261636b 10 2 5 6
+left 0 0
+why Could not reach the end of the program. RunResources has no remaining steps.
+case program_back 0x300 0x70726f6772616d5f6261636b 11 2 5 6
+left 0 0
+why Could not reach the end of the program. RunResources has no remaining steps.
+case program_back 0x300 0x70726f6772616d5f6261636b 12 2 5 6
+left 0 0
+why Could not reach the end of the program. RunResources has no remaining steps.
+case program_back 0x300 0x70726f6772616d5f6261636b 14 2 5 6
+left 0 0
+why Could not reach the end of the program. RunResources has no remaining steps.
+case program_back 0x300 0x70726f6772616d5f6261636b 16 2 5 6
+left 0 0
+why Could not reach the end of the program. RunResources has no remaining steps.
+case program_back 0x300 0x70726f6772616d5f6261636b 18 2 5 6
+left 0 0
+why Could not reach the end of the program. RunResources has no remaining steps.
+case program_back 0x300 0x70726f6772616d5f6261636b 20 2 5 6
+left 0 1
+why Out of bounds access to program segment
+case program_back 0x300 0x70726f6772616d5f6261636b 25 2 5 6
+left 0 6
+why Out of bounds access to program segment
+case program_back 0x300 0x70726f6772616d5f6261636b 30 2 5 6
+left 0 11
+why Out of bounds access to program segment
+case program_back 0x300 0x70726f6772616d5f6261636b 35 2 5 6
+left 0 16
+why Out of bounds access to program segment
+case program_back 0x300 0x70726f6772616d5f6261636b 40 2 5 6
+left 0 21
+why Out of bounds access to program segment
+case program_back 0x300 0x70726f6772616d5f6261636b 45 2 5 6
+left 0 26
+why Out of bounds access to program segment
+case end_back 0x300 0x656e645f6261636b 6 2 5 6
+left 0 0
+why Could not reach the end of the program. RunResources has no remaining steps.
+case end_back 0x300 0x656e645f6261636b 7 2 5 6
+left 0 0
+why Could not reach the end of the program. RunResources has no remaining steps.
+case end_back 0x300 0x656e645f6261636b 8 2 5 6
+left 0 0
+why Could not reach the end of the program. RunResources has no remaining steps.
+case end_back 0x300 0x656e645f6261636b 9 2 5 6
+left 0 0
+why Could not reach the end of the program. RunResources has no remaining steps.
+case end_back 0x300 0x656e645f6261636b 10 2 5 6
+left 0 0
+why Could not reach the end of the program. RunResources has no remaining steps.
+case end_back 0x300 0x656e645f6261636b 11 2 5 6
+left 0 0
+why Could not reach the end of the program. RunResources has no remaining steps.
+case end_back 0x300 0x656e645f6261636b 12 2 5 6
+left 0 0
+why Could not reach the end of the program. RunResources has no remaining steps.
+case end_back 0x300 0x656e645f6261636b 14 2 5 6
+call 0x300 returned gas 0 steps 14 holes 0
+result 0
+left 0 0
+case end_back 0x300 0x656e645f6261636b 16 2 5 6
+call 0x300 returned gas 0 steps 14 holes 0
+result 0
+left 0 2
+case end_back 0x300 0x656e645f6261636b 18 2 5 6
+call 0x300 returned gas 0 steps 14 holes 0
+result 0
+left 0 4
+case end_back 0x300 0x656e645f6261636b 20 2 5 6
+call 0x300 returned gas 0 steps 14 holes 0
+result 0
+left 0 6
+case end_back 0x300 0x656e645f6261636b 25 2 5 6
+call 0x300 returned gas 0 steps 14 holes 0
+result 0
+left 0 11
+case end_back 0x300 0x656e645f6261636b 30 2 5 6
+call 0x300 returned gas 0 steps 14 holes 0
+result 0
+left 0 16
+case end_back 0x300 0x656e645f6261636b 35 2 5 6
+call 0x300 returned gas 0 steps 14 holes 0
+result 0
+left 0 21
+case end_back 0x300 0x656e645f6261636b 40 2 5 6
+call 0x300 returned gas 0 steps 14 holes 0
+result 0
+left 0 26
+case end_back 0x300 0x656e645f6261636b 45 2 5 6
+call 0x300 returned gas 0 steps 14 holes 0
+result 0
+left 0 31
+case result_back 0x300 0x726573756c745f6261636b 6 2 5 6
+left 0 0
+why Could not reach the end of the program. RunResources has no remaining steps.
+case result_back 0x300 0x726573756c745f6261636b 7 2 5 6
+left 0 0
+why Could not reach the end of the program. RunResources has no remaining steps.
+case result_back 0x300 0x726573756c745f6261636b 8 2 5 6
+left 0 0
+why Could not reach the end of the program. RunResources has no remaining steps.
+case result_back 0x300 0x726573756c745f6261636b 9 2 5 6
+left 0 0
+why Could not reach the end of the program. RunResources has no remaining steps.
+case result_back 0x300 0x726573756c745f6261636b 10 2 5 6
+left 0 0
+why Could not reach the end of the program. RunResources has no remaining steps.
+case result_back 0x300 0x726573756c745f6261636b 11 2 5 6
+left 0 0
+why Could not reach the end of the program. RunResources has no remaining steps.
+case result_back 0x300 0x726573756c745f6261636b 12 2 5 6
+left 0 0
+why Could not reach the end of the program. RunResources has no remaining steps.
+case result_back 0x300 0x726573756c745f6261636b 14 2 5 6
+left 0 0
+why Could not reach the end of the program. RunResources has no remaining steps.
+case result_back 0x300 0x726573756c745f6261636b 16 2 5 6
+left 0 0
+why Could not reach the end of the program. RunResources has no remaining steps.
+case result_back 0x300 0x726573756c745f6261636b 18 2 5 6
+left 0 0
+why Could not reach the end of the program. RunResources has no remaining steps.
+case result_back 0x300 0x726573756c745f6261636b 20 2 5 6
+left 0 0
+why Could not reach the end of the program. RunResources has no remaining steps.
+case result_back 0x300 0x726573756c745f6261636b 25 2 5 6
+left 0 0
+why Could not reach the end of the program. RunResources has no remaining steps.
+case result_back 0x300 0x726573756c745f6261636b 30 2 5 6
+left 0 0
+why Could not reach the end of the program. RunResources has no remaining steps.
+case result_back 0x300 0x726573756c745f6261636b 35 2 5 6
+left 0 0
+why Validation failed: Read-only segments.
+case result_back 0x300 0x726573756c745f6261636b 40 2 5 6
+left 0 5
+why Validation failed: Read-only segments.
+case result_back 0x300 0x726573756c745f6261636b 45 2 5 6
+left 0 10
+why Validation failed: Read-only segments.
+case args_end 0x300 0x617267735f656e64 1000000 0
+left 0 999991
+why Validation failed: Read-only segments.
+case args_gap 0x300 0x617267735f676170 1000000 0
+left 0 999991
+why Validation failed: Read-only segments.
+case test_write_to_call_contract_return_value 0x400 0x2c939a085348fb33b913740b92ae57519219ae53bbdf099e5d9c2209b9e2f9 1000000 0
+left 0 999948
+why Validation failed: Read-only segments.
+case test_write_to_call_contract_return_value 0x400 0x2c939a085348fb33b913740b92ae57519219ae53bbdf099e5d9c2209b9e2f9 4 0
+left 0 0
+why Could not reach the end of the program. RunResources has no remaining steps.
+case test_write_to_call_contract_return_value 0x400 0x2c939a085348fb33b913740b92ae57519219ae53bbdf099e5d9c2209b9e2f9 8 0
+left 0 0
+why Could not reach the end of the program. RunResources has no remaining steps.
+case test_write_to_call_contract_return_value 0x400 0x2c939a085348fb33b913740b92ae57519219ae53bbdf099e5d9c2209b9e2f9 12 0
+left 0 0
+why Could not reach the end of the program. RunResources has no remaining steps.
+case test_write_to_call_contract_return_value 0x400 0x2c939a085348fb33b913740b92ae57519219ae53bbdf099e5d9c2209b9e2f9 15 0
+left 0 0
+why Could not reach the end of the program. RunResources has no remaining steps.
+case test_write_to_call_contract_return_value 0x400 0x2c939a085348fb33b913740b92ae57519219ae53bbdf099e5d9c2209b9e2f9 20 0
+left 0 0
+why Could not reach the end of the program. RunResources has no remaining steps.
+case test_write_to_call_contract_return_value 0x400 0x2c939a085348fb33b913740b92ae57519219ae53bbdf099e5d9c2209b9e2f9 23 0
+left 0 0
+why Could not reach the end of the program. RunResources has no remaining steps.
+case test_write_to_call_contract_return_value 0x400 0x2c939a085348fb33b913740b92ae57519219ae53bbdf099e5d9c2209b9e2f9 25 0
+left 0 0
+why Could not reach the end of the program. RunResources has no remaining steps.
+case test_write_to_call_contract_return_value 0x400 0x2c939a085348fb33b913740b92ae57519219ae53bbdf099e5d9c2209b9e2f9 26 0
+left 0 0
+why Could not reach the end of the program. RunResources has no remaining steps.
+case test_write_to_call_contract_return_value 0x400 0x2c939a085348fb33b913740b92ae57519219ae53bbdf099e5d9c2209b9e2f9 40 0
+left 0 0
+why Could not reach the end of the program. RunResources has no remaining steps.
+case test_write_to_call_contract_return_value 0x400 0x2c939a085348fb33b913740b92ae57519219ae53bbdf099e5d9c2209b9e2f9 51 0
+left 0 0
+why Could not reach the end of the program. RunResources has no remaining steps.
+case test_write_to_call_contract_return_value 0x400 0x2c939a085348fb33b913740b92ae57519219ae53bbdf099e5d9c2209b9e2f9 52 0
+left 0 0
+why Validation failed: Read-only segments.
+case test_out_of_bounds_write_to_calldata_segment 0x400 0x8bc4c57de13a8f8833b956581a6ac1767e09671e0380811fef6e0b08d074c4 1000000 3 2 5 6
+left 0 999974
+why Validation failed: Read-only segments.
+case test_out_of_bounds_write_to_calldata_segment 0x400 0x8bc4c57de13a8f8833b956581a6ac1767e09671e0380811fef6e0b08d074c4 4 3 2 5 6
+left 0 0
+why Could not reach the end of the program. RunResources has no remaining steps.
+case test_out_of_bounds_write_to_calldata_segment 0x400 0x8bc4c57de13a8f8833b956581a6ac1767e09671e0380811fef6e0b08d074c4 8 3 2 5 6
+left 0 0
+why Could not reach the end of the program. RunResources has no remaining steps.
+case test_out_of_bounds_write_to_calldata_segment 0x400 0x8bc4c57de13a8f8833b956581a6ac1767e09671e0380811fef6e0b08d074c4 12 3 2 5 6
+left 0 0
+why Could not reach the end of the program. RunResources has no remaining steps.
+case test_out_of_bounds_write_to_calldata_segment 0x400 0x8bc4c57de13a8f8833b956581a6ac1767e09671e0380811fef6e0b08d074c4 15 3 2 5 6
+left 0 0
+why Could not reach the end of the program. RunResources has no remaining steps.
+case test_out_of_bounds_write_to_calldata_segment 0x400 0x8bc4c57de13a8f8833b956581a6ac1767e09671e0380811fef6e0b08d074c4 20 3 2 5 6
+left 0 0
+why Could not reach the end of the program. RunResources has no remaining steps.
+case test_out_of_bounds_write_to_calldata_segment 0x400 0x8bc4c57de13a8f8833b956581a6ac1767e09671e0380811fef6e0b08d074c4 23 3 2 5 6
+left 0 0
+why Could not reach the end of the program. RunResources has no remaining steps.
+case test_out_of_bounds_write_to_calldata_segment 0x400 0x8bc4c57de13a8f8833b956581a6ac1767e09671e0380811fef6e0b08d074c4 25 3 2 5 6
+left 0 0
+why Could not reach the end of the program. RunResources has no remaining steps.
+case test_out_of_bounds_write_to_calldata_segment 0x400 0x8bc4c57de13a8f8833b956581a6ac1767e09671e0380811fef6e0b08d074c4 26 3 2 5 6
+left 0 0
+why Validation failed: Read-only segments.
+case test_out_of_bounds_write_to_calldata_segment 0x400 0x8bc4c57de13a8f8833b956581a6ac1767e09671e0380811fef6e0b08d074c4 40 3 2 5 6
+left 0 14
+why Validation failed: Read-only segments.
+case test_out_of_bounds_write_to_calldata_segment 0x400 0x8bc4c57de13a8f8833b956581a6ac1767e09671e0380811fef6e0b08d074c4 51 3 2 5 6
+left 0 25
+why Validation failed: Read-only segments.
+case test_out_of_bounds_write_to_calldata_segment 0x400 0x8bc4c57de13a8f8833b956581a6ac1767e09671e0380811fef6e0b08d074c4 52 3 2 5 6
+left 0 26
+why Validation failed: Read-only segments.
+case test_write_to_program_segment 0x400 0x8f8d1811ae1c316ccd7ad9959fb75541262fa5d53eba1d09371a6928e84729 1000000 0
+left 0 999984
+why Out of bounds access to program segment
+case test_write_to_program_segment 0x400 0x8f8d1811ae1c316ccd7ad9959fb75541262fa5d53eba1d09371a6928e84729 4 0
+left 0 0
+why Could not reach the end of the program. RunResources has no remaining steps.
+case test_write_to_program_segment 0x400 0x8f8d1811ae1c316ccd7ad9959fb75541262fa5d53eba1d09371a6928e84729 8 0
+left 0 0
+why Could not reach the end of the program. RunResources has no remaining steps.
+case test_write_to_program_segment 0x400 0x8f8d1811ae1c316ccd7ad9959fb75541262fa5d53eba1d09371a6928e84729 12 0
+left 0 0
+why Could not reach the end of the program. RunResources has no remaining steps.
+case test_write_to_program_segment 0x400 0x8f8d1811ae1c316ccd7ad9959fb75541262fa5d53eba1d09371a6928e84729 15 0
+left 0 0
+why Could not reach the end of the program. RunResources has no remaining steps.
+case test_write_to_program_segment 0x400 0x8f8d1811ae1c316ccd7ad9959fb75541262fa5d53eba1d09371a6928e84729 20 0
+left 0 4
+why Out of bounds access to program segment
+case test_write_to_program_segment 0x400 0x8f8d1811ae1c316ccd7ad9959fb75541262fa5d53eba1d09371a6928e84729 23 0
+left 0 7
+why Out of bounds access to program segment
+case test_write_to_program_segment 0x400 0x8f8d1811ae1c316ccd7ad9959fb75541262fa5d53eba1d09371a6928e84729 25 0
+left 0 9
+why Out of bounds access to program segment
+case test_write_to_program_segment 0x400 0x8f8d1811ae1c316ccd7ad9959fb75541262fa5d53eba1d09371a6928e84729 26 0
+left 0 10
+why Out of bounds access to program segment
+case test_write_to_program_segment 0x400 0x8f8d1811ae1c316ccd7ad9959fb75541262fa5d53eba1d09371a6928e84729 40 0
+left 0 24
+why Out of bounds access to program segment
+case test_write_to_program_segment 0x400 0x8f8d1811ae1c316ccd7ad9959fb75541262fa5d53eba1d09371a6928e84729 51 0
+left 0 35
+why Out of bounds access to program segment
+case test_write_to_program_segment 0x400 0x8f8d1811ae1c316ccd7ad9959fb75541262fa5d53eba1d09371a6928e84729 52 0
+left 0 36
+why Out of bounds access to program segment
+case test_out_of_bounds_write_to_tx_info_segment 0x400 0x1f92bb948681e432c3c857490a2bdec3e583d166c47cace6d91b35b54c35ba4 1000000 0
+left 0 999977
+why Validation failed: Read-only segments.
+case test_out_of_bounds_write_to_tx_info_segment 0x400 0x1f92bb948681e432c3c857490a2bdec3e583d166c47cace6d91b35b54c35ba4 4 0
+left 0 0
+why Could not reach the end of the program. RunResources has no remaining steps.
+case test_out_of_bounds_write_to_tx_info_segment 0x400 0x1f92bb948681e432c3c857490a2bdec3e583d166c47cace6d91b35b54c35ba4 8 0
+left 0 0
+why Could not reach the end of the program. RunResources has no remaining steps.
+case test_out_of_bounds_write_to_tx_info_segment 0x400 0x1f92bb948681e432c3c857490a2bdec3e583d166c47cace6d91b35b54c35ba4 12 0
+left 0 0
+why Could not reach the end of the program. RunResources has no remaining steps.
+case test_out_of_bounds_write_to_tx_info_segment 0x400 0x1f92bb948681e432c3c857490a2bdec3e583d166c47cace6d91b35b54c35ba4 15 0
+left 0 0
+why Could not reach the end of the program. RunResources has no remaining steps.
+case test_out_of_bounds_write_to_tx_info_segment 0x400 0x1f92bb948681e432c3c857490a2bdec3e583d166c47cace6d91b35b54c35ba4 20 0
+left 0 0
+why Could not reach the end of the program. RunResources has no remaining steps.
+case test_out_of_bounds_write_to_tx_info_segment 0x400 0x1f92bb948681e432c3c857490a2bdec3e583d166c47cace6d91b35b54c35ba4 23 0
+left 0 0
+why Validation failed: Read-only segments.
+case test_out_of_bounds_write_to_tx_info_segment 0x400 0x1f92bb948681e432c3c857490a2bdec3e583d166c47cace6d91b35b54c35ba4 25 0
+left 0 2
+why Validation failed: Read-only segments.
+case test_out_of_bounds_write_to_tx_info_segment 0x400 0x1f92bb948681e432c3c857490a2bdec3e583d166c47cace6d91b35b54c35ba4 26 0
+left 0 3
+why Validation failed: Read-only segments.
+case test_out_of_bounds_write_to_tx_info_segment 0x400 0x1f92bb948681e432c3c857490a2bdec3e583d166c47cace6d91b35b54c35ba4 40 0
+left 0 17
+why Validation failed: Read-only segments.
+case test_out_of_bounds_write_to_tx_info_segment 0x400 0x1f92bb948681e432c3c857490a2bdec3e583d166c47cace6d91b35b54c35ba4 51 0
+left 0 28
+why Validation failed: Read-only segments.
+case test_out_of_bounds_write_to_tx_info_segment 0x400 0x1f92bb948681e432c3c857490a2bdec3e583d166c47cace6d91b35b54c35ba4 52 0
+left 0 29
+why Validation failed: Read-only segments.
+case test_out_of_bounds_write_to_signature_segment 0x400 0x338f4da96a6002dd4d8dd8ec91966ed87598b2ddec84d4aa83e119b6a620dd8 1000000 0
+left 0 999975
+why Validation failed: Read-only segments.
+case test_out_of_bounds_write_to_signature_segment 0x400 0x338f4da96a6002dd4d8dd8ec91966ed87598b2ddec84d4aa83e119b6a620dd8 4 0
+left 0 0
+why Could not reach the end of the program. RunResources has no remaining steps.
+case test_out_of_bounds_write_to_signature_segment 0x400 0x338f4da96a6002dd4d8dd8ec91966ed87598b2ddec84d4aa83e119b6a620dd8 8 0
+left 0 0
+why Could not reach the end of the program. RunResources has no remaining steps.
+case test_out_of_bounds_write_to_signature_segment 0x400 0x338f4da96a6002dd4d8dd8ec91966ed87598b2ddec84d4aa83e119b6a620dd8 12 0
+left 0 0
+why Could not reach the end of the program. RunResources has no remaining steps.
+case test_out_of_bounds_write_to_signature_segment 0x400 0x338f4da96a6002dd4d8dd8ec91966ed87598b2ddec84d4aa83e119b6a620dd8 15 0
+left 0 0
+why Could not reach the end of the program. RunResources has no remaining steps.
+case test_out_of_bounds_write_to_signature_segment 0x400 0x338f4da96a6002dd4d8dd8ec91966ed87598b2ddec84d4aa83e119b6a620dd8 20 0
+left 0 0
+why Could not reach the end of the program. RunResources has no remaining steps.
+case test_out_of_bounds_write_to_signature_segment 0x400 0x338f4da96a6002dd4d8dd8ec91966ed87598b2ddec84d4aa83e119b6a620dd8 23 0
+left 0 0
+why Could not reach the end of the program. RunResources has no remaining steps.
+case test_out_of_bounds_write_to_signature_segment 0x400 0x338f4da96a6002dd4d8dd8ec91966ed87598b2ddec84d4aa83e119b6a620dd8 25 0
+left 0 0
+why Validation failed: Read-only segments.
+case test_out_of_bounds_write_to_signature_segment 0x400 0x338f4da96a6002dd4d8dd8ec91966ed87598b2ddec84d4aa83e119b6a620dd8 26 0
+left 0 1
+why Validation failed: Read-only segments.
+case test_out_of_bounds_write_to_signature_segment 0x400 0x338f4da96a6002dd4d8dd8ec91966ed87598b2ddec84d4aa83e119b6a620dd8 40 0
+left 0 15
+why Validation failed: Read-only segments.
+case test_out_of_bounds_write_to_signature_segment 0x400 0x338f4da96a6002dd4d8dd8ec91966ed87598b2ddec84d4aa83e119b6a620dd8 51 0
+left 0 26
+why Validation failed: Read-only segments.
+case test_out_of_bounds_write_to_signature_segment 0x400 0x338f4da96a6002dd4d8dd8ec91966ed87598b2ddec84d4aa83e119b6a620dd8 52 0
+left 0 27
+why Validation failed: Read-only segments.
+case random0 0x100 0x72616e646f6d30 1000000 2 5 6
+left 999908640 999991
+why Validation failed: Read-only segments.
+case random0 0x200 0x72616e646f6d30 1000000 2 5 6
+left 0 999974
+why Validation failed: Read-only segments.
+case random0 0x300 0x72616e646f6d30 1000000 2 5 6
+left 0 999973
+why An ASSERT_EQ instruction failed: 1 != 2.
+case random1 0x100 0x72616e646f6d31 6 2 5 6
+left 999908640 0
+why Could not reach the end of the program. RunResources has no remaining steps.
+case random1 0x200 0x72616e646f6d31 1000000 2 5 6
+call 0x200 returned gas 0 steps 26 holes 1
+result 0
+call 0x200 returned gas 0 steps 9 holes 5
+result 0
+left 0 999965
+case random1 0x300 0x72616e646f6d31 1000000 2 5 6
+left 0 999969
+why Out of bounds access to program segment
+case random2 0x100 0x72616e646f6d32 1000000 2 5 6
+left 999735920 999991
+why An ASSERT_EQ instruction failed: 1 != 2.
+case random2 0x200 0x72616e646f6d32 1000000 2 5 6
+left 0 999941
+why An ASSERT_EQ instruction failed: 1 != 2.
+case random2 0x300 0x72616e646f6d32 44 2 5 6
+left 0 28
+why Validation failed: Read-only segments.
+case random3 0x100 0x72616e646f6d33 1000000 2 5 6
+call 0x100 returned gas 10000
+result 0
+left 999990000 1000000
+case random3 0x200 0x72616e646f6d33 1000000 2 5 6
+call 0x200 returned gas 0 steps 16 holes 0
+result 0
+left 0 999984
+case random3 0x300 0x72616e646f6d33 32 2 5 6
+left 0 0
+why Could not reach the end of the program. RunResources has no remaining steps.
+case random4 0x100 0x72616e646f6d34 1000000 2 5 6
+left 1000000000 1000000
+why An ASSERT_EQ instruction failed: 1 != 2.
+case random4 0x200 0x72616e646f6d34 1000000 2 5 6
+left 0 999994
+why An ASSERT_EQ instruction failed: 1 != 2.
+case random4 0x300 0x72616e646f6d34 1000000 2 5 6
+call 0x300 returned gas 0 steps 14 holes 9
+result 0
+left 0 999986
+case random5 0x100 0x72616e646f6d35 47 2 5 6
+call 0x100 returned gas 10000
+result 0
+left 999990000 47
+case random5 0x200 0x72616e646f6d35 1000000 2 5 6
+call 0x200 returned gas 0 steps 16 holes 3
+result 0
+left 0 999984
+case random5 0x300 0x72616e646f6d35 1000000 2 5 6
+left 0 999961
+why Out of bounds access to program segment
+case random6 0x100 0x72616e646f6d36 26 2 5 6
+call 0x100 returned gas 264080
+result 0
+call 0x300 returned gas 0 steps 6 holes 0
+result 2 0x5 0x6
+call 0x300 returned gas 0 steps 6 holes 0
+result 2 0x5 0x6
+call 0x100 returned gas 10000
+result 2 0x5 0x6
+left 999735920 14
+case random6 0x200 0x72616e646f6d36 1000000 2 5 6
+call 0x200 returned gas 0 steps 60 holes 20
+result 0
+call 0x300 returned gas 0 steps 6 holes 0
+result 2 0x5 0x6
+call 0x300 returned gas 0 steps 6 holes 0
+result 2 0x5 0x6
+call 0x100 returned gas 0 steps 7 holes 0
+result 2 0x5 0x6
+left 0 999921
+case random6 0x300 0x72616e646f6d36 1000000 2 5 6
+left 0 999975
+why Validation failed: Read-only segments.
+case random7 0x100 0x72616e646f6d37 1000000 2 5 6
+call 0x100 returned gas 10000
+result 0
+left 999990000 1000000
+case random7 0x200 0x72616e646f6d37 1000000 2 5 6
+call 0x200 returned gas 0 steps 16 holes 8
+result 0
+left 0 999984
+case random7 0x300 0x72616e646f6d37 36 2 5 6
+left 0 0
+why Could not reach the end of the program. RunResources has no remaining steps.
+case random8 0x100 0x72616e646f6d38 46 2 5 6
+left 1000000000 46
+why Couldn't compute operand op1. Unknown value for memory cell 5:3
+case random8 0x200 0x72616e646f6d38 90 2 5 6
+left 0 85
+why Couldn't compute operand op1. Unknown value for memory cell 5:3
+case random8 0x300 0x72616e646f6d38 48 2 5 6
+left 0 5
+why Validation failed: Read-only segments.
+case random9 0x100 0x72616e646f6d39 1000000 2 5 6
+call 0x100 returned gas 10000
+result 0
+left 999990000 1000000
+case random9 0x200 0x72616e646f6d39 1000000 2 5 6
+call 0x200 returned gas 0 steps 20 holes 3
+result 0
+left 0 999980
+case random9 0x300 0x72616e646f6d39 1000000 2 5 6
+left 0 999920
+why Out of bounds access to program segment
+case random10 0x100 0x72616e646f6d3130 15 2 5 6
+call 0x100 returned gas 101360
+result 0
+call 0x100 returned gas 10000
+result 0
+left 999898640 15
+case random10 0x200 0x72616e646f6d3130 1000000 2 5 6
+call 0x200 returned gas 0 steps 33 holes 5
+result 0
+call 0x100 returned gas 0 steps 9 holes 5
+result 0
+left 0 999958
+case random10 0x300 0x72616e646f6d3130 1000000 2 5 6
+left 0 999982
+why An ASSERT_EQ instruction failed: 1 != 2.
+case random11 0x100 0x72616e646f6d3131 1000000 2 5 6
+left 999908640 1000000
+why An ASSERT_EQ instruction failed: 1 != 2.
+case random11 0x200 0x72616e646f6d3131 1000000 2 5 6
+left 0 999980
+why An ASSERT_EQ instruction failed: 1 != 2.
+case random11 0x300 0x72616e646f6d3131 1000000 2 5 6
+left 0 999986
+why Out of bounds access to program segment
+case random12 0x100 0x72616e646f6d3132 81 2 5 6
+left 999908640 81
+why Couldn't compute operand op1. Unknown value for memory cell 5:2
+case random12 0x200 0x72616e646f6d3132 1000000 2 5 6
+left 0 999973
+why Couldn't compute operand op1. Unknown value for memory cell 5:2
+case random12 0x300 0x72616e646f6d3132 36 2 5 6
+left 0 0
+why Could not reach the end of the program. RunResources has no remaining steps.
+case random13 0x100 0x72616e646f6d3133 1000000 2 5 6
+call 0x100 returned gas 10000
+result 0
+left 999990000 1000000
+case random13 0x200 0x72616e646f6d3133 1000000 2 5 6
+call 0x200 returned gas 0 steps 20 holes 2
+result 0
+left 0 999980
+case random13 0x300 0x72616e646f6d3133 76 2 5 6
+left 0 68
+why An ASSERT_EQ instruction failed: 1 != 2.
+case random14 0x100 0x72616e646f6d3134 39 2 5 6
+left 999908640 25
+why Out of bounds access to program segment
+case random14 0x200 0x72616e646f6d3134 85 2 5 6
+left 0 52
+why Out of bounds access to program segment
+case random14 0x300 0x72616e646f6d3134 1000000 2 5 6
+left 0 999969
+why Out of bounds access to program segment
+case random15 0x100 0x72616e646f6d3135 1000000 2 5 6
+call 0x100 returned gas 10000
+result 0
+left 999990000 1000000
+case random15 0x200 0x72616e646f6d3135 38 2 5 6
+call 0x200 returned gas 0 steps 16 holes 1
+result 0
+left 0 22
+case random15 0x300 0x72616e646f6d3135 1000000 2 5 6
+left 0 999976
+why An ASSERT_EQ instruction failed: 1 != 2.
+case random16 0x100 0x72616e646f6d3136 21 2 5 6
+left 1000000000 21
+why Couldn't compute operand op1. Unknown value for memory cell 4:2
+case random16 0x200 0x72616e646f6d3136 40 2 5 6
+left 0 35
+why Couldn't compute operand op1. Unknown value for memory cell 4:2
+case random16 0x300 0x72616e646f6d3136 1000000 2 5 6
+left 0 999982
+why Validation failed: Read-only segments.
+case random17 0x100 0x72616e646f6d3137 1000000 2 5 6
+call 0x100 returned gas 91360
+result 0
+call 0x200 returned gas 0 steps 9 holes 5
+result 0
+left 999908640 999991
+case random17 0x200 0x72616e646f6d3137 1000000 2 5 6
+call 0x200 returned gas 0 steps 32 holes 2
+result 0
+call 0x200 returned gas 0 steps 9 holes 5
+result 0
+left 0 999959
+case random17 0x300 0x72616e646f6d3137 1000000 2 5 6
+call 0x300 returned gas 0 steps 26 holes 0
+result 0
+call 0x200 returned gas 0 steps 9 holes 5
+result 0
+left 0 999965
+case random18 0x100 0x72616e646f6d3138 1000000 2 5 6
+left 1000000000 1000000
+why Out of bounds access to program segment
+case random18 0x200 0x72616e646f6d3138 1000000 2 5 6
+left 0 999986
+why Out of bounds access to program segment
+case random18 0x300 0x72616e646f6d3138 1000000 2 5 6
+left 0 999980
+why Out of bounds access to program segment
+case random19 0x100 0x72616e646f6d3139 62 2 5 6
+call 0x100 returned gas 10000
+result 0
+left 999990000 62
+case random19 0x200 0x72616e646f6d3139 1000000 2 5 6
+call 0x200 returned gas 0 steps 12 holes 0
+result 0
+left 0 999988
+case random19 0x300 0x72616e646f6d3139 1000000 2 5 6
+left 0 999969
+why Out of bounds access to program segment
+case random20 0x100 0x72616e646f6d3230 1000000 2 5 6
+call 0x100 returned gas 10000
+result 0
+left 999990000 1000000
+case random20 0x200 0x72616e646f6d3230 1000000 2 5 6
+call 0x200 returned gas 0 steps 14 holes 2
+result 0
+left 0 999986
+case random20 0x300 0x72616e646f6d3230 78 2 5 6
+left 0 17
+why Validation failed: Read-only segments.
+case random21 0x100 0x72616e646f6d3231 1000000 2 5 6
+call 0x100 returned gas 10000
+result 0
+left 999990000 1000000
+case random21 0x200 0x72616e646f6d3231 1000000 2 5 6
+call 0x200 returned gas 0 steps 14 holes 3
+result 0
+left 0 999986
+case random21 0x300 0x72616e646f6d3231 1000000 2 5 6
+left 0 999982
+why An ASSERT_EQ instruction failed: 1 != 2.
+case random22 0x100 0x72616e646f6d3232 43 2 5 6
+call 0x100 returned gas 101360
+result 0
+call 0x100 returned gas 10000
+result 0
+left 999898640 43
+case random22 0x200 0x72616e646f6d3232 1000000 2 5 6
+call 0x200 returned gas 0 steps 28 holes 3
+result 0
+call 0x100 returned gas 0 steps 9 holes 5
+result 0
+left 0 999963
+case random22 0x300 0x72616e646f6d3232 1000000 2 5 6
+left 0 999961
+why Validation failed: Read-only segments.
+case random23 0x100 0x72616e646f6d3233 1000000 2 5 6
+left 999908640 1000000
+why An ASSERT_EQ instruction failed: 1 != 2.
+case random23 0x200 0x72616e646f6d3233 1000000 2 5 6
+left 0 999982
+why An ASSERT_EQ instruction failed: 1 != 2.
+case random23 0x300 0x72616e646f6d3233 1000000 2 5 6
+left 0 999984
+why Validation failed: Read-only segments.
+case random24 0x100 0x72616e646f6d3234 17 2 5 6
+left 1000000000 17
+why Couldn't compute operand op1. Unknown value for memory cell 4:2
+case random24 0x200 0x72616e646f6d3234 1000000 2 5 6
+left 0 999995
+why Couldn't compute operand op1. Unknown value for memory cell 4:2
+case random24 0x300 0x72616e646f6d3234 1000000 2 5 6
+left 0 999942
+why Out of bounds access to program segment
+case random25 0x100 0x72616e646f6d3235 1000000 2 5 6
+left 1000000000 1000000
+why An ASSERT_EQ instruction failed: 1 != 2.
+case random25 0x200 0x72616e646f6d3235 40 2 5 6
+left 0 32
+why An ASSERT_EQ instruction failed: 1 != 2.
+case random25 0x300 0x72616e646f6d3235 1000000 2 5 6
+call 0x300 returned gas 0 steps 12 holes 0
+result 0
+left 0 999988
+case random26 0x100 0x72616e646f6d3236 1000000 2 5 6
+call 0x100 returned gas 10000
+result 0
+left 999990000 1000000
+case random26 0x200 0x72616e646f6d3236 1000000 2 5 6
+call 0x200 returned gas 0 steps 18 holes 4
+result 0
+left 0 999982
+case random26 0x300 0x72616e646f6d3236 1000000 2 5 6
+left 0 999988
+why An ASSERT_EQ instruction failed: 1 != 2.
+case random27 0x100 0x72616e646f6d3237 1000000 2 5 6
+call 0x100 returned gas 91360
+result 0
+call 0x200 returned gas 0 steps 9 holes 5
+result 0
+left 999908640 999991
+case random27 0x200 0x72616e646f6d3237 49 2 5 6
+call 0x200 returned gas 0 steps 30 holes 9
+result 0
+call 0x200 returned gas 0 steps 9 holes 5
+result 0
+left 0 10
+case random27 0x300 0x72616e646f6d3237 1000000 2 5 6
+left 0 999982
+why Validation failed: Read-only segments.
+case random28 0x100 0x72616e646f6d3238 1000000 2 5 6
+call 0x100 returned gas 10000
+result 0
+left 999990000 1000000
+case random28 0x200 0x72616e646f6d3238 1000000 2 5 6
+call 0x200 returned gas 0 steps 19 holes 10
+result 0
+left 0 999981
+case random28 0x300 0x72616e646f6d3238 1000000 2 5 6
+left 0 999970
+why Validation failed: Read-only segments.
+case random29 0x100 0x72616e646f6d3239 86 2 5 6
+left 999908640 86
+why An ASSERT_EQ instruction failed: 1 != 2.
+case random29 0x200 0x72616e646f6d3239 1000000 2 5 6
+left 0 999982
+why An ASSERT_EQ instruction failed: 1 != 2.
+case random29 0x300 0x72616e646f6d3239 1000000 2 5 6
+call 0x300 returned gas 0 steps 26 holes 0
+result 0
+call 0x100 returned gas 0 steps 7 holes 0
+result 2 0x5 0x6
+left 0 999967
+case random30 0x100 0x72616e646f6d3330 77 2 5 6
+left 999908640 75
+why An ASSERT_EQ instruction failed: 1 != 2.
+case random30 0x200 0x72616e646f6d3330 1000000 2 5 6
+left 0 999983
+why An ASSERT_EQ instruction failed: 1 != 2.
+case random30 0x300 0x72616e646f6d3330 87 2 5 6
+left 0 44
+why Validation failed: Read-only segments.
+case random31 0x100 0x72616e646f6d3331 1000000 2 5 6
+left 1000000000 1000000
+why An ASSERT_EQ instruction failed: 1 != 2.
+case random31 0x200 0x72616e646f6d3331 64 2 5 6
+left 0 58
+why An ASSERT_EQ instruction failed: 1 != 2.
+case random31 0x300 0x72616e646f6d3331 8 2 5 6
+left 0 0
+why Could not reach the end of the program. RunResources has no remaining steps.
+case random32 0x100 0x72616e646f6d3332 1000000 2 5 6
+call 0x100 returned gas 10000
+result 0
+left 999990000 1000000
+case random32 0x200 0x72616e646f6d3332 55 2 5 6
+call 0x200 returned gas 0 steps 14 holes 0
+result 0
+left 0 41
+case random32 0x300 0x72616e646f6d3332 1000000 2 5 6
+left 0 999959
+why Out of bounds access to program segment
+case random33 0x100 0x72616e646f6d3333 1000000 2 5 6
+call 0x100 returned gas 10000
+result 0
+left 999990000 1000000
+case random33 0x200 0x72616e646f6d3333 71 2 5 6
+call 0x200 returned gas 0 steps 14 holes 0
+result 0
+left 0 57
+case random33 0x300 0x72616e646f6d3333 22 2 5 6
+left 0 8
+why Validation failed: Read-only segments.
+case random34 0x100 0x72616e646f6d3334 1000000 2 5 6
+left 1000000000 1000000
+why An ASSERT_EQ instruction failed: 1 != 2.
+case random34 0x200 0x72616e646f6d3334 1000000 2 5 6
+left 0 999992
+why An ASSERT_EQ instruction failed: 1 != 2.
+case random34 0x300 0x72616e646f6d3334 1000000 2 5 6
+call 0x300 returned gas 0 steps 14 holes 0
+result 0
+left 0 999986
+case random35 0x100 0x72616e646f6d3335 30 2 5 6
+call 0x100 returned gas 101360
+result 0
+call 0x100 returned gas 10000
+result 2 0x5 0x6
+left 999898640 30
+case random35 0x200 0x72616e646f6d3335 1000000 2 5 6
+call 0x200 returned gas 0 steps 30 holes 2
+result 0
+call 0x100 returned gas 0 steps 7 holes 0
+result 2 0x5 0x6
+left 0 999963
+case random35 0x300 0x72616e646f6d3335 84 2 5 6
+left 0 76
+why An ASSERT_EQ instruction failed: 1 != 2.
+case random36 0x100 0x72616e646f6d3336 1000000 2 5 6
+left 999908640 999986
+why Out of bounds access to program segment
+case random36 0x200 0x72616e646f6d3336 1000000 2 5 6
+left 0 999967
+why Out of bounds access to program segment
+case random36 0x300 0x72616e646f6d3336 1000000 2 5 6
+left 0 999992
+why An ASSERT_EQ instruction failed: 1 != 2.
+case random37 0x100 0x72616e646f6d3337 70 2 5 6
+call 0x100 returned gas 10000
+result 0
+left 999990000 70
+case random37 0x200 0x72616e646f6d3337 1000000 2 5 6
+call 0x200 returned gas 0 steps 14 holes 3
+result 0
+left 0 999986
+case random37 0x300 0x72616e646f6d3337 1000000 2 5 6
+left 0 999979
+why An ASSERT_EQ instruction failed: 1 != 2.
+case random38 0x100 0x72616e646f6d3338 1000000 2 5 6
+left 999908640 999986
+why Out of bounds access to program segment
+case random38 0x200 0x72616e646f6d3338 1000000 2 5 6
+left 0 999971
+why Out of bounds access to program segment
+case random38 0x300 0x72616e646f6d3338 1000000 2 5 6
+left 0 999992
+why An ASSERT_EQ instruction failed: 1 != 2.
+case random39 0x100 0x72616e646f6d3339 1000000 2 5 6
+left 1000000000 1000000
+why Out of bounds access to program segment
+case random39 0x200 0x72616e646f6d3339 1000000 2 5 6
+left 0 999984
+why Out of bounds access to program segment
+case random39 0x300 0x72616e646f6d3339 74 2 5 6
+left 0 48
+why Validation failed: Read-only segments.
+case random40 0x100 0x72616e646f6d3430 55 2 5 6
+call 0x100 returned gas 10000
+result 0
+left 999990000 55
+case random40 0x200 0x72616e646f6d3430 1000000 2 5 6
+call 0x200 returned gas 0 steps 20 holes 16
+result 0
+left 0 999980
+case random40 0x300 0x72616e646f6d3430 71 2 5 6
+left 0 59
+why An ASSERT_EQ instruction failed: 1 != 2.
+case random41 0x100 0x72616e646f6d3431 1000000 2 5 6
+left 999908640 1000000
+why An ASSERT_EQ instruction failed: 1 != 2.
+case random41 0x200 0x72616e646f6d3431 1000000 2 5 6
+left 0 999980
+why An ASSERT_EQ instruction failed: 1 != 2.
+case random41 0x300 0x72616e646f6d3431 1000000 2 5 6
+left 0 999967
+why Out of bounds access to program segment
+case random42 0x100 0x72616e646f6d3432 1000000 2 5 6
+left 999817280 999998
+why An ASSERT_EQ instruction failed: 1 != 2.
+case random42 0x200 0x72616e646f6d3432 1000000 2 5 6
+left 0 999960
+why An ASSERT_EQ instruction failed: 1 != 2.
+case random42 0x300 0x72616e646f6d3432 6 2 5 6
+left 0 0
+why Could not reach the end of the program. RunResources has no remaining steps.
+case random43 0x100 0x72616e646f6d3433 1000000 2 5 6
+call 0x100 returned gas 91360
+result 0
+call 0x300 returned gas 0 steps 6 holes 0
+result 2 0x5 0x6
+left 999908640 999994
+case random43 0x200 0x72616e646f6d3433 1000000 2 5 6
+call 0x200 returned gas 0 steps 30 holes 5
+result 0
+call 0x300 returned gas 0 steps 6 holes 0
+result 2 0x5 0x6
+left 0 999964
+case random43 0x300 0x72616e646f6d3433 23 2 5 6
+left 0 0
+why Could not reach the end of the program. RunResources has no remaining steps.
+case random44 0x100 0x72616e646f6d3434 1000000 2 5 6
+call 0x100 returned gas 91360
+result 0
+call 0x300 returned gas 0 steps 6 holes 0
+result 2 0x5 0x6
+left 999908640 999994
+case random44 0x200 0x72616e646f6d3434 1000000 2 5 6
+call 0x200 returned gas 0 steps 26 holes 1
+result 0
+call 0x300 returned gas 0 steps 6 holes 0
+result 2 0x5 0x6
+left 0 999968
+case random44 0x300 0x72616e646f6d3434 48 2 5 6
+left 0 13
+why An ASSERT_EQ instruction failed: 1 != 2.
+case random45 0x100 0x72616e646f6d3435 79 2 5 6
+call 0x100 returned gas 91360
+result 0
+call 0x200 returned gas 0 steps 7 holes 0
+result 2 0x5 0x6
+left 999908640 72
+case random45 0x200 0x72616e646f6d3435 1000000 2 5 6
+call 0x200 returned gas 0 steps 26 holes 1
+result 0
+call 0x200 returned gas 0 steps 7 holes 0
+result 2 0x5 0x6
+left 0 999967
+case random45 0x300 0x72616e646f6d3435 1000000 2 5 6
+call 0x300 returned gas 0 steps 14 holes 1
+result 0
+left 0 999986
+case random46 0x100 0x72616e646f6d3436 1000000 2 5 6
+call 0x100 returned gas 10000
+result 0
+left 999990000 1000000
+case random46 0x200 0x72616e646f6d3436 1000000 2 5 6
+call 0x200 returned gas 0 steps 14 holes 1
+result 0
+left 0 999986
+case random46 0x300 0x72616e646f6d3436 1000000 2 5 6
+left 0 999967
+why An ASSERT_EQ instruction failed: 1 != 2.
+case random47 0x100 0x72616e646f6d3437 1000000 2 5 6
+call 0x100 returned gas 10000
+result 0
+left 999990000 1000000
+case random47 0x200 0x72616e646f6d3437 1000000 2 5 6
+call 0x200 returned gas 0 steps 16 holes 4
+result 0
+left 0 999984
+case random47 0x300 0x72616e646f6d3437 26 2 5 6
+left 0 15
+why Couldn't compute operand op1. Unknown value for memory cell 3:4
+case random48 0x100 0x72616e646f6d3438 50 2 5 6
+call 0x100 returned gas 91360
+result 0
+call 0x200 returned gas 0 steps 9 holes 5
+result 0
+left 999908640 41
+case random48 0x200 0x72616e646f6d3438 1000000 2 5 6
+call 0x200 returned gas 0 steps 26 holes 1
+result 0
+call 0x200 returned gas 0 steps 9 holes 5
+result 0
+left 0 999965
+case random48 0x300 0x72616e646f6d3438 1000000 2 5 6
+left 0 999982
+why Validation failed: Read-only segments.
+case random49 0x100 0x72616e646f6d3439 1000000 2 5 6
+call 0x100 returned gas 10000
+result 0
+left 999990000 1000000
+case random49 0x200 0x72616e646f6d3439 42 2 5 6
+call 0x200 returned gas 0 steps 14 holes 1
+result 0
+left 0 28
+case random49 0x300 0x72616e646f6d3439 1000000 2 5 6
+call 0x300 returned gas 0 steps 14 holes 0
+result 0
+left 0 999986
+case random50 0x100 0x72616e646f6d3530 1000000 2 5 6
+call 0x100 returned gas 10000
+result 0
+left 999990000 1000000
+case random50 0x200 0x72616e646f6d3530 1000000 2 5 6
+call 0x200 returned gas 0 steps 14 holes 2
+result 0
+left 0 999986
+case random50 0x300 0x72616e646f6d3530 1000000 2 5 6
+left 0 999989
+why Couldn't compute operand op1. Unknown value for memory cell 3:2
+case random51 0x100 0x72616e646f6d3531 1000000 2 5 6
+call 0x100 returned gas 91360
+result 0
+call 0x200 returned gas 0 steps 9 holes 5
+result 0
+left 999908640 999991
+case random51 0x200 0x72616e646f6d3531 1000000 2 5 6
+call 0x200 returned gas 0 steps 30 holes 3
+result 0
+call 0x200 returned gas 0 steps 9 holes 5
+result 0
+left 0 999961
+case random51 0x300 0x72616e646f6d3531 1000000 2 5 6
+left 0 999978
+why Out of bounds access to program segment
+case random52 0x100 0x72616e646f6d3532 1000000 2 5 6
+left 1000000000 1000000
+why Out of bounds access to program segment
+case random52 0x200 0x72616e646f6d3532 1000000 2 5 6
+left 0 999984
+why Out of bounds access to program segment
+case random52 0x300 0x72616e646f6d3532 1000000 2 5 6
+left 0 999965
+why Validation failed: Read-only segments.
+case random53 0x100 0x72616e646f6d3533 1000000 2 5 6
+call 0x100 returned gas 10000
+result 0
+left 999990000 1000000
+case random53 0x200 0x72616e646f6d3533 1000000 2 5 6
+call 0x200 returned gas 0 steps 12 holes 0
+result 0
+left 0 999988
+case random53 0x300 0x72616e646f6d3533 1000000 2 5 6
+left 0 999993
+why Couldn't compute operand op1. Unknown value for memory cell 3:11
+case random54 0x100 0x72616e646f6d3534 1000000 2 5 6
+left 999908640 999991
+why Validation failed: Read-only segments.
+case random54 0x200 0x72616e646f6d3534 1000000 2 5 6
+left 0 999974
+why Validation failed: Read-only segments.
+case random54 0x300 0x72616e646f6d3534 1000000 2 5 6
+left 0 999986
+why Validation failed: Read-only segments.
+case random55 0x100 0x72616e646f6d3535 1000000 2 5 6
+call 0x100 returned gas 10000
+result 0
+left 999990000 1000000
+case random55 0x200 0x72616e646f6d3535 1000000 2 5 6
+call 0x200 returned gas 0 steps 14 holes 3
+result 0
+left 0 999986
+case random55 0x300 0x72616e646f6d3535 64 2 5 6
+left 0 52
+why An ASSERT_EQ instruction failed: 9 != 4.
+case random56 0x100 0x72616e646f6d3536 1000000 2 5 6
+left 1000000000 1000000
+why Couldn't compute operand op1. Unknown value for memory cell 4:4
+case random56 0x200 0x72616e646f6d3536 18 2 5 6
+left 0 13
+why Couldn't compute operand op1. Unknown value for memory cell 4:4
+case random56 0x300 0x72616e646f6d3536 67 2 5 6
+left 0 46
+why An ASSERT_EQ instruction failed: 1 != 2.
+case random57 0x100 0x72616e646f6d3537 1000000 2 5 6
+call 0x100 returned gas 10000
+result 0
+left 999990000 1000000
+case random57 0x200 0x72616e646f6d3537 1000000 2 5 6
+call 0x200 returned gas 0 steps 14 holes 9
+result 0
+left 0 999986
+case random57 0x300 0x72616e646f6d3537 1000000 2 5 6
+call 0x300 returned gas 0 steps 14 holes 0
+result 0
+left 0 999986
+case random58 0x100 0x72616e646f6d3538 1000000 2 5 6
+call 0x100 returned gas 10000
+result 0
+left 999990000 1000000
+case random58 0x200 0x72616e646f6d3538 1000000 2 5 6
+call 0x200 returned gas 0 steps 14 holes 1
+result 0
+left 0 999986
+case random58 0x300 0x72616e646f6d3538 1000000 2 5 6
+left 0 999986
+why An ASSERT_EQ instruction failed: 9 != 2.
+case random59 0x100 0x72616e646f6d3539 1000000 2 5 6
+left 1000000000 1000000
+why An ASSERT_EQ instruction failed: 1 != 9.
+case random59 0x200 0x72616e646f6d3539 1000000 2 5 6
+left 0 999992
+why An ASSERT_EQ instruction failed: 1 != 9.
+case random59 0x300 0x72616e646f6d3539 1000000 2 5 6
+call 0x300 returned gas 0 steps 14 holes 0
+result 0
+left 0 999986
+case random60 0x100 0x72616e646f6d3630 1000000 2 5 6
+call 0x100 returned gas 10000
+result 0
+left 999990000 1000000
+case random60 0x200 0x72616e646f6d3630 56 2 5 6
+call 0x200 returned gas 0 steps 22 holes 7
+result 0
+left 0 34
+case random60 0x300 0x72616e646f6d3630 7 2 5 6
+left 0 0
+why Could not reach the end of the program. RunResources has no remaining steps.
+case random61 0x100 0x72616e646f6d3631 1000000 2 5 6
+left 1000000000 1000000
+why Couldn't compute operand op1. Unknown value for memory cell 4:4
+case random61 0x200 0x72616e646f6d3631 1000000 2 5 6
+left 0 999995
+why Couldn't compute operand op1. Unknown value for memory cell 4:4
+case random61 0x300 0x72616e646f6d3631 1000000 2 5 6
+call 0x300 returned gas 0 steps 33 holes 0
+result 0
+call 0x200 returned gas 0 steps 9 holes 5
+result 0
+left 0 999958
+case random62 0x100 0x72616e646f6d3632 1000000 2 5 6
+call 0x100 returned gas 10000
+result 0
+left 999990000 1000000
+case random62 0x200 0x72616e646f6d3632 1000000 2 5 6
+call 0x200 returned gas 0 steps 12 holes 0
+result 0
+left 0 999988
+case random62 0x300 0x72616e646f6d3632 1000000 2 5 6
+call 0x300 returned gas 0 steps 28 holes 3
+result 0
+call 0x100 returned gas 0 steps 7 holes 0
+result 2 0x5 0x6
+left 0 999965
+case random63 0x100 0x72616e646f6d3633 81 2 5 6
+call 0x100 returned gas 10000
+result 0
+left 999990000 81
+case random63 0x200 0x72616e646f6d3633 84 2 5 6
+call 0x200 returned gas 0 steps 14 holes 1
+result 0
+left 0 70
+case random63 0x300 0x72616e646f6d3633 1000000 2 5 6
+left 0 999984
+why Validation failed: Read-only segments.
+case random64 0x100 0x72616e646f6d3634 69 2 5 6
+call 0x100 returned gas 101360
+result 0
+call 0x100 returned gas 10000
+result 0
+left 999898640 69
+case random64 0x200 0x72616e646f6d3634 1000000 2 5 6
+call 0x200 returned gas 0 steps 32 holes 10
+result 0
+call 0x100 returned gas 0 steps 9 holes 5
+result 0
+left 0 999959
+case random64 0x300 0x72616e646f6d3634 1000000 2 5 6
+left 0 999986
+why An ASSERT_EQ instruction failed: 1 != 2.
+case random65 0x100 0x72616e646f6d3635 1000000 2 5 6
+call 0x100 returned gas 10000
+result 0
+left 999990000 1000000
+case random65 0x200 0x72616e646f6d3635 1000000 2 5 6
+call 0x200 returned gas 0 steps 20 holes 1
+result 0
+left 0 999980
+case random65 0x300 0x72616e646f6d3635 32 2 5 6
+left 0 13
+why An ASSERT_EQ instruction failed: 1 != 2.
+case random66 0x100 0x72616e646f6d3636 1000000 2 5 6
+call 0x100 returned gas 91360
+result 0
+call 0x300 returned gas 0 steps 6 holes 0
+result 2 0x5 0x6
+left 999908640 999994
+case random66 0x200 0x72616e646f6d3636 27 2 5 6
+left 0 0
+why Could not reach the end of the program. RunResources has no remaining steps.
+case random66 0x300 0x72616e646f6d3636 1000000 2 5 6
+left 0 999984
+why Validation failed: Read-only segments.
+case random67 0x100 0x72616e646f6d3637 1000000 2 5 6
+call 0x100 returned gas 10000
+result 0
+left 999990000 1000000
+case random67 0x200 0x72616e646f6d3637 1000000 2 5 6
+call 0x200 returned gas 0 steps 12 holes 0
+result 0
+left 0 999988
+case random67 0x300 0x72616e646f6d3637 68 2 5 6
+left 0 54
+why Out of bounds access to program segment
+case random68 0x100 0x72616e646f6d3638 1000000 2 5 6
+call 0x100 returned gas 10000
+result 0
+left 999990000 1000000
+case random68 0x200 0x72616e646f6d3638 1000000 2 5 6
+call 0x200 returned gas 0 steps 16 holes 1
+result 0
+left 0 999984
+case random68 0x300 0x72616e646f6d3638 1000000 2 5 6
+left 0 999978
+why Out of bounds access to program segment
+case random69 0x100 0x72616e646f6d3639 1000000 2 5 6
+left 999908640 1000000
+why Couldn't compute operand op1. Unknown value for memory cell 5:2
+case random69 0x200 0x72616e646f6d3639 1000000 2 5 6
+left 0 999971
+why Couldn't compute operand op1. Unknown value for memory cell 5:2
+case random69 0x300 0x72616e646f6d3639 44 2 5 6
+left 0 0
+why Could not reach the end of the program. RunResources has no remaining steps.
+case random70 0x100 0x72616e646f6d3730 1000000 2 5 6
+left 1000000000 1000000
+why An ASSERT_EQ instruction failed: 1 != 2.
+case random70 0x200 0x72616e646f6d3730 75 2 5 6
+left 0 69
+why An ASSERT_EQ instruction failed: 1 != 2.
+case random70 0x300 0x72616e646f6d3730 44 2 5 6
+left 0 18
+why Validation failed: Read-only segments.
+case random71 0x100 0x72616e646f6d3731 81 2 5 6
+left 1000000000 81
+why Couldn't compute operand op1. Unknown value for memory cell 5:0
+case random71 0x200 0x72616e646f6d3731 1000000 2 5 6
+left 0 999991
+why Couldn't compute operand op1. Unknown value for memory cell 5:0
+case random71 0x300 0x72616e646f6d3731 1000000 2 5 6
+call 0x300 returned gas 0 steps 12 holes 0
+result 0
+left 0 999988
+case random72 0x100 0x72616e646f6d3732 1000000 2 5 6
+call 0x100 returned gas 10000
+result 0
+left 999990000 1000000
+case random72 0x200 0x72616e646f6d3732 1000000 2 5 6
+call 0x200 returned gas 0 steps 14 holes 0
+result 0
+left 0 999986
+case random72 0x300 0x72616e646f6d3732 1000000 2 5 6
+left 0 999989
+why Couldn't compute operand op1. Unknown value for memory cell 3:3
+case random73 0x100 0x72616e646f6d3733 1000000 2 5 6
+call 0x100 returned gas 101360
+result 0
+call 0x100 returned gas 10000
+result 2 0x5 0x6
+left 999898640 1000000
+case random73 0x200 0x72616e646f6d3733 1000000 2 5 6
+call 0x200 returned gas 0 steps 28 holes 1
+result 0
+call 0x100 returned gas 0 steps 7 holes 0
+result 2 0x5 0x6
+left 0 999965
+case random73 0x300 0x72616e646f6d3733 1000000 2 5 6
+left 0 999972
+why Validation failed: Read-only segments.
+case random74 0x100 0x72616e646f6d3734 1000000 2 5 6
+call 0x100 returned gas 10000
+result 0
+left 999990000 1000000
+case random74 0x200 0x72616e646f6d3734 1000000 2 5 6
+call 0x200 returned gas 0 steps 16 holes 2
+result 0
+left 0 999984
+case random74 0x300 0x72616e646f6d3734 1000000 2 5 6
+left 0 999979
+why An ASSERT_EQ instruction failed: 1 != 2.
+case random75 0x100 0x72616e646f6d3735 15 2 5 6
+call 0x100 returned gas 182720
+result 0
+call 0x100 returned gas 10000
+result 0
+call 0x200 returned gas 0 steps 7 holes 0
+result 2 0x5 0x6
+left 999817280 8
+case random75 0x200 0x72616e646f6d3735 52 2 5 6
+left 0 0
+why Could not reach the end of the program. RunResources has no remaining steps.
+case random75 0x300 0x72616e646f6d3735 27 2 5 6
+left 0 0
+why Could not reach the end of the program. RunResources has no remaining steps.
+case random76 0x100 0x72616e646f6d3736 1000000 2 5 6
+left 999908640 1000000
+why An ASSERT_EQ instruction failed: 1 != 2.
+case random76 0x200 0x72616e646f6d3736 48 2 5 6
+left 0 30
+why An ASSERT_EQ instruction failed: 1 != 2.
+case random76 0x300 0x72616e646f6d3736 1000000 2 5 6
+left 0 999986
+why Validation failed: Read-only segments.
+case random77 0x100 0x72616e646f6d3737 89 2 5 6
+left 1000000000 89
+why An ASSERT_EQ instruction failed: 1 != 2.
+case random77 0x200 0x72616e646f6d3737 54 2 5 6
+left 0 42
+why An ASSERT_EQ instruction failed: 1 != 2.
+case random77 0x300 0x72616e646f6d3737 1000000 2 5 6
+left 0 999944
+why Couldn't compute operand op1. Unknown value for memory cell 7:3
+case random78 0x100 0x72616e646f6d3738 80 2 5 6
+left 1000000000 80
+why An ASSERT_EQ instruction failed: 1 != 2.
+case random78 0x200 0x72616e646f6d3738 1000000 2 5 6
+left 0 999994
+why An ASSERT_EQ instruction failed: 1 != 2.
+case random78 0x300 0x72616e646f6d3738 1000000 2 5 6
+call 0x300 returned gas 0 steps 14 holes 2
+result 0
+left 0 999986
+case random79 0x100 0x72616e646f6d3739 40 2 5 6
+call 0x100 returned gas 10000
+result 0
+left 999990000 40
+case random79 0x200 0x72616e646f6d3739 63 2 5 6
+call 0x200 returned gas 0 steps 23 holes 1
+result 0
+left 0 40
+case random79 0x300 0x72616e646f6d3739 49 2 5 6
+left 0 20
+why An ASSERT_EQ instruction failed: 1 != 2.
+case random80 0x100 0x72616e646f6d3830 1000000 2 5 6
+call 0x100 returned gas 10000
+result 0
+left 999990000 1000000
+case random80 0x200 0x72616e646f6d3830 81 2 5 6
+call 0x200 returned gas 0 steps 20 holes 8
+result 0
+left 0 61
+case random80 0x300 0x72616e646f6d3830 1000000 2 5 6
+left 0 999978
+why Validation failed: Read-only segments.
+case random81 0x100 0x72616e646f6d3831 1000000 2 5 6
+left 999908640 1000000
+why Out of bounds access to program segment
+case random81 0x200 0x72616e646f6d3831 1000000 2 5 6
+left 0 999959
+why Out of bounds access to program segment
+case random81 0x300 0x72616e646f6d3831 1000000 2 5 6
+left 0 999938
+why Validation failed: Read-only segments.
+case random82 0x100 0x72616e646f6d3832 1000000 2 5 6
+call 0x100 returned gas 101360
+result 0
+call 0x100 returned gas 10000
+result 0
+left 999898640 1000000
+case random82 0x200 0x72616e646f6d3832 90 2 5 6
+call 0x200 returned gas 0 steps 32 holes 2
+result 0
+call 0x100 returned gas 0 steps 9 holes 5
+result 0
+left 0 49
+case random82 0x300 0x72616e646f6d3832 33 2 5 6
+left 0 26
+why Couldn't compute operand op1. Unknown value for memory cell 5:1
+case random83 0x100 0x72616e646f6d3833 1000000 2 5 6
+call 0x100 returned gas 182720
+result 0
+call 0x300 returned gas 0 steps 6 holes 0
+result 2 0x5 0x6
+call 0x100 returned gas 10000
+result 0
+left 999817280 999994
+case random83 0x200 0x72616e646f6d3833 1000000 2 5 6
+call 0x200 returned gas 0 steps 42 holes 5
+result 0
+call 0x300 returned gas 0 steps 6 holes 0
+result 2 0x5 0x6
+call 0x100 returned gas 0 steps 9 holes 5
+result 0
+left 0 999943
+case random83 0x300 0x72616e646f6d3833 1000000 2 5 6
+call 0x300 returned gas 0 steps 14 holes 1
+result 0
+left 0 999986
+case random84 0x100 0x72616e646f6d3834 1000000 2 5 6
+call 0x100 returned gas 10000
+result 0
+left 999990000 1000000
+case random84 0x200 0x72616e646f6d3834 60 2 5 6
+call 0x200 returned gas 0 steps 18 holes 8
+result 0
+left 0 42
+case random84 0x300 0x72616e646f6d3834 1000000 2 5 6
+left 0 999970
+why Validation failed: Read-only segments.
+case random85 0x100 0x72616e646f6d3835 1000000 2 5 6
+left 999908640 999991
+why Validation failed: Read-only segments.
+case random85 0x200 0x72616e646f6d3835 10 2 5 6
+left 0 0
+why Could not reach the end of the program. RunResources has no remaining steps.
+case random85 0x300 0x72616e646f6d3835 35 2 5 6
+left 0 0
+why Could not reach the end of the program. RunResources has no remaining steps.
+case random86 0x100 0x72616e646f6d3836 1000000 2 5 6
+left 1000000000 1000000
+why Couldn't compute operand op1. Unknown value for memory cell 5:2
+case random86 0x200 0x72616e646f6d3836 1000000 2 5 6
+left 0 999995
+why Couldn't compute operand op1. Unknown value for memory cell 5:2
+case random86 0x300 0x72616e646f6d3836 1000000 2 5 6
+left 0 999982
+why Validation failed: Read-only segments.
+case random87 0x100 0x72616e646f6d3837 56 2 5 6
+call 0x100 returned gas 10000
+result 0
+left 999990000 56
+case random87 0x200 0x72616e646f6d3837 1000000 2 5 6
+call 0x200 returned gas 0 steps 18 holes 8
+result 0
+left 0 999982
+case random87 0x300 0x72616e646f6d3837 1000000 2 5 6
+left 0 999972
+why Validation failed: Read-only segments.
+case random88 0x100 0x72616e646f6d3838 1000000 2 5 6
+left 999634560 999991
+why Validation failed: Read-only segments.
+case random88 0x200 0x72616e646f6d3838 81 2 5 6
+left 0 0
+why Could not reach the end of the program. RunResources has no remaining steps.
+case random88 0x300 0x72616e646f6d3838 1000000 2 5 6
+left 0 999982
+why Validation failed: Read-only segments.
+case random89 0x100 0x72616e646f6d3839 14 2 5 6
+call 0x100 returned gas 91360
+result 0
+call 0x300 returned gas 0 steps 6 holes 0
+result 2 0x5 0x6
+left 999908640 8
+case random89 0x200 0x72616e646f6d3839 1000000 2 5 6
+call 0x200 returned gas 0 steps 36 holes 13
+result 0
+call 0x300 returned gas 0 steps 6 holes 0
+result 2 0x5 0x6
+left 0 999958
+case random89 0x300 0x72616e646f6d3839 1000000 2 5 6
+left 0 999968
+why Couldn't compute operand op1. Unknown value for memory cell 3:2
+case random90 0x100 0x72616e646f6d3930 1000000 2 5 6
+left 999908640 999991
+why Validation failed: Read-only segments.
+case random90 0x200 0x72616e646f6d3930 76 2 5 6
+left 0 50
+why Validation failed: Read-only segments.
+case random90 0x300 0x72616e646f6d3930 58 2 5 6
+call 0x300 returned gas 0 steps 18 holes 0
+result 0
+left 0 40
+case random91 0x100 0x72616e646f6d3931 1000000 2 5 6
+left 1000000000 1000000
+why Couldn't compute operand op1. Unknown value for memory cell 5:0
+case random91 0x200 0x72616e646f6d3931 1000000 2 5 6
+left 0 999995
+why Couldn't compute operand op1. Unknown value for memory cell 5:0
+case random91 0x300 0x72616e646f6d3931 1000000 2 5 6
+left 0 999963
+why Validation failed: Read-only segments.
+case random92 0x100 0x72616e646f6d3932 1000000 2 5 6
+call 0x100 returned gas 274080
+result 0
+call 0x100 returned gas 10000
+result 0
+call 0x200 returned gas 0 steps 7 holes 0
+result 2 0x5 0x6
+call 0x100 returned gas 10000
+result 0
+left 999725920 999993
+case random92 0x200 0x72616e646f6d3932 43 2 5 6
+left 0 0
+why Could not reach the end of the program. RunResources has no remaining steps.
+case random92 0x300 0x72616e646f6d3932 1000000 2 5 6
+left 0 999980
+why Validation failed: Read-only segments.
+case random93 0x100 0x72616e646f6d3933 45 2 5 6
+call 0x100 returned gas 10000
+result 0
+left 999990000 45
+case random93 0x200 0x72616e646f6d3933 22 2 5 6
+call 0x200 returned gas 0 steps 12 holes 0
+result 0
+left 0 10
+case random93 0x300 0x72616e646f6d3933 66 2 5 6
+left 0 57
+why Couldn't compute operand op1. Unknown value for memory cell 3:5
+case random94 0x100 0x72616e646f6d3934 56 2 5 6
+left 999908640 49
+why Out of bounds access to program segment
+case random94 0x200 0x72616e646f6d3934 1000000 2 5 6
+left 0 999962
+why Out of bounds access to program segment
+case random94 0x300 0x72616e646f6d3934 1000000 2 5 6
+left 0 999969
+why Out of bounds access to program segment
+case random95 0x100 0x72616e646f6d3935 1000000 2 5 6
+call 0x100 returned gas 10000
+result 0
+left 999990000 1000000
+case random95 0x200 0x72616e646f6d3935 57 2 5 6
+call 0x200 returned gas 0 steps 12 holes 0
+result 0
+left 0 45
+case random95 0x300 0x72616e646f6d3935 1000000 2 5 6
+left 0 999992
+why An ASSERT_EQ instruction failed: 1 != 2.
+case random96 0x100 0x72616e646f6d3936 1000000 2 5 6
+call 0x100 returned gas 10000
+result 0
+left 999990000 1000000
+case random96 0x200 0x72616e646f6d3936 1000000 2 5 6
+call 0x200 returned gas 0 steps 14 holes 2
+result 0
+left 0 999986
+case random96 0x300 0x72616e646f6d3936 1000000 2 5 6
+left 0 999986
+why Validation failed: Read-only segments.
+case random97 0x100 0x72616e646f6d3937 55 2 5 6
+call 0x100 returned gas 10000
+result 0
+left 999990000 55
+case random97 0x200 0x72616e646f6d3937 1000000 2 5 6
+call 0x200 returned gas 0 steps 18 holes 0
+result 0
+left 0 999982
+case random97 0x300 0x72616e646f6d3937 78 2 5 6
+left 0 62
+why Validation failed: Read-only segments.
+case random98 0x100 0x72616e646f6d3938 1000000 2 5 6
+call 0x100 returned gas 10000
+result 0
+left 999990000 1000000
+case random98 0x200 0x72616e646f6d3938 90 2 5 6
+call 0x200 returned gas 0 steps 15 holes 1
+result 0
+left 0 75
+case random98 0x300 0x72616e646f6d3938 43 2 5 6
+left 0 29
+why Validation failed: Read-only segments.
+case random99 0x100 0x72616e646f6d3939 1000000 2 5 6
+call 0x100 returned gas 91360
+result 0
+call 0x200 returned gas 0 steps 9 holes 5
+result 0
+left 999908640 999991
+case random99 0x200 0x72616e646f6d3939 70 2 5 6
+call 0x200 returned gas 0 steps 32 holes 3
+result 0
+call 0x200 returned gas 0 steps 9 holes 5
+result 0
+left 0 29
+case random99 0x300 0x72616e646f6d3939 70 2 5 6
+left 0 60
+why An ASSERT_EQ instruction failed: 1 != 2.

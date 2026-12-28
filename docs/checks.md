@@ -7,6 +7,7 @@ CI runs all but those that need the private model.
 | Question | Asked by | How |
 | --- | --- | --- |
 | Does a contract, and any tree of calls, get the receipt and the error text of Starknet? | `make check` compares with stored answers, `make check-starknet` asks the public `blockifier` crate again, also about 2,000 random trees and calls of the largest size | [tests/starknet](../tests/starknet/README.md) |
+| What if a class writes behind an array that it was given? | The same two, `tests/writes.py` | [Hand-made classes](../tests/starknet/README.md#writes-behind-an-array) with what Starknet says about each call, and 2,000 drawn ones |
 | Does any program run otherwise than on the Rust VM? | `python3 fuzz/run.py diff` | [Random programs](../fuzz/README.md), compared after every step |
 | Does a prover get the same run as from Rust? | `make check-proof-rust` | [Every row, cell, segment size and public cell](programs.md#proof-runs-without-padding) of programs with all STWO builtins, BLAKE2s and QM31 against `cairo-vm` 4.0.0. Differences are planted, and each has to be noticed |
 | Can a stranger's contract crash it? | The other fuzz targets, `make sanitize` | AddressSanitizer and UndefinedBehaviorSanitizer |

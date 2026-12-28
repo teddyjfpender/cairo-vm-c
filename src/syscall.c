@@ -178,7 +178,13 @@ static int cells(Frame *f, const CvmValue *x, const CvmValue **data, size_t *n)
     if (b.off > s->used) return 0;
     if (a.seg) *data = s->data+a.off;
     else if (b.off <= f->vm->program->count) *data = f->vm->program->image+a.off;
-    else return 0;
+    else if (a.off >= f->vm->program->count) *data = s->data+(a.off-f->vm->program->count);
+    else {
+        /* From the code into what a Cairo 0 class wrote behind it: these do not
+         * lie together here. In Cairo 1 a pointer is between them, no felt. */
+        if (f->image->legacy) (void)cvm_stop(f->w,CVM_WHY_RETURN,CVM_LIMIT);
+        return 0;
+    }
     return 1;
 }
 

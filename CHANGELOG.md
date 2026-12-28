@@ -17,8 +17,9 @@ What changed since interface 2, which was never released. Compile again, and loo
 - **`cvm_worker_fault`** has the operands of a failed instruction or syscall. `examples/revert_text.c` writes more
   texts with it, and shortens long ones like Starknet.
 - **Hashes for callers:** `cvm_engine_pedersen`, `cvm_poseidon` and `cvm_keccak_f`.
-- **No limit is blamed that would not help.** A class that writes behind its calldata, or behind another array it was
-  given, gets `CVM_WHY_RETURN`. It was `CVM_WHY_LIMIT` without a name before.
+- **A write behind an array that the class was given** no longer stops the call. The class goes on, as in Starknet: the
+  program, and the arrays of Cairo 0, are refused when it is done, with the steps of the whole run. Those of Cairo 1 may
+  grow. [docs/host.md](docs/host.md#how-far-the-limits-reach) has the rule. It was `CVM_WHY_LIMIT` without a name before.
 - **A trace costs less.** `cvm_run` and `cvm_run_hinted` run steps in groups also while they record registers.
   Every step still has its row. Only the first `*done` rows have a meaning: the next one may be overwritten.
 - With `-DCVM_USE_MMAP` on Linux, big reservations of a worker come from `mmap`.

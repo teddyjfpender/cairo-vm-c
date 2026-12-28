@@ -117,6 +117,7 @@ typedef struct {
     size_t first_point, points;
     int sys;                    /* CvmSys being answered, or -1 */
     int cut;                    /* a syscall ran calls, which took of the steps */
+    int refused;                /* Cairo 0 wrote behind an array that Starknet locks */
 } Frame;
 
 /* The segment with the builtin prices comes right before the syscalls. */

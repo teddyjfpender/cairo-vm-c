@@ -208,16 +208,17 @@ void cvm_worker_destroy(CvmWorker *w)
     free(w);
 }
 
-/* Builtin segments come first, whatever class runs, so any of them fits. */
+/* Builtin segments come first, whatever class runs, so any of them fits. Behind
+ * the program is one cell and room for what a class writes there, see grow in call.c. */
 static size_t reserve_caps(CvmWorker *w, size_t count)
 {
     size_t i, wide, total;
     const CvmLimits *l;
     l = &w->limits;
     wide = l->builtin_cells > l->cells ? l->builtin_cells : l->cells;
-    w->caps[0] = count+1;
+    w->caps[0] = count+1+l->cells;
     w->caps[1] = l->stack;
-    total = 3+l->stack;
+    total = 5+l->cells+l->stack;
     for (i = 2; i < l->segments; ++i) {
         w->caps[i] = i < CVM_CONTRACT_BUILTINS+2 ? wide : l->cells;
         total += 2+w->caps[i];
