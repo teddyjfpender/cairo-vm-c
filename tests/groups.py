@@ -121,9 +121,9 @@ def untraced():
     """The loop without rows is compiled without the lines for groups that keep them. They
     would never run there, but GCC's code with them needed up to 7% more for calls and jumps."""
     # (file, calls of group_rows, places that store the registers of one step)
-    # Prepared arithmetic, prepared appends, modules and BLAKE2s reconstruct grouped rows.
+    # Prepared arithmetic and appends now share one row writer. Modules and BLAKE2s each have their own.
     # Metering has four extra sites for fused hints, modules, BLAKE2s and fallback.
-    for file, *wanted in ("cpu.c", 0, 3), ("touch.c", 4, 8):
+    for file, *wanted in ("cpu.c", 0, 3), ("touch.c", 3, 8):
         text = subprocess.run([*CC, *FLAGS, f"-I{ROOT}/include", "-E", str(ROOT / "src" / file)], check=True,
                               text=True, capture_output=True).stdout
         loop = text[text.index("static CvmError run_class("):]

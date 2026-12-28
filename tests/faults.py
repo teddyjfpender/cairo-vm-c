@@ -391,6 +391,8 @@ FAULTS["src/copy_limit.h"] = {
     "constants that are copied together stop too late": ("        distance /= 2;", ""),
 }
 FAULTS["src/class_loop.h"] = {
+    "prepared arithmetic and appends leave no trace rows after the first":
+        ("                else if (rows && i > 1) group_rows(p,rows+n,rows[n],i);\n", ""),
     "a prepared calculation runs over the stop":
         ("step < n && pc != halt", "step < n"),
     "a prepared calculation ignores a failed equality":
