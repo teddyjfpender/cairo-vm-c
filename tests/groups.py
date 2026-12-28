@@ -34,7 +34,7 @@ PLACES = [
     (CLASS, CALCULATIONS, "class_loop.h",
      "                    i = calculation_run(v,length,halt,marks);", "i"),
     (CLASS, PREPARED, "class_loop.h",
-     "                    i = append_run(v,(unsigned)(op-OP_RUN),budget-n,halt,marks);", "i"),
+     "                    i = append_run(v,h,(unsigned)(op-OP_RUN),budget-n,halt,marks);", "i"),
     (CLASS, APPENDS, "class_loop.h", "            if (marks) omit += ap-v->r.ap;", "ap-v->r.ap"),
 ]
 ENDS = [("cpu.c", "    *done = completed;", "trace", "completed", 0), ("class_loop.h", "    *done = n;", "rows", "n", 1)]

@@ -1039,6 +1039,60 @@ static void prepared_appends(void)
     cvm_program_free(p);
 }
 
+/* Exercise the maximum literal count, AP operands that read the
+ * prior result, and a frame slot used only by the final copy. Before
+ * that copy commits, [fp-1] is checked but has no access mark. */
+static void packed_appends(void)
+{
+    enum { WORDS = 2*CVM_RUN_MAX };
+    static const size_t caps[SEGMENTS] = {WORDS,STACK,8,16*MOST,1,1};
+    static Side side[2];
+    static Input t;
+    Felt code[WORDS];
+    CvmAddr stop;
+    CvmProgram *p;
+    CvmHints *h;
+    size_t i, copy;
+    int way;
+
+    memset(code,0,sizeof code);
+    t.start.ap = t.start.fp = t.used = 3;
+    t.stack[1].kind = t.stack[2].kind = CVM_FELT;
+    t.stack[1].as.f.limb[0] = 16;
+    stop.seg = 0;
+    for (copy = 0; copy < 2; ++copy) {
+        for (i = 0; i < CVM_RUN_MAX; ++i) {
+            code[2*i].limb[0] = i%2 ? 0x482480017fff8000UL : 0x482680017ffe8000UL;
+            code[2*i+1].limb[0] = 1;
+        }
+        if (copy) code[WORDS-2].limb[0] = 0x480680017fff8000UL;
+        p = cvm_program(code,WORDS);
+        assert(p);
+        h = cvm_hints(p,NULL,0);
+        assert(h && h->ops[0] == OP_RUN+8*(CVM_RUN_MAX-3)+1);
+        for (i = 0; i < CVM_RUN_MAX; ++i) {
+            assert((h->push[i].code >> 3) == (int)i+1);
+            if (copy && i == CVM_RUN_MAX-1) assert(h->push[i].delta == 127);
+            else assert(h->push[i].delta == (i%2 ? 127+i : 126));
+        }
+        for (i = 0; i < 2; ++i) {
+            side[i].vm = cvm_new(p,caps,SEGMENTS,0);
+            assert(side[i].vm);
+        }
+        /* Budget by instruction, stop by word, including literals. */
+        for (way = 0; way < WAYS; ++way) {
+            for (i = 0; i <= CVM_RUN_MAX; ++i) both(side,&t,h,way,i,NULL);
+            for (stop.off = 0; stop.off <= WORDS; ++stop.off)
+                both(side,&t,h,way,CVM_RUN_MAX,&stop);
+        }
+        assert(!side->status && side->done == CVM_RUN_MAX);
+        assert(side->vm->r.pc.off == WORDS);
+        for (i = 0; i < 2; ++i) cvm_free(side[i].vm);
+        cvm_hints_free(h);
+        cvm_program_free(p);
+    }
+}
+
 /* Bulk moves must read a hole before writing anything beyond it. In
  * the AP case a short seed feeds the rest of the same run. In the FP
  * case the entire source is disjoint even when AP skips locals. */
@@ -1465,6 +1519,7 @@ int main(void)
     prepared_period();
     prepared_moves();
     prepared_appends();
+    packed_appends();
     indirect_meter();
     indirect_targets();
     deferred_meter();

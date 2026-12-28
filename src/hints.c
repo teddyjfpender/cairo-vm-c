@@ -389,6 +389,20 @@ static void prepare_runs(CvmHints *h, const CvmProgram *p)
             back = op == OP_CONSTANT ? 1 : op == OP_BUMP ? -d->op0 : -d->op1;
             if (back < 1 || back > 128) break;
             if (depth < back) depth = back;
+            {
+                /* n preceding instructions occupied next-pc words.
+                 * Constants read [fp-1] as their dummy operand. Embed
+                 * each AP advance in the displacement (CGuards.push_index).
+                 * Only a tagged run can read these records. Its successor
+                 * starts at next, beyond the last record written here. */
+                CvmPush *push = h->push+pc+n;
+                size_t literals = next-pc-n+(d->source == 1);
+                unsigned kind = op == OP_BUMP ? PUSH_ADJUST | d->op0_fp :
+                                op == OP_CONSTANT ? PUSH_LITERAL | PUSH_FP :
+                                op == OP_FP ? PUSH_FP : 0;
+                push->code = (unsigned char)(kind + 8*literals);
+                push->delta = (unsigned char)(128-back+((kind & PUSH_FP) ? 0 : n));
+            }
             next += 1+(d->source == 1);
         }
         if (n < 3) {
@@ -422,10 +436,12 @@ CvmHints *cvm_plan_hints(const CvmProgram *p, const CvmHint *rows, size_t n)
     size_t i, j, bytes, stride;
     void *indices;
     /* cvm_program bounds the product by limiting the number of words
-     * to SIZE_MAX / sizeof(CvmValue). Add one tag per hint after the
-     * bounds and opcode tables, which each include an end sentinel. */
+     * to SIZE_MAX / sizeof(CvmValue). Each compact word needs two
+     * extra bytes for the append schedule. Wide plans omit it. Both
+     * bounds and opcode tables include one end sentinel. */
     stride = n <= USHRT_MAX ? sizeof *h->compact : sizeof *h->wide;
     bytes = (p->count+1)*(stride+sizeof *h->ops);
+    if (n <= USHRT_MAX) bytes += p->count*sizeof *h->push;
     if (n > (size_t)-1-bytes) return NULL;
     h = calloc(1,sizeof *h);
     if (!h) return NULL;
@@ -439,6 +455,10 @@ CvmHints *cvm_plan_hints(const CvmProgram *p, const CvmHint *rows, size_t n)
     }
     h->ops = (unsigned char *)indices + (p->count+1)*stride;
     h->program = p;
+    if (h->compact) {
+        h->push = (CvmPush *)h->ops;
+        h->ops += p->count*sizeof *h->push;
+    }
     h->direct = h->ops + p->count+1;
     if (n) memcpy(h->hints,rows,n*sizeof *rows);
     for (i = 0; i < n; ++i) h->direct[i] = prepare_direct(h->hints+i);

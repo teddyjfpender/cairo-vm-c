@@ -232,6 +232,34 @@ theorem range_three (pc halt step n used cap off : Nat) (delta : Int)
   intro j inside
   omega
 
+/-- An append reads a negative displacement at the current AP or
+fixed FP. Bias the displacement by 128 and add prior AP advances once
+at preparation time. The short-frame guard is exact, and successful
+addresses are strictly below this step's destination. -/
+theorem push_index (ap fp prior back : Nat) (frame : Bool)
+    (order : fp ≤ ap) (size : ap < 2^63) (spanBound : prior < 26)
+    (lo : 1 ≤ back) (hi : back ≤ 128) :
+    let base := if frame then fp else ap
+    let live := if frame then fp else ap+prior
+    let delta := 128 - back + (if frame then 0 else prior)
+    delta < 256 ∧ base+delta < 2^64 ∧
+    (128 ≤ base+delta ↔ back ≤ live) ∧
+    (back ≤ fp → 128 ≤ base+delta) ∧
+    (128 ≤ base+delta → base+delta-128 = live-back ∧ live-back < ap+prior) := by
+  cases frame <;> simp <;> omega
+
+/-- A single byte contains the three operand flags and the number of
+literals through this instruction. The last word is the literal on an
+immediate step. Advancing one past it reconstructs the next PC. -/
+theorem push_width (pc start prior literals kind : Nat) (immediate : Bool)
+    (cursor : pc = start+prior+literals) (count : literals ≤ prior)
+    (spanBound : prior < 26) (flags : kind < 8) :
+    let code := kind + 8*(pc-start-prior+immediate.toNat)
+    code < 256 ∧ code % 8 = kind ∧
+      start+prior+code/8 = pc+immediate.toNat ∧
+      start+(prior+1)+code/8 = pc+1+immediate.toNat := by
+  cases immediate <;> simp <;> omega
+
 end CGuards
 
 #print axioms CGuards.frame
@@ -249,3 +277,5 @@ end CGuards
 #print axioms CGuards.indirect_marks
 #print axioms CGuards.range_pointer
 #print axioms CGuards.range_three
+#print axioms CGuards.push_index
+#print axioms CGuards.push_width

@@ -290,6 +290,8 @@ FAULTS["src/specialize.h"] = {
         ("if (v->sign_at_write && t->builtin == CVM_ECDSA) return 0;", ""),
 }
 FAULTS["src/hints.c"] = {
+    "a packed AP source omits prior advances":
+        ("128-back+((kind & PUSH_FP) ? 0 : n)", "128-back"),
     "a prepared syscall forgets its pointer adjustment":
         ("a->off += arg->imm.limb[0];", ""),
     "a prepared calculation bypasses an intervening hint":
@@ -427,6 +429,10 @@ FAULTS["src/class_loop.h"] = {
         ("                    memset(marks+ap,1,i);", "                    memset(marks+ap,1,i-1);"),
     "a repeated period loses its committed tail":
         ("memcpy(mem+ap+i,mem+ap,chunk*sizeof *mem);", "memset(mem+ap+i,0,chunk*sizeof *mem);"),
+    "a packed run marks a dummy frame slot even for pure adjustments":
+        ("if (marks && !only_adjustments) marks[fp-1] = 1;", "if (marks) marks[fp-1] = 1;"),
+    "a packed append counts the last immediate as another instruction":
+        ("pc+i+(push[i-1].code >> 3);", "pc+i;"),
     "a prepared append forgets its last destination mark":
         ("memset(marks+v->r.ap,1,i);", "memset(marks+v->r.ap,1,i-1);"),
     "copies that run together leave no registers behind":

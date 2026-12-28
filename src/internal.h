@@ -77,16 +77,27 @@ typedef char CvmTagLayout[(OP_RUN < OP_MOVE && OP_MOVE+CVM_RUN_MAX-3 < OP_PERIOD
  * simple CvmHintKind, LE for LE_ADDR, or an exact immediate case here. */
 enum { Q_LT128 = CVM_HINT_COUNT, Q_DIV64, Q_DIV128 };
 
+/* Mixed append runs have one record per instruction, in execution
+ * order. The high five bits count all literal words through this step.
+ * The low bits select the stack base, a literal copy or an adjustment.
+ * delta is relative to the entry AP or FP, biased by 128. */
+typedef struct {
+    unsigned char delta, code;
+} CvmPush;
+enum { PUSH_FP = 1, PUSH_LITERAL = 2, PUSH_ADJUST = 4 };
+typedef char CvmPushLayout[sizeof(CvmPush) == 2 && CVM_RUN_MAX < 32 ? 1 : -1];
+
 struct CvmHints {
     const CvmProgram *program;
     /* Intervals index the hint rows, not the program words.
      * Exactly one of these owns the allocation, including the end
-     * sentinel and the trailing per-word and per-hint tags. */
+     * sentinel, optional append records and trailing operation tags. */
     unsigned short *compact;
     CvmHint *hints;
     unsigned char *ops;
     unsigned char *direct;
     size_t *wide;
+    CvmPush *push;
 };
 
 #define CVM_BOUND(h,i) ((h)->wide ? (h)->wide[i] : (size_t)(h)->compact[i])
