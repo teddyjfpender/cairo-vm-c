@@ -1,0 +1,217 @@
+namespace cairo
+
+// Trackers live only for a call. The ordinal is independent of the actual
+// segment number because other hints and syscalls also allocate segments.
+priv struct DictCell { seg: u64, key: Felt, value: Felt }
+@derive(Copy)
+priv struct DictRead { key: Felt, index: u64 }
+
+priv struct DictState {
+    owners: Vec<u64> = []
+    entries: Vec<DictCell> = []
+    slots: Vec<u64> = []
+    accesses: Vec<DictRead> = []
+    cursor: u64 = 0
+    excluded: u64 = 0
+}
+
+priv fn hint_addr(vm: Machine, e: Expr) -> Addr fails { Fault } {
+    let p = eval_expr(vm, e)?
+    if !is_ptr(p) || p.a >= vm.active + 2 { fail .Hint }
+    addr(p)
+}
+
+priv fn advance_addr(p: Addr, offset: u64) -> Addr fails { Fault } {
+    Addr { seg: p.seg, off: plus(p.off, offset)? }
+}
+
+priv fn hint_value(vm: Machine, p: Addr) -> Felt fails { Fault } {
+    let x = read(vm, p)
+    if empty(x) || is_ptr(x) { fail .Hint }
+    x
+}
+
+priv fn hint_pointer(vm: Machine, p: Addr) -> Addr fails { Fault } {
+    let x = read(vm, p)
+    if !is_ptr(x) || x.a >= vm.active + 2 { fail .Hint }
+    addr(x)
+}
+
+priv fn hint_store(mut vm: Machine, p: Addr, x: Felt) fails { Fault } {
+    if p.seg == 1 {
+        if p.off >= vm.capacity { fail .Limit }
+        let old = read(vm, p)
+        if empty(old) { put(mut vm, p.off, x) }
+        else if !eqf(old, x) { fail .Conflict }
+    } else if p.seg >= 2 { store_extra(mut vm, p, x)? }
+    else { fail .Address }
+}
+
+priv fn dict_owner(d: DictState, seg: u64) -> u64 fails { Fault } {
+    for i in 0..d.owners.len() {
+        if d.owners[i] == seg { return i }
+    }
+    fail .Hint
+}
+
+// Open addressing with exact key comparisons. The caller keeps at least
+// half the slots empty. Rehashing never changes the order of entries.
+@overflow(wrap)
+priv fn dict_bucket(d: DictState, seg: u64, key: Felt) -> u64 {
+    let hash = key.a ^ key.b.rotate_left(7) ^ key.c.rotate_left(19) ^ key.d.rotate_left(43) ^ seg
+    hash = (hash ^ (hash >> 30)) * 0xbf58476d1ce4e5b9
+    hash = (hash ^ (hash >> 27)) * 0x94d049bb133111eb
+    let mask = d.slots.len() - 1
+    let i = (hash ^ (hash >> 31)) & mask
+    while d.slots[i] != 0 {
+        let entry = d.entries[d.slots[i] - 1]
+        if entry.seg == seg && eqf(entry.key, key) { break }
+        i = (i + 1) & mask
+    }
+    i
+}
+
+priv fn dict_put(mut d: DictState, seg: u64, key: Felt, value: Felt) fails { Fault } {
+    if 2 * d.entries.len() == d.slots.len() {
+        let size = if d.slots.is_empty() { 16u64 } else { 2 * d.slots.len() }
+        d.slots = Vec.filled<u64>(size, 0)
+        for j in 0..d.entries.len() {
+            let pos = dict_bucket(d, d.entries[j].seg, d.entries[j].key)
+            d.slots[pos] = j + 1
+        }
+    }
+    let pos = dict_bucket(d, seg, key)
+    if d.slots[pos] == 0 {
+        if d.entries.len() >= 65536 { fail .Limit }
+        d.entries.push(DictCell { seg, key, value })
+        d.slots[pos] = d.entries.len()
+    } else {
+        d.entries[d.slots[pos] - 1].value = value
+    }
+}
+
+priv fn before_read(a: DictRead, b: DictRead) -> bool {
+    less_word(a.key, b.key) || (eqf(a.key, b.key) && a.index < b.index)
+}
+
+priv fn sift_access(mut rows: [DictRead], root: u64, n: u64) {
+    let item = rows[root]
+    let i = root
+    while i < n / 2 {
+        let child = 2 * i + 1
+        if child + 1 < n && before_read(rows[child], rows[child + 1]) { child += 1 }
+        if !before_read(item, rows[child]) { break }
+        rows[i] = rows[child]
+        i = child
+    }
+    rows[i] = item
+}
+
+// The witness is ordered by (key, original access index). Explicit tie
+// breaks make this deterministic even with an unstable sorting algorithm.
+priv fn sort_accesses(mut rows: [DictRead]) {
+    let n = rows.len()
+    for j in 0..(n / 2) { sift_access(mut rows, n / 2 - 1 - j, n) }
+    while n > 1 {
+        n -= 1
+        let item = rows[n]
+        rows[n] = rows[0]
+        rows[0] = item
+        sift_access(mut rows, 0, n)
+    }
+}
+
+priv fn dict_hint(mut vm: Machine, mut d: DictState, kind: u64, a: [Expr]) fails { Fault } {
+    if kind == 16 {
+        let arena = hint_addr(vm, a[0])?
+        if arena.off < 3 { fail .Hint }
+        let base = hint_pointer(vm, Addr { seg: arena.seg, off: arena.off - 3 })?
+        let n = narrow(hint_value(vm, Addr { seg: arena.seg, off: arena.off - 2 })?)?
+        if n > std.u64.MAX / 3 { fail .Address }
+        let dst = advance_addr(base, 3 * n)?
+        let id = segment(mut vm, 0)?
+        hint_store(mut vm, dst, ptr(id, 0))?
+        d.owners.push(id)
+        return
+    }
+    if kind <= 19 {
+        let p = hint_addr(vm, a[0])?
+        let ordinal = dict_owner(d, p.seg)?
+        if kind == 17 {
+            let key = number(vm, a[1])?
+            let index = if d.slots.is_empty() { 0u64 } else { d.slots[dict_bucket(d, p.seg, key)] }
+            let old = if index == 0 { felt(0) } else { d.entries[index - 1].value }
+            hint_store(mut vm, advance_addr(p, 1)?, old)?
+        } else if kind == 18 {
+            if p.off < 3 { fail .Address }
+            let key = hint_value(vm, Addr { seg: p.seg, off: p.off - 3 })?
+            dict_put(mut d, p.seg, key, eval_expr(vm, a[1])?)?
+        } else { assign(mut vm, a[1], felt(ordinal))? }
+        return
+    }
+    if kind == 20 {
+        let base = hint_addr(vm, a[0])?
+        // ptr_diff is ignored by the Cairo runner. n_accesses counts triples.
+        let n = narrow(number(vm, a[2])?)?
+        if n == 0 { fail .Hint }
+        if n > 65536 { fail .Limit }
+        d.accesses.clear()
+        d.accesses.reserve(n)
+        let ordered = true
+        for i in 0..n {
+            let key = hint_value(vm, advance_addr(base, 3 * i)?)?
+            if i > 0 && less_word(key, d.accesses[i - 1].key) { ordered = false }
+            d.accesses.push(DictRead { key, index: i })
+        }
+        if !ordered { sort_accesses(mut d.accesses) }
+        d.cursor = 0
+        let max = d.accesses[n - 1].key
+        assign(mut vm, a[3], felt(if (max.c | max.d) != 0 { 1 } else { 0 }))?
+        assign(mut vm, a[4], d.accesses[0].key)?
+        return
+    }
+    let i = d.cursor
+    if i >= d.accesses.len() { fail .Hint }
+    let same = i + 1 < d.accesses.len() && eqf(d.accesses[i].key, d.accesses[i + 1].key)
+    if kind == 21 {
+        let p = hint_addr(vm, a[0])?
+        hint_store(mut vm, p, felt(d.accesses[i].index))?
+    } else if kind == 22 || kind == 24 {
+        assign(mut vm, a[0], felt(if same == (kind == 24) { 1 } else { 0 }))?
+    } else {
+        if same != (kind == 23) || i + 1 >= d.accesses.len() { fail .Hint }
+        let result = if same { felt(d.accesses[i + 1].index - d.accesses[i].index - 1) }
+                     else { d.accesses[i + 1].key }
+        assign(mut vm, a[0], result)?
+        d.cursor += 1
+    }
+}
+
+priv fn arc_hint(mut vm: Machine, mut d: DictState, kind: u64, args: [Expr]) fails { Fault } {
+    if kind != 26 {
+        if d.excluded == 0 { fail .Hint }
+        assign(mut vm, args[0], felt(if d.excluded == kind - 26 { 0 } else { 1 }))?
+        return
+    }
+    let base = hint_addr(vm, args[0])?
+    let a = number(vm, args[1])?
+    let b = number(vm, args[2])?
+    let arcs = [a, subf(b, a), subf(Felt { a: 0, d: PRIME_HI }, b)]
+    let order = [0u64, 1u64, 2u64]
+    for i in 1u64..3 {
+        let j = i
+        while j != 0 && less_word(arcs[i], arcs[order[j - 1]]) {
+            order[j] = order[j - 1]
+            j -= 1
+        }
+        order[j] = i
+    }
+    let divisors = [Felt { a: 0x5555555555555556, b: 0x02aaaaaaaaaaaab0 },
+                    Felt { a: 0x8000000000000001, b: 0x0400000000000008 }]
+    for i in 0u64..2 {
+        let (q, r) = uint256_divmod(arcs[order[i]], divisors[i])?
+        hint_store(mut vm, advance_addr(base, 2 * i)?, r)?
+        hint_store(mut vm, advance_addr(base, 2 * i + 1)?, q)?
+    }
+    d.excluded = order[2] + 1
+}

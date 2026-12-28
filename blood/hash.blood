@@ -1,0 +1,193 @@
+// Starknet Poseidon, the compressed schedule in src/poseidon.c. Keep
+// intermediate lanes scaled by R = 2^256, as in src/residue.h. Public
+// field operations take canonical values, so convert only at the edges.
+namespace cairo
+
+// For t = lo + R*hi, compute (t + m*p)/R. Since p = 1 + HIGH*2^192
+// the low three limbs of m are simply the negation of those of t.
+@inline(always)
+@overflow(wrap)
+priv fn mont_reduce(lo: Felt, hi: Felt) -> Felt {
+    let (m0, k) = std.u64.sub_borrow(0, lo.a, 0)
+    let (m1, k) = std.u64.sub_borrow(0, lo.b, k)
+    let (m2, k) = std.u64.sub_borrow(0, lo.c, k)
+    let p0 = m0.mul_wide(PRIME_HI)
+    let p1 = m1.mul_wide(PRIME_HI)
+    let p2 = m2.mul_wide(PRIME_HI)
+    let (t, k) = std.u64.add_carry(lo.d, p0.lo, k)
+    let (m3, h) = std.u64.sub_borrow(0, t, 0)
+    let p3 = m3.mul_wide(PRIME_HI)
+    let hi0 = p0.hi + k + h
+    let (a, k) = std.u64.add_carry(hi.a, p1.lo, 0)
+    let (b, k) = std.u64.add_carry(hi.b, p2.lo, k)
+    let (c, k) = std.u64.add_carry(hi.c, p3.lo, k)
+    let (a, h) = std.u64.add_carry(a, hi0, 0)
+    let (b, h) = std.u64.add_carry(b, p1.hi, h)
+    let (c, h) = std.u64.add_carry(c, p2.hi, h)
+    Felt { a, b, c, d: hi.d + p3.hi + k + h }
+}
+
+@inline(always)
+priv fn mont_product(x: Felt, y: Felt) -> Felt {
+    let (a, acc) = product_row(felt(0), x.a, y)
+    let (b, acc) = product_row(acc, x.b, y)
+    let (c, acc) = product_row(acc, x.c, y)
+    let (d, hi) = product_row(acc, x.d, y)
+    mont_reduce(Felt { a, b, c, d }, hi)
+}
+
+// Six cross products occupy words 1..6. Double their sum before
+// adding the four diagonal squares, then reuse the sparse reduction.
+@inline(always)
+@overflow(wrap)
+priv fn stark_mont_square(x: Felt) -> Felt {
+    let ab = x.a.mul_wide(x.b)
+    let ac = x.a.mul_wide(x.c)
+    let ad = x.a.mul_wide(x.d)
+    let bc = x.b.mul_wide(x.c)
+    let bd = x.b.mul_wide(x.d)
+    let cd = x.c.mul_wide(x.d)
+    let (v2, k) = std.u64.add_carry(ab.hi, ac.lo, 0)
+    let (v3, k) = std.u64.add_carry(ac.hi, ad.lo, k)
+    let v4 = ad.hi + k
+    let (v3, k) = std.u64.add_carry(v3, bc.lo, 0)
+    let (v4, k) = std.u64.add_carry(v4, bd.lo, k)
+    let v5 = bd.hi + k
+    let (v4, k) = std.u64.add_carry(v4, bc.hi, 0)
+    let (v5, k) = std.u64.add_carry(v5, cd.lo, k)
+    let v6 = cd.hi + k
+
+    let (v1, k) = std.u64.add_carry(ab.lo, ab.lo, 0)
+    let (v2, k) = std.u64.add_carry(v2, v2, k)
+    let (v3, k) = std.u64.add_carry(v3, v3, k)
+    let (v4, k) = std.u64.add_carry(v4, v4, k)
+    let (v5, k) = std.u64.add_carry(v5, v5, k)
+    let (v6, v7) = std.u64.add_carry(v6, v6, k)
+
+    let aa = x.a.mul_wide(x.a)
+    let bb = x.b.mul_wide(x.b)
+    let cc = x.c.mul_wide(x.c)
+    let dd = x.d.mul_wide(x.d)
+    let (b, k) = std.u64.add_carry(v1, aa.hi, 0)
+    let (c, k) = std.u64.add_carry(v2, bb.lo, k)
+    let (d, k) = std.u64.add_carry(v3, bb.hi, k)
+    let (e, k) = std.u64.add_carry(v4, cc.lo, k)
+    let (f, k) = std.u64.add_carry(v5, cc.hi, k)
+    let (g, k) = std.u64.add_carry(v6, dd.lo, k)
+    mont_reduce(Felt { a: aa.lo, b, c, d }, Felt { a: e, b: f, c: g, d: dd.hi + v7 + k })
+}
+
+@inline(always)
+priv fn poseidon_in(x: Felt) -> Felt {
+    let r2 = Felt { a: 0xfffffd737e000401, b: 0x00000001330fffff,
+                    c: 0xffffffffff6f8000, d: 0x07ffd4ab5e008810 }
+    mont_product(x, r2)
+}
+
+@inline(always)
+priv fn poseidon_out(x: Felt) -> Felt {
+    reduce_once(mont_reduce(x, felt(0)))
+}
+
+@inline(always)
+@overflow(wrap)
+priv fn lane_add(x: Felt, y: Felt) -> Felt {
+    let (a, k) = std.u64.add_carry(x.a, y.a, 0)
+    let (b, k) = std.u64.add_carry(x.b, y.b, k)
+    let (c, k) = std.u64.add_carry(x.c, y.c, k)
+    Felt { a, b, c, d: x.d + y.d + k }
+}
+
+// x - y + n*p, with y < n*p.
+@inline(always)
+@overflow(wrap)
+priv fn lane_sub(x: Felt, y: Felt, n: u64) -> Felt {
+    let (a, k) = std.u64.sub_borrow(x.a, y.a, 0)
+    let (b, k) = std.u64.sub_borrow(x.b, y.b, k)
+    let (c, k) = std.u64.sub_borrow(x.c, y.c, k)
+    let d = x.d - y.d - k + n * PRIME_HI
+    // Only a low-limb wrap changes the remaining words.
+    if a + n >= n { return Felt { a: a + n, b, c, d } }
+    let (a, k) = std.u64.add_carry(a, n, 0)
+    let (b, k) = std.u64.add_carry(b, 0, k)
+    let (c, k) = std.u64.add_carry(c, 0, k)
+    Felt { a, b, c, d: d + k }
+}
+
+// Subtract (q - 1)*p for q = floor(x / 2^251) > 0 to get below 2p.
+@inline(always)
+@overflow(wrap)
+priv fn lane_tidy(x: Felt) -> Felt {
+    let q = x.d >> 59
+    let n = if q > 0 { q - 1 } else { 0 }
+    if x.a >= n { return Felt { a: x.a - n, b: x.b, c: x.c, d: x.d - n * PRIME_HI } }
+    let (a, k) = std.u64.sub_borrow(x.a, n, 0)
+    let (b, k) = std.u64.sub_borrow(x.b, 0, k)
+    let (c, k) = std.u64.sub_borrow(x.c, 0, k)
+    Felt { a, b, c, d: x.d - n * PRIME_HI - k }
+}
+
+// Even lane z is below 8p before adding the key. Since R > 31.9p,
+// a keyed input below 9p squares below 3.54p and cubes below 2p.
+@inline(always)
+priv fn keyed_cube(x: Felt, key: Felt) -> Felt {
+    let t = lane_add(x, key)
+    mont_product(stark_mont_square(t), t)
+}
+
+priv struct Sponge { x: Felt, y: Felt, z: Felt }
+
+@overflow(wrap)
+priv fn permute(s: Sponge) -> Sponge {
+    let x = s.x
+    let y = s.y
+    let z = s.z
+    let i = 0u64
+    for round in 0u64..91 {
+        if round < 4 || round >= 87 {
+            x = keyed_cube(x, POSEIDON_KEYS[i])
+            y = keyed_cube(y, POSEIDON_KEYS[i + 1])
+            i += 2
+        }
+        z = keyed_cube(z, POSEIDON_KEYS[i])
+        i += 1
+        // Rows (3,1,1), (1,-1,1), (1,1,-2). Each input is below 2p.
+        let xy = lane_add(x, y)
+        let xz = lane_add(x, z)
+        z = lane_sub(xy, lane_add(z, z), 4)
+        y = lane_tidy(lane_sub(xz, y, 2))
+        x = lane_tidy(lane_add(lane_add(x, xz), xy))
+    }
+    Sponge { x, y, z }
+}
+
+priv fn poseidon(x: Felt, y: Felt, z: Felt) -> (Felt, Felt, Felt) {
+    let s = permute(Sponge { x: poseidon_in(x), y: poseidon_in(y), z: poseidon_in(z) })
+    (poseidon_out(s.x), poseidon_out(s.y), poseidon_out(s.z))
+}
+
+priv fn absorb(s: Sponge, a: Felt, b: Felt) -> Sponge {
+    // Absorption only precedes a full round, whose input can exceed
+    // 2p, since the first thing it does is cube all three lanes.
+    permute(Sponge { x: lane_add(s.x, poseidon_in(a)), y: lane_add(s.y, poseidon_in(b)), z: s.z })
+}
+
+priv fn hash_many(words: [Felt]) -> Felt {
+    hash_suffix(Sponge { x: felt(0), y: felt(0), z: felt(0) }, words)
+}
+
+priv fn hash_suffix(initial: Sponge, words: [Felt]) -> Felt {
+    let s = initial
+    let i = 0u64
+    while i + 1 < words.len() {
+        s = absorb(s, words[i], words[i + 1])
+        i += 2
+    }
+    // Append a single 1, then zero-pad the last pair.
+    if i < words.len() {
+        s = absorb(s, words[i], felt(1))
+    } else {
+        s = absorb(s, felt(1), felt(0))
+    }
+    poseidon_out(s.x)
+}

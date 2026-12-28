@@ -1,0 +1,133 @@
+// General CASM registry for the SN_MAIN Invoke V3 executor. Code and
+// arithmetic tables live across heights. The chain driver carries a single state across heights.
+namespace cairo
+
+@derive(Copy)
+priv struct WindowClass { hash: Felt, sierra: bool, busy: bool = false }
+
+@derive(Copy)
+priv struct Binding { address: Felt, hash: Felt }
+
+priv struct Registry {
+    aliases: bool, token: Felt, abi: MainnetAbi, code: Vec<Contract>, meta: Vec<WindowClass>
+    spare: Vec<CallMemory> = [], owner: u64 = 0
+}
+
+priv struct WindowBlock {
+    bindings: Vec<Binding>, items: Vec<MainnetTx>
+}
+
+priv struct PanicFrame {
+    address: Felt, hash: Felt, selector: Felt, words: Vec<Felt>
+}
+
+priv struct WindowState {
+    run: MainnetRun, bindings: Vec<Binding>, changes: Vec<Binding>, panics: Vec<PanicFrame>
+    // changes before this transaction remain visible and already journaled.
+    base: u64 = 0, reverted: bool = false
+    sierra: u64 = 0, charged_steps: u64 = 0, step_limit: u64 = 0
+    arenas: u64 = 0, ranges96: u64 = 0, add_mods: u64 = 0, mul_mods: u64 = 0
+    depth: u64 = 0
+    pc: u64 = 0, image: u64 = 0, hint: u64 = 0, op: Felt = Felt { a: 0 }
+}
+
+priv fn read_registry(mut r: Reader, fast: bool, chain: bool) -> Registry fails { Fault } {
+    let magic = take_word(mut r)?
+    if eqf(magic, felt(0x534e5637)) != chain { fail .Operand }
+    let aliases = chain || eqf(magic, felt(0x534e5636))
+    if !aliases && !eqf(magic, felt(0x534e5635)) { fail .Operand }
+    let token = take_word(mut r)?
+    let count = reader_size(mut r, 512)?
+    if count == 0 || iszero(token) { fail .Operand }
+    let engine = Registry { aliases, token, abi: mainnet_abi(), code: [], meta: [] }
+    for i in 0..count {
+        let hash = take_word(mut r)?
+        if iszero(hash) || (i > 0 && !less_word(engine.meta[i - 1].hash, hash)) { fail .Conflict }
+        let sierra = reader_size(mut r, 1)? == 1
+        let c = load_contract(mut r)?
+        c.vm.cache = block_cache(fast)
+        if fast && i == 0 {
+            c.vm.table = PedersenTable.new()
+            c.vm.roots = root_table()
+        }
+        engine.code.push(move c)
+        engine.meta.push(WindowClass { hash, sierra })
+    }
+    engine
+}
+
+priv fn read_window(mut r: Reader) -> WindowBlock fails { Fault } {
+    let n = reader_size(mut r, 8192)?
+    let bindings = Vec.with_capacity<Binding>(n)
+    for _ in 0..n {
+        let address = take_word(mut r)?
+        let hash = take_word(mut r)?
+        if address.d >> 59 != 0 { fail .Address }
+        for b in bindings { if eqf(b.address, address) { fail .Conflict } }
+        bindings.push(Binding { address, hash })
+    }
+    let count = reader_size(mut r, 1024)?
+    if count == 0 { fail .Operand }
+    let items = Vec.with_capacity<MainnetTx>(count)
+    for i in 0..count {
+        let tx = read_invocation(mut r, true)?
+        if i != 0 {
+            let b = items[0]
+            if !tx.slots.is_empty() || tx.height != b.height || tx.timestamp != b.timestamp ||
+               !eqf(tx.sequencer, b.sequencer) || !eqf(tx.history, b.history) { fail .Conflict }
+            for j in 0u64..3 { if tx.prices[j] != b.prices[j] { fail .Conflict } }
+        }
+        items.push(move tx)
+    }
+    WindowBlock { bindings, items }
+}
+
+priv fn binding(s: WindowState, address: Felt) -> Felt fails { Fault } {
+    for row in s.changes { if eqf(row.address, address) { return row.hash } }
+    for row in s.bindings { if eqf(row.address, address) { return row.hash } }
+    fail .Missing
+}
+
+// The class index is immutable after loading. Nested calls borrow the same
+// class and its deterministic arithmetic caches, even during reentry.
+priv fn resolve_code(engine: Registry, hash: Felt) -> u64 fails { Fault } {
+    let lo = 0u64
+    let hi = engine.meta.len()
+    while lo < hi {
+        let mid = (lo + hi) >> 1
+        let candidate = engine.meta[mid].hash
+        if eqf(candidate, hash) { return mid }
+        if less_word(candidate, hash) { lo = mid + 1 } else { hi = mid }
+    }
+    fail .Missing
+}
+
+// Everything begin_call can mutate except the deterministic caches.
+// The price pointer depends on the entry's builtin count. VM tracing
+// is disabled for these executions. Frames themselves are call-local.
+priv struct CallMemory {
+    regs: Regs, price: Felt, gaps: u64 = 0, active: u64 = 0
+    cells: Vec<Felt> = [], extra: Vec<Segment> = []
+}
+
+priv fn swap_memory(mut vm: Machine, mut frame: CallMemory) {
+    let last = vm.code.len() - 1
+    frame.price = std.mem.replace(mut vm.code[last], frame.price)
+    frame.regs = std.mem.replace(mut vm.regs, frame.regs)
+    frame.gaps = std.mem.replace(mut vm.gaps, frame.gaps)
+    frame.active = std.mem.replace(mut vm.active, frame.active)
+    frame.cells = std.mem.replace(mut vm.cells, std.mem.take(mut frame.cells))
+    frame.extra = std.mem.replace(mut vm.extra, std.mem.take(mut frame.extra))
+}
+
+// A serial worker needs only one copy of the arithmetic tables. Move
+// the vector descriptors to the active image, including when resuming
+// a caller. The backing storage and its immutable contents stay put.
+priv fn activate(mut e: Registry, index: u64) {
+    if index == e.owner || !e.code[index].vm.cache.fast { return }
+    let table = std.mem.replace(mut e.code[e.owner].vm.table, PedersenTable { points: [] })
+    let roots = std.mem.replace(mut e.code[e.owner].vm.roots, empty_roots())
+    e.code[index].vm.table = move table
+    e.code[index].vm.roots = move roots
+    e.owner = index
+}

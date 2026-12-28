@@ -1,0 +1,151 @@
+namespace cairo
+
+// Parameters from src/curve_constants.h. Affine points have Z = 1.
+// Otherwise (X,Y,Z) stands for (X/Z^2,Y/Z^3), with Z = 0 at infinity.
+priv struct StarkPoint { x: Felt, y: Felt, z: Felt = Felt { a: 1 } }
+
+priv const STARK_BETA: Felt = Felt { a: 0xf4cdfcb99cee9e89, b: 0x609ad26c15c915c1, c: 0x150e596d72f7a8c5, d: 0x06f21413efbe40de }
+priv const PEDERSEN_SHIFT: StarkPoint = StarkPoint {
+    x: Felt { a: 0x551fde4050ca6804, b: 0x716b0b1022947733, c: 0x00ee1b87eb599f16, d: 0x049ee3eba8c16007 },
+    y: Felt { a: 0xd0405d266e10268a, b: 0x4e621062c0e056c1, c: 0xf346d49d06ea0ed3, d: 0x03ca0cfe4b3bc6dd },
+}
+priv const PEDERSEN_X_LOW: StarkPoint = StarkPoint {
+    x: Felt { a: 0x1080d17957ebe47b, b: 0x8fa8120b6d56eb0c, c: 0x969c748655fca9e5, d: 0x0234287dcbaffe7f },
+    y: Felt { a: 0x6ed0268ee89e5615, b: 0x940135dd7a6c94cc, c: 0x1e889527d41f4e39, d: 0x03b056f100f96fb2 },
+}
+priv const PEDERSEN_X_HIGH: StarkPoint = StarkPoint {
+    x: Felt { a: 0xb7a6932dba8aa378, b: 0x99099ec1de5e3018, c: 0x3f9dab2656558f33, d: 0x04fa56f376c83db3 },
+    y: Felt { a: 0x5168f4e80ff5b54d, b: 0x562761f92a7a23b4, c: 0x8113e0c0e47e4401, d: 0x03fa0984c931c9e3 },
+}
+priv const PEDERSEN_Y_LOW: StarkPoint = StarkPoint {
+    x: Felt { a: 0x3aa372f0bd2d6997, b: 0x40c690c74709e90f, c: 0x764910f75b45f74b, d: 0x04ba4cc166be8dec },
+    y: Felt { a: 0x48151f27b24b219c, b: 0xcac5c59a5ce5ae7c, c: 0x4b971e46c4ede85f, d: 0x0040301cf5c1751f },
+}
+priv const PEDERSEN_Y_HIGH: StarkPoint = StarkPoint {
+    x: Felt { a: 0xd36ff12c49a58202, b: 0x2ca65048d53fb325, c: 0x6e44cca8f61a63bb, d: 0x054302dcb0e6cc1c },
+    y: Felt { a: 0x879dcc77e99c2426, b: 0xce98ad783c25561a, c: 0xb348046268d8ae25, d: 0x01b77b3e37d13504 },
+}
+// X_LOW + Y_LOW, for the joint Horner step when both bits are set.
+priv const PEDERSEN_BOTH_LOW: StarkPoint = StarkPoint {
+    x: Felt { a: 0xa6e072d2091ec315, b: 0x0e4598aa0d021bad, c: 0xa1025fbefbcb5041, d: 0x02ba97fea275d3c1 },
+    y: Felt { a: 0x619e9f6cc7f2d91e, b: 0x99a8c0005a7013c3, c: 0x689eacf8a13d4b65, d: 0x004d3f6e76f2d6bd },
+}
+
+priv fn stark_square(x: Felt) -> Felt { mulf(x, x) }
+
+priv fn stark_rhs(x: Felt) -> Felt {
+    addf(mulf(addf(stark_square(x), felt(1)), x), STARK_BETA)
+}
+
+priv fn stark_on_curve(x: Felt, y: Felt) -> bool {
+    canonical(x) && canonical(y) && eqf(stark_square(y), stark_rhs(x))
+}
+
+priv fn stark_infinity() -> StarkPoint {
+    StarkPoint { x: felt(0), y: felt(1), z: felt(0) }
+}
+
+// Double a finite point. EC_OP shares Z^2 with the equal-x check.
+priv fn stark_double(p: StarkPoint, zz: Felt) -> StarkPoint {
+    let yy = stark_square(p.y)
+    let s2 = mulf(addf(p.x, p.x), yy)
+    let s = addf(s2, s2)
+    let xx = stark_square(p.x)
+    let m = addf(addf(xx, addf(xx, xx)), stark_square(zz))
+    let x = subf(stark_square(m), addf(s, s))
+    let t = stark_square(addf(yy, yy))
+    let y = subf(mulf(m, subf(s, x)), addf(t, t))
+    let z = mulf(addf(p.y, p.y), p.z)
+    StarkPoint { x, y, z }
+}
+
+// u, s are the first point's coordinates over a common denominator.
+// h and r are the differences to the second point over that denominator.
+priv fn stark_add(u: Felt, s: Felt, h: Felt, r: Felt, z: Felt) -> StarkPoint {
+    let hh = stark_square(h)
+    let hhh = mulf(h, hh)
+    let v = mulf(u, hh)
+    let x = subf(subf(stark_square(r), hhh), addf(v, v))
+    let y = subf(mulf(r, subf(v, x)), mulf(s, hhh))
+    StarkPoint { x, y, z: mulf(z, h) }
+}
+
+priv fn stark_bits(x: Felt) -> u64 {
+    if x.d != 0 { return 256 - x.d.leading_zeros() }
+    if x.c != 0 { return 192 - x.c.leading_zeros() }
+    if x.b != 0 { return 128 - x.b.leading_zeros() }
+    64 - x.a.leading_zeros()
+}
+
+@inline(always)
+priv fn stark_bit(x: Felt, i: u64) -> u64 {
+    let limb = match i >> 6 { 0 => x.a, 1 => x.b, 2 => x.c, _ => x.d }
+    (limb >> (i & 63)) & 1
+}
+
+// Cairo checks equal affine x even on a zero bit, up to and including
+// the most significant set bit. With m = 0 only the curve checks apply.
+priv fn ec_op(px: Felt, py: Felt, qx: Felt, qy: Felt, m: Felt) -> (Felt, Felt) fails { Fault } {
+    if !canonical(m) || !stark_on_curve(px, py) || !stark_on_curve(qx, qy) { fail .Builtin }
+    let p = StarkPoint { x: px, y: py }
+    let q = StarkPoint { x: qx, y: qy }
+    let pzz = felt(1)
+    let n = stark_bits(m)
+    for i in 0u64..n {
+        let qzz = stark_square(q.z)
+        let u = mulf(p.x, qzz)
+        let h = subf(mulf(q.x, pzz), u)
+        if iszero(h) || iszero(q.z) { fail .Builtin }
+        if stark_bit(m, i) != 0 {
+            let s = mulf(mulf(p.y, qzz), q.z)
+            let r = subf(mulf(mulf(q.y, pzz), p.z), s)
+            p = stark_add(u, s, h, r, mulf(p.z, q.z))
+            pzz = stark_square(p.z)
+        }
+        if i + 1 < n { q = stark_double(q, qzz) }
+    }
+    if iszero(p.z) { fail .Builtin }
+    let iz = divf(felt(1), p.z)
+    let iz2 = stark_square(iz)
+    (mulf(p.x, iz2), mulf(p.y, mulf(iz, iz2)))
+}
+
+// Pedersen uses the complete group law with a fixed affine addend.
+priv fn pedersen_add(p: StarkPoint, q: StarkPoint) -> StarkPoint {
+    if iszero(p.z) { return q }
+    let zz = stark_square(p.z)
+    let h = subf(mulf(q.x, zz), p.x)
+    let r = subf(mulf(mulf(q.y, zz), p.z), p.y)
+    if iszero(h) {
+        if iszero(r) { return stark_double(p, zz) }
+        return stark_infinity()
+    }
+    stark_add(p.x, p.y, h, r, p.z)
+}
+
+// The high four bits of each input use independent bases. Fold them
+// into the last four iterations of the joint low-bit multiplication.
+priv fn pedersen(x: Felt, y: Felt) -> Felt requires canonical(x) && canonical(y) {
+    let p = stark_infinity()
+    let i: u64 = 248
+    while i > 0 {
+        i -= 1
+        if !iszero(p.z) { p = stark_double(p, stark_square(p.z)) }
+        let bits = stark_bit(x, i) | (stark_bit(y, i) << 1)
+        if bits != 0 {
+            let q = match bits {
+                1 => PEDERSEN_X_LOW,
+                2 => PEDERSEN_Y_LOW,
+                _ => PEDERSEN_BOTH_LOW,
+            }
+            p = pedersen_add(p, q)
+        }
+        if i < 4 {
+            if stark_bit(x, i + 248) != 0 { p = pedersen_add(p, PEDERSEN_X_HIGH) }
+            if stark_bit(y, i + 248) != 0 { p = pedersen_add(p, PEDERSEN_Y_HIGH) }
+        }
+    }
+    p = pedersen_add(p, PEDERSEN_SHIFT)
+    if iszero(p.z) { return felt(0) }
+    divf(p.x, stark_square(p.z))
+}

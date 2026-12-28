@@ -1,0 +1,94 @@
+namespace cairo
+
+test "holes are distinct untouched cells of partially visited segments" {
+    let vm = Machine.new([felt(0)], 512, start(0, 0))?
+    for i in 0u64..130 { vm.cells.push(felt(i)) }
+    let visits = AccessSet { stack: [], extra: [] }
+    let first = segment(mut vm, 0)?
+    let second = segment(mut vm, 0)?
+    store_extra(mut vm, Addr { seg: first, off: 8 }, felt(1))?
+    store_extra(mut vm, Addr { seg: second, off: 19 }, felt(2))?
+    visits.extra.push([])
+    visits.extra.push([])
+    for i in [0u64, 1u64, 64u64, 64u64, 129u64] { touch(mut visits.stack, i) }
+    touch(mut visits.extra[0], 8)
+    touch(mut visits.extra[0], 8)
+    // Six stack cells visited including four premarked entry arguments.
+    assert hole_count(vm, mut visits, 4)? == 130 - 6 + 8
+    assert holes([], 20)? == 0
+}
+
+test "0.14.4 bills raw VM and syscall resources with a single rounded maximum" {
+    let used = VmCharge { steps: 4298, holes: 41, range: 177, ec: 3 }
+    let u = ChargeUsage { deploy: false, calldata: 5, sierra: 0, vm: used, event_keys: 1,
+                          event_data: 5, modified_contracts: 2, storage_updates: 2 }
+    let b = price_signed(u)?
+    assert b.l2 == 1111680 && b.data == 256
+    u.vm.holes = 42
+    assert price_signed(u)? == b
+    u.vm.ec = 11
+    assert price_signed(u)?.l2 == 29 * 40000 + 14 * 5120
+    u.vm.holes = std.u64.MAX
+    assert (try price_signed(u)) is .Err(.Limit)
+}
+
+test "the accelerated V3 preimage binds all three price and amount bounds" {
+    let tx = MainnetTx { height: 53, timestamp: 9, sequencer: felt(1), prices: [1, 1, 1],
+                         limits: [7, 31000, 88], caps: [9, 3, 5], tip: 1, account: felt(3), nonce: 12,
+                         signature: Signature { r: felt(0), s: felt(0) }, data: [felt(7), felt(8)],
+                         previous: 12, slots: [], history: felt(2) }
+    let h = test_host()
+    let abi = mainnet_abi()
+    let digest = mainnet_hash(tx, mut h, mut abi)
+    assert mainnet_hash(tx, mut h, mut abi) == digest
+    assert abi.costs.len() == 1
+    tx.nonce += 1
+    assert mainnet_hash(tx, mut h, mut abi) != digest && abi.costs.len() == 1
+    tx.nonce -= 1
+    tx.tip += 1
+    assert mainnet_hash(tx, mut h, mut abi) != digest && abi.costs.len() == 2
+    tx.tip -= 1
+    for i in 0u64..3 {
+        tx.limits[i] += 1
+        assert mainnet_hash(tx, mut h, mut abi) != digest
+        tx.limits[i] -= 1
+        tx.caps[i] += 1
+        let fresh = mainnet_hash(tx, mut h, mut abi)
+        assert fresh != digest
+        h.fast = false
+        assert mainnet_hash(tx, mut h, mut abi) == fresh
+        h.fast = true
+        tx.caps[i] -= 1
+    }
+}
+
+test "only the designated account sees V1 within the 0.14.4 tip threshold" {
+    let account = Felt { a: 0xd48e6b6a9d1f2003, b: 0x1089f80811cd6aca,
+                         c: 0x257f02b1ccdf4d9d, d: 0x1a736d6ed154502 }
+    assert eqf(visible_version(account, 0x746a5288000), felt(1))
+    assert eqf(visible_version(account, 0x746a5288001), felt(3))
+    assert eqf(visible_version(addf(account, felt(1)), 0), felt(3))
+}
+
+test "second transaction keeps prior writes but resets the fee journal and counters" {
+    let tx = MainnetTx { height: 80, timestamp: 10, sequencer: felt(7), prices: [1, 1, 1],
+                         limits: [2, 3, 4], caps: [5, 6, 7], tip: 0, account: felt(2), nonce: 9,
+                         signature: Signature { r: felt(1), s: felt(2) }, data: [],
+                         previous: 9, slots: [], history: felt(4) }
+    let block = MainnetBatch { items: [tx.clone(), tx.clone()], indices: [0, 0] }
+    let s = mainnet_host(tx, felt(6), felt(8), felt(9), true)?
+    s.host.steps = 100
+    s.host.draws = 3
+    s.paying_fee = true
+    s.meter.range = 11
+    set_slot(mut s.host, felt(9), felt(7), felt(4))?
+    assert (try batch_nonce(block, 1)) is .Err(.Transaction)
+    block.items[1].previous = 10
+    block.items[1].nonce = 10
+    next_invocation(mut s, block, 1, felt(6))?
+    assert !s.first && !s.paying_fee && s.host.steps == 0 && s.meter.range == 0
+    assert s.host.draws == 3 && s.host.nonce == 10 && s.host.writes.is_empty()
+    assert eqf(lookup(s.host, felt(9), felt(7)), felt(4))
+    set_slot(mut s.host, felt(9), felt(7), felt(13))?
+    assert s.host.writes.len() == 1 && eqf(s.host.writes[0].old, felt(4))
+}

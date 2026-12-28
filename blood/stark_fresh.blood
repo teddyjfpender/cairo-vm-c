@@ -1,0 +1,41 @@
+namespace cairo
+
+// Like fresh_walk in src/ec.c, keep P and Q over a single denominator
+// during the initial walk. The saved powers are still ordinary Jacobian
+// points and can be normalized or extended independently on a later hit.
+priv fn stark_fresh(mut p: StarkJacobian, mut chain: EcChain, m: Felt, n: u64) fails { Fault } {
+    let q = chain.powers[0].clone()
+    for i in 0u64..n {
+        if i > 0 {
+            // Doubling multiplies Q.z by 2Y. Rescale P.x and P.y by
+            // (2Y)^2 and (2Y)^3 before comparing the numerators.
+            let yy = stark_mont_square(q.y)
+            let twice = lane_add(yy, yy)
+            let s = lane_add(twice, twice)
+            p.x = mont_product(p.x, s)
+            p.y = mont_product(p.y, mont_product(s, lane_add(q.y, q.y)))
+            q = stark_mont_double(q)
+            chain.powers.push(q.clone())
+        }
+        if stark_bit(m, i) == 0 {
+            if stark_same_x(q.x, p.x) { fail .Builtin }
+            continue
+        }
+        // h,r < 4p. Multiply Q.z by h and use the rescaled Q.x
+        // and Q.y in the addition. P.y < 3.4p until the next doubling.
+        let h = lane_sub(q.x, p.x, 2)
+        if stark_gap_zero(h) { fail .Builtin }
+        let r = lane_sub(q.y, p.y, 2)
+        let hh = stark_mont_square(h)
+        let hhh = mont_product(hh, h)
+        q.x = mont_product(q.x, hh)
+        q.y = mont_product(q.y, hhh)
+        q.z = mont_product(q.z, h)
+        q.zz = mont_product(q.zz, hh)
+        let sum = lane_add(stark_mont_square(r), hhh)
+        p.x = lane_tidy(lane_sub(sum, lane_add(q.x, q.x), 3))
+        p.y = lane_sub(mont_product(lane_sub(q.x, p.x, 2), r), q.y, 2)
+    }
+    p.z = q.z
+    p.zz = q.zz
+}

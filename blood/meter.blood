@@ -1,0 +1,70 @@
+namespace cairo
+
+// Union of accesses in step-metered CASM, matching src/touch.c. Ignore
+// code, builtins and fully covered read-only segments. Untouched segments
+// contribute zero.
+priv struct AccessSet { stack: Vec<u64>, extra: Vec<Vec<u64>> }
+
+@inline(always)
+priv fn touch(mut bits: Vec<u64>, off: u64) {
+    let i = off >> 6
+    if bits.len() <= i {
+        bits.reserve(i + 1 - bits.len())
+        while bits.len() <= i { bits.push(0) }
+    }
+    bits[i] |= 1 << (off & 63)
+}
+
+priv fn holes(bits: [u64], size: u64) -> u64 fails { Fault } {
+    let n: u64 = 0
+    for word in bits { n += word.popcount() }
+    if n > size { fail .Assertion }
+    if n == 0 { 0 } else { size - n }
+}
+
+priv fn hole_count(vm: Machine, mut visits: AccessSet, args: u64) -> u64 fails { Fault } {
+    for i in 0..args { touch(mut visits.stack, i) }
+    let n = holes(visits.stack, vm.cells.len())?
+    for i in 0..visits.extra.len() {
+        if visits.extra[i].is_empty() { continue }
+        n += holes(visits.extra[i], vm.extra[i].cells.len())?
+    }
+    n
+}
+
+// A multi-instruction group is always a contiguous sequence of pushes.
+// Reconstruct each pre-step register triple from the group start.
+@overflow(wrap)
+priv fn meter_group(vm: Machine, mut visits: AccessSet, before: Regs, count: u64) fails { Fault } {
+    let pc = before.pc.off
+    let fp = before.fp
+    for j in 0..count {
+        let ap = before.ap + j
+        let d = vm.plans[pc].decoded
+        let dst = (if d.dst_fp { fp } else { ap }) + d.dst.to_u64() - 32768
+        let op0 = (if d.op0_fp { fp } else { ap }) + d.op0.to_u64() - 32768
+        if dst < vm.cells.len() { touch(mut visits.stack, dst) }
+        if op0 < vm.cells.len() { touch(mut visits.stack, op0) }
+        if d.src > 1 {
+            let off = (if d.src == 2 { fp } else { ap }) + d.op1.to_u64() - 32768
+            if off < vm.cells.len() { touch(mut visits.stack, off) }
+        } else if d.src == 0 {
+            if op0 >= vm.cells.len() || !is_ptr(vm.cells[op0]) { fail .Operand }
+            let p = vm.cells[op0]
+            let off = p.b + d.op1.to_u64() - 32768
+            if p.a == 1 && off < vm.cells.len() {
+                touch(mut visits.stack, off)
+            } else if p.a >= 2 && p.a - 2 < vm.active {
+                let i = p.a - 2
+                if vm.extra[i].kind == 0 && off < vm.extra[i].cells.len() {
+                    if visits.extra.len() <= i {
+                        visits.extra.reserve(i + 1 - visits.extra.len())
+                        while visits.extra.len() <= i { visits.extra.push([]) }
+                    }
+                    touch(mut visits.extra[i], off)
+                }
+            }
+        }
+        pc += if d.src == 1 { 2 } else { 1 }
+    }
+}

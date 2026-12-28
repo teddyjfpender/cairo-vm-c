@@ -1,0 +1,432 @@
+{
+  "20061001": [
+    {
+      "holes": 41,
+      "steps": 1718,
+      "syscalls": 21,
+      "ec_op": 3
+    }
+  ],
+  "20061002": [
+    {
+      "holes": 42,
+      "steps": 1718,
+      "syscalls": 21,
+      "ec_op": 3
+    }
+  ],
+  "20061003": [
+    {
+      "holes": 42,
+      "steps": 1718,
+      "syscalls": 21,
+      "ec_op": 3
+    },
+    {
+      "holes": 841,
+      "steps": 4350,
+      "syscalls": 40,
+      "ec_op": 3
+    }
+  ],
+  "20061004": [
+    {
+      "holes": 42,
+      "steps": 1718,
+      "syscalls": 21,
+      "ec_op": 3
+    }
+  ],
+  "20061005": [
+    {
+      "holes": 42,
+      "steps": 1718,
+      "syscalls": 21,
+      "ec_op": 3
+    }
+  ],
+  "20061008": [
+    {
+      "holes": 42,
+      "steps": 1718,
+      "syscalls": 21,
+      "ec_op": 3
+    }
+  ],
+  "20061015": [
+    {
+      "holes": 841,
+      "steps": 4350,
+      "syscalls": 40,
+      "ec_op": 3
+    },
+    {
+      "holes": 42,
+      "steps": 1718,
+      "syscalls": 21,
+      "ec_op": 3
+    }
+  ],
+  "20061017": [
+    {
+      "holes": 42,
+      "steps": 1718,
+      "syscalls": 21,
+      "ec_op": 3
+    }
+  ],
+  "20061018": [
+    {
+      "holes": 41,
+      "steps": 1718,
+      "syscalls": 21,
+      "ec_op": 3
+    }
+  ],
+  "20061021": [
+    {
+      "holes": 42,
+      "steps": 1718,
+      "syscalls": 21,
+      "ec_op": 3
+    }
+  ],
+  "20061024": [
+    {
+      "holes": 42,
+      "steps": 1718,
+      "syscalls": 21,
+      "ec_op": 3
+    },
+    {
+      "holes": 841,
+      "steps": 4350,
+      "syscalls": 40,
+      "ec_op": 3
+    }
+  ],
+  "20061027": [
+    {
+      "holes": 41,
+      "steps": 1718,
+      "syscalls": 21,
+      "ec_op": 3
+    },
+    {
+      "holes": 841,
+      "steps": 4350,
+      "syscalls": 40,
+      "ec_op": 3
+    }
+  ],
+  "20061028": [
+    {
+      "holes": 42,
+      "steps": 1718,
+      "syscalls": 21,
+      "ec_op": 3
+    }
+  ],
+  "20061030": [
+    {
+      "holes": 41,
+      "steps": 1718,
+      "syscalls": 21,
+      "ec_op": 3
+    }
+  ],
+  "20061031": [
+    {
+      "holes": 784,
+      "steps": 4415,
+      "syscalls": 40,
+      "ec_op": 3
+    },
+    {
+      "holes": 41,
+      "steps": 1718,
+      "syscalls": 21,
+      "ec_op": 3
+    }
+  ],
+  "20061033": [
+    {
+      "holes": 41,
+      "steps": 1718,
+      "syscalls": 21,
+      "ec_op": 3
+    }
+  ],
+  "20061037": [
+    {
+      "holes": 41,
+      "steps": 1718,
+      "syscalls": 21,
+      "ec_op": 3
+    }
+  ],
+  "20061039": [
+    {
+      "holes": 42,
+      "steps": 1718,
+      "syscalls": 21,
+      "ec_op": 3
+    },
+    {
+      "holes": 841,
+      "steps": 4350,
+      "syscalls": 40,
+      "ec_op": 3
+    }
+  ],
+  "20061040": [
+    {
+      "holes": 42,
+      "steps": 1718,
+      "syscalls": 21,
+      "ec_op": 3
+    }
+  ],
+  "20061041": [
+    {
+      "holes": 41,
+      "steps": 1718,
+      "syscalls": 21,
+      "ec_op": 3
+    }
+  ],
+  "20061043": [
+    {
+      "holes": 41,
+      "steps": 1718,
+      "syscalls": 21,
+      "ec_op": 3
+    },
+    {
+      "holes": 812,
+      "steps": 2913,
+      "syscalls": 29,
+      "ec_op": 3
+    }
+  ],
+  "20061044": [
+    {
+      "holes": 42,
+      "steps": 1718,
+      "syscalls": 21,
+      "ec_op": 3
+    }
+  ],
+  "20061045": [
+    {
+      "holes": 42,
+      "steps": 1718,
+      "syscalls": 21,
+      "ec_op": 3
+    }
+  ],
+  "20061046": [
+    {
+      "holes": 41,
+      "steps": 1718,
+      "syscalls": 21,
+      "ec_op": 3
+    }
+  ],
+  "20061047": [
+    {
+      "holes": 42,
+      "steps": 1718,
+      "syscalls": 21,
+      "ec_op": 3
+    },
+    {
+      "holes": 841,
+      "steps": 4350,
+      "syscalls": 40,
+      "ec_op": 3
+    }
+  ],
+  "20061049": [
+    {
+      "holes": 41,
+      "steps": 1718,
+      "syscalls": 21,
+      "ec_op": 3
+    }
+  ],
+  "20061050": [
+    {
+      "holes": 42,
+      "steps": 1718,
+      "syscalls": 21,
+      "ec_op": 3
+    }
+  ],
+  "20061051": [
+    {
+      "holes": 41,
+      "steps": 1718,
+      "syscalls": 21,
+      "ec_op": 3
+    },
+    {
+      "holes": 841,
+      "steps": 4350,
+      "syscalls": 40,
+      "ec_op": 3
+    }
+  ],
+  "20061054": [
+    {
+      "holes": 42,
+      "steps": 1718,
+      "syscalls": 21,
+      "ec_op": 3
+    },
+    {
+      "holes": 841,
+      "steps": 4350,
+      "syscalls": 40,
+      "ec_op": 3
+    }
+  ],
+  "20061056": [
+    {
+      "holes": 42,
+      "steps": 1718,
+      "syscalls": 21,
+      "ec_op": 3
+    }
+  ],
+  "20061058": [
+    {
+      "holes": 41,
+      "steps": 1718,
+      "syscalls": 21,
+      "ec_op": 3
+    }
+  ],
+  "20061060": [
+    {
+      "holes": 41,
+      "steps": 1718,
+      "syscalls": 21,
+      "ec_op": 3
+    }
+  ],
+  "20061062": [
+    {
+      "holes": 841,
+      "steps": 4350,
+      "syscalls": 40,
+      "ec_op": 3
+    },
+    {
+      "holes": 41,
+      "steps": 1718,
+      "syscalls": 21,
+      "ec_op": 3
+    }
+  ],
+  "20061063": [
+    {
+      "holes": 42,
+      "steps": 1718,
+      "syscalls": 21,
+      "ec_op": 3
+    }
+  ],
+  "20061064": [
+    {
+      "holes": 41,
+      "steps": 1718,
+      "syscalls": 21,
+      "ec_op": 3
+    }
+  ],
+  "20061065": [
+    {
+      "holes": 42,
+      "steps": 1718,
+      "syscalls": 21,
+      "ec_op": 3
+    }
+  ],
+  "20061069": [
+    {
+      "holes": 42,
+      "steps": 1718,
+      "syscalls": 21,
+      "ec_op": 3
+    }
+  ],
+  "20061071": [
+    {
+      "holes": 41,
+      "steps": 1718,
+      "syscalls": 21,
+      "ec_op": 3
+    }
+  ],
+  "20061075": [
+    {
+      "holes": 841,
+      "steps": 4350,
+      "syscalls": 40,
+      "ec_op": 3
+    },
+    {
+      "holes": 42,
+      "steps": 1718,
+      "syscalls": 21,
+      "ec_op": 3
+    }
+  ],
+  "20061076": [
+    {
+      "holes": 41,
+      "steps": 1718,
+      "syscalls": 21,
+      "ec_op": 3
+    }
+  ],
+  "20061077": [
+    {
+      "holes": 41,
+      "steps": 1718,
+      "syscalls": 21,
+      "ec_op": 3
+    }
+  ],
+  "20061082": [
+    {
+      "holes": 41,
+      "steps": 1718,
+      "syscalls": 21,
+      "ec_op": 3
+    }
+  ],
+  "20061083": [
+    {
+      "holes": 42,
+      "steps": 1718,
+      "syscalls": 21,
+      "ec_op": 3
+    },
+    {
+      "holes": 841,
+      "steps": 4350,
+      "syscalls": 40,
+      "ec_op": 3
+    }
+  ],
+  "20061093": [
+    {
+      "holes": 41,
+      "steps": 1718,
+      "syscalls": 21,
+      "ec_op": 3
+    }
+  ]
+}

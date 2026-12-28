@@ -1,0 +1,117 @@
+namespace cairo
+
+priv fn test_host() -> Host {
+    let z = felt(0)
+    Host { sender: felt(5), class_hash: z, hash: z, chain: felt(3), signature: Signature { r: z, s: z },
+           storage: [], writes: [], events: [], roots: [], prefixes: [] }
+}
+
+test "nested journal rollback restores overwritten slots and drops new keys" {
+    let h = test_host()
+    let a = felt(1)
+    let b = felt(2)
+    let base = mark(h)
+    set_slot(mut h, a, b, felt(42))?
+    h.nonce = 1
+    h.class_hash = felt(3)
+    h.fees = 4
+    let inner = mark(h)
+    set_slot(mut h, a, b, felt(0))?
+    set_slot(mut h, a, b, felt(12))?
+    set_slot(mut h, b, b, felt(4))?
+    h.nonce += 1
+    h.fees += 1
+    restore(mut h, inner)
+    assert h.storage.len() == 1 && lookup(h, a, b) == felt(42)
+    assert iszero(lookup(h, b, b)) && h.nonce == 1 && h.fees == 4
+    restore(mut h, base)
+    assert h.storage.is_empty() && h.writes.is_empty() && iszero(h.class_hash) && h.nonce == 0 && h.fees == 0
+}
+
+test "prefix caching preserves padding and changing suffixes across eviction" {
+    let h = test_host()
+    let data = [felt(0), felt(1), felt(2), felt(3), felt(4), felt(5), felt(6)]
+    for i in 0u64..10 {
+        data[0] = felt(i)
+        for n in 0u64..8 {
+            data[6] = felt(i * 3)
+            assert hash_calldata(mut h, data[..n]) == hash_many(data[..n])
+        }
+    }
+    assert h.prefix_hits == 30
+}
+
+test "contract segments reject forged outputs, wrong types and stale reads" {
+    let vm = Machine.new([felt(0)], 12, start(0, 0))?
+    let rc = segment(mut vm, 1)?
+    let p = Addr { seg: rc, off: 0 }
+    assert (try store_extra(mut vm, p, Felt { a: 0, c: 1 })) is .Err(.Builtin)
+    assert (try store_extra(mut vm, p, ptr(2, 0))) is .Err(.Builtin)
+    store_extra(mut vm, p, felt(1))?
+    assert (try store_extra(mut vm, p, felt(2))) is .Err(.Conflict)
+    let id = segment(mut vm, 2)?
+    assert (try store_extra(mut vm, Addr { seg: id, off: 2 }, felt(19))) is .Err(.Builtin)
+    let span: Vec<Felt> = []
+    assert (try copy_span(vm, ptr(id, 1), ptr(id, 1), mut span, 1)) is .Err(.Address)
+    vm.reset(start(0, 0))
+    assert empty(read(vm, p))
+    assert segment(mut vm, 0)? == rc
+    assert empty(read(vm, p))
+}
+
+test "linear split quotients agree with integer reconstruction" {
+    let x = negf(felt(1))
+    for d in [felt(1), Felt { a: 0, b: 17 }, Felt { a: 0, b: std.u64.MAX },
+              Felt { a: 0, c: 1 }, Felt { a: 2, b: 3, c: 4 }] {
+        let (q, r) = divmod_word(x, d)?
+        assert less_word(r, d)
+        assert addf(mulf(q, d), r) == x
+    }
+    let (q, r) = divmod_word(Felt { a: 9, b: 0, c: 17 }, Felt { a: 0, b: 17 })?
+    assert q == Felt { a: 0, b: 1 } && r == felt(9)
+    assert (try divmod_word(x, felt(0))) is .Err(.Hint)
+}
+
+test "undoing colliding storage keys maintains wraparound probe chains" {
+    let h = test_host()
+    let address = felt(0)
+    set_slot(mut h, address, felt(8191), felt(11))?
+    let first = mark(h)
+    set_slot(mut h, address, felt(16383), felt(22))?
+    set_slot(mut h, address, felt(24575), felt(33))?
+    assert lookup(h, address, felt(24575)) == felt(33)
+    restore(mut h, first)
+    set_slot(mut h, address, felt(32767), felt(44))?
+    assert lookup(h, address, felt(8191)) == felt(11)
+    assert iszero(lookup(h, address, felt(16383)))
+    assert iszero(lookup(h, address, felt(24575)))
+    assert lookup(h, address, felt(32767)) == felt(44)
+}
+
+test "Pedersen partial sums check both sides across map and slot changes" {
+    let cache = block_cache(true)
+    let table = PedersenTable.new()
+    for i in 0u64..19 {
+        let x = if i < 17 { felt(99) } else { felt(100) }
+        let y = negf(felt(i))
+        assert hash_pair(mut cache, table, x, y) == pedersen(x, y)
+        assert hash_pair(mut cache, table, x, y) == pedersen(x, y)
+    }
+    assert cache.hits == 19
+    assert hash_pair(mut cache, table, felt(99), felt(0)) == pedersen(felt(99), felt(0))
+}
+
+test "Pedersen collisions only replace the full matching pair" {
+    let c = block_cache(true)
+    let t = PedersenTable.new()
+    let a = felt(11)
+    let b = Felt { a: 11, d: 1024 }
+    let z = felt(2)
+    for x in [a, b, a] {
+        assert hash_pair(mut c, t, x, z) == pedersen(x, z)
+        assert hash_pair(mut c, t, z, x) == pedersen(z, x)
+    }
+    assert c.hits == 0 && c.pairs.len() == 1
+    assert hash_pair(mut c, t, z, a) == pedersen(z, a)
+    assert c.hits == 1
+}

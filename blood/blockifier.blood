@@ -1,0 +1,248 @@
+namespace cairo
+
+@derive(Copy)
+priv struct Recipient { id: u64, key: Felt }
+
+priv struct Inputs {
+    recipients: Vec<Recipient>
+    account: Felt, token: Felt, owner: Felt, sender: Felt, chain: Felt
+    signatures: [Signature; 3]
+    construct: Felt, validate_deploy: Felt, validate: Felt, execute: Felt, transfer: Felt
+    payer: Felt, recipient: Felt, sequencer: Felt
+    pay: [Felt; 7], multi: [Felt; 13]
+}
+
+priv struct Receipt {
+    hash: Felt, reverted: bool, bill: ChargeBill
+    first: u64, end: u64
+}
+
+priv fn read_sig(mut r: Reader) -> Signature fails { Fault } {
+    let a = take_word(mut r)?
+    let b = take_word(mut r)?
+    Signature { r: a, s: b }
+}
+
+priv fn read_inputs(mut r: Reader, table: PedersenTable) -> Inputs fails { Fault } {
+    let account = take_word(mut r)?
+    let token = take_word(mut r)?
+    let owner = take_word(mut r)?
+    let sender = take_word(mut r)?
+    let chain = take_word(mut r)?
+    let deploy_sig = read_sig(mut r)?
+    let pay_sig = read_sig(mut r)?
+    let revert_sig = read_sig(mut r)?
+    if r.pos != r.data.len() || iszero(account) || iszero(token) || eqf(account, token) { fail .Operand }
+    let transfer = entry_selector("transfer")
+    let asset = felt(0x400)
+    let to = felt(0x200)
+    let n = felt(3)
+    let z = felt(0)
+    Inputs {
+        recipients: [], account, token, owner, sender, chain, signatures: [deploy_sig, pay_sig, revert_sig],
+        construct: entry_selector("constructor"), validate_deploy: entry_selector("__validate_deploy__"),
+        validate: entry_selector("__validate__"), execute: entry_selector("__execute__"), transfer,
+        payer: table.balance_key(sender), recipient: table.balance_key(to),
+        sequencer: table.balance_key(felt(0x300)),
+        pay: [felt(1), asset, transfer, n, to, felt(7), z],
+        multi: [felt(2), asset, transfer, n, to, felt(13), z,
+                asset, transfer, n, to, felt(1000000000000001), z],
+    }
+}
+
+priv fn funded(t: Inputs, fast: bool) -> Host {
+    let writes: Vec<Slot> = []
+    writes.push(Slot { contract: felt(0x400), key: t.payer, value: felt(1000000000000000) })
+    let h = Host { roots: [], prefixes: [], storage: writes, writes: [], events: [], sender: t.sender, chain: t.chain, signature: t.signatures[0],
+           hash: felt(0), class_hash: felt(0), fast }
+    let bucket = slot_bucket(h, felt(0x400), t.payer)
+    h.index[bucket] = 1
+    h
+}
+
+priv fn balance(h: Host, key: Felt) -> u64 fails { Fault } {
+    let asset = felt(0x400)
+    if !iszero(lookup(h, asset, addf(key, felt(1)))) { fail .Unsupported }
+    narrow(lookup(h, asset, key))?
+}
+
+// Count net changes exactly once, even when the token overwrites a
+// storage slot during a multicall. Reverted writes are already gone.
+priv fn measure_usage(h: Host, start: Mark, t: Inputs, calldata: u64, sierra: u64) -> ChargeUsage {
+    let u = ChargeUsage { deploy: iszero(start.class_hash), calldata, sierra }
+    for i in start.events..h.events.len() {
+        u.event_keys += h.events[i].nk
+        u.event_data += h.events[i].nd
+    }
+    for i in start.writes..h.writes.len() {
+        let index = h.writes[i].index
+        let w = h.storage[index]
+        if eqf(w.contract, felt(0x400)) && eqf(w.key, t.payer) { continue }
+        let first = true
+        for j in start.writes..i {
+            if h.writes[j].index == index { first = false }
+        }
+        if !first { continue }
+        let old = h.writes[i].old
+        if !eqf(old, w.value) {
+            u.storage_updates += 1
+            if iszero(old) { u.allocated += 1 }
+        }
+    }
+    u
+}
+
+priv fn apply_tx(mut classes: Vec<Contract>, mut h: Host, t: Inputs, prefix: InvokePrefix,
+                 deploy: bool, nonce: u64, sig: Signature, data: [Felt]) -> Receipt fails { Fault } {
+    let before = mark(h)
+    let salt = felt(42)
+    if h.nonce != nonce || deploy != iszero(h.class_hash) { fail .Transaction }
+    if deploy {
+        let address = classes[1].vm.table.contract_address(felt(0), salt, t.account, data)
+        if !eqf(address, h.sender) { fail .Transaction }
+        h.hash = deploy_v3(h.chain, h.sender, felt(nonce), t.account, salt, data)
+    } else {
+        if !eqf(h.class_hash, t.account) { fail .Transaction }
+        let payload = hash_calldata(mut h, data)
+        h.hash = invoke_from(prefix, felt(nonce), payload)
+    }
+    if balance(h, t.payer)? < 100200000 { fail .Transaction }
+    h.signature = sig
+    let gas: u64 = 100000000
+    let call = Call { contract: h.sender, caller: felt(0), name: t.validate, gas, validate: true }
+    let validation = if deploy {
+        h.class_hash = t.account
+        call.category = 0
+        call.name = t.construct
+        let made = invoke(mut classes, 0, call, data, mut h)?
+        if made.failed { fail .Transaction }
+        call.gas = made.gas
+        call.category = 1
+        call.name = t.validate_deploy
+        if data.len() != 1 { fail .Unsupported }
+        invoke(mut classes, 0, call, [t.account, salt, data[0]], mut h)?
+    } else {
+        invoke(mut classes, 0, call, data, mut h)?
+    }
+    if validation.failed || validation.words.len() != 1 || !eqf(validation.words[0], short_string("VALID")) {
+        fail .Transaction
+    }
+    gas = validation.gas
+    let reverted = false
+    if !deploy {
+        let save = mark(h)
+        call.name = t.execute
+        call.gas = gas
+        call.validate = false
+        let outcome = invoke(mut classes, 0, call, data, mut h)?
+        gas = outcome.gas
+        if outcome.failed {
+            restore(mut h, save)
+            reverted = true
+        }
+    }
+    let bill = price_signed(measure_usage(h, before, t, data.len(), 100000000 - gas))?
+    if bill.data > 100000 || bill.l2 > 100000000 || balance(h, t.payer)? < bill.fee { fail .Transaction }
+    let fee_call = Call { contract: felt(0x400), caller: h.sender, name: t.transfer, gas: 10000000000 }
+    let paid = invoke(mut classes, 1, fee_call, [felt(0x300), felt(bill.fee), felt(0)], mut h)?
+    if paid.failed { fail .Transaction }
+    h.fees += bill.fee
+    h.nonce += 1
+    Receipt { hash: h.hash, reverted, bill, first: before.events, end: h.events.len() }
+}
+
+// Roll back the entire attempted transaction on admission, VM or fee errors.
+// A paid execution revert is an included transaction and returns a receipt.
+priv fn transact(mut classes: Vec<Contract>, mut h: Host, t: Inputs, prefix: InvokePrefix,
+                 deploy: bool, nonce: u64, sig: Signature, data: [Felt]) -> Receipt fails { Fault } {
+    let save = mark(h)
+    match try apply_tx(mut classes, mut h, t, prefix, deploy, nonce, sig, data) {
+        .Ok(r) => r,
+        .Err(e) => {
+            restore(mut h, save)
+            fail e
+        },
+    }
+}
+
+priv struct Envelope { nonce: u64, signature: Signature, data: Vec<Felt> }
+
+priv fn envelope(nonce: u64, signature: Signature, calldata: [Felt]) -> Envelope {
+    let data = Vec.with_capacity<Felt>(calldata.len())
+    for w in calldata { data.push(w) }
+    Envelope { nonce, signature, data }
+}
+
+priv fn original_block(t: Inputs) -> Vec<Envelope> {
+    let txs: Vec<Envelope> = []
+    txs.push(envelope(0, t.signatures[0], [t.owner]))
+    txs.push(envelope(1, t.signatures[1], t.pay))
+    txs.push(envelope(2, t.signatures[2], t.multi))
+    txs
+}
+
+// Accept only the V3 resource and call shapes covered by the fee profile.
+// The file supplies signed inputs, never a transaction hash or receipt.
+priv fn load_block(mut r: Reader, t: Inputs) -> Vec<Envelope> fails { Fault } {
+    let count = narrow(take_word(mut r)?)?
+    if count < 3 || count > 10000 { fail .Limit }
+    let txs = Vec.with_capacity<Envelope>(count)
+    for i in 0..count {
+        let nonce = narrow(take_word(mut r)?)?
+        let signature = read_sig(mut r)?
+        let n = narrow(take_word(mut r)?)?
+        if n == 0 || n > 25 { fail .Limit }
+        let data = Vec.with_capacity<Felt>(n)
+        for _ in 0..n { data.push(take_word(mut r)?) }
+        if i == 0 {
+            if n != 1 || !eqf(data[0], t.owner) { fail .Unsupported }
+        } else {
+            let calls = narrow(data[0])?
+            if calls == 0 || calls > 4 || n != 1 + 6 * calls { fail .Unsupported }
+            for j in 0..calls {
+                let k = 1 + 6 * j
+                let to = narrow(data[k + 3])?
+                if !eqf(data[k], felt(0x400)) || !eqf(data[k + 1], t.transfer) ||
+                    !eqf(data[k + 2], felt(3)) || (to != 0x200 && (to < 0x1000 || to >= 0x1200)) ||
+                    (data[k + 4].b | data[k + 4].c | data[k + 4].d) != 0 || !iszero(data[k + 5]) { fail .Unsupported }
+            }
+        }
+        txs.push(Envelope { nonce, signature, data })
+    }
+    if r.pos != r.data.len() { fail .Operand }
+    txs
+}
+
+// Prepare the independent list of balances to read back. These keys
+// are only used after the clock stops. The contract derives its own.
+priv fn watch_recipients(mut t: Inputs, txs: [Envelope], table: PedersenTable) {
+    let seen: [bool; 512] = [false; 512]
+    for i in 1..txs.len() {
+        for j in 0..txs[i].data[0].a {
+            let to = txs[i].data[4 + 6 * j].a
+            if to != 0x200 { seen[to - 0x1000] = true }
+        }
+    }
+    for i in 0u64..512 {
+        if seen[i] { t.recipients.push(Recipient { id: i, key: table.balance_key(felt(0x1000 + i)) }) }
+    }
+}
+
+priv fn signed_batch(mut classes: Vec<Contract>, mut h: Host, t: Inputs,
+                     txs: [Envelope]) -> Vec<Receipt> fails { Fault } {
+    let prefix = invoke_prefix(h.chain, h.sender)
+    for i in 0..classes.len() { classes[i].vm.cache = block_cache(h.fast) }
+    let receipts = Vec.with_capacity<Receipt>(txs.len())
+    let base = mark(h)
+    for i in 0..txs.len() {
+        let tx = txs[i]
+        match try transact(mut classes, mut h, t, prefix, i == 0, tx.nonce, tx.signature, tx.data) {
+            .Ok(r) => receipts.push(r),
+            .Err(e) => {
+                restore(mut h, base)
+                fail e
+            },
+        }
+    }
+    receipts
+}

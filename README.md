@@ -152,5 +152,5 @@ These byte APIs add no Cairo instructions or syscalls.
 ## More
 
 [Documentation](docs/README.md) · [Changes](CHANGELOG.md) · [Contributing](CONTRIBUTING.md) ·
-[Make it faster](research/README.md) ·
+[Make it faster](research/README.md) · [Cairo VM, signed Blockifier and benchmarks in Blood](blood/README.md) ·
 [Report a security problem](SECURITY.md) · [Apache License 2.0](LICENSE)

@@ -1,0 +1,294 @@
+namespace cairo
+
+test "field input rejects the prime, tag bits and malformed hexadecimal" {
+    assert word("0x800000000000011000000000000000000000000000000000000000000000000")? == negf(felt(1))
+    assert (try word("0x800000000000011000000000000000000000000000000000000000000000001")).is_err()
+    assert (try word("0xffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff")).is_err()
+    assert (try word("0x")).is_err()
+    assert (try word("0x1g")).is_err()
+    assert (try parse_cell("1:18446744073709551616")).is_err()
+    assert (try mode("unknown")).is_err()
+}
+
+test "a failed call leaves no partial frame" {
+    let vm = Machine.new([felt(0x1104800180018000), felt(2)], 1, start(0, 0))?
+    let out = vm.run(1, true)
+    assert out == Outcome { done: 0, fault: .Some(.Limit) }
+    assert vm.registers() == start(0, 0)
+    assert vm.used() == 0
+}
+
+test "write once stack and backwards deduction" {
+    let vm = Machine.new([felt(0x48307ffe7fff8000)], 3, start(2, 2))?
+    vm.seed(0, .Number(felt(4)))?
+    vm.seed(0, .Number(felt(4)))?
+    let result: Result<(), Fault> = try vm.seed(0, .Number(felt(5)))
+    assert result is .Err(.Conflict)
+    vm.seed(2, .Number(felt(11)))?
+    assert vm.read_at(stack(1)) is .Empty
+    vm.step()?
+    let .Number(n) = vm.read_at(stack(1)) else { fail Fault.Assertion }
+    assert n == felt(7)
+    assert vm.registers().ap == 3
+}
+
+@budget(max_heap_allocs: 0)
+priv fn run_reserved(mut vm: Machine, n: u64) -> Outcome {
+    vm.run(n, true)
+}
+
+test "resume in the middle of a span and stop at capacity" {
+    let op = felt(0x48307ffe7fff8000)
+    let vm = Machine.new([op, op, op, op], 5, start(2, 2))?
+    vm.seed(0, .Number(felt(2)))?
+    vm.seed(1, .Number(felt(3)))?
+    assert run_reserved(mut vm, 0).done == 0
+    assert run_reserved(mut vm, 2) == Outcome { done: 2, fault: .None }
+    assert run_reserved(mut vm, 2) == Outcome { done: 1, fault: .Some(.Limit) }
+    assert vm.registers().pc.off == 3
+    assert vm.used() == 5
+    assert read(vm, stack(4)) == felt(13)
+}
+
+// The expected digest was computed by src/decode.c: 1 for an invalid
+// instruction or v4 rejection, 8 for disabled extensions, 0 otherwise.
+// Sweep every flag word with offsets around the special call/ret forms.
+@overflow(wrap)
+priv fn decoder_digest() -> u64 {
+    let h: u64 = 14695981039346656037
+    for dst in 32766..32770 {
+        for op0 in 32767..32770 {
+            for op1 in 32767..32770 {
+                for flags in 0..131072 {
+                    let lo = ((flags & 65535) << 48) | (op1 << 32) | (op0 << 16) | dst
+                    let status = match try decode(Felt { a: lo, b: flags >> 16 }) {
+                        .Ok(_) => 0, .Err(e) => e.code(),
+                    }
+                    h = (h ^ status) * 1099511628211
+                }
+            }
+        }
+    }
+    h
+}
+
+test "strict decoder agrees with C on 4718592 inputs" {
+    assert decoder_digest() == 0xc41cd7d6c6705d3c
+}
+
+test "a constant push batch crosses the word boundary" {
+    let op = felt(0x482480017fff8000)
+    let vm = Machine.new([op, felt(2), op, felt(2)], 3, start(1, 1))?
+    vm.seed(0, .Number(felt(std.u64.MAX - 2)))?
+    assert run_reserved(mut vm, 2) == Outcome { done: 2, fault: .None }
+    assert read(vm, stack(1)) == felt(std.u64.MAX)
+    assert read(vm, stack(2)) == Felt { a: 1, b: 1 }
+}
+
+@budget(max_heap_allocs: 0)
+priv fn repeat_frame(mut vm: Machine, frame: [Value]) fails { Fault } {
+    for _ in 0..100 {
+        vm.restart(start(2, 2), frame)?
+        if vm.run(2, true) != (Outcome { done: 2, fault: .None }) { fail .Assertion }
+        if read(vm, stack(3)) != felt(8) { fail .Assertion }
+    }
+}
+
+test "allocation-free restart clears old assignments and validates seeds first" {
+    let add = felt(0x48307ffe7fff8000)
+    let vm = Machine.new([add, add], 4, start(2, 2))?
+    let frame: [Value; 2] = [.Number(felt(2)), .Number(felt(3))]
+    repeat_frame(mut vm, frame)?
+    let before = vm.registers()
+    let bad: [Value; 2] = [.Empty, .Number(hole())]
+    assert (try vm.restart(start(0, 0), bad)).is_err()
+    assert vm.registers() == before
+    assert read(vm, stack(3)) == felt(8)
+    let sparse: [Value; 4] = [.Empty, .Number(felt(0)), .Pointer(stack(1)), .Empty]
+    vm.restart(start(2, 2), sparse)?
+    assert vm.used() == 3
+    assert vm.read_at(stack(0)) is .Empty
+    assert vm.read_at(stack(1)) is .Number(_)
+    assert vm.read_at(stack(2)) is .Pointer(_)
+    assert vm.read_at(stack(3)) is .Empty
+    vm.reset(start(0, 0))
+    assert vm.used() == 0
+    vm.seed(3, .Number(felt(1)))?
+    assert vm.read_at(stack(1)) is .Empty
+}
+
+test "trace, budget and stop cut a span without logging failed steps" {
+    let op = felt(0x482480017fff8000)
+    let vm = Machine.new([op, felt(1), op, felt(1), op, felt(1)], 4, start(1, 1))?
+    vm.set_trace(2)?
+    vm.seed(0, .Number(felt(7)))?
+    let stop = Addr { seg: 0, off: 4 }
+    assert vm.run_until(8, true, stop) == Outcome { done: 2, fault: .None }
+    assert vm.trace_len() == 2
+    assert vm.trace_at(0)? == start(1, 1)
+    assert vm.trace_at(1)? == Regs { pc: Addr { seg: 0, off: 2 }, ap: 2, fp: 1 }
+    assert vm.run(1, true) == Outcome { done: 0, fault: .Some(.Limit) }
+    assert (try vm.step()).is_err()
+    assert vm.used() == 3
+    vm.reset(start(1, 1))
+    assert vm.trace_len() == 0
+    assert vm.run(1, true).fault is .Some(.Missing)
+    assert vm.trace_len() == 0
+    vm.seed(0, .Number(felt(2)))?
+    assert vm.run_until(3, true, Addr { seg: 0, off: 1 }) == Outcome { done: 2, fault: .Some(.Limit) }
+    assert vm.registers().pc == stop
+    assert vm.trace_len() == 2
+}
+
+test "traced step on stack code preserves PC segment" {
+    let r = Regs { pc: stack(0), ap: 2, fp: 2 }
+    let vm = Machine.new([felt(0)], 3, r)?
+    vm.seed(0, .Number(felt(0x480680017fff8000)))?
+    vm.seed(1, .Number(felt(9)))?
+    vm.set_trace(2)?
+    vm.step()?
+    assert vm.trace_at(0)? == r
+    assert (try vm.trace_at(1)).is_err()
+    assert read(vm, stack(2)) == felt(9)
+}
+
+priv fn same_prefix(mut fast: Machine, mut slow: Machine, frame: [Value], n: u64, stop: u64) fails { Fault } {
+    let end = Addr { seg: 0, off: stop }
+    fast.restart(start(2, 2), frame)?
+    slow.restart(start(2, 2), frame)?
+    let result = fast.run_until(n, true, end)
+    if result != slow.run_until(n, false, end) || fast.registers() != slow.registers() ||
+        fast.used() != slow.used() || fast.trace_len() != slow.trace_len() { fail .Assertion }
+    for i in 0..fast.used() {
+        if read(fast, stack(i)) != read(slow, stack(i)) { fail .Assertion }
+    }
+    for i in 0..fast.trace_len() {
+        if fast.trace_at(i)? != slow.trace_at(i)? { fail .Assertion }
+    }
+}
+
+test "mixed widths, pointer and hole fallback, stale destinations and trace cuts" {
+    let add = felt(0x48307ffe7fff8000)
+    let inc = felt(0x482480017fff8000)
+    let copy = felt(0x480a7ffe7fff8000)
+    let mul = felt(0x48507ffe7fff8000)
+    let code: Vec<Felt> = [copy, inc, felt(2), mul, add, add, copy, inc, felt(1), felt(0)]
+    let fast = Machine.new(code.clone(), 10, start(2, 2))?
+    let slow = Machine.new(move code, 10, start(2, 2))?
+    let frames: [[Value; 3]; 4] = [
+        [.Number(negf(felt(1))), .Number(felt(7)), .Empty],
+        [.Pointer(stack(1)), .Number(felt(1)), .Empty],
+        [.Empty, .Number(felt(7)), .Empty],
+        [.Number(felt(3)), .Number(felt(4)), .Number(felt(5))],
+    ]
+    for limit in [0u64, 3, 10] {
+        fast.set_trace(limit)?
+        slow.set_trace(limit)?
+        for frame in frames {
+            for stop in 0..11 {
+                for n in 0..9 { same_prefix(mut fast, mut slow, frame, n, stop)? }
+            }
+        }
+    }
+}
+
+test "VM inversion agrees with field division for all single-bit divisors" {
+    let d = felt(1)
+    let x = PEDERSEN_SHIFT.x
+    for _ in 0u64..252 {
+        let v = calculate(4, x, d)?
+        assert canonical(v) && v == divf(x, d)
+        let large = calculate(4, negf(felt(1)), d)?
+        assert canonical(large) && mulf(large, d) == negf(felt(1))
+        x = addf(mulf(x, x), felt(17))
+        d = addf(d, d)
+    }
+}
+
+test "VM inversion distinguishes exact integer quotients from field quotients" {
+    assert (try calculate(4, felt(0), felt(0))) is .Err(.Missing)
+    assert (try calculate(4, felt(4), felt(0))) is .Err(.Missing)
+    assert (try calculate(4, ptr(2, 0), felt(1))) is .Err(.Missing)
+    assert calculate(4, felt(42), felt(7))? == felt(6)
+    for y in [felt(3), felt(std.u64.MAX), PEDERSEN_SHIFT.x, negf(felt(1))] {
+        for x in [felt(0), felt(1), felt(7), PEDERSEN_X_LOW.y, negf(felt(1))] {
+            let q = calculate(4, x, y)?
+            assert canonical(q) && q == divf(x, y) && mulf(q, y) == x
+        }
+    }
+}
+
+test "pointer pushes check carry and preserve negative field displacements" {
+    for base in [0u64, 3u64, std.u64.MAX - 1] {
+        for delta in [felt(1), felt(2), negf(felt(1))] {
+            for swapped in [false, true] {
+                let a = ptr(4, base)
+                let vm = Machine.new([felt(0x48307ffe7fff8000)], 4, start(2, 2))?
+                vm.cells.push(if swapped { delta } else { a })
+                vm.cells.push(if swapped { a } else { delta })
+                let other = vm.clone()
+                let slow = vm.run(1, false)
+                assert other.run(1, true) == slow
+                assert other.regs == vm.regs && other.cells.len() == vm.cells.len()
+                if slow.done == 1 { assert other.cells[2] == vm.cells[2] }
+            }
+        }
+    }
+}
+
+test "indirect CASM writes validate builtin inputs and fill sparse stack slots" {
+    let vm = Machine.new([felt(0)], 16, start(2, 2))?
+    let id = segment(mut vm, 8)?
+    vm.cells.push(ptr(id, 0))
+    vm.cells.push(Felt { a: 0, b: 0x100000000 })
+    let d = Insn { opcode: 4, op0: 32766, dst: 32767, op1: 32768 }
+    assert (try indirect(mut vm, d)) is .Err(.Builtin)
+    assert vm.extra[0].cells.is_empty() && vm.regs == start(2, 2)
+    vm.cells[1] = felt(9)
+    assert indirect(mut vm, d)?
+    d.dst = 32770
+    assert indirect(mut vm, d)?
+    assert vm.gaps == 2 && vm.cells[4] == felt(9)
+    d.dst = 32769
+    assert indirect(mut vm, d)?
+    assert vm.gaps == 1 && vm.cells[3] == felt(9)
+}
+
+priv fn check_assertion(op: u8, src: u8, a: Felt, b: Felt, c: Felt) fails { Fault } {
+    if src == 1 && (empty(b) || is_ptr(b)) { return }
+    let insn = Insn { opcode: 4, ap: 2, dst: 32766, op0: 32765,
+                      op1: if src == 1 { 32769 } else { 32767 }, src, res: op }
+    let vm = Machine.new([felt(0), if src == 1 { b } else { felt(0) }], 8, start(3, 3))?
+    if !empty(a) { put(mut vm, 0, a) }
+    if !empty(c) { put(mut vm, 1, c) }
+    if !empty(b) { put(mut vm, 2, b) }
+    let slow = vm.clone()
+    let reference = try execute(mut slow, insn)
+    let got = try stack_assert(mut vm, insn)
+    match got {
+        .Ok(hit) => {
+            if !hit { return }
+            assert reference is .Ok(_)
+        },
+        .Err(err) => {
+            let .Err(other) = reference else { fail Fault.Assertion }
+            assert err == other
+        },
+    }
+    assert vm.regs == slow.regs && vm.gaps == slow.gaps && vm.used() == slow.used()
+    for j in 0..vm.used() { assert vm.cells[j] == slow.cells[j] }
+}
+
+test "CASM stack assertions agree with checked execution including inverse deduction and conflicts" {
+    let values = [hole(), felt(0), felt(1), felt(2), negf(felt(1)), ptr(2, 1), ptr(2, 3)]
+    for op in [0u8, 1u8, 2u8] {
+        for a in values {
+            for b in values {
+                for c in values {
+                    check_assertion(op, 1, a, b, c)?
+                    check_assertion(op, 4, a, b, c)?
+                }
+            }
+        }
+    }
+}

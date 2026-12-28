@@ -1,0 +1,144 @@
+namespace cairo
+
+@budget(max_heap_allocs: 0, max_buffer_copies: 0)
+priv fn encode_reserved(vm: Machine, mut dst: [u8]) -> u64 fails { Fault } {
+    vm.encode_trace(mut dst)?
+}
+
+@overflow(wrap)
+priv fn trace_checksum(bytes: [u8]) -> u64 {
+    let h: u64 = 14695981039346656037
+    for b in bytes { h = (h ^ b.to_u64()) * 1099511628211 }
+    h
+}
+
+test "bulk trace matches cvm_encode_trace across two C buffer boundaries" {
+    let code: Vec<Felt> = [felt(0x48307ffe7fff8000), felt(0x010780017fff7fff), negf(felt(1))]
+    let vm = Machine.new(move code, 323, start(2, 2))?
+    vm.set_trace(641)?
+    let bytes = Vec.filled<u8>(641 * 24 + 1, 0xa5)
+    for fast in [false, true] {
+        vm.reset(start(2, 2))
+        vm.seed(0, .Number(felt(1)))?
+        vm.seed(1, .Number(felt(1)))?
+        assert vm.run(641, fast) == Outcome { done: 641, fault: .None }
+        let n = encode_reserved(vm, mut bytes)?
+        assert n == 641 * 24
+        // FNV-1a of cvm_run(fast=0), cvm_ranges(sizes=NULL), cvm_encode_trace.
+        assert trace_checksum(bytes[..n]) == 0xe36f5f5121b92b64
+        assert bytes[n] == 0xa5
+    }
+}
+
+test "relocate a stack PC and write AP FP PC in little endian order" {
+    let r = Regs { pc: stack(0), ap: 3, fp: 2 }
+    let vm = Machine.new([felt(0)], 4, r)?
+    vm.seed(0, .Number(felt(0x480680017fff8000)))?
+    vm.seed(1, .Number(felt(9)))?
+    vm.set_trace(2)?
+    vm.step()?
+    let bytes = Vec.filled<u8>(24, 0)
+    assert vm.encode_trace_with_sizes(0x0102030405060708, 4, mut bytes)? == 24
+    let expected: [u8; 24] = [
+        12, 7, 6, 5, 4, 3, 2, 1,
+        11, 7, 6, 5, 4, 3, 2, 1,
+        9, 7, 6, 5, 4, 3, 2, 1,
+    ]
+    for i in 0..24 { assert bytes[i] == expected[i] }
+    assert vm.trace_at(0)? == r
+    vm.reset(r)
+    assert encode_reserved(vm, mut bytes)? == 0
+    for i in 0..24 { assert bytes[i] == expected[i] }
+}
+
+test "insufficient output and invalid segment widths preserve the destination" {
+    let vm = Machine.new([felt(0x48307ffe7fff8000)], 3, start(2, 2))?
+    vm.seed(0, .Number(felt(1)))?
+    vm.seed(1, .Number(felt(1)))?
+    vm.set_trace(1)?
+    vm.step()?
+    let bytes = Vec.filled<u8>(24, 0x7b)
+    let short = Vec.filled<u8>(23, 0x7b)
+    assert (try vm.encode_trace(mut short)) is .Err(.Limit)
+    assert (try vm.encode_trace_with_sizes(0, 3, mut bytes)) is .Err(.Address)
+    assert (try vm.encode_trace_with_sizes(1, 2, mut bytes)) is .Err(.Address)
+    assert (try vm.encode_trace_with_sizes(std.u64.MAX, 3, mut bytes)) is .Err(.Address)
+    assert (try vm.encode_trace_with_sizes(1, std.u64.MAX, mut bytes)) is .Err(.Address)
+    for x in bytes { assert x == 0x7b }
+    for x in short { assert x == 0x7b }
+}
+
+test "a late AP overflow leaves even the first row untouched" {
+    let code: Vec<Felt> = [felt(0x040780017fff7fff), felt(std.u64.MAX - 1), felt(0x010780017fff7fff), felt(2)]
+    let vm = Machine.new(move code, 1, start(1, 1))?
+    vm.seed(0, .Number(felt(1)))?
+    vm.set_trace(2)?
+    assert vm.run(2, true).done == 2
+    assert vm.trace_at(1)?.ap == std.u64.MAX
+    let bytes = Vec.filled<u8>(48, 0x7b)
+    assert (try vm.encode_trace(mut bytes)) is .Err(.Address)
+    for x in bytes { assert x == 0x7b }
+}
+
+test "FP may exceed the stack extent but its relocated value must fit" {
+    let vm = Machine.new([felt(0x48307ffe7fff8000)], 3, start(2, 2))?
+    vm.set_trace(1)?
+    let frame: [Value; 2] = [.Number(felt(1)), .Number(felt(2))]
+    let bytes = Vec.filled<u8>(24, 0)
+    vm.restart(start(2, std.u64.MAX - 2), frame)?
+    vm.step()?
+    assert encode_reserved(vm, mut bytes)? == 24
+    assert std.bytes.load_u64_le(bytes, 8) == std.u64.MAX
+    vm.restart(start(2, std.u64.MAX - 1), frame)?
+    vm.step()?
+    assert (try vm.encode_trace(mut bytes)) is .Err(.Address)
+}
+
+@budget(max_heap_allocs: 0)
+priv fn reuse_plain(mut vm: Machine) fails { Fault } {
+    for _ in 0..20 {
+        let run = vm.run_plain(0, 6, .PowerOfTwo, true)?
+        if run.steps != 8 || run.end_rows != 4 { fail .Assertion }
+    }
+}
+
+test "canonical end row, power of two, prefix limit and reuse without allocation" {
+    let push = felt(0x480680017fff8000)
+    let fib = felt(0x48307ffe7fff8000)
+    let end = felt(0x010780017fff7fff)
+    let vm = Machine.new([push, felt(2), push, felt(3), fib, fib, end, felt(0)], 6, start(0, 0))?
+    vm.set_trace(4)?
+    assert (try vm.run_plain(0, 6, .EndOnly, true)) is .Err(.Limit)
+    assert vm.trace_len() == 4
+    vm.set_trace(7)?
+    assert (try vm.run_plain(0, 6, .PowerOfTwo, true)) is .Err(.Limit)
+    assert vm.trace_len() == 5
+    vm.set_trace(8)?
+    for fast in [false, true] {
+        let raw = vm.run_plain(0, 6, .EndOnly, fast)?
+        assert raw == PlainRun { steps: 5, end_rows: 1, return_base: 6, stack_words: 6 }
+        let run = vm.run_plain(0, 6, .PowerOfTwo, fast)?
+        assert run == PlainRun { steps: 8, end_rows: 4, return_base: 6, stack_words: 6 }
+        assert read(vm, stack(5)) == felt(8)
+        for i in 4..8 { assert vm.trace_at(i)? == vm.registers() }
+    }
+    reuse_plain(mut vm)?
+    assert (try vm.run_plain(0, 4, .PowerOfTwo, true)) is .Err(.Instruction)
+}
+
+test "plain layout counts skipped cells, initial access and a later fill" {
+    let distant = felt(0x400680017fff8008)
+    let first = felt(0x480a7ffe7fff8000)
+    let end = felt(0x010780017fff7fff)
+    // Write stack[10] first. Eight holes plus untouched stack[0] need
+    // eight rows, where touching [0] and filling stack[2] need four.
+    let vm = Machine.new([distant, felt(7), end, felt(0), distant, felt(7), first, end, felt(0)], 11, start(0, 0))?
+    vm.set_trace(8)?
+    for fast in [false, true] {
+        assert vm.run_plain(0, 2, .PowerOfTwo, fast)?.steps == 8
+        assert vm.gaps == 8
+        assert vm.run_plain(4, 7, .PowerOfTwo, fast)?.steps == 4
+        assert vm.gaps == 7
+        assert vm.read_at(stack(2)) is .Pointer(_)
+    }
+}

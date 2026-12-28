@@ -1,0 +1,96 @@
+// Starknet transaction preimages and ABI helpers from blockifier/tx.c.
+namespace cairo
+
+priv fn short_string(name: str) -> Felt requires name.len() <= 31 {
+    let f = felt(0)
+    for i in 0..name.len() {
+        f.d = (f.d << 8) | (f.c >> 56)
+        f.c = (f.c << 8) | (f.b >> 56)
+        f.b = (f.b << 8) | (f.a >> 56)
+        f.a = (f.a << 8) | name.byte(i).to_u64()
+    }
+    f
+}
+
+// A canonical felt needs at most one subtraction of 2^251 - 256.
+priv fn reduce_address(x: Felt) -> Felt {
+    let limit = Felt { a: 0xffffffffffffff00, b: std.u64.MAX, c: std.u64.MAX, d: 0x07ffffffffffffff }
+    if x.d > limit.d || (x.d == limit.d && x.c == limit.c && x.b == limit.b && x.a >= limit.a) {
+        return subf(x, limit)
+    }
+    x
+}
+
+priv fn balance_key(account: Felt) -> Felt {
+    reduce_address(pedersen(entry_selector("ERC20_balances"), account))
+}
+
+pub fn PedersenTable.balance_key(table: PedersenTable, account: Felt) -> Felt {
+    reduce_address(table.hash(entry_selector("ERC20_balances"), account))
+}
+
+priv fn pedersen_many(words: [Felt], pair: (Felt, Felt) -> Felt) -> Felt {
+    let s = felt(0)
+    for w in words { s = pair(s, w) }
+    pair(s, felt(words.len()))
+}
+
+priv fn derive_address(deployer: Felt, salt: Felt, class_hash: Felt, args: [Felt],
+                       pair: (Felt, Felt) -> Felt) -> Felt {
+    let fields: [Felt; 5] = [short_string("STARKNET_CONTRACT_ADDRESS"), deployer, salt,
+                             class_hash, pedersen_many(args, pair)]
+    reduce_address(pedersen_many(fields, pair))
+}
+
+priv fn contract_address(deployer: Felt, salt: Felt, class_hash: Felt, args: [Felt]) -> Felt {
+    derive_address(deployer, salt, class_hash, args) { x, y => pedersen(x, y) }
+}
+
+pub fn PedersenTable.contract_address(table: PedersenTable, deployer: Felt, salt: Felt,
+                                       class_hash: Felt, args: [Felt]) -> Felt {
+    derive_address(deployer, salt, class_hash, args) { x, y => table.hash(x, y) }
+}
+
+// The V3 envelopes here are the non-query forms in blockifier/{signed,oracle}.
+// All three bounds use unit prices, tip and DA modes are zero, and paymaster
+// data, account deployment data, and proof facts are empty.
+priv fn fixture_costs() -> Felt {
+    let costs: [Felt; 4] = [
+        felt(0),
+        Felt { a: 1, c: 100000, d: short_string("L1_GAS").a },
+        Felt { a: 1, c: 100000000, d: short_string("L2_GAS").a },
+        Felt { a: 1, c: 100000, d: short_string("L1_DATA").a },
+    ]
+    hash_many(costs)
+}
+
+// The caller must check the derived sender with contract_address before
+// admitting a transaction. Signatures are not part of the hash preimage.
+priv fn deploy_v3(chain: Felt, sender: Felt, nonce: Felt, class_hash: Felt,
+                   salt: Felt, calldata: [Felt]) -> Felt {
+    let words: [Felt; 11] = [short_string("deploy_account"), felt(3), sender,
+                              fixture_costs(), hash_many([]), chain, nonce, felt(0),
+                              hash_many(calldata), class_hash, salt]
+    hash_many(words)
+}
+
+priv struct InvokePrefix { state: Sponge, empty: Felt }
+
+// Reuse the first six absorbed words across calls by the same sender.
+priv fn invoke_prefix(chain: Felt, sender: Felt) -> InvokePrefix {
+    let empty = hash_many([])
+    let s = Sponge { x: felt(0), y: felt(0), z: felt(0) }
+    let s = absorb(s, short_string("invoke"), felt(3))
+    let s = absorb(s, sender, fixture_costs())
+    InvokePrefix { state: absorb(s, empty, chain), empty }
+}
+
+priv fn invoke_from(prefix: InvokePrefix, nonce: Felt, calldata_hash: Felt) -> Felt {
+    let s = absorb(prefix.state, nonce, felt(0))
+    let s = absorb(s, prefix.empty, calldata_hash)
+    poseidon_out(absorb(s, felt(1), felt(0)).x)
+}
+
+priv fn invoke_v3(chain: Felt, sender: Felt, nonce: Felt, calldata: [Felt]) -> Felt {
+    invoke_from(invoke_prefix(chain, sender), nonce, hash_many(calldata))
+}

@@ -1,0 +1,115 @@
+namespace cairo
+
+// Immutable tables for FieldSqrt, RandomEcPoint and the EC_OP generator,
+// shared across calls as in src/ec.c. Empty tables select Tonelli-Shanks
+// and the ordinary base cache.
+priv struct RootTable {
+    inverse: Vec<Felt>
+    roots: Vec<Felt>
+    slots: Vec<u16>
+    generator: StarkGenerator
+}
+
+priv fn empty_roots() -> RootTable { RootTable { inverse: [], roots: [], slots: [], generator: no_generator() } }
+
+@overflow(wrap)
+priv fn root_slot(x: Felt) -> u64 { (x.a * 0x9e3779b97f4a7c15) >> 54 }
+
+priv fn root_table() -> RootTable {
+    let t = RootTable {
+        inverse: Vec.with_capacity<Felt>(24 * 256),
+        roots: Vec.with_capacity<Felt>(256),
+        slots: Vec.with_capacity<u16>(1024),
+        generator: stark_generator(),
+    }
+    for _ in 0u64..1024 { t.slots.push(256) }
+    // p - 1 = odd * 2^192. g = 3^odd, with odd = 2^59 + 17.
+    let one = poseidon_in(felt(1))
+    let g = mont_product(stark_squares(poseidon_in(felt(3)), 59), poseidon_in(felt(129140163)))
+    let step = stark_inv(g)
+    for _ in 0u64..24 {
+        let v = one
+        for _ in 0u64..256 {
+            t.inverse.push(v)
+            v = mont_product(v, step)
+        }
+        step = v
+    }
+    let stride = stark_squares(g, 184)
+    let v = one
+    for i in 0u64..256 {
+        let r = reduce_once(v)
+        t.roots.push(r)
+        let slot = root_slot(r)
+        while t.slots[slot] != 256 { slot = (slot + 1) & 1023 }
+        t.slots[slot] = i.to_u16()
+        v = mont_product(v, stride)
+    }
+    assert eqf(reduce_once(v), t.roots[0])
+    t
+}
+
+@derive(Copy)
+priv enum RootResult { Found(Felt), Nonsquare, Retry }
+
+priv fn table_root(t: RootTable, x: Felt, field_hint: bool) -> RootResult {
+    if iszero(x) { return .Found(x) }
+    if t.inverse.is_empty() { return .Retry }
+    // Match fast_root in src/ec.c. The 24 bytes of the exponent
+    // determine the correction for y = x^((odd+1)/2).
+    let v = poseidon_in(x)
+    let x8 = stark_squares(v, 3)
+    let b = mont_product(stark_squares(x8, 55), x8)
+    let y = mont_product(v, b)
+    let power: [Felt; 24] = [felt(0); 24]
+    power[23] = mont_product(y, b)
+    for j in 0u64..23 { power[22 - j] = stark_squares(power[23 - j], 8) }
+    let digits: [u64; 24] = [0; 24]
+    for j in 0u64..24 {
+        let r = power[j]
+        for i in 0u64..j {
+            let d = digits[i]
+            if d != 0 { r = mont_product(r, t.inverse[(23 - j + i) * 256 + d]) }
+        }
+        r = reduce_once(r)
+        let slot = root_slot(r)
+        loop {
+            let d = t.slots[slot].to_u64()
+            if d == 256 { return .Retry }
+            if eqf(t.roots[d], r) { digits[j] = d; break }
+            slot = (slot + 1) & 1023
+        }
+        if j == 0 && !field_hint && (digits[0] & 1) != 0 { return .Nonsquare }
+    }
+    for j in 0u64..24 {
+        let d = digits[j] >> 1
+        if j < 23 { d |= (digits[j + 1] & 1) << 7 }
+        if d != 0 { y = mont_product(y, t.inverse[j * 256 + d]) }
+    }
+    let target = x
+    let root = if (digits[0] & 1) != 0 {
+        // For nonsquares, convert y^2 = x*g to a root of 3*x.
+        // This constant is unscaled, so the output is canonical.
+        let correction = Felt {
+            a: 0x757f50af91d85ac0, b: 0x16d421b3911564b3,
+            c: 0x775b22cd56b0fb4a, d: 0x0365b26a8dc150ac,
+        }
+        target = addf(addf(x, x), x)
+        reduce_once(mont_product(y, correction))
+    } else { poseidon_out(y) }
+    if !eqf(stark_square(root), target) { return .Retry }
+    .Found(smaller_root(root))
+}
+
+priv fn field_sqrt_with(table: RootTable, x: Felt) -> Felt requires canonical(x) {
+    if table_root(table, x, true) is .Found(y) { return y }
+    field_sqrt(x)
+}
+
+priv fn stark_sqrt_with(table: RootTable, x: Felt) -> Option<Felt> {
+    match table_root(table, x, false) {
+        .Found(y) => .Some(y),
+        .Nonsquare => .None,
+        .Retry => stark_sqrt(x),
+    }
+}

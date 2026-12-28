@@ -1,0 +1,188 @@
+namespace cairo
+
+// The image contains original instructions, hint operands and entry
+// descriptors. None of its words represent VM outputs or a recorded trace.
+@derive(Copy)
+priv struct Expr { tag: u64, value: Felt }
+
+@derive(Copy)
+priv struct Hint { kind: u64, at: u64, pc: u64 }
+
+@derive(Copy)
+priv struct Entry { category: u64, name: Felt, pc: u64, n: u64, kinds: u64 }
+
+priv struct Contract {
+    vm: Machine
+    first: Vec<u64>
+    hints: Vec<Hint>
+    args: Vec<Expr>
+    entries: Vec<Entry>
+}
+
+priv struct Reader { data: Vec<Felt>, pos: u64 = 0 }
+
+priv fn take_word(mut r: Reader) -> Felt fails { Fault } {
+    if r.pos >= r.data.len() { fail .Missing }
+    r.pos += 1
+    r.data[r.pos - 1]
+}
+
+priv fn reader_size(mut r: Reader, cap: u64) -> u64 fails { Fault } {
+    let n = narrow(take_word(mut r)?)?
+    if n > cap { fail .Limit }
+    n
+}
+
+priv fn load_contract(mut r: Reader) -> Contract fails { Fault } {
+    load_image(mut r, false)?
+}
+
+priv fn load_image(mut r: Reader, legacy: bool) -> Contract fails { Fault } {
+    let n = reader_size(mut r, 1000000)?
+    if n == 0 { fail .Operand }
+    let code = Vec.with_capacity<Felt>(n + 2)
+    for _ in 0..n { code.push(take_word(mut r)?) }
+    if !legacy {
+        code.push(felt(0x208b7fff7fff7ffe))
+        code.push(felt(0)) // Bound to the entry's price segment at call time.
+    }
+    // Keep a small per-class stack. Vec grows on demand up to the execution
+    // limit, so a registry of many large classes pays only for live calls.
+    let vm = Machine.new(move code, 512, start(0, 0))?
+    vm.capacity = 1048576
+    let count = reader_size(mut r, 100000)?
+    let hints = Vec.with_capacity<Hint>(count)
+    let first = Vec.filled<u64>(vm.code.len(), count)
+    let args: Vec<Expr> = []
+    for i in 0..count {
+        let pc = reader_size(mut r, n - 1)?
+        if i != 0 && hints[i - 1].pc > pc { fail .Instruction }
+        let kind = reader_size(mut r, if legacy { 9 } else { 29 })?
+        let arity: u64 = if legacy {
+            match kind { 0 | 9 => 0, 4 => 3, 5 | 6 => 2, _ => 1 }
+        } else { match kind {
+            0 | 5 | 16 | 21 | 22 | 23 | 24 | 25 | 27 | 28 => 1,
+            1 | 2 | 15 | 26 => 3, 3 | 20 => 5, 4 | 9 | 29 => 4,
+            10 => 8, 11 => 12, 13 => 7, 14 => 10, _ => 2,
+        } }
+        if first[pc] == count { first[pc] = i }
+        hints.push(Hint { pc, kind, at: args.len() })
+        for _ in 0..arity {
+            let tag = reader_size(mut r, 655359)?
+            let value = take_word(mut r)?
+            args.push(Expr { tag, value })
+        }
+    }
+    let entries: Vec<Entry> = []
+    let total = reader_size(mut r, 1024)?
+    for _ in 0..total {
+        let category = reader_size(mut r, if legacy { 3 } else { 2 })?
+        let name = take_word(mut r)?
+        let pc = reader_size(mut r, n - 1)?
+        if legacy {
+            entries.push(Entry { category, name, pc, n: 3, kinds: 0x060102 })
+            continue
+        }
+        let width = reader_size(mut r, 8)?
+        let kinds: u64 = 0
+        for i in 0..width {
+            let b = reader_size(mut r, 10)?
+            if b == 0 || b == 5 { fail .Builtin }
+            kinds |= b << (i * 8)
+        }
+        entries.push(Entry { category, name, pc, n: width, kinds })
+    }
+    // End each span before a hint, even following immediate data.
+    // CPU-only batch lengths may cross observable boundaries.
+    let j = n
+    while j > 0 {
+        j -= 1
+        let plan = vm.plans[j]
+        if plan.path != .Batch && plan.path != .Push { continue }
+        let after = j + (if plan.decoded.src == 1 { 2 } else { 1 })
+        let span: u64 = 1
+        if after < n && first[after] == count && vm.plans[after].path == .Push {
+            span += vm.plans[after].argument
+        }
+        vm.plans[j].path = .Push
+        vm.plans[j].argument = span
+    }
+    Contract { vm, first, hints, args, entries }
+}
+
+priv fn reference(vm: Machine, tag: u64) -> u64 fails { Fault } {
+    let base = if tag & 65536 == 0 { vm.regs.ap } else { vm.regs.fp }
+    offset(base, tag & 65535)?
+}
+
+priv fn local(vm: Machine, tag: u64) -> Felt fails { Fault } {
+    let i = reference(vm, tag)?
+    if i >= vm.cells.len() || empty(vm.cells[i]) { fail .Missing }
+    vm.cells[i]
+}
+
+priv fn eval_expr(vm: Machine, e: Expr) -> Felt fails { Fault } {
+    match e.tag >> 17 {
+        1 => e.value,
+        2 => local(vm, e.tag)?,
+        3 => calculate(1, local(vm, e.tag)?, e.value)?,
+        4 => calculate(1, local(vm, e.tag)?, local(vm, narrow(e.value)?)?)?,
+        _ => fail .Hint,
+    }
+}
+
+priv fn number(vm: Machine, e: Expr) -> Felt fails { Fault } {
+    let x = eval_expr(vm, e)?
+    if is_ptr(x) { fail .Operand }
+    x
+}
+
+priv fn assign(mut vm: Machine, e: Expr, x: Felt) fails { Fault } {
+    if e.tag >> 17 != 0 { fail .Hint }
+    let i = reference(vm, e.tag)?
+    if i >= vm.capacity { fail .Limit }
+    let old = read(vm, stack(i))
+    if empty(old) { put(mut vm, i, x) }
+    else if !eqf(x, old) { fail .Conflict }
+}
+
+priv fn less_word(x: Felt, y: Felt) -> bool {
+    if x.d != y.d { return x.d < y.d }
+    if x.c != y.c { return x.c < y.c }
+    if x.b != y.b { return x.b < y.b }
+    x.a < y.a
+}
+
+// The prefix invariant bounds each doubled remainder by the input.
+priv fn divmod_word(x: Felt, y: Felt) -> (Felt, Felt) fails { Fault } {
+    if iszero(y) { fail .Hint }
+    if y.c == 1 && (y.a | y.b | y.d) == 0 {
+        return (Felt { a: x.c, b: x.d }, Felt { a: x.a, b: x.b })
+    }
+    if less_word(x, y) { return (felt(0), x) }
+    // LinearSplit in Cairo's felt range proofs often divides by a
+    // single limb times 2^64. The low limb stays in the remainder.
+    if (y.a | y.c | y.d) == 0 {
+        let d = y.b
+        let hi: Option<(u64, u64)> = try { std.u64.div_rem_wide(std.u64.Wide { hi: x.d % d, lo: x.c }, d)? }
+        let .Some((b, r)) = hi else { fail .Hint }
+        let lo: Option<(u64, u64)> = try { std.u64.div_rem_wide(std.u64.Wide { hi: r, lo: x.b }, d)? }
+        let .Some((a, r)) = lo else { fail .Hint }
+        return (Felt { a, b, c: x.d / d }, Felt { a: x.a, b: r })
+    }
+    let q = felt(0)
+    let rem = felt(0)
+    let limbs = [x.d, x.c, x.b, x.a]
+    for limb in limbs {
+        for bit in 0..64 {
+            rem = addf(rem, rem)
+            rem.a |= (limb >> (63 - bit)) & 1
+            q = addf(q, q)
+            if !less_word(rem, y) {
+                rem = subf(rem, y)
+                q.a |= 1
+            }
+        }
+    }
+    (q, rem)
+}

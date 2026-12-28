@@ -1,0 +1,6 @@
+Package {
+    name: "cairo"
+    toolchain: "0.0.25"
+    entry: "cairo.main"
+    caps: [.Env, .Fs, .Stdio, .Random]
+}

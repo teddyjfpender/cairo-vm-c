@@ -1,0 +1,72 @@
+namespace cairo
+
+// The public status codes match CvmError in include/cvm.h.
+@derive(Copy, Eq, Show)
+pub enum Fault {
+    Instruction, Operand, Address, Missing, Conflict, Assertion, Extension, Limit, Builtin, Hint, Transaction, Unsupported
+}
+
+pub fn Fault.code(e: Fault) -> u64 {
+    match e {
+        .Instruction => 1, .Operand => 2, .Address => 3, .Missing => 4,
+        .Conflict => 5, .Assertion => 6, .Extension => 8, .Limit => 9,
+        .Builtin => 10, .Hint => 11, .Transaction => 12, .Unsupported => 13,
+    }
+}
+
+// Keep offsets in wire form until we know the base address. This avoids
+// converting a host64 address to a signed integer even at the upper limit.
+@derive(Copy)
+priv struct Insn {
+    dst: u16 = 0, op0: u16 = 0, op1: u16 = 0
+    dst_fp: bool = false, op0_fp: bool = false
+    src: u8 = 0, res: u8 = 0, pc: u8 = 0, ap: u8 = 0, opcode: u8 = 0
+}
+
+priv fn selector(n: u8) -> bool {
+    n == 0 || n == 1 || n == 2 || n == 4
+}
+
+// Strict v4 base instructions. Reject a well-formed extension distinctly
+// from a bad encoding. An immediate is data until fetched as an instruction.
+@inline(always)
+priv fn decode(word: Felt) -> Insn fails { Fault } {
+    if word.b > 1 || word.c != 0 || word.d != 0 { fail .Instruction }
+    let x = word.a
+    let flags = x >> 48
+    let d = Insn {
+        dst: (x & 65535).to_u16(), op0: ((x >> 16) & 65535).to_u16(), op1: ((x >> 32) & 65535).to_u16(),
+        dst_fp: (flags & 1) != 0, op0_fp: (flags & 2) != 0,
+        src: ((flags >> 2) & 7).to_u8(), res: ((flags >> 5) & 3).to_u8(),
+        pc: ((flags >> 7) & 7).to_u8(), ap: ((flags >> 10) & 3).to_u8(), opcode: ((flags >> 12) & 7).to_u8(),
+    }
+    if !selector(d.src) || !selector(d.pc) || !selector(d.opcode) ||
+        d.res == 3 || d.ap == 3 || (d.pc == 4 && d.res != 0) ||
+        (d.src == 1 && d.op1 != 32769) { fail .Instruction }
+    let ext = (word.b << 1) | (flags >> 15)
+    if ext != 0 {
+        if d.ap != 1 && d.pc == 0 {
+            if ext == 3 && d.res != 0 && d.src != 0 && d.opcode == 4 { fail .Extension }
+            if ext != 3 && d.res == 0 && d.src >= 2 && d.opcode == 0 { fail .Extension }
+        }
+        fail .Instruction
+    }
+    let dummy = d.op0_fp && d.op0 == 32767
+    let unused_dst = d.dst_fp && d.dst == 32767
+    let valid = match d.opcode {
+        1 => d.ap == 0 && d.dst == 32768 && d.op0 == 32769 && !d.dst_fp &&
+            !d.op0_fp && d.res == 0 && ((d.pc == 2 && d.src == 1) || (d.pc == 1 && d.src >= 2)),
+        2 => d.dst == 32766 && d.dst_fp && dummy && d.ap == 0 && d.src == 2 &&
+            d.op1 == 32767 && d.pc == 1 && d.res == 0,
+        4 => d.pc == 0 && d.ap != 1 &&
+            (if d.res != 0 { d.src != 0 } else { d.src == 0 || dummy }),
+        _ => d.res == 0 && match d.pc {
+            0 => dummy && unused_dst && d.ap == 1 && d.src != 0,
+            4 => dummy && d.ap != 1 && d.src == 1,
+            2 => dummy && unused_dst && d.ap != 1 && d.src != 0,
+            _ => unused_dst && d.ap != 1 && (d.src == 0 || (dummy && d.src >= 2)),
+        },
+    }
+    if !valid { fail .Instruction }
+    d
+}

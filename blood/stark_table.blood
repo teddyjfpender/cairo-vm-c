@@ -1,0 +1,95 @@
+namespace cairo
+
+// One table per worker or batch, immutable after construction. The low
+// 248 bits form 31 bytes. The last byte is at most 8 for a canonical
+// felt and uses a different base. Each low row stores multiples 1..256,
+// with the last entry supplying the next row's base.
+priv const PEDERSEN_SIDE: u64 = 31 * 256 + 8
+
+@derive(Copy)
+priv struct StarkAffine { x: Felt, y: Felt }
+
+pub struct PedersenTable { priv points: Vec<StarkAffine> }
+
+// Each base has order greater than 256. The first addition doubles
+// the base, then every further addition has distinct affine x.
+priv fn pedersen_row(mut table: PedersenTable, mut row: Vec<StarkJacobian>, base: StarkAffine, n: u64) {
+    let one = poseidon_in(felt(1))
+    row.clear()
+    row.push(StarkJacobian { x: base.x, y: base.y, z: one, zz: one })
+    let twice = stark_mont_double(row[0])
+    row.push(move twice)
+    for i in 2u64..n {
+        let p = row[i - 1]
+        let h = lane_sub(mont_product(base.x, p.zz), p.x, 2)
+        let next = stark_mixed(p, base.y, h)
+        row.push(move next)
+    }
+    stark_normalize(mut row, 0)
+    for p in row { table.points.push(StarkAffine { x: p.x, y: p.y }) }
+}
+
+priv fn pedersen_side(mut table: PedersenTable, mut row: Vec<StarkJacobian>, low: StarkPoint, high: StarkPoint) {
+    let p = StarkAffine { x: poseidon_in(low.x), y: poseidon_in(low.y) }
+    for _ in 0u64..31 {
+        pedersen_row(mut table, mut row, p, 256)
+        p = table.points[table.points.len() - 1]
+    }
+    let q = StarkAffine { x: poseidon_in(high.x), y: poseidon_in(high.y) }
+    pedersen_row(mut table, mut row, q, 8)
+}
+
+pub fn PedersenTable.new() -> PedersenTable {
+    let table = PedersenTable { points: Vec.with_capacity<StarkAffine>(2 * PEDERSEN_SIDE) }
+    let row = Vec.with_capacity<StarkJacobian>(256)
+    pedersen_side(mut table, mut row, PEDERSEN_X_LOW, PEDERSEN_X_HIGH)
+    pedersen_side(mut table, mut row, PEDERSEN_Y_LOW, PEDERSEN_Y_HIGH)
+    table
+}
+
+priv fn pedersen_join(mut p: StarkJacobian, q: StarkAffine) -> bool {
+    let h = lane_sub(mont_product(q.x, p.zz), p.x, 2)
+    // h < 3.2p. For equal x, retry the complete group law from the start.
+    if stark_gap_zero(h) { return false }
+    p = stark_mixed(p, q.y, h)
+    true
+}
+
+pub fn PedersenTable.hash(table: PedersenTable, x: Felt, y: Felt) -> Felt requires canonical(x) && canonical(y) {
+    let left: Option<LeftTerm> = .None
+    table_hash(table, mut left, x, y)
+}
+
+// A storage map typically keeps the same first input for many different
+// accounts. Retain its projective partial sum and avoid an extra inversion.
+priv struct LeftTerm { x: Felt, point: StarkJacobian }
+
+priv fn table_hash(table: PedersenTable, mut left: Option<LeftTerm>, x: Felt, y: Felt) -> Felt {
+    let (u, v) = table_ratio(table, mut left, x, y)
+    poseidon_out(mont_product(u, stark_inv(v)))
+}
+
+// Return the affine x coordinate as a Montgomery numerator/denominator.
+// A caller with independent inputs can normalize all ratios together.
+priv fn table_ratio(table: PedersenTable, mut left: Option<LeftTerm>, x: Felt, y: Felt) -> (Felt, Felt) {
+    let p = if left is .Some(term) && eqf(term.x, x) {
+        term.point.clone()
+    } else {
+        let sum = stark_jacobian(PEDERSEN_SHIFT.x, PEDERSEN_SHIFT.y)
+        let xl = [x.a, x.b, x.c, x.d]
+        for i in 0u64..32 {
+            let a = (xl[i >> 3] >> ((i & 7) * 8)) & 255
+            if a != 0 && !pedersen_join(mut sum, table.points[256 * i + a - 1]) { return (poseidon_in(pedersen(x, y)), poseidon_in(felt(1))) }
+        }
+        left = .Some(LeftTerm { x, point: sum.clone() })
+        sum
+    }
+    let yl = [y.a, y.b, y.c, y.d]
+    for i in 0u64..32 {
+        let b = (yl[i >> 3] >> ((i & 7) * 8)) & 255
+        if b != 0 && !pedersen_join(mut p, table.points[PEDERSEN_SIDE + 256 * i + b - 1]) {
+            return (poseidon_in(pedersen(x, y)), poseidon_in(felt(1)))
+        }
+    }
+    (p.x, p.zz)
+}

@@ -1,0 +1,272 @@
+namespace cairo
+
+@derive(Copy, Eq)
+priv enum Path { Invalid, General, Push, Batch, Call, Return, Jump, Branch }
+
+@derive(Copy)
+priv struct Plan {
+    decoded: Insn
+    fault: Fault = .Instruction
+    path: Path = .General
+    argument: u64 = 0
+}
+
+// Decode every word, including possible jump targets inside an immediate.
+// The image is immutable. No prediction depends on a particular stack.
+priv fn prepare(code: [Felt]) -> Vec<Plan> {
+    let plans = Vec.with_capacity<Plan>(code.len())
+    for i in 0..code.len() {
+        // Neighbouring arithmetic often reuses an encoding with stride
+        // one or two. Only copy the decode result, before PC-dependent
+        // classification and before suffix lengths have been assigned.
+        let word = code[i]
+        if i > 0 && eqf(word, code[i - 1]) {
+            let same = plans[i - 1]
+            plans.push(same)
+            continue
+        }
+        if i > 1 && eqf(word, code[i - 2]) {
+            let same = plans[i - 2]
+            plans.push(same)
+            continue
+        }
+        match try decode(word) {
+            .Ok(d) => plans.push(Plan { decoded: d }),
+            .Err(e) => plans.push(Plan { decoded: Insn {}, path: .Invalid, fault: e }),
+        }
+    }
+    let i = code.len()
+    while i > 0 {
+        i -= 1
+        if plans[i].path == .Invalid { continue }
+        let d = plans[i].decoded
+        let imm = d.src == 1
+        if imm && i + 1 == code.len() { continue }
+        if d.opcode == 2 {
+            plans[i].path = .Return
+        } else if imm && (d.pc == 2 || d.pc == 4) {
+            let target = addf(felt(i), code[i + 1])
+            if (target.b | target.c | target.d) != 0 { continue }
+            plans[i].argument = target.a
+            plans[i].path = if d.opcode == 1 { .Call } else if d.pc == 4 { .Branch } else { .Jump }
+        } else if d.opcode == 4 && d.ap == 2 && !d.dst_fp && d.dst == 32768 && d.src != 0 {
+            plans[i].path = .Push
+            // Equal suffixes of [ap] = [ap-1] op (K or [ap-2]), ap++.
+            // Check the immediate as well as the instruction itself.
+            if d.res == 0 || d.op0_fp || d.op0 != 32767 { continue }
+            if !imm && (d.src != 4 || d.op1 != 32766) { continue }
+            let j = i + (if imm { 2 } else { 1 })
+            let n: u64 = 1
+            if j < code.len() && plans[j].argument != 0 && eqf(code[i], code[j]) &&
+                (!imm || eqf(code[i + 1], code[j + 1])) {
+                n += plans[j].argument
+            }
+            if n > 1 { plans[i].path = .Batch }
+            plans[i].argument = n
+        }
+    }
+    plans
+}
+
+// Consume a straight run of different append instructions. A completed
+// prefix can be committed independently. The first failed guard is retried
+// by the checked interpreter with its original PC, AP and error ordering.
+// Bases below 2^63 plus a biased 16-bit offset cannot wrap positively.
+// A negative index wraps above 2^63 and fails the index < ap test.
+@overflow(wrap)
+@inline(always)
+priv fn push_group(mut vm: Machine, remaining: u64, stop_pc: u64, traced: bool) -> u64 {
+    let r = vm.regs
+    if r.ap != vm.cells.len() || r.fp >> 63 != 0 { return 0 }
+    let ap = r.ap
+    let pc = r.pc.off
+    let end = ap + std.num.min(remaining, vm.capacity - ap)
+    while ap < end && pc < vm.plans.len() && pc != stop_pc {
+        if vm.plans[pc].path != .Push { break }
+        let d = vm.plans[pc].decoded
+        let i = (if d.op0_fp { r.fp } else { ap }) + d.op0.to_u64() - 32768
+        if i >= ap { break }
+        let x = vm.cells[i]
+        let y = if d.src == 1 { vm.code[pc + 1] } else {
+            let j = (if d.src == 2 { r.fp } else { ap }) + d.op1.to_u64() - 32768
+            if j >= ap { break }
+            vm.cells[j]
+        }
+        let z = if d.res == 0 {
+            if empty(x) || empty(y) { break }
+            y
+        } else {
+            if (x.d | y.d) >> 63 == 0 {
+                if d.res == 1 { addf(x, y) } else { mulf(x, y) }
+            } else {
+                // A positive u64 displacement from a pointer cannot cross
+                // the field modulus. Fall back for wrap, holes and p-k.
+                if d.res != 1 { break }
+                let base = if is_ptr(x) { x } else { y }
+                let delta = if is_ptr(x) { y } else { x }
+                if !is_ptr(base) || (delta.b | delta.c | delta.d) != 0 ||
+                   delta.a > std.u64.MAX - base.b { break }
+                ptr(base.a, base.b + delta.a)
+            }
+        }
+        vm.cells.push(z)
+        if traced { vm.rows.push(TraceRow { position: pc, ap, fp: r.fp }) }
+        ap += 1
+        pc += if d.src == 1 { 2 } else { 1 }
+    }
+    vm.regs.ap = ap
+    vm.regs.pc.off = pc
+    ap - r.ap
+}
+
+@inline
+priv fn quick(mut vm: Machine, plan: Plan, d: Insn, remaining: u64, stop_pc: u64) -> u64 {
+    let r = vm.regs
+    match plan.path {
+        .Invalid | .General | .Push => 0,
+        .Batch => {
+            let width: u64 = if d.src == 1 { 2 } else { 1 }
+            let n = std.num.min(plan.argument, remaining)
+            // The PC cannot stop on immediate data within this span.
+            if stop_pc > r.pc.off && stop_pc < r.pc.off + n * width {
+                let delta = stop_pc - r.pc.off
+                if delta % width == 0 { n = delta / width }
+            }
+            batch(mut vm, d, n)
+        },
+        .Call => {
+            if r.ap != vm.cells.len() || vm.capacity - r.ap < 2 { return 0 }
+            vm.cells.push(pointer(stack(r.fp)))
+            vm.cells.push(pointer(Addr { seg: 0, off: r.pc.off + 2 }))
+            vm.regs.ap += 2
+            vm.regs.fp = r.ap + 2
+            vm.regs.pc.off = plan.argument
+            1
+        },
+        .Return => {
+            if r.fp < 2 || r.fp > vm.cells.len() { return 0 }
+            let old = vm.cells[r.fp - 2]
+            let pc = vm.cells[r.fp - 1]
+            if !is_ptr(old) || !is_ptr(pc) { return 0 }
+            vm.regs.fp = old.b
+            vm.regs.pc = addr(pc)
+            1
+        },
+        .Jump | .Branch => {
+            // The dummy operand at fp-1 must also be assigned.
+            if r.fp == 0 || r.fp > vm.cells.len() || empty(vm.cells[r.fp - 1]) { return 0 }
+            let target = plan.argument
+            if plan.path == .Branch {
+                let .Ok(i) = try offset(if d.dst_fp { r.fp } else { r.ap }, d.dst.to_u64()) else { return 0 }
+                if i >= vm.cells.len() || empty(vm.cells[i]) { return 0 }
+                if iszero(vm.cells[i]) { target = r.pc.off + 2 }
+            }
+            if d.ap == 2 {
+                if r.ap == std.u64.MAX { return 0 }
+                vm.regs.ap += 1
+            }
+            vm.regs.pc.off = target
+            1
+        },
+    }
+}
+
+// At the append frontier there are no existing destinations to conflict
+// with. Two assigned number inputs inductively guarantee number outputs.
+priv fn batch(mut vm: Machine, d: Insn, count: u64) -> u64 {
+    let ap = vm.regs.ap
+    let pc = vm.regs.pc.off
+    let imm = d.src == 1
+    if ap != vm.cells.len() || ap < (if imm { 1 } else { 2 }) { return 0 }
+    let n = std.num.min(count, vm.capacity - ap)
+    if n == 0 { return 0 }
+    let x = vm.cells[ap - 1]
+    let y = if imm { vm.code[pc + 1] } else { vm.cells[ap - 2] }
+    if !canonical(x) || !canonical(y) { return 0 }
+    // A single end-point check permits a word loop for small constant
+    // increments. Keep full field arithmetic when a carry is possible.
+    let delta = n.mul_wide(y.a)
+    if imm && d.res == 1 && (x.b | x.c | x.d | y.b | y.c | y.d | delta.hi) == 0 &&
+        delta.lo <= std.u64.MAX - x.a {
+        let value = x.a
+        for _ in 0..n {
+            value += y.a
+            vm.cells.push(felt(value))
+        }
+    } else if d.res == 1 {
+        for _ in 0..n {
+            let z = addf(x, y)
+            vm.cells.push(z)
+            if !imm { y = x }
+            x = z
+        }
+    } else {
+        for _ in 0..n {
+            let z = mulf(x, y)
+            vm.cells.push(z)
+            if !imm { y = x }
+            x = z
+        }
+    }
+    vm.regs.ap += n
+    vm.regs.pc.off += n * (if imm { 2 } else { 1 })
+    n
+}
+
+@derive(Copy, Eq, Show)
+pub struct Outcome {
+    done: u64
+    fault: Option<Fault>
+}
+
+// One run is a finite prefix. On rejection the registers and memory still
+// describe precisely the first 'done' successful steps.
+pub fn Machine.run(mut vm: Machine, budget: u64, fast: bool) -> Outcome {
+    drive(mut vm, budget, fast, .None)
+}
+
+pub fn Machine.run_until(mut vm: Machine, budget: u64, fast: bool, stop: Addr) -> Outcome {
+    drive(mut vm, budget, fast, .Some(stop))
+}
+
+priv fn drive(mut vm: Machine, budget: u64, fast: bool, stop: Option<Addr>) -> Outcome {
+    let done: u64 = 0
+    let traced = vm.row_limit != 0
+    let limit = if traced { std.num.min(budget, vm.row_limit - vm.rows.len()) } else { budget }
+    let stop_pc = match stop { .Some(p) if p.seg == 0 => p.off, _ => std.u64.MAX }
+    while done < limit {
+        let before = vm.regs
+        let pc = before.pc
+        if stop is .Some(end) && pc == end { break }
+        if fast && pc.seg == 0 && pc.off < vm.plans.len() {
+            let plan = vm.plans[pc.off]
+            if plan.path == .Invalid { return Outcome { done, fault: .Some(plan.fault) } }
+            let d = plan.decoded
+            let group = plan.path == .Push
+            let n = if group { push_group(mut vm, limit - done, stop_pc, traced) }
+                    else { quick(mut vm, plan, d, limit - done, stop_pc) }
+            if n != 0 {
+                if traced && !group {
+                    if n == 1 { record(mut vm, before) }
+                    else { record_span(mut vm, before, n, if d.src == 1 { 2 } else { 1 }) }
+                }
+                done += n
+                continue
+            }
+            let rc: Result<(), Fault> = try execute(mut vm, d)
+            if rc is .Err(e) { return Outcome { done, fault: .Some(e) } }
+        } else {
+            let rc: Result<(), Fault> = try vm.step()
+            if rc is .Err(e) { return Outcome { done, fault: .Some(e) } }
+            done += 1
+            continue
+        }
+        if traced { record(mut vm, before) }
+        done += 1
+    }
+    if done == limit && limit < budget {
+        if stop is .Some(end) && vm.regs.pc == end { return Outcome { done, fault: .None } }
+        return Outcome { done, fault: .Some(.Limit) }
+    }
+    Outcome { done, fault: .None }
+}

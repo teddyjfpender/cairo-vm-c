@@ -1,0 +1,78 @@
+namespace cairo
+
+// All three lanes from cvm_poseidon and its rate-two sponge.
+test "Starknet Poseidon permutation and hash_many padding" {
+    let zero = felt(0)
+    let max = negf(felt(1))
+    let (x, y, z) = poseidon(zero, zero, zero)
+    assert x == word("0x79e8d1e78258000a28fc9d49e233bc6852357968577b1e386550ed6a9086133")?
+    assert y == word("0x3840d003d0f3f96dbb796ff6aa6a63be5b5404b91ccaabca256154cbb6fb984")?
+    assert z == word("0x1eb39da3f7d3b04142d0ac83d9da00c9325a61fb2ef326e50b70eaa8a3c7cc7")?
+    let (x, y, z) = poseidon(max, max, max)
+    assert x == word("0x5a5f2203787ca729e974a3156ebf02128c355cebc22cb6371c94c6d8eb1b78")?
+    assert y == word("0x323000fe60b1ef090b2301b817be26aaf097e9aa3390daeee7466f7bf85850e")?
+    assert z == word("0x1670112bd02cdc30ea05e8a310389ac1f61c2fcf5f645db052a8bddc9a6df7a")?
+    let words: [Felt; 3] = [felt(1), felt(2), felt(3)]
+    assert hash_many(words[..0]) == word("0x2272be0f580fd156823304800919530eaa97430e972d7213ee13f4fbf7a5dbc")?
+    assert hash_many(words[..1]) == word("0x579e8877c7755365d5ec1ec7d3a94a457eff5d1f40482bbe9729c064cdead2")?
+    assert hash_many(words[..2]) == word("0x371cb6995ea5e7effcd2e174de264b5b407027a75a231a70c2c8d196107f0e7")?
+    assert hash_many(words[..3]) == word("0x2f0d8840bcf3bc629598d8a6cc80cb7c0d9e52d93dab244bbf9cd0dca0ad082")?
+}
+
+// blockifier/test_tx.c checks the same 135, 136 and 137 byte inputs.
+test "Starknet selectors at the Keccak block boundary" {
+    assert entry_selector("__default__") == felt(0)
+    assert entry_selector("__l1_default__") == felt(0)
+    assert entry_selector("") == word("0x1d2460186f7233c927e7db2dcc703c0e500b653ca82273b7bfad8045d85a470")?
+    let name = ""
+    for _ in 0..137 { name.push("x") }
+    assert entry_selector(name[..135]) == word("0x2570bdb055e663ea1cb57ac6f09194f4bc7b7070847971fc0b86710366dc34f")?
+    assert entry_selector(name[..136]) == word("0xda8ef3747b7a7f01d08563aa11c72a2a668563fb928adc6e8d2a1ab4e36096")?
+    assert entry_selector(name) == word("0x1e0852c139fa337a5d3f746ab3b2d3400442195225e2f10c34702f8f37ae8d3")?
+}
+
+// Independent reference hashes from blockifier/signed/vectors.rs.
+test "V3 DeployAccount and Invoke preimages" {
+    let owner = word("0x3728b0570fb5682dda0e34e7496a47b568b6651f3a5f0f7a719069f158e1a42")?
+    let sender = word("0x6f9cca06dd74fbe10879af189d2c16369b26837f2650ea9d5e1644c71f3e2ce")?
+    let class_hash = word("0x7f74a92fd3b9256bd38e2aba939a9add2f5138845a010fddd0f86d91baa8cf9")?
+    let chain = short_string("BF_SIGNED_TEST")
+    let deploy = deploy_v3(chain, sender, felt(0), class_hash, felt(42), [owner])
+    assert deploy == word("0x2532690df4ee8de0634f67e690095246d41c71567a7ad3f51ec350175b2a5d")?
+    let transfer = entry_selector("transfer")
+    let pay: [Felt; 7] = [felt(1), felt(0x400), transfer, felt(3), felt(0x200), felt(7), felt(0)]
+    let original = invoke_v3(chain, sender, felt(1), pay)
+    assert original == word("0x581fe93e8c4b5d3a44fef5bee9f4d41256b7dae1217942557e47a029c475405")?
+    let prefix = invoke_prefix(chain, sender)
+    pay[5] = felt(8)
+    let changed = invoke_from(prefix, felt(1), hash_many(pay))
+    assert changed == word("0x6875188bc0d39aa22fa33b0b32cecfd49bb9bc0d4fb79bad72a75353a44cec3")?
+    let multi: [Felt; 13] = [felt(2),
+        felt(0x400), transfer, felt(3), felt(0x200), felt(13), felt(0),
+        felt(0x400), transfer, felt(3), felt(0x200), felt(1000000000000001), felt(0)]
+    let reverted = invoke_from(prefix, felt(2), hash_many(multi))
+    assert reverted == word("0x791dc09180ee2b30e0267412e5225d79f7a893368b89194e44368b90ec50d25")?
+}
+
+test "contract addresses and ERC20 balance keys" {
+    let bound = word("0x7ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff00")?
+    let below = subf(bound, felt(1))
+    assert reduce_address(below) == below
+    assert reduce_address(bound) == felt(0)
+    assert reduce_address(addf(bound, felt(1))) == felt(1)
+    let class_hash = word("0x7f74a92fd3b9256bd38e2aba939a9add2f5138845a010fddd0f86d91baa8cf9")?
+    let owner = word("0x3728b0570fb5682dda0e34e7496a47b568b6651f3a5f0f7a719069f158e1a42")?
+    let sender = contract_address(felt(0), felt(42), class_hash, [owner])
+    assert sender == word("0x6f9cca06dd74fbe10879af189d2c16369b26837f2650ea9d5e1644c71f3e2ce")?
+    assert balance_key(felt(31337)) == word("0x7e058fe6c39f2df5b240b66ecb1916c451182b45d36bf2d362e2fd223459df4")?
+    let table = PedersenTable.new()
+    assert table.contract_address(felt(0), felt(42), class_hash, [owner]) == sender
+    assert table.balance_key(felt(31337)) == balance_key(felt(31337))
+}
+
+test "Poseidon lane corrections carry across all three low limbs" {
+    let twice = 2 * PRIME_HI
+    assert lane_sub(felt(0), felt(1), 2) == Felt { a: 1, d: twice }
+    assert lane_tidy(Felt { a: 0, d: twice }) == negf(felt(2))
+    assert poseidon_out(Felt { a: 4, d: 4 * PRIME_HI }) == felt(0)
+}

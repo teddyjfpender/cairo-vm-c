@@ -1,0 +1,81 @@
+namespace cairo
+
+// Scratch belongs to a single prepared VM. Never memoize signatures,
+// transaction results, random draws, or any state-dependent decisions.
+priv struct HashEntry { x: Felt, y: Felt, value: Felt }
+
+priv struct BuiltinCache {
+    fast: bool
+    bases: EcCache
+    pairs: Vec<HashEntry>
+    left: Option<LeftTerm> = .None
+    index: [u16; 1024] = [0; 1024]
+    hits: u64 = 0
+}
+
+priv fn block_cache(fast: bool) -> BuiltinCache {
+    BuiltinCache { fast, bases: ec_cache(), pairs: [] }
+}
+
+priv fn hash_pair(mut cache: BuiltinCache, table: PedersenTable, x: Felt, y: Felt) -> Felt {
+    if !cache.fast || table.points.is_empty() { return pedersen(x, y) }
+    // A direct-mapped hint bounds both lookup time and memory. A
+    // collision replaces the candidate only after computing the full hash.
+    let bucket = (x.a ^ x.b ^ x.c ^ x.d ^ y.a ^ y.b ^ y.c ^ y.d) & 1023
+    let id = cache.index[bucket].to_u64()
+    if id != 0 {
+        let entry = cache.pairs[id - 1]
+        if eqf(x, entry.x) && eqf(y, entry.y) {
+            cache.hits += 1
+            return entry.value
+        }
+    }
+    let value = table_hash(table, mut cache.left, x, y)
+    let entry = HashEntry { x, y, value }
+    if id != 0 { cache.pairs[id - 1] = entry }
+    else {
+        cache.pairs.push(entry)
+        cache.index[bucket] = cache.pairs.len().to_u16()
+    }
+    value
+}
+
+// Repeated public keys often use the same deterministic field root.
+@derive(Copy)
+priv struct Root { x: Felt, y: Felt }
+
+priv fn hint_root(mut h: Host, table: RootTable, x: Felt) -> Felt {
+    if !h.fast { return field_sqrt(x) }
+    for root in h.roots {
+        if eqf(root.x, x) {
+            h.root_hits += 1
+            return root.y
+        }
+    }
+    let y = field_sqrt_with(table, x)
+    if h.roots.len() == 256 { h.roots.clear() }
+    h.roots.push(Root { x, y })
+    y
+}
+
+// A repeated ABI prefix accounts for two Poseidon permutations. Cache
+// the complete sponge after four words and always absorb the suffix and
+// final padding, including when the entire calldata is four words long.
+priv struct CalldataPrefix { words: [Felt; 4], state: Sponge }
+
+priv fn hash_calldata(mut h: Host, data: [Felt]) -> Felt {
+    if !h.fast || data.len() < 4 { return hash_many(data) }
+    for p in h.prefixes {
+        if eqf(p.words[0], data[0]) && eqf(p.words[1], data[1]) &&
+           eqf(p.words[2], data[2]) && eqf(p.words[3], data[3]) {
+            h.prefix_hits += 1
+            return hash_suffix(p.state, data[4..])
+        }
+    }
+    let s = Sponge { x: felt(0), y: felt(0), z: felt(0) }
+    let state = absorb(absorb(s, data[0], data[1]), data[2], data[3])
+    let result = hash_suffix(state, data[4..])
+    if h.prefixes.len() == 8 { h.prefixes.clear() }
+    h.prefixes.push(CalldataPrefix { words: [data[0], data[1], data[2], data[3]], state })
+    result
+}

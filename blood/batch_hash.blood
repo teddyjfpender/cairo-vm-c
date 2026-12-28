@@ -1,0 +1,101 @@
+namespace cairo
+
+// Independent input chains only. Commit and VM execution remain serial.
+// Store and compare both full operands on each per-block memo hit.
+priv struct PairBatch {
+    index: [u32; 1024] = [0; 1024]
+    nodes: Vec<HashEntry>, work: Vec<Ratio>, left: Option<LeftTerm> = .None
+}
+
+priv struct Ratio { numerator: Felt, denominator: Felt, prefix: Felt }
+
+priv struct V0Digest { address: Felt, selector: Felt, hash: Felt }
+
+priv fn enqueue(mut b: PairBatch, table: PedersenTable, x: Felt, y: Felt) -> u64 {
+    let key = x.a ^ y.a ^ x.d ^ y.d
+    let bucket = (key ^ (key >> 32) ^ (key >> 16)) & 1023
+    let id = b.index[bucket].to_u64()
+    if id != 0 && eqf(b.nodes[id - 1].x, x) && eqf(b.nodes[id - 1].y, y) { return id - 1 }
+    let (u, v) = table_ratio(table, mut b.left, x, y)
+    b.work.push(Ratio { numerator: u, denominator: v, prefix: felt(0) })
+    b.nodes.push(HashEntry { x, y, value: felt(0) })
+    b.index[bucket] = b.nodes.len().to_u32()
+    b.nodes.len() - 1
+}
+
+// One inversion per nonempty wave. Only the final affine x leaves
+// Montgomery representation. All denominators are nonzero.
+priv fn resolve_batch(mut b: PairBatch) {
+    if b.work.is_empty() { return }
+    let first = b.nodes.len() - b.work.len()
+    let product = poseidon_in(felt(1))
+    for i in 0..b.work.len() {
+        b.work[i].prefix = product
+        product = mont_product(product, b.work[i].denominator)
+    }
+    let inv = stark_inv(product)
+    let i = b.work.len()
+    while i > 0 {
+        i -= 1
+        let q = b.work[i]
+        let inverse = mont_product(inv, q.prefix)
+        inv = mont_product(inv, q.denominator)
+        b.nodes[first + i].value = poseidon_out(mont_product(q.numerator, inverse))
+    }
+    b.work.clear()
+}
+
+priv fn v0_digests(block: LegacyBlock, chain: Felt, table: PedersenTable) -> Vec<V0Digest> {
+    let n = block.txs.len()
+    let b = PairBatch { nodes: Vec.with_capacity<HashEntry>(n * 10), work: Vec.with_capacity<Ratio>(n) }
+    let cursor = Vec.filled<u64>(n, 0)
+    let result = Vec.with_capacity<V0Digest>(n)
+    let max: u64 = 0
+    let ctor = entry_selector("constructor")
+    let deploys: Vec<u64> = []
+    for i in 0..n {
+        let tx = block.txs[i]
+        if tx.args.len() > max { max = tx.args.len() }
+        let selector = if tx.deploy { ctor } else { tx.second }
+        if tx.deploy { deploys.push(i) }
+        result.push(V0Digest { address: tx.first, selector, hash: felt(0) })
+    }
+    for j in 0..(max + 1) {
+        for i in 0..n {
+            let len = block.txs[i].args.len()
+            if j > len { continue }
+            let x = if j == 0 { felt(0) } else { b.nodes[cursor[i]].value }
+            let y = if j == len { felt(len) } else { block.txs[i].args[j] }
+            cursor[i] = enqueue(mut b, table, x, y)
+        }
+        resolve_batch(mut b)
+    }
+    for i in 0..n { result[i].hash = b.nodes[cursor[i]].value }
+    for j in 0u64..6 {
+        for i in deploys {
+            let x = if j == 0 { felt(0) } else { b.nodes[cursor[i]].value }
+            let y = match j {
+                0 => short_string("STARKNET_CONTRACT_ADDRESS"),
+                1 => felt(0), 2 => block.txs[i].first, 3 => block.txs[i].second,
+                4 => result[i].hash, _ => felt(5),
+            }
+            cursor[i] = enqueue(mut b, table, x, y)
+        }
+        resolve_batch(mut b)
+    }
+    for i in deploys { result[i].address = reduce_address(b.nodes[cursor[i]].value) }
+    for j in 0u64..6 {
+        for i in 0..n {
+            let x = if j == 0 { felt(0) } else { b.nodes[cursor[i]].value }
+            let y = match j {
+                0 => if block.txs[i].deploy { short_string("deploy") } else { short_string("invoke") },
+                1 => result[i].address, 2 => result[i].selector, 3 => result[i].hash,
+                4 => chain, _ => felt(5),
+            }
+            cursor[i] = enqueue(mut b, table, x, y)
+        }
+        resolve_batch(mut b)
+    }
+    for i in 0..n { result[i].hash = b.nodes[cursor[i]].value }
+    result
+}

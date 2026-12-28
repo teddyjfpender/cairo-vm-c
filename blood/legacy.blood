@@ -1,0 +1,217 @@
+// Unversioned Cairo 0 execution on the genesis class. One reusable
+// Machine per depth so a nested call cannot clobber its parent.
+namespace cairo
+
+priv struct LegacyTrace {
+    parent: u64, contract: Felt, caller: Felt, selector: Felt
+    args: Vec<Felt>, result: Vec<Felt>
+}
+
+priv struct L1Message { sender: Felt, to: Felt, payload: Vec<Felt> }
+
+priv struct LegacyState {
+    host: Host, deployed: Vec<Felt>, calls: Vec<LegacyTrace>, messages: Vec<L1Message>
+    tx_steps: u64 = 0
+}
+
+priv fn installed(s: LegacyState, address: Felt) -> bool {
+    for a in s.deployed { if eqf(a, address) { return true } }
+    false
+}
+
+priv fn legacy_begin(mut c: Contract, call: Call, args: [Felt]) -> Frame fails { Fault } {
+    let e = entry(c, call)?
+    c.vm.reset(Regs { pc: Addr { seg: 0, off: e.pc }, ap: 6, fp: 6 })
+    let ped = segment(mut c.vm, 2)?
+    let rc = segment(mut c.vm, 1)?
+    let bits = segment(mut c.vm, 6)?
+    let sys = segment(mut c.vm, 0)?
+    let data = array_segment(mut c.vm, args)?
+    let abi = array_segment(mut c.vm, [ptr(sys, 0), ptr(ped, 0), ptr(rc, 0), ptr(bits, 0)])?
+    let fp = segment(mut c.vm, 5)?
+    let end = segment(mut c.vm, 5)?
+    c.vm.cells.push(call.name)
+    c.vm.cells.push(ptr(abi, 0))
+    c.vm.cells.push(felt(args.len()))
+    c.vm.cells.push(ptr(data, 0))
+    c.vm.cells.push(ptr(fp, 0))
+    c.vm.cells.push(ptr(end, 0))
+    Frame { call: call.clone(), entry: e }
+}
+
+priv fn old_span(vm: Machine, p: Felt, size: Felt) -> Vec<Felt> fails { Fault } {
+    let n = narrow(size)?
+    if !is_ptr(p) || n > 4096 { fail .Address }
+    let words: Vec<Felt> = []
+    if n != 0 { copy_span(vm, p, ptr(p.a, plus(p.b, n)?), mut words, 4096)? }
+    words
+}
+
+priv fn legacy_end(vm: Machine, f: Frame, mut h: Host) -> Vec<Felt> fails { Fault } {
+    let ap = vm.regs.ap
+    if ap < 6 || ap != vm.cells.len() || vm.regs.fp != 0 || vm.regs.pc != (Addr { seg: 9, off: 0 }) ||
+       !eqf(vm.cells[ap - 6], ptr(5, f.cursor)) || vm.extra[3].cells.len() != f.cursor { fail .Assertion }
+    let widths = [3u64, 1u64, 5u64]
+    for i in 0u64..3 {
+        let n = vm.extra[i].cells.len()
+        if n % widths[i] != 0 || !eqf(vm.cells[ap - 5 + i], ptr(i + 2, n)) { fail .Builtin }
+        for word in vm.extra[i].cells { if empty(word) { fail .Builtin } }
+    }
+    h.hashes += vm.extra[0].cells.len() / 3
+    h.ranges += vm.extra[1].cells.len()
+    old_span(vm, vm.cells[ap - 1], vm.cells[ap - 2])?
+}
+
+priv fn legacy_write(mut vm: Machine, e: Expr, value: Felt) fails { Fault } {
+    if e.tag < 131072 { return assign(mut vm, e, value)? }
+    let p = local(vm, e.tag)?
+    if e.tag >= 262144 || !is_ptr(p) || p.a < 2 { fail .Hint }
+    store_extra(mut vm, Addr { seg: p.a, off: plus(p.b, narrow(e.value)?)? }, value)?
+}
+
+priv fn legacy_hint(mut vm: Machine, mut scopes: Vec<u64>, kind: u64, args: [Expr]) fails { Fault } {
+    if kind == 0 {
+        let id = segment(mut vm, 0)?
+        return assign(mut vm, Expr { tag: 32768, value: felt(0) }, ptr(id, 0))?
+    }
+    if kind == 9 {
+        if scopes.is_empty() { fail .Hint }
+        scopes.truncate(scopes.len() - 1)
+        return
+    }
+    let a = args[0]
+    if kind == 8 {
+        if scopes.is_empty() { fail .Hint }
+        let i = scopes.len() - 1
+        if scopes[i] == 0 { fail .Hint }
+        scopes[i] -= 1
+        return legacy_write(mut vm, a, felt(if scopes[i] > 0 { 1 } else { 0 }))?
+    }
+    if a.tag >= 131072 { fail .Hint }
+    let x = local(vm, a.tag)?
+    if is_ptr(x) { fail .Hint }
+    match kind {
+        2 => { if iszero(x) { fail .Hint } },
+        3 => { if (x.c | x.d) != 0 { fail .Hint } },
+        4 => {
+            if x.d >> 58 != 0 { fail .Hint }
+            legacy_write(mut vm, args[1], Felt { a: x.c, b: x.d })?
+            legacy_write(mut vm, args[2], Felt { a: x.a, b: x.b })?
+        },
+        5 | 6 => {
+            let ok = if kind == 5 { eqf(reduce_address(x), x) } else { x.d >> 58 == 0 }
+            legacy_write(mut vm, args[1], felt(if ok { 1 } else { 0 }))?
+        },
+        7 => {
+            if scopes.len() >= 64 { fail .Limit }
+            scopes.push(narrow(x)?)
+        },
+        _ => fail .Unsupported,
+    }
+}
+
+priv fn old_packet(vm: Machine, f: Frame, index: u64) -> Felt fails { Fault } {
+    let x = read(vm, Addr { seg: 5, off: f.cursor + index })
+    if empty(x) { fail .Missing }
+    x
+}
+
+priv fn old_number(vm: Machine, f: Frame, index: u64) -> Felt fails { Fault } {
+    let x = old_packet(vm, f, index)?
+    if is_ptr(x) { fail .Operand }
+    x
+}
+
+priv fn old_reply(mut vm: Machine, mut f: Frame, request: u64, values: [Felt]) fails { Fault } {
+    f.cursor += request
+    for x in values {
+        store_extra(mut vm, Addr { seg: 5, off: f.cursor }, x)?
+        f.cursor += 1
+    }
+}
+
+priv fn legacy_syscall(mut frames: Vec<Contract>, d: u64, mut s: LegacyState, mut f: Frame,
+                       index: u64, pointer_arg: Felt) fails { Fault } {
+    if !eqf(pointer_arg, ptr(5, f.cursor)) { fail .Hint }
+    let selector = old_number(frames[d].vm, f, 0)?
+    let address = f.call.contract
+    s.host.syscalls += 1
+    if eqf(selector, short_string("StorageRead")) || eqf(selector, short_string("StorageWrite")) {
+        let key = old_number(frames[d].vm, f, 1)?
+        if key.d >> 59 != 0 { fail .Operand }
+        if eqf(selector, short_string("StorageRead")) {
+            old_reply(mut frames[d].vm, mut f, 2, [lookup(s.host, address, key)])?
+        } else {
+            let value = old_number(frames[d].vm, f, 2)?
+            set_slot(mut s.host, address, key, value)?
+            f.cursor += 3
+        }
+    } else if eqf(selector, short_string("SendMessageToL1")) {
+        let to = old_number(frames[d].vm, f, 1)?
+        let n = old_number(frames[d].vm, f, 2)?
+        let p = old_packet(frames[d].vm, f, 3)?
+        let payload = old_span(frames[d].vm, p, n)?
+        if s.messages.len() >= 65536 { fail .Limit }
+        s.messages.push(L1Message { sender: address, to, payload })
+        f.cursor += 4
+    } else if eqf(selector, short_string("GetCallerAddress")) {
+        old_reply(mut frames[d].vm, mut f, 1, [f.call.caller])?
+    } else if eqf(selector, short_string("GetContractAddress")) {
+        old_reply(mut frames[d].vm, mut f, 1, [address])?
+    } else if eqf(selector, short_string("GetSequencerAddress")) {
+        old_reply(mut frames[d].vm, mut f, 1, [felt(0)])?
+    } else if eqf(selector, short_string("GetTxSignature")) {
+        if f.info == 0 { f.info = array_segment(mut frames[d].vm, [])? }
+        old_reply(mut frames[d].vm, mut f, 1, [felt(0), ptr(f.info, 0)])?
+    } else if eqf(selector, short_string("CallContract")) || eqf(selector, short_string("DelegateCall")) {
+        let target = old_number(frames[d].vm, f, 1)?
+        if !installed(s, target) { fail .Unsupported }
+        let name = old_number(frames[d].vm, f, 2)?
+        let n = old_number(frames[d].vm, f, 3)?
+        let p = old_packet(frames[d].vm, f, 4)?
+        let words = old_span(frames[d].vm, p, n)?
+        let delegate = eqf(selector, short_string("DelegateCall"))
+        let contract = if delegate { address } else { target }
+        let caller = if delegate { f.call.caller } else { address }
+        let child = Call { contract, caller, name, gas: 0 }
+        let i = legacy_call(mut frames, d + 1, mut s, child, words, index)?
+        let id = array_segment(mut frames[d].vm, s.calls[i].result)?
+        old_reply(mut frames[d].vm, mut f, 5, [felt(s.calls[i].result.len()), ptr(id, 0)])?
+    } else { fail .Unsupported }
+}
+
+priv fn legacy_call(mut frames: Vec<Contract>, d: u64, mut s: LegacyState, call: Call,
+                    args: [Felt], parent: u64) -> u64 fails { Fault } {
+    let index = s.calls.len()
+    if d >= frames.len() || index >= 65536 { fail .Limit }
+    let f = legacy_begin(mut frames[d], call, args)?
+    let calldata: Vec<Felt> = []
+    for a in args { calldata.push(a) }
+    s.calls.push(LegacyTrace { parent, contract: call.contract, caller: call.caller, selector: call.name,
+                               args: calldata, result: [] })
+    s.host.calls += 1
+    let scopes: Vec<u64> = []
+    while frames[d].vm.regs.pc.seg == 0 {
+        let pc = frames[d].vm.regs.pc.off
+        if pc >= frames[d].first.len() { fail .Instruction }
+        let i = frames[d].first[pc]
+        while i < frames[d].hints.len() && frames[d].hints[i].pc == pc {
+            let hint = frames[d].hints[i]
+            if hint.kind == 1 {
+                let p = local(frames[d].vm, frames[d].args[hint.at].tag)?
+                legacy_syscall(mut frames, d, mut s, mut f, index, p)?
+            } else {
+                legacy_hint(mut frames[d].vm, mut scopes, hint.kind, frames[d].args[hint.at..])?
+            }
+            i += 1
+        }
+        if s.tx_steps >= 1000000 { fail .Limit }
+        let count = contract_step(mut frames[d].vm, s.host.fast, 1000000 - s.tx_steps)?
+        s.tx_steps += count
+        s.host.steps += count
+    }
+    if !scopes.is_empty() { fail .Hint }
+    let result = legacy_end(frames[d].vm, f, mut s.host)?
+    s.calls[index].result = move result
+    index
+}

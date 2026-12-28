@@ -1,0 +1,116 @@
+namespace cairo
+
+// Cairo uses the smaller root, including for deterministic point draws.
+priv fn smaller_root(y: Felt) -> Felt {
+    let n = negf(y)
+    if n.d != y.d { return if n.d < y.d { n } else { y } }
+    if n.c != y.c { return if n.c < y.c { n } else { y } }
+    if n.b != y.b { return if n.b < y.b { n } else { y } }
+    if n.a < y.a { n } else { y }
+}
+
+// Tonelli-Shanks as in src/felt.c, keeping values in Montgomery form.
+// Here p-1 = odd * 2^192 and (odd-1)/2 = 2^58 + 8. Retain every
+// sixteenth squaring of t to keep each search within one interval.
+priv fn stark_sqrt(x: Felt) -> Option<Felt> {
+    if iszero(x) { return .Some(x) }
+    let v = poseidon_in(x)
+    let x8 = stark_squares(v, 3)
+    let b = mont_product(stark_squares(x8, 55), x8)
+    let y = mont_product(v, b)
+    let saved: [Felt; 12] = [felt(0); 12]
+    saved[0] = mont_product(y, b)
+    // Every product here is < 1.1p, so the residue 2^256 - 31p
+    // representing one has only one possible encoding in that range.
+    let one = poseidon_in(felt(1))
+    if eqf(saved[0], one) { return .Some(smaller_root(poseidon_out(y))) }
+    for j in 1u64..12 { saved[j] = stark_squares(saved[j - 1], 16) }
+    let z: [Felt; 192] = [felt(0); 192]
+    let m: u64 = 192
+    while !eqf(saved[0], one) {
+        let j = (m - 1) / 16
+        while j > 0 && eqf(saved[j], one) { j -= 1 }
+        let t = saved[j]
+        let i = j * 16
+        while i < m && !eqf(t, one) {
+            t = stark_mont_square(t)
+            i += 1
+        }
+        if i == m { return .None }
+        if m == 192 {
+            // 3 is a quadratic nonresidue. z[k] = (3^odd)^(2^k).
+            let three17 = poseidon_in(felt(129140163)) // 3^17
+            z[0] = mont_product(stark_squares(poseidon_in(felt(3)), 59), three17)
+            for k in 1u64..192 { z[k] = stark_mont_square(z[k - 1]) }
+        }
+        y = mont_product(y, z[191 - i])
+        for k in 0u64..((i + 15) / 16) {
+            saved[k] = mont_product(saved[k], z[192 - i + k * 16])
+        }
+        m = i
+    }
+    let root = poseidon_out(y)
+    if !eqf(stark_square(root), x) { return .None }
+    .Some(smaller_root(root))
+}
+
+// The Cairo FieldSqrt hint takes sqrt(3x) when x is a nonsquare.
+priv fn field_sqrt(x: Felt) -> Felt requires canonical(x) {
+    if stark_sqrt(x) is .Some(y) { return y }
+    let result = stark_sqrt(addf(addf(x, x), x))
+    assert result is .Some(_)
+    result.unwrap_or(felt(0))
+}
+
+// Starknet's Blake2s input uses high 32-bit words first, each little-endian.
+// Values below 2^63 take two words, others take eight with the high bit set.
+priv fn draw_word(mut input: [u8], at: u64, lo: u64, hi: u64) -> u64 {
+    let pos = at
+    if hi != 0 || lo >> 63 != 0 {
+        std.bytes.store_u64_le_slice(mut input, pos, 0x80000000)
+        std.bytes.store_u64_le_slice(mut input, pos + 8, 0)
+        std.bytes.store_u64_le_slice(mut input, pos + 16, hi.rotate_left(32))
+        pos += 24
+    }
+    std.bytes.store_u64_le_slice(mut input, pos, lo.rotate_left(32))
+    pos + 8
+}
+
+// The digest is little-endian and reduced modulo p. The top five bits
+// multiply 2^251 = -(1 + 17 * 2^192) in the Cairo field.
+priv fn draw_x(input: [u8]) -> Felt {
+    let hash = std.crypto.Blake2s.new()
+    hash.update(input)
+    let out: [u8; 32] = [0; 32]
+    hash.finish_into(mut out)
+    let high = std.bytes.load_u64_le(out, 24)
+    let low = Felt {
+        a: std.bytes.load_u64_le(out, 0), b: std.bytes.load_u64_le(out, 8),
+        c: std.bytes.load_u64_le(out, 16), d: high & 0x07ffffffffffffff,
+    }
+    let q = high >> 59
+    subf(low, Felt { a: q, d: 17 * q })
+}
+
+// Match src/call.c draw. The caller supplies the request's 32-byte seed
+// as four little-endian limbs and a zero-based point index. Fixed seeds
+// are for reproducible offline fixtures only.
+priv fn random_ec_point(seed: [u64; 4], index: u64) -> (Felt, Felt) fails { Fault } {
+    random_ec_point_with(empty_roots(), seed, index)?
+}
+
+priv fn random_ec_point_with(table: RootTable, seed: [u64; 4], index: u64) -> (Felt, Felt) fails { Fault } {
+    if (seed[0] | seed[1] | seed[2] | seed[3]) == 0 { fail .Hint }
+    let input: [u8; 128] = [0; 128]
+    let pos = draw_word(mut input, 0, seed[0], seed[1])
+    pos = draw_word(mut input, pos, seed[2], seed[3])
+    pos = draw_word(mut input, pos, index, 0)
+    let attempt: u64 = 0
+    loop {
+        let end = draw_word(mut input, pos, attempt, 0)
+        let x = draw_x(input[..end])
+        if stark_sqrt_with(table, stark_rhs(x)) is .Some(y) { return (x, y) }
+        if attempt == std.u64.MAX { fail .Hint }
+        attempt += 1
+    }
+}

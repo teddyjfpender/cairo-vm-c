@@ -1,0 +1,300 @@
+namespace cairo
+
+// AddMod and MulMod use four little-endian 96-bit integers per value
+// and seven cells per gate header. Arithmetic is ordinary integer
+// arithmetic, not multiplication in the Cairo prime field.
+priv struct GateSet {
+    modulus: WitnessNat, values: Addr, offsets: Addr
+}
+
+@derive(Copy)
+priv struct GateWrite { position: Addr, size: u64 }
+
+priv fn read_gate_value(vm: Machine, p: Addr) -> (WitnessNat, bool) fails { Fault } {
+    // The usual RangeCheck96 span already exists. Check all four
+    // words together, including their tags. Holes, stack and program
+    // data take the ordinary checked read path.
+    if p.seg >= 2 && p.seg - 2 < vm.active {
+        let seg = p.seg - 2
+        let size = vm.extra[seg].cells.len()
+        if p.off < size && size - p.off >= 4 {
+            let a = vm.extra[seg].cells[p.off]
+            let b = vm.extra[seg].cells[p.off + 1]
+            let c = vm.extra[seg].cells[p.off + 2]
+            let d = vm.extra[seg].cells[p.off + 3]
+            if (((a.b | b.b | c.b | d.b) >> 32) | a.c | b.c | c.c | d.c | a.d | b.d | c.d | d.d) == 0 {
+                return (pack_gate_value(a, b, c, d), true)
+            }
+        }
+    }
+    let words = [felt(0); 4]
+    let known = true
+    for i in 0u64..4 {
+        let x = read(vm, advance_addr(p, i)?)
+        if empty(x) { known = false }
+        else {
+            if ((x.b >> 32) | x.c | x.d) != 0 { fail .Hint }
+            words[i] = x
+        }
+    }
+    (pack_gate_value(words[0], words[1], words[2], words[3]), known)
+}
+
+@inline(always)
+priv fn pack_gate_value(a: Felt, b: Felt, c: Felt, d: Felt) -> WitnessNat {
+    WitnessNat { d: [a.a, a.b | (b.a << 32), (b.a >> 32) | (b.b << 32),
+                     c.a, c.b | (d.a << 32), (d.a >> 32) | (d.b << 32),
+                     0, 0, 0, 0, 0, 0] }
+}
+
+priv fn require_gate_value(vm: Machine, p: Addr) -> WitnessNat fails { Fault } {
+    let (x, known) = read_gate_value(vm, p)?
+    if !known { fail .Missing }
+    x
+}
+
+priv fn gate_write(mut vm: Machine, mut writes: Vec<GateWrite>, p: Addr, x: Felt) fails { Fault } {
+    let old = read(vm, p)
+    if !empty(old) {
+        if !eqf(old, x) { fail .Conflict }
+        return
+    }
+    if p.seg == 0 || p.seg >= vm.active + 2 { fail .Address }
+    let size = if p.seg == 1 { vm.cells.len() } else { vm.extra[p.seg - 2].cells.len() }
+    hint_store(mut vm, p, x)?
+    writes.push(GateWrite { position: p, size })
+}
+
+priv fn write_gate_value(mut vm: Machine, mut writes: Vec<GateWrite>, p: Addr, value: WitnessNat) fails { Fault } {
+    let words = [Felt { a: value.d[0], b: value.d[1] & 0xffffffff },
+                 Felt { a: (value.d[1] >> 32) | (value.d[2] << 32), b: value.d[2] >> 32 },
+                 Felt { a: value.d[3], b: value.d[4] & 0xffffffff },
+                 Felt { a: (value.d[4] >> 32) | (value.d[5] << 32), b: value.d[5] >> 32 }]
+    // Each generated word is 96 bits by construction. An appended
+    // RangeCheck96 span only needs its original extent for rollback.
+    if p.seg >= 2 && p.seg - 2 < vm.active && p.off <= 1048576 - 4 {
+        let seg = p.seg - 2
+        let size = vm.extra[seg].cells.len()
+        if vm.extra[seg].kind == 8 && p.off >= size {
+            writes.push(GateWrite { position: p, size })
+            while vm.extra[seg].cells.len() < p.off { vm.extra[seg].cells.push(hole()) }
+            for w in words { vm.extra[seg].cells.push(w) }
+            return
+        }
+    }
+    for i in 0u64..4 {
+        gate_write(mut vm, mut writes, advance_addr(p, i)?, words[i])?
+    }
+}
+
+priv fn gate_arg(vm: Machine, set: GateSet, pos: u64) -> Addr fails { Fault } {
+    let offset = narrow(hint_value(vm, advance_addr(set.offsets, pos)?)?)?
+    advance_addr(set.values, offset)?
+}
+
+// Circuit inputs occupy six words. A sum or recovered left operand
+// can need a 385th bit, which participates in the trial subtraction.
+// Fall back to full division for unreduced inputs at or above 2*p.
+priv fn gate_reduce(raw: WitnessNat, p: WitnessNat) -> WitnessNat fails { Fault } {
+    let diff = WitnessNat {}
+    let borrow = 0u64
+    for i in 0u64..6 {
+        let (word, next) = std.u64.sub_borrow(raw.d[i], p.d[i], borrow)
+        diff.d[i] = word
+        borrow = next
+    }
+    if raw.d[6] < borrow { return raw.clone() }
+    if raw.d[6] == borrow {
+        for i in 0u64..6 {
+            let j = 5 - i
+            if diff.d[j] < p.d[j] { return diff }
+            if diff.d[j] > p.d[j] { break }
+        }
+    }
+    let (_, rem) = nat_div(raw, p)?
+    rem
+}
+
+priv fn gate_residue(mul: bool, p: WitnessNat, x: WitnessNat, y: WitnessNat) -> WitnessNat fails { Fault } {
+    if !mul { return gate_reduce(nat_sum(x, y)?, p)? }
+    let raw = nat_product(x, y)?
+    let (_, rem) = nat_div(raw, p)?
+    rem
+}
+
+@derive(Copy)
+priv enum GateStatus { Blocked, Filled, Nullified }
+
+// An add can wait for a multiply to supply a missing operand. When the
+// left operand is absent, recover it by subtraction or modular inversion.
+// A nonunit shortens the checked multiplication prefix at this gate.
+priv fn eval_gate(mut vm: Machine, mut writes: Vec<GateWrite>, set: GateSet,
+                  mul: bool, i: u64) -> GateStatus fails { Fault } {
+    let left = gate_arg(vm, set, 3 * i)?
+    let right = gate_arg(vm, set, 3 * i + 1)?
+    let (x, x_known) = read_gate_value(vm, left)?
+    let (y, y_known) = read_gate_value(vm, right)?
+    if !y_known {
+        if mul { fail .Missing }
+        return .Blocked
+    }
+    if x_known {
+        let z = gate_residue(mul, set.modulus, x, y)?
+        let output = gate_arg(vm, set, 3 * i + 2)?
+        write_gate_value(mut vm, mut writes, output, z)?
+    } else if mul {
+        let (g, inverse) = nat_extended(y, set.modulus)?
+        if !nat_same(g, nat_word(1)) {
+            let (nullifier, _) = nat_div(set.modulus, g)?
+            write_gate_value(mut vm, mut writes, left, nullifier)?
+            return .Nullified
+        }
+        write_gate_value(mut vm, mut writes, left, inverse)?
+    } else {
+        let (result, known) = read_gate_value(vm, gate_arg(vm, set, 3 * i + 2)?)?
+        if !known { return .Blocked }
+        let recovered = gate_reduce(nat_diff(nat_sum(result, set.modulus)?, y)?, set.modulus)?
+        write_gate_value(mut vm, mut writes, left, recovered)?
+    }
+    .Filled
+}
+
+priv fn append_gate_headers(mut cells: Vec<Felt>, base: u64, offsets: Addr, count: u64) {
+    let a = cells[base]
+    let b = cells[base + 1]
+    let c = cells[base + 2]
+    let d = cells[base + 3]
+    let values = cells[base + 4]
+    cells.reserve(7 * (count - 1))
+    for i in 1..count {
+        cells.push(a)
+        cells.push(b)
+        cells.push(c)
+        cells.push(d)
+        cells.push(values)
+        cells.push(ptr(offsets.seg, offsets.off + 3 * i))
+        cells.push(felt(count - i))
+    }
+}
+
+priv fn gate_headers(mut vm: Machine, mut writes: Vec<GateWrite>, set: GateSet,
+                     base: Addr, count: u64) fails { Fault } {
+    for i in 0..count {
+        let p = advance_addr(base, 7 * i)?
+        write_gate_value(mut vm, mut writes, p, set.modulus)?
+        gate_write(mut vm, mut writes, advance_addr(p, 4)?, pointer(set.values))?
+        gate_write(mut vm, mut writes, advance_addr(p, 5)?, pointer(advance_addr(set.offsets, 3 * i)?))?
+        gate_write(mut vm, mut writes, advance_addr(p, 6)?, felt(count - i))?
+        // The rest of a fresh builtin run is contiguous and append-only.
+        // After checking the first row and both final offsets, one entry
+        // can restore the entire new suffix on rollback. Retain individual
+        // checks for preexisting cells and non-builtin destinations.
+        if i == 0 && count > 1 && base.seg >= 2 && base.seg - 2 < vm.active {
+            let index = base.seg - 2
+            let kind = vm.extra[index].kind
+            let size = vm.extra[index].cells.len()
+            if (kind == 9 || kind == 10) && size == base.off + 7 &&
+               count * 7 <= 1048576 - base.off {
+                let _ = advance_addr(set.offsets, 3 * (count - 1))?
+                writes.push(GateWrite { position: Addr { seg: base.seg, off: size }, size })
+                append_gate_headers(mut vm.extra[index].cells, base.off, set.offsets, count)
+                return
+            }
+        }
+    }
+}
+
+priv fn evaluate_gates(mut vm: Machine, mut writes: Vec<GateWrite>, add: Addr, adds: u64,
+                       mul: Addr, muls: u64) fails { Fault } {
+    let modulus = require_gate_value(vm, mul)?
+    if nat_len(modulus) == 0 || nat_same(modulus, nat_word(1)) { fail .Hint }
+    let values = hint_pointer(vm, advance_addr(mul, 4)?)?
+    let offsets = hint_pointer(vm, advance_addr(mul, 5)?)?
+    let products = GateSet { modulus, values, offsets }
+    let sums = GateSet { modulus: products.modulus.clone(), values, offsets }
+    if adds > 0 { sums.offsets = hint_pointer(vm, advance_addr(add, 5)?)? }
+    let i = 0u64
+    let j = 0u64
+    let prefix = muls
+    loop {
+        while i < adds {
+            let status = eval_gate(mut vm, mut writes, sums, false, i)?
+            if status is .Blocked { break }
+            i += 1
+        }
+        if j == muls { break }
+        let status = eval_gate(mut vm, mut writes, products, true, j)?
+        if status is .Nullified && prefix == muls { prefix = j }
+        j += 1
+    }
+    if i != adds { fail .Hint }
+    gate_headers(mut vm, mut writes, sums, add, adds)?
+    gate_headers(mut vm, mut writes, products, mul, prefix)?
+}
+
+priv fn circuit_hint(mut vm: Machine, args: [Expr]) fails { Fault } {
+    let adds = narrow(number(vm, args[0])?)?
+    let add = hint_addr(vm, args[1])?
+    let muls = narrow(number(vm, args[2])?)?
+    let mul = hint_addr(vm, args[3])?
+    if adds > 65536 || muls > 65536 - adds { fail .Limit }
+    let writes: Vec<GateWrite> = []
+    let gaps = vm.gaps
+    let status = try evaluate_gates(mut vm, mut writes, add, adds, mul, muls)
+    if status is .Err(reason) {
+        // Witnesses must be visible to downstream gates. Restore every
+        // formerly empty cell and prior extent if any gate is rejected.
+        for j in 0..writes.len() {
+            let item = writes[writes.len() - 1 - j]
+            let p = item.position
+            if p.seg == 1 {
+                vm.cells[p.off] = hole()
+                vm.cells.truncate(item.size)
+            } else {
+                vm.extra[p.seg - 2].cells[p.off] = hole()
+                vm.extra[p.seg - 2].cells.truncate(item.size)
+            }
+        }
+        vm.gaps = gaps
+        fail reason
+    }
+}
+
+// Independent final header walk. Check the modulus, value array, offset
+// stride and decreasing count, and verify each assigned residue even if
+// the guest supplied all its cells without ever executing EvalCircuit.
+priv fn validate_gates(vm: Machine, seg: u64, mul: bool) fails { Fault } {
+    let size = vm.extra[seg - 2].cells.len()
+    if size % 7 != 0 { fail .Builtin }
+    let pos = 0u64
+    while pos < size {
+        let base = Addr { seg, off: pos }
+        let modulus = require_gate_value(vm, base)?
+        let values = hint_pointer(vm, advance_addr(base, 4)?)?
+        let offsets = hint_pointer(vm, advance_addr(base, 5)?)?
+        let count = narrow(hint_value(vm, advance_addr(base, 6)?)?)?
+        if count == 0 || count > (size - pos) / 7 { fail .Builtin }
+        let set = GateSet { modulus, values, offsets }
+        for i in 0..count {
+            if i != 0 {
+                // Every field except the offset pointer and count must
+                // exactly match the validated first row, including tags.
+                let j = pos + 7 * i
+                for k in 0u64..5 {
+                    if !eqf(vm.extra[seg - 2].cells[j + k], vm.extra[seg - 2].cells[pos + k]) { fail .Builtin }
+                }
+                if !eqf(vm.extra[seg - 2].cells[j + 5], pointer(advance_addr(offsets, 3 * i)?)) ||
+                   !eqf(vm.extra[seg - 2].cells[j + 6], felt(count - i)) { fail .Builtin }
+            }
+            let x = require_gate_value(vm, gate_arg(vm, set, 3 * i)?)?
+            let y = require_gate_value(vm, gate_arg(vm, set, 3 * i + 1)?)?
+            let z = require_gate_value(vm, gate_arg(vm, set, 3 * i + 2)?)?
+            let expected = gate_residue(mul, set.modulus, x, y)?
+            if !nat_same(expected, z) {
+                let (_, rem) = nat_div(z, set.modulus)?
+                if !nat_same(expected, rem) { fail .Builtin }
+            }
+        }
+        pos += count * 7
+    }
+}

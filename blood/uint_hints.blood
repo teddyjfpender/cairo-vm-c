@@ -1,0 +1,110 @@
+namespace cairo
+
+// The CASM ABI passes 128-bit halves as canonical felts. Internally a
+// full integer uses the four limbs of Felt, including the normally reserved
+// high bits. Never reduce this representation modulo p or store it in VM
+// memory before splitting it back into two canonical halves.
+priv fn hint_u128(vm: Machine, arg: Expr) -> Felt fails { Fault } {
+    let v = number(vm, arg)?
+    if (v.c | v.d) != 0 { fail .Hint }
+    v
+}
+
+priv fn hint_u256(vm: Machine, lo: Expr, hi: Expr) -> Felt fails { Fault } {
+    let x = hint_u128(vm, lo)?
+    let y = hint_u128(vm, hi)?
+    Felt { a: x.a, b: x.b, c: y.a, d: y.b }
+}
+
+priv fn output_u256(mut vm: Machine, lo: Expr, hi: Expr, v: Felt) fails { Fault } {
+    assign(mut vm, lo, Felt { a: v.a, b: v.b })?
+    assign(mut vm, hi, Felt { a: v.c, b: v.d })?
+}
+
+// Both factors have at most two limbs. Two unreduced rows suffice.
+priv fn wide_mul128(x: Felt, y: Felt) -> Felt {
+    let (a, carry) = product_row(felt(0), x.a, y)
+    let (b, high) = product_row(carry, x.b, y)
+    Felt { a, b, c: high.a, d: high.b }
+}
+
+priv fn uint256_divmod(x: Felt, y: Felt) -> (Felt, Felt) fails { Fault } {
+    if iszero(y) { fail .Hint }
+    if less_word(x, y) { return (felt(0), x) }
+    if (y.b | y.c | y.d) == 0 {
+        if y.a == 1 { return (x, felt(0)) }
+        let v = [x.a, x.b, x.c, x.d]
+        let rem = 0u64
+        for j in 0u64..4 {
+            let i = 3 - j
+            let input = std.u64.Wide { hi: rem, lo: v[i] }
+            let qr: Option<(u64, u64)> = try { std.u64.div_rem_wide(input, y.a)? }
+            let .Some((q, r)) = qr else { fail .Hint }
+            v[i] = q
+            rem = r
+        }
+        return (Felt { a: v[0], b: v[1], c: v[2], d: v[3] }, felt(rem))
+    }
+    if y.c == 1 && (y.a | y.b | y.d) == 0 {
+        return (Felt { a: x.c, b: x.d }, Felt { a: x.a, b: x.b })
+    }
+
+    // Align the leading bits and visit only possible quotient bits.
+    // The remainder never grows beyond the dividend, even at 2^256-1.
+    let bit = stark_bits(x) - stark_bits(y)
+    let offset = bit >> 6
+    let shift = bit & 63
+    let limbs = [y.a, y.b, y.c, y.d]
+    let v = [0u64; 4]
+    for i in offset..4 {
+        let j = i - offset
+        v[i] = limbs[j] << shift
+        if j > 0 && shift != 0 { v[i] |= limbs[j - 1] >> (64 - shift) }
+    }
+    let div = Felt { a: v[0], b: v[1], c: v[2], d: v[3] }
+    let rem = x
+    let q = [0u64; 4]
+    loop {
+        if !less_word(rem, div) {
+            let (a, k) = std.u64.sub_borrow(rem.a, div.a, 0)
+            let (b, k) = std.u64.sub_borrow(rem.b, div.b, k)
+            let (c, k) = std.u64.sub_borrow(rem.c, div.c, k)
+            rem = Felt { a, b, c, d: rem.d - div.d - k }
+            q[bit >> 6] |= 1u64 << (bit & 63)
+        }
+        if bit == 0 { break }
+        bit -= 1
+        div = Felt { a: (div.a >> 1) | (div.b << 63), b: (div.b >> 1) | (div.c << 63),
+                     c: (div.c >> 1) | (div.d << 63), d: div.d >> 1 }
+    }
+    (Felt { a: q[0], b: q[1], c: q[2], d: q[3] }, rem)
+}
+
+// Read the integer two bits at a time. If a prefix is q^2+r, the next
+// remainder is 4r+digit, minus 4q+1 when the next root bit is set.
+priv fn integer_sqrt(x: Felt) -> (Felt, Felt) {
+    let q = felt(0)
+    let r = felt(0)
+    let limbs = [x.a, x.b, x.c, x.d]
+    let pairs = (stark_bits(x) + 1) / 2
+    for i in 0..pairs {
+        let j = pairs - i - 1
+        let bits = (limbs[j >> 5] >> (2 * (j & 31))) & 3
+        r = Felt { a: (r.a << 2) | bits, b: (r.b << 2) | (r.a >> 62), c: (r.c << 2) | (r.b >> 62) }
+        let trial = Felt { a: (q.a << 2) | 1, b: (q.b << 2) | (q.a >> 62), c: q.b >> 62 }
+        q = Felt { a: q.a << 1, b: (q.b << 1) | (q.a >> 63) }
+        if !less_word(r, trial) {
+            r = subf(r, trial)
+            q.a |= 1
+        }
+    }
+    (q, r)
+}
+
+// Cairo orders all relocatables before integers, then compares segment
+// and offset lexicographically within the relocatable class.
+priv fn le_address(x: Felt, y: Felt) -> bool {
+    if is_ptr(x) != is_ptr(y) { return is_ptr(x) }
+    if is_ptr(x) { return x.a < y.a || (x.a == y.a && x.b <= y.b) }
+    !less_word(y, x)
+}

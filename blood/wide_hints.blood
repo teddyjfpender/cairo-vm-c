@@ -1,0 +1,275 @@
+namespace cairo
+
+// The widest Cairo arithmetic witness is a product of two 384-bit circuit
+// inputs. Keep all twelve words unsigned, outside the field representation.
+priv struct WitnessNat { d: [u64; 12] = [0; 12] }
+
+priv fn nat_word(x: u64) -> WitnessNat {
+    let r = WitnessNat {}
+    r.d[0] = x
+    r
+}
+
+priv fn nat_halves(a: Felt) -> WitnessNat {
+    let r = WitnessNat {}
+    r.d[0] = a.a
+    r.d[1] = a.b
+    r.d[2] = a.c
+    r.d[3] = a.d
+    r
+}
+
+priv fn nat_half(n: WitnessNat, i: u64) -> Felt { Felt { a: n.d[2 * i], b: n.d[2 * i + 1] } }
+
+priv fn nat_len(n: WitnessNat) -> u64 {
+    let i = 12u64
+    while i > 0 && n.d[i - 1] == 0 { i -= 1 }
+    i
+}
+
+priv fn nat_same(a: WitnessNat, b: WitnessNat) -> bool {
+    for i in 0u64..12 {
+        if a.d[i] != b.d[i] { return false }
+    }
+    true
+}
+
+priv fn nat_sum(a: WitnessNat, b: WitnessNat) -> WitnessNat fails { Fault } {
+    let r = WitnessNat {}
+    let carry = 0u64
+    for i in 0u64..12 {
+        let (x, next) = std.u64.add_carry(a.d[i], b.d[i], carry)
+        r.d[i] = x
+        carry = next
+    }
+    if carry != 0 { fail .Hint }
+    r
+}
+
+priv fn nat_diff(a: WitnessNat, b: WitnessNat) -> WitnessNat fails { Fault } {
+    let r = WitnessNat {}
+    let borrow = 0u64
+    for i in 0u64..12 {
+        let (x, next) = std.u64.sub_borrow(a.d[i], b.d[i], borrow)
+        r.d[i] = x
+        borrow = next
+    }
+    if borrow != 0 { fail .Hint }
+    r
+}
+
+priv fn nat_product(a: WitnessNat, b: WitnessNat) -> WitnessNat fails { Fault } {
+    let m = nat_len(a)
+    let n = nat_len(b)
+    if m + n > 12 { fail .Hint }
+    let r = WitnessNat {}
+    if m == 4 && n == 4 {
+        // Reuse the ordinary integer rows, before field reduction.
+        let y = Felt { a: b.d[0], b: b.d[1], c: b.d[2], d: b.d[3] }
+        let (w0, c) = product_row(felt(0), a.d[0], y)
+        let (w1, c) = product_row(c, a.d[1], y)
+        let (w2, c) = product_row(c, a.d[2], y)
+        let (w3, c) = product_row(c, a.d[3], y)
+        r.d = [w0, w1, w2, w3, c.a, c.b, c.c, c.d, 0, 0, 0, 0]
+        return r
+    }
+    for i in 0..m {
+        let carry = 0u64
+        for j in 0..n {
+            let product = a.d[i].mul_wide(b.d[j])
+            let (x, p) = std.u64.add_carry(product.lo, r.d[i + j], 0)
+            let (y, q) = std.u64.add_carry(x, carry, 0)
+            r.d[i + j] = y
+            // (B - 1)^2 + 2(B - 1) = B^2 - 1 in radix B.
+            carry = product.hi + p + q
+        }
+        r.d[i + n] = carry
+    }
+    r
+}
+
+priv fn nat_digit(hi: u64, lo: u64, d: u64) -> (u64, u64) fails { Fault } {
+    let result: Option<(u64, u64)> = try { std.u64.div_rem_wide(std.u64.Wide { hi, lo }, d)? }
+    let .Some(qr) = result else { fail .Hint }
+    qr
+}
+
+// Knuth division as in src/natural.c. Normalize the leading divisor
+// digit to at least 2^63. A trial digit then needs at most two add-backs.
+priv fn nat_div(a: WitnessNat, b: WitnessNat) -> (WitnessNat, WitnessNat) fails { Fault } {
+    let m = nat_len(a)
+    let n = nat_len(b)
+    let q = WitnessNat {}
+    if n == 0 || n > 6 { fail .Hint }
+    if m < n || (m == n && a.d[m - 1] < b.d[n - 1]) { return (q, a.clone()) }
+    if n == 1 {
+        let rem = 0u64
+        for j in 0..m {
+            let i = m - 1 - j
+            let (digit, rest) = nat_digit(rem, a.d[i], b.d[0])?
+            q.d[i] = digit
+            rem = rest
+        }
+        return (q, nat_word(rem))
+    }
+    let u = [0u64; 13]
+    let v = [0u64; 6]
+    let shift = b.d[n - 1].leading_zeros()
+    for i in 0..m {
+        u[i] |= a.d[i] << shift
+        if shift != 0 { u[i + 1] = a.d[i] >> (64 - shift) }
+    }
+    for i in 0..n {
+        v[i] = b.d[i] << shift
+        if shift != 0 && i > 0 { v[i] |= b.d[i - 1] >> (64 - shift) }
+    }
+    let top = v[n - 1]
+    for k in 0..(m - n + 1) {
+        let j = m - n - k
+        let digit = std.u64.MAX
+        if u[j + n] < top {
+            let (d, _) = nat_digit(u[j + n], u[j + n - 1], top)?
+            digit = d
+        }
+        let carry = 0u64
+        for i in 0..n {
+            let p = digit.mul_wide(v[i])
+            let (low, c) = std.u64.add_carry(p.lo, carry, 0)
+            let (diff, borrow) = std.u64.sub_borrow(u[j + i], low, 0)
+            u[j + i] = diff
+            carry = p.hi + c + borrow
+        }
+        for _ in 0..2 {
+            if u[j + n] >= carry { break }
+            digit -= 1
+            let extra = 0u64
+            for i in 0..n {
+                let (word, c) = std.u64.add_carry(u[j + i], v[i], extra)
+                u[j + i] = word
+                extra = c
+            }
+            carry -= extra
+        }
+        if u[j + n] != carry { fail .Hint }
+        q.d[j] = digit
+    }
+    u[n] = 0
+    let rem = WitnessNat {}
+    for i in 0..n {
+        rem.d[i] = u[i] >> shift
+        if shift != 0 { rem.d[i] |= u[i + 1] << (64 - shift) }
+    }
+    (q, rem)
+}
+
+// Same one-word quotient case as src/circuit.c and tools/lean_natural.lean.
+// With top digits A,B of equal weight and B > 0, d = floor(A/B)
+// overestimates floor(u/v) by at most one when d <= B. This follows
+// from d*B >= (d-1)*(B+1). An underflow therefore needs one add-back.
+// The caller supplies fresh zeroed outputs and inputs of at most six words.
+@inline(always)
+priv fn nat_short_step(u: WitnessNat, v: WitnessNat, x: WitnessNat, y: WitnessNat,
+                      words: u64, mut r: WitnessNat, mut next: WitnessNat) -> bool {
+    let top = v.d[words - 1]
+    if top == 0 { return false }
+    let d = u.d[words - 1] / top
+    let carry = 0u64
+    if words == 1 {
+        r.d[0] = u.d[0] % top
+    } else {
+        if d > top { return false }
+        for i in 0u64..6 {
+            let p = d.mul_wide(v.d[i])
+            let (low, c) = std.u64.add_carry(p.lo, carry, 0)
+            let (diff, borrow) = std.u64.sub_borrow(u.d[i], low, 0)
+            r.d[i] = diff
+            carry = p.hi + c + borrow
+        }
+        if carry != 0 {
+            d -= 1
+            carry = 0
+            for i in 0u64..6 {
+                let (word, c) = std.u64.add_carry(r.d[i], v.d[i], carry)
+                r.d[i] = word
+                carry = c
+            }
+        }
+    }
+    // u*y + v*x = n and u >= d*v imply x + d*y <= n for v > 0.
+    carry = 0
+    for i in 0u64..6 {
+        let p = d.mul_wide(y.d[i])
+        let (a, c) = std.u64.add_carry(p.lo, x.d[i], 0)
+        let (b, e) = std.u64.add_carry(a, carry, 0)
+        next.d[i] = b
+        carry = p.hi + c + e
+    }
+    true
+}
+
+// Extended Euclidean algorithm for the ordinary CASM inverse witness.
+// Coefficients alternate in sign. Keep just their magnitudes.
+priv fn nat_extended(b: WitnessNat, n: WitnessNat) -> (WitnessNat, WitnessNat) fails { Fault } {
+    if nat_len(n) == 0 || nat_len(n) > 6 || nat_len(b) > 6 { fail .Hint }
+    let u = n.clone()
+    let v = b.clone()
+    let x = nat_word(0)
+    let y = nat_word(1)
+    let negative = true
+    let words = 6u64
+    while (v.d[0] | v.d[1] | v.d[2] | v.d[3] | v.d[4] | v.d[5]) != 0 {
+        // The next pair is (v, u % v), so this bound never grows.
+        while (u.d[words - 1] | v.d[words - 1]) == 0 { words -= 1 }
+        let r = WitnessNat {}
+        let next = WitnessNat {}
+        if !nat_short_step(u, v, x, y, words, mut r, mut next) {
+            let (q, rest) = nat_div(u, v)?
+            r = rest
+            next = nat_sum(x, nat_product(q, y)?)?
+        }
+        u = move v
+        v = r
+        x = move y
+        y = next
+        negative = !negative
+    }
+    (u, if negative { nat_diff(n, x)? } else { x })
+}
+
+priv fn inverse_witness(b: WitnessNat, n: WitnessNat) -> (WitnessNat, WitnessNat, WitnessNat) fails { Fault } {
+    let one = nat_word(1)
+    if nat_same(n, one) { return (one.clone(), b.clone(), one) }
+    let (g, inv) = nat_extended(b, n)?
+    if nat_same(g, one) {
+        let (k, rem) = nat_div(nat_diff(nat_product(inv, b)?, one)?, n)?
+        if nat_len(rem) != 0 { fail .Hint }
+        return (nat_word(0), inv, k)
+    }
+    let factor = if g.d[0] & 1 == 0 { nat_word(2) } else { g }
+    let (s, _) = nat_div(b, factor)?
+    let (t, _) = nat_div(n, factor)?
+    (factor, s, t)
+}
+
+priv fn wide_hint(mut vm: Machine, kind: u64, a: [Expr]) fails { Fault } {
+    let x = nat_halves(hint_u256(vm, a[0], a[1])?)
+    if kind == 11 {
+        let high = hint_u256(vm, a[2], a[3])?
+        x.d[4] = high.a
+        x.d[5] = high.b
+        x.d[6] = high.c
+        x.d[7] = high.d
+        let (q, r) = nat_div(x, nat_halves(hint_u256(vm, a[4], a[5])?))?
+        for i in 0u64..4 { assign(mut vm, a[i + 6], nat_half(q, i))? }
+        for i in 0u64..2 { assign(mut vm, a[i + 10], nat_half(r, i))? }
+    } else {
+        let (g, s, t) = inverse_witness(x, nat_halves(hint_u256(vm, a[2], a[3])?))?
+        assign(mut vm, a[4], nat_half(g, 0))?
+        // The successful inverse branch intentionally leaves g1 unassigned.
+        if nat_len(g) != 0 { assign(mut vm, a[5], nat_half(g, 1))? }
+        for i in 0u64..2 {
+            assign(mut vm, a[i + 6], nat_half(s, i))?
+            assign(mut vm, a[i + 8], nat_half(t, i))?
+        }
+    }
+}

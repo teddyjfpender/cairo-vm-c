@@ -1,0 +1,76 @@
+namespace cairo
+
+priv fn pristine(h: Host, t: Inputs) -> bool fails { Fault } {
+    h.nonce == 0 && h.fees == 0 && h.writes.is_empty() && h.storage.len() == 1 &&
+        h.events.is_empty() && iszero(h.class_hash) && balance(h, t.payer)? == 1000000000000000
+}
+
+// A rejected signature must make it to validation. A replay must fail
+// before entering the interpreter.
+priv fn admission_checks(mut classes: Vec<Contract>, t: Inputs, fast: bool) fails { Fault } {
+    let h = funded(t, fast)
+    h.seed = [42, 0, 0, 0]
+    let txs = original_block(t)
+    txs[0].signature.s = addf(t.signatures[0].s, felt(1))
+    let bad = try signed_batch(mut classes, mut h, t, txs)
+    if !(bad is .Err(.Transaction)) || h.calls != 2 || !pristine(h, t)? { fail .Assertion }
+
+    txs[0].signature = t.signatures[0]
+    txs[1].signature.s = addf(t.signatures[1].s, felt(1))
+    let candidate = try signed_batch(mut classes, mut h, t, txs)
+    if !(candidate is .Err(.Transaction)) || h.calls != 6 || !pristine(h, t)? { fail .Assertion }
+
+    let prefix = invoke_prefix(h.chain, h.sender)
+    let made = transact(mut classes, mut h, t, prefix, true, 0, t.signatures[0], [t.owner])?
+    let calls = h.calls
+    let wrong_sig = try transact(mut classes, mut h, t, prefix, false, 1, txs[1].signature, t.pay)
+    if !(wrong_sig is .Err(.Transaction)) || h.calls != calls + 1 { fail .Assertion }
+    let digest = h.hash
+    txs[1].data[5] = felt(8)
+    let changed = try transact(mut classes, mut h, t, prefix, false, 1, t.signatures[1], txs[1].data)
+    if !(changed is .Err(.Transaction)) || eqf(h.hash, digest) || h.calls != calls + 2 { fail .Assertion }
+    if h.nonce != 1 || h.fees != made.bill.fee || h.events.len() != 1 || balance(h, t.recipient)? != 0 {
+        fail .Assertion
+    }
+    let pay = transact(mut classes, mut h, t, prefix, false, 1, t.signatures[1], t.pay)?
+    let steps = h.steps
+    let replay = try transact(mut classes, mut h, t, prefix, false, 1, t.signatures[1], t.pay)
+    if !(replay is .Err(.Transaction)) || steps != h.steps || pay.reverted || !eqf(pay.hash, digest) { fail .Assertion }
+    let revert = transact(mut classes, mut h, t, prefix, false, 2, t.signatures[2], t.multi)?
+    if !revert.reverted || revert.end != revert.first + 1 || h.nonce != 3 || h.events.len() != 4 ||
+        balance(h, t.recipient)? != 7 || balance(h, t.sequencer)? != h.fees ||
+        balance(h, t.payer)? + h.fees + 7 != 1000000000000000 { fail .Assertion }
+}
+
+priv fn verify_ledger(h: Host, t: Inputs, receipts: [Receipt]) fails { Fault } {
+    let key = entry_selector("public_key")
+    if h.nonce != receipts.len() || !eqf(h.class_hash, t.account) ||
+        !eqf(lookup(h, h.sender, key), t.owner) || h.storage.len() > 4 + t.recipients.len() ||
+        balance(h, t.sequencer)? != h.fees { fail .Assertion }
+    let transfer = entry_selector("Transfer")
+    let totals: [u64; 513] = [0; 513]
+    for i in 0..receipts.len() {
+        let r = receipts[i]
+        if r.end <= r.first || (r.reverted && r.end != r.first + 1) { fail .Assertion }
+        for j in r.first..r.end {
+            let ev = h.events[j]
+            if ev.nk != 1 || ev.nd != 4 || !eqf(ev.contract, felt(0x400)) || !eqf(ev.keys[0], transfer) ||
+                !eqf(ev.data[0], h.sender) || !iszero(ev.data[3]) { fail .Assertion }
+            if j + 1 == r.end {
+                if !eqf(ev.data[1], felt(0x300)) || !eqf(ev.data[2], felt(r.bill.fee)) { fail .Assertion }
+            } else {
+                let to = narrow(ev.data[1])?
+                if to != 0x200 && (to < 0x1000 || to >= 0x1200) { fail .Assertion }
+                let index = if to == 0x200 { 512 } else { to - 0x1000 }
+                totals[index] = plus(totals[index], narrow(ev.data[2])?)?
+            }
+        }
+    }
+    let paid = balance(h, t.recipient)?
+    if totals[512] != paid { fail .Assertion }
+    for r in t.recipients {
+        if totals[r.id] != balance(h, r.key)? { fail .Assertion }
+        paid = plus(paid, totals[r.id])?
+    }
+    if plus(plus(paid, h.fees)?, balance(h, t.payer)?)? != 1000000000000000 { fail .Assertion }
+}

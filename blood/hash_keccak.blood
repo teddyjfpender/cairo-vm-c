@@ -1,0 +1,74 @@
+// Keccak-f[1600], using the lane schedule from src/keccak_schedule.h.
+namespace cairo
+
+priv const KECCAK_RC: [u64; 24] = [
+    0x0000000000000001, 0x0000000000008082, 0x800000000000808a, 0x8000000080008000,
+    0x000000000000808b, 0x0000000080000001, 0x8000000080008081, 0x8000000000008009,
+    0x000000000000008a, 0x0000000000000088, 0x0000000080008009, 0x000000008000000a,
+    0x000000008000808b, 0x800000000000008b, 0x8000000000008089, 0x8000000000008003,
+    0x8000000000008002, 0x8000000000000080, 0x000000000000800a, 0x800000008000000a,
+    0x8000000080008081, 0x8000000000008080, 0x0000000080000001, 0x8000000080008008,
+]
+
+priv fn keccak_f(mut s: [u64; 25]) {
+    for rc in KECCAK_RC {
+        let c = [0u64; 5]
+        let d = [0u64; 5]
+        for x in 0u64..5 { c[x] = s[x] ^ s[x+5] ^ s[x+10] ^ s[x+15] ^ s[x+20] }
+        for x in 0u64..5 { d[x] = c[(x+4)%5] ^ c[(x+1)%5].rotate_left(1) }
+
+        // Apply theta, rho and pi. Destination is (y, (2*x + 3*y)%5).
+        let b = [0u64; 25]
+        b[0] = s[0] ^ d[0]
+        b[10] = (s[1] ^ d[1]).rotate_left(1)
+        b[20] = (s[2] ^ d[2]).rotate_left(62)
+        b[5] = (s[3] ^ d[3]).rotate_left(28)
+        b[15] = (s[4] ^ d[4]).rotate_left(27)
+        b[16] = (s[5] ^ d[0]).rotate_left(36)
+        b[1] = (s[6] ^ d[1]).rotate_left(44)
+        b[11] = (s[7] ^ d[2]).rotate_left(6)
+        b[21] = (s[8] ^ d[3]).rotate_left(55)
+        b[6] = (s[9] ^ d[4]).rotate_left(20)
+        b[7] = (s[10] ^ d[0]).rotate_left(3)
+        b[17] = (s[11] ^ d[1]).rotate_left(10)
+        b[2] = (s[12] ^ d[2]).rotate_left(43)
+        b[12] = (s[13] ^ d[3]).rotate_left(25)
+        b[22] = (s[14] ^ d[4]).rotate_left(39)
+        b[23] = (s[15] ^ d[0]).rotate_left(41)
+        b[8] = (s[16] ^ d[1]).rotate_left(45)
+        b[18] = (s[17] ^ d[2]).rotate_left(15)
+        b[3] = (s[18] ^ d[3]).rotate_left(21)
+        b[13] = (s[19] ^ d[4]).rotate_left(8)
+        b[14] = (s[20] ^ d[0]).rotate_left(18)
+        b[24] = (s[21] ^ d[1]).rotate_left(2)
+        b[9] = (s[22] ^ d[2]).rotate_left(61)
+        b[19] = (s[23] ^ d[3]).rotate_left(56)
+        b[4] = (s[24] ^ d[4]).rotate_left(14)
+
+        for y in 0u64..5 {
+            let i = 5*y
+            for x in 0u64..5 { s[i+x] = b[i+x] ^ (~b[i+(x+1)%5] & b[i+(x+2)%5]) }
+        }
+        s[0] ^= rc
+    }
+}
+
+// Starknet selectors retain the low 250 bits of the Keccak-256 digest.
+priv fn entry_selector(name: str) -> Felt {
+    if name == "__default__" || name == "__l1_default__" { return felt(0) }
+    let s = [0u64; 25]
+    let i = 0u64
+    for j in 0..name.len() {
+        s[i/8] ^= name.byte(j).to_u64() << (8 * (i%8))
+        i += 1
+        if i == 136 {
+            keccak_f(mut s)
+            i = 0
+        }
+    }
+    s[i/8] ^= 1u64 << (8 * (i%8))
+    s[16] ^= 1u64 << 63
+    keccak_f(mut s)
+    Felt { a: s[3].swap_bytes(), b: s[2].swap_bytes(), c: s[1].swap_bytes(),
+           d: s[0].swap_bytes() & 0x03ffffffffffffff }
+}

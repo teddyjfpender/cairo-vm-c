@@ -1,0 +1,130 @@
+namespace cairo
+
+// Up to eight chains of 252 Jacobian points per caller. Each is keyed
+// by both canonical coordinates and extended only to the last significant
+// bit requested. Hot bases also hold up to 63 rows of 15 affine
+// multiples. No EC_OP results are cached.
+priv struct EcChain {
+    x: Felt
+    y: Felt
+    windows: Vec<StarkAffine>
+    powers: Vec<StarkJacobian>
+    recent: bool = false
+    uses: u64 = 1
+    affine: u64 = 0
+}
+
+priv struct EcCache { bases: Vec<EcChain>, next: u64, checks: Vec<[u8; 16]> }
+
+priv fn ec_cache() -> EcCache { EcCache { bases: [], next: 0, checks: [] } }
+
+priv fn ec_slot(mut cache: EcCache, x: Felt, y: Felt) -> u64 {
+    for i in 0..cache.bases.len() {
+        if eqf(cache.bases[i].x, x) && eqf(cache.bases[i].y, y) {
+            cache.bases[i].recent = true
+            if cache.bases[i].uses < 8 { cache.bases[i].uses += 1 }
+            return i
+        }
+    }
+    let i = cache.bases.len()
+    if i < 8 {
+        cache.bases.push(EcChain { x, y, windows: [], powers: Vec.with_capacity<StarkJacobian>(252) })
+    } else {
+        // Give recently reused bases a second chance as one-off points
+        // pass through. At most one turn clears all eight marks.
+        i = cache.next
+        while cache.bases[i].recent {
+            cache.bases[i].recent = false
+            i = (i + 1) % 8
+        }
+        cache.next = (i + 1) % 8
+        cache.bases[i].powers.clear()
+        cache.bases[i].windows.clear()
+        cache.bases[i].x = x
+        cache.bases[i].y = y
+        cache.bases[i].uses = 1
+        cache.bases[i].affine = 0
+    }
+    cache.bases[i].powers.push(stark_jacobian(x, y))
+    i
+}
+
+priv fn ec_op_cached(mut cache: EcCache, generator: StarkGenerator, px: Felt, py: Felt,
+                      qx: Felt, qy: Felt, m: Felt) -> (Felt, Felt) fails { Fault } {
+    if !canonical(m) || !stark_on_curve(px, py) || !stark_on_curve(qx, qy) { fail .Builtin }
+    if iszero(m) { return (px, py) }
+    let p = stark_jacobian(px, py)
+    let n = stark_bits(m)
+    if !generator.points.is_empty() && eqf(qx, STARK_GX) && eqf(qy, STARK_GY) {
+        if !stark_window_walk(mut p, generator.points, generator.checks, m, (n + 7) / 8, 8) {
+            return ec_op(px, py, qx, qy, m)?
+        }
+        return stark_finish(p)?
+    }
+    let slot = ec_slot(mut cache, qx, qy)
+    // As in src/ec.c, sharing Z saves five products per set bit,
+    // at the cost of one extra product per step on dense inputs.
+    let ones = m.a.popcount() + m.b.popcount() + m.c.popcount() + m.d.popcount()
+    if cache.bases[slot].uses == 1 && 5 * ones >= n {
+        stark_fresh(mut p, mut cache.bases[slot], m, n)?
+        return stark_finish(p)?
+    }
+    // Repeated use can amortize converting a chain to affine points.
+    let len = cache.bases[slot].powers.len()
+    let first = cache.bases[slot].affine
+    if cache.bases[slot].uses >= 4 && len - first >= 16 {
+        stark_normalize(mut cache.bases[slot].powers, first)
+        cache.bases[slot].affine = len
+    }
+    // Promote as the useful prefix grows. Build the four-bit masks
+    // only on demand, so plain CPU calls need no EC allocations.
+    let stop = if n < cache.bases[slot].affine { n } else { cache.bases[slot].affine }
+    let covered = cache.bases[slot].windows.len() / 15 * 4
+    if cache.bases[slot].uses >= 8 && stop >= covered + 16 {
+        if cache.checks.is_empty() { cache.checks = stark_checks(4) }
+        stark_windows(mut cache.bases[slot], 4)
+    }
+    let available = cache.bases[slot].windows.len() / 15
+    let rows = if available < stop / 4 { available } else { stop / 4 }
+    if rows > 0 && !stark_window_walk(mut p, cache.bases[slot].windows, cache.checks, m, rows, 4) {
+        return ec_op(px, py, qx, qy, m)?
+    }
+    for i in rows * 4..stop {
+        let q = cache.bases[slot].powers[i]
+        let scaled = mont_product(q.x, p.zz)
+        if stark_bit(m, i) == 0 {
+            if stark_same_x(scaled, p.x) { fail .Builtin }
+            continue
+        }
+        let h = lane_sub(scaled, p.x, 2)
+        if stark_gap_zero(h) { fail .Builtin }
+        p = stark_mixed(p, q.y, h)
+    }
+    for i in stop..n {
+        if i == cache.bases[slot].powers.len() {
+            let next = stark_mont_double(cache.bases[slot].powers[i - 1])
+            cache.bases[slot].powers.push(next)
+        }
+        let q = cache.bases[slot].powers[i]
+        // Compare x in a common denominator even when the bit is zero.
+        let u = mont_product(p.x, q.zz)
+        let scaled = mont_product(q.x, p.zz)
+        if stark_bit(m, i) == 0 {
+            if stark_same_x(scaled, u) { fail .Builtin }
+            continue
+        }
+        let h = lane_sub(scaled, u, 2)
+        if stark_gap_zero(h) { fail .Builtin }
+        let s = mont_product(mont_product(p.y, q.z), q.zz)
+        let r = lane_sub(mont_product(mont_product(q.y, p.z), p.zz), s, 2)
+        p = stark_join(u, s, h, r, mont_product(p.z, q.z))
+    }
+    stark_finish(p)?
+}
+
+priv fn stark_finish(p: StarkJacobian) -> (Felt, Felt) fails { Fault } {
+    if stark_gap_zero(p.z) { fail .Builtin }
+    let iz = stark_inv(p.z)
+    let iz2 = stark_mont_square(iz)
+    (poseidon_out(mont_product(p.x, iz2)), poseidon_out(mont_product(p.y, mont_product(iz, iz2))))
+}

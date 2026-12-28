@@ -1,0 +1,100 @@
+namespace cairo
+
+// Only net changes count. Work remains linear in journal length for
+// repeated writes to a single slot, including reversals and fee credits.
+priv fn window_price(s: WindowState, tx: MainnetTx, payer: Felt) -> ChargeBill fails { Fault } {
+    let h = s.run.host
+    let touched = Vec.filled<bool>(h.storage.len(), false)
+    let contracts = Vec.with_capacity<Felt>(16)
+    contracts.push(tx.account)
+    for i in s.base..s.changes.len() { contracts.push(s.changes[i].address) }
+    let writes = 1u64
+    let allocated = 0u64
+    for w in h.writes {
+        if touched[w.index] { continue }
+        touched[w.index] = true
+        let slot = h.storage[w.index]
+        if eqf(slot.value, w.old) || eqf(slot.contract, felt(1)) { continue }
+        let token = eqf(slot.contract, s.run.token)
+        if !token || !eqf(slot.key, payer) { writes += 1 }
+        if iszero(w.old) { allocated += 1 }
+        if !token {
+            let found = for address in contracts { if eqf(address, slot.contract) { break true } } else { false }
+            if !found { contracts.push(slot.contract) }
+        }
+    }
+    let words = 2 * (contracts.len() + writes) + s.changes.len() - s.base
+    let meter = s.run.meter
+    meter.steps += 10 * s.arenas
+    let vm = charge_os(false, tx.data.len(), words, meter)
+    for count in [s.ranges96, s.add_mods, s.mul_mods] {
+        vm = std.num.max(vm, (count * 4 + 99) / 100 * 40000)
+    }
+    let archived = tx.signatures.len() + tx.data.len()
+    for ev in h.events { archived += ev.nd + 2 * ev.nk }
+    let l2 = vm + s.sierra + 5120 * archived + 402000 * allocated
+    let data = 32 * (words + allocated)
+    if data > tx.limits[2] || l2 > tx.limits[1] { fail .Transaction }
+    let a = mulf(felt(l2), felt(tx.prices[1] + tx.tip))
+    let b = mulf(felt(data), felt(tx.prices[2]))
+    ChargeBill { l1: 0, l2, data, da: 32 * words, fee: narrow(addf(a, b))? }
+}
+
+priv fn window_execute(mut e: Registry, mut s: WindowState, tx: MainnetTx) -> ChargeBill fails { Fault } {
+    if tx.nonce != s.run.host.nonce || tx.nonce == std.u64.MAX || tx.height < 10 { fail .Transaction }
+    let maximum = felt(0)
+    for i in 0u64..3 {
+        if tx.prices[i] > tx.caps[i] || tx.prices[i] == 0 { fail .Transaction }
+        let price = tx.caps[i] + (if i == 1 { tx.tip } else { 0 })
+        maximum = addf(maximum, mulf(felt(price), felt(tx.limits[i])))
+    }
+    let hash = binding(s, tx.account)?
+    let token_hash = binding(s, e.token)?
+    let token = resolve_code(e, token_hash)?
+    activate(mut e, token)
+    let payer = payer_key(mut e.code[token].vm, e.abi.balances, tx.account)
+    coverage(s.run.host, e.token, payer, maximum)?
+    s.run.host.hash = mainnet_hash(tx, mut s.run.host, mut e.abi)
+    s.run.host.nonce += 1
+    s.step_limit = std.num.min(tx.limits[1] / 100, 1000000)
+    let call = Call { contract: tx.account, caller: felt(0), name: e.abi.validate,
+                      gas: std.num.min(tx.limits[1], 100000000), validate: true }
+    let valid = window_call(mut e, mut s, tx, hash, call, tx.data, false)?
+    if valid.failed || valid.words.len() != 1 || !eqf(valid.words[0], short_string("VALID")) {
+        fail .Transaction
+    }
+    s.sierra = call.gas - valid.gas
+    let saved = mark(s.run.host)
+    let validation = s.run.meter
+    let counters = [s.arenas, s.ranges96, s.add_mods, s.mul_mods]
+    let spent = validation.steps + 4779 + (tx.data.len() * 11 + 1) / 2
+    let cap = std.num.min(tx.limits[1] / 100, 10000000)
+    s.step_limit = if cap > spent { cap - spent } else { 0 }
+    s.charged_steps = 0
+    call.validate = false
+    call.name = e.abi.execute
+    call.gas = std.num.min(tx.limits[1] - s.sierra, 1110000000)
+    s.panics.clear()
+    let result = window_call(mut e, mut s, tx, hash, call, tx.data, false)?
+    s.sierra += call.gas - result.gas
+    // A guest panic rolls back execution, preserves validation and pays
+    // for reverted guest steps and Sierra gas. Host faults propagate.
+    if result.failed {
+        restore(mut s.run.host, saved)
+        s.changes.truncate(s.base)
+        s.run.meter = validation
+        s.run.meter.steps += s.charged_steps
+        s.arenas = counters[0]
+        s.ranges96 = counters[1]
+        s.add_mods = counters[2]
+        s.mul_mods = counters[3]
+        s.reverted = true
+    } else { s.panics.clear() }
+    let bill = window_price(s, tx, payer)?
+    coverage(s.run.host, e.token, payer, felt(bill.fee))?
+    let transfer = Call { contract: e.token, caller: tx.account, name: e.abi.transfer, gas: 10000000000 }
+    let paid = window_call(mut e, mut s, tx, token_hash, transfer, [tx.sequencer, felt(bill.fee), felt(0)], false)?
+    if paid.failed { fail .Transaction }
+    if s.reverted { s.run.calls.clear() }
+    bill
+}

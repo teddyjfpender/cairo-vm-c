@@ -1,0 +1,107 @@
+namespace cairo
+
+// Both residues are < 2p. A multiple of p separating them can only be
+// 0, p or -p, so the low limbs must differ by 0 or +/-1 modulo 2^64.
+@inline(always)
+@overflow(wrap)
+priv fn stark_same_x(x: Felt, y: Felt) -> bool {
+    x.a - y.a + 1 <= 2 && stark_gap_zero(lane_sub(x, y, 2))
+}
+
+// A full window starts with S, base B and digit d. At bit
+// b = 1, 2, 4, ... compare x(S + low*B) and x(b*B), low = d mod b.
+// As in src/ec.c, S must be (b-low)*B or -(b+low)*B to collide.
+// Mark each magnitude once, leaving d to the final addition.
+priv fn stark_checks(width: u64) -> Vec<[u8; 16]> {
+    let checks = Vec.with_capacity<[u8; 16]>(1u64 << width)
+    for d in 0u64..(1u64 << width) {
+        let used = [false; 256]
+        used[d] = true
+        let list = [0u8; 16]
+        let i = 0u64
+        for j in 0u64..width {
+            let b = 1u64 << j
+            let low = d & (b - 1)
+            for k in [b - low, b + low] {
+                if !used[k] {
+                    used[k] = true
+                    list[i] = k.to_u8()
+                    i += 1
+                }
+            }
+        }
+        checks.push(list)
+    }
+    checks
+}
+
+// Each row holds multiples 1..(2^width-1). Reuse the affine powers and
+// batch the conversion of all rows to pay just one inversion per base.
+priv fn stark_windows(mut chain: EcChain, width: u64) {
+    let rows = if width == 4 { chain.affine / 4 } else { 32 }
+    let points = Vec.with_capacity<StarkJacobian>(rows * ((1u64 << width) - 1))
+    for i in 0u64..rows {
+        let first = points.len()
+        for j in 0u64..width {
+            if i * width + j >= chain.affine { break }
+            let q = chain.powers[i * width + j]
+            points.push(q.clone())
+            for k in 1u64..(1u64 << j) {
+                let p = points[first + k - 1]
+                let h = lane_sub(mont_product(q.x, p.zz), p.x, 2)
+                if stark_gap_zero(h) { return }
+                let next = stark_mixed(p, q.y, h)
+                points.push(move next)
+            }
+        }
+    }
+    stark_normalize(mut points, 0)
+    chain.windows = Vec.with_capacity<StarkAffine>(points.len())
+    for p in points { chain.windows.push(StarkAffine { x: p.x, y: p.y }) }
+}
+
+// X equality alone includes the opposite signs of the two candidates.
+// Retry the exact bit walk on any possible hit, including a zero gap
+// at the join. Extra checks above the top bit are conservative.
+@inline(always)
+priv fn stark_window_walk(mut p: StarkJacobian, points: [StarkAffine], checks: [[u8; 16]],
+                          m: Felt, rows: u64, width: u64) -> bool {
+    let words = [m.a, m.b, m.c, m.d]
+    let size = (1u64 << width) - 1
+    for i in 0u64..rows {
+        let bit = i * width
+        let d = (words[bit >> 6] >> (bit & 63)) & size
+        let first = i * size
+        for k in checks[d] {
+            if k == 0 { break }
+            // The final generator row has four bits. The list is built
+            // low-to-high, so its required entries precede any k > 15.
+            if first + k.to_u64() > points.len() { break }
+            let q = points[first + k.to_u64() - 1]
+            if stark_same_x(mont_product(q.x, p.zz), p.x) { return false }
+        }
+        if d != 0 && !pedersen_join(mut p, points[first + d - 1]) { return false }
+    }
+    true
+}
+
+priv struct StarkGenerator { points: Vec<StarkAffine>, checks: Vec<[u8; 16]> }
+
+priv fn no_generator() -> StarkGenerator { StarkGenerator { points: [], checks: [] } }
+
+// STARK curve generator used by Cairo signature checks. Like src/ec.c,
+// share an immutable table across calls, never the result of a scalar walk.
+priv const STARK_GX: Felt = Felt { a: 0x3d723d8bc943cfca, b: 0xdeacfd9b0d1819e0, c: 0x7beced415a40f0c7, d: 0x01ef15c18599971b }
+priv const STARK_GY: Felt = Felt { a: 0x2873000c36e8dc1f, b: 0xde53ecd11abe43a3, c: 0xb7be4801df46ec62, d: 0x005668060aa49730 }
+
+priv fn stark_generator() -> StarkGenerator {
+    let chain = EcChain { x: STARK_GX, y: STARK_GY, windows: [], powers: Vec.with_capacity<StarkJacobian>(252), affine: 252 }
+    chain.powers.push(stark_jacobian(STARK_GX, STARK_GY))
+    for i in 1u64..252 {
+        let next = stark_mont_double(chain.powers[i - 1])
+        chain.powers.push(move next)
+    }
+    stark_normalize(mut chain.powers, 0)
+    stark_windows(mut chain, 8)
+    StarkGenerator { points: chain.windows, checks: stark_checks(8) }
+}

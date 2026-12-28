@@ -1,0 +1,148 @@
+namespace cairo
+
+// A block shares storage, the random stream and the delayed hash update.
+// Only transaction-local resources, write journals and events are reset.
+// The loader checks parent snapshots and address -> class bindings.
+priv struct MainnetBatch { items: Vec<MainnetTx>, indices: Vec<u64> }
+
+priv fn mainnet_batch(mut r: Reader) -> MainnetBatch fails { Fault } {
+    let count = reader_size(mut r, 128)?
+    if count == 0 { fail .Operand }
+    let block = MainnetBatch { items: [], indices: [] }
+    for i in 0..count {
+        let index = reader_size(mut r, 3)?
+        if index != 0 && index != 3 { fail .Unsupported }
+        let tx = mainnet_tx(mut r)?
+        if i != 0 {
+            let base = block.items[0]
+            if tx.height != base.height || tx.timestamp != base.timestamp ||
+               !eqf(tx.sequencer, base.sequencer) || !eqf(tx.history, base.history) ||
+               !tx.slots.is_empty() { fail .Conflict }
+            for j in 0u64..3 {
+                if tx.prices[j] != base.prices[j] { fail .Conflict }
+            }
+            for j in 0..i {
+                if eqf(block.items[j].account, tx.account) && index != block.indices[j] {
+                    fail .Conflict
+                }
+            }
+        }
+        block.items.push(move tx)
+        block.indices.push(index)
+    }
+    block
+}
+
+priv fn batch_nonce(block: MainnetBatch, i: u64) -> u64 fails { Fault } {
+    let tx = block.items[i]
+    let j = i
+    while j > 0 {
+        j -= 1
+        let prev = block.items[j]
+        if eqf(tx.account, prev.account) {
+            if prev.nonce == std.u64.MAX || prev.nonce + 1 != tx.previous { fail .Transaction }
+            break
+        }
+    }
+    tx.previous
+}
+
+priv fn next_invocation(mut s: MainnetRun, block: MainnetBatch, i: u64, hash: Felt) fails { Fault } {
+    let tx = block.items[i]
+    s.first = false
+    s.account_index = block.indices[i]
+    s.paying_fee = false
+    s.meter = VmCharge {}
+    s.calls.clear()
+    s.host.sender = tx.account
+    s.host.class_hash = hash
+    s.host.nonce = batch_nonce(block, i)?
+    s.host.signature = tx.signature
+    s.host.steps = 0
+    s.host.calls = 0
+    s.host.syscalls = 0
+    s.host.ranges = 0
+    s.host.ec = 0
+    s.host.hashes = 0
+    s.host.permutations = 0
+    s.host.bitwise = 0
+    s.host.writes.clear()
+    s.host.events.clear()
+}
+
+// Return a full receipt per transaction and a duration per block.
+// Time execution, including transitions between transactions, but exclude
+// the diagnostic JSON export and equality checks for every worker.
+priv fn multi_cli(args: [str]) needs { std.sys.Random, std.sys.Fs, std.sys.Stdio } fails { Fault, std.sys.IoError } {
+    if args.len() < 3 || args.len() > 4 { fail .Operand }
+    let rounds = decimal(args[2])?
+    if rounds == 0 || rounds > 1000 { fail .Limit }
+    let fast = args.len() == 3 || mode(args[3])?
+    let r = Reader { data: load_words(args[1])? }
+    if !eqf(take_word(mut r)?, felt(0x534e5634)) { fail .Operand }
+    let classes: Vec<Contract> = []
+    let ids = [felt(0); 5]
+    for j in 0u64..5 {
+        ids[j] = take_word(mut r)?
+        if iszero(ids[j]) { fail .Operand }
+        let c = load_contract(mut r)?
+        if j == 1 || j == 2 || j == 4 { c.vm.table = PedersenTable.new() }
+        if (j == 0 || j == 3) && fast { c.vm.roots = root_table() }
+        c.vm.cache = block_cache(fast)
+        classes.push(move c)
+    }
+    let target = take_word(mut r)?
+    let token = take_word(mut r)?
+    let other = take_word(mut r)?
+    let count = reader_size(mut r, 100)?
+    let blocks: Vec<MainnetBatch> = []
+    for _ in 0..count { blocks.push(mainnet_batch(mut r)?) }
+    if count == 0 || r.pos != r.data.len() { fail .Operand }
+    let roots: Vec<Root> = []
+    let prefixes: Vec<CalldataPrefix> = []
+    let abi = mainnet_abi()
+    for k in 0..count {
+        let input = std.bytes.Bytes.new()
+        if std.sys.Stdio.read_in(mut input)? != 1 || input.view_of()[0] != k.to_u8() { fail .Operand }
+        let block = blocks[k]
+        let height = block.items[0].height
+        let expected: Vec<std.bytes.Bytes> = []
+        let times: Vec<u64> = []
+        for round in 0..rounds {
+            let first = block.indices[0]
+            let s = mainnet_host(block.items[0], ids[first], target, token, fast)?
+            s.other_token = other
+            s.account_index = first
+            let elapsed = 0u64
+            let begin = std.perf.now_ns()
+            let .Ok(bytes) = try std.sys.Random.bytes(32) else { fail .Hint }
+            for j in 0u64..4 { s.host.seed[j] = std.bytes.load_u64_le(bytes, 8 * j) }
+            s.host.roots = move roots
+            s.host.prefixes = move prefixes
+            for i in 0..block.items.len() {
+                let tx = block.items[i]
+                if i != 0 { next_invocation(mut s, block, i, ids[block.indices[i]])? }
+                let result = try mainnet_execute(mut classes, tx, mut s, mut abi)
+                elapsed += std.perf.now_ns() - begin
+                match result {
+                    .Err(e) => {
+                        std.sys.Stdio.eprintln("multi fault ${e.code()} height $height tx $i calls ${s.host.calls} steps ${s.host.steps} syscalls ${s.host.syscalls}")
+                        fail e
+                    },
+                    .Ok(bill) => {
+                        let json = mainnet_json(s, height, bill)
+                        if round == 0 {
+                            std.sys.Stdio.write_out(json.view_of())?
+                            expected.push(move json)
+                        } else if json.view_of() != expected[i].view_of() { fail .Assertion }
+                    },
+                }
+                begin = std.perf.now_ns()
+            }
+            roots = s.host.roots.clone()
+            prefixes = s.host.prefixes.clone()
+            times.push(elapsed + (std.perf.now_ns() - begin))
+        }
+        for ns in times { std.sys.Stdio.write_out("$ns\n")? }
+    }
+}

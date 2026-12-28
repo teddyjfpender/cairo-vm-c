@@ -1,0 +1,75 @@
+namespace cairo
+
+test "integer hints keep 256-bit results outside the field until split" {
+    let max = std.u64.MAX
+    let half = Felt { a: max, b: max }
+    let all = Felt { a: max, b: max, c: max, d: max }
+    let product = wide_mul128(half, half)
+    assert product == Felt { a: 1, c: max - 1, d: max }
+    let (q, r) = uint256_divmod(product, half)?
+    assert q == half && iszero(r)
+    let (q, r) = uint256_divmod(all, Felt { a: 1, c: 1 })?
+    assert q == half && iszero(r)
+    let (q, r) = uint256_divmod(all, Felt { a: 0, c: 1 })?
+    assert q == half && r == half
+    let (q, r) = uint256_divmod(all, felt(max))?
+    assert q == Felt { a: 1, b: 1, c: 1, d: 1 } && iszero(r)
+    let (q, r) = uint256_divmod(all, Felt { a: 0, b: 1 })?
+    assert q == Felt { a: max, b: max, c: max } && r == felt(max)
+    let (q, r) = uint256_divmod(all, Felt { a: 0, d: 1u64 << 63 })?
+    assert q == felt(1) && r == Felt { a: max, b: max, c: max, d: max >> 1 }
+    let (q, r) = uint256_divmod(felt(3), all)?
+    assert iszero(q) && r == felt(3)
+    assert (try uint256_divmod(all, felt(0))) is .Err(.Hint)
+}
+
+test "WideMul128 and Uint256DivMod use low then high CASM outputs and reject bad inputs" {
+    let vm = Machine.new([felt(0)], 8, start(0, 0))?
+    let host = test_host()
+    let z = felt(0)
+    let call = Call { contract: z, caller: z, name: z, gas: 10000 }
+    let f = Frame { call, entry: Entry { category: 1, name: z, pc: 0, n: 0, kinds: 0 } }
+    let half = Felt { a: std.u64.MAX, b: std.u64.MAX }
+    let x = Expr { tag: 131072, value: half }
+    let zero = Expr { tag: 131072, value: z }
+    let large = Expr { tag: 131072, value: Felt { a: 0, c: 1 } }
+    let lo = Expr { tag: 32768, value: z }
+    let hi = Expr { tag: 32769, value: z }
+    assert (try hint_op(mut vm, mut f, mut host, 9, [x, large, lo, hi])) is .Err(.Hint)
+    hint_op(mut vm, mut f, mut host, 9, [x, x, lo, hi])?
+    assert vm.cells[0] == felt(1) && vm.cells[1] == subf(half, felt(1))
+    let a = Expr { tag: 32770, value: z }
+    let b = Expr { tag: 32771, value: z }
+    vm.reset(start(0, 0))
+    assert (try hint_op(mut vm, mut f, mut host, 10, [x, large, x, zero, lo, hi, a, b])) is .Err(.Hint)
+    assert (try hint_op(mut vm, mut f, mut host, 10, [x, x, zero, zero, lo, hi, a, b])) is .Err(.Hint)
+    assert vm.cells.is_empty()
+    hint_op(mut vm, mut f, mut host, 10, [x, x, x, zero, lo, hi, a, b])?
+    assert vm.cells[0] == felt(1) && vm.cells[1] == felt(1)
+    assert iszero(vm.cells[2]) && iszero(vm.cells[3])
+}
+
+test "modern classes wire Bitwise to five cells and forbid the read-only segment kind" {
+    let z = felt(0)
+    let one = felt(1)
+    let r = Reader { data: [one, z, z, one, one, one, z, one, felt(5)] }
+    assert (try load_contract(mut r)) is .Err(.Builtin)
+    r.pos = 0
+    r.data[8] = felt(6)
+    let c = load_contract(mut r)?
+    let f = begin_call(mut c, Call { contract: z, caller: z, name: one, gas: 10000 }, [])?
+    store_extra(mut c.vm, Addr { seg: 2, off: 0 }, felt(14))?
+    store_extra(mut c.vm, Addr { seg: 2, off: 1 }, felt(7))?
+    assert (try store_extra(mut c.vm, Addr { seg: 2, off: 4 }, felt(15))) is .Err(.Builtin)
+    deduce(mut c.vm.extra[0], 3, c.vm.table, c.vm.roots.generator, mut c.vm.cache)?
+    assert c.vm.extra[0].cells[2] == felt(6) && c.vm.extra[0].cells[3] == felt(9)
+    assert c.vm.extra[0].cells[4] == felt(15)
+    for result in [ptr(2, 5), z, ptr(4, 0), z, ptr(5, 0), ptr(5, 0)] { c.vm.cells.push(result) }
+    c.vm.regs = Regs { pc: Addr { seg: 7, off: 0 }, ap: 13, fp: 0 }
+    let h = test_host()
+    let result = finish_call(c.vm, f, mut h)?
+    assert !result.failed && h.bitwise == 1
+    store_extra(mut c.vm, Addr { seg: 2, off: 5 }, Felt { a: 0, d: 1u64 << 59 })?
+    store_extra(mut c.vm, Addr { seg: 2, off: 6 }, one)?
+    assert (try deduce(mut c.vm.extra[0], 7, c.vm.table, c.vm.roots.generator, mut c.vm.cache)) is .Err(.Builtin)
+}

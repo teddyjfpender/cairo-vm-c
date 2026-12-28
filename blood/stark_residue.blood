@@ -1,0 +1,89 @@
+namespace cairo
+
+// Coordinates are scaled by R = 2^256. The bounds x,z < 2p, y < 4p,
+// zz = z^2 < 1.2p follow src/jacobian.h. A Montgomery product of
+// values below ap and bp is below (1 + ab/31.9)p.
+priv struct StarkJacobian { x: Felt, y: Felt, z: Felt, zz: Felt }
+
+priv fn stark_jacobian(x: Felt, y: Felt) -> StarkJacobian {
+    let one = poseidon_in(felt(1))
+    StarkJacobian { x: poseidon_in(x), y: poseidon_in(y), z: one, zz: one }
+}
+
+// h < 3.2p, so only 0, p, 2p and 3p can represent zero.
+@inline(always)
+priv fn stark_gap_zero(h: Felt) -> bool {
+    (h.b | h.c) == 0 && h.a <= 3 && h.d == h.a * PRIME_HI
+}
+
+// Given coordinates u,s and differences h,r over a shared denominator
+// z, join two points with distinct x. Input bounds are u,z < 2p,
+// s < 4p, h < 3.2p and r < 5.1p.
+@inline(always)
+priv fn stark_join(u: Felt, s: Felt, h: Felt, r: Felt, denominator: Felt) -> StarkJacobian {
+    let hh = stark_mont_square(h)
+    let hhh = mont_product(h, hh)
+    let v = mont_product(u, hh)
+    let z = mont_product(denominator, h)
+    let zz = stark_mont_square(z)
+    let t = lane_add(lane_add(v, v), hhh)
+    let x = lane_tidy(lane_sub(stark_mont_square(r), t, 5))
+    let y = lane_sub(mont_product(lane_sub(v, x, 2), r), mont_product(s, hhh), 2)
+    StarkJacobian { x, y, z, zz }
+}
+
+priv fn stark_squares(x: Felt, n: u64) -> Felt {
+    let y = x
+    for _ in 0u64..n { y = stark_mont_square(y) }
+    y
+}
+
+@inline(always)
+priv fn stark_mixed(p: StarkJacobian, qy: Felt, h: Felt) -> StarkJacobian {
+    let r = lane_sub(mont_product(mont_product(qy, p.z), p.zz), p.y, 4)
+    stark_join(p.x, p.y, h, r, p.z)
+}
+
+// Jacobian doubling from src/jacobian.h without a shared denominator.
+// With the bounds on StarkJacobian, 4yy < 6.04p, s < 1.4p, m < 4.7p.
+@inline(always)
+priv fn stark_mont_double(p: StarkJacobian) -> StarkJacobian {
+    let yy = stark_mont_square(p.y)
+    let xx = stark_mont_square(p.x)
+    let z4 = stark_mont_square(p.zz)
+    let z = mont_product(lane_add(p.y, p.y), p.z)
+    let twoyy = lane_add(yy, yy)
+    let s = mont_product(p.x, lane_add(twoyy, twoyy))
+    let m = lane_add(lane_add(xx, xx), lane_add(xx, z4))
+    let x = lane_tidy(lane_sub(stark_mont_square(m), lane_add(s, s), 3))
+    let y4 = stark_mont_square(yy)
+    let y4x2 = lane_add(y4, y4)
+    let y4x4 = lane_add(y4x2, y4x2)
+    let y = lane_tidy(lane_sub(mont_product(m, lane_sub(s, x, 2)), lane_add(y4x4, y4x4), 9))
+    StarkJacobian { x, y, z, zz: stark_mont_square(z) }
+}
+
+// Convert a suffix of finite points to affine form in one inversion.
+// The old zz values store prefix products until they are set to one.
+priv fn stark_normalize(mut row: Vec<StarkJacobian>, first: u64) {
+    let n = row.len()
+    let one = poseidon_in(felt(1))
+    let prod = one
+    for i in first..n {
+        row[i].zz = prod
+        prod = mont_product(prod, row[i].z)
+    }
+    let inv = stark_inv(prod)
+    let i = n
+    while i > first {
+        i -= 1
+        let p = row[i]
+        let iz = mont_product(inv, p.zz)
+        inv = mont_product(inv, p.z)
+        let iz2 = stark_mont_square(iz)
+        row[i] = StarkJacobian {
+            x: mont_product(p.x, iz2), y: mont_product(p.y, mont_product(iz2, iz)),
+            z: one, zz: one,
+        }
+    }
+}

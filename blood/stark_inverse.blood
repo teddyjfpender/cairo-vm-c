@@ -1,0 +1,121 @@
+namespace cairo
+
+// The portable divsteps path in src/felt.c, radix 2^30. Signed words
+// use two's complement. Each accumulator is bounded by 2 * (2^30)^2.
+priv const STARK_MASK: u64 = 0x3fffffff
+priv const STARK_MID: u64 = 17 << 12
+priv const STARK_TOP: u64 = 1 << 11
+
+@inline(always)
+priv fn stark_digits(x: Felt) -> [u64; 9] {
+    [x.a & STARK_MASK, (x.a >> 30) & STARK_MASK, ((x.a >> 60) | (x.b << 4)) & STARK_MASK,
+     (x.b >> 26) & STARK_MASK, ((x.b >> 56) | (x.c << 8)) & STARK_MASK,
+     (x.c >> 22) & STARK_MASK, ((x.c >> 52) | (x.d << 12)) & STARK_MASK,
+     (x.d >> 18) & STARK_MASK, x.d >> 48]
+}
+
+@inline(always)
+@overflow(wrap)
+priv fn stark_carry(x: u64) -> u64 { (x >> 30) | ((0 - (x >> 63)) << 34) }
+
+// Apply (a*x + b*y + k*p) / 2^30. The GCD rows divide exactly. In
+// the field rows choose k to clear the low digit, subtracting p when
+// the top digit reaches 2^11 to keep the result strictly in (-p,p).
+@inline(always)
+@overflow(wrap)
+priv fn stark_row(x: [u64; 9], y: [u64; 9], a: u64, b: u64, field: bool) -> [u64; 9] {
+    let t = x[0] * a + y[0] * b
+    let k = if field { (0 - t) & STARK_MASK } else { 0 }
+    t += k
+    let z = [0u64; 9]
+    for i in 1u64..9 {
+        t = stark_carry(t) + x[i] * a + y[i] * b
+        if i == 6 { t += k * STARK_MID }
+        if i == 8 { t += k * STARK_TOP }
+        z[i - 1] = t & STARK_MASK
+    }
+    z[8] = stark_carry(t)
+    if field && z[8] >> 63 == 0 && z[8] >= STARK_TOP {
+        z[0] -= 1
+        z[6] -= STARK_MID
+        z[8] -= STARK_TOP
+    }
+    z
+}
+
+@overflow(wrap)
+priv fn stark_pack(d: [u64; 9]) -> Felt {
+    let x = [0u64; 9]
+    let borrow = 0u64
+    for i in 0u64..8 {
+        let t = d[i] - borrow
+        x[i] = t & STARK_MASK
+        borrow = t >> 63
+    }
+    x[8] = d[8] - borrow
+    add_if_negative(Felt {
+        a: x[0] | (x[1] << 30) | (x[2] << 60),
+        b: (x[2] >> 4) | (x[3] << 26) | (x[4] << 56),
+        c: (x[4] >> 8) | (x[5] << 22) | (x[6] << 52),
+        d: (x[6] >> 12) | (x[7] << 18) | (x[8] << 48),
+    })
+}
+
+// For public Cairo inputs only. If z = Z*R mod p, use R^2/z to
+// produce (1/Z)*R directly. Each 30-step matrix maintains z*x =
+// R^2*u and z*y = R^2*v modulo p, terminating with u = +/-1.
+@overflow(wrap)
+priv fn stark_inv(z: Felt) -> Felt {
+    let r2 = Felt { a: 0xfffffd737e000401, b: 0x00000001330fffff,
+                    c: 0xffffffffff6f8000, d: 0x07ffd4ab5e008810 }
+    let u = stark_digits(Felt { a: 1, d: PRIME_HI })
+    let v = stark_digits(reduce_once(z))
+    let x = [0u64; 9]
+    let y = stark_digits(r2)
+    let delta = 1u64
+    while (v[0] | v[1] | v[2] | v[3] | v[4] | v[5] | v[6] | v[7] | v[8]) != 0 {
+        let f = u[0]
+        let g = v[0]
+        let a = 1u64
+        let b = 0u64
+        let c = 0u64
+        let d = 1u64
+        let n = 30u64
+        while n != 0 {
+            let shift = (g | (1u64 << n)).trailing_zeros()
+            g >>= shift
+            a <<= shift
+            b <<= shift
+            delta += shift
+            n -= shift
+            if n == 0 { break }
+            if delta != 0 && delta >> 63 == 0 {
+                delta = 0 - delta
+                let old_f = f
+                f = g
+                g = 0 - old_f
+                let old_a = a
+                a = c
+                c = 0 - old_a
+                let old_b = b
+                b = d
+                d = 0 - old_b
+            }
+            // Combine up to six additions as in divsteps in src/felt.c.
+            let bits = if n < 6 { n } else { 6 }
+            if bits > 1 - delta { bits = 1 - delta }
+            let k = (g * f * (f * f - 2)) & ((1u64 << bits) - 1)
+            g += k * f
+            c += k * a
+            d += k * b
+        }
+        let first = stark_row(u, v, a, b, false)
+        v = stark_row(u, v, c, d, false)
+        u = first
+        let coeff = stark_row(x, y, a, b, true)
+        y = stark_row(x, y, c, d, true)
+        x = coeff
+    }
+    let inv = stark_pack(x)
+    if u[8] >> 63 != 0 { negf(inv) } else { inv }
+}

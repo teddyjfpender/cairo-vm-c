@@ -1,0 +1,78 @@
+namespace cairo
+
+test "canonical values and carries at the Cairo prime" {
+    let max = Felt { a: 0, d: 0x0800000000000011 }
+    assert canonical(max)
+    assert !canonical(Felt { a: 1, d: max.d })
+    assert !canonical(Felt { a: 0, c: 1, d: max.d })
+    assert !canonical(Felt { a: 0, d: max.d + 1 })
+    assert iszero(addf(max, felt(1)))
+    assert negf(felt(1)) == max
+    assert addf(max, max) == subf(max, felt(1))
+    assert mulf(max, max) == felt(1)
+    assert mulf(felt(std.u64.MAX), felt(std.u64.MAX)) == Felt { a: 1, b: std.u64.MAX - 1 }
+    let edge = Felt { a: std.u64.MAX, b: std.u64.MAX, c: std.u64.MAX }
+    let upper = Felt { a: 0, d: 1 }
+    assert addf(edge, felt(1)) == upper
+    assert subf(upper, felt(1)) == edge
+    assert iszero(negf(felt(0)))
+}
+
+test "full width field results checked with Python integers" {
+    // Independent expected values use (x op y) % p and x * pow(y, -1, p) % p.
+    let x = Felt {
+        a: 0x4fedcba987654321, b: 0x0aacc00335577334,
+        c: 0xf123456789abcdef, d: 0x07f0123456789aab
+    }
+    let y = Felt {
+        a: 0x012ff12344001155, b: 0xabcdef0123456789,
+        c: 0xffffff0123456000, d: 0x07581299aaddccee
+    }
+    assert addf(x, y) == Felt {
+        a: 0x511dbccccb655475, b: 0xb67aaf04589cdabd,
+        c: 0xf1234468acf12def, d: 0x074824ce01566789
+    }
+    assert subf(x, y) == Felt {
+        a: 0x4ebdda86436531cc, b: 0x5eded10212120bab,
+        c: 0xf123466666666dee, d: 0x0097ff9aab9acdbc
+    }
+    assert mulf(x, y) == Felt {
+        a: 0x160dd56771fdc06f, b: 0x43009a870b7dbc19,
+        c: 0x8b664186aa1fbf13, d: 0x031a376f9508f8d5
+    }
+    assert divf(x, y) == Felt {
+        a: 0x11ea9c4a8b3503dd, b: 0x366c04c2050dfec5,
+        c: 0x100c961bc8b3a158, d: 0x035f47cd59f3efe1
+    }
+}
+
+test "full product agrees with repeated doubling" (seed: u64, mut random: std.Tape) {
+    let x = Felt {
+        a: random.pick(std.u64.MAX), b: random.pick(std.u64.MAX),
+        c: random.pick(std.u64.MAX), d: random.pick(0x0800000000000000)
+    }
+    let y = Felt {
+        a: random.pick(std.u64.MAX), b: random.pick(std.u64.MAX),
+        c: random.pick(std.u64.MAX), d: random.pick(0x0800000000000000)
+    }
+    let acc = felt(0)
+    let bit = x
+    let limbs: [u64; 4] = [y.a, y.b, y.c, y.d]
+    for limb in limbs {
+        for shift in 0u64..64 {
+            if (limb >> shift) & 1 == 1 { acc = addf(acc, bit) }
+            bit = addf(bit, bit)
+        }
+    }
+    assert canonical(acc)
+    assert mulf(x, y) == acc
+    assert subf(addf(x, y), y) == x
+    if !iszero(y) { assert divf(acc, y) == x }
+}
+
+test "addition with borrow through an empty low limb at the high tie" {
+    let x = Felt { a: std.u64.MAX, d: PRIME_HI - 1 }
+    assert addf(x, Felt { a: 1, d: 1 }) == felt(std.u64.MAX)
+    assert addf(x, Felt { a: 2, d: 1 }) == Felt { a: 0, b: 1 }
+    assert addf(Felt { a: 0, d: PRIME_HI }, felt(0)) == Felt { a: 0, d: PRIME_HI }
+}
