@@ -777,7 +777,10 @@ static CvmError act(Frame *f, const Request *r, CvmWord item, CvmUsage *usage, A
     case CVM_SYS_GET_BLOCK_HASH: return block_hash(f,x->limb[0],a);
     case CVM_SYS_SEND_MESSAGE_TO_L1:
         if (w->request->rules->any_l1_address == CVM_FORBIDDEN &&
-            (x->limb[3] || x->limb[2] >> 32)) return malformed(f,2,r->x);
+            (x->limb[3] || x->limb[2] >> 32)) {
+            if (w->status == CVM_RETURNED) w->fault.kind = CVM_FAULT_L1;
+            return malformed(f,f->image->legacy ? 1 : 2,r->x);
+        }
         return cvm_add_message(w,f->call,x,r->data[0],r->count[0]);
     case CVM_SYS_KECCAK: return keccak(f,r,item,usage,a);
     case CVM_SYS_SHA256_PROCESS_BLOCK: return sha(f,r,0,a);

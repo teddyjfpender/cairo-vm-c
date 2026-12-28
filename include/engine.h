@@ -617,7 +617,8 @@ typedef enum {
     CVM_FAULT_DEPLOY,           /* deploy_from_zero is not 0 or 1 */
     CVM_FAULT_PARITY,           /* the parity of y is not 0 or 1 */
     CVM_FAULT_GAS,              /* the gas has more than 64 bits */
-    CVM_FAULT_BLOCK             /* the block number has more than 64 bits */
+    CVM_FAULT_BLOCK,            /* the block number has more than 64 bits */
+    CVM_FAULT_L1                /* the receiver of a message is no L1 address */
 } CvmFaultKind;
 typedef struct {
     CvmFaultKind kind;
