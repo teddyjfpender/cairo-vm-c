@@ -546,8 +546,23 @@ typedef struct {
     Felt address, keys[SNOS_MAX_KEYS];
 } Probe;
 
-static const char *query_batch(const SnosInput *s, SnosDelta *d, Probe *probes,
-                               size_t n, const CvmPedersenTable *table, CURL **connection) {
+/* Embedded-only calls pass NULL. A non-NULL replay array selects the
+ * offline path, including when the array is empty. A recording retains
+ * the exact response arrays in request order, never trusted leaf values. */
+typedef struct {
+    CURL *connection;
+    Buffer *capture;
+    Json *replay;
+    size_t next, width;
+} ProofSource;
+
+static const char *proof_batch(const SnosInput *s, SnosDelta *d, Probe *probes,
+                               size_t n, ProofSource *src, Json **out) {
+    if (src->replay) {
+        if (src->next >= json_object_array_length(src->replay)) return "missing saved proof batch";
+        *out = json_object_get(json_object_array_get_idx(src->replay,src->next++));
+        return NULL;
+    }
     size_t room = 2;
     for (size_t i = 0; i < n; ++i)
         room += 1025 + probes[i].n*(FELT_HEX_SIZE+3);
@@ -565,20 +580,35 @@ static const char *query_batch(const SnosInput *s, SnosDelta *d, Probe *probes,
     q[used] = 0;
     char *bytes = NULL;
     size_t length = 0;
-    const char *err = post_batch(connection,q,&bytes,&length);
+    const char *err = post_batch(&src->connection,q,&bytes,&length);
     free(q);
     if (err) return err;
+    if (src->capture && ((d->batches && receive(",",1,1,src->capture) != 1) ||
+                         receive(bytes,1,length,src->capture) != length)) {
+        free(bytes);
+        return "proof recording exceeds byte budget";
+    }
     ++d->batches;
     d->requests += n;
-    Json *batch = parse(bytes,length);
+    *out = parse(bytes,length);
     free(bytes);
+    return NULL;
+}
+
+static const char *query_batch(const SnosInput *s, SnosDelta *d, Probe *probes,
+                               size_t n, const CvmPedersenTable *table, ProofSource *src) {
+    Json *batch = NULL;
+    Json *results[16] = {0};
+    if (!src || !n || n > sizeof results / sizeof results[0]) return "invalid proof query count";
+    const char *err = proof_batch(s,d,probes,n,src,&batch);
+    if (err) return err;
     err = "missing or malformed proof batch";
     if (!json_object_is_type(batch,json_type_array) || json_object_array_length(batch) != n)
         goto done;
-    Json *results[SNOS_ACCOUNT_BATCH] = {0};
     for (size_t i = 0; i < n; ++i) {
         Json *r = json_object_array_get_idx(batch,i), *id = get(r,"id"), *error;
         if (!json_object_is_type(id,json_type_int) ||
+            ((src->capture || src->replay) && json_object_object_length(r) != 3) ||
             strcmp(str(get(r,"jsonrpc")),"2.0") ||
             json_object_object_get_ex(r,"error",&error)) goto done;
         int64_t index = json_object_get_int64(id);
@@ -604,7 +634,7 @@ done:
 }
 
 static const char *fetch_round(const SnosInput *s, SnosDelta *d, Probe *probes,
-                               const CvmPedersenTable *table, int repair, CURL **connection) {
+                               const CvmPedersenTable *table, int repair, ProofSource *src) {
     size_t pending = 0, account = 0;
     for (size_t i = 0; i < d->writes; ++account) {
         if (account == MAX_ACCOUNTS) return "account cap";
@@ -648,29 +678,31 @@ static const char *fetch_round(const SnosInput *s, SnosDelta *d, Probe *probes,
                 continue;
             }
         }
-        if (!connection) return "additional parent proof required";
-        if (++pending == SNOS_ACCOUNT_BATCH) {
-            const char *err = query_batch(s,d,probes,pending,table,connection);
+        if (!src) return "additional parent proof required";
+        if (++pending == src->width) {
+            const char *err = query_batch(s,d,probes,pending,table,src);
             if (err) return err;
             pending = 0;
         }
     }
-    return pending ? query_batch(s,d,probes,pending,table,connection) : NULL;
+    return pending ? query_batch(s,d,probes,pending,table,src) : NULL;
 }
 
 static const char *open_delta(const SnosInput *s, SnosDelta *d, const CvmPedersenTable *table,
-                              int online) {
+                              ProofSource *src) {
     const char *err = delta_rows(s->state_diff,d);
     if (err) return err;
-    size_t cap = d->writes < SNOS_ACCOUNT_BATCH ? d->writes : SNOS_ACCOUNT_BATCH;
+    size_t width = src ? src->width : 1;
+    size_t cap = d->writes < width ? d->writes : width;
     Probe *probes = malloc(cap*sizeof *probes);
     if (!probes) return "cannot allocate proof requests";
-    CURL *connection = NULL;
-    err = fetch_round(s,d,probes,table,0,online ? &connection : NULL);
-    if (!err) err = fetch_round(s,d,probes,table,1,online ? &connection : NULL);
-    if (connection) curl_easy_cleanup(connection);
+    err = fetch_round(s,d,probes,table,0,src);
+    if (!err) err = fetch_round(s,d,probes,table,1,src);
+    if (src && src->connection) curl_easy_cleanup(src->connection);
     free(probes);
     if (err) return err;
+    if (src && src->replay && src->next != json_object_array_length(src->replay))
+        return "unused saved proof batch";
     d->parent = snos_parent_create(s,d->accounts,d->count);
     if (!d->parent) return "invalid parent index";
     for (size_t i = 0; i < d->writes; ++i) {
@@ -687,24 +719,85 @@ static const char *open_delta(const SnosInput *s, SnosDelta *d, const CvmPederse
 }
 
 static const char *delta(const SnosInput *s, const CvmPedersenTable *table, SnosDelta **out,
-                         int online) {
+                         ProofSource *src) {
     if (!out) return "missing delta output";
     *out = NULL;
     if (!s || !s->batch || !s->state_diff) return "missing parsed block";
     SnosDelta *d = calloc(1,sizeof *d);
     if (!d) return "cannot allocate delta";
-    const char *err = open_delta(s,d,table,online);
+    const char *err = open_delta(s,d,table,src);
     if (err) snos_delta_free(d);
     else *out = d;
     return err;
 }
 
 const char *snos_delta_fetch(const SnosInput *s, const CvmPedersenTable *table, SnosDelta **out) {
-    return delta(s,table,out,1);
+    ProofSource src = {.width=SNOS_ACCOUNT_BATCH};
+    return delta(s,table,out,&src);
 }
 
 const char *snos_delta_embedded(const SnosInput *s, const CvmPedersenTable *table, SnosDelta **out) {
-    return delta(s,table,out,0);
+    return delta(s,table,out,NULL);
+}
+
+const char *snos_delta_capture(const SnosInput *s, const CvmPedersenTable *table,
+                               SnosDelta **out, char **bytes, size_t *length) {
+    if (!out || !bytes || !length) return "missing recording output";
+    *out = NULL;
+    *bytes = NULL;
+    *length = 0;
+    if (!s || !s->batch) return "missing parsed block";
+    char block[FELT_HEX_SIZE], parent[FELT_HEX_SIZE], old[FELT_HEX_SIZE], next[FELT_HEX_SIZE];
+    felt_hex(block,&s->block_hash);
+    felt_hex(parent,&s->parent_hash);
+    felt_hex(old,&s->old_root);
+    felt_hex(next,&s->new_root);
+    char header[512];
+    int n = snprintf(header,sizeof header,
+        "{\"schema\":\"snos-parent-proofs-v1\",\"height\":%u,\"block_hash\":\"%s\","
+        "\"parent_hash\":\"%s\",\"old_root\":\"%s\",\"new_root\":\"%s\","
+        "\"batch_limit\":%u,\"batches\":[",s->height,block,parent,old,next,(unsigned)SNOS_ACCOUNT_BATCH);
+    Buffer b = {0};
+    if (n < 0 || (size_t)n >= sizeof header || receive(header,1,(size_t)n,&b) != (size_t)n)
+        return "cannot start parent proof recording";
+    ProofSource src = {.capture=&b,.width=SNOS_ACCOUNT_BATCH};
+    SnosDelta *d = NULL;
+    const char *err = delta(s,table,&d,&src);
+    if (!err) {
+        /* Apply the same aggregate depth, field and token limits as replay,
+         * even when every individual response was below the limits. */
+        Json *doc = receive("]}",1,2,&b) == 2 ? parse(b.data,b.size) : NULL;
+        if (!doc) err = "parent proof recording exceeds replay budget";
+        json_object_put(doc);
+    }
+    if (err) { snos_delta_free(d); free(b.data); return err; }
+    *out = d;
+    *bytes = b.data;
+    *length = b.size;
+    return NULL;
+}
+
+const char *snos_delta_replay(const SnosInput *s, const CvmPedersenTable *table,
+                              SnosDelta **out, const char *bytes, size_t length) {
+    if (!out) return "missing delta output";
+    *out = NULL;
+    if (!s || !s->batch) return "missing parsed block";
+    Json *doc = parse(bytes,length);
+    Json *height = get(doc,"height"), *width = get(doc,"batch_limit"), *batches = get(doc,"batches");
+    const char *err = "invalid or mismatched parent proof recording";
+    if (json_object_is_type(doc,json_type_object) && json_object_object_length(doc) == 8 &&
+        !strcmp(str(get(doc,"schema")),"snos-parent-proofs-v1") &&
+        json_object_is_type(height,json_type_int) && json_object_get_int64(height) == s->height &&
+        matches(get(doc,"block_hash"),&s->block_hash) && matches(get(doc,"parent_hash"),&s->parent_hash) &&
+        matches(get(doc,"old_root"),&s->old_root) && matches(get(doc,"new_root"),&s->new_root) &&
+        json_object_is_type(width,json_type_int) && json_object_get_int64(width) >= 1 &&
+        json_object_get_int64(width) <= 16 && json_object_is_type(batches,json_type_array) &&
+        json_object_array_length(batches) <= 2*MAX_ACCOUNTS) {
+        ProofSource src = {.replay=batches,.width=(size_t)json_object_get_int64(width)};
+        err = delta(s,table,out,&src);
+    }
+    json_object_put(doc);
+    return err;
 }
 #endif
 
@@ -775,12 +868,14 @@ int main(int argc, char **argv) {
     state = argc > 1 && (!strcmp(argv[1],"state") || !strcmp(argv[1],"check-state"));
     empty = argc > 1 && (!strcmp(argv[1], "empty") || !strcmp(argv[1], "check-empty"));
 #endif
-    if ((argc != 4 && argc != 5) ||
-        (state && argc != 5) ||
+    const char *sidecar = state && argc == 7 && !strcmp(argv[5],"--proofs") && *argv[6] &&
+                          strcmp(argv[3],argv[6]) ? argv[6] : NULL;
+    if ((!sidecar && argc != 4 && argc != 5) ||
+        (state && !sidecar && argc != 5) ||
         (!empty && !state && !execute && strcmp(argv[1], "mainnet") && strcmp(argv[1], "check")) ||
         strspn(argv[2], "0123456789") != strlen(argv[2]) ||
         (h = strtoul(argv[2], NULL, 10)) < 10 || h > UINT32_MAX ||
-        (argc == 5 && !number(argv[4], &pin))) {
+        (argc >= 5 && !number(argv[4], &pin))) {
         fprintf(stderr, "usage: snos-fetch mainnet HEIGHT OUT.json [0xBLOCK_HASH]\n"
                         "       snos-fetch check HEIGHT IN.json [0xBLOCK_HASH]\n"
 #ifdef SNOS_EXECUTE
@@ -788,8 +883,8 @@ int main(int argc, char **argv) {
                         "       snos-fetch check-execute HEIGHT IN.json [0xBLOCK_HASH]\n"
 #endif
 #ifdef SNOS_PATRICIA
-                        "       snos-fetch state HEIGHT OUT.json 0xBLOCK_HASH\n"
-                        "       snos-fetch check-state HEIGHT IN.json 0xBLOCK_HASH\n"
+                        "       snos-fetch state HEIGHT OUT.json 0xBLOCK_HASH [--proofs OUT.proofs.json]\n"
+                        "       snos-fetch check-state HEIGHT IN.json 0xBLOCK_HASH [--proofs IN.proofs.json]\n"
                         "       snos-fetch empty HEIGHT OUT.json [0xBLOCK_HASH]\n"
                         "       snos-fetch check-empty HEIGHT IN.json [0xBLOCK_HASH]\n"
 #endif
@@ -799,19 +894,26 @@ int main(int argc, char **argv) {
     int live = !strcmp(argv[1],"state") || !strcmp(argv[1], "execute") ||
                !strcmp(argv[1], "mainnet") || !strcmp(argv[1], "empty");
     if (live && curl_global_init(CURL_GLOBAL_DEFAULT)) return 1;
-    char *body = NULL;
-    size_t len = 0;
+    char *body = NULL, *proofs = NULL;
+    size_t len = 0, proof_len = 0;
     SnosInput s = {0};
     const char *err = live && execute ? snos_input_fetch_system((uint32_t)h, &body, &len) :
                       live ? snos_input_fetch((uint32_t)h, &body, &len) :
                              load(argv[3], &body, &len);
-    if (!err) err = snos_input_parse(&s, (uint32_t)h, argc == 5 ? &pin : NULL, body, len);
+    if (!err) err = snos_input_parse(&s, (uint32_t)h, argc >= 5 ? &pin : NULL, body, len);
 #ifdef SNOS_PATRICIA
     if (!err && empty) err = snos_input_empty(&s);
     if (!err && state) {
-        CvmPedersenTable *table = live && s.count ? cvm_pedersen_table_new() : NULL;
+        CvmPedersenTable *table = (live || sidecar) && s.count ? cvm_pedersen_table_new() : NULL;
         SnosDelta *delta = NULL;
-        err = live ? snos_delta_fetch(&s,table,&delta) : snos_delta_embedded(&s,table,&delta);
+        if (!sidecar) {
+            err = live ? snos_delta_fetch(&s,table,&delta) : snos_delta_embedded(&s,table,&delta);
+        } else if (live) {
+            err = snos_delta_capture(&s,table,&delta,&proofs,&proof_len);
+        } else {
+            err = load(sidecar,&proofs,&proof_len);
+            if (!err) err = snos_delta_replay(&s,table,&delta,proofs,proof_len);
+        }
         if (!err) fprintf(stderr,"Authenticated delta: %zu accounts, %zu writes, "
                 "%zu deletions, %zu proof requests in %zu batches, %zu embedded\n",
                 delta->count,delta->writes,delta->deletions,delta->requests,
@@ -831,7 +933,14 @@ int main(int argc, char **argv) {
     free(arena);
 #endif
 #endif
-    if (!err && live && !publish(argv[3], body, len)) err = "cannot publish new RPC batch";
+    if (!err && live && sidecar && !publish(sidecar, proofs, proof_len))
+        err = "cannot publish new parent proof recording";
+    if (!err && live && !publish(argv[3], body, len)) {
+        /* The block is the completion marker. Roll back only the new
+         * sidecar we just linked in the trusted output directory. */
+        if (sidecar) unlink(sidecar);
+        err = "cannot publish new RPC batch";
+    }
     if (!err) {
         char block[FELT_HEX_SIZE], before[FELT_HEX_SIZE], after[FELT_HEX_SIZE];
         felt_hex(block, &s.block_hash);
@@ -844,6 +953,7 @@ int main(int argc, char **argv) {
     } else fprintf(stderr, "snos-fetch: %s\n", err);
     snos_input_close(&s);
     free(body);
+    free(proofs);
     if (live) curl_global_cleanup();
     return err ? 1 : 0;
 }

@@ -155,6 +155,123 @@ def check_transition(exe, fixture_exe, path):
     print("Parent proof to buffered-block-hash transition passed")
 
 
+def proof_fixture(fixture_exe):
+    """Two accounts and a deletion requiring a second, expanded parent proof."""
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tests"))
+    try:
+        from curve import combine, parse, P, VECTORS
+    finally:
+        sys.path.pop(0)
+    _, points, _, _ = parse(VECTORS)
+
+    def pair(x, y):
+        point = points[0]
+        split = 1 << 248
+        for base, scalar in zip(points[1:], (x % split, x // split, y % split, y // split)):
+            point = combine(point, base, scalar)
+        return point[0]
+
+    def edge(child, path, length):
+        return (pair(child, path) + length) % P
+
+    def branch_node(left, right):
+        return dict(node_hash=hex(pair(left, right)), node=dict(left=hex(left), right=hex(right)))
+
+    def edge_node(child, path, length):
+        return dict(node_hash=hex(edge(child, path, length)),
+                    node=dict(child=hex(child), path=hex(path), length=length))
+
+    def leaf(storage):
+        return pair(pair(pair(0, storage), 0), 0)
+
+    # The two system addresses share 249 leading zeroes. Before the update
+    # contract 1 has slot 6, and contract 2 has slots 0 and 8.
+    a = edge(11, 6, 251)
+    left, right = edge(179, 0, 3), edge(41, 0, 3)
+    b = edge(pair(left, right), 0, 247)
+    ca, cb = edge(leaf(a), 1, 1), edge(leaf(b), 0, 1)
+    old = edge(pair(ca, cb), 0, 249)
+    # Update slot 6 and insert slot 7 under 1. Removing 2[0] collapses
+    # the enclosing branch into a single edge to the surviving 2[8].
+    a2, b2 = edge(pair(12, 13), 3, 250), edge(41, 8, 251)
+    new = edge(pair(edge(leaf(a2), 1, 1), edge(leaf(b2), 0, 1)), 0, 249)
+
+    def rpc(index, storage, path, slots):
+        nodes = [edge_node(pair(ca, cb), 0, 249), branch_node(ca, cb),
+                 edge_node(leaf(storage), path, 1)]
+        result = dict(classes_proof=[], contracts_storage_proofs=[slots],
+                      contracts_proof=dict(nodes=nodes, contract_leaves_data=[
+                          dict(class_hash="0x0", nonce="0x0", storage_root=hex(storage))]),
+                      global_roots=dict(block_hash="0x3", classes_tree_root="0x5",
+                                        contracts_tree_root=hex(old)))
+        return dict(id=index, jsonrpc="2.0", result=result)
+
+    first = rpc(1, a, 1, [edge_node(11, 6, 251)])
+    slots = [edge_node(pair(left, right), 0, 247), branch_node(left, right), edge_node(179, 0, 3)]
+    second = rpc(2, b, 0, slots)
+    repair = rpc(1, b, 0, slots + [edge_node(41, 0, 3)])
+    old_root, new_root = state_root(old, 5), state_root(new, 5)
+    doc = dict(schema="snos-parent-proofs-v1", height=17, block_hash="0x4", parent_hash="0x3",
+               old_root=old_root, new_root=new_root, batch_limit=16, batches=[[second, first], [repair]])
+    block = empty_input(fixture_exe)
+    block[1]["result"]["new_root"] = old_root
+    for i in (2, 3):
+        block[i]["result"]["new_root"] = new_root
+    update = block[4]["result"]
+    update.update(old_root=old_root, new_root=new_root)
+    groups = update["state_diff"]["storage_diffs"]
+    groups[0]["storage_entries"].append(dict(key="0x6", value="0xc"))
+    groups.append(dict(address="0x2", storage_entries=[dict(key="0x0", value="0x0")]))
+    block[5]["result"] = first["result"]
+    block[6]["result"]["global_roots"]["contracts_tree_root"] = hex(new)
+    return block, doc
+
+
+def check_proofs(exe, fixture_exe, path):
+    proofs = path.with_suffix(".proofs.json")
+    args = [exe, "check-state", "17", path, "0x4", "--proofs", proofs]
+
+    def run(block, doc, ok=False):
+        path.write_text(json.dumps(block))
+        proofs.write_bytes(doc if isinstance(doc, bytes) else json.dumps(doc).encode())
+        result = subprocess.run(args, capture_output=True, timeout=10)
+        assert result.returncode == (0 if ok else 1), (result.returncode, result.stderr)
+        if ok:
+            assert json.loads(result.stdout)["delta_checked"]
+            assert b"0 proof requests in 0 batches" in result.stderr
+        else:
+            assert not result.stdout
+
+    block, doc = proof_fixture(fixture_exe)
+    run(block, doc, True)
+    assert subprocess.run(args[:5], capture_output=True).returncode == 1
+    # Captures must remain usable across binaries with a different batch size.
+    b, a = doc["batches"][0]
+    repair = doc["batches"][1]
+    run(block, dict(doc, batch_limit=1, batches=[[a], [dict(b, id=1)], repair]), True)
+    for name, value in [("schema", "unknown"), ("height", 18), ("block_hash", "0x3"),
+                        ("parent_hash", "0x4"), ("old_root", "0x5"), ("new_root", "0x6"),
+                        ("batch_limit", 0), ("batch_limit", 17), ("batch_limit", 1.0),
+                        ("extra", 0)]:
+        run(block, dict(doc, **{name: value}))
+    for batches in [[], [[a, b]], [[a], repair], [[a, a], repair],
+                    [[b, a], repair, repair], [[a, b], [a]], [repair, [a, b]],
+                    [[dict(b, id=1), a], repair], [[b, dict(a, error={})], repair]]:
+        run(block, dict(doc, batches=batches))
+    changed = deepcopy(doc)
+    changed["batches"][1][0]["result"]["contracts_storage_proofs"][0][-1]["node"]["child"] = "0x2a"
+    run(block, changed)
+    changed = deepcopy(block)
+    changed[4]["result"]["state_diff"]["storage_diffs"][0]["storage_entries"][0]["value"] = "0xe"
+    run(changed, doc)
+    raw = json.dumps(doc).encode()
+    for bad in (raw[:-1], raw + b"[]", raw + b"\0", b'{"height":17,' + raw[1:]):
+        run(block, bad)
+    proofs.unlink()
+    assert subprocess.run(args, capture_output=True).returncode == 1
+    print("Offline proof batches, deletion repair, root and recording mutations passed")
+
+
 def main(exe, path):
     def run(data, *, expect=False, pin="0x14", height=20):
         path.write_bytes(data if isinstance(data, bytes) else json.dumps(data).encode())
@@ -215,3 +332,4 @@ if __name__ == "__main__":
             check_execution(Path(sys.argv[3]).resolve(), Path(sys.argv[2]).resolve(), path)
         if len(sys.argv) >= 3:
             check_transition(exe, Path(sys.argv[2]).resolve(), path)
+            check_proofs(exe, Path(sys.argv[2]).resolve(), path)

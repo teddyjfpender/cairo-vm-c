@@ -82,6 +82,17 @@ const char *snos_delta_fetch(const SnosInput *s, const CvmPedersenTable *table,
  * when other accounts, keys or deletion siblings must be fetched. */
 const char *snos_delta_embedded(const SnosInput *s, const CvmPedersenTable *table,
                                 SnosDelta **out);
+/* Capture additional parent proof batches (including deletion siblings)
+ * as a separate JSON document, at most SNOS_INPUT_MAX bytes. As with
+ * snos_delta_fetch, initialize libcurl first. Free the returned bytes
+ * with free(). The block RPC batch is still needed for replay. */
+const char *snos_delta_capture(const SnosInput *s, const CvmPedersenTable *table,
+                               SnosDelta **out, char **bytes, size_t *length);
+/* Offline only. Borrows the document during the call, derives all queries
+ * again from s and verifies every opening and the resulting child root.
+ * No network fallback. The requests and batches counters stay zero. */
+const char *snos_delta_replay(const SnosInput *s, const CvmPedersenTable *table,
+                              SnosDelta **out, const char *bytes, size_t length);
 void snos_delta_free(SnosDelta *d);
 
 #ifdef __cplusplus

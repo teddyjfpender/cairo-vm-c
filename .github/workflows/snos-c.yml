@@ -65,7 +65,14 @@ jobs:
         run: |
           make check-account-live
           pin=0x2a23315e5583a61e3dff250f59c897f89e31984a2313f5a37cbffe60c1cd4f2
-          /usr/bin/time -f 'verified delta wall=%e peak_KiB=%M' build/snos-fetch state 20061000 "$RUNNER_TEMP/delta.json" "$pin" | tee "$RUNNER_TEMP/result.json"
+          /usr/bin/time -f 'verified delta wall=%e peak_KiB=%M' build/snos-fetch state 20061000 "$RUNNER_TEMP/delta.json" "$pin" --proofs "$RUNNER_TEMP/parent.json" | tee "$RUNNER_TEMP/result.json"
+          for i in 1 2 3 4; do
+            /usr/bin/time -f 'offline delta wall=%e peak_KiB=%M' build/snos-fetch check-state 20061000 "$RUNNER_TEMP/delta.json" "$pin" --proofs "$RUNNER_TEMP/parent.json" > "$RUNNER_TEMP/offline.json"
+            cmp "$RUNNER_TEMP/result.json" "$RUNNER_TEMP/offline.json"
+          done
+          wc -c "$RUNNER_TEMP/parent.json"
+          jq '.batches |= .[:-1]' "$RUNNER_TEMP/parent.json" > "$RUNNER_TEMP/omitted.json"
+          if build/snos-fetch check-state 20061000 "$RUNNER_TEMP/delta.json" "$pin" --proofs "$RUNNER_TEMP/omitted.json"; then exit 1; fi
           jq -e '.delta_checked and (.blockifier_executed | not)' "$RUNNER_TEMP/result.json"
           cc -std=c11 -O3 -DCVM_USE_INT128 -DSNOS_ACCOUNT_BATCH=1 -DSNOS_PATRICIA -DSNOS_FETCH_MAIN -I../include fresh.c patricia.c ../build/libcvm.a $(pkg-config --cflags --libs json-c libcurl) -o build/single
           /usr/bin/time -f 'single request wall=%e peak_KiB=%M' build/single state 20061000 "$RUNNER_TEMP/single.json" "$pin" > "$RUNNER_TEMP/reference.json"
