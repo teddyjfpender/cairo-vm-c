@@ -28,7 +28,7 @@ use starknet_api::{
     abi::abi_utils::selector_from_name,
     block::{BlockInfo, BlockNumber, BlockTimestamp, StarknetVersion},
     contract_class::{EntryPointType, SierraVersion},
-    core::{ChainId, ClassHash, CompiledClassHash, ContractAddress, Nonce},
+    core::{ChainId, ClassHash, CompiledClassHash, ContractAddress, EntryPointSelector, Nonce},
     data_availability::DataAvailabilityMode,
     execution_resources::GasAmount,
     state::StorageKey,
@@ -45,6 +45,7 @@ use starknet_types_core::felt::Felt;
 use std::{collections::HashMap, sync::Arc};
 
 mod play;
+mod writes;
 
 const CLASS: u64 = 0xc1a55;
 const CONTRACT: u64 = 0x100;
@@ -391,10 +392,11 @@ fn print_call(case: &Case) {
 
 /// The text that Starknet writes into the receipt of a transaction that ends so.
 fn text(
-    error: AnnotatedEntryPointExecutionError, validate: bool, class_hash: ClassHash, contract: u64, entry: &str,
+    error: AnnotatedEntryPointExecutionError, validate: bool, class_hash: ClassHash, contract: u64,
+    selector: EntryPointSelector,
 ) -> String {
     let error = Box::new(error);
-    let (storage_address, selector) = (address(contract), selector_from_name(entry));
+    let storage_address = address(contract);
     let error = if validate {
         TransactionExecutionError::ValidateTransactionError { error, class_hash, storage_address, selector }
     } else {
@@ -412,7 +414,9 @@ fn print_text(case: &Case, rules: &VersionedConstants, block: &BlockInfo, steps:
         let hash = world(rules, by_gas).contracts[&address(case.contract)];
         let text = match run(case, rules, block, by_gas, Some(steps)) {
             Ok(_) => String::new(),
-            Err(error) => crate::text(error, case.validate, hash, case.contract, case.entry),
+            Err(error) => {
+                crate::text(error, case.validate, hash, case.contract, selector_from_name(case.entry))
+            },
         };
         println!("{} {}", if by_gas { "by_gas" } else { "by_steps" }, text.len());
         println!("{text}");
@@ -516,6 +520,12 @@ fn main() {
         sequencer_address: address(0x5e9u64),
         ..Default::default()
     };
+    // reference writes HAND.CASM.JSON HAND.JSON SECURITY.JSON CASES
+    let files: Vec<String> = std::env::args().skip(1).collect();
+    if files.first().is_some_and(|x| x == "writes") {
+        let rules = VersionedConstants::get(&StarknetVersion::V0_14_4).unwrap();
+        return writes::print(&files[1..], rules, &block);
+    }
     // reference play.casm.json COUNT SEED
     let numbers: Vec<u64> = std::env::args().skip(2).map(|n| n.parse().unwrap()).collect();
     if let [count, seed] = numbers[..] {

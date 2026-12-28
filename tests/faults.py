@@ -131,9 +131,35 @@ FAULTS = {
         "an undeclared class is not named": ("w->failure.value = *hash;", ";"),
     },
     "src/call.c": {
-        "a write behind the calldata asks for more memory":
-            ("else return cvm_stop(f->w,CVM_WHY_RETURN,CVM_LIMIT);", "else name = NULL;"),
-        "a write behind full calldata names a limit": (" &&\n                 !f->machine->touch.whole[seg])", ")"),
+        "a write behind the calldata stops at once": ("    if (s->cap == cap) return 0;", "    return 0;"),
+        "a segment grows over the next one": ("    if (s->cap == cap) return 0;", "    if (s->cap >= cap) cap = s->cap+30000;"),
+        "a segment grows by one cell too many": ("    if (s->cap == cap) return 0;", "    if (s->cap > cap++) return 0;"),
+        "a locked array of Cairo 0 may grow": ("    if (f->image->legacy) f->refused = 1;", ""),
+        "only the calldata of Cairo 0 is locked":
+            ("    if (f->image->legacy) f->refused = 1;", "    if (f->image->legacy) f->refused |= seg == f->system.seg+1;"),
+        "a write with a gap is not refused":
+            ("    if (f->refused) return cvm_stop(w,CVM_WHY_VM,CVM_ADDRESS);",
+             "    if (f->refused && (s[f->system.seg+1].used <= c->count || s[f->system.seg+1].data[c->count].kind))\n"
+             "        return cvm_stop(w,CVM_WHY_VM,CVM_ADDRESS);"),
+        "a refused call takes one step more":
+            ("    c->own.steps = f->base;", "    if (f->refused) { ++f->done; (void)cvm_count_steps(f); }\n    c->own.steps = f->base;"),
+        "a refused array hides the failure before it":
+            ("    if (err) {\n        if (!f->image->legacy && cvm_price_missed(f,h))",
+             "    if (err && f->refused) return cvm_stop(w,CVM_WHY_VM,CVM_ADDRESS);\n    if (err) {\n        if (!f->image->legacy && cvm_price_missed(f,h))"),
+        "the program may grow": ("    if (s[0].used != program_cells(f->image)) return outgrown(f,e);", ""),
+        "locked arrays come before the other rules":
+            ("    if (!legacy && cvm_price_invented(f))",
+             "    if (f->refused) return cvm_stop(w,CVM_WHY_VM,CVM_ADDRESS);\n    if (!legacy && cvm_price_invented(f))"),
+        "the program comes after the shape of the return": ("    if (s[0].used != program_cells(f->image))", "    if (!legacy && s[0].used != program_cells(f->image))"),
+        "an array that grew has no holes": ("    touch->whole[seg] = 0;", ""),
+        "an array that grew was not touched before":
+            ("        for (a.off = 0; a.off < s->used; ++a.off) cvm_touch_cell(f->vm,touch,a);", "        ;"),
+        "the frame of the caller is memory": ("seg == caller_frame(f) ||\n", "\n"),
+        "the execution info may grow":
+            (" ||\n             (!f->image->legacy && seg == (long)f->info)) return 0;", ") return 0;"),
+        "a value behind a part of the execution info ends the call": ("if (at[1].seg == (long)f->info) return 1;", ""),
+        "a class without a pointer to its range checks is refused": ("if (!f->image->legacy && i < e->count) {", "if (0) {"),
+        "a Cairo 0 class that grew needs a pointer to its range checks": ("if (!f->image->legacy && i < e->count) {", "if (1) {"),
         "calldata that nobody read is a hole": ("f->machine->touch.whole[n+3] = 1;", ""),
         "a stop without a verdict has the detail of a fault":
             ("w->status == CVM_ENDED && w->fault.kind", "w->fault.kind"),
@@ -145,7 +171,7 @@ FAULTS = {
         "an open function has no error message": ("k <= c->frame_count", "k < 1"),
         "an error message covers the word behind it": ("pc < m->end", "pc <= m->end"),
         "a Cairo 0 class may return in any shape":
-            ("if (legacy && (!f->base || f->vm->r.fp ||", "if (0 && (!f->base || f->vm->r.fp ||"),
+            ("if (legacy && !f->refused &&", "if (0 && !f->refused &&"),
         "a call that ended says that its writes count":
             ("for (i = 0; i < w->access_count; ++i) w->accesses[i].undone = 1;", ""),
         "no gas means that the contract ran out of it":
@@ -182,7 +208,7 @@ FAULTS = {
         "the step around a nested call is not counted":
             ("    TRY(cvm_step(f->vm));\n    ++f->done;", "    TRY(cvm_step(f->vm));"),
         "a machine keeps the class of the last call": ("        f->vm->program = image->program;", ""),
-        "a machine keeps the length of the last class": ("        s[0].cap = w->caps[0];", ""),
+        "a machine keeps the length of the last class": ("    s[0].cap = program_cells(image);", "    if (changed) s[0].cap = program_cells(image);"),
         "a machine keeps the sizes of the last call": ("        changed |= s[i].cap != w->caps[i];", ""),
         "the size of the last builtin is not compared":
             ("        changed |= s[i].cap != w->caps[i];",
@@ -193,6 +219,10 @@ FAULTS = {
     },
 }
 FAULTS["src/syscall.c"].update({
+    "an array from the code into what lies behind it ends the call":
+        ("        if (f->image->legacy) (void)cvm_stop(f->w,CVM_WHY_RETURN,CVM_LIMIT);", ""),
+    "an array behind the code begins one cell late":
+        ("*data = s->data+(a.off-f->vm->program->count);", "*data = s->data+(a.off-f->vm->program->count)+1;"),
     "steps of nested calls are taken late": ("    f->cut = f->w->spent != spent;", "    (void)spent;"),
     "more gas than the call got is believed":
         ("    if (x[1].as.f.limb[0] > w->calls[f->call].gas_given)\n"
@@ -207,7 +237,15 @@ FAULTS["src/state.c"].update({
 FAULTS["src/rules.c"]["an argument a little over the largest felt is accepted"] = (
     "if ((r->args[i].limb[3] >> 59) &&", "if ((r->args[i].limb[3] >> 60) &&")
 FAULTS["src/store.c"] = {
+    "what a class wrote is still there in the next call":
+        ("            memset(s->data + (i ? initial : 0),0,(s->used-initial)*sizeof *s->data);",
+         "            memset(s->data + (i ? initial : 0),0,(s->used-initial-(s->used > initial+1))*sizeof *s->data);"),
+    "a segment is as wide in the next call":
+        ("            if (i >= first_plain && s->cap != plain_cells) s->cap = plain_cells;", ""),
     "a full segment is not named": ("return FULL(v,a.seg);", "return CVM_LIMIT;"),
+    "nothing has room behind an array": ("if (!v->grow || !v->grow(", "if (1 || !v->grow("),
+    "a full segment is forgotten when it is asked for": ("v->grow(v->grow_context,*v->full)", "v->grow(v->grow_context,1)"),
+    "a segment that grew is still the full one": ("    *v->full = CVM_FULL_NOTHING;        /* a later", "    /* a later"),
     "a value a little over the largest felt is written":
         ("((x->as.f.limb[3] >> 59) &&", "((x->as.f.limb[3] >> 60) &&"),
     "a segment is still a builtin in the next call": ("            s->builtin = CVM_NONE;", ""),
@@ -217,6 +255,10 @@ FAULTS["src/store.c"] = {
     "BLAKE2s steps count for the next call": ("    v->blakes = 0;", ""),
 }
 FAULTS["src/legacy.c"] = {
+    "a hint of Cairo 0 has no room behind an array": ("TRY_ROOM(v,cvm_write(v,at,a));", "TRY(cvm_write(v,at,a));"),
+    "a write behind an array is not done again":
+        ("TRY_ROOM(v,cvm_write(v,at,a));",
+         "{ CvmError e = cvm_write(v,at,a); if (e && (e != CVM_LIMIT || !cvm_room(v))) return e; }"),
     "an unknown hint is accepted":
         ('if ((unsigned)h->kind >= sizeof arity) return "unknown Cairo 0 hint";',
          'if ((unsigned)h->kind >= sizeof arity) { row->kind = CVM_NO_HINT; return NULL; }'),
@@ -249,12 +291,19 @@ FAULTS["src/hints.c"] = {
          "h->compact[pc] <= h->compact[pc+p->plan[pc].argument]"),
     "a pair that one hint writes is judged at the end":
         ("if (v->sign_at_write) for (i = 0; i < n; ++i) TRY(cvm_signed(v,at[i],out+i));", ""),
+    "a hint has no room behind an array": ("TRY_ROOM(v,cvm_check(v,at[i],out+i));", "TRY(cvm_check(v,at[i],out+i));"),
+    "a circuit has no room behind an array": ("TRY_ROOM(v,cvm_eval_circuit(", "TRY(cvm_eval_circuit("),
 }
 FAULTS["examples/revert_text.c"] = {
     "a text lacks the words of the class": ("if (c->message) t.bad = 1;", ""),
     "a delegate call has the text of a call": ("c->via == CVM_SYS_DELEGATE_CALL ||", ""),
 }
 FAULTS["src/dict.c"] = {
+    "a new dictionary has no room behind an array": ("TRY_ROOM(v, cvm_write(v, dst, base));", "TRY(cvm_write(v, dst, base));"),
+    "a dictionary that finds no room is counted":
+        ("    TRY_ROOM(v, cvm_write(v, dst, base));", "    ++host->next_segment;\n    TRY_ROOM(v, cvm_write(v, dst, base));\n    --host->next_segment;"),
+    "the index of an access has no room behind an array":
+        ("TRY_ROOM(v, cvm_write(v, dst, number(a->index)));", "TRY(cvm_write(v, dst, number(a->index)));"),
     "a dictionary without a segment names no limit":
         ("return FULL(v,CVM_FULL_SEGMENTS);", "return CVM_LIMIT;"),
 }
@@ -262,6 +311,8 @@ FAULTS["src/circuit.c"] = {
     "a circuit with too many gates names no limit":
         ("muls > v->circuit_cap-adds)\n        return FULL(v,CVM_FULL_GATES);",
          "muls > v->circuit_cap-adds)\n        return CVM_LIMIT;"),
+    "a gate behind an array cannot be undone":
+        ("    if (status) rollback(&c);", "    if (status && status != CVM_LIMIT) rollback(&c);"),
 }
 FAULTS["src/proof.c"] = {
     "the end step has no row": ("    trace[*n] = last;", ""),
@@ -399,7 +450,7 @@ for name in ("store", "full", "steps", "proof", "cache"):
 # make writes the generated code. It is compiled with the planted headers.
 GENERATED = ["cvm_pair.c", "cvm_block.c", "cvm_mixed.c"]
 TESTS["aot"] = ["tests/aot.c", *(f"tests/{name}" for name in GENERATED)]
-for name in ("starknet", "play"):
+for name in ("starknet", "play", "writes"):
     TESTS[name] = [f"tests/{name}.c", "examples/read_class.c", "examples/revert_text.c"]
 
 
@@ -430,10 +481,11 @@ def fails(root, changed):
     for name, sources in TESTS.items():
         compile_c(root/name, [*sources, *objects], root)
         command = {"starknet": [sys.executable, "-B", str(ROOT/"tests/starknet.py"), str(root/name)],
-                   "play": [sys.executable, "-B", str(ROOT/"tests/play.py")]}.get(name, [root/name])
+                   "play": [sys.executable, "-B", str(ROOT/"tests/play.py")],
+                   "writes": [sys.executable, "-B", str(ROOT/"tests/writes.py")]}.get(name, [root/name])
+        built = {"PLAY": str(root/"play"), "WRITES": str(root/"writes")}
         sink = subprocess.DEVNULL if changed else None
-        if subprocess.run(command, env={**os.environ, "PLAY": str(root/"play")},
-                          stdout=sink, stderr=sink).returncode:
+        if subprocess.run(command, env={**os.environ, **built}, stdout=sink, stderr=sink).returncode:
             return name
     return None
 

@@ -15,6 +15,7 @@ use blockifier::{
     },
 };
 use starknet_api::{
+    abi::abi_utils::selector_from_name,
     block::BlockInfo,
     contract_class::{EntryPointType, SierraVersion},
     core::{ClassHash, CompiledClassHash, ContractAddress, Nonce},
@@ -372,7 +373,7 @@ fn print_run(run: &Run, world: &World, rules: &VersionedConstants, block: &Block
     }
     if let Err(error) = result {
         let class = ClassHash(felt(if by_steps { BY_STEPS } else { BY_GAS }));
-        let text = text(error, run.validate, class, run.contract, entry);
+        let text = text(error, run.validate, class, run.contract, selector_from_name(entry));
         println!("text {}\n{text}", text.len());
     }
 }
