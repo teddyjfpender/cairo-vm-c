@@ -48,6 +48,6 @@ check-input: $(OUT)/snos-fetch
 
 BF := ../blockifier
 check-host:
-	$(MAKE) -C $(BF) build/play.class build/account.class CFLAGS="$(CFLAGS)"
+	$(MAKE) -C $(BF) build/play.class build/account.class build/libblockifier.a CFLAGS="$(CFLAGS)"
 	$(CC) -std=c11 $(CFLAGS) -Wall -Wextra -Werror -I$(BF) -I$(BF)/build/cvm/include/cairo-vm-c host.c test_host.c $(BF)/read_class.c $(BF)/build/libblockifier.a $(BF)/build/cvm/lib/libcvm.a -pthread -lcrypto -o $(BF)/build/test-snos
 	cd $(BF) && ./build/test-snos

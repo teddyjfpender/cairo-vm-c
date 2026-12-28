@@ -1,0 +1,69 @@
+# Empty-block state transition
+
+`snos_empty_transition` checks one fresh state change without a PIE or a
+post-state proof. In the supported mainnet profile a block with zero
+transactions still writes the hash of block `n - 10` at storage key `n - 10`
+of contract `0x1`. The caller must check the block profile, zero transactions,
+the exact diff, the header chain and the historical hash. This helper
+checks the state commitment implied by those inputs. It does not execute
+the Cairo OS, generate a PIE, or establish that a provider is canonical.
+
+## Input
+
+Pass the `result` from `starknet_getStorageProof` at the parent height
+`n - 1`, with an empty class list, only address `0x1` in
+`contract_addresses` and only that contract and key in
+`contracts_storage_keys`. For example, block 15,627,905 is one of the
+zero-transaction 0.14.3 blocks recorded in the
+[collector index](https://github.com/starknet-innovation/stwo-zig/blob/main/vectors/starknet/mainnet/blocks.jsonl).
+Its parent height is 15,627,904 and its storage key is 15,627,895.
+A live check requires an archive provider with historical storage proofs.
+
+The function takes trusted comparison values for the parent hash,
+parent state root, expected child root and historical hash. To check
+data from an untrusted provider, anchor those values independently.
+An RPC provider supplying every value can still describe a different chain.
+
+## Verification
+
+1. Bind the returned block hash and the Poseidon commitment to the parent.
+2. Recompute the Pedersen hash of each binary node or edge. Follow the
+   storage path for the requested key and require a diverging edge proving
+   that the key was absent. Split that edge at the first differing bit,
+   insert the historical hash and fold the path back up.
+3. Check the parent contract leaf against its storage root, zero class
+   hash and zero nonce. Replace it using the changed storage root and
+   fold the contracts path back up. The class commitment stays unchanged.
+4. Compare the resulting global state root with the expected child root.
+
+Each path is bounded to 251 records. Nodes may appear in any order.
+Duplicates, disconnected records, missing nodes, adjacent compressed edges
+on the traversed path and out-of-range path bits fail. The routine only
+supports an existing, populated system contract and one new nonzero slot.
+Multi-key requests, general updates, other state changes and genesis are
+outside its scope.
+
+## Local tests
+
+From the repository root with a C11 compiler, pkg-config and json-c installed,
+run the following commands.
+
+```sh
+make -j4 build/libcvm.a
+cc -std=c11 -Wall -Wextra -Werror -Iinclude snos/test_patricia.c snos/patricia.c \
+    build/libcvm.a $(pkg-config --cflags --libs json-c) -o build/test_patricia
+build/test_patricia
+build/test_patricia --fixture
+```
+
+The three synthetic fixtures use precomputed roots from a separate
+integer implementation with affine Pedersen arithmetic and the repository
+Poseidon parameters. Their insertion points are the last bit, an interior
+branch and the first bit. The test also alters hashes, roots, paths,
+lengths, leaf data and proof shape. The last command prints one synthetic
+parent proof for integration tests. Its example height is 17, parent hash
+is `0x3` and the hash written at key 7 is `0xd`.
+
+The [reference Patricia operations](https://github.com/starknet-innovation/stwo-zig/blob/main/tools/starknet-block-collector/patricia.py)
+and [system contract constants](https://github.com/starknet-innovation/perseverance/blob/main/domains/execution/os-host/generate-pie/src/constants.rs)
+describe the trie and block-hash conventions used here.

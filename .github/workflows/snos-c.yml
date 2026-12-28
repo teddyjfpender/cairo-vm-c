@@ -34,7 +34,7 @@ jobs:
           make -j3 check-input
           make -j3 check-host
       - name: Read and recheck a recent block from SN_MAIN
-        if: contains(github.event.head_commit.message, '[snos-mainnet]') || inputs.mainnet
+        if: always() && (contains(github.event.head_commit.message, '[snos-mainnet]') || inputs.mainnet)
         working-directory: snos
         run: |
           rpc=https://mainnet.nodes.starknet.org/rpc/v0_10
@@ -45,6 +45,7 @@ jobs:
             build/snos-fetch check-empty "$h" "$RUNNER_TEMP/batch.json"
           fi
   reconstruct:
+    if: "!contains(github.event.head_commit.message, '[inputs-only]')"
     runs-on: ubuntu-24.04
     timeout-minutes: 12
     steps:
