@@ -47,6 +47,7 @@ struct SnosRegistry {
     const CvmEngine *engine;
     BfPricing pricing;
     Table *table;
+    SnosClassIndex *index;
     SnosParent *parent;
     size_t count;
     Felt keys[SNOS_MAX_KEYS], hashes[SNOS_MAX_KEYS];
@@ -76,6 +77,7 @@ SnosRegistry *snos_registry_new(const CvmEngine *engine, BfPricing pricing) {
 void snos_registry_free(SnosRegistry *r) {
     if (!r) return;
     for (size_t i = 0; i < r->count; ++i) drop(r->images[i]);
+    snos_class_index_free(r->index);
     if (atomic_fetch_sub_explicit(&r->table->refs,1,memory_order_acq_rel) == 1) {
         cvm_pedersen_table_free(r->table->value);
         free(r->table);
@@ -117,8 +119,8 @@ const char *snos_registry_bind(SnosRegistry *r, const SnosInput *input,
                                SnosParent *parent, const struct json_object *proof) {
     if (!r || r->parent || !r->count || !snos_parent_matches(parent,input))
         return "missing or mismatched registry parent";
-    if (!snos_class_open(proof,&input->old_root,&input->parent_hash,r->keys,r->hashes,r->count))
-        return "class opening mismatch";
+    r->index = snos_class_open_index(proof,&input->old_root,&input->parent_hash,r->keys,r->hashes,r->count);
+    if (!r->index) return "class opening mismatch";
     for (size_t i = 0; i < BF_MAX_WORKERS; ++i)
         r->views[i] = (RegistryView){r,i+1,parent,NULL};
     r->parent = parent;
@@ -306,7 +308,8 @@ const char *snos_chain_stage(SnosChain *c, const SnosInput *input, const SnosWor
     job.decoded.request.context = NULL;
     job.decoded.request.read = NULL;
     job.decoded.request.resolve = NULL;
-    c->pending = (SnosPending){.input=*input,.job=job,.before=parent,.after=next};
+    c->pending = (SnosPending){.input=*input,.job=job,.before=parent,.after=next,
+                               .classes=c->registry->index};
     c->next = next;
     return NULL;
 }

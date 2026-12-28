@@ -143,6 +143,11 @@ static const char class_fixture[] =
     "proofs\":[],\"global_roots\":{\"block_hash\":\"0x3\",\"contracts_tree_root\":\"0x5\",\"classe"
     "s_tree_root\":\"0xc96d240f2a5986945310fefd3a35515ff6e26f1aebbca8fe32026788da871f\"}}";
 
+/* Independently walk and hash the returned preimages. The production
+ * lookup only reads verified facts. A missing inner node must never be
+ * interpreted as a divergent edge or an empty subtree. */
+#include "test_walk.h"
+
 static void check_classes(void)
 {
     struct json_object *proof = json_tokener_parse(class_fixture);
@@ -153,6 +158,8 @@ static void check_classes(void)
     Felt old;
     REQUIRE(felt_parse(&old,"0x721b48563a466ed1d76a068434b19e29dc950c427284d1782dd46e2baee2523"));
     REQUIRE(snos_class_open(proof,&old,&parent,keys,compiled,2));
+    SnosClassIndex *index = snos_class_open_index(proof,&old,&parent,keys,compiled,2);
+    REQUIRE(index && snos_class_root(index) && !snos_class_root(NULL));
     REQUIRE(!snos_class_open(proof,&old,&parent,keys,compiled,0));
     REQUIRE(!snos_class_open(proof,&old,&parent,keys,compiled,SNOS_MAX_KEYS+1));
     REQUIRE(!snos_class_open(proof,&old,&parent,keys,NULL,2));
@@ -164,6 +171,7 @@ static void check_classes(void)
     Felt bad = compiled[1];
     ++bad.limb[0];
     REQUIRE(!snos_class_open(proof,&old,&parent,keys,(Felt[]){compiled[0],bad},2));
+    REQUIRE(!snos_class_open_index(proof,&old,&parent,keys,(Felt[]){compiled[0],bad},2));
     REQUIRE(!snos_class_open(proof,&old,&parent,keys,(Felt[]){compiled[0],zero},2));
     REQUIRE(!snos_class_open(proof,&old,&parent,keys,(Felt[]){compiled[0],parent},2));
     bad = keys[1];
@@ -184,6 +192,22 @@ static void check_classes(void)
     REQUIRE(!snos_class_open(proof,&old,&parent,(Felt[]){keys[0],keys[0]},
                              (Felt[]){compiled[0],compiled[0]},2));
     json_object_put(proof);
+    /* Both branches survive source mutation and release. */
+    Felt tag;
+    REQUIRE(felt_parse(&tag,"0x434f4e54524143545f434c4153535f4c4541465f5630"));
+    for (size_t i = 0; i < 2; ++i) {
+        Felt got = walk(NULL,NULL,index,*snos_class_root(index),keys[i],NULL);
+        Felt want[3] = {tag,compiled[i],{{2}}};
+        REQUIRE(cvm_poseidon(want,want) && !memcmp(want,&got,sizeof got));
+    }
+    SnosPreimage missing = {.kind=SNOS_PATRICIA_EDGE,.edge={.length=123}};
+    REQUIRE(!snos_class_preimage(index,&zero,&missing));
+    REQUIRE(!snos_class_preimage(NULL,&old,&missing));
+    REQUIRE(!snos_class_preimage(index,NULL,&missing));
+    REQUIRE(!snos_class_preimage(index,snos_class_root(index),NULL));
+    REQUIRE(missing.kind == SNOS_PATRICIA_EDGE && missing.edge.length == 123);
+    snos_class_index_free(index);
+    snos_class_index_free(NULL);
 
     static const struct { const char *path, *value; } faults[] = {
         {"/global_roots/classes_tree_root", "\"0x1\""},
@@ -205,6 +229,7 @@ static void check_classes(void)
         struct json_object *v = json_tokener_parse(faults[i].value);
         REQUIRE(v && json_pointer_set(&proof,faults[i].path,v) == 0);
         REQUIRE(!snos_class_open(proof,&old,&parent,keys,compiled,2));
+        REQUIRE(!snos_class_open_index(proof,&old,&parent,keys,compiled,2));
         json_object_put(proof);
     }
 }
@@ -233,6 +258,28 @@ static void check_snapshots(void)
     REQUIRE(!snos_account_absent(proof,&s.old_root,&s.parent_hash,&deploy,keys,2,NULL));
     json_object_put(root);
     SnosParent *p = snos_parent_create(&s,(SnosAccount *[]){a,b},2);
+    Felt old_contracts, classes = {{7}};
+    REQUIRE(!snos_parent_roots(NULL,&old_contracts,&classes));
+    REQUIRE(!snos_parent_roots(p,NULL,&classes) && !snos_parent_roots(p,&classes,&classes));
+    REQUIRE(classes.limb[0] == 7 && snos_parent_roots(p,&old_contracts,&classes));
+    REQUIRE(classes.limb[0] == 5 && !snos_leaf_hash(NULL));
+    Felt before = walk(p,NULL,NULL,old_contracts,addr,NULL);
+    REQUIRE(!memcmp(&before,snos_leaf_hash(a),sizeof before));
+    Felt absent = walk(p,NULL,NULL,old_contracts,deploy,NULL);
+    REQUIRE(!memcmp(&absent,&zero,sizeof absent) && !memcmp(snos_leaf_hash(b),&zero,sizeof zero));
+    Felt original_storage = snos_leaf(a)->storage_root;
+    Felt occupied = walk(NULL,a,NULL,original_storage,keys[0],NULL);
+    REQUIRE(occupied.limb[0] == 11);
+    SnosPreimage missing = {.kind=SNOS_PATRICIA_EDGE,.edge={.length=99}};
+    REQUIRE(!snos_parent_preimage(p,&(Felt){{85}},&missing)); /* opaque sibling */
+    REQUIRE(!snos_parent_preimage(p,&original_storage,&missing));
+    REQUIRE(!snos_storage_preimage(a,&old_contracts,&missing));
+    REQUIRE(!snos_storage_preimage(b,&original_storage,&missing));
+    REQUIRE(!snos_parent_preimage(NULL,&old_contracts,&missing));
+    REQUIRE(!snos_storage_preimage(NULL,&original_storage,&missing));
+    REQUIRE(!snos_parent_preimage(p,NULL,&missing) && !snos_parent_preimage(p,&old_contracts,NULL));
+    REQUIRE(!snos_storage_preimage(a,NULL,&missing) && !snos_storage_preimage(a,&original_storage,NULL));
+    REQUIRE(missing.kind == SNOS_PATRICIA_EDGE && missing.edge.length == 99);
     SnosChange rows[] = {
         {.address=deploy,.key=keys[0],.after={{8}}},
         {.address=deploy,.after={{19}},.nonce=SNOS_DEPLOY},
@@ -251,6 +298,20 @@ static void check_snapshots(void)
     snos_account_free(a);
     snos_account_free(b);
     const SnosAccount *opened = snos_parent_get(next,&deploy);
+    Felt contracts;
+    REQUIRE(snos_parent_roots(next,&contracts,&classes));
+    const SnosAccount *updated = snos_parent_get(next,&addr);
+    Felt after = walk(next,NULL,NULL,contracts,addr,NULL);
+    REQUIRE(!memcmp(&after,snos_leaf_hash(updated),sizeof after));
+    after = walk(next,NULL,NULL,contracts,deploy,NULL);
+    REQUIRE(!memcmp(&after,snos_leaf_hash(opened),sizeof after));
+    after = walk(NULL,updated,NULL,snos_leaf(updated)->storage_root,keys[1],NULL);
+    REQUIRE(after.limb[0] == 13);
+    /* Original facts remain backed by retained accounts. */
+    after = walk(next,NULL,NULL,old_contracts,addr,NULL);
+    REQUIRE(!memcmp(&after,&before,sizeof after));
+    after = walk(NULL,updated,NULL,original_storage,keys[0],NULL);
+    REQUIRE(!memcmp(&after,&occupied,sizeof after));
     REQUIRE(snos_account_exists(opened) && snos_leaf(opened)->class_hash.limb[0] == 19);
     REQUIRE(snos_storage(opened,keys,&value) && value.limb[0] == 8);
     REQUIRE(!snos_storage(opened,&zero,&value));
@@ -397,11 +458,17 @@ static void check_parallel_advance(void)
         ++s.block_hash.limb[0];
         ++s.height;
         s.old_root = s.new_root;
+        Felt contracts, classes;
+        REQUIRE(snos_parent_roots(p,&contracts,&classes) && classes.limb[0] == 5);
         for (size_t i = 0; i < N; ++i) {
             Felt value, address = rows[i].address;
             const SnosAccount *a = snos_parent_get(p,&address);
             REQUIRE(snos_account_exists(a) && snos_storage(a,&key,&value));
             REQUIRE(!memcmp(&value,&(Felt){{round}},sizeof value));
+            Felt hash = walk(p,NULL,NULL,contracts,address,table);
+            REQUIRE(!memcmp(&hash,snos_leaf_hash(a),sizeof hash));
+            Felt stored = walk(NULL,a,NULL,snos_leaf(a)->storage_root,key,table);
+            REQUIRE(!memcmp(&stored,&value,sizeof stored));
             rows[i] = (SnosChange){.address=address,.key=key,.before=value,.after={{round+1}}};
         }
     }

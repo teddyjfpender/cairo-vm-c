@@ -57,7 +57,7 @@ prove prove-live prove-memory prove-memory-live: all
 	python3 check.py $@ "$(OUT)/snos-c" "$(JOB)" "$(PINNED_DIGEST)" "$(DEST)"
 
 .PHONY: vm check-input check-host
-$(OUT)/test_patricia: test_patricia.c patricia.c patricia.h account.h vm
+$(OUT)/test_patricia: test_patricia.c patricia.c patricia.h account.h test_walk.h vm
 	$(CC) -pthread -std=c11 $(CFLAGS) -Wall -Wextra -Werror -I../include test_patricia.c patricia.c ../build/libcvm.a $$(pkg-config --cflags --libs json-c) -o "$@"
 
 check-input: $(OUT)/snos-fetch $(OUT)/test_patricia
@@ -94,7 +94,7 @@ smoke: native check-transport check-classes $(OUT)/test_patricia
 	"$(OUT)/test-block"
 	python3 -B -c 'import json, test_fresh; print(json.dumps(test_fresh.empty_input("$(OUT)/test_patricia", True)))' > "$(OUT)/test-batch.json"
 	"$(OUT)/test-block" "$(OUT)/test-batch.json"
-	$(CC) $(BF_FLAGS) test_dispatch.c "$(OUT)/libsnos.a" ../build/libcvm.a -pthread -lisal -lminizip -o "$(OUT)/test-dispatch"
+	$(CC) $(BF_FLAGS) test_dispatch.c "$(OUT)/libsnos.a" ../build/libcvm.a -pthread -lisal -lminizip -ljson-c -o "$(OUT)/test-dispatch"
 	"$(OUT)/test-dispatch"
 	$(CC) $(BF_FLAGS) test_dispatch_block.c "$(OUT)/libsnos.a" $(BF_LIBS) -lcurl -lisal -lminizip -o "$(OUT)/test-dispatch-block"
 	"$(OUT)/test-dispatch-block" "$(OUT)/test-batch.json"
@@ -151,7 +151,7 @@ check-classes: native
 	python3 -B test_casm.py "$(OUT)/test-casm"
 
 # Trusted, independently pinned parent inputs. No Rust toolchain required.
-$(OUT)/test-mainnet: test_mainnet.c native
+$(OUT)/test-mainnet: test_mainnet.c test_walk.h native
 	$(CC) $(BF_FLAGS) $< "$(OUT)/libsnos.a" $(BF_LIBS) -lcurl -lisal -lminizip -o "$@"
 
 check-window: ARG = --window
@@ -166,3 +166,7 @@ check-mainnet check-mainnet-live check-window check-witness: $(OUT)/test-mainnet
 .PHONY: check-native check-archive
 check-native: smoke check-sdk check-input check-host
 check-archive: check-native check-mainnet check-window check-witness
+
+.PHONY: check-paths
+check-paths: export SNOS_CHECK_PATHS = 1
+check-paths: check-witness

@@ -17,6 +17,8 @@ typedef struct { Felt address, class_hash, nonce, storage_root; } SnosLeaf;
  * Offline openings can merge multiple responses from the same parent. */
 enum { SNOS_MAX_KEYS = 256, SNOS_MAX_OPEN_KEYS = 1024 };
 const SnosLeaf *snos_leaf(const SnosAccount *account);
+/* Borrow the terminal contract digest, zero for a proven absence. */
+const Felt *snos_leaf_hash(const SnosAccount *account);
 int snos_account_exists(const SnosAccount *account);
 int snos_storage(const SnosAccount *account, const Felt *key, Felt *value);
 /* Build the initial index from verified openings in strictly increasing
@@ -26,6 +28,30 @@ int snos_storage(const SnosAccount *account, const Felt *key, Felt *value);
 typedef struct SnosParent SnosParent;
 SnosParent *snos_parent_create(const SnosInput *s, SnosAccount *const *accounts, size_t n);
 const SnosAccount *snos_parent_get(const SnosParent *p, const Felt *address);
+
+/* Patricia inner-node facts for OS hints. The binary children are in
+ * left/right order. Edge paths use their low length bits (1..251). */
+typedef enum { SNOS_PATRICIA_BINARY, SNOS_PATRICIA_EDGE } SnosPreimageKind;
+typedef struct {
+    SnosPreimageKind kind;
+    union {
+        struct { Felt left, right; } binary;
+        struct { Felt child, path; unsigned length; } edge;
+    };
+} SnosPreimage;
+typedef struct SnosClassIndex SnosClassIndex;
+
+/* Copy both authenticated tree roots into distinct outputs. Access the
+ * contract index through the parent and a storage index through its own
+ * account. A lookup copies an authenticated preimage without rehashing
+ * or allocating. It includes shared original facts, so reachability must
+ * be established by walking from the desired root. Unopened siblings
+ * and leaves do not supply preimages. Failure leaves outputs untouched. */
+int snos_parent_roots(const SnosParent *p, Felt *contracts, Felt *classes);
+int snos_parent_preimage(const SnosParent *p, const Felt *hash, SnosPreimage *out);
+int snos_storage_preimage(const SnosAccount *a, const Felt *hash, SnosPreimage *out);
+int snos_class_preimage(const SnosClassIndex *index, const Felt *hash, SnosPreimage *out);
+
 /* Extend the sorted original request with paths needed to collapse deleted
  * branches. Pass all deleted keys together. The output array must hold
  * SNOS_MAX_KEYS entries. A zero return indicates an unsupported request.
@@ -70,6 +96,13 @@ void snos_account_free(SnosAccount *account);
 int snos_class_open(const struct json_object *proof, const Felt *old_root,
                     const Felt *parent_hash, const Felt *class_hashes,
                     const Felt *compiled_hashes, size_t count);
+/* Perform the same checks and retain the verified index independently of
+ * all inputs. Returns NULL on failure. The root is borrowed until free. */
+SnosClassIndex *snos_class_open_index(const struct json_object *proof, const Felt *old_root,
+                                     const Felt *parent_hash, const Felt *class_hashes,
+                                     const Felt *compiled_hashes, size_t count);
+const Felt *snos_class_root(const SnosClassIndex *index);
+void snos_class_index_free(SnosClassIndex *index);
 
 /* Supply 1..SNOS_MAX_OPEN_KEYS strictly increasing 251-bit keys. The optional
  * Pedersen table is borrowed during the call. The result is independent

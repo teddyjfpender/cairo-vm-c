@@ -244,6 +244,56 @@ static const char *unreachable(void *ctx, const SnosRun *r) {
     return stopped;
 }
 
+#define REQUIRE CHECK
+#include "test_walk.h"
+#undef REQUIRE
+
+typedef struct {
+    size_t contracts, slots, classes;
+    CvmPedersenTable *table;
+} Paths;
+
+static void audit_paths(Paths *paths, const SnosPending *p) {
+    SnosAccessPlan *plan = NULL;
+    const SnosCapture *c = &p->job.capture;
+    CHECK(!snos_access_plan(c,&plan));
+    const SnosParent *snapshots[] = {p->before,p->after};
+    for (unsigned side = 0; side < 2; ++side) {
+        const SnosParent *parent = snapshots[side];
+        Felt contracts, classes;
+        CHECK(snos_parent_roots(parent,&contracts,&classes) &&
+              equal(classes,*snos_class_root(p->classes)));
+        for (size_t i = 0; i < plan->count; ++i) {
+            const SnosAccess *row = plan->accounts+i;
+            const SnosAccount *a = snos_parent_get(parent,&row->address);
+            CHECK(a && snos_leaf(a) && snos_leaf_hash(a));
+            Felt leaf = walk(parent,NULL,NULL,contracts,row->address,paths->table);
+            CHECK(equal(leaf,*snos_leaf_hash(a)));
+            ++paths->contracts;
+            for (size_t k = 0; k < row->count; ++k) {
+                Felt value;
+                CHECK(snos_storage(a,row->keys+k,&value));
+                CHECK(equal(value,walk(NULL,a,NULL,snos_leaf(a)->storage_root,
+                                       row->keys[k],paths->table)));
+                ++paths->slots;
+            }
+        }
+    }
+    Felt tag;
+    CHECK(felt_parse(&tag,"0x434f4e54524143545f434c4153535f4c4541465f5630"));
+    for (size_t i = 0; i < c->nos; ++i) {
+        const SnosRead *r = c->os_reads+i;
+        if (r->space == BF_COMPILED_HASH) {
+            Felt v[3] = {tag,r->value,{{2}}};
+            CHECK(cvm_poseidon(v,v));
+            CHECK(equal(v[0],walk(NULL,NULL,p->classes,*snos_class_root(p->classes),
+                                  r->address,NULL)));
+            ++paths->classes;
+        }
+    }
+    snos_access_free(plan);
+}
+
 static void consecutive(SnosInput *s, SnosRegistry *r, BfSession *session,
                         SnosWorkspace *w, size_t workers, int witness) {
     SnosChain *chain = snos_chain_new(r,s);
@@ -252,6 +302,11 @@ static void consecutive(SnosInput *s, SnosRegistry *r, BfSession *session,
     EVP_MD_CTX *trace = EVP_MD_CTX_new();
     CHECK(trace && EVP_DigestInit_ex(trace,EVP_sha256(),NULL));
     Coverage counts = {0};
+    Paths paths = {0};
+    if (witness && getenv("SNOS_CHECK_PATHS")) {
+        paths.table = cvm_pedersen_table_new();
+        CHECK(paths.table);
+    }
     size_t txs = 0, reads = 0, writes = 0, reverts = 0, deploys = 0, peak_capture = 0;
     EVP_MD_CTX *digest = EVP_MD_CTX_new();
     CHECK(digest && EVP_DigestInit_ex(digest,EVP_sha256(),NULL));
@@ -291,17 +346,22 @@ static void consecutive(SnosInput *s, SnosRegistry *r, BfSession *session,
             bad.parent_hash.limb[1] ^= 1;
             CHECK(snos_chain_prepare(chain,&bad,w,session,workers,&job,&stats));
         }
-        double begin = ms();
+        double audit_ms = 0, begin = ms();
         const char *why = witness ? snos_chain_stage(chain,&current,w,session,workers,&stats) :
                                     snos_chain_prepare(chain,&current,w,session,workers,&job,&stats);
         if (witness && !why) {
             const SnosPending *pending = snos_chain_pending(chain);
             CHECK(pending && equal(pending->input.block_hash,current.block_hash));
+            if (paths.table) {
+                double start = ms();
+                audit_paths(&paths,pending);
+                audit_ms = ms()-start;
+            }
             job = pending->job;
             CHECK(!snos_chain_commit(chain,&current.block_hash));
             CHECK(!snos_chain_pending(chain) && snos_chain_commit(chain,&current.block_hash));
         }
-        double elapsed = ms()-begin;
+        double elapsed = ms()-begin-audit_ms;
         if (why) fprintf(stderr,"block=%u %s tx=%zu host=%d engine=%d\n",current.height,
                          why,stats.tx_index,stats.host,stats.error.execution);
         CHECK(!why);
@@ -343,6 +403,12 @@ static void consecutive(SnosInput *s, SnosRegistry *r, BfSession *session,
                counts.calls,counts.visible,counts.accesses,counts.words,counts.undone);
         for (size_t i = 0; i < sizeof hash; ++i) printf("%02x",hash[i]);
         putchar('\n');
+    }
+    if (paths.table) {
+        CHECK(paths.contracts && paths.slots && paths.classes && visited_nodes);
+        printf("contracts=%zu slots=%zu classes=%zu nodes=%zu\n",
+               paths.contracts,paths.slots,paths.classes,visited_nodes);
+        cvm_pedersen_table_free(paths.table);
     }
     EVP_MD_CTX_free(trace);
     snos_chain_free(chain);

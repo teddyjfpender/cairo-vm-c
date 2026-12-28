@@ -72,6 +72,7 @@ typedef struct {
     SnosInput input;
     SnosPrepared job;
     const SnosParent *before, *after;
+    const SnosClassIndex *classes;
 } SnosPending;
 const char *snos_chain_stage(SnosChain *chain, const SnosInput *input,
                              const SnosWorkspace *space, BfSession *session,
