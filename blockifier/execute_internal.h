@@ -17,6 +17,21 @@ BfExecutor *bf_create_cached(unsigned long abi, const CvmEngine *engine, BfState
                              BfResolve resolve, void *ctx, const BfBlock *block,
                              const BfLimits *limits, BfScratch *scratch);
 
+/* Private to one forward pass of a candidate lane. Never retained by
+ * the executor across calls, retries, fallback or block boundaries. */
+typedef struct {
+    size_t index, count;
+    const BfInput *next;
+    Felt hashes[BF_HASH_RUN];
+} BfHashWindow;
+/* Caller-provided windows are private executor machinery. In particular
+ * the shared library must never expose a precomputed hash entry point. */
+#if defined(__GNUC__) || defined(__clang__)
+__attribute__((visibility("hidden")))
+#endif
+BfStatus bf_candidate_next(BfExecutor *, const BfInput *, size_t remaining, size_t stride,
+                           BfHashWindow *, BfReceipt *);
+
 /* Full restart, already current, or only the execute suffix must run again. */
 typedef enum { BF_RESTART, BF_CURRENT, BF_RETRY_EXECUTE } BfTurn;
 size_t bf_overlay_size(const BfState *);

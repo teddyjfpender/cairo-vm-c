@@ -179,15 +179,12 @@ int bf_cached_key(BfHashCache *cache, Felt *out, const Felt *account)
 /* Keep the first two absorptions apart from the rest. Large calldata
  * would otherwise evict shared prefixes of calls and fee bounds. Include
  * the resource amount in the index. Only a full state match is a hit. */
-static void permute(BfHashCache *cache, Felt s[3], size_t offset)
+static BfPermutation *permutation_slot(BfHashCache *cache, const Felt s[3], size_t offset,
+                                       int *hit)
 {
     BfPermutation *set, *entry;
     unsigned long key;
     size_t i;
-    if (!cache) {
-        bf_poseidon(s);
-        return;
-    }
     key = s[0].limb[0] ^ s[1].limb[0]*257UL ^ s[2].limb[0];
     key ^= s[0].limb[3] ^ s[1].limb[3] ^ s[2].limb[3];
     key ^= s[0].limb[2]*41UL ^ s[1].limb[2];
@@ -197,15 +194,31 @@ static void permute(BfHashCache *cache, Felt s[3], size_t offset)
     entry = set;
     for (i = 0; i < BF_HASH_WAYS; ++i) {
         if (set[i].age && !memcmp(set[i].in,s,sizeof set[i].in)) {
-            set[i].age = ++cache->clock;
-            memcpy(s,set[i].out,sizeof set[i].out);
-            return;
+            *hit = 1;
+            return set+i;
         }
         if (set[i].age < entry->age) entry = set+i;
     }
-    memcpy(entry->in,s,sizeof entry->in);
-    bf_poseidon(s);
-    memcpy(entry->out,s,sizeof entry->out);
+    *hit = 0;
+    return entry;
+}
+
+static void permute(BfHashCache *cache, Felt s[3], size_t offset)
+{
+    BfPermutation *entry;
+    int hit;
+    if (!cache) {
+        bf_poseidon(s);
+        return;
+    }
+    entry = permutation_slot(cache,s,offset,&hit);
+    if (hit) {
+        memcpy(s,entry->out,sizeof entry->out);
+    } else {
+        memcpy(entry->in,s,sizeof entry->in);
+        bf_poseidon(s);
+        memcpy(entry->out,s,sizeof entry->out);
+    }
     entry->age = ++cache->clock;
 }
 
@@ -402,15 +415,20 @@ static Felt resource(const char *name, unsigned long amount, Felt price)
     return price;
 }
 
-static Felt hash_v3(BfHashCache *cache, const BfTx *t, Felt chain[11], const Felt *id)
+static void fee_words(Felt costs[4], const BfTx *t)
 {
-    Felt costs[4];
-    size_t n;
     costs[0] = zero;
     costs[0].limb[0] = t->tip;
     costs[1] = resource("L1_GAS", t->bounds.l1, t->max_prices.l1);
     costs[2] = resource("L2_GAS", t->bounds.l2, t->max_prices.l2);
     costs[3] = resource("L1_DATA", t->bounds.data, t->max_prices.data);
+}
+
+static Felt hash_v3(BfHashCache *cache, const BfTx *t, Felt chain[11], const Felt *id)
+{
+    Felt costs[4];
+    size_t n;
+    fee_words(costs,t);
     /* Repeated fee policies otherwise probe the permutation table
      * three times. The two encodings differ even with zero prices. */
     n = t->l1_only ? 3 : 4;
@@ -441,6 +459,170 @@ static Felt hash_v3(BfHashCache *cache, const BfTx *t, Felt chain[11], const Fel
         chain[n++] = poseidon(cache, t->proof_facts, t->proof_facts_len);
     }
     return poseidon(cache, chain, n);
+}
+
+/* Current account payload envelope. Archive hashing and replay retain
+ * support for old bounds and version-specific fields. */
+int bf_candidate_shape(const BfTx *t)
+{
+    const unsigned long *a;
+    a = t->sender.limb;
+    if (t->version != 3 || t->kind == BF_L1_HANDLER || t->l1_only ||
+        t->nonce_da_mode || t->fee_da_mode || t->paymaster_data_len ||
+        t->account_deployment_data_len) return 0;
+    if (t->kind != BF_INVOKE && t->kind != BF_DECLARE) return 1;
+    /* ContractAddress::validate, 2 <= sender < 2^251 - 256. */
+    if (!(a[1] | a[2] | a[3]) && a[0] < 2) return 0;
+    return a[3] < 0x07ffffffffffffffUL ||
+           (a[3] == 0x07ffffffffffffffUL &&
+            (a[2] != ULONG_MAX || a[1] != ULONG_MAX || a[0] < ULONG_MAX-255UL));
+}
+
+/* The scalar hash_v3 above is the independent schedule. A batch groups
+ * only misses of the same permutation. Each sponge still absorbs its own
+ * pairs in order, followed by exactly one padded pair. */
+typedef struct {
+    Felt state[3];
+    const Felt *words;
+    size_t len, pos;
+    Felt *out;
+} Sponge;
+
+static void begin_hash(Sponge *job, const Felt *words, size_t len, Felt *out)
+{
+    memset(job->state,0,sizeof job->state);
+    job->words = words;
+    job->len = len;
+    job->pos = 0;
+    job->out = out;
+}
+
+/* Stop just before the next missing permutation. A NULL out marks a
+ * completed job. pos is at most len+2, also for zero-length input. */
+static int next_miss(BfHashCache *cache, Sponge *job, int outer)
+{
+    BfPermutation *entry;
+    const Felt *a, *b;
+    Felt *s;
+    size_t i;
+    int hit;
+    if (!job->out) return 0;
+    s = job->state;
+    while ((i = job->pos) <= job->len) {
+        /* Each outer chain follows its fee and calldata sponges.
+         * Absorb the next pair only once its producer has finished. */
+        if (outer && ((i == 2 && job[-2].out) || (i == 8 && job[-1].out))) return 0;
+        a = i == job->len ? &one : job->words+i;
+        b = i+1 < job->len ? job->words+i+1 : i+1 == job->len ? &one : &zero;
+        if (!i) {
+            s[0] = *a;
+            s[1] = *b;
+        } else {
+            felt_add(s,s,a);
+            felt_add(s+1,s+1,b);
+        }
+        job->pos += 2;
+        entry = permutation_slot(cache,s,i,&hit);
+        if (!hit) return 1;
+        entry->age = ++cache->clock;
+        memcpy(s,entry->out,sizeof entry->out);
+    }
+    *job->out = s[0];
+    job->out = NULL;
+    return 0;
+}
+
+static int run_hashes(BfHashCache *cache, Sponge *jobs, size_t n)
+{
+    enum { WIDTH = 8 };
+    Felt states[3*WIDTH];
+    Sponge *pending[3*BF_HASH_RUN], *job;
+    size_t lane[3*BF_HASH_RUN], i, j, m, count;
+    BfPermutation *entry;
+    int hit;
+    for (;;) {
+        m = count = 0;
+        for (i = 0; i < n && count < WIDTH; ++i) {
+            job = jobs+i;
+            if (!next_miss(cache,job,i%3 == 2)) continue;
+            /* A shared prefix may miss in several chains at once. */
+            for (j = 0; j < count; ++j)
+                if (!memcmp(states+3*j,job->state,sizeof job->state)) break;
+            if (j == count) {
+                memcpy(states+3*j,job->state,sizeof job->state);
+                ++count;
+            }
+            pending[m] = job;
+            lane[m++] = j;
+        }
+        /* Producers precede consumers. A blocked outer chain implies
+         * at least one pending producer in this sweep. */
+        if (!count) return 1;
+        if (!bf_poseidon_many(states,count)) return 0;
+        for (i = 0; i < m; ++i) {
+            job = pending[i];
+            /* Re-probe after earlier writes. Never reserve a victim
+             * across probes or make an incomplete state visible. */
+            entry = permutation_slot(cache,job->state,job->pos-2,&hit);
+            memcpy(entry->in,job->state,sizeof entry->in);
+            memcpy(job->state,states+3*lane[i],sizeof job->state);
+            memcpy(entry->out,job->state,sizeof entry->out);
+            entry->age = ++cache->clock;
+        }
+    }
+}
+
+/* remaining counts contiguous inputs from first to the end of the
+ * payload. A worker consumes only its stride. Never read ahead through
+ * an ineligible envelope or an unbounded speculative array. Partial
+ * batches and unsupported shapes fall back to the scalar attempt. */
+size_t bf_hash_candidates(BfHashCache *cache, Felt *out, const BfInput *first,
+                          size_t remaining, size_t stride, size_t cells, const Felt *id)
+{
+    enum { LOOKAHEAD_WORDS = 256 };
+    Felt chain[BF_HASH_RUN][10], costs[BF_HASH_RUN][4], prefix, version, empty;
+    Sponge jobs[3*BF_HASH_RUN];
+    const BfTx *t;
+    size_t i, n, order[BF_HASH_RUN], k;
+    if (!cache || !out || !first || !stride || !remaining ||
+        remaining > (size_t)-1/sizeof *first || !id || !felt_valid(id)) return 0;
+    if (cells > LOOKAHEAD_WORDS) cells = LOOKAHEAD_WORDS;
+    for (n = 0; n < BF_HASH_RUN && n <= (remaining-1)/stride; ++n) {
+        t = &first[n*stride].tx;
+        if (t->kind != BF_INVOKE || t->query || !bf_candidate_shape(t) ||
+            t->proof_facts_len || t->calldata_len > cells || t->signature_len > cells ||
+            !bf_tx_valid(t)) break;
+    }
+    if (n < 2) return 0;
+    prefix = short_string("invoke");
+    version = zero;
+    version.limb[0] = 3;
+    empty = poseidon(cache,NULL,0);
+    /* Start long calldata chains early so their tails can run with
+     * shorter work. The only permutation of transaction indexes is
+     * local here. The final destination still uses the original slot. */
+    for (i = 0; i < n; ++i) {
+        for (k = i; k && first[order[k-1]*stride].tx.calldata_len <
+             first[i*stride].tx.calldata_len; --k)
+            order[k] = order[k-1];
+        order[k] = i;
+    }
+    for (i = 0; i < n; ++i) {
+        t = &first[order[i]*stride].tx;
+        fee_words(costs[i],t);
+        chain[i][0] = prefix;
+        chain[i][1] = version;
+        chain[i][2] = t->sender;
+        begin_hash(jobs+3*i,costs[i],4,chain[i]+3);
+        chain[i][4] = empty;
+        chain[i][5] = *id;
+        chain[i][6] = t->nonce;
+        chain[i][7] = zero;
+        chain[i][8] = empty;
+        begin_hash(jobs+3*i+1,t->calldata,t->calldata_len,chain[i]+9);
+        begin_hash(jobs+3*i+2,chain[i],10,out+order[i]);
+    }
+    return run_hashes(cache,jobs,3*n) ? n : 0;
 }
 
 static int hash_legacy(BfHashCache *cache, Felt *out, const BfTx *t,

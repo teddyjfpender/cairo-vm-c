@@ -552,6 +552,93 @@ static void invalid(void)
     CHECK(!bf_contract_address(&hash, &bad, &id, &id, NULL, 0));
 }
 
+/* A complete uncached bf_tx_hash for each lane is the oracle, including
+ * the odd/even padding boundary. The other lane of a strided input is
+ * deliberately not a transaction. Dirty buffers and colliding prefixes
+ * also exercise duplicate misses, evictions and age wrap. */
+static void batches(void)
+{
+    enum { N = BF_HASH_RUN };
+    static const size_t lengths[] = {0,1,2,3,4,5,6,7,8,9,10,11,16,21,31,64};
+    BfInput inputs[2*N];
+    Felt expected[N], got[N+1], data[N][64], sig, id, sentinel;
+    BfTx *t, saved;
+    size_t i, j, n, stride, count, pass;
+    id = f("0x534e5f4d41494e");
+    sig = f("456");
+    sentinel = f("999");
+    for (stride = 1; stride <= 2; ++stride) {
+        memset(inputs,0,sizeof inputs);
+        for (i = 0; i < N; ++i) {
+            t = &inputs[i*stride].tx;
+            t->version = 3;
+            t->kind = BF_INVOKE;
+            t->sender.limb[0] = 17+i;
+            t->nonce.limb[1] = i;
+            t->tip = i % 3;
+            t->bounds.l1 = t->bounds.data = ULONG_MAX-i;
+            t->bounds.l2 = i;
+            t->max_prices.l1.limb[1] = ULONG_MAX-i;
+            t->max_prices.l2.limb[0] = 51+i;
+            t->max_prices.data.limb[1] = i;
+            t->signature = &sig;
+            t->signature_len = 1;
+            t->calldata_len = lengths[i % (sizeof lengths / sizeof *lengths)];
+            t->calldata = i ? data[i] : NULL;
+            for (j = 0; j < 64; ++j) {
+                data[i][j] = f("0x800000000000011000000000000000000000000000000000000000000000000");
+                if (!j) data[i][j].limb[3] = 0;
+                data[i][j].limb[1] = j ? 0 : i;
+            }
+            CHECK(bf_tx_hash(expected+i,t,&id));
+        }
+        for (pass = 0; pass < 2; ++pass) {
+            cache.clock = ULONG_MAX-4;
+            for (n = 2; n <= N; ++n) {
+                got[n] = sentinel;
+                count = bf_hash_candidates(&cache,got,inputs,1+(n-1)*stride,stride,64,&id);
+                CHECK(count == n && !memcmp(got,expected,n*sizeof *got));
+                CHECK(!memcmp(got+n,&sentinel,sizeof sentinel));
+            }
+        }
+        for (i = 1; i < N; ++i) inputs[i*stride] = inputs[0];
+        CHECK(bf_hash_candidates(&cache,got,inputs,N*stride,stride,64,&id) == N);
+        for (i = 0; i < N; ++i) CHECK(!memcmp(got+i,expected,sizeof *got));
+    }
+    /* The first unsupported or invalid transaction ends the prefix.
+     * Never authenticate a noncanonical signature by its unsigned hash. */
+    t = &inputs[8].tx;
+    saved = *t;
+    for (i = 0; i < 12; ++i) {
+        *t = saved;
+        got[4] = sentinel;
+        switch (i) {
+        case 0: t->query = 1; break;
+        case 1: t->kind = BF_DECLARE; break;
+        case 2: t->l1_only = 1; break;
+        case 3: t->version = 1; break;
+        case 4: t->fee_da_mode = 1; break;
+        case 5: t->proof_facts_len = 1; break;
+        case 6: t->sender = f("1"); break;
+        case 7: t->max_prices.data.limb[2] = 1; break;
+        case 8: t->calldata_len = 1; break;
+        case 9: t->calldata_len = (size_t)-1; break;
+        case 10: t->signature_len = 65; break;
+        default:
+            data[0][0].limb[3] = ULONG_MAX;
+            t->signature = data[0];
+            break;
+        }
+        CHECK(bf_hash_candidates(&cache,got,inputs,2*N,2,64,&id) == 4);
+        CHECK(!memcmp(got+4,&sentinel,sizeof sentinel));
+    }
+    CHECK(!bf_hash_candidates(&cache,got,inputs,2*N,0,64,&id));
+    CHECK(!bf_hash_candidates(&cache,got,inputs,2*N,(size_t)-1,64,&id));
+    CHECK(!bf_hash_candidates(&cache,got,inputs,(size_t)-1,1,64,&id));
+    id.limb[3] = ULONG_MAX;
+    CHECK(!bf_hash_candidates(&cache,got,inputs,2*N,2,64,&id));
+}
+
 int main(void)
 {
     Felt key, direct, account, pair[2];
@@ -582,6 +669,7 @@ int main(void)
     old_deploy();
     collisions();
     fee_vectors();
+    batches();
     cvm_engine_destroy(engine);
     puts("Blockifier transaction hashes, selectors and addresses passed");
     return 0;

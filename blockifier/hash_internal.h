@@ -1,6 +1,6 @@
 #ifndef BF_HASH_INTERNAL_H
 #define BF_HASH_INTERNAL_H
-#include "tx.h"
+#include "blockifier.h"
 #include "engine.h"
 
 /* Cache only public, pure functions. Compare every operand, including the
@@ -20,6 +20,11 @@ typedef struct {
     size_t cost_len;
     int have_empty;
 } BfHashCache;
+/* Immutable, bounded candidate windows. No state reads or account checks. */
+enum { BF_HASH_RUN = 16 };
+int bf_candidate_shape(const BfTx *);
+size_t bf_hash_candidates(BfHashCache *, Felt *, const BfInput *, size_t remaining,
+                          size_t stride, size_t cells, const Felt *);
 int bf_cached_hash(BfHashCache *, Felt *, const BfTx *, const Felt *);
 int bf_cached_key(BfHashCache *, Felt *, const Felt *);
 int bf_cached_address(BfHashCache *, Felt *, const Felt *, const Felt *, const Felt *,

@@ -102,3 +102,31 @@ of continuation records for blocks 100–145.
 make CVM="$VM" CFLAGS="-O3 -march=native -DCVM_USE_INT128" build/genesis.so
 python3 -B legacy/replay.py "$ARCHIVE" --continuation "$CONTINUATION"
 ```
+
+## Batched INVOKE V3 candidate hashes
+
+When the VM exposes a wide Poseidon kernel, a candidate worker looks
+ahead at most 16 of its own immutable inputs, stopping at a non-INVOKE
+or unsupported envelope, a failed structural check, or a signature or
+calldata longer than 256 words or the VM limit. This bound only controls
+speculation. The ordinary executor determines the result at that index.
+The input arrays must remain immutable throughout the call, including
+during callbacks.
+
+Each eligible transaction has three sponges. Fee words and calldata are
+independent. The outer sponge waits for the fee hash before absorbing
+words 2 and 3 and the calldata hash before words 8 and 9. A worker groups
+up to eight distinct, complete three-word permutation inputs. It resolves
+cache hits and duplicates by comparing all three words and publishes a
+cache entry only after computing its result. Longer calldata starts
+first. Hashes return to the corresponding slots in the original order.
+The window is local to one forward pass. Retries use the ordinary scalar
+hash and serial fallback starts a fresh window.
+
+Only the public transaction digest is prepared. State reads, account
+validation, fee transfer, admission, effects and error handling still run
+at the original position. Single transactions, query and replay keep the
+scalar schedule. Defining `BF_SCALAR_HASHES` selects that path for all
+candidates. [test_tx.c](test_tx.c) compares both schedules with the
+uncached hash over strided inputs, cache collisions, age wrap, mixed
+lengths, duplicate preimages and noncanonical words.

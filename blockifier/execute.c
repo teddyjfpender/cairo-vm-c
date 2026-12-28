@@ -716,23 +716,6 @@ static BfStatus admit(BfExecutor *e)
     return BF_INCLUDED;
 }
 
-/* Current account payload envelope. Archive hashing and replay retain
- * support for old bounds and version-specific fields. */
-static int candidate_shape(const BfTx *t)
-{
-    const unsigned long *a;
-    a = t->sender.limb;
-    if (t->version != 3 || t->kind == BF_L1_HANDLER || t->l1_only ||
-        t->nonce_da_mode || t->fee_da_mode || t->paymaster_data_len ||
-        t->account_deployment_data_len) return 0;
-    if (t->kind != BF_INVOKE && t->kind != BF_DECLARE) return 1;
-    /* ContractAddress::validate, 2 <= sender < 2^251 - 256. */
-    if (!(a[1] | a[2] | a[3]) && a[0] < 2) return 0;
-    return a[3] < 0x07ffffffffffffffUL ||
-           (a[3] == 0x07ffffffffffffffUL &&
-            (a[2] != ULONG_MAX || a[1] != ULONG_MAX || a[0] < ULONG_MAX-255UL));
-}
-
 /* Before account transactions there was no validation, nonce or fee
  * transfer. Deploy supplied its own class. Both forms execute in normal
  * mode, including constructor syscalls, and any failure rejects the tx. */
@@ -760,7 +743,8 @@ static BfStatus before_accounts(BfExecutor *e, const BfTx *t)
     return status == BF_REVERTED ? BF_REJECTED : status;
 }
 
-static BfStatus attempt(BfExecutor *e, BfMode mode, const Felt *expected)
+static BfStatus attempt(BfExecutor *e, BfMode mode, const Felt *expected,
+                        const Felt *prepared)
 {
     Transaction p;
     BfStatus status, s;
@@ -772,7 +756,7 @@ static BfStatus attempt(BfExecutor *e, BfMode mode, const Felt *expected)
          * before any VM work, including a potential revert. The regular
          * hash check below validates the v0 envelope and L1 sender. */
         if (BF_ZERO(&t->paid_fee_on_l1)) return BF_REJECTED;
-    } else if ((mode == BF_CANDIDATE || mode == BF_PREFLIGHT) && !candidate_shape(t))
+    } else if ((mode == BF_CANDIDATE || mode == BF_PREFLIGHT) && !bf_candidate_shape(t))
         return BF_REJECTED;
     /* A transaction hash is not a proof. Only a replay-only handle may
      * consume facts from a previously authenticated block. */
@@ -785,6 +769,8 @@ static BfStatus attempt(BfExecutor *e, BfMode mode, const Felt *expected)
         if (!bf_cached_matches_archive(&e->cache,expected,t,&e->block.chain_id,e->block.number))
             return BF_REJECTED;
         e->receipt.hash = *expected;
+    } else if (prepared) {
+        e->receipt.hash = *prepared;
     } else if (!bf_cached_hash(&e->cache,&e->receipt.hash,t,&e->block.chain_id)) return BF_REJECTED;
     if (t->kind == BF_DEPLOY || (t->kind == BF_INVOKE && !t->version && BF_ZERO(&t->max_fee))) {
         status = before_accounts(e,t);
@@ -890,7 +876,7 @@ BfStatus bf_view(BfExecutor *e, const Felt *address, const Felt *selector,
 }
 
 static BfStatus execute_one(BfExecutor *e, const BfInput *input, BfMode mode,
-                            const Felt *expected, BfReceipt *out)
+                            const Felt *expected, const Felt *prepared, BfReceipt *out)
 {
     BfStatus s;
     BfReceipt *r;
@@ -903,7 +889,7 @@ static BfStatus execute_one(BfExecutor *e, const BfInput *input, BfMode mode,
         return out->status = BF_UNSUPPORTED;
     if (!bf_state_begin(e->state)) return out->status = BF_LOCAL;
     r = start_attempt(e,input);
-    s = attempt(e,mode,expected);
+    s = attempt(e,mode,expected,prepared);
     e->active = 0;
     e->input = NULL;
     if (s == BF_INCLUDED || s == BF_REVERTED) {
@@ -925,15 +911,40 @@ static BfStatus execute_one(BfExecutor *e, const BfInput *input, BfMode mode,
 
 BfStatus bf_execute(BfExecutor *e, const BfInput *input, BfMode mode, BfReceipt *out)
 {
-    return execute_one(e,input,mode,NULL,out);
+    return execute_one(e,input,mode,NULL,NULL,out);
 }
 
 BfStatus bf_replay(BfExecutor *e, const BfInput *input, const Felt *hash, BfReceipt *out)
 {
     Felt expected;
-    if (!hash) return execute_one(e,NULL,BF_REPLAY,NULL,out);
+    if (!hash) return execute_one(e,NULL,BF_REPLAY,NULL,NULL,out);
     expected = *hash;
-    return execute_one(e,input,BF_REPLAY,&expected,out);
+    return execute_one(e,input,BF_REPLAY,&expected,NULL,out);
+}
+
+/* Each lane walks immutable inputs at one stride. A stale attempt
+ * retries via bf_execute without consuming the next prepared hash. */
+BfStatus bf_candidate_next(BfExecutor *e, const BfInput *input, size_t remaining,
+                           size_t stride, BfHashWindow *w, BfReceipt *out)
+{
+#if defined(CVM_POSEIDON_MANY) && !defined(BF_SCALAR_HASHES)
+    if (!w->count || w->next != input) {
+        w->count = 0;
+        if (remaining > stride && cvm_poseidon_width() > 1) {
+            w->index = 0;
+            w->count = bf_hash_candidates(&e->cache,w->hashes,input,remaining,stride,
+                                          e->limits.vm.cells,&e->block.chain_id);
+        }
+    }
+    if (w->count) {
+        const Felt *hash = w->hashes+w->index++;
+        if (--w->count) w->next = input+stride;
+        return execute_one(e,input,BF_CANDIDATE,NULL,hash,out);
+    }
+#else
+    (void)w; (void)remaining; (void)stride;
+#endif
+    return bf_execute(e,input,BF_CANDIDATE,out);
 }
 
 BfStatus bf_candidate(BfExecutor *e, const BfInput *inputs, size_t count,
@@ -945,6 +956,7 @@ BfStatus bf_candidate(BfExecutor *e, const BfInput *inputs, size_t count,
 BfStatus bf_candidate_with_reverts(BfExecutor *e, const BfInput *inputs, size_t count,
                                    BfSink sink, BfRevertSink revert, void *ctx, size_t *failed)
 {
+    BfHashWindow window;
     BfWeight prior;
     BfBouncer *b;
     BfStatus s;
@@ -955,12 +967,13 @@ BfStatus bf_candidate_with_reverts(BfExecutor *e, const BfInput *inputs, size_t 
     if (!e || e->active || (count && !inputs) || count > (size_t)-1/sizeof *inputs)
         return BF_INVALID;
     if (e->replay_only) return BF_UNSUPPORTED;
+    window.count = 0;
     prior = e->weight;
     b = e->limits.bouncer;
     if (!bf_state_begin(e->state)) return BF_LOCAL;
     if (b && !bf_bouncer_begin(b)) { bf_state_rollback(e->state); return BF_LOCAL; }
     for (i = 0; i < count; ++i) {
-        s = bf_execute(e,inputs+i,BF_CANDIDATE,&receipt);
+        s = bf_candidate_next(e,inputs+i,count-i,1,&window,&receipt);
         if (s != BF_INCLUDED && s != BF_REVERTED) {
             *failed = i;
             bf_state_rollback(e->state);

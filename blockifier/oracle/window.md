@@ -504,7 +504,7 @@ cc -O3 -std=c11 -pthread -Wall -Wextra -Werror -pedantic-errors \
 cargo rustc --locked --release --manifest-path rust/Cargo.toml --example window \
   --config "paths=[\"$CAIRO_VM_C/bindings/rust\"]" -- \
   -Clink-arg="$PWD/build/work.o" \
-  -Clink-arg=-Wl,--wrap=cvm_worker_call,--wrap=bf_invoke,--wrap=bf_cached_hash,--wrap=bf_session_run_capture
+  -Clink-arg=-Wl,--wrap=cvm_worker_call,--wrap=bf_invoke,--wrap=bf_cached_hash,--wrap=bf_hash_candidates,--wrap=bf_session_run_capture
 python3 -B oracle/window.py "$ORACLE" "$FORK/fees" \
   "$CARGO_TARGET_DIR/release/examples/window" --stream-classes \
   --chained-os --workers 4 > replay.json 2> work.json
@@ -515,7 +515,8 @@ diagnostic only when the process succeeds. The final stderr line gives
 process CPU nanoseconds spent in the session, including callbacks and
 all active workers. The per-phase clocks sum thread CPU time inside
 `cvm_worker_call`, including callbacks, rolled-back work and all retries.
-The hash timer covers `bf_cached_hash` on candidate transactions. The
+The hash timer covers `bf_cached_hash` and `bf_hash_candidates`, including
+any work on later candidates before a block fails or a lane stops. The
 report counts every call, but only returned and panicked calls have
 defined step totals. `without_steps` counts the others. The instrumentation
 has overhead and excludes the typed node adapter around the session.

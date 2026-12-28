@@ -71,7 +71,7 @@ check: all $(TESTS)
 	$(TOOLS) $(PYTHON) signed/run.py --built --history
 # A separate Linux diagnostic. The ordinary binaries have no counters or
 # extra clock reads. The smoke test checks work and outputs, never time.
-PROFILE_WRAP = bf_cached_hash bf_invoke cvm_worker_call bf_session_run_capture \
+PROFILE_WRAP = bf_cached_hash bf_hash_candidates bf_invoke cvm_worker_call bf_session_run_capture \
  bf_state_preprocess bf_fee_compute_at bf_bouncer_try bf_overlay_conflict \
  bf_overlay_publish bf_bouncer_finalize bf_state_os_reads bf_state_diff bf_state_compressed_diff
 .PHONY: profile

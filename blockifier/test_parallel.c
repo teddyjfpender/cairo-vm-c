@@ -391,6 +391,17 @@ static void candidates(World *w)
     }
     stats = compare(w,inputs,2,8,BF_INCLUDED,2);
     CHECK(stats.workers == 2);
+    /* A late envelope failure ends the hash window, never the
+     * candidate prefix. The first transaction error still wins. */
+    inputs[17].tx.signature = NULL;
+    compare(w,inputs,24,4,BF_REJECTED,17);
+    inputs[16].tx.signature_len = (size_t)-1;
+    compare(w,inputs,24,4,BF_LIMIT,16);
+    inputs[15].tx.proof_facts_len = 1;
+    compare(w,inputs,24,4,BF_UNSUPPORTED,15);
+    inputs[14].tx.query = 1;
+    compare(w,inputs,24,4,BF_REJECTED,14);
+    prepare(w,inputs,args,24,INDEPENDENT);
     w->bad_slot = 161;
     compare(w,inputs,24,4,BF_LOCAL,6);
     inputs[4].tx.nonce = number(1);

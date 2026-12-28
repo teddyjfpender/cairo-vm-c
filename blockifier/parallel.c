@@ -161,12 +161,14 @@ static void *run(void *ctx)
     BfReceipt r;
     BfStatus s;
     int stopped;
+    BfHashWindow window;
+    window.count = 0;
     for (; w->index < p->count; w->index += p->width) {
         const BfInput *input = p->inputs + w->index;
         bf_overlay_clear(w->state);
         w->ordered = w->stale = 0;
         w->exec->before_transfer = ordered;
-        s = bf_execute(w->exec,input,BF_CANDIDATE,&r);
+        s = bf_candidate_next(w->exec,input,p->count-w->index,p->width,&window,&r);
         if (!w->ordered) ordered(w,0);
         if (!w->ordered) break; /* Earlier failure. */
         if (w->stale) {
@@ -287,13 +289,15 @@ static void finish_serial(Pool *p)
     BfExecutor *e = p->workers[0].exec;
     BfReceipt r;
     BfStatus s;
+    BfHashWindow window;
+    window.count = 0;
     e->before_transfer = NULL;
     e->state = p->state;
     e->resolve = p->classes ? bf_pinned_class : p->host->resolve;
     e->ctx = p->classes ? p->classes : p->host->context;
     e->weight = p->totals;
     for (; p->next < p->count; ++p->next) {
-        s = bf_execute(e,p->inputs+p->next,BF_CANDIDATE,&r);
+        s = bf_candidate_next(e,p->inputs+p->next,p->count-p->next,1,&window,&r);
         if (s != BF_INCLUDED && s != BF_REVERTED) {
             p->status = s;
             return;

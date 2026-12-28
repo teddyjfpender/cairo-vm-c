@@ -1,5 +1,5 @@
 /* Optional Linux diagnostic for rust/examples/window.rs. Link with
- * --wrap for the four symbols below. Keep it out of timed comparisons.
+ * --wrap for the symbols below. Keep it out of timed comparisons.
  * No inputs, outputs or limits are changed. */
 #define _POSIX_C_SOURCE 200809L
 #include "parallel.h"
@@ -47,6 +47,18 @@ int __wrap_bf_cached_hash(BfHashCache *cache, Felt *out, const BfTx *tx, const F
     hashing += now(CLOCK_THREAD_CPUTIME_ID)-start;
     ++matching;
     return ok;
+}
+
+size_t __real_bf_hash_candidates(BfHashCache *, Felt *, const BfInput *, size_t, size_t,
+                                  size_t, const Felt *);
+size_t __wrap_bf_hash_candidates(BfHashCache *cache, Felt *out, const BfInput *first,
+                                  size_t remaining, size_t stride, size_t cells, const Felt *id)
+{
+    unsigned long start = now(CLOCK_THREAD_CPUTIME_ID);
+    size_t n = __real_bf_hash_candidates(cache,out,first,remaining,stride,cells,id);
+    hashing += now(CLOCK_THREAD_CPUTIME_ID)-start;
+    matching += n;
+    return n;
 }
 
 BfStatus __real_bf_invoke(BfExecutor *, BfCall, const Felt *, size_t);

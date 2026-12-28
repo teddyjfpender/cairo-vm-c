@@ -165,7 +165,9 @@ typedef void (*BfSink)(void *, size_t, const BfReceipt *);
  * diagnostic is borrowed for the callback and may be NULL. Stage these
  * in the same context as receipts and discard them on any block failure. */
 typedef void (*BfRevertSink)(void *, size_t, const BfFailure *);
-/* A fixed payload is atomic. The sink receives tentative receipts in order.
+/* A fixed payload is atomic. Keep all inputs and pointed-to arrays
+ * immutable until return, including from callbacks. Workers may hash
+ * independent inputs ahead. The sink receives tentative receipts in order.
  * Discard them all unless BF_INCLUDED is returned. failed receives count on
  * success or the failing index. Reverted transactions are valid inclusions. */
 BfStatus bf_candidate(BfExecutor *e, const BfInput *inputs, size_t count,
