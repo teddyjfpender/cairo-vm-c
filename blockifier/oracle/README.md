@@ -18,13 +18,17 @@ crates.io, with [Cargo.lock](Cargo.lock) pinning every package. It takes no timi
 * the costs of class hashes and migrations (`class_cost.py`),
 * the signed deployment, payment and paid revert (`check_signed.py`),
 * 32 signed payments through the Rust binding, a separate signed
-  DeployAccount and Declare in one block through the typed adapter and
+  DeployAccount and Declare in one block through the typed adapter, each also with the
+  least L2 gas that Blockifier accepts and one unit less, and
   rejection of a tampered compiled hash (`bridge.rs`),
 * chosen and 2,000 random trees of calls (`trees.rs`), each as a transaction alone in a
   block and then up to forty together. They fail at any depth, run out of gas or steps,
-  mix both kinds of metering, deploy, replace classes and use all syscalls.
+  mix both kinds of metering, deploy, replace classes and use all syscalls. Sixteen of them
+  run with the least gas that Blockifier includes and one unit less. Others need the larger
+  worker, have 3,000 or 3,001 events, or succeed and then fail the check of the fee,
+* seven envelopes that Blockifier includes and for which C must have no verdict.
 
-The last two run once under 0.14.4 and once under 0.14.5 at the release candidate, with
+The last three run once under 0.14.4 and once under 0.14.5 at the release candidate, with
 other random trees for each. A block of 0.14.3 must be refused by name.
 
 For blocks [check.rs](check.rs) wants the same status, gas, DA gas, fee, ordered events

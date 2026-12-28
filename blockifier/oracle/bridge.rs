@@ -287,6 +287,86 @@ mod fixture {
             );
         }
         check::report(&output.report, &infos, expected);
+        // The least gas with which Blockifier accepts either transaction, and one unit
+        // less. Neither can be reverted, so there the block ends.
+        let with = |i: usize, amount: u64| {
+            let mut bounds = bounds;
+            let ValidResourceBounds::AllResources(ref mut gas) = bounds else {
+                unreachable!()
+            };
+            gas.l2_gas.max_amount = GasAmount(amount);
+            let mut out = payload.clone();
+            match &mut out[i] {
+                Account::DeployAccount(d) => {
+                    let DeployAccountTransaction::V3(raw) = &mut d.tx else {
+                        unreachable!()
+                    };
+                    raw.resource_bounds = bounds;
+                    *d = Deploy::create(d.tx.clone(), chain).unwrap();
+                    let DeployAccountTransaction::V3(raw) = &mut d.tx else {
+                        unreachable!()
+                    };
+                    raw.signature = signature(d.tx_hash);
+                }
+                Account::Declare(d) => {
+                    let DeclareTransaction::V3(raw) = &mut d.tx else {
+                        unreachable!()
+                    };
+                    raw.resource_bounds = bounds;
+                    *d = Declare::create(d.tx.clone(), d.class_info.clone(), chain).unwrap();
+                    let DeclareTransaction::V3(raw) = &mut d.tx else {
+                        unreachable!()
+                    };
+                    raw.signature = signature(d.tx_hash);
+                }
+                _ => unreachable!(),
+            }
+            out
+        };
+        let theirs = |batch: &[Account]| {
+            let mut oracle = TransactionExecutor::pre_process_and_create(
+                state.clone(),
+                ctx.clone(),
+                Some(history.clone()),
+                Default::default(),
+            )
+            .unwrap();
+            let mut infos = vec![];
+            for tx in batch {
+                let tx = AccountTransaction::new_with_default_flags(tx.clone());
+                match oracle.execute(&Transaction::Account(tx)) {
+                    Ok((info, _)) => infos.push(info),
+                    Err(_) => return Err(infos.len()),
+                }
+            }
+            Ok((infos, oracle.finalize().unwrap()))
+        };
+        for i in 0..2 {
+            let (mut low, mut high) = (0, 500_000_000);
+            while high - low > 1 {
+                let middle = (low + high) / 2;
+                match theirs(&with(i, middle)) {
+                    Ok(_) => high = middle,
+                    Err(at) => {
+                        assert_eq!(at, i);
+                        low = middle;
+                    }
+                }
+            }
+            let mut ours = |amount| {
+                let batch = with(i, amount);
+                registry.execute(&mut session, state.clone(), &ctx, Some(&history), &batch, 2)
+            };
+            let (infos, summary) = theirs(&with(i, high)).unwrap();
+            check::report(&ours(high).unwrap().report, &infos, summary);
+            assert!(matches!(
+                ours(low),
+                Err(starknet::Error::Execution(bf::Error {
+                    index,
+                    reason: bf::Failure::Rejected
+                })) if index == i
+            ));
+        }
         // A real CASM entry is exposed as an L1 handler in a synthetic
         // class. Its single argument stores the L1 sender. An extra word
         // makes the ABI decoder panic, testing a reverted incoming message.

@@ -57,7 +57,7 @@ def main():
     for i, version in enumerate(CANDIDATES):
         result = subprocess.run([programs["bridge"], "--trees", folders["trees"], str(args.trees),
                                  str(args.seed + i), version], text=True, stdout=subprocess.PIPE)
-        print(version, *result.stdout.splitlines()[-2:], sep="\n")
+        print(version, *result.stdout.splitlines()[-4:], sep="\n")
         if result.returncode:
             sys.exit("the last name above is of the tree that differs")
 

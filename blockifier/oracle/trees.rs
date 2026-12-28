@@ -26,7 +26,10 @@ use starknet_api::{
     execution_resources::GasAmount,
     state::StorageKey,
     transaction::{
-        fields::{AllResourceBounds, ResourceBounds, TransactionSignature, ValidResourceBounds},
+        fields::{
+            AccountDeploymentData, AllResourceBounds, PaymasterData, ResourceBounds,
+            TransactionSignature, ValidResourceBounds,
+        },
         InvokeTransaction, InvokeTransactionV3,
     },
 };
@@ -51,6 +54,7 @@ const OLD_ACCOUNT: u64 = 0xacd;
 const TOKEN: u64 = 0x2222;
 const PASSWORD: &str = "0x50415353574f5244";
 const MUCH: u64 = 900_000_000;
+const ENOUGH: u64 = 1_000_000;
 
 fn felt(n: u64) -> Felt {
     Felt::from(n)
@@ -75,12 +79,17 @@ fn below(what: u64, arguments: &[u64], script: &[Vec<Felt>]) -> Vec<Felt> {
     .concat()
 }
 
+#[derive(Clone)]
 struct Case {
     name: String,
     sender: u64,
     contract: u64,
     password: &'static str,
     gas: u64,
+    /// The bound of L1 data gas.
+    data: u64,
+    /// Instead of the script, pay this much to somebody.
+    spend: Option<u64>,
     script: Vec<Felt>,
 }
 
@@ -91,6 +100,8 @@ fn case(name: &str, script: Vec<Vec<Felt>>) -> Case {
         contract: A,
         password: PASSWORD,
         gas: MUCH,
+        data: ENOUGH,
+        spend: None,
         script: script.concat(),
     }
 }
@@ -290,6 +301,25 @@ fn chosen() -> Vec<Case> {
             "nobody_after_a_write",
             vec![line(2, &[2, 7]), below(5, &[NOBODY], &[])],
         ),
+        // More than the usual limits of the C executor: a larger worker runs these.
+        case("many_events", vec![line(3, &[0, 0]); 249]),
+        case("most_events", vec![line(3, &[0, 0]); 3000]),
+        case("too_many_events", vec![line(3, &[0, 0]); 3001]),
+        case("many_calls", vec![below(5, &[B], &[]); 249]),
+        case("many_reads", (0..1171).map(|key| line(1, &[key])).collect()),
+        case(
+            "many_events_and_a_panic",
+            vec![vec![line(3, &[0, 0]); 249], vec![line(0, &[6])]].concat(),
+        ),
+        // These succeed, and then fail the check of the fee.
+        Case {
+            data: 500,
+            ..case("data_bound", (20..25).map(|key| line(2, &[key, 7])).collect())
+        },
+        Case {
+            spend: Some(FUNDS - 5),
+            ..case("spent", vec![])
+        },
         case("deep", deep(48)),
         case("too_deep", deep(49)),
     ];
@@ -431,13 +461,24 @@ fn invoke(case: &Case, nonce: u64, context: &BlockContext) -> Account {
         max_price_per_unit: GasPrice(1),
     };
     let n = case.script.len() as u64;
-    let call = [
-        felt(1),
-        felt(case.contract),
-        selector_from_name("play").0,
-        felt(n + 1),
-        felt(n),
-    ];
+    let call = match case.spend {
+        None => vec![
+            felt(1),
+            felt(case.contract),
+            selector_from_name("play").0,
+            felt(n + 1),
+            felt(n),
+        ],
+        Some(amount) => vec![
+            felt(1),
+            felt(STRK),
+            selector_from_name("transfer").0,
+            felt(3),
+            felt(NOBODY),
+            felt(amount),
+            felt(0),
+        ],
+    };
     let tx = InvokeTransaction::V3(InvokeTransactionV3 {
         sender_address: case.sender.into(),
         nonce: Nonce(felt(nonce)),
@@ -445,7 +486,7 @@ fn invoke(case: &Case, nonce: u64, context: &BlockContext) -> Account {
         resource_bounds: ValidResourceBounds::AllResources(AllResourceBounds {
             l1_gas: bounds(1_000_000),
             l2_gas: bounds(case.gas),
-            l1_data_gas: bounds(1_000_000),
+            l1_data_gas: bounds(case.data),
         }),
         tip: Default::default(),
         signature: TransactionSignature(vec![Felt::from_hex(case.password).unwrap()].into()),
@@ -492,6 +533,9 @@ impl<'a> bf::Parent<'a> for Snapshot<'a> {
             .iter()
             .find(|class| class.0 == hash)
             .map(|class| class.1)
+    }
+    fn large(&self) -> usize {
+        1 << 38
     }
 }
 
@@ -604,12 +648,11 @@ pub fn run(folder: &str, count: u64, seed: u64, mut context: BlockContext) {
             1,
         )
     };
-    let mut tally = BTreeMap::new();
-    for case in chosen().iter().chain(&random(count, seed)) {
+    let mut alone = |case: &Case| {
         println!("{}", case.name); // what a failed check below is about
         let payload = [invoke(case, 0, &context)];
         let theirs = rust(state.clone(), context.clone(), &payload);
-        let end = match (ours(&payload), theirs) {
+        match (ours(&payload), theirs) {
             (Ok(valid), Ok((receipts, summary))) => {
                 let reverted = valid.candidate.receipts[0].reverted;
                 check::report(&valid, &receipts, summary);
@@ -624,16 +667,115 @@ pub fn run(folder: &str, count: u64, seed: u64, mut context: BlockContext) {
                 (reason, theirs) => panic!("C says {reason:?}, Rust {:?}", theirs.map(|(r, _)| r)),
             },
             (ours, theirs) => panic!("C says {ours:?}, Rust {:?}", theirs.map(|(r, _)| r)),
-        };
+        }
+    };
+    let mut tally = BTreeMap::new();
+    for case in chosen().iter().chain(&random(count, seed)) {
+        let end = alone(case);
         *tally.entry(end).or_insert(0) += 1;
-        if case.name == "nobody_after_a_write" {
-            assert_eq!(end, "reverted");
+        match case.name.as_str() {
+            "nobody_after_a_write" | "too_many_events" | "many_events_and_a_panic" | "data_bound"
+            | "spent" => assert_eq!(end, "reverted"),
+            "many_events" | "most_events" | "many_calls" | "many_reads" => {
+                assert_eq!(end, "included")
+            }
+            _ => {}
         }
     }
     println!(
         "{} trees matched Blockifier, one per block: {tally:?}",
         tally.values().sum::<i32>()
     );
+    // The least gas with which Blockifier includes a tree, and one unit less.
+    let exact = [
+        "nothing", "storage", "events", "undone", "library", "deploy", "classes", "keccak",
+        "sha512", "meta", "curve_k1", "dictionary", "builtins", "mixed", "old", "many_events",
+    ];
+    for case in chosen().iter().filter(|c| exact.contains(&c.name.as_str())) {
+        let with = |gas| Case {
+            gas,
+            ..case.clone()
+        };
+        let (mut low, mut high) = (0, MUCH);
+        while high - low > 1 {
+            let middle = (low + high) / 2;
+            let payload = [invoke(&with(middle), 0, &context)];
+            match rust(state.clone(), context.clone(), &payload) {
+                Ok((receipts, _)) if !receipts[0].is_reverted() => high = middle,
+                _ => low = middle,
+            }
+        }
+        assert_eq!(alone(&with(high)), "included");
+        assert_ne!(alone(&with(low)), "included");
+    }
+    println!("{} trees matched at the limit of their gas and one unit below", exact.len());
+    // Envelopes that a gateway refuses. Blockifier has no such rule and includes them, so
+    // C may not call them wrong: it has to say that it does not know.
+    type Change = fn(&mut InvokeTransactionV3);
+    fn all(tx: &mut InvokeTransactionV3) -> &mut AllResourceBounds {
+        let ValidResourceBounds::AllResources(bounds) = &mut tx.resource_bounds else {
+            unreachable!()
+        };
+        bounds
+    }
+    let unusual: [(&str, Change); 7] = [
+        ("no price", |tx| {
+            let bounds = all(tx);
+            for bound in [&mut bounds.l1_gas, &mut bounds.l2_gas, &mut bounds.l1_data_gas] {
+                bound.max_price_per_unit = GasPrice(0);
+            }
+        }),
+        ("only free gas", |tx| {
+            let bounds = all(tx);
+            bounds.l1_gas.max_amount = GasAmount(0);
+            bounds.l1_data_gas.max_amount = GasAmount(0);
+            bounds.l2_gas.max_price_per_unit = GasPrice(0);
+        }),
+        ("nonce mode", |tx| tx.nonce_data_availability_mode = DataAvailabilityMode::L2),
+        ("fee mode", |tx| tx.fee_data_availability_mode = DataAvailabilityMode::L2),
+        ("paymaster", |tx| tx.paymaster_data = PaymasterData(vec![Felt::ONE])),
+        ("deployment", |tx| {
+            tx.account_deployment_data = AccountDeploymentData(vec![Felt::ONE])
+        }),
+        ("only L1 gas", |tx| {
+            tx.resource_bounds = ValidResourceBounds::L1Gas(ResourceBounds {
+                max_amount: GasAmount(1_000_000_000),
+                max_price_per_unit: GasPrice(1),
+            })
+        }),
+    ];
+    for (name, change) in unusual {
+        println!("{name}");
+        let Account::Invoke(mut tx) = invoke(&case(name, vec![]), 0, &context) else {
+            unreachable!()
+        };
+        let InvokeTransaction::V3(raw) = &mut tx.tx else {
+            unreachable!()
+        };
+        change(raw);
+        let tx = Account::Invoke(Invoke::create(tx.tx, chain).unwrap());
+        assert!(matches!(
+            ours(std::slice::from_ref(&tx)),
+            Err(starknet::Error::UnsupportedTransaction(0)
+                | starknet::Error::Execution(bf::Error {
+                    index: 0,
+                    reason: bf::Failure::Unsupported
+                }))
+        ));
+        let mut executor = TransactionExecutor::pre_process_and_create(
+            state.clone(),
+            context.clone(),
+            Some(BlockHashAndNumber {
+                number: BlockNumber(9990),
+                hash: BlockHash(Felt::ONE),
+            }),
+            Default::default(),
+        )
+        .unwrap();
+        let tx = Transaction::Account(AccountTransaction::new_for_sequencing(tx));
+        assert!(!executor.execute(&tx).unwrap().0.is_reverted());
+    }
+    println!("{} unusual envelopes: Blockifier includes them, C has no verdict", unusual.len());
     // The same in blocks of forty, where each starts from what the others left. Such a
     // tree can end otherwise than alone. Require the entire batch to agree.
     let (mut blocks, mut together) = (0, 0);
@@ -643,7 +785,7 @@ pub fn run(folder: &str, count: u64, seed: u64, mut context: BlockContext) {
             .chain(random(count, seed))
             .filter(|c| c.sender == sender)
             .collect();
-        left.retain(|c| c.gas == MUCH && c.password == PASSWORD && !c.name.contains("deep"));
+        left.retain(|c| c.gas == MUCH && c.data == ENOUGH && c.spend.is_none() && c.password == PASSWORD && !c.name.contains("deep"));
         let mut remaining = &left[..];
         while !remaining.is_empty() {
             let part = &remaining[..remaining.len().min(40)];
