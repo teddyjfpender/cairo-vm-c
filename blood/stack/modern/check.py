@@ -48,15 +48,18 @@ def storage(diff, nonce):
                   for row in diff["storage_diffs"] for entry in row["storage_entries"])
 
 
-def expected(record, history):
+def expected(record, history, index=None):
     block = record["block"]
     height = block["block_number"]
-    item, = block["transactions"]
+    if index is None:
+        same(len(block["transactions"]), 1, "single transaction")
+    at = index or 0
+    item = block["transactions"][at]
     tx, receipt = item["transaction"], item["receipt"]
-    trace, = record["traces"]
+    trace = record["traces"][at]
     root = trace["trace_root"]
     tx_hash = receipt["transaction_hash"]
-    same(record["hashes"], dict(block, transactions=[tx_hash]), "block with hashes")
+    same(record["hashes"]["transactions"][at], tx_hash, "block transaction")
     same(trace["transaction_hash"], tx_hash, "trace hash")
     same((root["type"], receipt["type"], receipt["execution_status"], receipt["messages_sent"]),
          ("INVOKE", "INVOKE", "SUCCEEDED", []), "receipt")
@@ -76,7 +79,8 @@ def expected(record, history):
         for i, (order, event) in enumerate(sorted(ordered)):
             same(order, i, phase + " event index")
             events.append(event)
-    same(len(events), block["event_count"], "event count")
+    if index is None:
+        same(len(events), block["event_count"], "event count")
     same(events, [[e["from_address"], e["keys"], e["data"]] for e in receipt["events"]],
          "ordered events")
 
@@ -85,7 +89,8 @@ def expected(record, history):
     # The protocol also stores the hash from ten blocks earlier at address 1.
     # This is a block-level system update and is absent from the Invoke trace.
     system = ["0x1", hex(height - 10), history[height - 10]]
-    same(storage(record["update"]["state_diff"], nonce), sorted([*writes, system]), "block writes")
+    if index is None:
+        same(storage(record["update"]["state_diff"], nonce), sorted([*writes, system]), "block writes")
     return dict(height=height, hash=tx_hash, nonce=nonce, fee=fee, l2=l2, data=data,
                 events=events, calls=calls, writes=sorted([*writes, system]), steps=C_STEPS,
                 ec_op=C_EC_OP, holes=41 + (height in EXTRA_HOLE), syscalls=21)

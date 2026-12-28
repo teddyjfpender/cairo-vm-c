@@ -50,8 +50,8 @@ def load(directory, name):
     return json.loads(gzip.decompress(data), object_pairs_hook=unique)
 
 
-def envelope(block, nonce, slots):
-    tx = block["transactions"][0]["transaction"]
+def envelope(block, nonce, slots, index=0):
+    tx = block["transactions"][index]["transaction"]
     same((tx["type"], tx["version"], tx["sender_address"]), ("INVOKE", "0x3", ACCOUNT), "sender")
     same(tx["nonce"], nonce, "pre-state nonce")
     same(tx["calldata"][1], TARGET, "callee")
@@ -81,7 +81,7 @@ def envelope(block, nonce, slots):
         yield from (int(address, 16), int(key, 16), int(value, 16))
 
 
-def snapshots(archive, execution):
+def snapshots(archive, execution, *, isolated=False):
     same(execution["height"], HEIGHTS.start - 1, "initial height")
     reads = {(kind, address, key): v for kind, address, key, v in execution["reads"]}
     same(len(reads), len(execution["reads"]), "unique initial reads")
@@ -98,9 +98,28 @@ def snapshots(archive, execution):
              (height, "0.14.4", "BLOB"), "block context")
         same((block["parent_hash"], update["old_root"]), (parent, root), f"block {height} parent")
         same(block["transaction_count"], len(block["transactions"]), "transaction count")
-        if block["transaction_count"] == 1:
+        if isolated or block["transaction_count"] == 1:
             same(bindings, CLASSES, f"block {height} class hashes")
-            yield height, [*envelope(block, nonce, slots), int(history[height - 10], 16)]
+            if isolated:
+                # For the supplemental per-transaction check, earlier
+                # transactions in a mixed block may have paid the same
+                # sequencer. Never apply the target transaction's diff.
+                index, = (i for i, row in enumerate(block["transactions"])
+                          if row["transaction"]["sender_address"] == ACCOUNT)
+                before = dict(slots)
+                for trace in record["traces"][:index]:
+                    diff = trace["trace_root"]["state_diff"]
+                    for group in diff["storage_diffs"]:
+                        if group["address"] in CLASSES:
+                            for entry in group["storage_entries"]:
+                                before[group["address"], entry["key"]] = entry["value"]
+                    if any(row["contract_address"] == ACCOUNT for row in diff["nonces"]):
+                        raise ValueError("unexpected earlier nonce change")
+                    if diff["deployed_contracts"] or diff["replaced_classes"]:
+                        raise ValueError("unexpected earlier class change")
+            else:
+                before, index = slots, 0
+            yield height, [*envelope(block, nonce, before, index), int(history[height - 10], 16)]
         history[height] = block["block_hash"]
         # Apply only after taking the input snapshot, including blocks not
         # selected for execution. Preserve explicit zeroes and newly seen keys.
@@ -120,10 +139,10 @@ def snapshots(archive, execution):
                     slots[address, entry["key"]] = entry["value"]
 
 
-def write(directory, path):
+def write(directory, path, *, isolated=False):
     archive, execution = load(directory, "modern"), load(directory, "execution")
-    batches = list(snapshots(archive, execution))
-    same(len(batches), 31, "single-transaction block count")
+    batches = list(snapshots(archive, execution, isolated=isolated))
+    same(len(batches), 100 if isolated else 31, "snapshot count")
     words = [0x534e5633]
     for address, class_hash in CLASSES.items():
         words.append(int(address, 16))
