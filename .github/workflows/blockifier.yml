@@ -60,6 +60,14 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - run: make sanitize
+  # Workers and callbacks of the parallel executor. A planted race has to be found.
+  race:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - run: sudo sysctl vm.mmap_rnd_bits=28
+      - run: make race
   rust:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
