@@ -8,7 +8,7 @@
 #include "ec.h"
 #include "extra.h"
 #include "residue.h"
-#include "jacobian.h"
+#include "xyzz.h"
 #include "curve_constants.h"
 #include "signature.h"
 
@@ -415,7 +415,7 @@ static int equal_x(const Fe *x, const Fe *y)
 /* Each walk returns 0 as soon as two points share an affine x. The
  * builtin compares them at every bit up to the highest set one, whether
  * or not that bit adds. */
-static int affine_walk(Jacobian *p, const Affine *q, const Felt *m, int i, int steps)
+static int affine_walk(Xyzz *p, const Affine *q, const Felt *m, int i, int steps)
 {
     Fe h;
 
@@ -424,11 +424,22 @@ static int affine_walk(Jacobian *p, const Affine *q, const Felt *m, int i, int s
             fe_mul(&h, &q[i].x, &p->zz);
             if (equal_x(&h, &p->x)) return 0;
         } else {
-            gap(&h, p, q+i);
-            if (fe_zero(&h)) return 0;
-            join(p, q+i, &h);
+            if (!xyzz_add(p, q+i, NULL)) return 0;
         }
     }
+    return 1;
+}
+
+/* ZZ / ZZZ = 1/Z. The common Montgomery factor cancels in
+ * the division, so restore it for subsequent residue operations. */
+static int xyzz_inverse(Fe *iz, Xyzz *p)
+{
+    Felt t;
+
+    fe_unique(&p->zz);
+    fe_unique(&p->zzz);
+    if (!felt_div(&t, &p->zz, &p->zzz)) return 0;
+    fe_in(iz, &t);
     return 1;
 }
 
@@ -442,7 +453,7 @@ static int affine_walk(Jacobian *p, const Affine *q, const Felt *m, int i, int s
  * so no zero denominator enters the walk. Other candidates can wait:
  * until a rejection, these are the same sums as the per-bit walk.
  * Never export a point until every required comparison has passed. */
-static int window_walk(Jacobian *p, const CvmCurveTable *t, const Felt *m,
+static int window_walk(Xyzz *p, const CvmCurveTable *t, const Felt *m,
                        int steps, Fe *final_inverse)
 {
     struct {
@@ -464,12 +475,10 @@ static int window_walk(Jacobian *p, const CvmCurveTable *t, const Felt *m,
         if (d) {
             row = t->multiple[j] + d-1;
             saved[j].x = p->x;
-            gap(&saved[j].h, p, row);
-            if (fe_zero(&saved[j].h)) return 0;
-            join(p, row, &saved[j].h);
+            if (!xyzz_add(p, row, &saved[j].h)) return 0;
         }
     }
-    if (!invert(final_inverse, &p->z)) return 0;
+    if (!xyzz_inverse(final_inverse, p)) return 0;
     iz = *final_inverse;
     /* The last digit contains the top set bit. In particular it is
      * nonzero, so x is defined before the first comparison. */
@@ -575,7 +584,7 @@ static int extend_triples(Triples *t, const Affine *q, int first, int end)
     return 1;
 }
 
-static int cached_walk(Jacobian *p, CvmBases *b, const Affine *q,
+static int cached_walk(Xyzz *p, CvmBases *b, const Affine *q,
                        const Felt *m, int steps)
 {
     Triples *t;
@@ -623,9 +632,7 @@ static int cached_walk(Jacobian *p, CvmBases *b, const Affine *q,
             if (equal_x(&h, &p->x)) return 0;
         }
         if (d) {
-            gap(&h, p, row+d-1);
-            if (fe_zero(&h)) return 0;
-            join(p, row+d-1, &h);
+            if (!xyzz_add(p, row+d-1, NULL)) return 0;
         }
     }
     return affine_walk(p, q, m, i, steps);
@@ -800,6 +807,7 @@ static int fast_op(Felt out[2], const Felt in[5], const CvmCurveTable *t, CvmBas
 {
     Affine a, q;
     Jacobian p;
+    Xyzz chain;
     const Affine *row;
     Fe iz, zz;
     int i, steps, ok;
@@ -827,13 +835,17 @@ static int fast_op(Felt out[2], const Felt in[5], const CvmCurveTable *t, CvmBas
         return 1;
     }
     if (steps == 1) return affine_sum(out, in);
-    jacobian(&p, &a);
-    if (t) {
-        if (!window_walk(&p, t, in+4, steps, &iz)) return 0;
+    if (t || row) {
+        xyzz_start(&chain, &a);
+        if (t) {
+            if (!window_walk(&chain, t, in+4, steps, &iz)) return 0;
+        } else if (!cached_walk(&chain, b, row, in+4, steps) ||
+                   !xyzz_inverse(&iz, &chain)) return 0;
+        p.x = chain.x;
+        p.y = chain.y;
     } else {
-        if (row)
-            ok = cached_walk(&p, b, row, in+4, steps);
-        else if (steps > 8 && sparse(in+4, steps))
+        jacobian(&p, &a);
+        if (steps > 8 && sparse(in+4, steps))
             ok = sparse_walk(&p, &q, in+4, steps);
         else
             ok = fresh_walk(&p, &q, in+4, steps);

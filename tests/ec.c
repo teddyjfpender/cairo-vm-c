@@ -6,7 +6,7 @@
 #include "ec.h"
 #include "curve.h"
 #include "extra.h"
-#include "../src/residue.h"
+#include "../src/xyzz.h"
 #include "../src/curve_constants.h"
 #include "../src/stark_scalar.h"
 
@@ -69,6 +69,58 @@ static void sum(Felt out[2], const Felt a[2], const Felt b[2])
     felt_sub(&t,&t,a+1);
     out[0] = x;
     out[1] = t;
+}
+
+/* Compare both XYZZ numerators and denominators to an independent
+ * affine walk. Include a same-x refusal after every successful join.
+ * A refusal must leave the prior point and saved denominator intact. */
+static void mixed_walk(void)
+{
+    Xyzz chain, copy;
+    Affine a;
+    Felt expected[2], q[2], x, y, zz, zzz, u, v;
+    Fe h, previous;
+    int i;
+
+    expected[0] = bases[0][0];
+    expected[1] = bases[0][1];
+    fe_in(&a.x, expected);
+    fe_in(&a.y, expected+1);
+    xyzz_start(&chain, &a);
+    for (i = 0; i < 1024; ++i) {
+        q[0] = bases[1+i%4][0];
+        q[1] = bases[1+i%4][1];
+        if ((i%17) < 5) felt_neg(q+1, q+1);
+        fe_in(&a.x, q);
+        fe_in(&a.y, q+1);
+        copy = chain;
+        CHECK(xyzz_add(&chain, &a, &h));
+        CHECK(!fe_zero(&h));
+        sum(expected, expected, q);
+        fe_out(&x, &chain.x);
+        fe_out(&y, &chain.y);
+        fe_out(&zz, &chain.zz);
+        fe_out(&zzz, &chain.zzz);
+        felt_mul(&u, expected, &zz);
+        felt_mul(&v, expected+1, &zzz);
+        CHECK(equal(&u, &x, 1) && equal(&v, &y, 1));
+        felt_mul(&u, &zz, &zz);
+        felt_mul(&u, &u, &zz);
+        felt_mul(&v, &zzz, &zzz);
+        CHECK(equal(&u, &v, 1));
+        fe_sqr(&previous, &h);
+        fe_mul(&previous, &previous, &copy.zz);
+        fe_out(&u, &previous);
+        CHECK(equal(&u, &zz, 1));
+        copy = chain;
+        previous = h;
+        fe_in(&a.x, expected);
+        y = expected[1];
+        if (i&1) felt_neg(&y, &y);
+        fe_in(&a.y, &y);
+        CHECK(!xyzz_add(&chain, &a, &h));
+        CHECK(!memcmp(&copy, &chain, sizeof chain) && equal(&h, &previous, 1));
+    }
 }
 
 static void step(Felt p[2])
@@ -626,6 +678,7 @@ int main(void)
 #endif
     kernel();
     scalar_products();
+    mixed_walk();
     t = cvm_curve_table_new();
     CHECK(t);
     separated_windows(t);

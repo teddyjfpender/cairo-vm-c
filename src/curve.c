@@ -5,7 +5,7 @@
 #include "curve.h"
 #include "pedersen.h"
 #include "curve_constants.h"
-#include "jacobian.h"
+#include "xyzz.h"
 #include "signature.h"
 #include "stark_scalar.h"
 
@@ -473,13 +473,12 @@ static void add_windows(Point *p, const Felt *x, int side,
 #ifdef CVM_USE_INT128
 /* The same sums as add_windows with residue arithmetic. Return 0 on a
    shared x, where the caller starts again with the complete formulas. */
-static int windows(Jacobian *p, const Felt *x, int side,
+static int windows(Xyzz *p, const Felt *x, int side,
                    const CvmPedersenTable *table, int finite)
 {
     static const Fe none = {{0, 0, 0, 0}};
     const Entry *e;
     Affine q;
-    Fe h;
     int offsets[FULL_ROWS+1], i, d, carry, count;
 
     /* Decode first so independent table reads can overlap the point
@@ -517,27 +516,40 @@ static int windows(Jacobian *p, const Felt *x, int side,
         /* A right component with high digit zero starts at infinity.
            Its first nonzero signed digit supplies the entire point. */
         if (!finite) {
-            jacobian(p, &q);
+            xyzz_start(p, &q);
             finite = 1;
             continue;
         }
-        gap(&h, p, &q);
-        if (fe_zero(&h))
-            return 0;
-        join(p, &q, &h);
+        if (!xyzz_add(p, &q, NULL)) return 0;
     }
     return finite;
 }
 
-static int to_residues(Jacobian *r, const Point *p)
+static int to_residues(Xyzz *r, const Point *p)
 {
+    Fe z;
+
     if (is_zero(&p->z))
         return 0;
     fe_in(&r->x, &p->x);
     fe_in(&r->y, &p->y);
-    fe_in(&r->z, &p->z);
-    fe_sqr(&r->zz, &r->z);
+    fe_in(&z, &p->z);
+    fe_sqr(&r->zz, &z);
+    fe_mul(&r->zzz, &r->zz, &z);
     return 1;
+}
+
+/* Cache a Jacobian representative with Z' = Z^2. Its numerators
+ * need one more factor of Z^2 and Z^3 respectively. */
+static void xyzz_point(Point *r, const Xyzz *p)
+{
+    Fe x, y;
+
+    fe_mul(&x, &p->x, &p->zz);
+    fe_mul(&y, &p->y, &p->zzz);
+    fe_out(&r->x, &x);
+    fe_out(&r->y, &y);
+    fe_out(&r->z, &p->zz);
 }
 
 static void from_residues(Point *r, Jacobian *p)
@@ -554,7 +566,7 @@ void cvm_pedersen_part(CvmPoint *p, const Felt *x, int side,
 {
     int high;
 #ifdef CVM_USE_INT128
-    Jacobian fast;
+    Xyzz fast;
 #endif
 
     if (!side && table->prepared && !memcmp(x, &table->key, sizeof *x)) {
@@ -568,7 +580,7 @@ void cvm_pedersen_part(CvmPoint *p, const Felt *x, int side,
        per miss, with the complete formulas below for shared x or a
        zero component. No partially updated point reaches the cache. */
     if (windows(&fast, x, side, table, to_residues(&fast, p))) {
-        from_residues(p, &fast);
+        xyzz_point(p, &fast);
         return;
     }
 #endif
@@ -653,7 +665,7 @@ int cvm_pedersen_memo(Felt *out, const Felt in[2],
     Point p, q;
     int high, delta, side, hit;
 #ifdef CVM_USE_INT128
-    Jacobian fast;
+    Xyzz fast;
 #endif
 
     if (!table)
@@ -691,7 +703,7 @@ int cvm_pedersen_memo(Felt *out, const Felt in[2],
             if (!to_residues(&fast, &p) || !windows(&fast, in+side, side, table, 1))
                 return cvm_pedersen(out, in);
             if (prefix)
-                from_residues(&p, &fast);
+                xyzz_point(&p, &fast);
 #else
             add_windows(&p, in+side, side, table);
 #endif
