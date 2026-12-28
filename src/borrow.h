@@ -4,6 +4,9 @@
 #if defined(CVM_USE_INT128) && defined(__x86_64__) && defined(__GNUC__) && \
     defined(__OPTIMIZE__) && !defined(CVM_PORTABLE_CARRY) && !defined(CVM_NO_ASM)
 #define CVM_X86_CARRY 1
+#endif
+/* Some translation units, e.g. modulo.c, only need the single-word pair. */
+#if defined(__GNUC__)
 #define CVM_WORD_HELPER static __inline__
 #else
 #define CVM_WORD_HELPER static
