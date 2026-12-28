@@ -6,7 +6,7 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: vm-legacy-${{ github.ref }}
+  group: vm-typed-${{ github.ref }}
   cancel-in-progress: true
 env:
   CFLAGS: -O3 -march=native -DCVM_USE_INT128 -DCVM_USE_SIMD
@@ -48,6 +48,7 @@ jobs:
           FIELD_FLAGS="$CFLAGS" python3 -B tests/poseidon.py
           FIELD_FLAGS="$CFLAGS" python3 -B tests/field.py
           python3 -B bench/crypto/ec_oracle.py --seed 1 build/libcvm.so
+          python3 -B bench/crypto/ecdsa_oracle.py --seed 1 build/libcvm.so
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: checked-samples
@@ -177,8 +178,28 @@ jobs:
       - name: Run typed signed candidates against published Rust
         run: |
           git worktree add --detach ../host "$HOST_REV"
-          export CAIRO_VM_C="$PWD" CARGO_TARGET_DIR="$RUNNER_TEMP/paired"
+          git worktree add --detach ../control "$VM_REV"
+          export CARGO_TARGET_DIR="$RUNNER_TEMP/paired"
           rustc -Vv
-          cd ../host/blockifier
-          python3 -B oracle/build.py --public
-          python3 -B oracle/signed_candidate.py "$CARGO_TARGET_DIR/release/bridge" --counts 4 32 128 --rounds 11
+          lscpu
+          mkdir -p build
+          for side in control candidate; do
+            if [ "$side" = control ]; then
+              export CAIRO_VM_C="$(realpath ../control)"
+            else
+              export CAIRO_VM_C="$PWD"
+            fi
+            python3 -B ../host/blockifier/oracle/build.py --public
+            cp "$CARGO_TARGET_DIR/release/bridge" "build/$side"
+          done
+          sha256sum build/control build/candidate
+          python3 -IB bench/crypto/typed_pairs.py ../host/blockifier build/control build/candidate > build/default.json
+          export MALLOC_ARENA_MAX=2 MALLOC_MMAP_THRESHOLD_=131072 MALLOC_TRIM_THRESHOLD_=1048576
+          python3 -IB bench/crypto/typed_pairs.py ../host/blockifier build/control build/candidate > build/allocator.json
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: typed-samples
+          path: |
+            build/default.json
+            build/allocator.json
+          if-no-files-found: error
