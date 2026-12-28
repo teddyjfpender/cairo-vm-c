@@ -42,7 +42,20 @@ void bf_destroy(BfExecutor *e)
     free(e->calls);
     free(e->arena);
     free(e->visited);
+    free(e->calldata);
+    free(e->arguments);
+    free(e->accesses);
     free(e);
+}
+
+void bf_report_witness(BfExecutor *e, void *ctx, size_t index)
+{
+    BfWitness view;
+    view.ncalls = e->mark.calls;
+    view.calldata = view.ncalls ? e->calldata : NULL;
+    view.naccesses = e->mark.accesses;
+    view.accesses = view.naccesses ? e->accesses : NULL;
+    e->witness(ctx,index,&view);
 }
 
 BfExecutor *bf_create(unsigned long abi, const CvmEngine *engine, BfState *state,
@@ -585,6 +598,7 @@ static BfStatus execute(BfExecutor *e, Transaction *p)
     Felt recommended, adjusted;
     int post;
     size_t validated, kept;
+    BfWitnessMark prefix = {0,0,0};
     unsigned long remaining;
     r = &e->receipt;
     t = &e->input->tx;
@@ -604,6 +618,7 @@ static BfStatus execute(BfExecutor *e, Transaction *p)
         return bill(e,p,&recommended);
     saved = *r;
     kept = e->used;
+    if (e->witness) prefix = e->mark;
     remaining = p->remaining;
     validated = e->before_transfer && t->kind == BF_INVOKE ? bf_overlay_size(e->state) : 0;
 execute_body:
@@ -621,6 +636,7 @@ execute_body:
                 !bf_overlay_discard_suffix(e->state,validated)) return BF_LOCAL;
             *r = saved;
             e->used = kept;
+            if (e->witness) e->mark = prefix;
             p->remaining = remaining;
             e->fault = BF_INCLUDED;
             memset(&e->failure,0,sizeof e->failure);
@@ -637,6 +653,15 @@ execute_body:
     bf_state_rollback(e->state);
     if (s != BF_REVERTED) return s;
     if (!p->revertible) return BF_REJECTED;
+    /* VM rollback covers failed calls. A transaction postcheck can
+     * additionally roll back an otherwise successful execute subtree. */
+    if (e->witness) {
+        size_t i;
+        for (i = prefix.accesses; i < e->mark.accesses; ++i) {
+            e->accesses[i].undone = 1;
+            e->accesses[i].apply = 0;
+        }
+    }
     reason = r->fee_status;
     if (p->handler) {
         if (!bf_failure(e)) {
@@ -820,6 +845,7 @@ static BfReceipt *start_attempt(BfExecutor *e, const BfInput *input)
     e->active = 1;
     e->input = input;
     e->used = e->validation_steps = 0;
+    if (e->witness) memset(&e->mark,0,sizeof e->mark);
     e->tx_depth = bf_state_depth(e->state);
     e->fault = BF_INCLUDED;
     r = &e->receipt;
@@ -970,6 +996,7 @@ BfStatus bf_candidate_with_reverts(BfExecutor *e, const BfInput *inputs, size_t 
         }
         e->active = 1;
         if (sink) sink(ctx,i,&receipt);
+        if (e->witness) bf_report_witness(e,ctx,i);
         if (s == BF_REVERTED && revert) revert(ctx,i,bf_failure(e));
         e->active = 0;
     }

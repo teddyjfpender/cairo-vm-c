@@ -1,0 +1,8 @@
+indexed_reexecutions=10 new_range_reads=0 mean_ms=5.609
+shared_classes=7 packed_reads=14 packed_bytes=102350 open_share_ms=5.393 stage_ms=20.010
+indexed_reexecutions=10 new_range_reads=0 mean_ms=5.436
+shared_classes=7 packed_reads=14 packed_bytes=102350 open_share_ms=7.006 stage_ms=19.307
+indexed_reexecutions=10 new_range_reads=0 mean_ms=5.916
+shared_classes=7 packed_reads=14 packed_bytes=102350 open_share_ms=5.435 stage_ms=18.138
+indexed_reexecutions=10 new_range_reads=0 mean_ms=6.094
+shared_classes=7 packed_reads=14 packed_bytes=102350 open_share_ms=5.959 stage_ms=16.105

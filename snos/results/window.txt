@@ -1,0 +1,24 @@
+classes=75 accounts=299 class_ms=876.451 setup_ms=1721.810 setup_peak_kib=187192
+blocks=100 workers=1 txs=374 reverts=95 deployments=4 reads=12139 writes=2104 peak_capture_bytes=289280 peak_kib=207636 prepare_ms=1336.586
+trial=0 serial wall_ms=3163.543 cpu_ms=3110.313 median_ms=8.439 p95_ms=37.862
+classes=75 accounts=299 class_ms=968.398 setup_ms=1614.259 setup_peak_kib=187048
+blocks=100 workers=4 txs=374 reverts=95 deployments=4 reads=12139 writes=2104 peak_capture_bytes=289280 peak_kib=231528 prepare_ms=1267.360
+trial=0 parallel wall_ms=3006.849 cpu_ms=2946.935 median_ms=8.981 p95_ms=36.941
+classes=75 accounts=299 class_ms=647.297 setup_ms=1111.143 setup_peak_kib=187072
+blocks=100 workers=4 txs=374 reverts=95 deployments=4 reads=12139 writes=2104 peak_capture_bytes=289280 peak_kib=231048 prepare_ms=1224.435
+trial=1 parallel wall_ms=2437.036 cpu_ms=2510.362 median_ms=7.585 p95_ms=37.135
+classes=75 accounts=299 class_ms=895.178 setup_ms=1542.186 setup_peak_kib=186916
+blocks=100 workers=1 txs=374 reverts=95 deployments=4 reads=12139 writes=2104 peak_capture_bytes=289280 peak_kib=207564 prepare_ms=1457.342
+trial=1 serial wall_ms=3131.843 cpu_ms=3082.476 median_ms=8.398 p95_ms=56.267
+classes=75 accounts=299 class_ms=1097.741 setup_ms=1897.626 setup_peak_kib=187120
+blocks=100 workers=1 txs=374 reverts=95 deployments=4 reads=12139 writes=2104 peak_capture_bytes=289280 peak_kib=207592 prepare_ms=1432.169
+trial=2 serial wall_ms=3500.682 cpu_ms=3375.164 median_ms=8.653 p95_ms=44.870
+classes=75 accounts=299 class_ms=1102.848 setup_ms=1786.729 setup_peak_kib=187004
+blocks=100 workers=4 txs=374 reverts=95 deployments=4 reads=12139 writes=2104 peak_capture_bytes=289280 peak_kib=231308 prepare_ms=1583.741
+trial=2 parallel wall_ms=3530.073 cpu_ms=3432.496 median_ms=9.545 p95_ms=52.697
+classes=75 accounts=299 class_ms=2457.361 setup_ms=3131.345 setup_peak_kib=187064
+blocks=100 workers=4 txs=374 reverts=95 deployments=4 reads=12139 writes=2104 peak_capture_bytes=289280 peak_kib=231660 prepare_ms=2463.570
+trial=3 parallel wall_ms=5911.985 cpu_ms=6063.404 median_ms=17.002 p95_ms=61.901
+classes=75 accounts=299 class_ms=939.018 setup_ms=1740.702 setup_peak_kib=187044
+blocks=100 workers=1 txs=374 reverts=95 deployments=4 reads=12139 writes=2104 peak_capture_bytes=289280 peak_kib=207564 prepare_ms=1468.397
+trial=3 serial wall_ms=3326.296 cpu_ms=3275.848 median_ms=8.224 p95_ms=45.328

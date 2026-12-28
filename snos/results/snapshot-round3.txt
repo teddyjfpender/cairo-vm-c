@@ -1,0 +1,10 @@
+snapshot=full wall_ms=612.317 output_bytes=60590 batch_ms=0.355 parent_read_ms=25.117 open_ms=563.662 prepare_ms=12.736 emit_ms=0.298 cpu_ms=1421.015 capture_bytes=47648.0 peak_kib=278360.0
+snapshot=reduced wall_ms=80.555 output_bytes=60590 batch_ms=0.299 parent_read_ms=2.444 open_ms=60.762 prepare_ms=9.198 emit_ms=0.233 cpu_ms=133.177 capture_bytes=47648.0 peak_kib=65844.0
+snapshot=reduced wall_ms=104.585 output_bytes=60590 batch_ms=0.278 parent_read_ms=2.076 open_ms=84.55 prepare_ms=9.278 emit_ms=0.315 cpu_ms=195.394 capture_bytes=47648.0 peak_kib=64896.0
+snapshot=full wall_ms=798.796 output_bytes=60590 batch_ms=0.65 parent_read_ms=40.404 open_ms=727.362 prepare_ms=11.699 emit_ms=0.5 cpu_ms=2002.154 capture_bytes=47648.0 peak_kib=263024.0
+snapshot=full wall_ms=821.506 output_bytes=60590 batch_ms=0.372 parent_read_ms=32.296 open_ms=766.558 prepare_ms=10.609 emit_ms=0.284 cpu_ms=2120.267 capture_bytes=47648.0 peak_kib=268192.0
+snapshot=reduced wall_ms=93.334 output_bytes=60590 batch_ms=0.309 parent_read_ms=2.214 open_ms=74.42 prepare_ms=8.471 emit_ms=0.214 cpu_ms=181.09 capture_bytes=47648.0 peak_kib=61252.0
+snapshot=reduced wall_ms=131.895 output_bytes=60590 batch_ms=0.273 parent_read_ms=2.005 open_ms=113.373 prepare_ms=8.702 emit_ms=0.246 cpu_ms=189.604 capture_bytes=47648.0 peak_kib=65764.0
+snapshot=full wall_ms=971.856 output_bytes=60590 batch_ms=0.287 parent_read_ms=30.711 open_ms=905.397 prepare_ms=21.358 emit_ms=0.207 cpu_ms=1995.173 capture_bytes=47648.0 peak_kib=268524.0
+full_bytes=47915524 reduced_bytes=3882553
+median_full_ms=810.151 median_reduced_ms=98.960

@@ -90,6 +90,7 @@ BfStatus bf_serial(void *ctx, const CvmEngine *engine, const BfHost *h,
                             block,limits,options->scratch);
     if (!exec) return BF_LOCAL;
     if (!options->scratch) exec->grow = engine;
+    exec->witness = options->witness;
     status = bf_candidate_with_reverts(exec,inputs,count,h->receipt,revert,h->context,index);
     *totals = bf_weight(exec);
     bf_destroy(exec);
@@ -113,6 +114,7 @@ BfStatus bf_run_candidate_with_reverts(const CvmEngine *engine, const BfHost *ho
     BfRunOptions options;
     options.stats = NULL;
     options.revert = revert;
+    options.witness = NULL;
     options.scratch = NULL;
     return bf_run_block(engine,host,block,old_hash,config,inputs,count,out,bf_serial,&options,NULL);
 }

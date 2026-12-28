@@ -1,0 +1,14 @@
+old rounds=500 alias_us=1678.882 reopen_us=71.258 neighbor_us=76.502 root_us=91.780
+test_patricia rounds=500 alias_us=991.926 reopen_us=1.656 neighbor_us=45.450 root_us=60.130
+test_patricia rounds=500 alias_us=998.148 reopen_us=1.790 neighbor_us=45.016 root_us=63.834
+old rounds=500 alias_us=1660.450 reopen_us=73.818 neighbor_us=73.266 root_us=94.078
+old rounds=500 alias_us=1648.590 reopen_us=57.860 neighbor_us=69.362 root_us=88.708
+test_patricia rounds=500 alias_us=1012.506 reopen_us=2.950 neighbor_us=50.546 root_us=73.162
+test_patricia rounds=500 alias_us=1003.592 reopen_us=1.606 neighbor_us=58.912 root_us=97.286
+old rounds=500 alias_us=1634.834 reopen_us=59.726 neighbor_us=74.784 root_us=87.662
+old rounds=500 alias_us=1675.992 reopen_us=63.760 neighbor_us=77.336 root_us=92.444
+test_patricia rounds=500 alias_us=998.816 reopen_us=1.656 neighbor_us=44.506 root_us=60.240
+test_patricia rounds=500 alias_us=1710.872 reopen_us=3.730 neighbor_us=202.816 root_us=220.612
+old rounds=500 alias_us=2446.102 reopen_us=75.864 neighbor_us=91.048 root_us=113.864
+old rounds=500 alias_us=2027.172 reopen_us=71.216 neighbor_us=93.168 root_us=101.636
+test_patricia rounds=500 alias_us=1197.372 reopen_us=4.368 neighbor_us=53.338 root_us=78.634

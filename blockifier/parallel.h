@@ -50,4 +50,18 @@ BfStatus bf_session_run_capture(BfSession *session, const BfHost *host,
                                 const BfInput *inputs, size_t count, size_t workers,
                                 BfParallelStats *stats, BfRevertSink revert,
                                 BfVisit capture, BfSummary *out);
+
+/* As above, also report the final ordered attempt to witness(host->context,
+ * index, view) after each receipt and before the optional revert callback.
+ * This includes failed inner calls and marks a paid revert's execute
+ * accesses undone, leaving validation and transfer intact. No speculative
+ * attempt is reported. Stage all outputs until the block returns BF_INCLUDED.
+ * The transaction limits are bf_limits().calls, words of calldata and
+ * vm.accesses, with BF_LIMIT on overflow. NULL disables witness capture. */
+BfStatus bf_session_run_witness(BfSession *session, const BfHost *host,
+                                const BfBlock *block, const Felt *old_hash,
+                                const BfBouncerConfig *config,
+                                const BfInput *inputs, size_t count, size_t workers,
+                                BfParallelStats *stats, BfRevertSink revert,
+                                BfVisit capture, BfSummary *out, BfWitnessSink witness);
 #endif

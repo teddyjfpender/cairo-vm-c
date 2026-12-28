@@ -1,0 +1,254 @@
+name: SNOS C witness reconstruction
+on:
+  push:
+    paths:
+      - 'snos/**'
+      - '!snos/*.md'
+      - '!snos/results/**'
+      - '.github/workflows/snos-c.yml'
+  workflow_dispatch:
+    inputs:
+      proof:
+        type: boolean
+        default: false
+      benchmark:
+        type: boolean
+        default: false
+      mainnet:
+        type: boolean
+        default: false
+env:
+  STWO: ${{ github.workspace }}/.stwo
+permissions:
+  contents: read
+jobs:
+  inputs:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10
+        with:
+          persist-credentials: false
+      - run: sudo apt-get update -qq && sudo apt-get install -y libjson-c-dev libssl-dev libcurl4-openssl-dev
+      - name: Parse mainnet inputs and exercise the Blockifier host
+        working-directory: snos
+        run: |
+          make -j3 check-input
+          make -j3 check-host execute
+          python3 test_fresh.py build/snos-fetch build/test_patricia build/snos-execute
+      - name: Read and recheck a recent block from SN_MAIN
+        if: always() && (contains(github.event.head_commit.message, '[snos-mainnet]') || inputs.mainnet)
+        working-directory: snos
+        run: |
+          rpc=https://mainnet.nodes.starknet.org/rpc/v0_10
+          h=$(curl --retry 2 -fsS -H 'Content-Type: application/json' -d '{"jsonrpc":"2.0","id":0,"method":"starknet_blockNumber","params":[]}' "$rpc" | jq -er '.result - 8')
+          build/snos-fetch mainnet "$h" "$RUNNER_TEMP/batch.json" | tee "$RUNNER_TEMP/input.json"
+          build/snos-fetch check "$h" "$RUNNER_TEMP/batch.json" "$(jq -er .block_hash "$RUNNER_TEMP/input.json")"
+          if jq -e '.transactions == 0' "$RUNNER_TEMP/input.json"; then
+            build/snos-fetch check-empty "$h" "$RUNNER_TEMP/batch.json"
+          fi
+      - name: Authenticate the historical system write from its parent proof
+        if: always() && (contains(github.event.head_commit.message, '[snos-mainnet]') || inputs.mainnet)
+        working-directory: snos
+        run: |
+          build/snos-fetch empty 15627905 "$RUNNER_TEMP/empty.json"
+          build/snos-fetch check-empty 15627905 "$RUNNER_TEMP/empty.json"
+      - name: Recompute transaction hashes for a fixed 0.14.4 block
+        if: always() && (contains(github.event.head_commit.message, '[snos-mainnet]') || inputs.mainnet)
+        working-directory: snos
+        run: |
+          build/snos-fetch mainnet 20061000 "$RUNNER_TEMP/v3.json"
+          build/snos-decode 20061000 "$RUNNER_TEMP/v3.json"
+      - name: Authenticate two accounts on the parent of a nonempty mainnet block
+        if: always() && (contains(github.event.head_commit.message, '[snos-mainnet]') || inputs.mainnet)
+        working-directory: snos
+        run: |
+          make check-account-live
+          pin=0x2a23315e5583a61e3dff250f59c897f89e31984a2313f5a37cbffe60c1cd4f2
+          /usr/bin/time -f 'verified delta wall=%e peak_KiB=%M' build/snos-fetch state 20061000 "$RUNNER_TEMP/delta.json" "$pin" --proofs "$RUNNER_TEMP/parent.json" | tee "$RUNNER_TEMP/result.json"
+          for i in 1 2 3 4; do
+            /usr/bin/time -f 'offline delta wall=%e peak_KiB=%M' build/snos-fetch check-state 20061000 "$RUNNER_TEMP/delta.json" "$pin" --proofs "$RUNNER_TEMP/parent.json" > "$RUNNER_TEMP/offline.json"
+            cmp "$RUNNER_TEMP/result.json" "$RUNNER_TEMP/offline.json"
+          done
+          wc -c "$RUNNER_TEMP/parent.json"
+          jq '.batches |= .[:-1]' "$RUNNER_TEMP/parent.json" > "$RUNNER_TEMP/omitted.json"
+          if build/snos-fetch check-state 20061000 "$RUNNER_TEMP/delta.json" "$pin" --proofs "$RUNNER_TEMP/omitted.json"; then exit 1; fi
+          jq -e '.delta_checked and (.blockifier_executed | not)' "$RUNNER_TEMP/result.json"
+          cc -pthread -std=c11 -O3 -DCVM_USE_INT128 -DSNOS_ACCOUNT_BATCH=1 -DSNOS_PATRICIA -DSNOS_FETCH_MAIN -I../include fresh.c patricia.c ../build/libcvm.a $(pkg-config --cflags --libs json-c libcurl) -o build/single
+          /usr/bin/time -f 'single request wall=%e peak_KiB=%M' build/single state 20061000 "$RUNNER_TEMP/single.json" "$pin" > "$RUNNER_TEMP/reference.json"
+          jq -se '.[0].new_root == .[1].new_root and .[1].delta_checked' "$RUNNER_TEMP/result.json" "$RUNNER_TEMP/reference.json"
+      - name: Execute mainnet 15627905 with independently authenticated parent openings
+        if: contains(github.event.head_commit.message, '[snos-mainnet]') || inputs.mainnet
+        working-directory: snos
+        run: |
+          h=15627905
+          pin=0x4b041715362d5c8fce496736f0741f0783add5f1ef95fde08a69a0d2ef7ca2f
+          file="$RUNNER_TEMP/execution.json"
+          /usr/bin/time -f 'network wall=%e peak_KiB=%M' build/snos-execute execute "$h" "$file" "$pin"
+          /usr/bin/time -f 'offline wall=%e peak_KiB=%M' build/snos-execute check-execute "$h" "$file" "$pin"
+          jq 'map(if .id==17 then .result="0x10000" else . end)' "$file" > "$RUNNER_TEMP/bad.json"
+          if build/snos-execute check-execute "$h" "$RUNNER_TEMP/bad.json" "$pin"; then exit 1; fi
+  reconstruct:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10
+        with:
+          persist-credentials: false
+      - name: Fetch pinned mainnet vectors
+        uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10
+        with:
+          repository: starknet-innovation/stwo-zig
+          ref: a0edecd5d56af894b039350716bdc2fb9f5996e2
+          path: .stwo
+          sparse-checkout: |
+            vectors/starknet/mainnet
+            tools/stwo-cairo-vm-adapter-rs
+          persist-credentials: false
+      - name: Install C development headers
+        run: sudo apt-get update -qq && sudo apt-get install -y libjson-c-dev libssl-dev libcurl4-openssl-dev libisal-dev libminizip-dev libzstd-dev
+      - name: Reconstruct mainnet leaves and check independent member digests
+        working-directory: snos
+        run: |
+          make -j2 smoke check-sdk check-dist
+          make -j2 smoke OUT=build/sanitized-host CFLAGS="-O1 -g -fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer -fPIC"
+          make -j2 check CASES="15627905-15627907 15627902-15627904 15627902-15627907 15630654-15630683"
+          SNOS_IO_THREADS=3 SNOS_DEFLATE=1 make -j2 check OUT=build/sanitize CFLAGS="-O1 -g -fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer"
+      - name: Check reconstructed output against mainnet archive headers
+        if: contains(github.event.head_commit.message, '[snos-mainnet]') || inputs.mainnet
+        working-directory: snos
+        run: |
+          src="$STWO"/vectors/starknet/mainnet/pies/leaves/15627905-15627907.zip
+          echo "e7e76d57001b6b05eac0024d8b8262a85ce496c95e96c9f22f4f6e71079f22f6  $src" | sha256sum -c -
+          build/snos-c capture "$src" "$RUNNER_TEMP/mainnet-job.zip"
+          build/snos-c mainnet "$RUNNER_TEMP/mainnet-job.zip" "$RUNNER_TEMP/mainnet-leaf.zip" 364a9c3a07da12c832b25f4a77c6949692aebd0accd9d84605bf88980a73b40c
+          src="$STWO"/vectors/starknet/mainnet/pies/leaves/15630654-15630683.zip
+          echo "8391e1f1770dc295d9aecb1df6811d16cdcd7d903801f8f88417a7829f70938f  $src" | sha256sum -c -
+          build/snos-c capture "$src" "$RUNNER_TEMP/large-job.zip"
+          build/snos-c mainnet "$RUNNER_TEMP/large-job.zip" "$RUNNER_TEMP/large-leaf.zip" dcb504175a9bbacafbbef24f384100f3e7ef5cf88b418d1f1bd421111a072adf
+      - name: Compare hash scheduling and compression levels including file synchronization
+        if: contains(github.event.head_commit.message, '[snos-io]') || inputs.benchmark
+        working-directory: snos
+        run: ROUNDS=4 make io-bench CASES="15627905-15627907 15630654-15630683"
+      - name: Fetch the previous SNOS implementation for paired timings
+        if: always() && (contains(github.event.head_commit.message, '[snos-bench]') || inputs.benchmark)
+        uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10
+        with:
+          ref: 3662a7fe9ed03c3f1d4e0417791cbfb4c8ba36a8
+          path: .prior
+          persist-credentials: false
+      - name: Compare secure Rust replay and C replay
+        if: always() && (contains(github.event.head_commit.message, '[snos-bench]') || inputs.benchmark)
+        working-directory: snos
+        run: |
+          lscpu | grep -E 'Model name|CPU\(s\)'
+          make -j3 -C ../.prior/snos build/snos-c
+          PRIOR_REPLAY="$PWD/../.prior/snos/build/snos-c" ROUNDS=4 make -j3 benchmark CASES="15627905-15627907 15630654-15630683"
+  prove:
+    defaults:
+      run:
+        working-directory: .stwo
+    if: contains(github.event.head_commit.message, '[snos-proof]') || inputs.proof
+    runs-on: ubuntu-24.04
+    timeout-minutes: 55
+    env:
+      CARGO_BUILD_JOBS: '3'
+      CARGO_PROFILE_RELEASE_LTO: 'false'
+      CARGO_PROFILE_RELEASE_CODEGEN_UNITS: '16'
+      CARGO_PROFILE_RELEASE_OPT_LEVEL: '1'
+      RAYON_NUM_THREADS: '3'
+    steps:
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10
+        with:
+          repository: starknet-innovation/stwo-zig
+          ref: a0edecd5d56af894b039350716bdc2fb9f5996e2
+          path: .stwo
+          persist-credentials: false
+      - name: Supply the pinned toolchain manifest at the path read by setup-zig
+        run: ln -s .stwo/toolchain.json "$GITHUB_WORKSPACE/toolchain.json"
+      - uses: ./.stwo/.github/actions/setup-zig
+        with:
+          version: 0.15.2
+      - name: Prepare locked CPU build
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y libjson-c-dev libssl-dev libcurl4-openssl-dev libisal-dev libminizip-dev libzstd-dev
+          rustup toolchain install nightly-2025-07-14 --profile minimal
+          cargo fetch --locked --manifest-path tools/stwo-cairo-vm-adapter-rs/Cargo.toml
+          cargo fetch --locked --manifest-path tools/stwo-cairo-official-verifier-rs/Cargo.toml
+          df -h .
+      - name: Capture block range 15627905 to 15627907
+        run: |
+          dir="$GITHUB_WORKSPACE/snos"
+          make -j3 -C "$dir" OUT="$RUNNER_TEMP/snos-build" all "$RUNNER_TEMP/snos-build/test-os"
+          src=vectors/starknet/mainnet/pies/leaves/15627905-15627907.zip
+          echo "e7e76d57001b6b05eac0024d8b8262a85ce496c95e96c9f22f4f6e71079f22f6  $src" | sha256sum -c -
+          "$RUNNER_TEMP/snos-build/snos-c" capture "$src" "$RUNNER_TEMP/job.zip"
+          PYTHONPATH="$dir" python3 - "$RUNNER_TEMP" "$src" <<'PY'
+          import check, sys
+          from pathlib import Path
+          temp = Path(sys.argv[1])
+          check.test_producer(temp/'snos-build/snos-c', Path(sys.argv[2]), temp/'job.zip', temp)
+          PY
+          git status --porcelain
+      - name: Build the installed CPU prover and bootloader
+        run: zig build stwo-cairo-cpu -Doptimize=ReleaseFast -j2
+      - name: Build the independent verifier
+        # Compiler feature gates needed by locked ruint and stwo-cairo-common.
+        env:
+          RUSTFLAGS: '-Zcrate-attr=feature(const_slice_reverse,lazy_get)'
+        run: cargo +nightly-2025-07-14 build --release --locked --offline --manifest-path tools/stwo-cairo-official-verifier-rs/Cargo.toml
+      - name: Reconstruct, check mainnet, prove and verify twice
+        run: |
+          dir="$GITHUB_WORKSPACE/snos"
+          /usr/bin/time -v make -C "$dir" OUT="$RUNNER_TEMP/snos-build" prove-live \
+            JOB="$RUNNER_TEMP/job.zip" DEST="$STWO/evidence" \
+            PINNED_DIGEST=364a9c3a07da12c832b25f4a77c6949692aebd0accd9d84605bf88980a73b40c
+          cat evidence/{receipt,report,verdict}.json
+      - name: Require rejection of a truncated proof
+        run: |
+          head -c 1024 evidence/leaf.proof > "$RUNNER_TEMP/short.proof"
+          rc=0
+          tools/stwo-cairo-official-verifier-rs/target/release/stwo-cairo-official-verifier verify \
+            --proof "$RUNNER_TEMP/short.proof" --channel blake2s --proof-format binary --result "$RUNNER_TEMP/negative.json" || rc=$?
+          test "$rc" = 3
+          jq -e '.verified == false' "$RUNNER_TEMP/negative.json"
+      - name: Require identical compact input and proof from the original Rust PIE
+        run: |
+          src=vectors/starknet/mainnet/pies/leaves/15627905-15627907.zip
+          zig-out/bin/stwo-cairo-cpu run-and-prove --program "$src" --program-type pie \
+            --proof "$RUNNER_TEMP/ref.proof" --proof-format binary --report-out "$RUNNER_TEMP/ref.json" --verify
+          cat "$RUNNER_TEMP/ref.json"
+          jq -se '.[0].input.sha256 == .[1].input.sha256 and (.[0].input.sha256 | length == 64)' evidence/report.json "$RUNNER_TEMP/ref.json"
+          cmp evidence/leaf.proof "$RUNNER_TEMP/ref.proof"
+      - name: Prove the independently serialized C PIE and compare with the Rust input
+        run: |
+          zig-out/bin/stwo-cairo-cpu run-and-prove --program "$RUNNER_TEMP/created.zip" --program-type pie \
+            --proof "$RUNNER_TEMP/producer.proof" --proof-format binary --report-out "$RUNNER_TEMP/producer.json" --verify
+          jq -se '.[0].input.sha256 == .[1].input.sha256' "$RUNNER_TEMP/producer.json" "$RUNNER_TEMP/ref.json"
+          cmp "$RUNNER_TEMP/producer.proof" "$RUNNER_TEMP/ref.proof"
+      - name: Pass a sealed in-memory PIE through the installed bootloader and compare proofs
+        run: |
+          make -C "$GITHUB_WORKSPACE/snos" OUT="$RUNNER_TEMP/snos-build" prove-memory \
+            JOB="$RUNNER_TEMP/job.zip" DEST="$STWO/sealed" \
+            PINNED_DIGEST=364a9c3a07da12c832b25f4a77c6949692aebd0accd9d84605bf88980a73b40c
+          test ! -e sealed/leaf.zip
+          jq -se '.[0].input.sha256 == .[1].input.sha256 and .[0].verification.zig' sealed/report.json "$RUNNER_TEMP/ref.json"
+          cmp sealed/leaf.proof "$RUNNER_TEMP/ref.proof"
+          cp sealed/report.json evidence/sealed.json
+      - name: Retain proof and reports
+        if: always() && hashFiles('.stwo/evidence/leaf.proof') != ''
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: snos-c-leaf
+          path: |
+            .stwo/evidence/leaf.proof
+            .stwo/evidence/receipt.json
+            .stwo/evidence/report.json
+            .stwo/evidence/sealed.json
+            .stwo/evidence/verdict.json
+          include-hidden-files: true
+          retention-days: 14
