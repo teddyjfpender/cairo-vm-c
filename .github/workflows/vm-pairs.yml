@@ -6,7 +6,7 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: vm-verification-${{ github.ref }}
+  group: vm-runs-${{ github.ref }}
   cancel-in-progress: true
 env:
   CFLAGS: -O3 -march=native -DCVM_USE_INT128 -DCVM_USE_SIMD
@@ -112,6 +112,9 @@ jobs:
           make clean
           make proof-tools TOOLS=lean
           make -j4 check-spec
+      - name: Require the Lean and differential gates to reject planted mistakes
+        if: contains(github.event.head_commit.message, '[planted]')
+        run: make check-spec-planted
   faults:
     if: contains(github.event.head_commit.message, '[faults]')
     runs-on: ubuntu-24.04
