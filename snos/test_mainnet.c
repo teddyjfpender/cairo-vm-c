@@ -304,6 +304,19 @@ static void check_frames(EVP_MD_CTX *trace, EVP_MD_CTX *digest, const SnosCaptur
     }
 }
 
+/* Record both fingerprints before reusing the workspace on another branch. */
+static void checkpoint_digest(const SnosCapture *c, unsigned char out[64]) {
+    Coverage counts = {0};
+    EVP_MD_CTX *trace = EVP_MD_CTX_new(), *digest = EVP_MD_CTX_new();
+    CHECK(trace && digest && EVP_DigestInit_ex(trace,EVP_sha256(),NULL) &&
+          EVP_DigestInit_ex(digest,EVP_sha256(),NULL));
+    fingerprint(digest,c);
+    check_frames(trace,digest,c,&counts);
+    CHECK(EVP_DigestFinal_ex(digest,out,NULL) && EVP_DigestFinal_ex(trace,out+32,NULL));
+    EVP_MD_CTX_free(trace);
+    EVP_MD_CTX_free(digest);
+}
+
 static const char stopped[] = "stop after authenticated execution";
 static const char *stop_before_os(void *ctx, const SnosInput *s, const SnosDecoded *d,
                                   const SnosCapture *c, SnosPlan *p, SnosHints *h) {
@@ -378,7 +391,11 @@ static void consecutive(SnosInput *s, SnosRegistry *r, BfSession *session,
     Paths paths = {0};
     if (witness && getenv("SNOS_CHECK_PATHS")) {
         paths.table = cvm_pedersen_table_new();
-        CHECK(paths.table);
+        CHECK(paths.table && !snos_chain_fork(NULL));
+        SnosChain *first = snos_chain_fork(chain);
+        CHECK(first);
+        snos_chain_free(chain);
+        chain = first;
     }
     size_t txs = 0, reads = 0, writes = 0, reverts = 0, deploys = 0, peak_capture = 0;
     EVP_MD_CTX *digest = EVP_MD_CTX_new();
@@ -399,6 +416,7 @@ static void consecutive(SnosInput *s, SnosRegistry *r, BfSession *session,
             CHECK(!snos_chain_stage(chain,&current,w,session,workers,&stats));
             const SnosPending *pending = snos_chain_pending(chain);
             CHECK(pending && snos_parent_matches(pending->before,&current));
+            CHECK(!snos_chain_fork(chain));
             CHECK(snos_chain_stage(chain,&current,w,session,workers,&stats));
             CHECK(snos_chain_prepare(chain,&current,w,session,workers,&job,&stats));
             CHECK(snos_chain_block(chain,&current,w,session,workers,&stop,&run,&stats));
@@ -419,6 +437,15 @@ static void consecutive(SnosInput *s, SnosRegistry *r, BfSession *session,
             bad.parent_hash.limb[1] ^= 1;
             CHECK(snos_chain_prepare(chain,&bad,w,session,workers,&job,&stats));
         }
+        SnosChain *checkpoint = NULL;
+        if (paths.table && i == 50) {
+            checkpoint = snos_chain_fork(chain);
+            CHECK(checkpoint);
+            SnosChain *unused = snos_chain_fork(checkpoint);
+            CHECK(unused);
+            snos_chain_set_witness(unused,0);
+            snos_chain_free(unused);
+        }
         double audit_ms = 0, begin = ms();
         const char *why = witness ? snos_chain_stage(chain,&current,w,session,workers,&stats) :
                                     snos_chain_prepare(chain,&current,w,session,workers,&job,&stats);
@@ -430,7 +457,8 @@ static void consecutive(SnosInput *s, SnosRegistry *r, BfSession *session,
                 audit_paths(&paths,pending);
                 audit_ms = ms()-start;
             }
-            if (!i && getenv("SNOS_TEST_CHILD_ROOT")) {
+            const char *roots = getenv("SNOS_TEST_CHILD_ROOT");
+            if (roots && (!i || !strcmp(roots,"all"))) {
                 Felt contracts, classes;
                 char hex[FELT_HEX_SIZE];
                 CHECK(snos_parent_roots(pending->after,&contracts,&classes));
@@ -461,6 +489,15 @@ static void consecutive(SnosInput *s, SnosRegistry *r, BfSession *session,
         if (stats.capture_bytes > peak_capture) peak_capture = stats.capture_bytes;
         printf("height=%u workers=%zu txs=%zu reads=%zu writes=%zu capture_bytes=%zu prepare_ms=%.3f\n",
                current.height,workers,c->count,c->nos,c->nwrites,stats.capture_bytes,elapsed);
+        if (checkpoint) {
+            unsigned char expected[64], actual[64];
+            checkpoint_digest(c,expected);
+            snos_chain_free(chain);
+            chain = checkpoint;
+            CHECK(!snos_chain_prepare(chain,&current,w,session,workers,&job,&stats));
+            checkpoint_digest(&job.capture,actual);
+            CHECK(!memcmp(expected,actual,sizeof expected));
+        }
         if (!i) CHECK(snos_chain_prepare(chain,&current,w,session,workers,&job,&stats));
         if (i) snos_input_close(&current);
     }

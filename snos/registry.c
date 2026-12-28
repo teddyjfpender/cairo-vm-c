@@ -287,6 +287,21 @@ SnosChain *snos_chain_new(SnosRegistry *r, const SnosInput *first) {
     return c;
 }
 
+SnosChain *snos_chain_fork(const SnosChain *source) {
+    if (!source || source->next) return NULL;
+    SnosChain *c = malloc(sizeof *c);
+    if (!c) return NULL;
+    /* A NULL current means the initial parent borrowed via the registry. */
+    SnosParent *current = snos_parent_retain(source->current);
+    if (source->current && !current) {
+        free(c);
+        return NULL;
+    }
+    *c = (SnosChain){.registry=source->registry,.current=current,.height=source->height,
+                     .keep_witness=source->keep_witness};
+    return c;
+}
+
 void snos_chain_set_witness(SnosChain *c, int enabled) {
     if (c) c->keep_witness = enabled != 0;
 }

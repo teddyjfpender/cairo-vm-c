@@ -84,6 +84,11 @@ SnosParent *snos_parent_advance(const SnosParent *parent, const SnosInput *input
                                const SnosChange *rows, size_t count,
                                const CvmPedersenTable *table, size_t workers);
 int snos_parent_matches(const SnosParent *parent, const SnosInput *s);
+/* Acquire a reference to a live immutable parent, or NULL on failure.
+ * Each reference needs one snos_parent_free. For an initial parent,
+ * the caller must keep the borrowed accounts alive through the last
+ * reference. Advanced parents retain their own accounts. */
+SnosParent *snos_parent_retain(SnosParent *p);
 void snos_parent_free(SnosParent *p);
 void snos_account_free(SnosAccount *account);
 

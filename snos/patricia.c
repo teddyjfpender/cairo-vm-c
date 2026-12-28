@@ -764,6 +764,7 @@ static SnosAccount *retain(SnosAccount *a)
 }
 
 struct SnosParent {
+    atomic_size_t refs;
     size_t n;
     int owned;
     uint32_t height;
@@ -813,6 +814,7 @@ SnosParent *snos_parent_create(const SnosInput *s, SnosAccount *const *accounts,
     if (!s || !accounts || !n || n > 65536) return NULL;
     SnosParent *p = calloc(1,sizeof *p + n*sizeof *p->accounts);
     if (!p) return NULL;
+    atomic_init(&p->refs,1);
     p->n = n;
     for (size_t i = 0; i < n; ++i) {
         SnosAccount *a = accounts[i];
@@ -872,9 +874,20 @@ int snos_parent_preimage(const SnosParent *p, const Felt *hash, SnosPreimage *ou
     return p && preimage(&p->patch,hash,out);
 }
 
+SnosParent *snos_parent_retain(SnosParent *p)
+{
+    if (!p) return NULL;
+    size_t refs = atomic_load_explicit(&p->refs,memory_order_relaxed);
+    do {
+        if (refs == SIZE_MAX) return NULL;
+    } while (!atomic_compare_exchange_weak_explicit(&p->refs,&refs,refs+1,
+                                                     memory_order_relaxed,memory_order_relaxed));
+    return p;
+}
+
 void snos_parent_free(SnosParent *p)
 {
-    if (!p) return;
+    if (!p || atomic_fetch_sub_explicit(&p->refs,1,memory_order_acq_rel) != 1) return;
     ContractIndex *index = p->patch.contracts;
     if (index && atomic_fetch_sub(&index->refs,1) == 1) free(index);
     if (p->owned)
@@ -1446,6 +1459,7 @@ SnosParent *snos_parent_advance(const SnosParent *p, const SnosInput *s,
     }
     SnosParent *child = calloc(1,sizeof *child + p->n*sizeof *child->accounts);
     if (!child) return NULL;
+    atomic_init(&child->refs,1);
     child->n = p->n;
     child->owned = 1;
     child->height = s->height ? s->height+1 : 0;

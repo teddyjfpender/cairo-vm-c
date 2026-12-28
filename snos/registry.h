@@ -57,6 +57,13 @@ void snos_registry_free(SnosRegistry *r);
  * commitments. Do not concurrently use the same chain or session. */
 typedef struct SnosChain SnosChain;
 SnosChain *snos_chain_new(SnosRegistry *r, const SnosInput *first);
+/* Fork the committed position and witness setting in constant space.
+ * NULL on pending work, a NULL source or allocation/retain failure.
+ * Share the immutable state, never the arenas, pending job or session.
+ * Free either chain first. Both still borrow the original registry and
+ * its dependencies. Fork between calls. To advance forks concurrently,
+ * use separate sessions, workspaces and independently parsed inputs. */
+SnosChain *snos_chain_fork(const SnosChain *source);
 /* Opt in between blocks to preserve nested calldata and ordered accesses
  * including reverted calls in the arena. Off by default. */
 void snos_chain_set_witness(SnosChain *chain, int enabled);
