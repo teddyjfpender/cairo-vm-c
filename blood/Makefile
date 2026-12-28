@@ -51,3 +51,8 @@ bench-stack: stack-peers
 	python3 -B stack/compare.py $(BENCH)
 	python3 -B stack/compare.py --corpus ../build/signed128.words $(BENCH)
 	python3 -B stack/compare.py --corpus ../build/wide128.words $(BENCH)
+
+.PHONY: formal
+formal:
+	python3 -B formal/check.py
+	python3 -B formal/mutations.py -v
