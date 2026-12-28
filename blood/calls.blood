@@ -21,7 +21,7 @@ priv struct Mark { writes: u64, slots: u64, events: u64, nonce: u64, class_hash:
 
 priv struct Host {
     storage: Vec<Slot>
-    index: [u16; 2048] = [0; 2048]
+    index: [u16; 4096] = [0; 4096]
     writes: Vec<Change>
     events: Vec<Event>
     sender: Felt, chain: Felt, signature: Signature, hash: Felt, class_hash: Felt
@@ -62,14 +62,14 @@ priv fn restore(mut h: Host, m: Mark) {
     h.fees = m.fees
 }
 
-// At most 1,024 live slots in 2,048 buckets. The bucket number
+// At most 2,048 live slots in 4,096 buckets. The bucket number
 // is only a prediction. Check both full felts before accepting a hit.
 priv fn slot_bucket(h: Host, contract: Felt, key: Felt) -> u64 {
-    let j = (contract.a ^ key.a ^ key.b ^ key.c ^ key.d) & 2047
+    let j = (contract.a ^ key.a ^ key.b ^ key.c ^ key.d) & 4095
     while h.index[j] != 0 {
         let i = h.index[j].to_u64() - 1
         if eqf(h.storage[i].contract, contract) && eqf(h.storage[i].key, key) { break }
-        j = (j + 1) & 2047
+        j = (j + 1) & 4095
     }
     j
 }
@@ -86,7 +86,7 @@ priv fn set_slot(mut h: Host, contract: Felt, key: Felt, value: Felt) fails { Fa
         return
     }
     if iszero(value) { return }
-    if h.storage.len() >= 1024 { fail .Limit }
+    if h.storage.len() >= 2048 { fail .Limit }
     h.writes.push(Change { index: h.storage.len(), old: felt(0) })
     h.storage.push(Slot { contract, key, value })
     h.index[j] = h.storage.len().to_u16()

@@ -1,7 +1,8 @@
 namespace cairo
 
 // Only contract calls create extra segments. The plain VM keeps the
-// two-segment model. Kinds 1..4 are CASM builtins, 5 is read only.
+// two-segment model. Kinds 1..4 are CASM builtins, 5 is read only,
+// and 6 is Bitwise.
 priv struct Segment { kind: u64, cells: Vec<Felt> }
 
 priv fn ptr(seg: u64, off: u64) -> Felt { pointer(Addr { seg, off }) }
@@ -34,7 +35,7 @@ priv fn store_extra(mut vm: Machine, p: Addr, x: Felt) fails { Fault } {
     if k != 0 && is_ptr(x) { fail .Builtin }
     if k == 1 && (x.c | x.d) != 0 { fail .Builtin }
     if (k == 2 && p.off % 3 >= 2) || (k == 3 && p.off % 6 >= 3) ||
-        (k == 4 && p.off % 7 >= 5) { fail .Builtin }
+        (k == 4 && p.off % 7 >= 5) || (k == 6 && p.off % 5 >= 2) { fail .Builtin }
     while vm.extra[i].cells.len() <= p.off { vm.extra[i].cells.push(hole()) }
     let old = vm.extra[i].cells[p.off]
     if !empty(old) && !eqf(old, x) { fail .Conflict }
@@ -55,6 +56,16 @@ priv fn cache_output(mut s: Segment, off: u64, x: Felt) fails { Fault } {
 
 // Resolve a whole builtin instance on the first output read.
 priv fn deduce(mut s: Segment, off: u64, table: PedersenTable, mut cache: BuiltinCache) fails { Fault } {
+    if s.kind == 6 && off < 16384 && off % 5 >= 2 {
+        let i = off - off % 5
+        let x = checked_input(s, i)?
+        let y = checked_input(s, i + 1)?
+        if (x.d | y.d) >> 59 != 0 { fail .Builtin }
+        cache_output(mut s, i + 2, Felt { a: x.a & y.a, b: x.b & y.b, c: x.c & y.c, d: x.d & y.d })?
+        cache_output(mut s, i + 3, Felt { a: x.a ^ y.a, b: x.b ^ y.b, c: x.c ^ y.c, d: x.d ^ y.d })?
+        cache_output(mut s, i + 4, Felt { a: x.a | y.a, b: x.b | y.b, c: x.c | y.c, d: x.d | y.d })?
+        return
+    }
     if s.kind < 2 || s.kind > 4 || off >= 16384 { return }
     let width: u64 = match s.kind { 2 => 3, 3 => 6, _ => 7 }
     let inputs: u64 = match s.kind { 2 => 2, 3 => 3, _ => 5 }

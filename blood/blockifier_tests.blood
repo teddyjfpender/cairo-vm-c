@@ -75,17 +75,17 @@ test "linear split quotients agree with integer reconstruction" {
 test "undoing colliding storage keys maintains wraparound probe chains" {
     let h = test_host()
     let address = felt(0)
-    set_slot(mut h, address, felt(2047), felt(11))?
+    set_slot(mut h, address, felt(4095), felt(11))?
     let first = mark(h)
-    set_slot(mut h, address, felt(4095), felt(22))?
-    set_slot(mut h, address, felt(6143), felt(33))?
-    assert lookup(h, address, felt(6143)) == felt(33)
+    set_slot(mut h, address, felt(8191), felt(22))?
+    set_slot(mut h, address, felt(12287), felt(33))?
+    assert lookup(h, address, felt(12287)) == felt(33)
     restore(mut h, first)
-    set_slot(mut h, address, felt(8191), felt(44))?
-    assert lookup(h, address, felt(2047)) == felt(11)
-    assert iszero(lookup(h, address, felt(4095)))
-    assert iszero(lookup(h, address, felt(6143)))
-    assert lookup(h, address, felt(8191)) == felt(44)
+    set_slot(mut h, address, felt(16383), felt(44))?
+    assert lookup(h, address, felt(4095)) == felt(11)
+    assert iszero(lookup(h, address, felt(8191)))
+    assert iszero(lookup(h, address, felt(12287)))
+    assert lookup(h, address, felt(16383)) == felt(44)
 }
 
 test "Pedersen partial sums check both sides across map and slot changes" {
