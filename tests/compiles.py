@@ -85,9 +85,16 @@ def problem(path, made):
 
 def main():
     # What Git knows, or would take: not what a build left behind.
-    listed = subprocess.run(["git", "ls-files", "-co", "--exclude-standard", "tests", "tools", "formal"],
-                            cwd=ROOT, capture_output=True, text=True, check=True).stdout.split()
-    files = [ROOT / name for name in listed if (ROOT / name).exists()]
+    roots = ("tests", "tools", "formal")
+    if (ROOT / ".git").exists():
+        listed = subprocess.run(["git", "ls-files", "-zco", "--exclude-standard", *roots],
+                                cwd=ROOT, capture_output=True, text=True, check=True).stdout.split("\0")
+        files = [ROOT / name for name in listed if name and (ROOT / name).is_file()]
+    else:
+        # The judge exports a source tree below the outer checkout's ignored
+        # build directory. Git there describes the outer project, not this tree.
+        files = sorted(path for root in roots for path in (ROOT / root).rglob("*")
+                       if path.is_file() and "__pycache__" not in path.parts)
     assert len(files) > 200, "too few files: is this a checkout?"
     names = {path.name for path in files if path.suffix == ".c" and "formal" in path.parts}
     assert set(DEFINED) <= names, f"no longer there: {set(DEFINED) - names}"
