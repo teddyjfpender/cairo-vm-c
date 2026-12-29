@@ -61,7 +61,8 @@ Use `engine.execute(&image)` for ordered receipt vectors alone.
 The [blocks example](examples/blocks.rs) emits one set of changes per
 height. Run `make -C blood check-host ORACLE=/absolute/path/to/oracle`
 from the combined repository to check the two encoders, compare the
-in-process receipts with the CLI at four worker counts and compare every
+in-process receipts with the CLI at four worker counts, exercise two
+concurrent host callers and compare every
 change with the pinned archive. Run `verify-mainnet` for the independent
 state commitment check.
 

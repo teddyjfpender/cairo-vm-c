@@ -30,6 +30,18 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             ));
             assert_eq!(parallel.execute_jsonl(&image)?, expected);
         }
+        // Exercise two independent host threads with active Blood task
+        // scopes. Each thread registers and retires its own runtime state.
+        std::thread::scope(|scope| {
+            let check = || {
+                let mut host = Executor::with_workers(2)?;
+                assert_eq!(host.execute_jsonl(&image)?, expected);
+                Ok::<(), Error>(())
+            };
+            let other = scope.spawn(check);
+            check()?;
+            other.join().expect("concurrent replay panicked")
+        })?;
         eprintln!(
             "Verified {} blocks and {} receipts",
             blocks.len(),

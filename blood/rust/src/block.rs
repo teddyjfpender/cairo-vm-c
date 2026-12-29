@@ -24,12 +24,16 @@ impl Executor {
     /// Execute the complete portable JSON projection in one call. The
     /// host must supply an authenticated document and enforce input limits.
     pub fn execute_document(&mut self, input: &[u8]) -> Result<Vec<ExecutedBlock>, Error> {
-        let doc = crate::batch::parse(input).map_err(Error::InvalidDocument)?;
+        let mut doc = crate::batch::parse(input).map_err(Error::InvalidDocument)?;
         let image = crate::batch::encode(&doc).map_err(Error::Input)?;
+        // CASM dominates the document and has already been lowered.
+        // Release its JSON tree before the VM allocates its class plans.
+        drop(doc["classes"].take());
         let blocks = doc["blocks"]
             .as_array()
             .ok_or(Error::Inconsistent("blocks"))?;
         let executed = self.execute(&image)?;
+        drop(image);
         assemble(&doc["parent"], blocks, executed)
     }
 
@@ -44,6 +48,7 @@ impl Executor {
     ) -> Result<Vec<ExecutedBlock>, Error> {
         let image = registry.encode(parent, blocks).map_err(Error::Input)?;
         let executed = self.execute(&image)?;
+        drop(image);
         assemble(parent, blocks, executed)
     }
 }
