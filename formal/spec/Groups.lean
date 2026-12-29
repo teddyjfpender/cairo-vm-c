@@ -1,8 +1,8 @@
 import formal.spec.Shortcuts
 import formal.spec.Trace
 
-/-! The other shortcuts of the shared fast loop (src/class_loop.h) and the
-fallback driver (`drive` in src/cpu.c), and the rows of all of them.
+/-! The other shortcuts of the class loop (src/class_loop.h) and of the traced
+loop (`drive` in src/cpu.c), and the rows of all of them.
 
 Every shortcut here is a function that answers with the next state or declines.
 Its lemma `.._exact` says that an answer is one step of the definition. The loops
@@ -12,18 +12,15 @@ of `Shortcuts` and those below then deliver the rows of single steps, by
 | Here | In C |
 | --- | --- |
 | `append`, `solve`, and `group` of both | the append group: OP_AP, OP_FP, OP_CONSTANT, OP_ARITH, OP_BUMP, OP_SOLVE. `cvm_append` for one step on a fresh cell |
-| `append` again and again | repeated arithmetic in `cvm_append`, including [ap] = [ap-1] * [ap-2] |
-| `copy` | repeated copies via `cvm_repeat` in `cvm_append` |
-| `sum` | repeated word additions via `cvm_progression` in `cvm_append` |
+| `append` again and again | the last loop of `cvm_append`, for any repeated arithmetic such as [ap] = [ap-1] * [ap-2]. Only a run without rows, stop and hints takes more than one step there |
+| `copy` | OP_REPEAT, `cvm_repeat` in `cvm_append` |
+| `sum` | `cvm_progression` in `cvm_append`. Only a run without rows, stop and hints takes it |
 | `indirect`, `load` | `indirect_run`, both directions |
 | `equation` | `cvm_equation_with`, `cvm_equation_rest`, `cvm_append` on a cell that has its value, `cvm_indirect` except for builtins |
 | `call`, `ret`, `jump`, `branch`, `advance` | `cvm_call`, `cvm_ret`, `cvm_jump`, `cvm_branch`, `cvm_advance` |
 | `compareBranch` | `cvm_compare_branch`, a comparison hint joined with the jump behind it |
 
-OP_REPEAT in the shared loop selects copies or arithmetic within a hint-free span.
-The budget and stop address bound the span. Only completed steps give trace rows.
-
-This file omits `cvm_blake_run`, `cvm_indirect` and `indirect_run` on
+Not here: `cvm_blake_run` (only without rows), `cvm_indirect` and `indirect_run` on
 a segment of a builtin other than the range check, code that the compiler for
 modules made (`module->dispatch`), the replay of assigned memory (`assigned_run`),
 and how hints compute their values. How C computes with words is not here either:

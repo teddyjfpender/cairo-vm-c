@@ -219,7 +219,7 @@ CvmError cvm_execute(Cvm *v, const CvmInsn *d)
     }
     TRY(update(&next, d, x, &res));
     for (i = 0; i < 3; ++i)
-        if (pending & (1 << i)) cvm_put(v, a[i], x+i);
+        if (pending & (1 << i)) cvm_put(v, a[i], x[i]);
     v->r = next;
     return CVM_OK;
 }
@@ -315,6 +315,25 @@ static CvmError drive(Cvm *v, size_t budget, const CvmAddr *stop,
     return e;
 }
 
+CvmError cvm_run(Cvm *v, size_t budget, const CvmAddr *stop,
+                 CvmRegs *trace, size_t *done, int fast)
+{
+    if (fast && v->assigned_only && !v->module)
+        return assigned_run(v,budget,stop,trace,done);
+    if (fast && trace && !v->module && !v->assigned_only && v->program->plain_ops) {
+        CvmHints h;
+        CvmHost host;
+        /* No OP_HINT/OP_FUSED exists in this immutable table. Keep the
+         * checked interpreter independent and all module calls on drive. */
+        memset(&h,0,sizeof h);
+        memset(&host,0,sizeof host);
+        h.program = v->program;
+        h.ops = v->program->plain_ops;
+        return cvm_observe_hinted(v,&h,&host,budget,stop,trace,done);
+    }
+    return drive(v,budget,stop,trace,done,fast,NULL,NULL);
+}
+
 /* Keep the untraced loop separate from the general driver and its
  * format checks so register allocation is local to this dispatch. */
 CVM_APART
@@ -322,27 +341,6 @@ static CvmError class_run(Cvm *v, const CvmHints *h, CvmHost *host, size_t budge
                           const CvmAddr *stop, size_t *done)
 {
     return run_class(v,h,host,budget,stop,done,NULL,NULL,NULL,NULL);
-}
-
-CvmError cvm_run(Cvm *v, size_t budget, const CvmAddr *stop,
-                 CvmRegs *trace, size_t *done, int fast)
-{
-    if (fast && v->assigned_only && !v->module)
-        return assigned_run(v,budget,stop,trace,done);
-    if (fast && !v->module && v->program->plain_ops) {
-        CvmHints h;
-        CvmHost host;
-        /* No OP_HINT/OP_FUSED exists in this immutable table. Share the
-         * mixed append loop with classes, including when no trace is
-         * requested. Keep reference and generated-module runs on drive. */
-        memset(&h,0,sizeof h);
-        memset(&host,0,sizeof host);
-        h.program = v->program;
-        h.ops = v->program->plain_ops;
-        if (!trace) return class_run(v,&h,&host,budget,stop,done);
-        return cvm_observe_hinted(v,&h,&host,budget,stop,trace,done);
-    }
-    return drive(v,budget,stop,trace,done,fast,NULL,NULL);
 }
 
 CvmError cvm_run_hinted(Cvm *v, const CvmHints *h, CvmHost *host,

@@ -41,9 +41,9 @@ ERRORS = ['none', 'instruction', 'operand', 'address', 'missing', 'conflict', 'a
 bind = vm.bind('bind', c.c_int, vm.Ptr, c.c_long, c.c_int)
 observe = vm.bind('observe_hinted', c.c_int, *casm.run.argtypes[:-1])
 RANGE128 = 2
-# Compare single steps, the fast VM and the class API with an empty hint table.
-# Both fast APIs share run_class with and without rows. The last variant also
-# removes the stop address so that the same program may run a longer prefix.
+# The loops of the library: one instruction at a time, the fast loop, and the loop
+# that runs contract classes, without and with rows for the trace. The fast loop
+# takes more at once without rows, and most without an exit too.
 LOOPS = ['single', 'fast', 'class', 'class with rows', 'fast without rows', 'fast without rows and exit']
 
 

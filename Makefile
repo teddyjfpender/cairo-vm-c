@@ -7,7 +7,7 @@ SRC = $(sort $(wildcard src/*.c))
 HDR = $(wildcard include/* src/*.h)
 OBJ = $(SRC:src/%.c=build/%.o)
 TESTS = build/test-decode build/test-store build/test-builtin build/test-cache build/test-paths build/test-span build/test-fixed build/test-aot build/test-runner build/test-pie build/test-routes build/test-frame build/test-proof build/test-block build/test-ec build/test-engine build/test-calls build/test-syscalls build/test-given build/test-clock build/test-full build/test-steps build/test-reuse build/test-sha
-TESTS += build/test-compact build/test-pedersen_rows build/test-poseidon_rows build/test-reverts build/test-legacy build/formal-memory build/formal-dict
+TESTS += build/test-pedersen_rows build/test-poseidon_rows build/test-reverts build/test-legacy build/formal-memory build/formal-dict
 
 .PHONY: all clean check FORCE example check-lean check-rust check-c sanitize
 all: build/libcvm.a build/libcvm.so
@@ -121,7 +121,7 @@ clean:
 # its version. bindings/rust/Cargo.toml has that version.
 PREFIX ?= /usr/local
 VERSION = $(shell sed -n 's/^version = "\(.*\)"/\1/p' bindings/rust/Cargo.toml)
-INSTALLED = $(addprefix include/,engine.h builtin.h curve.h cvm.h compact.h decode.h encode.h felt.h hints.h hint.def proof.h runner.h) examples/starknet_0_14_4.h
+INSTALLED = $(addprefix include/,engine.h builtin.h curve.h cvm.h decode.h encode.h felt.h hints.h hint.def proof.h runner.h) examples/starknet_0_14_4.h
 .PHONY: install
 install: build/libcvm.a
 	mkdir -p "$(DESTDIR)$(PREFIX)/include/cairo-vm-c" "$(DESTDIR)$(PREFIX)/lib/pkgconfig"
@@ -140,11 +140,10 @@ build/cvm_%.c: bench/words.py build/emit
 	python3 $< $* > build/$*.words
 	build/emit cvm_$* < build/$*.words > $@.tmp && mv $@.tmp $@
 
-build/speed build/real: bench/plain.h
 build/speed: bench/speed.c build/cvm_sum.c build/cvm_fib.c build/cvm_mul.c build/libcvm.a
-	$(CC) $(CPPFLAGS) -Isrc -DCVM_BENCH_AOT $(CFLAGS) $(WARN) $(filter-out %.h,$^) -o $@
+	$(CC) $(CPPFLAGS) -Isrc -DCVM_BENCH_AOT $(CFLAGS) $(WARN) $^ -o $@
 build/real: bench/real.c build/cvm_recur.c build/libcvm.a
-	$(CC) $(CPPFLAGS) -Isrc -DCVM_BENCH_AOT $(CFLAGS) $(WARN) $(filter-out %.h,$^) -o $@
+	$(CC) $(CPPFLAGS) -Isrc -DCVM_BENCH_AOT $(CFLAGS) $(WARN) $^ -o $@
 .PHONY: drivers
 drivers: build/speed build/real
 

@@ -4,7 +4,6 @@
 #include <stdio.h>
 #include <string.h>
 #include "internal.h"
-#include "compact.h"
 #include "specialize.h"
 
 static CvmWord seed = 218;
@@ -47,21 +46,19 @@ static int same_regs(CvmRegs a, CvmRegs b)
     return SAME(a.pc,b.pc) && a.ap == b.ap && a.fp == b.fp;
 }
 
-static void compare(Cvm *a, Cvm *b, CvmCompact *c)
+static void compare(Cvm *a, Cvm *b)
 {
-    CvmRegs r, ta[4], tb[4], tc[4];
+    CvmRegs r, ta[4], tb[4];
     CvmValue x, y;
     CvmAddr at, stop;
     const CvmAddr *end;
     CvmError e1, e2;
     int assigned, trace;
-    size_t size, n, m, l;
+    size_t size, n, m;
     cvm_reset(a);
     cvm_reset(b);
-    cvm_compact_reset(c);
     cvm_assigned_only(a,0);
     cvm_assigned_only(b,0);
-    cvm_compact_assigned_only(c,0);
     for (at.seg = 1; at.seg < 3; ++at.seg) {
         size = next_word()%14;
         for (at.off = 0; at.off < size; ++at.off) {
@@ -69,7 +66,6 @@ static void compare(Cvm *a, Cvm *b, CvmCompact *c)
             x = value();
             assert(!cvm_write(a,at,x));
             assert(!cvm_write(b,at,x));
-            assert(!cvm_compact_write(c,at,x));
         }
     }
     r.pc.seg = 0;
@@ -78,11 +74,9 @@ static void compare(Cvm *a, Cvm *b, CvmCompact *c)
     r.fp = next_word()%2 ? r.ap : coordinate();
     cvm_start(a,r);
     cvm_start(b,r);
-    cvm_compact_start(c,r);
     assigned = next_word()%3 == 0;
     cvm_assigned_only(a,assigned);
     cvm_assigned_only(b,assigned);
-    cvm_compact_assigned_only(c,assigned);
     trace = next_word() & 1;
     stop.seg = 0;
     stop.off = next_word()%5;
@@ -90,21 +84,15 @@ static void compare(Cvm *a, Cvm *b, CvmCompact *c)
     e1 = cvm_run(a,4,end,trace ? ta : NULL,&n,0);
     e2 = cvm_run(b,4,end,trace ? tb : NULL,&m,1);
     assert(e1 == e2 && n == m && same_regs(cvm_regs(a),cvm_regs(b)));
-    assert(e1 == cvm_compact_run(c,4,end,trace ? tc : NULL,&l,1));
-    assert(n == l && same_regs(cvm_regs(a),cvm_compact_regs(c)));
     if (trace) while (n) {
         --n;
         assert(same_regs(ta[n],tb[n]));
-        assert(same_regs(ta[n],tc[n]));
     }
     for (at.seg = 0; at.seg < 3; ++at.seg) {
         assert(cvm_size(a,at.seg) == cvm_size(b,at.seg));
-        assert(cvm_size(a,at.seg) == cvm_compact_size(c,at.seg));
         for (at.off = 0; at.off < cvm_size(a,at.seg); ++at.off) {
             x = cvm_read(a,at);
             y = cvm_read(b,at);
-            assert(cvm_equal(&x,&y));
-            y = cvm_compact_read(c,at);
             assert(cvm_equal(&x,&y));
         }
     }
@@ -221,7 +209,6 @@ int main(void)
     CvmProgram *p;
     const CvmInsn *d;
     Cvm *a, *b;
-    CvmCompact *c;
     int wide;
     stale_inverse();
     short_sums();
@@ -238,10 +225,8 @@ int main(void)
             assert((p->plan[0].kind == CVM_PLAIN) == wide);
             a = cvm_new(p,caps,3,0);
             b = cvm_new(p,caps,3,0);
-            c = cvm_compact_new(p,caps,3);
-            assert(a && b && c);
-            for (j = 0; j < 300; ++j) compare(a,b,c);
-            cvm_compact_free(c);
+            assert(a && b);
+            for (j = 0; j < 300; ++j) compare(a,b);
             cvm_free(a);
             cvm_free(b);
             cvm_program_free(p);

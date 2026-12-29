@@ -499,10 +499,10 @@ FAULTS["src/class_loop.h"] = {
     "a prepared append forgets its last destination mark":
         ("memset(marks+v->r.ap,1,i);", "memset(marks+v->r.ap,1,i-1);"),
     "copies that run together leave no registers behind":
-        ("                    rows[n+j].ap = ap+j;", "                    rows[n+j].ap = ap;"),
+        ("                    rows[n+j].ap += j;", "                    ;"),
     "copies that run together count as one":
-        ("                    rows[n+j].fp = fp;\n                }\n                n += i-1;",
-         "                    rows[n+j].fp = fp;\n                }"),
+        ("                    rows[n+j].ap += j;\n                }\n                n += i-1;",
+         "                    rows[n+j].ap += j;\n                }"),
     "joined steps leave no registers behind":
         ("                    if (rows) group_rows(p,rows+(n-omit),rows[n-omit],i);\n#endif\n                    n +=",
          "#endif\n                    n +="),

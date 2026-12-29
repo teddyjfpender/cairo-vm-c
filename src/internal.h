@@ -195,9 +195,6 @@ struct Cvm {
      * NULL: never. Within what cvm_new reserved for the segment only, so once. */
     int (*grow)(void *context, long seg);
     void *grow_context;
-    /* Non-NULL only in the private checked CPU of a CvmCompact.
-     * Segment.data is then NULL and packed[i] holds its mutable cells. */
-    Felt **packed;
 };
 
 enum { CVM_FULL_SEGMENTS = -1, CVM_FULL_KEYS = -2, CVM_FULL_ACCESSES = -3, CVM_FULL_GATES = -4,
@@ -296,7 +293,7 @@ CvmError cvm_write_ref(Cvm *v, CvmAddr a, const CvmValue *x);
 CvmError cvm_write_gate(Cvm *v, CvmAddr a, const CvmValue *x,
                         size_t *changes, size_t limit);
 void cvm_repeat(CvmValue *dst, const CvmValue *src, size_t n);
-void cvm_put(Cvm *v, CvmAddr a, const CvmValue *x);
+void cvm_put(Cvm *v, CvmAddr a, CvmValue x);
 CvmError cvm_operands_at(const Cvm *v, const CvmRegs *before,
                          const CvmInsn *d, CvmAddr out[3]);
 CvmError cvm_execute(Cvm *v, const CvmInsn *d);

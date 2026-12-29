@@ -7,7 +7,6 @@
 #include <stdlib.h>
 #include <string.h>
 #include "internal.h"
-#include "packed.h"
 
 static const CvmValue empty = {0, {{{0,0,0,0}}}};
 
@@ -227,42 +226,25 @@ size_t cvm_size(const Cvm *v, long seg)
     return s ? s->used : 0;
 }
 
-static CvmValue packed_value(const Felt *cell)
-{
-    CvmValue x = {CVM_EMPTY, {{{0,0,0,0}}}};
-    if (cell->limb[3] == ULONG_MAX) {
-        x.kind = CVM_PTR;
-        x.as.p = packed_address(cell);
-    } else if (cell->limb[3]) {
-        x.kind = CVM_FELT;
-        x.as.f = packed_as_felt(*cell);
-    }
-    return x;
-}
-
 /* Caller has already checked the segment index. Avoid copying a 40-byte
  * cell to answer assignment and conflict queries. Segment zero owns only
  * the suffix following the immutable image. */
-static const CvmValue *existing(const Cvm *v, const Segment *s, CvmAddr a,
-                                CvmValue *scratch)
+static const CvmValue *existing(const Cvm *v, const Segment *s, CvmAddr a)
 {
     if (a.off >= s->used) return &empty;
     if (!a.seg) {
         if (a.off < v->program->count) return v->program->image + a.off;
         a.off -= v->program->count;
     }
-    if (!scratch || !v->packed) return s->data + a.off;
-    *scratch = packed_value(v->packed[a.seg] + a.off);
-    return scratch;
+    return s->data + a.off;
 }
 
 CvmValue cvm_read(const Cvm *v, CvmAddr a)
 {
     const Segment *s;
-    CvmValue scratch;
-    if ((size_t)a.seg < v->count) return *existing(v,v->segments+a.seg,a,&scratch);
+    if ((size_t)a.seg < v->count) return *existing(v,v->segments+a.seg,a);
     s = cvm_temp_segment(v,a.seg);
-    return s ? *existing(v,s,a,&scratch) : empty;
+    return s ? *existing(v,s,a) : empty;
 }
 
 static int same_felt(const CvmValue *x, const CvmValue *y)
@@ -289,13 +271,10 @@ __attribute__((always_inline)) __inline__
 static CvmError check(const Cvm *v, CvmAddr a, const CvmValue *x, Segment **fresh)
 {
     const CvmValue *prev;
-    CvmValue scratch;
     Segment *s;
     s = (size_t)a.seg < v->count ? v->segments+a.seg : cvm_temp_segment(v,a.seg);
     if (!s) return CVM_ADDRESS;
-    /* Only ordinary workers can commit through a fresh segment. The
-     * compact CPU always uses the check-only path and cvm_put. */
-    prev = existing(v,s,a,fresh ? NULL : &scratch);
+    prev = existing(v,s,a);
     if (v->assigned_only && !prev->kind) return CVM_MISSING;
     if (a.off >= s->cap) return FULL(v,a.seg);
     /* A nonnegative integer below 2^251 is already canonical. */
@@ -330,7 +309,7 @@ CvmError cvm_check(const Cvm *v, CvmAddr a, const CvmValue *x)
 }
 
 /* Called only after checking all proposed writes, including aliases. */
-void cvm_put(Cvm *v, CvmAddr a, const CvmValue *x)
+static void put(Cvm *v, CvmAddr a, const CvmValue *x)
 {
     Segment *s = a.seg < 0 ? cvm_temp_segment(v,a.seg) : v->segments+a.seg;
     if (a.off >= s->used) s->used = a.off + 1;
@@ -338,9 +317,12 @@ void cvm_put(Cvm *v, CvmAddr a, const CvmValue *x)
         if (a.off < v->program->count) return;
         a.off -= v->program->count;
     }
-    if (!v->packed) s->data[a.off] = *x;
-    else v->packed[a.seg][a.off] = x->kind == CVM_PTR ?
-        packed_pointer(x->as.p) : packed_number(x->as.f);
+    s->data[a.off] = *x;
+}
+
+void cvm_put(Cvm *v, CvmAddr a, CvmValue x)
+{
+    put(v,a,&x);
 }
 
 /* A checked fresh address is already resolved, even in a temporary

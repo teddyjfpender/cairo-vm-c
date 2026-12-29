@@ -94,12 +94,12 @@ run blood/stack/compare.py --corpus build/wide128.words --rounds 3 --samples 6 -
 run blood/bench.py --steps 1000004 --samples 6 --json "$out/large.json"
 set --
 if [ -n "${BASELINE:-}" ]; then set -- --before-blood "$BASELINE"; fi
+if [ -n "${COMPACT_C:-}" ]; then set -- "$@" --c "$COMPACT_C"; fi
 for outputs in return full; do
-    run blood/perseverance.py --c build/cpu_vm "$@" --samples 5 --steps-per-sample 131072 \
+    run blood/perseverance.py --base-c build/cpu_base "$@" --samples 5 --steps-per-sample 131072 \
         --outputs "$outputs" --json "$out/cpu-$outputs.json"
 done
-if [ "${SCALE:-0}" = 1 ]; then
-    python3 blood/score.py "$out" --require-rotation
-else
-    python3 blood/score.py "$out"
-fi
+set --
+if [ "${SCALE:-0}" = 1 ]; then set -- "$@" --require-rotation; fi
+if [ -n "${COMPACT_C:-}" ]; then set -- "$@" --require-both-c; fi
+python3 blood/score.py "$out" "$@"

@@ -101,7 +101,16 @@ check-lean: all drivers
 
 cpu-peer:
 	$(MAKE) -C .. build/libcvm.a
-	$(CC) -std=c89 -I../include $(CFLAGS) ../bench/perseverance/cpu_peer.c ../build/libcvm.a -o ../build/cpu_vm
+	$(CC) -std=c89 -DCPU_PEER_BASE -I../include $(CFLAGS) ../bench/perseverance/cpu_peer.c ../build/libcvm.a -o ../build/cpu_base
+
+# Optional comparison against a separate C checkout with the compact API.
+.PHONY: compact-peer
+compact-peer:
+	test -n "$(COMPACT_ROOT)" && test -f "$(COMPACT_ROOT)/include/compact.h"
+	$(MAKE) -C "$(COMPACT_ROOT)" build/libcvm.a
+	mkdir -p ../build
+	$(CC) -std=c89 -I"$(COMPACT_ROOT)/include" $(CFLAGS) ../bench/perseverance/cpu_peer.c \
+	    "$(COMPACT_ROOT)/build/libcvm.a" -o ../build/cpu_compact
 
 .PHONY: check-host
 check-host: all

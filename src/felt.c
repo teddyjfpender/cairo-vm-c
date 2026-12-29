@@ -1,6 +1,6 @@
 /* Cairo field arithmetic in ANSI C. All public results are canonical. */
 #include "felt.h"
-#include "felt_sum.h"
+#include "borrow.h"
 
 /* Text is for people, and a root is taken here only without the tables of ec.c.
  * Small code matters there, not speed. */
@@ -61,7 +61,25 @@ static void sub_p(Felt *a)
 
 void felt_add(Felt *r, const Felt *a, const Felt *b)
 {
-    cvm_felt_sum(r,a,b);
+    Word x, y, z, h, c, borrow;
+
+    cvm_add4(&x, &y, &z, &h, a->limb, b->limb);
+    /* p is (HIGH,0,0,1). A nonzero low limb settles a high
+       tie and can absorb the entire low correction without a
+       borrow. Preserve the full chain when that limb is zero. */
+    if (x) {
+        c = h >= HIGH;
+        r->limb[0] = x - c;
+        r->limb[1] = y;
+        r->limb[2] = z;
+        r->limb[3] = h - c*HIGH;
+        return;
+    }
+    c = h >= HIGH + !(y | z);
+    r->limb[0] = 0UL - c;
+    r->limb[1] = cvm_sub_word(y, 0, c, &borrow);
+    r->limb[2] = cvm_sub_word(z, 0, borrow, &borrow);
+    r->limb[3] = h - c*HIGH - borrow;
 }
 
 void felt_sub(Felt *r, const Felt *a, const Felt *b)

@@ -19,7 +19,7 @@ def midpoint(values, count, label):
     return median(samples)
 
 
-def score(directory, require_scale=False, require_rotation=False):
+def score(directory, require_scale=False, require_rotation=False, require_both_c=False):
     require_scale = require_scale or require_rotation
     def read(name):
         return json.loads((directory / (name + ".json")).read_bytes(), object_pairs_hook=unique)
@@ -140,18 +140,38 @@ def score(directory, require_scale=False, require_rotation=False):
              for mode in ("plain", "trace", "proof", "padded")
              if kind not in ("short", "recur") or mode in ("plain", "trace")
              for cache in ("cold", "warm")}
+    builds = None
     for outputs in ("return", "full"):
         data = measured("cpu-" + outputs)
         same(data["outputs"], outputs, "CPU output selection")
         same(set(data["cases"]), cases, "CPU coverage")
-        wins = dict.fromkeys(("perseverance", "c", "fastest C"), 0)
+        engines = data["engines"]
+        if builds is None:
+            builds = engines, data["binary_sha256"]
+        same((engines, data["binary_sha256"]), builds, "CPU builds across output modes")
+        same(set(engines.values()), set(data["binary_sha256"]), "CPU binary coverage")
+        same("c" in engines, "compact" in engines, "both optional C layouts")
+        regular = [p for p in ("c-base", "c") if p in engines]
+        if not regular or (require_both_c and len(regular) != 2):
+            raise ValueError("missing C worker")
+        if "c" in engines:
+            same(engines["c"], engines["compact"], "compact peer")
+            if "c-base" in engines:
+                if data["binary_sha256"][engines["c-base"]] == data["binary_sha256"][engines["c"]]:
+                    raise ValueError("expected independent C builds")
+        wins = dict.fromkeys(("perseverance", *regular, "fastest C"), 0)
         for name in sorted(cases):
             row = data["cases"][name]
             times = {k: s["ns_step"] for k, s in row["summary"].items()}
+            plain_or_trace = "-plain-" in name or "-trace-" in name
+            expected = set(engines) if plain_or_trace else set(engines) - {"compact", "blood-before"}
+            same(set(times), expected, "CPU workers for " + name)
+            for run in row["runs"]:
+                same(set(run), expected, "CPU trial workers for " + name)
             for peer, reported in times.items():
                 actual = midpoint((r[peer][0] / row["calls"] for r in row["runs"]), 5, name)
                 same(reported, actual / row["steps"], name + " median")
-            peers = ["c", "compact"] if "-plain-" in name or "-trace-" in name else ["c"]
+            peers = regular + (["compact"] if plain_or_trace and "compact" in engines else [])
             for peer in ["perseverance", *peers]:
                 won = compare(f"{outputs} {name}", times["blood"], peer, times[peer])
                 if peer in wins:
@@ -169,7 +189,9 @@ if __name__ == "__main__":
                         help="require matched execution at 1/4/8 workers and process runs at 1/2/4/8")
     parser.add_argument("--require-rotation", action="store_true",
                         help="also require all 24 positions in the matched worker schedule")
+    parser.add_argument("--require-both-c", action="store_true",
+                        help="require the upstream C CPU and the separate regular/compact build")
     args = parser.parse_args()
-    slower = score(args.directory, args.require_scale, args.require_rotation)
+    slower = score(args.directory, args.require_scale, args.require_rotation, args.require_both_c)
     print(f"{len(slower)} slower comparisons", *slower, sep="\n")
     raise SystemExit(int(args.require_parity and bool(slower)))

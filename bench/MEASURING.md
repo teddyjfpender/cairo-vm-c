@@ -155,44 +155,6 @@ Each of the two batches has 20 pairs of the whole window and 20 of the swaps.
 Compare `paired_median` in `window-1.json` and `window-2.json` before you quote
 either.
 
-## Compact memory for plain programs
-
-[The compact worker](../include/compact.h) takes the same compiled
-`CvmProgram`, segment capacities and public values as the ordinary
-CPU. Use `cvm_compact_new(program, caps, n)` and the `cvm_compact_*`
-functions on this handle. Only the base CPU is available. Use the
-ordinary worker for extensions, hints, builtins, contracts, temporary
-segments, generated modules and proof preparation.
-
-Each mutable slot takes 32 bytes instead of 40 on LP64. A zero top
-limb marks an empty slot. Numbers have one added to that limb, so a
-stored field zero is distinct from a hole. Pointers have an all-ones
-top limb. This is private storage. The public values, program image,
-trace rows and exported formats keep their original layout. Peak RSS
-also includes the program, allocator and process, so measure it separately.
-
-```sh
-make -j4 drivers build/test-compact build/test-paths
-build/test-compact && build/test-paths
-build/speed fib 500004 fast
-build/speed fib 500004 compact
-build/real recur 500004 compact
-```
-
-The first field of a driver result is elapsed nanoseconds inside the
-run. The rest are the completed steps, PC segment and offset, AP, FP
-and a digest of the execution segment. For all four workloads, cell
-comparisons with Rust, fresh process times and peak RSS, run
-
-```sh
-cargo build --release --locked --manifest-path bench/rust/Cargo.toml
-python3 -B bench/compare.py --engine fast compact --steps 500004 --samples 9 --json build/compact.json
-```
-
-For mixed instructions, pre-step rows and padded or STWO proof preparation,
-see [the span measurements](spans.md). They include reset and setup of a
-warm worker and compare all outputs against the checked interpreter.
-
 ## Older measurements
 
 The [release tables](results/README.md) and the

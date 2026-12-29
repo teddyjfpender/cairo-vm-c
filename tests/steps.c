@@ -985,76 +985,6 @@ static void indirect_meter(void)
     cvm_program_free(p);
 }
 
-/* Repeated arithmetic inside a mixed block. Cut the group at every stop,
- * including immediate data. Check trace rows and stack marks on a narrow
- * stack, across a word carry, and with a hint in the middle of the run. */
-static void arithmetic_spans(void)
-{
-    static const CvmWord op[] = {
-        0x482480017fff8000UL, 0x484480017fff8000UL, /* [ap-1] op 3 */
-        0x48307ffe7fff8000UL, 0x48507ffe7fff8000UL  /* [ap-1] op [ap-2] */
-    };
-    size_t caps[SEGMENTS] = {0,STACK,8,16*MOST,1,1};
-    static Side side[2];
-    static Input t;
-    Felt code[20];
-    CvmProgram *p;
-    CvmHints *h;
-    CvmHint hint;
-    size_t i, j, n, k;
-    memset(&hint,0,sizeof hint);
-    hint.kind = CVM_SYSCALL;
-    hint.args[0].kind = CVM_ADD_IMM;
-    t.strict = 1;
-    t.start.ap = t.used = 3;
-    t.start.fp = 1;
-    t.stack[0] = pointer(STATE,0);
-    t.stack[1].kind = CVM_FELT;
-    t.stack[1].as.f.limb[0] = 7;
-    for (i = 0; i < sizeof op/sizeof op[0]; ++i) {
-        memset(code,0,sizeof code);
-        for (j = n = 0; j < 8; ++j) {
-            code[n++].limb[0] = op[i];
-            if (i < 2) code[n++].limb[0] = 3;
-        }
-        code[n++].limb[0] = 0x48127fff7fff8000UL;
-        code[n++].limb[0] = 0x482480017fff8000UL;
-        code[n++].limb[0] = 9;
-        caps[0] = n;
-        p = cvm_program(code,n);
-        assert(p && p->plain_ops && p->plain_ops[0] == OP_REPEAT);
-        for (k = 0; k < 3; ++k) {
-            hint.pc = i < 2 ? 6 : 3;
-            h = cvm_hints(p,&hint,k == 2);
-            assert(h && (h->ops[0] == OP_REPEAT) == (k != 2));
-            caps[1] = k == 1 ? 8 : STACK;
-            for (j = 0; j < 2; ++j) {
-                side[j].vm = cvm_new(p,caps,SEGMENTS,0);
-                assert(side[j].vm);
-            }
-            memset(&t.stack[2],0,sizeof t.stack[2]);
-            t.stack[2].kind = CVM_FELT;
-            t.stack[2].as.f.limb[0] = ULONG_MAX-7;
-            every_way(side,&t,h,n);
-            if (!k) {
-                /* If the optional tag allocation fails, the older driver
-                 * must still obey the same budget, stop and trace rules. */
-                unsigned char *tags = p->plain_ops;
-                p->plain_ops = NULL;
-                every_way(side,&t,h,n);
-                p->plain_ops = tags;
-            }
-            t.stack[2] = pointer(STATE,ULONG_MAX-7);
-            every_way(side,&t,h,n);
-            t.stack[2].kind = CVM_EMPTY;
-            every_way(side,&t,h,n);
-            for (j = 0; j < 2; ++j) cvm_free(side[j].vm);
-            cvm_hints_free(h);
-        }
-        cvm_program_free(p);
-    }
-}
-
 /* Alternate target segments so no two reads share a pointer slot.
  * The mark for a target on the stack can alias the pointer itself.
  * Nonbuiltin visits must count once, including after the first store. */
@@ -1825,7 +1755,6 @@ int main(void)
     prepared_moves();
     prepared_appends();
     packed_appends();
-    arithmetic_spans();
     indirect_meter();
     indirect_targets();
     deferred_meter();

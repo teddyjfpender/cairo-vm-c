@@ -199,7 +199,7 @@ CvmError cvm_load_pie(Cvm *v, const unsigned char *data, size_t n)
     }
     for (i = 0; i < n; i += 40) {
         TRY(pie_record(data+i,&a,&x));
-        cvm_put(v,a,&x);
+        cvm_put(v,a,x);
     }
     return CVM_OK;
 }
