@@ -1,5 +1,8 @@
 # Cairo VM and Blockifier in Blood
 
+Development moved to [cairo-vm-blood](https://github.com/teddyjfpender/cairo-vm-blood).
+This branch retains the cross-engine benchmark and oracle harness.
+
 The `0.2.0-alpha.2` host package can [prepare and execute blocks in Rust](rust/README.md)
 or link the Blood static library directly. The implementation runs its own
 VM, account validation, execution, fee transfer and ordered state journal.

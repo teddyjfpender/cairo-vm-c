@@ -1,8 +1,105 @@
 # Blood VM and Blockifier measurements
 
-## 0.2.0-alpha.2
+## 0.2.0-alpha.2 after upstream PR #46
 
-The latest [35 measurement files](results/alpha2-arm64) use the worker
+The C library on this branch uses upstream `e898199`. PR #47 contained
+both the Blood VM and Blockifier. PR #48 supplied separate C work.
+Combining that C work with upstream exceeded the ARM64 code-size and
+worst-case instruction budgets. The extra C worker remains a benchmark
+peer. Its source at `b385dfb` includes both #46 and #48. Neither
+comparison changes the thresholds.
+
+Both runs below used the same Blood worker at `d16c48c` on an Apple
+M5 Max with Perseverance at `baafacf8c9a62832d825d9c4b7d08b05399e36e4`.
+The three engines process the same 100 SN_MAIN 0.14.4 blocks at
+20,061,000–20,061,099, including 374 Invoke V3 transactions and
+95 paid reverts. The [extended diagnostic](WINDOW.md#extended-coverage)
+is separate. It does not supply timings.
+
+### How to read these trials
+
+* Every entry is the median elapsed time in milliseconds to execute
+  the full window with state and classes prepared. Execution includes
+  validation, contract calls, fees, state updates and transaction ordering.
+  Loading, JSON transport, commitment checks and the separate parallel
+  read audit are outside these clocks.
+* In each of six first-pass trials we launched fresh processes. For
+  each worker count the order of Blood and the Rust/C pair alternated.
+  The two implementations within the pair alternate as well. Each
+  worker count occupied each position twice, once per engine order.
+  The repeated groups use opposite width orders. Each group has one
+  warmup and five timed rounds per height. The report sums a round
+  across heights, then takes the median per group and across groups.
+* The last two columns give Blood wins over C across full trials and
+  the median of the paired Blood minus C times. A positive difference
+  means Blood took longer. Within-trial differences and differences of
+  medians can differ. Every raw trial is retained.
+* The two cohorts ran at different times. Compare engines within a
+  row. With two repeated groups per width and variable host load,
+  these measurements do not establish a reliable ranking of nearby
+  worker counts. They do show where Blood trails C.
+
+### Upstream C
+
+The [upstream results](results/stock-arm64) use `547d6d9`. This suite
+also includes separate C CPU binaries for the upstream engine and the
+optimized branch in both regular and compact layouts. Compact mode
+applies to plain and trace runs. The code in `src/` and the installed
+VM API are identical to upstream.
+
+| Workers | Pass | Blood | C | Perseverance | Blood wins vs C | Paired difference |
+| ---: | --- | ---: | ---: | ---: | ---: | ---: |
+| 1 | First | 177.730 | 168.173 | 817.927 | 0/6 | +9.402 |
+| 1 | Repeated | 166.639 | 151.715 | 874.030 | 0/2 | +14.925 |
+| 4 | First | 178.750 | 151.883 | 700.137 | 1/6 | +21.226 |
+| 4 | Repeated | 115.982 | 95.131 | 605.452 | 0/2 | +20.851 |
+| 8 | First | 142.410 | 129.040 | 666.570 | 0/6 | +15.349 |
+| 8 | Repeated | 167.074 | 153.063 | 886.479 | 0/2 | +14.011 |
+
+The [process samples](results/stock-arm64/process.json) show that
+serial CLI replay took 243.47 ms at 136.38 MiB peak RSS compared
+with 328.27 ms at 333.51 MiB for the original Blood worker.
+Historical execution took 57.03 ms in Blood, 67.42 ms in upstream C
+and 397.86 ms in Rust. Blood led on the four signed controls and
+four million-step kernels in this cohort. In the 96 smaller CPU cases
+it beat Perseverance 96 times, upstream C 83 times and the fastest
+available C configuration 65 times. The strict comparison reports
+56 losses, including overlapping groups.
+
+### C with the optional PR #48 optimizations
+
+The [second comparison](results/merged-arm64) used `b385dfb` for
+all C execution. Blood won 60/100 heights by median at one worker,
+yet lost all six serial first passes. The ten blocks with the most
+steps took 69.96 ms for Blood and 60.37 ms for C. The other 90 took
+100.71 ms and 100.51 ms respectively.
+
+| Workers | Pass | Blood | C | Perseverance | Blood wins vs C | Paired difference |
+| ---: | --- | ---: | ---: | ---: | ---: | ---: |
+| 1 | First | 170.577 | 160.883 | 779.086 | 0/6 | +10.595 |
+| 1 | Repeated | 125.767 | 114.731 | 678.168 | 0/2 | +11.036 |
+| 4 | First | 144.718 | 120.514 | 602.431 | 0/6 | +24.802 |
+| 4 | Repeated | 99.780 | 80.616 | 539.766 | 0/2 | +19.164 |
+| 8 | First | 144.521 | 128.223 | 658.279 | 1/6 | +14.212 |
+| 8 | Repeated | 93.189 | 78.209 | 555.658 | 0/2 | +14.980 |
+
+In this run, [six interleaved CLI trials](results/merged-arm64/process.json)
+measured median wall time and peak RSS including process startup, input,
+execution and output. The original worker took 343.61 ms and used
+333.59 MiB. One Blood worker took 263.86 ms and used 136.98 MiB.
+Four workers took 241.97 ms at 248.43 MiB and eight took 243.16 ms
+at 340.62 MiB. Serial execution used 58.9% less memory than the
+original Blood process.
+
+Both VM modes matched 2,128 C cases, 118 proof traces and 50 Lean
+prefixes. The [extended coverage check](WINDOW.md#extended-coverage)
+matched 921/1,000 independent snapshots. General Blockifier equivalence
+remains open. The [standalone project](https://github.com/teddyjfpender/cairo-vm-blood)
+now hosts the Blood implementation.
+
+## 0.2.0-alpha.2 before the upstream merge
+
+The earlier [35 measurement files](results/alpha2-arm64) use the worker
 at `4c34ad9`, with larger parent support and the Keccak syscall. They
 use the same host, C and Perseverance builds, corpora and timing
 boundaries described below. **C still leads on repeated execution and
@@ -62,7 +159,7 @@ This fixes stale error locations on pre-execution failures. The extended
 verification uses that fix. The performance files identify the exact
 earlier binary by SHA-256. Use `4c34ad9` to reproduce the timed build.
 
-## 0.2.0-alpha.1
+## 0.2.0-alpha.1 before the upstream merge
 
 The [complete samples](results/arm64) compare the Blood worker at
 `1b4ecb0`, the C implementation including `39f2a7e` and Perseverance at
@@ -206,18 +303,17 @@ advantages on several warm additions, Fibonacci and loop traces.
 
 ## Reproduction
 
-Run these offline checks on the latest measurements with Python 3.11+.
-The second command intentionally exits 1 until every compared median
-reaches parity. The current report lists 31 slower comparisons, including
-overlapping cohorts and comparisons to both C configurations.
+Recompute the reports using Python 3.11+. Append `--require-parity` to
+exit 1 when any comparison is slower. Reproducing the separate merged
+C build requires the checkout at `b385dfb`. The first alpha.2
+measurements used `4c34ad9` and alpha.1 used `f9c5179`.
 
 ```sh
+python3 -B blood/score.py blood/results/stock-arm64 --require-rotation --require-both-c
+python3 -B blood/score.py blood/results/merged-arm64 --require-rotation
 python3 -B blood/score.py blood/results/alpha2-arm64 --require-scale
-python3 -B blood/score.py blood/results/alpha2-arm64 --require-scale --require-parity
+python3 -B blood/score.py blood/results/arm64 --require-scale
 ```
-
-For alpha.1, substitute `blood/results/arm64` above and use the
-combined checkout at `f9c5179` for the rebuild.
 
 To rebuild, install Blood 0.0.25, Clang, Python, Z3 and Rust. The host
 here used macOS arm64, the default Blood target, native Clang and Rust
@@ -248,6 +344,11 @@ library rebuild leaves an existing paired executable unchanged.
 export CAIRO_VM_C="$PWD" CVM="$PWD"
 make -C blockifier -j8 all build/genesis.so build/bf-oracle.so
 make -C blood cpu-peer peer stack-peers
+# Include the extra C peer for the stock CPU comparison.
+export COMPACT_ROOT="$(mktemp -d)"
+git archive b385dfb Makefile src include bindings/rust/Cargo.toml | tar -xf - -C "$COMPACT_ROOT"
+make -C blood compact-peer
+export COMPACT_C="$PWD/build/cpu_compact"
 export CARGO_TARGET_DIR="$PWD/build/window-target"
 export PEERS="$CARGO_TARGET_DIR/release"
 python3 -B blood/stack/genesis/perseverance/build.py "$PERSEVERANCE"

@@ -1,0 +1,43 @@
+{
+  "blocks": 100,
+  "transactions": 374,
+  "succeeded": 279,
+  "reverted": 95,
+  "events": 1525,
+  "classes": 75,
+  "deployed": 4,
+  "alias_updates": 99,
+  "parent_root": "0x2bccc3b5e9f80aecbd331fc13350c9150402ec55bd04affe24da00211cd5ffd",
+  "root": "0x79aa40da8f9137d1225175322016328723d5b3dae2b584b9c107c491f45777c",
+  "steps": 4113856,
+  "ec_op": 1332,
+  "syscalls": 28468,
+  "holes": 636785,
+  "outputs_sha256": "74f181a817a07471ccad23ac0b033acb951a70a55710fa30efe607371b85f012",
+  "modes": [
+    "ref",
+    "fast"
+  ],
+  "fast_workers": [
+    1,
+    2,
+    4,
+    8
+  ],
+  "rejected_in_both": [
+    "initial-nonce",
+    "binding-injection",
+    "storage-injection",
+    "repeated-height",
+    "last-nonce",
+    "last-signature",
+    "trailing-word"
+  ],
+  "archive_sha256": {
+    "modern": "b3fad33878181f949c7ead5799ddb420bee7831aecffd5b6620a0f2943665ac0",
+    "execution": "4b20af9c74d04c52fe3cc40aaab3e0af9d5d36cab135aa7478713f4ae9e5a41d",
+    "openings": "cbf239e88de22670d04e64d2e423c938e92c159f42cb6320e947ead918845838"
+  },
+  "image_sha256": "7f894395e341cf3c6d5da897a2d87ffabf3ade59719f03bd1f85b1c2d2bcee3d",
+  "per_transaction_counters": true
+}

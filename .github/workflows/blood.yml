@@ -23,6 +23,8 @@ jobs:
         run: |
           python3 -B blood/score.py blood/results/arm64 --require-scale
           python3 -B blood/score.py blood/results/alpha2-arm64 --require-scale
+          python3 -B blood/score.py blood/results/merged-arm64 --require-rotation
+          python3 -B blood/score.py blood/results/stock-arm64 --require-rotation --require-both-c
       - name: Install pinned Blood compiler and Z3
         run: |
           sudo apt-get update -qq
