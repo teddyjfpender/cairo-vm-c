@@ -20,7 +20,9 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - name: Validate complete measured cohorts and raw medians
-        run: python3 -B blood/score.py blood/results/arm64 --require-scale
+        run: |
+          python3 -B blood/score.py blood/results/arm64 --require-scale
+          python3 -B blood/score.py blood/results/alpha2-arm64 --require-scale
       - name: Install pinned Blood compiler and Z3
         run: |
           sudo apt-get update -qq

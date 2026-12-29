@@ -1,5 +1,69 @@
 # Blood VM and Blockifier measurements
 
+## 0.2.0-alpha.2
+
+The latest [35 measurement files](results/alpha2-arm64) use the worker
+at `4c34ad9`, with larger parent support and the Keccak syscall. They
+use the same host, C and Perseverance builds, corpora and timing
+boundaries described below. **C still leads on repeated execution and
+with multiple workers.** The first serial execution is close and
+Perseverance takes substantially longer across this sample.
+
+Median execution time in milliseconds for the complete 100-block
+modern window is shown below. The last column counts trials in which
+Blood took less time than C for the whole window.
+
+| Workers | Pass | Blood | C | Perseverance | Blood wins vs C |
+| ---: | --- | ---: | ---: | ---: | ---: |
+| 1 | First | 216.942 | 221.349 | 970.267 | 5/6 |
+| 1 | Repeated | 126.577 | 119.889 | 673.392 | 0/2 |
+| 4 | First | 145.142 | 127.928 | 602.557 | 0/6 |
+| 4 | Repeated | 97.750 | 76.907 | 527.458 | 0/2 |
+| 8 | First | 136.338 | 128.011 | 628.828 | 1/6 |
+| 8 | Repeated | 131.406 | 125.952 | 757.995 | 0/2 |
+
+All trials are included. Elapsed time varied substantially across all
+three engines. For example, first-pass serial trials ranged from 173 to
+235 ms for Blood, 179 to 233 ms for C and 790 to 1,037 ms for Rust.
+The median within-trial serial difference was −7.124 ms. Only two
+repeated groups ran at each width. Compare engines within a row. The
+variation limits conclusions about scaling across widths or changes
+between builds.
+
+Blood won 84/100 first-pass serial heights by median. The ten heights
+with the most guest steps still took 90.58 ms against C's 81.55 ms.
+The other 90 took 126.22 and 139.74 ms respectively. Speeding up the
+heaviest transactions matters more than counting block wins.
+
+The [CLI process trials](results/alpha2-arm64/process.json) include
+startup, loading, continuous execution and receipt output. Compared
+with the original worker from #47, the new single worker used 58.9%
+less peak memory and took 28.8% less wall time in this run.
+
+| Blood worker | Median wall time | Median peak RSS |
+| --- | ---: | ---: |
+| Original at `ce53a76` | 431.25 ms | 333.54 MiB |
+| 1 worker | 306.95 ms | 136.98 MiB |
+| 2 workers | 278.05 ms | 193.66 MiB |
+| 4 workers | 264.21 ms | 246.49 MiB |
+| 8 workers | 285.78 ms | 340.84 MiB |
+
+Historical replay took 56.83 ms in Blood, 76.20 ms in C with reused
+scratch and 396.46 ms in Rust. Blood led both peers on all four signed
+controls from 3 to 512 transactions. It led C and C AOT on each of the
+four million-step CPU kernels, beat Perseverance in 96/96 smaller CPU
+cases and beat the quickest C configuration in 75/96. The strict test
+reports 31 slower comparisons including overlapping groups. The separate
+[extended coverage](WINDOW.md#extended-coverage) diagnostic has no timing
+claim. Its incomplete blocks are outside this benchmark.
+
+After timing, `d16c48c` reset diagnostic fields before each transaction.
+This fixes stale error locations on pre-execution failures. The extended
+verification uses that fix. The performance files identify the exact
+earlier binary by SHA-256. Use `4c34ad9` to reproduce the timed build.
+
+## 0.2.0-alpha.1
+
 The [complete samples](results/arm64) compare the Blood worker at
 `1b4ecb0`, the C implementation including `39f2a7e` and Perseverance at
 `baafacf8c9a62832d825d9c4b7d08b05399e36e4` on an Apple M5 Max. The
@@ -8,7 +72,7 @@ was faster in five of six trials. C won both repeated serial trials and
 the parallel comparisons. This run does not establish a substantial lead
 over C or general production readiness.
 
-## Modern blocks
+### Modern blocks
 
 Each row gives milliseconds to execute heights 20,061,000 through
 20,061,099 on SN_MAIN 0.14.4. All three engines processed all 374
@@ -49,7 +113,7 @@ contain 1,994,524 of 4,113,856 steps. Those ten took 68.69 ms against
 63.77 ms in C. The other 90 took 99.63 ms against 106.22 ms. Medians
 of separately summed groups need not add to the median total.
 
-## Historical and synthetic controls
+### Historical and synthetic controls
 
 An earlier harness recreated C scratch storage at every historical height.
 That overhead inflated the apparent advantage to about 4×. The corrected
@@ -74,7 +138,7 @@ uses upstream Rust Blockifier. Each measurement takes the median across
 six groups of three timed passes. Genesis has one warmup per group.
 The synthetic batches exercise a constrained contract and account set.
 
-## Continuous replay and memory
+### Continuous replay and memory
 
 [Six interleaved process trials](results/arm64/process.json) per worker
 configuration include startup, reading the full image, executing all 100
@@ -102,7 +166,7 @@ transaction order, retries conflicts and serializes fee transfers.
 The VM marks the stack cells used by completed pushes in one pass and
 preserves the checked interpreter's fault boundary.
 
-## CPU
+### CPU
 
 Each [large workload](results/arm64/large.json) ran 1,000,004 steps in
 six timed samples. Values are median ns/step and process peak RSS in MiB.
@@ -122,7 +186,7 @@ Against the faster of regular and compact C wherever both apply,
 Blood won 36/48 return-only and 40/48 full-output cases. C retains
 advantages on several warm additions, Fibonacci and loop traces.
 
-## Correctness and limits
+### Correctness and limits for alpha.1
 
 * Both Blood CPU modes matched strict v4 C on 2,128 cases and 118 proof
   trace programs. The [Lean comparison](lean_parity.py) matched registers,
@@ -142,15 +206,18 @@ advantages on several warm additions, Fibonacci and loop traces.
 
 ## Reproduction
 
-Run these offline checks on the published measurements with Python 3.11+.
+Run these offline checks on the latest measurements with Python 3.11+.
 The second command intentionally exits 1 until every compared median
 reaches parity. The current report lists 31 slower comparisons, including
 overlapping cohorts and comparisons to both C configurations.
 
 ```sh
-python3 -B blood/score.py blood/results/arm64 --require-scale
-python3 -B blood/score.py blood/results/arm64 --require-scale --require-parity
+python3 -B blood/score.py blood/results/alpha2-arm64 --require-scale
+python3 -B blood/score.py blood/results/alpha2-arm64 --require-scale --require-parity
 ```
+
+For alpha.1, substitute `blood/results/arm64` above and use the
+combined checkout at `f9c5179` for the rebuild.
 
 To rebuild, install Blood 0.0.25, Clang, Python, Z3 and Rust. The host
 here used macOS arm64, the default Blood target, native Clang and Rust

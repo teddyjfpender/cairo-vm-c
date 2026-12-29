@@ -126,6 +126,24 @@ remain outside these proofs.
 
 ## Extended coverage
 
+At `d16c48c`, both modes agreed on all emitted receipts and faults.
+They completed **921/1,000 snapshots**, including 821 of the 900
+additional heights. The complete blocks accounted for 2,607 of 3,161
+transactions. Including prefixes of incomplete blocks, 2,825 receipts
+matched the archive. The [report](results/extended-arm64.json) records
+the 79 incomplete heights and the input and worker digests.
+
+| First reported failure or exclusion | Heights |
+| --- | ---: |
+| Missing input or class with a legacy class in the reference trace | 56 |
+| Unsupported secp256k1 or secp256r1 syscall | 18 |
+| Unsupported instruction extension | 2 |
+| Mixed block containing DeployAccount | 2 |
+| Unsupported SHA-256 syscall | 1 |
+
+The missing-input category is an association with the trace. The fault
+code alone does not identify which class or opening was missing.
+
 The [extended verifier](stack/modern/extended.py) checks the pinned accounts
 capture for heights 20,061,000–20,061,999. The first 100 overlap the
 continuous window. Each snapshot uses the reference state at its own
