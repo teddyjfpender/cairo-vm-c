@@ -23,7 +23,7 @@ It owns authentication, admission, time and memory limits, commitment
 verification and persistence.
 
 ```rust
-use cairo_vm_blood::{batch::Registry, Executor, Receipt};
+use cairo_vm_blood::{batch::Registry, ExecutedBlock, Executor};
 use serde_json::Value;
 
 fn execute(
@@ -31,9 +31,8 @@ fn execute(
     classes: &Registry,
     parent: &Value,
     blocks: &[Value],
-) -> Result<Vec<Vec<Receipt>>, Box<dyn std::error::Error>> {
-    let image = classes.encode(parent, blocks)?;
-    Ok(engine.execute(&image)?)
+) -> Result<Vec<ExecutedBlock>, cairo_vm_blood::Error> {
+    engine.execute_blocks(classes, parent, blocks)
 }
 ```
 
@@ -48,8 +47,22 @@ discarded.
 
 `Executor::default()` runs serially. Fast mode accepts one through eight
 workers. `Executor::new(Mode::Reference)` runs the serial interpreter.
-Keep one mutable executor per concurrent caller. Each inner vector holds
-one block's ordered receipts, including paid reverts. Outbound messages
+Keep one mutable executor per concurrent caller. Each `ExecutedBlock`
+contains its height, ordered receipts (including paid reverts) and a
+`StateDiff`. The latter includes the final nonce per sender, new deployments,
+and net storage changes keyed by (contract, slot). Delayed block hashes
+and alias writes are included. Repeated writes collapse to the final value
+and a slot restored to its opening value disappears from the diff.
+Use `engine.execute(&image)` for ordered receipt vectors alone.
+
+The [blocks example](examples/blocks.rs) emits one set of changes per
+height. Run `make -C blood check-host ORACLE=/absolute/path/to/oracle`
+from the combined repository to check the two encoders, compare the
+in-process receipts with the CLI at four worker counts and compare every
+change with the pinned archive. Run `verify-mainnet` for the independent
+state commitment check.
+
+Outbound messages
 include sender, recipient and payload. The final receipt carries the
 block's alias edits. Commit only after checking the complete result.
 

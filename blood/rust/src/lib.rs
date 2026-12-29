@@ -5,6 +5,8 @@
 //! The library executes independently. Unsupported inputs fail the complete batch.
 //! The caller owns admission, authentication, resource limits and persistence.
 pub mod batch;
+mod block;
+pub use block::{ExecutedBlock, StateDiff};
 pub mod cpu;
 mod schema;
 
@@ -36,6 +38,10 @@ pub enum Mode {
 
 #[derive(Debug)]
 pub enum Error {
+    /// Unsupported or invalid host input discovered before execution.
+    Input(batch::InputError),
+    /// A receipt did not match its transaction or block boundary.
+    Inconsistent(&'static str),
     Entropy(getrandom::Error),
     Runtime(i32),
     InvalidWorkers(u32),
@@ -49,6 +55,8 @@ pub enum Error {
 impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            Self::Input(e) => fmt::Display::fmt(e, f),
+            Self::Inconsistent(field) => write!(f, "Blood receipt mismatch ({field})"),
             Self::Entropy(e) => write!(f, "could not obtain random seeds ({e})"),
             Self::InvalidWorkers(n) => write!(
                 f,

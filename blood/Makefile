@@ -97,3 +97,9 @@ check-lean: all drivers
 cpu-peer:
 	$(MAKE) -C .. build/libcvm.a
 	$(CC) -std=c89 -I../include $(CFLAGS) ../bench/perseverance/cpu_peer.c ../build/libcvm.a -o ../build/cpu_vm
+
+.PHONY: check-host
+check-host: all
+	test -d "$(ORACLE)/fixtures"
+	cargo build --locked --release --examples --target-dir ../build/blood-rust --manifest-path rust/Cargo.toml
+	cd .. && python3 -B blood/stack/modern/host_check.py "$(ORACLE)/fixtures" build/blood-rust/release/examples
