@@ -6,6 +6,12 @@ VM, account validation, execution, fee transfer and ordered state journal.
 [Coverage and operating limits](WINDOW.md#operating-envelope) apply to
 every entry point. Full Blockifier equivalence remains open.
 
+For an isolated development build, run `python3 -B blood/bundle.py` from
+the repository root with Python 3.11+. It packages the **committed HEAD**
+and prints the SHA-256 digest and local archive path. The
+[build instructions](BUNDLE.md) work in a clean extraction with no peer
+engines. This command creates no repository, release, tag or upload.
+
 The CPU implements the **strict v4 base instruction set**.
 It uses [Blood 0.0.25](https://github.com/anomalyco/blood/releases/tag/v0.0.25)
 and its standard library. The executable contains no C VM or C field bindings.

@@ -36,3 +36,13 @@ jobs:
           make -C blood lib check-bindings
           cargo fmt --manifest-path blood/rust/Cargo.toml --check
           cargo clippy --manifest-path blood/rust/Cargo.toml --all-targets --release --locked -- -D warnings
+      - name: Build the local alpha archive without any execution peers
+        run: |
+          set -eu
+          target="$(mktemp -d)"
+          python3 -B blood/bundle.py "$target" >"$target/checksum"
+          sha256sum --check "$target/checksum"
+          tar -xzf "$target"/*.tar.gz -C "$target"
+          cd "$target"/cairo-vm-blood-*/
+          (cd blood && blood check && blood build --release --opt 3 -o ../blood-vm)
+          cargo test --locked --release --manifest-path blood/rust/Cargo.toml
