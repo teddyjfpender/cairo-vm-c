@@ -70,8 +70,9 @@ both the model and the source whenever the control flow changes.
   account and deployment addresses. Alias lemmas assume valid prior aliases
   below the next counter and a sorted input. They do not verify heap sort or
   the population of the key list.
-* **Pricing.** The profile uses blob DA with no L1 messages, proof facts,
-  code bytes or unlisted builtins. Signed Invoke and DeployAccount use unit
+* **Pricing.** The profile uses blob DA without proof facts, code bytes or
+  unlisted builtins. Window Invoke includes outbound L1 messages. The
+  signed Invoke and DeployAccount fixtures have no messages and use unit
   prices and zero tip with u32 counts. Window Invoke assumes each aggregate
   count is below 2^40, calldata and signature lengths are each at most 4096,
   and the class-change checkpoint is in range. The proof covers supplied

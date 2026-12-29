@@ -3,9 +3,9 @@ namespace cairo
 // Union of accesses in step-metered CASM, matching src/touch.c. Ignore
 // code, builtins and fully covered read-only segments. Untouched segments
 // contribute zero.
-priv struct AccessSet { stack: Vec<u64>, extra: Vec<Vec<u64>> }
+priv struct AccessSet { stack: Vec<u8>, extra: Vec<Vec<u64>> }
 
-// Growth is infrequent. Keep it out of the three inline touch sites.
+// Use packed sets on sparse extra segments and byte marks on the hot stack.
 @inline(never)
 priv fn grow_visits(mut bits: Vec<u64>, i: u64) {
     bits.reserve(i + 1 - bits.len())
@@ -27,13 +27,29 @@ priv fn holes(bits: [u64], size: u64) -> u64 fails { Fault } {
 }
 
 priv fn hole_count(vm: Machine, mut visits: AccessSet, args: u64) -> u64 fails { Fault } {
-    for i in 0..args { touch(mut visits.stack, i) }
-    let n = holes(visits.stack, vm.cells.len())?
+    for i in 0..args { stack_touch(mut visits, i) }
+    let accessed = 0u64
+    for x in visits.stack { accessed += x.to_u64() }
+    if accessed > vm.cells.len() { fail .Assertion }
+    let n = if accessed == 0 { 0 } else { vm.cells.len() - accessed }
     for i in 0..visits.extra.len() {
         if visits.extra[i].is_empty() { continue }
         n += holes(visits.extra[i], vm.extra[i].cells.len())?
     }
     n
+}
+
+// Assignment is idempotent, so repeated accesses do not need a read-
+// modify-write. The stack grows in chunks of 256 bytes up to the VM bound.
+@inline(always)
+priv fn stack_touch(mut visits: AccessSet, off: u64) {
+    if off >= visits.stack.len() { more_marks(mut visits.stack, off) }
+    visits.stack[off] = 1
+}
+
+@inline(never)
+priv fn more_marks(mut bits: Vec<u8>, off: u64) {
+    bits.resize_u8((off | 255) + 1, 0)
 }
 
 // A multi-instruction group is always a contiguous sequence of pushes.
@@ -46,30 +62,36 @@ priv fn meter_group(vm: Machine, shared: [Plan], mut visits: AccessSet, before: 
     for j in 0..count {
         let ap = before.ap + j
         let d = if shared.is_empty() { vm.plans[pc].decoded } else { shared[pc].decoded }
-        let dst = (if d.dst_fp { fp } else { ap }) + d.dst.to_u64() - 32768
-        let op0 = (if d.op0_fp { fp } else { ap }) + d.op0.to_u64() - 32768
-        if dst < vm.cells.len() { touch(mut visits.stack, dst) }
-        if op0 < vm.cells.len() { touch(mut visits.stack, op0) }
-        if d.src > 1 {
-            let off = (if d.src == 2 { fp } else { ap }) + d.op1.to_u64() - 32768
-            if off < vm.cells.len() { touch(mut visits.stack, off) }
-        } else if d.src == 0 {
-            if op0 >= vm.cells.len() || !is_ptr(vm.cells[op0]) { fail .Operand }
-            let p = vm.cells[op0]
-            let off = p.b + d.op1.to_u64() - 32768
-            if p.a == 1 && off < vm.cells.len() {
-                touch(mut visits.stack, off)
-            } else if p.a >= 2 && p.a - 2 < vm.active {
-                let i = p.a - 2
-                if vm.extra[i].kind == 0 && off < vm.extra[i].cells.len() {
-                    if visits.extra.len() <= i {
-                        visits.extra.reserve(i + 1 - visits.extra.len())
-                        while visits.extra.len() <= i { visits.extra.push([]) }
-                    }
-                    touch(mut visits.extra[i], off)
+        meter_one(vm, mut visits, ap, fp, d)?
+        pc += if d.src == 1 { 2 } else { 1 }
+    }
+}
+
+@inline(always)
+@overflow(wrap)
+priv fn meter_one(vm: Machine, mut visits: AccessSet, ap: u64, fp: u64, d: Insn) fails { Fault } {
+    let dst = (if d.dst_fp { fp } else { ap }) + d.dst.to_u64() - 32768
+    let op0 = (if d.op0_fp { fp } else { ap }) + d.op0.to_u64() - 32768
+    if dst < vm.cells.len() { stack_touch(mut visits, dst) }
+    if op0 < vm.cells.len() { stack_touch(mut visits, op0) }
+    if d.src > 1 {
+        let off = (if d.src == 2 { fp } else { ap }) + d.op1.to_u64() - 32768
+        if off < vm.cells.len() { stack_touch(mut visits, off) }
+    } else if d.src == 0 {
+        if op0 >= vm.cells.len() || !is_ptr(vm.cells[op0]) { fail .Operand }
+        let p = vm.cells[op0]
+        let off = p.b + d.op1.to_u64() - 32768
+        if p.a == 1 && off < vm.cells.len() {
+            stack_touch(mut visits, off)
+        } else if p.a >= 2 && p.a - 2 < vm.active {
+            let i = p.a - 2
+            if vm.extra[i].kind == 0 && off < vm.extra[i].cells.len() {
+                if visits.extra.len() <= i {
+                    visits.extra.reserve(i + 1 - visits.extra.len())
+                    while visits.extra.len() <= i { visits.extra.push([]) }
                 }
+                touch(mut visits.extra[i], off)
             }
         }
-        pc += if d.src == 1 { 2 } else { 1 }
     }
 }

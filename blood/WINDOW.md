@@ -116,7 +116,7 @@ from these Blood-only numbers.
   100 roots, 1,588 transactions, 3,255 calls, 467 messages and 198,739 steps.
   The 200 heights belong to two distinct protocol windows.
 
-The [Z3 checks](formal/README.md) discharge 128 local obligations with
+The [Z3 checks](formal/README.md) discharge 129 local obligations with
 satisfiable premises. Seventeen negative controls exercise the proof
 harness. They cover bounded arithmetic, billing, rollback, nonce and
 height progression, selected source correspondences and conditional

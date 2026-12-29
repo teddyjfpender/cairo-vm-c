@@ -10,7 +10,7 @@ test "holes are distinct untouched cells of partially visited segments" {
     store_extra(mut vm, Addr { seg: second, off: 19 }, felt(2))?
     visits.extra.push([])
     visits.extra.push([])
-    for i in [0u64, 1u64, 64u64, 64u64, 129u64] { touch(mut visits.stack, i) }
+    for i in [0u64, 1u64, 64u64, 64u64, 129u64] { stack_touch(mut visits, i) }
     touch(mut visits.extra[0], 8)
     touch(mut visits.extra[0], 8)
     // Six stack cells visited including four premarked entry arguments.

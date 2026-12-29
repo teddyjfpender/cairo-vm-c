@@ -203,6 +203,11 @@ priv fn stack_assert(mut vm: Machine, d: Insn) -> bool fails { Fault } {
 @inline(always)
 priv fn contract_step(mut vm: Machine, shared: [Plan], fast: bool, remaining: u64) -> u64 fails { Fault } {
     let plan = if shared.is_empty() { vm.plans[vm.regs.pc.off] } else { shared[vm.regs.pc.off] }
+    run_plan(mut vm, shared, plan, fast, remaining)?
+}
+
+@inline(always)
+priv fn run_plan(mut vm: Machine, shared: [Plan], plan: Plan, fast: bool, remaining: u64) -> u64 fails { Fault } {
     if plan.path == .Invalid { fail plan.fault }
     let d = plan.decoded
     if fast {
@@ -234,9 +239,13 @@ priv fn program_span(mut vm: Machine, shared: [Plan], first: [u32], sentinel: u6
     let fast = h.fast
     loop {
         let before = vm.regs
-        let n = contract_step(mut vm, shared, fast, remaining)?
+        let plan = if shared.is_empty() { vm.plans[before.pc.off] } else { shared[before.pc.off] }
+        let n = run_plan(mut vm, shared, plan, fast, remaining)?
         h.steps += n
-        if metered { meter_group(vm, shared, mut visits, before, n)? }
+        if metered {
+            if n == 1 { meter_one(vm, mut visits, before.ap, before.fp, plan.decoded)? }
+            else { meter_group(vm, shared, mut visits, before, n)? }
+        }
         remaining -= n
         let next = vm.regs.pc
         if !fast || remaining == 0 || next.seg != 0 || next.off >= first.len() ||

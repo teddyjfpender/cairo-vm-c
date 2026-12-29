@@ -118,7 +118,10 @@ def cache(directory):
     return "pair-cache", defs, [
         ("both operands required on collision", "(and (> id 0) (not same))", "(not hit)"),
         ("occupied full match hits", "(and (> id 0) same)", "hit"),
-        ("collision replacement preserves result", "true", "(= value (digest x y))"),
+        # Split the exhaustive cases so Z3 need not discover bit-vector
+        # equality and uninterpreted function congruence in one search.
+        ("matched operands preserve result", "same", "(= value (digest x y))"),
+        ("collision replacement preserves result", "(not same)", "(= value (digest x y))"),
         ("one-based hit index in range", "hit", "(and (<= 0 (- id 1)) (< (- id 1) n))"),
         ("fresh bucket label fits u16", "(= id 0)", "(<= 1 (+ n 1) 1024 65535)"),
     ]
