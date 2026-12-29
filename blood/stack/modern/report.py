@@ -21,6 +21,18 @@ def comparable(d):
             d["verification"]["root"], d["shared"]["outputs_sha256"], d["shared"]["heights"])
 
 
+def verify_rotation(sequence):
+    """Check width positions independently of the benchmark driver."""
+    first = [(1, 4, 8), (8, 4, 1), (4, 8, 1), (1, 8, 4), (8, 1, 4), (4, 1, 8)]
+    expected = [(width, phase, trial)
+                for phase, orders in (("first", first), ("repeated", first[:2]))
+                for trial, order in enumerate(orders, 1) for width in order]
+    check(len(sequence) == len(expected), "incomplete width rotation")
+    for position, key in enumerate(expected, 1):
+        actual = sequence.get(key)
+        check(type(actual) is int and actual == position, f"invalid width rotation at {position}")
+
+
 def group(runs, key):
     peers = ("rust", "c") if key == "all" else ("rust", "c", "blood")
     totals = {p: [] for p in peers}

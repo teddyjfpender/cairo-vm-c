@@ -144,6 +144,8 @@ def compare(args, image):
     result["archive_sha256"] = dict(DIGESTS, openings=window.window_roots.OPENINGS)
     result["order"] = args.order
     result["blood_workers"] = args.workers
+    if args.sequence is not None:
+        result["sequence"] = args.sequence
     result["description"] = (
         "Blood alternates before and after the Rust/C pair. In-memory state and classes are "
         "prepared before timing. Verification, roots and JSON export are excluded. Raw block "
@@ -162,6 +164,7 @@ if __name__ == "__main__":
     p.add_argument("--cpu", type=int, help="pin all workers to a Linux CPU")
     p.add_argument("--workers", type=int, choices=range(1, 9), default=1, help="same worker budget for all engines")
     p.add_argument("--order", type=int, choices=(0, 1), default=0, help="invert peer order per height")
+    p.add_argument("--sequence", type=int, help="one-based position in the suite across worker counts")
     p.add_argument("--rounds", type=int, default=1)
     p.add_argument("--warmup", type=int, default=0)
     p.add_argument("--allow-partial", action="store_true", help="allow matching faults in both modes")

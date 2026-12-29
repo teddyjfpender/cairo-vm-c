@@ -41,23 +41,45 @@ set --
 if [ -n "${BASELINE:-}" ]; then set -- --baseline "$BASELINE"; fi
 if [ -z "${CPU:-}" ]; then set -- "$@" --workers 1 2 4 8 "$workers"; fi
 run "$modern/chain_bench.py" build/chain.words "$out/chain.json" "$@" --runs 6 --json "$out/process.json"
-modern_trials() {
-    width=$1
-    dest=$2
-    mkdir -p "$dest"
-    set --
-    for i in 1 2 3 4 5 6; do
-        run "$modern/window_compare.py" "$ORACLE" "$PEERS" --workers "$width" --order "$((i % 2))" --json "$dest/full-$i.json"
-        set -- "$@" "$dest/full-$i.json"
+# Each width sees both process orders at every position in the first
+# pass. Reverse the width order too for the two repeated-pass groups.
+modern_trial() {
+    phase=$1
+    trial=$2
+    shift 2
+    for width do
+        if [ "$width" = "$workers" ]; then dest=$out; else dest=$out/w$width; fi
+        mkdir -p "$dest"
+        position=$((position + 1))
+        if [ "$phase" = warm ]; then warmup=1; rounds=5; else warmup=0; rounds=1; fi
+        run "$modern/window_compare.py" "$ORACLE" "$PEERS" --workers "$width" --order "$((trial % 2))" \
+            --warmup "$warmup" --rounds "$rounds" --sequence "$position" --json "$dest/$phase-$trial.json"
     done
-    python3 "$modern/verify_results.py" "$out/chain.json" "$@"
-    for i in 1 2; do
-        run "$modern/window_compare.py" "$ORACLE" "$PEERS" --workers "$width" --order "$((i % 2))" \
-            --warmup 1 --rounds 5 --json "$dest/warm-$i.json"
-    done
-    python3 "$modern/verify_results.py" "$out/chain.json" "$dest/warm-1.json" "$dest/warm-2.json"
 }
-modern_trials "$workers" "$out"
+position=0
+if [ "${SCALE:-0}" = 1 ]; then
+    modern_trial full 1 1 4 8
+    modern_trial full 2 8 4 1
+    modern_trial full 3 4 8 1
+    modern_trial full 4 1 8 4
+    modern_trial full 5 8 1 4
+    modern_trial full 6 4 1 8
+    modern_trial warm 1 1 4 8
+    modern_trial warm 2 8 4 1
+fi
+case "${SCALE:-0}:$workers" in
+    1:1|1:4|1:8) ;;
+    *)
+        for i in 1 2 3 4 5 6; do modern_trial full "$i" "$workers"; done
+        for i in 1 2; do modern_trial warm "$i" "$workers"; done
+        ;;
+esac
+for dest in "$out" "$out"/w[1-8]; do
+    if [ -d "$dest" ]; then
+        python3 "$modern/verify_results.py" "$out/chain.json" "$dest"/full-[1-6].json
+        python3 "$modern/verify_results.py" "$out/chain.json" "$dest"/warm-[1-2].json
+    fi
+done
 run blood/stack/genesis/compare.py "$ORACLE/fixtures/genesis.json.gz" --rust \
     --samples 6 --rounds 3 --warmup 1 --json "$out/genesis.json"
 
@@ -77,10 +99,7 @@ for outputs in return full; do
         --outputs "$outputs" --json "$out/cpu-$outputs.json"
 done
 if [ "${SCALE:-0}" = 1 ]; then
-    for n in 1 4 8; do
-        if [ "$n" != "$workers" ]; then modern_trials "$n" "$out/w$n"; fi
-    done
-    python3 blood/score.py "$out" --require-scale
+    python3 blood/score.py "$out" --require-rotation
 else
     python3 blood/score.py "$out"
 fi

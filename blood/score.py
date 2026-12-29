@@ -7,7 +7,7 @@ import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parent / "stack/modern"))
 from prepare import HEIGHTS, same, unique
-from report import comparable, group
+from report import comparable, group, verify_rotation
 from verify_results import validate
 
 
@@ -19,7 +19,8 @@ def midpoint(values, count, label):
     return median(samples)
 
 
-def score(directory, require_scale=False):
+def score(directory, require_scale=False, require_rotation=False):
+    require_scale = require_scale or require_rotation
     def read(name):
         return json.loads((directory / (name + ".json")).read_bytes(), object_pairs_hook=unique)
 
@@ -60,13 +61,16 @@ def score(directory, require_scale=False):
     same(len(widths), len(groups), "duplicate worker groups")
     if require_scale:
         same({1, 4, 8} <= widths, True, "execution width coverage")
+    sequence = {}
     for prefix, width in groups:
         print(f"Modern execution with {width} workers")
         for label, runs, rounds, warmup in (
                 ("first", [read(f"{prefix}full-{i}") for i in range(1, 7)], 1, 0),
                 ("repeated", [read(prefix + "warm-1"), read(prefix + "warm-2")], 5, 1)):
             same([run["order"] for run in runs], [1, 0] * (len(runs) // 2), "balanced engine order")
-            for run in runs:
+            for trial, run in enumerate(runs, 1):
+                if width in (1, 4, 8) and "sequence" in run:
+                    sequence[width, label, trial] = run["sequence"]
                 same(run["blood_workers"], width, "worker budgets")
                 validate(chain, run)
                 same(run["environment"], primary["environment"], "peer builds and host")
@@ -79,6 +83,10 @@ def score(directory, require_scale=False):
                 times = {p: median(r[key][p + "_ns_median"] for r in runs) for p in ("blood", "c", "rust")}
                 for peer in ("c", "rust"):
                     compare(f"modern {width}w {label} {key}", times["blood"], peer, times[peer])
+
+    if require_rotation or (sequence and {1, 4, 8} <= widths):
+        verify_rotation(sequence)
+        print("Verified all 24 positions in the 1/4/8 worker rotation")
 
     def measured(name):
         data = read(name)
@@ -159,7 +167,9 @@ if __name__ == "__main__":
     parser.add_argument("--require-parity", action="store_true", help="exit 1 for any slower workload")
     parser.add_argument("--require-scale", action="store_true",
                         help="require matched execution at 1/4/8 workers and process runs at 1/2/4/8")
+    parser.add_argument("--require-rotation", action="store_true",
+                        help="also require all 24 positions in the matched worker schedule")
     args = parser.parse_args()
-    slower = score(args.directory, args.require_scale)
+    slower = score(args.directory, args.require_scale, args.require_rotation)
     print(f"{len(slower)} slower comparisons", *slower, sep="\n")
     raise SystemExit(int(args.require_parity and bool(slower)))
