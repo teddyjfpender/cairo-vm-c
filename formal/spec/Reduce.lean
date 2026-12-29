@@ -240,6 +240,57 @@ theorem zero_iff {r : Nat} {x : Fp} (h : Fin.ofNat P r = x * Fin.ofNat P R) : x 
     have : x * Fin.ofNat P R = 0 := by rw [← h]; exact Fin.ext z
     exact (no_zero_divisors this).resolve_right radix_ne
 
+/-- In a partial round w is the keyed cube. With u=x+y and v=x-y
+    the first two new coordinates need only one scaled sum and a copy
+    of 2*u. The final two identities recover the ordinary coordinates
+    directly on the last round. These integer identities also hold
+    after reducing modulo the field characteristic. -/
+theorem partial_mix (x y w : Int) :
+    let u := x+y
+    let v := x-y
+    let a := 3*x+y+w
+    let b := x-y+w
+    2*(u+v+w) = a+b ∧ 2*u = a-b ∧ u-2*w = x+y-2*w ∧
+    2*u+(v+w) = a ∧ v+w = b := by
+  dsimp only
+  omega
+
+/-- Entry into partial rounds and bounds preserved by the loose
+    Montgomery representatives. Apply tidy to the scaled sum to
+    recover u < 2p. The other two lanes go straight to the next
+    iteration. The exit sums also fit before their final tidy. -/
+theorem partial_bound {x y u v w k : Nat}
+    (hx : x < 2*P) (hy : y < 2*P)
+    (hu : u < 4*P) (hv : v < 8*P)
+    (hw : w < 2*P) (hk : k < P) :
+    x+y < 4*P ∧ y ≤ x + 2*P ∧
+    x + 2*P - y < 8*P ∧
+    2*(u+v+w) < R ∧ 2*u < 8*P ∧
+    2*w ≤ u + 4*P ∧ u + 4*P - 2*w < 8*P ∧
+    u + 4*P - 2*w + k < 9*P ∧
+    2*u+(v+w) < R ∧ v+w < R := by
+  unfold R P at *
+  omega
+
+/-- The last multiply of the scalar inner loop consumes twice the
+    keyed input. The resulting doubled cube remains below 3p. -/
+theorem double_cube {x : Nat} (hx : x < 9*P) :
+    2*x < R ∧ reduce (x*x) < R ∧ reduce (reduce (x*x) * (2*x)) < 3*P := by
+  obtain ⟨m, hm, hs⟩ := reduce_exact (x*x)
+  obtain ⟨n, hn, ho⟩ := reduce_exact (reduce (x*x) * (2*x))
+  have bound := Nat.mul_le_mul (Nat.le_of_lt hx) (Nat.le_of_lt hx)
+  have second := Nat.mul_le_mul_left (reduce (x*x)) (show 2*x ≤ 18*P by omega)
+  unfold R P at *
+  omega
+
+theorem double_mix {u v w2 k : Nat} (hu : u < 4*P)
+    (hv : v < 8*P) (hw : w2 < 3*P)
+    (hk : k < P) :
+    2*(u+v)+w2 < R ∧ 2*u < 8*P ∧
+    w2 ≤ u+k+4*P ∧ u+k+4*P-w2 < 9*P := by
+  unfold R P at *
+  omega
+
 end Spec.Reduce
 
 #print axioms Spec.Reduce.lower_exact
@@ -249,3 +300,7 @@ end Spec.Reduce
 #print axioms Spec.Reduce.unique_eq
 #print axioms Spec.Reduce.out_eq
 #print axioms Spec.Reduce.zero_iff
+#print axioms Spec.Reduce.partial_mix
+#print axioms Spec.Reduce.partial_bound
+#print axioms Spec.Reduce.double_cube
+#print axioms Spec.Reduce.double_mix

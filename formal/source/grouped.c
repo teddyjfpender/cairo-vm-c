@@ -60,8 +60,18 @@ CvmError cvm_hint_run(Cvm *v, const CvmHint *h, CvmHost *host)
     CHECK(0, "no hint runs");
     return CVM_HINT;
 }
+
+CvmError cvm_class_hint(Cvm *v, const CvmHint *h, CvmHost *host)
+{
+    (void)v; (void)h; (void)host;
+    CHECK(0, "no hint of a class runs");
+    return CVM_HINT;
+}
 #define cvm_hint_run hint_run_unused
+#define cvm_class_hint class_hint_unused
+CvmError hint_run_unused(Cvm *v, const CvmHint *h, CvmHost *host);
 #include "../../src/hints.c"            /* for the tags of the instructions */
+#undef cvm_class_hint
 #undef cvm_hint_run
 
 #define CALL 0x1104800180018000UL       /* call rel */

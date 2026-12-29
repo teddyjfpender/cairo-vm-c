@@ -20,6 +20,7 @@ Segment *cvm_temp_segment(const Cvm *v, long seg)
     return i < v->temp_count ? v->temps->rows+i : NULL;
 }
 
+CVM_COLD
 void cvm_temp_release(Cvm *v)
 {
     Temps *t;
@@ -207,6 +208,7 @@ static CvmError move_cells(Cvm *v, size_t *used)
     return CVM_OK;
 }
 
+CVM_COLD
 CvmError cvm_temp_finish(Cvm *v, const CvmAddr *dst, size_t n)
 {
     size_t used;

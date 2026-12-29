@@ -3,6 +3,7 @@
 #include "internal.h"
 #include "pedersen.h"
 #include "poseidon.h"
+#include "poseidon_batch.h"
 
 /* Spreads the bits of a number that selects a slot. Any function would do, since
  * the whole input is compared: formal/source/cache.c puts an unknown one here, and
@@ -49,6 +50,7 @@ struct CvmCache {
     Entry *entries;
 };
 
+CVM_COLD
 CvmCache *cvm_cache_new(size_t n)
 {
     CvmCache *cache;
@@ -80,6 +82,7 @@ void cvm_cache_free(CvmCache *cache)
     free(cache);
 }
 
+CVM_COLD
 void cvm_cache_clear(CvmCache *cache)
 {
     /* Logically invalidate all tables in constant time. Zero marks
@@ -131,6 +134,7 @@ void cvm_cache_stats(const CvmCache *cache, size_t *hits, size_t *misses)
     *misses = cache->misses;
 }
 
+CVM_COLD
 CvmError cvm_cache_components(CvmCache *cache, size_t n)
 {
     if (!cache || cache->parts) return CVM_HINT;
@@ -243,11 +247,14 @@ int cvm_hash_pair(const Cvm *v, Felt *out, const Felt in[2])
 
 /* This cache sits below the short per-VM result table. It handles both
  * wraparound there during stop validation and repeated public inputs in
- * later frames. The caller still compares every supplied output. */
-int cvm_cached_poseidon(CvmCache *cache, Felt out[3], const Felt in[3])
+ * later frames. The caller still compares every supplied output.
+ *
+ * Find a permutation and copy its output, unless out is NULL. *set is the first place
+ * of its set, hit or not. The place itself is not handed on: CBMC would then have to
+ * treat it as unknown. */
+static int locate_poseidon(const CvmCache *cache, const Felt in[3], Felt *out, size_t *set)
 {
-    Permutation *p;
-    Felt fresh[3];
+    const Permutation *p;
     CvmWord k;
     size_t base, mask, i;
     k = in[0].limb[0] ^ in[1].limb[0]*257UL ^ in[2].limb[0];
@@ -258,21 +265,49 @@ int cvm_cached_poseidon(CvmCache *cache, Felt out[3], const Felt in[3])
      * slot in the set even if an earlier tag is stale. */
     mask = cache->perm_mask & (PERM_WAYS-1);
     base = (k ^ (k >> 32)) & cache->perm_mask & ~mask;
+    *set = base;
     for (i = base; i <= base+mask; ++i) {
         p = cache->permutations+i;
         if (cache->perm_tags[i] == cache->generation &&
             !memcmp(in,p->input,sizeof p->input)) {
-            memcpy(out,p->output,sizeof p->output);
+            if (out) memcpy(out,p->output,sizeof p->output);
             return 1;
         }
     }
-    /* Advance the replacement cursor only for a valid permutation. */
-    if (!cvm_poseidon(fresh,in)) return 0;
-    i = base + (cache->perm_next[base/PERM_WAYS]++ & mask);
-    p = cache->permutations+i;
+    return 0;
+}
+
+/* Advance the replacement cursor only for a valid permutation. */
+static void insert_poseidon(CvmCache *cache, size_t set, const Felt in[3],
+                            const Felt out[3])
+{
+    size_t mask = cache->perm_mask & (PERM_WAYS-1);
+    size_t i = set + (cache->perm_next[set/PERM_WAYS]++ & mask);
+    Permutation *p = cache->permutations + i;
     memcpy(p->input,in,sizeof p->input);
-    memcpy(p->output,fresh,sizeof p->output);
-    memcpy(out,fresh,sizeof fresh);
+    memcpy(p->output,out,sizeof p->output);
     cache->perm_tags[i] = cache->generation;
+}
+
+#ifdef CVM_POSEIDON_BATCH
+/* Preflight never changes the cache. On publication, re-probe in row
+ * order so duplicates and collisions see exactly the preceding inserts. */
+int cvm_poseidon_probe(CvmCache *cache, const Felt in[3], const Felt *computed)
+{
+    size_t set;
+    if (locate_poseidon(cache,in,NULL,&set)) return 1;
+    if (computed) insert_poseidon(cache,set,in,computed);
+    return 0;
+}
+#endif
+
+int cvm_cached_poseidon(CvmCache *cache, Felt out[3], const Felt in[3])
+{
+    Felt fresh[3];
+    size_t set;
+    if (locate_poseidon(cache,in,out,&set)) return 1;
+    if (!cvm_poseidon(fresh,in)) return 0;
+    insert_poseidon(cache,set,in,fresh);
+    memcpy(out,fresh,sizeof fresh);
     return 1;
 }

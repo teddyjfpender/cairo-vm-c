@@ -63,12 +63,29 @@ void cvm_engine_destroy(CvmEngine *engine);
  * when present. The output may alias either input. Null pointers or
  * noncanonical inputs return 0 without writing. Variable time. */
 int cvm_engine_pedersen(const CvmEngine *engine, Felt *out, const Felt in[2]);
+/* Hash count independent contiguous pairs to count outputs. Arrays must
+ * be disjoint or out == pairs. Requires a live engine. A zero count succeeds.
+ * Any noncanonical word rejects the entire batch before writing. */
+int cvm_engine_pedersen_many(const CvmEngine *engine, Felt *out,
+                             const Felt *pairs, size_t count);
 /* Public permutations used by transaction hashes and selectors. Inputs are
  * three canonical field elements for Poseidon, or 25 complete 64-bit lanes
  * in x+5*y order for Keccak-f[1600]. Pass valid arrays. Poseidon accepts
  * in-place calls and returns zero without writing on a noncanonical input.
  * Both are variable time and intended for public data. */
 int cvm_poseidon(Felt out[3], const Felt in[3]);
+
+/* Independent contiguous rows of three words each, in place. Zero rows
+   succeed, including a null pointer. For a positive count, supply writable
+   storage for all rows. Fail atomically on null, size overflow or any
+   noncanonical word. Variable time, for public VM inputs. */
+#define CVM_POSEIDON_MANY 1
+int cvm_poseidon_many(Felt *states, size_t count);
+
+/* Number of rows processed by a single call to the native kernel,
+   or one if this build or CPU requires scalar permutations. */
+size_t cvm_poseidon_width(void);
+
 void cvm_keccak_f(unsigned long lanes[25]);
 /* What cvm_class_compile did not accept. The texts are constants. */
 typedef struct {

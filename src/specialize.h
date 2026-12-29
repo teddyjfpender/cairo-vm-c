@@ -1,6 +1,7 @@
 #ifndef CVM_SPECIALIZE_H
 #define CVM_SPECIALIZE_H
 #include "internal.h"
+#include "touch.h"
 
 /* A failed guard leaves this instruction untouched for full deduction.
  * All of these paths require a prevalidated plan from the same image. */
@@ -177,11 +178,12 @@ static int cvm_inverse(CvmValue *r, const CvmValue *x, const CvmValue *y, unsign
 }
 
 /* Each file that includes this has its own copy of all functions. But the two
- * files with the loop of a class share the two largest, which do not go into
- * that loop: cpu.c lends them and touch.c borrows them. */
+ * files with the loop of a class share the largest, which do not go into that
+ * loop: cpu.c lends them and touch.c borrows them. */
 #if defined(CVM_LEND) || defined(CVM_BORROW)
 size_t cvm_equation_with(Cvm *v, const CvmInsn *d, CvmDivisors *m);
 size_t cvm_append(Cvm *v, const CvmInsn *d, size_t n);
+size_t cvm_indirect_step(Cvm *v, const CvmInsn *d, unsigned char *marks, CvmTouch *touch);
 #define CVM_LENT
 #else
 #define CVM_LENT static
@@ -417,11 +419,12 @@ CVM_LENT size_t cvm_append(Cvm *v, const CvmInsn *d, size_t n)
     }
     return i;
 }
-#endif
 
 /* [dst] = [[op0]+offset]. The plan excludes arithmetic and control
  * transfers. Never treat the program suffix as image data. */
-static size_t cvm_indirect(Cvm *v, const CvmInsn *d)
+CVM_APART
+CVM_LENT size_t cvm_indirect_step(Cvm *v, const CvmInsn *d, unsigned char *marks,
+                                  CvmTouch *touch)
 {
     Segment *s, *t;
     CvmValue *x, *y;
@@ -498,9 +501,39 @@ static size_t cvm_indirect(Cvm *v, const CvmInsn *d)
         *y = *value;
         if (a.off >= t->used) t->used = a.off+1;
     }
+    /* Only a successful instruction reaches this point. Use its checked
+     * coordinates while they are still live. The image counts in full,
+     * builtins contribute no holes and the stack is counted at return. */
+    if (marks) {
+        marks[i] = 1;
+        marks[j] = 1;
+        if (a.seg && !t->builtin) {
+            if (a.seg == 1) marks[a.off] = 1;
+            else {
+                /* Both slices are nonempty. Normal VMs reserve them in
+                 * one allocation, with the stack before every segment
+                 * numbered two or higher. Fuzz builds split the slices. */
+                unsigned char *seen;
+#ifdef CVM_OWN_BLOCKS
+                seen = touch->seen+cvm_cells_before(v,t)+a.off;
+#else
+                seen = marks+(t->data-s->data)+a.off;
+#endif
+                touch->count[a.seg] += !*seen;
+                *seen = 1;
+            }
+        }
+    }
     if (d->ap == 2) ++v->r.ap;
     ++v->r.pc.off;
     return 1;
+}
+
+#endif
+
+static size_t cvm_indirect(Cvm *v, const CvmInsn *d)
+{
+    return cvm_indirect_step(v,d,NULL,NULL);
 }
 
 /* Control transfers share their guards between the class loop, the

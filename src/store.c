@@ -54,7 +54,7 @@ static CvmProgram *program_image(const Felt *code, size_t words, int footer)
     p->count = n;
     for (i = 0; i < n; ++i) {
         word = i == words ? &ret : code+i;
-        if (!felt_valid(word)) {
+        if (!VALID_WORD(word)) {
             cvm_program_free(p);
             return NULL;
         }
@@ -99,6 +99,7 @@ typedef struct {
     ResultMemo results;
 } Storage;
 
+CVM_COLD
 void cvm_free(Cvm *v)
 {
     Storage *space = (Storage *)v;
@@ -174,6 +175,7 @@ static CvmValue *cells(Storage *space)
     return calloc(space->total,sizeof *space->cells);
 }
 
+CVM_COLD
 Cvm *cvm_new(const CvmProgram *p, const size_t *caps, size_t n, unsigned ext)
 {
     Storage *space;

@@ -295,6 +295,10 @@ FAULTS["src/legacy.c"] = {
     "the places of error messages are lost": ("c->message_count = message_count;", "c->message_count = 0;"),
 }
 FAULTS["src/specialize.h"] = {
+    "an indirect step forgets a stack target":
+        ("if (a.seg == 1) marks[a.off] = 1;", "if (a.seg == 1) (void)0;"),
+    "an indirect step counts a repeated external target twice":
+        ("touch->count[a.seg] += !*seen;", "++touch->count[a.seg];"),
     "the fast loop judges a signature at the end":
         ("if (v->sign_at_write && t->builtin == CVM_ECDSA) return 0;", ""),
     "a short sum forgets the first carry": ("    x[1] = a->as.f.limb[1] + c;", "    x[1] = a->as.f.limb[1];"),
@@ -312,6 +316,20 @@ FAULTS["src/specialize.h"] = {
     "a deduced cell lies behind the used ones": ("    if (fresh && fresh >= s->data+s->used) s->used = (size_t)(fresh-s->data)+1;", ""),
 }
 FAULTS["src/hints.c"] = {
+    "a witness shift ignores the low word of its multiplier":
+        ("if (x->limb[0] | x->limb[3]) return 0;", "if (x->limb[3]) return 0;"),
+    "a comparison on FP supplies a branch on AP":
+        ("z->insn.dst_fp == first->out[0].fp && z->insn.dst == first->out[0].offset",
+         "z->insn.dst == first->out[0].offset"),
+    "a packed AP source omits prior advances":
+        ("128-back+((kind & PUSH_FP) ? 0 : n)", "128-back"),
+    "a prepared syscall forgets its pointer adjustment":
+        ("a->off += arg->imm.limb[0];", ""),
+    "a prepared calculation bypasses an intervening hint":
+        ("if (n && h->ops[pc] >= OP_HINT) break;", ""),
+    "a periodic append bypasses an intervening hint":
+        ("h->bounds[pc] == h->bounds[pc+p->plan[pc].argument]",
+         "h->bounds[pc] <= h->bounds[pc+p->plan[pc].argument]"),
     "a pair that one hint writes is judged at the end":
         ("if (v->sign_at_write) for (i = 0; i < n; ++i) TRY(cvm_signed(v,at[i],out+i));", ""),
     "a long table of hints begins an instruction early":
@@ -420,6 +438,32 @@ FAULTS["src/copy_limit.h"] = {
     "constants that are copied together stop too late": ("        distance /= 2;", ""),
 }
 FAULTS["src/class_loop.h"] = {
+    "prepared arithmetic and appends leave no trace rows after the first":
+        ("                else if (rows && i > 1) run_rows(plan,rows+n,i-1,pc,ap,fp);\n", ""),
+    "a row after an immediate in a prepared run has the PC of a shorter step":
+        ("        pc += 1+(d->source & 1);", "        ++pc;"),
+    "the rows of a prepared run all have the AP of the first one":
+        ("        ap += d->ap > 1; ", "        "),
+    "a witness with only a high word is treated as zero":
+        ("if (!(lo | hi)) { *out = *a; return 1; }", "if (!lo) { *out = *a; return 1; }"),
+    "the 123-bit witness shift drops the low carry":
+        ("out->limb[2] = (lo >> 5) + (hi << 59);", "out->limb[2] = hi << 59;"),
+    "the 128-bit witness shift admits a 124-bit factor":
+        ("shift == 128 && !(hi >> 59)", "shift == 128 && !(hi >> 60)"),
+    "the third range witness crosses the stop":
+        ("halt-pc >= 3 && t->cap-at.off >= 3", "t->cap-at.off >= 3"),
+    "the last range witness loses its stack mark":
+        ("                        marks[w] = 1;", ""),
+    "the third range witness skips the 128-bit bound":
+        ("mem[w].as.f.limb[2] | mem[w].as.f.limb[3]", "0"),
+    "a prepared calculation runs over the stop":
+        ("step < n && pc != halt", "step < n"),
+    "a prepared calculation ignores a failed equality":
+        ("if (!cvm_felt_equal(&result,&dst->as.f)) break;", ""),
+    "a prepared calculation forgets the destination":
+        ("            marks[k] = 1;\n        }\n        pc += 1+", "        }\n        pc += 1+"),
+    "a comparison on a sum excludes equality":
+        ("quick_order(&h->args[0].imm,&sum,h->kind == CVM_LE)", "quick_order(&h->args[0].imm,&sum,0)"),
     "a short call steps past its target stop":
         ("n+1 < budget && z->argument != halt", "n+1 < budget"),
     "a short call steps past the budget":
@@ -441,12 +485,19 @@ FAULTS["src/class_loop.h"] = {
     "a short call forgets its frame":
         ("    if (marks) marks[ap] = marks[ap+1] = 1;\n    if (!both)", "    if (marks) marks[ap] = 1;\n    if (!both)"),
     "a comparison branch forgets its predicate":
-        ("marks[r->fp-1] = 1;\n                    marks[(d->dst_fp ? r->fp : r->ap)+(size_t)d->dst] = 1;",
-         "marks[r->fp-1] = 1;"),
+        ("marks[v->r.fp-1] = 1;\n        marks[i] = 1;", "marks[v->r.fp-1] = 1;"),
     "a successful arithmetic append forgets its input":
         ("marks[i] = 1;\n                        if (d->source != 1)", "if (d->source != 1)"),
     "a committed copy range is one slot short":
-        ("memset(marks+ap,1,i);", "memset(marks+ap,1,i-1);"),
+        ("                    memset(marks+ap,1,i);", "                    memset(marks+ap,1,i-1);"),
+    "a repeated period loses its committed tail":
+        ("memcpy(mem+ap+i,mem+ap,chunk*sizeof *mem);", "memset(mem+ap+i,0,chunk*sizeof *mem);"),
+    "a packed run marks a dummy frame slot even for pure adjustments":
+        ("if (marks && !only_adjustments) marks[fp-1] = 1;", "if (marks) marks[fp-1] = 1;"),
+    "a packed append counts the last immediate as another instruction":
+        ("pc+i+(push[i-1].code >> 3);", "pc+i;"),
+    "a prepared append forgets its last destination mark":
+        ("memset(marks+v->r.ap,1,i);", "memset(marks+v->r.ap,1,i-1);"),
     "copies that run together leave no registers behind":
         ("                    rows[n+j].ap = ap+j;", "                    rows[n+j].ap = ap;"),
     "copies that run together count as one":
@@ -476,6 +527,10 @@ FAULTS["src/class_loop.h"] = {
          "        if (marks) { rows[n-omit] = v->r; --rows[n-omit].ap; }\n#endif\n        err = cvm_execute(v,d);"),
     "a row has the registers from before a system call":
         ("                if (rows && !marks && h->hints[i].kind == CVM_SYSCALL)\n                    rows[n-omit] = v->r;\n", ""),
+}
+FAULTS["src/plan.c"] = {
+    "a plan drops the high half of a constant": (" && p->image[i+1].as.f.limb[0] <= UINT_MAX", ""),
+    "a plan drops the high half of a target": (" || to.limb[0] > UINT_MAX", ""),
 }
 FAULTS["src/cpu.c"] = {
     "a group has one row": ("                    if (n > 1) group_rows(v->program,trace+completed,old,n);\n", ""),
@@ -531,7 +586,7 @@ LIMITS = {
         "bitwise allows 252 bits": ("(in[0].limb[3] | in[1].limb[3]) >> 59)", "(in[0].limb[3] | in[1].limb[3]) >> 60)"),
         "an input of the largest size that nobody used is accepted":
             ("if ((in[0].limb[3] | in[1].limb[3]) >> 59) return CVM_BUILTIN;", ""),
-        "a pointer that nobody used fails the contract": ("if (e == CVM_MISSING && !fill && unanswered(s,base)) continue;", ""),
+        "a pointer that nobody used fails the contract": ("if (e == CVM_MISSING && !fill && unanswered(s,base)) {", "if (0) {"),
         "Keccak refuses 200 bits": ("(in[i].limb[3] >> 8)", "(in[i].limb[3] >> 7)"),
     },
     "src/syscall.c": {
@@ -675,6 +730,22 @@ a deferred instruction keeps the AP from before a preceding append
 a group has one row
 a row has the registers from before a system call
 equal appends run over the stop address
+an indirect step forgets a stack target
+a witness shift ignores the low word of its multiplier
+a comparison on FP supplies a branch on AP
+a prepared calculation bypasses an intervening hint
+a periodic append bypasses an intervening hint
+a witness with only a high word is treated as zero
+the 123-bit witness shift drops the low carry
+the 128-bit witness shift admits a 124-bit factor
+the third range witness crosses the stop
+the last range witness loses its stack mark
+the third range witness skips the 128-bit bound
+a prepared calculation runs over the stop
+a prepared calculation ignores a failed equality
+a comparison on a sum excludes equality
+a repeated period loses its committed tail
+a packed run marks a dummy frame slot even for pure adjustments
 equal appends run over a hint
 generated code runs past the budget
 """,
@@ -761,7 +832,8 @@ def fails(root, changed):
                    "play": [sys.executable, "-B", str(ROOT/"tests/play.py")],
                    "writes": [sys.executable, "-B", str(ROOT/"tests/writes.py")]}.get(name, [root/name])
         built = {"EDGES": str(root/"edges"), "PLAY": str(root/"play"), "WRITES": str(root/"writes")}
-        if subprocess.run(command, env={**os.environ, **built}, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode:
+        sink = subprocess.DEVNULL if changed else None      # say why the tests fail without a fault
+        if subprocess.run(command, env={**os.environ, **built}, stdout=sink, stderr=sink).returncode:
             return name
     return None
 

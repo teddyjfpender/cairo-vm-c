@@ -50,7 +50,10 @@ def command(case, root=ROOT):
 
 
 def prove(case):
-    verify(f"grouped {case}", {"grouped": COUNTS[case.split(", ")[-1]], "cvm_hint_run": 1, "cvm_blake_step": 1, "felt_mul": 1, "felt_div": 1}, command(case))
+    way = case.split(", ")[-1]
+    # The loop of a class calls cvm_class_hint. Only cpu.c has another loop, which calls cvm_hint_run.
+    hints = {"cvm_class_hint": 1, **({"cvm_hint_run": 1} if way == "plain" else {})}
+    verify(f"grouped {case}", {"grouped": COUNTS[way], **hints, "cvm_blake_step": 1, "felt_mul": 1, "felt_div": 1}, command(case))
 
 
 def cover(program):

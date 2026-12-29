@@ -71,6 +71,31 @@ def check_product_bounds():
     assert max(-(lo[8] >> 11), hi[8] >> 11) < 1 << 36
 
 
+def check_product_words(lib):
+    if not hasattr(lib, "test_product_words"):
+        return
+    rng = Random(0xAD0128)
+    words = c.c_ulong * 8
+    mul = lib.test_product_words
+    mul.argtypes = [c.POINTER(c.c_ulong), c.POINTER(Felt), c.POINTER(Felt)]
+    mul.restype = None
+
+    def product(a, b):
+        result = words()
+        mul(result, a, b)
+        return sum(word << (64*i) for i, word in enumerate(result))
+
+    edges = [0, 1, WORD//2, WORD-2, WORD-1]
+    edges += [n-1 for n in (WORD**2, WORD**3, WORD**4)] + [P-1, P, P+1]
+    pairs = [(x, y) for x in edges for y in edges]
+    pairs += [(rng.getrandbits(256), rng.getrandbits(256)) for _ in range(4096)]
+    for x, y in pairs:
+        a, b = Felt(x), Felt(y)
+        assert product(a, b) == x*y
+        assert product(a, a) == x*x
+    print(f"ADX: {len(pairs)} raw products and squares matched all eight limbs")
+
+
 def check_divsteps(lib):
     """Replay the signed GCD one bit at a time, without matrix batching."""
     bits = lib.test_div_bits()
@@ -247,9 +272,24 @@ def check(lib):
                     for n in (x+d, P-x+d) if 0 <= n < P})
     products = [(x, y) for x in edges for y in edges]
     products += [(rng.randrange(P), rng.randrange(P)) for _ in range(3000)]
+    # Two RC128 operands, including the smallest product above 2^251
+    # for each divisor. Both signs of the one-word fold and the first
+    # word above its shortcut are checked with all three destinations.
+    cap = 1 << 128
+    narrow = [WORD, WORD+1, cap//32, cap//2, cap-2, cap-1]
+    for y in narrow:
+        split = (1 << 251)//y
+        for x in [*narrow, split-1, split, split+1]:
+            if 0 <= x < cap:
+                products.extend([(x, y)]*3)
+    products += [(rng.randrange(cap), rng.randrange(cap)) for _ in range(2048)]
+    for y in [*(1 << k for k in (32, 53, 54, 55, 58, 63)), WORD-1]:
+        for b in (y-1, y, y+1):
+            for x in (WORD**3-1, WORD**3, P-1, P-2, rng.randrange(P)):
+                products.extend([(x, b), (b, x)]*3)
     for i, (x, y) in enumerate(products):
         a, b = Felt(x), Felt(y)
-        dest = a if i % 2 else b
+        dest = (a, b, Felt(42))[i % 3]
         lib.felt_mul(dest, a, b)
         assert int(dest) == x*y % P, (x, y)
     print(f"felt: {len(pairs)} pairs, {len(squares)} squares, "
@@ -260,4 +300,6 @@ if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as scratch:
         check(library(scratch, "felt"))
     with tempfile.TemporaryDirectory() as scratch:
-        check_divsteps(library(scratch, "../tests/divsteps"))
+        lib = library(scratch, "../tests/divsteps", "../tests/field_words")
+        check_divsteps(lib)
+        check_product_words(lib)

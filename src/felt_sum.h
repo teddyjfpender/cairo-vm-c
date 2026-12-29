@@ -13,10 +13,7 @@ static void cvm_felt_sum(Felt *r, const Felt *a, const Felt *b)
     const unsigned long top = 0x0800000000000011UL;
     unsigned long x, y, z, h, c, borrow;
 
-    x = cvm_add_word(a->limb[0], b->limb[0], 0, &c);
-    y = cvm_add_word(a->limb[1], b->limb[1], c, &c);
-    z = cvm_add_word(a->limb[2], b->limb[2], c, &c);
-    h = a->limb[3] + b->limb[3] + c;
+    cvm_add4(&x, &y, &z, &h, a->limb, b->limb);
     /* p is (top,0,0,1). A nonzero low limb settles a high
        tie and can absorb the entire low correction without a
        borrow. Preserve the full chain when that limb is zero. */

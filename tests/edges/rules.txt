@@ -97,6 +97,7 @@ limit STATE | state.c cvm_answer | what a callback may answer: our own interface
 # encode.c, plan.c, repeat.c, cache.c, natural.c, residue.h, felt.c, curve.c, ec.c, jacobian.h, keccak.c,
 # keccak_schedule.h, poseidon.c, poseidon_keys.h, pedersen.h, blake.c, blake3.c, blake_batch.h, sha2.c, sha3.c,
 # signature.h, curve_constants.h, dict_bins.h, assigned.h, borrow.h, gas.h, hint_word.h, info.h, internal.h,
-# journal.h, quick.h, slot.h, specialize.h, touch.h, worker.h, class_loop.h, copy_limit.h, engine.c
+# journal.h, quick.h, slot.h, specialize.h, touch.h, worker.h, class_loop.h, copy_limit.h, engine.c,
+# divsteps.h, xyzz.h, product_adx.h, stark_scalar.h, poseidon_batch.h, poseidon_ifma.h
 # felt_sum.h shares felt addition with specialize.h. compact.c and packed.h use the same CPU rules
 # with a separate opt-in mutable cell representation for plain runs.

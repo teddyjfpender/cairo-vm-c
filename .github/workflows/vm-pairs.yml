@@ -1,0 +1,271 @@
+name: Paired VM and Blockifier measurements
+on:
+  push:
+    branches: [perf/compiled-runs-and-crypto]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: vm-runs-${{ github.ref }}
+  cancel-in-progress: true
+env:
+  CFLAGS: -O3 -march=native -DCVM_USE_INT128 -DCVM_USE_SIMD
+  HOST_REV: dbc06afcbce7ee151e10b4ec411ab00ddb7636ae
+  VM_REV: 6909ddf24ec320700d362d1dc2024dd1c0180ac5
+jobs:
+  compare:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Compile both VMs with the same compiler and Blockifier sources
+        run: |
+          lscpu
+          gcc --version
+          git worktree add --detach ../control "$VM_REV"
+          for side in control candidate; do
+            git worktree add --detach "../host-$side" "$HOST_REV"
+          done
+          make -j4 -C ../host-control/blockifier CVM="$PWD/../control" all build/test-profile
+          make -j4 -C ../host-candidate/blockifier CVM="$PWD" all build/test-profile
+      - name: Check signed calls, complete blocks and phase accounting
+        run: |
+          make -C ../host-candidate/blockifier CVM="$PWD" check
+          python3 -IB bench/crypto/block_pairs.py ../host-control/blockifier ../host-candidate/blockifier > build/blocks.json
+      - name: Compare primitives and contract calls with checked outputs
+        run: |
+          make -j4 all
+          make -j4 -C ../control all
+          python3 -IB bench/crypto/measure.py ../control --pairs 11 --baseline-digests \
+            --poseidon-tails --drivers append_calls curve_calls field_calls pedersen_calls poseidon_rows primitives ecdsa_calls public > build/pairs.json
+
+      - name: Validate VM code in the benchmark build
+        run: |
+          make -j4 check-c check-heap check-stack
+          FIELD_FLAGS="$CFLAGS" python3 -B tests/poseidon.py
+          FIELD_FLAGS="$CFLAGS" python3 -B tests/field.py
+          python3 -B bench/crypto/ec_oracle.py --seed 1 build/libcvm.so
+          python3 -B bench/crypto/ecdsa_oracle.py --seed 1 build/libcvm.so
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: checked-samples
+          path: |
+            build/blocks.json
+            build/pairs.json
+          if-no-files-found: error
+  portable:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Check compiled carry chains and planted mistakes
+        run: |
+          if ! ldconfig -p | grep 'libz3.so.4'; then
+            sudo apt-get update -qq
+            sudo apt-get install -y libz3-4
+          fi
+          make check-kernels CC=gcc
+      - name: Exercise generic x86 dispatch and missing CPU support
+        run: |
+          generic="-O3 -march=x86-64 -DCVM_USE_INT128 -DCVM_DISPATCH_IFMA"
+          FIELD_FLAGS="$generic" python3 -B tests/poseidon.py
+          FIELD_FLAGS="$generic -D__builtin_cpu_supports(x)=0" python3 -B tests/poseidon.py
+          CC=clang FIELD_FLAGS="$generic" python3 -B tests/poseidon.py
+      - name: Portable GCC and native Clang checks
+        run: |
+          make -s -j4 CFLAGS="-O3" check
+          make -s clean
+          target=-march=native
+          # Some Clang versions infer incompatible AVX10 feature widths
+          # on AVX-512 hosts. Select only advertised features in that case.
+          if ! clang -Werror "$target" -x c -c /dev/null -o /dev/null; then
+            target=-march=x86-64
+            for feature in bmi2 adx avx2 avx512f avx512dq avx512ifma; do
+              if grep -qw "$feature" /proc/cpuinfo; then target="$target -m$feature"; fi
+            done
+          fi
+          echo "Clang target $target"
+          make -s -j4 CC=clang CFLAGS="-O3 -DCVM_USE_INT128 -DCVM_USE_SIMD $target" check-c
+          make -s clean
+          # All x86 runners compile the IFMA paths, even without execution support.
+          make -s -j4 CC=gcc CFLAGS="$CFLAGS -mavx512f -mavx512ifma -mavx512dq" all
+  assurance:
+    if: contains(github.event.head_commit.message, '[verify]')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Exercise VM paths under ASan and UBSan
+        run: |
+          lscpu
+          make -s -j4 sanitize SANBUILD="-DCVM_USE_INT128 -DCVM_USE_SIMD -march=native"
+          make clean
+          target=-march=native
+          # Some Clang versions infer incompatible AVX10 feature widths
+          # on AVX-512 hosts. Select only advertised features in that case.
+          if ! clang -Werror "$target" -x c -c /dev/null -o /dev/null; then
+            target=-march=x86-64
+            for feature in bmi2 adx avx2 avx512f avx512dq avx512ifma; do
+              if grep -qw "$feature" /proc/cpuinfo; then target="$target -m$feature"; fi
+            done
+          fi
+          echo "Clang target $target"
+          make -s -j4 CC=clang sanitize SANBUILD="-DCVM_USE_INT128 -DCVM_USE_SIMD $target"
+          make clean
+      - name: Compare with the executable Lean specification
+        if: always()
+        run: |
+          make clean
+          make proof-tools TOOLS=lean
+          make -j4 check-spec
+      - name: Require the Lean and differential gates to reject planted mistakes
+        if: contains(github.event.head_commit.message, '[planted]')
+        run: make check-spec-planted
+  faults:
+    if: contains(github.event.head_commit.message, '[faults]')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Require independent rejection of planted mistakes
+        run: |
+          make -s -j4 all
+          make -s -j4 check-faults
+  experiment:
+    if: contains(github.event.head_commit.message, '[experiment]')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Isolate generator checks and trace specialization
+        run: |
+          git worktree add --detach ../earlier 5166e616a31baa9dea8d482c0ddea70897bce56a
+          lscpu
+          make -j4 -s all
+          make -j4 -s -C ../earlier all
+          size build/ec.o build/touch.o ../earlier/build/{ec,touch}.o
+          python3 -IB bench/crypto/measure.py ../earlier --pairs 15 --baseline-digests \
+            --drivers primitives ecdsa_calls public append_calls > build/incremental.json
+  legacy:
+    if: contains(github.event.head_commit.message, '[diagnose]')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Recheck both revisions with GCC PIE and fatal sanitizer errors
+        run: |
+          lscpu
+          gcc --version
+          git worktree add --detach ../control "$VM_REV"
+          rc=0
+          for side in ../control .; do
+            make -s -C "$side" -j4 CFLAGS="$CFLAGS -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer -fno-sanitize-recover=all" build/test-legacy
+            objdump -d "$side/build/test-legacy" | sed -n '/<random_point>:/,+95p'
+            for i in 1 2 3 4; do
+              (cd "$side" && ./build/test-legacy) || rc=1
+            done
+          done
+          if grep -qw avx512f /proc/cpuinfo; then
+            make clean
+            make -s -j4 CFLAGS="$CFLAGS -O1 -g -mprefer-vector-width=512 -fsanitize=address,undefined -fno-omit-frame-pointer -fno-sanitize-recover=all" build/test-legacy
+            for i in 1 2 3 4; do ./build/test-legacy; done
+          fi
+          exit "$rc"
+  instructions:
+    if: contains(github.event.head_commit.message, '[instructions]')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Compare both revisions with the unchanged public instruction limits
+        run: |
+          unset CFLAGS
+          if ! command -v valgrind; then
+            sudo apt-get update
+            sudo apt-get install -y --no-install-recommends valgrind
+          fi
+          valgrind --version
+          git worktree add --detach ../control "$VM_REV"
+          rc=0
+          for side in ../control .; do
+            make -j4 -s -C "$side" check-speed || rc=1
+          done
+          exit "$rc"
+  coverage:
+    if: contains(github.event.head_commit.message, '[mix]')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Count signed execution paths in an independent instrumented build
+        run: |
+          git worktree add --detach ../profile "$HOST_REV"
+          export CFLAGS="$CFLAGS --coverage"
+          make -s -C ../profile/blockifier -j4 CVM="$PWD" all
+          (cd ../profile/blockifier && python3 -B signed/run.py --built --rounds 3)
+          gcov -o build src/touch.c src/cpu.c
+          for f in class_loop.h.gcov specialize.h.gcov; do
+            grep -E '^ *[1-9][0-9]*[*]?:' "$f"
+          done
+  signed:
+    if: github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[signed]')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      RUSTFLAGS: -Ctarget-cpu=native
+      CARGO_PROFILE_RELEASE_CODEGEN_UNITS: 16
+      CARGO_BUILD_JOBS: 3
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Run typed signed candidates against published Rust
+        run: |
+          git worktree add --detach ../host "$HOST_REV"
+          git worktree add --detach ../control "$VM_REV"
+          export CARGO_TARGET_DIR="$RUNNER_TEMP/paired"
+          rustc -Vv
+          lscpu
+          mkdir -p build
+          for side in control candidate; do
+            if [ "$side" = control ]; then
+              export CAIRO_VM_C="$(realpath ../control)"
+            else
+              export CAIRO_VM_C="$PWD"
+            fi
+            python3 -B ../host/blockifier/oracle/build.py --public
+            cp "$CARGO_TARGET_DIR/release/bridge" "build/$side"
+          done
+          sha256sum build/control build/candidate
+          python3 -IB bench/crypto/typed_pairs.py ../host/blockifier build/control build/candidate > build/default.json
+          export MALLOC_ARENA_MAX=2 MALLOC_MMAP_THRESHOLD_=131072 MALLOC_TRIM_THRESHOLD_=1048576
+          python3 -IB bench/crypto/typed_pairs.py ../host/blockifier build/control build/candidate > build/allocator.json
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: typed-samples
+          path: |
+            build/default.json
+            build/allocator.json
+          if-no-files-found: error

@@ -1,6 +1,7 @@
 #ifndef CVM_CURVE_H
 #define CVM_CURVE_H
 
+#include <stddef.h>
 #include "felt.h"
 
 #ifdef __cplusplus
@@ -31,6 +32,12 @@ CvmPedersenTable *cvm_pedersen_table_new(void);
 CvmPedersenTable *cvm_pedersen_table_for_prefix(const Felt *left);
 void cvm_pedersen_table_free(CvmPedersenTable *table);
 int cvm_pedersen_fast(Felt *out, const Felt in[2], const CvmPedersenTable *table);
+/* Hash count independent, contiguous pairs to count words. Arrays must
+   be disjoint or out == pairs. A zero count succeeds. Invalid words,
+   null nonempty spans or size overflow fail before any output write.
+   A null table selects the portable scalar algorithm. */
+int cvm_pedersen_many(Felt *out, const Felt *pairs, size_t count,
+                      const CvmPedersenTable *table);
 #ifdef __cplusplus
 }
 #endif

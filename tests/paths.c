@@ -216,20 +216,26 @@ int main(void)
     };
     Felt words[8] = {{{0,0,0,0}}};
     size_t caps[] = {16,16,16};
+    static const CvmWord constants[] = {0, 1, 2, UINT_MAX, ULONG_MAX};
     size_t i, j, k, w;
     CvmProgram *p;
+    const CvmInsn *d;
     Cvm *a, *b;
     CvmCompact *c;
+    int wide;
     stale_inverse();
     short_sums();
     for (i = 0; i < sizeof insns/sizeof *insns; ++i) {
         w = (insns[i] >> 50) & 1 ? 2 : 1;
-        for (k = 0; k < 4; ++k) {
+        for (k = 0; k < 5; ++k) {
             for (j = 0; j < 8; ++j)
-                words[j].limb[0] = j%w ? (k == 3 ? ULONG_MAX : k) : insns[i];
+                words[j].limb[0] = j%w ? constants[k] : insns[i];
             p = cvm_program(words,8);
-            if (!p || !p->plan[0].kind) fprintf(stderr,"plan %lu %lu %lx\n",(unsigned long)i,(unsigned long)k,insns[i]);
-            assert(p && p->plan[0].kind != CVM_PLAIN);
+            assert(p);
+            /* Only a constant or a target of more than four bytes has no plan. */
+            d = &p->plan[0].insn;
+            wide = k == 4 && d->source == 1 && (d->ap == 1 || d->pc == 2 || d->pc == 4);
+            assert((p->plan[0].kind == CVM_PLAIN) == wide);
             a = cvm_new(p,caps,3,0);
             b = cvm_new(p,caps,3,0);
             c = cvm_compact_new(p,caps,3);
@@ -241,6 +247,6 @@ int main(void)
             cvm_program_free(p);
         }
     }
-    puts("31200 execution prefixes agree on registers, memory and verdict");
+    puts("39000 execution prefixes agree on registers, memory and verdict");
     return 0;
 }

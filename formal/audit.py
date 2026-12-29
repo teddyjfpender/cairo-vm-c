@@ -25,7 +25,7 @@ PUBLIC = {
     'Journal': ('CJournal', 'trace_refines nested_replay parent_failure nested_exit'),
     'Hints': ('CvmHint', 'image_exact divmod_unique sound complete word_iff guard_iff'),
     'CheckedDiv': ('CCheckedDiv', 'kernel_eq accept_iff unique_proposal'),
-    'Guards': ('CGuards', 'frame frame_index resolved distance barriers select'),
+    'Guards': ('CGuards', 'frame frame_index resolved distance barriers select calc_tag calc_index calc_range calc_prefix calc_marks class_pointer indirect_marks range_pointer range_three push_index push_width witness_products'),
 }
 STORE = {
     'Memory': ('CMemory', 'chain walk_exact walk_row span_covers skip_rescan graph conflicting_alias compatible_iff repeat_guard reorder snapshot suffix'),
@@ -39,15 +39,21 @@ SPEC = {
     'spec/Group': ('Spec.Group', 'windows digits_exact digits_small digits_sum hit_shift walk_some other_walk '
                                  'window_check'),
     'spec/Curve': ('Spec.Curve', 'constants add_on add_comm neg_add sign times_eq pedersen_windows ecOp_iff'),
-    'spec/Reduce': ('Spec.Reduce', 'lower_exact reduce_exact reduce_unique formula unique_eq out_eq zero_iff'),
-    'spec/Formulas': ('Spec.Formulas', 'join_bounds twice_bounds join_point twice_point join_words twice_words'),
+    'spec/Reduce': ('Spec.Reduce', 'lower_exact reduce_exact reduce_unique formula unique_eq out_eq zero_iff '
+                                   'partial_mix partial_bound double_cube double_mix'),
+    'spec/Formulas': ('Spec.Formulas', 'join_bounds twice_bounds join_point twice_point join_words twice_words xyzz_bounds xyzz_point xyzz_words xyzz_inverse '
+                                       'clear_bounds set_bounds shared_words shared_fourth clear_point set_point shared_collision '
+                                       'signed_digit signed_limb correction_schedule '
+                                       'group_bounds group_words prefixes_nonzero inverse_step reverse_inverses '
+                                       'normalize_eq normalize_divide xyzz_quotient xyzz_many'),
     'spec/Blake': ('Spec.Blake', 'mix_comm half_any_order rows_rounds lanes_rounds iv_exact sigma_permutes'),
     'spec/Block': ('Spec.Block', 'run_split mixed_eq Sound.either Sound.only Sound.one Sound.andThen loop_sound traced_run loop_eq'),
     'spec/Trace': ('Spec.Trace', 'stale early execute_same chain_log loop_rows loop_inside Inside.either Inside.andThen '
                                  'chain_slots noted_sound rows_eq rows_prefix row_at'),
     'spec/Step': ('Spec.Step', 'refused'),
     'spec/Shortcuts': ('Spec.Shortcuts', 'assert_step append_exact indirect_exact append_sound indirect_sound engine_eq'),
-    'spec/Groups': ('Spec.Groups', 'write_reads memory_keeps equation_exact solve_exact group_exact load_exact '
+    'spec/Groups': ('Spec.Groups', 'write_reads memory_keeps equation_exact solve_exact group_exact '
+                                   'prepared_bounds move_interval move_chunk prepared_exact load_exact '
                                    'copy_append word_sum sum_append jump_exact branch_exact advance_exact ret_exact call_exact '
                                    'compare_branch_exact compare_branch_run'),
     'spec/Class': ('Spec.Class', 'append_rows indirect_rows group_rows load_rows copy_rows copy_slots sum_rows '

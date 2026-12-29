@@ -153,6 +153,7 @@ int cvm_price_lacks(const Frame *f, CvmAddr a)
         price_at(f->w->request->rules,a.off) == CVM_NO_PRICE);
 }
 
+CVM_COLD
 int cvm_price_invented(const Frame *f)
 {
     CvmAddr a;

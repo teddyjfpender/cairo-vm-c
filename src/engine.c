@@ -7,6 +7,7 @@
 
 CvmWord cvm_abi_version(void) { return CVM_ABI_VERSION; }
 
+CVM_COLD
 void cvm_engine_destroy(CvmEngine *e)
 {
     if (!e) return;
@@ -40,6 +41,12 @@ CvmError cvm_engine_create(CvmWord version, CvmWord flags, CvmEngine **out)
 int cvm_engine_pedersen(const CvmEngine *engine, Felt *out, const Felt in[2])
 {
     return engine && out && in && cvm_pedersen_fast(out,in,engine->pedersen);
+}
+
+int cvm_engine_pedersen_many(const CvmEngine *engine, Felt *out,
+                             const Felt *pairs, size_t count)
+{
+    return engine && cvm_pedersen_many(out,pairs,count,engine->pedersen);
 }
 
 void cvm_class_destroy(CvmClass *c)
@@ -146,7 +153,7 @@ CvmError cvm_class_compile(const CvmEngine *e, const Felt *code, size_t words,
         hint_count > (size_t)-1/sizeof *hints) return CVM_LIMIT;
     for (i = 0; i < count; ++i) TRY(check_entry(entries,i,words,wrong));
     for (i = 0; i < words; ++i)
-        if (!felt_valid(code+i))
+        if (!VALID_WORD(code+i))
             return refuse(wrong,"code",i,i,"the word is not a felt",CVM_OPERAND);
     reason = cvm_hints_refused(hints,hint_count,words,&i);
     if (reason) {
@@ -174,6 +181,7 @@ CvmError cvm_class_compile(const CvmEngine *e, const Felt *code, size_t words,
 
 /* ---- Workers ------------------------------------------------------------ */
 
+CVM_COLD
 static void free_machine(Machine *m)
 {
     if (!m) return;
@@ -187,6 +195,7 @@ static void free_machine(Machine *m)
     free(m);
 }
 
+CVM_COLD
 void cvm_worker_destroy(CvmWorker *w)
 {
     size_t i;
@@ -211,28 +220,28 @@ void cvm_worker_destroy(CvmWorker *w)
 
 /* Builtin segments come first, whatever class runs, so any of them fits. Behind
  * the program is one cell and room for what a class writes there, see grow in call.c. */
+CVM_COLD
 static size_t reserve_caps(CvmWorker *w, size_t count)
 {
-    size_t i, wide, total;
-    const CvmLimits *l;
-    l = &w->limits;
+    const CvmLimits *l = &w->limits;
+    size_t cells = l->cells, segments = l->segments, *caps = w->caps, i, wide;
     wide = l->builtin_cells > l->cells ? l->builtin_cells : l->cells;
-    w->caps[0] = count+1+l->cells;
-    w->caps[1] = l->stack;
-    total = 5+l->cells+l->stack;
-    for (i = 2; i < l->segments; ++i) {
-        w->caps[i] = i < CVM_CONTRACT_BUILTINS+2 ? wide : l->cells;
-        total += 2+w->caps[i];
-    }
-    return total;
+    caps[0] = count+1+cells;
+    caps[1] = l->stack;
+    /* `ranges` asks for more segments than these. */
+    for (i = 2; i < CVM_CONTRACT_BUILTINS+2; ++i) caps[i] = wide;
+    for (; i < segments; ++i) caps[i] = cells;
+    /* Each segment may take two cells more, see reservation in store.c. */
+    return 5+cells+l->stack + CVM_CONTRACT_BUILTINS*(2+wide)+
+        (segments-CVM_CONTRACT_BUILTINS-2)*(2+cells);
 }
 
-Machine *cvm_machine(CvmWorker *w, const CvmProgram *p, size_t depth)
+CVM_COLD
+static Machine *new_machine(CvmWorker *w, const CvmProgram *p, size_t depth)
 {
     const CvmLimits *l;
     Machine *m;
     size_t cells;
-    if (w->machines[depth]) return w->machines[depth];
     l = &w->limits;
     if (w->machine_bytes > l->bytes-w->bytes) {
         (void)cvm_over(w,"limits.bytes");
@@ -262,6 +271,11 @@ Machine *cvm_machine(CvmWorker *w, const CvmProgram *p, size_t depth)
     cvm_use_cache(m->vm,w->cache);
     w->bytes += w->machine_bytes;
     return w->machines[depth] = m;
+}
+
+Machine *cvm_machine(CvmWorker *w, const CvmProgram *p, size_t depth)
+{
+    return w->machines[depth] ? w->machines[depth] : new_machine(w,p,depth);
 }
 
 #define MANY 0x7fffffffUL
@@ -392,6 +406,7 @@ static int hash_list(const CvmPedersenTable *table, const Felt *x, size_t n, Fel
 
 /* Pedersen hash of the prefix, deployer, salt, class and hash of the
  * arguments, modulo 2^251 - 256. */
+CVM_COLD
 int cvm_deploy_with_table(const CvmPedersenTable *table, const CvmDeploy *d, Felt *contract)
 {
     static const Felt bound = {{0xffffffffffffff00UL,~0UL,~0UL,0x07ffffffffffffffUL}};

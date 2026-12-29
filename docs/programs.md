@@ -261,6 +261,42 @@ Bind the optional tables of [ec.h](../include/ec.h) with `cvm_use_curve` to spee
 EC_OP, field square roots and ECDSA validation of public inputs. See the
 [comparison with Perseverance](../bench/perseverance/README.md).
 
+## Independent Pedersen pairs
+
+For public inputs, pass a contiguous array of `2 * count` canonical words
+to `cvm_engine_pedersen_many(engine, out, pairs, count)`. Output word `i`
+hashes words `2*i` and `2*i+1`. Either provide a separate output array or
+use exactly `out == pairs` for in-place compaction. Other overlap is
+unsupported. A live engine is required. Zero pairs succeed. The function
+checks all input words and the size before the first write. An invalid
+word anywhere in the span fails the entire request.
+
+The lower-level `cvm_pedersen_many(out, pairs, count, table)` accepts a
+null table for scalar evaluation. With `CVM_USE_INT128` and a table,
+up to 16 independent pairs share one field inversion. A singular case or
+a failed group falls back to complete scalar addition before committing
+that group. The VM uses the same kernel for eligible builtin rows. A
+hash chain still has to complete each link before consuming the next.
+
+## Independent Poseidon permutations
+
+For contiguous canonical rows of three felts, call
+`cvm_poseidon_many(states, count)`. It validates the whole span before
+writing, returns 1 on success and accepts zero rows. The caller supplies
+storage for every row. Independent inputs may be packed in any order.
+Consecutive rounds of a sponge still depend on the preceding output.
+
+`cvm_poseidon_width()` reports 8 on the wide path and 1 otherwise. A
+native build with `CVM_USE_SIMD`, `CVM_USE_INT128` and AVX-512 IFMA uses
+the wide kernel. For a generic Linux x86-64 executable, use
+`-O3 -DCVM_USE_INT128 -DCVM_DISPATCH_IFMA` with GCC 12+ or Clang 14+.
+This confines IFMA instructions to target-specific functions. A runtime
+CPU and OS feature check controls entry. Rust enables this dispatch on
+Linux x86-64. Other machines and unsupported compilers keep the independent
+scalar path. With `CVM_DISPATCH_IFMA` alone, `CVM_NO_ASM` disables the
+optional kernel. Explicit native SIMD builds still require the selected
+instruction set. Use the default C89 build for the portable reference.
+
 ## BLAKE2s
 
 [blake.h](../include/blake.h) hashes felts as Starknet does, without the VM: one
