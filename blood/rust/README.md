@@ -37,8 +37,11 @@ fn execute(
 ```
 
 Build `classes` with `Registry::prepare(&document["classes"])?` and
-`engine` with `Executor::with_workers(4)?`. For a single batch,
-`batch::encode(&document)?` combines preparation and encoding. The
+`engine` with `Executor::with_workers(4)?`. For a single authenticated
+portable document, `engine.execute_document(&bytes)?` combines parsing,
+encoding, execution and state diff assembly. Use `batch::parse(&bytes)?`
+when preparing a reusable registry. Both paths reject duplicate fields,
+floating point numbers and trailing documents before execution. The
 Rust encoder reuses the class prefix. Blood decodes the registry once
 per batch and carries state across its blocks. Neither path launches a
 subprocess. Use prevalidated JSON values with unique object keys.
@@ -62,8 +65,7 @@ in-process receipts with the CLI at four worker counts and compare every
 change with the pinned archive. Run `verify-mainnet` for the independent
 state commitment check.
 
-Outbound messages
-include sender, recipient and payload. The final receipt carries the
+Outbound messages include sender, recipient and payload. The final receipt carries the
 block's alias edits. Commit only after checking the complete result.
 
 An unsupported transaction, invalid opening or runtime fault returns an

@@ -21,6 +21,18 @@ pub struct ExecutedBlock {
 }
 
 impl Executor {
+    /// Execute the complete portable JSON projection in one call. The
+    /// host must supply an authenticated document and enforce input limits.
+    pub fn execute_document(&mut self, input: &[u8]) -> Result<Vec<ExecutedBlock>, Error> {
+        let doc = crate::batch::parse(input).map_err(Error::InvalidDocument)?;
+        let image = crate::batch::encode(&doc).map_err(Error::Input)?;
+        let blocks = doc["blocks"]
+            .as_array()
+            .ok_or(Error::Inconsistent("blocks"))?;
+        let executed = self.execute(&image)?;
+        assemble(&doc["parent"], blocks, executed)
+    }
+
     /// Execute an authenticated batch on its supplied parent. A bad tail
     /// rejects the whole batch. No host state is modified. The returned
     /// diffs include delayed block hashes and final alias assignments.

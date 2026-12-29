@@ -2,6 +2,7 @@
 //! A registry owns the lowered class prefix. Each batch supplies only its
 //! parent and blocks, with no traces, receipts or intermediate state updates.
 //! Authenticate classes and header hashes before constructing JSON values.
+pub use super::document::parse;
 use super::schema::{BUILTINS, HINTS, PRIME};
 use serde_json::{Map, Value};
 use std::{

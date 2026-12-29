@@ -7,7 +7,7 @@ use std::{
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let path = env::args_os().nth(1).ok_or("usage: encode DOCUMENT.json")?;
     let input = fs::read(path)?;
-    let document = serde_json::from_slice(&input)?;
+    let document = batch::parse(&input)?;
     let image = batch::encode(&document)?;
     io::stdout().lock().write_all(&image)?;
     Ok(())

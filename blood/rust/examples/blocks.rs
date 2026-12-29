@@ -1,7 +1,6 @@
 //! Execute an authenticated portable batch, emitting the ordered effects
 //! as [height, [[kind, contract, key, value], ...]] for host verification.
-use cairo_vm_blood::{batch::Registry, Executor};
-use serde_json::Value;
+use cairo_vm_blood::Executor;
 use std::{
     env, fs,
     io::{self, Write},
@@ -9,14 +8,8 @@ use std::{
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut args = env::args().skip(1);
     let input = fs::read(args.next().ok_or("usage: blocks DOCUMENT.json [WORKERS]")?)?;
-    let doc: Value = serde_json::from_slice(&input)?;
-    if doc["chain_id"] != "SN_MAIN" {
-        return Err("expected SN_MAIN".into());
-    }
     let mut executor = Executor::with_workers(args.next().as_deref().unwrap_or("1").parse()?)?;
-    let registry = Registry::prepare(&doc["classes"])?;
-    let blocks = doc["blocks"].as_array().ok_or("expected blocks")?;
-    let output = executor.execute_blocks(&registry, &doc["parent"], blocks)?;
+    let output = executor.execute_document(&input)?;
     let mut out = io::BufWriter::new(io::stdout().lock());
     for block in output {
         let mut changes = Vec::new();

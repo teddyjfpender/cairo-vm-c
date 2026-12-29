@@ -6,6 +6,7 @@
 //! The caller owns admission, authentication, resource limits and persistence.
 pub mod batch;
 mod block;
+mod document;
 pub use block::{ExecutedBlock, StateDiff};
 pub mod cpu;
 mod schema;
@@ -40,6 +41,7 @@ pub enum Mode {
 pub enum Error {
     /// Unsupported or invalid host input discovered before execution.
     Input(batch::InputError),
+    InvalidDocument(serde_json::Error),
     /// A receipt did not match its transaction or block boundary.
     Inconsistent(&'static str),
     Entropy(getrandom::Error),
@@ -55,6 +57,7 @@ pub enum Error {
 impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            Self::InvalidDocument(e) => write!(f, "invalid Blood document ({e})"),
             Self::Input(e) => fmt::Display::fmt(e, f),
             Self::Inconsistent(field) => write!(f, "Blood receipt mismatch ({field})"),
             Self::Entropy(e) => write!(f, "could not obtain random seeds ({e})"),
