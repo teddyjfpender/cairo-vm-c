@@ -15,9 +15,9 @@
     "-std=c89 -pedantic-errors -Wall -Wextra -Werror"
   ],
   "binary_sha256": {
-    "blood-vm": "81067e0f6bc77405814f024f3f50f4cd1c2418d22d630bf6cb1301e7c7922e87",
-    "real": "c23648e3aac5728c04c74e9c57869310e11b8174ecc45b7df51cdd8d43e6cbca",
-    "speed": "2878234c34403529ca37af7d9ec9f521c1ac605f427f7c1641708f315078688f"
+    "blood-vm": "d366c707aae9b06eb466cb83730f0fc91bc45fda0b1eca1be20c61c08a4dc252",
+    "real": "1237868425f6cdcd4103cf3c555023753a70d1b73bf3ae36e7297b58a3fad718",
+    "speed": "6cca0ee141161ff5d48cc6eea55250bde33ef35e306d4acda125c1dae94e1ae6"
   },
   "engines": [
     "c-fast",
@@ -80,220 +80,220 @@
       "summary": {
         "c-fast": {
           "ns_per_step": {
-            "p25": 3.35123659505362,
-            "p50": 3.393486426054296,
-            "p75": 3.435736257054972
+            "p25": 3.5604857580569678,
+            "p50": 3.596985612057552,
+            "p75": 3.69498522005912
           },
           "median_paired_speedup_over_c_fast": 1.0,
           "paired_speedup_bootstrap_95": [
             1.0,
             1.0
           ],
-          "median_process_ns": 16592895.5,
-          "median_process_cpu_ns": 11246500.0,
-          "median_peak_rss_kib": 40256.0
+          "median_process_ns": 16340000.0,
+          "median_process_cpu_ns": 11805500.0,
+          "median_peak_rss_kib": 40240.0
         },
         "c-ref": {
           "ns_per_step": {
-            "p25": 36.86410254358982,
-            "p50": 36.940852236591056,
-            "p75": 37.11285154859381
+            "p25": 40.49733801064796,
+            "p50": 40.99683601265595,
+            "p75": 43.30532677869289
           },
-          "median_paired_speedup_over_c_fast": 0.09185761483948585,
+          "median_paired_speedup_over_c_fast": 0.08903881862751056,
           "paired_speedup_bootstrap_95": [
-            0.09024953855447919,
-            0.09450142839244327
+            0.08053724153304348,
+            0.10531594741209814
           ],
-          "median_process_ns": 50104354.5,
-          "median_process_cpu_ns": 44792000.0,
-          "median_peak_rss_kib": 40256.0
+          "median_process_ns": 53626750.0,
+          "median_process_cpu_ns": 49108000.0,
+          "median_peak_rss_kib": 40240.0
         },
         "c-aot": {
           "ns_per_step": {
-            "p25": 3.474236103055588,
-            "p50": 3.5284858860564556,
-            "p75": 3.55498578005688
+            "p25": 3.532735869056524,
+            "p50": 3.645485418058328,
+            "p75": 3.849734601061596
           },
-          "median_paired_speedup_over_c_fast": 0.9709498847802073,
+          "median_paired_speedup_over_c_fast": 1.006968388465479,
           "paired_speedup_bootstrap_95": [
-            0.941474059830359,
-            1.013789504925849
+            0.9267508317102298,
+            1.1165150444175094
           ],
-          "median_process_ns": 16895645.5,
-          "median_process_cpu_ns": 11477500.0,
-          "median_peak_rss_kib": 40248.0
+          "median_process_ns": 16355979.5,
+          "median_process_cpu_ns": 11850500.0,
+          "median_peak_rss_kib": 40240.0
         },
         "blood-fast": {
           "ns_per_step": {
-            "p25": 2.889144443422227,
-            "p50": 2.947425710297159,
-            "p75": 2.9863630545477813
+            "p25": 3.090446138215447,
+            "p50": 3.115425038299847,
+            "p75": 3.270965666137336
           },
-          "median_paired_speedup_over_c_fast": 1.13615607283149,
+          "median_paired_speedup_over_c_fast": 1.1769918702327167,
           "paired_speedup_bootstrap_95": [
-            1.1117988138083719,
-            1.221196427951369
+            1.0725244883925904,
+            1.2521022052500028
           ],
-          "median_process_ns": 15898812.5,
-          "median_process_cpu_ns": 10916500.0,
-          "median_peak_rss_kib": 32848.0
+          "median_process_ns": 16696125.0,
+          "median_process_cpu_ns": 11912500.0,
+          "median_peak_rss_kib": 33120.0
         }
       },
       "samples": [
         {
           "c-fast": {
-            "ns": 3342000,
-            "process_ns": 15967500,
-            "process_cpu_ns": 10970000,
+            "ns": 3316000,
+            "process_ns": 15038500,
+            "process_cpu_ns": 10727000,
             "rss_kib": 40240.0
           },
           "c-ref": {
-            "ns": 36844000,
-            "process_ns": 49828084,
-            "process_cpu_ns": 44526000,
-            "rss_kib": 40256.0
+            "ns": 41309000,
+            "process_ns": 53980250,
+            "process_cpu_ns": 49628000,
+            "rss_kib": 40240.0
           },
           "c-aot": {
-            "ns": 3552000,
-            "process_ns": 16994166,
-            "process_cpu_ns": 11595000,
+            "ns": 3684000,
+            "process_ns": 16321750,
+            "process_cpu_ns": 11840000,
             "rss_kib": 40240.0
           },
           "blood-fast": {
-            "ns": 2919000,
-            "process_ns": 14853875,
-            "process_cpu_ns": 10147000,
-            "rss_kib": 32848.0
+            "ns": 3085917,
+            "process_ns": 16659542,
+            "process_cpu_ns": 11801000,
+            "rss_kib": 33120.0
           }
         },
         {
           "blood-fast": {
-            "ns": 2833667,
-            "process_ns": 15536042,
-            "process_cpu_ns": 10808000,
-            "rss_kib": 32864.0
+            "ns": 3104083,
+            "process_ns": 16500958,
+            "process_cpu_ns": 12031000,
+            "rss_kib": 33120.0
           },
           "c-aot": {
-            "ns": 3278000,
-            "process_ns": 15163750,
-            "process_cpu_ns": 11136000,
+            "ns": 3607000,
+            "process_ns": 16390209,
+            "process_cpu_ns": 11861000,
             "rss_kib": 40256.0
           },
           "c-ref": {
-            "ns": 37165000,
-            "process_ns": 48821791,
-            "process_cpu_ns": 44884000,
+            "ns": 40435000,
+            "process_ns": 53250625,
+            "process_cpu_ns": 48475000,
             "rss_kib": 40240.0
           },
           "c-fast": {
-            "ns": 3432000,
-            "process_ns": 15045042,
-            "process_cpu_ns": 11247000,
-            "rss_kib": 40256.0
+            "ns": 3611000,
+            "process_ns": 16349542,
+            "process_cpu_ns": 11835000,
+            "rss_kib": 40240.0
           }
         },
         {
           "c-ref": {
-            "ns": 36957000,
-            "process_ns": 50433750,
-            "process_cpu_ns": 46049000,
-            "rss_kib": 40256.0
+            "ns": 40685000,
+            "process_ns": 53156958,
+            "process_cpu_ns": 48588000,
+            "rss_kib": 40240.0
           },
           "c-aot": {
-            "ns": 3642000,
-            "process_ns": 16919166,
-            "process_cpu_ns": 11504000,
+            "ns": 3905000,
+            "process_ns": 16708208,
+            "process_cpu_ns": 12078000,
             "rss_kib": 40240.0
           },
           "blood-fast": {
-            "ns": 2879208,
-            "process_ns": 15440375,
-            "process_cpu_ns": 11194000,
-            "rss_kib": 32864.0
+            "ns": 3126792,
+            "process_ns": 17387166,
+            "process_cpu_ns": 11988000,
+            "rss_kib": 33120.0
           },
           "c-fast": {
-            "ns": 3545000,
-            "process_ns": 17519958,
-            "process_cpu_ns": 11390000,
-            "rss_kib": 40256.0
+            "ns": 3723000,
+            "process_ns": 16330458,
+            "process_cpu_ns": 11776000,
+            "rss_kib": 40240.0
           }
         },
         {
           "c-fast": {
-            "ns": 3437000,
-            "process_ns": 16598791,
-            "process_cpu_ns": 11333000,
-            "rss_kib": 40256.0
+            "ns": 3553000,
+            "process_ns": 16397250,
+            "process_cpu_ns": 12181000,
+            "rss_kib": 40240.0
           },
           "blood-fast": {
-            "ns": 3115625,
-            "process_ns": 17105666,
-            "process_cpu_ns": 11482000,
-            "rss_kib": 32848.0
+            "ns": 3319041,
+            "process_ns": 16732708,
+            "process_cpu_ns": 11837000,
+            "rss_kib": 33120.0
           },
           "c-aot": {
-            "ns": 3505000,
-            "process_ns": 16872125,
-            "process_cpu_ns": 11517000,
+            "ns": 3508000,
+            "process_ns": 16111375,
+            "process_cpu_ns": 11603000,
             "rss_kib": 40240.0
           },
           "c-ref": {
-            "ns": 36925000,
-            "process_ns": 50351625,
-            "process_cpu_ns": 44700000,
-            "rss_kib": 40256.0
+            "ns": 43972000,
+            "process_ns": 59138167,
+            "process_cpu_ns": 51641000,
+            "rss_kib": 40240.0
           }
         },
         {
           "c-aot": {
-            "ns": 3464000,
-            "process_ns": 17916291,
-            "process_cpu_ns": 11451000,
+            "ns": 4622000,
+            "process_ns": 21860375,
+            "process_cpu_ns": 14936000,
             "rss_kib": 40256.0
           },
           "blood-fast": {
-            "ns": 2975875,
-            "process_ns": 16766583,
-            "process_cpu_ns": 10931000,
-            "rss_kib": 32832.0
+            "ns": 4217167,
+            "process_ns": 22232333,
+            "process_cpu_ns": 14852000,
+            "rss_kib": 33120.0
           },
           "c-fast": {
-            "ns": 3355000,
-            "process_ns": 17142833,
-            "process_cpu_ns": 11246000,
-            "rss_kib": 40240.0
+            "ns": 5238000,
+            "process_ns": 22759917,
+            "process_cpu_ns": 15449000,
+            "rss_kib": 40256.0
           },
           "c-ref": {
-            "ns": 37364000,
-            "process_ns": 51286875,
-            "process_cpu_ns": 45112000,
-            "rss_kib": 40256.0
+            "ns": 43971000,
+            "process_ns": 71279792,
+            "process_cpu_ns": 52846000,
+            "rss_kib": 40240.0
           }
         },
         {
           "c-ref": {
-            "ns": 36664000,
-            "process_ns": 49857084,
-            "process_cpu_ns": 44573000,
+            "ns": 40361000,
+            "process_ns": 53273250,
+            "process_cpu_ns": 48288000,
             "rss_kib": 40240.0
           },
           "c-fast": {
-            "ns": 3350000,
-            "process_ns": 16587000,
-            "process_cpu_ns": 11144000,
-            "rss_kib": 40256.0
+            "ns": 3583000,
+            "process_ns": 15535834,
+            "process_cpu_ns": 11322000,
+            "rss_kib": 40240.0
           },
           "blood-fast": {
-            "ns": 2989875,
-            "process_ns": 16261583,
-            "process_cpu_ns": 10902000,
-            "rss_kib": 32832.0
+            "ns": 2838833,
+            "process_ns": 14593584,
+            "process_cpu_ns": 10528000,
+            "rss_kib": 33120.0
           },
           "c-aot": {
-            "ns": 3556000,
-            "process_ns": 16108500,
-            "process_cpu_ns": 11289000,
-            "rss_kib": 40256.0
+            "ns": 3258000,
+            "process_ns": 14426000,
+            "process_cpu_ns": 10690000,
+            "rss_kib": 40240.0
           }
         }
       ]
@@ -310,219 +310,219 @@
       "summary": {
         "c-fast": {
           "ns_per_step": {
-            "p25": 7.131971472114111,
-            "p50": 7.160471358114567,
-            "p75": 7.285720857116571
+            "p25": 6.987472050111799,
+            "p50": 7.060971756112975,
+            "p75": 7.113471546113816
           },
           "median_paired_speedup_over_c_fast": 1.0,
           "paired_speedup_bootstrap_95": [
             1.0,
             1.0
           ],
-          "median_process_ns": 20723937.5,
-          "median_process_cpu_ns": 14502500.0,
-          "median_peak_rss_kib": 40232.0
+          "median_process_ns": 18370375.5,
+          "median_process_cpu_ns": 14401000.0,
+          "median_peak_rss_kib": 40224.0
         },
         "c-ref": {
           "ns_per_step": {
-            "p25": 37.6440994236023,
-            "p50": 37.80284878860485,
-            "p75": 38.03284786860853
+            "p25": 36.55235379058484,
+            "p50": 36.720853116587534,
+            "p75": 36.83310266758933
           },
-          "median_paired_speedup_over_c_fast": 0.1885535197486049,
+          "median_paired_speedup_over_c_fast": 0.19221179263909566,
           "paired_speedup_bootstrap_95": [
-            0.1867208920298649,
-            0.20042246501378247
+            0.18423307440760447,
+            0.1936119885571222
           ],
-          "median_process_ns": 50683646.5,
-          "median_process_cpu_ns": 45287000.0,
+          "median_process_ns": 48200146.0,
+          "median_process_cpu_ns": 44115000.0,
           "median_peak_rss_kib": 40224.0
         },
         "c-aot": {
           "ns_per_step": {
-            "p25": 6.970472118111528,
-            "p50": 7.040471838112648,
-            "p75": 7.063971744113023
+            "p25": 6.9232223071107715,
+            "p50": 6.970472118111528,
+            "p75": 7.127971488114048
           },
-          "median_paired_speedup_over_c_fast": 1.0205775197236644,
+          "median_paired_speedup_over_c_fast": 0.9969172631699201,
           "paired_speedup_bootstrap_95": [
-            0.9937767156833565,
-            1.0736395628092703
+            0.9474270811010645,
+            1.0273980625194588
           ],
-          "median_process_ns": 19716687.5,
-          "median_process_cpu_ns": 14369500.0,
+          "median_process_ns": 18398458.5,
+          "median_process_cpu_ns": 14272000.0,
           "median_peak_rss_kib": 40224.0
         },
         "blood-fast": {
           "ns_per_step": {
-            "p25": 5.377186741253035,
-            "p50": 5.393957424170303,
-            "p75": 5.431446774212903
+            "p25": 4.947376710493158,
+            "p50": 5.06935522257911,
+            "p75": 5.342083131667473
           },
-          "median_paired_speedup_over_c_fast": 1.3422850608702335,
+          "median_paired_speedup_over_c_fast": 1.3640058678713196,
           "paired_speedup_bootstrap_95": [
-            1.3034005711228522,
-            1.4170619277637213
+            1.2517284324898785,
+            1.4455919226859644
           ],
-          "median_process_ns": 18303791.5,
-          "median_process_cpu_ns": 13090000.0,
-          "median_peak_rss_kib": 32816.0
+          "median_process_ns": 17141854.5,
+          "median_process_cpu_ns": 12762500.0,
+          "median_peak_rss_kib": 33104.0
         }
       },
       "samples": [
         {
           "c-fast": {
-            "ns": 7685000,
-            "process_ns": 21209625,
-            "process_cpu_ns": 15183000,
-            "rss_kib": 40240.0
+            "ns": 6978000,
+            "process_ns": 18248167,
+            "process_cpu_ns": 14320000,
+            "rss_kib": 40208.0
           },
           "c-ref": {
-            "ns": 37622000,
-            "process_ns": 50709584,
-            "process_cpu_ns": 45083000,
+            "ns": 36692000,
+            "process_ns": 48190917,
+            "process_cpu_ns": 44161000,
             "rss_kib": 40224.0
           },
           "c-aot": {
-            "ns": 6949000,
-            "process_ns": 19563500,
-            "process_cpu_ns": 14332000,
-            "rss_kib": 40240.0
-          },
-          "blood-fast": {
-            "ns": 5394000,
-            "process_ns": 18088042,
-            "process_cpu_ns": 13081000,
-            "rss_kib": 32832.0
-          }
-        },
-        {
-          "blood-fast": {
-            "ns": 5083750,
-            "process_ns": 17873708,
-            "process_cpu_ns": 12583000,
-            "rss_kib": 32816.0
-          },
-          "c-aot": {
-            "ns": 7247000,
-            "process_ns": 19869875,
-            "process_cpu_ns": 14558000,
-            "rss_kib": 40224.0
-          },
-          "c-ref": {
-            "ns": 37711000,
-            "process_ns": 52017208,
-            "process_cpu_ns": 45789000,
-            "rss_kib": 40224.0
-          },
-          "c-fast": {
-            "ns": 7165000,
-            "process_ns": 21549666,
-            "process_cpu_ns": 14506000,
-            "rss_kib": 40224.0
-          }
-        },
-        {
-          "c-ref": {
-            "ns": 38079000,
-            "process_ns": 50657709,
-            "process_cpu_ns": 45351000,
-            "rss_kib": 40240.0
-          },
-          "c-aot": {
-            "ns": 7046000,
-            "process_ns": 20025833,
-            "process_cpu_ns": 14444000,
-            "rss_kib": 40224.0
-          },
-          "blood-fast": {
-            "ns": 5393958,
-            "process_ns": 18519541,
-            "process_cpu_ns": 13070000,
-            "rss_kib": 32816.0
-          },
-          "c-fast": {
-            "ns": 7124000,
-            "process_ns": 20191375,
-            "process_cpu_ns": 14437000,
-            "rss_kib": 40224.0
-          }
-        },
-        {
-          "c-fast": {
-            "ns": 7156000,
-            "process_ns": 20238250,
-            "process_cpu_ns": 14499000,
-            "rss_kib": 40240.0
-          },
-          "blood-fast": {
-            "ns": 5464334,
-            "process_ns": 18914125,
-            "process_cpu_ns": 13099000,
-            "rss_kib": 32816.0
-          },
-          "c-aot": {
-            "ns": 6947000,
-            "process_ns": 19104500,
-            "process_cpu_ns": 14144000,
-            "rss_kib": 40240.0
-          },
-          "c-ref": {
-            "ns": 38245000,
-            "process_ns": 50897458,
-            "process_cpu_ns": 45518000,
-            "rss_kib": 40240.0
-          }
-        },
-        {
-          "c-aot": {
-            "ns": 7070000,
-            "process_ns": 19941000,
+            "ns": 6954000,
+            "process_ns": 18498542,
             "process_cpu_ns": 14407000,
             "rss_kib": 40224.0
           },
           "blood-fast": {
-            "ns": 5443958,
-            "process_ns": 19404208,
-            "process_cpu_ns": 13125000,
-            "rss_kib": 32832.0
+            "ns": 5459375,
+            "process_ns": 17457417,
+            "process_cpu_ns": 13262000,
+            "rss_kib": 33104.0
+          }
+        },
+        {
+          "blood-fast": {
+            "ns": 4937084,
+            "process_ns": 17022166,
+            "process_cpu_ns": 12731000,
+            "rss_kib": 33104.0
           },
-          "c-fast": {
-            "ns": 7062000,
-            "process_ns": 19336833,
-            "process_cpu_ns": 14441000,
+          "c-aot": {
+            "ns": 7219000,
+            "process_ns": 18373333,
+            "process_cpu_ns": 14478000,
             "rss_kib": 40224.0
           },
           "c-ref": {
-            "ns": 37895000,
-            "process_ns": 50366167,
-            "process_cpu_ns": 45223000,
+            "ns": 36861000,
+            "process_ns": 48209375,
+            "process_cpu_ns": 44284000,
+            "rss_kib": 40224.0
+          },
+          "c-fast": {
+            "ns": 7146000,
+            "process_ns": 18446584,
+            "process_cpu_ns": 14482000,
             "rss_kib": 40224.0
           }
         },
         {
           "c-ref": {
-            "ns": 37268000,
-            "process_ns": 50400375,
-            "process_cpu_ns": 44735000,
+            "ns": 36750000,
+            "process_ns": 47985458,
+            "process_cpu_ns": 44069000,
+            "rss_kib": 40224.0
+          },
+          "c-aot": {
+            "ns": 7175000,
+            "process_ns": 18423584,
+            "process_cpu_ns": 14574000,
+            "rss_kib": 40224.0
+          },
+          "blood-fast": {
+            "ns": 4921834,
+            "process_ns": 16982917,
+            "process_cpu_ns": 12794000,
+            "rss_kib": 33104.0
+          },
+          "c-fast": {
+            "ns": 7106000,
+            "process_ns": 18537333,
+            "process_cpu_ns": 14608000,
+            "rss_kib": 40224.0
+          }
+        },
+        {
+          "c-fast": {
+            "ns": 7016000,
+            "process_ns": 18237583,
+            "process_cpu_ns": 14319000,
+            "rss_kib": 40224.0
+          },
+          "blood-fast": {
+            "ns": 5402667,
+            "process_ns": 17330250,
+            "process_cpu_ns": 13208000,
+            "rss_kib": 33088.0
+          },
+          "c-aot": {
+            "ns": 6842000,
+            "process_ns": 18121667,
+            "process_cpu_ns": 14040000,
+            "rss_kib": 40224.0
+          },
+          "c-ref": {
+            "ns": 36506000,
+            "process_ns": 49330041,
+            "process_cpu_ns": 43732000,
+            "rss_kib": 40224.0
+          }
+        },
+        {
+          "c-aot": {
+            "ns": 6987000,
+            "process_ns": 19546833,
+            "process_cpu_ns": 13717000,
+            "rss_kib": 40224.0
+          },
+          "blood-fast": {
+            "ns": 5160417,
+            "process_ns": 17260084,
+            "process_cpu_ns": 11247000,
+            "rss_kib": 33120.0
+          },
+          "c-fast": {
+            "ns": 6323000,
+            "process_ns": 18294167,
+            "process_cpu_ns": 13040000,
+            "rss_kib": 40240.0
+          },
+          "c-ref": {
+            "ns": 35465000,
+            "process_ns": 47757333,
+            "process_cpu_ns": 41693000,
+            "rss_kib": 40224.0
+          }
+        },
+        {
+          "c-ref": {
+            "ns": 37017000,
+            "process_ns": 48578375,
+            "process_cpu_ns": 44243000,
             "rss_kib": 40224.0
           },
           "c-fast": {
-            "ns": 7326000,
-            "process_ns": 40750167,
-            "process_cpu_ns": 14808000,
-            "rss_kib": 40240.0
+            "ns": 7116000,
+            "process_ns": 18584166,
+            "process_cpu_ns": 14548000,
+            "rss_kib": 40224.0
           },
           "blood-fast": {
-            "ns": 5371625,
-            "process_ns": 17234958,
-            "process_cpu_ns": 13275000,
-            "rss_kib": 32816.0
+            "ns": 4978334,
+            "process_ns": 17023625,
+            "process_cpu_ns": 12597000,
+            "rss_kib": 33104.0
           },
           "c-aot": {
-            "ns": 7035000,
-            "process_ns": 18056209,
-            "process_cpu_ns": 14217000,
+            "ns": 6913000,
+            "process_ns": 18084208,
+            "process_cpu_ns": 14137000,
             "rss_kib": 40224.0
           }
         }
@@ -540,219 +540,219 @@
       "summary": {
         "c-fast": {
           "ns_per_step": {
-            "p25": 23.517655929376282,
-            "p50": 23.58240567037732,
-            "p75": 23.811404754380984
+            "p25": 23.461156155375377,
+            "p50": 23.594905620377517,
+            "p75": 23.86665453338187
           },
           "median_paired_speedup_over_c_fast": 1.0,
           "paired_speedup_bootstrap_95": [
             1.0,
             1.0
           ],
-          "median_process_ns": 38163500.5,
-          "median_process_cpu_ns": 31344000.0,
-          "median_peak_rss_kib": 40232.0
+          "median_process_ns": 36291584.0,
+          "median_process_cpu_ns": 31094500.0,
+          "median_peak_rss_kib": 40224.0
         },
         "c-ref": {
           "ns_per_step": {
-            "p25": 51.47304410782357,
-            "p50": 51.963292146831414,
-            "p75": 52.84203863184547
+            "p25": 50.61179755280979,
+            "p50": 51.02129591481634,
+            "p75": 51.215545137819454
           },
-          "median_paired_speedup_over_c_fast": 0.45356204290017466,
+          "median_paired_speedup_over_c_fast": 0.4635698432980395,
           "paired_speedup_bootstrap_95": [
-            0.4504250691069517,
-            0.45804894825950215
+            0.4587984211280062,
+            0.4716227107666275
           ],
-          "median_process_ns": 67038271.0,
-          "median_process_cpu_ns": 59452500.0,
-          "median_peak_rss_kib": 40232.0
+          "median_process_ns": 63889167.0,
+          "median_process_cpu_ns": 58267500.0,
+          "median_peak_rss_kib": 40224.0
         },
         "c-aot": {
           "ns_per_step": {
-            "p25": 23.903404386382455,
-            "p50": 24.023903904384383,
-            "p75": 24.40765236939052
+            "p25": 23.75865496538014,
+            "p50": 23.80490478038088,
+            "p75": 23.83240467038132
           },
-          "median_paired_speedup_over_c_fast": 0.9822782896045125,
+          "median_paired_speedup_over_c_fast": 0.9917369217623837,
           "paired_speedup_bootstrap_95": [
-            0.9698031449372397,
-            0.995281696000859
+            0.9864483833348905,
+            1.00425416237425
           ],
-          "median_process_ns": 39730979.0,
-          "median_process_cpu_ns": 31846000.0,
-          "median_peak_rss_kib": 40240.0
+          "median_process_ns": 36714874.5,
+          "median_process_cpu_ns": 31077000.0,
+          "median_peak_rss_kib": 40224.0
         },
         "blood-fast": {
           "ns_per_step": {
-            "p25": 20.443313976744093,
-            "p50": 20.562522249911,
-            "p75": 20.65182364270543
+            "p25": 20.433543265826934,
+            "p50": 20.436334754660983,
+            "p75": 20.446563963744147
           },
-          "median_paired_speedup_over_c_fast": 1.1496439960286455,
+          "median_paired_speedup_over_c_fast": 1.152444372743021,
           "paired_speedup_bootstrap_95": [
-            1.1417723234062065,
-            1.157019359436718
+            1.146536678482229,
+            1.1747179689590208
           ],
-          "median_process_ns": 34992729.5,
-          "median_process_cpu_ns": 28446500.0,
-          "median_peak_rss_kib": 32816.0
+          "median_process_ns": 34301750.0,
+          "median_process_cpu_ns": 28191500.0,
+          "median_peak_rss_kib": 33104.0
         }
       },
       "samples": [
         {
           "c-fast": {
-            "ns": 23597000,
-            "process_ns": 37840167,
-            "process_cpu_ns": 31087000,
+            "ns": 23448000,
+            "process_ns": 36686250,
+            "process_cpu_ns": 30863000,
             "rss_kib": 40224.0
           },
           "c-ref": {
-            "ns": 51434000,
-            "process_ns": 66380292,
-            "process_cpu_ns": 59097000,
-            "rss_kib": 40240.0
+            "ns": 50338000,
+            "process_ns": 63226875,
+            "process_cpu_ns": 57584000,
+            "rss_kib": 40224.0
           },
           "c-aot": {
-            "ns": 24530000,
-            "process_ns": 41191625,
-            "process_cpu_ns": 32400000,
-            "rss_kib": 40240.0
+            "ns": 23779000,
+            "process_ns": 36828458,
+            "process_cpu_ns": 31058000,
+            "rss_kib": 40224.0
           },
           "blood-fast": {
-            "ns": 20429458,
-            "process_ns": 35197084,
-            "process_cpu_ns": 28129000,
-            "rss_kib": 32816.0
+            "ns": 20435875,
+            "process_ns": 34212375,
+            "process_cpu_ns": 28255000,
+            "rss_kib": 33104.0
           }
         },
         {
           "blood-fast": {
-            "ns": 20640000,
-            "process_ns": 34788375,
-            "process_cpu_ns": 28511000,
-            "rss_kib": 32848.0
+            "ns": 20432875,
+            "process_ns": 33969792,
+            "process_cpu_ns": 28223000,
+            "rss_kib": 33104.0
           },
           "c-aot": {
-            "ns": 24107000,
-            "process_ns": 38076916,
-            "process_cpu_ns": 31741000,
-            "rss_kib": 40240.0
-          },
-          "c-ref": {
-            "ns": 52336000,
-            "process_ns": 67696250,
-            "process_cpu_ns": 59808000,
-            "rss_kib": 40224.0
-          },
-          "c-fast": {
-            "ns": 23568000,
-            "process_ns": 40147959,
-            "process_cpu_ns": 31156000,
-            "rss_kib": 40240.0
-          }
-        },
-        {
-          "c-ref": {
-            "ns": 53231000,
-            "process_ns": 69577375,
-            "process_cpu_ns": 60926000,
-            "rss_kib": 40224.0
-          },
-          "c-aot": {
-            "ns": 24508000,
-            "process_ns": 39310417,
-            "process_cpu_ns": 32414000,
-            "rss_kib": 40240.0
-          },
-          "blood-fast": {
-            "ns": 21110917,
-            "process_ns": 35652541,
-            "process_cpu_ns": 28752000,
-            "rss_kib": 32816.0
-          },
-          "c-fast": {
-            "ns": 24102000,
-            "process_ns": 38486834,
-            "process_cpu_ns": 31729000,
-            "rss_kib": 40240.0
-          }
-        },
-        {
-          "c-fast": {
-            "ns": 23883000,
-            "process_ns": 39328084,
-            "process_cpu_ns": 31532000,
-            "rss_kib": 40224.0
-          },
-          "blood-fast": {
-            "ns": 20655875,
-            "process_ns": 36718791,
-            "process_cpu_ns": 28594000,
-            "rss_kib": 32816.0
-          },
-          "c-aot": {
-            "ns": 23941000,
-            "process_ns": 40151541,
-            "process_cpu_ns": 31901000,
+            "ns": 23752000,
+            "process_ns": 36601291,
+            "process_cpu_ns": 31096000,
             "rss_kib": 40224.0
           },
           "c-ref": {
-            "ns": 53011000,
-            "process_ns": 69260792,
-            "process_cpu_ns": 60844000,
-            "rss_kib": 40240.0
-          }
-        },
-        {
-          "c-aot": {
-            "ns": 23891000,
-            "process_ns": 40378500,
-            "process_cpu_ns": 31791000,
-            "rss_kib": 40240.0
-          },
-          "blood-fast": {
-            "ns": 20485209,
-            "process_ns": 32572166,
-            "process_cpu_ns": 28382000,
-            "rss_kib": 32816.0
-          },
-          "c-fast": {
-            "ns": 23440000,
-            "process_ns": 36011542,
-            "process_cpu_ns": 32094000,
+            "ns": 50942000,
+            "process_ns": 63886042,
+            "process_cpu_ns": 58133000,
             "rss_kib": 40224.0
-          },
-          "c-ref": {
-            "ns": 51591000,
-            "process_ns": 63150667,
-            "process_cpu_ns": 58971000,
-            "rss_kib": 40224.0
-          }
-        },
-        {
-          "c-ref": {
-            "ns": 51389000,
-            "process_ns": 62754250,
-            "process_cpu_ns": 58686000,
-            "rss_kib": 40240.0
           },
           "c-fast": {
             "ns": 23501000,
-            "process_ns": 34770042,
-            "process_cpu_ns": 30703000,
-            "rss_kib": 40240.0
-          },
-          "blood-fast": {
-            "ns": 20297875,
-            "process_ns": 31724917,
-            "process_cpu_ns": 27707000,
-            "rss_kib": 32816.0
+            "process_ns": 34967875,
+            "process_cpu_ns": 31605000,
+            "rss_kib": 40224.0
+          }
+        },
+        {
+          "c-ref": {
+            "ns": 51254000,
+            "process_ns": 62531333,
+            "process_cpu_ns": 58439000,
+            "rss_kib": 40224.0
           },
           "c-aot": {
-            "ns": 23667000,
-            "process_ns": 35044916,
-            "process_cpu_ns": 31017000,
+            "ns": 23742000,
+            "process_ns": 35016625,
+            "process_cpu_ns": 31012000,
+            "rss_kib": 40224.0
+          },
+          "blood-fast": {
+            "ns": 20449875,
+            "process_ns": 32785917,
+            "process_cpu_ns": 28256000,
+            "rss_kib": 33104.0
+          },
+          "c-fast": {
+            "ns": 23429000,
+            "process_ns": 34548042,
+            "process_cpu_ns": 30694000,
+            "rss_kib": 40224.0
+          }
+        },
+        {
+          "c-fast": {
+            "ns": 23689000,
+            "process_ns": 36568334,
+            "process_cpu_ns": 31026000,
+            "rss_kib": 40224.0
+          },
+          "blood-fast": {
+            "ns": 20514709,
+            "process_ns": 34391125,
+            "process_cpu_ns": 28160000,
+            "rss_kib": 33104.0
+          },
+          "c-aot": {
+            "ns": 23831000,
+            "process_ns": 36377209,
+            "process_cpu_ns": 31024000,
+            "rss_kib": 40224.0
+          },
+          "c-ref": {
+            "ns": 51444000,
+            "process_ns": 64215583,
+            "process_cpu_ns": 58627000,
+            "rss_kib": 40224.0
+          }
+        },
+        {
+          "c-aot": {
+            "ns": 23881000,
+            "process_ns": 40069541,
+            "process_cpu_ns": 31233000,
+            "rss_kib": 40224.0
+          },
+          "blood-fast": {
+            "ns": 20353542,
+            "process_ns": 37530709,
+            "process_cpu_ns": 28097000,
+            "rss_kib": 33088.0
+          },
+          "c-fast": {
+            "ns": 23991000,
+            "process_ns": 36695292,
+            "process_cpu_ns": 31163000,
+            "rss_kib": 40224.0
+          },
+          "c-ref": {
+            "ns": 51101000,
+            "process_ns": 63892292,
+            "process_cpu_ns": 58402000,
+            "rss_kib": 40224.0
+          }
+        },
+        {
+          "c-ref": {
+            "ns": 50502000,
+            "process_ns": 65771542,
+            "process_cpu_ns": 57872000,
+            "rss_kib": 40224.0
+          },
+          "c-fast": {
+            "ns": 23926000,
+            "process_ns": 36014834,
+            "process_cpu_ns": 31413000,
+            "rss_kib": 40208.0
+          },
+          "blood-fast": {
+            "ns": 20436958,
+            "process_ns": 35177875,
+            "process_cpu_ns": 27960000,
+            "rss_kib": 33104.0
+          },
+          "c-aot": {
+            "ns": 23833000,
+            "process_ns": 36895250,
+            "process_cpu_ns": 31160000,
             "rss_kib": 40224.0
           }
         }
@@ -770,219 +770,219 @@
       "summary": {
         "c-fast": {
           "ns_per_step": {
-            "p25": 18.829174683301265,
-            "p50": 19.348422606309576,
-            "p75": 19.850420598317605
+            "p25": 17.998428006287977,
+            "p50": 18.315926736293054,
+            "p75": 18.99642401430394
           },
           "median_paired_speedup_over_c_fast": 1.0,
           "paired_speedup_bootstrap_95": [
             1.0,
             1.0
           ],
-          "median_process_ns": 34110375.0,
-          "median_process_cpu_ns": 26151000.0,
+          "median_process_ns": 30058604.5,
+          "median_process_cpu_ns": 25108500.0,
           "median_peak_rss_kib": 36000.0
         },
         "c-ref": {
           "ns_per_step": {
-            "p25": 52.06329174683301,
-            "p50": 52.231791072835705,
-            "p75": 52.58928964284143
+            "p25": 51.069045723817105,
+            "p50": 51.53229387082452,
+            "p75": 51.88679245283019
           },
-          "median_paired_speedup_over_c_fast": 0.3738672829797157,
+          "median_paired_speedup_over_c_fast": 0.3562360647308438,
           "paired_speedup_bootstrap_95": [
-            0.35227590981675694,
-            0.38373927723073287
+            0.3413884891456499,
+            0.36748367839345164
           ],
-          "median_process_ns": 66692417.0,
-          "median_process_cpu_ns": 59039000.0,
+          "median_process_ns": 62882375.0,
+          "median_process_cpu_ns": 58279000.0,
           "median_peak_rss_kib": 36000.0
         },
         "c-aot": {
           "ns_per_step": {
-            "p25": 20.428918284326862,
-            "p50": 21.138915444338224,
-            "p75": 22.452660189359243
+            "p25": 20.92991628033488,
+            "p50": 21.129915480338077,
+            "p75": 21.832412670349317
           },
-          "median_paired_speedup_over_c_fast": 0.9056273627774367,
+          "median_paired_speedup_over_c_fast": 0.8689064007644108,
           "paired_speedup_bootstrap_95": [
-            0.8423074857102766,
-            0.9752899869177059
+            0.8198069998005646,
+            0.9147012132661754
           ],
-          "median_process_ns": 35716458.5,
-          "median_process_cpu_ns": 27947500.0,
+          "median_process_ns": 32770146.0,
+          "median_process_cpu_ns": 27733500.0,
           "median_peak_rss_kib": 36000.0
         },
         "blood-fast": {
           "ns_per_step": {
-            "p25": 14.793128577485689,
-            "p50": 15.350855596577613,
-            "p75": 16.030956626173495
+            "p25": 14.607076821692713,
+            "p50": 15.414021343914623,
+            "p75": 16.26427894288423
           },
-          "median_paired_speedup_over_c_fast": 1.2276145176805513,
+          "median_paired_speedup_over_c_fast": 1.1913553570002007,
           "paired_speedup_bootstrap_95": [
-            1.1967649989501559,
-            1.366795953575896
+            1.1213989261458441,
+            1.282302139365596
           ],
-          "median_process_ns": 31380479.0,
-          "median_process_cpu_ns": 22400500.0,
-          "median_peak_rss_kib": 29392.0
+          "median_process_ns": 27336854.0,
+          "median_process_cpu_ns": 22617000.0,
+          "median_peak_rss_kib": 29616.0
         }
       },
       "samples": [
         {
           "c-fast": {
-            "ns": 19226000,
-            "process_ns": 33888042,
-            "process_cpu_ns": 25954000,
+            "ns": 19500000,
+            "process_ns": 30286375,
+            "process_cpu_ns": 26231000,
             "rss_kib": 36000.0
           },
           "c-ref": {
-            "ns": 51253000,
-            "process_ns": 64326250,
-            "process_cpu_ns": 58028000,
+            "ns": 54560000,
+            "process_ns": 65302209,
+            "process_cpu_ns": 61265000,
             "rss_kib": 36000.0
           },
           "c-aot": {
-            "ns": 21483000,
-            "process_ns": 35854375,
-            "process_cpu_ns": 28283000,
+            "ns": 20999000,
+            "process_ns": 31902875,
+            "process_cpu_ns": 27790000,
             "rss_kib": 36000.0
           },
           "blood-fast": {
-            "ns": 14643542,
-            "process_ns": 30846625,
-            "process_cpu_ns": 21864000,
-            "rss_kib": 29392.0
+            "ns": 16035375,
+            "process_ns": 27412667,
+            "process_cpu_ns": 23111000,
+            "rss_kib": 29616.0
           }
         },
         {
           "blood-fast": {
-            "ns": 15459709,
-            "process_ns": 29636291,
-            "process_cpu_ns": 22522000,
-            "rss_kib": 29392.0
+            "ns": 14792791,
+            "process_ns": 26371125,
+            "process_cpu_ns": 22123000,
+            "rss_kib": 29616.0
           },
           "c-aot": {
-            "ns": 20795000,
-            "process_ns": 34895459,
-            "process_cpu_ns": 27612000,
-            "rss_kib": 36000.0
+            "ns": 20907000,
+            "process_ns": 31644250,
+            "process_cpu_ns": 27677000,
+            "rss_kib": 35984.0
           },
           "c-ref": {
-            "ns": 52015000,
-            "process_ns": 66255000,
-            "process_cpu_ns": 58738000,
+            "ns": 51217000,
+            "process_ns": 62237541,
+            "process_cpu_ns": 57971000,
             "rss_kib": 36000.0
           },
           "c-fast": {
-            "ns": 18697000,
-            "process_ns": 33520042,
-            "process_cpu_ns": 25515000,
+            "ns": 17258000,
+            "process_ns": 29279625,
+            "process_cpu_ns": 24001000,
+            "rss_kib": 35984.0
+          }
+        },
+        {
+          "c-ref": {
+            "ns": 50719000,
+            "process_ns": 62673334,
+            "process_cpu_ns": 57525000,
+            "rss_kib": 35984.0
+          },
+          "c-aot": {
+            "ns": 20209000,
+            "process_ns": 32126542,
+            "process_cpu_ns": 27054000,
+            "rss_kib": 36000.0
+          },
+          "blood-fast": {
+            "ns": 14545250,
+            "process_ns": 27261041,
+            "process_cpu_ns": 21695000,
+            "rss_kib": 29616.0
+          },
+          "c-fast": {
+            "ns": 18204000,
+            "process_ns": 29830834,
+            "process_cpu_ns": 24933000,
+            "rss_kib": 36000.0
+          }
+        },
+        {
+          "c-fast": {
+            "ns": 19186000,
+            "process_ns": 30776709,
+            "process_cpu_ns": 25967000,
+            "rss_kib": 36000.0
+          },
+          "blood-fast": {
+            "ns": 16748500,
+            "process_ns": 29332000,
+            "process_cpu_ns": 23919000,
+            "rss_kib": 29616.0
+          },
+          "c-aot": {
+            "ns": 22026000,
+            "process_ns": 33793541,
+            "process_cpu_ns": 28770000,
+            "rss_kib": 36000.0
+          },
+          "c-ref": {
+            "ns": 51020000,
+            "process_ns": 62955417,
+            "process_cpu_ns": 57662000,
+            "rss_kib": 36000.0
+          }
+        },
+        {
+          "c-aot": {
+            "ns": 22023000,
+            "process_ns": 37923625,
+            "process_cpu_ns": 27087000,
+            "rss_kib": 36000.0
+          },
+          "blood-fast": {
+            "ns": 16340667,
+            "process_ns": 29624875,
+            "process_cpu_ns": 23665000,
+            "rss_kib": 29616.0
+          },
+          "c-fast": {
+            "ns": 17930000,
+            "process_ns": 29172209,
+            "process_cpu_ns": 24858000,
+            "rss_kib": 36000.0
+          },
+          "c-ref": {
+            "ns": 51848000,
+            "process_ns": 62809333,
+            "process_cpu_ns": 58587000,
             "rss_kib": 36000.0
           }
         },
         {
           "c-ref": {
-            "ns": 52209000,
-            "process_ns": 68076084,
-            "process_cpu_ns": 58914000,
-            "rss_kib": 36000.0
-          },
-          "c-aot": {
-            "ns": 20307000,
-            "process_ns": 35316209,
-            "process_cpu_ns": 27128000,
-            "rss_kib": 36000.0
-          },
-          "blood-fast": {
-            "ns": 14061792,
-            "process_ns": 30369834,
-            "process_cpu_ns": 21095000,
-            "rss_kib": 29392.0
-          },
-          "c-fast": {
-            "ns": 19977000,
-            "process_ns": 33643916,
-            "process_cpu_ns": 26768000,
-            "rss_kib": 36000.0
-          }
-        },
-        {
-          "c-fast": {
-            "ns": 20775000,
-            "process_ns": 35483875,
-            "process_cpu_ns": 27662000,
-            "rss_kib": 36000.0
-          },
-          "blood-fast": {
-            "ns": 16675667,
-            "process_ns": 32646375,
-            "process_cpu_ns": 23694000,
-            "rss_kib": 29392.0
-          },
-          "c-aot": {
-            "ns": 22776000,
-            "process_ns": 37112375,
-            "process_cpu_ns": 30388000,
-            "rss_kib": 36000.0
-          },
-          "c-ref": {
-            "ns": 53983000,
-            "process_ns": 68561708,
-            "process_cpu_ns": 60808000,
-            "rss_kib": 36000.0
-          }
-        },
-        {
-          "c-aot": {
-            "ns": 20139000,
-            "process_ns": 35578542,
-            "process_cpu_ns": 26834000,
-            "rss_kib": 36000.0
-          },
-          "blood-fast": {
-            "ns": 16221458,
-            "process_ns": 33100166,
-            "process_cpu_ns": 23325000,
-            "rss_kib": 29392.0
-          },
-          "c-fast": {
-            "ns": 19471000,
-            "process_ns": 35384250,
-            "process_cpu_ns": 26348000,
-            "rss_kib": 36000.0
-          },
-          "c-ref": {
-            "ns": 52255000,
-            "process_ns": 65904625,
-            "process_cpu_ns": 59164000,
-            "rss_kib": 36000.0
-          }
-        },
-        {
-          "c-ref": {
-            "ns": 52701000,
-            "process_ns": 67129834,
-            "process_cpu_ns": 59453000,
+            "ns": 51900000,
+            "process_ns": 64065208,
+            "process_cpu_ns": 58765000,
             "rss_kib": 36000.0
           },
           "c-fast": {
-            "ns": 18187000,
-            "process_ns": 34332708,
-            "process_cpu_ns": 24970000,
+            "ns": 18428000,
+            "process_ns": 30629084,
+            "process_cpu_ns": 25284000,
             "rss_kib": 36000.0
           },
           "blood-fast": {
-            "ns": 15242125,
-            "process_ns": 31914333,
-            "process_cpu_ns": 22279000,
-            "rss_kib": 29376.0
+            "ns": 14034375,
+            "process_ns": 26748792,
+            "process_cpu_ns": 21201000,
+            "rss_kib": 29616.0
           },
           "c-aot": {
-            "ns": 23031000,
-            "process_ns": 37736584,
-            "process_cpu_ns": 30067000,
+            "ns": 21261000,
+            "process_ns": 33413750,
+            "process_cpu_ns": 28116000,
             "rss_kib": 36000.0
           }
         }

@@ -18,6 +18,12 @@
     "ref",
     "fast"
   ],
+  "fast_workers": [
+    1,
+    2,
+    4,
+    8
+  ],
   "rejected_in_both": [
     "initial-nonce",
     "binding-injection",
