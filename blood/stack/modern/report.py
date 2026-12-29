@@ -54,8 +54,11 @@ def group(runs, key):
     if "blood" in peers:
         for p in ("c", "rust"):
             wins = sum(x < y for x, y in zip(times["blood"], times[p], strict=True))
+            paired = [x - y for x, y in zip(totals["blood"], totals[p], strict=True)]
             print(f"  Blood vs {p} {centers[p] / centers['blood']:.3f}x, "
-                  f"lower median at {wins}/{len(blocks)} heights")
+                  f"lower median at {wins}/{len(blocks)} heights, "
+                  f"lower total in {sum(d < 0 for d in paired)}/{len(paired)} trials, "
+                  f"median paired difference {median(paired) / 1e6:+.3f} ms")
 
 
 if __name__ == "__main__":

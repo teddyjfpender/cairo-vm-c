@@ -11,7 +11,15 @@ from report import comparable, group
 from verify_results import validate
 
 
-def score(directory):
+def midpoint(values, count, label):
+    samples = list(values)
+    same(len(samples), count, label + " samples")
+    if any(type(x) not in (int, float) or not 0 < x < float("inf") for x in samples):
+        raise ValueError(f"invalid {label} measurement")
+    return median(samples)
+
+
+def score(directory, require_scale=False):
     def read(name):
         return json.loads((directory / (name + ".json")).read_bytes(), object_pairs_hook=unique)
 
@@ -25,9 +33,15 @@ def score(directory):
     for field in ("image_sha256", "outputs_sha256", "transactions", "blocks"):
         same(process[field], chain[field], "process " + field)
     worker = process["workers"]["current"]["binary_sha256"]
+    if require_scale:
+        same({1, 2, 4, 8} <= {s["width"] for name, s in process["workers"].items() if name != "baseline"},
+             True, "process width coverage")
     for label, stats in process["workers"].items():
-        ns = median(s["wall_ns"] for s in stats["samples"])
-        rss = median(s["peak_rss_kib"] for s in stats["samples"])
+        if label != "baseline":
+            same(stats["binary_sha256"], worker, "process binary")
+        ns = midpoint((s["wall_ns"] for s in stats["samples"]), 6, label)
+        rss = midpoint((s["peak_rss_kib"] for s in stats["samples"]), 6, label)
+        same([ns, rss], [stats["median_wall_ns"], stats["median_peak_rss_kib"]], "process medians")
         print(f"Process {label} {ns / 1e6:.2f} ms, {rss / 1024:.2f} MiB peak RSS")
 
     losses = []
@@ -42,6 +56,10 @@ def score(directory):
     primary = read("full-1")
     groups = [("", primary["blood_workers"])]
     groups.extend((path.name + "/", int(path.name[1:])) for path in sorted(directory.glob("w[1-8]")) if path.is_dir())
+    widths = {n for _, n in groups}
+    same(len(widths), len(groups), "duplicate worker groups")
+    if require_scale:
+        same({1, 4, 8} <= widths, True, "execution width coverage")
     for prefix, width in groups:
         print(f"Modern execution with {width} workers")
         for label, runs, rounds, warmup in (
@@ -79,6 +97,20 @@ def score(directory):
             same(verified["ledger"]["nonce"], count, name)
             key = "batch_ns_p50"
         times = {p: data["summary"][p][key] for p in ("blood", "c", "rust")}
+        same((data["samples"], data["rounds_per_sample"]), (6, 3), name)
+        for peer, reported in times.items():
+            samples = []
+            for run in data["runs"]:
+                if name == "genesis":
+                    rows = run[peer]["blocks_ns"]
+                    for blocks in rows:
+                        same(len(blocks), 100, "historical blocks")
+                    ns = run[peer]["samples_ns"]
+                    same(ns, [sum(b) for b in rows], "historical replay time")
+                else:
+                    ns = [r["ns"] for r in run[peer]]
+                samples.append(midpoint(ns, 3, name))
+            same(reported, midpoint(samples, 6, name), name + " median")
         print(name, *(f"{p} {ns / 1e6:.3f} ms" for p, ns in times.items()))
         for peer in ("c", "rust"):
             compare(name, times["blood"], peer, times[peer])
@@ -88,6 +120,9 @@ def score(directory):
         case = large[kind]
         same(case["steps_pc_segment_pc_offset_ap_fp_checksum"][0], 1_000_004, kind)
         times = {p: v["ns_per_step"]["p50"] for p, v in case["summary"].items()}
+        for peer, reported in times.items():
+            actual = midpoint((s[peer]["ns"] / 1_000_004 for s in case["samples"]), 6, kind)
+            same(reported, actual, kind + " median")
         print(kind, *(f"{p} {ns:.2f} ns/step" for p, ns in times.items()))
         for peer in ("c-fast", "c-aot"):
             compare(kind, times["blood-fast"], peer, times[peer])
@@ -105,6 +140,9 @@ def score(directory):
         for name in sorted(cases):
             row = data["cases"][name]
             times = {k: s["ns_step"] for k, s in row["summary"].items()}
+            for peer, reported in times.items():
+                actual = midpoint((r[peer][0] / row["calls"] for r in row["runs"]), 5, name)
+                same(reported, actual / row["steps"], name + " median")
             peers = ["c", "compact"] if "-plain-" in name or "-trace-" in name else ["c"]
             for peer in ["perseverance", *peers]:
                 won = compare(f"{outputs} {name}", times["blood"], peer, times[peer])
@@ -119,7 +157,9 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("directory", type=Path)
     parser.add_argument("--require-parity", action="store_true", help="exit 1 for any slower workload")
+    parser.add_argument("--require-scale", action="store_true",
+                        help="require matched execution at 1/4/8 workers and process runs at 1/2/4/8")
     args = parser.parse_args()
-    slower = score(args.directory)
+    slower = score(args.directory, args.require_scale)
     print(f"{len(slower)} slower comparisons", *slower, sep="\n")
     raise SystemExit(int(args.require_parity and bool(slower)))

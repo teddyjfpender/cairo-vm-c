@@ -77,8 +77,10 @@ for outputs in return full; do
         --outputs "$outputs" --json "$out/cpu-$outputs.json"
 done
 if [ "${SCALE:-0}" = 1 ]; then
-    for n in 4 8; do
+    for n in 1 4 8; do
         if [ "$n" != "$workers" ]; then modern_trials "$n" "$out/w$n"; fi
     done
+    python3 blood/score.py "$out" --require-scale
+else
+    python3 blood/score.py "$out"
 fi
-python3 blood/score.py "$out"
