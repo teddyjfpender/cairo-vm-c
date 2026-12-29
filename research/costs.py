@@ -73,6 +73,19 @@ def loaded(data):
     return size
 
 
+def functions(files):
+    """{file and function: bytes}. The parts and copies that GCC makes of a function count with it.
+    In a build whose files are joined, a static function has the name of its file in front."""
+    size = Counter()
+    for file in files:
+        for line in out(["nm", "-S", file]).splitlines():
+            row = line.split()
+            if len(row) == 4 and row[2] in "tTwW":
+                name = row[3].removeprefix(f"{file.stem}.").split(".")[0]
+                size[f"{file.stem}: {name}"] += int(row[1], 16)
+    return size
+
+
 def anatomy(tree, build):
     """Bytes of code, constants and writable data, and what the objects ask of others."""
     files = objects(tree, build)
@@ -85,7 +98,8 @@ def anatomy(tree, build):
     odd = {m[1] for m in FORBIDDEN[cpu].finditer(text)}
     if cpu == "x86_64" and build == "portable":
         odd |= {m[1] for m in NEWER.finditer(text)}
-    return dict(code=size["code"], constants=size["constants"], writable=size["writable"], asks=asked, odd=sorted(odd))
+    return dict(code=size["code"], constants=size["constants"], writable=size["writable"], asks=asked, odd=sorted(odd),
+                functions=functions(files))
 
 
 def program(tree, build):
@@ -235,8 +249,9 @@ def compiler(cc):
 
 # ---- Stage 5 --------------------------------------------------------------------------
 
-def over(found, limits, today):
-    """Every budget that does not hold, as (what is over, what to do)."""
+def over(found, limits, today, code_most):
+    """Every budget that does not hold, as (what is over, what to do). `code_most` has the
+    machine code in bytes that a build may take, where that is agreed and not a factor."""
     bad = []
     for build, x in found.items():
         start = today.get(build)
@@ -257,7 +272,11 @@ def over(found, limits, today):
                         "portable build runs on every CPU. Leave the choice to the build flags"))
         if not start:
             continue
-        for what, now, then, factor in (("machine code, bytes", x["code"], start["code"], limits["code"]),
+        if build in code_most and x["code"] > code_most[build]:
+            bad.append((f"{build}: machine code, bytes: {x['code']:,}, the limit is {code_most[build]:,}",
+                        "do less of it, or give it up"))
+        for what, now, then, factor in (("machine code, bytes", 0 if build in code_most else x["code"], start["code"],
+                                         limits["code"]),
                                         ("time to make the tables, against a fixed computation", x["ratio"],
                                          start["ratio"], limits["creation"]),
                                         ("instructions to make the tables", x["create"], start["create"], limits["creation"])):
@@ -279,15 +298,16 @@ def dearer(now, before, limits):
             if n > before[build]["dear"].get(kind, n) * limits["case"]]
 
 
-def table(found, today):
-    lines = ["| Budget | " + " | ".join(f"{b} | at the start" for b in found) + " |",
-             "| --- |" + " ---: | ---: |" * len(found)]
+def table(found, base, today):
+    """The base ran the same inputs a moment ago. The start is what budgets.json has."""
+    lines = ["| Budget | " + " | ".join(f"{b} | base | at the start" for b in found) + " |",
+             "| --- |" + " ---: | ---: | ---: |" * len(found)]
 
     def row(what, get, form="{:,}"):
         cells = []
         for build, x in found.items():
             start = today.get(build)
-            cells += [form.format(get(x)), form.format(get(start)) if start else ""]
+            cells += [form.format(get(x)), form.format(get(base[build])), form.format(get(start)) if start else ""]
         lines.append(f"| {what} | " + " | ".join(cells) + " |")
     row("Tables and constants, bytes", lambda x: x["tables"] * 1024 + x["constants"])
     row("Machine code, bytes", lambda x: x["code"])
@@ -298,6 +318,18 @@ def table(found, today):
         row(f"KiB a worker writes to: {case}", lambda x: x["memory"].get(case, 0))
     for kind in first["dear"]:
         row(f"Instructions for one gas: {kind}", lambda x: x["dear"].get(kind, float("nan")), "{:.3f}")
+    return "\n".join(lines)
+
+
+def grown(found, base, most=30):
+    """The functions whose code grew most, for whoever has to make it smaller."""
+    lines = []
+    for build, x in found.items():
+        now, then = x["functions"], base[build]["functions"]
+        more = {name: now[name] - then[name] for name in now if now[name] > then[name]}
+        if x["code"] > base[build]["code"]:
+            lines.append(f"{build}: {x['code'] - base[build]['code']:+,} bytes of code. " + ", ".join(
+                f"{name} {more[name]:+,} to {now[name]:,}" for name in sorted(more, key=lambda n: -more[n])[:most]))
     return "\n".join(lines)
 
 

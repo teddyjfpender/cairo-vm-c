@@ -3,9 +3,13 @@
 import argparse
 import ctypes as c
 import hashlib
+from itertools import product
+import os
 from pathlib import Path
 from random import Random
 import re
+import shlex
+import subprocess
 import tempfile
 
 from field import Felt, P, ROOT, WORD, library
@@ -72,6 +76,167 @@ def lean_vectors(path):
         yield inp
 
 
+def check_local_cube(lib):
+    """Check the exact two products on the partial-round critical path."""
+    fn = lib.check_local_cube
+    fn.argtypes = [c.POINTER(Felt)]
+    fn.restype = None
+    wide = lib.check_partial_wide()
+    radix = 1 << 256
+    neg_inv = -pow(P, -1, radix)
+    bound = 9*P if wide else P
+    rng = Random(0xADC83)
+    values = [0, 1, bound-1, bound-2]
+    for n in [2**64, 2**128, 2**192, 2**251] + [k*P for k in range(1, 9)]:
+        values.extend(v for v in (n-1, n, n+1) if v < bound)
+    values.extend(rng.randrange(bound) for _ in range(512))
+
+    def reduce(t):
+        return (t + (t*neg_inv % radix)*P) // radix if wide else t % P
+
+    for z in values:
+        s = (Felt * 2)(Felt(z), Felt())
+        fn(s)
+        square = reduce(z*z)
+        doubled = reduce(square * (2*z))
+        assert tuple(map(int, s)) == (doubled, square), z
+        assert doubled < 3*P and square*100 < 354*P, z
+    print(f"poseidon: {len(values)} exact square and double-cube pairs passed")
+
+
+def check_partial(lib):
+    """Start just before partial round zero and check all three exit lanes."""
+    fn = lib.check_partial
+    fn.argtypes = [c.POINTER(Felt)]
+    fn.restype = None
+    wide = lib.check_partial_wide()
+    inverse = pow(2**256, -1, P) if wide else 1
+    limit = (2*P, 2*P, 8*P) if wide else (P, P, P)
+    keys = compressed()[12:95]
+    triple = Felt * 3
+    count = 0
+
+    def edges(bound):
+        return [0, 1, 2**192-1, P-1, bound-1, bound-2] if wide else [
+            0, 1, 2**192-1, P-1, P-2]
+
+    for raw in product(*map(edges, limit)):
+        s = triple(*map(Felt, raw))
+        x, y, z = (v*inverse % P for v in raw)
+        for key in keys:
+            x, y, z = mix(x, y, (z+key)**3)
+        fn(s)
+        assert all(int(a) < b for a, b in zip(s, limit)), raw
+        assert tuple(int(a)*inverse % P for a in s) == (x, y, z), raw
+        count += 1
+    print(f"poseidon: {count} partial-round boundary states passed")
+
+
+def scalar_lanes(scratch):
+    """Compile the same radix-52 schedule with scalar lane semantics."""
+    kernel = (ROOT / "src/poseidon_ifma.h").read_text()
+    shim = (ROOT / "tests/poseidon_partial.c").read_text()
+    assert kernel.count("#include <immintrin.h>") == 1
+    assert shim.count('#include "../src/poseidon.c"') == 1
+    # Substitute only the intrinsic vocabulary, including loads and stores
+    # in the test shim. Do not define compiler feature macros or execute
+    # unsupported instructions. Both builds share the C round schedule.
+    kernel = kernel.replace("#include <immintrin.h>", '#include "poseidon_lanes.h"')
+    prefix = """#if defined(__SIZEOF_INT128__) && !defined(CVM_USE_INT128)
+#define CVM_USE_INT128
+#endif
+#include "poseidon.c"
+#define CVM_POSEIDON_BATCH 8
+"""
+    code = shim.replace('#include "../src/poseidon.c"', prefix + kernel)
+    source = Path(scratch) / "lanes.c"
+    source.write_text(code.replace("__m512i", "Soft8").replace("_mm512_", "soft_"))
+    target = Path(scratch) / "lanes.so"
+    cmd = shlex.split(os.getenv("CC", "cc"))
+    cmd += shlex.split(os.getenv("FIELD_FLAGS", "-O3"))
+    cmd += ["-UCVM_USE_SIMD", "-UCVM_DISPATCH_IFMA", "-DCVM_NO_ASM", "-std=c89", "-pedantic-errors",
+            "-Wall", "-Wextra", "-Werror", "-fPIC", "-shared", "-Iinclude",
+            "-Isrc", "-Itests", "src/felt.c", str(source), "-o", str(target)]
+    subprocess.run(cmd, cwd=ROOT, check=True)
+    return c.CDLL(str(target))
+
+
+def check_products8(lib):
+    """Check unreduced Montgomery representatives, including every digit."""
+    fn = lib.check_products8
+    fn.argtypes = [c.POINTER(c.c_ulong)] * 3
+    fn.restype = None
+    words = c.c_ulong * 40
+    radix = 1 << 260
+    mask = (1 << 52) - 1
+    neg_inv = -pow(P, -1, radix)
+    rng = Random(0x528)
+    edges = (0, 1, mask, mask+1, P-1, P, 8*P-1, 24*P-1)
+
+    def digits(values):
+        return words(*((x >> (52*j)) & mask for j in range(5) for x in values))
+
+    for batch in range(64):
+        a = edges if batch < 8 else [rng.randrange(24*P) for _ in range(8)]
+        b = edges[batch:]+edges[:batch] if batch < 8 else [
+            rng.randrange(24*P) for _ in range(8)]
+        out = (c.c_ulong * 80)()
+        lhs = digits(a)
+        for rhs, values in ((digits(b), b), (lhs, a)):
+            fn(out, lhs, rhs)
+            for lane, (x, y) in enumerate(zip(a, values)):
+                t = x*y
+                want = (t + (t*neg_inv % radix)*P) // radix
+                for columns, limit in ((out[lane:40:8], 14 << 52),
+                                       (out[40+lane::8], 1 << 52)):
+                    assert all(d < limit for d in columns), (batch, lane)
+                    got = sum(d << (52*j) for j, d in enumerate(columns))
+                    assert got == want, (batch, lane)
+
+
+def check_eight(lib, label="native IFMA"):
+    """Each IFMA lane must match an independent uncompressed permutation."""
+    fn = lib.check_eight
+    fn.argtypes = [c.POINTER(Felt)]
+    group = Felt * 24
+    if not fn(group()):
+        return False
+    check_products8(lib)
+    rng = Random(0x83)
+    edges = [0, 1, 2**52-1, 2**64, 2**192-1, 2**251, P-2, P-1]
+    for batch in range(64):
+        rows = [tuple(edges[(i+j+batch) % 8] if batch < 8 else rng.randrange(P)
+                      for j in range(3)) for i in range(8)]
+        s = group(*(Felt(x) for row in rows for x in row))
+        assert fn(s)
+        for i in range(8):
+            assert tuple(map(int, s[3*i:3*i+3])) == reference(rows[i]), (batch, i)
+    print(f"poseidon: {label}, 512 products, 512 squares and 512 complete states passed")
+    return True
+
+
+def check_many(lib, states):
+    many = lib.cvm_poseidon_many
+    many.argtypes = [c.POINTER(Felt), c.c_size_t]
+    lib.cvm_poseidon_width.restype = c.c_size_t
+    width = lib.cvm_poseidon_width()
+    assert width in (1, 8)
+    assert many(None, 0) == 1 and many(None, 1) == 0
+    assert many((Felt * 1)(), c.c_size_t(-1).value // 96 + 1) == 0
+    flat = [x for row in states for x in row]
+    answer = [x for row in states for x in reference(row)]
+    for n in [*range(1, 26), len(states)]:
+        rows = (Felt * (3*n+2))(*map(Felt, [42] + flat[:3*n] + [43]))
+        start = c.cast(c.byref(rows, c.sizeof(Felt)), c.POINTER(Felt))
+        assert many(start, n) == 1 and list(map(int, rows)) == [42] + answer[:3*n] + [43]
+    for word in range(51):
+        rows = (Felt * 51)(*map(Felt, flat[:51]))
+        rows[word] = Felt(P if word % 2 else 2**256-1)
+        before = bytes(rows)
+        assert many(rows, 17) == 0 and bytes(rows) == before
+    print(f"poseidon: width {width}, all tails and 51 atomic refusals passed")
+
+
 def check(lib, vectors):
     fn = lib.cvm_poseidon
     fn.argtypes = [c.POINTER(Felt)] * 2
@@ -80,6 +245,7 @@ def check(lib, vectors):
     states = vectors + [(P-1, P-1, P-1), (P-1, 0, 1)]
     states += [tuple(rng.randrange(P) for _ in range(3)) for _ in range(100)]
     states += [(P-1-i, i, P-1) for i in range(3)] + [((2**251-1) % P, 2**192, 2**64)]
+    check_many(lib, states)
     for state in states:
         x = triple(*map(Felt, state))
         assert fn(x, x)
@@ -104,3 +270,11 @@ if __name__ == "__main__":
     assert generated.read_text() == header(), "regenerate src/poseidon_keys.h"
     with tempfile.TemporaryDirectory() as scratch:
         check(library(scratch, "felt", "poseidon"), list(lean_vectors(args.lean)))
+    with tempfile.TemporaryDirectory() as scratch:
+        lib = library(scratch, "felt", "../tests/poseidon_partial")
+        check_local_cube(lib)
+        check_partial(lib)
+        if not check_eight(lib, "native IFMA"):
+            print("poseidon: no native IFMA in this build, running the arithmetic model")
+            if not check_eight(scalar_lanes(scratch), "software lanes"):
+                raise AssertionError("eight-lane arithmetic was not exercised")

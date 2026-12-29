@@ -199,10 +199,11 @@ than 4,294,967,295 hints is refused. [width.c](width.c), in the same target:
 | Proof | Quantification and observation |
 | --- | --- |
 | `exact` | Every number up to the limit fits into its entry. |
-| `intervals` | `cvm_plan_hints` for any table of 0 to 5 hints, with the limit moved to 4. Five are refused. Else every word gets its own hints, and a call is only joined with a return that has none. |
+| `room` | The allocation of `cvm_plan_hints` for 0 to 5 hints and up to three words, with the limit moved to 4. Five are refused. Else each part of the table is as long as it has to be, and the parts do not overlap. |
+| `intervals` | How `cvm_plan_hints` fills these parts, for any table of 0 to 4 hints. Each part is an array of its own here. Every word gets its own hints, and a call is only joined with a return that has none. |
 
 `tests/steps.c` puts 65,536 hints, more than two bytes can count, behind drawn programs, and compares them
-with single steps. [The driver](reuse.py) plants 14 faults for these five proofs.
+with single steps. [The driver](reuse.py) plants 15 faults for these six proofs.
 
 ## Steps that run together
 

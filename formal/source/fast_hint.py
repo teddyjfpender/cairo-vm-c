@@ -11,13 +11,12 @@ ROOT = Path(__file__).resolve().parents[2]
 
 def check(name, tmp, assertions, goals, *flags):
     args = ["--64", "-DCVM_PORTABLE_CARRY", "-Iinclude", "-Isrc", "-I" + tmp, *flags,
-            "formal/source/fast_hint.c", "src/plan.c", "src/hints.c", "src/decode.c", "src/felt.c",
+            "formal/source/fast_hint.c", "src/plan.c", "src/decode.c", "src/felt.c",
             "src/store.c",
             "--function", name, "--unwind", "15", "--pointer-overflow-check",
             "--drop-unused-functions", "--slice-formula", "--sat-solver", "cadical"]
     label = " ".join([name, *flags])
-    # CBMC's own models of calloc and malloc bring two assertions each.
-    verify(label, {"prepare_frame": 2, "calloc": 2, "malloc": 2, name: assertions},
+    verify(label, {"prepare_frame": 3, name: assertions},
            args + ["--unwinding-assertions"])
     reach(label, goals, args)
 

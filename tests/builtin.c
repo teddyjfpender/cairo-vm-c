@@ -1,6 +1,7 @@
 #include <string.h>
 #include <assert.h>
 #include "builtin.h"
+#include "poseidon.h"
 
 static CvmValue felt(unsigned long n)
 {
@@ -52,6 +53,105 @@ static void dense(CvmProgram *p)
     --value.as.f.limb[1];
     assert(!cvm_write(v,at(3,73),value));
     assert(!cvm_validate(v,3,&stop) && stop.off == 100);
+    cvm_free(v);
+}
+
+/* Independent Poseidon rows at and around the eight-row boundary.
+ * Populate the inputs first, so the first scan has no cached outputs. */
+static void poseidon_rows(CvmProgram *p)
+{
+    static const size_t caps[] = {1,0,25*6};
+    static const size_t counts[] = {1,2,3,4,5,6,7,8,9,11,12,13,14,15,16,17,25};
+    Cvm *v;
+    CvmAddr stop;
+    CvmValue x;
+    Felt state[3];
+    size_t n, rows, i, j;
+
+    v = cvm_new(p,caps,3,0);
+    assert(v && !cvm_bind(v,2,CVM_POSEIDON));
+    for (n = 0; n < sizeof counts / sizeof counts[0]; ++n) {
+        rows = counts[n];
+        cvm_reset(v);
+        for (i = 0; i < rows; ++i)
+            for (j = 0; j < 3; ++j)
+                assert(!cvm_write(v,at(2,6*i+j),felt(3*i+j)));
+        assert(!cvm_complete(v,2,&stop) && stop.off == rows*6);
+        for (i = 0; i < rows; ++i) {
+            for (j = 0; j < 3; ++j) state[j] = felt(3*i+j).as.f;
+            assert(cvm_poseidon(state,state));
+            for (j = 0; j < 3; ++j) {
+                x = cvm_read(v,at(2,6*i+3+j));
+                assert(x.kind == CVM_FELT && !memcmp(&x.as.f,state+j,sizeof(Felt)));
+            }
+        }
+        assert(!cvm_validate(v,2,&stop) && stop.off == rows*6);
+    }
+    /* The last output is supplied and wrong. The scalar fallback must
+     * fill each preceding hole, stop here and leave the next row alone. */
+    for (n = 0; n < 8; ++n) {
+        cvm_reset(v);
+        for (i = 0; i < 9; ++i)
+            for (j = 0; j < 3; ++j)
+                assert(!cvm_write(v,at(2,6*i+j),felt(3*i+j)));
+        for (j = 0; j < 3; ++j) state[j] = felt(3*n+j).as.f;
+        assert(cvm_poseidon(state,state));
+        x = felt(0);
+        x.as.f = state[2];
+        x.as.f.limb[0] ^= 1;
+        assert(!cvm_write(v,at(2,6*n+5),x));
+        assert(cvm_validate(v,2,&stop) == CVM_BUILTIN);
+        assert(!cvm_read(v,at(2,3)).kind);
+        assert(cvm_complete(v,2,&stop) == CVM_BUILTIN);
+        assert(cvm_read(v,at(2,6*n+4)).kind == CVM_FELT);
+        assert(!cvm_read(v,at(2,6*n+9)).kind);
+    }
+    cvm_free(v);
+}
+
+/* All inputs select the same set. Adjacent equal rows test repeated
+ * inputs within a batch. Across resets a changed middle limb must
+ * invalidate a candidate even when the set index has not changed. */
+static void poseidon_sessions(CvmProgram *p)
+{
+    static const size_t caps[] = {1,0,17*6};
+    Cvm *v;
+    CvmCache *cache;
+    CvmAddr stop;
+    CvmValue x;
+    Felt state[3];
+    size_t n, pass, i, j;
+
+    v = cvm_new(p,caps,3,0);
+    assert(v && !cvm_bind(v,2,CVM_POSEIDON));
+    for (n = 1; n <= 128; n *= 8) {
+        cache = cvm_cache_new(n);
+        assert(cache);
+        cvm_use_cache(v,cache);
+        for (pass = 0; pass < 4; ++pass) {
+            cvm_reset(v);
+            if (pass == 3) cvm_cache_clear(cache);
+            for (i = 0; i < 17; ++i)
+                for (j = 0; j < 3; ++j) {
+                    x = felt(j);
+                    x.as.f.limb[1] = i/2;
+                    x.as.f.limb[2] = pass/2;
+                    assert(!cvm_write(v,at(2,6*i+j),x));
+                }
+            assert(!cvm_complete(v,2,&stop) && stop.off == 17*6);
+            for (i = 0; i < 17; ++i) {
+                for (j = 0; j < 3; ++j) state[j] = cvm_read(v,at(2,6*i+j)).as.f;
+                assert(cvm_poseidon(state,state));
+                for (j = 0; j < 3; ++j) {
+                    x = cvm_read(v,at(2,6*i+j+3));
+                    assert(x.kind == CVM_FELT && !memcmp(&x.as.f,state+j,sizeof(Felt)));
+                }
+            }
+            assert(!cvm_validate(v,2,&stop));
+        }
+        cvm_use_cache(v,NULL);
+        cvm_cache_free(cache);
+    }
     cvm_free(v);
 }
 
@@ -146,6 +246,8 @@ int main(void)
     bitwise_cells(p);
     indirect_range();
     dense(p);
+    poseidon_rows(p);
+    poseidon_sessions(p);
     v = cvm_new(p,caps,11,0);
     assert(v && cvm_bind(v,1,CVM_BITWISE) == CVM_ADDRESS);
     assert(!cvm_bind(v,2,CVM_BITWISE));

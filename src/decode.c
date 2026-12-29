@@ -14,7 +14,7 @@ static int one_hot_or_zero(unsigned x)
  * belongs to operand evaluation, not the wire format. */
 int cvm_decode(CvmInsn *d, unsigned long lo, unsigned long hi)
 {
-    unsigned f;
+    unsigned f, source, pc, opcode;
     if (hi > 1) return 0;
     f = (unsigned)(lo >> 48);
     d->dst = (short)((int)(lo & 65535) - 32768);
@@ -22,14 +22,15 @@ int cvm_decode(CvmInsn *d, unsigned long lo, unsigned long hi)
     d->op1 = (short)((int)((lo >> 32) & 65535) - 32768);
     d->dst_fp = f & 1;
     d->op0_fp = (f >> 1) & 1;
-    d->source = (f >> 2) & 7;
+    d->source = (unsigned char)(source = (f >> 2) & 7);
     d->res = (f >> 5) & 3;
-    d->pc = (f >> 7) & 7;
+    d->pc = (unsigned char)(pc = (f >> 7) & 7);
     d->ap = (f >> 10) & 3;
-    d->opcode = (f >> 12) & 7;
+    d->opcode = (unsigned char)(opcode = (f >> 12) & 7);
     d->ext = (unsigned char)((hi << 1) | (f >> 15));
-    if (!one_hot_or_zero(d->source) || !one_hot_or_zero(d->pc) ||
-        !one_hot_or_zero(d->opcode) || d->res == 3 || d->ap == 3 ||
+    if (!(f | hi)) return 1;    /* passes all that follows. Most are small constants */
+    if (!one_hot_or_zero(source) || !one_hot_or_zero(pc) ||
+        !one_hot_or_zero(opcode) || d->res == 3 || d->ap == 3 ||
         (d->pc == 4 && d->res)) return 0;
     if (d->ext == 1 || d->ext == 2)
         return d->opcode == 0 && d->source >= 2 && d->res == 0 &&

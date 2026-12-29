@@ -216,10 +216,12 @@ def products(e, n):
 
 
 def quotients(e, n):
-    e.load(ARGS, 0)
-    e.load(ARGS, 1)
+    # The VM remembers the inverses of the last divisor and of its quotient. Here a quotient
+    # becomes a divisor only four steps later, so that every one needs a new inverse.
+    for i in range(5):
+        e.load(ARGS, i)
     for _ in range(n):
-        e.asked(TIMES, -2, -1)
+        e.asked(TIMES, -3, -5)
 
 
 def reads(e, n):
@@ -246,10 +248,13 @@ def jumps(e, n):
 
 
 def hashes(e, n):
+    # Both sides are new each time, the hash before and a sum with it. A worker remembers
+    # pairs and, on its own, what each side adds to a hash.
     e.load(ARGS, 0)
+    e.load(ARGS, 1)
     for _ in range(n):
         e.give("pedersen")
-        e.load(ARGS, 1)
+        e.known(PLUS, -2, -1)
         e.give("pedersen")
         e.take("pedersen")
 
@@ -327,10 +332,15 @@ HINTS = {
 }
 
 
+# A worker remembers 64 roots. The number of a hint in this list differs each time.
+REMEMBERED = {"FieldSqrt": "val"}
+
+
 def hinted(name):
     def make(e, n):
-        for _ in range(n):
-            e.hint(name, *HINTS[name])
+        inputs, outputs = HINTS[name]
+        for i in range(n):
+            e.hint(name, {k: x + i * (k == REMEMBERED.get(name)) for k, x in inputs.items()}, outputs)
     return repeated("hint_" + name, 100, make), {}
 
 

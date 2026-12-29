@@ -319,6 +319,52 @@ static void prefixes(Cvm *v, CvmPedersenTable *table)
     cvm_use_table(v,NULL);
 }
 
+/* The first repeated right key selects that side on a miss. Run
+ * every high-digit correction in both signs, then vary all four
+ * limbs of the key. Exercise output/input aliasing and refusal. */
+static void suffixes(CvmPedersenTable *table)
+{
+    PedersenPrefix memo;
+    Felt pair[2], copy[2], expected;
+    int i, j;
+
+    for (i = 0; i <= 8; ++i) {
+        memset(&memo, 0, sizeof memo);
+        pair[0] = bases[0][0];
+        pair[1] = bases[1][1];
+        assert(cvm_pedersen_memo(&expected, pair, table, &memo));
+        assert(memo.valid && memo.side == 0);
+        pair[0].limb[0] = 23;
+        pair[0].limb[3] = (unsigned long)i << 56;
+        assert(cvm_pedersen(&expected, pair));
+        assert(cvm_pedersen_memo(copy, pair, table, &memo));
+        assert(!memcmp(copy, &expected, sizeof expected));
+        assert(memo.valid && memo.side == 1);
+        for (j = 0; j <= 8; ++j) {
+            pair[0].limb[3] = (unsigned long)j << 56;
+            assert(cvm_pedersen(&expected, pair));
+            memcpy(copy, pair, sizeof copy);
+            assert(cvm_pedersen_memo(copy+1, copy, table, &memo));
+            assert(!memcmp(copy+1, &expected, sizeof expected));
+        }
+        memcpy(copy, pair, sizeof copy);
+        copy[1].limb[3] = ~0UL;
+        assert(!cvm_pedersen_memo(copy, copy, table, &memo));
+        assert(!memcmp(copy, pair, sizeof *pair));
+        for (j = 0; j < 4; ++j) {
+            pair[1].limb[j] ^= 1;
+            assert(cvm_pedersen(&expected, pair));
+            assert(cvm_pedersen_memo(copy, pair, table, &memo));
+            assert(!memcmp(copy, &expected, sizeof expected));
+            ++pair[0].limb[0];
+            assert(cvm_pedersen(&expected, pair));
+            assert(cvm_pedersen_memo(copy, pair, table, &memo));
+            assert(!memcmp(copy, &expected, sizeof expected));
+            assert(memo.side == 1);
+        }
+    }
+}
+
 /* A rejected indirect step may request a builtin candidate exactly once.
  * For Pedersen the destination aliases the pointer supplying op0, so it
  * contradicts the felt output. EC_OP fails on coincident input points. */
@@ -418,6 +464,7 @@ int main(void)
     /* A one-entry pair cache forces misses under the same selector.
      * Exercise prefix reuse before installing the component tables. */
     components(table);
+    suffixes(table);
     prefixes(v,table);
     cvm_cache_clear(cache);
     assert(cvm_cache_components(cache,0) && cvm_cache_components(cache,3));

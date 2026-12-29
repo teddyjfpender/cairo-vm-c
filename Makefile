@@ -7,7 +7,7 @@ SRC = $(sort $(wildcard src/*.c))
 HDR = $(wildcard include/* src/*.h)
 OBJ = $(SRC:src/%.c=build/%.o)
 TESTS = build/test-decode build/test-store build/test-builtin build/test-cache build/test-paths build/test-span build/test-fixed build/test-aot build/test-runner build/test-pie build/test-routes build/test-frame build/test-proof build/test-block build/test-ec build/test-engine build/test-calls build/test-syscalls build/test-given build/test-clock build/test-full build/test-steps build/test-reuse build/test-sha
-TESTS += build/test-reverts build/test-legacy build/formal-memory build/formal-dict
+TESTS += build/test-pedersen_rows build/test-poseidon_rows build/test-reverts build/test-legacy build/formal-memory build/formal-dict
 
 .PHONY: all clean check FORCE example check-lean check-rust check-c sanitize
 all: build/libcvm.a build/libcvm.so
@@ -590,3 +590,13 @@ judge:
 		$(if $(ONLY),--only $(ONLY)) $(JUDGE)
 check-judge:
 	python3 -B research/planted.py $(PLANTED)
+
+# Disassembly only. Requires x86-64 GCC, objdump and libz3.
+.PHONY: check-adx
+check-adx:
+	python3 -IB formal/adx.py --cc "$(CC)"
+
+.PHONY: check-ifma check-kernels
+check-ifma:
+	python3 -B formal/ifma.py --cc "$(CC)"
+check-kernels: check-adx check-ifma

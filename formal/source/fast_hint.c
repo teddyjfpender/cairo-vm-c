@@ -19,6 +19,7 @@ static void observe_mul(Felt *out, const Felt *a, const Felt *b)
 #endif
 #include "cpu.c"
 #undef felt_mul
+#include "../../src/hints.c"            /* to fill the table below */
 #include "hint_image.h"
 
 #define CHECK(b, s) __CPROVER_assert((b), s)
@@ -33,7 +34,14 @@ static Segment segments[4];
 static CvmValue frame[13], rc[3], words[13];
 static CvmProgram program;
 static Plan plan[13];
-static CvmHints *table;
+/* The parts of the table of hints. cvm_plan_hints allocates them as one. Each is an array of
+ * its own here, or CBMC would not know the tags that lead through the plan. `room` in width.c
+ * proves that the parts of the allocation are as long as these and do not overlap. */
+static unsigned bounds[14];
+static CvmPrepared prepared[13];
+static unsigned char ops[14], direct[1];
+static CvmHint copy[1];
+static CvmHints spans = {&program,bounds,copy,ops,direct,prepared};
 
 static void prepare_frame(void)
 {
@@ -49,13 +57,16 @@ static void prepare_frame(void)
         plan[i].valid = cvm_decode(&plan[i].insn, image[i], 0);
     }
     cvm_prepare(&program);
-    /* One hint at PC 0, none later. Let the real constructor derive the
+    /* One hint at PC 0, none later. Let the real functions derive the
      * barriers that indirect_run reads. */
     row.kind = CVM_DIVMOD;
-    table = cvm_hints(&program, &row, 1);
-    __CPROVER_assume(table != NULL);
-    for (i = 1; i < 13; ++i) ordinary &= table->ops[i] != OP_HINT;
-    CHECK(table->ops[0] == OP_HINT && ordinary, "only PC 0 is a hint barrier");
+    CHECK(!cvm_hints_refused(&row,1,13,&i), "a table may have this hint");
+    fill_table(&spans,&row,1);
+    /* The eight eligible instructions start at 0,1,3,4,5,6,7,8.
+     * The missing addend at 3 still requires the inverse helper. */
+    for (i = 1; i < 13; ++i) ordinary &= ops[i] < OP_HINT;
+    CHECK(ops[0] == OP_WITNESS+5 && ordinary,
+          "only PC 0 is a hint barrier and its prepared span ends at PC 10");
     v.program = &program;
     v.count = 4;
     v.strict_v4 = 1;
@@ -153,7 +164,7 @@ void fast_ranges(void)
     v.r.pc.off = 4;
     v.r.ap = 8;
     want = !below ? 0 : small(&q) ? 2 : 1;
-    n = indirect_run(&v, &plan[4], 9, &stop, table, NULL, NULL, NULL);
+    n = indirect_run(&v, &plan[4], 9, &stop, &spans, NULL, NULL, NULL);
     CHECK(n == want && at(4+n,8+n,1+n), "PCs 4 and 5 publish the maximal RC prefix");
     CHECK(same_cell(&rc[0],&r) && (n ? same_cell(&rc[1],&frame[6]) : !rc[1].kind) &&
           (n == 2 ? same_cell(&rc[2],&q) : !rc[2].kind), "exact grouped range cells");

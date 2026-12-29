@@ -17,8 +17,8 @@ from tempfile import TemporaryDirectory
 ROOT = Path(__file__).resolve().parents[1]
 CC = shlex.split(os.environ.get("CC", "cc"))
 FLAGS = ["-std=c89", "-O1", "-DCVM_USE_SIMD", "-DCVM_BLAKE_WIDTH=8"]
-KINDS = ["generated code", "equal appends", "reads through a pointer", "BLAKE2s", "any appends"]
-MODULE, EQUAL, INDIRECT, BLAKE, APPENDS = range(5)
+KINDS = ["generated code", "equal appends", "reads through a pointer", "BLAKE2s", "any appends", "prepared appends", "prepared arithmetic"]
+MODULE, EQUAL, INDIRECT, BLAKE, APPENDS, PREPARED, CALCULATIONS = range(7)
 OLD, CLASS = "loop of cvm_run", "loop of a class"
 # (loop, kind, file, the line that made n steps, how many)
 PLACES = [
@@ -31,6 +31,10 @@ PLACES = [
     (CLASS, INDIRECT, "class_loop.h",
      "                i = indirect_run(v,z,budget-n,stop,h,rows ? rows+(n-omit) : NULL,marks,touch);", "i"),
     (CLASS, BLAKE, "class_loop.h", "                i = cvm_blake_run(v,budget-n,stop,h);", "i"),
+    (CLASS, CALCULATIONS, "class_loop.h",
+     "                    i = cvm_calculation_run(v,h,length,halt,marks);", "i"),
+    (CLASS, PREPARED, "class_loop.h",
+     "                    i = cvm_append_run(v,h,(unsigned)(op-OP_RUN),budget-n,halt,marks);", "i"),
     (CLASS, APPENDS, "class_loop.h", "            if (marks) omit += ap-v->r.ap;", "ap-v->r.ap"),
 ]
 ENDS = [("cpu.c", "    *done = completed;", "trace", "completed", 0), ("class_loop.h", "    *done = n;", "rows", "n", 1)]
@@ -116,14 +120,15 @@ def table(found, steps):
 def untraced():
     """The loop without rows is compiled without the lines for groups that keep them. They
     would never run there, but GCC's code with them needed up to 7% more for calls and jumps."""
-    # (file, calls of group_rows, places that store the registers of one step)
-    # Metering has four extra sites for fused hints, modules, BLAKE2s and fallback.
-    for file, *wanted in ("cpu.c", 0, 3), ("touch.c", 2, 8):
+    # (file, calls of group_rows and run_rows, places that store the registers of one step)
+    # Prepared arithmetic and appends share run_rows. Modules and BLAKE2s each call group_rows.
+    # Metering has three extra sites for modules, BLAKE2s and fallback.
+    for file, *wanted in ("cpu.c", 0, 3), ("touch.c", 3, 7):
         text = subprocess.run([*CC, *FLAGS, f"-I{ROOT}/include", "-E", str(ROOT / "src" / file)], check=True,
                               text=True, capture_output=True).stdout
         loop = text[text.index("static CvmError run_class("):]
         loop = loop[:loop.index("\n}\n")]
-        found = [loop.count("group_rows(p,"), loop.count("rows[n-omit] = v->r;")]
+        found = [loop.count("group_rows(p,")+loop.count("run_rows(plan,"), loop.count("rows[n-omit] = v->r;")]
         if found != wanted:
             raise SystemExit(f"src/{file}: the loop of a class writes rows of groups and of steps in {found} places, not {wanted}")
 

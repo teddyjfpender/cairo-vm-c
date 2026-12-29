@@ -100,9 +100,15 @@ C = [
     ('padding repeats the first row', 'proof.c', 'trace[i] = trace[n];', 'trace[i] = trace[0];', 'proof'),
     ('padding without room for the end step', 'proof.c', 'while (q.steps <= n ||', 'while (q.steps < n ||', 'proof'),
     ('EC_OP in windows without the comparison with the opposite point', 'ec.c', 'if (!seen[b+low]) {', 'if (0) {', 'curve'),
-    ('EC_OP compares only at the bits that add', 'ec.c',
-     'if (equal_x(&q.x, &p->x)) return 0;\n            continue;', 'continue;', 'curve'),
-    ('Blake2s: the last block is not marked', 'blake.c', 've = last ? ~iv[6] : iv[6]', 've = iv[6]', 'blake'),
+    ('fresh EC_OP compares only at the bits that add', 'ec.c',
+     'if (equal_x(&q.x, &p->x)) return 0;', '(void)0;', 'curve'),
+    ('sparse EC_OP compares only at the bits that add', 'ec.c',
+     'if (equal_x(&h, &u)) return 0;', '(void)0;', 'curve'),
+    # One semantic fault, two mutually exclusive compilation paths.
+    # Require a unique anchor in each even on a single-ISA runner.
+    ('Blake2s: the last block is not marked', 'blake.c',
+     ('ve = last ? ~iv[6] : iv[6]', 'if (last) d[2] = ~d[2];'),
+     ('ve = iv[6]', '(void)last;'), 'blake'),
 ]
 
 
@@ -164,7 +170,11 @@ def plant_c(what, file, old, new, part):
             shutil.copytree(ROOT / d, tmp / d)
         shutil.copy(ROOT / 'Makefile', tmp)
         source = tmp / 'src' / file
-        source.write_text(replaced(source.read_text(), old, new, file))
+        text = source.read_text()
+        edits = [(old, new)] if isinstance(old, str) else zip(old, new, strict=True)
+        for before, after in edits:
+            text = replaced(text, before, after, file)
+        source.write_text(text)
         subprocess.run(['make', '-j2', 'WARN=-w', 'build/libcvm.so'], cwd=tmp, check=True, stdout=subprocess.DEVNULL)
         run = subprocess.run(['python3', '-B', 'formal/spec/compare.py', part], cwd=tmp, capture_output=True, text=True,
                              env=dict(os.environ, ORACLE=str(ROOT / 'build/oracle')))

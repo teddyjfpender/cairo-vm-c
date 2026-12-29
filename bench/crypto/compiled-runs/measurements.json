@@ -1,0 +1,2137 @@
+{
+  "control": "1def5eb55258f6f757caa9e7ab2a8bcaff862f14",
+  "candidate": "d8df2c44dc6391056f1ac3eae1b9297113329c71",
+  "host": "dbc06afcbce7ee151e10b4ec411ab00ddb7636ae",
+  "flags": "-O3 -march=native -DCVM_USE_INT128 -DCVM_USE_SIMD",
+  "comparison": {
+    "job": "https://github.com/teddyjfpender/cairo-vm-c/actions/runs/52196404321/job/161407800752",
+    "pairs": 11,
+    "cpu": "AMD EPYC 9V45 96-Core Processor",
+    "compiler": "gcc (Ubuntu 13.3.0-6ubuntu2~24.04.1) 13.3.0",
+    "host": {
+      "signed": {
+        "control_ns": 579222.5,
+        "candidate_ns": 503574.5,
+        "ratio": 1.1526565693767603,
+        "lower": 1.1373110979697896,
+        "upper": 1.1618525843394212
+      },
+      "profile_1": {
+        "control_ns": 6225172.5,
+        "candidate_ns": 5566647.25,
+        "ratio": 1.1232460384853258,
+        "lower": 1.1028864479281264,
+        "upper": 1.1274951763034564
+      },
+      "profile_4": {
+        "control_ns": 2937139.75,
+        "candidate_ns": 2635095.5,
+        "ratio": 1.1046431937551133,
+        "lower": 1.0872998644092333,
+        "upper": 1.1305498774593437
+      }
+    },
+    "drivers": {
+      "blake2s_block": {
+        "control": 116.884,
+        "candidate": 117.022,
+        "median_ratio": 0.9977813945519959
+      },
+      "contract_arithmetic": {
+        "control": 144880.35333333333,
+        "candidate": 143486.3,
+        "median_ratio": 1.0128274736091956
+      },
+      "contract_dictionary": {
+        "control": 112500.00666666667,
+        "candidate": 113184.22666666667,
+        "median_ratio": 0.9953924535132102
+      },
+      "contract_hashes": {
+        "control": 1502775.8,
+        "candidate": 1221685,
+        "median_ratio": 1.2432024963828543
+      },
+      "contract_signature": {
+        "control": 50262.88,
+        "candidate": 46555.066666666666,
+        "median_ratio": 1.0864582583454983
+      },
+      "contract_transfer": {
+        "control": 9932.517,
+        "candidate": 9656.6655,
+        "median_ratio": 1.0353993972003048
+      },
+      "ec_batch": {
+        "control": 1268500,
+        "candidate": 1063500,
+        "median_ratio": 1.1936251189343483
+      },
+      "ec_direct": {
+        "control": 90578.12,
+        "candidate": 77203.12,
+        "median_ratio": 1.1732442937539311
+      },
+      "ec_invalid_key": {
+        "control": 1800.78,
+        "candidate": 1785.16,
+        "median_ratio": 1.0218803916735755
+      },
+      "ec_invalid_msg": {
+        "control": 40078.12,
+        "candidate": 33671.88,
+        "median_ratio": 1.1908578322337418
+      },
+      "ec_op_0": {
+        "control": 78.066,
+        "candidate": 73.483,
+        "median_ratio": 1.0528133525056107
+      },
+      "ec_op_1": {
+        "control": 941.698,
+        "candidate": 921.494,
+        "median_ratio": 1.0190884136486051
+      },
+      "ec_op_16bit": {
+        "control": 2828.097,
+        "candidate": 2425.093,
+        "median_ratio": 1.1704355255654113
+      },
+      "ec_op_full": {
+        "control": 31471.289,
+        "candidate": 25050.109,
+        "median_ratio": 1.262641092699437
+      },
+      "ec_op_generator": {
+        "control": 6308.004,
+        "candidate": 4384.43,
+        "median_ratio": 1.4326535501057642
+      },
+      "ec_op_turnover_32": {
+        "control": 15548.238,
+        "candidate": 12911.371,
+        "median_ratio": 1.1931503542449038
+      },
+      "ec_op_turnover_4": {
+        "control": 30421.012,
+        "candidate": 26292.039,
+        "median_ratio": 1.1619273982922407
+      },
+      "ec_op_warm": {
+        "control": 13371.277,
+        "candidate": 8271.48,
+        "median_ratio": 1.615986598853013
+      },
+      "ec_op_warm_sparse": {
+        "control": 2660.728,
+        "candidate": 2662.703,
+        "median_ratio": 0.999589424699318
+      },
+      "ec_small": {
+        "control": 6515.62,
+        "candidate": 4890.62,
+        "median_ratio": 1.3197468892821174
+      },
+      "ec_valid": {
+        "control": 39828.12,
+        "candidate": 33515.62,
+        "median_ratio": 1.1953271028037382
+      },
+      "ec_zero_msg": {
+        "control": 36562.5,
+        "candidate": 30312.5,
+        "median_ratio": 1.2046390103092783
+      },
+      "ec_zero_s": {
+        "control": 23.84,
+        "candidate": 24.44,
+        "median_ratio": 0.9594926350245498
+      },
+      "fe_add_sub_tidy": {
+        "control": 4.0355,
+        "candidate": 2.3946,
+        "median_ratio": 1.693487532808399
+      },
+      "fe_mul": {
+        "control": 6.3695,
+        "candidate": 6.4219,
+        "median_ratio": 0.9978024757719001
+      },
+      "fe_sqr": {
+        "control": 5.0075,
+        "candidate": 5.011,
+        "median_ratio": 1.0150233224966176
+      },
+      "felt_add": {
+        "control": 2.1819,
+        "candidate": 1.6738,
+        "median_ratio": 1.3238140757557655
+      },
+      "felt_div": {
+        "control": 792.6494,
+        "candidate": 787.2051,
+        "median_ratio": 1.0108750364664036
+      },
+      "felt_mul": {
+        "control": 17.3876,
+        "candidate": 14.7641,
+        "median_ratio": 1.1840862693904757
+      },
+      "felt_mul128": {
+        "control": 16.6795,
+        "candidate": 4.8352,
+        "median_ratio": 3.465461614824619
+      },
+      "felt_mulword": {
+        "control": 12.9749,
+        "candidate": 5.6202,
+        "median_ratio": 2.2821353436185134
+      },
+      "felt_square": {
+        "control": 17.8928,
+        "candidate": 13.7885,
+        "median_ratio": 1.2997428017657506
+      },
+      "felt_sub": {
+        "control": 3.0664,
+        "candidate": 1.8646,
+        "median_ratio": 1.6589717795308943
+      },
+      "keccak_f": {
+        "control": 268.873,
+        "candidate": 269.329,
+        "median_ratio": 0.998689138576779
+      },
+      "pedersen_fixed_left": {
+        "control": 3280.924,
+        "candidate": 3053.385,
+        "median_ratio": 1.075992793968187
+      },
+      "pedersen_fixed_right": {
+        "control": 5172.852,
+        "candidate": 3070.964,
+        "median_ratio": 1.6808103137992751
+      },
+      "pedersen_full": {
+        "control": 5443.685,
+        "candidate": 5170.247,
+        "median_ratio": 1.0561150667124568
+      },
+      "pedersen_merge": {
+        "control": 938.68,
+        "candidate": 889.079,
+        "median_ratio": 1.0569330734389184
+      },
+      "pedersen_parts": {
+        "control": 5537.109,
+        "candidate": 5133.138,
+        "median_ratio": 1.0708987775813146
+      },
+      "pedersen_right_one": {
+        "control": 3165.365,
+        "candidate": 3032.878,
+        "median_ratio": 1.0417830240872612
+      },
+      "pedersen_u64": {
+        "control": 1995.768,
+        "candidate": 1916.992,
+        "median_ratio": 1.040588169796905
+      },
+      "pedersen_vary": {
+        "control": 5393.229,
+        "candidate": 5106.445,
+        "median_ratio": 1.0738452552528854
+      },
+      "poseidon": {
+        "control": 2438.4401,
+        "candidate": 1744.5522,
+        "median_ratio": 1.4163499767401564
+      },
+      "poseidon_rows_1": {
+        "control": 2526.86,
+        "candidate": 1891.11,
+        "median_ratio": 1.3407863218285148
+      },
+      "poseidon_rows_16": {
+        "control": 2525.88,
+        "candidate": 651.25,
+        "median_ratio": 3.880821664302017
+      },
+      "poseidon_rows_64": {
+        "control": 2524.78,
+        "candidate": 647.09,
+        "median_ratio": 3.910056548983647
+      },
+      "poseidon_rows_7": {
+        "control": 2515.87,
+        "candidate": 1874.48,
+        "median_ratio": 1.337741667022321
+      },
+      "poseidon_rows_8": {
+        "control": 2518.19,
+        "candidate": 652.22,
+        "median_ratio": 3.8729263132072
+      },
+      "poseidon_rows_9": {
+        "control": 2518.56,
+        "candidate": 789.38,
+        "median_ratio": 3.219685393258427
+      },
+      "poseidon_rows_cache_1": {
+        "control": 2548.1,
+        "candidate": 1887.33,
+        "median_ratio": 1.3459024048564092
+      },
+      "poseidon_rows_cache_16": {
+        "control": 2504.88,
+        "candidate": 661.5,
+        "median_ratio": 3.779364718368585
+      },
+      "poseidon_rows_cache_64": {
+        "control": 2509.4,
+        "candidate": 670.53,
+        "median_ratio": 3.7410179194370734
+      },
+      "poseidon_rows_cache_7": {
+        "control": 2520.63,
+        "candidate": 1869.6,
+        "median_ratio": 1.3453392211963067
+      },
+      "poseidon_rows_cache_8": {
+        "control": 2514.53,
+        "candidate": 663.82,
+        "median_ratio": 3.7740971992915684
+      },
+      "poseidon_rows_cache_9": {
+        "control": 2501.47,
+        "candidate": 795.73,
+        "median_ratio": 3.1521914928028463
+      },
+      "run_copies_meter": {
+        "control": 2.44617,
+        "candidate": 2.13814,
+        "median_ratio": 1.1431963420756277
+      },
+      "run_copies_plain": {
+        "control": 2.00605,
+        "candidate": 1.79243,
+        "median_ratio": 1.1190053285968027
+      },
+      "run_interval_meter": {
+        "control": 2.35701,
+        "candidate": 0.95701,
+        "median_ratio": 2.463394369011685
+      },
+      "run_interval_plain": {
+        "control": 1.91879,
+        "candidate": 0.90456,
+        "median_ratio": 2.10586733277824
+      },
+      "run_mixed_meter": {
+        "control": 2.52867,
+        "candidate": 2.38466,
+        "median_ratio": 1.0794434411498484
+      },
+      "run_mixed_plain": {
+        "control": 2.25782,
+        "candidate": 1.96838,
+        "median_ratio": 1.1322331041607119
+      },
+      "sha256_block": {
+        "control": 36.811,
+        "candidate": 36.854,
+        "median_ratio": 0.9999456713660935
+      },
+      "sha512_block": {
+        "control": 175.247,
+        "candidate": 174.239,
+        "median_ratio": 1.0011700290803345
+      }
+    },
+    "artifact": "https://github.com/teddyjfpender/cairo-vm-c/actions/runs/52196404321/artifacts/18010616424"
+  },
+  "replication": {
+    "job": "https://github.com/teddyjfpender/cairo-vm-c/actions/runs/52196068001/job/161406703583",
+    "revision": "3d59fc48dfbdde6fa4622bf43a725e364dee9528",
+    "pairs": 11,
+    "cpu": "Intel(R) Xeon(R) 6975P-C",
+    "compiler": "gcc (Ubuntu 13.3.0-6ubuntu2~24.04.1) 13.3.0",
+    "host": {
+      "signed": {
+        "control_ns": 634932.5,
+        "candidate_ns": 536323,
+        "ratio": 1.1914447083226865,
+        "lower": 1.1834463344914437,
+        "upper": 1.19382180393287
+      },
+      "profile_1": {
+        "control_ns": 7332851.25,
+        "candidate_ns": 6522061.5,
+        "ratio": 1.1245462739848486,
+        "lower": 1.1167005787393118,
+        "upper": 1.1250744074667005
+      },
+      "profile_4": {
+        "control_ns": 3025025.25,
+        "candidate_ns": 2800985,
+        "ratio": 1.0835470187654863,
+        "lower": 1.0729004914199332,
+        "upper": 1.0893144462768434
+      }
+    },
+    "drivers": {
+      "blake2s_block": {
+        "control": 75.857,
+        "candidate": 75.912,
+        "median_ratio": 0.9992887811816769
+      },
+      "contract_arithmetic": {
+        "control": 172298.39333333334,
+        "candidate": 174745.56,
+        "median_ratio": 0.9920852155065215
+      },
+      "contract_dictionary": {
+        "control": 136289.56666666668,
+        "candidate": 136483.73333333334,
+        "median_ratio": 0.9980912774384412
+      },
+      "contract_hashes": {
+        "control": 1936991.1,
+        "candidate": 1492658.8,
+        "median_ratio": 1.2975309933390473
+      },
+      "contract_signature": {
+        "control": 61824.56,
+        "candidate": 54991.806666666664,
+        "median_ratio": 1.1242944432798392
+      },
+      "contract_transfer": {
+        "control": 11709.525,
+        "candidate": 11055.0915,
+        "median_ratio": 1.0586882735633998
+      },
+      "ec_batch": {
+        "control": 1794000,
+        "candidate": 1361000,
+        "median_ratio": 1.3209285187914517
+      },
+      "ec_direct": {
+        "control": 123140.62,
+        "candidate": 97625,
+        "median_ratio": 1.2623737427583537
+      },
+      "ec_invalid_key": {
+        "control": 2468.75,
+        "candidate": 2441.41,
+        "median_ratio": 1.0128205128205128
+      },
+      "ec_invalid_msg": {
+        "control": 56671.88,
+        "candidate": 42906.25,
+        "median_ratio": 1.3248266773807742
+      },
+      "ec_op_0": {
+        "control": 107.524,
+        "candidate": 95.443,
+        "median_ratio": 1.130908178100388
+      },
+      "ec_op_1": {
+        "control": 1055.693,
+        "candidate": 1034.056,
+        "median_ratio": 1.0232545958236012
+      },
+      "ec_op_16bit": {
+        "control": 3547.297,
+        "candidate": 2873.573,
+        "median_ratio": 1.2363614884243497
+      },
+      "ec_op_full": {
+        "control": 40965.168,
+        "candidate": 30626.414,
+        "median_ratio": 1.3341324426244021
+      },
+      "ec_op_generator": {
+        "control": 7628.438,
+        "candidate": 5297.113,
+        "median_ratio": 1.4343336944540552
+      },
+      "ec_op_turnover_32": {
+        "control": 19720.012,
+        "candidate": 15936.301,
+        "median_ratio": 1.240129571040341
+      },
+      "ec_op_turnover_4": {
+        "control": 38965.258,
+        "candidate": 32106.145,
+        "median_ratio": 1.2154359625920828
+      },
+      "ec_op_warm": {
+        "control": 17003.539,
+        "candidate": 10154.176,
+        "median_ratio": 1.6773174239984723
+      },
+      "ec_op_warm_sparse": {
+        "control": 3110.803,
+        "candidate": 3030.322,
+        "median_ratio": 1.027603714334303
+      },
+      "ec_small": {
+        "control": 11843.75,
+        "candidate": 6296.88,
+        "median_ratio": 1.891089108910891
+      },
+      "ec_valid": {
+        "control": 56359.38,
+        "candidate": 42750,
+        "median_ratio": 1.3192419825072885
+      },
+      "ec_zero_msg": {
+        "control": 52093.75,
+        "candidate": 39265.62,
+        "median_ratio": 1.3224650404815854
+      },
+      "ec_zero_s": {
+        "control": 29.99,
+        "candidate": 30.81,
+        "median_ratio": 0.9727095516569201
+      },
+      "fe_add_sub_tidy": {
+        "control": 4.8207,
+        "candidate": 2.3888,
+        "median_ratio": 2.0180425318151376
+      },
+      "fe_mul": {
+        "control": 7.683,
+        "candidate": 7.6783,
+        "median_ratio": 0.9977480116114082
+      },
+      "fe_sqr": {
+        "control": 5.8647,
+        "candidate": 5.8556,
+        "median_ratio": 1.0008171325457083
+      },
+      "felt_add": {
+        "control": 2.761,
+        "candidate": 2.095,
+        "median_ratio": 1.3178512003803187
+      },
+      "felt_div": {
+        "control": 935.7455,
+        "candidate": 933.7612,
+        "median_ratio": 1.0033715216937424
+      },
+      "felt_mul": {
+        "control": 19.7561,
+        "candidate": 16.5514,
+        "median_ratio": 1.1916973672387456
+      },
+      "felt_mul128": {
+        "control": 17.601,
+        "candidate": 6.2088,
+        "median_ratio": 2.837479585850418
+      },
+      "felt_mulword": {
+        "control": 14.3365,
+        "candidate": 6.2354,
+        "median_ratio": 2.3076489714451274
+      },
+      "felt_square": {
+        "control": 20.1631,
+        "candidate": 15.2405,
+        "median_ratio": 1.3196839174368293
+      },
+      "felt_sub": {
+        "control": 3.5988,
+        "candidate": 2.2939,
+        "median_ratio": 1.5651386433222647
+      },
+      "keccak_f": {
+        "control": 222.398,
+        "candidate": 222.718,
+        "median_ratio": 0.998658706216016
+      },
+      "pedersen_fixed_left": {
+        "control": 4064.128,
+        "candidate": 3647.461,
+        "median_ratio": 1.1163700437350057
+      },
+      "pedersen_fixed_right": {
+        "control": 6466.146,
+        "candidate": 3646.159,
+        "median_ratio": 1.7729384845913296
+      },
+      "pedersen_full": {
+        "control": 6602.865,
+        "candidate": 5857.096,
+        "median_ratio": 1.1284393387791152
+      },
+      "pedersen_merge": {
+        "control": 1075.48,
+        "candidate": 1018.311,
+        "median_ratio": 1.0596100119170697
+      },
+      "pedersen_parts": {
+        "control": 6832.031,
+        "candidate": 6008.789,
+        "median_ratio": 1.1342435222804463
+      },
+      "pedersen_right_one": {
+        "control": 3927.734,
+        "candidate": 3639.648,
+        "median_ratio": 1.0818353862791126
+      },
+      "pedersen_u64": {
+        "control": 2473.958,
+        "candidate": 2268.88,
+        "median_ratio": 1.0896680747221448
+      },
+      "pedersen_vary": {
+        "control": 6615.234,
+        "candidate": 5856.12,
+        "median_ratio": 1.1278804177357733
+      },
+      "poseidon": {
+        "control": 3217.2039,
+        "candidate": 2330.6826,
+        "median_ratio": 1.3778551636657137
+      },
+      "poseidon_rows_1": {
+        "control": 3271.36,
+        "candidate": 2424.56,
+        "median_ratio": 1.3498716710818417
+      },
+      "poseidon_rows_16": {
+        "control": 3266.24,
+        "candidate": 740.23,
+        "median_ratio": 4.412466395579751
+      },
+      "poseidon_rows_64": {
+        "control": 3245.48,
+        "candidate": 740.11,
+        "median_ratio": 4.376331971385522
+      },
+      "poseidon_rows_7": {
+        "control": 3265.45,
+        "candidate": 2414.29,
+        "median_ratio": 1.3530023319485232
+      },
+      "poseidon_rows_8": {
+        "control": 3251.34,
+        "candidate": 736.69,
+        "median_ratio": 4.417127071823204
+      },
+      "poseidon_rows_9": {
+        "control": 3252.99,
+        "candidate": 936.26,
+        "median_ratio": 3.4803413495513627
+      },
+      "poseidon_rows_cache_1": {
+        "control": 3291.14,
+        "candidate": 2453.98,
+        "median_ratio": 1.3446165133984327
+      },
+      "poseidon_rows_cache_16": {
+        "control": 3247.44,
+        "candidate": 759.64,
+        "median_ratio": 4.274972355326208
+      },
+      "poseidon_rows_cache_64": {
+        "control": 3265.87,
+        "candidate": 773.68,
+        "median_ratio": 4.2145848412780476
+      },
+      "poseidon_rows_cache_7": {
+        "control": 3260.81,
+        "candidate": 2419.05,
+        "median_ratio": 1.3480023448401133
+      },
+      "poseidon_rows_cache_8": {
+        "control": 3263.67,
+        "candidate": 757.93,
+        "median_ratio": 4.298655810941197
+      },
+      "poseidon_rows_cache_9": {
+        "control": 3252.38,
+        "candidate": 954.33,
+        "median_ratio": 3.4049560820360347
+      },
+      "run_copies_meter": {
+        "control": 2.76089,
+        "candidate": 2.25353,
+        "median_ratio": 1.2290396103953918
+      },
+      "run_copies_plain": {
+        "control": 2.16818,
+        "candidate": 2.08569,
+        "median_ratio": 1.0438547069049373
+      },
+      "run_interval_meter": {
+        "control": 2.79617,
+        "candidate": 1.03283,
+        "median_ratio": 2.7313013758314537
+      },
+      "run_interval_plain": {
+        "control": 2.16484,
+        "candidate": 0.76342,
+        "median_ratio": 2.8361656579538552
+      },
+      "run_mixed_meter": {
+        "control": 3.21007,
+        "candidate": 2.80046,
+        "median_ratio": 1.1463329931394228
+      },
+      "run_mixed_plain": {
+        "control": 2.47002,
+        "candidate": 2.15483,
+        "median_ratio": 1.1508353445649881
+      },
+      "sha256_block": {
+        "control": 38.529,
+        "candidate": 38.708,
+        "median_ratio": 0.9953756329440944
+      },
+      "sha512_block": {
+        "control": 201.921,
+        "candidate": 202.737,
+        "median_ratio": 0.9975089952947689
+      }
+    },
+    "artifact": "https://github.com/teddyjfpender/cairo-vm-c/actions/runs/52196068001/artifacts/18009548154"
+  },
+  "cachegrind": {
+    "job": "https://github.com/teddyjfpender/cairo-vm-c/actions/runs/52196068001/job/161406704010",
+    "revision": "3d59fc48dfbdde6fa4622bf43a725e364dee9528",
+    "rows": {
+      "portable arithmetic": {
+        "stored": 3964528,
+        "control": 4014991,
+        "candidate": 4040292
+      },
+      "portable dictionary": {
+        "stored": 2907165,
+        "control": 2927334,
+        "candidate": 2941004
+      },
+      "portable transfer": {
+        "stored": 340768,
+        "control": 339928,
+        "candidate": 341432
+      },
+      "portable hashes": {
+        "stored": 84222044,
+        "control": 84226356,
+        "candidate": 84226714
+      },
+      "portable signature": {
+        "stored": 2717692,
+        "control": 2716687,
+        "candidate": 2611361
+      },
+      "portable arithmetic, counting holes": {
+        "stored": 4530171,
+        "control": 4615221,
+        "candidate": 4547307
+      },
+      "portable arithmetic, traced": {
+        "stored": 4457385,
+        "control": 4509069,
+        "candidate": 4348085
+      },
+      "portable transfer, traced": {
+        "stored": 83202,
+        "control": 82258,
+        "candidate": 80094
+      },
+      "portable loop: recurrence": {
+        "stored": 6362349,
+        "control": 6287434,
+        "candidate": 6267431
+      },
+      "portable loop: arithmetic": {
+        "stored": 2315672,
+        "control": 2245688,
+        "candidate": 2240686
+      },
+      "portable loop: hinted": {
+        "stored": 2330761,
+        "control": 2240774,
+        "candidate": 2235772
+      },
+      "portable loop: syscall": {
+        "stored": 2805724,
+        "control": 2725779,
+        "candidate": 2720777
+      },
+      "portable loop: dictionary": {
+        "stored": 3186509,
+        "control": 3201578,
+        "candidate": 3196576
+      },
+      "portable loop: array": {
+        "stored": 5236366,
+        "control": 5116399,
+        "candidate": 5111397
+      },
+      "portable loop: copies": {
+        "stored": 3965750,
+        "control": 3855784,
+        "candidate": 3850782
+      },
+      "portable traced loop: recurrence": {
+        "stored": 7097430,
+        "control": 6862494,
+        "candidate": 6787465
+      },
+      "portable traced loop: arithmetic": {
+        "stored": 2670714,
+        "control": 2505753,
+        "candidate": 2495727
+      },
+      "portable traced loop: hinted": {
+        "stored": 2685802,
+        "control": 2505833,
+        "candidate": 2430813
+      },
+      "portable traced loop: syscall": {
+        "stored": 3205805,
+        "control": 3025838,
+        "candidate": 2940818
+      },
+      "portable traced loop: dictionary": {
+        "stored": 3551597,
+        "control": 3466649,
+        "candidate": 3391618
+      },
+      "portable traced loop: array": {
+        "stored": 6191414,
+        "control": 5976454,
+        "candidate": 5881432
+      },
+      "portable traced loop: copies": {
+        "stored": 4745806,
+        "control": 4535837,
+        "candidate": 4465817
+      },
+      "portable proof loop: recurrence": {
+        "stored": 10587573,
+        "control": 6862491,
+        "candidate": 6787469
+      },
+      "portable proof loop: arithmetic": {
+        "stored": 4750772,
+        "control": 2505750,
+        "candidate": 2495731
+      },
+      "portable proof loop: array": {
+        "stored": 6691413,
+        "control": 5976451,
+        "candidate": 5881436
+      },
+      "portable proof loop: copies": {
+        "stored": 5620772,
+        "control": 4535834,
+        "candidate": 4465821
+      },
+      "tuned arithmetic": {
+        "stored": 3896787,
+        "control": 3957042,
+        "candidate": 3977754
+      },
+      "tuned dictionary": {
+        "stored": 2906876,
+        "control": 2917026,
+        "candidate": 2927496
+      },
+      "tuned transfer": {
+        "stored": 172690,
+        "control": 171950,
+        "candidate": 166077
+      },
+      "tuned hashes": {
+        "stored": 25541092,
+        "control": 25549026,
+        "candidate": 20829909
+      },
+      "tuned signature": {
+        "stored": 752345,
+        "control": 751530,
+        "candidate": 684128
+      },
+      "tuned arithmetic, counting holes": {
+        "stored": 4493149,
+        "control": 4505844,
+        "candidate": 4573696
+      },
+      "tuned arithmetic, traced": {
+        "stored": 4369748,
+        "control": 4385372,
+        "candidate": 4262230
+      },
+      "tuned transfer, traced": {
+        "stored": 81008,
+        "control": 79552,
+        "candidate": 76930
+      },
+      "tuned loop: recurrence": {
+        "stored": 5922163,
+        "control": 5927196,
+        "candidate": 5238528
+      },
+      "tuned loop: arithmetic": {
+        "stored": 2340651,
+        "control": 2330668,
+        "candidate": 2340667
+      },
+      "tuned loop: hinted": {
+        "stored": 2315732,
+        "control": 2215750,
+        "candidate": 2220750
+      },
+      "tuned loop: syscall": {
+        "stored": 2805707,
+        "control": 2710755,
+        "candidate": 2715755
+      },
+      "tuned loop: dictionary": {
+        "stored": 3166464,
+        "control": 3186514,
+        "candidate": 3191514
+      },
+      "tuned loop: array": {
+        "stored": 5151303,
+        "control": 5081324,
+        "candidate": 5086324
+      },
+      "tuned loop: copies": {
+        "stored": 3845741,
+        "control": 3770765,
+        "candidate": 3775765
+      },
+      "tuned traced loop: recurrence": {
+        "stored": 6612278,
+        "control": 6402288,
+        "candidate": 5623616
+      },
+      "tuned traced loop: arithmetic": {
+        "stored": 2655714,
+        "control": 2520736,
+        "candidate": 2515712
+      },
+      "tuned traced loop: hinted": {
+        "stored": 2625801,
+        "control": 2420815,
+        "candidate": 2375797
+      },
+      "tuned traced loop: syscall": {
+        "stored": 3135804,
+        "control": 2945820,
+        "candidate": 2890802
+      },
+      "tuned traced loop: dictionary": {
+        "stored": 3471539,
+        "control": 3396590,
+        "candidate": 3351572
+      },
+      "tuned traced loop: array": {
+        "stored": 6031356,
+        "control": 5821379,
+        "candidate": 5751357
+      },
+      "tuned traced loop: copies": {
+        "stored": 4545805,
+        "control": 4335819,
+        "candidate": 4290801
+      },
+      "tuned proof loop: recurrence": {
+        "stored": 10407361,
+        "control": 6402281,
+        "candidate": 5623616
+      },
+      "tuned proof loop: arithmetic": {
+        "stored": 4980768,
+        "control": 2520729,
+        "candidate": 2515712
+      },
+      "tuned proof loop: array": {
+        "stored": 6656353,
+        "control": 5821372,
+        "candidate": 5751357
+      },
+      "tuned proof loop: copies": {
+        "stored": 5585768,
+        "control": 4335812,
+        "candidate": 4290801
+      }
+    }
+  },
+  "signed": {
+    "job": "https://github.com/teddyjfpender/cairo-vm-c/actions/runs/52196404321/job/161407800743",
+    "cpu": "AMD EPYC 7763 64-Core Processor",
+    "rust": "rustc 1.100.1 (20ddd0171 2026-11-25)",
+    "bridge_sha256": {
+      "control": "70bf65802f5a78b0b835c9ae61a0996584a06fef45a0b1277015c969a329b1d3",
+      "candidate": "fa628916b4ebf02d34f3e907e1ffc1e91210d142fdb49214afe2673b23904e44"
+    },
+    "process_pairs": 6,
+    "rounds_per_process": 4,
+    "default_allocator": [
+      {
+        "transactions": 4,
+        "median_ns": {
+          "control": {
+            "c": 1237211.5,
+            "rust": 9989556.5
+          },
+          "candidate": {
+            "c": 1078722.5,
+            "rust": 9943235.5
+          }
+        },
+        "rust_over_c": {
+          "control": 8.07425124968528,
+          "candidate": 9.21760276623506
+        },
+        "paired_c_ratio": 1.1485982285189797
+      },
+      {
+        "transactions": 32,
+        "median_ns": {
+          "control": {
+            "c": 6393998,
+            "rust": 79340298.5
+          },
+          "candidate": {
+            "c": 5397653.5,
+            "rust": 79506619
+          }
+        },
+        "rust_over_c": {
+          "control": 12.408558541932607,
+          "candidate": 14.729848627741665
+        },
+        "paired_c_ratio": 1.1784012780596935
+      },
+      {
+        "transactions": 128,
+        "median_ns": {
+          "control": {
+            "c": 23402495.5,
+            "rust": 328686321.5
+          },
+          "candidate": {
+            "c": 19385571,
+            "rust": 329238553
+          }
+        },
+        "rust_over_c": {
+          "control": 14.044926170373582,
+          "candidate": 16.983691272235415
+        },
+        "paired_c_ratio": 1.2093405553823513
+      }
+    ],
+    "host_allocator": [
+      {
+        "transactions": 4,
+        "median_ns": {
+          "control": {
+            "c": 1358728,
+            "rust": 16245724.5
+          },
+          "candidate": {
+            "c": 1214083.5,
+            "rust": 16381692.5
+          }
+        },
+        "rust_over_c": {
+          "control": 11.956568570015484,
+          "candidate": 13.493052578344075
+        },
+        "paired_c_ratio": 1.1040645137801999
+      },
+      {
+        "transactions": 32,
+        "median_ns": {
+          "control": {
+            "c": 6567148.5,
+            "rust": 130600031
+          },
+          "candidate": {
+            "c": 5609026.5,
+            "rust": 130808789.5
+          }
+        },
+        "rust_over_c": {
+          "control": 19.886870382175765,
+          "candidate": 23.32112167771003
+        },
+        "paired_c_ratio": 1.1761389764434027
+      },
+      {
+        "transactions": 128,
+        "median_ns": {
+          "control": {
+            "c": 23584255.5,
+            "rust": 527000075.5
+          },
+          "candidate": {
+            "c": 19514099.5,
+            "rust": 526473391
+          }
+        },
+        "rust_over_c": {
+          "control": 22.345419192901808,
+          "candidate": 26.97912814270523
+        },
+        "paired_c_ratio": 1.207208800780859
+      }
+    ],
+    "artifact": "https://github.com/teddyjfpender/cairo-vm-c/actions/runs/52196404321/artifacts/18011675201"
+  },
+  "additional_runs": [
+    {
+      "job": "https://github.com/teddyjfpender/cairo-vm-c/actions/runs/52198315040/job/161413984914",
+      "revision": "d67a9f080438bba04df8082128f838f01f57cb30",
+      "pairs": 11,
+      "cpu": "AMD EPYC 7763 64-Core Processor",
+      "compiler": "gcc (Ubuntu 13.3.0-6ubuntu2~24.04.1) 13.3.0",
+      "host": {
+        "signed": {
+          "control_ns": 1030387.5,
+          "candidate_ns": 890840.5,
+          "ratio": 1.152203244235113,
+          "lower": 1.1444754273382522,
+          "upper": 1.177938840168173
+        },
+        "profile_1": {
+          "control_ns": 11476001.5,
+          "candidate_ns": 10533661.25,
+          "ratio": 1.0923105010972078,
+          "lower": 1.0867280749326984,
+          "upper": 1.0972534693524805
+        },
+        "profile_4": {
+          "control_ns": 5226686,
+          "candidate_ns": 4964301.25,
+          "ratio": 1.0407562995071065,
+          "lower": 1.0176272680497527,
+          "upper": 1.0558399462065748
+        }
+      },
+      "drivers": {
+        "blake2s_block": {
+          "control": 118.384,
+          "candidate": 118.532,
+          "median_ratio": 0.9983395984693963
+        },
+        "contract_arithmetic": {
+          "control": 280892.3333333333,
+          "candidate": 281745.64,
+          "median_ratio": 0.9983526512306158
+        },
+        "contract_dictionary": {
+          "control": 218396.52666666667,
+          "candidate": 214645.49333333335,
+          "median_ratio": 1.022315648269181
+        },
+        "contract_hashes": {
+          "control": 2608205.3,
+          "candidate": 2263263,
+          "median_ratio": 1.1520614016421633
+        },
+        "contract_signature": {
+          "control": 85199.91333333333,
+          "candidate": 79637.46666666666,
+          "median_ratio": 1.0723124449789043
+        },
+        "contract_transfer": {
+          "control": 16719.7045,
+          "candidate": 16319.2505,
+          "median_ratio": 1.028229870639868
+        },
+        "ec_batch": {
+          "control": 2400000,
+          "candidate": 1906000,
+          "median_ratio": 1.2592105263157896
+        },
+        "ec_direct": {
+          "control": 169968.75,
+          "candidate": 130296.88,
+          "median_ratio": 1.3043374856479861
+        },
+        "ec_invalid_key": {
+          "control": 3515.62,
+          "candidate": 3480.47,
+          "median_ratio": 1.0089887705087788
+        },
+        "ec_invalid_msg": {
+          "control": 75625,
+          "candidate": 59890.62,
+          "median_ratio": 1.2609265646418477
+        },
+        "ec_op_0": {
+          "control": 151.022,
+          "candidate": 141.875,
+          "median_ratio": 1.0626072222810548
+        },
+        "ec_op_1": {
+          "control": 1542.217,
+          "candidate": 1451.515,
+          "median_ratio": 1.0623516033910547
+        },
+        "ec_op_16bit": {
+          "control": 4832.729,
+          "candidate": 3997.263,
+          "median_ratio": 1.2071199718407322
+        },
+        "ec_op_full": {
+          "control": 55169.156,
+          "candidate": 43122.711,
+          "median_ratio": 1.2740795881713523
+        },
+        "ec_op_generator": {
+          "control": 11006.457,
+          "candidate": 7548.008,
+          "median_ratio": 1.4538942636594
+        },
+        "ec_op_turnover_32": {
+          "control": 27021.773,
+          "candidate": 22191.379,
+          "median_ratio": 1.2200848614355067
+        },
+        "ec_op_turnover_4": {
+          "control": 53234.922,
+          "candidate": 45161.949,
+          "median_ratio": 1.1806595256528314
+        },
+        "ec_op_warm": {
+          "control": 23283.418,
+          "candidate": 14018.336,
+          "median_ratio": 1.6626577479923244
+        },
+        "ec_op_warm_sparse": {
+          "control": 4674.133,
+          "candidate": 4539.584,
+          "median_ratio": 1.0286732728263073
+        },
+        "ec_small": {
+          "control": 15468.75,
+          "candidate": 8906.25,
+          "median_ratio": 1.7333333333333334
+        },
+        "ec_valid": {
+          "control": 75671.88,
+          "candidate": 59859.38,
+          "median_ratio": 1.2596626710526448
+        },
+        "ec_zero_msg": {
+          "control": 69359.38,
+          "candidate": 54250,
+          "median_ratio": 1.2757426915957137
+        },
+        "ec_zero_s": {
+          "control": 48.72,
+          "candidate": 44.72,
+          "median_ratio": 1.0869175627240144
+        },
+        "fe_add_sub_tidy": {
+          "control": 5.9611,
+          "candidate": 3.445,
+          "median_ratio": 1.728374655647383
+        },
+        "fe_mul": {
+          "control": 11.2006,
+          "candidate": 11.1879,
+          "median_ratio": 0.9996960921019701
+        },
+        "fe_sqr": {
+          "control": 8.0772,
+          "candidate": 8.0835,
+          "median_ratio": 0.9997772001485331
+        },
+        "felt_add": {
+          "control": 4.0688,
+          "candidate": 3.1423,
+          "median_ratio": 1.302333703762502
+        },
+        "felt_div": {
+          "control": 1318.6462,
+          "candidate": 1326.7412,
+          "median_ratio": 0.9949723490907839
+        },
+        "felt_mul": {
+          "control": 31.9004,
+          "candidate": 23.0382,
+          "median_ratio": 1.3866652169185605
+        },
+        "felt_mul128": {
+          "control": 31.0098,
+          "candidate": 8.7198,
+          "median_ratio": 3.571672981972672
+        },
+        "felt_mulword": {
+          "control": 23.3051,
+          "candidate": 8.92,
+          "median_ratio": 2.621485583606116
+        },
+        "felt_square": {
+          "control": 32.3971,
+          "candidate": 21.1991,
+          "median_ratio": 1.5265385468323134
+        },
+        "felt_sub": {
+          "control": 5.2504,
+          "candidate": 3.0269,
+          "median_ratio": 1.7352222442375007
+        },
+        "keccak_f": {
+          "control": 316.851,
+          "candidate": 323.803,
+          "median_ratio": 0.977846518606331
+        },
+        "pedersen_fixed_left": {
+          "control": 5560.221,
+          "candidate": 5137.37,
+          "median_ratio": 1.0814263514788052
+        },
+        "pedersen_fixed_right": {
+          "control": 8744.141,
+          "candidate": 5147.135,
+          "median_ratio": 1.6989777253822698
+        },
+        "pedersen_full": {
+          "control": 8896.81,
+          "candidate": 8252.279,
+          "median_ratio": 1.0784197762209646
+        },
+        "pedersen_merge": {
+          "control": 1509.928,
+          "candidate": 1464.478,
+          "median_ratio": 1.0302203771295355
+        },
+        "pedersen_parts": {
+          "control": 9152.669,
+          "candidate": 8459.31,
+          "median_ratio": 1.0822169808492081
+        },
+        "pedersen_right_one": {
+          "control": 5299.154,
+          "candidate": 5129.557,
+          "median_ratio": 1.0322724275567214
+        },
+        "pedersen_u64": {
+          "control": 3346.354,
+          "candidate": 3222.331,
+          "median_ratio": 1.037768370741463
+        },
+        "pedersen_vary": {
+          "control": 8903.646,
+          "candidate": 8266.927,
+          "median_ratio": 1.0772082302468937
+        },
+        "poseidon": {
+          "control": 4421.3107,
+          "candidate": 3267.9811,
+          "median_ratio": 1.3537044101116584
+        },
+        "poseidon_rows_1": {
+          "control": 4561.28,
+          "candidate": 3421.02,
+          "median_ratio": 1.3328211270485817
+        },
+        "poseidon_rows_16": {
+          "control": 4521.73,
+          "candidate": 3407.23,
+          "median_ratio": 1.3285235067046515
+        },
+        "poseidon_rows_64": {
+          "control": 4534.79,
+          "candidate": 3411.13,
+          "median_ratio": 1.3287996482485709
+        },
+        "poseidon_rows_7": {
+          "control": 4522.1,
+          "candidate": 3403.66,
+          "median_ratio": 1.328887139138457
+        },
+        "poseidon_rows_8": {
+          "control": 4521.24,
+          "candidate": 3406.74,
+          "median_ratio": 1.3277977320690608
+        },
+        "poseidon_rows_9": {
+          "control": 4532.72,
+          "candidate": 3408.18,
+          "median_ratio": 1.3302182238304412
+        },
+        "poseidon_rows_cache_1": {
+          "control": 4583.74,
+          "candidate": 3446.17,
+          "median_ratio": 1.3300042653079582
+        },
+        "poseidon_rows_cache_16": {
+          "control": 4512.94,
+          "candidate": 3402.22,
+          "median_ratio": 1.325896032590485
+        },
+        "poseidon_rows_cache_64": {
+          "control": 4552.12,
+          "candidate": 3414.92,
+          "median_ratio": 1.3323896357385898
+        },
+        "poseidon_rows_cache_7": {
+          "control": 4527.23,
+          "candidate": 3408.18,
+          "median_ratio": 1.3293474627460868
+        },
+        "poseidon_rows_cache_8": {
+          "control": 4520.87,
+          "candidate": 3408.81,
+          "median_ratio": 1.3261652427338337
+        },
+        "poseidon_rows_cache_9": {
+          "control": 4522.1,
+          "candidate": 3411.36,
+          "median_ratio": 1.3261911400020545
+        },
+        "run_copies_meter": {
+          "control": 4.80652,
+          "candidate": 4.12321,
+          "median_ratio": 1.1652794869741037
+        },
+        "run_copies_plain": {
+          "control": 3.41463,
+          "candidate": 2.86961,
+          "median_ratio": 1.1866037545171642
+        },
+        "run_interval_meter": {
+          "control": 4.93622,
+          "candidate": 1.7519,
+          "median_ratio": 2.8162608021524496
+        },
+        "run_interval_plain": {
+          "control": 3.33214,
+          "candidate": 1.38474,
+          "median_ratio": 2.3963415514825885
+        },
+        "run_mixed_meter": {
+          "control": 4.97675,
+          "candidate": 4.53091,
+          "median_ratio": 1.0968032995344825
+        },
+        "run_mixed_plain": {
+          "control": 3.68738,
+          "candidate": 3.26061,
+          "median_ratio": 1.1358681087142017
+        },
+        "sha256_block": {
+          "control": 45.973,
+          "candidate": 45.991,
+          "median_ratio": 0.9991523950273842
+        },
+        "sha512_block": {
+          "control": 306.781,
+          "candidate": 304.164,
+          "median_ratio": 1.0074280559197288
+        }
+      },
+      "artifact": "https://github.com/teddyjfpender/cairo-vm-c/actions/runs/52198315040/artifacts/18011192072"
+    },
+    {
+      "job": "https://github.com/teddyjfpender/cairo-vm-c/actions/runs/52197187335/job/161410299505",
+      "revision": "ec4b634d42469894d96c6c85c649565846846cff",
+      "pairs": 11,
+      "cpu": "Intel(R) Xeon(R) 6975P-C",
+      "compiler": "gcc (Ubuntu 13.3.0-6ubuntu2~24.04.1) 13.3.0",
+      "host": {
+        "signed": {
+          "control_ns": 631050,
+          "candidate_ns": 533287.5,
+          "ratio": 1.183524834165436,
+          "lower": 1.1801089294497098,
+          "upper": 1.1895762216747312
+        },
+        "profile_1": {
+          "control_ns": 7311568,
+          "candidate_ns": 6493217.75,
+          "ratio": 1.1277719927375336,
+          "lower": 1.1220779227592068,
+          "upper": 1.1286027210016394
+        },
+        "profile_4": {
+          "control_ns": 3044545.5,
+          "candidate_ns": 2794512.5,
+          "ratio": 1.0880427910737096,
+          "lower": 1.0801564499595626,
+          "upper": 1.1041677627778965
+        }
+      },
+      "drivers": {
+        "blake2s_block": {
+          "control": 75.524,
+          "candidate": 75.637,
+          "median_ratio": 0.9984918640031749
+        },
+        "contract_arithmetic": {
+          "control": 171882.32,
+          "candidate": 174466.7,
+          "median_ratio": 0.9830741654480367
+        },
+        "contract_dictionary": {
+          "control": 134650.29333333333,
+          "candidate": 135435.32,
+          "median_ratio": 0.9920516047162286
+        },
+        "contract_hashes": {
+          "control": 1926997.8,
+          "candidate": 1486770.8,
+          "median_ratio": 1.2948498123849361
+        },
+        "contract_signature": {
+          "control": 61564.76,
+          "candidate": 54832.166666666664,
+          "median_ratio": 1.121106684346752
+        },
+        "contract_transfer": {
+          "control": 11614.6235,
+          "candidate": 11000.181,
+          "median_ratio": 1.0560494397621576
+        },
+        "ec_batch": {
+          "control": 1787500,
+          "candidate": 1355000,
+          "median_ratio": 1.3197631384159882
+        },
+        "ec_direct": {
+          "control": 122687.5,
+          "candidate": 97328.12,
+          "median_ratio": 1.2613655266886696
+        },
+        "ec_invalid_key": {
+          "control": 2453.12,
+          "candidate": 2437.5,
+          "median_ratio": 1.0081163636363637
+        },
+        "ec_invalid_msg": {
+          "control": 56312.5,
+          "candidate": 42812.5,
+          "median_ratio": 1.3148487489060925
+        },
+        "ec_op_0": {
+          "control": 107.358,
+          "candidate": 94.841,
+          "median_ratio": 1.1306607901645913
+        },
+        "ec_op_1": {
+          "control": 1051.314,
+          "candidate": 1029.466,
+          "median_ratio": 1.0214735636571863
+        },
+        "ec_op_16bit": {
+          "control": 3540.777,
+          "candidate": 2863.886,
+          "median_ratio": 1.2345199348284788
+        },
+        "ec_op_full": {
+          "control": 40848.176,
+          "candidate": 30494.75,
+          "median_ratio": 1.33723584178623
+        },
+        "ec_op_generator": {
+          "control": 7595.25,
+          "candidate": 5266.98,
+          "median_ratio": 1.4408403507064018
+        },
+        "ec_op_turnover_32": {
+          "control": 19649.863,
+          "candidate": 15861.875,
+          "median_ratio": 1.2391105954864337
+        },
+        "ec_op_turnover_4": {
+          "control": 38856.328,
+          "candidate": 31993.938,
+          "median_ratio": 1.2146961398973077
+        },
+        "ec_op_warm": {
+          "control": 16880.012,
+          "candidate": 10131.102,
+          "median_ratio": 1.6743439342914386
+        },
+        "ec_op_warm_sparse": {
+          "control": 3098.775,
+          "candidate": 3026.469,
+          "median_ratio": 1.0231215690115973
+        },
+        "ec_small": {
+          "control": 11812.5,
+          "candidate": 6281.25,
+          "median_ratio": 1.8852882875118504
+        },
+        "ec_valid": {
+          "control": 56296.88,
+          "candidate": 42625,
+          "median_ratio": 1.321940500926483
+        },
+        "ec_zero_msg": {
+          "control": 51984.38,
+          "candidate": 39000,
+          "median_ratio": 1.3336007921508417
+        },
+        "ec_zero_s": {
+          "control": 30.04,
+          "candidate": 30.47,
+          "median_ratio": 0.9827079934747146
+        },
+        "fe_add_sub_tidy": {
+          "control": 4.8386,
+          "candidate": 2.3824,
+          "median_ratio": 2.030977165883143
+        },
+        "fe_mul": {
+          "control": 7.6243,
+          "candidate": 7.6382,
+          "median_ratio": 0.9980880793054226
+        },
+        "fe_sqr": {
+          "control": 5.8396,
+          "candidate": 5.8414,
+          "median_ratio": 0.9992974640164496
+        },
+        "felt_add": {
+          "control": 2.7442,
+          "candidate": 2.0794,
+          "median_ratio": 1.3192985836785815
+        },
+        "felt_div": {
+          "control": 932.3057,
+          "candidate": 928.5212,
+          "median_ratio": 1.0053013452089756
+        },
+        "felt_mul": {
+          "control": 19.5298,
+          "candidate": 16.3675,
+          "median_ratio": 1.1972395995768284
+        },
+        "felt_mul128": {
+          "control": 17.5458,
+          "candidate": 6.1998,
+          "median_ratio": 2.8206197472252517
+        },
+        "felt_mulword": {
+          "control": 14.2452,
+          "candidate": 6.1965,
+          "median_ratio": 2.298322920092075
+        },
+        "felt_square": {
+          "control": 20.1078,
+          "candidate": 15.1343,
+          "median_ratio": 1.3304414475727322
+        },
+        "felt_sub": {
+          "control": 3.5771,
+          "candidate": 2.28,
+          "median_ratio": 1.5681649087487417
+        },
+        "keccak_f": {
+          "control": 220.71,
+          "candidate": 221.051,
+          "median_ratio": 0.9986643182816342
+        },
+        "pedersen_fixed_left": {
+          "control": 4048.503,
+          "candidate": 3630.208,
+          "median_ratio": 1.1152261798772962
+        },
+        "pedersen_fixed_right": {
+          "control": 6438.477,
+          "candidate": 3628.255,
+          "median_ratio": 1.7744483229541472
+        },
+        "pedersen_full": {
+          "control": 6574.87,
+          "candidate": 5823.568,
+          "median_ratio": 1.1288032325414858
+        },
+        "pedersen_merge": {
+          "control": 1072.021,
+          "candidate": 1012.044,
+          "median_ratio": 1.059424173723458
+        },
+        "pedersen_parts": {
+          "control": 6790.039,
+          "candidate": 5973.307,
+          "median_ratio": 1.1381971288879815
+        },
+        "pedersen_right_one": {
+          "control": 3919.596,
+          "candidate": 3626.953,
+          "median_ratio": 1.0813066764370758
+        },
+        "pedersen_u64": {
+          "control": 2464.193,
+          "candidate": 2259.766,
+          "median_ratio": 1.089479032459719
+        },
+        "pedersen_vary": {
+          "control": 6576.172,
+          "candidate": 5830.404,
+          "median_ratio": 1.1286231967979141
+        },
+        "poseidon": {
+          "control": 3214.5291,
+          "candidate": 2322.2961,
+          "median_ratio": 1.3845813718402724
+        },
+        "poseidon_rows_1": {
+          "control": 3263.18,
+          "candidate": 2411.25,
+          "median_ratio": 1.3495535511193275
+        },
+        "poseidon_rows_16": {
+          "control": 3237.92,
+          "candidate": 755.62,
+          "median_ratio": 4.2897338705402115
+        },
+        "poseidon_rows_64": {
+          "control": 3234.86,
+          "candidate": 755.25,
+          "median_ratio": 4.282484080649218
+        },
+        "poseidon_rows_7": {
+          "control": 3233.82,
+          "candidate": 2399.15,
+          "median_ratio": 1.3488362413425679
+        },
+        "poseidon_rows_8": {
+          "control": 3246.58,
+          "candidate": 754.27,
+          "median_ratio": 4.305938072116533
+        },
+        "poseidon_rows_9": {
+          "control": 3238.1,
+          "candidate": 974.48,
+          "median_ratio": 3.3291926104021536
+        },
+        "poseidon_rows_cache_1": {
+          "control": 3278.2,
+          "candidate": 2421.26,
+          "median_ratio": 1.3491322699751367
+        },
+        "poseidon_rows_cache_16": {
+          "control": 3224.12,
+          "candidate": 777.59,
+          "median_ratio": 4.139700870638768
+        },
+        "poseidon_rows_cache_64": {
+          "control": 3247.19,
+          "candidate": 793.82,
+          "median_ratio": 4.092076980126457
+        },
+        "poseidon_rows_cache_7": {
+          "control": 3247.13,
+          "candidate": 2395.24,
+          "median_ratio": 1.3565615674278257
+        },
+        "poseidon_rows_cache_8": {
+          "control": 3237.06,
+          "candidate": 777.59,
+          "median_ratio": 4.162973025422084
+        },
+        "poseidon_rows_cache_9": {
+          "control": 3237.12,
+          "candidate": 1001.1,
+          "median_ratio": 3.242121529335527
+        },
+        "run_copies_meter": {
+          "control": 2.8019,
+          "candidate": 2.31361,
+          "median_ratio": 1.2122982135053628
+        },
+        "run_copies_plain": {
+          "control": 2.15387,
+          "candidate": 2.07329,
+          "median_ratio": 1.0395694733236525
+        },
+        "run_interval_meter": {
+          "control": 2.84576,
+          "candidate": 1.02329,
+          "median_ratio": 2.7874739203259837
+        },
+        "run_interval_plain": {
+          "control": 2.18391,
+          "candidate": 0.75817,
+          "median_ratio": 2.893084664389253
+        },
+        "run_mixed_meter": {
+          "control": 3.27206,
+          "candidate": 2.82526,
+          "median_ratio": 1.1567848389170252
+        },
+        "run_mixed_plain": {
+          "control": 2.50053,
+          "candidate": 2.17485,
+          "median_ratio": 1.1458379394207383
+        },
+        "sha256_block": {
+          "control": 38.409,
+          "candidate": 38.451,
+          "median_ratio": 0.998751203267685
+        },
+        "sha512_block": {
+          "control": 201.388,
+          "candidate": 201.375,
+          "median_ratio": 0.9998411997359946
+        }
+      },
+      "artifact": "https://github.com/teddyjfpender/cairo-vm-c/actions/runs/52197187335/artifacts/18009833601"
+    },
+    {
+      "job": "https://github.com/teddyjfpender/cairo-vm-c/actions/runs/52196540994/job/161408242607",
+      "revision": "685c1ad6168496ea55e91dcb4ab81b3761869049",
+      "pairs": 11,
+      "cpu": "Intel(R) Xeon(R) 6973P-C",
+      "compiler": "gcc (Ubuntu 13.3.0-6ubuntu2~24.04.1) 13.3.0",
+      "host": {
+        "signed": {
+          "control_ns": 653690.5,
+          "candidate_ns": 553356.5,
+          "ratio": 1.1889469263717505,
+          "lower": 1.1736580913284658,
+          "upper": 1.2589356195327346
+        },
+        "profile_1": {
+          "control_ns": 7092339,
+          "candidate_ns": 6282060.5,
+          "ratio": 1.130346401860775,
+          "lower": 1.1229309490175692,
+          "upper": 1.2691321781314437
+        },
+        "profile_4": {
+          "control_ns": 3455973,
+          "candidate_ns": 2928666.5,
+          "ratio": 1.1189061528203461,
+          "lower": 1.0696695766947615,
+          "upper": 1.2057137956627875
+        }
+      },
+      "drivers": {
+        "blake2s_block": {
+          "control": 72.274,
+          "candidate": 72.19,
+          "median_ratio": 1.0010110663287213
+        },
+        "contract_arithmetic": {
+          "control": 164240.46,
+          "candidate": 167618.00666666665,
+          "median_ratio": 0.9806865599353116
+        },
+        "contract_dictionary": {
+          "control": 129398.16,
+          "candidate": 130170.5,
+          "median_ratio": 0.9950847184407806
+        },
+        "contract_hashes": {
+          "control": 1844790.8,
+          "candidate": 1426751.2,
+          "median_ratio": 1.2940212308635377
+        },
+        "contract_signature": {
+          "control": 59059.62,
+          "candidate": 52549.666666666664,
+          "median_ratio": 1.1198839193397991
+        },
+        "contract_transfer": {
+          "control": 11180.255,
+          "candidate": 10508.0605,
+          "median_ratio": 1.059338102383615
+        },
+        "ec_batch": {
+          "control": 1710000,
+          "candidate": 1294500,
+          "median_ratio": 1.3159937888198758
+        },
+        "ec_direct": {
+          "control": 117593.75,
+          "candidate": 93156.25,
+          "median_ratio": 1.261693278079103
+        },
+        "ec_invalid_key": {
+          "control": 2339.84,
+          "candidate": 2320.31,
+          "median_ratio": 1.0033322666666666
+        },
+        "ec_invalid_msg": {
+          "control": 53953.12,
+          "candidate": 40984.38,
+          "median_ratio": 1.3184785163606896
+        },
+        "ec_op_0": {
+          "control": 102.601,
+          "candidate": 90.4,
+          "median_ratio": 1.1313716814159291
+        },
+        "ec_op_1": {
+          "control": 1003.745,
+          "candidate": 982.187,
+          "median_ratio": 1.0218685223872401
+        },
+        "ec_op_16bit": {
+          "control": 3402.923,
+          "candidate": 2756.404,
+          "median_ratio": 1.2400982095835085
+        },
+        "ec_op_full": {
+          "control": 39070.031,
+          "candidate": 29250.125,
+          "median_ratio": 1.337117523908479
+        },
+        "ec_op_generator": {
+          "control": 7252.594,
+          "candidate": 5049.914,
+          "median_ratio": 1.4352936572543944
+        },
+        "ec_op_turnover_32": {
+          "control": 18895.176,
+          "candidate": 15230.527,
+          "median_ratio": 1.2456179303047954
+        },
+        "ec_op_turnover_4": {
+          "control": 37219.465,
+          "candidate": 30596.926,
+          "median_ratio": 1.2149049245928913
+        },
+        "ec_op_warm": {
+          "control": 16225.32,
+          "candidate": 9689.047,
+          "median_ratio": 1.668429798947648
+        },
+        "ec_op_warm_sparse": {
+          "control": 2966.808,
+          "candidate": 2887.995,
+          "median_ratio": 1.0255515421027683
+        },
+        "ec_small": {
+          "control": 11296.88,
+          "candidate": 6062.5,
+          "median_ratio": 1.8688969615604825
+        },
+        "ec_valid": {
+          "control": 54156.25,
+          "candidate": 40859.38,
+          "median_ratio": 1.322804314329738
+        },
+        "ec_zero_msg": {
+          "control": 49718.75,
+          "candidate": 37546.88,
+          "median_ratio": 1.3303906070933191
+        },
+        "ec_zero_s": {
+          "control": 28.52,
+          "candidate": 29.29,
+          "median_ratio": 0.9780370624571036
+        },
+        "fe_add_sub_tidy": {
+          "control": 4.3855,
+          "candidate": 2.2613,
+          "median_ratio": 1.9362942827078216
+        },
+        "fe_mul": {
+          "control": 7.2915,
+          "candidate": 7.3043,
+          "median_ratio": 0.9982612981394522
+        },
+        "fe_sqr": {
+          "control": 5.5756,
+          "candidate": 5.5871,
+          "median_ratio": 1.0007906843013226
+        },
+        "felt_add": {
+          "control": 2.6374,
+          "candidate": 1.9953,
+          "median_ratio": 1.3237107201924523
+        },
+        "felt_div": {
+          "control": 894.2829,
+          "candidate": 889.3774,
+          "median_ratio": 1.0091569026898979
+        },
+        "felt_mul": {
+          "control": 18.6021,
+          "candidate": 15.7144,
+          "median_ratio": 1.182259583566665
+        },
+        "felt_mul128": {
+          "control": 16.8324,
+          "candidate": 6.032,
+          "median_ratio": 2.7872228088701156
+        },
+        "felt_mulword": {
+          "control": 13.8139,
+          "candidate": 6.0161,
+          "median_ratio": 2.3158644738386225
+        },
+        "felt_square": {
+          "control": 19.2016,
+          "candidate": 14.5633,
+          "median_ratio": 1.3202999723527786
+        },
+        "felt_sub": {
+          "control": 3.4235,
+          "candidate": 2.1864,
+          "median_ratio": 1.5662031300197345
+        },
+        "keccak_f": {
+          "control": 211.508,
+          "candidate": 211.764,
+          "median_ratio": 0.999418549683275
+        },
+        "pedersen_fixed_left": {
+          "control": 3872.07,
+          "candidate": 3465.169,
+          "median_ratio": 1.1168128240963138
+        },
+        "pedersen_fixed_right": {
+          "control": 6168.294,
+          "candidate": 3466.471,
+          "median_ratio": 1.7790104486696718
+        },
+        "pedersen_full": {
+          "control": 6301.107,
+          "candidate": 5574.544,
+          "median_ratio": 1.133122341451895
+        },
+        "pedersen_merge": {
+          "control": 1025.757,
+          "candidate": 969.523,
+          "median_ratio": 1.0575793220927636
+        },
+        "pedersen_parts": {
+          "control": 6514.323,
+          "candidate": 5720.052,
+          "median_ratio": 1.138702015984773
+        },
+        "pedersen_right_one": {
+          "control": 3750.326,
+          "candidate": 3465.169,
+          "median_ratio": 1.080838315608305
+        },
+        "pedersen_u64": {
+          "control": 2356.445,
+          "candidate": 2167.318,
+          "median_ratio": 1.0884127010612026
+        },
+        "pedersen_vary": {
+          "control": 6312.174,
+          "candidate": 5569.987,
+          "median_ratio": 1.1332358961888522
+        },
+        "poseidon": {
+          "control": 3069.0593,
+          "candidate": 2214.038,
+          "median_ratio": 1.386561011319594
+        },
+        "poseidon_rows_1": {
+          "control": 3127.93,
+          "candidate": 2315.06,
+          "median_ratio": 1.3488029529017314
+        },
+        "poseidon_rows_16": {
+          "control": 3116.58,
+          "candidate": 759.03,
+          "median_ratio": 4.122971762722579
+        },
+        "poseidon_rows_64": {
+          "control": 3106.93,
+          "candidate": 761.96,
+          "median_ratio": 4.093698066422222
+        },
+        "poseidon_rows_7": {
+          "control": 3110.62,
+          "candidate": 2295.24,
+          "median_ratio": 1.3552482529060144
+        },
+        "poseidon_rows_8": {
+          "control": 3122.44,
+          "candidate": 752.32,
+          "median_ratio": 4.144181530399159
+        },
+        "poseidon_rows_9": {
+          "control": 3121.12,
+          "candidate": 980.83,
+          "median_ratio": 3.18398703139178
+        },
+        "poseidon_rows_cache_1": {
+          "control": 3141.11,
+          "candidate": 2326.29,
+          "median_ratio": 1.3539979702446503
+        },
+        "poseidon_rows_cache_16": {
+          "control": 3098.63,
+          "candidate": 779.79,
+          "median_ratio": 3.9756696945523786
+        },
+        "poseidon_rows_cache_64": {
+          "control": 3114.5,
+          "candidate": 803.1,
+          "median_ratio": 3.8902060331230284
+        },
+        "poseidon_rows_cache_7": {
+          "control": 3113.31,
+          "candidate": 2290.72,
+          "median_ratio": 1.3544288860918818
+        },
+        "poseidon_rows_cache_8": {
+          "control": 3112.43,
+          "candidate": 781.98,
+          "median_ratio": 3.9986117359727484
+        },
+        "poseidon_rows_cache_9": {
+          "control": 3116.12,
+          "candidate": 1024.66,
+          "median_ratio": 3.052237722295904
+        },
+        "run_copies_meter": {
+          "control": 2.67935,
+          "candidate": 2.21205,
+          "median_ratio": 1.2049239037107229
+        },
+        "run_copies_plain": {
+          "control": 2.06137,
+          "candidate": 1.98078,
+          "median_ratio": 1.0405458760642659
+        },
+        "run_interval_meter": {
+          "control": 2.72846,
+          "candidate": 0.99277,
+          "median_ratio": 2.73547580967613
+        },
+        "run_interval_plain": {
+          "control": 2.12812,
+          "candidate": 0.74148,
+          "median_ratio": 2.8918556286059305
+        },
+        "run_mixed_meter": {
+          "control": 3.25298,
+          "candidate": 2.71416,
+          "median_ratio": 1.1989410878586935
+        },
+        "run_mixed_plain": {
+          "control": 2.38609,
+          "candidate": 2.09713,
+          "median_ratio": 1.1381521827766665
+        },
+        "sha256_block": {
+          "control": 36.829,
+          "candidate": 36.632,
+          "median_ratio": 1.004474088713219
+        },
+        "sha512_block": {
+          "control": 192.868,
+          "candidate": 193.173,
+          "median_ratio": 0.9986864696026311
+        }
+      },
+      "artifact": "https://github.com/teddyjfpender/cairo-vm-c/actions/runs/52196540994/artifacts/18011320957"
+    }
+  ]
+}

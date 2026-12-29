@@ -8,9 +8,13 @@ void cvm_prepare(CvmProgram *p)
     CvmInsn *d, *next;
     Felt from = {{0,0,0,0}}, to;
     size_t i, j, width;
+    if (p->count > UINT_MAX/2) return;  /* spans in words fit too */
     for (i = p->count; i-- > 0;) {
         z = p->plan+i;
         d = &z->insn;
+        /* Without an opcode only a step with a constant has a plan. Most words that
+         * are constants themselves stop here. */
+        if (!d->opcode && d->source != 1) continue;
         if (!z->valid || d->ext || !cvm_supported(d)) continue;
         width = d->source == 1 ? 2 : 1;
         j = i+width;
@@ -35,16 +39,16 @@ void cvm_prepare(CvmProgram *p)
         } else if (d->opcode == 2) z->kind = CVM_RET;
         else if (d->opcode == 4) z->kind = CVM_EQUATION;
         else if (!d->pc && d->ap == 1 && d->source == 1 &&
-                 FITS_WORD(p->image[i+1].as.f)) {
+                 FITS_WORD(p->image[i+1].as.f) && p->image[i+1].as.f.limb[0] <= UINT_MAX) {
             z->kind = CVM_ADVANCE;
-            z->argument = p->image[i+1].as.f.limb[0];
+            z->argument = (unsigned)p->image[i+1].as.f.limb[0];
         } else if (d->source == 1 && (d->pc == 4 || (d->pc == 2 && !d->ap))) {
             from.limb[0] = i;
             felt_add(&to,&from,&p->image[i+1].as.f);
-            if (!FITS_WORD(to)) continue;
+            if (!FITS_WORD(to) || to.limb[0] > UINT_MAX) continue;
             z->kind = d->opcode == 1 ? CVM_CALL :
                 d->pc == 4 ? CVM_BRANCH : CVM_JUMP;
-            z->argument = to.limb[0];
+            z->argument = (unsigned)to.limb[0];
         }
     }
 }

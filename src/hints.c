@@ -242,12 +242,29 @@ static int word_adjustment(const Felt *x)
            x->limb[0] >= 2;
 }
 
+CVM_COLD
 CvmHints *cvm_hints(const CvmProgram *p, const CvmHint *rows, size_t n)
 {
     size_t i;
     if (!p || (n && !rows) || n > (size_t)-1/sizeof *rows ||
         cvm_hints_refused(rows,n,p->count,&i)) return NULL;
     return cvm_plan_hints(p,rows,n);
+}
+
+/* A range comparison may be written directly on a sum. Admit only
+ * a single sum against an immediate, with the same checks as for a
+ * simple predicate. A zero direct tag still forces ordinary operand
+ * evaluation if the branch or its predicate cannot be fused. */
+static int sum_predicate(const CvmHint *h)
+{
+    const CvmExpr *e, *limit;
+    if ((h->kind != CVM_LT && h->kind != CVM_LE) || !simple_ref(h->out[0])) return 0;
+    e = h->args + (h->args[0].kind == CVM_IMM);
+    limit = h->args + (e == h->args);
+    return limit->kind == CVM_IMM && felt_valid(&limit->imm) &&
+           ((e->kind == CVM_ADD_REF && simple_ref(e->b)) ||
+            (e->kind == CVM_ADD_IMM && felt_valid(&e->imm))) &&
+           simple_ref(e->a);
 }
 
 CVM_COLD
@@ -260,9 +277,16 @@ static void plan_ops(CvmHints *h, const CvmProgram *p, int has_hints)
     for (i = 0; i < p->count; ++i) {
         const Plan *z = p->plan+i;
         if (has_hints && h->bounds[i] != h->bounds[i+1]) {
+            const CvmHint *first = h->hints+h->bounds[i];
             j = h->direct[h->bounds[i]];
+            /* Resolve the comparison and branch against this immutable
+             * hint copy. Even equal offsets from AP and FP can identify
+             * different cells on the next invocation. */
             h->ops[i] = z->kind == CVM_BRANCH && h->bounds[i+1]-h->bounds[i] == 1 &&
-                (j == CVM_LT || j == CVM_LE || j == Q_LT128) ? OP_FUSED : OP_HINT;
+                (j == CVM_LT || j == CVM_LE || j == Q_LT128 ||
+                 (!j && sum_predicate(first))) &&
+                z->insn.dst_fp == first->out[0].fp && z->insn.dst == first->out[0].offset ?
+                OP_FUSED : OP_HINT;
         }
         /* dst = [ap] + op1, ap++ is also a one-cell append when AP is
          * fresh and both inputs are assigned. An equation has a different
@@ -306,27 +330,157 @@ void cvm_plain_ops(CvmProgram *p)
     plan_ops(&h,p,0);
 }
 
+/* Match every limb. The calculation loop applies this shift only to
+ * a bounded input, and zero selects ordinary field multiplication. */
+static unsigned char witness_shift(const Felt *x)
+{
+    if (x->limb[0] | x->limb[3]) return 0;
+    if (x->limb[2]) return x->limb[2] == 1 && !x->limb[1] ? 128 : 0;
+    if (x->limb[1] == 1) return 64;
+    return x->limb[1] == 1UL << 59 ? 123 : 0;
+}
+
+/* CASM commonly checks a witness with a sequence of arithmetic
+ * equalities and indirect range stores. Count instructions, skipping
+ * immediate data. A hint may only appear on the entry instruction.
+ * The span is an upper bound. Runtime still checks every equality,
+ * operand kind and write, and may stop before any instruction. */
+static size_t prepare_calculation(CvmHints *h, const CvmProgram *p, size_t start)
+{
+    size_t pc = start;
+    unsigned n, tag = h->ops[start];
+    for (n = 0; n < CVM_CALC_MAX && pc < p->count; ++n) {
+        const Plan *z = p->plan+pc;
+        if (n && h->ops[pc] >= OP_HINT) break;
+        if (z->kind != CVM_INDIRECT &&
+            !((z->kind == CVM_APPEND || z->kind == CVM_EQUATION) && z->insn.res)) break;
+        if (z->insn.res == 2 && z->insn.source == 1)
+            h->prepared[pc].code = witness_shift(&p->image[pc+1].as.f);
+        pc += 1+(z->insn.source == 1);
+    }
+    if (n < 3) return start+1;
+    h->ops[start] = (unsigned char)((tag == OP_HINT ? OP_WITNESS : OP_CALC) + n-3);
+    return pc;
+}
+
+/* A marker replaces only the first refinement of a straight run.
+ * The base Plan, all suffix entries and the hint intervals stay intact.
+ * Three low bits encode a power-of-two bound on negative source offsets.
+ * With frame_ready and FP <= used <= AP that single bound suffices for
+ * both registers throughout the run. Source cells may still be holes.
+ * Skipping overlapping entries only forgoes an optimization. */
 CVM_COLD
-CvmHints *cvm_plan_hints(const CvmProgram *p, const CvmHint *rows, size_t n)
+static void prepare_runs(CvmHints *h, const CvmProgram *p)
+{
+    size_t pc, next, n;
+    const CvmInsn *d;
+    int op, back, depth, shift, interval;
+    for (pc = 0; pc < p->count;) {
+        /* Most words start nothing. The kinds of a Plan come before OP_AP. */
+        if (h->ops[pc] < OP_AP && h->ops[pc] != CVM_EQUATION) {
+            ++pc;
+            continue;
+        }
+        if ((h->ops[pc] == OP_HINT && h->direct[h->bounds[pc]]) ||
+            h->ops[pc] == CVM_EQUATION) {
+            pc = prepare_calculation(h,p,pc);
+            continue;
+        }
+        /* The base plan already proved the length of identical AP
+         * copies. In one word per step, equal endpoint indices exclude
+         * every intervening hint. Consume the full period at once. */
+        if (h->ops[pc] == OP_AP && p->plan[pc].argument > CVM_RUN_MAX &&
+            p->plan[pc].insn.op1 < 0 &&
+            h->bounds[pc] == h->bounds[pc+p->plan[pc].argument]) {
+            h->ops[pc] = OP_PERIOD;
+            pc += p->plan[pc].argument;
+            continue;
+        }
+        depth = 1;
+        interval = h->ops[pc] == OP_AP || h->ops[pc] == OP_FP;
+        next = pc;
+        for (n = 0; n < CVM_RUN_MAX; ++n) {
+            op = h->ops[next];       /* plain sentinel at p->count */
+            if (op < OP_AP || op > OP_BUMP) break;
+            d = &p->plan[next].insn;
+            if (interval && (op != h->ops[pc] ||
+                (int)d->op1 != (int)p->plan[pc].insn.op1+(op == OP_FP ? (int)n : 0)))
+                interval = 0;
+            back = op == OP_CONSTANT ? 1 : op == OP_BUMP ? -d->op0 : -d->op1;
+            if (back < 1 || back > 128) break;
+            if (depth < back) depth = back;
+            {
+                /* n preceding instructions occupied next-pc words.
+                 * Constants read [fp-1] as their dummy operand. Embed
+                 * each AP advance in the displacement (CGuards.push_index).
+                 * Only a tagged run can read these records. Its successor
+                 * starts at next, beyond the last record written here. */
+                CvmPrepared *push = h->prepared+pc+n;
+                size_t literals = next-pc-n+(d->source == 1);
+                unsigned kind = op == OP_BUMP ? PUSH_ADJUST | d->op0_fp :
+                                op == OP_CONSTANT ? PUSH_LITERAL | PUSH_FP :
+                                op == OP_FP ? PUSH_FP : 0;
+                push->code = (unsigned char)(kind + 8*literals);
+                push->delta = (unsigned char)(128-back+((kind & PUSH_FP) ? 0 : n));
+            }
+            next += 1+(d->source == 1);
+        }
+        /* No suffix of a short run is longer. The step that ended it may start one. */
+        if (n < 3) {
+            pc = n ? next : pc+1;
+            continue;
+        }
+        /* A short suffix within an existing arithmetic append group
+         * would split one dispatch into two and lose the already
+         * fetched following branch or call. Keep it in that group. */
+        if (n < 6 &&
+            ((pc && h->ops[pc-1] >= OP_AP && h->ops[pc-1] <= OP_ARITH &&
+              p->plan[pc-1].insn.source != 1) ||
+             (pc >= 2 && h->ops[pc-2] >= OP_AP && h->ops[pc-2] <= OP_ARITH &&
+              p->plan[pc-2].insn.source == 1))) {
+            pc = next;
+            continue;
+        }
+        for (shift = 0; (1 << shift) < depth; ++shift) {}
+        /* In a stack interval the source advances with the destination.
+         * AP operands keep their displacement; FP displacements advance. */
+        h->ops[pc] = interval ? (unsigned char)(OP_MOVE+n-3) :
+                     (unsigned char)(OP_RUN + 8*(n-3) + shift);
+        pc = next;
+    }
+}
+
+/* Room for a table of n hints: one allocation holds all but the hints. Cut
+ * off from filling it, so that a proof can fill typed arrays instead. */
+static CvmHints *table_room(const CvmProgram *p, size_t n)
 {
     CvmHints *h;
-    size_t i, j, bytes;
+    size_t bytes;
     /* cvm_program bounds the product by limiting the number of words
-     * to SIZE_MAX / sizeof(CvmValue). Add one tag per hint after the
+     * to SIZE_MAX / sizeof(CvmValue). Each word takes seven bytes here,
+     * two of them for prepared spans. Add one tag per hint after the
      * bounds and opcode tables, which each include an end sentinel. */
-    bytes = (p->count+1)*(sizeof *h->bounds+sizeof *h->ops);
+    bytes = (p->count+1)*(sizeof *h->bounds+sizeof *h->ops)+p->count*sizeof *h->prepared;
     if (n > CVM_HINTS_MOST || n > (size_t)-1-bytes) return NULL;
     h = calloc(1,sizeof *h);
     if (!h) return NULL;
     h->bounds = malloc(bytes+n);
-    h->hints = n ? malloc(n*sizeof *rows) : NULL;
+    h->hints = n ? malloc(n*sizeof *h->hints) : NULL;
     if (!h->bounds || (n && !h->hints)) {
         cvm_hints_free(h);
         return NULL;
     }
-    h->ops = (unsigned char *)(h->bounds + p->count+1);
-    h->program = p;
+    h->prepared = (CvmPrepared *)(h->bounds + p->count+1);
+    h->ops = (unsigned char *)(h->prepared + p->count);
     h->direct = h->ops + p->count+1;
+    h->program = p;
+    return h;
+}
+
+static void fill_table(CvmHints *h, const CvmHint *rows, size_t n)
+{
+    const CvmProgram *p = h->program;
+    size_t i, j;
     if (n) memcpy(h->hints,rows,n*sizeof *rows);
     for (i = 0; i < n; ++i) h->direct[i] = prepare_direct(h->hints+i);
     for (i = j = 0; i <= p->count; ++i) {
@@ -334,6 +488,14 @@ CvmHints *cvm_plan_hints(const CvmProgram *p, const CvmHint *rows, size_t n)
         h->bounds[i] = (unsigned)j;
     }
     plan_ops(h,p,n != 0);
+    prepare_runs(h,p);
+}
+
+CVM_COLD
+CvmHints *cvm_plan_hints(const CvmProgram *p, const CvmHint *rows, size_t n)
+{
+    CvmHints *h = table_room(p,n);
+    if (h) fill_table(h,rows,n);
     return h;
 }
 
@@ -689,6 +851,69 @@ static CvmError run(Cvm *v, const CvmHint *h, CvmHost *host)
         return cvm_legacy_hint(v,h,host);
     }
     return store(v,h,out,shape->outputs);
+}
+
+/* A system or dictionary pointer is usually in a stack cell,
+ * sometimes with a small positive offset. A word plus a word
+ * cannot reach p. Leave negative or overflowing adjustments and
+ * any error to the full handler, which diagnoses them in order. */
+static int class_pointer(const Cvm *v, const CvmExpr *arg, CvmAddr *a)
+{
+    const Segment *s = v->segments+1;
+    if ((arg->kind != CVM_DEREF &&
+         (arg->kind != CVM_ADD_IMM || !FITS_WORD(arg->imm))) ||
+        address(v,arg->a,a) || a->off >= s->used || s->data[a->off].kind != CVM_PTR)
+        return 0;
+    *a = s->data[a->off].as.p;
+    if (arg->kind == CVM_ADD_IMM) {
+        if (arg->imm.limb[0] > ULONG_MAX-a->off) return 0;
+        a->off += arg->imm.limb[0];
+    }
+    return 1;
+}
+
+/* Avoid building a general operand and output frame for these hints.
+ * The class loop has checked host, PC and mutability. A miss has no
+ * effects. A call to the host or dict.c is final, including on error. */
+CvmError cvm_class_hint(Cvm *v, const CvmHint *h, CvmHost *host)
+{
+    const Segment *s;
+    const CvmValue *x;
+    const Felt *key;
+    CvmAddr a, b;
+    CvmError err;
+    if (h->kind == CVM_SYSCALL) {
+        if (!class_pointer(v,h->args,&a)) return cvm_hint_run(v,h,host);
+        err = host->syscall ? host->syscall(host->context,v,a) : CVM_HINT;
+    } else if (h->kind == CVM_DICT_INIT || h->kind == CVM_DICT_UPDATE) {
+        if (!class_pointer(v,h->args,&a)) return cvm_hint_run(v,h,host);
+        x = NULL;
+        if (h->args[1].kind == CVM_DEREF) {
+            s = v->segments+1;
+            if (address(v,h->args[1].a,&b) || b.off >= s->used || !s->data[b.off].kind)
+                return cvm_hint_run(v,h,host);
+            x = s->data+b.off;
+        }
+        if (h->kind == CVM_DICT_INIT) {
+            /* A constant key is already validated by the plan. */
+            if (h->args[1].kind == CVM_IMM) key = &h->args[1].imm;
+            else if (x && x->kind == CVM_FELT) key = &x->as.f;
+            else return cvm_hint_run(v,h,host);
+            if (a.off == ULONG_MAX) return cvm_hint_run(v,h,host);
+            b = a;
+            ++b.off;
+            err = cvm_dict_read(v,a,key,b);
+        } else {
+            if (!x) return cvm_hint_run(v,h,host);
+            err = cvm_dict_update(v,a,x);
+        }
+    } else if (h->kind == CVM_DICT_DELTA || h->kind == CVM_DICT_CONTINUE) {
+        err = address(v,h->out[0],&a);
+        if (!err) err = h->kind == CVM_DICT_DELTA ? cvm_squash_delta(v,a) :
+                                                    cvm_squash_more(v,a,1);
+    } else return cvm_hint_run(v,h,host);
+    if (err) v->hint_failed = 1;
+    return err;
 }
 
 /* Note here that a hint failed, not in the loops: they would pay for it. */

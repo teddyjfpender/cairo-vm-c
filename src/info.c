@@ -38,6 +38,7 @@ static int default_view(const CvmTxInfo *t)
         t->bound_count == 3 && cvm_same(&t->nonce_da_mode,&l2) && cvm_same(&t->fee_da_mode,&l2);
 }
 
+CVM_COLD
 const char *cvm_tx_fault(const CvmTxInfo *tx)
 {
 #define FELT(x) if (!felt_valid(&tx->x)) return "tx." #x;

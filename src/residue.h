@@ -78,42 +78,15 @@ RESIDUE void fe_store(Fe *r, Word x0, Word x1, Word x2, Word x3)
     d[3] = x3;
 }
 
-#if defined(__x86_64__) && defined(__ADX__) && defined(__BMI2__) && \
-    defined(__GNUC__) && defined(__OPTIMIZE__) && !defined(CVM_NO_ASM)
-/* After the first row, add a word times b to four words at offset i.
- * CF carries the low halves, OF the high halves. Neither carry leaves
- * the five-word sum. The unshifted new row is < R^5 - R^4, and the
- * four old words are < R^4. Each block starts a fresh carry chain and
- * declares every read and clobber. See tools/lean_residue.lean. */
-#define ADDROW(i,w,x,y,z,last) \
-    __asm__( \
-        "movq %[a], %%rdx\n\t" \
-        "xorq %[end], %[end]\n\t" \
-        "mulxq %[b0], %[l], %[h]\n\t" \
-        "adcxq %[l], %[s0]\n\t" \
-        "adoxq %[h], %[s1]\n\t" \
-        "mulxq %[b1], %[l], %[h]\n\t" \
-        "adcxq %[l], %[s1]\n\t" \
-        "adoxq %[h], %[s2]\n\t" \
-        "mulxq %[b2], %[l], %[h]\n\t" \
-        "adcxq %[l], %[s2]\n\t" \
-        "adoxq %[h], %[s3]\n\t" \
-        "mulxq %[b3], %[l], %[h]\n\t" \
-        "adcxq %[l], %[s3]\n\t" \
-        "adoxq %[h], %[end]\n\t" \
-        "adcq $0, %[end]" \
-        : [s0] "+&r"(w), [s1] "+&r"(x), [s2] "+&r"(y), [s3] "+&r"(z), \
-          [end] "=&r"(last), [l] "=&r"(l), [h] "=&r"(h) \
-        : [a] "m"(a->limb[i]), [b0] "m"(b->limb[0]), [b1] "m"(b->limb[1]), \
-          [b2] "m"(b->limb[2]), [b3] "m"(b->limb[3]) : "cc", "rdx")
-
+#include "product_adx.h"
+#ifdef CVM_HAVE_ADX_PRODUCT
 /* Identical sparse cancellation to REDUCE. %0...%7 are t0...t7,
  * %8 and %9 hold the middle and high digits of -(t2:t1:t0).
  * Add both the carry from t3 and the carry of its negation to the
  * high half of the first product. This half is at most HIGH-1,
  * so the second adc clears both CF and OF. The two chains can now
  * accumulate the remaining halves without a serial carry pass. */
-#define REDUCE_ADX() \
+#define REDUCE_ADX(t) \
     __asm__( \
         "xorq %8, %8\n\t" \
         "xorq %9, %9\n\t" \
@@ -136,101 +109,63 @@ RESIDUE void fe_store(Fe *r, Word x0, Word x1, Word x2, Word x3)
         "adoxq %2, %6\n\t" \
         "adoxq %1, %7\n\t" \
         "adcq $0, %7" \
-        : "+&r"(t0), "+&r"(t1), "+&r"(t2), "+&r"(t3), \
-          "+&r"(t4), "+&r"(t5), "+&r"(t6), "+&r"(t7), \
+        : "+&r"(t[0]), "+&r"(t[1]), "+&r"(t[2]), "+&r"(t[3]), \
+          "+&r"(t[4]), "+&r"(t[5]), "+&r"(t[6]), "+&r"(t[7]), \
           "=&r"(l), "=&r"(h) : "d"(HIGH) : "cc")
 
-RESIDUE __attribute__((noinline)) void fe_mul(Fe *r, const Fe *a, const Fe *b)
+/* In a tight chain of products the intermediate value may stay in
+ * registers. Keep the out-of-line entry points for other callers, so
+ * a large formula does not replicate both assembly sequences. */
+RESIDUE __inline__ __attribute__((always_inline))
+void fe_mul_local(Fe *r, const Fe *a, const Fe *b)
 {
-    Word t0, t1, t2, t3, t4, t5, t6, t7, l, h;
-    __asm__(
-        "movq %[a], %%rdx\n\t"
-        "mulxq %[b0], %[t0], %[t1]\n\t"
-        "mulxq %[b1], %[l], %[t2]\n\t"
-        "addq %[l], %[t1]\n\t"
-        "mulxq %[b2], %[l], %[t3]\n\t"
-        "adcq %[l], %[t2]\n\t"
-        "mulxq %[b3], %[l], %[t4]\n\t"
-        "adcq %[l], %[t3]\n\t"
-        "adcq $0, %[t4]"
-        : [t0] "=&r"(t0), [t1] "=&r"(t1), [t2] "=&r"(t2),
-          [t3] "=&r"(t3), [t4] "=&r"(t4), [l] "=&r"(l)
-        : [a] "m"(a->limb[0]), [b0] "m"(b->limb[0]), [b1] "m"(b->limb[1]),
-          [b2] "m"(b->limb[2]), [b3] "m"(b->limb[3]) : "cc", "rdx");
-    ADDROW(1,t1,t2,t3,t4,t5);
-    ADDROW(2,t2,t3,t4,t5,t6);
-    ADDROW(3,t3,t4,t5,t6,t7);
-    REDUCE_ADX();
-    fe_store(r, t4, t5, t6, t7);
+    Word t[8], l, h;
+
+    cvm_mul_words(t, a, b);
+    REDUCE_ADX(t);
+    r->limb[0] = t[4]; r->limb[1] = t[5];
+    r->limb[2] = t[6]; r->limb[3] = t[7];
 }
 
-RESIDUE __attribute__((noinline)) void fe_sqr(Fe *r, const Fe *a)
+RESIDUE __inline__ __attribute__((always_inline))
+void fe_sqr_local(Fe *r, const Fe *a)
 {
-    Word t0, t1, t2, t3, t4, t5, t6, t7, l, h;
+    Word t[8], l, h;
 
-    /* Six cross products occupying columns 1 through 6. */
-    __asm__(
-        "movq %[a0], %%rdx\n\t"
-        "mulxq %[a1], %0, %1\n\t"
-        "mulxq %[a2], %6, %2\n\t"
-        "addq %6, %1\n\t"
-        "mulxq %[a3], %6, %3\n\t"
-        "adcq %6, %2\n\t"
-        "adcq $0, %3\n\t"
-        "movq %[a1], %%rdx\n\t"
-        "xorq %4, %4\n\t"
-        "mulxq %[a2], %6, %7\n\t"
-        "adcxq %6, %2\n\t"
-        "adoxq %7, %3\n\t"
-        "mulxq %[a3], %6, %7\n\t"
-        "adcxq %6, %3\n\t"
-        "adoxq %7, %4\n\t"
-        "adcq $0, %4\n\t"
-        "movq %[a2], %%rdx\n\t"
-        "mulxq %[a3], %6, %5\n\t"
-        "addq %6, %4\n\t"
-        "adcq $0, %5"
-        : "=&r"(t1), "=&r"(t2), "=&r"(t3), "=&r"(t4), "=&r"(t5),
-          "=&r"(t6), "=&r"(l), "=&r"(h)
-        : [a0] "m"(a->limb[0]), [a1] "m"(a->limb[1]),
-          [a2] "m"(a->limb[2]), [a3] "m"(a->limb[3])
-        : "cc", "rdx");
-    /* Double off-diagonals with CF while adding squares with OF. */
-    __asm__(
-        "xorq %7, %7\n\t"
-        "movq %[a0], %%rdx\n\t"
-        "mulxq %%rdx, %0, %9\n\t"
-        "adcxq %1, %1\n\t"
-        "adoxq %9, %1\n\t"
-        "movq %[a1], %%rdx\n\t"
-        "mulxq %%rdx, %8, %9\n\t"
-        "adcxq %2, %2\n\t"
-        "adoxq %8, %2\n\t"
-        "adcxq %3, %3\n\t"
-        "adoxq %9, %3\n\t"
-        "movq %[a2], %%rdx\n\t"
-        "mulxq %%rdx, %8, %9\n\t"
-        "adcxq %4, %4\n\t"
-        "adoxq %8, %4\n\t"
-        "adcxq %5, %5\n\t"
-        "adoxq %9, %5\n\t"
-        "movq %[a3], %%rdx\n\t"
-        "mulxq %%rdx, %8, %9\n\t"
-        "adcxq %6, %6\n\t"
-        "adoxq %8, %6\n\t"
-        "adcxq %7, %7\n\t"
-        "adoxq %9, %7"
-        : "=&r"(t0), "+&r"(t1), "+&r"(t2), "+&r"(t3),
-          "+&r"(t4), "+&r"(t5), "+&r"(t6), "=&r"(t7),
-          "=&r"(l), "=&r"(h)
-        : [a0] "m"(a->limb[0]), [a1] "m"(a->limb[1]),
-          [a2] "m"(a->limb[2]), [a3] "m"(a->limb[3])
-        : "cc", "rdx");
-    REDUCE_ADX();
-    fe_store(r, t4, t5, t6, t7);
+    cvm_square_words(t, a);
+    REDUCE_ADX(t);
+    r->limb[0] = t[4]; r->limb[1] = t[5];
+    r->limb[2] = t[6]; r->limb[3] = t[7];
 }
 #undef REDUCE_ADX
-#undef ADDROW
+
+/* ec.c lends its copies and curve.c borrows them, as in jacobian.h. */
+#if defined(CVM_LEND) || defined(CVM_BORROW)
+#define fe_mul cvm_fe_mul
+#define fe_sqr cvm_fe_sqr
+void fe_mul(Fe *r, const Fe *a, const Fe *b);
+void fe_sqr(Fe *r, const Fe *a);
+#define PRODUCT __attribute__((noinline))
+#else
+#define PRODUCT RESIDUE __attribute__((noinline))
+#endif
+#ifndef CVM_BORROW
+PRODUCT void fe_mul(Fe *r, const Fe *a, const Fe *b)
+{
+    Fe v;
+
+    fe_mul_local(&v, a, b);
+    fe_store(r, v.limb[0], v.limb[1], v.limb[2], v.limb[3]);
+}
+
+PRODUCT void fe_sqr(Fe *r, const Fe *a)
+{
+    Fe v;
+
+    fe_sqr_local(&v, a);
+    fe_store(r, v.limb[0], v.limb[1], v.limb[2], v.limb[3]);
+}
+#endif
 #else
 #define fe_mul fe_mul_c
 RESIDUE void fe_sqr(Fe *r, const Fe *a)
@@ -266,17 +201,7 @@ RESIDUE void fe_sqr(Fe *r, const Fe *a)
 
 RESIDUE void fe_add(Fe *r, const Fe *a, const Fe *b)
 {
-    Word x, y, z, c;
-
-    /* As in felt_add, the low three limbs carry one bit each. Delay
-     * stores to keep a single carry chain even when a source aliases r. */
-    x = cvm_add_word(a->limb[0], b->limb[0], 0, &c);
-    y = cvm_add_word(a->limb[1], b->limb[1], c, &c);
-    z = cvm_add_word(a->limb[2], b->limb[2], c, &c);
-    r->limb[3] = a->limb[3] + b->limb[3] + c;
-    r->limb[0] = x;
-    r->limb[1] = y;
-    r->limb[2] = z;
+    cvm_add4(r->limb, r->limb+1, r->limb+2, r->limb+3, a->limb, b->limb);
 }
 
 /* Only for multiplication by 4 or 8 with a product below 2^256.
@@ -300,12 +225,8 @@ RESIDUE void fe_scale(Fe *r, const Fe *a, unsigned n)
 RESIDUE void fe_sub(Fe *r, const Fe *a, const Fe *b, Word k)
 {
     Word t0, t1, t2, t3;
-    Word c;
 
-    t0 = cvm_sub_word(a->limb[0], b->limb[0], 0, &c);
-    t1 = cvm_sub_word(a->limb[1], b->limb[1], c, &c);
-    t2 = cvm_sub_word(a->limb[2], b->limb[2], c, &c);
-    t3 = a->limb[3] - b->limb[3] - c;
+    cvm_sub4(&t0, &t1, &t2, &t3, a->limb, b->limb);
     /* k*p has just two nonzero limbs. Middle limbs change only
      * when the addition of k wraps at the bottom. Inputs are already
      * in temporaries, so either source may alias the destination. */
@@ -407,5 +328,10 @@ RESIDUE void fe_scale(Fe *r, const Fe *a, unsigned n)
 #define fe_zero(a) (!((a)->limb[0] | (a)->limb[1] | (a)->limb[2] | (a)->limb[3]))
 #define fe_in(r,a) (*(r) = *(a))
 #define fe_out(r,a) (*(r) = *(a))
+#endif
+
+#ifndef CVM_HAVE_ADX_PRODUCT
+#define fe_mul_local fe_mul
+#define fe_sqr_local fe_sqr
 #endif
 #endif
