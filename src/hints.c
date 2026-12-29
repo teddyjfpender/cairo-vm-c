@@ -428,7 +428,7 @@ CvmError cvm_hint_commit(Cvm *v, const CvmAddr *at, const CvmValue *out, int n)
         for (j = 0; j < i; ++j)
             if (SAME(at[i],at[j]) && !cvm_equal(out+i,out+j)) return CVM_CONFLICT;
     }
-    for (i = 0; i < n; ++i) cvm_put(v,at[i],out[i]);
+    for (i = 0; i < n; ++i) cvm_put(v,at[i],out+i);
     /* A key and its message can come together. Neither saw the other above. */
     if (v->sign_at_write) for (i = 0; i < n; ++i) TRY(cvm_signed(v,at[i],out+i));
     return CVM_OK;

@@ -80,20 +80,13 @@ size_t cvm_compact_size(const CvmCompact *m, long seg) { return cvm_size(&m->cor
 
 CvmValue cvm_compact_read(const CvmCompact *m, CvmAddr a)
 {
-    const Cvm *v = &m->core;
-    static const CvmValue empty = {0, {{{0,0,0,0}}}};
-    if ((size_t)a.seg >= v->count || a.off >= v->segments[a.seg].used) return empty;
-    if (!a.seg) {
-        if (a.off < v->program->count) return v->program->image[a.off];
-        a.off -= v->program->count;
-    }
-    return packed_value(v->packed[a.seg]+a.off);
+    return cvm_read(&m->core,a);
 }
 
 CvmError cvm_compact_write(CvmCompact *m, CvmAddr a, CvmValue x)
 {
     TRY(cvm_check(&m->core,a,&x));
-    cvm_put(&m->core,a,x);
+    cvm_put(&m->core,a,&x);
     return CVM_OK;
 }
 

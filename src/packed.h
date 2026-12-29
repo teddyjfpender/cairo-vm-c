@@ -38,17 +38,4 @@ static Felt packed_as_felt(Felt x)
     --x.limb[3];
     return x;
 }
-
-static CvmValue packed_value(const Felt *cell)
-{
-    CvmValue x = {CVM_EMPTY, {{{0,0,0,0}}}};
-    if (cell->limb[3] == ULONG_MAX) {
-        x.kind = CVM_PTR;
-        x.as.p = packed_address(cell);
-    } else if (cell->limb[3]) {
-        x.kind = CVM_FELT;
-        x.as.f = packed_as_felt(*cell);
-    }
-    return x;
-}
 #endif

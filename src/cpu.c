@@ -219,7 +219,7 @@ CvmError cvm_execute(Cvm *v, const CvmInsn *d)
     }
     TRY(update(&next, d, x, &res));
     for (i = 0; i < 3; ++i)
-        if (pending & (1 << i)) cvm_put(v, a[i], x[i]);
+        if (pending & (1 << i)) cvm_put(v, a[i], x+i);
     v->r = next;
     return CVM_OK;
 }

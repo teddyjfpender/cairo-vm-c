@@ -203,7 +203,7 @@ CvmError cvm_blake_step(Cvm *v, const CvmInsn *d, const CvmAddr a[3])
         value.as.f = zero;
         for (i = 0; i < 8; ++i, ++dst.off) {
             value.as.f.limb[0] = h[i];
-            cvm_put(v,dst,value);
+            cvm_put(v,dst,&value);
         }
     }
     ++v->blakes;
