@@ -24,6 +24,10 @@ def validate(chain, run):
     for archive, expected in DIGESTS.items():
         same(run["archive_sha256"][archive], expected, "archive " + archive)
     verified, shared = run["verification"], run["shared"]
+    width = run.get("blood_workers", 1)
+    if type(width) is not int or not 1 <= width <= 8 or width not in chain.get("fast_workers", [1]):
+        raise ValueError("worker count missing from continuous validation")
+    same((verified["workers"], verified["rust_workers"]), (width, width), "worker budgets")
     same(verified["root"], chain["root"], "final Patricia root")
     same([verified[k] for k in ("first", "last", "classes", "SUCCEEDED", "REVERTED", "events")],
          [HEIGHTS[0], HEIGHTS[-1], 75, 279, 95, 1525], "commitments")

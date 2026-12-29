@@ -35,23 +35,32 @@ def score(directory):
     def compare(label, blood, peer, time):
         if min(blood, time) <= 0:
             raise ValueError(f"invalid timing for {label}")
-        if blood > time:
+        if blood >= time:
             losses.append(f"{label} vs {peer} ({blood / time:.3f}x elapsed)")
         return blood < time
 
-    for label, runs, rounds, warmup in (
-            ("first", [read(f"full-{i}") for i in range(1, 6)], 1, 0),
-            ("repeated", [read("warm")], 5, 1)):
-        for run in runs:
-            validate(chain, run)
-            same(comparable(run), comparable(runs[0]), "incompatible trials")
-            same((run["rounds"], run["warmup"]), (rounds, warmup), label)
-            same(run["environment"]["binary_sha256"]["blood-vm"], worker, label)
-        for key in ("singles", "mixed", "shared"):
-            group(runs, key)
-            times = {p: median(r[key][p + "_ns_median"] for r in runs) for p in ("blood", "c", "rust")}
-            for peer in ("c", "rust"):
-                compare(f"modern {label} {key}", times["blood"], peer, times[peer])
+    primary = read("full-1")
+    groups = [("", primary["blood_workers"])]
+    groups.extend((path.name + "/", int(path.name[1:])) for path in sorted(directory.glob("w[1-8]")) if path.is_dir())
+    for prefix, width in groups:
+        print(f"Modern execution with {width} workers")
+        for label, runs, rounds, warmup in (
+                ("first", [read(f"{prefix}full-{i}") for i in range(1, 7)], 1, 0),
+                ("repeated", [read(prefix + "warm-1"), read(prefix + "warm-2")], 5, 1)):
+            same([run["order"] for run in runs], [1, 0] * (len(runs) // 2), "balanced engine order")
+            for run in runs:
+                same(run["blood_workers"], width, "worker budgets")
+                validate(chain, run)
+                same(run["environment"], primary["environment"], "peer builds and host")
+                same(run["cpu"], primary["cpu"], "affinity")
+                same(comparable(run), comparable(runs[0]), "incompatible trials")
+                same((run["rounds"], run["warmup"]), (rounds, warmup), label)
+                same(run["environment"]["binary_sha256"]["blood-vm"], worker, label)
+            for key in ("singles", "mixed", "shared"):
+                group(runs, key)
+                times = {p: median(r[key][p + "_ns_median"] for r in runs) for p in ("blood", "c", "rust")}
+                for peer in ("c", "rust"):
+                    compare(f"modern {width}w {label} {key}", times["blood"], peer, times[peer])
 
     def measured(name):
         data = read(name)
@@ -63,6 +72,7 @@ def score(directory):
         data = measured(name)
         verified = data["verified"]
         if name == "genesis":
+            same(data["c_worker"], "reused across heights and timed passes", "genesis C reuse")
             same([verified[k] for k in ("transactions", "roots", "blocks")], [count, 100, 100], name)
             key = "replay_ns_p50"
         else:

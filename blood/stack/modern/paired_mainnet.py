@@ -30,10 +30,11 @@ def summarize(rows, warmup):
 
 
 def profile(args, verify=None, records=None):
+    width = getattr(args, "workers", 1)
     settings = SimpleNamespace(oracle=args.oracle, fees=args.bin / "fees", exe=args.bin / "window_rust",
-                               chained_os=True, pair=True, workers=1, rust_workers=1,
+                               chained_os=True, pair=True, workers=width, rust_workers=width,
                                rounds=args.rounds + args.warmup, capture_dir=None,
-                               check_migration=False, audit_reads=False)
+                               check_migration=False, audit_reads=width > 1)
     table = window.native.new_table()
     window.check(table, "Pedersen table")
     if records is None:

@@ -55,8 +55,8 @@ def authenticate(path, archive, anchor, fees, table):
     return tree
 
 
-def execute(binary, path, mode):
-    result = subprocess.run([binary, "chain", path, mode], capture_output=True)
+def execute(binary, path, mode, workers=1):
+    result = subprocess.run([binary, "chain", path, mode, str(workers)], capture_output=True)
     if result.returncode:
         raise ValueError(f"{mode} worker exited {result.returncode} after {len(result.stdout)} output bytes")
     lines = result.stdout.splitlines()
@@ -160,13 +160,13 @@ def mutations(image, archive, anchor):
     yield "trailing-word", image + b"0x0\n"
 
 
-def reject_mutations(binary, image, archive, anchor, directory):
+def reject_mutations(binary, image, archive, anchor, directory, widths):
     rejected = []
     path = directory / "mutated.words"
     for name, data in mutations(image, archive, anchor):
         path.write_bytes(data)
-        for mode in MODES:
-            result = subprocess.run([binary, "chain", path, mode], capture_output=True)
+        for mode, width in [("ref", 1), *(("fast", n) for n in widths)]:
+            result = subprocess.run([binary, "chain", path, mode, str(width)], capture_output=True)
             # Require the worker's bad-input exit. Signals and panics fail.
             same(result.returncode, 2, f"{name} {mode} exit")
             same(len(result.stdout), 0, f"{name} {mode} partial output bytes")
@@ -185,7 +185,12 @@ def check(args, directory):
     try:
         tree = authenticate(path, archive, anchor, fees, table)
         reference = execute(args.blood, private, "ref")
+        widths = sorted({1, *args.workers})
         fast = execute(args.blood, private, "fast")
+        for width in widths[1:]:
+            concurrent = execute(args.blood, private, "fast", width)
+            if json.dumps(concurrent) != json.dumps(fast):
+                raise ValueError(f"ordered execution disagrees at width {width}")
         # Compare typed JSON including intermediate results and work
         # counters before applying the common effects to the verified tree.
         for h, x, y in zip(HEIGHTS, reference, fast, strict=True):
@@ -194,8 +199,8 @@ def check(args, directory):
         report = validate(archive, anchor, tree, fast, log)
     finally:
         window.native.free_table(table)
-    rejected = reject_mutations(args.blood, image, archive, anchor, directory)
-    report.update(modes=MODES, rejected_in_both=rejected,
+    rejected = reject_mutations(args.blood, image, archive, anchor, directory, widths)
+    report.update(modes=MODES, fast_workers=widths, rejected_in_both=rejected,
                   archive_sha256=dict(DIGESTS, openings=window.window_roots.OPENINGS),
                   image_sha256=sha256(image).hexdigest(), per_transaction_counters=True)
     return report
@@ -208,6 +213,8 @@ if __name__ == "__main__":
     p.add_argument("--blood", type=Path, default=ROOT / "build/blood-vm")
     p.add_argument("--fees", type=Path, help="Perseverance fees binary, default ORACLE/target/release/fees")
     p.add_argument("--c-log", type=Path, help="cross-check the persisted work against a C diagnostic log")
+    p.add_argument("--workers", type=int, choices=range(1, 9), nargs="+", default=[1, 4],
+                   help="also require these fast worker counts to agree and reject corrupt tails")
     p.add_argument("--json", type=Path)
     args = p.parse_args()
     with TemporaryDirectory() as tmp:

@@ -220,7 +220,7 @@ def main():
         args.rust = args.rust.resolve(strict=True)
         artifacts.append(args.rust)
     report = environment(args.cpu, artifacts)
-    report.update(chain="SN_MAIN", heights=[0, 99], archive_sha256=legacy.SHA256,
+    report.update(c_worker="reused across heights and timed passes", chain="SN_MAIN", heights=[0, 99], archive_sha256=legacy.SHA256,
                   kernel=platform.release(), python=platform.python_version(),
                   samples=args.samples, rounds_per_sample=args.rounds, warmup=args.warmup,
                   c_flags=(BF / "build/cvm/.installed").read_text().splitlines(),

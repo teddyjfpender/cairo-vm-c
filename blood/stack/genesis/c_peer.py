@@ -33,8 +33,18 @@ typedef void (*Trace)(size_t, const Felt *, const Felt *, const Felt *, size_t,
                       const Felt *, size_t);
 typedef void (*Message)(const Felt *, const Felt *, const Felt *, size_t);
 typedef struct { Felt hashes[3]; CvmClass *images[3]; } GenesisClasses;
-extern BfExecutor *genesis_block(CvmEngine *, BfState *, GenesisClasses *,
-                                 unsigned long, unsigned long, int);
+extern BfExecutor *genesis_block_cached(CvmEngine *, BfState *, GenesisClasses *,
+                                 unsigned long, unsigned long, int, BfScratch *);
+
+/* Each driver has one engine and runs serially. Preserve the worker and
+ * allocation capacity across heights. Each block still has a fresh context
+ * and each replay gets its own empty BfState. */
+static BfScratch slot;
+void release_worker(void)
+{
+    bf_destroy(slot.idle);
+    slot.idle = NULL;
+}
 extern int genesis_transaction(BfExecutor *, int, const Felt *, size_t, size_t,
                                Trace, Message, size_t *);
 
@@ -113,7 +123,7 @@ BfExecutor *execute(CvmEngine *engine, BfState *state, GenesisClasses *classes,
 {
     size_t i, steps;
     uint64_t start = now(), end;
-    BfExecutor *e = genesis_block(engine, state, classes, height, timestamp, 0);
+    BfExecutor *e = genesis_block_cached(engine, state, classes, height, timestamp, 0, &slot);
     if (!e) return NULL;
     if (bf_state_begin(state) != 1) goto failed;
     for (i = 0; i < n; ++i) {
@@ -167,6 +177,8 @@ def driver():
     lib.execute.restype = ptr
     lib.execute.argtypes = [ptr, ptr, ptr, c.c_ulong, c.c_ulong, c.POINTER(Tx),
                             size, c.POINTER(Output), ns]
+    lib.release_worker.argtypes = []
+    lib.release_worker.restype = None
     lib.finish.argtypes = [ptr, ptr, ns]
     return lib
 
@@ -294,6 +306,7 @@ def run(path, rounds, warmup, details=None):
                 finally:
                     lib.bf_state_destroy(state)
         finally:
+            native.release_worker()
             lib.cvm_class_destroy(classes.images[0])
     return dict(report, warmup=warmup, rounds=rounds, samples_ns=list(map(sum, samples)),
                 blocks_ns=samples)

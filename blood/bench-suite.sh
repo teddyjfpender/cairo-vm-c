@@ -6,6 +6,15 @@ cd "$(dirname "$0")/.."
 : "${PEERS:?Set PEERS to the directory containing fees and window_rust}"
 out=${1:-build/blood-suite}
 mkdir -p "$out"
+workers=${WORKERS:-1}
+case "$workers" in
+    [1-8]) ;;
+    *) echo 'WORKERS must be between one and eight' >&2; exit 2 ;;
+esac
+if [ -n "${CPU:-}" ] && { [ "$workers" != 1 ] || [ "${SCALE:-0}" = 1 ]; }; then
+    echo 'Unset CPU to benchmark multiple workers' >&2
+    exit 2
+fi
 export PYTHONDONTWRITEBYTECODE=1
 export PYTHONUNBUFFERED=1
 if [ "$(uname -s)" = Darwin ]; then
@@ -26,19 +35,29 @@ run() {
 modern=blood/stack/modern
 python3 "$modern/chain.py" "$ORACLE/fixtures" build/chain.words
 python3 "$modern/chain_check.py" "$ORACLE" --image build/chain.words \
-    --fees "$PEERS/fees" --json "$out/chain.json"
+    --fees "$PEERS/fees" --workers 1 2 4 8 "$workers" --json "$out/chain.json"
 python3 "$modern/window_check.py" "$ORACLE" --all-isolated --json "$out/isolated.json"
 set --
 if [ -n "${BASELINE:-}" ]; then set -- --baseline "$BASELINE"; fi
+if [ -z "${CPU:-}" ]; then set -- "$@" --workers 1 2 4 8 "$workers"; fi
 run "$modern/chain_bench.py" build/chain.words "$out/chain.json" "$@" --runs 6 --json "$out/process.json"
-set --
-for i in 1 2 3 4 5; do
-    run "$modern/window_compare.py" "$ORACLE" "$PEERS" --json "$out/full-$i.json"
-    set -- "$@" "$out/full-$i.json"
-done
-python3 "$modern/verify_results.py" "$out/chain.json" "$@"
-run "$modern/window_compare.py" "$ORACLE" "$PEERS" --warmup 1 --rounds 5 --json "$out/warm.json"
-python3 "$modern/verify_results.py" "$out/chain.json" "$out/warm.json"
+modern_trials() {
+    width=$1
+    dest=$2
+    mkdir -p "$dest"
+    set --
+    for i in 1 2 3 4 5 6; do
+        run "$modern/window_compare.py" "$ORACLE" "$PEERS" --workers "$width" --order "$((i % 2))" --json "$dest/full-$i.json"
+        set -- "$@" "$dest/full-$i.json"
+    done
+    python3 "$modern/verify_results.py" "$out/chain.json" "$@"
+    for i in 1 2; do
+        run "$modern/window_compare.py" "$ORACLE" "$PEERS" --workers "$width" --order "$((i % 2))" \
+            --warmup 1 --rounds 5 --json "$dest/warm-$i.json"
+    done
+    python3 "$modern/verify_results.py" "$out/chain.json" "$dest/warm-1.json" "$dest/warm-2.json"
+}
+modern_trials "$workers" "$out"
 run blood/stack/genesis/compare.py "$ORACLE/fixtures/genesis.json.gz" --rust \
     --samples 6 --rounds 3 --warmup 1 --json "$out/genesis.json"
 
@@ -57,4 +76,9 @@ for outputs in return full; do
     run blood/perseverance.py --c build/cpu_vm "$@" --samples 5 --steps-per-sample 131072 \
         --outputs "$outputs" --json "$out/cpu-$outputs.json"
 done
+if [ "${SCALE:-0}" = 1 ]; then
+    for n in 4 8; do
+        if [ "$n" != "$workers" ]; then modern_trials "$n" "$out/w$n"; fi
+    done
+fi
 python3 blood/score.py "$out"

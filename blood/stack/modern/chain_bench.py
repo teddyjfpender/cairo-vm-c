@@ -20,10 +20,13 @@ def digest(data):
     return hashlib.sha256(data).hexdigest()
 
 
-def sample(binary, image, receipt):
+def sample(binary, image, receipt, width):
+    command = [binary, "chain", image, "fast"]
+    if width != 1:
+        command.append(str(width))
     with tempfile.TemporaryFile() as output:
         start = perf_counter_ns()
-        with subprocess.Popen([binary, "chain", image, "fast"], stdout=output) as proc:
+        with subprocess.Popen(command, stdout=output) as proc:
             _, status, usage = os.wait4(proc.pid, 0)
             elapsed = perf_counter_ns() - start
             proc.returncode = os.waitstatus_to_exitcode(status)
@@ -47,17 +50,25 @@ def run(args):
     if (verified["image_sha256"] != digest(args.image.read_bytes())
             or verified["modes"] != ["ref", "fast"] or not verified["rejected_in_both"]):
         raise ValueError("run chain_check.py on this image first")
-    workers = {"current": args.blood}
+    workers = {"current": (args.blood, 1)}
+    for width in sorted(set(args.workers) - {1}):
+        if width not in verified.get("fast_workers", [1]):
+            raise ValueError("validate every requested width with chain_check.py")
+        workers[f"workers-{width}"] = (args.blood, width)
     if args.baseline:
-        workers["baseline"] = args.baseline
+        workers["baseline"] = (args.baseline, 1)
     report = dict(cpu=args.cpu, image_sha256=verified["image_sha256"],
                   outputs_sha256=verified["outputs_sha256"], blocks=verified["blocks"],
                   transactions=verified["transactions"], workers={})
-    for name, path in workers.items():
-        report["workers"][name] = dict(binary_sha256=digest(path.read_bytes()), samples=[])
+    for name, (path, width) in workers.items():
+        report["workers"][name] = dict(binary_sha256=digest(path.read_bytes()), width=width, samples=[])
     for i in range(args.runs):
-        for name in (workers if i % 2 == 0 else reversed(workers)):
-            report["workers"][name]["samples"].append(sample(workers[name], args.image, verified))
+        order = list(workers)
+        start = (i // 2) % len(order)
+        order = order[start:] + order[:start]
+        for name in (order if i % 2 == 0 else reversed(order)):
+            binary, width = workers[name]
+            report["workers"][name]["samples"].append(sample(binary, args.image, verified, width))
     for name, data in report["workers"].items():
         for field in ("wall_ns", "peak_rss_kib"):
             data["median_" + field] = median(s[field] for s in data["samples"])
@@ -71,10 +82,13 @@ if __name__ == "__main__":
     p.add_argument("verified", type=Path, help="chain_check.py JSON report")
     p.add_argument("--blood", type=Path, default=Path("build/blood-vm"))
     p.add_argument("--baseline", type=Path)
+    p.add_argument("--workers", type=int, nargs="+", choices=range(1, 9), default=[1])
     p.add_argument("--cpu", type=int, help="pin both workers to a Linux CPU")
     p.add_argument("--runs", type=int, default=6)
     p.add_argument("--json", type=Path, required=True)
     args = p.parse_args()
+    if args.cpu is not None and max(args.workers) > 1:
+        p.error("do not pin multiple workers to one CPU")
     if args.runs < 1 or (args.cpu is not None and (
             not hasattr(os, "sched_getaffinity") or args.cpu not in os.sched_getaffinity(0))):
         p.error("select at least one run and an allowed CPU")

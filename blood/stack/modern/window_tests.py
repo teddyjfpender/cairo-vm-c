@@ -110,6 +110,22 @@ class Outputs(TestCase):
         with self.assertRaisesRegex(ValueError, "C totals"):
             counters.check([dict(row, ec_op=1)], measured, 100)
 
+    def test_message_fields_and_child_order(self):
+        row = dict(result(), l1=26764, messages=[["0x80", "0x2", ["0x1"]]])
+        want = {k: v for k, v in row.items() if k not in (*check.COUNTERS, "failure")}
+        want["reason"] = None
+        check.verify(row, want)
+        for mutation in (dict(l1=0), dict(messages=[]), dict(messages=[["0x81", "0x2", ["0x1"]]])):
+            with self.assertRaises(ValueError):
+                check.verify(dict(row, **mutation), want)
+        child = dict(contract_address="0x81", entry_point_selector="0x11", result=[], calls=[],
+                     is_reverted=False, events=[], messages=[dict(order=0, to_address="0x3", payload=[])])
+        parent = dict(child, contract_address="0x80", calls=[child],
+                      messages=[dict(order=1, to_address="0x2", payload=["0x1"])])
+        sent = []
+        check.collect(parent, [], [], sent)
+        self.assertEqual(sorted(sent), [(0, ["0x81", "0x3", []]), (1, ["0x80", "0x2", ["0x1"]])])
+
     def test_forwarded_panic(self):
         frames = [["0x80", "0x1", "0x2", ["0x626164", check.FAILED]], ["0x81", "0x3", "0x4", ["0x626164"]]]
         message = check.panic(frames)

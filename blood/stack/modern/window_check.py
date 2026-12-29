@@ -70,13 +70,15 @@ def panic(frames):
     return text + reason + ".\n"
 
 
-def collect(call, calls, events):
-    same((call["is_reverted"], call["messages"]), (False, []), "returned call")
+def collect(call, calls, events, messages):
+    same(call["is_reverted"], False, "returned call")
+    for message in call["messages"]:
+        messages.append((message["order"], [call["contract_address"], message["to_address"], message["payload"]]))
     calls.append([call["contract_address"], call["entry_point_selector"], call["result"]])
     for event in call["events"]:
         events.append((event["order"], [call["contract_address"], event["keys"], event["data"]]))
     for child in call["calls"]:
-        collect(child, calls, events)
+        collect(child, calls, events, messages)
 
 
 def expected(record, index, delayed=None):
@@ -89,29 +91,35 @@ def expected(record, index, delayed=None):
     tx_hash = receipt["transaction_hash"]
     same(tx_hash, record["hashes"]["transactions"][index], "block transaction hash")
     same(tx_hash, trace["transaction_hash"], "trace transaction hash")
-    same((root["type"], receipt["type"], receipt["messages_sent"]),
-         ("INVOKE", "INVOKE", []), "transaction type and messages")
+    same((root["type"], receipt["type"]), ("INVOKE", "INVOKE"), "transaction type")
     same(receipt["finality_status"], block["status"], "finality")
     resources = receipt["execution_resources"]
     same(resources, root["execution_resources"], "trace resources")
-    same(resources["l1_gas"], 0, "L1 gas")
+    l1 = resources["l1_gas"]
     l2, data = resources["l2_gas"], resources["l1_data_gas"]
-    fee = (l2 * (int(block["l2_gas_price"]["price_in_fri"], 16) + int(tx["tip"], 16))
+    fee = (l1 * int(block["l1_gas_price"]["price_in_fri"], 16)
+           + l2 * (int(block["l2_gas_price"]["price_in_fri"], 16) + int(tx["tip"], 16))
            + data * int(block["l1_data_gas_price"]["price_in_fri"], 16))
     same(receipt["actual_fee"], {"unit": "FRI", "amount": hex(fee)}, "fee")
     reverted = "revert_reason" in receipt
     same(receipt["execution_status"], "REVERTED" if reverted else "SUCCEEDED", "status")
-    calls, events = [], []
+    calls, events, messages = [], [], []
     for phase in ("validate", "execute", "fee_transfer"):
         invocation = root[phase + "_invocation"]
         if reverted and phase == "execute":
             same(invocation["revert_reason"], receipt["revert_reason"], "failure text")
             continue
         ordered = []
-        collect(invocation, calls, ordered)
+        sent = []
+        collect(invocation, calls, ordered, sent)
+        for i, (order, message) in enumerate(sorted(sent)):
+            same(order, i, phase + " message index")
+            messages.append(message)
         for i, (order, event) in enumerate(sorted(ordered)):
             same(order, i, phase + " event index")
             events.append(event)
+    same(messages, [[m["from_address"], m["to_address"], m["payload"]] for m in receipt["messages_sent"]],
+         "ordered messages")
     same(events, [[e["from_address"], e["keys"], e["data"]] for e in receipt["events"]],
          "ordered events")
     if reverted:
@@ -128,7 +136,8 @@ def expected(record, index, delayed=None):
             writes.append([addr, key, value])
     if delayed is not None:
         writes.append(["0x1", hex(height - 10), delayed])
-    return dict(height=height, hash=tx_hash, nonce=nonce, fee=fee, l2=l2, data=data,
+    return dict(**(dict(messages=messages, l1=l1) if messages or l1 else {}),
+                height=height, hash=tx_hash, nonce=nonce, fee=fee, l2=l2, data=data,
                 reverted=reverted, events=events, calls=calls, writes=sorted(writes),
                 deployed=sorted(deployed), reason=receipt.get("revert_reason"))
 
@@ -164,8 +173,10 @@ def history_of(archive):
 
 
 @contextmanager
-def worker(binary, image, rounds, mode):
+def worker(binary, image, rounds, mode, workers=1):
     command = [binary, "window-sync", image, str(rounds), mode]
+    if workers > 1:
+        command.append(str(workers))
     with subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE) as proc:
         def run(index, size):
             proc.stdin.write(bytes([index]))
@@ -225,7 +236,8 @@ def candidate(height, rows, transactions, parent):
     for row, item in zip(rows, transactions, strict=True):
         receipt = dict(
             transaction_hash=row["hash"], execution_status="REVERTED" if row["reverted"] else "SUCCEEDED",
-            messages_sent=[], execution_resources=dict(l1_gas=0, l2_gas=row["l2"], l1_data_gas=row["data"]),
+            messages_sent=[dict(from_address=a, to_address=b, payload=v) for a, b, v in row.get("messages", [])],
+            execution_resources=dict(l1_gas=row.get("l1", 0), l2_gas=row["l2"], l1_data_gas=row["data"]),
             actual_fee=dict(unit="FRI", amount=hex(row["fee"])),
             events=[dict(from_address=a, keys=k, data=v) for a, k, v in row["events"]])
         if row["reverted"]:

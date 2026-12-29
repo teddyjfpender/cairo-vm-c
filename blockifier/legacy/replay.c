@@ -24,8 +24,9 @@ static int resolve(void *ctx, const Felt *hash, BfClass *out)
     return 0;
 }
 
-BfExecutor *genesis_block(CvmEngine *engine, BfState *state, GenesisClasses *classes,
-                          unsigned long height, unsigned long timestamp, int direct)
+BfExecutor *genesis_block_cached(CvmEngine *engine, BfState *state, GenesisClasses *classes,
+                          unsigned long height, unsigned long timestamp, int direct,
+                          BfScratch *scratch)
 {
     BfExecutor *e;
     BfLimits limits;
@@ -38,11 +39,17 @@ BfExecutor *genesis_block(CvmEngine *engine, BfState *state, GenesisClasses *cla
      * own, which no table has, and the harness compares nothing that they decide. */
     strcpy(block.version,"0.14.4");
     bf_limits(&limits);
-    e = bf_create(BF_ABI_VERSION,engine,state,resolve,classes,&block,&limits);
+    e = bf_create_cached(BF_ABI_VERSION,engine,state,resolve,classes,&block,&limits,scratch);
     /* The control keeps VM tables enabled but bypasses them for transaction
      * hashing and address derivation in this harness. */
     if (e && direct) e->cache.engine = NULL;
     return e;
+}
+
+BfExecutor *genesis_block(CvmEngine *engine, BfState *state, GenesisClasses *classes,
+                          unsigned long height, unsigned long timestamp, int direct)
+{
+    return genesis_block_cached(engine,state,classes,height,timestamp,direct,NULL);
 }
 
 typedef void (*Trace)(size_t parent, const Felt *address, const Felt *caller,

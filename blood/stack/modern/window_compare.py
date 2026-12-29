@@ -76,8 +76,14 @@ def compare(args, image):
             reference[h] = rows
 
     class Synchronized(list):
-        # window.replay appends each response after checking its commitments
-        # and before requesting the next height. Keep worker order fixed.
+        # C and Rust share one process. Alternate their position relative
+        # to Blood at each height and invert the order on paired trials.
+        def before_height(self, h):
+            index = len(self) - 1
+            same(h, HEIGHTS[index], "before height")
+            if (index + args.order) % 2 == 0:
+                self.measure(index, h)
+
         def append(self, record):
             super().append(record)
             if len(record) == 1:
@@ -85,6 +91,10 @@ def compare(args, image):
             index = len(self) - 2
             h = record[1]["number"]
             same(h, HEIGHTS[index], "worker order")
+            if (index + args.order) % 2 != 0:
+                self.measure(index, h)
+
+        def measure(self, index, h):
             rows, samples, fault = run(index, archive[f"{h}.json"]["block"]["transaction_count"])
             if h in faults:
                 if fault is None:
@@ -111,7 +121,7 @@ def compare(args, image):
             window.compare(h, record, response, tree)
             parent.update(((kind, a, k), v) for kind, a, k, v in response["diff"])
 
-    with worker(args.blood, image, args.warmup + args.rounds, "fast") as run:
+    with worker(args.blood, image, args.warmup + args.rounds, "fast", args.workers) as run:
         result = profile(args, verify_tree, Synchronized())
     shared = [block for block in result["blocks"] if block["height"] in capture]
     if not shared:
@@ -132,8 +142,10 @@ def compare(args, image):
     result["environment"].pop("c_flags", None)
     result["environment"]["blood_cpu"] = os.getenv("BLOOD_CPU", "toolchain default")
     result["archive_sha256"] = dict(DIGESTS, openings=window.window_roots.OPENINGS)
+    result["order"] = args.order
+    result["blood_workers"] = args.workers
     result["description"] = (
-        "Rust/C alternate, then Blood executes the same block. In-memory state and classes are "
+        "Blood alternates before and after the Rust/C pair. In-memory state and classes are "
         "prepared before timing. Verification, roots and JSON export are excluded. Raw block "
         "arrays retain warmup, totals exclude it. All three times are in shared. The all group "
         "retains the independent 100-height C/Rust baseline. " +
@@ -148,6 +160,8 @@ if __name__ == "__main__":
     p.add_argument("bin", type=Path, help="folder with fees and window_rust")
     p.add_argument("--blood", type=Path, default=ROOT / "build/blood-vm")
     p.add_argument("--cpu", type=int, help="pin all workers to a Linux CPU")
+    p.add_argument("--workers", type=int, choices=range(1, 9), default=1, help="same worker budget for all engines")
+    p.add_argument("--order", type=int, choices=(0, 1), default=0, help="invert peer order per height")
     p.add_argument("--rounds", type=int, default=1)
     p.add_argument("--warmup", type=int, default=0)
     p.add_argument("--allow-partial", action="store_true", help="allow matching faults in both modes")
@@ -156,6 +170,8 @@ if __name__ == "__main__":
     args = p.parse_args()
     if args.rounds < 1 or args.warmup < 0 or args.rounds + args.warmup > 1000:
         p.error("require 1..1000 rounds including optional warmup")
+    if args.workers > 1 and args.cpu is not None:
+        p.error("a single CPU affinity would serialize a multi-worker comparison")
     if args.cpu is not None:
         if not hasattr(os, "sched_getaffinity") or args.cpu not in os.sched_getaffinity(0):
             p.error("choose an allowed Linux CPU")

@@ -17,7 +17,7 @@ def check(ok, label):
 
 
 def comparable(d):
-    return (d["cpu"], d["environment"], d["archive_sha256"], d["warmup"], d["rounds"],
+    return (d.get("blood_workers", 1), d["cpu"], d["environment"], d["archive_sha256"], d["warmup"], d["rounds"],
             d["verification"]["root"], d["shared"]["outputs_sha256"], d["shared"]["heights"])
 
 

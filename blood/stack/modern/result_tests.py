@@ -14,6 +14,8 @@ class Reports(TestCase):
         trial = json.loads((folder / "full-1.json").read_bytes())
         validate(chain, trial)
         for keys, value in (
+            (("verification", "workers"), 4),
+            (("verification", "rust_workers"), 4),
             (("faults",), {"20061099": {"fault": 1}}),
             (("shared", "heights"), trial["shared"]["heights"][:-1]),
             (("shared", "outputs_sha256"), "0" * 64),
@@ -33,6 +35,12 @@ class Reports(TestCase):
                     validate(chain, bad)
         with self.assertRaises(ValueError):
             validate(dict(chain, rejected_in_both=[]), trial)
+        parallel = deepcopy(trial)
+        parallel.update(blood_workers=4)
+        parallel["verification"].update(workers=4, rust_workers=4)
+        with self.assertRaisesRegex(ValueError, "continuous validation"):
+            validate(chain, parallel)
+        validate(dict(chain, fast_workers=[1, 4]), parallel)
 
 
 if __name__ == "__main__":

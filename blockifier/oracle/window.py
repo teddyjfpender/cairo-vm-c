@@ -201,6 +201,8 @@ def replay(args, table, capture=None):
                     payload["check_migration"] = True
                 request = json.dumps(payload) + "\n"
                 stage = ("block", n)
+                if capture is not None and hasattr(capture, "before_height"):
+                    capture.before_height(n)
                 proc.stdin.write(request)
                 proc.stdin.flush()
                 output = receive(proc, n, "execution")
