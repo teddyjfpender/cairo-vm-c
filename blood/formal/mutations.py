@@ -68,7 +68,7 @@ class Controls(unittest.TestCase):
                       "syscalls.*Deploy.*got sat")
 
     def test_skipping_a_group(self):
-        self.mutation("system.blood", "remaining -= n", "remaining -= 1", metering, "review program_span")
+        self.mutation("system.blood", "remaining -= n", "remaining -= 1", metering, "review execute_span")
 
     def test_wrong_nonce_increment(self):
         self.mutation("settlement.blood", "s.run.host.nonce += 1", "s.run.host.nonce += 2",

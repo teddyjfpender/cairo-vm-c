@@ -94,11 +94,14 @@ def charges(directory, calls):
 
 
 def step_budget(calls, system):
-    expect(system, "program_span", "let remaining = budget", "let before = vm.regs",
+    expect(system, "program_span",
+           "if metered { return execute_span(mut vm, shared, first, sentinel, mut h, mut visits, true, budget)? }",
+           "execute_span(mut vm, shared, first, sentinel, mut h, mut visits, false, budget)?")
+    expect(system, "execute_span", "let remaining = budget", "let before = vm.regs",
            "let plan = if shared.is_empty() { vm.plans[before.pc.off] } else { shared[before.pc.off] }",
            "let n = run_plan(mut vm, shared, plan, fast, remaining)?", "h.steps += n",
            "if metered { if n == 1 { meter_one(vm, mut visits, before.ap, before.fp, plan.decoded)? } "
-           "else { meter_group(vm, shared, mut visits, before, n)? } }", "remaining -= n",
+           "else { meter_group(vm, shared, mut visits, before, n) } }", "remaining -= n",
            "remaining == 0", "first[next.off].to_u64() != sentinel", "budget - remaining")
     fn = shape(calls, "run_frame")
     total = int(re.search(r"let remaining = (\d+) - s.run.host.steps", fn)[1])

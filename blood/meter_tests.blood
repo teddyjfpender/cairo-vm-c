@@ -92,3 +92,22 @@ test "second transaction keeps prior writes but resets the fee journal and count
     set_slot(mut s.host, felt(9), felt(7), felt(13))?
     assert s.host.writes.len() == 1 && eqf(s.host.writes[0].old, felt(4))
 }
+
+test "group marks match single steps across stack growth and immediate data" {
+    let add = felt(0x48307ffe7fff8000)
+    let imm = felt(0x480680017fff8000)
+    let vm = Machine.new([add, imm, felt(42), add], 260, start(255, 2))?
+    for i in 0u64..255 { vm.cells.push(felt(i)) }
+    let before = vm.regs
+    let result = push_group(mut vm, [], 3, std.u64.MAX, false)
+    assert result == 3 && vm.cells[256] == felt(42)
+    let group = AccessSet { stack: [], extra: [] }
+    let single = AccessSet { stack: [], extra: [] }
+    meter_group(vm, [], mut group, before, result)
+    meter_one(vm, mut single, 255, 2, vm.plans[0].decoded)?
+    meter_one(vm, mut single, 256, 2, vm.plans[1].decoded)?
+    meter_one(vm, mut single, 257, 2, vm.plans[3].decoded)?
+    assert group.stack.len() == single.stack.len()
+    for k in 0..group.stack.len() { assert group.stack[k] == single.stack[k] }
+    assert hole_count(vm, mut group, 0)? == 252
+}

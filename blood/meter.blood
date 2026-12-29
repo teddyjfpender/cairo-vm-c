@@ -53,16 +53,25 @@ priv fn more_marks(mut bits: Vec<u8>, off: u64) {
 }
 
 // A multi-instruction group is always a contiguous sequence of pushes.
-// Reconstruct each pre-step register triple from the group start.
+// push_group has already checked both stack sources below the AP of
+// their step. Only the immediate operand lives outside the stack. Grow
+// once up to the committed AP, including on a budget or guard cut.
 @inline(always)
 @overflow(wrap)
-priv fn meter_group(vm: Machine, shared: [Plan], mut visits: AccessSet, before: Regs, count: u64) fails { Fault } {
+priv fn meter_group(vm: Machine, shared: [Plan], mut visits: AccessSet, before: Regs, count: u64) {
     let pc = before.pc.off
     let fp = before.fp
-    for j in 0..count {
-        let ap = before.ap + j
+    let limit = before.ap + count
+    if limit > visits.stack.len() { more_marks(mut visits.stack, limit - 1) }
+    for ap in before.ap..limit {
         let d = if shared.is_empty() { vm.plans[pc].decoded } else { shared[pc].decoded }
-        meter_one(vm, mut visits, ap, fp, d)?
+        let a = (if d.op0_fp { fp } else { ap }) + d.op0.to_u64() - 32768
+        visits.stack[ap] = 1
+        visits.stack[a] = 1
+        if d.src != 1 {
+            let b = (if d.src == 2 { fp } else { ap }) + d.op1.to_u64() - 32768
+            visits.stack[b] = 1
+        }
         pc += if d.src == 1 { 2 } else { 1 }
     }
 }

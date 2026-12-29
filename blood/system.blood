@@ -235,6 +235,14 @@ priv fn contract_span(mut c: Contract, mut h: Host, mut visits: AccessSet, meter
 @inline(always)
 priv fn program_span(mut vm: Machine, shared: [Plan], first: [u32], sentinel: u64, mut h: Host,
                      mut visits: AccessSet, metered: bool, budget: u64) -> u64 fails { Fault } requires budget > 0 {
+    // Specialize the loop once per span, outside the instruction dispatch.
+    if metered { return execute_span(mut vm, shared, first, sentinel, mut h, mut visits, true, budget)? }
+    execute_span(mut vm, shared, first, sentinel, mut h, mut visits, false, budget)?
+}
+
+@inline(always)
+priv fn execute_span(mut vm: Machine, shared: [Plan], first: [u32], sentinel: u64, mut h: Host,
+                     mut visits: AccessSet, metered: bool, budget: u64) -> u64 fails { Fault } {
     let remaining = budget
     let fast = h.fast
     loop {
@@ -244,7 +252,7 @@ priv fn program_span(mut vm: Machine, shared: [Plan], first: [u32], sentinel: u6
         h.steps += n
         if metered {
             if n == 1 { meter_one(vm, mut visits, before.ap, before.fp, plan.decoded)? }
-            else { meter_group(vm, shared, mut visits, before, n)? }
+            else { meter_group(vm, shared, mut visits, before, n) }
         }
         remaining -= n
         let next = vm.regs.pc
