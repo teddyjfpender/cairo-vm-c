@@ -93,7 +93,7 @@ def openings(parent, classes):
         raise ValueError("empty history hash")
     same(history[height], parent["hash"], "initial parent hash")
     bindings, nonces, slots = {}, {}, {}
-    for row in vector(parent["reads"], 8192 + 8192 + 4096):
+    for row in vector(parent["reads"], 8192 + 8192 + 32768):
         kind, address, key, value = vector(row, 4, 4)
         felt(address, PATRICIA)
         felt(key, PATRICIA)
@@ -107,7 +107,7 @@ def openings(parent, classes):
         if index in target:
             raise ValueError("duplicate parent opening")
         target[index] = value
-    if len(slots) > 4096 or len(bindings) > 8192 or len(nonces) > 8192:
+    if len(slots) > 32768 or len(bindings) > 8192 or len(nonces) > 8192:
         raise ValueError("parent exceeds worker capacity")
     if bindings.get(STRK, "0x0") == "0x0" or set(bindings.values()) - {"0x0"} - classes.keys():
         raise ValueError("missing STRK binding or class")

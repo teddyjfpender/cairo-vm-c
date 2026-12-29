@@ -25,22 +25,20 @@ def exact(code, name, *actions):
 
 
 def storage_layout(code):
-    table = re.search(r"index: \[u16; (\d+)\] = \[0; \1\]", code)
-    capacity = int(table[1])
-    bound = int(re.search(r"h.storage.len\(\) >= (\d+) \{ fail \.Limit", shape(code, "set_slot"))[1])
-    if capacity & (capacity - 1) or not (0 < bound < capacity < 65536):
-        raise ValueError("need a power-of-two table, an empty entry and u16 indices")
+    if "index: Vec<u16> = Vec.filled<u16>(8192, 0)" not in code:
+        raise ValueError("review the default index size")
     exact(code, "slot_bucket",
-           f"let j = (contract.a ^ key.a ^ key.b ^ key.c ^ key.d) & {capacity - 1}",
+           "let mask = h.index.len() - 1",
+           "let j = (contract.a ^ key.a ^ key.b ^ key.c ^ key.d) & mask",
            "while h.index[j] != 0 { let i = h.index[j].to_u64() - 1",
            "if eqf(h.storage[i].contract, contract) && eqf(h.storage[i].key, key) { break }",
-           f"j = (j + 1) & {capacity - 1} }} j")
+           "j = (j + 1) & mask } j")
     exact(code, "set_slot",
            "let j = slot_bucket(h, contract, key) if h.index[j] != 0 { let i = h.index[j].to_u64() - 1",
            "let old = h.storage[i].value if !eqf(old, value) { h.writes.push(Change { index: i, old }) "
            "h.storage[i].value = value } return }",
            "if iszero(value) { return }",
-           f"if h.storage.len() >= {bound} {{ fail .Limit }}",
+           "if h.storage.len() >= h.index.len() / 2 { fail .Limit }",
            "h.writes.push(Change { index: h.storage.len(), old: felt(0) }) "
            "h.storage.push(Slot { contract, key, value }) h.index[j] = h.storage.len().to_u16()")
     exact(code, "lookup", "let i = h.index[slot_bucket(h, contract, key)].to_u64() "
@@ -53,7 +51,6 @@ def storage_layout(code):
            "let bucket = slot_bucket(h, h.storage[k].contract, h.storage[k].key) h.index[bucket] = 0 }",
            "h.storage.truncate(m.slots) h.events.truncate(m.events) h.nonce = m.nonce "
            "h.class_hash = m.class_hash h.fees = m.fees")
-    return capacity, bound
 
 
 def equal_felt(directory):
@@ -185,7 +182,16 @@ def journal():
 
 def proofs(directory):
     code = re.sub(r"//[^\n]*", "", (directory / "calls.blood").read_text())
-    yield probes(*storage_layout(code), equal_felt(directory))
+    storage_layout(code)
+    modern = (directory / "modern.blood").read_text()
+    expect(modern, "read_invocation", "let count = reader_size(mut r, 32768)?")
+    expect(modern, "mainnet_host",
+           "if tx.slots.len() > 3072 { h.index = Vec.filled<u16>(65536, 0) }",
+           "for row in tx.slots", "if h.index[j] != 0 { fail .Conflict }",
+           "h.storage.push(row.clone())", "h.index[j] = h.storage.len().to_u16()")
+    for capacity in (8192, 65536):
+        _, definitions, cases = probes(capacity, capacity // 2, equal_felt(directory))
+        yield f"probe-{capacity}", definitions, cases
     yield journal()
     yield net_changes(directory)
     yield aliases(directory)
@@ -235,7 +241,7 @@ def net_changes(directory):
 (declare-const old Int)
 (declare-const final Int)
 (declare-const pending Bool)
-(declare-const storage Int) (assert (<= 0 storage 4096))
+(declare-const storage Int) (assert (<= 0 storage 32768))
 (declare-const allocated Int) (assert (<= 0 allocated storage))
 (define-fun first () Bool (not (select seen index)))
 (define-fun seenNext () MemberSet (store seen index true))
@@ -265,7 +271,7 @@ def net_changes(directory):
         ("touched contract set excludes token", "true",
          "(= (select contractsNext other) (or (select contracts other) "
          "(and changed (= owner other) (distinct owner token))))"),
-        ("storage and allocation counts fit", "true", "(<= 0 allocNext writesNext 4098)"),
+        ("storage and allocation counts fit", "true", "(<= 0 allocNext writesNext 32770)"),
     ]
 
 

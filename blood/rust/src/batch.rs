@@ -314,7 +314,7 @@ impl Registry {
         let mut nonces = BTreeMap::new();
         let mut bindings = BTreeMap::new();
         let mut slots = BTreeMap::new();
-        for row in list(&parent["reads"], 0, 20480)? {
+        for row in list(&parent["reads"], 0, 49152)? {
             list(row, 4, 4)?;
             let a = address(&row[1])?;
             let key = address(&row[2])?;
@@ -336,7 +336,7 @@ impl Registry {
             require(fresh, "duplicate opening")?;
         }
         require(
-            bindings.len() <= 8192 && nonces.len() <= 8192 && slots.len() <= 4096,
+            bindings.len() <= 8192 && nonces.len() <= 8192 && slots.len() <= 32768,
             "opening count",
         )?;
         require(

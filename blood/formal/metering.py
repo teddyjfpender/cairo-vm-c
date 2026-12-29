@@ -93,6 +93,40 @@ def charges(directory, calls):
     return "syscalls", defs, cases
 
 
+def keccak(directory, source):
+    """Model successful round charges and the frame-local base separately."""
+    fn = shape(source, "window_keccak")
+    expect(source, "window_keccak", "mut words, 1048576)?", "let rounds = words.len() / 17",
+           "if words.len() % 17 != 0 || gas < cost", "4, gas, true,", "return",
+           "for i in 0..rounds", "for j in 0u64..17", "keccak_f(mut state)",
+           "4, gas - cost, false", "if steps { if !f.used_keccak", "meter.keccak += rounds",
+           "f.used_keccak = true")
+    expect(source, "window_syscall", 'if eqf(op, short_string("Keccak"))',
+           "window_keccak(mut e.code[i].vm, mut f, gas, steps, mut s.run.meter)?")
+    schedule = (directory.parent / "blockifier/schedules.h").read_text()
+    table = schedule.split("sys_0_14_4[] = {")[1].split("};")[0]
+
+    def row(name):
+        text = next(x for x in table.splitlines() if f"/* {name} */" in x)
+        return list(map(int, re.findall(r"\d+", text)))
+
+    base, per = row("Keccak"), row("KeccakRound")
+    cost = re.search(r"let cost = rounds \* (\d+)", fn)[1]
+    st, rounds, rc, bw = re.findall(r"meter\.(?:steps|range|bitwise) \+= (\d+)", fn)
+    defs = f"""
+(declare-const n Int) (assert (<= 0 n (div 1048576 17)))
+(declare-const seen Bool)
+(declare-const gas Int) (assert (<= (* n {cost}) gas {U64 - 1}))
+"""
+    return "keccak-syscall", defs, [
+        ("gas per full block", "true", f"(= (- gas (* n {cost})) (- gas (* n {per[8]})))"),
+        ("frame base and steps", "true",
+         f"(= (+ (ite seen 0 {st}) (* n {rounds})) (+ (ite seen 0 {base[0]}) (* n {per[0]})))"),
+        ("range bitwise and permutation counts", "true",
+         f"(and (= (* n {rc}) (* n {per[1]})) (= (* n {bw}) (* n {per[3]})) (= n (* n {per[4]})))"),
+    ]
+
+
 def step_budget(calls, system):
     expect(system, "program_span",
            "if metered { return execute_span(mut vm, shared, first, sentinel, mut h, mut visits, true, budget)? }",
@@ -140,4 +174,5 @@ def step_budget(calls, system):
 def proofs(directory):
     source = re.sub(r"//[^\n]*", "", (directory / "window_calls.blood").read_text())
     yield charges(directory, source)
+    yield keccak(directory, source)
     yield step_budget(source, (directory / "system.blood").read_text())

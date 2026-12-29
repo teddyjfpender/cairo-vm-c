@@ -24,7 +24,7 @@ priv struct ChargeBill { l1: u64, l2: u64, data: u64, da: u64, fee: u64 }
 @derive(Copy)
 priv struct VmCharge {
     steps: u64 = 0, holes: u64 = 0, range: u64 = 0, hashes: u64 = 0
-    ec: u64 = 0, bitwise: u64 = 0, permutations: u64 = 0
+    ec: u64 = 0, bitwise: u64 = 0, permutations: u64 = 0, keccak: u64 = 0
 }
 
 priv fn charge_os(deploy: bool, calldata: u64, words: u64, vm: VmCharge) -> u64 {
@@ -46,6 +46,7 @@ priv fn charge_os(deploy: bool, calldata: u64, words: u64, vm: VmCharge) -> u64 
     let units = (steps + 399) / 400
     units = std.num.max(units, (vm.ec * 256 + 99) / 100)
     units = std.num.max(units, (vm.bitwise * 16 + 99) / 100)
+    units = std.num.max(units, (vm.keccak * 512 + 99) / 100)
     let checks = (range * 4 + 99) / 100
     let hashes = (ped * 8 + 99) / 100
     let permutations = (pose * 8 + 99) / 100
@@ -60,7 +61,7 @@ priv fn price_signed(u: ChargeUsage) -> ChargeBill fails { Fault } {
     // bound also keeps all products and sums below 2^64.
     let sizes = u.calldata | u.signature | u.sierra | u.event_keys | u.event_data |
                 u.modified_contracts | u.storage_updates | u.allocated | u.vm.steps | u.vm.holes |
-                u.vm.range | u.vm.hashes | u.vm.ec | u.vm.bitwise | u.vm.permutations
+                u.vm.range | u.vm.hashes | u.vm.ec | u.vm.bitwise | u.vm.permutations | u.vm.keccak
     if sizes >> 32 != 0 { fail .Limit }
     let words = 2 * (u.modified_contracts + u.storage_updates)
     if u.deploy { words += 1 }  // One class hash update.

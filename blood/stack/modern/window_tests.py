@@ -2,10 +2,13 @@
 
 Uses the paired oracle's native dependencies but no mainnet archives.
 """
+from collections import Counter
+from contextlib import nullcontext
 from copy import deepcopy
 from unittest import TestCase, main
 from unittest.mock import patch
 
+import extended
 import window_check as check
 import window_counters as counters
 import window_prepare as prepare
@@ -79,7 +82,52 @@ def result():
                 events=[], calls=[], writes=[], deployed=[], failure=[], steps=1, ec_op=0, syscalls=0, holes=0)
 
 
+class ExtendedCoverage(TestCase):
+    def test_fault_categories(self):
+        trace = {"calls": [{"class_hash": "0xa", "entry_point_selector": "0x1"}]}
+        self.assertEqual(extended.failure({"fault": 4}, trace, set()), "fault 4")
+        self.assertEqual(extended.failure({"fault": 4}, trace, {"0xa"}), "missing with legacy class in trace")
+        self.assertEqual(extended.failure({"fault": 8}, {}, set()), "unsupported instruction extension")
+        self.assertEqual(extended.failure({"fault": 9}, {}, set()), "execution limit")
+        for op in (b"Secp256k1Mul", b"Secp256r1Add"):
+            self.assertEqual(extended.failure({"fault": 13, "op": op.hex()}, {}, set()),
+                             "unsupported curve syscall")
+
+    def test_incomplete_prefix_and_disagreement(self):
+        data = {"block": {"transaction_count": 2}, "traces": [{}, {}]}
+        height = extended.HEIGHTS.stop
+        batch = [(height, [], data, "0x123")]
+        counts, failed = Counter(), {}
+
+        def faulty(index, size):
+            return [{"hash": "0x1"}], [], {"tx": 1, "fault": 8}
+
+        with patch.object(extended, "write_batches"), patch.object(extended, "expected"), \
+                patch.object(extended, "verify") as verify, patch.object(extended, "worker") as worker:
+            worker.side_effect = [nullcontext(faulty), nullcontext(faulty)]
+            extended.check_group(None, None, {}, batch, set(), 4, counts, failed)
+            verify.assert_called_once()
+            self.assertEqual(counts["verified_receipts_including_prefixes"], 1)
+            self.assertEqual(counts["complete_blocks"], 0)
+            self.assertEqual(failed, {height: "unsupported instruction extension"})
+            worker.side_effect = [nullcontext(faulty), nullcontext(lambda *_: ([], [], None))]
+            with self.assertRaisesRegex(ValueError, "mode disagreement"):
+                extended.check_group(None, None, {}, batch, set(), 4, counts, failed)
+
+
 class Outputs(TestCase):
+    def test_panic_byte_arrays_and_scalar_boundaries(self):
+        marker = check.BYTE_ARRAY
+        full = hex(int.from_bytes(b"a" * 31, "big"))
+        encoded = [marker, "0x1", full, "0x620001", "0x3", "0x41"]
+        self.assertEqual(list(check.panic_items(encoded)), [
+            '"' + "a" * 31 + r'b\0\x01"', "0x41 ('A')"])
+        self.assertEqual(list(check.panic_items([marker, "0x0", "0x0", "0x0"])), ['""'])
+        for words in (encoded[:3], [marker, "0x0", "0x1", "0x0"],
+                      [marker, "0x0", "0x1", "0x20"],
+                      [marker, "0x1", hex(1 << 248), "0x0", "0x0"]):
+            self.assertEqual(list(check.panic_items(words)), [check.panic_word(w) for w in words])
+
     def test_alias_squashing(self):
         parent = {("S", "0x2", "0x0"): "0x90", ("S", "0x2", "0x80"): "0x0",
                   ("S", "0x2", "0x81"): "0x0", ("S", "0x80", "0x82"): "0x0"}

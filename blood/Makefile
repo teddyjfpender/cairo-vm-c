@@ -59,7 +59,7 @@ formal:
 	python3 -B formal/mutations.py -v
 
 # Public checks use only this checkout, Python, Blood, C and Z3.
-.PHONY: verify verify-mainnet
+.PHONY: verify verify-mainnet verify-extended
 verify: stress formal
 	cd .. && python3 -B blood/stack/modern/chain_tests.py
 	cd .. && python3 -B blood/stack/modern/window_tests.py
@@ -78,6 +78,11 @@ verify-mainnet: all
 	cd .. && python3 -B blood/stack/modern/window_compare.py "$(ORACLE)" "$(PEERS)" \
 	    $(if $(CPU),--cpu "$(CPU)") --json build/window.json
 	cd .. && python3 -B blood/stack/modern/verify_results.py build/chain.json build/window.json
+
+# Untimed diagnostic on independent snapshots. A partial report exits 1.
+verify-extended: all
+	test -d "$(ORACLE)/fixtures/windows/accounts"
+	cd .. && python3 -B blood/stack/modern/extended.py "$(ORACLE)/fixtures" --json build/extended.json
 
 .PHONY: lib check-bindings check-lean cpu-peer
 CAIRO_VM_LEAN ?= $(abspath ../../cairo-vm-lean)

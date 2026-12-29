@@ -59,6 +59,14 @@ class Controls(unittest.TestCase):
         self.mutation("settlement.blood", "vm + s.sierra +", "vm +", fees,
                       "window-price.*l2.*got sat")
 
+    def test_wrong_keccak_charge(self):
+        self.mutation("window_calls.blood", "rounds * 165137", "rounds * 165136",
+                      metering, "gas per full block.*got sat")
+
+    def test_incomplete_overlay(self):
+        self.mutation("registry.blood", "observed: [u64; 512]", "observed: [u64; 64]",
+                      chain, "observation bitmap")
+
     def test_wrong_message_charge(self):
         self.mutation("settlement.blood", "1380 * payload", "1379 * payload",
                       fees, "window-price.*l1.*got sat")

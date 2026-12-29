@@ -132,6 +132,9 @@ def scheduling(directory):
     calls = (directory / "window_calls.blood").read_text()
     expect(calls, "window_syscall", "watch_slot(mut s, f.call.contract, key)?",
            "syscall(mut e.code,", "watch_slot(mut s, felt(1), felt(number))?", "let value = lookup(")
+    if "observed: [u64; 512] = [0; 512]" not in (directory / "registry.blood").read_text():
+        raise ValueError("review observation bitmap")
+    expect(code, "speculate", "candidate.observed = [0; 512]")
     expect(code, "watch_slot", "if id == 0 { fail .Missing }", "if s.speculative {",
            "let bit = 1u64 << (index & 63)", "if s.observed[index >> 6] & bit != 0 { return }",
            "s.observed[index >> 6] |= bit", "Observation { index, initial: s.run.host.storage[index].value }")
@@ -155,8 +158,8 @@ def scheduling(directory):
     # Model one arbitrary key. Every write records its initial value too.
     # Excludes the effect of the fee call, run serially after this merge.
     defs = """
-(declare-const slot Int) (assert (<= 0 slot 4095))
-(declare-const slot2 Int) (assert (<= 0 slot2 4095))
+(declare-const slot Int) (assert (<= 0 slot 32767))
+(declare-const slot2 Int) (assert (<= 0 slot2 32767))
 (declare-sort Word 0)
 (declare-const snapshot Word)
 (declare-const parent Word)
@@ -175,7 +178,7 @@ def scheduling(directory):
 (define-fun offset ((tx Int) (retry Int)) Int (* (+ (* 2 tx) retry) 4294967296))
 """
     return "scheduler", defs, [
-        ("slot bit lies in 64 words", "true", "(and (<= 0 (div slot 64) 63) (<= 0 (mod slot 64) 63))"),
+        ("slot bit lies in 512 words", "true", "(and (<= 0 (div slot 64) 511) (<= 0 (mod slot 64) 63))"),
         ("distinct indices never alias a bit", "(distinct slot slot2)",
          "(or (distinct (div slot 64) (div slot2 64)) (distinct (mod slot 64) (mod slot2 64)))"),
         ("stale reads rejected including reverted effects", "(and observed (distinct snapshot parent))",

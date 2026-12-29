@@ -1,6 +1,6 @@
 # Cairo VM and Blockifier in Blood
 
-The `0.2.0-alpha.1` host package can [prepare and execute blocks in Rust](rust/README.md)
+The `0.2.0-alpha.2` host package can [prepare and execute blocks in Rust](rust/README.md)
 or link the Blood static library directly. The implementation runs its own
 VM, account validation, execution, fee transfer and ordered state journal.
 [Coverage and operating limits](WINDOW.md#operating-envelope) apply to
@@ -27,7 +27,9 @@ Earlier measurements below use different builds and machines.
 blocks in two disjoint windows**. Blood executes 1,588 historical transactions
 and 374 modern transactions. The modern driver carries state from one parent
 through 100 consecutive blocks, including 95 paid reverts. The oracle
-independently rebuilds all roots. For supported arithmetic and state
+independently rebuilds all roots. A separate [1,000-block diagnostic](WINDOW.md#extended-coverage)
+includes the modern window and another 900 snapshots. It reports incomplete
+blocks and does not check roots. For supported arithmetic and state
 invariants, see the [formal checks](formal/README.md).
 
 Run `make -C blood verify` for public tests and proof checks. The

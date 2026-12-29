@@ -145,3 +145,59 @@ test "packed programs separate full-width constants from frame-local prices" {
     assert frame.price == ptr(13, 0)
     assert empty(read(vm, Addr { seg: 0, off: 4 }))
 }
+
+test "large authenticated parents track high slots and keep the final probe label" {
+    let tx = MainnetTx { height: 53, timestamp: 9, sequencer: felt(1), prices: [7, 2, 3],
+                         limits: [60428, 100000000, 100000], caps: [9, 3, 5], tip: 1,
+                         account: felt(3), nonce: 12, signature: Signature { r: felt(0), s: felt(0) },
+                         data: [], previous: 12, slots: [], history: felt(2) }
+    for j in 0u64..32768 { tx.slots.push(Slot { contract: felt(16), key: felt(j), value: felt(j) }) }
+    let s = journal_state()
+    s.run = mainnet_host(tx, felt(0), felt(0), felt(9), true)?
+    assert s.run.host.index.len() == 65536
+    s.speculative = true
+    watch_slot(mut s, felt(16), felt(32767))?
+    assert s.observed[511] == 1u64 << 63
+    assert s.dependencies.len() == 1 && s.dependencies[0].initial == felt(32767)
+    assert (try set_slot(mut s.run.host, felt(16), felt(32768), felt(7))) is .Err(.Limit)
+    let saved = mark(s.run.host)
+    set_slot(mut s.run.host, felt(16), felt(32767), felt(32))?
+    restore(mut s.run.host, saved)
+    assert lookup(s.run.host, felt(16), felt(32767)) == felt(32767)
+}
+
+test "Keccak syscall preserves lane order and charges a base only once per frame" {
+    let z = felt(0)
+    let vm = Machine.new([z], 8, start(0, 0))?
+    let call = Call { contract: z, caller: z, name: z, gas: 900000 }
+    let f = Frame { call, entry: Entry { category: 1, name: z, pc: 0, n: 0, kinds: 0 } }
+    let meter = VmCharge {}
+    let data = array_segment(mut vm, Vec.filled<Felt>(17, z))?
+    let sys = segment(mut vm, 0)?
+    assert sys == 3
+    for i in 0u64..4 {
+        let gas = if i == 3 { 100u64 } else { 200000u64 }
+        let words = if i == 2 { 16u64 } else { 17u64 }
+        let cursor = f.cursor
+        store_extra(mut vm, Addr { seg: sys, off: cursor + 2 }, ptr(data, 0))?
+        store_extra(mut vm, Addr { seg: sys, off: cursor + 3 }, ptr(data, words))?
+        window_keccak(mut vm, mut f, gas, true, mut meter)?
+        let out = cursor + 4
+        assert f.cursor == cursor + 8
+        if i < 2 {
+            assert read(vm, Addr { seg: sys, off: out }) == felt(34863)
+            assert read(vm, Addr { seg: sys, off: out + 1 }) == z
+            let low = Felt { a: 0xf1258f7940e1dde7, b: 0x84d5ccf933c0478a }
+            let high = Felt { a: 0xd598261ea65aa9ee, b: 0xbd1547306f80494d }
+            assert read(vm, Addr { seg: sys, off: out + 2 }) == low
+            assert read(vm, Addr { seg: sys, off: out + 3 }) == high
+        } else {
+            assert read(vm, Addr { seg: sys, off: out }) == felt(gas)
+            assert read(vm, Addr { seg: sys, off: out + 1 }) == felt(1)
+            let start = read(vm, Addr { seg: sys, off: out + 2 })
+            let error = if i == 2 { "Invalid input length" } else { "Out of gas" }
+            assert read(vm, addr(start)) == short_string(error)
+        }
+    }
+    assert meter.steps == 546 && meter.bitwise == 12 && meter.range == 90 && meter.keccak == 2
+}

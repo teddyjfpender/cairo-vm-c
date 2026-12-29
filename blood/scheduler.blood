@@ -50,7 +50,7 @@ priv fn watch_slot(mut s: WindowState, contract: Felt, key: Felt) fails { Fault 
     if id == 0 { fail .Missing }
     if s.speculative {
         let index = id.to_u64() - 1
-        // Storage is bounded to 4096 stable indices. Keep only the
+        // Storage is bounded to 32768 stable indices. Keep only the
         // preimage of the first access, including write-before-read.
         let bit = 1u64 << (index & 63)
         if s.observed[index >> 6] & bit != 0 { return }
@@ -93,7 +93,7 @@ priv fn speculate(mut pool: Scheduler, parent: WindowState, block: WindowBlock, 
         if i > 0 { start_next(mut candidate, block, i)? }
         candidate.speculative = true
         candidate.dependencies.clear()
-        candidate.observed = [0; 64]
+        candidate.observed = [0; 512]
         // No transaction can consume 2^32 draws under the VM step limit.
         candidate.run.host.draws = (2 * i) << 32
         pool.lanes[j].price = .None
@@ -161,7 +161,7 @@ priv fn ordered_tx(mut e: Registry, mut pool: Scheduler, mut s: WindowState, blo
         if checkpoint is .Some(valid) && unchanged(valid, s) {
             coverage(s.run.host, e.token, valid.payer, valid.maximum)?
             valid.run.host.storage = std.mem.take(mut s.run.host.storage)
-            valid.run.host.index = s.run.host.index
+            valid.run.host.index = std.mem.take(mut s.run.host.index)
             valid.speculative = false
             valid.dependencies.clear()
             s = move valid

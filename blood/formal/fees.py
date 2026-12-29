@@ -6,7 +6,7 @@ import re
 
 FIELDS = ("calldata signature sierra event_keys event_data modified_contracts "
           "storage_updates allocated vm.steps vm.holes vm.range vm.hashes "
-          "vm.ec vm.bitwise vm.permutations").split()
+          "vm.ec vm.bitwise vm.permutations vm.keccak").split()
 U64 = 1 << 64
 
 
@@ -144,7 +144,8 @@ def specification(schedule, deploy, window=False):
   (maximum (ceilRatio (* ranges {rates[2]}) 100)
   (maximum (ceilRatio (* pedersen {rates[5]}) 100)
   (maximum (ceilRatio (* poseidon {rates[6]}) 100)
-  (maximum (ceilRatio (* vm_bitwise {rates[4]}) 100) (ceilRatio (* vm_ec {rates[7]}) 100)))))))
+  (maximum (ceilRatio (* vm_bitwise {rates[4]}) 100) (maximum
+    (ceilRatio (* vm_ec {rates[7]}) 100) (ceilRatio (* vm_keccak {rates[8]}) 100))))))))
 (define-fun gas () Int {gas})
 (define-fun l1 () Int {"(+ (* 1124 (+ (* 3 messages) payload)) (* 22012 messages) (* 256 payload))" if window else "0"})
 (define-fun da () Int (* 32 nwords))

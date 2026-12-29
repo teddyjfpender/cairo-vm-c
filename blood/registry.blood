@@ -29,7 +29,7 @@ priv struct WindowState {
     // Include reads from reverted children. Earlier writes can change
     // both the control path and the fee for an otherwise empty receipt.
     speculative: bool = false, dependencies: Vec<Observation> = []
-    observed: [u64; 64] = [0; 64]
+    observed: [u64; 512] = [0; 512]
     payer: Felt = Felt { a: 0 }, maximum: Felt = Felt { a: 0 }
     sierra: u64 = 0, charged_steps: u64 = 0, step_limit: u64 = 0
     arenas: u64 = 0, ranges96: u64 = 0, add_mods: u64 = 0, mul_mods: u64 = 0

@@ -116,13 +116,38 @@ from these Blood-only numbers.
   100 roots, 1,588 transactions, 3,255 calls, 467 messages and 198,739 steps.
   The 200 heights belong to two distinct protocol windows.
 
-The [Z3 checks](formal/README.md) discharge 129 local obligations with
-satisfiable premises. Seventeen negative controls exercise the proof
+The [Z3 checks](formal/README.md) discharge 144 local obligations with
+satisfiable premises. Nineteen negative controls exercise the proof
 harness. They cover bounded arithmetic, billing, rollback, nonce and
 height progression, selected source correspondences and conditional
 state models. Correctness of the compiler, full Cairo execution, curve
 and hash implementations, and correspondence to every Blockifier path
 remain outside these proofs.
+
+## Extended coverage
+
+The [extended verifier](stack/modern/extended.py) checks the pinned accounts
+capture for heights 20,061,000–20,061,999. The first 100 overlap the
+continuous window. Each snapshot uses the reference state at its own
+parent. Earlier reference changes advance that state only after the input
+for a height has been built. Even when a block fails, the next height
+is still tested against the correct parent. The legacy bindings remain
+in place. A lookup requiring unavailable code fails.
+
+This is an untimed check of transaction execution. The capture lacks
+complete alias openings. It cannot establish continuous root agreement.
+It compares single-worker reference execution to the optimized worker
+with four lanes, including the position and diagnostics of any fault.
+It also compares every emitted receipt to the archive, including any
+successful prefix before a failure. Only complete blocks count toward
+coverage. A mixed block with an unsupported envelope is counted as
+incomplete in full.
+
+With `ORACLE` pointing to the pinned Lean oracle containing the additional
+`fixtures/windows` archives, run `make -C blood verify-extended`. The
+underlying Python verifier writes `build/extended.json` and exits 1 on
+incomplete coverage. A disagreement aborts verification. Each reason in
+the report describes the first failure encountered in that block.
 
 ## Operating envelope
 
@@ -140,7 +165,10 @@ and C pricing vectors. Inbound L1Handler execution remains unsupported.
 
 The registry supports 30 hint encodings and nine builtin kinds. Supported
 syscalls are StorageRead, StorageWrite, EmitEvent, GetExecutionInfo,
-GetBlockHash, GetClassHashAt, SendMessageToL1, CallContract, LibraryCall and Deploy.
+GetBlockHash, GetClassHashAt, SendMessageToL1, Keccak, CallContract,
+LibraryCall and Deploy. The Keccak syscall consumes complete 17-lane
+blocks, checks each lane fits u64 and charges a step-metered frame once
+plus its successful rounds.
 Nested contract deployment differs from a DeployAccount transaction.
 The [signed controls](STACK.md) separately exercise DeployAccount,
 transfers and rollback. The modern driver does not cover arbitrary
@@ -195,10 +223,14 @@ fault discards the batch. Check the process exit status even after a
 successful read because an output device can fail midway.
 
 Limits include 512 classes, 1,024 blocks, 1,024 transactions per block,
-4,096 live storage slots, 8,192 initial class and nonce entries each,
+32,768 live storage slots, 8,192 initial class and nonce entries each,
 4,096 words per signature or calldata, 300 call levels, 16,384 calls and
 10 million raw VM steps per transaction. Internal VM segment and event
-limits also apply. `window-sync` is a diagnostic interface that can emit
+limits also apply. Up to 3,072 initial slots use the small index, which
+can also hold one delayed hash per block for all 1,024 blocks. Larger
+parents use the 32,768-slot index. This cap includes any delayed hashes
+added during execution. Supply their authenticated zero openings up front
+or leave room for them. `window-sync` is a diagnostic interface that can emit
 partial results before a fault. Use `chain` for batch delivery.
 
 Before treating this as a production sequencer, expand the profile and

@@ -123,6 +123,10 @@ priv fn window_syscall(mut e: Registry, catalog: [Program], mut s: WindowState, 
         return
     }
     s.run.host.syscalls += 1
+    if eqf(op, short_string("Keccak")) {
+        window_keccak(mut e.code[i].vm, mut f, gas, steps, mut s.run.meter)?
+        return
+    }
     if eqf(op, short_string("SendMessageToL1")) {
         let recipient = scalar(e.code[i].vm, f, 2)?
         if (recipient.d | (recipient.c >> 32)) != 0 { fail .Address }
@@ -225,4 +229,36 @@ priv fn window_syscall(mut e: Registry, catalog: [Program], mut s: WindowState, 
     } else {
         respond(mut e.code[i].vm, mut f, 6, result.gas, result.failed, [ptr(seg, 0), end])?
     }
+}
+
+// The syscall receives already padded 17-lane blocks. Do not apply the
+// selector hash's byte padding or truncate its output to 250 bits.
+priv fn window_keccak(mut vm: Machine, mut f: Frame, gas: u64, steps: bool, mut meter: VmCharge) fails { Fault } {
+    let words: Vec<Felt> = []
+    copy_span(vm, packet(vm, f, 2)?, packet(vm, f, 3)?, mut words, 1048576)?
+    for word in words { if (word.b | word.c | word.d) != 0 { fail .Operand } }
+    let rounds = words.len() / 17
+    let cost = rounds * 165137
+    if words.len() % 17 != 0 || gas < cost {
+        let error = if words.len() % 17 != 0 { "Invalid input length" } else { "Out of gas" }
+        let id = array_segment(mut vm, [short_string(error)])?
+        respond(mut vm, mut f, 4, gas, true, [ptr(id, 0), ptr(id, 1)])?
+        return
+    }
+    let state = [0u64; 25]
+    for i in 0..rounds {
+        for j in 0u64..17 { state[j] ^= words[i * 17 + j].a }
+        keccak_f(mut state)
+    }
+    let low = Felt { a: state[0], b: state[1] }
+    let high = Felt { a: state[2], b: state[3] }
+    respond(mut vm, mut f, 4, gas - cost, false, [low, high])?
+    if steps {
+        if !f.used_keccak { meter.steps += 100 }
+        meter.steps += 223 * rounds
+        meter.range += 45 * rounds
+        meter.bitwise += 6 * rounds
+        meter.keccak += rounds
+    }
+    f.used_keccak = true
 }

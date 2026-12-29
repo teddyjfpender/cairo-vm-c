@@ -38,6 +38,34 @@ def panic_word(word):
     return word
 
 
+BYTE_ARRAY = "0x46a6158a16a947e5916b2a2ca68501a45e93d7110e81aa2d6438b1c57c879a3"
+
+
+def panic_items(words):
+    """Render complete Cairo ByteArrays and preserve malformed words as scalars."""
+    i = 0
+    while i < len(words):
+        if words[i] == BYTE_ARRAY and i + 4 <= len(words):
+            count = felt(words[i + 1])
+            end = i + 4 + count
+            if end <= len(words):
+                pending = felt(words[end - 1])
+                if pending <= 31:
+                    try:
+                        raw = b"".join(felt(w).to_bytes(31, "big") for w in words[i + 2:end - 2])
+                        raw += felt(words[end - 2]).to_bytes(pending, "big")
+                    except OverflowError:
+                        pass
+                    else:
+                        text = "".join(chr(c) if 32 <= c < 127 or c in b"\t\n\f\r"
+                                       else r"\0" if c == 0 else f"\\x{c:02x}" for c in raw)
+                        yield '"' + text + '"'
+                        i = end
+                        continue
+        yield panic_word(words[i])
+        i += 1
+
+
 def location(frame):
     a, h, s, _ = frame
     return (f" (contract address: {felt(a):#066x}, class hash: {felt(h):#066x}, "
@@ -65,7 +93,7 @@ def panic(frames):
             # No matching child. Retain the outer panic data in full.
             words = root[3]
             break
-    items = [panic_word(x) for x in words]
+    items = list(panic_items(words))
     reason = items[0] if len(items) == 1 else "(" + ", ".join(items) + ")"
     return text + reason + ".\n"
 

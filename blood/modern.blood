@@ -50,7 +50,7 @@ priv fn read_invocation(mut r: Reader, dynamic: bool) -> MainnetTx fails { Fault
     let data = Vec.with_capacity<Felt>(n)
     for _ in 0..n { data.push(take_word(mut r)?) }
     let previous = narrow(take_word(mut r)?)?
-    let count = reader_size(mut r, 4096)?
+    let count = reader_size(mut r, 32768)?
     let slots = Vec.with_capacity<Slot>(count)
     for _ in 0..count {
         let contract = take_word(mut r)?
@@ -67,6 +67,7 @@ priv fn mainnet_host(tx: MainnetTx, account_hash: Felt, target: Felt, token: Fel
     let h = Host { sender: tx.account, class_hash: account_hash, hash: felt(0), chain: short_string("SN_MAIN"),
                    signature: tx.signature, nonce: tx.previous, storage: [], writes: [], events: [],
                    roots: [], prefixes: [], fast }
+    if tx.slots.len() > 3072 { h.index = Vec.filled<u16>(65536, 0) }
     // Keep zero-valued leaves too. Missing openings must fail closed.
     for row in tx.slots {
         let j = slot_bucket(h, row.contract, row.key)

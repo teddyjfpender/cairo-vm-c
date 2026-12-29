@@ -1,6 +1,6 @@
 # Embedding Blood in a Rust or C host
 
-Version `0.2.0-alpha.1` compiles Blood 0.0.25 into a native static library.
+Version `0.2.0-alpha.2` compiles Blood 0.0.25 into a native static library.
 The exported names and runtime prefix are separate from the C engine.
 Use a native 64-bit build with the compiler on PATH or set `BLOOD` to
 its absolute path. Cargo builds the library only when the dependency is

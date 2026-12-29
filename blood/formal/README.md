@@ -30,7 +30,7 @@ source copies to exercise both counterexample detection and source checks.
 | [fees.py](fees.py) | Translates the signed guard, `charge_os`, `price_signed` and the arithmetic part of `window_price`. Reads 0.14.4 constants from [schedules.h](../../blockifier/schedules.h). | Exact u32 guard, u64 intermediate bounds, event fold, outbound L1 charges, OS overhead, resource maxima, allocation cost and gas totals. |
 | [journal.py](journal.py) | Checks normalized bodies of the five storage primitives, the first-touch walk and alias assignment. Extracts table sizes and the limb comparisons in `eqf`. | Probe sequence, collision handling, undo induction, event truncation, net storage counts, alias freshness and reuse. |
 | [transaction.py](transaction.py) | Translates the account class predicates and tip threshold. Reads limits from `read_invocation`. Checks selected action sequences in the transaction drivers and exact bodies of numeric helpers. | Account compatibility with [constants.h](../../blockifier/constants.h), fee coverage, nonce progression, paid revert, value conservation, narrowing and gas budgets. |
-| [metering.py](metering.py) | Extracts syscall cost coefficients and checks selected gas forwarding and grouped execution actions. | Ten syscall charges against the C schedule, forwarded gas conservation and step limits. |
+| [metering.py](metering.py) | Extracts syscall cost coefficients and checks selected gas forwarding and grouped execution actions. | Eleven syscall charges against the C schedule, forwarded gas conservation and step limits. |
 | [chain.py](chain.py) | Checks the chain driver and frame swap actions. Translates the direct cache hit predicate. | Nonce isolation, height and delayed-key bounds, nested frame ownership cache collision handling, first-read validation, slot bitmap indexing, merge isolation and disjoint retry draw ranges. |
 
 ## Reading the results
@@ -39,7 +39,8 @@ The source translator handles a small expression language. It assigns a new
 symbol to every arithmetic result, uses integer division by positive constants
 and proves every translated u64 operation stays in range. The reference
 equations are a manual transcription of the relevant parts of
-[fee.c](../../blockifier/fee.c). The syscall checks compare affine cost
+[fee.c](../../blockifier/fee.c). The Keccak cost check covers successful rounds and the per-frame base.
+The syscall checks compare affine cost
 expressions over the supported argument lengths. They assume that execution
 reaches the correct branch and charges it once.
 
@@ -49,7 +50,9 @@ checks for longer functions can miss new code between the fragments. Review
 both the model and the source whenever the control flow changes.
 
 * **Storage.** Start with a valid table whose occupied buckets each identify
-  one unique live slot. Every earlier probe on the path to a key must be
+  one unique live slot. Check the probe rules separately for the 8,192
+  and 65,536 bucket tables. Each limits live entries to half its size,
+  keeping the one-based labels in u16. Every earlier probe on the path to a key must be
   occupied by a different key. For `n` live slots the first `n + 1` probes
   are distinct and within the table. At least one is empty by counting.
   Insertion preserves each older bucket and therefore each earlier probe
