@@ -1,6 +1,6 @@
 """Build a deterministic local alpha source bundle from a committed tree.
 
-Only the Blood sources and SDK are included. The C and Rust peers, archives,
+Only Blood, its SDK and their public test inputs are included. The C and Rust peers, archives,
 development checkout and locally generated files stay out of the bundle.
 Run from the combined repo with Python 3.11+. No tag or upload is made.
 """
@@ -29,7 +29,7 @@ def create(destination):
     if not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+-alpha\.[0-9]+", version):
         raise ValueError("expected a development version")
     prefix = f"cairo-vm-blood-{version}"
-    inputs = git("archive", "--format=tar", commit, "--", "LICENSE", "blood/BUNDLE.md",
+    inputs = git("archive", "--format=tar", commit, "--", "LICENSE", "blood/BUNDLE.md", "bench/real.words",
                  ":(glob)blood/*.blood", "blood/rust/build.rs",
                  "blood/rust/Cargo.lock", "blood/rust/Cargo.toml", "blood/rust/README.md",
                  ":(glob)blood/rust/**/*.rs", "blood/rust/tests/fixtures/batch.json",
@@ -46,12 +46,13 @@ def create(destination):
             content = source.extractfile(item).read()
             if name == "blood/BUNDLE.md":
                 name = "README.md"
+                content = content.replace(b"](rust/", b"](blood/rust/")
             if name == "blood/rust/README.md":
                 content = content.replace(b"../cairo-vm-c/blood/rust", f"../{prefix}/blood/rust".encode())
                 for ref in ["stack/modern/chain.py", "WINDOW.md"]:
                     content = content.replace(f"](../{ref}".encode(), f"]({url}{ref}".encode())
             files[name] = content
-    for required in ["LICENSE", "README.md", "blood/rust/Cargo.lock", "blood/rust/src/lib.rs",
+    for required in ["LICENSE", "README.md", "bench/real.words", "blood/rust/Cargo.lock", "blood/rust/src/lib.rs",
                      "blood/rust/src/document.rs", "blood/rust/build.rs", "blood/chain.blood"]:
         if required not in files:
             raise ValueError(f"missing committed file {required}")

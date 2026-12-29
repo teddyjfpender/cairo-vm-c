@@ -26,11 +26,11 @@ mkdir -p build
 cargo test --locked --release --manifest-path blood/rust/Cargo.toml
 ```
 
-See the [host guide](blood/rust/README.md) for the in-process CPU,
+See the [host guide](rust/README.md) for the in-process CPU,
 transaction execution and state diff APIs. Its Make targets and archive
 verification commands refer to the combined development repository.
 No external state data or execution peer is included. The synthetic
-[JSON example](blood/rust/tests/fixtures/batch.json) illustrates the wire
+[JSON example](rust/tests/fixtures/batch.json) illustrates the wire
 format only. It contains placeholder classes and signatures.
 
 For an authenticated portable batch, run the host adapter directly.
