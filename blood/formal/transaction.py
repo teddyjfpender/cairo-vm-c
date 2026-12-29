@@ -89,8 +89,12 @@ def admission(directory):
 (declare-const dataUsed Int) (assert (<= 0 dataUsed dataLimit))
 (declare-const dataPrice Int) (assert (<= 0 dataPrice {price}))
 (declare-const dataCap Int) (assert (<= 0 dataCap {cap}))
-(define-fun charge () Int (+ (* usage (+ price tip)) (* dataUsed dataPrice)))
-(define-fun reserved () Int (+ (* amount (+ cap tip)) (* dataLimit dataCap)))
+(declare-const l1Limit Int) (assert (<= 0 l1Limit {amount}))
+(declare-const l1Used Int) (assert (<= 0 l1Used l1Limit))
+(declare-const l1Price Int) (assert (<= 0 l1Price {price}))
+(declare-const l1Cap Int) (assert (<= 0 l1Cap {cap}))
+(define-fun charge () Int (+ (* l1Used l1Price) (* usage (+ price tip)) (* dataUsed dataPrice)))
+(define-fun reserved () Int (+ (* l1Limit l1Cap) (* amount (+ cap tip)) (* dataLimit dataCap)))
 """
     return "admission", defs, [
         ("price plus tip fits u64", "(<= price cap)", f"(< (+ price tip) {U64})"),
@@ -100,8 +104,8 @@ def admission(directory):
         ("reservation upper bound per resource", "true",
          f"(<= (* amount (+ cap tip)) {amount * (cap + tip)})"),
         ("three reservations fit the low limb", "true", f"(< demand {2**128})"),
-        ("billed L2 and data fit reservation before narrowing",
-         "(and (<= price cap) (<= dataPrice dataCap))",
+        ("billed L1, L2 and data fit reservation before narrowing",
+         "(and (<= price cap) (<= dataPrice dataCap) (<= l1Price l1Cap))",
          f"(<= 0 charge reserved {2**128-1})"),
         ("low-limb comparison has exact u256 semantics", "true",
          "(= (and (= high 0) (< low demand)) (< balance demand))"),
@@ -120,16 +124,20 @@ def settlement(directory):
            "let paid = invoke(", "if paid.failed { fail .Transaction }", "h.fees += bill.fee", "h.nonce += 1")
     expect(code, "load_block", "count > 10000")
     window = re.sub(r"//[^\n]*", "", (directory / "settlement.blood").read_text())
-    expect(window, "window_execute",
+    exact(window, "window_execute", "admit(mut e, catalog, mut s, tx)?",
+          "execute_admitted(mut e, catalog, mut s, tx)?")
+    expect(window, "admit",
            "if tx.nonce != s.run.host.nonce || tx.nonce == std.u64.MAX || tx.height < 10 { fail .Transaction }",
            "if tx.prices[i] > tx.caps[i] || tx.prices[i] == 0 { fail .Transaction }",
            "let price = tx.caps[i] + (if i == 1 { tx.tip } else { 0 })",
            "maximum = addf(maximum, mulf(felt(price), felt(tx.limits[i])))",
-           "coverage(s.run.host, e.token, payer, maximum)?", "s.run.host.nonce += 1", "if valid.failed",
-           "let saved = mark(s.run.host)", "let result = window_call(", "if result.failed {",
-           "restore(mut s.run.host, saved)", "s.changes.truncate(s.base)", "s.reverted = true",
-           "let bill = window_price(", "let paid = window_call(", "if paid.failed { fail .Transaction }")
-    if shape(window, "window_execute").count("s.run.host.nonce") != 2:
+           "coverage(s.run.host, e.token, payer, maximum)?", "s.run.host.nonce += 1", "if valid.failed")
+    expect(window, "execute_admitted", "let saved = mark(s.run.host)", "let result = window_call(", "if result.failed {",
+           "restore(mut s.run.host, saved)", "s.changes.truncate(s.base)", "s.messages.truncate(sent)", "s.reverted = true",
+           "let bill = window_price(", "coverage(s.run.host, e.token, payer, felt(bill.fee))?",
+           "if s.speculative { return bill }", "pay_fee(mut e, catalog, mut s, tx, token_hash, bill)?")
+    expect(window, "pay_fee", "let paid = window_call(", "if paid.failed { fail .Transaction }")
+    if shape(window, "admit").count("s.run.host.nonce") != 2:
         raise ValueError("unexpected window nonce access")
     expect((directory / "registry.blood").read_text(), "read_window", "for i in 0..count {",
            "previous.push(latest.replace(tx.account, i) ?? i)", "items.push(move tx)")
@@ -139,7 +147,7 @@ def settlement(directory):
            "s.run.host.nonce = tx.previous")
     expect((directory / "window_calls.blood").read_text(), "window_syscall",
            "let saved = mark(s.run.host)", "let previous = s.changes.len()",
-           "if result.failed {", "restore(mut s.run.host, saved)", "s.changes.truncate(previous)")
+           "if result.failed {", "restore(mut s.run.host, saved)", "s.changes.truncate(previous)", "s.messages.truncate(sent)")
     defs = f"""
 (define-sort State () (Array Int Int))
 (declare-const initial State)
@@ -222,9 +230,9 @@ def widths(directory):
 
 def window_budget(directory):
     window = re.sub(r"//[^\n]*", "", (directory / "settlement.blood").read_text())
-    expect(window, "window_execute",
-           "gas: std.num.min(tx.limits[1], 100000000)", "s.sierra = call.gas - valid.gas",
-           "let spent = validation.steps + 4779 + (tx.data.len() * 11 + 1) / 2",
+    expect(window, "admit",
+           "gas: std.num.min(tx.limits[1], 100000000)", "s.sierra = call.gas - valid.gas")
+    expect(window, "execute_admitted", "let spent = validation.steps + 4779 + (tx.data.len() * 11 + 1) / 2",
            "let cap = std.num.min(tx.limits[1] / 100, 10000000)",
            "s.step_limit = if cap > spent { cap - spent } else { 0 }",
            "call.gas = std.num.min(tx.limits[1] - s.sierra, 1110000000)",

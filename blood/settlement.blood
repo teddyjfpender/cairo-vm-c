@@ -34,13 +34,23 @@ priv fn window_price(s: WindowState, tx: MainnetTx, payer: Felt) -> ChargeBill f
     for ev in h.events { archived += ev.nd + 2 * ev.nk }
     let l2 = vm + s.sierra + 5120 * archived + 402000 * allocated
     let data = 32 * (words + allocated)
-    if data > tx.limits[2] || l2 > tx.limits[1] { fail .Transaction }
+    // Starknet and SHARP message segment words, counters and L1 logs.
+    let payload = 0u64
+    for packet in s.messages { payload += packet.payload.len() }
+    let l1 = 25384 * s.messages.len() + 1380 * payload
+    if l1 > tx.limits[0] || data > tx.limits[2] || l2 > tx.limits[1] { fail .Transaction }
     let a = mulf(felt(l2), felt(tx.prices[1] + tx.tip))
     let b = mulf(felt(data), felt(tx.prices[2]))
-    ChargeBill { l1: 0, l2, data, da: 32 * words, fee: narrow(addf(a, b))? }
+    let c = mulf(felt(l1), felt(tx.prices[0]))
+    ChargeBill { l1, l2, data, da: 32 * words, fee: narrow(addf(addf(a, b), c))? }
 }
 
-priv fn window_execute(mut e: Registry, mut s: WindowState, tx: MainnetTx) -> ChargeBill fails { Fault } {
+priv fn window_execute(mut e: Registry, catalog: [Program], mut s: WindowState, tx: MainnetTx) -> ChargeBill fails { Fault } {
+    admit(mut e, catalog, mut s, tx)?
+    execute_admitted(mut e, catalog, mut s, tx)?
+}
+
+priv fn admit(mut e: Registry, catalog: [Program], mut s: WindowState, tx: MainnetTx) fails { Fault } {
     if tx.nonce != s.run.host.nonce || tx.nonce == std.u64.MAX || tx.height < 10 { fail .Transaction }
     let maximum = felt(0)
     for i in 0u64..3 {
@@ -53,35 +63,44 @@ priv fn window_execute(mut e: Registry, mut s: WindowState, tx: MainnetTx) -> Ch
     let token = resolve_code(e, token_hash)?
     activate(mut e, token)
     let payer = payer_key(mut e.code[token].vm, e.abi.balances, tx.account)
+    s.payer = payer
+    s.maximum = maximum
     coverage(s.run.host, e.token, payer, maximum)?
     s.run.host.hash = mainnet_hash(tx, mut s.run.host, mut e.abi)
     s.run.host.nonce += 1
     s.step_limit = std.num.min(tx.limits[1] / 100, 1000000)
     let call = Call { contract: tx.account, caller: felt(0), name: e.abi.validate,
                       gas: std.num.min(tx.limits[1], 100000000), validate: true }
-    let valid = window_call(mut e, mut s, tx, hash, call, tx.data, false)?
+    let valid = window_call(mut e, catalog, mut s, tx, hash, call, tx.data, false)?
     if valid.failed || valid.words.len() != 1 || !eqf(valid.words[0], short_string("VALID")) {
         fail .Transaction
     }
     s.sierra = call.gas - valid.gas
+}
+
+priv fn execute_admitted(mut e: Registry, catalog: [Program], mut s: WindowState, tx: MainnetTx) -> ChargeBill fails { Fault } {
+    let hash = binding(s, tx.account)?
+    let token_hash = binding(s, e.token)?
+    let payer = s.payer
+    let call = Call { contract: tx.account, caller: felt(0), name: e.abi.execute, gas: 0 }
     let saved = mark(s.run.host)
+    let sent = s.messages.len()
     let validation = s.run.meter
     let counters = [s.arenas, s.ranges96, s.add_mods, s.mul_mods]
     let spent = validation.steps + 4779 + (tx.data.len() * 11 + 1) / 2
     let cap = std.num.min(tx.limits[1] / 100, 10000000)
     s.step_limit = if cap > spent { cap - spent } else { 0 }
     s.charged_steps = 0
-    call.validate = false
-    call.name = e.abi.execute
     call.gas = std.num.min(tx.limits[1] - s.sierra, 1110000000)
     s.panics.clear()
-    let result = window_call(mut e, mut s, tx, hash, call, tx.data, false)?
+    let result = window_call(mut e, catalog, mut s, tx, hash, call, tx.data, false)?
     s.sierra += call.gas - result.gas
     // A guest panic rolls back execution, preserves validation and pays
     // for reverted guest steps and Sierra gas. Host faults propagate.
     if result.failed {
         restore(mut s.run.host, saved)
         s.changes.truncate(s.base)
+        s.messages.truncate(sent)
         s.run.meter = validation
         s.run.meter.steps += s.charged_steps
         s.arenas = counters[0]
@@ -92,9 +111,14 @@ priv fn window_execute(mut e: Registry, mut s: WindowState, tx: MainnetTx) -> Ch
     } else { s.panics.clear() }
     let bill = window_price(s, tx, payer)?
     coverage(s.run.host, e.token, payer, felt(bill.fee))?
+    if s.speculative { return bill }
+    pay_fee(mut e, catalog, mut s, tx, token_hash, bill)?
+    bill
+}
+
+priv fn pay_fee(mut e: Registry, catalog: [Program], mut s: WindowState, tx: MainnetTx, token_hash: Felt, bill: ChargeBill) fails { Fault } {
     let transfer = Call { contract: e.token, caller: tx.account, name: e.abi.transfer, gas: 10000000000 }
-    let paid = window_call(mut e, mut s, tx, token_hash, transfer, [tx.sequencer, felt(bill.fee), felt(0)], false)?
+    let paid = window_call(mut e, catalog, mut s, tx, token_hash, transfer, [tx.sequencer, felt(bill.fee), felt(0)], false)?
     if paid.failed { fail .Transaction }
     if s.reverted { s.run.calls.clear() }
-    bill
 }

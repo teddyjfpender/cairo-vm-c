@@ -115,15 +115,21 @@ priv fn syscall(mut classes: Vec<Contract>, index: u64, mut f: Frame, mut h: Hos
 
 // The checked interpreter covers aliases, sparse writes and deductions.
 // Here the stack and the target segment must be disjoint.
-@inline
+@overflow(wrap)
+@inline(always)
 priv fn indirect(mut vm: Machine, d: Insn) -> bool fails { Fault } {
     let r = vm.regs
-    let a = offset(if d.op0_fp { r.fp } else { r.ap }, d.op0.to_u64())?
+    if (r.fp | r.ap) >> 63 != 0 { return false }
+    let a = (if d.op0_fp { r.fp } else { r.ap }) + d.op0.to_u64() - 32768
     if a >= vm.cells.len() { return false }
     let x = vm.cells[a]
     if !is_ptr(x) || x.a < 2 || x.a - 2 >= vm.active || r.ap >= vm.capacity { return false }
-    let target = Addr { seg: x.a, off: offset(x.b, d.op1.to_u64())? }
-    let i = offset(if d.dst_fp { r.fp } else { r.ap }, d.dst.to_u64())?
+    if x.b >> 63 != 0 { return false }
+    let off = x.b + d.op1.to_u64() - 32768
+    if off >> 63 != 0 { return false }
+    let target = Addr { seg: x.a, off }
+    let i = (if d.dst_fp { r.fp } else { r.ap }) + d.dst.to_u64() - 32768
+    if i >> 63 != 0 { return false }
     let seg = x.a - 2
     let y = extrinsic(vm, target)
     if empty(y) && vm.extra[seg].kind >= 2 && vm.extra[seg].kind <= 6 {
@@ -138,8 +144,12 @@ priv fn indirect(mut vm: Machine, d: Insn) -> bool fails { Fault } {
         put(mut vm, i, y)
     } else {
         let dst = vm.cells[i]
-        if empty(y) { store_extra(mut vm, target, dst)? }
-        else if !eqf(dst, y) { fail .Assertion }
+        if empty(y) {
+            let k = vm.extra[seg].kind
+            if (k == 0 || (k == 1 && (dst.c | dst.d) == 0)) && off == vm.extra[seg].cells.len() && off < 1048576 {
+                vm.extra[seg].cells.push(dst)
+            } else { store_extra(mut vm, target, dst)? }
+        } else if !eqf(dst, y) { fail .Assertion }
     }
     vm.regs.pc.off += 1
     if d.ap == 2 { vm.regs.ap += 1 }
@@ -149,6 +159,7 @@ priv fn indirect(mut vm: Machine, d: Insn) -> bool fails { Fault } {
 // Fast CASM assertions have only code/stack operands and no branch.
 // Once two distinct values are known, there is at most one cell to
 // assign. Retry ambiguous aliases and out-of-range addresses in execute.
+@inline(always)
 @overflow(wrap)
 priv fn stack_assert(mut vm: Machine, d: Insn) -> bool fails { Fault } {
     let r = vm.regs
@@ -159,12 +170,12 @@ priv fn stack_assert(mut vm: Machine, d: Insn) -> bool fails { Fault } {
     let b = if imm { r.pc.off + 1 } else {
         (if d.src == 2 { r.fp } else { r.ap }) + d.op1.to_u64() - 32768
     }
-    if dst >= vm.capacity || a >= vm.capacity || (if imm { b >= vm.code.len() } else { b >= vm.capacity }) {
+    if dst >= vm.capacity || a >= vm.capacity || (if imm { b >= code_size(vm) } else { b >= vm.capacity }) {
         return false
     }
     let n = vm.cells.len()
     let x = if a < n { vm.cells[a] } else { hole() }
-    let y = if imm { vm.code[b] } else if b < n { vm.cells[b] } else { hole() }
+    let y = if imm { code_word(vm, b) } else if b < n { vm.cells[b] } else { hole() }
     let z = if dst < n { vm.cells[dst] } else { hole() }
     let target = dst
     if empty(x) {
@@ -190,13 +201,13 @@ priv fn stack_assert(mut vm: Machine, d: Insn) -> bool fails { Fault } {
 }
 
 @inline(always)
-priv fn contract_step(mut vm: Machine, fast: bool, remaining: u64) -> u64 fails { Fault } {
-    let plan = vm.plans[vm.regs.pc.off]
+priv fn contract_step(mut vm: Machine, shared: [Plan], fast: bool, remaining: u64) -> u64 fails { Fault } {
+    let plan = if shared.is_empty() { vm.plans[vm.regs.pc.off] } else { shared[vm.regs.pc.off] }
     if plan.path == .Invalid { fail plan.fault }
     let d = plan.decoded
     if fast {
         if plan.path == .Push {
-            let n = push_group(mut vm, std.num.min(plan.argument, remaining), std.u64.MAX, false)
+            let n = push_group(mut vm, shared, std.num.min(plan.argument, remaining), std.u64.MAX, false)
             if n != 0 { return n }
         } else if d.opcode == 4 && d.src == 0 {
             if indirect(mut vm, d)? { return 1 }
@@ -213,17 +224,23 @@ priv fn contract_step(mut vm: Machine, fast: bool, remaining: u64) -> u64 fails 
 // retain the completed prefix even on a fault.
 priv fn contract_span(mut c: Contract, mut h: Host, mut visits: AccessSet, metered: bool,
                       budget: u64) -> u64 fails { Fault } requires budget > 0 {
+    program_span(mut c.vm, [], c.first, c.hints.len(), mut h, mut visits, metered, budget)?
+}
+
+@inline(always)
+priv fn program_span(mut vm: Machine, shared: [Plan], first: [u32], sentinel: u64, mut h: Host,
+                     mut visits: AccessSet, metered: bool, budget: u64) -> u64 fails { Fault } requires budget > 0 {
     let remaining = budget
     let fast = h.fast
     loop {
-        let before = c.vm.regs
-        let n = contract_step(mut c.vm, fast, remaining)?
+        let before = vm.regs
+        let n = contract_step(mut vm, shared, fast, remaining)?
         h.steps += n
-        if metered { meter_group(c.vm, mut visits, before, n)? }
+        if metered { meter_group(vm, shared, mut visits, before, n)? }
         remaining -= n
-        let next = c.vm.regs.pc
-        if !fast || remaining == 0 || next.seg != 0 || next.off >= c.first.len() ||
-           c.first[next.off].to_u64() != c.hints.len() { break }
+        let next = vm.regs.pc
+        if !fast || remaining == 0 || next.seg != 0 || next.off >= first.len() ||
+           first[next.off].to_u64() != sentinel { break }
     }
     budget - remaining
 }

@@ -1,4 +1,4 @@
-# Optional experiment. Nothing in the C build needs a Blood toolchain.
+# The independent Blood backend is optional for C-only builds.
 CFLAGS ?= -O3
 .PHONY: all drivers check stress bench peer check-peer bench-peer
 all:

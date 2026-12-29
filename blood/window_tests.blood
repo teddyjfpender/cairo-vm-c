@@ -85,3 +85,63 @@ test "metered spans stop at a hint, a fuel boundary and a jump back to the hint"
     assert h.steps == 4 && c.vm.regs.pc.off == 2 && c.vm.cells[4] == felt(8)
     assert hole_count(c.vm, mut visits, 2)? == 0
 }
+
+priv fn journal_state() -> WindowState {
+    let run = MainnetRun { host: test_host(), token: felt(9), target: felt(3),
+                           meter: VmCharge {}, calls: [] }
+    WindowState { run, bindings: Map.with_capacity<Felt, Felt>(2), changes: [], panics: [] }
+}
+
+test "speculative dependencies survive rollback and compare the full original word" {
+    let parent = journal_state()
+    set_slot(mut parent.run.host, felt(6), felt(1), felt(2))?
+    parent.run.host.writes.clear()
+    let body = parent.clone()
+    body.speculative = true
+    let saved = mark(body.run.host)
+    watch_slot(mut body, felt(6), felt(1))?
+    set_slot(mut body.run.host, felt(6), felt(1), felt(4))?
+    watch_slot(mut body, felt(6), felt(1))?
+    assert body.dependencies.len() == 1
+    restore(mut body.run.host, saved)
+    assert compatible(body, parent)
+    parent.run.host.storage[0].value.b = 1
+    assert !compatible(body, parent)
+    parent.run.host.storage[0].value.b = 0
+    parent.changes.push(Binding { address: felt(2), hash: felt(3) })
+    assert !compatible(body, parent)
+    assert (try watch_slot(mut body, felt(6), felt(7))) is .Err(.Missing)
+}
+
+test "outbound messages charge segment words and logs even with zero payload" {
+    let tx = MainnetTx { height: 53, timestamp: 9, sequencer: felt(1), prices: [7, 2, 3],
+                         limits: [60428, 100000000, 100000], caps: [9, 3, 5], tip: 1,
+                         account: felt(3), nonce: 12, signature: Signature { r: felt(0), s: felt(0) },
+                         data: [], previous: 12, slots: [], history: felt(2) }
+    let s = journal_state()
+    let base = window_price(s, tx, felt(0))?
+    s.messages.push(L1Message { sender: felt(3), to: felt(42), payload: [] })
+    assert window_price(s, tx, felt(0))?.l1 == 25384
+    s.messages.push(L1Message { sender: felt(3), to: felt(42), payload: Vec.filled<Felt>(7, felt(1)) })
+    // The two-message, seven-word vector in blockifier/test_fee.c.
+    let bill = window_price(s, tx, felt(0))?
+    assert bill.l1 == 60428 && bill.fee == base.fee + 7 * 60428
+    tx.limits[0] -= 1
+    assert (try window_price(s, tx, felt(0))) is .Err(.Transaction)
+}
+
+test "packed programs separate full-width constants from frame-local prices" {
+    let high = Felt { a: 1u64 << 63 }
+    let wide = Felt { a: 1, b: 2, c: 3, d: 4 }
+    let vm = Machine.new([felt(7), high, wide, felt(0)], 8, start(0, 0))?
+    pack_program(mut vm)
+    assert code_size(vm) == 4 && vm.code.len() == 3
+    vm.code[2] = ptr(13, 0)
+    assert code_word(vm, 0) == felt(7)
+    assert code_word(vm, 1) == high && code_word(vm, 2) == wide
+    let frame = CallMemory { regs: start(0, 0), price: ptr(11, 0) }
+    swap_memory(mut vm, mut frame)
+    assert read(vm, Addr { seg: 0, off: 3 }) == ptr(11, 0)
+    assert frame.price == ptr(13, 0)
+    assert empty(read(vm, Addr { seg: 0, off: 4 }))
+}

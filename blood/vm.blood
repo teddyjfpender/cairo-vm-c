@@ -27,6 +27,7 @@ priv fn stack(off: u64) -> Addr { Addr { seg: 1, off } }
 
 pub struct Machine {
     priv code: Vec<Felt>
+    priv packed: Vec<u64> = []
     priv cells: Vec<Felt>
     priv capacity: u64
     priv regs: Regs
@@ -84,8 +85,40 @@ pub fn Machine.restart(mut vm: Machine, regs: Regs, frame: [Value]) fails { Faul
 pub fn Machine.registers(vm: Machine) -> Regs { vm.regs }
 pub fn Machine.used(vm: Machine) -> u64 { vm.cells.len() }
 
+// Window registries keep instruction words inline. Wide constants
+// index a side table whose last entry is the per-frame price pointer.
+// Plain CPU programs keep their direct array and their original offsets.
+priv fn pack_program(mut vm: Machine) {
+    let n = vm.code.len()
+    let packed = Vec.with_capacity<u64>(n)
+    let wide: Vec<Felt> = []
+    for i in 0..n {
+        let x = vm.code[i]
+        if i + 1 != n && ((x.a >> 63) | x.b | x.c | x.d) == 0 {
+            packed.push(x.a)
+        } else {
+            packed.push(wide.len() | (1u64 << 63))
+            wide.push(x)
+        }
+    }
+    vm.code = move wide
+    vm.packed = move packed
+}
+
+@inline(always)
+priv fn code_size(vm: Machine) -> u64 {
+    if vm.packed.is_empty() { vm.code.len() } else { vm.packed.len() }
+}
+
+@inline(always)
+priv fn code_word(vm: Machine, i: u64) -> Felt {
+    if vm.packed.is_empty() { return vm.code[i] }
+    let word = vm.packed[i]
+    if word >> 63 == 0 { felt(word) } else { vm.code[word & 0x7fffffffffffffff] }
+}
+
 priv fn read(vm: Machine, p: Addr) -> Felt {
-    if p.seg == 0 && p.off < vm.code.len() { return vm.code[p.off] }
+    if p.seg == 0 && p.off < code_size(vm) { return code_word(vm, p.off) }
     if p.seg == 1 && p.off < vm.cells.len() { return vm.cells[p.off] }
     if p.seg >= 2 { return extrinsic(vm, p) }
     hole()
@@ -109,7 +142,7 @@ priv fn put(mut vm: Machine, off: u64, x: Felt) {
     put_sparse(mut vm, off, x)
 }
 
-@inline(never)
+@inline(always)
 priv fn put_sparse(mut vm: Machine, off: u64, x: Felt) {
     while vm.cells.len() < off {
         vm.cells.push(hole())

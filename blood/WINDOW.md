@@ -116,8 +116,8 @@ from these Blood-only numbers.
   100 roots, 1,588 transactions, 3,255 calls, 467 messages and 198,739 steps.
   The 200 heights belong to two distinct protocol windows.
 
-The [Z3 checks](formal/README.md) discharge 119 local obligations with
-satisfiable premises. Fourteen negative controls exercise the proof
+The [Z3 checks](formal/README.md) discharge 128 local obligations with
+satisfiable premises. Seventeen negative controls exercise the proof
 harness. They cover bounded arithmetic, billing, rollback, nonce and
 height progression, selected source correspondences and conditional
 state models. Correctness of the compiler, full Cairo execution, curve
@@ -126,18 +126,21 @@ remain outside these proofs.
 
 ## Operating envelope
 
-Use this worker for bounded offline replay or shadow execution. Keep an
-independent implementation authoritative. The input adapter accepts
+Blood executes this profile independently. Unsupported operations
+reject the batch. This pre-release lacks the coverage and external
+review needed for general mainnet deployment. The input adapter accepts
 SN_MAIN 0.14.4 with blob DA, nonempty Invoke V3 blocks, L1 nonce and fee
 DA modes, empty paymaster and account-deployment data. Supported prices,
 tips, nonces and transaction lengths are bounded by
 [the adapter](stack/modern/chain.py) and [the reader](modern.blood).
-The modern fee calculation assumes zero L1 messages and no proof facts.
-Its result must fit u64. It fails closed on larger fees.
+The fee calculator includes outbound L1 messages and assumes no proof
+facts. The final fee must fit a u64. The modern archive contains no
+outbound messages, so message coverage here is limited to local checks
+and C pricing vectors. Inbound L1Handler execution remains unsupported.
 
 The registry supports 30 hint encodings and nine builtin kinds. Supported
 syscalls are StorageRead, StorageWrite, EmitEvent, GetExecutionInfo,
-GetBlockHash, GetClassHashAt, CallContract, LibraryCall and Deploy.
+GetBlockHash, GetClassHashAt, SendMessageToL1, CallContract, LibraryCall and Deploy.
 Nested contract deployment differs from a DeployAccount transaction.
 The [signed controls](STACK.md) separately exercise DeployAccount,
 transfers and rollback. The modern driver does not cover arbitrary
@@ -145,6 +148,25 @@ Declare, DeployAccount or L1Handler envelopes, arbitrary versions, all
 Cairo 0 hints, extensions, every syscall or a full execution-info tree.
 Limit and post-execution failures can abort a candidate where a complete
 implementation would generate a specific revert receipt.
+
+### Execution and isolation
+
+`chain IMAGE fast N` admits one to eight concurrent transaction bodies.
+The default width is one. A Blood task scope lends immutable class plans
+and hint operands to the lanes. Each lane owns separate memory, caches
+and a candidate journal. Value dependencies include writes and reads
+from reverted children. The coordinator processes the receipts in
+transaction order, checks balances at the serial boundaries and executes
+the fee transfer on the current parent. A stale candidate is discarded.
+Read-only validation may be retained after checking its complete read
+set and class generation. Otherwise Blood repeats validation too.
+
+Each attempt gets a separate draw range within the block seed. Every
+block checks sender nonces against the carried parent. A failed call
+unwinds nested frames before the lane can be reused. The batch API
+publishes no bytes until the entire image has been consumed. The host
+must discard any buffers on a runtime trap. See the
+[host API](rust/README.md) for direct Rust and C integration.
 
 ### Running a batch
 

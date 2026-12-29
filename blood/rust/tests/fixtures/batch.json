@@ -1,0 +1,229 @@
+{
+  "chain_id": "SN_MAIN",
+  "parent": {
+    "height": 9,
+    "hash": "0x19",
+    "history": {
+      "0": "0x10",
+      "1": "0x11",
+      "2": "0x12",
+      "3": "0x13",
+      "4": "0x14",
+      "5": "0x15",
+      "6": "0x16",
+      "7": "0x17",
+      "8": "0x18",
+      "9": "0x19"
+    },
+    "reads": [
+      [
+        "H",
+        "0x80",
+        "0x0",
+        "0x42"
+      ],
+      [
+        "H",
+        "0x4718f5a0fc34cc1af16a1cdee98ffb20c31f5cd61d6ab07201858f4287c938d",
+        "0x0",
+        "0x42"
+      ],
+      [
+        "N",
+        "0x80",
+        "0x0",
+        "0x7"
+      ],
+      [
+        "S",
+        "0x2",
+        "0x0",
+        "0x80"
+      ]
+    ]
+  },
+  "classes": {
+    "0x42": {
+      "version": [
+        1,
+        7,
+        0
+      ],
+      "class": {
+        "prime": "0x800000000000011000000000000000000000000000000000000000000000001",
+        "bytecode": [
+          "0x208b7fff7fff7ffe"
+        ],
+        "hints": [
+          [
+            0,
+            [
+              {
+                "AllocSegment": {
+                  "dst": {
+                    "register": "AP",
+                    "offset": 0
+                  }
+                }
+              }
+            ]
+          ]
+        ],
+        "entry_points_by_type": {
+          "CONSTRUCTOR": [],
+          "EXTERNAL": [
+            {
+              "selector": "0x2a",
+              "offset": 0,
+              "builtins": [
+                "pedersen",
+                "range_check"
+              ]
+            }
+          ],
+          "L1_HANDLER": []
+        }
+      }
+    }
+  },
+  "blocks": [
+    {
+      "block_number": 10,
+      "timestamp": 110,
+      "sequencer_address": "0x20",
+      "parent_hash": "0x19",
+      "block_hash": "0x1a",
+      "starknet_version": "0.14.4",
+      "l1_da_mode": "BLOB",
+      "transaction_count": 2,
+      "transactions": [
+        {
+          "type": "INVOKE",
+          "version": "0x3",
+          "sender_address": "0x80",
+          "nonce": "0x7",
+          "tip": "0x6",
+          "signature": [
+            "0x7",
+            "0x8"
+          ],
+          "calldata": [
+            "0x9"
+          ],
+          "account_deployment_data": [],
+          "paymaster_data": [],
+          "nonce_data_availability_mode": "L1",
+          "fee_data_availability_mode": "L1",
+          "resource_bounds": {
+            "l1_gas": {
+              "max_amount": "0x4",
+              "max_price_per_unit": "0x5"
+            },
+            "l2_gas": {
+              "max_amount": "0x4",
+              "max_price_per_unit": "0x5"
+            },
+            "l1_data_gas": {
+              "max_amount": "0x4",
+              "max_price_per_unit": "0x5"
+            }
+          }
+        },
+        {
+          "type": "INVOKE",
+          "version": "0x3",
+          "sender_address": "0x80",
+          "nonce": "0x8",
+          "tip": "0x6",
+          "signature": [
+            "0x7",
+            "0x8"
+          ],
+          "calldata": [
+            "0x9"
+          ],
+          "account_deployment_data": [],
+          "paymaster_data": [],
+          "nonce_data_availability_mode": "L1",
+          "fee_data_availability_mode": "L1",
+          "resource_bounds": {
+            "l1_gas": {
+              "max_amount": "0x4",
+              "max_price_per_unit": "0x5"
+            },
+            "l2_gas": {
+              "max_amount": "0x4",
+              "max_price_per_unit": "0x5"
+            },
+            "l1_data_gas": {
+              "max_amount": "0x4",
+              "max_price_per_unit": "0x5"
+            }
+          }
+        }
+      ],
+      "l1_gas_price": {
+        "price_in_fri": "0x1"
+      },
+      "l2_gas_price": {
+        "price_in_fri": "0x2"
+      },
+      "l1_data_gas_price": {
+        "price_in_fri": "0x3"
+      }
+    },
+    {
+      "block_number": 11,
+      "timestamp": 111,
+      "sequencer_address": "0x20",
+      "parent_hash": "0x1a",
+      "block_hash": "0x1b",
+      "starknet_version": "0.14.4",
+      "l1_da_mode": "BLOB",
+      "transaction_count": 1,
+      "transactions": [
+        {
+          "type": "INVOKE",
+          "version": "0x3",
+          "sender_address": "0x80",
+          "nonce": "0x9",
+          "tip": "0x6",
+          "signature": [
+            "0x7",
+            "0x8"
+          ],
+          "calldata": [
+            "0x9"
+          ],
+          "account_deployment_data": [],
+          "paymaster_data": [],
+          "nonce_data_availability_mode": "L1",
+          "fee_data_availability_mode": "L1",
+          "resource_bounds": {
+            "l1_gas": {
+              "max_amount": "0x4",
+              "max_price_per_unit": "0x5"
+            },
+            "l2_gas": {
+              "max_amount": "0x4",
+              "max_price_per_unit": "0x5"
+            },
+            "l1_data_gas": {
+              "max_amount": "0x4",
+              "max_price_per_unit": "0x5"
+            }
+          }
+        }
+      ],
+      "l1_gas_price": {
+        "price_in_fri": "0x1"
+      },
+      "l2_gas_price": {
+        "price_in_fri": "0x2"
+      },
+      "l1_data_gas_price": {
+        "price_in_fri": "0x3"
+      }
+    }
+  ]
+}

@@ -59,20 +59,32 @@ class Controls(unittest.TestCase):
         self.mutation("settlement.blood", "vm + s.sierra +", "vm +", fees,
                       "window-price.*l2.*got sat")
 
+    def test_wrong_message_charge(self):
+        self.mutation("settlement.blood", "1380 * payload", "1379 * payload",
+                      fees, "window-price.*l1.*got sat")
+
     def test_bad_deployment_debit(self):
         self.mutation("window_calls.blood", "137120 + 4850", "137120 + 4851", metering,
                       "syscalls.*Deploy.*got sat")
 
     def test_skipping_a_group(self):
-        self.mutation("system.blood", "remaining -= n", "remaining -= 1", metering, "review contract_span")
+        self.mutation("system.blood", "remaining -= n", "remaining -= 1", metering, "review program_span")
 
     def test_wrong_nonce_increment(self):
         self.mutation("settlement.blood", "s.run.host.nonce += 1", "s.run.host.nonce += 2",
-                      transaction, "review window_execute")
+                      transaction, "review admit")
 
     def test_double_charge_on_repeated_write(self):
         self.mutation("settlement.blood", "if touched[w.index] { continue }", "",
                       journal, "review window_price storage walk")
+
+    def test_accept_stale_read(self):
+        self.mutation("scheduler.blood", "!eqf(item.initial,", "eqf(item.initial,",
+                      chain, "review unchanged")
+
+    def test_omit_fee_precondition(self):
+        self.mutation("scheduler.blood", "coverage(s.run.host, e.token, next.payer, next.maximum)?", "",
+                      chain, "review ordered_tx")
 
     def test_missing_previous_nonce_check(self):
         self.mutation("chain.blood", "if value != tx.previous { fail .Transaction }", "",

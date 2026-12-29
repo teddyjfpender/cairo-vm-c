@@ -146,7 +146,7 @@ def specification(schedule, deploy, window=False):
   (maximum (ceilRatio (* poseidon {rates[6]}) 100)
   (maximum (ceilRatio (* vm_bitwise {rates[4]}) 100) (ceilRatio (* vm_ec {rates[7]}) 100)))))))
 (define-fun gas () Int {gas})
-(define-fun l1 () Int 0)
+(define-fun l1 () Int {"(+ (* 1124 (+ (* 3 messages) payload)) (* 22012 messages) (* 256 payload))" if window else "0"})
 (define-fun da () Int (* 32 nwords))
 (define-fun data () Int (+ da (* {alloc_data} allocated)))
 (define-fun l2 () Int
@@ -188,15 +188,18 @@ def window_quote(directory, os_source, schedule):
         r"for count in \[([\w., ]+)\] \{\s+vm = ([^\n]+)\s+\}\s+"
         r"let archived = ([^\n]+)\s+for ev in h.events \{ archived \+= ([^}]+) \}\s+"
         r"let l2 = ([^\n]+)\s+let data = ([^\n]+)\s+"
-        r"if data > tx.limits\[2\] \|\| l2 > tx.limits\[1\] \{ fail .Transaction \}\s+"
+        r"let payload = 0u64\s+for packet in s.messages \{ payload \+= packet.payload.len\(\) \}\s+"
+        r"let l1 = ([^\n]+)\s+"
+        r"if l1 > tx.limits\[0\] \|\| data > tx.limits\[2\] \|\| l2 > tx.limits\[1\] \{ fail .Transaction \}\s+"
         r"let a = mulf\(felt\(l2\), felt\(tx.prices\[1\] \+ tx.tip\)\)\s+"
         r"let b = mulf\(felt\(data\), felt\(tx.prices\[2\]\)\)\s+"
-        r"ChargeBill \{ l1: 0, l2, data, da: ([^,]+), fee: narrow\(addf\(a, b\)\)\? \}", price)
+        r"let c = mulf\(felt\(l1\), felt\(tx.prices\[0\]\)\)\s+"
+        r"ChargeBill \{ l1, l2, data, da: ([^,]+), fee: narrow\(addf\(addf\(a, b\), c\)\)\? \}", price)
     if not match:
         raise ValueError("review window_price arithmetic")
-    words, arena, counts, heavier, header, event, cost, data, da = match.groups()
+    words, arena, counts, heavier, header, event, cost, data, l1, da = match.groups()
     inputs = [symbol(k) for k in FIELDS] + [
-        "arenas", "ranges96", "add_mods", "mul_mods", "changes", "base", "more_keys", "more_data"]
+        "arenas", "ranges96", "add_mods", "mul_mods", "changes", "base", "more_keys", "more_data", "payload", "messages"]
     limits = {k: 2**40 - 1 for k in inputs}
     limits["calldata"] = limits["signature"] = 4096
     available = "\n".join(f"(declare-const {k} Int) (assert (<= 0 {k} {v}))" for k, v in limits.items())
@@ -221,7 +224,8 @@ def window_quote(directory, os_source, schedule):
     env.update({"ev.nd": "more_data", "ev.nk": "more_keys"})
     enlarged = math.op("+", env["archived"], math.expression(event, env))
     fold = f"(= {enlarged} (+ calldata signature event_data more_data (* 2 (+ event_keys more_keys))))"
-    fields = {"l2": math.expression(cost, env), "data": math.expression(data, env),
+    fields = {"l1": math.expression(l1.replace("s.messages.len()", "messages"), env),
+              "l2": math.expression(cost, env), "data": math.expression(data, env),
               "da": math.expression(da, env)}
     definitions = available + "\n".join(math.definitions) + specification(schedule, False, True)
     cases = [("all u64 intermediates", "true", "(and " + " ".join(math.operations) + ")"),

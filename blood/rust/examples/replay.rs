@@ -19,6 +19,17 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         assert_eq!(engine.execute_jsonl(&image)?, expected);
         let blocks = engine.execute(&image)?;
         assert_eq!(blocks, Executor::new(Mode::Reference).execute(&image)?);
+        for workers in [2, 4, 8] {
+            let mut parallel = Executor::with_workers(workers)?;
+            assert_eq!(parallel.execute_jsonl(&image)?, expected);
+            let mut invalid = image.clone();
+            invalid.extend_from_slice(b"\n0x0\n");
+            assert!(matches!(
+                parallel.execute(&invalid),
+                Err(Error::Rejected(_))
+            ));
+            assert_eq!(parallel.execute_jsonl(&image)?, expected);
+        }
         eprintln!(
             "Verified {} blocks and {} receipts",
             blocks.len(),

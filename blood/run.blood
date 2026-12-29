@@ -75,19 +75,20 @@ priv fn prepare(code: [Felt]) -> Vec<Plan> {
 // A negative index wraps above 2^63 and fails the index < ap test.
 @overflow(wrap)
 @inline(always)
-priv fn push_group(mut vm: Machine, remaining: u64, stop_pc: u64, traced: bool) -> u64 {
+priv fn push_group(mut vm: Machine, shared: [Plan], remaining: u64, stop_pc: u64, traced: bool) -> u64 {
     let r = vm.regs
     if r.ap != vm.cells.len() || r.fp >> 63 != 0 { return 0 }
     let ap = r.ap
     let pc = r.pc.off
     let end = ap + std.num.min(remaining, vm.capacity - ap)
-    while ap < end && pc < vm.plans.len() && pc != stop_pc {
-        if vm.plans[pc].path != .Push { break }
-        let d = vm.plans[pc].decoded
+    while ap < end && pc < code_size(vm) && pc != stop_pc {
+        let plan = if shared.is_empty() { vm.plans[pc] } else { shared[pc] }
+        if plan.path != .Push { break }
+        let d = plan.decoded
         let i = (if d.op0_fp { r.fp } else { ap }) + d.op0.to_u64() - 32768
         if i >= ap { break }
         let x = vm.cells[i]
-        let y = if d.src == 1 { vm.code[pc + 1] } else {
+        let y = if d.src == 1 { code_word(vm, pc + 1) } else {
             let j = (if d.src == 2 { r.fp } else { ap }) + d.op1.to_u64() - 32768
             if j >= ap { break }
             vm.cells[j]
@@ -250,7 +251,7 @@ priv fn drive(mut vm: Machine, budget: u64, fast: bool, stop: Option<Addr>) -> O
             if plan.path == .Invalid { return Outcome { done, fault: .Some(plan.fault) } }
             let d = plan.decoded
             let group = plan.path == .Push
-            let n = if group { push_group(mut vm, limit - done, stop_pc, traced) }
+            let n = if group { push_group(mut vm, [], limit - done, stop_pc, traced) }
                     else { quick(mut vm, plan, d, limit - done, stop_pc) }
             if n != 0 {
                 if traced && !group {

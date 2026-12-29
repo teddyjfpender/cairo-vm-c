@@ -40,12 +40,12 @@ priv fn hole_count(vm: Machine, mut visits: AccessSet, args: u64) -> u64 fails {
 // Reconstruct each pre-step register triple from the group start.
 @inline(always)
 @overflow(wrap)
-priv fn meter_group(vm: Machine, mut visits: AccessSet, before: Regs, count: u64) fails { Fault } {
+priv fn meter_group(vm: Machine, shared: [Plan], mut visits: AccessSet, before: Regs, count: u64) fails { Fault } {
     let pc = before.pc.off
     let fp = before.fp
     for j in 0..count {
         let ap = before.ap + j
-        let d = vm.plans[pc].decoded
+        let d = if shared.is_empty() { vm.plans[pc].decoded } else { shared[pc].decoded }
         let dst = (if d.dst_fp { fp } else { ap }) + d.dst.to_u64() - 32768
         let op0 = (if d.op0_fp { fp } else { ap }) + d.op0.to_u64() - 32768
         if dst < vm.cells.len() { touch(mut visits.stack, dst) }

@@ -1,10 +1,12 @@
-//! In-process Cairo CPU and serial shadow execution for trusted SN_MAIN 0.14.4 batches.
+//! In-process Cairo CPU and ordered SN_MAIN 0.14.4 Invoke V3 execution.
 //!
-//! For chain replay supply an authenticated image prepared by `blood/stack/modern/chain.py`.
+//! For chain replay supply an authenticated image prepared with [`batch::encode`].
 //! Each call starts from the image's parent. Only scratch storage is reused.
-//! Compare the candidate against the authoritative engine before committing.
+//! The library executes independently. Unsupported inputs fail the complete batch.
 //! The caller owns admission, authentication, resource limits and persistence.
+pub mod batch;
 pub mod cpu;
+mod schema;
 
 use serde::Deserialize;
 use std::{error, fmt};
@@ -13,12 +15,13 @@ extern "C" {
     fn cairo_blood_rt_thread_enter() -> i32;
     fn cairo_blood_rt_thread_leave();
     fn cairo_blood_rt_last_trap_code() -> i32;
-    fn cairo_blood_chain_v1(
+    fn cairo_blood_chain_v2(
         image: *const u8,
         image_len: usize,
         entropy: *const u8,
         entropy_len: usize,
         fast: u32,
+        workers: u32,
         dst: *mut u8,
         dst_len: usize,
     ) -> i64;
@@ -35,6 +38,7 @@ pub enum Mode {
 pub enum Error {
     Entropy(getrandom::Error),
     Runtime(i32),
+    InvalidWorkers(u32),
     /// The positive fault code from Blood's Fault.code().
     Rejected(u64),
     /// Required bytes. No partial receipts were written.
@@ -46,6 +50,10 @@ impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Entropy(e) => write!(f, "could not obtain random seeds ({e})"),
+            Self::InvalidWorkers(n) => write!(
+                f,
+                "invalid worker count {n} (fast accepts 1..=8, reference requires 1)"
+            ),
             Self::Runtime(code) => write!(f, "Blood runtime error {code}"),
             Self::Rejected(code) => write!(f, "Blood rejected this batch with fault {code}"),
             Self::Capacity(n) => write!(f, "receipt buffer needs {n} bytes"),
@@ -63,6 +71,11 @@ pub struct Receipt {
     pub hash: String,
     pub nonce: u64,
     pub fee: u64,
+    #[serde(default)]
+    pub l1: u64,
+    /// Outbound messages in execution order (sender, recipient, payload).
+    #[serde(default)]
+    pub messages: Vec<(String, String, Vec<String>)>,
     pub l2: u64,
     pub data: u64,
     pub steps: u64,
@@ -104,18 +117,31 @@ fn invoke(call: impl FnOnce() -> i64) -> Result<usize, Error> {
 /// Execute without allocating the receipt buffer. Success returns the JSONL
 /// prefix written to `dst`. Discard the buffer on any runtime trap.
 pub fn replay_into<'a>(image: &[u8], mode: Mode, dst: &'a mut [u8]) -> Result<&'a [u8], Error> {
+    replay_with_workers(image, mode, 1, dst)
+}
+
+/// Limit the number of transaction bodies in flight. The coordinator commits
+/// in block order. Returns the required size on insufficient capacity.
+pub fn replay_with_workers<'a>(
+    image: &[u8],
+    mode: Mode,
+    workers: u32,
+    dst: &'a mut [u8],
+) -> Result<&'a [u8], Error> {
+    check_workers(mode, workers)?;
     let mut seeds = [0u8; 32 * 1024];
     getrandom::fill(&mut seeds).map_err(Error::Entropy)?;
     // SAFETY: The generated header takes byte slices with size_t lengths.
     // Rust keeps both immutable inputs and the disjoint, exclusive output
     // alive for the entire synchronous call. The library retains no pointers.
     let n = invoke(|| unsafe {
-        cairo_blood_chain_v1(
+        cairo_blood_chain_v2(
             image.as_ptr(),
             image.len(),
             seeds.as_ptr(),
             seeds.len(),
             u32::from(matches!(mode, Mode::Fast)),
+            workers,
             dst.as_mut_ptr(),
             dst.len(),
         )
@@ -123,18 +149,41 @@ pub fn replay_into<'a>(image: &[u8], mode: Mode, dst: &'a mut [u8]) -> Result<&'
     dst.get(..n).ok_or(Error::Capacity(n))
 }
 
-/// One reusable output buffer per worker. Grow once and retry a short
+fn check_workers(mode: Mode, workers: u32) -> Result<(), Error> {
+    if !(1..=8).contains(&workers) || (matches!(mode, Mode::Reference) && workers != 1) {
+        return Err(Error::InvalidWorkers(workers));
+    }
+    Ok(())
+}
+
+/// One reusable output buffer per executor. Grow once and retry a short
 /// buffer against the original parent. Reject a second size mismatch.
-#[derive(Default)]
 pub struct Executor {
+    workers: u32,
     mode: Mode,
     output: Vec<u8>,
 }
 
+impl Default for Executor {
+    fn default() -> Self {
+        Self::new(Mode::Fast)
+    }
+}
+
 impl Executor {
+    /// Configure parallel execution. A width of one uses serial execution.
+    pub fn with_workers(workers: u32) -> Result<Self, Error> {
+        check_workers(Mode::Fast, workers)?;
+        Ok(Self {
+            workers,
+            ..Self::default()
+        })
+    }
+
     pub fn new(mode: Mode) -> Self {
         Self {
             mode,
+            workers: 1,
             output: Vec::new(),
         }
     }
@@ -143,14 +192,14 @@ impl Executor {
         if self.output.is_empty() {
             self.output.resize(2 * 1024 * 1024, 0);
         }
-        match replay_into(image, self.mode, &mut self.output) {
+        match replay_with_workers(image, self.mode, self.workers, &mut self.output) {
             Err(Error::Capacity(n)) if n <= 128 * 1024 * 1024 => self.output.resize(n, 0),
             result => {
                 let n = result?.len();
                 return Ok(&self.output[..n]);
             }
         }
-        replay_into(image, self.mode, &mut self.output)
+        replay_with_workers(image, self.mode, self.workers, &mut self.output)
     }
 
     /// Return blocks in height order and receipts in transaction order.
@@ -182,6 +231,22 @@ mod tests {
                 assert_eq!(dst, [0xa5; 64]);
             }
         }
+    }
+
+    #[test]
+    fn rejects_invalid_width_without_publishing() {
+        let mut dst = [0xa5; 8];
+        for (mode, workers) in [(Mode::Fast, 0), (Mode::Fast, 9), (Mode::Reference, 2)] {
+            assert!(matches!(
+                replay_with_workers(b"", mode, workers, &mut dst),
+                Err(Error::InvalidWorkers(_))
+            ));
+        }
+        assert!(matches!(
+            Executor::with_workers(4).unwrap().execute_jsonl(b"bad"),
+            Err(Error::Rejected(2))
+        ));
+        assert_eq!(dst, [0xa5; 8]);
     }
 
     #[test]

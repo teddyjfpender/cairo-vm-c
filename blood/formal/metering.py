@@ -43,6 +43,8 @@ def compile_rows(source, system):
         elif not re.search(r"respond\(.*?, gas, false,", branch):
             raise ValueError(f"missing debit for {name}")
         yield name, values
+    send = fn.split('short_string("SendMessageToL1")', 1)[1].split("respond(mut", 1)[0]
+    yield "SendMessageToL1", amounts(send)
     base = re.search(r"let debit_amount = (\d+)u64", fn)
     deploy, rest = fn.split("if deploy {", 1)[1].split("} else if library {", 1)
     library, normal = rest.split("} else {", 1)
@@ -59,7 +61,7 @@ def charges(directory, calls):
     expect(calls, "window_syscall", "if gas > f.call.gas { fail .Assertion }",
            "gas: debit(gas, debit_amount)?", "let result = window_call(", "7, result.gas, false,",
            "6, result.gas, result.failed,")
-    expect(calls, "window_call", "let outcome = finish_call(", "if steps {", "outcome.gas = call.gas")
+    expect(calls, "run_frame", "let outcome = finish_call(", "if steps {", "outcome.gas = call.gas")
     expect((directory / "calls.blood").read_text(), "finish_call", "if gas > f.call.gas || flag > 1")
     expected = (directory.parent / "blockifier/schedules.h").read_text()
     schedule = expected.split("sys_0_14_4[] = {")[1].split("};")[0]
@@ -92,15 +94,16 @@ def charges(directory, calls):
 
 
 def step_budget(calls, system):
-    expect(system, "contract_span", "let remaining = budget", "let n = contract_step(mut c.vm, fast, remaining)?",
-           "h.steps += n", "if metered { meter_group(c.vm, mut visits, before, n)? }", "remaining -= n",
-           "remaining == 0", "c.first[next.off].to_u64() != c.hints.len()", "budget - remaining")
-    fn = shape(calls, "window_call")
+    expect(system, "program_span", "let remaining = budget", "let n = contract_step(mut vm, shared, fast, remaining)?",
+           "h.steps += n", "if metered { meter_group(vm, shared, mut visits, before, n)? }", "remaining -= n",
+           "remaining == 0", "first[next.off].to_u64() != sentinel", "budget - remaining")
+    fn = shape(calls, "run_frame")
     total = int(re.search(r"let remaining = (\d+) - s.run.host.steps", fn)[1])
-    expect(calls, "window_call", f"if s.run.host.steps >= {total} {{ fail .Limit }}",
+    expect(calls, "run_frame", f"if s.run.host.steps >= {total} {{ fail .Limit }}",
            "if steps { if s.charged_steps >= s.step_limit { fail .Limit } "
            "remaining = std.num.min(remaining, s.step_limit - s.charged_steps) }",
-           "contract_span(mut e.code[index], mut s.run.host, mut visits, steps, remaining)",
+           "program_span(mut e.code[index].vm, catalog[index].plans, catalog[index].first, "
+           "catalog[index].hints.len(), mut s.run.host, mut visits, steps, remaining)",
            "if steps {", "s.charged_steps += count")
     defs = f"""
 (declare-const host Int) (assert (<= 0 host {total-1}))

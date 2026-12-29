@@ -1,6 +1,12 @@
-# Cairo VM and signed transaction execution in Blood
+# Cairo VM and Blockifier in Blood
 
-An independent, experimental interpreter for the **strict v4 base instruction set**.
+The `0.2.0-alpha.1` host package can [prepare and execute blocks in Rust](rust/README.md)
+or link the Blood static library directly. The implementation runs its own
+VM, account validation, execution, fee transfer and ordered state journal.
+[Coverage and operating limits](WINDOW.md#operating-envelope) apply to
+every entry point. Full Blockifier equivalence remains open.
+
+The CPU implements the **strict v4 base instruction set**.
 It uses [Blood 0.0.25](https://github.com/anomalyco/blood/releases/tag/v0.0.25)
 and its standard library. The executable contains no C VM or C field bindings.
 Building the C engine alone needs no Blood toolchain. Use trusted test programs only. Blood is pre-alpha

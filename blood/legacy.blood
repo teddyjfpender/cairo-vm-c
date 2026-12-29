@@ -206,7 +206,7 @@ priv fn legacy_call(mut frames: Vec<Contract>, d: u64, mut s: LegacyState, call:
             i += 1
         }
         if s.tx_steps >= 1000000 { fail .Limit }
-        let count = contract_step(mut frames[d].vm, s.host.fast, 1000000 - s.tx_steps)?
+        let count = contract_step(mut frames[d].vm, [], s.host.fast, 1000000 - s.tx_steps)?
         s.tx_steps += count
         s.host.steps += count
     }

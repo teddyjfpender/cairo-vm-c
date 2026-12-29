@@ -26,10 +26,22 @@ pub enum ExecutionMode { Reference, Fast }
 
 // Pure batch boundary for embedders. Supply 32 fresh random bytes per
 // block, in order. No state or partial output escapes on failure.
-pub fn replay_chain(move image: str, mode: ExecutionMode, entropy: [u8]) -> std.bytes.Bytes fails { Fault } {
+pub fn replay_chain(move image: str, mode: ExecutionMode, entropy: [u8]) -> std.bytes.Bytes needs { std.tasks.Tasks } fails { Fault } {
+    replay_with_workers(move image, mode, entropy, 1)?
+}
+
+// Width limits outstanding bodies. One worker runs the canonical serial
+// path, including in reference mode. All state is private to this batch.
+pub fn replay_with_workers(move image: str, mode: ExecutionMode, entropy: [u8], width: u64) -> std.bytes.Bytes needs { std.tasks.Tasks } fails { Fault } {
+    if width == 0 || width > 8 || (mode == .Reference && width != 1) { fail .Limit }
+    execute_blocks(move image, mode, entropy, width)?
+}
+
+priv fn execute_blocks(move image: str, mode: ExecutionMode, entropy: [u8], width: u64) -> std.bytes.Bytes needs { std.tasks.Tasks } fails { Fault } {
     let fast = mode == .Fast
     let r = Reader { data: move image }
     let e = read_registry(mut r, fast, true)?
+    let pool = new_pool(mut e, width)
     let nonces = read_nonces(mut r)?
     let count = reader_size(mut r, 1024)?
     if count == 0 { fail .Operand }
@@ -61,9 +73,11 @@ pub fn replay_chain(move image: str, mode: ExecutionMode, entropy: [u8]) -> std.
         for i in 0..block.items.len() {
             let tx = block.items[i]
             check_nonce(nonces, tx)?
-            start_next(mut s, block, i)?
-            if i == 0 { set_slot(mut s.run.host, felt(1), felt(height - 10), tx.history)? }
-            let bill = window_execute(mut e, mut s, tx)?
+            if i == 0 {
+                start_next(mut s, block, i)?
+                set_slot(mut s.run.host, felt(1), felt(height - 10), tx.history)?
+            }
+            let bill = ordered_tx(mut e, mut pool, mut s, block, i)?
             nonces.insert(tx.account, s.run.host.nonce)
             record_alias_inputs(s, tx.account, mut keys, mut journal)
             let last = i + 1 == block.items.len()
@@ -80,11 +94,12 @@ pub fn replay_chain(move image: str, mode: ExecutionMode, entropy: [u8]) -> std.
     output
 }
 
-priv fn chain_cli(args: [str]) needs { std.sys.Random, std.sys.Fs, std.sys.Stdio } fails { Fault, std.sys.IoError } {
-    if args.len() > 3 { fail .Operand }
+priv fn chain_cli(args: [str]) needs { std.tasks.Tasks, std.sys.Random, std.sys.Fs, std.sys.Stdio } fails { Fault, std.sys.IoError } {
+    if args.len() > 4 { fail .Operand }
     let fast = args.len() == 2 || mode(args[2])?
+    let width = if args.len() == 4 { decimal(args[3])? } else { 1 }
     let reader = read_image(args[1])?
     let .Ok(bytes) = try std.sys.Random.bytes(32 * 1024) else { fail .Hint }
-    let output = replay_chain(move reader.data, if fast { .Fast } else { .Reference }, bytes)?
+    let output = replay_with_workers(move reader.data, if fast { .Fast } else { .Reference }, bytes, width)?
     std.sys.Stdio.write_out(output.view_of())?
 }

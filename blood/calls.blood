@@ -163,7 +163,7 @@ priv fn copy_span(vm: Machine, a: Felt, b: Felt, mut words: Vec<Felt>, limit: u6
     if !is_ptr(a) || !is_ptr(b) || a.a != b.a || a.b > b.b || b.b - a.b > limit ||
         a.a >= vm.active + 2 { fail .Address }
     let extent = match a.a {
-        0 => vm.code.len(),
+        0 => code_size(vm),
         1 => vm.cells.len(),
         _ => vm.extra[a.a - 2].cells.len(),
     }

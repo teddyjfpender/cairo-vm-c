@@ -2,6 +2,21 @@ namespace cairo
 
 priv fn window_json(s: WindowState, height: u64, bill: ChargeBill, aliases: [AliasEdit], include: bool) -> std.bytes.Bytes {
     let b = mainnet_fields(s.run, height, bill)
+    if !s.messages.is_empty() {
+        b.push_str(",\"l1\":${bill.l1},\"messages\":[")
+        for i in 0..s.messages.len() {
+            if i != 0 { b.push_str(",") }
+            let message = s.messages[i]
+            b.push_str("[")
+            json_felt(mut b, message.sender)
+            b.push_str(",")
+            json_felt(mut b, message.to)
+            b.push_str(",")
+            json_list(mut b, message.payload)
+            b.push_str("]")
+        }
+        b.push_str("]")
+    }
     let flag = if s.reverted { "true" } else { "false" }
     b.push_str(",\"reverted\":$flag,\"deployed\":[")
     for i in s.base..s.changes.len() {
@@ -49,6 +64,7 @@ priv fn start_next(mut s: WindowState, block: WindowBlock, i: u64) fails { Fault
     s.add_mods = 0
     s.mul_mods = 0
     s.panics.clear()
+    s.messages.clear()
     s.run.meter = VmCharge {}
     s.run.calls.clear()
     s.run.host.sender = tx.account
@@ -75,13 +91,16 @@ priv fn record_alias_inputs(s: WindowState, account: Felt, mut keys: Vec<AliasKe
     for w in s.run.host.writes { journal.push(w) }
 }
 
-priv fn window_cli(args: [str]) needs { std.sys.Random, std.sys.Fs, std.sys.Stdio } fails { Fault, std.sys.IoError } {
-    if args.len() < 3 || args.len() > 4 { fail .Operand }
+priv fn window_cli(args: [str]) needs { std.tasks.Tasks, std.sys.Random, std.sys.Fs, std.sys.Stdio } fails { Fault, std.sys.IoError } {
+    if args.len() < 3 || args.len() > 5 { fail .Operand }
     let rounds = decimal(args[2])?
     if rounds == 0 || rounds > 1000 { fail .Limit }
     let fast = args.len() == 3 || mode(args[3])?
+    let width = if args.len() == 5 { decimal(args[4])? } else { 1 }
+    if width == 0 || width > 8 || (!fast && width != 1) { fail .Limit }
     let r = read_image(args[1])?
     let e = read_registry(mut r, fast, false)?
+    let pool = new_pool(mut e, width)
     let count = reader_size(mut r, 1024)?
     let blocks: Vec<WindowBlock> = []
     for _ in 0..count { blocks.push(read_window(mut r)?) }
@@ -112,8 +131,7 @@ priv fn window_cli(args: [str]) needs { std.sys.Random, std.sys.Fs, std.sys.Stdi
             s.run.host.prefixes = move prefixes
             set_slot(mut s.run.host, felt(1), felt(height - 10), block.items[0].history)?
             for i in 0..block.items.len() {
-                if i != 0 { start_next(mut s, block, i)? }
-                let result = try window_execute(mut e, mut s, block.items[i])
+                let result = try ordered_tx(mut e, mut pool, mut s, block, i)
                 let last = i + 1 == block.items.len() && e.aliases
                 if result is .Ok(_) && e.aliases {
                     record_alias_inputs(s, block.items[i].account, mut keys, mut journal)

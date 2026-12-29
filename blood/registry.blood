@@ -22,9 +22,15 @@ priv struct PanicFrame {
 }
 
 priv struct WindowState {
+    messages: Vec<L1Message> = []
     run: MainnetRun, bindings: Map<Felt, Felt>, changes: Vec<Binding>, panics: Vec<PanicFrame>
     // changes before this transaction remain visible and already journaled.
     base: u64 = 0, reverted: bool = false
+    // Include reads from reverted children. Earlier writes can change
+    // both the control path and the fee for an otherwise empty receipt.
+    speculative: bool = false, dependencies: Vec<Observation> = []
+    observed: [u64; 64] = [0; 64]
+    payer: Felt = Felt { a: 0 }, maximum: Felt = Felt { a: 0 }
     sierra: u64 = 0, charged_steps: u64 = 0, step_limit: u64 = 0
     arenas: u64 = 0, ranges96: u64 = 0, add_mods: u64 = 0, mul_mods: u64 = 0
     depth: u64 = 0
@@ -45,6 +51,7 @@ priv fn read_registry(mut r: Reader, fast: bool, chain: bool) -> Registry fails 
         if iszero(hash) || (i > 0 && !less_word(engine.meta[i - 1].hash, hash)) { fail .Conflict }
         let sierra = reader_size(mut r, 1)? == 1
         let c = load_contract(mut r)?
+        pack_program(mut c.vm)
         c.vm.cache = block_cache(fast)
         if fast && i == 0 {
             c.vm.table = PedersenTable.new()

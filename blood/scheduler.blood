@@ -1,0 +1,178 @@
+namespace cairo
+
+// A lane owns a registry, stack and per-class temporary memory. Nothing
+// mutable is shared during parallel execution. Only the coordinator pays
+// the sequencer and publishes state, strictly in block order.
+@derive(Copy)
+priv struct Observation { index: u64, initial: Felt }
+
+priv struct Lane {
+    e: Registry
+    input: Option<MainnetTx> = .None
+    candidate: Option<WindowState> = .None
+    validated: Option<WindowState> = .None
+    price: Option<ChargeBill> = .None
+}
+
+// Each lane borrows the same immutable decode plans, hint index and
+// expressions for the duration of a scoped dispatch. Calls own their
+// stack, extra segments, price pointer and arithmetic scratch.
+priv struct Program {
+    plans: Vec<Plan>, first: Vec<u32>, hints: Vec<Hint>, args: Vec<Expr>
+}
+
+priv struct Scheduler {
+    programs: Vec<Program> = []
+    lanes: Vec<Lane> = []
+    first: u64 = 0, end: u64 = 0
+    changed: Vec<u64> = []
+    retries: u64 = 0
+}
+
+priv fn new_pool(mut e: Registry, width: u64) -> Scheduler {
+    let pool = Scheduler {}
+    for i in 0..e.code.len() {
+        pool.programs.push(Program {
+            plans: std.mem.take(mut e.code[i].vm.plans),
+            first: std.mem.take(mut e.code[i].first),
+            hints: std.mem.take(mut e.code[i].hints),
+            args: std.mem.take(mut e.code[i].args),
+        })
+    }
+    if width > 1 {
+        for _ in 0..width { pool.lanes.push(Lane { e: e.clone() }) }
+    }
+    pool
+}
+
+priv fn watch_slot(mut s: WindowState, contract: Felt, key: Felt) fails { Fault } {
+    let id = s.run.host.index[slot_bucket(s.run.host, contract, key)]
+    if id == 0 { fail .Missing }
+    if s.speculative {
+        let index = id.to_u64() - 1
+        // Storage is bounded to 4096 stable indices. Keep only the
+        // preimage of the first access, including write-before-read.
+        let bit = 1u64 << (index & 63)
+        if s.observed[index >> 6] & bit != 0 { return }
+        s.observed[index >> 6] |= bit
+        s.dependencies.push(Observation { index, initial: s.run.host.storage[index].value })
+    }
+}
+
+priv fn run_lane(catalog: [Program], mut chunk: [Lane]) {
+    let .Some(tx) = std.mem.take(mut chunk[0].input) else { return }
+    let .Some(s) = std.mem.take(mut chunk[0].candidate) else { return }
+    let .Ok(_) = try admit(mut chunk[0].e, catalog, mut s, tx) else { return }
+    // Keep a private checkpoint only for read-only validation. Storage is
+    // supplied by the committing parent after checking every observed slot.
+    if s.run.host.writes.is_empty() && s.changes.len() == s.base {
+        let storage = std.mem.take(mut s.run.host.storage)
+        chunk[0].validated = .Some(s.clone())
+        s.run.host.storage = move storage
+    }
+    let .Ok(bill) = try execute_admitted(mut chunk[0].e, catalog, mut s, tx) else { return }
+    chunk[0].price = .Some(bill)
+    chunk[0].candidate = .Some(move s)
+}
+
+priv fn dispatch(mut lanes: [Lane], catalog: [Program]) needs { std.tasks.Tasks } {
+    std.tasks.par_for_chunks_mut(mut lanes, 1) { index, mut chunk =>
+        let _ = index
+        run_lane(catalog, mut chunk)
+    }
+}
+
+priv fn speculate(mut pool: Scheduler, parent: WindowState, block: WindowBlock, first: u64) needs { std.tasks.Tasks } fails { Fault } {
+    let count = std.num.min(pool.lanes.len(), block.items.len() - first)
+    pool.changed.clear()
+    pool.first = first
+    pool.end = first + count
+    for j in 0..count {
+        let i = first + j
+        let candidate = parent.clone()
+        if i > 0 { start_next(mut candidate, block, i)? }
+        candidate.speculative = true
+        candidate.dependencies.clear()
+        candidate.observed = [0; 64]
+        // No transaction can consume 2^32 draws under the VM step limit.
+        candidate.run.host.draws = (2 * i) << 32
+        pool.lanes[j].price = .None
+        pool.lanes[j].validated = .None
+        pool.lanes[j].candidate = .Some(move candidate)
+        pool.lanes[j].input = .Some(block.items[i].clone())
+    }
+    let lanes = pool.lanes.slice_mut(0, count)
+    dispatch(mut lanes, pool.programs)
+}
+
+// All reads and writes in a body use existing parent slots. A deployment
+// anywhere in the committed prefix also invalidates class resolution.
+priv fn compatible(next: WindowState, parent: WindowState) -> bool {
+    if next.run.host.storage.len() != parent.run.host.storage.len() { return false }
+    unchanged(next, parent)
+}
+
+priv fn unchanged(next: WindowState, parent: WindowState) -> bool {
+    if next.base != parent.changes.len() { return false }
+    for item in next.dependencies {
+        if item.index >= parent.run.host.storage.len() ||
+           !eqf(item.initial, parent.run.host.storage[item.index].value) { return false }
+    }
+    true
+}
+
+priv fn ordered_tx(mut e: Registry, mut pool: Scheduler, mut s: WindowState, block: WindowBlock,
+                   i: u64) -> ChargeBill needs { std.tasks.Tasks } fails { Fault } {
+    if pool.lanes.is_empty() || block.items.len() == 1 {
+        if i != 0 { start_next(mut s, block, i)? }
+        return window_execute(mut e, pool.programs, mut s, block.items[i])?
+    }
+    if i == 0 || i == pool.end { speculate(mut pool, s, block, i)? }
+    let j = i - pool.first
+    let tx = block.items[i]
+    let candidate = std.mem.take(mut pool.lanes[j].candidate)
+    let price = std.mem.take(mut pool.lanes[j].price)
+    let accepted = false
+    let bill = ChargeBill { l1: 0, l2: 0, da: 0, data: 0, fee: 0 }
+    if candidate is .Some(next) && price is .Some(cost) && compatible(next, s) {
+        // Check the two balance predicates at their exact serial boundaries.
+        // Changes to a balance that was also a program input are checked
+        // above like every other read, including write-before-read.
+        coverage(s.run.host, e.token, next.payer, next.maximum)?
+        for k in pool.changed {
+            if next.observed[k >> 6] & (1u64 << (k & 63)) == 0 {
+                next.run.host.storage[k].value = s.run.host.storage[k].value
+            }
+        }
+        coverage(next.run.host, e.token, next.payer, felt(cost.fee))?
+        next.speculative = false
+        next.dependencies.clear()
+        s = move next
+        bill = cost
+        let hash = binding(s, e.token)?
+        pay_fee(mut e, pool.programs, mut s, tx, hash, bill)?
+        accepted = true
+    }
+    if !accepted {
+        // Faults from a speculative parent have no authority. Execute once
+        // against the current parent, using a disjoint random stream.
+        pool.retries += 1
+        let checkpoint = std.mem.take(mut pool.lanes[j].validated)
+        if checkpoint is .Some(valid) && unchanged(valid, s) {
+            coverage(s.run.host, e.token, valid.payer, valid.maximum)?
+            valid.run.host.storage = std.mem.take(mut s.run.host.storage)
+            valid.run.host.index = s.run.host.index
+            valid.speculative = false
+            valid.dependencies.clear()
+            s = move valid
+            s.run.host.draws = (2 * i + 1) << 32
+            bill = execute_admitted(mut e, pool.programs, mut s, tx)?
+        } else {
+            if i > 0 { start_next(mut s, block, i)? }
+            s.run.host.draws = (2 * i + 1) << 32
+            bill = window_execute(mut e, pool.programs, mut s, tx)?
+        }
+    }
+    for w in s.run.host.writes { pool.changed.push(w.index) }
+    bill
+}

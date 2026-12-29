@@ -1,0 +1,38 @@
+name: Blood
+on:
+  pull_request:
+    paths:
+      - 'blood/**'
+      - 'blockifier/schedules.h'
+      - 'blockifier/constants.h'
+      - 'src/**'
+      - '.github/workflows/blood.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: blood-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  public-checks:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - name: Install pinned Blood compiler and Z3
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y z3
+          cd "$RUNNER_TEMP"
+          curl -fsSL --retry 3 -o blood.tgz https://github.com/anomalyco/blood/releases/download/v0.0.25/blood-0.0.25-linux-x86_64.tar.gz
+          echo '0c5e90877eda2a174500dbe02f37b35b0c5e771a7e60919b3eb42cb517fd7e84  blood.tgz' | sha256sum --check
+          mkdir blood
+          tar -xzf blood.tgz -C blood
+          echo "$RUNNER_TEMP/blood" >> "$GITHUB_PATH"
+      - name: Check the VM, Blockifier, arithmetic and state models
+        run: make -C blood verify
+      - name: Test native host APIs
+        run: |
+          make -C blood lib check-bindings
+          cargo fmt --manifest-path blood/rust/Cargo.toml --check
+          cargo clippy --manifest-path blood/rust/Cargo.toml --all-targets --release --locked -- -D warnings

@@ -4,10 +4,16 @@ namespace cairo
 // bytes. Faults return a negative CvmError. Zero is reserved for traps.
 @export("cairo_blood_chain_v1")
 pub fn chain_v1(image: [u8], entropy: [u8], fast: u32, mut dst: [u8]) -> i64 {
+    chain_v2(image, entropy, fast, 1, mut dst)
+}
+
+@export("cairo_blood_chain_v2")
+pub fn chain_v2(image: [u8], entropy: [u8], fast: u32, workers: u32, mut dst: [u8]) -> i64 {
     if fast > 1 { return -2 }
     let .Ok(text) = try std.text.from_utf8_slice(image) else { return -2 }
     let mode: ExecutionMode = if fast == 1 { .Fast } else { .Reference }
-    match try replay_chain(move text, mode, entropy) {
+    let result = provide { std.tasks.PoolTasks } { try replay_with_workers(move text, mode, entropy, workers.to_u64()) }
+    match result {
         .Err(e) => -e.code().to_i64(),
         .Ok(output) => {
             if output.len() <= dst.len() {
