@@ -49,6 +49,13 @@ priv fn window_json(s: WindowState, height: u64, bill: ChargeBill, aliases: [Ali
 }
 
 priv fn start_next(mut s: WindowState, block: WindowBlock, i: u64) fails { Fault } {
+    // A rejected nonce or missing account can fail before the first
+    // instruction. Never attribute it to the previous transaction.
+    s.image = 0
+    s.pc = 0
+    s.hint = 0
+    s.op = felt(0)
+    s.run.host.steps = 0
     let tx = block.items[i]
     let j = block.previous[i]
     if j != i {
@@ -69,7 +76,6 @@ priv fn start_next(mut s: WindowState, block: WindowBlock, i: u64) fails { Fault
     s.run.calls.clear()
     s.run.host.sender = tx.account
     s.run.host.nonce = tx.previous
-    s.run.host.steps = 0
     s.run.host.calls = 0
     s.run.host.syscalls = 0
     s.run.host.ranges = 0

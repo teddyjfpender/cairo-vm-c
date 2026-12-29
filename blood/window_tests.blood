@@ -146,11 +146,29 @@ test "packed programs separate full-width constants from frame-local prices" {
     assert empty(read(vm, Addr { seg: 0, off: 4 }))
 }
 
+priv fn journal_tx() -> MainnetTx {
+    MainnetTx { height: 53, timestamp: 9, sequencer: felt(1), prices: [7, 2, 3],
+                limits: [60428, 100000000, 100000], caps: [9, 3, 5], tip: 1,
+                account: felt(3), nonce: 12, signature: Signature { r: felt(0), s: felt(0) },
+                data: [], previous: 12, slots: [], history: felt(2) }
+}
+
+test "a pre-execution fault never reports the preceding transaction's frame" {
+    let s = journal_state()
+    let block = WindowBlock { bindings: Map.with_capacity<Felt, Felt>(2),
+                              items: [journal_tx(), journal_tx()], previous: [0, 0] }
+    s.image = 59
+    s.pc = 4590
+    s.hint = 1
+    s.op = short_string("EmitEvent")
+    s.run.host.steps = 42
+    assert (try start_next(mut s, block, 1)) is .Err(.Transaction)
+    assert s.image == 0 && s.pc == 0 && s.hint == 0
+    assert s.op == felt(0) && s.run.host.steps == 0
+}
+
 test "large authenticated parents track high slots and keep the final probe label" {
-    let tx = MainnetTx { height: 53, timestamp: 9, sequencer: felt(1), prices: [7, 2, 3],
-                         limits: [60428, 100000000, 100000], caps: [9, 3, 5], tip: 1,
-                         account: felt(3), nonce: 12, signature: Signature { r: felt(0), s: felt(0) },
-                         data: [], previous: 12, slots: [], history: felt(2) }
+    let tx = journal_tx()
     for j in 0u64..32768 { tx.slots.push(Slot { contract: felt(16), key: felt(j), value: felt(j) }) }
     let s = journal_state()
     s.run = mainnet_host(tx, felt(0), felt(0), felt(9), true)?
