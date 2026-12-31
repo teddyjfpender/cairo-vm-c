@@ -25,7 +25,7 @@ nav{display:flex;gap:12px;flex-wrap:wrap}pre{min-height:10em;white-space:pre-wra
 <option value="auto">Auto · prefer hardware GPU</option>
 <option value="gpu">Require WebGPU</option>
 <option value="simd">WASM SIMD</option>
-</select><button id="run">Execute &amp; prove</button><button id="stop" disabled>Stop</button></nav>
+</select><button id="run">Execute &amp; prove</button><button id="stop" disabled>Stop</button><button id="release" disabled>Free memory</button></nav>
 <pre id="log" aria-live="polite">Ready to run.</pre>
 <a hidden id="save">Download proof</a>
 </section>
@@ -33,9 +33,21 @@ nav{display:flex;gap:12px;flex-wrap:wrap}pre{min-height:10em;white-space:pre-wra
 </main>
 <script>
 const $=id=>document.getElementById(id);
-let worker;
-function finish(){
+let worker, timer;
+function release(){
+ clearTimeout(timer);
  worker?.terminate();
+ worker=undefined;
+ $('release').disabled=true;
+}
+$('mode').onchange=release;
+$('release').onclick=release;
+function finish(keep=false){
+ if (!keep) release();
+ else {
+   $('release').disabled=false;
+   timer=setTimeout(release,120000);
+ }
  $('run').disabled=$('mode').disabled=$('program').disabled=false;
  $('stop').disabled=true;
 }
@@ -47,7 +59,9 @@ $('run').onclick=()=>{
  URL.revokeObjectURL($('save').href);
  $('run').disabled=$('mode').disabled=$('program').disabled=true;
  $('stop').disabled=false;
- worker=new Worker('worker.js');
+ clearTimeout(timer);
+ $('release').disabled=true;
+ worker??=new Worker('worker.js');
  worker.onerror=e=>{ $('log').textContent+=e.message;finish() };
  worker.onmessage=({data:d})=>{
    if(d.msg) $('log').textContent+=(d.ms/1000).toFixed(2)+' s   '+d.msg+'\n';
@@ -56,7 +70,7 @@ $('run').onclick=()=>{
      $('save').href=URL.createObjectURL(new Blob([d.bincode]));
      $('save').download=name+'.bin';
      $('save').hidden=false;
-     finish();
+     finish(true);
    }
  };
  worker.postMessage({name,mode:$('mode').value});

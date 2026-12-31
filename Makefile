@@ -607,6 +607,7 @@ wasm:
 
 browser: wasm
 	node browser/kernels.mjs
+	node browser/frontier.mjs
 	node browser/build.mjs
 
 browser-check: browser

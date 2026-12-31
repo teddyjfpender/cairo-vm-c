@@ -12,8 +12,8 @@ Use Node 24, Python 3, make and a clean sibling TStwo checkout.
 
 ```sh
 git clone https://github.com/teddyjfpender/tstwo ../tstwo
-git -C ../tstwo fetch origin refs/pull/69/head
-git -C ../tstwo checkout c8534004cead90c43f9aee1a150c0fcbc355f5a1
+git -C ../tstwo fetch origin refs/pull/70/head
+git -C ../tstwo checkout 7359ec1518e09a5840869ede466ff3da30ff6be1
 python3 -m pip install ziglang==0.13.0 playwright
 python3 -m playwright install chromium
 npm ci --prefix browser
@@ -37,39 +37,70 @@ The generated wasm32 copy widens C long words and the associated compiler
 intrinsics to 64 bits. Native sources stay unchanged. Each execution owns a
 fresh instance. The C bridge calls cvm_step, records the terminal row, checks
 builtin stops and exports segmented memory. JS serializes this to VmOutput.
-The build plugin supplies that object directly to adaptCairo in the prover.
+The browser prover accepts VmOutput directly.
 The verifier replays from compiled JSON using TStwo's separate TS interpreter.
-The build embeds TStwo's AIR data without a Node runtime. Review the input
-substitution in build.mjs before updating the pinned TStwo revision.
+The build embeds TStwo's AIR data without a Node runtime. The build does not rewrite the interpreter.
 
 ## Prover backend
 
-This build pins [TStwo PR 69](https://github.com/teddyjfpender/tstwo/pull/69)
-at c853400. Its browser API streams the public tree to level 20, retaining
-about 64 MiB of digests. The worker creates a fresh prover for each run.
+This build pins [TStwo #70](https://github.com/teddyjfpender/tstwo/pull/70)
+at 7359ec1, stacked on [#69](https://github.com/teddyjfpender/tstwo/pull/69)
+at 98e31be. The build generates a 4 MiB public commitment frontier. Both
+the build and the prover check the public root. Keep the worker alive for
+repeat proofs. Changing mode, stopping, selecting **Free memory**, an error
+or 120 seconds idle terminates it. Scratch buffers may retain sensitive
+data. Terminate the worker between trust domains.
 
-- **Auto** uses eligible WebGPU jobs with a 65,536-word or leaf threshold.
-  Missing or known software adapters fall back to CPU and WASM SIMD.
-- **Require WebGPU** allows software adapters and rejects missing devices,
-  dispatch failures and proofs with zero GPU work. Read the tree and
-  transform counts after proving. Software WebGPU can be slow.
-- **WASM SIMD** sets the threshold above all supported jobs and checks
-  that the WebGPU counters stay at zero.
+To enable shared WASM SIMD, run `python3 browser/serve.py` from the repo
+root after building and open http://127.0.0.1:8052/ in desktop Chromium.
+The isolated origin supports 2, 4 or 8 lanes depending on available cores.
+The standalone HTML uses one lane.
 
-GPU jobs cover eligible interpolation, extension and BLAKE2s commitment
-trees. Cairo execution, public preprocessing, AIR, quotient and FRI
-arithmetic, grinding and verification still run on the host. The page
-runs a new worker for each proof. Test each mode sequentially after building.
+- **Auto** skips known software adapters. CPU fallback handles unsupported jobs.
+- **Require WebGPU** accepts software adapters and fails on dispatch errors
+  or no tree and transform work. The smoke test also requires positive
+  counts for table scans, AIR, quotients and FRI folding.
+- **WASM SIMD** disables GPU dispatch via the job threshold.
+
+The GPU runs eligible interpolation, extension, commitment, table prefix
+sums, lookup composition, grouped quotients and packed FRI. The CPU still
+handles sparse fractions, other AIR, transcript and openings. The UI reports
+per-proof dispatch counts and readback volume, plus allocated GPU buffer
+capacity. All timings start in the worker and include VM execution through
+proof digest comparison. Verification is reported separately.
 
 ```sh
-MODE=simd python3 browser/smoke.py
-MODE=gpu python3 browser/smoke.py
+ISOLATED=1 MODE=simd RUNS=3 python3 browser/smoke.py
+ISOLATED=1 MODE=gpu RUNS=3 python3 browser/smoke.py
 node browser/compare.mjs
 ```
+
+Set `MAX_SECONDS=8` to fail the run if any proof misses the target. Compare
+the first run with a cold baseline and subsequent runs with a warm baseline.
+The test downloads and checks every proof, including the warm runs.
 
 On a headless Chromium test machine without hardware, set SWIFTSHADER=1
 with MODE=gpu to request a software test adapter. This does not measure
 physical GPU performance.
+
+## All-opcode measurements
+
+Chromium on a shared EPYC 9V74 host reported nine logical processors.
+All runs used 1,495 rows and the same Rust digest. These are individual
+observations. Hardware, host load and browser scheduling affect the times.
+
+| Mode | Cold seconds | Subsequent seconds |
+| --- | ---: | --- |
+| Prior offline SIMD, TStwo c853400 | 80.02 | 52.16, 45.47 in a separate reuse trial |
+| Isolated eight-lane SIMD, 7359ec1 | 38.03 | 29.71, 27.28 |
+| Required WebGPU, SwiftShader, 7359ec1 | 180.80 | unmeasured |
+
+Cold latency improved 2.10×. The 8-second target is unmet. SwiftShader
+was slower than the prior 91.81 s software run. The new run dispatched
+55 transforms, 3 trees, 8 scans and 6 jobs each for AIR, quotients and
+folding with zero failures. It read back 1,087.3 MiB and allocated 350 MiB
+in the buffer pool. A real GPU benchmark and fewer transfers between
+transforms, commitments and quotient evaluation remain necessary.
 
 ## Evidence and limits
 
