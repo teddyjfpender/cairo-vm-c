@@ -3,7 +3,7 @@ import { resolve } from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 const root = resolve(process.env.TSTWO || '../tstwo');
-const pin = 'b034c828aea4c459acc919b18b56b6c9cbc27826';
+const pin = 'c8534004cead90c43f9aee1a150c0fcbc355f5a1';
 if (execFileSync('git', ['rev-parse', 'HEAD'], { cwd: root, encoding: 'utf8' }).trim() !== pin)
   throw Error('Check out TStwo ' + pin);
 const asc = resolve('browser/node_modules/.bin/asc');

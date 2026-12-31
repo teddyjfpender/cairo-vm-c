@@ -14,48 +14,22 @@ await build({
   entryPoints: ['browser/worker.mjs'],
   bundle: true,
   outfile: out + 'worker.js',
-  alias: { 'compact-tree': resolve('browser/tree.mjs'), tstwo: root + '/packages' },
+  alias: { tstwo: root + '/packages' },
   nodePaths: [resolve('browser/node_modules')],
-  inject: ['browser/buffer.mjs'],
+  minify: true,
   plugins: [
     {
       name: 'cairo-browser',
       setup(b) {
-        b.onLoad({ filter: /stark\/merkle\.ts$/ }, ({ path }) => {
-          const s = readFileSync(path, 'utf8');
-          const loop = 'for (let l = log; l >= 0; l--)';
-          const read = 'this.levels[l]!.length === 32 ?';
-          if (!s.includes(loop) || !s.includes(read)) throw Error('Unexpected tree implementation');
-          return {
-            loader: 'ts',
-            contents:
-              "import {compactTree} from 'compact-tree';\n" +
-              s
-                .replace(
-                  loop,
-                  'if(log>19 && log<=25 && denseThrough===log && kind!=="poseidon252"){compactTree(this,rows);return;} ' +
-                    loop,
-                )
-                .replace(read, 'this.openNode ? this.openNode(l,i) : ' + read),
-          };
-        });
-        b.onLoad({ filter: /cairo\/schedule\.ts$/ }, ({ path }) => {
-          const s = readFileSync(path, 'utf8');
-          return {
-            loader: 'ts',
-            contents:
-              s.slice(s.indexOf('import { compile'), s.indexOf('JSON.parse(')) +
-              read('protocol/components.br') +
-              ';\n' +
-              s.slice(s.indexOf('const definitions')),
-          };
-        });
+        b.onLoad({ filter: /cairo\/components\.ts$/ }, () => ({
+          contents: read('protocol/components.br'), loader: 'json',
+        }));
         b.onLoad({ filter: /cairo\/prove\.ts$/ }, ({ path }) => {
           const s = readFileSync(path, 'utf8');
           const call = 'expandWitness(adaptCairo(executeCairo(program)))';
           if (s.split(call).length !== 3) throw Error('Unexpected TStwo prover version');
           // Only substitute the prover input. Verification still runs the TS VM.
-          return { loader: 'ts', contents: s.replace('root.equals(p.roots[0]!)','root.equals(Buffer.from(p.roots[0]!))').replace(call, 'expandWitness(adaptCairo(program))') };
+          return { loader: 'ts', contents: s.replace(call, 'expandWitness(adaptCairo(program))') };
         });
       },
     },
@@ -81,7 +55,7 @@ writeFileSync(
 // Preserve redistribution notices in both builds.
 const notices = [
   'LICENSE',root+'/LICENSE.md',
-  ...['buffer','ieee754','base64-js','@scure/starknet','@noble/hashes','@noble/curves','assemblyscript']
+  ...['assemblyscript']
     .map(name=>'browser/node_modules/'+name+'/LICENSE')
 ].map(file=>readFileSync(file,'utf8')).join('\n\n');
 writeFileSync(out+'NOTICES.txt',notices);

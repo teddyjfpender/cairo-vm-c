@@ -12,7 +12,8 @@ Use Node 24, Python 3, make and a clean sibling TStwo checkout.
 
 ```sh
 git clone https://github.com/teddyjfpender/tstwo ../tstwo
-git -C ../tstwo checkout b034c828aea4c459acc919b18b56b6c9cbc27826
+git -C ../tstwo fetch origin refs/pull/69/head
+git -C ../tstwo checkout c8534004cead90c43f9aee1a150c0fcbc355f5a1
 python3 -m pip install ziglang==0.13.0 playwright
 python3 -m playwright install chromium
 npm ci --prefix browser
@@ -21,7 +22,7 @@ make browser-check
 
 Set TSTWO to another checkout path or CHROMIUM to an installed executable.
 `make wasm` builds just the VM with Python and Zig. `make browser` adds the
-SIMD prover and bundles the UI. The kernel build writes under TStwo's
+hybrid WebGPU and SIMD prover and bundles the UI. The kernel build writes under TStwo's
 ignored kernels/target directory. Browser tests need several GB of free RAM.
 
 ## Integration
@@ -38,13 +39,37 @@ fresh instance. The C bridge calls cvm_step, records the terminal row, checks
 builtin stops and exports segmented memory. JS serializes this to VmOutput.
 The build plugin supplies that object directly to adaptCairo in the prover.
 The verifier replays from compiled JSON using TStwo's separate TS interpreter.
-A pinned source transform also embeds AIR data and handles browser Buffer
-conversion. Review these transforms before updating the TStwo revision.
+The build embeds TStwo's AIR data without a Node runtime. Review the input
+substitution in build.mjs before updating the pinned TStwo revision.
 
-Large dense BLAKE2s commitments retain levels 0 through 19. Aligned subtrees
-are hashed in batches and missing nodes regenerated at opening time. A log-25
-tree retains about 32 MiB of hashes instead of 2 GiB, excluding temporary
-buffers and source columns. TStwo checks the canonical preprocessing root.
+## Prover backend
+
+This build pins [TStwo PR 69](https://github.com/teddyjfpender/tstwo/pull/69)
+at c853400. Its browser API streams the public tree to level 20, retaining
+about 64 MiB of digests. The worker creates a fresh prover for each run.
+
+- **Auto** uses eligible WebGPU jobs with a 65,536-word or leaf threshold.
+  Missing or known software adapters fall back to CPU and WASM SIMD.
+- **Require WebGPU** allows software adapters and rejects missing devices,
+  dispatch failures and proofs with zero GPU work. Read the tree and
+  transform counts after proving. Software WebGPU can be slow.
+- **WASM SIMD** sets the threshold above all supported jobs and checks
+  that the WebGPU counters stay at zero.
+
+GPU jobs cover eligible interpolation, extension and BLAKE2s commitment
+trees. Cairo execution, public preprocessing, AIR, quotient and FRI
+arithmetic, grinding and verification still run on the host. The page
+runs a new worker for each proof. Test each mode sequentially after building.
+
+```sh
+MODE=simd python3 browser/smoke.py
+MODE=gpu python3 browser/smoke.py
+node browser/compare.mjs
+```
+
+On a headless Chromium test machine without hardware, set SWIFTSHADER=1
+with MODE=gpu to request a software test adapter. This does not measure
+physical GPU performance.
 
 ## Evidence and limits
 

@@ -11,7 +11,7 @@ button{background:#86e6bc;color:#102624;font-weight:600;cursor:pointer}button:di
 nav{display:flex;gap:12px;flex-wrap:wrap}pre{min-height:10em;white-space:pre-wrap;overflow-wrap:anywhere;border-top:1px solid #384744;padding-top:20px}
 </style>
 <main>
-<small>CAIRO VM C &nbsp; / &nbsp; TSTWO &nbsp; / &nbsp; WASM SIMD</small>
+<small>CAIRO VM C &nbsp; / &nbsp; TSTWO &nbsp; / &nbsp; WEBGPU + WASM SIMD</small>
 <h1>Prove Cairo in your browser</h1>
 <p>Run a compiled Cairo Zero program, prove its execution and compare the complete proof with the pinned Rust digest. Everything runs locally in a worker.</p>
 <section>
@@ -20,6 +20,11 @@ nav{display:flex;gap:12px;flex-wrap:wrap}pre{min-height:10em;white-space:pre-wra
 <option value="poseidon">Poseidon</option><option value="bitwise">Bitwise</option>
 <option value="add_mod">Modular addition</option><option value="mul_mod">Modular multiplication</option>
 <option value="range_check_bits_128">128-bit range check</option><option value="range_check_bits_96">96-bit range check</option>
+</select>
+<select id="mode" aria-label="Proving backend">
+<option value="auto">Auto · prefer hardware GPU</option>
+<option value="gpu">Require WebGPU</option>
+<option value="simd">WASM SIMD</option>
 </select><button id="run">Execute &amp; prove</button><button id="stop" disabled>Stop</button></nav>
 <pre id="log" aria-live="polite">Ready to run.</pre>
 <a hidden id="save">Download proof</a>
@@ -31,7 +36,7 @@ const $=id=>document.getElementById(id);
 let worker;
 function finish(){
  worker?.terminate();
- $('run').disabled=$('program').disabled=false;
+ $('run').disabled=$('mode').disabled=$('program').disabled=false;
  $('stop').disabled=true;
 }
 $('stop').onclick=()=>{finish();$('log').textContent+='Stopped.'};
@@ -40,7 +45,7 @@ $('run').onclick=()=>{
  $('log').textContent='';
  $('save').hidden=true;
  URL.revokeObjectURL($('save').href);
- $('run').disabled=$('program').disabled=true;
+ $('run').disabled=$('mode').disabled=$('program').disabled=true;
  $('stop').disabled=false;
  worker=new Worker('worker.js');
  worker.onerror=e=>{ $('log').textContent+=e.message;finish() };
@@ -54,6 +59,6 @@ $('run').onclick=()=>{
      finish();
    }
  };
- worker.postMessage(name);
+ worker.postMessage({name,mode:$('mode').value});
 };
 </script></html>
