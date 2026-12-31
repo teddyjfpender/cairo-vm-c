@@ -1,0 +1,10 @@
+{
+  "private": true,
+  "dependencies": {
+    "esbuild": "0.28.2",
+    "@scure/starknet": "1.1.0",
+    "@noble/hashes": "1.8.0",
+    "assemblyscript": "0.28.8",
+    "buffer": "6.0.3"
+  }
+}

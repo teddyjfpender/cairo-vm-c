@@ -8,6 +8,8 @@ A Cairo virtual machine in plain C that runs Starknet contract calls: syscalls, 
 and errors as on Starknet. You embed it in a C or Rust program and answer its questions about your state.
 
 **Experimental and not audited.** Keep the Rust VM as the judge.
+[Run Cairo Zero and prove with TStwo in a browser](browser/README.md)
+
 
 ![Times as fast as the Rust VM, for five contract calls](docs/images/speed.svg)
 
