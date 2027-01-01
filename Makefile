@@ -600,3 +600,18 @@ check-adx:
 check-ifma:
 	python3 -B formal/ifma.py --cc "$(CC)"
 check-kernels: check-adx check-ifma
+
+.PHONY: wasm browser browser-check
+wasm:
+	sh browser/compile.sh
+
+browser: wasm
+	node browser/kernels.mjs
+	node browser/frontier.mjs
+	node browser/build.mjs
+
+browser-check: browser
+	node browser/test.mjs
+	python3 browser/vectors.py
+	python3 browser/smoke.py
+	node browser/compare.mjs
